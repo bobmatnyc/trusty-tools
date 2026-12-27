@@ -146,10 +146,13 @@ routes = {
 
 config_instance = r"(?!settings/)[A-Za-z0-9_-]{1,64}"
 config_prefix = "/api/console/assistants/"
+# #14462: the owner's Apple contacts, for the console on this Mac. The phone service never serves these.
+contacts_route = re.compile(config_prefix + r"settings/contacts/(state|preview|apply|undo)")
+CONTACTS_LIMIT = 8 * 1024 * 1024
 config_routes = {
     "GET": re.compile(config_prefix + rf"(settings/(profile|projects)|{config_instance}/(project|search-indexes|skills|sign-ins))"),
     "PUT": re.compile(config_prefix + config_instance + "/project"),
-    "POST": re.compile(config_prefix + "settings/projects"),
+    "POST": re.compile(config_prefix + r"settings/(projects|contacts/(state|preview|apply|undo))"),
     "PATCH": re.compile(config_prefix + r"settings/(profile|projects)"),
 }
 
@@ -309,7 +312,7 @@ class Gateway(BaseHTTPRequestHandler):
             length = int(self.headers.get("Content-Length", "0"))
             limit = self.speech_limit if speech else (5 * 1024 * 1024 if upload else 1024 * 1024)
             if config:
-                limit = 65536
+                limit = CONTACTS_LIMIT if contacts_route.fullmatch(self.path) else 65536
                 if length > limit:
                     return self.send_error(413)
                 if self.command == "GET" and length:
