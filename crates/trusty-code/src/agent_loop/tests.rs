@@ -1241,6 +1241,9 @@ mod sink_events;
 // module so transient transport policy stays independent of unrelated tests.
 mod inference_retry;
 
+// #14139 one LlmRequested/LlmResponded pair per model call.
+mod llm_call_events;
+
 // #7948 permission-gate wiring guards (a denied call never reaches the tool).
 mod permission_gate;
 

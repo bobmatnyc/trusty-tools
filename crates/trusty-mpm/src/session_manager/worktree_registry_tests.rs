@@ -934,6 +934,46 @@ fn a_scan_past_its_deadline_answers_none() {
     );
 }
 
+/// 🔴 #14380: a project whose git was stopped by a time limit is unread, so the
+/// scan says it is incomplete, whether the project came from the repos root or
+/// from an adopted checkout. The scoped form keeps the flag.
+#[test]
+fn a_timed_out_scan_is_marked_incomplete() {
+    let fixture = GitWorktreeFixture::new();
+    fixture.add_worktree("cut-off");
+    let elsewhere = tempfile::tempdir().expect("tempdir");
+    let adopted = std::slice::from_ref(&fixture.repo);
+    let expired = std::time::Instant::now();
+
+    for (root, adopted) in [
+        (fixture.repos_root.as_path(), &[][..]),
+        (elsewhere.path(), adopted),
+    ] {
+        let read = scan_registry(root, adopted);
+        assert!(read.complete && !read.rows.is_empty(), "control: {read:?}");
+        let (cut, scoped) = crate::core::bounded_proc::with_deadline(expired, || {
+            (
+                scan_registry(root, adopted),
+                scan_registered_worktrees_in(root, adopted, &WorktreeScope::all()),
+            )
+        });
+        assert!(!cut.complete && cut.rows.is_empty(), "{cut:?}");
+        assert!(!scoped.complete, "{scoped:?}");
+    }
+}
+
+/// #14380: git answering with an error is an answer. A directory that is no
+/// repository, a broken checkout and a deleted one leave the scan complete.
+#[test]
+fn a_failed_git_leaves_the_scan_complete() {
+    let root = tempfile::tempdir().expect("tempdir");
+    std::fs::create_dir_all(root.path().join("owner/not-a-repo")).expect("plain directory");
+    std::fs::create_dir_all(root.path().join("owner/broken/.git")).expect("broken checkout");
+    let scan = scan_registry(root.path(), &[root.path().join("deleted")]);
+    assert!(scan.complete, "{scan:?}");
+    assert!(scan.rows.is_empty(), "{scan:?}");
+}
+
 /// The admitted subset reaches `prune` through `enumerate`, so it must widen
 /// the same way.
 #[test]

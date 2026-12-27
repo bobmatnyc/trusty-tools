@@ -423,26 +423,82 @@ pub(crate) fn is_ordinary_checkout(dir: &Path, root: &Path) -> bool {
         == Some(root.as_path())
 }
 
-/// The `origin` remote URL of the checkout containing `dir`, if any.
+/// The fixed reason for a git answer that names no value and no absence.
+const GIT_READ_FAILED: &str = "git did not answer a read of the checkout's settings";
+
+/// The fixed reason for a directory [`checkout_root`] does not accept.
+const NOT_A_CHECKOUT: &str = "not inside a git checkout";
+
+/// `git config <args> <key>` at the checkout containing `dir`; `None` when
+/// git says the key is not set.
 ///
-/// Why: the project and owner scopes come from the git remote (DOC-74 §15.3).
-/// What: `git config --get remote.origin.url` at [`checkout_root`] through
-/// [`git_command`], so inherited redirect variables are ignored; no network. A
-/// missing `git`, a non-checkout, or no origin all read as `None`. The URL is
-/// returned to the caller and never logged: it can carry a token.
-/// Test: `scope_derive_reads_the_origin_remote`,
-/// `scope_derive_without_a_remote_fails_closed`.
-pub(crate) fn origin_remote_url(dir: &Path) -> Option<String> {
-    let output = git_command(&checkout_root(dir)?)
-        .args(["config", "--get", "remote.origin.url"])
+/// What: exit 0 is the output and exit 1 is git's "not set". A directory
+/// outside an ordinary checkout, a `git` that does not start, a signal and
+/// every other exit code are [`SecretsError::ScopeUndetermined`]. The output
+/// is never logged: a URL can carry a token.
+/// Test: `a_git_call_that_fails_is_an_error`,
+/// `a_git_that_does_not_start_is_an_error`.
+fn read_setting(dir: &Path, args: &[&str], key: &str) -> Result<Option<Vec<u8>>, SecretsError> {
+    let root = checkout_root(dir).ok_or_else(|| undetermined(dir, NOT_A_CHECKOUT))?;
+    let output = git_command(&root)
+        .arg("config")
+        .args(args)
+        .arg(key)
         .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
+        .map_err(|_| undetermined(dir, GIT_READ_FAILED))?;
+    match output.status.code() {
+        Some(0) => Ok(Some(output.stdout)),
+        Some(1) => Ok(None),
+        _ => Err(undetermined(dir, GIT_READ_FAILED)),
     }
-    let url = String::from_utf8(output.stdout).ok()?;
-    let url = url.trim();
-    (!url.is_empty()).then(|| url.to_string())
+}
+
+fn undetermined(dir: &Path, reason: &'static str) -> SecretsError {
+    SecretsError::ScopeUndetermined {
+        dir: dir.to_path_buf(),
+        reason,
+    }
+}
+
+/// `value` as trimmed text; an empty or non-UTF-8 value is an error.
+fn setting_text(dir: &Path, value: &[u8]) -> Result<String, SecretsError> {
+    match std::str::from_utf8(value).map(str::trim) {
+        Ok(text) if !text.is_empty() => Ok(text.to_string()),
+        _ => Err(undetermined(dir, "a git setting is empty or not UTF-8")),
+    }
+}
+
+/// The `origin` remote URL in the settings of the checkout containing `dir`.
+///
+/// Why: the project and owner scopes come from the git remote (DOC-74 §15.3),
+/// which is a setting of the checkout itself.
+/// What: the last `remote.origin.url` git lists with scope `local` or
+/// `worktree`: `.git/config`, a file it includes, and `config.worktree` when
+/// `extensions.worktreeConfig` is on. Values of scope `system`, `global` and
+/// `command` are skipped. The URL is the stored one, before any
+/// `url.<base>.insteadOf`. `Ok(None)` means the checkout sets no origin; a
+/// failed read is an error (see [`read_setting`]). `--show-scope` needs git
+/// 2.26 or later. No network, and the URL is never logged.
+/// Test: `scope_derive_reads_the_origin_remote`,
+/// `the_origin_is_the_checkouts_own_setting`,
+/// `an_origin_from_an_include_or_a_worktree_setting_is_read`,
+/// `a_git_call_that_fails_is_an_error`.
+pub(crate) fn origin_remote_url(dir: &Path) -> Result<Option<String>, SecretsError> {
+    let args = ["--null", "--show-scope", "--get-all"];
+    let Some(listed) = read_setting(dir, &args, "remote.origin.url")? else {
+        return Ok(None);
+    };
+    // `<scope> NUL <value> NUL`, lowest precedence first.
+    let mut fields = listed.split(|byte| *byte == 0);
+    let mut own = None;
+    while let (Some(scope), Some(value)) = (fields.next(), fields.next()) {
+        match scope {
+            b"local" | b"worktree" => own = Some(value),
+            b"system" | b"global" | b"command" => {}
+            _ => return Err(undetermined(dir, GIT_READ_FAILED)),
+        }
+    }
+    own.map(|url| setting_text(dir, url)).transpose()
 }
 
 /// The git config key a checkout with no `origin` remote sets to name its
@@ -453,21 +509,14 @@ pub const SECRETS_REPO_GIT_KEY: &str = "trusty.secrets.repo";
 /// The checkout's own `trusty.secrets.repo` value, if set.
 ///
 /// Why: #11346 — a checkout with no `origin` names its identity explicitly.
-/// What: `git config --local --get trusty.secrets.repo` at
-/// [`checkout_root`] through [`git_command`]. `--local` reads `.git/config`
-/// only, the same file that holds `remote.origin.url`; a global or system
-/// value never applies, so one setting cannot map every remote-less checkout
-/// to one vault.
-/// Test: `scope_derive_without_a_remote_reads_the_local_repo_key`.
-pub(crate) fn local_secrets_repo(dir: &Path) -> Option<String> {
-    let output = git_command(&checkout_root(dir)?)
-        .args(["config", "--local", "--get", SECRETS_REPO_GIT_KEY])
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    let value = String::from_utf8(output.stdout).ok()?;
-    let value = value.trim();
-    (!value.is_empty()).then(|| value.to_string())
+/// What: `git config --local --get trusty.secrets.repo` through
+/// [`read_setting`], so a failed read is an error. `--local` reads
+/// `.git/config` only; a global or system value never applies, so one setting
+/// cannot map every remote-less checkout to one vault.
+/// Test: `scope_derive_without_a_remote_reads_the_local_repo_key`,
+/// `a_git_call_that_fails_is_an_error`.
+pub(crate) fn local_secrets_repo(dir: &Path) -> Result<Option<String>, SecretsError> {
+    read_setting(dir, &["--local", "--get"], SECRETS_REPO_GIT_KEY)?
+        .map(|value| setting_text(dir, &value))
+        .transpose()
 }
