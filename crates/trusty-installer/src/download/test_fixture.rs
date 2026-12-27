@@ -277,3 +277,13 @@ pub(crate) async fn lagging_cargo_install(
     place_installer(dir, &["trusty-installer", "tctl"], available);
     Ok(())
 }
+
+/// Make placing `name` in `dir` fail while the names before it are replaced.
+///
+/// Why: #14085 — a half-placed archive needs a failure after the first rename.
+/// What: a directory at the staging path `fetch::stage_binary` copies to.
+#[cfg(unix)]
+pub(crate) fn block_staging(dir: &std::path::Path, name: &str) {
+    let staging = format!(".{name}.tmp.{}", std::process::id());
+    std::fs::create_dir(dir.join(staging)).unwrap();
+}

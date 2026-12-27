@@ -10,7 +10,8 @@ use std::cell::Cell;
 
 use super::*;
 use crate::download::test_fixture::{
-    dir_snapshot, fake_cargo_install, lagging_cargo_install, place_installer, InstallerFixture,
+    block_staging, dir_snapshot, fake_cargo_install, lagging_cargo_install, place_installer,
+    InstallerFixture,
 };
 
 /// The running release candidate of the report.
@@ -123,4 +124,40 @@ async fn a_self_update_by_cargo_places_only_the_approved_version() {
         assert_eq!(pin.borrow().as_deref(), Some("2.0.0"), "the approved pin");
         assert_eq!(got == Updated::Failed, want_failed, "{landed}: {got:?}");
     }
+}
+
+/// Why: #14085 — an rc run from outside the destination must not place an
+/// older release there either.
+/// What: an empty destination and an rc newer than both sources, with GitHub
+/// reachable and not; the update reports the rc kept and writes nothing.
+/// Test: This is the test.
+#[tokio::test]
+async fn a_self_update_into_an_empty_destination_writes_no_older_release() {
+    for release in [Some(STABLE), None] {
+        let fixture = InstallerFixture::serve(release, Some(STABLE)).await;
+        let dir = tempfile::tempdir().unwrap();
+        let got = self_update(&fixture, dir.path(), RC, STABLE).await;
+        assert!(
+            dir_snapshot(&[dir.path()]).is_empty(),
+            "{release:?}: written"
+        );
+        assert_eq!(got, (Updated::Kept, false), "{release:?}");
+    }
+}
+
+/// Why: #14085 Fail-Open Check — an archive that replaces one name and then
+/// fails must not let cargo place an older build over it.
+/// What: 2.1.0 replaces `trusty-installer` and cannot stage `tctl`; crates.io
+/// offers 2.0.0. The update fails, runs no cargo step and leaves 2.1.0.
+/// Test: This is the test.
+#[tokio::test]
+async fn a_half_placed_self_update_is_not_replaced_by_an_older_crates_io_release() {
+    let fixture = InstallerFixture::serve(Some("2.1.0"), Some("2.0.0")).await;
+    let dir = tempfile::tempdir().unwrap();
+    place_installer(dir.path(), &["trusty-installer", "tctl"], "1.9.0");
+    block_staging(dir.path(), "tctl");
+    let got = self_update(&fixture, dir.path(), "1.9.0", "2.0.0").await;
+    assert_eq!(got, (Updated::Failed, false));
+    let first = std::fs::read_to_string(dir.path().join("trusty-installer")).unwrap();
+    assert!(first.contains("2.1.0"), "{first:?}");
 }

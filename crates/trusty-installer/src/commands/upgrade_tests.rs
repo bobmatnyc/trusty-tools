@@ -1269,3 +1269,56 @@ async fn a_final_release_is_offered_when_the_rc_is_only_at_tctl() {
         assert!(out.failures.is_empty(), "{:?}", out.failures);
     }
 }
+
+/// Why: #14085 — with nothing at the destination, the running rc alone must
+/// stop an older release, and the user must read why it was not offered.
+/// What: an empty destination and crates.io at 0.18.0. The upgrade is refused
+/// as `RunningNewer` with nothing written, from either source; the listing
+/// drops the installer and prints, at the default log level, both versions and
+/// that nothing was written.
+/// Test: This is the test.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_older_release_into_an_empty_destination_is_refused_and_said() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = installer_candidate(None, STABLE);
+    for release in [Some(STABLE), None] {
+        let fixture = InstallerFixture::serve(release, Some(STABLE)).await;
+        let (result, ran) = upgrade_installer(&fixture, dir.path(), RC, &c, STABLE).await;
+        assert!(!ran, "{release:?}: cargo install ran");
+        assert!(dir_snapshot(&[dir.path()]).is_empty(), "{release:?}");
+        let e = result.err().expect("an older release must be refused");
+        assert!(
+            matches!(
+                e.downcast_ref::<DowngradeRefusal>(),
+                Some(DowngradeRefusal::RunningNewer { .. })
+            ),
+            "{release:?}: {e:#}"
+        );
+    }
+
+    let log = tempfile::NamedTempFile::new().unwrap();
+    let subscriber = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::WARN)
+        .with_writer(std::sync::Arc::new(log.reopen().unwrap()))
+        .finish();
+    let guard = tracing::subscriber::set_default(subscriber);
+    let fixture = InstallerFixture::serve(None, None).await;
+    let members: Vec<_> = crate::commands::stable_set::stable_set()
+        .into_iter()
+        .filter(|m| m.crate_name == "trusty-installer")
+        .collect();
+    let out = crate::commands::update_engine::check_candidates_in(
+        &members,
+        &fixture.place(dir.path(), RC),
+        |_| None,
+        |_| async { Ok(Some(STABLE.to_owned())) },
+    )
+    .await;
+    drop(guard);
+    assert!(out.candidates.is_empty(), "{:?}", out.candidates);
+    let shown = std::fs::read_to_string(log.path()).unwrap();
+    for want in [RC, STABLE, "nothing was written"] {
+        assert!(shown.contains(want), "{want:?} missing from {shown:?}");
+    }
+}

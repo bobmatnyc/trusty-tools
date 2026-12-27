@@ -8,8 +8,8 @@
 //! and every build at either name in both destination directories. `tctl
 //! install`, `tctl upgrade` and `tctl self-update` all guard with it. A build
 //! that cannot be read is an error, never an older build.
-//! Test: `install_self_tests.rs`, `self_update_floor_tests.rs`,
-//! `upgrade_tests.rs`.
+//! Test: `installer_floor_tests.rs`; the three commands by
+//! `install_self_tests.rs`, `self_update_floor_tests.rs`, `upgrade_tests.rs`.
 
 use std::path::{Path, PathBuf};
 
@@ -186,3 +186,7 @@ fn require_readable_or_absent(path: &Path) -> Result<(), DowngradeRefusal> {
         reason,
     })
 }
+
+#[cfg(all(test, unix))]
+#[path = "installer_floor_tests.rs"]
+mod installer_floor_tests;

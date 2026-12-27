@@ -8,8 +8,9 @@ use crate::commands::stable_set::{stable_set, StableMember};
 use crate::download::installer_floor::InstallPlace;
 use crate::download::pinned::{EndpointSource, Endpoints};
 use crate::download::test_fixture::{
-    dir_snapshot, fake_cargo_install, installer_release_routes, lagging_cargo_install,
-    place_installer, serve_fixture, write_fake_binary, InstallerFixture, Routes,
+    block_staging, dir_snapshot, fake_cargo_install, installer_release_routes,
+    lagging_cargo_install, place_installer, serve_fixture, write_fake_binary, InstallerFixture,
+    Routes,
 };
 
 /// The rc install.sh placed in the #14016 report.
@@ -629,4 +630,33 @@ async fn a_second_name_that_cannot_be_replaced_is_an_integrity_failure() {
     let text = format!("{e:#}");
     assert!(text.contains(&tctl.display().to_string()), "{text}");
     assert!(text.contains("may now hold different versions"), "{text}");
+}
+
+/// Why: #14085 Fail-Open Check — an archive that replaces one name and then
+/// fails falls back to cargo; a floor read before that write let an older
+/// crates.io release replace the build just placed.
+/// What: the 2.1.0 archive replaces `trusty-installer` and cannot stage `tctl`;
+/// crates.io offers 2.0.0 over the running 1.9.0. Cargo never runs, 2.1.0 stays
+/// and the member fails as an integrity failure.
+/// Test: This is the test.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_half_placed_archive_is_not_replaced_by_an_older_crates_io_release() {
+    let fixture = InstallerFixture::serve(Some("2.1.0"), Some("2.0.0")).await;
+    let dir = tempfile::tempdir().unwrap();
+    place_installer(dir.path(), &["trusty-installer", "tctl"], "1.9.0");
+    block_staging(dir.path(), "tctl");
+    let ran = std::cell::Cell::new(false);
+    let result = install_one_with(
+        &installer_member(),
+        &fixture.place(dir.path(), "1.9.0"),
+        &SelfPin::new("1.9.0", None),
+        |_| fake_cargo_install(dir.path(), "2.0.0", &ran),
+    )
+    .await;
+    assert!(!ran.get(), "cargo install ran below the build just placed");
+    let first = std::fs::read_to_string(dir.path().join("trusty-installer")).unwrap();
+    assert!(first.contains("2.1.0"), "{first:?}");
+    let e = result.err().expect("a half-placed installer was a success");
+    assert!(is_integrity_failure(&e), "optional skip: {e:#}");
 }
