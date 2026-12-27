@@ -30,7 +30,8 @@ from pathlib import Path
 ROOT = Path(os.environ["FAKE_NODE"])
 FORWARDER = "import time; print('{\"event\": \"start\", \"port\": 1}', flush=True); time.sleep(600)"
 
-TEST_STEP = ["sh", "-c", 'cat > /dev/null; sh -c "$TC_TEST" < /dev/null; echo "TC_TEST_EXIT=$?"']
+# In place of the driver's own script, which needs a repository; what the driver puts around it runs as it is (#14479).
+TEST_STEP = 'cat > /dev/null; sh -c "$TC_TEST" < /dev/null; echo "TC_TEST_EXIT=$?"'
 
 
 @contextlib.contextmanager
@@ -60,7 +61,9 @@ def hold(text, side):
 def run_container(words):
     name = words[words.index("--name") + 1]
     forwarder = name.endswith("-fwd")
-    argv = [sys.executable, "-c", FORWARDER] if forwarder else TEST_STEP if name.endswith("-test") \
+    test = name.endswith("-test")
+    argv = [sys.executable, "-c", FORWARDER] if forwarder \
+        else [sys.executable, __file__, "test-container", *(TEST_STEP if "TC_TESTED_TREE" in w else w for w in words[words.index("sh"):])] if test \
         else json.loads(os.environ["FAKE_NODE_SERVE"])
     # Docker's daemon knows a container before it runs: no command sees a running one that is not listed (the lock),
     # and a SIGTERM to this ssh waits until it is.
@@ -68,8 +71,8 @@ def run_container(words):
     signal.signal(signal.SIGTERM, lambda *_: ended.append(1))
     with node() as state:
         # The test step's output comes through this process, so that killing this ssh ends its output, as a real ssh.
-        child = subprocess.Popen(argv, start_new_session=True, stdout=subprocess.PIPE if argv is TEST_STEP else None,
-                                 stderr=subprocess.DEVNULL if argv is TEST_STEP else None)
+        child = subprocess.Popen(argv, start_new_session=True, stdout=subprocess.PIPE if test else None,
+                                 stderr=subprocess.DEVNULL if test else None)
         note_pid(child.pid)
         state["late" if (ROOT / "late").exists() and not forwarder else "containers"][name] = child.pid
     signal.signal(signal.SIGTERM, signal.SIG_DFL)
@@ -102,6 +105,21 @@ def send_patch():
     sys.stdout.flush()
 
 
+def end_session(first, but=0):
+    """A container ends as a whole, whatever process group its processes are in: here they share a session."""
+    for pid in map(int, subprocess.run(["ps", "-axo", "pid="], capture_output=True, text=True).stdout.split()):
+        with contextlib.suppress(ProcessLookupError, PermissionError):      # macOS: EPERM for a zombie's
+            if pid != but and os.getsid(pid) == first:
+                os.kill(pid, signal.SIGKILL)
+
+
+def test_container(argv):
+    """#14479: the end of a container's first process ends every process in it (Linux, pid_namespaces(7)), ssh or not."""
+    code = subprocess.run(argv).returncode
+    end_session(os.getpid(), but=os.getpid())
+    return code
+
+
 def docker(words):
     if words[0] == "run":
         return run_container(words)
@@ -113,8 +131,7 @@ def docker(words):
             for name in words[2:]:
                 pid = state["containers"].pop(name, None)
                 if pid:
-                    with contextlib.suppress(ProcessLookupError, PermissionError):      # macOS: EPERM for a zombie's
-                        os.killpg(pid, signal.SIGKILL)                                  # a container ends as a whole
+                    end_session(pid)
                     with open(ROOT / "gone", "a") as gone:
                         gone.write(f"{time.time()} {name}\n")
         if words[0] == "rm" and (ROOT / "stuck").exists():
@@ -181,4 +198,4 @@ def main(argv):
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    sys.exit(test_container(sys.argv[2:]) if sys.argv[1] == "test-container" else main(sys.argv[1:]))

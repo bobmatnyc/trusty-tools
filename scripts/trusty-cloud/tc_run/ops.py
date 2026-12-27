@@ -33,7 +33,7 @@ from typing import Any, Callable
 
 from . import metrics, recovery
 from .gate import GRACE_S, Gate
-from .nodes import CHECKOUT_SCRIPT, LINK_MODELS, Node, NodeError, not_this_runs_tunnel
+from .nodes import CHECKOUT_SCRIPT, LIMIT_EXIT, LINK_MODELS, Node, NodeError, not_this_runs_tunnel
 from .rpc import RpcError, RpcPipe
 from .rundir import RunDir, dump_json, now_iso, pid_alive, remaining_s, write_atomic  # noqa: F401 - re-export
 from .signers import processes, signer_state
@@ -99,22 +99,35 @@ def _marker(log: str, name: str) -> str | None:
 
 
 def run_test_step(state: dict[str, Any], run_dir: RunDir, node: Node, patch: bytes) -> None:
-    """Rebuild pinned SHA + patch away from the coding container and run --test."""
+    """Rebuild pinned SHA + patch away from the coding container and run --test.
+
+    #14479: only a step that came to its own end has a result, whatever the test printed; `error` says why there is none.
+    """
     started = now_iso()
     where = f"container {state['test_image']}" if state.get("test_image") else f"{node.kind} scratch checkout"
     if not state.get("source_dir"):
         prepare_source(state, run_dir, node.gate)
+    error = None
     try:
         proc = node.run_test(_test_input(state, patch, node.gate), state["test"], timeout=state.get("test_timeout_s", 1800))
         log = proc.stdout.decode(errors="replace") + proc.stderr.decode(errors="replace")
+        if proc.returncode == LIMIT_EXIT:
+            error = "the test was ended at the run's deadline, by its container's own limit"
+        elif proc.returncode != 0:
+            last = (proc.stderr.decode(errors="replace").strip().splitlines() or ["no error text"])[-1]
+            error = f"the test step failed: exit {proc.returncode}: {last[:300]}"
+        if error:
+            log += f"\ntc-run: {error}\n"
     except (subprocess.TimeoutExpired, NodeError, OSError) as exc:
-        log = f"tc-run: test step failed to run: {exc}\n"
+        error = recovery.reason(exc) if isinstance(exc, subprocess.TimeoutExpired) else str(exc)[:300]
+        log = f"tc-run: test step failed to run: {error}\n"
     run_dir.test_log.write_text(log)
-    code = _marker(log, "TC_TEST_EXIT")
+    code = None if error else _marker(log, "TC_TEST_EXIT")
     state["test_run"] = {
         "command": state["test"], "where": where, "started": started, "ended": now_iso(),
         "exit_code": int(code) if code and code.lstrip("-").isdigit() else None,
         "base_tree": _marker(log, "TC_BASE_TREE"), "tested_tree": _marker(log, "TC_TESTED_TREE"),
+        "error": error,
     }
 
 
@@ -195,7 +208,9 @@ def finalize(state: dict[str, Any], run_dir: RunDir, node: Node, pipe: RpcPipe |
         recovery.settle(state, run_dir)
     metrics.write(run_dir, state, run_dir.read_events(), transcript)
     exit_code = (state.get("test_run") or {}).get("exit_code")
-    return f"patch {len(patch) if patch is not None else 'unknown'} bytes; test exit {metrics.fig(exit_code)}"
+    why = (state.get("test_run") or {}).get("error")
+    return (f"patch {len(patch) if patch is not None else 'unknown'} bytes; test exit {metrics.fig(exit_code)}"
+            + (f": {why}" if why else ""))
 
 
 def untested(state: dict[str, Any]) -> bool:

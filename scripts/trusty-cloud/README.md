@@ -74,14 +74,20 @@ the patch is saved, with the `NOT SAVED` text below, so none is accepted and los
     time for the removal: 5 s of 5 min, 2 s of 2 min, 1 s of 1 min. All containers go in the first command after a slow or
     hung last try, so they are late when that one command takes longer than the time kept.
   - With a slow node, or one that no longer answers, the driver's removal can be late or never come, at any deadline. The
-    coding container and the forwarder sidecar then end by themselves: their own `timeout` sends SIGTERM at the deadline and
-    SIGKILL 10 s later, and `--rm` removes them. Both times count from the container's start, so its start-up delay comes on
-    top: they can outlive the deadline by about 10 s plus that delay. The test container has no such limit of its own: when
-    the driver cannot reach the node during the test step, it lives until the test command ends.
+    coding container, the forwarder sidecar and the test container then end by themselves: their own `timeout` sends SIGTERM at
+    the deadline and SIGKILL 10 s later, and `--rm` removes them. Both times count from the container's start, so its start-up
+    delay comes on top: they can outlive the deadline by about 10 s plus that delay.
+- The test container's limit is the run's deadline for every test step, also for a `finalize` after the run has ended (#14479). So
+  it holds when nothing else removes the container: the driver gave up on a test after 30 min, was interrupted or killed, or its
+  agent was killed. Until then the container can still run although `cleanup` in `run.json` says `clean` from the run's own end;
+  `tc-run teardown` or `tc-run cleanup` removes it at once. With less than 2 s left, or after the deadline, no test starts:
+  `finalize` says so and exits 1, and `patch.diff` can be tested by hand or in a new run.
+- A test that this limit ended has no exit code, whatever it printed: `test_run.error` in `run.json`, `test.log` and the
+  text of `finalize` say why.
 - `cleanup.at` in `run.json` is the time of the last proof (more commands, made twice when the stop cut one), so it can be later
   than the deadline when the containers were gone in time.
 - Another step that fails (no test result, a full disk) is in `run.json` `stop.errors` and printed as `stop.error=`; the
-  run ends in any case. With a saved patch and no test exit code, `tc-run finalize` runs the test. When that gives no exit
+  run ends in any case. With a saved patch and no test exit code, `tc-run finalize` runs the test, until the deadline. When that gives no exit
   code either, e.g. because the node does not answer, it says why and exits 1, and can be run again.
 - A signer that stops, dies, or refuses on budget or deadline while no task runs does not fail the run. The driver cuts the
   model link, refuses `send` and `follow-up` with the reason, and the run completes as usual, with its test step. While a
@@ -268,7 +274,8 @@ answers on the network, so its output is only a candidate, written when its fing
   the pinned SHA plus the patch are rebuilt there, its tree id is printed,
   and `--test` runs. `metrics.json` records the exit code and both tree ids
   (`tree.tested_matches_patched` in `measurements.json`). A second finalize
-  writes nothing. The test step needs `git`, `tar`, `sh` and `mktemp`.
+  writes nothing. The test step needs `git`, `tar`, `sh` and `mktemp`, and in a `--test-image` also `timeout` with `-k`
+  (GNU coreutils, which the image of `test-image/Dockerfile` has) and `date`; without `timeout` no test runs, and it has no exit code.
 - Live model: `--model live --signer-url <url>` passes
   `AWS_ENDPOINT_URL_BEDROCK_RUNTIME=<url>`, `AWS_REGION` and the dummy keys
   `tc-dummy`. The driver never reads, writes or passes a real credential;
@@ -289,7 +296,7 @@ answers on the network, so its output is only a candidate, written when its fing
   in tcode; the agent stops the run (cancel, patch, removal) `driver_lead_s`
   (min(60 s, deadline/10)) before it; and inside the container, where the driver
   passes `TC_DEADLINE_S` and `TC_KILL_GRACE_S=10` and `container/start.sh` runs
-  `timeout -k 10 <s> tcode serve --stdio` (the sidecar runs under the same
+  `timeout -k 10 <s> tcode serve --stdio` (the sidecar and the test run under the same
   `timeout`). That last one holds when the Studio loses the node. When a stop cannot
   reach the node, `run.json` and `measurements.json` say `cleanup: unproven` and
   `metrics.json` `teardown.result: failed`; `tc-run cleanup` settles it.
@@ -385,9 +392,10 @@ cd scripts/trusty-cloud && python3 -I -m unittest discover -s tests -t . -v
 python3 -I -m unittest discover -s scripts/trusty-cloud/signer/tests -v
 ```
 
-No docker, ssh or tcode build is needed. `tests/test_stops.py` proves each stop control offline;
+No docker, ssh or tcode build is needed; `timeout` (coreutils) is. `tests/test_stops.py` proves each stop control offline;
 `tests/test_stop_paths.py` a stop at every boot step, the kills and signals (through `tests/fake_evo.py`);
 `tests/test_recovery.py` a save that hangs at five kinds of stop, and the copies;
+`tests/test_test_limit.py` the test container's own limit;
 `tests/test_live_fixes.py` proves the fake-upstream refusals, the container deadline (`start.sh` with a
 stand-in `timeout`), the unproven-cleanup stop and `tc-run cleanup` (through `tests/fake_ssh.py`), and that
 no node argv, env, log or run file holds the credential.

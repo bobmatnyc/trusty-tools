@@ -53,6 +53,7 @@ RUN_LABEL = "trusty-cloud.run"
 LINK_MODELS = ("live", "fake-upstream")   # #14140: both open the tunnel and the forwarder sidecar
 NODE_CMD_TIMEOUT_S = 60.0                 # one short node command (rm, ls, patch) over ssh
 KILL_GRACE_S = 10                         # `timeout -k`: SIGKILL this long after the SIGTERM at the deadline
+LIMIT_EXIT = 124                          # the test container's exit code when its own limit ended the test
 DRIVER_LEAD_S = 60                        # the driver stops this long before the container's own limit
 DEADLINE_ENV, GRACE_ENV = "TC_DEADLINE_S", "TC_KILL_GRACE_S"
 DUMMY_KEY = "tc-dummy"
@@ -95,6 +96,13 @@ TEST_SCRIPT = (
     'echo "TC_TESTED_TREE=$(git write-tree)"; '
     'set +e; sh -c "$TC_TEST" 2>&1; rc=$?; echo "TC_TEST_EXIT=$rc"; '
     'cd /; rm -rf "$d"; exit 0'
+)
+# #14479: the test container's own limit, around the script: `$1` s of grace after `$2` s. The outer `sh` is the container's
+# first process, so its end ends every process in there; `timeout` is not the first, as one without GNU's extra process
+# could then not kill it. The script itself always ends with 0 once the test has ended.
+TEST_LIMIT = (
+    'b=$(date +%s); timeout -k "$1" "$2" sh -c "$0"; r=$?; '
+    f'[ $r = 0 ] || [ $(($(date +%s) - b)) -lt "$2" ] || r={LIMIT_EXIT}; exit $r'
 )
 
 
@@ -454,7 +462,14 @@ class EvoNode(Node):
                             "the test runs only in a --test-image container; start a new run with --test-image")
 
     def test_argv(self) -> tuple[list[str], dict[str, str]]:
+        """#14479: the container ends by itself at the run's deadline; `NodeError` when less than 2 s are left before it.
+        Test: `tests.test_test_limit.TestLimitTest`.
+        """
         self.check_test()
+        left = container_deadline_s(self.state)
+        if left <= 1:                           # also any time after it
+            raise NodeError("the test was not started: the run's deadline has passed; the patch is saved, "
+                            "test it by hand or in a new run")
         # The command reaches the remote side as an env assignment; ssh does
         # not forward local env, so it is part of the quoted remote string.
         cmd = shlex.quote(self.state["test"])
@@ -462,7 +477,7 @@ class EvoNode(Node):
             "run", "-i", "--rm", "--name", f"{self.container}-test",
             "--label", f"{RUN_LABEL}={self.run_id}",
             *self._limits(),  # #14140: the test container ran unlimited without them
-            "-e", "TC_TEST", self.state["test_image"], "sh", "-c", TEST_SCRIPT))
+            "-e", "TC_TEST", self.state["test_image"], "sh", "-c", TEST_LIMIT, TEST_SCRIPT, str(KILL_GRACE_S), str(left)))
         return self._ssh(f"TC_TEST={cmd} {remote}"), {}
 
     def sample(self) -> dict[str, Any] | None:
