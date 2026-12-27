@@ -1,12 +1,12 @@
 #!/bin/sh
 # A stand-in converter worker for the host's unit tests (src/worker/host.rs).
-# It speaks protocol 1 and answers each document with its own process id and
+# It speaks protocol 2 and answers each document with its own process id and
 # the document; `grow` also keeps at least 0.5 MB more each time, `limit` stops
 # as a worker at its memory limit does, after part of an answer, `setting`
 # answers with the memory limit it was started with, and `deep` is refused as
 # the real worker refuses HTML past its nesting limit (#14378). Committed
 # as an executable file, so no test writes it.
-printf '%s\n' '{"hello":"trusty-summarizer-convert","converter":"xberg-1.3.10+w1","protocol":1,"outputs":["plain","markdown"]}'
+printf '%s\n' '{"hello":"trusty-summarizer-convert","converter":"xberg-1.3.10+w2","protocol":2,"outputs":["plain","markdown"]}'
 while read -r line; do
   id=${line#*\"id\":}
   id=${id%%[,\}]*}

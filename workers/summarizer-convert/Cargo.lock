@@ -4082,6 +4082,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
+ "tracing",
  "trusty-summarizer",
  "xberg",
 ]

@@ -32,8 +32,8 @@ use crate::error::{Error, Result, WorkerFailure};
 use crate::worker::memory::MemoryWatch;
 use crate::worker::memory_limit::{MEMORY_LIMIT_ENV, MEMORY_LIMIT_EXIT};
 use crate::worker::proto::{
-    BUILD_NAME, CONVERTER_NAME, HOST_CONVERTER_NAME, HOST_MARKDOWN_CONVERTER_NAME, Hello,
-    OutputKind, Request, Response, WORKER_BIN, build_of,
+    BUILD_NAME, CONVERTER_NAME, DEPTH_LIMIT, HOST_CONVERTER_NAME, HOST_MARKDOWN_CONVERTER_NAME,
+    Hello, OutputKind, Request, Response, WORKER_BIN, build_of,
 };
 
 /// The formats the worker converts.
@@ -469,8 +469,8 @@ impl Process {
     /// Sends one document and waits for its answer.
     ///
     /// Errors: [`Error::Worker`] when the process is no longer usable
-    /// (crash, timeout, oversize or garbled answer); [`Error::Conversion`]
-    /// when the worker answered with an error and stays usable.
+    /// (crash, timeout, oversize or garbled answer); [`Error::DepthLimit`] or
+    /// [`Error::Conversion`] when the worker answered with an error and stays usable.
     fn request(&mut self, req: &Request, bytes: &[u8], timeout: Duration) -> Result<String> {
         let deadline = Instant::now() + timeout;
         let mut header = serde_json::to_vec(req).map_err(|e| Error::Worker {
@@ -536,6 +536,13 @@ impl Process {
                      a worker older than this host answers every request as plain text"
                 ),
             }),
+            // #14378: its own kind, since the caller can tell the page is at fault.
+            (Response::Error { kind, message, .. }, _) if kind == DEPTH_LIMIT => {
+                Err(Error::DepthLimit {
+                    converter: CONVERTER_NAME.into(),
+                    message,
+                })
+            }
             (Response::Error { kind, message, .. }, _) => Err(Error::Conversion {
                 converter: CONVERTER_NAME.into(),
                 message: format!("{kind}: {message}"),

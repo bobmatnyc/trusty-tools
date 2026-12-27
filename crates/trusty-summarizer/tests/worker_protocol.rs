@@ -5,8 +5,8 @@
 //! for Markdown, before any document is sent. #13965: a worker of this
 //! protocol that does not list Markdown must not be asked for it.
 //!
-//! What: the 0.2.2 worker is a shell stub, not a build of the tag (that
-//! needs Xberg and rustc 1.98). It is faithful to 0.2.2's hello and request
+//! What: each worker is a shell stub with that worker's hello line, not a build of the tag (that
+//! needs Xberg). It is faithful to 0.2.2's hello and request
 //! handling: it prints the exact hello line 0.2.2 writes, reads each request
 //! header taking only `id` and `len` (0.2.2's `Request` ignores other keys),
 //! reads `len` bytes and answers `ok` with them as the text. It also appends

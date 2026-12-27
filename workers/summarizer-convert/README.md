@@ -71,7 +71,7 @@ status 1 before its hello. The hello names the converter build, the protocol
 version and the outputs served:
 
 ```json
-{"hello":"trusty-summarizer-convert","converter":"xberg-1.3.10+w1","protocol":1,"outputs":["plain","markdown"]}
+{"hello":"trusty-summarizer-convert","converter":"xberg-1.3.10+w2","protocol":2,"outputs":["plain","markdown"]}
 ```
 
 The wire format, and the rule for changing it, live in trusty-summarizer's
@@ -79,6 +79,14 @@ The wire format, and the rule for changing it, live in trusty-summarizer's
 name differs from its own, so install the worker and the CLI from matching
 releases. `trusty-summarizer-convert --version` prints the version and
 exits without reading stdin.
+
+HTML nested deeper than the 1,024 levels the converter reads gets an error
+answer of kind `depth_limit` that names the limit, for plain text and
+Markdown, and for an HTML attachment of an EML file
+([#14378](https://github.com/bobmatnyc/trusty-tools/issues/14378)). Without
+it the converter drops the deep text silently. The report comes from the
+converter's own `tracing` event; a build whose converter does not send it
+answers every HTML and EML document with an error of kind `depth_unknown`.
 
 Markdown from HTML calls Xberg's `convert_html_to_markdown` instead of its
 `extract`, because in 1.3.10 `extract` turns head metadata and some
