@@ -11613,6 +11613,7 @@ dependencies = [
  "trusty-okf",
  "trusty-search",
  "trusty-websearch",
+ "unicode-normalization",
  "unicode-width",
  "usearch",
  "uuid",

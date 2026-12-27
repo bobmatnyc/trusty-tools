@@ -121,6 +121,8 @@ notify = { workspace = true }
 # trusty-code-tui; crossterm is reached through `ratatui::crossterm`.
 ratatui = { workspace = true }
 unicode-width = { workspace = true }
+# #14482: folder names of a Drive compare in one Unicode form (NFC).
+unicode-normalization = { workspace = true }
 
 # Stable plugin surface shared with external agent crates. Defined in its own
 # crate (rather than in trusty-agents/lib.rs) to break the trusty-agents ↔ agent-plugin
