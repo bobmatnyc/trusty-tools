@@ -26,6 +26,7 @@ use crate::core::auto_resume::{self, AutoResumeGate};
 use crate::core::paths::FrameworkPaths;
 use crate::daemon::DaemonState;
 use crate::daemon::action_events::ActionPublisher;
+use crate::daemon::architect_restart::ArchitectRestart;
 use crate::session_manager::{SessionManager, SessionRecord};
 use crate::supervisor::watchdog::DetachedSweep;
 use crate::supervisor::{SupervisorConfig, TickReport, resume_sweep};
@@ -55,6 +56,8 @@ pub struct AutoResumeLoop {
     notice_done: bool,
     /// The bus producer the notice is also published on (#10362).
     publisher: Option<Arc<ActionPublisher>>,
+    /// The Architect's restart after a server loss (#14511); set by [`spawn`].
+    architect: Option<ArchitectRestart>,
 }
 
 impl AutoResumeLoop {
@@ -73,7 +76,14 @@ impl AutoResumeLoop {
             sweep: DetachedSweep::new("auto-resume sweep"),
             notice_done: false,
             publisher: None,
+            architect: None,
         }
+    }
+
+    /// Also restart a lost Architect of `state` on each tick (#14511).
+    pub(crate) fn with_architect_restart(mut self, state: Arc<DaemonState>) -> Self {
+        self.architect = Some(ArchitectRestart::new(state));
+        self
     }
 
     /// Also publish the parked notice on the control bus through `publisher`.
@@ -87,8 +97,10 @@ impl AutoResumeLoop {
     /// Why: one atomic step that the timer loop and the tests both drive.
     /// What: resolves the console gate (#5208). When on, runs [`resume_sweep`]
     /// under `cfg.tick_timeout`; an abandoned sweep yields an empty report and
-    /// the next tick retries. Then [`Self::park_notice_once`].
+    /// the next tick retries. Then the Architect's own restart under the same
+    /// switch (#14511), and [`Self::park_notice_once`].
     /// Test: `the_daemon_loop_resumes_a_cold_start_fleet`,
+    /// `the_auto_resume_switch_decides_the_architect_restart_14511`,
     /// `a_relaunch_failure_on_the_daemon_path_is_recorded`,
     /// `the_console_toggle_enables_a_running_daemon_sweep`.
     pub async fn tick(&mut self) -> LoopTick {
@@ -107,6 +119,10 @@ impl AutoResumeLoop {
         } else {
             TickReport::default()
         };
+        // #14511: the sweep skips the Architect, which has its own launch path.
+        if let Some(architect) = &mut self.architect {
+            architect.tick(on).await;
+        }
         let park_notice = self.park_notice_once().await;
         LoopTick {
             report,
@@ -246,8 +262,9 @@ pub async fn spawn(state: &Arc<DaemonState>, cancel: CancellationToken) {
     let desired = auto_resume::desired_path(&FrameworkPaths::default());
     // #10362: the notice also goes to the bus producer attached at start.
     let publisher = state.action_events().publisher().cloned();
-    let driver =
-        AutoResumeLoop::new(mgr, SupervisorConfig::from_env(), desired).with_publisher(publisher);
+    let driver = AutoResumeLoop::new(mgr, SupervisorConfig::from_env(), desired)
+        .with_publisher(publisher)
+        .with_architect_restart(Arc::clone(state));
     tokio::spawn(driver.run_until(cancel));
 }
 

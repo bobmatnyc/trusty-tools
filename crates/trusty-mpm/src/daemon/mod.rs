@@ -76,6 +76,8 @@ mod doctor_content;
 mod doctor_content_requires;
 // #10973: declared here because `doctor.rs` is at the SLOC cap.
 mod doctor_savings_by;
+// #14511: the auto-resume loop relaunches an Architect whose server was lost.
+mod architect_restart;
 // #10356 (owner ruling D74): the daemon owns auto-resume.
 pub mod auto_resume_loop;
 pub mod error;

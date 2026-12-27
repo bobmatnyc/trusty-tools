@@ -159,8 +159,18 @@ pub(crate) async fn run(action: FleetAction) -> anyhow::Result<()> {
             Ok(())
         }
         // #12839: one path, shared with a plain `tm` that meets the stopped Architect.
-        FleetAction::Relaunch { dir, session } => {
-            relaunch::relaunch_printed(&home, dir.as_deref(), session.as_deref()).await
+        FleetAction::Relaunch {
+            dir,
+            session,
+            after_server_loss,
+        } => {
+            // #14511: the daemon's run starts an absent Architect or nothing.
+            let ops = if after_server_loss {
+                relaunch::AFTER_LOSS
+            } else {
+                relaunch::LIVE
+            };
+            relaunch::relaunch_printed(&home, dir.as_deref(), session.as_deref(), ops).await
         }
         // #8878 PR2a: re-bind a running Architect after presence.
         FleetAction::Bind => {

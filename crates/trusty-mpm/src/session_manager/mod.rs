@@ -105,6 +105,8 @@ pub mod architect;
 pub mod architect_floor;
 // #8942: `tm fleet init`'s registration of the Architect's sessions.
 pub mod architect_register;
+// #14511: which Architect a lost tmux server took, and the one restart attempt.
+pub(crate) mod architect_restart;
 // #9092: whether a launch spec names the supervisor session (the shim refuses it).
 pub mod architect_spawn;
 // #6194: `stop` / `stop_with_cause`, split out of `manager.rs` at its SLOC cap.

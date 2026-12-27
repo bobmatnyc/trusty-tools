@@ -1,0 +1,196 @@
+//! What the store knows about restarting a lost Architect (#14511).
+//!
+//! Why: the daemon's auto-resume
+//! switch can bring the Architect back after its tmux server is lost. The launch
+//! itself is `tm fleet relaunch` (`daemon::architect_restart`); ordinary
+//! resume still refuses a protected kind. This half decides which record is
+//! lost, tells a person's stop from a loss, and remembers the one attempt per
+//! lost server across a daemon restart.
+//! What: [`SessionManager::note_architect_stops`],
+//! [`SessionManager::lost_architect`], the attempt file
+//! ([`SessionManager::restart_attempt`]) and
+//! [`SessionManager::note_restart_failure`].
+//! Test: `tests/tm_fleet_architect_restart_14511.rs`.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
+use tracing::{info, warn};
+
+use super::manager::SessionManager;
+use super::record::{ManagedSessionState, SessionRecord, StopCause};
+use super::session_kind::SessionKind;
+use super::tmux_route::{default_server_identity, server_death};
+
+/// The attempt file's name in the manager's data directory.
+const ATTEMPT_FILE: &str = "architect-restart.json";
+
+/// The one automatic restart of the Architect on record (#14511).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct RestartAttempt {
+    /// The `<pid>:<start>` identity of the lost tmux server.
+    pub(crate) server: String,
+    /// Whether the attempt's outcome was recorded.
+    pub(crate) settled: bool,
+}
+
+/// A stopped Architect record whose tmux server is proven dead (#14511).
+#[derive(Debug, Clone)]
+pub(crate) struct LostArchitect {
+    pub(crate) record: SessionRecord,
+    /// The identity of the dead server.
+    pub(crate) server: String,
+}
+
+/// The server of a stopped Architect that nobody is known to have stopped.
+///
+/// What: `None` for every other record, for a deliberate stop, and for a
+/// record with no server identity, whose loss cannot be proven.
+fn stopped_on(record: &SessionRecord) -> Option<&str> {
+    let open = record.kind == SessionKind::Architect
+        && record.state == ManagedSessionState::Stopped
+        && matches!(record.stop_cause, None | Some(StopCause::Unexpected));
+    record.tmux_server.as_deref().filter(|_| open)
+}
+
+impl SessionManager {
+    /// Record a stop of the Architect as a person's while its server lives.
+    ///
+    /// Why: an exited `claude`, and a session killed while the daemon was
+    /// down, are stored as `Unexpected`. A later loss of that server would
+    /// then read as the reason the Architect is down.
+    /// What: a [`stopped_on`] record whose own server is the live default
+    /// server becomes [`StopCause::Deliberate`]. The live identity is read
+    /// from a session that server still holds, so a server on its way out
+    /// does not count. Runs whether the switch is on or off.
+    /// Test: `a_killed_architect_session_stays_down_after_a_server_loss_14511`,
+    /// `an_exited_architect_stays_down_after_a_server_loss_14511`.
+    pub(crate) async fn note_architect_stops(&self) {
+        for record in self.list().await {
+            let Some(own) = stopped_on(&record).filter(|s| server_death(Some(s)).is_err()) else {
+                continue;
+            };
+            let tmux = Arc::clone(&self.tmux);
+            let live = tokio::task::spawn_blocking(move || {
+                let names = tmux.list_sessions().ok()?.into_iter().collect();
+                default_server_identity(tmux.as_ref(), &names)
+            })
+            .await;
+            if !matches!(live, Ok(Some(live)) if live == own) {
+                continue;
+            }
+            let stop = |r: &mut SessionRecord| r.stop_cause = Some(StopCause::Deliberate);
+            if self.update_stopped(&record, own, stop).await {
+                info!(name = %record.tmux_name, "the Architect was stopped while its tmux server lives; no automatic restart (#14511)");
+            }
+        }
+    }
+
+    /// The Architect record to restart, when its server is proven dead.
+    ///
+    /// Test: `a_killed_tmux_server_brings_the_architect_and_poller_back_14511`.
+    pub(crate) async fn lost_architect(&self) -> Option<LostArchitect> {
+        self.list().await.into_iter().find_map(|record| {
+            let server = stopped_on(&record).filter(|s| server_death(Some(s)).is_ok())?;
+            let server = server.to_owned();
+            Some(LostArchitect { record, server })
+        })
+    }
+
+    fn attempt_path(&self) -> PathBuf {
+        self.data_dir().join(ATTEMPT_FILE)
+    }
+
+    /// The attempt on record; an unreadable file is `Err`, never "none".
+    ///
+    /// Test: `a_failed_architect_restart_is_not_repeated_after_a_daemon_restart_14511`,
+    /// `an_unreadable_attempt_file_is_an_error_14511`.
+    pub(crate) fn restart_attempt(&self) -> Result<Option<RestartAttempt>, String> {
+        let path = self.attempt_path();
+        let raw = match std::fs::read(&path) {
+            Ok(raw) => raw,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(format!("{}: {e}", path.display())),
+        };
+        serde_json::from_slice(&raw)
+            .map(Some)
+            .map_err(|e| format!("{}: {e}", path.display()))
+    }
+
+    /// Put the attempt for lost server `server` on record.
+    ///
+    /// Test: `an_unreadable_attempt_file_is_an_error_14511`.
+    pub(crate) fn record_restart_attempt(&self, server: &str, settled: bool) -> Result<(), String> {
+        let path = self.attempt_path();
+        let attempt = RestartAttempt {
+            server: server.to_owned(),
+            settled,
+        };
+        let bytes = serde_json::to_vec(&attempt).map_err(|e| e.to_string())?;
+        trusty_common::atomic_file::write_atomic(&path, &bytes)
+            .map_err(|e| format!("{}: {e}", path.display()))
+    }
+
+    /// Show on the record that its automatic restart failed, and why.
+    ///
+    /// What: `Errored` with the note in `task`, as `mark_errored` writes it,
+    /// which `tm session ls` lists and `tm fleet relaunch` still accepts.
+    /// Nothing is written when the record moved on, so an Architect a person
+    /// started meanwhile keeps its own state.
+    /// Test: `a_failed_architect_restart_keeps_the_conversation_14511`.
+    pub(crate) async fn note_restart_failure(&self, lost: &LostArchitect, why: &str) {
+        self.update_stopped(&lost.record, &lost.server, |r| {
+            r.state = ManagedSessionState::Errored;
+            r.task = format!("{} [error: {why}]", r.task);
+        })
+        .await;
+    }
+
+    /// Apply `change` to `record` if it is still stopped on `server`.
+    async fn update_stopped(
+        &self,
+        record: &SessionRecord,
+        server: &str,
+        change: impl FnOnce(&mut SessionRecord),
+    ) -> bool {
+        let mut store = self.store.write().await;
+        let written = match store.get(&record.id).await {
+            Ok(mut current) if stopped_on(&current) == Some(server) => {
+                change(&mut current);
+                store.upsert(current).await
+            }
+            Ok(_) => return false,
+            Err(e) => Err(e),
+        };
+        drop(store);
+        if let Err(e) = written {
+            warn!(name = %record.tmux_name, "the Architect's record was not updated: {e} (#14511)");
+            return false;
+        }
+        self.bump_residency_generation();
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::session_manager::FakeNoopTmuxDriver;
+
+    /// Fail-Open Check (#14511): an attempt file that does not read is an
+    /// error, so the caller starts nothing; a written one reads back.
+    #[tokio::test]
+    async fn an_unreadable_attempt_file_is_an_error_14511() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mgr = SessionManager::new(dir.path(), Arc::new(FakeNoopTmuxDriver))
+            .await
+            .expect("manager");
+        assert_eq!(mgr.restart_attempt(), Ok(None));
+        mgr.record_restart_attempt("7:9", false).expect("write");
+        let read = mgr.restart_attempt().expect("read").expect("an attempt");
+        assert_eq!((read.server.as_str(), read.settled), ("7:9", false));
+        std::fs::write(mgr.attempt_path(), "not json").expect("corrupt");
+        assert!(mgr.restart_attempt().is_err());
+    }
+}
