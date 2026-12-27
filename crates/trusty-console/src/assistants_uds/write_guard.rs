@@ -138,9 +138,15 @@ fn owner_rule(guard: &PlanWriteGuard, req: &Request) -> Result<(), Refused> {
 /// `config_access_tests::a_read_without_the_header_or_an_origin_is_refused`.
 fn is_page_read(req: &Request) -> bool {
     let mut values = req.headers().get_all(PAGE_READ_HEADER).iter();
-    values.next().is_some_and(|v| v == "1")
-        && values.next().is_none()
-        && req.extensions().get::<ServedOverHttps>().is_none()
+    values.next().is_some_and(|v| v == "1") && values.next().is_none() && is_direct(req)
+}
+
+/// Whether nothing stands between the client and this listener: neither the
+/// https serve front nor a [`PROXY_HEADERS`] header.
+/// Test: `config_access_tests::a_proxied_read_needs_an_origin`,
+/// `contacts_routes_tests::only_this_mac_reaches_the_contacts`.
+pub(super) fn is_direct(req: &Request) -> bool {
+    req.extensions().get::<ServedOverHttps>().is_none()
         && !PROXY_HEADERS.iter().any(|h| req.headers().contains_key(*h))
 }
 

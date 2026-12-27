@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use super::*;
 use crate::build::jsonl::read_journal;
 use crate::bundle::ops::{self, OpKind, OpPlan};
-use crate::bundle::paths::{append_line, confined_file};
+use crate::bundle::paths::{append_line, confined_file, io_err};
 use crate::format::hash::content_hash;
 use crate::state::revisions::REVISIONS_REL;
 
@@ -96,6 +96,33 @@ impl DocumentImport {
             }
         }
         Ok(Some(done))
+    }
+
+    /// The newest undo list whose name starts with `name`. #14462
+    ///
+    /// Why: a caller that lost the answer of a run must still find its name.
+    /// Test: `an_undo_brings_every_person_back`.
+    pub(in crate::import) fn last_run(&self, name: &str) -> Result<Option<String>, OkfError> {
+        if !self.root.exists() {
+            return Ok(None);
+        }
+        let folder = confined_file(&self.root, UNDO)?;
+        let failed = |e| io_err(&folder, e);
+        let all = match std::fs::read_dir(&folder) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            all => all.map_err(failed)?,
+        };
+        let mut newest = None;
+        for entry in all {
+            let entry = entry.map_err(failed)?;
+            let file = entry.file_name().to_string_lossy().into_owned();
+            let run = file.strip_suffix(".jsonl");
+            if let Some(run) = run.filter(|r| r.starts_with(name)) {
+                let at = entry.metadata().and_then(|m| m.modified());
+                newest = newest.max(Some((at.map_err(failed)?, run.to_string())));
+            }
+        }
+        Ok(newest.map(|(_, run)| run))
     }
 
     fn undo_one(&mut self, run: &str, line: UndoLine, done: &mut Undone) -> Result<(), OkfError> {
