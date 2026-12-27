@@ -51,9 +51,16 @@ test("the first png over the budget is refused CaptureTooLarge with no retake", 
   const f = await codeFixture();
   const {grant} = await connectGrant(f);
   withView(f);
+  // #12777: an image of exactly the limit is still returned.
+  f.png = "A".repeat(700000);
+  const fits = await f.command("page_screenshot", {grant, tab:7, document:"doc-7"});
+  assert.equal(fits.result.data.length, 700000);
+  f.cdp.length = 0;
   f.png = "A".repeat(700004);
   const big = await f.command("page_screenshot", {grant, tab:7, document:"doc-7"});
-  assert.deepEqual(big, {id:big.id, ok:false, error:"CaptureTooLarge", tab:7});
+  // #12777: the refusal names the size and the limit, both in base64 characters.
+  assert.deepEqual(big, {id:big.id, ok:false, error:"CaptureTooLarge", tab:7,
+    captured_base64_chars:700004, limit_base64_chars:700000});
   assert.equal(shots(f).length, 1);
   assert.equal(shots(f)[0].params.clip, undefined);
   assert.equal(f.cdp.at(-1).method, "detach");
@@ -131,6 +138,106 @@ test("coordinate input refuses a changed viewport or an outside point and types 
   assert.deepEqual(plain(f.cdp.find(c => c.method === "Input.insertText").params), {text:"hi"});
   const bad = await f.command("page_click_at", {grant, tab:7, document:"doc-7", x:5, y:5, metrics:{}, dialog:"dismiss"});
   assert.equal(bad.error, "InvalidRequest");
+});
+
+// #14448: tab 7's height is `heightAt(ms since the last attach)`; `shot` holds the height at each capture. A timer
+// fires only from `ask`, which steps the fake clock to the next one and answers the reply and the ms it took.
+const onClock = (f, heightAt) => {
+  withView(f);
+  f.clock.manual = true;
+  const tab = f.tabs.get(7), height = () => heightAt(attached === null ? 0 : f.clock.now - attached);
+  const {attach, sendCommand} = f.chrome.debugger, shot = [];
+  let attached = null;
+  f.chrome.debugger.attach = async d => { await attach(d); attached = f.clock.now; };
+  f.chrome.debugger.sendCommand = async (d, method, params) => {
+    if (method === "Page.captureScreenshot") shot.push(height());
+    return sendCommand(d, method, params);
+  };
+  Object.defineProperty(tab, "result", {configurable:true,
+    get:() => ({ok:true, region:null, metrics:{...M, css_height:height()}})});
+  const ask = async (op, fields) => {
+    let done = false;
+    const from = f.clock.now, reply = f.command(op, {tab:7, document:"doc-7", ...fields}).finally(() => { done = true; });
+    // Two rounds: `command` itself waits one after the reply, and no timer may fire in it.
+    const rest = async () => { await settle(); await settle(); };
+    for (await rest(); !done; await rest()) {
+      const [id, next] = [...f.timers].reduce((a, b) => b[1].at < a[1].at ? b : a);
+      f.timers.delete(id);
+      f.clock.now = Math.max(f.clock.now, next.at);
+      next.fn();
+    }
+    return {...await reply, ms:f.clock.now - from};
+  };
+  return {ask, shot, views:() => f.ran.filter(r => r.func === "pageView").length};
+};
+// The page heights measured on macOS while Chrome's debugging bar opens.
+const barOpens = ms => ms < 30 ? 412 : ms < 45 ? 400 : ms < 65 ? 385 : ms < 100 ? 372 : ms < 150 ? 362 : 356;
+
+test("a first screenshot waits for the page size to settle and its click is accepted", async () => {
+  const f = await codeFixture();
+  const {grant} = await connectGrant(f);
+  let open = false, resized = 0;
+  const {ask, shot} = onClock(f, ms => (open ? 356 : barOpens(ms)) - resized);
+  const first = await ask("page_screenshot", {grant});
+  assert.equal(first.ok, true, JSON.stringify(first));
+  // The metrics, the region and the picture all belong to the settled size.
+  assert.deepEqual([first.result.metrics.css_height, first.result.region.height, shot], [356, 356, [356]]);
+  assert.ok(first.ms <= 400, `${first.ms} ms`);
+  open = true; // the bar stays for a few seconds after the detach
+  const at = {grant, x:5, y:5, metrics:first.result.metrics, dialog:"dismiss"};
+  const click = await ask("page_click_at", at);
+  assert.deepEqual([click.ok, click.ms], [true, 0], JSON.stringify(click));
+  // A real size change is still refused, and no input is sent.
+  resized = 60;
+  f.cdp.length = 0;
+  const stale = await ask("page_click_at", at);
+  assert.deepEqual([stale.error, stale.stage], ["StaleCapture", "target"]);
+  assert.ok(stale.ms <= 800, `${stale.ms} ms`);
+  assert.ok(!f.cdp.some(c => c.method === "Input.dispatchMouseEvent"));
+});
+
+test("a page size that never settles is captured at the bound", async () => {
+  const f = await codeFixture();
+  const {grant} = await connectGrant(f);
+  const {ask, shot} = onClock(f, ms => 600 - Math.floor(ms / 25));
+  const moving = await ask("page_screenshot", {grant});
+  assert.equal(moving.ok, true, JSON.stringify(moving));
+  assert.equal(moving.ms, 800);
+  assert.equal(shot.length, 1);
+  // A read that stays unanswered does not hold the capture past the bound either.
+  const run = f.chrome.scripting.executeScript;
+  let reads = 0;
+  f.chrome.scripting.executeScript = async what =>
+    what.func?.name === "pageView" && ++reads > 1 ? new Promise(() => {}) : run(what);
+  const hung = await ask("page_screenshot", {grant});
+  assert.deepEqual([hung.ok, hung.ms, shot.length], [true, 800, 2], JSON.stringify(hung));
+});
+
+test("a stable page costs one short hold and a held attachment none", async () => {
+  const f = await codeFixture();
+  const {grant} = await connectGrant(f);
+  const {ask, views} = onClock(f, () => 600);
+  const own = await ask("page_screenshot", {grant});
+  assert.deepEqual([own.ok, own.ms], [true, 150], JSON.stringify(own));
+  const held = await f.command("page_emulate", {grant, tab:7, javascript:true, color_scheme:"dark", width:0, height:0});
+  assert.equal(held.ok, true, JSON.stringify(held));
+  const before = views(), metrics = own.result.metrics;
+  const shared = await ask("page_screenshot", {grant});
+  assert.deepEqual([shared.ok, shared.ms, views() - before], [true, 0, 1], JSON.stringify(shared));
+  const stale = await ask("page_click_at", {grant, x:5, y:5, metrics:{...metrics, css_height:500}, dialog:"dismiss"});
+  assert.deepEqual([stale.error, stale.ms, views() - before], ["StaleCapture", 0, 2], JSON.stringify(stale));
+});
+
+test("a click whose own attach shrinks the page waits before it compares", async () => {
+  const f = await codeFixture();
+  const {grant} = await connectGrant(f);
+  const {ask} = onClock(f, barOpens);
+  const metrics = {...M, css_height:356, zoom:1};
+  for (const [op, more] of [["page_click_at", {}], ["page_type_at", {text:"hi"}]]) {
+    const r = await ask(op, {grant, x:5, y:5, metrics, dialog:"dismiss", ...more});
+    assert.equal(r.ok, true, op + " " + JSON.stringify(r));
+    assert.ok(r.ms <= 400, `${op} ${r.ms} ms`);
+  }
 });
 
 // #12660: a hidden tab acks CDP input only at a frame; real Chromium in tests/extension/test_background_click.mjs.

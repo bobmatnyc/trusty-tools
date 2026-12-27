@@ -155,20 +155,21 @@ def load_transcript(run_dir: RunDir) -> dict[str, Any] | None:
     return json.loads(run_dir.transcript.read_text()) if run_dir.transcript.exists() else None
 
 
-def finalize(state: dict[str, Any], run_dir: RunDir, node: Node, pipe: RpcPipe | None) -> str:
+def finalize(state: dict[str, Any], run_dir: RunDir, node: Node, pipe: RpcPipe | None, patch_kept: bool = False) -> str:
     """Export the patch, test it in a separate step, write metrics.json.
 
     Idempotent: a run already finalized (and not continued since) writes
     nothing, so a second call leaves every file byte-identical. A run whose node
     cannot run its test is refused before anything is read or recorded.
+    #14187: a saved patch whose test step gave no exit code is tested again. `patch_kept`: `patch.diff` is this run's.
     """
-    if state.get("finalized_at") and run_dir.metrics.exists():
+    if state.get("finalized_at") and run_dir.metrics.exists() and not untested(state):
         return "already finalized; nothing written"
     if any(t.get("status") == "running" for t in state.get("tasks") or []):
         raise NodeError("a task is still running; `tc-run stop` it first")
     node.check_test()
     patch: bytes | None
-    if (state.get("stop") or {}).get("patch_saved") and run_dir.patch.exists():
+    if patch_kept or (state.get("stop") or {}).get("patch_saved") and run_dir.patch.exists():
         # #14140: the stop kept the patch before it removed the coding container.
         patch = run_dir.patch.read_bytes()
         state["patch"] = {"tree": (state.get("patch") or {}).get("tree"), "bytes": len(patch)}
@@ -190,6 +191,11 @@ def finalize(state: dict[str, Any], run_dir: RunDir, node: Node, pipe: RpcPipe |
     metrics.write(run_dir, state, run_dir.read_events(), transcript)
     exit_code = (state.get("test_run") or {}).get("exit_code")
     return f"patch {len(patch) if patch is not None else 'unknown'} bytes; test exit {metrics.fig(exit_code)}"
+
+
+def untested(state: dict[str, Any]) -> bool:
+    """A patch is saved, but its test step gave no exit code."""
+    return (state.get("patch") or {}).get("bytes") is not None and (state.get("test_run") or {}).get("exit_code") is None
 
 
 def teardown(state: dict[str, Any], run_dir: RunDir, node: Node) -> str:

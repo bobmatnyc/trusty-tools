@@ -506,3 +506,29 @@ async fn chat_owner_never_parses_from_the_wire_but_round_trips_in_the_log() {
         "{written}"
     );
 }
+
+/// #14459: a shortcut's result carries the shortcut's output, so no origin or
+/// flag puts its turn on the owner's channel.
+#[test]
+fn a_shortcut_result_is_never_an_owner_turn() {
+    use crate::ask::daemon::AskRequest;
+
+    for origin in ["cli", "mcp", "plan", "chat"] {
+        let line = json!({"protocol": 5, "question": "q", "kind": "shortcut_result",
+            "origin": origin, "owner_channel": true});
+        let request: AskRequest = serde_json::from_value(line).expect(origin);
+        assert_eq!(
+            request.channel_origin(),
+            Some(crate::ask::AskOrigin::Chat),
+            "{origin}"
+        );
+    }
+}
+
+/// #14459: a kind a daemon does not know is refused, never run as a plain ask.
+/// An older daemon refuses `shortcut_result` this way.
+#[test]
+fn an_unknown_kind_is_refused() {
+    let line = json!({"protocol": 2, "question": "q", "kind": "not_a_kind"});
+    assert!(serde_json::from_value::<crate::ask::daemon::AskRequest>(line).is_err());
+}

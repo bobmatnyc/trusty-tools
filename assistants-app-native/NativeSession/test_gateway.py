@@ -272,7 +272,9 @@ class SessionRequests(unittest.TestCase):
             proof.write_text("a" * 40)
             proof.chmod(0o600)
             self.server.mac_owner_file = proof
-            for path, body in ((turn + "answer", b'{"id":"pick","values":{"slot":"pm"}}'), (turn + "dismiss", b'{"id":"pick"}')):
+            # See #14459: a shortcut's result, at its largest, passes unchanged through the same rule.
+            result = '{"id":"run","values":{"result":"unknown","output":"%s"}}' % ("\U0001f9ea" * 4000)
+            for path, body in ((turn + "answer", b'{"id":"pick","values":{"slot":"pm"}}'), (turn + "answer", result.encode()), (turn + "dismiss", b'{"id":"pick"}')):
                 self.upstream.return_value.request.reset_mock()
                 self.upstream.return_value.getresponse.return_value.read1.side_effect = [b"{}", b""]
                 self.server.owner_admin = True
@@ -393,7 +395,7 @@ class SessionRequests(unittest.TestCase):
     def test_pairing_request_schema_rejects_unrecognized_options(self):
         for operation, body in [("status", b'{"cmd":"invite"}'), ("invite", b'{"origin":"https://wrong.invalid"}'),
                                 ("approve", b'{"id":"--help"}'), ("workspace", b'{}'), ("okg", b'{}'),
-                                ("okg", b'{"id":"' + b'1' * 64 + b'","enabled":1}'),
+                                ("okg", b'{"id":"' + b'1' * 64 + b'","assistant":"writer","enabled":1}'),
                                 ("workspace", b'{"id":"' + b'1' * 64 + b'","enabled":"false"}')]:
             with self.subTest(operation=operation), self.assertRaises(ValueError):
                 administer_device(operation, body)

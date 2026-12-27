@@ -65,7 +65,7 @@ import pending_action
 import thread_names
 import turn_files
 import viz
-from console_backend import BackendError, Cancelled, ConsoleBackend
+from console_backend import ASK_KIND_SHORTCUT, BackendError, Cancelled, ConsoleBackend
 from threads import ThreadError, reply_key
 
 KEEPALIVE_SECS = 5.0  # #13419 AC1: under half the 10 s longest gap a phone may see while an ask runs
@@ -235,8 +235,9 @@ def emit_live(handler: Any, assistant: Any, turn_id: str, backend: ConsoleBacken
     try:
         # #12617: the naming request rides on the question; no second model call.
         # #12453: the window's thread id rides as thread_key, so the console keeps one ask thread per window.
-        # #13525: a digest turn names its kind; an ordinary ask passes none, as before.
+        # #13525, #14459: a digest or a shortcut result names its kind; an ordinary ask passes none.
         kind = assistant.kind_of(turn_id)
+        forms = kind != ASK_KIND_SHORTCUT  # #14459: a result turn may ask for nothing
         extra = {"kind": kind} if kind is not None else {}
         tid = assistant.thread_of(turn_id)
         if tid and kind is None and (ratings := assistant.threads.ratings(tid)):
@@ -248,7 +249,7 @@ def emit_live(handler: Any, assistant: Any, turn_id: str, backend: ConsoleBacken
             if names:
                 extra["attachments"] = names
             reply = _ask_with_keepalive(out, period, lambda: backend.ask(
-                thread_names.ask_text(assistant.text_of(turn_id)), instance=assistant.id, key=turn_id,
+                thread_names.ask_text(assistant.text_of(turn_id), shortcuts=kind is None, forms=forms), instance=assistant.id, key=turn_id,
                 thread_key=assistant.thread_of(turn_id), thread=assistant.thread_of(turn_id), **extra, **step_args),
                 steps, show)
     except Cancelled:  # #12453 I7: the console connection was closed by the turn's cancel
@@ -273,7 +274,7 @@ def emit_live(handler: Any, assistant: Any, turn_id: str, backend: ConsoleBacken
         # #12453 Part F: a closing ta-request fence is recorded on the turn; the text is stored as is.
         renamed, lost = _try_store(assistant, turn_id, text, name, viz=found,
                                    reply_key=reply_key(assistant.text_of(turn_id), thread_names.split_name(reply)[0]),
-                                   **owner_requests.finished(text),
+                                   **owner_requests.finished(text, shortcuts=kind is None, forms=forms),  # #14459
                                    **work.record())  # before any reply byte
         if progress and not lost and assistant.thread_of(turn_id) is not None:
             out._send_event("progress", {"state": "saved"})
@@ -360,7 +361,9 @@ def emit_script(handler: Any, assistant: Any, turn_id: str) -> None:
             handler._send_event("viz", shown)
         stored = True
         reply = "".join(sent)  # #12453 Part F: only a turn that finished done can hold a request
-        _settle(handler, *_try_store(assistant, turn_id, reply, name, viz=shown, **owner_requests.finished(reply),
+        _settle(handler, *_try_store(assistant, turn_id, reply, name, viz=shown,
+                                     **owner_requests.finished(reply, shortcuts=assistant.kind_of(turn_id) is None,
+                                                              forms=assistant.kind_of(turn_id) != ASK_KIND_SHORTCUT),
                                      **work.record()))
         handler._send_event("done", {})
     finally:

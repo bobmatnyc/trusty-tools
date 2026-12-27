@@ -171,6 +171,7 @@ async fn spawn_managed(
         .send()
         .await?
         .error_for_status()?
+        .index_warning(crate::commands::managed_route::print_index_warning)
         .json()
         .await?;
     println!(

@@ -115,7 +115,7 @@ def root_name(server: Any, root_id: Optional[str]) -> Optional[str]:
 
 
 def start_turn(server: Any, assistant: Any, body: dict[str, Any], text: str, atts: list[dict[str, Any]],
-               answers: Optional[tuple[str, str, dict[str, Any]]] = None) -> dict[str, Any]:
+               answers: Optional[tuple] = None) -> dict[str, Any]:
     """Bind a new turn to its thread, making the thread when the page names none.
 
     Why: every turn lands in one persisted thread (#12617).

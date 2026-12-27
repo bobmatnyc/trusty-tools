@@ -4,8 +4,8 @@ Why: an operator drives one trusty-cloud session from the Mac with one
 command; every verb but `start` is a short process that reads the run dir
 or asks the run's agent over `ctl.sock`.
 What: `main(argv)` parses and dispatches. `start` writes `run.json`, spawns
-the detached agent (`tc-run _agent <run-dir>`, `python3 -I`), waits for the
-session id, and prints the run id. `finalize` and `teardown` go through the
+the detached agent (`tc-run _agent <run-dir>`, `python3 -I`), waits until the
+session is attached (exit 1 when the run fails before that), and prints the run id. `finalize` and `teardown` go through the
 agent while it lives and run in-process when it is gone. `cancel` is
 `session.cancel` only (the session takes a follow-up); `stop` ends the run
 (`stops.end_run`: cancel, keep the patch, remove every container, end the
@@ -38,80 +38,17 @@ import time
 from pathlib import Path
 from typing import Any
 
-from . import ctl, guard, metrics, ops, records
+from . import completion, ctl, guard, metrics, ops, records
+from .args import DEFAULT_SIGNER_PORT, MAX_DEADLINE_MIN, parser as _parser
 from .nodes import EvoNode, LINK_MODELS, NodeError, check_evo_start, make_node
 from .rundir import RunDir, new_run_id, now_iso, pid_alive, runs_root
 from .signers import last_start, other_signers
 
 TC_RUN = Path(__file__).resolve().parent.parent / "tc-run"
-DEFAULT_MODEL_ID = "us.amazon.ergo-1.0"
-DEFAULT_SIGNER_PORT = 8711
-MAX_DEADLINE_MIN = 30.0     # #14140: the signer's MAX_DEADLINE_MIN; no run outlives its signer
-DEFAULT_PM_MAX_TURNS = 1000  # #14192: high enough that the budget or the deadline ends a run first (tcode's own: 8)
 
 
 class UsageError(Exception):
     """A request the driver refuses before touching anything."""
-
-
-def _parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="tc-run", description="Drive one trusty-cloud session.")
-    sub = p.add_subparsers(dest="verb", required=True)
-    s = sub.add_parser("start", help="start a run; prints the run id")
-    s.add_argument("--node", choices=["evo", "aws", "local"], required=True)
-    s.add_argument("--repo", required=True, help="local git path or clone URL")
-    s.add_argument("--sha", required=True)
-    task = s.add_mutually_exclusive_group(required=True)
-    task.add_argument("--task")
-    task.add_argument("--task-file", help="read the task text from this file (no shell quoting)")
-    s.add_argument("--test", required=True, help="test command, run in a separate step")
-    s.add_argument("--model", choices=["mock", "live", "fake-upstream"], default="mock",
-                   help="model path; fake-upstream is a rehearsal through the signer to fake_bedrock.py")
-    s.add_argument("--model-id", default=DEFAULT_MODEL_ID, help="Bedrock model for PM and coder")
-    s.add_argument("--mock-mode", default="echo", help="TCODE_MOCK_LLM value for --model mock")
-    s.add_argument("--signer-url", help="the coder's signer endpoint for --model live (no credential here)")
-    s.add_argument("--signer-port", type=int, default=None,
-                   help="the signer's port on the Studio (ssh -R target); default: the port in the signer log's "
-                        "start line (start the signer with --port 0), else 8711")
-    s.add_argument("--signer-log", help="the signer's JSON log on the Studio; the driver stops the run on its stops")
-    s.add_argument("--fwd-image", help="forwarder sidecar image with python3 3.11+ (live on the node)")
-    s.add_argument("--fwd-idle-s", type=float, default=300.0,
-                   help="forwarder idle timeout in seconds: the client timeout of a silent call (default 300)")
-    s.add_argument("--region", default="us-east-1")
-    s.add_argument("--image", default=os.environ.get("TC_IMAGE"), help="coding image (or $TC_IMAGE)")
-    s.add_argument("--test-image", help="builder/test image; required for --node evo, not used by --node local")
-    s.add_argument("--cpus", help="container CPU limit, e.g. 2")
-    s.add_argument("--memory", help="container memory limit, e.g. 4g")
-    s.add_argument("--deadline-min", type=float, default=MAX_DEADLINE_MIN,
-                   help=f"enforced stop (default and most {MAX_DEADLINE_MIN:g})")
-    s.add_argument("--budget-usd", type=float, default=3.0)
-    s.add_argument("--pm-max-turns", type=int, default=DEFAULT_PM_MAX_TURNS,
-                   help=f"most model turns of the PM per task (default {DEFAULT_PM_MAX_TURNS}); tcode caps each "
-                        "delegated worker by itself")
-    s.add_argument("--wait-s", type=float, default=600.0, help="how long start waits for a session")
-    w = sub.add_parser("watch", help="print events by rising seq")
-    w.add_argument("run_id")
-    w.add_argument("--after-seq", type=int, default=-1)
-    w.add_argument("--follow", action="store_true", help="keep printing until the current task ends")
-    w.add_argument("--json", action="store_true", help="raw envelopes")
-    for verb, text in (("send", True), ("follow-up", True), ("cancel", False), ("stop", False),
-                       ("finalize", False), ("status", False), ("teardown", False)):
-        v = sub.add_parser(verb)
-        v.add_argument("run_id")
-        if text:
-            v.add_argument("text", nargs="?")
-            v.add_argument("--text-file", help="read the text from this file (no shell quoting)")
-        if verb == "send":
-            v.add_argument("--after-event", metavar="KIND[:TOOL]",
-                           help="send only once this event is in the run's events, e.g. tool_started:bash")
-            v.add_argument("--wait-s", type=float, default=300.0, help="how long --after-event waits")
-    c = sub.add_parser("cleanup", help="remove what carries the run label; record it")
-    which = c.add_mutually_exclusive_group(required=True)
-    which.add_argument("run_id", nargs="?")
-    which.add_argument("--all", action="store_true", help="every run's labelled containers and volumes on the node")
-    a = sub.add_parser("_agent", help=argparse.SUPPRESS)
-    a.add_argument("run_dir")
-    return p
 
 
 def read_text(text: str | None, path: str | None, what: str) -> str:
@@ -150,6 +87,8 @@ def new_state(args: argparse.Namespace, run_id: str) -> dict[str, Any]:
         raise UsageError("--fwd-idle-s must be above 0")
     if not 0 < args.deadline_min <= MAX_DEADLINE_MIN:          # #14140: every run, as the signer refuses
         raise UsageError(f"--deadline-min must be above 0 and at most {MAX_DEADLINE_MIN:g}")
+    if not 0 <= args.follow_up_wait_s <= completion.MAX_WAIT_S:
+        raise UsageError(f"--follow-up-wait-s must be at least 0 and at most {completion.MAX_WAIT_S:g}")
     if not 1 <= args.pm_max_turns < 2**32:                      # #14192: tcode reads a u32 and refuses 0
         raise UsageError("--pm-max-turns must be at least 1 and below 2^32")
     signer_port = args.signer_port or DEFAULT_SIGNER_PORT
@@ -171,7 +110,7 @@ def new_state(args: argparse.Namespace, run_id: str) -> dict[str, Any]:
         "signer_log": os.path.abspath(args.signer_log) if args.signer_log else None,
         "fwd_image": args.fwd_image, "fwd_idle_s": args.fwd_idle_s, "region": args.region, "cpus": args.cpus, "memory": args.memory,
         "deadline_s": int(args.deadline_min * 60), "budget_usd": args.budget_usd,
-        "pm_max_turns": args.pm_max_turns,
+        "pm_max_turns": args.pm_max_turns, "follow_up_wait_s": args.follow_up_wait_s,
         "container": f"tc-{run_id}", "session_id": None, "accepted": None,
         "times": {"started": now_iso(), "checkout_done": None, "ended": None},
         "tasks": [], "node_status": "provisioning", "node_error": None, "stats": {"samples": 0},
@@ -287,12 +226,14 @@ def cmd_start(args: argparse.Namespace) -> int:
         time.sleep(0.2)
         ended = agent.poll() is not None        # #14192: read before run.json, which then has its last word
         cur = rd.load()
-        if cur.get("session_id"):
+        stop = cur.get("stop")
+        if cur.get("boot_done") and cur.get("node_status") != "failed" and (stop or {}).get("by") in (None, "completion"):
             print(run_id)
             return 0
-        if ended or cur.get("node_status") == "failed":
+        if ended or stop or cur.get("node_status") == "failed":     # also when the session has started
             print(run_id)
-            why = "a verb ended it first" if (rd.path / records.NO_START).exists() else "the agent ended; see agent.log"
+            why = "a verb ended it first" if (rd.path / records.NO_START).exists() else \
+                f"stopped by {stop['by']}" if stop else "the agent ended; see agent.log"
             print(f"tc-run: start failed: {cur.get('node_error') or why}", file=sys.stderr)
             return 1
     print(run_id)
@@ -423,12 +364,26 @@ def cmd_finalize(args: argparse.Namespace) -> int:
     msg = ops.finalize(state, rd, make_node(state, rd), None)
     rd.save(state)
     print(msg)
+    if ops.untested(state):                                 # #14187: e.g. the node does not answer; a later try can
+        last = (rd.test_log.read_text(errors="replace").strip().splitlines() or ["test.log is empty"])[-1]
+        print(f"tc-run: the test step gave no exit code: {last}", file=sys.stderr)
+        return 1
     return 0
+
+
+def _patch_held(rd: RunDir) -> str | None:
+    """#14187: why a finished run does not end. From its agent, as run.json cannot be written on a full disk."""
+    try:
+        return ctl.request(rd.ctl_sock, "ping", timeout=5).get("patch_held") if rd.ctl_sock.exists() else None
+    except (OSError, ValueError):
+        return None                             # no agent
 
 
 def cmd_status(args: argparse.Namespace) -> int:
     rd = _existing(args.run_id)
+    lives = records.agent_lives(rd)             # before the load: an agent that is ending can still change the result
     state, _ = records.load(rd)
+    held = None if not lives or state.get("stop") or metrics.work_status(state) == "running" else _patch_held(rd)
     doc = metrics.build(state, rd.read_events(), ops.load_transcript(rd))
     print(f"run.work_status={doc['run']['work_status']}")
     print(f"records={metrics.records_state(state)}")
@@ -442,8 +397,14 @@ def cmd_status(args: argparse.Namespace) -> int:
     if state.get("stop"):
         print(f"stop.by={state['stop']['by']}")
         print(f"stop.reason={state['stop']['reason']}")
+        for error in state["stop"].get("errors") or []:
+            print(f"stop.error={error}")
     print(f"upstream={state.get('upstream') or 'unknown'}{' (rehearsal: never acceptance)' if doc['run']['accepted'] is False and state.get('upstream') == 'fake' else ''}")
-    print(f"cleanup={(state.get('cleanup') or {}).get('result') or 'unknown'}")
+    cleanup = (state.get("cleanup") or {}).get("result") or "unknown"
+    if held:
+        print(f"patch={held}")
+        cleanup = "not started (the patch is not saved)"
+    print(f"cleanup={'ending (the agent has not ended yet)' if lives and cleanup == 'clean' else cleanup}")
     return 0
 
 

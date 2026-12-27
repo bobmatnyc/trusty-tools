@@ -40,7 +40,9 @@ from typing import Any, Callable, Iterable, Optional
 CONSOLE_HOST = "127.0.0.1"
 CONSOLE_PORT = 17954
 INSTANCE = "uat"
-ASK_KIND_DIGEST = "digest"  # #13525: the one ask kind the console accepts; any other is 400 bad_kind
+ASK_KIND_DIGEST = "digest"  # #13525: the page may name it on a turn
+ASK_KIND_SHORTCUT = "shortcut_result"  # #14459: only this server names it (request_routes.py)
+ASK_KINDS = (ASK_KIND_DIGEST, ASK_KIND_SHORTCUT)  # the console accepts these two; any other is 400 bad_kind
 ASK_TIMEOUT = 180.0  # uat's own ask timeout is 120 s; the console adds a little
 TURNS_TIMEOUT = 10.0
 PLAN_TIMEOUT = 30.0  # #13112: the console's `ta plan add` runs under a 20 s limit
@@ -281,7 +283,7 @@ class ConsoleBackend:
         (``THREAD_KEY_RE``) raises ``BackendError`` before any request, never an ask on the instance thread.
         #13193: the reply's bool ``owner`` rides on the ``Answer``; anything else is ``None``.
         #13525: the reply's ``drafts`` list rides on the ``Answer`` unchanged; a non-list is dropped.
-        ``kind`` goes in the body as ``kind``; only ``ASK_KIND_DIGEST``, else ``BackendError`` before any request.
+        ``kind`` goes in the body as ``kind``; only one of ``ASK_KINDS``, else ``BackendError`` before any request.
         #14098: with ``on_activity`` the ask sends ``X-TA-Progress: 1`` and each step ``activity`` object of
         the console's ``application/x-ndjson`` answer goes to ``on_activity`` as it arrives; the final line's
         ``status`` and ``body`` are then read as the plain answer is. Without it the request is unchanged.
@@ -298,9 +300,9 @@ class ConsoleBackend:
             payload["thread_id"] = thread
         if reply_feedback and thread_key and kind is None:
             payload["reply_feedback"] = reply_feedback
-        if kind is not None:  # #13525: a digest turn; the console refuses any other kind
-            if kind != ASK_KIND_DIGEST:
-                raise BackendError(f"bad ask kind {kind!r}: only {ASK_KIND_DIGEST!r}")
+        if kind is not None:  # #13525, #14459: the console refuses any other kind
+            if kind not in ASK_KINDS:
+                raise BackendError(f"bad ask kind {kind!r}: only {', '.join(ASK_KINDS)}")
             payload["kind"] = kind
         if attachments:
             payload["attachments"] = attachments

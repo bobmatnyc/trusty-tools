@@ -1152,8 +1152,9 @@ async fn recycle_retires_the_old_sidecar_without_a_crash_cycle_13576() {
 
 /// A mock that answers its startup probe, then waits for a `quit` file and
 /// exits 0, leaving a background `sleep` holding its stdout so only
-/// `child.wait()` sees the exit. With a `hang` file it never answers, like
-/// `write_mock`; the hanging run's pid goes to `hang.pids`.
+/// `child.wait()` sees the exit, for as long as any wait below. With a `hang` file it never answers, like
+/// `write_mock`, and its pid goes to `hang.pids`; with a `serve` file it
+/// answers every request. Each run appends its pid to `spawns`.
 fn write_mock_quits_clean() -> (tempfile::TempDir, PathBuf) {
     let dir = tempfile::tempdir().expect("create tempdir");
     let path = dir.path().join("mock-embedderd-quits-clean.sh");
@@ -1162,13 +1163,21 @@ fn write_mock_quits_clean() -> (tempfile::TempDir, PathBuf) {
         &path,
         r#"#!/bin/sh
 here=$(dirname "$0")
+echo $$ >> "$here/spawns"
 [ -e "$here/hang" ] && { echo $$ >> "$here/hang.pids"; exec sleep 600; }
+answer() {
+  id=$(printf '%s' "$1" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  [ -n "$id" ] || id=1
+  printf '{"jsonrpc":"2.0","result":{"embeddings":[[0.1]]},"id":%s}\n' "$id"
+}
+if [ -e "$here/serve" ]; then
+  while IFS= read -r line; do answer "$line"; done
+  exit 0
+fi
 IFS= read -r line
-id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
-[ -n "$id" ] || id=1
-printf '{"jsonrpc":"2.0","result":{"embeddings":[[0.1]]},"id":%s}\n' "$id"
+answer "$line"
 while [ ! -e "$here/quit" ]; do sleep 0.05; done
-sleep 5 </dev/null 2>/dev/null &
+sleep 60 </dev/null 2>/dev/null &
 exit 0
 "#,
     )
@@ -1176,48 +1185,172 @@ exit 0
     (dir, path)
 }
 
-/// #13576 guard: an old sidecar that exits 0 while its recycle replacement is
-/// still starting ends supervision exactly as before #13576 — no respawn, no
-/// crash cycle, `terminated` and `has_given_up` both false. `max_restarts: 0`
-/// makes a counted crash visible: it would give up and set `terminated`.
-/// Passes on the pre-fix code; fails on a fix that counts this exit.
-#[tokio::test]
-async fn recycle_old_sidecar_clean_exit_mid_replacement_stops_as_before_13576() {
+/// The pids the mock in `dir` recorded in `file`, one per run.
+fn recorded_pids(dir: &tempfile::TempDir, file: &str) -> Vec<u32> {
+    std::fs::read_to_string(dir.path().join(file))
+        .unwrap_or_default()
+        .lines()
+        .map(|l| l.parse().expect("pid"))
+        .collect()
+}
+
+/// A supervised `write_mock_quits_clean` sidecar whose recycle replacement
+/// hangs on its startup probe (#13581).
+struct MidRecycle {
+    dir: tempfile::TempDir,
+    client_slot: Arc<RwLock<Arc<dyn EmbedderClient>>>,
+    pid_slot: Arc<AtomicU32>,
+    first_pid: u32,
+    terminated: Arc<std::sync::atomic::AtomicBool>,
+    handle: SupervisorHandle,
+}
+
+/// Start the sidecar, let a footprint recycle start a replacement that hangs,
+/// then clear `hang` so any later run can start.
+///
+/// The sampler reads over the ceiling only until that replacement exists. A
+/// recycle tick that is overdue when the old sidecar exits then finds nothing
+/// to recycle, so every later run is a counted restart at any machine load.
+async fn start_mid_recycle(max_restarts: u32, backoff_max_secs: u64) -> MidRecycle {
     let (dir, binary) = write_mock_quits_clean();
     let mut recycle = quiet_recycle();
     recycle.footprint_ceiling_mb = 100;
-    let (supervisor, _client_slot, pid_slot) =
-        EmbedderSupervisor::spawn_stdio(binary, config(recycle))
-            .await
-            .expect("spawn_stdio");
-    assert!(pid_slot.load(Ordering::Acquire) > 0);
+    let cfg = SupervisorConfig {
+        max_restarts,
+        backoff_max_secs,
+        // The hung replacement must outlast a slow test task.
+        startup_timeout_secs: 60,
+        ..config(recycle)
+    };
+    let (supervisor, client_slot, pid_slot) = EmbedderSupervisor::spawn_stdio(binary, cfg)
+        .await
+        .expect("spawn_stdio");
+    let first_pid = pid_slot.load(Ordering::Acquire);
+    assert!(first_pid > 0);
     std::fs::write(dir.path().join("hang"), b"").expect("write hang marker");
-    let stats = Arc::new(RecycleStats::new());
-    let supervisor = supervisor.with_recycle_hooks(hooks_reading(200, &stats));
+    let footprint_mb = Arc::new(AtomicU64::new(150));
+    let read = Arc::clone(&footprint_mb);
+    let (_now, clock) = manual_clock();
+    let supervisor = supervisor.with_recycle_hooks(RecycleHooks {
+        sampler: Arc::new(move |_| Some(read.load(Ordering::Acquire))),
+        clock,
+        stats: Arc::new(RecycleStats::new()),
+    });
     let terminated = supervisor.terminated_signal();
     let handle = supervisor.start_supervisor_task();
-
-    // The first judged check starts a replacement that hangs on its probe.
-    let pids = dir.path().join("hang.pids");
     assert!(
-        wait_until(5, || pids.exists()).await,
+        wait_until(60, || !recorded_pids(&dir, "hang.pids").is_empty()).await,
         "no recycle replacement was started"
     );
-    // A respawn after the old sidecar's exit would now succeed.
+    footprint_mb.store(50, Ordering::Release);
     std::fs::remove_file(dir.path().join("hang")).expect("remove hang marker");
-    std::fs::write(dir.path().join("quit"), b"").expect("write quit marker");
+    MidRecycle {
+        dir,
+        client_slot,
+        pid_slot,
+        first_pid,
+        terminated,
+        handle,
+    }
+}
 
+/// #13581: an old sidecar that exits 0 while its recycle replacement is still
+/// starting is a crash cycle: it is restarted after the crash back-off (2 s
+/// for the first failure), the new sidecar serves, and the abandoned
+/// replacement is not left running. Fails on the pre-fix code: supervision
+/// stopped, so the pid slot stayed 0.
+#[tokio::test]
+async fn recycle_old_sidecar_clean_exit_mid_replacement_restarts_13581() {
+    let run = start_mid_recycle(5, 60).await;
+    std::fs::write(run.dir.path().join("serve"), b"").expect("write serve marker");
+    // Timed from before the exit, so a late reading only lengthens it.
+    let before_exit = tokio::time::Instant::now();
+    std::fs::write(run.dir.path().join("quit"), b"").expect("write quit marker");
     assert!(
-        wait_until(5, || pid_slot.load(Ordering::Acquire) == 0).await,
-        "the old sidecar's clean exit was never observed"
+        wait_until(60, || {
+            let pid = run.pid_slot.load(Ordering::Acquire);
+            pid != 0 && pid != run.first_pid
+        })
+        .await,
+        "#13581: a clean exit after a recycle was never restarted"
     );
-    // Past the 2 s crash back-off a counted exit would have respawned after.
-    tokio::time::sleep(Duration::from_millis(3000)).await;
-    assert_eq!(pid_slot.load(Ordering::Acquire), 0, "no respawn");
     assert!(
-        !terminated.load(Ordering::Acquire),
-        "no crash-cycle give-up"
+        before_exit.elapsed() >= Duration::from_secs(2),
+        "the restart skipped the crash back-off: {:?}",
+        before_exit.elapsed()
     );
-    assert!(!handle.has_given_up(), "no crash-cycle give-up");
-    handle.shutdown().await;
+    let client = run.client_slot.read().await.clone();
+    let reply = client.embed_batch(vec!["back".into()]).await;
+    assert!(reply.is_ok(), "the restarted sidecar must serve: {reply:?}");
+    assert!(!run.handle.has_given_up(), "one clean exit gave up");
+    assert!(!run.terminated.load(Ordering::Acquire));
+    let abandoned = recorded_pids(&run.dir, "hang.pids");
+    assert!(
+        wait_until(60, || abandoned.iter().all(|&p| !process_alive(p))).await,
+        "an abandoned replacement is still running: {abandoned:?}"
+    );
+    run.handle.shutdown().await;
+}
+
+/// #13581: when the restarts after such an exit also exit 0, `max_restarts`
+/// bounds them, then `terminated` and `has_given_up` are set, nothing more is
+/// started and no child is left. Fails on the pre-fix code: neither signal was
+/// ever set.
+#[tokio::test]
+async fn recycle_old_sidecar_clean_exit_exhausts_restarts_and_sets_terminated_13581() {
+    let run = start_mid_recycle(1, 0).await;
+    std::fs::write(run.dir.path().join("quit"), b"").expect("write quit marker");
+    assert!(
+        wait_until(60, || run.terminated.load(Ordering::Acquire)).await,
+        "#13581: clean exits after a recycle never set terminated"
+    );
+    assert!(
+        run.handle.has_given_up(),
+        "has_given_up must match terminated"
+    );
+    assert_eq!(run.pid_slot.load(Ordering::Acquire), 0, "no live sidecar");
+    // The first run, the hung replacement, and `max_restarts: 1` restart.
+    let runs = recorded_pids(&run.dir, "spawns");
+    assert_eq!(
+        runs.len(),
+        3,
+        "restarts not bounded by max_restarts: {runs:?}"
+    );
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(
+        recorded_pids(&run.dir, "spawns"),
+        runs,
+        "ran on after give-up"
+    );
+    assert!(
+        wait_until(60, || runs.iter().all(|&p| !process_alive(p))).await,
+        "a child outlived the give-up: {runs:?}"
+    );
+}
+
+/// #13581 guard: a shutdown requested before the old sidecar's clean exit
+/// still ends supervision quietly. `max_restarts: 0` makes a counted exit
+/// visible: it would set `terminated`. Passes before and after the fix.
+#[tokio::test]
+async fn recycle_clean_exit_during_shutdown_neither_restarts_nor_terminates_13581() {
+    let run = start_mid_recycle(0, 0).await;
+    // Set the flag before the exit; the loop is still inside the recycle.
+    run.handle
+        .shutdown_tx
+        .send(true)
+        .expect("supervision loop is running");
+    std::fs::write(run.dir.path().join("quit"), b"").expect("write quit marker");
+    tokio::time::timeout(Duration::from_secs(60), run.handle.shutdown())
+        .await
+        .expect("shutdown never finished");
+    assert_eq!(run.pid_slot.load(Ordering::Acquire), 0, "no respawn");
+    assert!(
+        !run.terminated.load(Ordering::Acquire),
+        "a shutdown set terminated"
+    );
+    let runs = recorded_pids(&run.dir, "spawns");
+    assert!(
+        wait_until(60, || runs.iter().all(|&p| !process_alive(p))).await,
+        "a child outlived the shutdown: {runs:?}"
+    );
 }
