@@ -8,6 +8,8 @@
 
 // #12945: the read-only `about_me` tool and the display-only client surface.
 mod about_me_tests;
+// #14492: messages to the Architect on the owner's request.
+mod architect_messages_tests;
 // #12841: no unbacked creation claim, no source file as an artifact.
 mod artifact_claims_tests;
 // #12453 M48: timing spans for cold-start measurement.

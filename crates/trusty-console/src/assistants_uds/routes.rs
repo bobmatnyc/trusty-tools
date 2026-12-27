@@ -20,6 +20,7 @@ use serde::Deserialize;
 use serde_json::json;
 use tracing::warn;
 
+use super::architect_answers::read_answers;
 use super::scheduled::{merge, read_scheduled};
 use super::turns::{read_tail, turn_log_path};
 use super::{InstanceId, assistants_root, list_instances};
@@ -141,6 +142,8 @@ pub async fn list_handler(State(state): State<AppState>) -> Response {
 /// INSIDE that window, and `truncated` is `true` when older lines were not
 /// read. A log path that is not a regular file (directory, FIFO, device, even
 /// through a symlink) is a `500` whose body names no path; the warning log does.
+/// #14492: the Architect's answers are merged in the same way, with
+/// `origin: "architect"` and the `thread_key` of the chat that asked.
 /// `limit` defaults to [`DEFAULT_TURN_LIMIT`], is clamped to
 /// [`MAX_TURN_LIMIT`], and a non-integer or `0` is `400`.
 /// Test: `turns_returns_the_last_n_oldest_first`, `turns_on_a_missing_log_is_empty`,
@@ -150,7 +153,8 @@ pub async fn list_handler(State(state): State<AppState>) -> Response {
 /// `turns_serves_asked_at_and_reads_a_line_without_it`,
 /// `turns_serves_finished_scheduled_turns_with_origin`,
 /// `turns_keeps_only_the_newest_limit_scheduled_turns`,
-/// `turns_skips_and_counts_a_malformed_thread_file`
+/// `turns_skips_and_counts_a_malformed_thread_file`,
+/// `turns_serves_an_answer_of_the_architect_with_its_chat`
 /// (`tests/assistants_routes.rs`).
 pub async fn turns_handler(
     State(state): State<AppState>,
@@ -187,7 +191,9 @@ pub async fn turns_handler(
             )
         })?;
         // #13112: finished scheduled runs, from their thread files.
-        Ok(merge(tail, read_scheduled(&home, limit), limit))
+        let turns = merge(tail, read_scheduled(&home, limit), limit);
+        // #14492: and the Architect's answers, each with its chat's key.
+        Ok(merge(turns, read_answers(&home, limit), limit))
     })
     .await;
     let tail = match read {

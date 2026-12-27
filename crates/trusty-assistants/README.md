@@ -232,6 +232,37 @@ ta handoff izzie --to tc -- "add a --dry-run flag to the export script"
 
 An assistant can also propose a handoff to the Architect (`propose_handoff` target `architect`, no `project_dir` needed); `ta approve <instance> <key> --yes` sends it once with the assistant id, thread, channel and the instance's `[architect] authority` (only `advisory`, the default, is accepted; any other value is refused when `config.toml` loads).
 
+#### Messages to the Architect
+
+One assistant can also send the Architect a plain message, without `ta approve`,
+when the owner asks for it in the chat ("Ask the Architect whether …"). It is off
+in every home until that home's `config.toml` says so:
+
+```toml
+[architect]
+messages = true
+```
+
+`ARCHITECT_PROJECT_DIR` must name the Architect's checkout for the assistant's
+launchd job and for `ta plan run`. Without it nothing is sent, and the chat says why.
+
+- `message_architect` exists only in a turn the owner started whose own words ask
+  for a message to the Architect: the first line of the question, up to the first
+  colon or quote mark. When the owner names the Architect and the tool stays shut,
+  the reply says how to ask ("Ask the Architect …"). It sends at most one message per turn, of at most
+  2000 characters. The code writes `Task: <id>` or `Task: new` as the first line, and
+  adds the exact text and its id under the reply, or that nothing was sent. A
+  repeated turn does not send again, and says that the message went earlier.
+- `architect_requests` lists that home's own messages with their state: waiting,
+  answered, closed, not sent, may have been sent, or not known. It names every file
+  it could not read, and any broken lines it skipped. Only a task that the message
+  itself named can make it closed. An answer stays in this list when its chat is deleted.
+
+The messages are recorded in the home's `stores/architect-requests.jsonl`. `ta plan
+run` looks for answers on every tick and posts each one once into the chat that
+asked, as the Architect's text; no model runs for it. It reads only what is new in
+the Architect's reply file, and all of it again when that file was cut or replaced.
+
 To refuse a proposal instead, run `ta decline <instance> <key>`, or reply
 `decline <key>` or `cancel <key>` in the owner's chat. The decline is
 recorded in the instance's approvals ledger, so it holds across a restart.

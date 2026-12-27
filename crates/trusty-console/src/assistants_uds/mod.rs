@@ -37,6 +37,8 @@ pub mod ask_progress;
 pub mod ask_route;
 // #12800: the routine checks and their failures, from the plan store.
 pub(crate) mod check_runs;
+// #14492: the Architect's answers, as turns of the chat they belong to.
+pub mod architect_answers;
 // #14063: the configuration routes the native app calls, run through `ta settings`.
 pub mod config_routes;
 // #14462: the routes of the "Sync contacts" button, run through `ta okg`.

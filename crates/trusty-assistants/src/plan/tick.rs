@@ -39,6 +39,7 @@ use super::store::{
 use crate::ask::{Origin, ThreadRef, ThreadStore};
 use crate::assistants::AssistantHome;
 use crate::channels::accounts::ConfigAccountBinding;
+use crate::handoff::architect_answers::post_live;
 use crate::handoff::notify::{FinishPoster, NotifyPass, TcFinishReader, notify_home};
 
 /// How long a fired, unsettled slot is taken to be in flight before a tick
@@ -142,7 +143,12 @@ impl Poster for DaemonPoster {
     }
 
     async fn notify_finished(&self, home: &AssistantHome) -> NotifyPass {
-        notify_home(home, &self.finish, self).await
+        let mut pass = notify_home(home, &self.finish, self).await;
+        // #14492: the Architect's new answers; no model runs for them.
+        let answers = post_live(home).await;
+        pass.posted.extend(answers.posted);
+        pass.errors.extend(answers.errors);
+        pass
     }
 
     fn checks(&self) -> Option<&dyn CheckPorts> {
