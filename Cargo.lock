@@ -11574,6 +11574,7 @@ dependencies = [
  "chrono-tz",
  "clap",
  "dirs 5.0.1",
+ "encoding_rs",
  "fastembed",
  "flate2",
  "fs4 1.1.0",

@@ -4,6 +4,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use chrono::TimeZone;
+use serde_yaml::Value;
 
 use super::entry::strings;
 use super::*;
@@ -518,6 +519,79 @@ fn an_address_in_another_kind_of_person_entry_gets_no_second_one() {
     let c = place.concept("people/bo");
     assert_eq!(c.get("source_item_id"), Some(&text("july:people/bo")));
     assert!(c.body.ends_with("\n\nText.\n"));
+}
+
+#[test]
+fn a_role_mailbox_and_an_unknown_name_are_marked() {
+    let place = Place::new();
+    let (info, person) = ("info@example.com", "person@example.com");
+    let to = [
+        ("", info),
+        ("", person),
+        ("Sample Support", "support@example.com"),
+    ];
+    let mut all = vec![vec![mail("a1", 6, 2, &to, "One.")]];
+    assert_eq!(place.run(&all).people, tally(3, 0, 0));
+    let kind = |start: &str| {
+        let c = place.concept(&place.person(start));
+        let of = |key| c.get(key).and_then(Value::as_str).map(String::from);
+        (of("type").unwrap(), of("name_status"))
+    };
+    let unknown = Some("unknown".to_string());
+    assert_eq!(kind("people/info-"), ("Mailbox".into(), unknown.clone()));
+    assert_eq!(kind("people/person-"), ("Person".into(), unknown));
+    assert_eq!(kind("people/sample-support-"), ("Mailbox".into(), None));
+    let before = place.files();
+    place.run(&all);
+    assert_eq!(place.files(), before);
+
+    // A name comes: the mark goes. A personal one makes the mailbox a person.
+    let to = [("Sample O'Neil", info), ("Sample Person", person)];
+    all.push(vec![mail("b1", 7, 2, &to, "Two.")]);
+    assert_eq!(place.run(&all).people, tally(0, 2, 1));
+    assert_eq!(kind("people/info-"), ("Person".into(), None));
+    assert_eq!(kind("people/person-"), ("Person".into(), None));
+    let before = place.files();
+    place.run(&all);
+    assert_eq!(place.files(), before);
+}
+
+/// The trees as they are before the repair: an entry whose address has a
+/// quote in front, alone or beside the one with the address itself.
+#[test]
+fn an_entry_with_a_quoted_address_gets_no_second_one() {
+    let (bare, quoted) = ("person@example.com", "'person@example.com");
+    let id = |a: &str| format!("people/person-example-com-{}", &sha(a)[..8]);
+    let entry = |a: &str| {
+        let line = "Mails sent to this address: 1, from 2026-06-02 to 2026-06-02.";
+        scripted_person("sent-mail-2026-07", a, a, "2026-06-02", line)
+    };
+    for (held, want) in [(vec![quoted], quoted), (vec![quoted, bare], bare)] {
+        let place = Place::new();
+        let mut list = Takeover::new();
+        for a in &held {
+            place.put(&id(a), &entry(a));
+            list.insert(id(a), BTreeSet::from([sha(&entry(a))]));
+        }
+        let before = place.entries();
+        place.try_run(&[], &list, false).unwrap();
+        assert_eq!(place.entries(), before, "valid as they are");
+        let to = [("Sample Person", bare)];
+        let all = [vec![mail("a1", 8, 2, &to, "One.")]];
+        let counts = place.run(&all);
+        assert_eq!(counts.people, tally(0, 1, 0));
+        let c = place.concept(&id(want));
+        assert_eq!(c.get("title"), Some(&text("Sample Person")));
+        assert_eq!(strings(&c, "addresses"), BTreeSet::from([want.to_string()]));
+        let people = place.entries().into_keys();
+        assert_eq!(
+            people.filter(|p| p.contains("/people/")).count(),
+            held.len()
+        );
+        let before = place.files();
+        place.run(&all);
+        assert_eq!(place.files(), before);
+    }
 }
 
 #[test]

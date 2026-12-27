@@ -550,6 +550,70 @@ async fn any_hash_of_any_takeover_list_counts() {
     }
 }
 
+/// The list the repair of #14461 writes: a changed file with its new hash, a
+/// merged one with its last hash and `removed`.
+#[tokio::test]
+async fn a_repaired_entry_is_updated_and_a_merged_one_does_not_come_back() {
+    let root = Root::new();
+    let kept = person("person-example-com", "person@example.com");
+    let gone = person("person-example-com", "'person@example.com");
+    let text = format!(
+        "---\ntype: \"Person\"\ntitle: \"person@example.com\"\naliases:\n  \
+         - \"'person@example.com\"\naddresses:\n  - \"person@example.com\"\n\
+         source_id: \"sent-mail-2026-07\"\nsource_kind: \"gmail\"\n\
+         source_item_id: \"to:person@example.com\"\nsource_timestamp: \"2026-02-01\"\n\
+         trust: \"untrusted-external\"\nmerged_from:\n  - \"{gone}\"\n\
+         name_status: \"unknown\"\n---\n\n\
+         Mails sent to this address: 0, from 2026-02-01 to 2026-02-01.\n\nA fact.\n"
+    );
+    let path = root.path().join(format!("one/okg/{kept}.md"));
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, &text).unwrap();
+    let row = |id: &str, text: &str, removed: bool| {
+        let sha = sha256(text);
+        format!(
+            "{{\"assistant\": \"one\", \"id\": \"{id}\", \"sha256\": \"{sha}\", \
+             \"before\": \"{sha}\", \"removed\": {removed}}}\n"
+        )
+    };
+    let list = root.path().join("names.jsonl");
+    std::fs::write(&list, row(&kept, &text, false) + &row(&gone, "old", true)).unwrap();
+    let mut taken = args("one");
+    taken.takeover.push(list);
+    let sent = vec![
+        mail("a1", day(3, 1), "'person@example.com", "One."),
+        mail(
+            "b1",
+            day(4, 1),
+            "=?utf-8?Q?S=C3=A4mple_Person?= <'person@example.com'>",
+            "Two.",
+        ),
+    ];
+    let report = root
+        .run_with(&Fake::new(sent.clone()), &taken)
+        .await
+        .unwrap();
+    let people = &report.counts.people;
+    assert_eq!((people.new, people.changed), (0, 1));
+    assert!(people.left.is_empty(), "{:?}", people.left);
+    let entries = std::fs::read_dir(root.path().join("one/okg/people")).unwrap();
+    assert_eq!(entries.count(), 1);
+    let now = root.okg(&format!("{kept}.md"));
+    assert!(now.contains("title: S\u{e4}mple Person\n"), "{now}");
+    assert!(now.contains("address: 2, from 2026-03-01 to 2026-04-01.\n\nA fact.\n"));
+    assert!(now.contains(&gone) && !now.contains("name_status"), "{now}");
+    for id in ["mail/2026-03/a1.md", "mail/2026-04/b1.md"] {
+        assert!(root.okg(id).contains(&format!("[[{kept}]]")));
+    }
+    // A second run writes nothing, with the list or without it.
+    let before = root.files();
+    let fake = Fake::new(sent);
+    root.run_with(&fake, &taken).await.unwrap();
+    root.run(&fake).await.unwrap();
+    assert_eq!(fake.calls("message"), 0);
+    assert_eq!(root.files(), before);
+}
+
 #[tokio::test]
 async fn a_link_in_the_path_is_refused_before_any_call() {
     use std::os::unix::fs::symlink;
