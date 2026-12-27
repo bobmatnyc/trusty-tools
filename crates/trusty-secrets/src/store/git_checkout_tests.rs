@@ -108,8 +108,8 @@ fn a_tracked_directory_with_git_file_names_is_not_a_checkout() {
     assert_eq!(vaults, ["undetermined"; 2], "{dirs:?}");
     for dir in &dirs {
         assert_eq!(checkout_root(dir), None);
-        assert_eq!(origin_remote_url(dir), None);
-        assert_eq!(local_secrets_repo(dir), None);
+        assert!(origin_remote_url(dir).is_err());
+        assert!(local_secrets_repo(dir).is_err());
     }
     assert_project(&clone, &clone, "trusty/acme/web");
     assert_project(&clone.join("data"), &clone, "trusty/acme/web");

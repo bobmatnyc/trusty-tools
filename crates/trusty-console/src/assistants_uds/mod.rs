@@ -33,6 +33,8 @@ mod ask_body;
 // #14098: the opt-in live step stream of the ask route.
 pub mod ask_progress;
 pub mod ask_route;
+// #12800: the routine checks and their failures, from the plan store.
+pub(crate) mod check_runs;
 // #14063: the configuration routes the native app calls, run through `ta settings`.
 pub mod config_routes;
 // #12453: `GET /api/console/assistants/{id}/handoffs`.

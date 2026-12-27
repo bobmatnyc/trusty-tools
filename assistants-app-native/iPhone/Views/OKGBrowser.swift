@@ -176,6 +176,34 @@ enum OKGStep: Hashable {
     }
 }
 
+/// Which assistants the Mac allows this device, or why that is not known (#14438).
+/// Test: `PhoneOKGTests`.
+@MainActor @Observable final class OKGAllowed {
+    enum Notice: Equatable { case checking, chooseAnother, problem(OKGProblem) }
+
+    /// `nil` until the Mac told.
+    private(set) var state: Result<[String], OKGProblem>?
+    var names: [String] { (try? state?.get()) ?? [] }
+
+    func check(_ api: ChatAPI, _ assistants: [String]) async {
+        state = nil
+        do { state = .success(try await api.allowedOKG(assistants)) }
+        catch { if !Task.isCancelled { state = .failure(OKGProblem(error)) } }
+    }
+
+    /// What the page says beside the reads of `assistant`; one that is off says so by its own reads.
+    func notice(_ assistant: String, of assistants: [String]) -> Notice? {
+        let offered = ChatAPI.offersOKG(assistant)
+        switch state {
+        case nil: return offered ? nil : .checking
+        case .failure(let problem): return .problem(problem)
+        case .success(let names):
+            guard !offered else { return nil }
+            return names.isEmpty && assistants.contains(where: ChatAPI.offersOKG) ? .problem(.off) : .chooseAnother
+        }
+    }
+}
+
 /// The knowledge of one assistant as far as it was opened (#14391).
 ///
 /// Why: it can hold text from the owner's messages, so it is only in memory and ends with the page, the session and the assistant.
@@ -188,7 +216,7 @@ enum OKGStep: Hashable {
     let suggestions = OKGList<OKGEntry>()
     let results = OKGList<OKGHit>()
     private(set) var ended = false
-    @ObservationIgnored private let api: ChatAPI
+    @ObservationIgnored let api: ChatAPI
     @ObservationIgnored private let session: ChatStore?
 
     var query = "" { didSet { if query != oldValue { typed() } } }
