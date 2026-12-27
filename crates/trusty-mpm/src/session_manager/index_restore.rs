@@ -12,7 +12,9 @@
 //! an open clears the park and loads the index without a reindex, which an
 //! `search.project.unpark` would queue. An open the daemon does not confirm is
 //! [`RestoreState::Failed`]. The session starts in every case, and
-//! [`SessionManager::index_warning`] carries the reason to the caller.
+//! [`SessionManager::index_warning`] carries the reason to the caller. A park for
+//! another reason stays, and the session's own index is asked for its state, so
+//! that park, a missing index and a slow one reach the caller the same way.
 //! Test: `index_restore_tests.rs`.
 
 use std::path::{Path, PathBuf};
@@ -33,6 +35,10 @@ pub(crate) const METHOD_MAP: &str = "search.project.map";
 pub(crate) const METHOD_OPEN: &str = search_rpc::METHOD_PROJECT_OPEN;
 /// The park reason decommission writes; the only one this module undoes.
 pub(crate) const REASON_DECOMMISSIONED: &str = "decommissioned";
+
+/// How long a start waits for the state of its own index (#14528). The launch
+/// opened it before or opens it again, so a longer wait only delays the answer.
+const OWN_INDEX_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// Sessions whose warning is kept; past it the older ones are dropped (#14185).
 const MAX_WARNINGS: usize = 256;
@@ -106,6 +112,7 @@ impl RestoreTarget {
 ///
 /// Why: as [`super::index_shutdown::IndexShutdown`] — a private constructor
 /// so a test process never unparks the operator's live index (#4743).
+#[derive(Clone)]
 pub struct IndexRestore {
     search: Option<PathBuf>,
 }
@@ -202,6 +209,38 @@ impl IndexRestore {
             return RestoreState::NotRefreshed { ids, warning };
         }
         RestoreState::Unparked { ids }
+    }
+
+    /// What is wrong with the index of a session that works in `dir`, or `None`
+    /// when it is ready or the session has none (#14528).
+    ///
+    /// Why: the launch opens that index too, but a daemon-started launch wrote
+    /// the problem to the daemon log only. An operator's park is one of them.
+    /// What: one `search.project.open`, which reindexes nothing and leaves such
+    /// a park, bounded by [`OWN_INDEX_WAIT`].
+    /// Test: `a_spawn_answers_the_problem_of_its_own_index_14528`.
+    async fn own_index_problem(&self, dir: &Path) -> Option<String> {
+        let root = crate::core::session_launch::session_search_root(dir)?;
+        let unavailable = |why: String| {
+            format!(
+                "the search index of {} is unavailable: {why}",
+                root.display()
+            )
+        };
+        let asked = async {
+            match listening(self.search.as_deref()).await {
+                Ok(Some(socket)) => open_project_index_at(socket, &root).await.problem(),
+                Ok(None) => Some(unavailable("trusty-search is not running".to_string())),
+                Err(e) => Some(unavailable(e)),
+            }
+        };
+        match tokio::time::timeout(OWN_INDEX_WAIT, asked).await {
+            Ok(problem) => problem,
+            Err(_) => Some(unavailable(format!(
+                "trusty-search did not answer within {} s",
+                OWN_INDEX_WAIT.as_secs()
+            ))),
+        }
     }
 }
 
@@ -305,8 +344,10 @@ impl SessionManager {
     /// The one post-start restore `spawn_managed` and `resume_managed` call
     /// (#10989 F3): [`restore_for_session`] with this manager's capability.
     ///
-    /// #14185: a warning is kept for [`Self::index_warning`] and logged.
-    /// Test: `a_resume_after_a_decommission_unparks_the_index`.
+    /// #14185: a warning is kept for [`Self::index_warning`] and logged. #14528:
+    /// when the restore has none, it is the problem of the session's own index.
+    /// Test: `a_resume_after_a_decommission_unparks_the_index`,
+    /// `a_spawn_answers_the_problem_of_its_own_index_14528`.
     pub(crate) async fn restore_parked_index(
         &self,
         registry: &ProjectRegistry,
@@ -318,17 +359,30 @@ impl SessionManager {
             Some(socket) => Ok(IndexRestore::at(Some(socket.clone()))),
             None => cap,
         };
+        let own = cap.as_ref().ok().cloned();
         let restored = restore_for_session(registry, record, cap).await;
+        let mut warning = restored.as_ref().ok().and_then(RestoreState::warning);
+        if warning.is_none()
+            && let Some(own) = own
+        {
+            let dir = record.workspace_path.as_ref().unwrap_or(&record.cwd);
+            warning = own.own_index_problem(dir).await;
+        }
+        self.note_index_warning(&record.id, warning);
+        restored
+    }
+
+    /// Keep and log `warning` for session `id`, or drop the one it had (#14185).
+    pub(crate) fn note_index_warning(&self, id: &ManagedSessionId, warning: Option<String>) {
         let mut warnings = lock(&self.index_warnings);
-        warnings.remove(&record.id);
-        if let Some(warning) = restored.as_ref().ok().and_then(RestoreState::warning) {
+        warnings.remove(id);
+        if let Some(warning) = warning {
             if warnings.len() >= MAX_WARNINGS {
                 warnings.clear();
             }
-            tracing::warn!(id = %record.id, "search index not ready (#14185): {warning}");
-            warnings.insert(record.id, warning);
+            tracing::warn!(id = %id, "search index not ready (#14185): {warning}");
+            warnings.insert(*id, warning);
         }
-        restored
     }
 
     /// Why the last restore for session `id` left its index not ready, for the

@@ -271,7 +271,7 @@ pub(crate) use settings::merge_settings_key;
 /// What: re-exports [`search_index::open_session_index`] and
 /// [`settings::resolve_palace_slug`] — plain re-exports, no logic of their own.
 /// Test: `tests_search_index.rs` and `resolve_palace_slug_*` in `tests.rs`.
-pub(crate) use search_index::open_session_index;
+pub(crate) use search_index::{open_session_index, session_search_root};
 pub(crate) use settings::resolve_palace_slug;
 
 /// Re-export of the resume-time worktree/upstream sync primitives (issue

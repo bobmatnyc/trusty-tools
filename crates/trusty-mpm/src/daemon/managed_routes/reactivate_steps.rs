@@ -41,14 +41,14 @@ struct Attempt {
 /// drop the route meanwhile. A dropped future would stop between the mark and
 /// the rollback, leaving an `Active` record no client execs into.
 /// What: a `tokio::spawn`ed task runs [`reactivate_project_and_index`] under
-/// `budget` and [`roll_back`]s on its failure or timeout. #12019: the steps
+/// `budget` and [`roll_back`]s on its failure. #12019: the steps
 /// race the answer channel closing; when the route is dropped the steps are
 /// dropped and the record is rolled back at once, before the runtime reaper
 /// can record a death. A success whose answer finds the route gone is rolled
 /// back too, since no client will exec.
 /// Test: `a_client_that_gives_up_on_a_slow_unpark_never_leaves_the_record_active`,
 /// `an_abandoned_reactivate_rolls_back_with_tracing_off`,
-/// `an_unpark_slower_than_the_daemon_budget_fails_and_rolls_back`,
+/// `a_project_step_slower_than_the_daemon_budget_fails_and_rolls_back`,
 /// `an_early_socket_hangup_rolls_back_before_the_unpark_ends_12019`.
 pub(super) fn detach(
     state: Arc<DaemonState>,
@@ -66,7 +66,7 @@ pub(super) fn detach(
     let task = attempt.clone();
     tokio::spawn(async move {
         let record = &task.marked;
-        let work = tokio::time::timeout(budget, reactivate_project_and_index(&state, &task));
+        let work = reactivate_project_and_index(&state, &task, budget);
         let steps = tokio::select! {
             steps = work => steps,
             () = tx.closed() => {
@@ -76,15 +76,6 @@ pub(super) fn detach(
                 return;
             }
         };
-        let steps = steps.unwrap_or_else(|_| {
-            Err(format!(
-                "session {} ({}): its project and search index did not come back within \
-                 {}s (#12012)",
-                record.id,
-                record.tmux_name,
-                budget.as_secs_f32()
-            ))
-        });
         let outcome = match steps {
             Ok(()) => RouteOutcome::ok(&record_to_summary(record))
                 .with_index_warning(task.mgr.index_warning(&record.id)),
@@ -129,25 +120,53 @@ impl Detached {
 /// that project runs again, so it owes the same two steps.
 /// What: [`crate::project::ProjectRegistry::reactivate_for_session`] (the
 /// spawn rule: only projects the record binds to), then
-/// [`SessionManager::restore_parked_index`]. The first failure is `Err`; the
-/// state of the index is not one (#14528), it is a warning on the answer.
-/// Test: `an_inplace_reactivate_reactivates_the_bound_project_and_unparks_its_index`,
+/// [`SessionManager::restore_parked_index`]. The first failure is `Err`, and so
+/// is a project step that outlasts `budget`. The state of the index is no
+/// failure (#14528): it is a warning on the answer, and so is an index step
+/// still running when the rest of `budget` is spent.
+/// Test: `an_index_slower_than_the_daemon_budget_is_a_warning_14528`,
+/// `a_project_step_slower_than_the_daemon_budget_fails_and_rolls_back`,
+/// `an_inplace_reactivate_reactivates_the_bound_project_and_unparks_its_index`,
 /// `an_inplace_reactivate_leaves_an_unbound_decommissioned_project_alone`.
 async fn reactivate_project_and_index(
     state: &Arc<DaemonState>,
     attempt: &Attempt,
+    budget: Duration,
 ) -> Result<(), String> {
     let record = &attempt.marked;
+    let deadline = tokio::time::Instant::now() + budget;
     let registry = state.project_registry().await;
-    registry.reactivate_for_session(record).await.map_err(|e| {
+    let project = registry.reactivate_for_session(record);
+    let project = tokio::time::timeout_at(deadline, project).await;
+    let project = project.map_err(|_| {
+        format!(
+            "session {} ({}): its project did not come back within {}s (#12012)",
+            record.id,
+            record.tmux_name,
+            budget.as_secs_f32()
+        )
+    })?;
+    project.map_err(|e| {
         format!(
             "session {} ({}): its project could not be reactivated and still reads \
              decommissioned (#12012): {e}",
             record.id, record.tmux_name
         )
     })?;
-    attempt.mgr.restore_parked_index(&registry, record).await?;
-    Ok(())
+    let index = attempt.mgr.restore_parked_index(&registry, record);
+    match tokio::time::timeout_at(deadline, index).await {
+        Ok(restored) => restored.map(|_| ()),
+        // #14528: a slow index is reported; it never rolls the session back.
+        Err(_) => {
+            let slow = format!(
+                "trusty-search did not finish opening this project's search index within \
+                 {}s; it may still be loading or parked, and `tm doctor` shows its state",
+                budget.as_secs_f32()
+            );
+            attempt.mgr.note_index_warning(&record.id, Some(slow));
+            Ok(())
+        }
+    }
 }
 
 /// Roll a failed in-place reactivate back off `Active`; answers the route's

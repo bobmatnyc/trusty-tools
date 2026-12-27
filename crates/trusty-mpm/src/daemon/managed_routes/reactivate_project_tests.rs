@@ -333,12 +333,12 @@ async fn abandon_a_slow_reactivate_and_expect_stopped() {
     );
 }
 
-/// #12012 (critic HIGH): steps slower than the daemon's own budget fail the
-/// route with a named timeout, and the record is rolled back.
-/// Test: this function IS the test. Fails if the steps are unbounded or a
-/// timeout leaves the record `Active`.
+/// Why: #14528 rule 1 — an index that loads slower than the steps budget is a
+/// state of the index, so it must not stop the session either.
+/// Test: this function IS the test. On the old code the route answers 500 and
+/// the record is rolled back to `Stopped`.
 #[tokio::test]
-async fn an_unpark_slower_than_the_daemon_budget_fails_and_rolls_back() {
+async fn an_index_slower_than_the_daemon_budget_is_a_warning_14528() {
     let dir = tempfile::tempdir().expect("tempdir");
     let (state, id) = bound_session(dir.path()).await;
     let parked: Parked = Arc::default();
@@ -354,9 +354,40 @@ async fn an_unpark_slower_than_the_daemon_budget_fails_and_rolls_back() {
         &state,
         &id.to_string(),
         &ReactivateQuery::default(),
+        SLOW_UNPARK / 3,
+    )
+    .await;
+
+    assert_eq!(got.status, 200, "{got:?}");
+    let told = index_warning(&got).expect("the slow index is reported");
+    assert!(told.contains("did not finish opening"), "{told}");
+    assert_eq!(
+        session_state(&state, &id).await,
+        ManagedSessionState::Active
+    );
+    assert!(!retired(&state, "widget").await, "the project came back");
+}
+
+/// #12012 (critic HIGH): a project step slower than the daemon's own budget
+/// fails the route with a named timeout, and the record is rolled back.
+/// Test: this function IS the test. Fails if the step is unbounded or a
+/// timeout leaves the record `Active`.
+#[tokio::test]
+async fn a_project_step_slower_than_the_daemon_budget_fails_and_rolls_back() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (state, id) = bound_session(dir.path()).await;
+    let parked: Parked = Arc::default();
+    let _decommission_rig = decommission(&state, &id, &parked).await;
+    let held = state.project_registry().await.hold_write_lock().await;
+
+    let got = super::reactivate_core_within(
+        &state,
+        &id.to_string(),
+        &ReactivateQuery::default(),
         Duration::from_millis(300),
     )
     .await;
+    drop(held);
 
     assert_eq!(got.status, 500, "{got:?}");
     let body = format!("{:?}", got.body);
@@ -523,13 +554,14 @@ async fn an_early_socket_hangup_rolls_back_before_the_unpark_ends_12019() {
 #[tokio::test]
 async fn a_late_rollback_never_undoes_a_later_reactivate_12019() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let search = unpark_search_after(Duration::from_secs(30)).await;
+    let search = unpark_search_after(Duration::ZERO).await;
     let (state, id, _rig) = hangup_rig(dir.path(), &search).await;
+    // #14528: no index state fails a reactivate, so a held project registry
+    // makes attempt 1 fail late, on the steps budget.
+    let held = state.project_registry().await.hold_write_lock().await;
 
     let first = tokio::spawn({
         let state = Arc::clone(&state);
-        // The steps budget makes attempt 1 fail late (#14528: the index state
-        // itself no longer fails a reactivate).
         async move {
             let params = ReactivateQuery::default();
             let budget = Duration::from_secs(2);
@@ -544,12 +576,13 @@ async fn a_late_rollback_never_undoes_a_later_reactivate_12019() {
         );
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    // A second attempt lands while the first still waits on its unpark.
+    // A second attempt lands while the first still waits on the registry.
     let mgr = state.session_manager().await;
     mgr.stop(&id).await.expect("stop");
     mgr.mark_reactivated(&id).await.expect("second reactivate");
 
     let got = first.await.expect("first route");
+    drop(held);
     assert_eq!(got.status, 500, "premise: attempt 1 fails late: {got:?}");
     assert_eq!(
         session_state(&state, &id).await,

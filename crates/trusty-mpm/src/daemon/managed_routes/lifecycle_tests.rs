@@ -1458,3 +1458,51 @@ async fn a_spawn_answers_why_the_index_is_not_refreshed_14185() {
         assert_eq!(warned, arm != "ready", "{arm}: {body}");
     }
 }
+
+/// Why: #14528 — nothing of this project is parked by a decommission, so only
+/// the launch saw what is wrong with the session's own index, and it told the
+/// daemon log. An operator's park is one of those states, and it must stay.
+/// Test: itself. On the old code both arms answer no warning.
+#[tokio::test]
+#[serial_test::serial]
+async fn a_spawn_answers_the_problem_of_its_own_index_14528() {
+    use crate::daemon::rpc::managed::outcome::RouteBody;
+    use crate::session_manager::index_restore::{METHOD_MAP, METHOD_OPEN};
+    use crate::session_manager::index_shutdown::tests::{healthy_memory, rig};
+    use crate::uds_mock::RpcError;
+    let _claude = crate::test_support::fake_claude_on_path(); // #7862
+    for (code, error, want) in [
+        (-32004, "project_not_indexed", "has no search index"),
+        (
+            -32009,
+            "index_parked",
+            "trusty-search project unpark own-idx",
+        ),
+    ] {
+        let fx = decommissioned_widget_on_main().await;
+        let answer = std::sync::Arc::new(move |method: &str, _: &serde_json::Value| match method {
+            METHOD_MAP => Ok(serde_json::json!({ "parked": [] })),
+            METHOD_OPEN => Err(RpcError::new(code, error).with_data(serde_json::json!({
+                "error": error, "index_id": "own-idx", "reason": "operator",
+            }))),
+            other => panic!("a session start asked {other}"),
+        });
+        let search = rig(answer, healthy_memory()).await;
+        let mgr = fx.state.session_manager().await;
+        let _ = mgr.index_restore_socket.set(search.search_socket());
+        let request = serde_json::from_value(serde_json::json!({
+            "repo_url": fx.checkout, "ref": "main", "task": "",
+            "ephemeral": true, "force_new": true,
+        }))
+        .expect("SpawnRequest");
+
+        let got = super::super::cores::spawn_core(&fx.state, request).await;
+
+        assert_eq!(got.status, 201, "{error}: {got:?}");
+        let RouteBody::Json(body) = got.body else {
+            panic!("{error}: not a JSON answer");
+        };
+        let told = body["search_index_warning"].as_str().unwrap_or_default();
+        assert!(told.contains(want), "{error}: {body}");
+    }
+}
