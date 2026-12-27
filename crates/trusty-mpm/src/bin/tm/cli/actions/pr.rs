@@ -21,7 +21,8 @@ use std::path::PathBuf;
 /// Why: the verbs share a `gh` seam and the repo's PR conventions but have
 /// disjoint flag sets, so a sub-subcommand enum keeps each parseable on its
 /// own and keeps `Command` under the 500-SLOC production cap.
-/// What: `Open` (pre-flight checks then `gh pr create`), `Merge` (re-validate
+/// What: `BatchBuild` (the local branch of a merge batch), `Open` (pre-flight
+/// checks then `gh pr create`), `Merge` (re-validate
 /// the body, then `gh pr merge --squash` from it), and `QueueCheck`
 /// (merge-queue stop-condition evaluation).
 /// Test: `cli_parses_pr_open`, `cli_parses_pr_merge`,
@@ -36,6 +37,9 @@ pub(crate) enum PrCmd {
     /// Report, per open PR on a base branch, whether it is mergeable.
     #[command(long_about = QUEUE_CHECK_LONG_ABOUT)]
     QueueCheck(PrQueueCheckArgs),
+    /// Create the local branch of a merge batch from a live `queue-check` selection.
+    #[command(long_about = BATCH_BUILD_LONG_ABOUT)]
+    BatchBuild(PrBatchBuildArgs),
     /// Reclaim everything a merged PR made obsolete: branches, worktrees, claims.
     #[command(long_about = CLEANUP_LONG_ABOUT)]
     Cleanup(PrCleanupArgs),
@@ -323,9 +327,9 @@ pub(crate) struct PrMergeArgs {
 /// Why (#14240): the `--batch` input file is written by hand or by a script,
 /// and `--help` is where its author looks.
 /// Test: `cli_parses_pr_queue_check_batch`, `input_accepts_the_help_example`.
-const QUEUE_CHECK_LONG_ABOUT: &str = r#"Report, per open PR on a base branch, whether it is mergeable.
+const QUEUE_CHECK_LONG_ABOUT: &str = r###"Report, per open PR on a base branch, whether it is mergeable.
 
-With --batch <FILE>, choose the PRs of one merge batch instead: print which PRs of the file enter, in which order, and one reason for each PR that does not. Run it inside a checkout of the repository; trial merges use a scratch directory. The command only reads: it writes nothing to GitHub or to the checkout.
+With --batch <FILE>, choose the PRs of one merge batch instead: print the base sha, which PRs of the file enter, in which order and with which tree after each one, which of them carry a WARN, and one reason for each PR that does not. Run it inside a checkout of the repository; trial merges use a scratch directory. The command only reads: it writes nothing to GitHub or to the checkout.
 
 The file is JSON, one entry per candidate PR:
 
@@ -348,15 +352,86 @@ The file is JSON, one entry per candidate PR:
 
 Order: merge_after first, then the lower PR number; a pair stands together at its lower number; PRs that change the test selector or gate scripts go last. A batch holds at most 8 PRs.
 
-Exit codes with --batch: 0 the selection is complete, even when it is empty; 2 the file, GitHub or git could not be read in full, and no list is printed."#;
+With --batch <FILE> --replay <FACTS>, choose the batch of a past round again: the facts come from the file FACTS, the commits from this checkout, and nothing is read from GitHub or fetched. The first line of the text and `mode` in --json say `replay`, or `live` without --replay. Never build from a replay. FACTS is JSON and holds every PR of the batch file:
+
+  {"base_sha": {"value": "9999999999999999999999999999999999999999", "source": "parent of the first merge"},
+   "required_checks": {"value": ["CI gate"], "assumed": "the list of today"},
+   "landings": [
+     {"number": 100, "state": {"value": "MERGED", "source": "gh pr view 100"},
+      "merge_commit": {"value": "8888888888888888888888888888888888888888", "source": "gh pr view 100"}}],
+   "prs": [
+     {"number": 101,
+      "state": {"value": "OPEN", "source": "PR timeline"},
+      "head": {"value": "1111111111111111111111111111111111111111", "source": "merge message"},
+      "base": {"value": "main", "assumed": "the base branch of today"},
+      "labels": {"value": ["rung:3"], "assumed": "no label is on record"},
+      "review_decision": {"value": "", "assumed": "the decision of today"},
+      "comments": {"source": "gh pr view 101", "value": [
+        {"authorAssociation": "OWNER", "createdAt": "2026-12-01T00:00:00Z", "url": "",
+         "body": "## Verdict: APPROVE, pinned to 1111111111111111111111111111111111111111"}]},
+      "reviews": {"source": "gh pr view 101", "value": [
+        {"id": "R1", "author": {"login": "someone"}, "authorAssociation": "MEMBER", "state": "COMMENTED",
+         "submittedAt": "2026-12-01T00:00:00Z", "body": "", "commit": {"oid": "1111111111111111111111111111111111111111"}}]},
+      "checks": {"source": "check runs of the head", "value": [
+        {"__typename": "CheckRun", "name": "CI gate", "status": "COMPLETED", "conclusion": "SUCCESS",
+         "startedAt": "2026-12-01T00:00:00Z", "completedAt": "2026-12-01T00:01:00Z"},
+        {"__typename": "StatusContext", "context": "scan", "state": "SUCCESS",
+         "startedAt": "2026-12-01T00:00:00Z"}]}}
+  ]}
+
+  source        where the value is recorded
+  assumed       instead of source: the value, or a part of it, is on no record, and why it was chosen; the output counts and names each such fact
+  words         a state, role, status or conclusion that GitHub does not define is an error, never ignored
+  merge_commit  given when, and only when, the state is MERGED; `prs` entries take it too
+  landings      the merge_after PRs that are not in the batch file; may be left out when there is none
+  conclusion    empty, like completedAt, while a check run is not COMPLETED
+
+Exit codes with --batch: 0 the selection is complete, even when it is empty; 2 a file, GitHub or git could not be read in full, or the facts file is incomplete or does not fit the batch file, and no list is printed."###;
+
+const BATCH_BUILD_LONG_ABOUT: &str = r#"Create the local branch of a merge batch from a live `queue-check` selection.
+
+  tm pr queue-check --batch batch.json --json > selection.json
+  tm pr batch-build selection.json
+
+Run it inside a checkout of the repository. It creates the branch rollup/<date>, with today's UTC date, on the base commit of the selection: one commit per PR, in the selected order. It prints the branch, each PR with its head, commit, tree and WARN mark, and the checks that `scripts/test_gate.py plan --tier combined` names for the combined change. It runs none of them.
+
+It refuses, and leaves no branch:
+
+  a replay                    only the output of a live selection may be built
+  another repository          the selection is for another repository than this checkout
+  a base or head that moved   select again; the message names the PR
+  a PR that is not open, or that targets another base
+  a tree that differs         the merges must give the trees of the selection
+  a path no rule classifies   `test_gate.py plan` names it; add a rule, then build again
+  an existing rollup/<date>   the branch is never moved or overwritten
+  a user.email that is not a users.noreply.github.com address
+
+The plan runs `scripts/test_gate.py` from the combined tree, so scripts of the selected PRs run with your rights and your environment.
+
+The base and the heads are compared with GitHub once, at the start. Holds, reviews and checks are not read again: whoever lands the round must read them, and the heads, again before the merge.
+
+The command pushes nothing, merges nothing on GitHub and writes nothing to it. Your files, index and stash stay as they are.
+
+Exit codes: 0 the branch exists; 2 a refusal or a failed read."#;
+
+/// Flags for `tm pr batch-build` (#14240).
+///
+/// Test: `cli_parses_pr_batch_build`.
+#[derive(Debug, clap::Args)]
+pub(crate) struct PrBatchBuildArgs {
+    /// The saved `--json` output of a live `tm pr queue-check --batch`.
+    #[arg(value_name = "SELECTION")]
+    pub(crate) selection: PathBuf,
+}
 
 /// Flags for `tm pr queue-check`.
 ///
 /// Why: the merge-queue procedure names a base branch and, optionally, one PR
 /// to check rather than the whole queue.
 /// What: the base branch, an optional single PR, `--repo`, `--json`, and the
-/// `--batch` input file (#14240).
-/// Test: `cli_parses_pr_queue_check`, `cli_parses_pr_queue_check_batch`.
+/// `--batch` input file with its optional `--replay` facts (#14240).
+/// Test: `cli_parses_pr_queue_check`, `cli_parses_pr_queue_check_batch`,
+/// `cli_parses_pr_queue_check_replay`.
 #[derive(Debug, clap::Args)]
 pub(crate) struct PrQueueCheckArgs {
     /// Check only this PR instead of every open PR on `--base`.
@@ -379,6 +454,16 @@ pub(crate) struct PrQueueCheckArgs {
     /// the format.
     #[arg(long, value_name = "FILE", conflicts_with = "pr")]
     pub(crate) batch: Option<PathBuf>,
+
+    /// Take the facts of a past round from this JSON file instead of GitHub;
+    /// the output is marked as a replay and must not be built.
+    #[arg(
+        long,
+        value_name = "FACTS",
+        requires = "batch",
+        conflicts_with = "repo"
+    )]
+    pub(crate) replay: Option<PathBuf>,
 }
 
 /// Flags for `tm pr cleanup` (#7275).

@@ -33,6 +33,8 @@ mod ask_body;
 // #14098: the opt-in live step stream of the ask route.
 pub mod ask_progress;
 pub mod ask_route;
+// #12800: the routine checks and their failures, from the plan store.
+pub(crate) mod check_runs;
 // #14063: the configuration routes the native app calls, run through `ta settings`.
 pub mod config_routes;
 // #12453: `GET /api/console/assistants/{id}/handoffs`.
@@ -205,7 +207,8 @@ impl From<FilesSession> for String {
 }
 
 /// Which model an ask runs on (`ask/config.rs` `AskKind`, #12453). The
-/// console sets only `digest` (#13525), when the page asks for one.
+/// console sets only `digest` (#13525) and `shortcut_result` (#14459), when
+/// its caller asks for one.
 /// Test: `tests::the_wire_structs_match_the_source`, `tests::the_wire_shapes_are_pinned`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -218,6 +221,10 @@ pub enum AskKind {
     /// #13525: a thread digest; the engine offers it no send, draft-creating
     /// or handoff tool.
     Digest,
+    /// #14459: a shortcut's result; the engine reads only and counts no owner
+    /// turn.
+    #[serde(rename = "shortcut_result")]
+    ShortcutResult,
 }
 
 /// The entry point an ask names (`ask/owner_turns.rs` `AskOrigin`, #12453).

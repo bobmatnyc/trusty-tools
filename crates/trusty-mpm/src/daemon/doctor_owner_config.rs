@@ -52,12 +52,34 @@ pub(super) fn check_owner_config(project_dir: Option<&Path>) -> DoctorCheck {
 /// Test: `owner_config_warns_on_a_name_no_server_carries`,
 /// `owner_config_is_ok_and_names_the_chain`, `owner_config_is_ok_without_an_owner`,
 /// `owner_config_ok_summary_counts_skills_and_tools`,
-/// `owner_config_warns_on_a_skills_off_name_no_skill_carries`.
+/// `owner_config_warns_on_a_skills_off_name_no_skill_carries`,
+/// `owner_config_reports_an_unknown_owner_14431`.
 pub(super) fn check_owner_config_at(
     inputs: &OwnerInputs<'_>,
     config_dir: Option<&Path>,
 ) -> DoctorCheck {
     let resolution = resolve(inputs);
+    // #14431: an unknown owner must not read as "no owner".
+    if let Outcome::Unresolved { reason, at_risk } = &resolution.outcome {
+        let (status, effect) = match at_risk {
+            Some(why) => (
+                CheckStatus::Fail,
+                format!("a launch there is refused, because a policy could be missed: {why}"),
+            ),
+            None => (
+                CheckStatus::Warn,
+                "no owner config exists, so a launch goes ahead with a notice".to_owned(),
+            ),
+        };
+        return DoctorCheck::new(
+            CHECK_NAME,
+            status,
+            format!(
+                "cannot tell which owner {} belongs to, because {reason}; {effect}",
+                inputs.cwd.display()
+            ),
+        );
+    }
     let (Some(owner), Some(file)) = (&resolution.owner, &resolution.file) else {
         return ok(format!(
             "none: {} belongs to no owner",
@@ -66,7 +88,7 @@ pub(super) fn check_owner_config_at(
     };
     let file = file.display();
     match &resolution.outcome {
-        Outcome::NoOwner => ok(format!(
+        Outcome::NoOwner | Outcome::Unresolved { .. } => ok(format!(
             "none: {} belongs to no owner",
             inputs.cwd.display()
         )),
@@ -314,6 +336,28 @@ mod tests {
             "{}",
             row.message
         );
+    }
+
+    /// #14431: a repository git cannot read is `Fail` when an owner file
+    /// exists, because the launch refuses, and `Warn` when none does.
+    #[test]
+    fn owner_config_reports_an_unknown_owner_14431() {
+        for (owner_toml, want) in [
+            (Some("[mcp]\ndeny = [\"heygen\"]\n"), CheckStatus::Fail),
+            (None, CheckStatus::Warn),
+        ] {
+            let mut f = fx(owner_toml);
+            f.project = f.cfg.with_file_name("broken");
+            std::fs::create_dir_all(&f.project).unwrap();
+            std::fs::write(f.project.join(".git"), "gitdir: /nonexistent/14431\n").unwrap();
+            let row = run(&f);
+            assert_eq!(row.status, want, "{}", row.message);
+            assert!(
+                row.message.contains("cannot tell which owner"),
+                "{}",
+                row.message
+            );
+        }
     }
 
     #[test]

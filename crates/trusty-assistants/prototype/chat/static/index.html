@@ -849,7 +849,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   }
 
   // See #13112 slice 4: one ```schedule JSON block in an owner turn's final answer becomes a confirm card. Create
-  // posts {instruction, rule, title?, tz, origin_thread} to POST <prefix>/plans with the block's zone, else the browser's (#14325); nothing is
+  // posts {instruction, rule, title?, tz, check?, origin_thread} to POST <prefix>/plans with the block's zone, else the browser's (#14325); nothing is
   // made without the click, and never when GET <prefix>/plans already lists a plan in any state but deleted with the
   // same instruction, rule and shown zone (the card names its status). The rules repeat ui-assistants lib/scheduleBlock.js; change both together. Fails closed: a thread
   // whose origin is not owner or branch, a plan_ thread, or a turn naming another origin gets no card.
@@ -865,6 +865,23 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   function schedKnownZone(tz) {
     if (!SCHED_ZONE.test(tz)) return false;
     try { return !!new Intl.DateTimeFormat("en-US", { timeZone: tz }); } catch (e) { return false; }
+  }
+  // #12800: a routine check. Repeats scheduleBlock.js CHECK_ONLY, checkSpec, describeCheck and sameCheck.
+  const SCHED_CHECK_ONLY = "Sees only the sender, subject and first words of new messages. It has no tools: it cannot send, mark or delete anything.";
+  function schedCheck(c) {
+    if (!isObj(c) || Object.keys(c).some((k) => !["source", "account", "selection"].includes(k))) return null;
+    const name = (v) => (typeof v === "string" && !/[\r\n]/.test(v) ? v.trim() : "");
+    const labels = ownValue(c, "selection") !== undefined ? c.selection : ["INBOX"];
+    if (!Array.isArray(labels) || !labels.length) return null;
+    const spec = { source: name(c.source), account: name(c.account), selection: labels.map(name) };
+    return spec.source && spec.account && spec.selection.every(Boolean) ? spec : null;
+  }
+  const describeCheck = (c) => "Looks for " + (c.source === "email" ? "new email" : "new items in " + c.source) + " in account " + c.account
+    + ", " + (c.selection.length === 1 ? "label " : "labels ") + c.selection.join(", ");
+  function sameCheck(a, b) {
+    if (!isObj(a) || !isObj(b)) return !isObj(a) && !isObj(b);
+    const labels = (c) => JSON.stringify([...new Set(Array.isArray(c.selection) ? c.selection : [])].sort());
+    return a.source === b.source && a.account === b.account && labels(a) === labels(b);
   }
   const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
   function scheduleAllowed(info, tid, turn) {
@@ -916,7 +933,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     try { b = JSON.parse(fences[0]); } catch (e) { return bad; }
     if (!isObj(b)) return bad;
     if (schedMultiDay(b)) return { ok: false, reason: SCHED_MULTI_DAY };
-    if (Object.keys(b).some((k) => !["instruction", "rule", "title", "tz"].includes(k))) return bad;
+    if (Object.keys(b).some((k) => !["instruction", "rule", "title", "tz", "check"].includes(k))) return bad;
     const instruction = typeof b.instruction === "string" ? b.instruction.trim() : "", rule = schedRule(b.rule);
     if (!instruction || instruction.length > 2000 || !rule) return bad;
     const plan = { instruction, rule };
@@ -929,6 +946,10 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
       if (!tz) return bad;
       if (!schedKnownZone(tz)) return { ok: false, reason: schedZoneRefused(tz) };
       plan.tz = tz;
+    }
+    if (ownValue(b, "check") !== undefined) { // #12800: never dropped, since without it the block is a task with tools
+      plan.check = schedCheck(b.check);
+      if (!plan.check) return bad;
     }
     return { ok: true, plan };
   }
@@ -974,7 +995,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   const schedRank = (s) => (SCHED_RANK.includes(s) ? SCHED_RANK.indexOf(s) : SCHED_RANK.length);
   const heldPlans = (plans, plan) => (Array.isArray(plans) ? plans : []).filter((p) => isObj(p)
     && typeof p.state === "string" && p.state !== "deleted" && typeof p.instruction === "string"
-    && p.instruction.trim() === plan.instruction && sameRule(p.rule, plan.rule))
+    && p.instruction.trim() === plan.instruction && sameRule(p.rule, plan.rule) && sameCheck(p.check, plan.check))
     .sort((a, b) => schedRank(a.state) - schedRank(b.state));
   // #14325: two names of one zone (Etc/UTC and UTC) are the same; a plan with no zone matches none.
   function canonicalZone(tz) {
@@ -1019,13 +1040,14 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     (ev.extra || ev).append(box);
     if (!s.ok) { box.setAttribute("role", "note"); box.textContent = s.reason; return; }
     const plan = s.plan, zone = plan.tz || Intl.DateTimeFormat().resolvedOptions().timeZone; // #14325: shown and posted alike
-    box.setAttribute("role", "group"); box.setAttribute("aria-label", "Proposed scheduled task");
+    box.setAttribute("role", "group"); box.setAttribute("aria-label", plan.check ? "Proposed routine check" : "Proposed scheduled task");
     const line = (cls, t) => { const p = el("p", cls); p.textContent = t; box.append(p); return p; };
-    line("sched-label", "Proposed scheduled task" + (plan.title ? " · " + plan.title : ""));
+    line("sched-label", (plan.check ? "Proposed routine check" : "Proposed scheduled task") + (plan.title ? " · " + plan.title : ""));
     line("sched-instruction", plan.instruction);
     line("sched-when", describeRule(plan.rule));
     line("sched-zone", "Times are in " + zone);
-    if (mentionsMessages(plan.instruction)) line("sched-drafts", "Drafts only, never sends");
+    if (plan.check) { line("sched-check", describeCheck(plan.check)); line("sched-drafts", SCHED_CHECK_ONLY); }
+    else if (mentionsMessages(plan.instruction)) line("sched-drafts", "Drafts only, never sends");
     const elsewhere = line("sched-elsewhere", ""); // #14325: an equal plan in another zone, named beside Create
     elsewhere.hidden = true; elsewhere.setAttribute("role", "status");
     const err = line("sched-error", ""), row = el("div", "sched-actions");
@@ -1056,6 +1078,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
       busy = true;
       const body = { instruction: plan.instruction, rule: plan.rule, tz: zone };
       if (plan.title) body.title = plan.title;
+      if (plan.check) body.check = plan.check;
       if (safeId(tid)) body.origin_thread = tid; // #13112: the plan's results show in this thread
       create.disabled = dismiss.disabled = true; create.textContent = "Creating…"; err.hidden = true;
       try {
@@ -1084,6 +1107,10 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   let reqSeq = 0; // #12453: page-wide, so two requests (one request id on two turns too) never share an element id
   function storedRequest(r) {
     if (!r || typeof r !== "object" || !safeId(r.id) || typeof r.question !== "string" || !REQ_STATES.includes(r.status)) return null;
+    if (r.shortcut !== undefined) { // #14459: a shortcut in place of fields
+      const s = r.shortcut;
+      return s && typeof s.name === "string" && s.name && typeof s.text === "string" && Array.isArray(r.fields) && !r.fields.length ? r : null;
+    }
     if (!Array.isArray(r.fields) || !r.fields.length || r.fields.length > 12) return null;
     const names = new Set();
     for (const f of r.fields) {
@@ -1097,7 +1124,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     const pre = "rq" + (++reqSeq) + "-", body = el("div", "rq");
     const rq = { aid, tid, turnId, req, body, busy: false, question: el("p", "rq-question") };
     rq.question.id = pre + "q"; rq.question.textContent = req.question;
-    rq.form = requestForm(rq, pre);
+    rq.form = req.shortcut ? shortcutCard(rq) : requestForm(rq, pre);
     rq.box = replyBlock("form", "request", body, { wrap: true });
     paintRequest(rq);
     return rq;
@@ -1138,18 +1165,56 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     rq.dismiss.onclick = () => dismissRequest(rq);
     return form;
   }
+  // #14459: a shortcut runs in the iPhone or iPad app only; here the card shows what it would run, and Dismiss.
+  function shortcutCard(rq) {
+    const card = el("div", "rq-form"), where = el("p", "rq-where");
+    rq.inputs = []; rq.where = where;
+    rq.note = el("p", "rq-note"); rq.note.setAttribute("role", "alert"); rq.note.hidden = true;
+    rq.dismiss = el("button", "rq-dismiss"); rq.dismiss.type = "button"; rq.dismiss.textContent = "Dismiss";
+    rq.dismiss.onclick = () => dismissRequest(rq);
+    const actions = el("div", "rq-actions"); actions.append(rq.dismiss);
+    card.append(valueList([["Shortcut", rq.req.shortcut.name], ["Text handed over", rq.req.shortcut.text || "(none)"]]), where, rq.note, actions);
+    return card;
+  }
+  const RUN_HERE = "Run this on your iPhone or iPad, in Trusty Assistants. It cannot run in this window.";
+  const RUN_THERE = "Running on another device. Dismiss it if that device will not come back."; // #14459: claimed
+  // #14459: an unread result is sent again as stored; the shortcut is not offered again.
+  function resendButton(rq) {
+    const b = el("button", "rq-submit");
+    b.type = "button"; b.textContent = "Send result again"; b.disabled = rq.busy;
+    b.onclick = () => resendResult(rq);
+    rq.submit = b;
+    return b;
+  }
+  function valueList(rows) {
+    const dl = el("dl", "rq-values");
+    rows.forEach(([k, v]) => { const dt = el("dt"), dd = el("dd"); dt.textContent = k; dd.textContent = v; dl.append(dt, dd); });
+    return dl;
+  }
+  const SHORTCUT_RESULTS = { success: "Success", cancelled: "Cancelled", failed: "Failed", unknown: "Unknown: the device got no answer" }; // #14459
   // #12453: open shows the form (the same node, so the owner's values survive a refusal or a reopen);
   // answered shows the stored values read-only; dismissed says so. Neither has a form control; an
   // unconfirmed answer (rq.lost) has Check again, which only re-reads.
   function paintRequest(rq) {
     const r = rq.req;
     rq.box.dataset.state = r.status === "answered" && rq.lost ? "unconfirmed" : r.status;
-    if (r.status === "open") { rq.body.replaceChildren(rq.question, rq.form); return; }
+    if (r.status === "open") {
+      if (r.shortcut) rq.where.textContent = r.claimed ? RUN_THERE : RUN_HERE;
+      rq.body.replaceChildren(rq.question, rq.form); return;
+    }
     const state = el("p", "rq-state");
     state.textContent = r.status === "answered" ? rq.lost || "Answered" : "Dismissed"; // #12453: an answer whose turn was lost is not shown as delivered
     if (rq.lost && r.status === "answered") state.setAttribute("role", "alert");
     if (r.status !== "answered") { rq.body.replaceChildren(rq.question, state); return; }
-    const values = r.values && typeof r.values === "object" ? r.values : {}, dl = el("dl", "rq-values");
+    const values = r.values && typeof r.values === "object" ? r.values : {};
+    if (r.shortcut) { // #14459: the result came from the device, so it is never labelled as the owner's answer
+      state.textContent = rq.lost || (r.unread ? "Result from the device, not read yet" : "Result from the device");
+      rq.body.replaceChildren(rq.question, state, ...(rq.lost ? [checkButton(rq)] : []),
+        ...(r.unread ? [rq.note, resendButton(rq)] : []), valueList([["Shortcut", r.shortcut.name],
+        ["Result", ownValue(SHORTCUT_RESULTS, values.result) || SHORTCUT_RESULTS.unknown], ["Output", String(values.output || "(none)")]]));
+      return;
+    }
+    const dl = el("dl", "rq-values");
     r.fields.forEach((f) => {
       const dt = el("dt"), dd = el("dd"), v = ownValue(values, f.name); // #12453: own values only
       dt.textContent = f.label;
@@ -1166,7 +1231,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     return b;
   }
   const tellRequest = (rq, msg) => { rq.note.textContent = msg; rq.note.hidden = !msg; };
-  const holdRequest = (rq, on) => { rq.busy = on; rq.submit.disabled = on; rq.dismiss.disabled = on; };
+  const holdRequest = (rq, on) => { rq.busy = on; if (rq.submit) rq.submit.disabled = on; rq.dismiss.disabled = on; };
   const requestPath = (rq, action) => "/api/threads/" + encodeURIComponent(rq.tid) + "/turns/" + encodeURIComponent(rq.turnId) + "/request/" + action;
   function requestValues(rq) {
     const values = Object.create(null); // #12453: a field named __proto__ is an own key, sent like any other
@@ -1187,13 +1252,24 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     let d;
     try { d = await api(rq.aid, requestPath(rq, "answer"), { id: rq.req.id, values }); }
     catch (e) { holdRequest(rq, false); tellRequest(rq, "Not sent: " + e.message); return; }
+    followAnswer(rq, d, { status: "answered", values }, () => answerText(rq.req, values));
+  }
+  async function resendResult(rq) {
+    if (rq.busy || !rq.req.unread) return;
+    tellRequest(rq, ""); holdRequest(rq, true);
+    let d;
+    try { d = await api(rq.aid, requestPath(rq, "resend"), { id: rq.req.id }); }
+    catch (e) { holdRequest(rq, false); tellRequest(rq, "Not sent: " + e.message); return; }
+    followAnswer(rq, d, { unread: false }, () => "Result of request " + rq.req.id + ", sent again");
+  }
+  function followAnswer(rq, d, change, line) {
     holdRequest(rq, false);
-    rq.lost = ""; rq.req = storedRequest(d.request) || Object.assign({}, rq.req, { status: "answered", values });
+    rq.lost = ""; rq.req = storedRequest(d.request) || Object.assign({}, rq.req, change);
     paintRequest(rq); noteWaiting(rq.aid, d.thread);
     // #12453: the answer is an owner turn; the assistant reads it only when the page streams it.
     const v = view(rq.aid);
     v.inflight += 1; refreshHeader(); renderSelector(); setActivity(rq.aid, "waiting");
-    addOwnerTurn(rq.aid, v.thread, "you", answerText(rq.req, values), [], Date.now() / 1000);
+    addOwnerTurn(rq.aid, v.thread, "you", line(), [], Date.now() / 1000);
     answerTurns.set(d.turn_id, rq); // #12453: a lost stream on this turn is settled with the server
     streamTurn(rq.aid, d.turn_id, rq.tid, Date.now());
   }
@@ -1244,6 +1320,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   }
   // #12453: the server saved the reopen (a cancel reply of interrupted or failed); shown now, with no read behind it.
   function reopenRequest(rq) {
+    if (rq.req.shortcut) { rq.lost = ""; rq.req = Object.assign({}, rq.req, { unread: true }); paintRequest(rq); return; } // #14459: never reopened
     rq.lost = ""; rq.req = Object.assign({}, rq.req, { status: "open" });
     ["values", "answer_turn", "answered_at"].forEach((k) => delete rq.req[k]);
     paintRequest(rq);
@@ -1930,12 +2007,15 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   }
   // See #13112: a finished run of a plan this thread's card made, as the server read it from the console
   // (thread_routes.py). Shown with its label and run time, never stored, never a card, a branch or a clip.
+  // #12800: a routine check says so, by name, and says when it failed; as App.svelte does.
+  const scheduledLabel = (s) => (isObj(s.check)
+    ? (s.check.failed === true ? "Routine check failed · " : "Routine check · ") + String(s.check.title) : "Sent by scheduled task");
   function renderScheduled(aid, s) {
     if (!isObj(s) || typeof s.at !== "string" || typeof s.answer !== "string") return;
     const v = view(aid);
     daySep(v.thread, s.at);
     const { ev, bubble } = addEvent(v.thread, "assistant scheduled", v.info ? v.info.name : aid, "", s.at);
-    const label = el("div", "sched-sent"); label.textContent = "Sent by scheduled task · " + clock(s.at);
+    const label = el("div", "sched-sent"); label.textContent = scheduledLabel(s) + " · " + clock(s.at);
     ev.replaceChildren(label, bubble, ev.extra, ev.actions);
     renderReply(bubble, s.answer);
     addCopyButton(aid, ev, bubble);

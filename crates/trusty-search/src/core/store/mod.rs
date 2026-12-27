@@ -23,8 +23,13 @@ mod tests;
 mod snapshot_publish;
 #[cfg(test)]
 mod snapshot_tests;
+// #14484: checks a snapshot file before usearch maps it.
+mod snapshot_view;
 #[cfg(test)]
 mod tests_2936;
+// #14484: a snapshot that cannot be opened leaves descriptor 0 alone.
+#[cfg(all(test, unix))]
+mod fd0_14484_tests;
 #[cfg(test)]
 mod tests_9414;
 // #9450: survivors of heavy remove churn stay reachable.

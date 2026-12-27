@@ -105,6 +105,8 @@ pub mod calendar;
 pub mod cited_sources;
 // #12800: the turn of a routine check; no tool, no engine read.
 mod check_turn;
+// #12800: how an answer proposes a routine check.
+mod check_proposal;
 mod code_command;
 pub mod config;
 pub mod conflicts;
@@ -176,6 +178,9 @@ pub mod save_markdown;
 mod store_claims;
 // #13309: no match or count claim stands without a successful read.
 mod count_claims;
+// #13309: a source request no call served gets one line.
+mod source_calls;
+mod source_tools;
 // #12453: what a local Trusty service is, its live health, what this assistant may do.
 mod service_directory;
 // #12453: Slack read tools without direct messages.

@@ -15,12 +15,14 @@
    * the zone shown, and stays disabled while the
    * POST runs; a failure shows `errorLines` inline (a 400 is the CLI's
    * message). Success names the created plan's id. Dismiss hides the card.
+   * #12800: a routine check also shows its account and labels and that it has
+   * no tools, and Create posts its `check`; `ta` may still refuse it.
    * A schedule that did not parse or was refused shows its note only.
    * Test: `src/App.test.js` ("schedule card").
    */
   import { onMount } from 'svelte';
   import { createApi, errorLines } from './lib/api.js';
-  import { DRAFTS_ONLY, browserZone, describeRule, findElsewhere, findScheduled, mentionsMessages, scheduledStatus } from './lib/scheduleBlock.js';
+  import { CHECK_ONLY, DRAFTS_ONLY, browserZone, describeCheck, describeRule, findElsewhere, findScheduled, mentionsMessages, scheduledStatus } from './lib/scheduleBlock.js';
 
   let { api = createApi(), instance, schedule, zone = browserZone() } = $props();
 
@@ -60,6 +62,7 @@
     if (!plan || check !== 'ready' || creating || created) return;
     const body = { instruction: plan.instruction, rule: plan.rule, tz };
     if (plan.title) body.title = plan.title;
+    if (plan.check) body.check = plan.check;
     creating = true;
     createError = null;
     try {
@@ -76,13 +79,16 @@
 {#if !schedule.ok}
   <p class="sched-note text-xs text-muted" role="note" data-testid="schedule-note">{schedule.reason}</p>
 {:else if !dismissed}
-  <div class="sched card" role="group" aria-label="Proposed scheduled task" data-testid="schedule-card">
+  <div class="sched card" role="group" aria-label={plan.check ? 'Proposed routine check' : 'Proposed scheduled task'} data-testid="schedule-card">
     <div class="sched-body">
-      <p class="sched-label text-mono text-xs text-muted">Proposed scheduled task{plan.title ? ` · ${plan.title}` : ''}</p>
+      <p class="sched-label text-mono text-xs text-muted">{plan.check ? 'Proposed routine check' : 'Proposed scheduled task'}{plan.title ? ` · ${plan.title}` : ''}</p>
       <p class="sched-instruction" data-testid="schedule-instruction">{plan.instruction}</p>
       <p class="sched-when" data-testid="schedule-when">{describeRule(plan.rule)}</p>
       <p class="text-xs text-muted" data-testid="schedule-zone">Times are in {tz}</p>
-      {#if mentionsMessages(plan.instruction)}
+      {#if plan.check}
+        <p class="sched-when" data-testid="schedule-check">{describeCheck(plan.check)}</p>
+        <p class="sched-drafts text-xs" data-testid="schedule-check-only">{CHECK_ONLY}</p>
+      {:else if mentionsMessages(plan.instruction)}
         <p class="sched-drafts text-xs" data-testid="schedule-drafts">{DRAFTS_ONLY}</p>
       {/if}
       {#if elsewhere}

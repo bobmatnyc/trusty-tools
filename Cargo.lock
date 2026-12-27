@@ -11642,6 +11642,7 @@ dependencies = [
  "trusty-common",
  "trusty-daemon-common",
  "trusty-mcp",
+ "trusty-secrets",
  "unicode-normalization",
 ]
 
@@ -12438,7 +12439,7 @@ dependencies = [
 
 [[package]]
 name = "trusty-summarizer"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "clap",
  "fastembed",

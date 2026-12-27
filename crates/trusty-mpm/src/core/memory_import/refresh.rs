@@ -20,10 +20,12 @@
 //! sequence has a window with no copy of the file in the palace: if the forget
 //! lands and the write does not, the stale drawer is gone and nothing replaced
 //! it. That arm is [`RefreshError::ReplacementLost`], and it is the one case
-//! where re-running the import is mandatory rather than merely idempotent.
+//! where re-running the import is mandatory rather than merely idempotent. A
+//! forget whose outcome is not known is [`RefreshError::ForgetUnknown`] (#14315).
 //!
 //! Test: `refresh_replaces_a_drifted_drawer`,
 //! `refresh_reports_the_lost_replacement_loudly`,
+//! `refresh_reports_a_lost_forget_reply_as_unknown`,
 //! `refresh_aborts_with_the_stale_drawer_intact`,
 //! `verify_gate_fails_a_drawer_no_vector_search_returns`.
 
@@ -31,22 +33,26 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
+use trusty_common::memory_rpc::{MemoryProtocolError, MemoryRpcError};
+use trusty_common::uds::rpc::UdsRpcError;
+use trusty_common::uds::server::CODE_METHOD_NOT_FOUND;
 
 use super::{FileResult, ImportOptions, ImportStatus, ParsedMemory, write_drawer};
 
 /// How a refresh failed, and — the part that matters — what it left behind.
 ///
-/// Why: the two arms call for opposite operator responses. An abort changed
-/// nothing, so the run can simply be repeated. A lost replacement means the
-/// palace no longer holds this file at all, so its source must not be deleted
-/// and the import must be re-run before anything else reads the palace.
+/// Why: the arms call for opposite operator responses. An abort changed
+/// nothing, so the run can simply be repeated. After the other two the palace
+/// may not hold this file at all, so its source must not be deleted and the
+/// import must be re-run before anything else reads the palace.
 /// What: each variant names the drawer id it concerns and carries the
 /// underlying RPC failure.
 /// Test: `refresh_aborts_with_the_stale_drawer_intact`,
+/// `refresh_reports_a_lost_forget_reply_as_unknown`,
 /// `refresh_reports_the_lost_replacement_loudly`.
 #[derive(Debug, thiserror::Error)]
 pub enum RefreshError {
-    /// The `memory_forget` failed; the stale drawer is still there.
+    /// The `memory_forget` never ran; the stale drawer is still there.
     #[error(
         "refresh aborted with nothing changed — the stale drawer {drawer_id} is still in \
          place: {source:#}"
@@ -57,14 +63,27 @@ pub enum RefreshError {
         /// The `memory_forget` failure.
         source: anyhow::Error,
     },
-    /// The forget landed and the write did not: the file is now unrepresented.
+    /// The `memory_forget` may have removed the stale drawer (#14315).
     #[error(
-        "DATA LOSS — the stale drawer {drawer_id} was removed and its replacement could not \
-         be written ({source:#}); this file is no longer in the palace, so do not delete its \
+        "refresh stopped, outcome unknown — the stale drawer {drawer_id} may already be \
+         removed and no replacement was written ({source:#}); keep the source file and run \
+         the import again"
+    )]
+    ForgetUnknown {
+        /// The drawer that may or may not still be in the palace.
+        drawer_id: String,
+        /// The `memory_forget` failure.
+        source: anyhow::Error,
+    },
+    /// The forget landed and the write was not confirmed: the file may be
+    /// unrepresented. #14315: "may", since the write's reply can be lost too.
+    #[error(
+        "DATA LOSS RISK — the stale drawer {drawer_id} was removed and its replacement was not \
+         confirmed ({source:#}); this file may no longer be in the palace, so do not delete its \
          source, and re-run the import to restore it"
     )]
     ReplacementLost {
-        /// The drawer that was removed and not replaced.
+        /// The drawer that was removed, with no confirmed replacement.
         drawer_id: String,
         /// The `memory_remember` failure.
         source: anyhow::Error,
@@ -83,13 +102,15 @@ pub enum RefreshError {
 ///
 /// # Errors
 ///
-/// [`RefreshError::Aborted`] when the forget failed and nothing changed;
-/// [`RefreshError::ReplacementLost`] when the forget landed and the write did
-/// not. A forget that reports `not_found` is not an error: the drawer was
+/// [`RefreshError::Aborted`] when the forget certainly never ran;
+/// [`RefreshError::ForgetUnknown`] when it failed any other way, with nothing
+/// written; [`RefreshError::ReplacementLost`] when the forget landed and the
+/// write was not confirmed. A forget that reports `not_found` is not an error: the drawer was
 /// already gone, and writing the file back is exactly the right next step.
 ///
 /// Test: `refresh_replaces_a_drifted_drawer`,
 /// `refresh_aborts_with_the_stale_drawer_intact`,
+/// `refresh_reports_a_lost_forget_reply_as_unknown`,
 /// `refresh_reports_the_lost_replacement_loudly`.
 pub async fn refresh_drawer(
     socket: &Path,
@@ -105,23 +126,48 @@ pub async fn refresh_drawer(
         json!({ "palace": opts.palace, "drawer_id": drawer_id }),
     )
     .await
-    .map_err(|source| RefreshError::Aborted {
-        drawer_id: drawer_id.to_string(),
-        source,
+    .map_err(|source| {
+        let drawer_id = drawer_id.to_string();
+        if never_ran(&source) {
+            RefreshError::Aborted { drawer_id, source }
+        } else {
+            RefreshError::ForgetUnknown { drawer_id, source }
+        }
     })?;
 
     write_drawer(socket, opts, parsed).await.map_err(|source| {
-        // The one arm that leaves the palace worse than it found it.
+        // The drawer is gone for certain and nothing is known to replace it.
         tracing::error!(
             drawer_id = %drawer_id,
             palace = %opts.palace,
-            "refresh removed a drawer and could not write its replacement: {source:#}"
+            "refresh removed a drawer and could not confirm its replacement: {source:#}"
         );
         RefreshError::ReplacementLost {
             drawer_id: drawer_id.to_string(),
             source,
         }
     })
+}
+
+/// Whether `e` proves the daemon never ran the call it answers for (#14315).
+///
+/// Why: the daemon finishes a write whose client left, and `memory_forget` can
+/// answer an internal error after the removal (its lexical delete runs last).
+/// No read-back: after a timeout the forget may still be running, so a drawer
+/// that is present now proves nothing.
+/// What: an allowlist, so an unlisted failure is unknown. True for a refused
+/// protocol check, a failed dial, method-not-found, and a palace still opening
+/// (refused before the handler).
+/// Test: `never_ran_is_true_only_for_a_proven_refusal`.
+pub(super) fn never_ran(e: &anyhow::Error) -> bool {
+    if e.downcast_ref::<MemoryProtocolError>().is_some() {
+        return true;
+    }
+    if let Some(rpc) = e.downcast_ref::<MemoryRpcError>() {
+        return rpc.is_palace_opening() || rpc.code == CODE_METHOD_NOT_FOUND;
+    }
+    e.downcast_ref::<UdsRpcError>()
+        .is_some_and(UdsRpcError::is_dial_failure)
 }
 
 /// How long the findability gate waits for a warming daemon, per import run.

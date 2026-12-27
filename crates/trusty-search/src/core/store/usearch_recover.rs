@@ -176,7 +176,8 @@ impl UsearchStore {
 
         {
             let index = self.index.write().await;
-            if let Err(e) = index.view(&path_str) {
+            // #14484: a failed `Index::view` would close descriptor 0.
+            if let Err(e) = super::snapshot_view::view_snapshot(&index, &path_str) {
                 self.note_failed_open(&index); // #14095, #14338
                 tracing::warn!(
                     "usearch: cannot adopt snapshot {} — view() failed ({e}); leaving the \

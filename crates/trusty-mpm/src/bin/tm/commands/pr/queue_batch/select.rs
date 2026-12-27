@@ -154,8 +154,8 @@ impl Candidate {
 /// The answer of one trial merge.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Merged {
-    /// Text-clean; the commit that holds the result.
-    Clean(String),
+    /// Text-clean; the commit that holds the result, and its tree.
+    Clean { commit: String, tree: String },
     /// The paths that conflict.
     Conflict(Vec<String>),
 }
@@ -172,6 +172,8 @@ pub(super) trait Repo {
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct Selection {
     pub(super) members: Vec<u64>,
+    /// #14240: the tree once a member is merged onto the ones before it.
+    pub(super) trees: BTreeMap<u64, String>,
     pub(super) excluded: BTreeMap<u64, Exclusion>,
 }
 
@@ -284,6 +286,7 @@ impl Run<'_> {
         let any_early = unit.iter().any(|c| c.early.is_some());
         let full = self.done.members.len() + unit.len() > CAP;
         let mut tip = self.tip.clone();
+        let mut trees = Vec::new();
         let mut own: Vec<Option<Exclusion>> = Vec::new();
         for (i, c) in unit.iter().enumerate() {
             let late = |last: Reason| c.late.clone().filter(|e| e.reason <= last);
@@ -295,7 +298,10 @@ impl Run<'_> {
             // A partner that is out already decides this unit; nothing to merge.
             if out.is_none() && !any_early {
                 match repo.trial(&tip, &c.head)? {
-                    Merged::Clean(t) => tip = t,
+                    Merged::Clean { commit, tree } => {
+                        tip = commit;
+                        trees.push((c.number, tree));
+                    }
                     Merged::Conflict(paths) => {
                         let detail = format!("conflicts in {}", paths.join(", "));
                         out = Some(Exclusion::new(Reason::TextConflict, &detail));
@@ -311,6 +317,7 @@ impl Run<'_> {
         }
         if own.iter().all(Option::is_none) {
             self.done.members.extend(unit.iter().map(|c| c.number));
+            self.done.trees.extend(trees);
             self.tip = tip;
             return Ok(());
         }

@@ -175,6 +175,16 @@ class ScheduleCardPageTests(unittest.TestCase):
                                          "body": {**BLOCK, "tz": got["zone"], "origin_thread": THREAD}}])
         self.assertEqual(got["after"], "Scheduled task created: p1")
 
+    # See #12800: a routine check posts its check; a thread that is no owner's shows no card for one.
+    def test_a_check_block_posts_its_check_and_only_after_the_click(self) -> None:
+        check = {"source": "email", "account": "work", "selection": ["INBOX"]}
+        block = {"instruction": "Tell me what needs me", "rule": {"kind": "every", "secs": 900}, "tz": "UTC", "check": check}
+        got = run([{"reply": answer(block)}])
+        self.assertEqual([p["body"] for p in got["posts"]], [{**block, "origin_thread": THREAD}])
+        self.assertIn("It has no tools", got["history"][0]["drafts"])
+        self.assertEqual(run([{"reply": answer(block)}], down=True)["posts"], [])
+        self.assertEqual(run([{"reply": answer(block)}], origin="event")["posts"], [])
+
     # See #14325: a zone the block names is the zone shown and posted; London's clocks change on 2027-03-28.
     def test_a_named_zone_is_shown_and_posted(self) -> None:
         for tz, rule in (("UTC", {"kind": "weekly", "weekday": "fri", "at": "16:00"}),
@@ -289,6 +299,16 @@ class ScheduleCardPageTests(unittest.TestCase):
         self.assertIn("Inbox: 3 unread", got["order"][1][1])
         self.assertEqual(got["history"][2], {"card": False, "note": None})  # a scheduled run never proposes a plan
         self.assertEqual(got["posts"], [])
+
+    # See #12800: a routine check's result and failure are named as such; an ordinary run keeps its label.
+    def test_a_routine_check_run_is_labelled_as_a_check(self) -> None:
+        at = "2027-01-05T08:00:00Z"
+        runs = [{"at": at, "answer": "2 new", "plan": "p1", "check": {"title": "New post", "failed": False}},
+                {"at": at, "answer": "This check failed: x", "plan": "p1", "check": {"title": "New post", "failed": True}},
+                {"at": at, "answer": "report", "plan": "p2"}]
+        labels = [label for label, _ in run([], scheduled=runs)["order"]]
+        self.assertEqual([label.rsplit(" · ", 1)[0] for label in labels],
+                         ["Routine check · New post", "Routine check failed · New post", "Sent by scheduled task"])
 
     def test_a_multi_day_or_broken_block_shows_a_note_and_no_card(self) -> None:
         multi = answer({"instruction": "Check mail every weekday", "rule": {"kind": "daily", "at": "08:00"}})

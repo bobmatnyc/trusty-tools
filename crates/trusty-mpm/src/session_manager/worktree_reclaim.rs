@@ -898,6 +898,11 @@ pub(crate) struct ReclaimSurvey {
     /// Test: `survey_names_the_gate_that_blocked_each_candidate`,
     /// `survey_lists_an_agent_held_candidate_in_exactly_one_place`.
     pub blocked_reasons: Vec<String>,
+    /// The registry scan did not read git's answer for every project, so
+    /// worktrees may be missing from `candidates` and from every figure here
+    /// (#14380).
+    /// Test: `worktree_disk_check_never_reports_an_incomplete_scan_as_a_total`.
+    pub scan_incomplete: bool,
 }
 
 impl ReclaimSurvey {
@@ -906,9 +911,12 @@ impl ReclaimSurvey {
     /// Why: computing the totals anywhere but here would let a caller publish
     /// a figure that disagrees with the list it came from.
     /// What: one pass; `bytes: None` contributes to `unmeasured` and to no sum.
+    /// `scan_complete` is the [`RegistryScan`](super::worktree_registry::RegistryScan)
+    /// flag of the scan that produced the list (#14380).
     /// Test: `survey_past_its_measure_deadline_still_classifies`.
-    pub(crate) fn from_candidates(candidates: Vec<ReclaimCandidate>) -> Self {
+    pub(crate) fn from_candidates(candidates: Vec<ReclaimCandidate>, scan_complete: bool) -> Self {
         let mut out = Self {
+            scan_incomplete: !scan_complete,
             total_bytes: 0,
             reclaimable_bytes: 0,
             reclaimable: 0,

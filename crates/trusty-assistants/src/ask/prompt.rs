@@ -12,6 +12,7 @@
 use trusty_code::mcp::composed_name;
 
 use super::about_me::is_read_class;
+use super::check_proposal::{check_passage, may_propose};
 use super::config::AskKind;
 use super::memory_read::{MEMORY_RECALL, MEMORY_SERVER};
 use super::read_saved::READ_SAVED_MARKDOWN_TOOL_NAME;
@@ -201,7 +202,8 @@ pub fn turn_prompt_in(
 
 /// [`turn_prompt_in`] for a `kind` turn (#13525): a digest turn's prompt
 /// names no [`super::tools::DIGEST_CUT`] tool, as its registry holds none.
-/// `AskKind::Ask` and `AskKind::Brief` give [`turn_prompt_in`] exactly.
+/// `AskKind::Ask` and `AskKind::Brief` give [`turn_prompt_in`], a brief without
+/// the passage on routine checks (#12800).
 /// Test: `super::tests::digest_kind_tests::an_owner_digest_ask_offers_and_names_no_cut_tool`.
 pub fn turn_prompt_for(
     home: &AssistantHome,
@@ -213,9 +215,14 @@ pub fn turn_prompt_for(
 ) -> String {
     // #12453 F3: the same scope `build_registry_bound` cuts the registry by.
     let scope = scope_for_turn(origin, thread);
-    prompt_offering(home, instructions, |name| {
+    let mut out = prompt_offering(home, instructions, |name| {
         offered(scope, kind, name, loaded)
-    })
+    });
+    // #12800: only a turn a person asked for may propose a check.
+    if may_propose(origin, thread, kind) {
+        out.push_str(&check_passage(home));
+    }
+    out
 }
 
 /// The system prompt of a routine check's turn (#12800).
