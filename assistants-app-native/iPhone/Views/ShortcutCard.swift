@@ -36,8 +36,9 @@ struct ShortcutOffer<Dismiss: View>: View {
     @ViewBuilder let dismiss: Dismiss
     @State private var note: String?
 
-    enum Way: Equatable { case run, unlisted, elsewhere }
+    enum Way: Equatable { case run, unlisted, elsewhere, started }
     static func way(_ request: OwnerRequest, turn: String, runner: ShortcutRunner) -> Way {
+        if runner.hasStarted(turn) { return .started }
         guard runner.offers(request, turn: turn) else { return .elsewhere }
         return request.shortcut.flatMap { runner.listed($0.name) } == nil ? .unlisted : .run
     }
@@ -48,6 +49,7 @@ struct ShortcutOffer<Dismiss: View>: View {
         case .run: RequestNote(text: "Run opens the Shortcuts app with this text. The result comes back to this conversation by itself.")
         case .unlisted: RequestNote(text: "This name is not in the list of this device. To allow it, add it in Settings, Shortcuts.")
         case .elsewhere: RequestNote(text: ShortcutRows.elsewhere)
+        case .started: RequestNote(text: ShortcutRunner.before + " You can send the result as unknown.")
         }
         CardProblem(text: note)
         CardButtons {
@@ -57,6 +59,11 @@ struct ShortcutOffer<Dismiss: View>: View {
                     Task { note = await runner.start(request, of: turn, in: key, store: store) }
                 }
                 .buttonStyle(.borderedProminent).accessibilityHint("Opens the Shortcuts app.")
+            } else if way == .started {
+                Button("Send result") {
+                    note = nil
+                    Task { note = await runner.giveUp(request, of: turn, in: key, store: store) }
+                }.buttonStyle(.borderedProminent)
             }
         } second: { dismiss }
         .disabled(runner.starting || store.settling.contains(turn))

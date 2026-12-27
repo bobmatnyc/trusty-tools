@@ -24,21 +24,25 @@ import SwiftUI
         var result: OwnerShortcut.Result?
     }
     private struct Saved: Codable {
+        /// 64 random digits, made once. Only `claim` sends it; nothing shows or logs it.
         var device = ShortcutRunner.random()
         var names: [String] = []
         var entries: [Entry] = []
         var run: Run?
         /// The turn whose claim was asked for and whose answer did not come, so the claim can be this device's own.
         var asked: String?
+        /// Turns whose shortcut may have opened here and whose result the Mac did not confirm. None of them runs again.
+        var started: [String] = []
     }
 
-    static let maxNames = 50, maxEntries = 20
+    static let maxNames = 50, maxEntries = 20, maxStarted = 500
     /// Encoded bytes; Apple names no limit for a link.
     static let maxURL = 32_000
     static let missing = "Shortcuts could not be opened. Install Apple’s Shortcuts app, then try again. Nothing was run."
     static let notSaved = "This device could not note the run, so nothing was run."
     static let tooLong = "The text is too long for the way into Shortcuts. Nothing was run. Ask the assistant for a shorter text."
     static let changed = "This offer changed or was already answered or dismissed, perhaps on another device. Nothing was run."
+    static let before = "Shortcuts was already opened for this offer on this device, so it does not run again."
     static let elsewhere = "This shortcut is running on another device. Nothing was run here."
     static let update = "The Mac must be updated for shortcuts. Update Trusty Assistants on the Mac, then try again."
     static let lost = "iOS closed the app before the result was sent. The output is gone; only the result is left."
@@ -138,13 +142,17 @@ import SwiftUI
 
     /// Whether the card offers Run. A claimed request is offered only when the claim can be this device's own.
     func offers(_ request: OwnerRequest, turn: String) -> Bool {
-        request.shortcut != nil && request.status == .open && (request.claimed != true || saved.asked == turn)
+        request.shortcut != nil && request.status == .open && !hasStarted(turn) && (request.claimed != true || saved.asked == turn)
     }
+
+    /// The Mac gives the same device its claim again, also after the jump. So the app itself keeps a second run away.
+    func hasStarted(_ turn: String) -> Bool { saved.started.contains(turn) }
 
     /// The reason when nothing was run. Every call comes from a tap on the card that shows `request`.
     func start(_ request: OwnerRequest, of turn: String, in key: ThreadKey, store: ChatStore) async -> String? {
         guard !starting else { return nil }
         if let run = saved.run { return "“\(run.name)” has not finished. See its card, or Settings, Shortcuts." }
+        if hasStarted(turn) { return Self.before }
         guard let offer = request.shortcut, offers(request, turn: turn), !store.settling.contains(turn) else { return nil }
         guard let name = listed(offer.name) else { return "“\(OwnerShortcut.shown(offer.name))” is not in this device’s list." }
         let code = Self.random()
@@ -165,6 +173,8 @@ import SwiftUI
         let before = saved
         saved.asked = nil
         saved.run = run
+        // Before the jump: whatever happens from here on, a new start of the app knows of it.
+        saved.started = Array((saved.started + [turn]).suffix(Self.maxStarted))
         saved.entries.insert(Entry(id: run.id, at: .now, name: name, result: .unknown), at: 0)
         saved.entries = Array(saved.entries.prefix(Self.maxEntries))
         guard kept({ $0 = before }) == nil else {
@@ -178,10 +188,28 @@ import SwiftUI
             guard saved.run == run else { return nil } // An answer came all the same.
             saved.run = nil
             saved.entries.removeAll { $0.id == run.id }
+            saved.started.removeAll { $0 == turn }
             saved.asked = turn
             try? save()
             return await giveBack(claim.token, request, turn, key, store, because: Self.missing)
         }
+        return nil
+    }
+
+    /// The owner's tap for a run that this device let go: the claim comes again, and only the result "unknown" goes out.
+    func giveUp(_ request: OwnerRequest, of turn: String, in key: ThreadKey, store: ChatStore) async -> String? {
+        guard !starting, hasStarted(turn), let offer = request.shortcut else { return nil }
+        if let run = saved.run { return "“\(run.name)” has not finished. See its card, or Settings, Shortcuts." }
+        starting = true
+        defer { starting = false }
+        let claim: ChatAPI.Claim
+        do { claim = try await store.api.claim(key, turn: turn, request: request.id, device: saved.device) }
+        catch { return await refused(error.localizedDescription, turn, key, store) }
+        guard !store.closed else { return nil }
+        problem = nil
+        output = ""
+        saved.run = Run(id: UUID(), key: key, turn: turn, request: request.id, name: offer.name, token: claim.token, code: nil, result: .unknown)
+        try? save()
         return nil
     }
 
@@ -306,7 +334,10 @@ import SwiftUI
         switch store.request(run.turn, in: run.key)?.status {
         case .answered: // The Mac has the result, also when only its receipt was lost.
             _ = await store.readResult(run.turn, in: run.key)
-            if !store.closed { forget() }
+            if !store.closed {
+                saved.started.removeAll { $0 == run.turn }
+                forget()
+            }
         case .dismissed: problem = "The request was dismissed, so the result was not sent."
         case .open, nil:
             problem = note.map { $0.contains("unknown field") || $0.hasSuffix("TA refused the request.") ? Self.update : $0 }

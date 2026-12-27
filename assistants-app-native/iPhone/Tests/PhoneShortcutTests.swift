@@ -70,6 +70,68 @@ import XCTest
         XCTAssertNil(runner.run)
     }
 
+    /// The Mac gives this device its claim again, also after the jump, so the device must know that the jump began.
+    func testStartedIsSavedBeforeShortcutsOpens() async throws {
+        let offer = try request()
+        var saved: ShortcutRunner?
+        let place = file
+        runner = ShortcutRunner(file: place) { [weak self] in
+            self?.jumps.append($0)
+            saved = ShortcutRunner(file: place) { _ in true }
+            return true
+        }
+        try await tap()
+        let after = try XCTUnwrap(saved, "a new start from the file as it was at the jump")
+        XCTAssertTrue(after.hasStarted("r1"))
+        XCTAssertEqual(after.run?.turn, "r1")
+        XCTAssertFalse(after.offers(offer, turn: "r1"))
+    }
+
+    /// `offer` is the card from before the claim, as in a saved conversation. Only a result can go out.
+    func testAStartedShortcutNeverRunsAgain() async throws {
+        let offer = try request()
+        try await tap()
+        runner.forget() // "Stop this run" in the settings.
+        for _ in 0..<2 {
+            let note = await runner.start(offer, of: "r1", in: key, store: store)
+            XCTAssertEqual(note, ShortcutRunner.before)
+            XCTAssertEqual(ShortcutOffer<EmptyView>.way(offer, turn: "r1", runner: runner), .started)
+            runner = made()
+        }
+        XCTAssertEqual(jumps.count, 1)
+        let note = await runner.giveUp(offer, of: "r1", in: key, store: store)
+        XCTAssertNil(note)
+        XCTAssertEqual(ShortcutMac.posts("claim").count, 2, "the same claim again")
+        await runner.deliver(in: store)
+        XCTAssertEqual(sent(), ["result": "unknown", "output": ""])
+        XCTAssertEqual(jumps.count, 1)
+        XCTAssertNil(runner.run)
+    }
+
+    func testTheDeviceIdIsLongRandomAndNeverShownOrLogged() async throws {
+        ShortcutMac.set { $0.mode = .lostClaim }
+        let first = try await tap()
+        runner = made()
+        ShortcutMac.set { $0.mode = .normal }
+        try await tap()
+        let ids = ShortcutMac.posts("claim").compactMap { $0["device"] as? String }
+        XCTAssertEqual(ids.count, 2)
+        XCTAssertEqual(ids[0], ids[1], "the same after a new start")
+        XCTAssertNotNil(ids[0].wholeMatch(of: /[0-9a-f]{64}/))
+        XCTAssertGreaterThan(Set(ids[0]).count, 5)
+        XCTAssertEqual(first?.contains(ids[0]), false)
+        let other = file.appendingPathExtension("other")
+        defer { try? FileManager.default.removeItem(at: other) }
+        XCTAssertNil(ShortcutRunner(file: other) { _ in true }.add("Tea timer"))
+        XCTAssertFalse(try String(contentsOf: other, encoding: .utf8).contains(ids[0]), "another device has another one")
+        // In the code: two claims send it, and no file of the shortcuts writes a log.
+        let views = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appending(path: "Views")
+        let code = try ["ShortcutRun", "ShortcutCard", "ShortcutSettings"].map { try String(contentsOf: views.appending(path: $0 + ".swift"), encoding: .utf8) }
+        XCTAssertEqual(code[0].components(separatedBy: "device: saved.device)").count, 3)
+        XCTAssertEqual(code[0].components(separatedBy: "saved.device").count, 3)
+        for text in code { XCTAssertNil(text.firstMatch(of: /\b(print|NSLog|os_log|Logger|debugPrint|dump)\(/)) }
+    }
+
     // MARK: 2. Only the owner's names
 
     func testANameOutsideTheListDoesNotRun() async throws {
@@ -182,7 +244,7 @@ import XCTest
         runner.receive(link)
         await waiting.value
         XCTAssertEqual(runner.run?.result, .success)
-        runner.forget()
+        await runner.deliver(in: store)
         ShortcutMac.set { $0 = .init() }
         await store.load(key)
         try await tap()
