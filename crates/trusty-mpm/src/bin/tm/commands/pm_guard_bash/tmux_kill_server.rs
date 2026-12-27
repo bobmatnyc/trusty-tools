@@ -22,8 +22,13 @@
 //! #10702: a `pkill`/`killall`/`kill` of the tmux server process is refused
 //! too (`signal`; its own residuals, // See #10702: pid indirection through a
 //! file or earlier command, an obfuscated name, a literal pid or process
-//! group). Residual, out of #10665's scope (#10706): script bodies, a symlink to the default
-//! socket created in the same command, and `tmux source-file`.
+//! group).
+//! #14510 (owner ruling "Block it everywhere", which narrows ruling Dac): a
+//! script body that is shown to end the shared server refuses the call that
+//! runs it (`script`), and `tm hook --egress-guard` carries both checks with
+//! `[pm_guard] enabled = false`, for the server only ([`Kills`]).
+//! Residual (#10706): a symlink to the default socket created in the same
+//! command, and `tmux source-file`.
 //! Test: `tmux_kill_server_tests.rs`; end to end in
 //! `tests/tm_hook_pm_guard_tmux_kill_server_10665.rs`.
 
@@ -45,6 +50,9 @@ mod readers;
 // #10702: `pkill`/`killall`/`kill` of the tmux server process.
 #[path = "tmux_kill_server_signal.rs"]
 mod signal;
+// #14510: which commands of a script body end the shared server.
+#[path = "tmux_kill_server_script.rs"]
+pub(crate) mod script;
 // #12199: a by-name `pkill`/`killall` from an agent, read with `signal`'s readers.
 #[path = "process_name_kill.rs"]
 pub(crate) mod name_kill;
@@ -57,6 +65,26 @@ const SAFE_FORM: &str = "the safe form is `tmux -S <absolute scratch socket> kil
      (or `kill-session -a`) with a socket outside the tmux socket directory, \
      `tmux -L <label> kill-server` with a label other than `default` and this session's own, \
      or `env -u TMUX TMUX_TMPDIR=<absolute scratch dir> tmux kill-server`";
+
+/// Which kills a reading judges (#14510).
+///
+/// Why: the owner ruled on the server, not on its sessions, so a session kill
+/// is judged only where it was before: typed, with pm-guard on. This is the
+/// one place that says so.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Kills {
+    /// The server and its sessions.
+    All,
+    /// The server only: `kill-server`, and a signal to its process.
+    ServerOnly,
+}
+
+impl Kills {
+    /// Whether the tmux verb `verb` is judged.
+    fn covers(self, verb: &str) -> bool {
+        self == Self::All || verb == "kill-server"
+    }
+}
 
 /// The floor's answer for one command (#10665, owner ruling Dac).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -157,6 +185,12 @@ impl ServerEnv {
 /// `an_untargeted_fleet_kill_session_is_refused`,
 /// `a_tmux_process_kill_is_refused`.
 pub(crate) fn evaluate_tmux_kill_server(command: &str, env: &ServerEnv) -> Option<KillVerdict> {
+    evaluate_kills(command, env, Kills::All)
+}
+
+/// [`evaluate_tmux_kill_server`] for `kills` (#14510).
+/// Test: `a_session_kill_is_refused_only_typed_with_pm_guard_on` (integration).
+pub(crate) fn evaluate_kills(command: &str, env: &ServerEnv, kills: Kills) -> Option<KillVerdict> {
     // #10702: a signal to the tmux server process kills it with no tmux verb.
     if let Some(why) = signal::signal_kill(command, env) {
         return Some(KillVerdict::Refuse(refusal(&why)));
@@ -168,7 +202,7 @@ pub(crate) fn evaluate_tmux_kill_server(command: &str, env: &ServerEnv) -> Optio
     // #10665 r3: a kill word no judged tmux command accounts for; ruling Dac
     // keeps it log-only, while a fleet kill the walk reads refuses.
     if mentions_kill {
-        let mut walk = walk::Walk::new(command, env);
+        let mut walk = walk::Walk::new(command, env, kills);
         if let Err(why) = walk.judge(command, 0) {
             return Some(KillVerdict::Refuse(refusal(&why)));
         }
@@ -179,7 +213,7 @@ pub(crate) fn evaluate_tmux_kill_server(command: &str, env: &ServerEnv) -> Optio
         if hit.opaque.is_some() && hit.targets.is_empty() || spelled {
             continue;
         }
-        match judge_hit(&hit, env) {
+        match judge_hit(&hit, env, kills) {
             Ok(()) => {}
             Err(miss) if miss.fleet => return Some(KillVerdict::Refuse(refusal(&miss.why))),
             Err(miss) => soft = soft.or(Some(miss.why)),
@@ -193,7 +227,10 @@ pub(crate) fn evaluate_tmux_kill_server(command: &str, env: &ServerEnv) -> Optio
 /// non-`tm-` session — does not reach a scratch server; `fleet` when it
 /// reaches the fleet's server (#10665, ruling Dac; df-D7f: `kill-session -a`
 /// there kills `tm-` sessions; r4: so does a bare `kill-session`).
-fn judge_hit(hit: &Hit, env: &ServerEnv) -> Result<(), Miss> {
+fn judge_hit(hit: &Hit, env: &ServerEnv, kills: Kills) -> Result<(), Miss> {
+    if !kills.covers(&hit.verb) {
+        return Ok(());
+    }
     // #10665 r3: a `tm-` session lives on the fleet's server.
     let fleet = hit.targets.iter().find_map(|t| match t {
         Target::Literal(t) if t.strip_prefix('=').unwrap_or(t).starts_with("tm-") => Some(t),

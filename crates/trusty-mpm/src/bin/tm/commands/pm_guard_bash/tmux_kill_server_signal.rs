@@ -275,7 +275,7 @@ fn command_position(words: &[String], i: usize) -> bool {
 }
 
 /// The operands after a kill word, one group per word or substitution.
-fn operand_groups(rest: &[String]) -> Vec<String> {
+pub(super) fn operand_groups(rest: &[String]) -> Vec<String> {
     let mut groups = Vec::new();
     let mut current: Vec<&str> = Vec::new();
     let mut level: i64 = 0;
@@ -350,7 +350,7 @@ fn kill_word(word: &str) -> Option<&'static str> {
 }
 
 /// The refusal reason for `program`.
-fn refusal(program: &str) -> String {
+pub(super) fn refusal(program: &str) -> String {
     format!(
         "`{program}` signals a tmux server process, which kills the fleet's server \
          and every session on it"

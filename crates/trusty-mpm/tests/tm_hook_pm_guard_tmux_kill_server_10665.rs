@@ -9,7 +9,7 @@
 //! server is touched. Owner ruling Dac: a `kill-server` or `kill-session -a`
 //! of the fleet's server (df-D7f), or a kill of a `tm-` session, denies
 //! naming the policy; an explicit scratch `-S` or `-L` is not refused by this
-//! floor; every other finding (script bodies, the fail-closed rows) runs and
+//! floor; every other finding (the fail-closed rows) runs and
 //! is recorded in the would-refuse store. #10665 r3: every row runs as the PM and as an
 //! engineer subagent (`agent_id`, `agent_type`), and covers the inert-argument
 //! rows and the sandbox script (df-D77).
@@ -145,17 +145,16 @@ fn a_whole_server_kill_with_tmux_inherited_is_refused_under_each_bypass() {
 }
 
 /// #10665 (owner ruling Dac): every other finding of this floor runs — the
-/// incident's script, the fail-closed rows — and leaves one would-refuse
+/// script with a socket it cannot place, the fail-closed rows — and leaves one would-refuse
 /// line naming the rule.
 #[test]
 fn every_other_finding_is_logged_and_allowed() {
     let dir = tempfile::tempdir().expect("tempdir");
     let root = std::fs::canonicalize(dir.path()).expect("canonical tempdir");
-    let scratch = root.join("scratch").display().to_string();
-    // The incident ran from line 38 of a scratch script.
+    // #14510: a script shown to end the shared server refuses now
+    // (`tm_hook_tmux_kill_server_14510.rs`); an unplaced socket is log-only.
     let script = root.join("exp2.sh");
-    let body = format!("#!/bin/bash\nT={scratch}\nTMUX_TMPDIR=\"$T\" tmux kill-server\n");
-    std::fs::write(&script, body).expect("write script");
+    std::fs::write(&script, "#!/bin/bash\ntmux -S \"$SOCK\" kill-server\n").expect("write script");
     for command in [
         format!("bash {}", script.display()),
         format!(

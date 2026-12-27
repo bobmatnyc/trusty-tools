@@ -123,7 +123,7 @@ Narrowest first. The `[pm_guard.rules]` key above is narrower than all of them.
 |---|---|---|---|---|---|
 | per-process env var (below) | the one command's environment | one gate | that process | no | unset it |
 | `TRUSTY_MPM_DISABLE_HOOKS=1` | the session's environment | every pm-guard rule that is not absolute; the absolute floors still run first | that process | no | unset it |
-| `[pm_guard] enabled = false` | `~/.trusty-mpm/config.toml` | the whole `--pm-guard` hook, host-wide, absolute floors included; the only switch that removes them | next session launch | `tm doctor` row warns | remove it, relaunch |
+| `[pm_guard] enabled = false` | `~/.trusty-mpm/config.toml` | the whole `--pm-guard` hook, host-wide, absolute floors included; the only switch that removes them. The kill of the shared tmux server stays refused (GP-050, below) | next session launch | `tm doctor` row warns | remove it, relaunch |
 
 | Variable | Gate it opens |
 |---|---|
@@ -138,8 +138,22 @@ are absolute is the Absolute column of `docs/reference/guard-policies.md`;
 those hold under `TRUSTY_MPM_PM_UNRESTRICTED` and `TRUSTY_MPM_DISABLE_HOOKS`.
 The egress guard and the shadow guard have no switch.
 
+The egress guard also holds one pm-guard rule while `[pm_guard] enabled = false`
+(#14510): a call that ends the shared tmux server is refused, typed or in a
+script the call runs. No switch turns that off. Session kills and every other
+pm-guard rule stay off with the setting.
+
 ## 6. Known gaps
 
+- The shared-server rule (GP-050) refuses a script only for a kill the script
+  is shown to aim at the shared server. It follows scripts that run scripts, up
+  to 4 deep, 32 per call and 256 KiB each. These run, with a would-refuse line
+  in `pm-guard-would-refuse.jsonl`: a script past a limit, missing or
+  unreadable, a script path computed at run time, a kill whose socket sits
+  behind a variable, and a kill in a Python or other non-shell script. A signal
+  to a pid behind a variable whose name does not say `tmux` runs with no line.
+- `[pm_guard] enabled` switched on while a session runs leaves that session
+  without GP-050 until its next launch.
 - A rule key is host-wide: it applies to every session on the host. There is
   no per-session scope.
 - A key has no expiry and no code-side log. The palace note is the only

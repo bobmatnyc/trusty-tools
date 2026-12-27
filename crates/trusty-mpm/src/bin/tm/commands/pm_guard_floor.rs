@@ -24,7 +24,8 @@
 //! `tm fleet relaunch` (`pm_guard_bash::evaluate_fleet_relaunch`); since
 //! #11821 P6b, any `tm paths set` (`pm_guard_paths_set`); since
 //! #10665, a tmux kill of the fleet's server or of a `tm-` session
-//! (`pm_guard_bash::kill_server`); since #12199, a subagent's by-name
+//! (`pm_guard_bash::kill_server`), and since #14510 a script shown to kill that
+//! server; since #12199, a subagent's by-name
 //! `pkill`/`killall` (`pm_guard_bash::kill_server::name_kill`); since #8878 PR2a, a write of the presence
 //! key's Keychain item (`pm_guard_presence_key`); its other findings are log-only (ruling
 //! Dac): [`ArchitectGate::record_would_refuse`] keeps one, and
@@ -59,7 +60,7 @@ use crate::commands::pm_guard_bash::kill_server::name_kill::{
     PROCESS_NAME_KILL_RULE, evaluate_name_kill,
 };
 use crate::commands::pm_guard_bash::kill_server::{
-    KillVerdict, ServerEnv, TMUX_KILL_SERVER_RULE, evaluate_tmux_kill_server,
+    KillVerdict, Kills, ServerEnv, TMUX_KILL_SERVER_RULE, evaluate_tmux_kill_server,
 };
 use crate::commands::pm_guard_bash::plain_reading;
 use crate::commands::pm_guard_bash::{
@@ -268,22 +269,23 @@ pub(crate) fn evaluate_floors(
     }
     // #10665: an inherited `$TMUX` beats `TMUX_TMPDIR` (not `-L`/`-S`), so a
     // kill of the fleet's server or a `tm-` session is refused for every
-    // caller. Ruling Dac: every other finding, script bodies included, is a
-    // would-refuse the hook records while the call runs.
+    // caller. #14510: so is a call that runs a script shown to end that
+    // server. Ruling Dac: every other finding is a would-refuse the hook
+    // records while the call runs; the script is judged behind one too.
     if let Some(c) = command {
         let env = ServerEnv::from_process();
-        match evaluate_tmux_kill_server(c, &env) {
-            Some(KillVerdict::Refuse(reason)) => {
-                return Some(FloorDeny {
-                    rule: TMUX_KILL_SERVER_RULE,
-                    reason,
-                });
-            }
-            Some(KillVerdict::LogOnly(reason)) => {
-                gate.record_would_refuse(TMUX_KILL_SERVER_RULE, reason);
-            }
-            None => {
-                if let Some(reason) = evaluate_script_body_tmux_kill(c, hook_cwd, &env) {
+        let typed = std::iter::once_with(|| evaluate_tmux_kill_server(c, &env));
+        let scripts =
+            std::iter::once_with(|| evaluate_script_body_tmux_kill(c, hook_cwd, &env, Kills::All));
+        for verdict in typed.chain(scripts).flatten() {
+            match verdict {
+                KillVerdict::Refuse(reason) => {
+                    return Some(FloorDeny {
+                        rule: TMUX_KILL_SERVER_RULE,
+                        reason,
+                    });
+                }
+                KillVerdict::LogOnly(reason) => {
                     gate.record_would_refuse(TMUX_KILL_SERVER_RULE, reason);
                 }
             }

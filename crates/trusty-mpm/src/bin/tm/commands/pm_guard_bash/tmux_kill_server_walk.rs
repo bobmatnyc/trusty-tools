@@ -40,7 +40,7 @@ use super::super::super::heredoc::{HeredocBodies, blank_spans};
 use super::super::super::plain_reading;
 use super::super::super::shell_lex::{QuoteScan, WrappedCommand, wrapped_command};
 use super::readers::{reader_is_safe, sed_prints_only};
-use super::{ServerEnv, judge_hit, names_whole_server_kill, socket};
+use super::{Kills, ServerEnv, judge_hit, names_whole_server_kill, socket};
 
 /// Nesting depth (substitutions, command-string arguments) the walk reads.
 const MAX_DEPTH: usize = 4;
@@ -59,16 +59,19 @@ pub(super) struct Walk<'a> {
     /// The whole command or script body, which holds the assignments.
     script: &'a str,
     env: &'a ServerEnv,
+    /// #14510: which kills are judged.
+    kills: Kills,
     /// The first log-only finding: the call runs and the hook records it.
     pub(super) soft: Option<String>,
 }
 
 impl<'a> Walk<'a> {
-    /// A walk over `script` under the hook's `env`.
-    pub(super) fn new(script: &'a str, env: &'a ServerEnv) -> Self {
+    /// A walk over `script` under the hook's `env`, for `kills`.
+    pub(super) fn new(script: &'a str, env: &'a ServerEnv, kills: Kills) -> Self {
         Self {
             script,
             env,
+            kills,
             soft: None,
         }
     }
@@ -176,7 +179,7 @@ impl<'a> Walk<'a> {
                 self.note(why);
                 continue;
             }
-            match judge_hit(&hit, self.env) {
+            match judge_hit(&hit, self.env, self.kills) {
                 Ok(()) => {}
                 Err(miss) if miss.fleet => return Err(miss.why),
                 Err(miss) => self.note(miss.why),
