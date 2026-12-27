@@ -71,7 +71,11 @@ struct PhoneRoot: View {
         } message: { Text("You’ll need a new pairing code. You can also revoke this device from your Mac.") }
         .onChange(of: phase, initial: true) { _, next in
             if next == .background { gate.enteredBackground(); shortcuts.enteredBackground() }
-            if next == .active { shortcuts.read(); Task { await gate.unlock() } }
+            if next == .active {
+                shortcuts.read()
+                Task { await shortcuts.putBack(in: gate.store) }
+                Task { await gate.unlock() }
+            }
         }
     }
 }

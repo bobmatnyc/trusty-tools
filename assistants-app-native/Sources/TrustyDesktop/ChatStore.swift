@@ -377,12 +377,13 @@ final class ChatStore {
         let files = voiceText == nil ? attachments[key] ?? [] : []
         let text = original.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !closed, !text.isEmpty, !editingThreads.contains(key), messages[key] != nil, busy.insert(key).inserted else { return nil }
+        if voiceText == nil { draftBox.sends(original, of: key) } // Before the request: its receipt can be lost.
         historyGeneration[key, default: 0] += 1
         streamingReplyText[key] = nil
         started[key] = .now
         activity[key] = "Sending"
         phase[key] = .sending
-        defer { turnActivity[key] = nil; started[key] = nil; activity[key] = nil; busy.remove(key); phase[key] = nil; activeTurns[key] = nil; stopping.remove(key) }
+        defer { draftBox.sending[key] = nil; turnActivity[key] = nil; started[key] = nil; activity[key] = nil; busy.remove(key); phase[key] = nil; activeTurns[key] = nil; stopping.remove(key) }
         errors[key] = nil
         do {
             var uploaded: [UploadedAttachment] = []
