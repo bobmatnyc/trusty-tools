@@ -62,10 +62,11 @@ impl ArchitectRestart {
     /// Architect `claude` still runs; the session name is live. The first sight of a survivor waits one tick,
     /// because a `claude` can outlive its server by a moment; the second ends
     /// the attempt. An attempt the daemon did not live to settle is reported
-    /// as failed.
+    /// as failed, or only closed when no Architect is lost.
     /// Test: `a_stop_from_before_the_first_run_is_not_undone_14511`,
     /// `the_auto_resume_switch_decides_the_architect_restart_14511`,
     /// `a_surviving_architect_stops_the_automatic_restart_14511`,
+    /// `a_tick_closes_an_attempt_whose_architect_runs_14511`,
     /// `a_failed_architect_restart_is_not_repeated_after_a_daemon_restart_14511`.
     pub(crate) async fn tick(&mut self, on: bool) {
         let mgr = self.state.session_manager().await;
@@ -77,10 +78,14 @@ impl ArchitectRestart {
             );
             return;
         }
+        let lost = mgr.lost_architect().await;
+        if lost.is_none() {
+            close_orphaned_attempt(&mgr).await;
+        }
         if !on {
             return;
         }
-        let Some(lost) = mgr.lost_architect().await else {
+        let Some(lost) = lost else {
             self.survivor_seen = false;
             return;
         };
@@ -135,6 +140,31 @@ impl ArchitectRestart {
         };
         settle(&mgr, &lost, outcome).await;
     }
+}
+
+/// Close an attempt that an earlier daemon left open, with no Architect lost.
+///
+/// Why: the launch can outlive the daemon that started it. The next boot then
+/// finds the Architect's session live, so no lost record ever settles the
+/// attempt. While it is open no rebind moves the record off the dead server,
+/// and the next loss would read as this attempt's.
+/// What: marks it settled, then rebinds. This daemon's own launch is never
+/// closed here: a tick awaits its launch and settles it before it returns,
+/// and the one loop runs one tick at a time.
+/// Test: `a_tick_closes_an_attempt_whose_architect_runs_14511`.
+async fn close_orphaned_attempt(mgr: &SessionManager) {
+    let Ok(Some(attempt)) = mgr.restart_attempt() else {
+        return;
+    };
+    if attempt.settled {
+        return;
+    }
+    if let Err(why) = mgr.record_restart_attempt(&attempt.server, true) {
+        warn!("the Architect's open restart attempt could not be closed: {why} (#14511)");
+        return;
+    }
+    info!(server = %attempt.server, "closed a restart attempt of an earlier daemon; no Architect is lost (#14511)");
+    mgr.rebind_stale_panes().await;
 }
 
 /// Why an Architect `claude` may still run, on any tmux server; `None` when
@@ -220,8 +250,10 @@ fn why_failed(log: &str) -> String {
 /// What: closing the attempt lets a rebind move the record again, so a session
 /// the launch left running is bound first and is never called failed. When
 /// only a step after the Architect's start failed, its record says so and
-/// stays `Active`.
+/// stays `Active`. Any other failure goes on the stopped record, or on the
+/// `Active` one when its session still runs.
 /// Test: `a_poller_that_stays_down_is_shown_beside_a_running_architect_14511`,
+/// `a_failed_restart_is_shown_on_an_active_architect_14511`,
 /// `a_failed_architect_restart_keeps_the_conversation_14511`.
 async fn settle(mgr: &SessionManager, lost: &LostArchitect, outcome: Result<(), String>) {
     if let Err(why) = mgr.record_restart_attempt(&lost.server, true) {
@@ -250,7 +282,14 @@ async fn settle(mgr: &SessionManager, lost: &LostArchitect, outcome: Result<(), 
          fleet relaunch`"
     );
     warn!(name = %name, log = %log.display(), "the Architect: {note} (#14511)");
-    mgr.note_restart_failure(lost, &note).await;
+    if mgr.note_restart_failure(lost, &note).await {
+        return;
+    }
+    let note = format!(
+        "the Architect's tmux session runs, but its automatic restart failed: {why}; check it and \
+         run `tm fleet init`"
+    );
+    mgr.note_partial_restart(lost, &note).await;
 }
 
 #[cfg(test)]

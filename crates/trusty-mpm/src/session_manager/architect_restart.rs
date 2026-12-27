@@ -179,22 +179,23 @@ impl SessionManager {
     /// What: `Errored` with the note in `task`, as `mark_errored` writes it,
     /// which `tm session ls` lists and `tm fleet relaunch` still accepts.
     /// Nothing is written when the record moved on, so an Architect a person
-    /// started meanwhile keeps its own state.
+    /// started meanwhile keeps its own state; the answer is then `false`.
     /// Test: `a_failed_architect_restart_keeps_the_conversation_14511`.
-    pub(crate) async fn note_restart_failure(&self, lost: &LostArchitect, why: &str) {
+    pub(crate) async fn note_restart_failure(&self, lost: &LostArchitect, why: &str) -> bool {
         self.update_stopped(&lost.record, &lost.server, |r| {
             r.state = ManagedSessionState::Errored;
             r.task = format!("{} [error: {why}]", r.task);
         })
-        .await;
+        .await
     }
 
-    /// Show on the running Architect's record what did not come back with it.
+    /// Show on the running Architect's record what failed in its restart.
     ///
     /// What: the note in `task`, and the state stays `Active`. The next
     /// registration, `tm fleet init`'s, writes a new `task` without it.
     /// `false` when the record is not `Active`.
-    /// Test: `a_poller_that_stays_down_is_shown_beside_a_running_architect_14511`.
+    /// Test: `a_poller_that_stays_down_is_shown_beside_a_running_architect_14511`,
+    /// `a_failed_restart_is_shown_on_an_active_architect_14511`.
     pub(crate) async fn note_partial_restart(&self, lost: &LostArchitect, why: &str) -> bool {
         let runs = |r: &SessionRecord| {
             r.kind == SessionKind::Architect && r.state == ManagedSessionState::Active
