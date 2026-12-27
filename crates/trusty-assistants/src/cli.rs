@@ -76,6 +76,12 @@ const USAGE: &str = concat!(
     env!("TA_BIN_NAME"),
     " okg ingest <instance> --root <dir> --source-id <id> [--ext …] [--exclude …]\n                        Ingest a document root into an assistant's OKG, no model turn\n  ",
     env!("TA_BIN_NAME"),
+    " okg import-mail <instance> --account <sign-in> [--dry-run]\n                        Import the owner's sent mail into an assistant's OKG\n  ",
+    env!("TA_BIN_NAME"),
+    " okg import-drive <instance> --account <sign-in> --leave-out <list> (--dry-run --list-file|--accepted) <file>\n                        Import the owner's Drive documents into an assistant's OKG\n  ",
+    env!("TA_BIN_NAME"),
+    " okg import-contacts state|preview|apply|undo\n                        Add this Mac's contacts to one assistant's OKG; JSON on stdin\n  ",
+    env!("TA_BIN_NAME"),
     " okg types|list|suggest|search|neighbours|show <instance> … [--json]\n                        Read an assistant's OKG; writes nothing (`okg --help`)\n  ",
     env!("TA_BIN_NAME"),
     " plan add|edit|list|pause|resume|delete|tick|run …\n                        Schedule an instruction for an assistant (`plan --help`)\n  ",
@@ -108,6 +114,10 @@ pub fn run_to_completion() -> Result<()> {
     let argv: Vec<std::ffi::OsString> = std::env::args_os().collect();
     if is_handoff_verify(&argv) {
         std::process::exit(crate::handoff::verify_cmd::run_stdio());
+    }
+    // #14482: the hidden reader of one document, a child of `okg import-drive`.
+    if let Some(code) = crate::okg_import::drive::child_exit(&argv) {
+        std::process::exit(code);
     }
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()

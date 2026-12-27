@@ -75,14 +75,19 @@ const HISTORY_READS: [&str; 3] = [
 ];
 
 /// The assistants paths with their own rules (`ask_route::router`): the ask,
-/// the plan writes and the instance list.
-const OTHER_ROUTES: [&str; 6] = [
+/// the plan writes and the instance list. #14462: and the contacts, which the
+/// tailnet owner does not reach (`contacts_routes_tests.rs`).
+const OTHER_ROUTES: [&str; 10] = [
     "/api/console/assistants",
     "/api/console/assistants/{id}/ask",
     "/api/console/assistants/{id}/plans/{plan_id}",
     "/api/console/assistants/{id}/plans/{plan_id}/edit",
     "/api/console/assistants/{id}/plans/{plan_id}/pause",
     "/api/console/assistants/{id}/plans/{plan_id}/resume",
+    "/api/console/assistants/settings/contacts/state",
+    "/api/console/assistants/settings/contacts/preview",
+    "/api/console/assistants/settings/contacts/apply",
+    "/api/console/assistants/settings/contacts/undo",
 ];
 
 /// The path of `route` for instance `id` and one drawer.

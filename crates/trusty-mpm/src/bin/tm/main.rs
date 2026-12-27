@@ -306,6 +306,8 @@ async fn main() -> anyhow::Result<()> {
         Some(Command::Il { action }) => return commands::il::run(action), // #11001
         // #11821 P6b: `tm paths` reads and writes install.toml only.
         Some(Command::Paths { action }) => return commands::paths::run(action),
+        // `tm rules check` reads git and the policy folder, never the daemon.
+        Some(Command::Rules { action }) => return commands::rules::run(action),
         // #8994: `tm worktrees` reads and appends the worktree ledger only.
         Some(Command::Worktrees(args)) => return commands::worktrees::run(args).await,
         Some(Command::WhatsNew) => return commands::whats_new::run(), // #11003
@@ -792,6 +794,7 @@ async fn main() -> anyhow::Result<()> {
         Some(Command::WhatsNew | Command::Channels { .. } | Command::RunFinished { .. }) => {
             unreachable!("dispatched early")
         }
+        Some(Command::Rules { .. }) => unreachable!("dispatched early"),
         // Unreachable for the same reason as `Config`: the #2997 disclaim-exec
         // shim returned early right after `Config` above, before this match.
         Some(Command::InternalSpawnDisclaimed { .. }) => unreachable!("dispatched early"),

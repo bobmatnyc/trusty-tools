@@ -1,0 +1,395 @@
+//! The documents of one folder tree, written into one bundle, and their undo.
+//! #14482
+//!
+//! Why: a document changes and is renamed at its source, a mail does not. So
+//! the entry follows the file ID and not the name, a new text replaces the
+//! old one, and a person's edit of the entry stays.
+//! What: [`DocumentImport`] over the parts of the sent-mail writer.
+//! - ID: `documents/<slug>-<8 hex>`, the hex being the start of the SHA-256 of
+//!   the file ID. The entry of a file keeps its ID when the file is renamed.
+//! - Ownership: a file of the tree is written only when its bytes are the
+//!   newest ones the revision journal proves; any other one is left alone.
+//! - Undo: before a write, one line with the old text goes into the list of
+//!   the run, `_sources/undo/<run>.jsonl`. [`DocumentImport::undo`] reads that
+//!   one list, puts the old text back byte for byte or takes a new entry
+//!   away, and only while the entry still is what the run wrote. The ledger
+//!   then says so, and a later import may write the document again.
+//! - Removal: [`DocumentImport::remove`] takes one entry away with the same
+//!   undo; [`DocumentImport::stands`] says whether there is one.
+//! - A file that broke its reader is on record by its version.
+//! - Restart: the undo line, the entry, then the ledger line. A document with
+//!   no ledger line is asked for again and finds its own entry.
+//!
+//! No link goes into the entry: the text and the name are of the source and
+//! stay text.
+//! Test: `documents_tests.rs` beside this file.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+use chrono::{DateTime, FixedOffset, Utc};
+use serde_yaml::Mapping;
+
+use super::apply::IMPORT_ACTOR;
+use super::open::{Out, open_tree};
+use super::sent_mail::entry::{hex, slug, stamp, text};
+use super::sent_mail::{BY_HAND, NOT_PROVEN, REMOVED};
+use crate::OkfError;
+use crate::build::ledger::{ItemStatus, Ledger, LedgerRecord};
+use crate::build::registry::{SourceRegistry, SourceSpec};
+use crate::build::trust::{TRUST_KEY, TrustLabel};
+use crate::bundle::commit::LogMode;
+use crate::bundle::ops::failpoint;
+use crate::bundle::paths::read_rel;
+use crate::bundle::put::WriteKind;
+use crate::bundle::record::instant_string;
+use crate::format::concept::{Concept, parse_concept};
+use crate::format::fields::Actor;
+use crate::format::hash::bytes_hash;
+use crate::format::id::ConceptId;
+use crate::format::write::WriteMode;
+use crate::state::revisions::{self, RevisionLine};
+
+mod tried;
+mod undo;
+
+use undo::UndoLine;
+pub use undo::{Removal, Undone};
+
+/// The folder of the entries.
+const FOLDER: &str = "documents";
+/// The run ID's first word.
+const RUN: &str = "documents";
+
+/// One document, ready to write.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Document {
+    /// The file's ID at its source.
+    pub file: String,
+    /// Its name; may be empty.
+    pub title: String,
+    /// The word for its sort, such as `google-doc`.
+    pub kind: &'static str,
+    /// The address that shows it in a browser.
+    pub link: String,
+    /// When it last changed at its source.
+    pub modified: DateTime<Utc>,
+    /// Its text, cut to the size the caller allows.
+    pub text: String,
+}
+
+/// What stands in the tree for one document, or what a write did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum State {
+    /// No entry yet; the write made one.
+    New,
+    /// An entry of an earlier version; the write replaced it.
+    Changed,
+    /// The entry is as it should be.
+    Present,
+    /// The entry is left alone, for this reason.
+    Left(&'static str),
+}
+
+/// What is told the name of the undo list.
+type Tell = Box<dyn FnOnce(&str) + Send>;
+
+/// One import of documents into one bundle. See the module doc.
+pub struct DocumentImport {
+    pub(super) root: PathBuf,
+    pub(super) store: SourceSpec,
+    pub(super) now: DateTime<FixedOffset>,
+    /// `None` in a dry run.
+    pub(super) out: Option<Out>,
+    pub(super) ledger: Ledger,
+    /// Every line of the revision journal, by concept ID.
+    pub(super) lines: HashMap<String, Vec<RevisionLine>>,
+    /// File ID to concept ID, for every document of this store in the tree.
+    known: HashMap<String, String>,
+    /// Concept ID to file ID, for every entry; empty for a foreign one.
+    pub(super) taken: HashMap<String, String>,
+    wrote: bool,
+    /// The version of each file whose content broke its reader, and why.
+    tried: HashMap<String, (String, String)>,
+    /// Told the name of the undo list, once, before the first change.
+    tell: Option<Tell>,
+}
+
+impl DocumentImport {
+    /// Open the bundle in the folder `folder` of `parent` for one run. With
+    /// `dry` nothing is written, no lock file either.
+    ///
+    /// # Errors
+    /// `PathEscape` when `parent`, the folder or anything in the tree is a
+    /// link, before any write; a read, lock or recovery failure.
+    /// Test: `a_dry_run_of_documents_writes_nothing`.
+    pub fn open(
+        parent: &Path,
+        folder: &str,
+        store: SourceSpec,
+        dry: bool,
+        now: DateTime<FixedOffset>,
+    ) -> Result<DocumentImport, OkfError> {
+        Self::open_as(RUN, parent, folder, store, dry, now)
+    }
+
+    /// [`Self::open`] for runs whose names start with `name`. #14462: the
+    /// contact import keeps its undo lists and its ledger the same way.
+    pub(super) fn open_as(
+        name: &str,
+        parent: &Path,
+        folder: &str,
+        store: SourceSpec,
+        dry: bool,
+        now: DateTime<FixedOffset>,
+    ) -> Result<DocumentImport, OkfError> {
+        let opened = open_tree(parent, folder, name, &store.id, dry, &now)?;
+        let root = opened.root;
+        let mut lines: HashMap<String, Vec<RevisionLine>> = HashMap::new();
+        if root.exists() {
+            for l in revisions::read(&root)? {
+                lines.entry(l.id.clone()).or_default().push(l);
+            }
+        }
+        let ledger = Ledger::load(&root, &store.id)?;
+        let (mut known, mut taken) = (HashMap::new(), HashMap::new());
+        for r in ledger.records() {
+            known.insert(r.item_id.clone(), r.entity.clone());
+            taken.insert(r.entity.clone(), r.item_id.clone());
+        }
+        // An unreadable file still holds its ID, so nothing is put over it.
+        for id in opened.tree.unread {
+            taken.entry(id).or_default();
+        }
+        for e in &opened.tree.entries {
+            let id = e.id.as_str().to_string();
+            let own = e.entity.get_str("source_id") == Some(store.id.as_str());
+            match e.entity.get_str("source_item_id").filter(|_| own) {
+                Some(file) => {
+                    // An entry whose ledger line was lost in a stop.
+                    known.entry(file.to_string()).or_insert(id.clone());
+                    taken.entry(id).or_insert(file.to_string());
+                }
+                None => {
+                    taken.entry(id).or_default();
+                }
+            }
+        }
+        let tried = tried::read(&root, &store.id)?;
+        Ok(DocumentImport {
+            root,
+            store,
+            now,
+            out: opened.out,
+            ledger,
+            lines,
+            known,
+            taken,
+            wrote: false,
+            tried,
+            tell: None,
+        })
+    }
+
+    /// The name of this run, which names its undo list; `None` until the run
+    /// has written an entry.
+    pub fn run_name(&self) -> Option<&str> {
+        let out = self.out.as_ref().filter(|_| self.wrote);
+        out.map(|o| o.batch.run())
+    }
+
+    /// Have `tell` called with the name of this run's undo list, once: after
+    /// its first line is on the disk and before the first change of an entry.
+    ///
+    /// Why: a run that is killed must not take the name with it.
+    /// Test: `the_undo_name_is_told_before_the_first_change`.
+    pub fn on_first_write(&mut self, tell: impl FnOnce(&str) + Send + 'static) {
+        self.tell = Some(Box::new(tell));
+    }
+
+    /// What the tree holds for the version `version` of the file `file`: only
+    /// `New` and `Changed` must be read at the source.
+    ///
+    /// # Errors
+    /// A read failure in the bundle.
+    /// Test: `a_second_run_over_the_same_documents_writes_nothing`,
+    /// `a_document_changed_or_removed_by_hand_is_left_alone`.
+    pub fn state(&self, file: &str, version: &str) -> Result<State, OkfError> {
+        let Some(id) = self.known.get(file) else {
+            return Ok(State::New);
+        };
+        let Some(bytes) = self.bytes(id)? else {
+            let live = |r: &LedgerRecord| r.status == ItemStatus::Ingested;
+            return Ok(match self.ledger.get(file).is_some_and(live) {
+                true => State::Left(REMOVED),
+                false => State::New,
+            });
+        };
+        Ok(match self.standing(id, &bytes_hash(&bytes)) {
+            Err(why) => State::Left(why),
+            Ok(()) if self.ledger.is_current(file, version) => State::Present,
+            Ok(()) => State::Changed,
+        })
+    }
+
+    /// Write the version `version` of one document; its entry is looked at
+    /// again, so an edit made during the run is left alone.
+    ///
+    /// # Errors
+    /// Any write failure; the run must then end.
+    /// Test: `a_document_run_stopped_at_any_step_goes_on_to_the_same_tree`,
+    /// `a_changed_and_renamed_document_keeps_its_id`.
+    pub fn apply(&mut self, doc: &Document, version: &str) -> Result<State, OkfError> {
+        let was = self.state(&doc.file, version)?;
+        if self.out.is_none() || !matches!(was, State::New | State::Changed) {
+            return Ok(was);
+        }
+        self.register()?;
+        let id = match self.known.get(&doc.file) {
+            Some(id) => id.clone(),
+            None => self.new_id(doc),
+        };
+        let cid = ConceptId::parse(&id)?;
+        let before = self.bytes(&id)?;
+        let old = before.as_deref().map(|b| parse(&cid, b)).transpose()?;
+        let next = self.entry(&cid, doc, old.as_ref());
+        let same = |o: &Concept| o.values() == next.values() && o.body == next.body;
+        let done = if old.as_ref().is_some_and(same) {
+            State::Present
+        } else {
+            self.write(&cid, &doc.file, before, next)?;
+            was
+        };
+        self.known.insert(doc.file.clone(), id.clone());
+        self.taken.insert(id.clone(), doc.file.clone());
+        failpoint("document-ledger")?;
+        self.ledger.append(LedgerRecord {
+            item_id: doc.file.clone(),
+            fingerprint: version.to_string(),
+            entity: id,
+            ingested_at: instant_string(&self.now),
+            timestamp: Some(stamp(doc.modified)),
+            status: ItemStatus::Ingested,
+        })?;
+        Ok(done)
+    }
+
+    /// End the run: write the `log.md` entries.
+    ///
+    /// # Errors
+    /// A write failure of `log.md`; the next run then writes the entries.
+    pub fn finish(mut self) -> Result<(), OkfError> {
+        if let Some(Out { bundle, batch }) = &mut self.out {
+            batch.flush_now(bundle)?;
+        }
+        Ok(())
+    }
+
+    /// Put the store into the bundle's source list, once per run.
+    pub(super) fn register(&mut self) -> Result<(), OkfError> {
+        if !self.wrote {
+            let mut registry = SourceRegistry::load(&self.root)?;
+            if registry.upsert(self.store.clone()).1 {
+                registry.save(&self.root)?;
+                failpoint("document-registry")?;
+            }
+        }
+        Ok(())
+    }
+
+    /// A concept ID for a document that has none, and that nothing else has.
+    fn new_id(&self, doc: &Document) -> String {
+        let hash = hex(&doc.file);
+        let id = |n: usize| format!("{FOLDER}/{}-{}", slug(&doc.title), &hash[..n]);
+        // Two files whose hashes start alike and that have one name.
+        let free = |id: &String| self.taken.get(id).is_none_or(|f| *f == doc.file);
+        Some(id(8)).filter(free).unwrap_or_else(|| id(hash.len()))
+    }
+
+    /// The entry for `doc`: over `old`, every key this import does not own
+    /// stays.
+    fn entry(&self, id: &ConceptId, doc: &Document, old: Option<&Concept>) -> Concept {
+        let mut c = old.cloned().unwrap_or_else(|| {
+            let mut c = Concept::new(id.clone(), Mapping::new(), String::new());
+            c.set("type", text("Document"));
+            c
+        });
+        let or = |s: &str, none: &str| if s.is_empty() { none } else { s }.to_string();
+        let title = doc.title.split_whitespace().collect::<Vec<_>>().join(" ");
+        c.set("title", text(&or(&title, "(no name)")));
+        c.set("document_kind", text(doc.kind));
+        c.set("resource", text(&doc.link));
+        c.set("source_id", text(&self.store.id));
+        c.set("source_kind", text(self.store.kind()));
+        c.set("source_item_id", text(&doc.file));
+        c.set("source_timestamp", text(&stamp(doc.modified)));
+        let trust = TrustLabel::for_source(&self.store);
+        c.set(TRUST_KEY, text(trust.as_str()));
+        c.body = format!("\n{}\n", or(doc.text.trim(), "(no text)"));
+        c
+    }
+
+    /// The undo line, then the entry `next` for the source item `item`.
+    pub(super) fn write(
+        &mut self,
+        id: &ConceptId,
+        item: &str,
+        before: Option<Vec<u8>>,
+        next: Concept,
+    ) -> Result<(), OkfError> {
+        self.note(UndoLine {
+            id: id.as_str().to_string(),
+            item: item.to_string(),
+            // The bytes are proven to be an import's own, so they are text.
+            before: before.map(|b| String::from_utf8_lossy(&b).into_owned()),
+            removed: false,
+        })?;
+        let Some(Out { bundle, batch }) = &mut self.out else {
+            return Ok(());
+        };
+        bundle.put_inner(
+            next,
+            &Actor::parse(IMPORT_ACTOR),
+            false,
+            WriteMode::Lenient,
+            &self.now,
+            WriteKind::SourceReingest,
+            LogMode::Defer(batch),
+        )?;
+        Ok(())
+    }
+
+    pub(super) fn bytes(&self, id: &str) -> Result<Option<Vec<u8>>, OkfError> {
+        if !self.root.exists() {
+            return Ok(None);
+        }
+        read_rel(&self.root, &ConceptId::parse(id)?.file_name())
+    }
+
+    /// Whether the bytes with the hash `disk` are an import's own.
+    pub(super) fn standing(&self, id: &str, disk: &str) -> Result<(), &'static str> {
+        let Some(all) = self.lines.get(id) else {
+            return Err(NOT_PROVEN);
+        };
+        match all.iter().rev().find(|l| l.bytes == disk) {
+            Some(l) if l.is_proven() && l.is_source() => Ok(()),
+            _ => Err(BY_HAND),
+        }
+    }
+}
+
+pub(super) fn parse(id: &ConceptId, bytes: &[u8]) -> Result<Concept, OkfError> {
+    Ok(parse_concept(id.clone(), &String::from_utf8_lossy(bytes))?.0)
+}
+
+fn bad_line(e: &serde_json::Error) -> OkfError {
+    OkfError::Parse {
+        path: FOLDER.into(),
+        line: None,
+        message: e.to_string(),
+    }
+}
+
+#[cfg(test)]
+#[path = "documents_tests.rs"]
+mod tests;

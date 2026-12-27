@@ -23,6 +23,9 @@ use serde_json::{Map, Value, json};
 use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 
 use super::agenda_tool::AGENDA_TOOL_NAME;
+use super::architect_messages::{
+    ARCHITECT_REQUESTS_TOOL_NAME, ArchitectOffer, MESSAGE_ARCHITECT_TOOL_NAME,
+};
 use super::archive_eligibility::MAIL_LABEL_TOOLS;
 use super::availability_tool::AVAILABILITY_TOOL_NAME;
 use super::calendar::CALENDAR_TOOL_NAME;
@@ -130,6 +133,8 @@ pub struct AboutTurn {
     /// The origin of the thread the ask runs in; `None` for a plain ask.
     // #12453 F3: an `event` thread cuts the registry whatever `origin` says.
     pub thread_origin: Option<Origin>,
+    /// #14492: what the turn may do with the Architect; `None` is nothing.
+    pub architect: Option<ArchitectOffer>,
 }
 
 impl Default for AboutTurn {
@@ -147,6 +152,7 @@ impl Default for AboutTurn {
             origin: None,
             client_surface: None,
             thread_origin: None,
+            architect: None,
         }
     }
 }
@@ -471,7 +477,9 @@ fn listed_class(name: &str) -> Option<&'static str> {
     match name {
         PROPOSE_HANDOFF_TOOL_NAME => Some("proposes"),
         // #12797: reads only, but the owner's handoffs; a read-only turn never holds it.
-        HANDOFF_STATUS_TOOL_NAME => Some("owner_read"),
+        HANDOFF_STATUS_TOOL_NAME | ARCHITECT_REQUESTS_TOOL_NAME => Some("owner_read"),
+        // #14492: sent at once, but only on the owner's own request in this turn.
+        MESSAGE_ARCHITECT_TOOL_NAME => Some("sends_on_request"),
         SEND_EMAIL_TOOL_NAME => Some("sends_after_approval"),
         // #12974: the private invite copy writes only after the owner's yes.
         COPY_TOOL_NAME => Some("writes_after_approval"),
@@ -521,7 +529,13 @@ pub(crate) fn is_write_class(name: &str) -> bool {
 pub(crate) fn is_acting_class(name: &str) -> bool {
     matches!(
         listed_class(name),
-        Some("write" | "sends_after_approval" | "writes_after_approval" | "proposes")
+        Some(
+            "write"
+                | "sends_after_approval"
+                | "sends_on_request"
+                | "writes_after_approval"
+                | "proposes"
+        )
     )
 }
 
@@ -588,7 +602,12 @@ impl super::AskEngine {
     /// the home's own [`ConfigAccountBinding`], as `build_registry` does.
     /// #13633: its trusty-search reads are held to `mcp`'s spawn pin.
     /// Test: `super::tests::about_me_tests::about_me_reports_the_asks_model_and_turn`.
-    pub(super) fn ask_tools(&self, mcp: &LoadedMcp, limits: &AskLimits) -> AskTools {
+    pub(super) fn ask_tools(
+        &self,
+        mcp: &LoadedMcp,
+        limits: &AskLimits,
+        question: &str,
+    ) -> AskTools {
         let binding: SharedBinding = match &self.account_binding {
             Some(binding) => Arc::clone(binding),
             None => Arc::new(ConfigAccountBinding::for_home(&self.home)),
@@ -600,6 +619,8 @@ impl super::AskEngine {
             client_surface: self.client_surface,
             // #12453 F3: the thread's origin scopes the registry too.
             thread_origin: self.thread.as_ref().map(|t| t.origin),
+            // #14492: decided from the home's setting and the owner's question.
+            architect: self.architect_offer(question),
         };
         // #12832: `save_markdown` writes into this ask's own file store.
         // #13633: trusty-search held to the pin the set was spawned with.
@@ -614,7 +635,7 @@ impl super::AskEngine {
             pin,
         );
         // #14169: an offline replay refuses every tool; outside one, no change.
-        super::replay::stub_if_replaying(&mut tools);
+        super::replay::mock_if_replaying(&mut tools);
         tools
     }
 }

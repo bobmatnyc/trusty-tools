@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use crate::uds_mock::RpcError;
 
 use super::parse::{describe, parse_memory_file, split_frontmatter, wikilink_targets};
-use super::refresh::WarmupWait;
+use super::refresh::{WarmupWait, never_ran};
 use super::{
     DEDUP_CANDIDATE_LIMIT, ImportOptions, ImportStatus, has_headline_of, run_import,
     run_import_with_wait,
@@ -265,6 +265,11 @@ struct StubState {
     /// Methods the daemon refuses, so a test can pick which half of the
     /// forget-then-remember pair fails (#5044).
     deny: HashSet<String>,
+    /// The JSON-RPC code a denied method answers; `None` is an internal error,
+    /// which the real daemon also answers after a removal (#14315).
+    deny_code: Option<i64>,
+    /// #14315: methods whose next answer never reaches the client intact.
+    broken: HashMap<String, Break>,
     /// Drawer ids `palace_verify_embedded` reports as stored but unfindable.
     unembedded: HashSet<String>,
     /// #9275: how many `palace_verify_embedded` calls answer as a daemon whose
@@ -280,12 +285,27 @@ struct StubState {
     chunk_check_ran: bool,
 }
 
+/// How the stub breaks one call, so the client cannot know its outcome (#14315).
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Break {
+    /// The connection closes and the call was never applied.
+    HangUpBefore,
+    /// The call is applied, then the connection closes without a reply.
+    HangUpAfter,
+    /// The call is applied, then a later step answers an internal error.
+    ErrorAfter,
+}
+
 type Stub = Arc<Mutex<StubState>>;
 
 fn rpc(state: &Stub, method: &str, params: Value) -> Result<Value, RpcError> {
     let mut st = state.lock().expect("stub lock");
     if st.deny.contains(method) {
-        return Err(RpcError::internal(format!("{method} refused by the stub")));
+        let message = format!("{method} refused by the stub");
+        return Err(match st.deny_code {
+            Some(code) => RpcError::new(code, message),
+            None => RpcError::internal(message),
+        });
     }
     Ok(match method {
         "memory_list" => {
@@ -401,7 +421,22 @@ async fn start_stub() -> (crate::uds_mock::MockUdsDaemon, Stub) {
     let daemon = crate::uds_mock::spawn(move |method: &str, params: Value| {
         let state = Arc::clone(&served);
         let method = method.to_string();
-        Box::pin(async move { rpc(&state, &method, params) })
+        Box::pin(async move {
+            let broken = state.lock().expect("stub lock").broken.remove(&method);
+            // #14315: a handler panic makes the server drop the connection
+            // unanswered. No lock is held here, so nothing is poisoned.
+            if broken == Some(Break::HangUpBefore) {
+                panic!("stub hangs up before {method}");
+            }
+            let answer = rpc(&state, &method, params);
+            match broken {
+                Some(Break::HangUpAfter) => panic!("stub hangs up after {method}"),
+                Some(Break::ErrorAfter) => {
+                    Err(RpcError::internal(format!("{method}: a later step failed")))
+                }
+                _ => answer,
+            }
+        })
     })
     .await;
     (daemon, state)
@@ -869,16 +904,17 @@ async fn refresh_reports_the_lost_replacement_loudly() {
 
 #[tokio::test]
 async fn refresh_aborts_with_the_stale_drawer_intact() {
-    // The other arm: the forget failed, so nothing changed and re-running is
-    // all the operator has to do. It must not read like the arm above.
+    // The other arm: the daemon refused the forget before running it, so
+    // nothing changed and re-running is all the operator has to do. It must not
+    // read like the arm above.
     let dir = write_dir(&[("admin-merge-only-on-green.md", SAMPLE)]);
     let (daemon, state) = start_stub().await;
     let stale_id = import_then_drift(dir.path(), daemon.socket()).await;
-    state
-        .lock()
-        .unwrap()
-        .deny
-        .insert("memory_forget".to_string());
+    {
+        let mut st = state.lock().unwrap();
+        st.deny.insert("memory_forget".to_string());
+        st.deny_code = Some(trusty_common::uds::server::CODE_METHOD_NOT_FOUND);
+    }
 
     let second = run_import(&refresh_opts(dir.path(), daemon.socket(), false))
         .await
@@ -895,6 +931,156 @@ async fn refresh_aborts_with_the_stale_drawer_intact() {
         "the drawer must survive"
     );
     assert_eq!(st.writes.len(), 1, "an aborted refresh writes nothing");
+}
+
+/// Why (#14315): a forget whose reply is lost may have removed the drawer.
+/// "Nothing changed" then invites deleting the only copy left, the source file.
+/// What: breaks the forget three ways. The row fails as unknown and says to
+/// keep the source; a second run ends with one drawer holding the file's text.
+/// Test: itself.
+#[tokio::test]
+async fn refresh_reports_a_lost_forget_reply_as_unknown() {
+    for broken in [Break::HangUpAfter, Break::ErrorAfter, Break::HangUpBefore] {
+        let dir = write_dir(&[("admin-merge-only-on-green.md", SAMPLE)]);
+        let (daemon, state) = start_stub().await;
+        let stale_id = import_then_drift(dir.path(), daemon.socket()).await;
+        state
+            .lock()
+            .unwrap()
+            .broken
+            .insert("memory_forget".to_string(), broken);
+
+        let second = run_import(&refresh_opts(dir.path(), daemon.socket(), false))
+            .await
+            .unwrap();
+
+        assert_eq!(
+            state.lock().unwrap().content.contains_key(&stale_id),
+            broken == Break::HangUpBefore,
+            "{broken:?}: the stub must leave the state this case is about"
+        );
+        // `failed` is what the CLI turns into a non-zero exit.
+        assert_eq!(second.failed, 1, "{broken:?}: {:#?}", second.files);
+        let row = serde_json::to_value(&second.files[0]).unwrap();
+        assert_eq!(row["status"], "failed", "{broken:?}");
+        let detail = row["detail"].as_str().unwrap_or_default();
+        assert!(!detail.contains("nothing changed"), "{broken:?}: {detail}");
+        assert!(!detail.contains("still in place"), "{broken:?}: {detail}");
+        assert!(detail.contains("outcome unknown"), "{broken:?}: {detail}");
+        assert!(detail.contains(&stale_id), "{broken:?}: {detail}");
+        assert!(
+            detail.contains("keep the source file and run the import again"),
+            "{broken:?}: {detail}"
+        );
+        assert_eq!(
+            state.lock().unwrap().writes.len(),
+            1,
+            "{broken:?}: an unknown forget must not be followed by a write"
+        );
+
+        let third = run_import(&refresh_opts(dir.path(), daemon.socket(), false))
+            .await
+            .unwrap();
+
+        assert_eq!(third.failed, 0, "{broken:?}: {:#?}", third.files);
+        assert_one_current_drawer(&state);
+    }
+}
+
+/// Why (#14315): only a failure that proves the forget never ran may say that
+/// nothing changed; the timeout and unreadable-answer arms need no real wait.
+/// What: every listed refusal is true, every lost or untyped answer is false,
+/// also under the context the shared client adds.
+/// Test: itself.
+#[test]
+fn never_ran_is_true_only_for_a_proven_refusal() {
+    use trusty_common::memory_rpc::MemoryProtocolError;
+    use trusty_common::uds::{UdsRpcError, UdsSecurityError};
+
+    let path = std::path::PathBuf::from("/nonexistent/stub.sock");
+    let io = || std::io::Error::other("stub");
+    let dial = UdsRpcError::Dial {
+        path: path.clone(),
+        source: UdsSecurityError::NoParent { path: path.clone() },
+    };
+    let protocol = MemoryProtocolError::HandshakeFailed {
+        socket: path.clone(),
+        cause: "stub".to_string(),
+    };
+    for refused in [anyhow::Error::new(dial), anyhow::Error::new(protocol)] {
+        let refused = refused.context("call memory_forget");
+        assert!(never_ran(&refused), "{refused:#}");
+    }
+
+    let unreadable = serde_json::from_str::<Value>("{").unwrap_err();
+    let lost = [
+        UdsRpcError::Timeout {
+            path: path.clone(),
+            timeout: std::time::Duration::from_secs(5),
+        },
+        UdsRpcError::NoResponse { path: path.clone() },
+        UdsRpcError::Read {
+            path: path.clone(),
+            source: io(),
+        },
+        UdsRpcError::Decode {
+            path: path.clone(),
+            source: unreadable,
+        },
+        UdsRpcError::HalfClose { path, source: io() },
+    ];
+    for e in lost {
+        let e = anyhow::Error::new(e).context("call memory_forget");
+        assert!(!never_ran(&e), "{e:#}");
+    }
+    assert!(!never_ran(&anyhow::anyhow!("no typed cause")));
+}
+
+/// Why (#14315): a `memory_remember` whose reply is lost may have stored the
+/// replacement, so the row must not state that the file is gone.
+/// What: the write lands and its reply does not; the row fails without that
+/// claim, and a second run finds the drawer and writes no duplicate.
+/// Test: itself.
+#[tokio::test]
+async fn refresh_does_not_claim_an_unconfirmed_replacement_is_gone() {
+    let dir = write_dir(&[("admin-merge-only-on-green.md", SAMPLE)]);
+    let (daemon, state) = start_stub().await;
+    import_then_drift(dir.path(), daemon.socket()).await;
+    state
+        .lock()
+        .unwrap()
+        .broken
+        .insert("memory_remember".to_string(), Break::HangUpAfter);
+
+    let second = run_import(&refresh_opts(dir.path(), daemon.socket(), false))
+        .await
+        .unwrap();
+
+    assert_eq!(second.failed, 1, "{:#?}", second.files);
+    let detail = second.files[0].detail.clone().unwrap_or_default();
+    assert!(!detail.contains("is no longer in the palace"), "{detail}");
+    assert!(detail.contains("may no longer be"), "{detail}");
+    assert!(detail.contains("do not delete its"), "{detail}");
+
+    let third = run_import(&refresh_opts(dir.path(), daemon.socket(), false))
+        .await
+        .unwrap();
+
+    assert_eq!(third.failed, 0, "{:#?}", third.files);
+    assert_eq!(third.skipped, 1, "{:#?}", third.files);
+    assert_one_current_drawer(&state);
+}
+
+/// The palace holds exactly one drawer for `SAMPLE`, with its drifted text.
+fn assert_one_current_drawer(state: &Stub) {
+    let st = state.lock().unwrap();
+    let ids = &st.by_tag["admin-merge-only-on-green"];
+    assert_eq!(ids.len(), 1, "no lost memory and no duplicate: {ids:?}");
+    assert!(
+        st.content[&ids[0]].starts_with("Admin-merge bypasses bot approval, never a red CI gate."),
+        "{:?}",
+        st.content[&ids[0]]
+    );
 }
 
 #[tokio::test]

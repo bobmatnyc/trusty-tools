@@ -235,6 +235,17 @@ scripts/sandbox_assistants_console_selftest.sh   # the same pair, checked with c
 its sandbox directory; `--stop-daemon <dir>` stops only the assistant, so the
 page shows the `503` hint, and `--stop <dir>` or Ctrl-C stops both.
 
+### Contacts routes
+
+`POST /api/console/assistants/settings/contacts/{state,preview,apply,undo}` hands its
+JSON body, at most 8 MiB, to `ta okg import-contacts` on stdin and serves the
+counts it prints; the trusty-assistants README says what each does. `ta` picks
+the assistant from the assistants' own settings. These routes answer only a
+request made on this Mac with the console's own `Origin`: the tailnet listener,
+`tailscale serve` and any other proxy get `403`, the owner's login too. One
+request runs at a time (`429 busy`), for at most 240 s. A refusal is
+`{"error": <text>, "kind": <kind>}`. No contact reaches the log.
+
 ### Knowledge tree routes
 
 `POST /api/console/assistants/{id}/okg/<read>` reads one assistant's knowledge

@@ -2056,6 +2056,69 @@ async fn a_capture_maps_clicks_and_goes_stale() {
     broker.close().await;
 }
 
+/// #12777: a screenshot refused as too large reaches the agent of the MCP
+/// server with the captured size and the limit. A size that is not a positive
+/// integer is dropped, so is any other field the worker adds, and no other
+/// refusal carries the two sizes. The lease holds throughout.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_capture_too_large_refusal_tells_the_agent_the_size_and_the_limit() {
+    use trusty_browser::mcp_session::CodeSession;
+    use trusty_browser::mcp_tools::{Mode, Server};
+    let both = r#","captured_base64_chars":700004,"limit_base64_chars":700000"#;
+    let mut cases = vec![
+        (
+            "CaptureTooLarge",
+            r#","limit_base64_chars":700000,"stray":1,"data":"iVBO","url":"https://a.test/x","captured_base64_chars":700004"#
+                .to_owned(),
+            both,
+        ),
+        ("CaptureTooLarge", String::new(), ""),
+        ("DebuggerBusy", both.to_owned(), ""),
+    ];
+    for bad in [
+        r#""700004""#,
+        "-1",
+        "0",
+        "1.5",
+        "true",
+        "null",
+        "[1]",
+        r#"{"n":1}"#,
+    ] {
+        let fields = format!(r#","captured_base64_chars":{bad},"limit_base64_chars":{bad}"#);
+        cases.push(("CaptureTooLarge", fields, ""));
+    }
+    let dir = state_dir();
+    let state = dir.path();
+    let broker = Broker::start(options(state, Arc::new(At(5000.0)))).expect("start");
+    let mut conns = replay(state, Some("select-reply")).await;
+    let mut worker = conns.remove("worker").expect("worker");
+    let (socket, shots) = (state.join("agent.sock"), cases.len());
+    let agent = tokio::task::spawn_blocking(move || {
+        let mode = Mode::Connect(CodeSession::new(socket), None);
+        let mut server = Server { mode };
+        let args = |text: &str| Json::parse(text.as_bytes()).expect("args");
+        server.call_tool("browser_connect", &args("{}"))?;
+        let leased = server.call_tool("browser_select", &args(r#"{"tab":8}"#))?;
+        let shoot = args(&format!(r#"{{"lease":"{}"}}"#, s(&leased, "lease")));
+        let mut shot = || server.call_tool("page_screenshot", &shoot);
+        Ok::<_, String>((0..shots).map(|_| shot()).collect::<Vec<_>>())
+    });
+    let tab = r#"{"access":true,"document":"d8","origin":"https://example.test","title":"t"}"#;
+    answer(&mut worker, tab).await;
+    for (code, fields, _) in &cases {
+        refuse_next(&mut worker, code, &format!(r#","tab":8{fields}"#)).await;
+    }
+    let replies = agent.await.expect("join").expect("connected and leased");
+    for ((code, fields, shown), reply) in cases.iter().zip(replies) {
+        let want = format!(
+            r#"Error executing tool page_screenshot: {{"ok":false,"error":"{code}","tab":8{shown}}}"#
+        );
+        assert_eq!(reply, Err(want), "{fields}");
+    }
+    broker.close().await;
+}
+
 /// #11211 review: a PNG whose aspect ratio is not its region's (the viewport
 /// resized between the metrics read and the shot) is refused `StaleCapture`
 /// and hands out no `capture_id`.
@@ -2858,6 +2921,16 @@ async fn page_type_into_a_value_field_relays_its_value_and_keeps_the_lease() {
             format!(r#"{{"ok":true,"tab":7,{result}}}"#)
         );
     }
+    // #14496: a secret select answers in the same shape.
+    let select = format!(
+        r#"{{"op":"page_select","lease":"{A_LEASE}","request_id":"v5","ref":"e1","value":"04"}}"#
+    );
+    send_json(&mut a, &select).await;
+    answer(&mut worker, r#"{"document":"d","value":null}"#).await;
+    assert_eq!(
+        wire(&recv_json(&mut a).await),
+        r#"{"ok":true,"tab":7,"document":"d","value":null}"#
+    );
     send_json(&mut a, &type_date("v2", "e1")).await;
     answer(
         &mut worker,

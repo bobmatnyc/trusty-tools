@@ -225,6 +225,56 @@ same. A usage-log write that fails prints
 `trusty-summarizer: warning: usage not recorded: ...` on stderr and does not
 change the command's output or exit status: a broken log never stops a read.
 
+### Savings rows
+
+`open`, `read`, `find` and `summarize` report what the caller received to
+`tm savings record` (trusty-mpm), when an executable `tm` is on `PATH` and
+`CLAUDE_CODE_SESSION_ID` names the calling session (#13629). Without either,
+they record nothing and work the same.
+
+For one session and one document version, the rows add up to one full read
+minus every answer: a 10,000-token document read as an 800-token summary and
+3,000 tokens of passages saves 6,200.
+
+- A document version is the content hash of the file's bytes. The same bytes
+  at another path are the same document; a changed file is a new one.
+- The first `open` of a version in a session takes the baseline, the
+  document's estimated tokens. `tm` keeps one baseline per session and
+  version, also for two reads at once; the reader keeps no state. A later
+  `open` in any form, a repeated full read included, only costs. Another
+  session has its own baseline; a subagent that shares the session id has not.
+- `read` and `find` output only costs, under the version of the one file it
+  came from. `summarize` output only costs, one row for the call. With no
+  `open` in the session the net for that document is negative.
+- An `open` answer counts its whole printed JSON; full text counts as the
+  document, so a first full read saves zero. An answer cut by a closed pipe
+  costs all of its tokens; a cut `open` takes no baseline.
+- One `build` row when an `open` made a summary: the model's own token counts
+  and cost. A cache hit sends none.
+- The rows hold numbers, the session id, opaque read ids and the content
+  hash; never a path, title or text.
+- The answer comes first; a detached recorder then runs `tm`, and the call
+  exits without waiting. The recorder kills a `tm` that runs longer than
+  5 seconds. Each call `tm` refused is one line (`ts`, `row`, `reason`,
+  `tool_version`) in `savings-failures.jsonl` beside the usage log.
+
+The net is an estimate. It reads too high by:
+
+- builds made by `summarize`, builds whose tokens or cost the endpoint does
+  not report, and failed builds that were billed: not recorded;
+- an answer whose row `tm` refused or lost while the version's baseline was
+  recorded by another answer;
+- `size` output, error messages, notes on stderr and the JSON around a full
+  text: not counted.
+
+It reads too low by:
+
+- answers with no `open` in the session, and `open` calls made without the
+  session id;
+- output the caller cut, filtered or sent to a file;
+- a `tm` reply that is late or not understood: the answer is sent again as a
+  cost, so it can count twice.
+
 ### Read hook for Claude Code
 
 `hooks/route-documents` (in this crate's directory) is a `PreToolUse` hook for the `Read` tool. It

@@ -314,7 +314,7 @@ final class ChatStore {
             let history = try await api.history(key)
             try Task.checkCancellation()
             guard historyGeneration[key] == generation, !busy.contains(key), selection == key else { return }
-            messages[key] = history.turns.flatMap(\.messages)
+            messages[key] = history.messages
             saveMessages(key)
             errors[key] = nil
         } catch {
@@ -377,12 +377,13 @@ final class ChatStore {
         let files = voiceText == nil ? attachments[key] ?? [] : []
         let text = original.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !closed, !text.isEmpty, !editingThreads.contains(key), messages[key] != nil, busy.insert(key).inserted else { return nil }
+        if voiceText == nil { draftBox.sends(original, of: key) } // Before the request: its receipt can be lost.
         historyGeneration[key, default: 0] += 1
         streamingReplyText[key] = nil
         started[key] = .now
         activity[key] = "Sending"
         phase[key] = .sending
-        defer { turnActivity[key] = nil; started[key] = nil; activity[key] = nil; busy.remove(key); phase[key] = nil; activeTurns[key] = nil; stopping.remove(key) }
+        defer { draftBox.sending[key] = nil; turnActivity[key] = nil; started[key] = nil; activity[key] = nil; busy.remove(key); phase[key] = nil; activeTurns[key] = nil; stopping.remove(key) }
         errors[key] = nil
         do {
             var uploaded: [UploadedAttachment] = []
@@ -540,7 +541,7 @@ final class ChatStore {
         if !closed, stopping.contains(key), let turn = activeTurns[key] {
             do {
                 let history = try await api.history(key)
-                messages[key] = history.turns.flatMap(\.messages)
+                messages[key] = history.messages
                 if history.turns.contains(where: { $0.turn_id == turn && $0.state == "interrupted" }) {
                     errors[key] = nil
                 }

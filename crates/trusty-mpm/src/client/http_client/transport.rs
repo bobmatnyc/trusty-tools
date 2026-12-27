@@ -438,6 +438,17 @@ impl DaemonResponse {
         anyhow::bail!("{}: {text}", self.status)
     }
 
+    /// Pass the answer's `search_index_warning`, if any, to `show`
+    /// (#14185).
+    /// Test: `an_index_warning_is_shown_only_when_present_14185`.
+    pub fn index_warning(self, show: impl FnOnce(&str)) -> Self {
+        let body: Value = serde_json::from_slice(&self.body).unwrap_or_default();
+        if let Some(warning) = body["search_index_warning"].as_str() {
+            show(warning);
+        }
+        self
+    }
+
     /// Decode the body as JSON.
     ///
     /// # Errors

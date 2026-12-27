@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// The crates.io API root `cargo install` resolves its newest version from.
-const CRATES_IO_API: &str = "https://crates.io/api/v1/crates";
+pub(crate) const CRATES_IO_API: &str = "https://crates.io/api/v1/crates";
 /// How long an installed binary's `--version` may run before it is killed.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long the crates.io lookup may take before the guard refuses.
@@ -91,6 +91,50 @@ pub enum DowngradeRefusal {
         /// The installed binary's path.
         path: PathBuf,
         /// What went wrong determining the target.
+        reason: String,
+    },
+    /// The running installer is newer than the release, and no installed build
+    /// is (#14085). Nothing was written.
+    #[error(
+        "not installing {crate_name} {target}: the running {crate_name} is {running}, which is \
+         newer; nothing was written"
+    )]
+    RunningNewer {
+        /// The crate being installed.
+        crate_name: String,
+        /// The running build's version.
+        running: String,
+        /// The version the install would have placed.
+        target: String,
+    },
+    /// An installer build is not the version the guard approved (#14085).
+    #[error(
+        "{crate_name} at {} reports {reported}, not the approved {approved}; `cargo install` \
+         did not place the approved version",
+        path.display()
+    )]
+    WrongVersion {
+        /// The crate being installed.
+        crate_name: String,
+        /// The binary that was checked.
+        path: PathBuf,
+        /// What it reported.
+        reported: String,
+        /// The version the guard approved.
+        approved: String,
+    },
+    /// One installer name was replaced and a later one could not be (#14085).
+    #[error(
+        "{crate_name} was only partly replaced: could not replace {} ({reason}); the installed \
+         names may now hold different versions",
+        path.display()
+    )]
+    PartlyReplaced {
+        /// The crate being installed.
+        crate_name: String,
+        /// The path that was not replaced.
+        path: PathBuf,
+        /// What went wrong replacing it.
         reason: String,
     },
     /// No release archive was placed and crates.io has no such crate (#12341).
@@ -255,7 +299,8 @@ async fn read_version_line(path: &Path, limit: Duration) -> Result<String, Strin
 ///
 /// Why: `cargo install <crate>` places crates.io's newest version, which can
 /// be older than a dev build exactly as a GitHub release can.
-/// What: with nothing installed, `Ok`. Otherwise reads crates.io's newest
+/// What: `api_base` is [`CRATES_IO_API`], or a test's fixture. With nothing
+/// installed, `Ok`. Otherwise reads crates.io's newest
 /// stable version and applies [`check_no_downgrade`]; a failed lookup is
 /// `UnknownTarget` (fail closed). A crates.io 404 (no such crate) is
 /// `NotPublished`, so `cargo install` never runs for a crate that is absent.
@@ -265,18 +310,12 @@ async fn read_version_line(path: &Path, limit: Duration) -> Result<String, Strin
 /// `install_tests::optional_member_with_no_archive_or_crate_is_skipped_on_a_fresh_host`,
 /// `install_tests::required_member_with_no_archive_or_crate_still_fails`.
 pub(crate) async fn guard_cargo_fallback(
+    api_base: &str,
     crate_name: &str,
     installed: Option<&InstalledBuild>,
 ) -> Result<(), DowngradeRefusal> {
     let client = super::http_client();
-    guard_cargo_fallback_at(
-        &client,
-        CRATES_IO_API,
-        crate_name,
-        installed,
-        CRATES_IO_TIMEOUT,
-    )
-    .await
+    guard_cargo_fallback_at(&client, api_base, crate_name, installed, CRATES_IO_TIMEOUT).await
 }
 
 /// [`guard_cargo_fallback`] against a caller-supplied API root and per-request
@@ -292,6 +331,35 @@ pub(crate) async fn guard_cargo_fallback_at(
     let Some(installed) = installed else {
         return Ok(());
     };
+    approve_crates_io_at(client, api_base, crate_name, installed, limit)
+        .await
+        .map(drop)
+}
+
+/// The crates.io version a cargo fallback may place over `installed`.
+///
+/// Why (#14085): the installer's cargo step must install the version this
+/// check approved, so the check returns it.
+/// What: [`approve_crates_io_at`] with the shared client and timeout.
+/// Test: `install_self_tests::the_approved_version_reaches_the_cargo_step_of_an_install`.
+pub(crate) async fn approve_crates_io(
+    api_base: &str,
+    crate_name: &str,
+    installed: &InstalledBuild,
+) -> Result<String, DowngradeRefusal> {
+    let client = super::http_client();
+    approve_crates_io_at(&client, api_base, crate_name, installed, CRATES_IO_TIMEOUT).await
+}
+
+/// crates.io's newest stable version, refused when it is below `installed`,
+/// unknown (`UnknownTarget`) or absent (`NotPublished`).
+async fn approve_crates_io_at(
+    client: &reqwest::Client,
+    api_base: &str,
+    crate_name: &str,
+    installed: &InstalledBuild,
+    limit: Duration,
+) -> Result<String, DowngradeRefusal> {
     let lookup = crates_io_latest_at(client, api_base, crate_name, limit)
         .await
         .map_err(|e| DowngradeRefusal::UnknownTarget {
@@ -309,7 +377,8 @@ pub(crate) async fn guard_cargo_fallback_at(
             path: installed.path.clone(),
         });
     };
-    check_no_downgrade(crate_name, installed, &target)
+    check_no_downgrade(crate_name, installed, &target)?;
+    Ok(target)
 }
 
 /// crates.io's newest stable version of `crate_name` from the production API.

@@ -20,7 +20,7 @@ implementation so a parse-error fix or a `serverInfo` change lands once.
 | `daemon_bridge` | `DaemonBridgeConfig`, `ensure_daemon_up` — probe/spawn/poll a service's HTTP daemon before entering the dispatch loop. Behind the default `daemon-bridge` feature |
 | `single_flight` | `StartLock`, `ensure_daemon_up_single_flight` — `flock(2)`-guarded variant so N concurrent bridge processes start exactly one daemon. Behind the default `daemon-bridge` feature |
 | `daemon_bridge_json_rpc` | `UdsBridgeConfig`, `DaemonBridgeJsonRpc`, `run_stdio_bridge` — the shared stdio↔UDS JSON-RPC forwarder. **Feature-gated**, see below |
-| `bin/trusty-mcp` | `trusty-mcp <service>` — the one stdio MCP bridge binary, driving the forwarder against any trusty daemon's socket. **Feature-gated**, see below |
+| `bin/trusty-mcp` | `trusty-mcp <service>` — the stdio MCP bridge binary, driving the forwarder against a trusty daemon's socket. **Feature-gated**, see below |
 
 ## Features
 
@@ -47,17 +47,24 @@ the `[[bin]]`, so a default-featured `cargo check` simply has no such target.
 
 ## The `trusty-mcp <service>` binary
 
-One stdio MCP bridge for every UDS-backed trusty daemon, per the 2026-07-24
-"no per-crate MCP binaries" directive. An MCP client config names this
-binary and a service instead of a different binary and a different verb per
-daemon.
+A stdio MCP bridge to a trusty daemon that answers MCP on its own Unix socket.
+Today that is trusty-memory. An MCP client config names this binary and the
+service.
+
+The binary needs the `daemon-bridge-json-rpc` feature. Without it,
+`cargo install` finds no binary to install.
 
 ```bash
+cargo install trusty-mcp --features daemon-bridge-json-rpc --locked
+# or, from a checkout of this repository:
 cargo install --path crates/trusty-mcp --features daemon-bridge-json-rpc --locked
+
 trusty-mcp memory          # or trusty-mcp trusty-memory
-trusty-mcp search
-trusty-mcp analyze
 ```
+
+For trusty-search run `trusty-search serve`, and for trusty-analyze run
+`trusty-analyze mcp`. Their daemons do not answer MCP on the socket, so this
+binary does not bridge to them (#14428).
 
 It resolves the socket with `trusty_common::daemon_socket_path(<app>)` — the
 same call the daemon makes to decide where to bind — and runs
@@ -74,14 +81,13 @@ same call the daemon makes to decide where to bind — and runs
 |---|---|
 | 0 | stdin reached EOF, which is how an MCP client says stop — or `--help` |
 | 1 | the socket path could not be resolved, or stdin/stdout failed |
-| 2 | usage error: no service, an unknown service, or an extra argument |
+| 2 | usage error: no service, an unknown or removed service, or an extra argument |
 
-The per-service streaming-method lists and frame budgets in `SERVICES` are a
-second copy of each daemon's own constants — importing them would pull
-trusty-memory, trusty-search and trusty-analyze into this crate's build for
-three arrays and three integers. `the_table_matches_each_daemons_own_constants`
-reads those crates' sources and fails on drift, which is the case that
-goes silent otherwise.
+The streaming-method list and frame budget in `SERVICES` are a second copy of
+the daemon's own constants — importing them would pull trusty-memory into this
+crate's build for one array and one integer.
+`the_table_matches_each_daemons_own_constants` reads that crate's source and
+fails on drift, which is the case that goes silent otherwise.
 
 Two names sit close together and are not the same thing. `daemon_bridge` probes
 and spawns a service's **HTTP** daemon before the dispatch loop starts.

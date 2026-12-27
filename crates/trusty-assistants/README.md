@@ -232,6 +232,37 @@ ta handoff izzie --to tc -- "add a --dry-run flag to the export script"
 
 An assistant can also propose a handoff to the Architect (`propose_handoff` target `architect`, no `project_dir` needed); `ta approve <instance> <key> --yes` sends it once with the assistant id, thread, channel and the instance's `[architect] authority` (only `advisory`, the default, is accepted; any other value is refused when `config.toml` loads).
 
+#### Messages to the Architect
+
+One assistant can also send the Architect a plain message, without `ta approve`,
+when the owner asks for it in the chat ("Ask the Architect whether …"). It is off
+in every home until that home's `config.toml` says so:
+
+```toml
+[architect]
+messages = true
+```
+
+`ARCHITECT_PROJECT_DIR` must name the Architect's checkout for the assistant's
+launchd job and for `ta plan run`. Without it nothing is sent, and the chat says why.
+
+- `message_architect` exists only in a turn the owner started whose own words ask
+  for a message to the Architect: the first line of the question, up to the first
+  colon or quote mark. When the owner names the Architect and the tool stays shut,
+  the reply says how to ask ("Ask the Architect …"). It sends at most one message per turn, of at most
+  2000 characters. The code writes `Task: <id>` or `Task: new` as the first line, and
+  adds the exact text and its id under the reply, or that nothing was sent. A
+  repeated turn does not send again, and says that the message went earlier.
+- `architect_requests` lists that home's own messages with their state: waiting,
+  answered, closed, not sent, may have been sent, or not known. It names every file
+  it could not read, and any broken lines it skipped. Only a task that the message
+  itself named can make it closed. An answer stays in this list when its chat is deleted.
+
+The messages are recorded in the home's `stores/architect-requests.jsonl`. `ta plan
+run` looks for answers on every tick and posts each one once into the chat that
+asked, as the Architect's text; no model runs for it. It reads only what is new in
+the Architect's reply file, and all of it again when that file was cut or replaced.
+
 To refuse a proposal instead, run `ta decline <instance> <key>`, or reply
 `decline <key>` or `cancel <key>` in the owner's chat. The decline is
 recorded in the instance's approvals ledger, so it holds across a restart.
@@ -244,6 +275,131 @@ A pending write action (`pa-` id) is declined the same way: `ta decline
 recorded in the instance's `pending_actions.jsonl`; the write never runs,
 and a later `ta approve` of the id is refused. An action that was already
 approved cannot be declined.
+
+## Import sent mail into an assistant's OKG
+
+`ta okg import-mail <instance> --account <sign-in>` reads the sent mail of one
+Google account and writes the mails, the people they went to (`To` and `Cc`)
+and the relation `sent_to` into `<home>/okg`. It needs this table in the
+assistant's own `config.toml`:
+
+```toml
+[okg.import]
+account = "work"               # the sign-in's name; must equal --account
+mailbox = "ada@example.com"    # the address that sign-in must open
+own = ["ada@example.net"]      # the owner's other addresses; optional
+months = 12                    # the window, 1 to 600; optional
+```
+
+- Every call to Google is a read. The output is counts only.
+- The command stops before the first listing when the sign-in opens another
+  mailbox, and when another assistant already has this account or mailbox.
+- A mail from an address the table does not name is left out and counted.
+- A second run reads only new mails. A wider window adds; a narrower one
+  deletes nothing. An entry changed or removed by hand is left alone.
+- Rate limits are waited out for up to ten minutes per call. After any stop,
+  the same command goes on.
+- `--dry-run` gives the same counts and writes nothing.
+- `--takeover <file>` names a list an earlier import wrote (JSON lines with
+  `assistant`, `id`, `sha256`). Give it once per list; for an entry in more
+  than one, any listed hash counts. The entries stay as they are, and a person
+  among them changes only when a new mail names them.
+- An own address also stands for its `+tag` forms.
+- An entry whose title is only an address has `name_status: unknown` until a
+  mail names the person. A role mailbox (`info@`, `support@`) has the type
+  `Mailbox`; one with a personal name stays a `Person`.
+- An unsubscribe, bounce, reply-token or no-reply address gets no `Person`, and
+  neither does the recipient of the mail Gmail writes for an unsubscribe click.
+  The mail stays, without a link to them, and the output counts the addresses
+  by kind. An entry that is already in the tree is not changed.
+
+## Import Drive documents into an assistant's OKG
+
+`ta okg import-drive` reads the own documents of one Google Drive and writes one
+entry per document into `<home>/okg/documents`. The owner accepts the list of a
+dry run, and the real run reads only what stands in it:
+
+```bash
+ta okg import-drive <instance> --account <sign-in> --leave-out <list> \
+  --dry-run --list-file <file>
+ta okg import-drive <instance> --account <sign-in> --leave-out <list> \
+  --accepted <file>
+```
+
+It uses the `[okg.import]` table of the mail import; `mailbox` is the address the
+Drive must belong to.
+
+- It takes own files that changed in the last twelve months and are not in the
+  bin: Google documents, sheets and slides, PDF, text, Markdown, CSV, DOCX,
+  XLSX and PPTX. Shared drives and files of others are never listed. Every
+  call to Google is a read.
+- The leave-out list is a private file (mode 600) with one
+  `reason<TAB>folder / subfolder` per line, the path from the top of the Drive.
+  A folder covers its subfolders; the longest listed path gives the reason.
+  Without a readable list nothing is read. A listed folder that matches
+  nothing stops the import, since its files would otherwise come in.
+- A file whose folders do not lead to the top is left out and counted.
+- `--dry-run` lists and counts. It opens no file and writes nothing in the
+  tree. `--list-file <path>` writes the files by name to a private file (mode
+  600). The list of a dry run ends with a seal over its text, the assistant, the
+  account and the leave-out list; the reports of both runs show its start.
+- `--accepted <file>` takes that list. A missing or changed one, or another
+  leave-out list, stops the run before any call. New and renamed files are
+  counted and wait for the next dry run. A folder with another path than in the
+  list stops the run.
+- Right before a file is opened, its folder, owner, bin and drive are asked for
+  again; a file with another place is left out and counted. The folders are read
+  again every two minutes, and a renamed or moved one stops the run.
+- A PDF or Office file is read in a process of its own with at most 60 seconds
+  and 1 GiB of memory. One that breaks or outlasts it is counted as held and not
+  opened again until it changes. `--try-again`, given to the dry run and the
+  real run, opens it once more.
+- An entry holds the name, the sort, the link (`resource`), the date and up to
+  64 KiB of text, marked `untrusted-external`. A file over 10 MiB, one without
+  text (a scan), one with a password and a damaged one are counted, not
+  imported.
+- A second run reads only new and changed files. An entry changed or removed
+  by hand is left alone, and an entry stays when its file goes.
+- A file that fails is counted and the run goes on. A failed sign-in, a
+  lasting rate limit or ten failures in a row stop it; the same command goes
+  on from there.
+- `NOT COMPLETE` and exit 1 mean that a part of the listing could not be shown
+  to be whole, that a file failed, or that a listed folder matched nothing.
+- An entry whose file is left out now stays. Both runs count it (`left out, but
+  an entry stands`), and the list marks it `left-out-entry-stands`.
+  `ta okg import-drive <instance> --account <sign-in> --leave-out <list>
+  --remove-left-out <file>` removes exactly the marked entries of a dry run's
+  list, with an undo list of its own.
+- Each run that writes prints the name of its undo list before its first change.
+  `ta okg import-drive <instance> --account <sign-in> --undo <name>` puts back
+  what that run wrote, except entries changed since.
+
+## Add this Mac's contacts to an assistant's OKG
+
+The Mac app reads Apple Contacts and hands the list to the console, which runs
+`ta okg import-contacts state|preview|apply|undo` with the JSON body on stdin. One
+assistant takes them, the one whose `config.toml` says so:
+
+```toml
+[okg.contacts]
+source = "apple"
+```
+
+- No such assistant, two of them, or the CTO Assistant: refused.
+- `state` takes no body and gives the assistant and its newest run.
+- `preview` counts and writes nothing; an empty list is refused. `apply` takes the same list and the
+  `accept` seal of the preview; when the list or the tree changed in between, it
+  writes nothing. `undo` takes the name of a run.
+- A contact joins a person by its ID from an earlier run, an exact address or an
+  exact number, never by a name. A contact for two people, or several contacts
+  for one person, are left alone and counted.
+- The card stands under `contact_cards` of the entry with its source and ID. Its
+  name becomes the title only when the entry had none; else it is an alias.
+- An entry changed or removed by hand is left alone. A contact deleted on the
+  Mac deletes nothing.
+- Name, addresses, numbers, organisation and title are taken. A body with any
+  other field, such as a note or a birthday, is refused.
+- The answer is counts; no output and no error holds a contact.
 
 ## Read an assistant's OKG
 

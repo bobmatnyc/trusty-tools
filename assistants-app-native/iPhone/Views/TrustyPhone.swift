@@ -33,7 +33,7 @@ struct PhoneChat: View {
     private var thread: ThreadItem? { store.threads.first { $0.key == store.selection } }
 
     var body: some View {
-        ComposerStage(expanded: editorOpen, restingWidth: composerWidth) {
+        ComposerStage(expanded: editorOpen, fits: true, restingWidth: composerWidth) {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
                 WorkspaceMenu(conversations: {
@@ -202,8 +202,13 @@ struct PhoneChat: View {
                             set: { if voice.partial.isEmpty { draft.wrappedValue = $0 } })
         let ready = !shown.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
             !store.busy.contains(key) && !imports.busy && store.messages[key] != nil
-        return VStack(alignment: .leading, spacing: 4) {
-            if editorOpen { ComposerHeader(title: "Message \(thread.assistant)") { setEditor(false) }.padding(.leading, 8) }
+        return ComposerColumn(expanded: editorOpen) {
+            if editorOpen {
+                ComposerHeader(title: "Message \(thread.assistant)") { setEditor(false) }.padding(.leading, 8)
+                    .layoutValue(key: ComposerColumn.Part.self, value: .header)
+            }
+            if voice.issue != nil || imports.notice != nil || !objects.isEmpty || imports.busy {
+            ScrollView { VStack(alignment: .leading, spacing: 4) {
             if let issue = voice.issue {
                 Text(issue).font(.caption).foregroundStyle(Foundry.secondary).accessibilityLabel(issue)
             }
@@ -219,13 +224,18 @@ struct PhoneChat: View {
                         ForEach(imports.items) { item in AttachmentPendingChip { imports.remove(item.id) } }
                     }
                 }.scrollIndicators(.hidden)
+                .sharpAtTheEdges()
                 AttachmentAnimationNote(items: objects)
                 Text(imports.busy ? "Preparing attachments. You can send when they are ready." : draft.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                      ? "Add a message. Files are saved with this conversation."
                      : "Files stay in this conversation. The assistant receives your text and files.")
                     .font(.caption).foregroundStyle(Foundry.secondary)
             }
-            ComposerRow(expanded: editorOpen, spacing: 4) {
+            }.frame(maxWidth: .infinity, alignment: .leading) }
+            .scrollBounceBehavior(.basedOnSize).scrollDisabled(!editorOpen).sharpAtTheEdges()
+            .layoutValue(key: ComposerColumn.Part.self, value: .notes)
+            }
+            ComposerRow(expanded: editorOpen, spacing: 4, fits: true) {
                 Button {
                     pickerKey = key
                     pickingFiles = true
@@ -427,6 +437,9 @@ struct PhoneMessage: View {
                 .accessibilityHint(message.submissionLabel ?? "")
                 .padding(.leading, 30).frame(maxWidth: .infinity, alignment: .trailing)
                 .accessibilityLabel((["You: " + message.text] + message.attachmentNames.map { AttachmentKind.label(name: $0) }).joined(separator: ", "))
+        } else if let label = message.posted {
+            PostedMessage(label: label, message: message) { ReplyTextView(text: $0, streaming: false) }
+                .font(.body).lineSpacing(4).textSelection(.enabled)
         } else {
             VStack(alignment: .leading, spacing: 10) {
                 if message.replyTurnID != nil, !streaming { ReplyWork(message: message) }
