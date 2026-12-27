@@ -310,11 +310,6 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   while writes go on (Refs #14411).
 - A save that could not be written to the index is now retried by a rescan,
   except when the chunk cap refused it. Known limits (Refs #14411):
-  - If only the write of the new entries to the on-disk store fails, the failure
-    is logged and no rescan follows. A search then no longer returns the file,
-    until the file changes again or the index is rebuilt with a forced reindex.
-    The reply has no warning; its JSON only counts the missing entries, in
-    `meta.dropped.unresolved_corpus`. Not new in 1.2.4.
   - A file that can never be embedded is retried without end: after 5 seconds,
     then at growing intervals of up to 5 minutes. Each retry walks the whole
     tree.
