@@ -43,7 +43,13 @@ enum GraphMac {
 /// What: what is drawn and where the arrows stand, the way through the entries, and what is left after a change, a lock or a refusal.
 /// Test: this file. The look is judged from `PhoneOKGGraphPictureTests`; VoiceOver needs a hand check.
 @MainActor final class PhoneOKGGraphTests: XCTestCase {
+    private var window: UIWindow?
+
     override func setUp() async throws { OKGMac.reset() }
+    override func tearDown() async throws {
+        window?.isHidden = true
+        window = nil
+    }
 
     private func wait(_ what: String, until done: () -> Bool) async throws {
         for _ in 0..<100 where !done() { try await Task.sleep(for: .milliseconds(50)) }
@@ -155,6 +161,7 @@ enum GraphMac {
         let browser = OKGBrowser(api: PhoneOKGTests.api(), assistant: "sample", session: nil)
         let drawn = try held(), waiting = try held()
         browser.steps = [.entry(drawn), .entry(waiting)]
+        browser.graph = true
         drawn.load()
         try await wait("the first read") { shows.count == 1 }
         shows[0].resume(returning: shown)
@@ -207,6 +214,69 @@ enum GraphMac {
             river.load()
             try await wait("the entry again") { OKGEntryPage.showing(browser, river) == (browser.graph ? .graph : .list) }
             browser.clear()
+        }
+    }
+
+    func testARefusedReadLeavesNoNameInTheLists() async throws {
+        let browser = OKGBrowser(api: PhoneOKGTests.api(), assistant: "sample", session: nil)
+        browser.start()
+        browser.open(type: "person")
+        guard case .type(let people) = browser.steps[0] else { return XCTFail("no list") }
+        try await wait("both lists") { browser.types.state == .complete && people.list.state == .more }
+        OKGMac.reset { _ in OKGMac.refusal(0, nil) }
+        people.list.more()
+        try await wait("a failed connection") { people.list.problem == .unreachable }
+        XCTAssertNil(browser.instead(of: people.list), "it is no refusal")
+        XCTAssertEqual(people.list.items.count, 3)
+        OKGMac.reset { _ in OKGMac.refusal(403, "okg_off") }
+        people.list.more()
+        try await wait("the refusal") { people.list.problem == .off }
+        XCTAssertEqual(browser.instead(of: people.list), .refused(.off), "the entries")
+        XCTAssertEqual(browser.instead(of: browser.types), .refused(.off), "the types, which were read before")
+        OKGMac.reset()
+        browser.types.again()
+        try await wait("the types again") { browser.instead(of: browser.types) == nil && browser.types.state == .complete }
+        XCTAssertNil(browser.instead(of: people.list))
+    }
+
+    /// The real pages, by the number of rows in their lists.
+    func testTheListsOnTheScreenLoseTheirRowsAfterARefusal() async throws {
+        func rows() -> Int {
+            func lists(_ view: UIView) -> [UICollectionView] { view.subviews.flatMap { ($0 as? UICollectionView).map { [$0] } ?? lists($0) } }
+            guard let window else { return 0 }
+            var count = 0
+            for list in lists(window) {
+                for section in 0..<list.numberOfSections { count += list.numberOfItems(inSection: section) }
+            }
+            return count
+        }
+        OKGMac.reset { request in
+            OKGMac.page(request, (0..<30).map { at -> String in
+                let entry = OKGMac.entry("people/number-\(at)", GraphMac.title(at), "person")
+                switch request.read {
+                case "types": return #"{"type":"kind-\#(at)","count":1}"#
+                case "search": return String(entry.dropLast()) + #","passage":null}"#
+                default: return entry
+                }
+            })
+        }
+        for page in ["the types", "the entries", "the titles", "the results"] {
+            let browser = OKGBrowser(api: PhoneOKGTests.api(), assistant: "sample", session: nil)
+            window?.isHidden = true
+            let made = UIWindow(windowScene: try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene))
+            made.rootViewController = UIHostingController(rootView: OKGExplorer(assistants: ["sample"], browser: browser, back: {}, close: {}))
+            made.frame = CGRect(x: 0, y: 0, width: 402, height: 874) // One column, also on an iPad.
+            made.makeKeyAndVisible()
+            window = made
+            try await wait("the types") { browser.types.state == .complete }
+            if page == "the entries" { browser.open(type: "person") }
+            if page == "the titles" || page == "the results" { browser.query = "river" }
+            if page == "the results" { browser.search() }
+            try await Task.sleep(for: .milliseconds(1200)) // The page slides in.
+            try await wait(page + " are on the screen") { rows() >= 30 }
+            _ = try? await browser.refusal.noting { () async throws -> Int in throw OKGProblem.off }
+            try await wait(page + " are gone") { rows() < 10 }
+            XCTAssertGreaterThan(rows(), 0, "the refusal is said: " + page)
         }
     }
 

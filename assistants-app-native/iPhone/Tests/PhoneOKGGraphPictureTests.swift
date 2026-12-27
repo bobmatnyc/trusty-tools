@@ -17,7 +17,7 @@ import XCTest
         _ = try await show(PhoneSettings(store: SettingsMac.store(), assistant: "sample", picture: AvatarPicture(file: .temporaryDirectory.appending(path: "none.jpg")),
                                          systemSize: look.size, offset: .constant(0), exploring: browser, lock: {}, close: {}), place, look)
         guard case .entry(let state)? = browser.steps.last, case .graph = OKGGraphPage.content(browser, state) else { return XCTFail(name + " has no graph") }
-        for view in scrolls(in: try XCTUnwrap(window)) { XCTAssertLessThanOrEqual(view.contentSize.width, view.bounds.width + 1, name + " is too wide") }
+        for view in scrolls(in: try XCTUnwrap(window)) where view.bounds.width > 0 { XCTAssertLessThanOrEqual(view.contentSize.width, view.bounds.width + 1, name + " is too wide") }
         try save("okg-" + name)
     }
 

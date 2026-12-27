@@ -206,7 +206,7 @@ enum OKGStep: Hashable {
 
 /// Whether the Mac closed the knowledge or the session, as the newest answer says (#14439).
 ///
-/// Why: entries that were read before stay in memory for the way back; their pages must not show them after such a refusal.
+/// Why: entries and lists that were read before stay in memory for the way back; no page must show them after such a refusal.
 /// What: a later answer takes the refusal back; an answer to a read that began before the last one heard counts for nothing.
 /// Test: `PhoneOKGGraphTests.testALateAnswerDoesNotTakeARefusalBack`.
 @MainActor @Observable final class OKGRefusal {
@@ -281,6 +281,16 @@ enum OKGStep: Hashable {
     private func end() {
         ended = true
         clear()
+    }
+
+    enum Instead: Equatable { case loading, refused(OKGProblem) }
+
+    /// #14439: what stands in the place of a list after a refusal; `nil` means its own rows. The rows may hold names that were
+    /// read before, and the refusal can come from any other read.
+    /// Test: `PhoneOKGGraphTests.testARefusedReadLeavesNoNameInTheLists`.
+    func instead<Item>(of list: OKGList<Item>) -> Instead? {
+        guard let problem = refusal.problem else { return nil }
+        return list.loading ? .loading : .refused(problem)
     }
 
     func start() {
