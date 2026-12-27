@@ -161,7 +161,8 @@ class Completion:
         with agent.lock:
             ops.finalize(agent.state, agent.rd, agent.node, agent.pipe, patch_kept=True)
             if (agent.state.get("test_run") or {}).get("exit_code") is None:
-                self.note("the test step gave no exit code; see test.log, and run `tc-run finalize`")
+                self.note("the test step gave no exit code; see test.log. Until the run's deadline `tc-run finalize` runs the test "
+                          "again; after it, test patch.diff by hand (README.md, 'Test a saved patch by hand')")
             agent.save()
 
     def note(self, problem: str) -> None:

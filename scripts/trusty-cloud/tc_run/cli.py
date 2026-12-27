@@ -320,11 +320,12 @@ def cmd_cancel(args: argparse.Namespace) -> int:
 def cmd_stop(args: argparse.Namespace) -> int:
     """End the run and wait for its agent's end. With no live agent, remove what carries the run's name in-process."""
     rd, record = _existing(args.run_id), None
-    if ctl.reachable(rd.ctl_sock):
+    up = _agent_up(rd)
+    if up:
         record = _ask(rd, "stop")["result"]
         for error in record.get("errors") or []:            # e.g. the agent could not save run.json
             print(f"tc-run: {error}", file=sys.stderr)
-    if not _wait_agent_gone(rd, cut=True):
+    if not _wait_agent_gone(rd, cut=True, asked=up):
         return 1
     state, _ = records.load(rd)
     if not state.get("stop"):
@@ -368,8 +369,7 @@ def cmd_finalize(args: argparse.Namespace) -> int:
     rd.save(state)
     print(msg)
     if ops.untested(state):                                 # #14187: e.g. the node does not answer; a later try can
-        last = (rd.test_log.read_text(errors="replace").strip().splitlines() or ["test.log is empty"])[-1]
-        print(f"tc-run: the test step gave no exit code: {last}", file=sys.stderr)
+        print(f"tc-run: the test step gave no exit code: {msg.partition('test exit unknown: ')[2]}", file=sys.stderr)
         return 1
     return _no_patch(state)
 
@@ -419,12 +419,24 @@ def cmd_status(args: argparse.Namespace) -> int:
     return 0
 
 
-def _wait_agent_gone(rd: RunDir, cut: bool = False) -> bool:
-    """Up to 30 s for an agent that is ending; whether it is gone. One that has not started never will.
-
-    When it lives on, the verb must not write run.json, as the agent does; `cut` ends its tunnel.
+def _agent_up(rd: RunDir) -> bool:
+    """#14479: whether the agent takes requests, after up to 30 s: it has its lock before its socket, and a stop in between
+    was lost. An agent that is gone ends the wait, and one that has not started never will.
+    Test: `tests.test_stop_paths.NotGoneTest.test_a_stop_between_the_agents_lock_and_its_socket_is_not_lost`.
     """
     limit = time.monotonic() + 30
+    while not (up := ctl.reachable(rd.ctl_sock)) and time.monotonic() < limit and not records.agent_gone(rd, rd.load()):
+        time.sleep(0.2)
+    return up
+
+
+def _wait_agent_gone(rd: RunDir, cut: bool = False, asked: bool = True) -> bool:
+    """Up to 30 s for an agent that is ending; whether it is gone. One that has not started never will.
+
+    When it lives on, the verb must not write run.json, as the agent does; `cut` ends its tunnel. Without `asked`,
+    `_agent_up` has waited already.
+    """
+    limit = time.monotonic() + (30 if asked else 0)
     while not records.agent_gone(rd, rd.load()):
         if time.monotonic() >= limit:
             lost = cut and ops.end_tunnel(rd.load())
@@ -436,9 +448,10 @@ def _wait_agent_gone(rd: RunDir, cut: bool = False) -> bool:
 
 def cmd_teardown(args: argparse.Namespace) -> int:
     rd = _existing(args.run_id)
-    if ctl.reachable(rd.ctl_sock):
+    up = _agent_up(rd)
+    if up:
         ctl.request(rd.ctl_sock, "shutdown")
-    if not _wait_agent_gone(rd, cut=True):
+    if not _wait_agent_gone(rd, cut=True, asked=up):
         return 1
     state, _ = records.load(rd)
     msg = ops.teardown(state, rd, make_node(state, rd))
@@ -452,12 +465,13 @@ def _end_live(rd: RunDir) -> bool:
 
     A stop that fails is reported and the removal goes on: the containers must go in any case.
     """
+    up = _agent_up(rd)
     try:
-        if ctl.reachable(rd.ctl_sock):
+        if up:
             _ask(rd, "stop")
     except (UsageError, OSError, ValueError) as exc:
         print(f"tc-run: {rd.path.name}: the agent did not stop: {exc}", file=sys.stderr)
-    return _wait_agent_gone(rd, cut=True)
+    return _wait_agent_gone(rd, cut=True, asked=up)
 
 
 def cmd_cleanup(args: argparse.Namespace) -> int:

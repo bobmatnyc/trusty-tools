@@ -81,7 +81,7 @@ the patch is saved, with the `NOT SAVED` text below, so none is accepted and los
   it holds when nothing else removes the container: the driver gave up on a test after 30 min, was interrupted or killed, or its
   agent was killed. Until then the container can still run although `cleanup` in `run.json` says `clean` from the run's own end;
   `tc-run teardown` or `tc-run cleanup` removes it at once. With less than 2 s left, or after the deadline, no test starts:
-  `finalize` says so and exits 1, and `patch.diff` can be tested by hand or in a new run.
+  `finalize` says so, exits 1 and leaves `test.log` and `test_run` as they were. See 'Test a saved patch by hand'.
 - A test that this limit ended has no exit code, whatever it printed: `test_run.error` in `run.json`, `test.log` and the
   text of `finalize` say why.
 - `cleanup.at` in `run.json` is the time of the last proof (more commands, made twice when the stop cut one), so it can be later
@@ -111,13 +111,15 @@ and `cleanup` share `ops.end_without_agent`: end the run's own tunnel and wait f
 Every process of a run starts through one gate (`tc_run/gate.py`). A stop closes it first: the tunnel and the forwarder
 end, a node command that boot, checkout or `finalize` has open is killed, and nothing new can start. A `finalize` cut
 this way records no test result. When a command was cut, or boot had not ended, the agent removes and lists the
-containers a second time before it exits. `stop` exits 1 when the agent has not ended after 30 s. After a SIGKILL of
+containers a second time before it exits. `stop`, `teardown` and `cleanup` wait up to 30 s
+for an agent that is just starting, so that their request reaches it. `stop` exits 1 when the agent has not ended after 30 s. After a SIGKILL of
 the agent nothing runs its stop: the tunnel, the sidecar and the node directory stay until the next `stop`,
 `teardown` or `cleanup <run-id>`; until then the sidecar's own `timeout` and the signer's deadline and budget limit them.
 A failure during a stop (e.g. a full disk) is listed in `run.json` `stop.errors` and never prevents the removal; an
 old `metrics.json` or `measurements.json` that cannot be replaced is renamed `*.stale.json`. A second stop during a stop returns the
 first one's record. Each stop has its own test in
-`tests/test_stops.py`, `tests/test_stop_paths.py`, `tests/test_live_fixes.py`, `tests/test_flow.py`, `tests/test_no_reply.py` or `tests/test_event_loss.py`. After a stop, `finalize` tests the saved patch.
+`tests/test_stops.py`, `tests/test_stop_paths.py`, `tests/test_live_fixes.py`, `tests/test_flow.py`, `tests/test_no_reply.py` or `tests/test_event_loss.py`. After a stop, `finalize` tests the
+saved patch until the run's deadline. A stop by the deadline comes just before it, so then use 'Test a saved patch by hand'.
 
 The signer is the operator's process, and tc-run never ends it (#14192). It ends at its own deadline (at most 30 min);
 once its budget is spent it signs nothing more, but it lives until that deadline. `stop`, `teardown`, `cleanup <run-id>` and
@@ -206,6 +208,35 @@ only whether the containers are proven gone. `stop`, `teardown`, `cleanup <run-i
 report the last copy in the same way. On `--node local` the work directory stays in the run directory, where `finalize`
 reads it, so nothing counts as lost there. The driver never tests or applies `recovered.diff`: look at it, then use
 `git apply` on the pinned SHA.
+
+## Test a saved patch by hand
+
+After the run's deadline tc-run starts no test. The run directory has all that a test needs: `patch.diff`, and in `run.json`
+the commit (`sha`), where it is (`source_dir`: your repository, or the clone in the run directory) and the test command. This
+makes the tested tree in a new directory and checks it against the tree id that the run recorded:
+
+```
+export RUN=<run directory>
+field() { python3 -c 'import json, sys; d = json.load(open(sys.argv[1] + "/run.json"))
+for k in sys.argv[2].split("."): d = d[k]
+print(d)' "$RUN" "$1"; }
+DIR=$(mktemp -d) && git -C "$(field source_dir)" archive "$(field sha)" | tar -x -C "$DIR" && cd "$DIR" && git init -q &&
+  git add -A -f && { [ ! -s "$RUN/patch.diff" ] || git apply --index "$RUN/patch.diff"; } &&
+  [ "$(git write-tree)" = "$(field patch.tree)" ] && echo "the patched tree is in $DIR"
+```
+
+The test runs the coder's code, so run it in a container of the test image, here on the node, with limits. In that
+shell, with `evo` from 'Pinned node host key':
+
+```
+TEST=$(printf %q "$(field test)")
+git archive "$(git write-tree)" | evo "TC_TEST=$TEST docker --context rootless run -i --rm --cpus 2 \
+  --memory 4g -e TC_TEST $(field test_image) timeout -k 10 1800 \
+  sh -c 'cd \$(mktemp -d) && tar -x && git init -q && git add -A -f && sh -c \"\$TC_TEST\"'"
+echo "test exit $?"          # 124: ended after 30 min
+```
+
+tc-run does not record this result.
 
 ## Pinned node host key
 

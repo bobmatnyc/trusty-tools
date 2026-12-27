@@ -33,7 +33,7 @@ from typing import Any, Callable
 
 from . import metrics, recovery
 from .gate import GRACE_S, Gate
-from .nodes import CHECKOUT_SCRIPT, LIMIT_EXIT, LINK_MODELS, Node, NodeError, not_this_runs_tunnel
+from .nodes import CHECKOUT_SCRIPT, LIMIT_EXIT, LINK_MODELS, Node, NodeError, TooLate, not_this_runs_tunnel
 from .rpc import RpcError, RpcPipe
 from .rundir import RunDir, dump_json, now_iso, pid_alive, remaining_s, write_atomic  # noqa: F401 - re-export
 from .signers import processes, signer_state
@@ -98,10 +98,12 @@ def _marker(log: str, name: str) -> str | None:
     return value or None
 
 
-def run_test_step(state: dict[str, Any], run_dir: RunDir, node: Node, patch: bytes) -> None:
+def run_test_step(state: dict[str, Any], run_dir: RunDir, node: Node, patch: bytes) -> str | None:
     """Rebuild pinned SHA + patch away from the coding container and run --test.
 
     #14479: only a step that came to its own end has a result, whatever the test printed; `error` says why there is none.
+    A step that is too late to start leaves test.log and the record as they were, and its reason is returned.
+    Test: `tests.test_test_limit`.
     """
     started = now_iso()
     where = f"container {state['test_image']}" if state.get("test_image") else f"{node.kind} scratch checkout"
@@ -118,17 +120,22 @@ def run_test_step(state: dict[str, Any], run_dir: RunDir, node: Node, patch: byt
             error = f"the test step failed: exit {proc.returncode}: {last[:300]}"
         if error:
             log += f"\ntc-run: {error}\n"
+    except TooLate as exc:
+        return str(exc)
     except (subprocess.TimeoutExpired, NodeError, OSError) as exc:
         error = recovery.reason(exc) if isinstance(exc, subprocess.TimeoutExpired) else str(exc)[:300]
         log = f"tc-run: test step failed to run: {error}\n"
     run_dir.test_log.write_text(log)
     code = None if error else _marker(log, "TC_TEST_EXIT")
+    if not error and not (code and code.lstrip("-").isdigit()):
+        error = "its output has no exit code; see test.log"
     state["test_run"] = {
         "command": state["test"], "where": where, "started": started, "ended": now_iso(),
         "exit_code": int(code) if code and code.lstrip("-").isdigit() else None,
         "base_tree": _marker(log, "TC_BASE_TREE"), "tested_tree": _marker(log, "TC_TESTED_TREE"),
         "error": error,
     }
+    return None
 
 
 def save_mock_requests(state: dict[str, Any], run_dir: RunDir, node: Node, timeout: float = 60) -> None:
@@ -196,8 +203,9 @@ def finalize(state: dict[str, Any], run_dir: RunDir, node: Node, pipe: RpcPipe |
         except (NodeError, subprocess.TimeoutExpired, OSError) as exc:
             patch = state["test_run"] = None        # an earlier result is of another patch
             state["patch"] = {"tree": None, "bytes": None, "error": recovery.reason(exc)}
-    if patch is not None:
-        run_test_step(state, run_dir, node, patch)
+    if not state.get("finalized_at"):
+        state["test_run"] = None                    # #14479: from before a later task, so of another patch
+    refused = run_test_step(state, run_dir, node, patch) if patch is not None else None
     transcript = fetch_transcript(pipe, state, run_dir)
     if patch is None:
         state["finalized_at"] = None
@@ -208,7 +216,7 @@ def finalize(state: dict[str, Any], run_dir: RunDir, node: Node, pipe: RpcPipe |
         recovery.settle(state, run_dir)
     metrics.write(run_dir, state, run_dir.read_events(), transcript)
     exit_code = (state.get("test_run") or {}).get("exit_code")
-    why = (state.get("test_run") or {}).get("error")
+    why = refused or (state.get("test_run") or {}).get("error")
     return (f"patch {len(patch) if patch is not None else 'unknown'} bytes; test exit {metrics.fig(exit_code)}"
             + (f": {why}" if why else ""))
 

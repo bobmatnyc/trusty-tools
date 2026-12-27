@@ -110,6 +110,10 @@ class NodeError(Exception):
     """A node command that failed."""
 
 
+class TooLate(NodeError):
+    """#14479: the test was not started, as the run's deadline has passed."""
+
+
 def node_host() -> str:
     """The ssh host name of the node: `$TC_NODE_HOST`, required.
 
@@ -462,14 +466,14 @@ class EvoNode(Node):
                             "the test runs only in a --test-image container; start a new run with --test-image")
 
     def test_argv(self) -> tuple[list[str], dict[str, str]]:
-        """#14479: the container ends by itself at the run's deadline; `NodeError` when less than 2 s are left before it.
+        """#14479: the container ends by itself at the run's deadline; `TooLate` when less than 2 s are left before it.
         Test: `tests.test_test_limit.TestLimitTest`.
         """
         self.check_test()
         left = container_deadline_s(self.state)
         if left <= 1:                           # also any time after it
-            raise NodeError("the test was not started: the run's deadline has passed; the patch is saved, "
-                            "test it by hand or in a new run")
+            raise TooLate("the test was not started: the run's deadline has passed; test patch.diff by hand, "
+                          "see README.md, 'Test a saved patch by hand'")
         # The command reaches the remote side as an env assignment; ssh does
         # not forward local env, so it is part of the quoted remote string.
         cmd = shlex.quote(self.state["test"])
