@@ -17,6 +17,7 @@ use crate::daemon::state::DaemonState;
 use crate::session_manager::pane_identity::{PaneFacts, PaneIdentity};
 use crate::session_manager::pane_rebind::RebindOutcome;
 use crate::session_manager::record::StopCause;
+use crate::session_manager::session_kind::SessionKind;
 use crate::session_manager::store::SessionStore;
 use crate::session_manager::tests::make_active_test_record;
 use crate::session_manager::{
@@ -1030,4 +1031,30 @@ async fn boot_reconcile_still_readopts_a_stopped_record_whose_front_gate_approve
     mgr.reconcile_on_boot(false).await.expect("reconcile");
 
     assert_eq!(binding(&mgr, &id).await.3, ManagedSessionState::Active);
+}
+
+/// #14511: while the Architect's automatic restart is open, a listing leaves
+/// its record on the lost server, so a launch that fails is shown on it and
+/// its own server is never the next lost one. Once closed, it is rebound.
+#[tokio::test]
+async fn the_automatic_rebind_waits_for_an_open_architect_restart_14511() {
+    let name = "tm-architect";
+    let tmux = Arc::new(RebindTmux::new(&[name], &[("%1", NEW, name)]));
+    let (_dir, mgr) = manager(tmux).await;
+    let id = seed(&mgr, name, ManagedSessionState::Stopped, "%0", OLD).await;
+    let mut record = mgr.get(&id).await.expect("record");
+    record.kind = SessionKind::Architect;
+    mgr.store.write().await.upsert(record).await.expect("kind");
+
+    mgr.record_restart_attempt(OLD, false).expect("open");
+    assert!(mgr.rebind_stale_panes().await.is_empty());
+    let (_, _, server, state) = binding(&mgr, &id).await;
+    assert_eq!(server.as_deref(), Some(OLD));
+    assert_eq!(state, ManagedSessionState::Stopped);
+
+    mgr.record_restart_attempt(OLD, true).expect("closed");
+    mgr.rebind_stale_panes().await;
+    let (_, _, server, state) = binding(&mgr, &id).await;
+    assert_eq!(server.as_deref(), Some(NEW));
+    assert_eq!(state, ManagedSessionState::Active);
 }

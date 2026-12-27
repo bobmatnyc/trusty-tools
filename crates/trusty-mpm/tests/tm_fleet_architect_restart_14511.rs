@@ -17,10 +17,12 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use trusty_common::install_paths::MPM_DIR_NAME;
+use trusty_common::workspace_layout::DEFAULT_WORKSPACE_DIR;
 
-use super::{
-    FleetEnv, RESUME_FAILS, common, dir_arg, fake_claude, flag_value, kill_and_wait, launch_flags,
-    launch_pids, text, tmux_cmd, wait_gone, warm,
+use crate::common;
+use crate::tm_fleet::{
+    FleetEnv, RESUME_FAILS, dir_arg, fake_claude, flag_value, kill_and_wait, launch_flags,
+    launch_pids, text, wait_gone, warm,
 };
 
 /// The Architect's tmux session.
@@ -162,35 +164,31 @@ impl Lab {
             .append(true)
             .open(self.root.path().join("daemon.log"))
             .expect("daemon log");
-        let mut cmd = Command::new(common::tm_bin());
-        cmd.env_clear();
+        let path = self
+            .daemon_path
+            .map_or_else(|| self.env.path(), str::to_owned);
+        let home = self.env.home.path();
+        // The shared daemon environment: cleared, offline, no orphan GC.
+        let mut cmd = common::daemon_command(home, &home.join(DEFAULT_WORKSPACE_DIR));
         for key in ["USER", "LOGNAME", "SHELL", "LANG"] {
             if let Some(value) = std::env::var_os(key) {
                 cmd.env(key, value);
             }
         }
-        let path = self
-            .daemon_path
-            .map_or_else(|| self.env.path(), str::to_owned);
+        // `--force`, not `--sandbox`: that flag's closed environment list has
+        // no room for the interval and the hook binary below.
         let child = cmd
-            .current_dir(self.env.home.path())
-            .env("HOME", self.env.home.path())
             .env("PATH", path)
             .env("TRUSTY_SANDBOX", "1")
             .env("TRUSTY_DATA_DIR_OVERRIDE", self.root.path().join("data"))
             .env("TMUX_TMPDIR", self.env.tmux_dir.path())
             .env("TRUSTY_MPM_SUPERVISOR_INTERVAL", INTERVAL_SECS.to_string())
-            .env("TRUSTY_MPM_ORPHAN_GC", "0")
             .env("TM_SKIP_MCP_AUTO_SETUP", "1")
-            .env(trusty_mpm::content::first_use::OFFLINE_ENV, "1")
             // #10612: an Architect launch needs a stable hook exe; CI has no `tm`.
             .env(
                 trusty_mpm::core::standalone::hooks::TEST_HOOK_EXE_ENV,
                 "/usr/local/bin/tm",
             )
-            // `--force`, not `--sandbox`: that flag's closed environment list
-            // has no room for the interval and the hook binary above.
-            .args(["daemon", "--force"])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(log)
@@ -568,10 +566,7 @@ fn a_killed_architect_session_stays_down_after_a_server_loss_14511() {
     lab.stop_daemon();
     lab.env.kill_session(ARCHITECT);
     assert!(
-        tmux_cmd(lab.env.tmux_dir.path(), &["has-session", "-t", POLLER])
-            .status()
-            .expect("run tmux")
-            .success(),
+        lab.env.has_session(POLLER),
         "the poller keeps the server alive"
     );
     lab.start_daemon();
