@@ -46,10 +46,12 @@ use crate::commands::pm_guard_worktree_grant::{
 /// The audit `pm_guard_check` value, the rule label of [`guard_policy::TASK_REF`].
 const CHECK: &str = "task-ref";
 
-/// The notice a warn-mode dispatch with no task line carries.
+/// The notice a warn-mode dispatch with no task line carries. It asks for the
+/// stamped form only; an unstamped line still passes (#14486).
+/// Test: `the_warnings_name_the_stamped_form`.
 pub(crate) const DISPATCH_WARNING: &str = "Task-id warning (#12897): this dispatch prompt has \
-     no line starting `Task: <id>` naming its Intent Ledger task (`Task: zz-T0x@0101` or \
-     `Task: zz-T0x`). It runs because the task-ref mode in force is \"warn\" ([pm] \
+     no line starting `Task: <id>@MMDD` naming its Intent Ledger task, such as \
+     `Task: zz-T0x@0101`. It runs because the task-ref mode in force is \"warn\" ([pm] \
      task_ref_mode, default \"warn\"); under \"refuse\" the guard refuses it. Put the `Task:` line first in the next dispatch prompt.";
 
 /// The sentence the pm-guard-off path appends to its notice; true whatever
@@ -269,8 +271,8 @@ pub(crate) fn fault_notice(fault: &str) -> String {
 /// Test: `a_config_fault_is_named_in_the_context`.
 pub(crate) fn warning_for_fault(fault: &str) -> String {
     format!(
-        "Task-id warning (#12897): this dispatch prompt has no line starting `Task: <id>` \
-         naming its Intent Ledger task (`Task: zz-T0x@0101` or `Task: zz-T0x`). It runs \
+        "Task-id warning (#12897): this dispatch prompt has no line starting \
+         `Task: <id>@MMDD` naming its Intent Ledger task, such as `Task: zz-T0x@0101`. It runs \
          because {fault}. Fix tm's config.toml, and put the `Task:` line first in the next \
          dispatch prompt."
     )
