@@ -6,6 +6,8 @@ on:
       - "crates/trusty-browser/extension/**"
       - "crates/trusty-browser/tests/extension/**"
       - "crates/trusty-browser/tests/js/**"
+      - "crates/trusty-browser/tests/live/**"
+      - "scripts/sandbox_browser_daemon*.sh"
       - ".github/workflows/trusty-browser.yml"
   push:
     branches: [main]
@@ -14,6 +16,8 @@ on:
       - "crates/trusty-browser/extension/**"
       - "crates/trusty-browser/tests/extension/**"
       - "crates/trusty-browser/tests/js/**"
+      - "crates/trusty-browser/tests/live/**"
+      - "scripts/sandbox_browser_daemon*.sh"
       - ".github/workflows/trusty-browser.yml"
 permissions:
   contents: read
@@ -47,3 +51,6 @@ jobs:
       # #11211: the tabs, screenshot and coordinate-input tests on the fake-Chrome harness.
       - run: node --test crates/trusty-browser/tests/js/*.test.mjs
       - run: python -m pytest -q crates/trusty-browser/tests/extension
+      # #14102: the live harness's own checks, with stand-in programs. Its live tests are opt-in and show as skipped.
+      - run: bash scripts/sandbox_browser_daemon_selftest.sh
+      - run: python -m pytest -q -rs crates/trusty-browser/tests/live --ignore=crates/trusty-browser/tests/live/test_browser_launcher.py

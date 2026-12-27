@@ -7,7 +7,7 @@
 #   program: the environment is built new, an unsafe folder, home or build is refused, and every stop ends the pid.
 #   No real broker, no browser, no Keychain, no build. Needs python3 with pytest.
 # Usage: scripts/sandbox_browser_daemon_selftest.sh [pytest options]
-# Portability: bash 3.2 (macOS) and bash 5 (Linux).
+# Portability: bash 3.2; macOS, since a refusal is tested with ~/Library.
 if [ -z "${BASH_VERSION:-}" ]; then exec bash "$0" "$@"; fi
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."

@@ -105,8 +105,8 @@ class TestRefusals:
     @pytest.mark.parametrize("folder, message", [
         (Path.home(), "the real home or an ancestor"),
         (Path.home().parent, "system directory"),
-        (Path.home() / ".cargo", "lies in the real home"),
-        (Path(str(Path.home() / ".cargo").replace("/Users/", "/users/")), "lies in the real home"),
+        (Path.home() / "Library", "lies in the real home"),
+        (Path(str(Path.home() / "Library").replace("/Users/", "/users/")), "lies in the real home"),
         (Path("/tmp"), "system directory"),
         (Path("/nowhere"), "empty"),
     ])
