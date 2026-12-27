@@ -5,14 +5,22 @@
 //!
 //! What: pins the
 //! worktree vs clone distinction of [`super::is_git_worktree`] against REAL git
-//! repositories built in a hermetic temp dir. #10534 removed the creation-time
-//! registration these tests used to cover; its regression test is
+//! repositories built in a hermetic temp dir, and the one first build a session
+//! worktree gets (#14528). That no other worktree gets one (#10534) is
 //! `worktree_creation_registers_no_index` in `base_facet_index_tests.rs`.
 //!
 //! Test: `cargo test -p trusty-mpm -- core::worktree_index`
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::{Arc, Mutex};
+
+use trusty_common::search_rpc::{
+    METHOD_INDEX_CREATE, METHOD_INDEX_REINDEX, METHOD_INDEX_STATUS, METHOD_PROJECT_OPEN,
+};
+
+use crate::secret_source::test_env::EnvVarGuard;
+use crate::uds_mock::{BlockingMockDaemon, MockFuture, RpcError};
 
 /// Run `git <args>` inside `dir`, returning whether it succeeded.
 fn git_ok(dir: &Path, args: &[&str]) -> bool {
@@ -94,5 +102,125 @@ fn is_git_worktree_matches_git_on_disk_shapes() {
     assert!(
         !super::is_git_worktree(&fx.base),
         "clone: .git is a directory"
+    );
+}
+
+/// Every `(method, params)` a [`fake_search`] was asked.
+type Calls = Arc<Mutex<Vec<(String, serde_json::Value)>>>;
+
+/// A trusty-search stand-in: `indexed` says whether it has an index at every
+/// root; a create gives it an empty one. Points this process at itself; the
+/// caller is `#[serial]`.
+fn fake_search(dir: &Path, indexed: bool) -> (Calls, BlockingMockDaemon, [EnvVarGuard; 2]) {
+    let socket = dir.join("s.sock");
+    let calls = Calls::default();
+    let log = Arc::clone(&calls);
+    let has_index = Arc::new(Mutex::new(indexed));
+    let daemon =
+        crate::uds_mock::spawn_blocking_at(socket.clone(), move |method, params| -> MockFuture {
+            let mut has = has_index.lock().expect("lock");
+            let answer = match method {
+                METHOD_PROJECT_OPEN if *has => Ok(serde_json::json!({
+                    "index_id": "wt", "root_path": params["root"],
+                    "status": {
+                        "status": "ready", "chunk_count": 9,
+                        "last_indexed": chrono::Utc::now().to_rfc3339(),
+                    },
+                })),
+                METHOD_PROJECT_OPEN => Err(RpcError::new(-32004, "no index at this root")
+                    .with_data(serde_json::json!({ "error": "project_not_indexed" }))),
+                METHOD_INDEX_CREATE => {
+                    *has = true;
+                    Ok(serde_json::json!({ "id": params["id"], "created": true }))
+                }
+                METHOD_INDEX_STATUS => {
+                    Ok(serde_json::json!({ "status": "ready", "chunk_count": 0 }))
+                }
+                _ => Ok(serde_json::json!({ "queued": true })),
+            };
+            log.lock().expect("lock").push((method.to_string(), params));
+            Box::pin(async move { answer })
+        });
+    let env = [
+        EnvVarGuard::set(trusty_common::search_rpc::TRUSTY_SEARCH_SOCKET_ENV, &socket),
+        EnvVarGuard::set(trusty_common::test_harness::ALLOW_PRODUCTION_ENV, "1"),
+    ];
+    (calls, daemon, env)
+}
+
+/// How often `method` was asked.
+fn asked(calls: &Calls, method: &str) -> usize {
+    let calls = calls.lock().expect("lock");
+    calls.iter().filter(|(m, _)| m == method).count()
+}
+
+/// Why: #14528 — a session start builds nothing, so tm builds the index of a
+/// worktree it makes for a session, once.
+/// What: drives `create_session_worktree_recorded`, the one seam of the daemon
+/// and `tm launch`, then starts a session in the tree.
+/// Test: this test. On the old code the creation sends nothing.
+#[test]
+#[serial_test::serial]
+fn a_session_worktree_gets_one_first_build_14528() {
+    use crate::core::disk_usage_guard::DiskGate;
+    use crate::core::worktree_ledger::{Origin, WorktreeLedger};
+    use crate::daemon::managed_routes::inproject::create_session_worktree_recorded;
+    let _env = crate::core::trusty_tools_config::env_test_lock();
+    let Some(fx) = fixture("feat-first-build") else {
+        eprintln!("skipping: git unavailable in this environment");
+        return;
+    };
+    let dir = tempfile::tempdir().expect("socket dir");
+    let (calls, _daemon, _guards) = fake_search(dir.path(), false);
+
+    let made = create_session_worktree_recorded(
+        &fx.base,
+        "tm-first-build-01",
+        &crate::session_manager::ManagedSessionId::new(),
+        &DiskGate::Pinned(None),
+        &WorktreeLedger::under_home(dir.path()),
+        Origin::TmDaemon,
+    )
+    .expect("the worktree is made");
+    let _ = crate::core::session_launch::open_session_index(&made);
+
+    assert_eq!(asked(&calls, METHOD_INDEX_CREATE), 1, "{calls:?}");
+    assert_eq!(asked(&calls, METHOD_INDEX_REINDEX), 1, "{calls:?}");
+    let calls = calls.lock().expect("lock");
+    let create = calls.iter().find(|(m, _)| m == METHOD_INDEX_CREATE);
+    let params = &create.expect("one create").1;
+    let root = params["root_path"].as_str().unwrap_or_default();
+    assert!(
+        trusty_common::identifies_same_path(Path::new(root), &made),
+        "{params}"
+    );
+    assert_eq!(params["skip_vector"], true, "{params}");
+}
+
+/// Why: #14528 — an index that exists is never built again, and a daemon that
+/// is down is reported with the command.
+/// Test: this test.
+#[test]
+#[serial_test::serial]
+fn a_worktree_whose_index_exists_is_not_built_again_14528() {
+    let Some(fx) = fixture("feat-has-index") else {
+        eprintln!("skipping: git unavailable in this environment");
+        return;
+    };
+    let dir = tempfile::tempdir().expect("socket dir");
+    let (calls, _daemon, _guards) = fake_search(dir.path(), true);
+    let told = super::build_session_worktree_index(&fx.worktree);
+    assert_eq!(told, None);
+    assert_eq!(calls.lock().expect("lock").len(), 1, "one open: {calls:?}");
+
+    let _down = EnvVarGuard::set(
+        trusty_common::search_rpc::TRUSTY_SEARCH_SOCKET_ENV,
+        dir.path().join("none.sock"),
+    );
+    let told = super::build_session_worktree_index(&fx.worktree);
+    assert!(
+        told.as_deref()
+            .is_some_and(|t| t.contains("not running") && t.contains("`trusty-search index ")),
+        "{told:?}"
     );
 }
