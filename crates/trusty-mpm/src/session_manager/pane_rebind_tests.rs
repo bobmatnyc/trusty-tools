@@ -10,6 +10,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
+use crate::daemon::auto_resume_loop::AutoResumeLoop;
 use crate::daemon::managed_routes::cores::list_core;
 use crate::daemon::managed_routes::rebind::{rebind_all_core, rebind_core};
 use crate::daemon::rpc::managed::outcome::RouteBody;
@@ -23,6 +24,7 @@ use crate::session_manager::tests::make_active_test_record;
 use crate::session_manager::{
     ManagedError, ManagedSessionId, ManagedSessionState, ManagedTmuxDriver, SessionManager,
 };
+use crate::supervisor::SupervisorConfig;
 
 /// The server every record below captured its pane on.
 const OLD: &str = "99330:1791270266";
@@ -1057,4 +1059,81 @@ async fn the_automatic_rebind_waits_for_an_open_architect_restart_14511() {
     let (_, _, server, state) = binding(&mgr, &id).await;
     assert_eq!(server.as_deref(), Some(NEW));
     assert_eq!(state, ManagedSessionState::Active);
+}
+
+/// A tmux server proven dead on any host: it started before every boot.
+const DEAD: &str = "2147483646:1";
+
+/// The Architect's record in `state` on server [`DEAD`], its session live on
+/// [`NEW`], and the attempt for `DEAD` left open by an earlier daemon (#14511).
+async fn orphaned_attempt(
+    state: ManagedSessionState,
+) -> (tempfile::TempDir, Arc<SessionManager>, ManagedSessionId) {
+    let name = "tm-architect";
+    let tmux = Arc::new(RebindTmux::new(&[name], &[("%1", NEW, name)]));
+    let (dir, mgr) = manager(tmux).await;
+    let id = seed(&mgr, name, state, "%0", DEAD).await;
+    let mut record = mgr.get(&id).await.expect("record");
+    record.kind = SessionKind::Architect;
+    mgr.store.write().await.upsert(record).await.expect("kind");
+    mgr.record_restart_attempt(DEAD, false).expect("open");
+    (dir, mgr, id)
+}
+
+/// One tick of a daemon's auto-resume loop over `mgr`, with the switch `on`.
+async fn architect_tick(dir: &tempfile::TempDir, mgr: &Arc<SessionManager>, on: bool) {
+    let cfg = SupervisorConfig {
+        auto_resume: on,
+        classify_idle: false,
+        ..SupervisorConfig::default()
+    };
+    let state = Arc::new(DaemonState::with_session_manager(Arc::clone(mgr)));
+    AutoResumeLoop::new(Arc::clone(mgr), cfg, dir.path().join("no-switch-file"))
+        .with_architect_restart(state)
+        .tick()
+        .await;
+}
+
+/// #14511: a daemon that stopped during the launch leaves the attempt open,
+/// and the next boot sets the live session's record `Active` on the dead
+/// server. A tick closes that attempt, also with the switch off, so the
+/// record moves to the live server and its next loss gets its own restart.
+#[tokio::test]
+async fn a_tick_closes_an_attempt_whose_architect_runs_14511() {
+    for on in [false, true] {
+        let (dir, mgr, id) = orphaned_attempt(ManagedSessionState::Active).await;
+
+        architect_tick(&dir, &mgr, on).await;
+        mgr.rebind_stale_panes().await;
+
+        let attempt = mgr.restart_attempt().expect("read").expect("an attempt");
+        assert!(attempt.settled, "switch {on}: the attempt is still open");
+        assert_eq!(attempt.server, DEAD, "switch {on}");
+        let (_, _, server, state) = binding(&mgr, &id).await;
+        assert_eq!(server.as_deref(), Some(NEW), "switch {on}");
+        assert_eq!(state, ManagedSessionState::Active, "switch {on}");
+    }
+}
+
+/// #14511: a failed restart whose session still runs is rebound `Active`.
+/// The reason is on that record too, where `tm session ls` prints it.
+#[tokio::test]
+async fn a_failed_restart_is_shown_on_an_active_architect_14511() {
+    let (dir, mgr, id) = orphaned_attempt(ManagedSessionState::Stopped).await;
+
+    architect_tick(&dir, &mgr, true).await;
+
+    let record = mgr.get(&id).await.expect("record");
+    assert_eq!(record.state, ManagedSessionState::Active);
+    assert_eq!(record.tmux_server.as_deref(), Some(NEW));
+    let why = "the daemon stopped before the launch ended";
+    assert!(
+        record.task.contains(" [error: ") && record.task.contains(why),
+        "the reason is not on the record: {}",
+        record.task
+    );
+    // A second tick adds nothing: the failure is reported once.
+    architect_tick(&dir, &mgr, true).await;
+    let again = mgr.get(&id).await.expect("record");
+    assert_eq!(again.task, record.task);
 }
