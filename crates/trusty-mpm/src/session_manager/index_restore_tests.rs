@@ -1,5 +1,6 @@
-//! Tests for [`IndexRestore`] (#10989): a new session unparks only its
-//! project's decommission park, and an unconfirmed unpark is a failure.
+//! Tests for [`IndexRestore`] (#10989): a new session reopens only its
+//! project's decommission park, without a reindex (#14528), and an unconfirmed
+//! open is reported.
 //!
 //! Hermetic: trusty-search is a `uds_mock` stand-in that keeps a project map.
 
@@ -8,7 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
 
-use super::{IndexRestore, METHOD_MAP, METHOD_UNPARK, RestoreState, RestoreTarget};
+use super::{IndexRestore, METHOD_MAP, METHOD_OPEN, RestoreState, RestoreTarget};
 use crate::session_manager::index_shutdown::tests::{Answer, healthy_memory, rig};
 use crate::session_manager::index_shutdown::{METHOD_PARK, METHOD_RESOLVE};
 use crate::uds_mock::RpcError;
@@ -19,16 +20,42 @@ const NOT_FOUND: i64 = -32004;
 /// The parked rows a [`stateful_search`] holds.
 pub(crate) type Parked = Arc<Mutex<Vec<Value>>>;
 
+/// The checkout `widget-idx` indexes.
+const WIDGET_ROOT: &str = "/repos/acme/widget";
+
+/// The root a parked row for `index_id` names; no two indexes share one.
+fn root_of(index_id: &str) -> String {
+    match index_id {
+        "widget-idx" => WIDGET_ROOT.to_string(),
+        other => format!("/repos/other/{other}"),
+    }
+}
+
+/// A `search.project.open` answer for `widget-idx` holding `chunks`, indexed
+/// two hours ago.
+pub(crate) fn opened_widget(chunks: u64) -> Value {
+    opened_at("widget-idx", WIDGET_ROOT, chunks)
+}
+
+fn opened_at(index_id: &str, root: &str, chunks: u64) -> Value {
+    let indexed = (chrono::Utc::now() - chrono::Duration::hours(2)).to_rfc3339();
+    json!({
+        "index_id": index_id, "root_path": root, "loaded": true, "unparked": true,
+        "reindex_queued": false,
+        "status": { "chunk_count": chunks, "status": "ready", "last_indexed": indexed },
+    })
+}
+
 /// A parked row for `widget-idx` of `acme/widget`, with `reason`.
 pub(crate) fn row(index_id: &str, key: &str, reason: &str) -> Value {
     json!({
-        "index_id": index_id, "key": key, "root_path": "/repos/acme/widget",
+        "index_id": index_id, "key": key, "root_path": root_of(index_id),
         "reason": reason, "parked_unix": 1,
     })
 }
 
 /// A trusty-search that keeps a map: resolve misses a parked `widget-idx`,
-/// a decommission park adds its row, unpark removes a row and confirms.
+/// a decommission park adds its row, an open removes the row of its root.
 pub(crate) fn stateful_search(parked: &Parked) -> Answer {
     let parked = Arc::clone(parked);
     Arc::new(move |method, params| {
@@ -50,17 +77,14 @@ pub(crate) fn stateful_search(parked: &Parked) -> Answer {
                 Ok(json!({ "index_id": id, "parked": true, "unloaded": true }))
             }
             METHOD_MAP => Ok(json!({ "projects": [], "parked": *rows })),
-            METHOD_UNPARK => {
-                let id = params["index_id"].as_str().unwrap_or_default().to_string();
-                let before = rows.len();
-                rows.retain(|r| r["index_id"] != id.as_str());
-                if rows.len() == before {
-                    return Err(RpcError::new(NOT_FOUND, format!("{id} is not parked")));
-                }
-                Ok(json!({
-                    "index_id": id, "unparked": true, "watching": true,
-                    "reindex_queued": true,
-                }))
+            METHOD_OPEN => {
+                let root = params["root"].as_str().unwrap_or_default().to_string();
+                let Some(at) = rows.iter().position(|r| r["root_path"] == root.as_str()) else {
+                    return Err(RpcError::new(NOT_FOUND, "project_not_indexed"));
+                };
+                let row = rows.remove(at);
+                let id = row["index_id"].as_str().unwrap_or_default();
+                Ok(opened_at(id, &root, 9))
             }
             other => Err(RpcError::new(-32601, format!("unexpected {other}"))),
         }
@@ -80,7 +104,7 @@ fn target() -> RestoreTarget {
 /// Test: this test. Fails if `RestoreTarget::owns` drops the reason check or
 /// the project match.
 #[tokio::test]
-async fn restore_unparks_only_the_projects_decommission_park() {
+async fn restore_opens_only_the_projects_decommission_park() {
     let parked: Parked = Arc::new(Mutex::new(vec![
         row("widget-idx", "acme/widget", "decommissioned"),
         row("widget-wt", "acme/widget", "operator"),
@@ -106,8 +130,16 @@ async fn restore_unparks_only_the_projects_decommission_park() {
         "the others stay parked"
     );
     assert_eq!(
-        rig.params_of(METHOD_UNPARK),
-        Some(json!({ "index_id": "widget-idx" }))
+        rig.params_of(METHOD_OPEN),
+        Some(json!({ "root": WIDGET_ROOT }))
+    );
+    // #14528: the map read and the open are the only calls.
+    assert_eq!(
+        rig.methods(),
+        [
+            format!("search:{METHOD_MAP}"),
+            format!("search:{METHOD_OPEN}")
+        ]
     );
 }
 
@@ -130,7 +162,7 @@ async fn an_operator_park_is_left_parked() {
     assert_eq!(state, RestoreState::NothingParked);
     assert_eq!(parked.lock().expect("parked").len(), 1, "still parked");
     assert!(
-        !rig.methods().contains(&format!("search:{METHOD_UNPARK}")),
+        !rig.methods().contains(&format!("search:{METHOD_OPEN}")),
         "{:?}",
         rig.methods()
     );
@@ -163,17 +195,18 @@ async fn a_project_without_identity_matches_by_root() {
     );
 }
 
-/// Why: Fail-Open Check (#10989) — an unpark the daemon refuses, or answers
-/// without `unparked: true`, is a failure naming the index; so is a map that
-/// cannot be read.
+/// Why: Fail-Open Check (#10989) — an open the daemon refuses, answers for
+/// another index, or does not know is a failure naming the index; so is a map
+/// that cannot be read. #14528: an older daemon gets no unpark, as that queues a
+/// reindex.
 /// Test: this test, one row per arm. Treating any arm as success fails it.
 #[tokio::test]
-async fn a_refused_unpark_is_a_failure_naming_the_index() {
+async fn an_unconfirmed_open_is_a_failure_naming_the_index() {
     let decommissioned =
         || json!({ "parked": [row("widget-idx", "acme/widget", "decommissioned")] });
     let arms: Vec<(&str, Answer, Vec<String>)> = vec![
         (
-            "unpark refused",
+            "open refused",
             Arc::new(move |m: &str, _: &Value| match m {
                 METHOD_MAP => Ok(decommissioned()),
                 _ => Err(RpcError::new(-32603, "project map unwritable")),
@@ -181,10 +214,20 @@ async fn a_refused_unpark_is_a_failure_naming_the_index() {
             vec!["widget-idx".into()],
         ),
         (
-            "unpark unconfirmed",
+            "another index answered",
             Arc::new(move |m: &str, _: &Value| match m {
                 METHOD_MAP => Ok(decommissioned()),
-                _ => Ok(json!({ "index_id": "widget-idx", "unparked": false })),
+                _ => Ok(opened_at("other-idx", WIDGET_ROOT, 9)),
+            }),
+            vec!["widget-idx".into()],
+        ),
+        (
+            "older daemon",
+            Arc::new(move |m: &str, _: &Value| match m {
+                METHOD_MAP => Ok(decommissioned()),
+                "search.indexes.list" => Ok(json!({ "indexes": [] })),
+                METHOD_OPEN => Err(RpcError::new(-32601, "method not found")),
+                other => panic!("an older daemon was asked {other}"),
             }),
             vec!["widget-idx".into()],
         ),
@@ -221,111 +264,45 @@ async fn no_daemon_is_not_running() {
     assert_eq!(state, RestoreState::NotRunning);
 }
 
-/// Why: #14185 — the daemon answers `unparked: true` with `reindex_error` when
-/// the reload is still running, or the reindex was refused. tm read that as a
-/// restore, so a session started on an index nothing refreshed.
-/// What: one arm per answer that queued no reindex, one with the field absent;
-/// each is `Failed` naming the index and carrying the daemon's reason.
-/// Test: this test. Before the fix every arm is `Unparked`.
-#[tokio::test]
-async fn an_unpark_that_queued_no_reindex_is_a_failure_14185() {
-    let arms = [
-        (
-            "index_loading",
-            json!({
-                "index_id": "widget-idx", "unparked": true, "watching": false,
-                "reindex_queued": false,
-                "reindex_error": { "status": 503, "body": { "error": "index_loading" } },
-            }),
-        ),
-        (
-            "unknown index",
-            json!({
-                "index_id": "widget-idx", "unparked": true, "reindex_queued": false,
-                "reindex_error": { "status": 404, "body": { "error": "unknown index" } },
-            }),
-        ),
-        (
-            "no reindex",
-            json!({ "index_id": "widget-idx", "unparked": true }),
-        ),
-    ];
-    for (want, answer) in arms {
-        let search: Answer = Arc::new(move |m: &str, _: &Value| match m {
-            METHOD_MAP => {
-                Ok(json!({ "parked": [row("widget-idx", "acme/widget", "decommissioned")] }))
-            }
-            _ => Ok(answer.clone()),
-        });
-        let rig = rig(search, healthy_memory()).await;
-        let state = IndexRestore::at(Some(rig.search_socket()))
-            .restore(&target())
-            .await;
-        match state {
-            RestoreState::Failed { ids, error } => {
-                assert_eq!(ids, vec!["widget-idx".to_string()], "{want}: {error}");
-                assert!(error.contains(want), "{want}: {error}");
-            }
-            other => panic!("{want}: expected Failed, got {other:?}"),
-        }
-    }
-}
-
-/// Why: #14185 — a promised reindex must not fail a session start nor read as
-/// restored; a running one is a restore; a serve-only index never takes one.
-/// What: one arm per tolerated answer; a failure beside a promise still fails.
+/// Why: #14185 — an opened index that is empty or stale must not read as
+/// restored, and must not fail the start; a failure beside it still fails.
 /// Test: this test.
 #[tokio::test]
-async fn a_promised_reindex_is_a_warning_and_a_running_one_a_success_14185() {
-    for (arm, answer) in tolerated_unparks() {
+async fn an_opened_index_that_is_not_ready_is_a_warning_14185() {
+    for (arm, answer) in open_arms() {
         let rig = rig(answer, healthy_memory()).await;
         let state = IndexRestore::at(Some(rig.search_socket()))
             .restore(&target())
             .await;
-        let want = match arm {
-            "running" => None,
-            "promised" => Some("owes its reindex"),
-            _ => Some("serve-only"),
-        };
-        match (want, state) {
-            (None, RestoreState::Unparked { ids }) => assert_eq!(ids, ["widget-idx"], "{arm}"),
-            (Some(want), RestoreState::NotRefreshed { ids, warning }) => {
-                assert_eq!(ids, ["widget-idx"], "{arm}");
-                assert!(warning.contains(want), "{arm}: {warning}");
+        match (arm, &state) {
+            ("ready", RestoreState::Unparked { ids }) => assert_eq!(ids, &["widget-idx"]),
+            ("empty", RestoreState::NotRefreshed { ids, warning }) => {
+                assert_eq!(ids, &["widget-idx"]);
+                assert!(warning.contains("is empty"), "{warning}");
+            }
+            ("loading", RestoreState::Failed { ids, error }) => {
+                assert_eq!(ids, &["widget-idx"]);
+                assert!(error.contains("index_loading"), "{error}");
             }
             (_, other) => panic!("{arm}: unexpected {other:?}"),
         }
-    }
-
-    let search: Answer = Arc::new(|m: &str, params: &Value| match m {
-        METHOD_MAP => Ok(json!({ "parked": [
-            row("widget-idx", "acme/widget", "decommissioned"),
-            row("widget-wt", "acme/widget", "decommissioned"),
-        ] })),
-        _ => Ok(json!({ "unparked": true, "reindex_error": { "body": {
-            "error": "index_loading", "reindex_deferred": params["index_id"] == "widget-wt",
-        } } })),
-    });
-    let rig = rig(search, healthy_memory()).await;
-    let state = IndexRestore::at(Some(rig.search_socket()))
-        .restore(&target())
-        .await;
-    match state {
-        RestoreState::Failed { ids, .. } => assert_eq!(ids, ["widget-idx"]),
-        other => panic!("expected Failed, got {other:?}"),
+        assert_eq!(state.warning().is_some(), arm != "ready", "{arm}");
     }
 }
 
-/// A trusty-search holding `widget-idx`'s decommission park, whose unpark is
-/// confirmed and carries `reindex_error: { status, body }` (#14185).
-pub(crate) fn unpark_without_reindex(status: u16, body: Value) -> Answer {
+/// A trusty-search holding `widget-idx`'s decommission park, which answers an
+/// open with `reply`.
+pub(crate) fn open_answering(reply: Result<Value, RpcError>) -> Answer {
     Arc::new(move |m: &str, _: &Value| match m {
         METHOD_MAP => Ok(json!({ "parked": [row("widget-idx", "acme/widget", "decommissioned")] })),
-        _ => Ok(json!({
-            "index_id": "widget-idx", "unparked": true, "reindex_queued": false,
-            "reindex_error": { "status": status, "body": body.clone() },
-        })),
+        _ => reply.clone(),
     })
+}
+
+/// A daemon that has the index but still loads it.
+pub(crate) fn open_still_loading() -> Answer {
+    let data = json!({ "error": "index_loading", "index_id": "widget-idx" });
+    open_answering(Err(RpcError::new(-32002, "index_loading").with_data(data)))
 }
 
 /// A trusty-search that cannot read its project map (#14185).
@@ -333,15 +310,12 @@ pub(crate) fn unreadable_map() -> Answer {
     Arc::new(|_: &str, _: &Value| Err(RpcError::new(-32603, "map corrupt")))
 }
 
-/// The unpark answers a session start continues on (#14185): a promised
-/// reindex, a running one, and an index that never takes one.
-pub(crate) fn tolerated_unparks() -> Vec<(&'static str, Answer)> {
-    let loading = json!({ "error": "index_loading", "reindex_deferred": true });
-    let running = json!({ "error": "reindex_already_running" });
-    let serve_only = json!({ "error": "index_serve_only", "reason": "serve_only" });
+/// The open answers a session start goes on with (#14185, #14528); all but
+/// `ready` warn.
+pub(crate) fn open_arms() -> Vec<(&'static str, Answer)> {
     vec![
-        ("promised", unpark_without_reindex(503, loading)),
-        ("running", unpark_without_reindex(409, running)),
-        ("serve-only", unpark_without_reindex(403, serve_only)),
+        ("ready", open_answering(Ok(opened_widget(9)))),
+        ("empty", open_answering(Ok(opened_widget(0)))),
+        ("loading", open_still_loading()),
     ]
 }

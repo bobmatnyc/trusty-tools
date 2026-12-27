@@ -19,11 +19,12 @@ use crate::daemon::rpc::managed::outcome::{RouteBody, RouteOutcome};
 use crate::daemon::state::DaemonState;
 use crate::project::Project;
 use crate::session_manager::index_restore::METHOD_MAP;
-use crate::session_manager::index_restore::METHOD_UNPARK;
-use crate::session_manager::index_restore::tests::{Parked, row, stateful_search};
-use crate::session_manager::index_shutdown::tests::{Answer, Rig, healthy_memory, rig};
+use crate::session_manager::index_restore::METHOD_OPEN;
+use crate::session_manager::index_restore::tests::{
+    Parked, open_arms, open_still_loading, opened_widget, row, stateful_search,
+};
+use crate::session_manager::index_shutdown::tests::{Rig, healthy_memory, rig};
 use crate::session_manager::{ManagedSessionId, ManagedSessionState};
-use crate::uds_mock::RpcError;
 
 /// Run the in-place reactivate for `id` with no caller pane.
 async fn reactivate(state: &Arc<DaemonState>, id: &ManagedSessionId) -> RouteOutcome {
@@ -85,7 +86,7 @@ async fn an_inplace_reactivate_reactivates_the_bound_project_and_unparks_its_ind
         "the reactivate left the decommission park in place: {:?}",
         rig.methods()
     );
-    assert!(rig.methods().contains(&format!("search:{METHOD_UNPARK}")));
+    assert!(rig.methods().contains(&format!("search:{METHOD_OPEN}")));
 }
 
 /// #12012 AC1: a decommissioned project the session does not bind
@@ -159,46 +160,6 @@ async fn rig_for_unbound(state: &Arc<DaemonState>) -> Rig {
     rig
 }
 
-/// #12012 AC2 plus the rollback ruling (Fail-Open Check): an unpark the
-/// search daemon refuses is the route's error, and the record is rolled back off `Active`
-/// so the client never execs into a ghost.
-/// Test: this function IS the test. Fails if the restore error is dropped, or
-/// the route answers an error with the record still `Active`.
-#[tokio::test]
-async fn a_failed_unpark_rolls_the_reactivate_back_to_stopped() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let (state, id) = bound_session(dir.path()).await;
-    let parked: Parked = Arc::default();
-    let _decommission_rig = decommission(&state, &id, &parked).await;
-    let refuse_unpark: Answer = Arc::new(|m: &str, _: &serde_json::Value| match m {
-        METHOD_MAP => Ok(serde_json::json!({
-            "parked": [row("widget-idx", "acme/widget", "decommissioned")]
-        })),
-        _ => Err(RpcError::new(-32603, "project map unwritable")),
-    });
-    let failing = rig(refuse_unpark, healthy_memory()).await;
-    let _ = state
-        .session_manager()
-        .await
-        .index_restore_socket
-        .set(failing.search_socket());
-
-    let got = reactivate(&state, &id).await;
-
-    assert_eq!(got.status, 500, "{got:?}");
-    let body = format!("{:?}", got.body);
-    assert!(
-        body.contains("widget-idx") && body.contains("still parked"),
-        "{body}"
-    );
-    assert!(body.contains("rolled back to stopped"), "{body}");
-    assert_eq!(
-        session_state(&state, &id).await,
-        ManagedSessionState::Stopped,
-        "an error return left the session record Active"
-    );
-}
-
 /// #12012 AC2 plus the rollback ruling: a project-registry failure is the
 /// route's error, the index step never runs, and the record is rolled back.
 /// Test: this function IS the test. Fails if a registry failure is dropped or
@@ -228,7 +189,7 @@ async fn a_failed_project_reactivation_rolls_the_reactivate_back() {
         ManagedSessionState::Stopped
     );
     assert!(
-        !rig.methods().contains(&format!("search:{METHOD_UNPARK}")),
+        !rig.methods().contains(&format!("search:{METHOD_OPEN}")),
         "the index step ran after the project step failed"
     );
 }
@@ -279,11 +240,11 @@ const SLOW_UNPARK: Duration = Duration::from_secs(3);
 /// A trusty-search whose map lists `widget-idx` as decommission-parked and
 /// whose unpark answers only after [`SLOW_UNPARK`] (an index reload).
 async fn slow_unpark_search() -> crate::uds_mock::MockUdsDaemon {
-    unpark_search_after(SLOW_UNPARK, true).await
+    unpark_search_after(SLOW_UNPARK).await
 }
 
-/// [`slow_unpark_search`] with its delay, and whether the unpark confirms.
-async fn unpark_search_after(delay: Duration, confirms: bool) -> crate::uds_mock::MockUdsDaemon {
+/// [`slow_unpark_search`] with its delay.
+async fn unpark_search_after(delay: Duration) -> crate::uds_mock::MockUdsDaemon {
     crate::uds_mock::spawn(move |method, _params| {
         let method = method.to_string();
         Box::pin(async move {
@@ -291,9 +252,9 @@ async fn unpark_search_after(delay: Duration, confirms: bool) -> crate::uds_mock
                 METHOD_MAP => Ok(serde_json::json!({
                     "parked": [row("widget-idx", "acme/widget", "decommissioned")]
                 })),
-                METHOD_UNPARK => {
+                METHOD_OPEN => {
                     tokio::time::sleep(delay).await;
-                    Ok(serde_json::json!({ "unparked": confirms, "reindex_queued": confirms }))
+                    Ok(opened_widget(9))
                 }
                 _ => Ok(serde_json::json!({})),
             }
@@ -518,7 +479,7 @@ async fn hangup_rig(
 #[tokio::test]
 async fn an_early_socket_hangup_rolls_back_before_the_unpark_ends_12019() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let search = unpark_search_after(Duration::from_secs(30), true).await;
+    let search = unpark_search_after(Duration::from_secs(30)).await;
     let (state, id, _rig) = hangup_rig(dir.path(), &search).await;
     let before = state
         .session_manager()
@@ -562,12 +523,18 @@ async fn an_early_socket_hangup_rolls_back_before_the_unpark_ends_12019() {
 #[tokio::test]
 async fn a_late_rollback_never_undoes_a_later_reactivate_12019() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let search = unpark_search_after(Duration::from_secs(2), false).await;
+    let search = unpark_search_after(Duration::from_secs(30)).await;
     let (state, id, _rig) = hangup_rig(dir.path(), &search).await;
 
     let first = tokio::spawn({
         let state = Arc::clone(&state);
-        async move { reactivate(&state, &id).await }
+        // The steps budget makes attempt 1 fail late (#14528: the index state
+        // itself no longer fails a reactivate).
+        async move {
+            let params = ReactivateQuery::default();
+            let budget = Duration::from_secs(2);
+            super::reactivate_core_within(&state, &id.to_string(), &params, budget).await
+        }
     });
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
     while session_state(&state, &id).await != ManagedSessionState::Active {
@@ -664,7 +631,7 @@ async fn hangup_log(
 #[tokio::test]
 async fn a_socket_hangup_with_no_prior_record_names_the_missed_rollback_12019() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let search = unpark_search_after(Duration::from_secs(30), true).await;
+    let search = unpark_search_after(Duration::from_secs(30)).await;
     let (state, id, _rig) = hangup_rig(dir.path(), &search).await;
 
     let needle = "could not be rolled back (no prior record)";
@@ -685,7 +652,7 @@ async fn a_socket_hangup_with_no_prior_record_names_the_missed_rollback_12019() 
 #[tokio::test]
 async fn a_socket_hangup_whose_rollback_fails_names_the_failure_12019() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let search = unpark_search_after(Duration::from_secs(30), true).await;
+    let search = unpark_search_after(Duration::from_secs(30)).await;
     let (state, id, _rig) = hangup_rig(dir.path(), &search).await;
     let mgr = state.session_manager().await;
     let prior = mgr.get(&id).await.expect("prior");
@@ -708,23 +675,14 @@ fn index_warning(outcome: &RouteOutcome) -> Option<String> {
     body["search_index_warning"].as_str().map(str::to_string)
 }
 
-/// Why: #14185 — the client must be able to show that the index is not
-/// refreshed yet; a daemon log line reaches nobody.
-/// What: every arm keeps the reactivate. The field is set for a promised
-/// reindex and a serve-only index, and absent when a reindex runs or was
-/// queued.
-/// Test: this function IS the test.
+/// Why: #14185 — the client must be able to show that the index is not ready;
+/// a daemon log line reaches nobody. #14528 rule 1: no index state rolls the
+/// reactivate back.
+/// Test: this function IS the test. On the old code the `loading` arm answers
+/// 500 and stops the session.
 #[tokio::test]
 async fn a_reactivate_answers_why_the_index_is_not_refreshed_14185() {
-    let queued: Answer = Arc::new(|m: &str, _: &serde_json::Value| match m {
-        METHOD_MAP => Ok(serde_json::json!({ "parked": [
-            row("widget-idx", "acme/widget", "decommissioned"),
-        ] })),
-        _ => Ok(serde_json::json!({ "unparked": true, "reindex_queued": true })),
-    });
-    let mut arms = crate::session_manager::index_restore::tests::tolerated_unparks();
-    arms.push(("queued", queued));
-    for (arm, answer) in arms {
+    for (arm, answer) in open_arms() {
         let dir = tempfile::tempdir().expect("tempdir");
         let (state, id) = bound_session(dir.path()).await;
         let parked: Parked = Arc::default();
@@ -738,7 +696,7 @@ async fn a_reactivate_answers_why_the_index_is_not_refreshed_14185() {
         assert_eq!(got.status, 200, "{arm}: {got:?}");
         let now = session_state(&state, &id).await;
         assert_eq!(now, ManagedSessionState::Active, "{arm}");
-        let warned = matches!(arm, "promised" | "serve-only");
+        let warned = arm != "ready";
         let warning = index_warning(&got);
         assert_eq!(warning.is_some(), warned, "{arm}: {warning:?}");
         assert!(warning.is_none_or(|w| w.contains("widget-idx")), "{arm}");
@@ -753,8 +711,7 @@ async fn kept_index_warnings_are_bounded_14185() {
     let (state, id) = bound_session(dir.path()).await;
     let parked: Parked = Arc::default();
     let _decommission_rig = decommission(&state, &id, &parked).await;
-    let (_, promised) = crate::session_manager::index_restore::tests::tolerated_unparks().remove(0);
-    let search = rig(promised, healthy_memory()).await;
+    let search = rig(open_still_loading(), healthy_memory()).await;
     let mgr = state.session_manager().await;
     let _ = mgr.index_restore_socket.set(search.search_socket());
     mgr.index_warnings

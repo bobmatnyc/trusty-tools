@@ -128,7 +128,7 @@ pub async fn reactivate_managed_session(
 /// #12012: a reactivated record then runs its steps in [`detach`]'s task; a failure is a
 /// 500 and the record is rolled back off `Active`.
 /// Test: `managed_reactivate_parity` in `daemon::rpc::managed_tests`;
-/// `a_failed_unpark_rolls_the_reactivate_back_to_stopped`.
+/// `a_failed_project_reactivation_rolls_the_reactivate_back`.
 pub(crate) async fn reactivate_core(
     state: &Arc<DaemonState>,
     id_str: &str,

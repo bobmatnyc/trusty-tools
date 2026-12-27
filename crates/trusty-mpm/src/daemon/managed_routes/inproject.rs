@@ -536,8 +536,8 @@ pub fn create_session_worktree_unchecked(
 
     info!(worktree = %worktree_path.display(), "inproject: per-session worktree created");
 
-    // #10534: no trusty-search index is made here; a worktree gets one only
-    // when a session launches in it (`session_launch::register_project_index`).
+    // #10534: no trusty-search index is made here. #14528: nor when a session
+    // starts in the worktree.
     Ok(worktree_path)
 }
 

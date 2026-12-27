@@ -782,7 +782,6 @@ crates/trusty-mpm/src/core/memory_import/mod.rs	writes_and_then_skips_against_st
 crates/trusty-mpm/src/core/session_launch/tests.rs	inject_trusty_memory_mcp_override_env_wins
 crates/trusty-mpm/src/core/session_launch/tests.rs	inject_trusty_memory_mcp_pins_palace_from_git_remote
 crates/trusty-mpm/src/core/session_launch/tests.rs	inject_trusty_memory_mcp_pins_palace_from_repo_url
-crates/trusty-mpm/src/core/session_launch/tests.rs	register_project_index_returns_derived_id
 crates/trusty-mpm/src/core/tmux.rs	send_keys_keyname_argv
 crates/trusty-mpm/src/core/tmux.rs	send_keys_literal_argv
 crates/trusty-mpm/src/daemon/bug_report/ratelimit.rs	fingerprint_stamp_persists

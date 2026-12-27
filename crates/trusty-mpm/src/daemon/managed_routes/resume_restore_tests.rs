@@ -15,9 +15,11 @@ use tracing_subscriber::layer::SubscriberExt as _;
 
 use crate::daemon::state::DaemonState;
 use crate::project::Project;
-use crate::session_manager::index_restore::tests::{Parked, row, stateful_search};
-use crate::session_manager::index_restore::{METHOD_MAP, METHOD_UNPARK};
-use crate::session_manager::index_shutdown::tests::{Answer, Rig, healthy_memory, rig};
+use crate::session_manager::index_restore::METHOD_OPEN;
+use crate::session_manager::index_restore::tests::{
+    Parked, open_answering, open_still_loading, stateful_search,
+};
+use crate::session_manager::index_shutdown::tests::{Rig, healthy_memory, rig};
 use crate::session_manager::{
     ManagedError, ManagedSessionId, ManagedSessionState, ManagedTmuxDriver,
 };
@@ -211,7 +213,7 @@ async fn a_resume_after_a_decommission_unparks_the_index() {
         "the resume left the decommission park in place: {:?}",
         rig.methods()
     );
-    assert!(rig.methods().contains(&format!("search:{METHOD_UNPARK}")));
+    assert!(rig.methods().contains(&format!("search:{METHOD_OPEN}")));
 }
 
 /// #11230: auto-resume of a session a decommission stopped unparks the
@@ -238,27 +240,22 @@ async fn an_auto_resume_after_a_decommission_unparks_the_index() {
         "auto-resume left the decommission park in place: {:?}",
         rig.methods()
     );
-    assert!(rig.methods().contains(&format!("search:{METHOD_UNPARK}")));
+    assert!(rig.methods().contains(&format!("search:{METHOD_OPEN}")));
 }
 
-/// #11230 Fail-Open Check: an unpark that fails on auto-resume is logged at
+/// #11230 Fail-Open Check: an open that fails on auto-resume is logged at
 /// WARN naming the still-parked index, and it neither replaces nor skips the
 /// launch: the relaunch outcome is the launch's own.
 /// Test: this function IS the test. Fails if the relauncher drops the restore
 /// error silently, or turns it into the relaunch's error before the launch.
 #[tokio::test]
-async fn a_failed_unpark_on_auto_resume_is_warned_and_the_launch_still_runs() {
+async fn a_failed_open_on_auto_resume_is_warned_and_the_launch_still_runs() {
     let dir = tempfile::tempdir().expect("tempdir");
     let (state, id) = bound_session(dir.path()).await;
     let parked: Parked = Arc::default();
     let _decommission_rig = decommission(&state, &id, &parked).await;
-    let refuse_unpark: Answer = Arc::new(|m: &str, _: &serde_json::Value| match m {
-        METHOD_MAP => Ok(serde_json::json!({
-            "parked": [row("widget-idx", "acme/widget", "decommissioned")]
-        })),
-        _ => Err(RpcError::new(-32603, "project map unwritable")),
-    });
-    let failing = rig(refuse_unpark, healthy_memory()).await;
+    let refused = open_answering(Err(RpcError::new(-32603, "project map unwritable")));
+    let failing = rig(refused, healthy_memory()).await;
     let _ = state
         .session_manager()
         .await
@@ -277,38 +274,31 @@ async fn a_failed_unpark_on_auto_resume_is_warned_and_the_launch_still_runs() {
         "a restore failure must not become the relaunch error: {err}"
     );
     assert!(
-        failing
-            .methods()
-            .contains(&format!("search:{METHOD_UNPARK}")),
-        "premise: the unpark was attempted: {:?}",
+        failing.methods().contains(&format!("search:{METHOD_OPEN}")),
+        "premise: the open was attempted: {:?}",
         failing.methods()
     );
     let warned = lines
         .iter()
-        .find(|l| l.contains("widget-idx") && l.contains("still parked"));
+        .find(|l| l.contains("widget-idx") && l.contains("project=widget"));
     assert!(
         warned.is_some_and(|l| l.contains("WARN")),
         "the failed unpark must be logged at WARN, naming the index: {lines:#?}"
     );
-    // #11969 criterion 3: the warning names the project, not only the index.
-    assert!(
-        warned.is_some_and(|l| l.contains("project=widget")),
-        "the failed unpark's WARN must name the project: {lines:#?}"
-    );
+    // #11969 criterion 3: the found line names the project, not only the index.
+    assert!(warned.is_some_and(|l| l.contains("still parked")));
 }
 
-/// Why: #14185 — a promised reindex must be visible and must not read as a
-/// failed or a finished restore.
+/// Why: #14185 — an index that is still loading must be visible and must not
+/// read as a finished restore.
 /// Test: this function IS the test.
 #[tokio::test]
-async fn a_promised_reindex_is_warned_and_never_reads_as_restored_14185() {
-    use crate::session_manager::index_restore::tests::unpark_without_reindex;
+async fn an_index_still_loading_is_warned_and_never_reads_as_restored_14185() {
     let dir = tempfile::tempdir().expect("tempdir");
     let (state, id) = bound_session(dir.path()).await;
     let parked: Parked = Arc::default();
     let _decommission_rig = decommission(&state, &id, &parked).await;
-    let loading = serde_json::json!({ "error": "index_loading", "reindex_deferred": true });
-    let search = rig(unpark_without_reindex(503, loading), healthy_memory()).await;
+    let search = rig(open_still_loading(), healthy_memory()).await;
     let mgr = state.session_manager().await;
     let _ = mgr.index_restore_socket.set(search.search_socket());
 
@@ -318,8 +308,8 @@ async fn a_promised_reindex_is_warned_and_never_reads_as_restored_14185() {
     let kept = mgr.index_warning(&id);
     assert!(
         kept.as_deref()
-            .is_some_and(|w| w.contains("widget-idx") && w.contains("owes its reindex")),
-        "the promise must be kept as the session's index warning: {kept:?}"
+            .is_some_and(|w| w.contains("widget-idx") && w.contains("index_loading")),
+        "the state must be kept as the session's index warning: {kept:?}"
     );
     // Control for the negative assertion below: the resume's own DEBUG line
     // was captured in this run.
@@ -329,16 +319,16 @@ async fn a_promised_reindex_is_warned_and_never_reads_as_restored_14185() {
     );
     let warned = lines
         .iter()
-        .find(|l| l.contains("widget-idx") && l.contains("owes its reindex"));
+        .find(|l| l.contains("widget-idx") && l.contains("index_loading"));
     assert!(
         warned.is_some_and(|l| l.contains("WARN")),
-        "the promise must be logged at WARN: {lines:#?}"
+        "the state must be logged at WARN: {lines:#?}"
     );
     assert!(
         !lines
             .iter()
             .any(|l| l.contains("widget-idx") && l.contains("restored")),
-        "a promised reindex read as a restore: {lines:#?}"
+        "a loading index read as a restore: {lines:#?}"
     );
 }
 
@@ -459,9 +449,7 @@ async fn an_auto_resume_of_a_live_project_unparks_nothing() {
     let err = got.expect_err("the refused launch line fails the relaunch");
     assert!(err.contains("spawn_resume failed"), "{err}");
     assert!(
-        !search
-            .methods()
-            .contains(&format!("search:{METHOD_UNPARK}")),
+        !search.methods().contains(&format!("search:{METHOD_OPEN}")),
         "a never-decommissioned project was unparked: {:?}",
         search.methods()
     );

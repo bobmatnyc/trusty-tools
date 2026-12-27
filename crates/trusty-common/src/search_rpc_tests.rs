@@ -302,33 +302,6 @@ fn ensure_project_params_omit_an_absent_profile() {
     assert_eq!(with["profile"], "std-v1");
 }
 
-/// Why: the blocking wrapper must send the method and params verbatim.
-/// Test: itself.
-#[tokio::test]
-async fn ensure_project_blocking_sends_the_wire_shape() {
-    let daemon = uds_mock::spawn(|method, params| {
-        let answer = serde_json::json!({ "method": method, "params": params });
-        Box::pin(async move { Ok(answer) })
-    })
-    .await;
-    let socket = daemon.socket().to_path_buf();
-    let value = tokio::task::spawn_blocking(move || {
-        ensure_project_blocking(
-            &socket,
-            "o/r",
-            "r",
-            Path::new("/work/r"),
-            None,
-            PROBE_TIMEOUT,
-        )
-    })
-    .await
-    .expect("the blocking worker must not panic")
-    .expect("the daemon answered");
-    assert_eq!(value["method"], METHOD_PROJECT_ENSURE);
-    assert_eq!(value["params"]["project_key"], "o/r");
-}
-
 /// Why (#10738): trusty-okf decodes `search.index.file.status` with these
 /// types; an absent path and an unreadable identity must decode as `None`,
 /// never as a value.

@@ -315,7 +315,8 @@ pub async fn spawn_managed(
     // runs, but the project still reads decommissioned.
     let registry = state.project_registry().await;
     reactivate_project(&registry, &record).await?;
-    // #10989: undo a decommission park of this project's index; a failure is named.
+    // #10989: undo a decommission park of this project's index. #14528: it is
+    // opened without a reindex, and its state never fails the spawn.
     state
         .session_manager()
         .await
@@ -1140,8 +1141,9 @@ pub async fn resume_managed(
         .await
         .map_err(ResumeManagedError::from)?;
     mgr.note_operator_resume(id).await;
-    // #10989 F3: unpark a decommission park before the launch; a failure is
-    // this resume's error once the runtime is up, as on the spawn path.
+    // #10989 F3: undo a decommission park before the launch. #14528: the index
+    // is opened without a reindex; only an unread project registry is this
+    // resume's error, once the runtime is up, as on the spawn path.
     let registry = state.project_registry().await;
     let restored = mgr.restore_parked_index(&registry, &record).await;
 

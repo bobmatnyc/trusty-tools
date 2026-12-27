@@ -129,7 +129,8 @@ impl Detached {
 /// that project runs again, so it owes the same two steps.
 /// What: [`crate::project::ProjectRegistry::reactivate_for_session`] (the
 /// spawn rule: only projects the record binds to), then
-/// [`SessionManager::restore_parked_index`]. The first failure is `Err`.
+/// [`SessionManager::restore_parked_index`]. The first failure is `Err`; the
+/// state of the index is not one (#14528), it is a warning on the answer.
 /// Test: `an_inplace_reactivate_reactivates_the_bound_project_and_unparks_its_index`,
 /// `an_inplace_reactivate_leaves_an_unbound_decommissioned_project_alone`.
 async fn reactivate_project_and_index(
@@ -156,7 +157,7 @@ async fn reactivate_project_and_index(
 /// guarded by its marked record (#12019); a missing snapshot or a failed
 /// rollback is named in the text and logged. #12019: a revert that wrote
 /// nothing says so and why, never "rolled back".
-/// Test: `a_failed_unpark_rolls_the_reactivate_back_to_stopped`,
+/// Test: `a_failed_project_reactivation_rolls_the_reactivate_back`,
 /// `a_late_rollback_never_undoes_a_later_reactivate_12019`,
 /// `a_socket_hangup_with_no_prior_record_names_the_missed_rollback_12019`,
 /// `a_socket_hangup_whose_rollback_fails_names_the_failure_12019`.

@@ -96,6 +96,11 @@ use reconcile::CreateOutcome;
 #[path = "search_index_confirm.rs"]
 mod confirm;
 
+// #14528: the load-only half; a sibling file for the same 500-SLOC reason.
+#[path = "search_index_open.rs"]
+mod open;
+pub use open::{ProjectIndexReport, ProjectIndexState, open_project_index, open_project_index_at};
+
 /// Overall budget for the find-or-create call (#7237).
 ///
 /// The 1s the retired `reqwest` client carried, kept so the migration changes
@@ -1205,12 +1210,10 @@ fn best_effort_create_index(
 /// `index_is_fresh_false_when_last_indexed_missing_or_malformed`,
 /// `a_confirmed_registration_triggers_a_reindex_over_the_socket`.
 pub fn best_effort_trigger_reindex(socket: &Path, index_id: &str) {
-    let params = serde_json::json!({ "index_id": index_id });
-
     let already_fresh = crate::search_rpc::call_blocking(
         socket,
         crate::search_rpc::METHOD_INDEX_STATUS,
-        params.clone(),
+        serde_json::json!({ "index_id": index_id }),
         REINDEX_TIMEOUT,
     )
     .ok()
@@ -1223,7 +1226,8 @@ pub fn best_effort_trigger_reindex(socket: &Path, index_id: &str) {
     match crate::search_rpc::call_blocking(
         socket,
         crate::search_rpc::METHOD_INDEX_REINDEX,
-        params,
+        // #14528: the name the daemon logs for this run; an older daemon ignores it.
+        serde_json::json!({ "index_id": index_id, "body": { "caller": "trusty-common" } }),
         REINDEX_TIMEOUT,
     ) {
         Ok(_) => tracing::debug!("trusty-search reindex for '{index_id}': triggered"),

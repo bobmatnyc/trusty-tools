@@ -1,0 +1,195 @@
+//! Tests for the load-only open (#14528), against a mock daemon that records
+//! every method it is asked.
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use serde_json::{Value, json};
+
+use super::{ProjectIndexReport, ProjectIndexState, open_blocking, open_project_index};
+use crate::search_rpc::{METHOD_INDEX_STATUS, METHOD_INDEXES_LIST, METHOD_PROJECT_OPEN};
+use crate::uds_mock::{self, MockFuture, RpcError};
+
+type Reply = Result<Value, RpcError>;
+
+/// Open `root` against a daemon answering through `answer`; the report and the
+/// methods the daemon saw, in order.
+fn open_against(
+    root: &Path,
+    answer: impl Fn(&str) -> Reply + Send + Sync + 'static,
+) -> (ProjectIndexReport, Vec<String>) {
+    let dir = tempfile::tempdir().expect("socket dir");
+    let socket = dir.path().join("s.sock");
+    let seen: Arc<Mutex<Vec<String>>> = Arc::default();
+    let log = Arc::clone(&seen);
+    let daemon = uds_mock::spawn_blocking_at(socket.clone(), move |method, _| -> MockFuture {
+        log.lock().expect("log").push(method.to_string());
+        let reply = answer(method);
+        Box::pin(async move { reply })
+    });
+    let report = open_blocking(&socket, root);
+    drop(daemon);
+    let calls = seen.lock().expect("log").clone();
+    (report, calls)
+}
+
+fn hours_ago(hours: i64) -> String {
+    (chrono::Utc::now() - chrono::Duration::hours(hours)).to_rfc3339()
+}
+
+fn status(chunks: u64, state: &str, hours: i64) -> Value {
+    json!({ "chunk_count": chunks, "status": state, "last_indexed": hours_ago(hours) })
+}
+
+fn opened(root: &Path, status: Value) -> Value {
+    json!({ "index_id": "demo", "root_path": root, "loaded": true, "status": status })
+}
+
+/// Why: rules 1 and 3 — the open is the only call whatever the state, and each
+/// state that is not ready is named with its reason.
+/// Test: this test, one row per state.
+#[test]
+fn each_index_state_is_reported_and_nothing_is_queued() {
+    let tmp = tempfile::tempdir().expect("root");
+    let root = tmp.path().to_path_buf();
+    let refusal = |code, error: &str, id: Option<&str>| -> Reply {
+        let data = json!({ "error": error, "index_id": id });
+        Err(RpcError::new(code, error).with_data(data))
+    };
+    let ok = |s: Value| -> Reply { Ok(opened(&root, s)) };
+    let no_status = json!({ "index_id": "demo", "root_path": root, "status_error": "io" });
+    let mut no_date = status(9, "ready", 1);
+    no_date["last_indexed"] = Value::Null;
+    let mut no_count = status(9, "ready", 1);
+    no_count["chunk_count"] = Value::Null;
+    let mut unopened = status(9, "ready", 1);
+    unopened["corpus_open_failure"] = json!({ "kind": "format" });
+    // (case, reply, id pinned, the text the problem must hold)
+    let rows: Vec<(&str, Reply, bool, Option<&str>)> = vec![
+        ("two hours old", ok(status(9, "ready", 2)), true, None),
+        ("being refreshed", ok(status(9, "indexing", 2)), true, None),
+        (
+            "three days old",
+            ok(status(9, "ready", 72)),
+            true,
+            Some("72 hours ago"),
+        ),
+        (
+            "degraded",
+            ok(status(9, "degraded", 1)),
+            true,
+            Some("degraded"),
+        ),
+        (
+            "no state",
+            ok(json!({ "chunk_count": 9 })),
+            true,
+            Some("unknown"),
+        ),
+        ("no date", ok(no_date), true, Some("time could not be read")),
+        ("empty", ok(status(0, "ready", 1)), true, Some("is empty")),
+        (
+            "first build",
+            ok(status(0, "indexing", 1)),
+            true,
+            Some("build is running"),
+        ),
+        ("no count", ok(no_count), true, Some("chunk count")),
+        ("corpus unreadable", ok(unopened), true, Some("stored data")),
+        (
+            "status unreadable",
+            Ok(no_status),
+            true,
+            Some("status could not be read"),
+        ),
+        ("no id", Ok(json!({})), false, Some("without an index id")),
+        (
+            "missing",
+            refusal(-32004, "project_not_indexed", None),
+            false,
+            Some("has no search index"),
+        ),
+        (
+            "loading",
+            refusal(-32002, "index_loading", Some("demo")),
+            true,
+            Some("index_loading"),
+        ),
+    ];
+    for (case, reply, pinned, want) in rows {
+        let (report, calls) = open_against(&root, move |_| reply.clone());
+        assert_eq!(calls, [METHOD_PROJECT_OPEN], "{case}");
+        assert_eq!(report.index_id.is_some(), pinned, "{case}: {report:?}");
+        match (want, report.problem()) {
+            (None, None) => assert_eq!(report.state, ProjectIndexState::Ready, "{case}"),
+            (Some(want), Some(text)) => assert!(text.contains(want), "{case}: {text}"),
+            (_, other) => panic!("{case}: unexpected {other:?}"),
+        }
+    }
+}
+
+/// Why: rule 4 — an unpark or an ensure sent to an older daemon queues a
+/// reindex, so only its list and status may be asked.
+/// Test: this test.
+#[test]
+fn an_older_daemon_is_only_read() {
+    let tmp = tempfile::tempdir().expect("root");
+    let root = tmp.path().to_path_buf();
+    let run = |listed: PathBuf, state: Reply| {
+        open_against(&root, move |method| match method {
+            METHOD_INDEXES_LIST => {
+                Ok(json!({ "indexes": [{ "id": "demo", "root_path": listed }] }))
+            }
+            METHOD_INDEX_STATUS => state.clone(),
+            _ => Err(RpcError::new(-32601, "method not found")),
+        })
+    };
+    let read = [
+        METHOD_PROJECT_OPEN,
+        METHOD_INDEXES_LIST,
+        METHOD_INDEX_STATUS,
+    ];
+
+    let (report, calls) = run(root.clone(), Ok(status(9, "ready", 2)));
+    assert!(!report.opened, "an older daemon loads nothing for a read");
+    assert_eq!(report.state, ProjectIndexState::Ready);
+    assert_eq!(report.index_id.as_deref(), Some("demo"));
+    assert_eq!(calls, read);
+
+    let (report, calls) = run(root.clone(), Err(RpcError::new(-32603, "boom")));
+    let text = report.problem().expect("reported");
+    assert!(text.contains("boom"), "{text}");
+    assert_eq!(calls, read);
+
+    let (report, calls) = run(PathBuf::from("/nonexistent/other"), Ok(json!({})));
+    assert_eq!(report.state, ProjectIndexState::NotListed);
+    assert_eq!(
+        report.index_id, None,
+        "another project's index is never named"
+    );
+    assert_eq!(calls, read[..2]);
+}
+
+/// Why: an unrelated project's index must never be pinned or named as this
+/// project's.
+/// Test: this test.
+#[test]
+fn an_answer_for_another_root_is_not_pinned() {
+    let tmp = tempfile::tempdir().expect("root");
+    let answer = opened(Path::new("/nonexistent/other"), status(9, "ready", 1));
+    let (report, _) = open_against(tmp.path(), move |_| Ok(answer.clone()));
+    assert_eq!(report.index_id, None);
+    assert!(report.problem().is_some_and(|p| p.contains("another root")));
+}
+
+/// Why: #4255 — a test process must not reach the operator's daemon.
+/// Test: this test.
+#[test]
+fn an_open_sends_nothing_from_a_test_process() {
+    let _guard = crate::data_dir::ENV_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let report = open_project_index(Path::new("/nonexistent/demo"));
+    assert_eq!(report.state, ProjectIndexState::SkippedUnderTest);
+    assert_eq!(report.problem(), None);
+}

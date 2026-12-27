@@ -161,6 +161,15 @@ pub struct IndexFileStatus {
 /// `data.overlapping_index_id`.
 pub const METHOD_PROJECT_ENSURE: &str = "search.project.ensure";
 
+/// Load the one index at a project root, and queue nothing (#14528).
+///
+/// Params are `{root}`. The answer carries `{index_id, root_path, loaded,
+/// unparked, reindex_queued: false}` and either `status`, the body of
+/// [`METHOD_INDEX_STATUS`], or `status_error`. A refusal names its cause in
+/// `data.error`; `project_not_indexed` means no index has this root. A daemon
+/// that predates the method answers `CODE_METHOD_NOT_FOUND` and does nothing.
+pub const METHOD_PROJECT_OPEN: &str = "search.project.open";
+
 // #10535: hygiene counts for `tm doctor`; PR 2 (#10534) adds the classified ones.
 
 /// Registry-wide index counts from stored state, loading no corpus (#10535).
@@ -473,8 +482,7 @@ pub fn call_blocking(
 
 /// The params of [`METHOD_PROJECT_ENSURE`] for one project (#10531).
 ///
-/// Why: tm's register path and session launch both call it; one builder keeps
-/// the two from spelling the wire shape twice.
+/// Why: tm's register path sends them (#14528: a session launch no longer does).
 /// What: `profile` is omitted from the object when `None`.
 /// Test: `ensure_project_params_omit_an_absent_profile`.
 #[must_use]
@@ -493,29 +501,4 @@ pub fn ensure_project_params(
         params["profile"] = Value::String(profile.to_string());
     }
     params
-}
-
-/// [`call_blocking`] of [`METHOD_PROJECT_ENSURE`], answering the daemon's body.
-///
-/// Why: session launch is synchronous and often inside a runtime, like the
-/// other find-or-create callers here.
-/// Test: `ensure_project_blocking_sends_the_wire_shape`.
-///
-/// # Errors
-///
-/// Everything [`call_blocking`] reports; a refusal is a [`SearchRpcError`].
-pub fn ensure_project_blocking(
-    socket: &Path,
-    project_key: &str,
-    name: &str,
-    root: &Path,
-    profile: Option<&str>,
-    timeout: Duration,
-) -> Result<Value> {
-    call_blocking(
-        socket,
-        METHOD_PROJECT_ENSURE,
-        ensure_project_params(project_key, name, root, profile),
-        timeout,
-    )
 }

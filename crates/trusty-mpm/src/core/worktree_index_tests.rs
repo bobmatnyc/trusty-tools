@@ -3,7 +3,7 @@
 //! Why: split into a sibling file (declared `#[path = "worktree_index_tests.rs"]
 //! mod tests;`), the crate's convention for production modules.
 //!
-//! What: pins the never-block property of [`super::spawn_detached`] and the
+//! What: pins the
 //! worktree vs clone distinction of [`super::is_git_worktree`] against REAL git
 //! repositories built in a hermetic temp dir. #10534 removed the creation-time
 //! registration these tests used to cover; its regression test is
@@ -74,38 +74,6 @@ fn fixture(worktree_name: &str) -> Option<Fixture> {
         base,
         worktree,
     })
-}
-
-/// The spawn helper returns BEFORE its work finishes (regression).
-///
-/// Why: the base-facet registration behind session launch is a cold walk that
-/// measured 35 s on this workspace. If a future edit joined the spawned thread,
-/// every session launch would block for that long, and a joined version still
-/// produces a correct index, so nothing else in the suite would go red.
-/// What: hands `spawn_detached` work that sleeps far longer than the
-/// assertion's ceiling, so a `.join()` cannot pass.
-/// Test: this test.
-#[test]
-fn spawn_detached_returns_before_work_finishes() {
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicBool, Ordering};
-
-    let done = Arc::new(AtomicBool::new(false));
-    let flag = Arc::clone(&done);
-    let started = std::time::Instant::now();
-    super::spawn_detached(move || {
-        std::thread::sleep(std::time::Duration::from_secs(3));
-        flag.store(true, Ordering::SeqCst);
-    });
-    let elapsed = started.elapsed();
-    assert!(
-        elapsed < std::time::Duration::from_millis(500),
-        "spawn must not wait on its work; returned after {elapsed:?}"
-    );
-    assert!(
-        !done.load(Ordering::SeqCst),
-        "work must still be running — a joined spawn would have completed it"
-    );
 }
 
 /// `is_git_worktree` distinguishes the two on-disk shapes.

@@ -85,14 +85,14 @@ pub(crate) fn resolve_plan(
 /// What: resolves the manifest toggles for `project_dir`, then
 /// * `TRUSTY_MEMORY_PALACE` = [`crate::core::session_launch::resolve_palace_slug`]
 ///   when `[mcp] trusty_memory` is on and a slug can be derived;
-/// * `TRUSTY_INDEX` = [`crate::core::session_launch::register_project_index`]
+/// * `TRUSTY_INDEX` = [`crate::core::session_launch::open_session_index`]
 ///   when `[mcp] trusty_search` is on and the daemon CONFIRMED the index (#5091 —
 ///   an unconfirmed id 404s every later search, so it is withheld).
 ///
 /// A disabled toggle, an underivable slug, or an unconfirmed index each omit
 /// their variable rather than exporting an empty one, leaving the server on its
-/// own cwd-based derivation. This performs the same best-effort daemon
-/// find-or-create `prepare_session_inner` used to, so it is a network-touching
+/// own cwd-based derivation. This opens the project's index in the daemon and
+/// creates or reindexes nothing (#14528), so it is a network-touching
 /// call, not a pure one — callers run it once per spawn, off the command-string
 /// builders.
 /// Test: `session_mcp_env_exports_palace_when_memory_enabled`,
@@ -130,7 +130,7 @@ pub fn session_mcp_env_with(
     }
 
     if search_enabled {
-        if let Some(index_id) = crate::core::session_launch::register_project_index(project_dir) {
+        if let Some(index_id) = crate::core::session_launch::open_session_index(project_dir) {
             env.push((SEARCH_INDEX_ENV.to_string(), index_id));
         }
     } else {

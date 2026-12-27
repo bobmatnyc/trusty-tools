@@ -8,27 +8,29 @@
 //! use.
 //! What: [`IndexRestore`] reads `search.project.map`, picks the project's
 //! parked rows whose reason is `decommissioned` (a park for any other reason
-//! is left alone) and sends `search.project.unpark` for each. An unpark the
-//! daemon does not confirm is [`RestoreState::Failed`];
-//! [`restore_for_session`] turns that into the spawn's error, so a spawn never
-//! reports a still-parked index as live.
+//! is left alone) and sends `search.project.open` for each row's root. #14528:
+//! an open clears the park and loads the index without a reindex, which an
+//! `search.project.unpark` would queue. An open the daemon does not confirm is
+//! [`RestoreState::Failed`]. The session starts in every case, and
+//! [`SessionManager::index_warning`] carries the reason to the caller.
 //! Test: `index_restore_tests.rs`.
 
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use trusty_common::search_index::open_project_index_at;
 use trusty_common::search_rpc;
 
-use super::index_shutdown::{CALL_TIMEOUT, is_true, listening, repo_identity};
+use super::index_shutdown::{CALL_TIMEOUT, listening, repo_identity};
 use super::manager::SessionManager;
 use super::record::{ManagedSessionId, SessionRecord};
 use crate::project::{ProjectRegistry, resolve_session_project};
 
 /// Read the project map (pins and parked rows).
 pub(crate) const METHOD_MAP: &str = "search.project.map";
-/// Unpark one index: clear its row, reload it, restart its watcher.
-pub(crate) const METHOD_UNPARK: &str = "search.project.unpark";
+/// Clear one index's park and load it; queues no reindex (#14528).
+pub(crate) const METHOD_OPEN: &str = search_rpc::METHOD_PROJECT_OPEN;
 /// The park reason decommission writes; the only one this module undoes.
 pub(crate) const REASON_DECOMMISSIONED: &str = "decommissioned";
 
@@ -43,8 +45,7 @@ fn lock<T>(shared: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum RestoreState {
-    /// Every decommission-parked index of the project is unparked, and its
-    /// reindex is queued or running.
+    /// Every decommission-parked index of the project is unparked and ready.
     Unparked {
         /// The unparked index ids.
         ids: Vec<String>,
@@ -58,10 +59,10 @@ pub enum RestoreState {
         /// Why no call was made.
         reason: String,
     },
-    /// #14185: unparked, but the reindex of the named indexes is only promised,
-    /// or never comes. Not an error, and never reported as restored.
+    /// #14185: unparked, but the named indexes are empty, stale or unreadable,
+    /// and nothing was queued for them. Never reported as restored.
     NotRefreshed {
-        /// The indexes nothing has refreshed.
+        /// The indexes that are not ready.
         ids: Vec<String>,
         /// Why, per index.
         warning: String,
@@ -101,7 +102,7 @@ impl RestoreTarget {
     }
 }
 
-/// The capability to unpark a project's decommission-parked index.
+/// The capability to reopen a project's decommission-parked index.
 ///
 /// Why: as [`super::index_shutdown::IndexShutdown`] — a private constructor
 /// so a test process never unparks the operator's live index (#4743).
@@ -129,17 +130,17 @@ impl IndexRestore {
         Self { search }
     }
 
-    /// Unpark every index of `target` that a decommission parked.
+    /// Open every index of `target` that a decommission parked.
     ///
-    /// What: no daemon is [`RestoreState::NotRunning`]; an unreadable map or
-    /// any unpark not answered `unparked: true` is [`RestoreState::Failed`],
-    /// naming every id that may still be parked. #14185: so is one whose
-    /// reindex is missing with no promise; a promised one, or an index that
-    /// takes none, is [`RestoreState::NotRefreshed`].
-    /// Test: `restore_unparks_only_the_projects_decommission_park`,
-    /// `a_refused_unpark_is_a_failure_naming_the_index`,
-    /// `an_unpark_that_queued_no_reindex_is_a_failure_14185`,
-    /// `a_promised_reindex_is_a_warning_and_a_running_one_a_success_14185`.
+    /// What: no daemon is [`RestoreState::NotRunning`]; an unreadable map, or
+    /// any open the daemon does not confirm for that very index, is
+    /// [`RestoreState::Failed`], naming every id that may still be parked. An
+    /// older daemon without the open call is asked nothing that could queue a
+    /// reindex, so its index stays parked and is `Failed` too (#14528). An
+    /// opened index that is empty or stale is [`RestoreState::NotRefreshed`].
+    /// Test: `restore_opens_only_the_projects_decommission_park`,
+    /// `an_unconfirmed_open_is_a_failure_naming_the_index`,
+    /// `an_opened_index_that_is_not_ready_is_a_warning_14185`.
     pub async fn restore(&self, target: &RestoreTarget) -> RestoreState {
         let socket = match listening(self.search.as_deref()).await {
             Ok(Some(socket)) => socket,
@@ -161,31 +162,35 @@ impl IndexRestore {
                 };
             }
         };
-        let ids: Vec<String> = map
+        let text = |row: &Value, key: &str| row.get(key).and_then(Value::as_str).map(String::from);
+        let rows: Vec<(String, String)> = map
             .get("parked")
             .and_then(Value::as_array)
             .into_iter()
             .flatten()
             .filter(|row| target.owns(row))
-            .filter_map(|row| row.get("index_id").and_then(Value::as_str))
-            .map(str::to_string)
+            .filter_map(|row| {
+                let id = text(row, "index_id")?;
+                Some((id, text(row, "root_path").unwrap_or_default()))
+            })
             .collect();
-        if ids.is_empty() {
+        if rows.is_empty() {
             return RestoreState::NothingParked;
         }
+        let ids: Vec<String> = rows.iter().map(|(id, _)| id.clone()).collect();
         let mut failed = Vec::new();
         let mut warned = Vec::new();
-        for id in &ids {
-            let params = json!({ "index_id": id });
-            match search_rpc::call_at(socket, METHOD_UNPARK, params, CALL_TIMEOUT).await {
-                // #14185: unparked is not refreshed.
-                Ok(body) if is_true(&body, "unparked") => match missing_reindex(&body) {
-                    None => {}
-                    Some(Ok(warning)) => warned.push((id.clone(), warning.to_string())),
-                    Some(Err(error)) => failed.push((id.clone(), error)),
-                },
-                Ok(body) => failed.push((id.clone(), format!("unpark not confirmed: {body}"))),
-                Err(e) => failed.push((id.clone(), format!("{e:#}"))),
+        for (id, root) in rows {
+            // #14528: an open loads the index and queues no reindex.
+            let report = open_project_index_at(socket, Path::new(&root)).await;
+            let problem = report.problem();
+            if report.opened && report.index_id.as_deref() == Some(id.as_str()) {
+                warned.extend(problem.map(|why| (id, why)));
+            } else {
+                let why = problem.unwrap_or_else(|| {
+                    format!("the daemon opened {:?} at {root} instead", report.index_id)
+                });
+                failed.push((id, why));
             }
         }
         if !failed.is_empty() {
@@ -209,43 +214,20 @@ fn by_index(named: Vec<(String, String)>) -> (Vec<String>, String) {
     )
 }
 
-/// Why an unpark's index has no reindex queued, or `None` when one is queued or
-/// already running (#14185).
-///
-/// What: `Ok` is a warning: the daemon owes the reindex once the index has
-/// loaded, or the index is serve-only and never takes one. `Err` is any other
-/// refusal, with the daemon's `reindex_error`.
-/// Test: `an_unpark_that_queued_no_reindex_is_a_failure_14185`,
-/// `a_promised_reindex_is_a_warning_and_a_running_one_a_success_14185`.
-fn missing_reindex(body: &Value) -> Option<Result<&'static str, String>> {
-    let refusal = &body["reindex_error"]["body"];
-    if is_true(body, "reindex_queued") || refusal["error"] == "reindex_already_running" {
-        return None;
-    }
-    Some(if refusal["reindex_deferred"] == true {
-        Ok("the index still loads; trusty-search owes its reindex and queues it after the load")
-    } else if refusal["reason"] == "serve_only" {
-        Ok("the index is serve-only and takes no reindex, so it answers as it was built")
-    } else {
-        let why = &body["reindex_error"];
-        Err(format!("unparked, but no reindex was queued ({why})"))
-    })
-}
-
-/// Undo `record`'s project's decommission park; `Err` names what stays parked.
+/// Undo `record`'s project's decommission park, without a reindex.
 ///
 /// Why: #10989 — every spawn and resume reaches this through
 /// [`SessionManager::restore_parked_index`], so a project started again after
-/// a decommission gets its index back, and an unpark that fails is the
-/// route's error rather than a silent success.
+/// a decommission gets its index back.
 /// What: the identity comes from the registry project `record` binds to (its
 /// `project_key`, else its `repo_url`), else from `record.repo_url`; the root
 /// is the record's workspace, else its cwd. `restore` `Err(reason)` (a test
-/// process) is [`RestoreState::Skipped`]. A registry list failure and
-/// [`RestoreState::Failed`] are `Err`. #14185: [`RestoreState::NotRefreshed`]
-/// is `Ok`; the caller logs it.
+/// process) is [`RestoreState::Skipped`]. A registry list failure is `Err`.
+/// #14528: every state of the index is `Ok`, [`RestoreState::Failed`]
+/// included, so no index state stops a session start; the caller reports it
+/// ([`RestoreState::warning`]).
 /// Test: `decommission_then_spawn_unparks_the_index`,
-/// `a_failed_unpark_fails_the_spawn_by_name`,
+/// `a_failed_open_is_reported_and_the_session_goes_on_14528`,
 /// `an_unread_map_claims_no_parked_index_14185`.
 pub async fn restore_for_session(
     registry: &ProjectRegistry,
@@ -278,21 +260,6 @@ pub async fn restore_for_session(
         ),
     };
     match restore.restore(&target).await {
-        // #14185: an unread map names no index, so no park is claimed.
-        RestoreState::Failed { ids, error } if ids.is_empty() => Err(format!(
-            "session {} ({}) is running, but tm could not check whether a decommission \
-             parked its project's search index (#10989): {error}",
-            record.id, record.tmux_name
-        )),
-        RestoreState::Failed { ids, error } => Err(format!(
-            "session {} ({}) is running, but its project's search index [{}] was not \
-             restored: it is still parked from a decommission, or unparked with no \
-             reindex queued (#10989, #14185): {error}; run `trusty-search project \
-             unpark <index_id>` if it is parked, else `trusty-search reindex`",
-            record.id,
-            record.tmux_name,
-            ids.join(", ")
-        )),
         RestoreState::NotRunning => {
             tracing::warn!(
                 id = %record.id,
@@ -305,11 +272,40 @@ pub async fn restore_for_session(
     }
 }
 
+impl RestoreState {
+    /// What the session's owner must be told about this state, if anything.
+    ///
+    /// Why: Fail-Open Check — a start goes on whatever the index state, so the
+    /// state must reach the caller as text (#14185, #14528).
+    /// What: an unread map names no index, so no park is claimed.
+    /// Test: `a_failed_open_is_reported_and_the_session_goes_on_14528`,
+    /// `an_unread_map_claims_no_parked_index_14185`.
+    pub(crate) fn warning(&self) -> Option<String> {
+        match self {
+            Self::NotRefreshed { warning, .. } => Some(warning.clone()),
+            Self::Failed { ids, error } if ids.is_empty() => Some(format!(
+                "tm could not check whether a decommission parked this project's search \
+                 index (#10989): {error}"
+            )),
+            Self::Failed { ids, error } => Some(format!(
+                "this project's search index [{}] is still parked from a decommission or \
+                 not loaded (#10989): {error}; run `trusty-search project unpark \
+                 <index_id>`",
+                ids.join(", ")
+            )),
+            Self::Unparked { .. }
+            | Self::NothingParked
+            | Self::NotRunning
+            | Self::Skipped { .. } => None,
+        }
+    }
+}
+
 impl SessionManager {
     /// The one post-start restore `spawn_managed` and `resume_managed` call
     /// (#10989 F3): [`restore_for_session`] with this manager's capability.
     ///
-    /// #14185: a warning is kept for [`Self::index_warning`].
+    /// #14185: a warning is kept for [`Self::index_warning`] and logged.
     /// Test: `a_resume_after_a_decommission_unparks_the_index`.
     pub(crate) async fn restore_parked_index(
         &self,
@@ -325,18 +321,18 @@ impl SessionManager {
         let restored = restore_for_session(registry, record, cap).await;
         let mut warnings = lock(&self.index_warnings);
         warnings.remove(&record.id);
-        if let Ok(RestoreState::NotRefreshed { warning, .. }) = &restored {
+        if let Some(warning) = restored.as_ref().ok().and_then(RestoreState::warning) {
             if warnings.len() >= MAX_WARNINGS {
                 warnings.clear();
             }
-            tracing::warn!(id = %record.id, "search index not refreshed yet (#14185): {warning}");
-            warnings.insert(record.id, warning.clone());
+            tracing::warn!(id = %record.id, "search index not ready (#14185): {warning}");
+            warnings.insert(record.id, warning);
         }
         restored
     }
 
-    /// Why the last restore for session `id` left its index not refreshed, for
-    /// the route's answer (#14185). `None` after a restore that needs no word.
+    /// Why the last restore for session `id` left its index not ready, for the
+    /// route's answer (#14185). `None` after a restore that needs no word.
     /// Test: `a_reactivate_answers_why_the_index_is_not_refreshed_14185`.
     pub(crate) fn index_warning(&self, id: &ManagedSessionId) -> Option<String> {
         lock(&self.index_warnings).get(id).cloned()

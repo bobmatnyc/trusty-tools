@@ -1,8 +1,7 @@
 //! Trusty-search index lifecycle for managed-session teardown + orphan sweep (#2033).
 //!
-//! Why: `core::session_launch::search_index::register_project_index` already
-//! find-or-creates (and starts a persistent file watcher for) a trusty-search
-//! index at session launch — but nothing ever removed that index again. Every
+//! Why: session launch used to find-or-create a trusty-search index (until
+//! #14528 made it load-only) and nothing ever removed that index again. Every
 //! decommissioned managed-worktree session left a permanently-orphaned,
 //! never-queried index registered in the daemon, and worktrees created/torn
 //! down before population left behind 0-chunk stub indexes. This module is
