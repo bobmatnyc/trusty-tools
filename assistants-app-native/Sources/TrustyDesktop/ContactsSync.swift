@@ -15,7 +15,7 @@ struct ContactsReport: Decodable, Equatable, Sendable {
         var all = [("Contacts read", contacts), ("New entries", new), ("Entries that change", changed),
                    ("Entries that get a name", named), ("Unchanged", unchanged)]
         if gone > 0 { all.append(("Not in this account any more; nothing is deleted", gone)) }
-        if values_left > 0 { all.append(("Addresses and numbers that are none", values_left)) }
+        if values_left > 0 { all.append(("Addresses and numbers left out: not valid", values_left)) }
         for (why, count) in left.sorted(by: { $0.key < $1.key }) { all.append(("Left out: " + why, count)) }
         return all
     }

@@ -33,7 +33,7 @@ struct ContactsSheet: View {
                 VStack(alignment: .leading, spacing: 14) { content }.frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .padding(24).frame(minWidth: 560, minHeight: 480)
+        .padding(24)
         .background(Foundry.canvas).foregroundStyle(Foundry.text).tint(Foundry.accent)
         .workspaceDecision("Undo the last sync? Entries that it added are removed, and changed ones are put back.", active: asking) {
             Button("Undo last sync", role: .destructive) {
@@ -42,6 +42,7 @@ struct ContactsSheet: View {
             }
             Button("Keep it") { asking = false }
         }
+        .frame(minWidth: 560, minHeight: 480) // Around the question too: it takes room from the list, not from the window.
         .interactiveDismissDisabled(sync.writing)
         .task { await sync.open() }
         .onDisappear { sync.close() }

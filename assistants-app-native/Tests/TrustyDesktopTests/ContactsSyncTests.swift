@@ -195,7 +195,7 @@ private final class ContactsTransport: URLProtocol, @unchecked Sendable {
         guard case .preview(let report) = sync.step else { return XCTFail("\(sync.step)") }
         XCTAssertEqual(report.assistant, "izzie")
         XCTAssertEqual(report.rows.map(\.0), ["Contacts read", "New entries", "Entries that change", "Entries that get a name", "Unchanged",
-                                              "Not in this account any more; nothing is deleted", "Addresses and numbers that are none",
+                                              "Not in this account any more; nothing is deleted", "Addresses and numbers left out: not valid",
                                               "Left out: two people for one contact"])
         XCTAssertEqual(report.rows.map(\.1), [2, 1, 1, 0, 0, 1, 3, 2])
         await sync.write()
@@ -252,6 +252,17 @@ private final class ContactsTransport: URLProtocol, @unchecked Sendable {
         XCTAssertTrue(unset.problem?.contains("No assistant") == true)
         XCTAssertNil(unset.lastRun)
         XCTAssertEqual(book.log, [])
+    }
+
+    func testTheQuestionFitsIntoTheSheetAsItIsOpen() async {
+        _ = NSApplication.shared
+        let sync = make(MadeUpBook(.all))
+        await sync.read()
+        let open = CGSize(width: 560, height: 480)
+        for asking in [false, true] {
+            let size = NSHostingController(rootView: ContactsSheet(sync: sync, asking: asking)).sizeThatFits(in: open)
+            XCTAssertEqual(size, open, asking ? "the question is cut off" : "no question")
+        }
     }
 
     func testContactsAreHeldOnlyWhileTheSheetIsOpen() async throws {
