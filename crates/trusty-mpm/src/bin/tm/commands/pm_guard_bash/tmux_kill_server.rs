@@ -199,6 +199,8 @@ pub(crate) fn evaluate_kills(command: &str, env: &ServerEnv, kills: Kills) -> Op
     // #10665 (ruling Dac): a command the guard cannot classify is log-only.
     let mut soft = (mentions_kill && unclassifiable_command(command).is_some())
         .then(|| "the guard cannot read the command".to_string());
+    // #14510: a script the call writes and may run is not on disk to be read.
+    soft = soft.or_else(|| signal::stored_signal_kill(command, env));
     // #10665 r3: a kill word no judged tmux command accounts for; ruling Dac
     // keeps it log-only, while a fleet kill the walk reads refuses.
     if mentions_kill {

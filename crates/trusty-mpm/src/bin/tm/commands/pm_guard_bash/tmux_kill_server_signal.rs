@@ -33,8 +33,12 @@
 //! #12199: `process_name_kill` reuses the unit, segment and command-position
 //! readers.
 
+use super::super::super::architect_pane_reach::without_data_bodies;
+use super::super::super::heredoc::{HeredocBodies, blank_spans, data_bodies};
 use super::super::super::split_shell_segments;
+use super::super::super::substitutions::{blank_shell_comments, command_substitutions};
 use super::{ServerEnv, scratch_server};
+use crate::commands::hook_rewrite::is_env_assignment;
 
 /// Words after which the next word runs as a command.
 const HEADS: &[&str] = &[
@@ -69,25 +73,70 @@ pub(super) const STOPS: &[&str] = &[
 /// Why `command` signals the fleet's tmux server, or `None`.
 pub(super) fn signal_kill(command: &str, env: &ServerEnv) -> Option<String> {
     let mut units = Vec::new();
-    collect_units(command, 0, &mut units);
+    collect_units(command, &mut units);
     let substitutions_name_tmux = units[1..].iter().any(|u| unscratched_tmux(u, env));
     units.iter().find_map(|unit| {
         // #10702 r3: each `;`/`&&`/`||`/newline segment is judged alone.
         compound_segments(unit).iter().find_map(|text| {
             judge_text(text, env, substitutions_name_tmux)
-                .or_else(|| xargs_kill(text, command, env))
+                .or_else(|| xargs_kill(text, &units[0], env))
         })
     })
 }
 
+/// Why a here-document body `command` stores, and may run later in the same
+/// call, signals the fleet's tmux server, or `None` (#14510).
+///
+/// What: [`signal_kill`] takes such a body as data. When the call also runs a
+/// shell or a computed program, the body is read as commands for the record.
+/// Test: `a_script_written_and_run_in_one_call_is_logged` (integration).
+pub(super) fn stored_signal_kill(command: &str, env: &ServerEnv) -> Option<String> {
+    let bodies = data_bodies(command);
+    if bodies.is_empty() || without_data_bodies(command) != command {
+        return None;
+    }
+    let mut texts = bodies.iter().map(|b| &command[b.span.0..b.span.1]);
+    texts.find_map(|body| signal_kill(body, env))
+}
+
 /// `command` and, recursively, its substitution bodies and `eval`/`-c` strings.
-pub(super) fn collect_units(command: &str, depth: usize, out: &mut Vec<String>) {
-    out.push(command.to_string());
+///
+/// #14510: text the shell does not run is left out: comments, what single
+/// quotes hold, and a here-document body handed to a program other than a
+/// shell, bar the substitutions an unquoted delimiter runs. When a body does
+/// feed a shell, everything nested is read as written, since the shell may be
+/// the one outside (`bash -c "$(cat <<'EOF' …)"`).
+/// Test: `prose_about_the_kill_is_data` (integration),
+/// `a_kill_quoted_in_a_heredoc_body_is_data_12199`.
+pub(super) fn collect_units(command: &str, out: &mut Vec<String>) {
+    collect_nested(command, 0, false, out);
+}
+
+/// [`collect_units`] at `depth`; `raw` reads `command` as written.
+fn collect_nested(command: &str, depth: usize, raw: bool, out: &mut Vec<String>) {
+    let scan = HeredocBodies::scan(command);
+    let data = if raw { &[][..] } else { scan.data() };
+    let spans: Vec<(usize, usize)> = data.iter().map(|b| b.span).collect();
+    let live = if raw {
+        command.to_string()
+    } else {
+        blank_shell_comments(&blank_spans(command, &spans))
+    };
+    out.push(live.clone());
     if depth >= MAX_DEPTH {
         return;
     }
-    let words = shell_words(command);
-    let mut nested = substitutions(command);
+    let mut nested: Vec<String> = if raw {
+        substitutions(command)
+    } else {
+        let subs = command_substitutions(&live);
+        subs.iter().map(|sub| sub.text().to_string()).collect()
+    };
+    for body in data.iter().filter(|b| b.expands) {
+        nested.extend(substitutions(&command[body.span.0..body.span.1]));
+    }
+    let raw = raw || scan.bodies().len() > data.len();
+    let words = shell_words(&live);
     for pair in words.windows(2) {
         let head = base(&pair[0]);
         if (head == "eval" || pair[0] == "-c" || pair[0] == "-lc") && pair[1].contains(' ') {
@@ -95,7 +144,7 @@ pub(super) fn collect_units(command: &str, depth: usize, out: &mut Vec<String>) 
         }
     }
     for body in nested {
-        collect_units(&body, depth + 1, out);
+        collect_nested(&body, depth + 1, raw, out);
     }
 }
 
@@ -309,17 +358,38 @@ fn unscratched_tmux(group: &str, env: &ServerEnv) -> bool {
         if !alternative.to_ascii_lowercase().contains("tmux") {
             return false;
         }
-        let words: Vec<String> = alternative
-            .split_whitespace()
-            .map(|w| w.trim_matches(|c| "'\"()`$;{}".contains(c)).to_string())
-            .collect();
-        let server: Vec<String> = words
-            .windows(2)
-            .filter(|w| w[0] == "-L" || w[0] == "-S")
-            .flat_map(|w| w.to_vec())
-            .collect();
+        let server = server_words(alternative);
         server.is_empty() || scratch_server(&server, env).is_err()
     })
+}
+
+/// The `-L`/`-S` options of the tmux command or process pattern in `text`,
+/// each as its flag and value.
+///
+/// What: #14510: read inside a quoted word (`"tmux -L x"`), with the value
+/// attached (`-Lx`), and past the `.*`, `^` and `$` of a pattern. Options in
+/// front of the word `tmux` belong to another program (`ps -L`).
+/// Test: `a_quoted_pattern_of_a_private_server_is_private` (integration),
+/// `a_scratch_or_unrelated_process_kill_is_allowed`.
+pub(super) fn server_words(text: &str) -> Vec<String> {
+    let text = text.replace(".*", " ");
+    let words: Vec<&str> = text
+        .split_whitespace()
+        .map(|w| w.trim_matches(|c| "'\"()`$;{}^".contains(c)))
+        .collect();
+    let from = words.iter().position(|w| base(w) == "tmux").unwrap_or(0);
+    let mut out = Vec::new();
+    let mut words = words[from.min(words.len())..].iter();
+    while let Some(word) = words.next() {
+        let Some(flag) = word.get(..2).filter(|f| *f == "-L" || *f == "-S") else {
+            continue;
+        };
+        let attached = Some(&word[2..]).filter(|value| !value.is_empty());
+        if let Some(value) = attached.or_else(|| words.next().copied()) {
+            out.extend([flag.to_string(), value.to_string()]);
+        }
+    }
+    out
 }
 
 /// Whether `group` is a shell variable such as `$p` or `${pid}`.
@@ -332,6 +402,10 @@ fn is_variable(group: &str) -> bool {
 /// `!`, `$(` and an `x=` assignment.
 fn kill_word(word: &str) -> Option<&'static str> {
     if word.starts_with('-') {
+        return None;
+    }
+    // #14510: a plain `NAME=/bin/pkill` runs nothing; `x=$(pkill …` does.
+    if is_env_assignment(word) && !word.contains(['(', ')', '`']) {
         return None;
     }
     let tail = word.rsplit('=').next().unwrap_or(word);

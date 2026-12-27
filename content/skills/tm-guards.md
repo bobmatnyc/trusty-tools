@@ -146,12 +146,18 @@ pm-guard rule stay off with the setting.
 ## 6. Known gaps
 
 - The shared-server rule (GP-050) refuses a script only for a kill the script
-  is shown to aim at the shared server. It follows scripts that run scripts, up
-  to 4 deep, 32 per call and 256 KiB each. These run, with a would-refuse line
-  in `pm-guard-would-refuse.jsonl`: a script past a limit, missing or
-  unreadable, a script path computed at run time, a kill whose socket sits
-  behind a variable, and a kill in a Python or other non-shell script. A signal
-  to a pid behind a variable whose name does not say `tmux` runs with no line.
+  is shown to aim at the shared server. Its limits; "logged" means the call
+  runs and leaves a line in `pm-guard-would-refuse.jsonl`:
+  - It follows scripts that run scripts, up to 4 deep, 32 per call and 256 KiB
+    each. A script past a limit, missing, unreadable, or at a path computed at
+    run time is only logged.
+  - A script written and run in the same call is only logged.
+  - A script that names the shared socket through a command substitution
+    (`-S "/tmp/tmux-$(id -u)/default"`), or a variable it does not set to a
+    plain path, is only logged.
+  - A kill in a Python or other non-shell script is only logged.
+  - A kill of a bare variable (`kill "$P"`) with no mention of tmux leaves no
+    log line.
 - `[pm_guard] enabled` switched on while a session runs leaves that session
   without GP-050 until its next launch.
 - A rule key is host-wide: it applies to every session on the host. There is

@@ -18,13 +18,14 @@
 //! Test: `tests/tm_hook_tmux_kill_server_14510.rs`,
 //! `a_script_kill_is_shown_only_for_the_shared_server_14510`.
 
-use super::super::super::floor_d4::grammar_prefix;
+use super::super::super::floor_d4::{grammar_prefix, program_positions};
 use super::super::super::heredoc::{HeredocBodies, blank_spans};
 use super::signal::{
-    compound_segments, operand_groups, refusal, runs_kill, shell_words, substitutions,
+    compound_segments, operand_groups, refusal, runs_kill, server_words, shell_words, substitutions,
 };
 use super::walk::Walk;
 use super::{Kills, ServerEnv, names_whole_server_kill, scratch_server};
+use crate::commands::hook_rewrite::is_env_assignment;
 
 /// The most text read behind an assignment for its substitution.
 const MAX_VALUE: usize = 4096;
@@ -108,8 +109,8 @@ impl TmuxEnv {
                     out.cleared |= words.next().is_some_and(|name| name == "TMUX");
                 }
                 "-uTMUX" | "--unset=TMUX" if in_env => out.cleared = true,
-                other if matches!(other.rsplit('/').next(), Some("env" | "genv")) => in_env = true,
-                other => out.assign(other),
+                other if is_env_assignment(other) => out.assign(other),
+                other => in_env |= matches!(other.rsplit('/').next(), Some("env" | "genv")),
             }
         }
         out
@@ -234,11 +235,11 @@ fn verb_kill(
     env: &ServerEnv,
 ) -> Option<String> {
     let argv = &command.argv;
-    // Case counts: the `TMUX` of `env -u TMUX` is no program.
-    let at = argv
-        .iter()
-        .position(|w| w.rsplit('/').next() == Some("tmux"))
-        .unwrap_or(argv.len());
+    // Neither `TMUX_TMPDIR=$B/tmux` nor the `TMUX` of `env -u TMUX` is a program.
+    let at = program_positions(argv)
+        .into_iter()
+        .find(|(at, program)| program == "tmux" && !is_env_assignment(&argv[*at]))
+        .map_or(argv.len(), |(at, _)| at);
     let here = shell.enter(TmuxEnv::of_words(&argv[..at]));
     let options = || {
         let rest = argv.get(at + 1..).unwrap_or_default();
@@ -321,18 +322,14 @@ fn names_server(group: &str, env: &ServerEnv) -> bool {
         matches!(
             one.as_str(),
             "tmux" | "tmux:" | "tmux: server" | "tmux server"
-        ) || words.first().is_some_and(|w| w == "tmux") && selects_fleet(&words, env) == Some(true)
+        ) || words.first().is_some_and(|w| w == "tmux") && selects_fleet(&one, env) == Some(true)
     })
 }
 
-/// Whether the `-L`/`-S` words of a tmux command select the fleet's server;
-/// `None` when it has none.
-fn selects_fleet(words: &[String], env: &ServerEnv) -> Option<bool> {
-    let server: Vec<String> = words
-        .windows(2)
-        .filter(|w| w[0] == "-L" || w[0] == "-S")
-        .flat_map(<[String]>::to_vec)
-        .collect();
+/// Whether the `-L`/`-S` options of the tmux command or pattern in `text`
+/// select the fleet's server; `None` when it has none.
+fn selects_fleet(text: &str, env: &ServerEnv) -> Option<bool> {
+    let server = server_words(text);
     (!server.is_empty()).then(|| scratch_server(&server, env).is_err_and(|miss| miss.fleet))
 }
 
@@ -362,13 +359,23 @@ fn lists_server_pid(body: &str, shell: TmuxEnv, env: &ServerEnv) -> bool {
     if !by_tmux && (!by_name || narrowed(&shell_words(body))) {
         return false;
     }
-    body.split('|').any(|stage| {
+    let names_tmux = |words: &[String]| words.iter().any(|w| w == "tmux");
+    let inverts = |words: &[String]| words.iter().any(|w| w == "-v");
+    // #14510: `grep tmux | grep -e '-L mine'` keeps only what the second names.
+    let narrowed_by_grep = body.split('|').any(|stage| {
         let words = split(stage);
-        // `grep -v tmux` leaves the server out.
-        words.iter().any(|w| w == "tmux")
-            && !words.iter().any(|w| w == "-v")
-            && selects_fleet(&shell_words(stage), env).unwrap_or(true)
-    })
+        matches!(
+            words.first().map(String::as_str),
+            Some("grep" | "egrep" | "fgrep" | "rg")
+        ) && !names_tmux(&words)
+            && !inverts(&words)
+    });
+    !narrowed_by_grep
+        && body.split('|').any(|stage| {
+            let words = split(stage);
+            // `grep -v tmux` leaves the server out.
+            names_tmux(&words) && !inverts(&words) && selects_fleet(stage, env).unwrap_or(true)
+        })
 }
 
 /// The substitutions a `kill` operand takes its pids from: its own, or those

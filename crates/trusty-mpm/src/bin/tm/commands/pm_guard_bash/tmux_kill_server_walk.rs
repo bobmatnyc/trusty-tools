@@ -41,6 +41,7 @@ use super::super::super::plain_reading;
 use super::super::super::shell_lex::{QuoteScan, WrappedCommand, wrapped_command};
 use super::readers::{reader_is_safe, sed_prints_only};
 use super::{Kills, ServerEnv, judge_hit, names_whole_server_kill, socket};
+use crate::commands::hook_rewrite::is_env_assignment;
 
 /// Nesting depth (substitutions, command-string arguments) the walk reads.
 const MAX_DEPTH: usize = 4;
@@ -140,7 +141,8 @@ impl<'a> Walk<'a> {
             let positions = program_positions(&argv);
             if let Some(&(pos, _)) = positions
                 .iter()
-                .find(|(_, p)| p.eq_ignore_ascii_case("tmux"))
+                // #14510: `NAME=/x/tmux` in front of a program is not one.
+                .find(|(at, p)| p.eq_ignore_ascii_case("tmux") && !is_env_assignment(&argv[*at]))
             {
                 self.tmux_command(&argv, pos, depth)?;
                 continue;
