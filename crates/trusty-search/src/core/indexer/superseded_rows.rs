@@ -76,7 +76,7 @@ impl CodeIndexer {
     ///
     /// What: the durable hash, recorded only after every chunk of that content
     /// landed. `None` when there is no row, or when the in-process cache holds
-    /// another hash: a rescan updates the cache alone, so the two disagree.
+    /// another hash: before 1.2.4 a rescan updated the cache alone.
     /// A failed corpus read is an `Err`.
     /// Test: `a_rescanned_file_with_a_stale_hash_loses_its_duplicate`.
     pub(crate) async fn recorded_hash(&self, path: &str) -> Result<Option<String>> {
@@ -122,8 +122,8 @@ impl CodeIndexer {
             .context("kept-file write task panicked")?
     }
 
-    /// Take `paths` off the kept list after a write replaced their rows
-    /// without recording a hash (#12402).
+    /// Take `paths` off the kept list after a rescan replaced their rows, whose
+    /// hash can wait for a vector snapshot or be withheld (#12402, #14269).
     ///
     /// What: a failed write is logged only: the count then stays too high
     /// until the next reindex, and no row is wrong.
@@ -215,10 +215,13 @@ impl CodeIndexer {
         if sweep.is_empty() {
             return Ok(0);
         }
-        let files = sweep
+        let files: std::collections::BTreeSet<String> = sweep
             .iter()
-            .filter_map(|id| crate::core::chunk_id::parse(id).map(|p| p.file));
-        let _path_locks = self.path_write_locks.lock_many(files).await;
+            .filter_map(|id| crate::core::chunk_id::parse(id).map(|p| p.file))
+            .collect();
+        let _path_locks = self
+            .lock_paths_for_write(files.iter().map(String::as_str))
+            .await;
         let absent: Vec<String> = match self.corpus.clone() {
             Some(corpus) => {
                 let ids = sweep.to_vec();

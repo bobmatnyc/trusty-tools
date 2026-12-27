@@ -62,8 +62,8 @@ impl ProjectContext {
     ///
     /// What: `dir` must be absolute and a directory
     /// ([`ErrorKind::ProjectInvalid`]). The checkout root comes from
-    /// `git rev-parse --show-toplevel`; outside a checkout the scopes are
-    /// undetermined. The project config is read from the root and the
+    /// [`platform::checkout_root`]; outside an ordinary checkout the scopes
+    /// are undetermined. The project config is read from the root and the
     /// machine config from `state`, then [`ScopeSet::derive`] runs on the
     /// root with both (machine `project_vaults` first, then the tracked
     /// `vault`, which must sit under the remote's owner). A config that does
@@ -76,7 +76,7 @@ impl ProjectContext {
         if !dir.is_absolute() || !dir.is_dir() {
             return Err(ErrorKind::ProjectInvalid);
         }
-        let root = checkout_root(dir).ok_or(SecretsError::ScopeUndetermined {
+        let root = platform::checkout_root(dir).ok_or(SecretsError::ScopeUndetermined {
             dir: dir.to_path_buf(),
             reason: "not inside a git checkout",
         })?;
@@ -188,6 +188,29 @@ impl ProjectContext {
     pub fn resolved_config(&self) -> ResolvedConfig {
         config::resolve(self.config.as_ref(), self.machine.as_ref())
     }
+
+    /// Whether this project's vaults are the ones its identity gives (#14196).
+    ///
+    /// What: compares the vaults in force with the ones derived with no
+    /// override, so an override that names the default vault is no change.
+    /// Test: `header_site_grant_needs_the_default_vaults_and_backend`,
+    /// `header_site_settings_that_name_the_defaults_are_accepted`.
+    pub(crate) fn uses_default_vaults(&self) -> bool {
+        ScopeSet::from_identity(&self.identity.owner, &self.identity.repo, None)
+            .is_ok_and(|default| default == self.scopes)
+    }
+
+    /// Whether this project's backend is the account's default one (#14196).
+    ///
+    /// What: false when the project file names a backend, whichever it is, or
+    /// when the one in force is not the default `account`, the account's own
+    /// machine config, gives.
+    /// Test: `header_site_grant_needs_the_default_vaults_and_backend`,
+    /// `header_site_machine_default_backend_is_accepted`.
+    pub(crate) fn uses_default_backend(&self, account: &MachineSecretsConfig) -> bool {
+        let named = self.config.as_ref().is_some_and(|c| c.backend.is_some());
+        !named && self.resolved_config().backend == config::resolve(None, Some(account)).backend
+    }
 }
 
 /// The machine config a request selects its backend from (DOC-74 §6.1).
@@ -224,7 +247,7 @@ impl RefusedProject {
     /// What: the backend and vault refusals give their own error's text;
     /// the audit refusal, which has none, gives `kind`'s fixed text.
     pub(crate) fn resolve(state: &State, dir: &Path, kind: ErrorKind) -> Result<Self, ErrorKind> {
-        let root = checkout_root(dir).ok_or(ErrorKind::ProjectUnresolved)?;
+        let root = platform::checkout_root(dir).ok_or(ErrorKind::ProjectUnresolved)?;
         let path = root.join(PROJECT_CONFIG_SUBPATH);
         let project = config::load_project_at(&path)?;
         let detail = match config::check_project_backend_for(
@@ -242,24 +265,4 @@ impl RefusedProject {
             detail,
         })
     }
-}
-
-/// The top level of the checkout containing `dir`, or `None` outside one.
-///
-/// What: `git -C <dir> rev-parse --show-toplevel` with the git redirect
-/// variables removed; a missing `git` reads as `None`. No network, and the
-/// output is never logged.
-fn checkout_root(dir: &Path) -> Option<PathBuf> {
-    // #9065: through the scrubbed helper, so an inherited `GIT_DIR` cannot
-    // pick the checkout.
-    let output = platform::git_command(dir)
-        .args(["rev-parse", "--show-toplevel"])
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    let root = String::from_utf8(output.stdout).ok()?;
-    let root = root.trim_end_matches(['\n', '\r']);
-    (!root.is_empty()).then(|| PathBuf::from(root))
 }

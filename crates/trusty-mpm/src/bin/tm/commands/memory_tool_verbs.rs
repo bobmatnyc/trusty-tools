@@ -15,6 +15,7 @@ use serde_json::Value;
 use trusty_mpm::core::memory_tool_verbs::{MemoryTool, run_tool};
 use trusty_mpm::core::memory_verbs::{MemoryVerbOptions, MemoryVerbOutcome};
 
+use super::memory_verbs::exact_note;
 use crate::cli::{MemoryKgAction, MemoryTaskAction, MemoryToolAction, ToolOutput};
 
 /// Longest slice of a row printed per line; `--json` carries the full text.
@@ -159,7 +160,9 @@ pub(crate) async fn run(action: MemoryToolAction) -> anyhow::Result<()> {
 /// Render the human summary: rows, prompt Markdown, or one write line.
 ///
 /// Why: an operator wants the answer, not the envelope; nothing parses this.
-/// Test: cosmetic; exercised through `tests/memory_tool_verbs_socket.rs`.
+/// What: a recall ends with [`exact_note`], when there is one (#14232).
+/// Test: `a_recall_ends_with_the_note_of_the_exact_lookup`; the rest is
+/// cosmetic and exercised through `tests/memory_tool_verbs_socket.rs`.
 fn print_summary(tool: &MemoryTool, outcome: &MemoryVerbOutcome) {
     let palace = outcome.palace.as_deref().unwrap_or("(all palaces)");
     let result = &outcome.result;
@@ -180,6 +183,10 @@ fn print_summary(tool: &MemoryTool, outcome: &MemoryVerbOutcome) {
             println!("{hint}");
         }
         println!("\n{} {key} from palace {palace}", rows.len());
+        // #14232: only a recall carries `text_search`.
+        if let Some(note) = exact_note(result) {
+            println!("{note}");
+        }
         return;
     }
     if let Some(hint) = result.get("hint").and_then(Value::as_str) {

@@ -3,7 +3,7 @@ name: tm-epic
 description: Author a GitHub epic — one tracker issue plus one native sub-issue per phase — when a gate sits between stages. The gate test, the four rules, how to write acceptance criteria, the five tracker-update triggers, and the tm issue epic verbs that maintain the tracker.
 user-invocable: true
 metadata:
-  version: "0.1.0"
+  version: "0.2.0"
 category: pm-workflow
 tags: [tickets, github, epic, phases, tracker, pm-required]
 effort: medium
@@ -52,6 +52,26 @@ reports how many linked phases the search saw. That is all the row proves: a
 lag confined to an unlinked phase newer than every linked one looks like the
 absence of such a phase, and with no linked phase at all the row is INFO —
 nothing to cross-check against.
+
+## Design first (#14047)
+
+A major architectural change is design-first. The order is fixed:
+
+1. A high-level design under `docs/research/<topic>/`.
+2. Human ratification of that design.
+3. ADRs, with an explicit check between phases.
+4. Epics derived from the accepted design.
+5. Execution.
+
+A project without separate decision records writes its decisions in the design
+document instead of step 3's ADRs; a project that keeps decision records still
+writes them, and every project keeps the human ratification and the check
+between phases.
+
+File an epic or a phase ticket only from a ratified design. Never file one
+from an unratified proposal, a PRD or a draft plan; the closed #14019–#14025
+(an epic and six phases filed from a PRD) are the case this rule prevents.
+An unratified proposal goes to the owner for ratification first.
 
 ## The gate test
 
@@ -108,7 +128,9 @@ Standard" in `tm-ticketing`. The tracker's type label is `epic`. Each phase
 takes a type label from the same six-value set (`bug`, `enhancement`,
 `refactor`, `chore`, `documentation`, `epic`) — the type of the work that
 phase does; there is no seventh `phase` type. A phase takes its parent's
-milestone.
+milestone, but a `bug` phase never inherits a feature milestone.
+`tm issue epic create` gives every phase the tracker's milestone, so move such
+a phase afterwards.
 
 🔴 The tracker and every phase carry a milestone, relationships and state —
 `tm-ticketing`, "Every issue: milestone, relationships, state".

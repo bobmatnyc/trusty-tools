@@ -1,16 +1,22 @@
 [package]
 name = "trusty-summarizer-convert"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
-# Xberg 1.3.10 needs Rust 1.98, above the workspace MSRV (1.94), so the worker
-# builds on its own rust-toolchain.toml outside the root workspace.
-rust-version = "1.98"
+# #13966: the floor is trusty-summarizer's 1.94 (xberg 1.3.10 declares 1.92);
+# a build on 1.94.1 passes. README, "Toolchain".
+rust-version = "1.94"
 license = "MIT"
 repository = "https://github.com/bobmatnyc/trusty-tools"
+homepage = "https://trustytools.dev"
+readme = "README.md"
 authors = ["bobmatnyc"]
 description = "Converter worker for trusty-summarizer: Xberg behind a stdin/stdout protocol."
-# Ships only beside the trusty-summarizer CLI, never on crates.io.
-publish = false
+keywords = ["pdf", "docx", "converter", "xberg", "trusty"]
+categories = ["command-line-utilities", "text-processing"]
+# #13966: published, so `cargo install trusty-summarizer-convert` puts the
+# worker beside a `cargo install`ed trusty-summarizer.
+# The toolchain file pins this checkout's build; the package carries none.
+exclude = ["rust-toolchain.toml"]
 
 # Its own workspace root, so the root `[workspace] exclude` keeps it out of the
 # trusty-tools workspace. Guard: scripts/check_worker_dir_excluded.sh.
@@ -23,7 +29,9 @@ path = "src/main.rs"
 [dependencies]
 # The wire format (`trusty_summarizer::worker::proto`); the library itself
 # never links Xberg.
-trusty-summarizer = { path = "../../crates/trusty-summarizer" }
+# #13966: default features off, so the worker links no fastembed, ONNX Runtime
+# or ureq (#13964).
+trusty-summarizer = { path = "../../crates/trusty-summarizer", version = "0.3", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # PDF, Word/PowerPoint, HTML and email only. `excel` stays off: calamine
@@ -31,6 +39,13 @@ serde_json = "1"
 xberg = { version = "=1.3.10", default-features = false, features = ["pdf", "office", "html", "email"] }
 # Drives Xberg's async `extract` on one thread; `rt` only.
 tokio = { version = "1.53.2", default-features = false, features = ["rt"] }
+
+[features]
+# #13966: the trusty-summarizer CLI's own default backends (fastembed with
+# ONNX Runtime, ureq). release.yml builds the CLI in this workspace beside the
+# worker and turns this on, so the shipped CLI keeps them; `cargo install` of
+# the worker leaves it off.
+summarizer-backends = ["trusty-summarizer/default"]
 
 [dev-dependencies]
 tempfile = "3"

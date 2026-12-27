@@ -17,8 +17,10 @@ use trusty_common::credentials::Secret;
 use super::DaemonRouterEnv;
 use crate::channels::router::config::load_router;
 use crate::channels::router::tests::{ALLOWED, ANSWER, INSTANCE, THREAD, dm, fake_ask_daemon};
-use crate::channels::router::{ROUTED_ANSWERED, ROUTER_SENDER_REFUSED, dispatch};
-use crate::channels::slack_bot::{SlackBot, host_file, host_slack};
+use crate::channels::router::{
+    ROUTED_ANSWERED, ROUTED_REPLY_FAILED, ROUTER_SENDER_REFUSED, dispatch,
+};
+use crate::channels::slack_bot::{SendFailure, SlackBot, classify, host_file, host_slack};
 use crate::daemon::DaemonState;
 
 /// One request the fake Web API saw: its `Authorization` header and body.
@@ -27,6 +29,18 @@ type Seen = (String, serde_json::Value);
 /// A loopback stand-in for Slack's Web API answering `n` posts with a DM
 /// thread; the requests it saw.
 fn fake_slack_api(n: usize) -> (String, std::thread::JoinHandle<Vec<Seen>>) {
+    let reply = r#"{"ok":true,"channel":"D0DM","ts":"1700000002.000300"}"#;
+    fake_slack_api_answering(n, "200 OK", "", reply)
+}
+
+/// [`fake_slack_api`] answering every post with `status` (e.g. `429 Too
+/// Many Requests`), the extra header lines `headers` and the body `reply`.
+fn fake_slack_api_answering(
+    n: usize,
+    status: &'static str,
+    headers: &'static str,
+    reply: &'static str,
+) -> (String, std::thread::JoinHandle<Vec<Seen>>) {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
     let addr = listener.local_addr().expect("addr");
     let server = std::thread::spawn(move || {
@@ -52,10 +66,9 @@ fn fake_slack_api(n: usize) -> (String, std::thread::JoinHandle<Vec<Seen>>) {
             }
             let mut body = vec![0; len];
             reader.read_exact(&mut body).expect("body");
-            let reply = r#"{"ok":true,"channel":"D0DM","ts":"1700000002.000300"}"#;
             write!(
                 stream,
-                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\n\
+                "HTTP/1.1 {status}\r\ncontent-type: application/json\r\n{headers}\
                  content-length: {}\r\nconnection: close\r\n\r\n{reply}",
                 reply.len()
             )
@@ -257,4 +270,39 @@ async fn routed_reply_bot_token_comes_from_bot_ref_without_keychain() {
             assert!(!text.contains(needle), "{} names {needle}", file.display());
         }
     }
+}
+
+/// 🔴 #13334: main's `post_reply` shares `send`, so a Slack 429 on a routed
+/// reply now reads `RateLimited` (was `Rejected("http_429")` from
+/// `classify`). The routed outcome code stays `routed_reply_failed`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn post_reply_429_is_rate_limited_routed_outcome_unchanged_13334() {
+    /// A token door that records nothing, so `ASKED` stays exact.
+    fn quiet_token(_: &str) -> Result<Secret<String>, String> {
+        Ok(Secret::new("xoxb-test".to_owned()))
+    }
+    let (base, server) =
+        fake_slack_api_answering(2, "429 Too Many Requests", "Retry-After: 7\r\n", "{}");
+    let token = Secret::new("xoxb-test".to_owned());
+    let bot = SlackBot::with_base(base.clone());
+    let got = tokio::task::spawn_blocking(move || bot.post_reply(&token, "D0DM", THREAD, ANSWER))
+        .await
+        .expect("post task");
+    assert_eq!(got, Err(SendFailure::RateLimited { retry_after_s: 7 }));
+    assert_eq!(
+        classify(429, "{}"),
+        Err(SendFailure::Rejected("http_429".into())),
+        "the pre-arm classification"
+    );
+    let tmp = crate::test_support::hermetic_temp_dir();
+    let (state, home) = daemon(tmp.path()).await;
+    write_config(&home, &router_section());
+    let dir = tmp.path().join("agents");
+    let ask = fake_ask_daemon(&dir);
+    let env = DaemonRouterEnv::with_parts(state, dir, SlackBot::with_base(base), quiet_token);
+    let outcome = dispatch(&env, dm(ALLOWED, THREAD, "hello")).await;
+    assert_eq!(outcome, ROUTED_REPLY_FAILED, "the routed outcome code");
+    assert_eq!(ask.connections(), 1, "asked once");
+    let seen = server.join().expect("server");
+    assert_eq!(seen.len(), 2, "one post each, no retry");
 }

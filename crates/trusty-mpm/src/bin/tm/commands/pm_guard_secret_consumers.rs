@@ -499,7 +499,9 @@ fn is_name(segment: &str) -> bool {
 // #8875: the `gh api` secret-DELETE rule, split out for the 500-SLOC cap.
 #[path = "pm_guard_secret_gh_api_delete.rs"]
 mod gh_api_delete;
-pub(crate) use gh_api_delete::evaluate_gh_api_secret_delete;
+pub(crate) use gh_api_delete::{
+    evaluate_gh_api_secret_delete, evaluate_top_level_gh_api_secret_delete,
+};
 
 #[cfg(test)]
 #[path = "pm_guard_secret_consumers_tests.rs"]

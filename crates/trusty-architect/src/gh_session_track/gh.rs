@@ -41,11 +41,27 @@ fn decode(bytes: &[u8]) -> String {
 /// `GH_TOKEN` and `GITHUB_TOKEN` and set `GH_CONFIG_DIR`.
 /// Test: `shipped_gh_session_track_strips_tokens_from_gh`.
 pub(crate) fn gh_json(args: &[String], env: &[(String, String)]) -> Result<PyValue, String> {
-    let head = format!(
+    loads(&gh_text(args, env)?)
+        .map_err(|e| format!("{} returned invalid JSON: {}", head(args), e.py_str()))
+}
+
+fn head(args: &[String]) -> String {
+    format!(
         "gh {} {}",
         args.first().map_or("", String::as_str),
         args.get(1).map_or("", String::as_str)
-    );
+    )
+}
+
+/// The stdout of `gh ARGS`, or the `GhError` text of a failed run.
+///
+/// Why: the merge-to-check job reads reply headers too, so it needs the text
+/// before it is parsed (#14154).
+/// What: as [`gh_json`], without the JSON step.
+/// Test: `shipped_gh_session_track_strips_tokens_from_gh`,
+/// `the_job_makes_no_github_write`.
+pub(crate) fn gh_text(args: &[String], env: &[(String, String)]) -> Result<String, String> {
+    let head = head(args);
     let mut cmd = Command::new("gh");
     cmd.args(args).env_clear();
     cmd.envs(env.iter().map(|(k, v)| (k.as_str(), v.as_str())));
@@ -74,8 +90,7 @@ pub(crate) fn gh_json(args: &[String], env: &[(String, String)]) -> Result<PyVal
         let err: String = strip(&decode(&done.stderr)).chars().take(200).collect();
         return Err(format!("{head} failed (exit {rc}): {err}"));
     }
-    loads(&decode(&done.stdout))
-        .map_err(|e| format!("{head} returned invalid JSON: {}", e.py_str()))
+    Ok(decode(&done.stdout))
 }
 
 /// The list a reply must be; anything else is the script's traceback, worded here.

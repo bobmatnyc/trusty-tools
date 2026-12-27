@@ -9,36 +9,34 @@
 //! and reports every other item. A matched file or directory is renamed into
 //! `<root>/.trash/<UTC-date>-reclaim/` at its relative path while this process
 //! holds the `flock` on every store it would move; a palace the live daemon
-//! holds is skipped. A fixture drawer is exported as JSON into the trash dir,
-//! then removed through the daemon's `memory.drawer_delete` RPC; with no
-//! daemon serving, it is skipped. `manifest.json` records every attempted
-//! item. Any skip or error leaves the item in place and makes the exit
-//! non-zero.
+//! holds is skipped. #14285: the scan lists no drawer, so a drawer on an older
+//! reviewed list is reported and not touched; the drawer removal step is in
+//! `palace_reclaim_drawers.rs`. `manifest.json` records every attempted item
+//! with what is known of it. Any skip or error makes the exit non-zero.
 //! Test: `apply_moves_the_reviewed_items_and_writes_the_manifest`,
 //! `apply_skips_an_item_that_changed_since_review`,
 //! `apply_skips_a_palace_whose_store_is_locked`,
 //! `apply_refuses_a_bad_root_before_touching_anything`,
 //! `apply_continues_past_a_rename_failure_and_deletes_nothing`,
-//! `apply_routes_fixture_drawers_through_the_remover_and_exports_them`,
+//! `an_older_reviewed_list_does_not_remove_a_turn`,
 //! `move_one_skips_an_item_changed_after_the_scan`,
 //! `move_one_refuses_to_overwrite_an_existing_trash_path`,
 //! `apply_refuses_a_list_reviewed_for_another_root`,
 //! `apply_refuses_a_symlinked_trash_dir`.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
-use trusty_common::uds::server::RpcError;
 
 use super::palace_reclaim::{ReclaimClass, ReclaimItem, mtime_unix, scan, tree_bytes};
+use super::palace_reclaim_drawers::{NotSent, remove_drawers};
 use super::palace_reclaim_trash::{
     EntryStatus, StoreLocks, TrashEntry, check_root, lock_stores, prepare_trash_dir, purge_trash,
     read_manifest, write_manifest,
 };
-use super::store_snapshot::with_store_copy;
 
 /// Budget for one `memory.drawer_delete` call.
 const DRAWER_DELETE_TIMEOUT: Duration = Duration::from_secs(30);
@@ -113,12 +111,14 @@ impl ApplyReport {
         self.entries.iter().filter(|e| e.status == status).count()
     }
 
-    /// Items the run left in place: unmatched, skipped or failed.
+    /// Items the run did not complete: unmatched, skipped or failed. #14285: a
+    /// failed drawer can be gone; its entry's detail says what is known.
     pub fn not_applied(&self) -> usize {
         self.unmatched.len() + self.count(EntryStatus::Skipped) + self.count(EntryStatus::Failed)
     }
 
-    /// One summary line, plus one line per item not applied.
+    /// One summary line, plus one line per item not applied and per removed
+    /// drawer with a note.
     pub fn render_text(&self) -> String {
         use std::fmt::Write as _;
         let mut out = format!(
@@ -135,7 +135,9 @@ impl ApplyReport {
             self.new_since_review.len(),
         );
         for e in &self.entries {
-            if matches!(e.status, EntryStatus::Skipped | EntryStatus::Failed) {
+            // #14285: a removed drawer's note is printed too.
+            let noted = e.status == EntryStatus::DrawerRemoved && e.detail.is_some();
+            if noted || matches!(e.status, EntryStatus::Skipped | EntryStatus::Failed) {
                 let _ = writeln!(
                     out,
                     "{:?}\t{}\t{}",
@@ -213,10 +215,16 @@ pub fn apply(root: &Path, reviewed: &ReviewedList, env: &mut ApplyEnv<'_>) -> Re
         if fresh_keys.contains(&key(item)) {
             matched.push(item);
         } else {
-            report.unmatched.push((
-                label_of(&item.path, item.drawer_id.as_deref()),
-                "changed, vanished, or no longer listed since the review".into(),
-            ));
+            // #14285: a turn listed for its prompt can be a user's own turn.
+            let why = match item.class {
+                ReclaimClass::FixtureDrawer => {
+                    "saved data cannot prove that a turn is a test fixture; not touched (#14285)"
+                }
+                _ => "changed, vanished, or no longer listed since the review",
+            };
+            report
+                .unmatched
+                .push((label_of(&item.path, item.drawer_id.as_deref()), why.into()));
         }
     }
 
@@ -233,8 +241,15 @@ pub fn apply(root: &Path, reviewed: &ReviewedList, env: &mut ApplyEnv<'_>) -> Re
     let entries = &mut manifest.entries[first..];
     move_paths(&root, &matched, entries);
     remove_drawers(&root, &matched, entries, env.remove_drawer);
-    write_manifest(&trash, &manifest)?;
+    let written = write_manifest(&trash, &manifest);
     report.entries = manifest.entries.split_off(first);
+    // #14285: the outcomes must be reported even when they cannot be recorded.
+    written.with_context(|| {
+        format!(
+            "the trash manifest still reads `pending`; the outcomes it lacks:\n{}",
+            report.render_text()
+        )
+    })?;
     Ok(report)
 }
 
@@ -368,118 +383,6 @@ fn move_one(
     Ok(())
 }
 
-/// Export each matched fixture drawer into the trash, then remove it through
-/// `remove_drawer`.
-///
-/// Why (#9140 ruling f0): a drawer lives inside `kg.redb`, which the live
-/// daemon holds. Removing it through the store API would need the daemon's
-/// write lock and would leave its vector, BM25 and KG copies behind; the
-/// daemon's own `memory.drawer_delete` removes all of them. The export is
-/// what makes the removal recoverable, so it is written first.
-/// What: reads each palace's drawers once from a private store copy; writes
-/// `<trash>/<palace>/kg.redb.drawers/<id>.json`; calls `remove_drawer`; on
-/// any error deletes that export and marks the drawer failed. #13235: except
-/// [`removal_audit_lost`]: the drawer is gone, so the export is kept and the
-/// entry reads removed, with a note that its audit record was lost.
-/// Test: `apply_routes_fixture_drawers_through_the_remover_and_exports_them`,
-/// `reclaim_keeps_the_export_when_the_removal_audit_record_is_lost`.
-fn remove_drawers(
-    root: &Path,
-    matched: &[&ReclaimItem],
-    entries: &mut [TrashEntry],
-    remove_drawer: &mut dyn FnMut(&str, &str) -> Result<()>,
-) {
-    let scratch = std::env::temp_dir();
-    let mut by_palace: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
-    for (n, item) in matched.iter().enumerate() {
-        if item.class == ReclaimClass::FixtureDrawer {
-            by_palace
-                .entry(item.palace.as_deref().unwrap_or(""))
-                .or_default()
-                .push(n);
-        }
-    }
-    for (palace, rows) in by_palace {
-        let loaded = with_store_copy(&root.join(palace), &scratch, |s| s.load_drawers());
-        let drawers: HashMap<String, _> = match loaded {
-            Ok(d) => d
-                .unwrap_or_default()
-                .into_iter()
-                .map(|d| (d.id.to_string(), d))
-                .collect(),
-            Err(e) => {
-                for n in rows {
-                    set(
-                        &mut entries[n],
-                        EntryStatus::Failed,
-                        Some(format!("read store copy: {e:#}")),
-                    );
-                }
-                continue;
-            }
-        };
-        for n in rows {
-            let id = matched[n].drawer_id.clone().unwrap_or_default();
-            let Some(drawer) = drawers.get(&id) else {
-                set(
-                    &mut entries[n],
-                    EntryStatus::Skipped,
-                    Some("drawer no longer in the store".into()),
-                );
-                continue;
-            };
-            let export = entries[n].trash_path.clone();
-            let result =
-                write_export(&export, drawer).and_then(|()| match remove_drawer(palace, &id) {
-                    Ok(()) => Ok(None),
-                    // #13235: removed, record lost; the export is the only copy.
-                    Err(e) if removal_audit_lost(&e) => Ok(Some(format!(
-                        "drawer removed, but its audit record was lost; the export is kept: {e:#}"
-                    ))),
-                    Err(e) => {
-                        let _ = std::fs::remove_file(&export);
-                        Err(e)
-                    }
-                });
-            match result {
-                Ok(note) => set(&mut entries[n], EntryStatus::DrawerRemoved, note),
-                Err(e) => set(&mut entries[n], EntryStatus::Failed, Some(format!("{e:#}"))),
-            }
-        }
-    }
-}
-
-/// Whether `e` is the daemon's "removed, audit record lost" answer (#13235).
-///
-/// Why: that removal succeeded, so its export must survive; every other
-/// error removed nothing and its export is dropped.
-/// What: true when the chain carries a wire [`RpcError`] with code
-/// [`crate::transport::CODE_UNAUDITED_REMOVAL`].
-/// Test: `reclaim_keeps_the_export_when_the_removal_audit_record_is_lost`,
-/// `call_at_keeps_the_unaudited_removal_code_where_reclaim_finds_it`.
-fn removal_audit_lost(e: &anyhow::Error) -> bool {
-    e.chain().any(|c| {
-        c.downcast_ref::<RpcError>()
-            .is_some_and(|r| r.code == crate::transport::CODE_UNAUDITED_REMOVAL)
-    })
-}
-
-/// Write one drawer's JSON export, refusing to overwrite an earlier one.
-fn write_export(path: &Path, drawer: &impl Serialize) -> Result<()> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).with_context(|| format!("create {}", parent.display()))?;
-    }
-    let bytes = serde_json::to_vec_pretty(drawer)?;
-    let mut f = std::fs::File::options()
-        .write(true)
-        .create_new(true)
-        .open(path)
-        .with_context(|| format!("create drawer export {}", path.display()))?;
-    std::io::Write::write_all(&mut f, &bytes)
-        .and_then(|()| f.sync_all())
-        .with_context(|| format!("write drawer export {}", path.display()))
-}
-
 /// The live palace root and the home dir, the inputs every handler needs.
 fn live_root() -> Result<PathBuf> {
     let data_dir = trusty_common::resolve_data_dir("trusty-memory")
@@ -489,16 +392,14 @@ fn live_root() -> Result<PathBuf> {
 
 /// The production drawer remover: the daemon's `memory.drawer_delete`.
 ///
-/// Why: see [`remove_drawers`]. With no daemon serving, every call fails, so
-/// no drawer is removed and every export is deleted again.
+/// Why: see [`remove_drawers`]. With no daemon serving, every call is
+/// [`NotSent`], so no drawer is removed.
 fn daemon_remover(rt: tokio::runtime::Handle) -> impl FnMut(&str, &str) -> Result<()> {
     let socket = crate::transport::uds::socket_path();
     let serving = rt.block_on(crate::client::is_running());
     move |palace, id| {
         if !serving {
-            bail!(
-                "the trusty-memory daemon is not serving; drawers are removed only through its memory.drawer_delete"
-            );
+            return Err(NotSent.into());
         }
         let socket = socket.as_ref().map_err(|e| anyhow!("{e:#}"))?;
         let params = serde_json::json!({ "palace_id": palace, "drawer_id": id });
@@ -516,7 +417,7 @@ fn daemon_remover(rt: tokio::runtime::Handle) -> impl FnMut(&str, &str) -> Resul
 ///
 /// Why (#9140 ruling f0): the operator entry point for the one reviewed run.
 /// What: reads the reviewed list, runs [`apply`] against the live root,
-/// prints the report, and fails with counts when any item was left in place.
+/// prints the report, and fails with counts when any item was not completed.
 /// Test: `apply` is covered by the tests named in the module doc.
 pub fn handle_apply(manifest: &Path, json: bool, rt: tokio::runtime::Handle) -> Result<()> {
     let bytes = std::fs::read(manifest)
@@ -541,7 +442,7 @@ pub fn handle_apply(manifest: &Path, json: bool, rt: tokio::runtime::Handle) -> 
     let left = report.not_applied();
     if left > 0 {
         bail!(
-            "palace reclaim --apply left {left} reviewed item(s) in place; see the report above (#9140)"
+            "palace reclaim --apply did not complete {left} reviewed item(s); the report above says what is known of each (#9140)"
         );
     }
     Ok(())

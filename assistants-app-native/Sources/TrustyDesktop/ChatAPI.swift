@@ -1,4 +1,5 @@
 import Foundation
+import UniformTypeIdentifiers
 #if os(iOS)
 import UIKit
 #endif
@@ -31,17 +32,23 @@ struct DraftAttachment: Identifiable, Sendable {
     static let maxBytes = 5 * 1024 * 1024
     static let maxCount = 5
     let id = UUID()
+    /// Empty for an item that came without one (#14329).
     let name: String
     let data: Data
+    let type: UTType?
+    /// #14350: the file was an animation; the composer says that one picture of it is sent.
+    let firstFrameOnly: Bool
     var uploaded: UploadedAttachment?
 
-    init(name: String, data: Data) {
+    init(name: String, data: Data, type: UTType? = nil, firstFrameOnly: Bool = false) {
         self.name = name
         self.data = data
+        self.type = type
+        self.firstFrameOnly = firstFrameOnly
     }
 
     var filenameSegment: String {
-        Data(name.utf8).base64EncodedString().replacingOccurrences(of: "+", with: "-")
+        Data(uploadName.utf8).base64EncodedString().replacingOccurrences(of: "+", with: "-")
             .replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
     }
 }
@@ -53,6 +60,7 @@ struct TurnStep: Codable {
     var text: String? = nil
     var ms: Int? = nil
     var failed: Bool? = nil
+    var state: String? = nil
 
     var label: String? {
         switch kind {
@@ -61,6 +69,23 @@ struct TurnStep: Codable {
         case "text": text
         default: nil
         }
+    }
+}
+
+enum ReplyRating: String, Codable, Sendable, CaseIterable {
+    case up, down
+    func toggled(from current: ReplyRating?) -> ReplyRating? { self == current ? nil : self }
+}
+
+struct FeedbackReceipt: Decodable {
+    let assistant: String
+    let thread_id: String
+    let turn_id: String
+    let feedback: String
+
+    func matches(_ key: ThreadKey, turn: String, rating: ReplyRating?) -> Bool {
+        assistant == key.assistant && thread_id == key.thread && turn_id == turn
+            && feedback == (rating?.rawValue ?? "none")
     }
 }
 
@@ -73,6 +98,10 @@ struct Message: Codable, Identifiable {
     var workedMS: Int? = nil
     var steps: [TurnStep] = []
     var submittedAt: Date? = nil
+    var feedback: ReplyRating? = nil
+    var unfinished: Bool? = nil
+    /// #14331: the question the server stored on this reply.
+    var request: OwnerRequest? = nil
     var submissionLabel: String? {
         submittedAt.map { "Submitted " + $0.formatted(date: .abbreviated, time: .standard) }
     }
@@ -89,11 +118,14 @@ struct SavedTurn: Decodable {
     var worked_ms: Int? = nil
     var work: [TurnStep]? = nil
     var result: String? = nil
+    var feedback: ReplyRating? = nil
+    var request: SavedRequest? = nil
     var messages: [Message] {
         var result = [Message(id: turn_id + ".user", fromUser: true, text: text,
                               attachmentNames: attachments?.map(\.name) ?? [], submittedAt: at.map(Date.init(timeIntervalSince1970:)))]
         if !reply.isEmpty {
-            result.append(Message(id: turn_id, fromUser: false, text: self.result ?? reply, replyTurnID: turn_id, workedMS: worked_ms, steps: work ?? []))
+            result.append(Message(id: turn_id, fromUser: false, text: self.result ?? reply, replyTurnID: turn_id, workedMS: worked_ms, steps: work ?? [],
+                                  feedback: feedback, unfinished: state != nil && state != "done", request: request?.value))
         }
         if state == "failed" || (state == "open" && reply.isEmpty) {
             result.append(Message(id: turn_id + ".status", fromUser: false,
@@ -124,6 +156,7 @@ struct ChatAPI {
     struct Receipt: Decodable {
         let turn_id: String
         let thread: ThreadItem
+        var request: SavedRequest?
         #if os(iOS)
         var bedrock_request: DeviceBedrockRequest?
         var model_id: String?
@@ -169,6 +202,11 @@ struct ChatAPI {
     }
     #endif
 
+    /// Only these assistants have the knowledge routes; the gateway refuses any other name (#14391).
+    static func offersOKG(_ assistant: String) -> Bool {
+        assistant != "settings" && assistant.wholeMatch(of: /[A-Za-z0-9_-]{1,64}/) != nil
+    }
+
     func agents() async throws -> Agents { try await json(["assistants"]) }
     func directory() async throws -> Directory { try await json(["threads"]) }
     func history(_ key: ThreadKey) async throws -> History {
@@ -182,6 +220,15 @@ struct ChatAPI {
         struct Projects: Decodable { let projects: [String] }
         let list: Projects = try await json(["assistants", assistant, "projects"])
         return list.projects
+    }
+
+    func rate(_ key: ThreadKey, turn: String, rating: ReplyRating?) async throws {
+        let receipt: FeedbackReceipt = try await json(
+            ["assistants", key.assistant, "threads", key.thread, "feedback"],
+            body: ["turn_id": turn, "feedback": rating?.rawValue ?? "none"])
+        guard receipt.matches(key, turn: turn, rating: rating) else {
+            throw ChatError("Couldn’t confirm the feedback.")
+        }
     }
 
     func move(_ key: ThreadKey, to project: String) async throws -> ThreadItem {
@@ -246,6 +293,23 @@ struct ChatAPI {
         #endif
         return try await request(["assistants", key.assistant, "chat", "turn"],
                                  data: JSONEncoder().encode(body), type: "application/json")
+    }
+
+    /// #14331: the web page's own routes. The server checks the values, writes the owner turn and marks the request.
+    func answer(_ key: ThreadKey, turn: String, request id: String, values: [String: OwnerRequest.Value]) async throws -> Receipt {
+        struct Answer: Encodable { let id: String; let values: [String: OwnerRequest.Value] }
+        return try await request(requestPath(key, turn) + ["answer"], data: JSONEncoder().encode(Answer(id: id, values: values)),
+                                 type: "application/json")
+    }
+
+    func dismiss(_ key: ThreadKey, turn: String, request id: String) async throws -> OwnerRequest? {
+        struct Dismissal: Decodable { let request: SavedRequest }
+        let result: Dismissal = try await json(requestPath(key, turn) + ["dismiss"], body: ["id": id])
+        return result.request.value
+    }
+
+    private func requestPath(_ key: ThreadKey, _ turn: String) -> [String] {
+        ["assistants", key.assistant, "threads", key.thread, "turns", turn, "request"]
     }
 
     func stop(_ turn: String, in key: ThreadKey) async throws -> StopReceipt {

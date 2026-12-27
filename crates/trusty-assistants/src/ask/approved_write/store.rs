@@ -30,6 +30,7 @@ use crate::ask::approval::payload_hash;
 use crate::ask::archive_eligibility::FactsCheck;
 use crate::ask::bound_account::run_as_approved;
 use crate::ask::owner_turns::AskTurn;
+use crate::ask::tools::gmail_archive;
 use crate::assistants::AssistantHome;
 use crate::handoff::approval_gate::{GateError, PresenceGate, shown};
 use crate::handoff::approvals::Approvals;
@@ -387,7 +388,12 @@ pub fn propose_blocking(
 }
 
 /// The one line shown on stderr and in the presence dialog.
+/// Test: `crate::ask::tests::gmail_archive_tests::the_proposal_and_touch_id_text_show_each_sender_and_subject`.
 fn request_line(action: &StoredAction) -> String {
+    // #13772: an archive names each message by its code-read sender and subject.
+    if action.tool == gmail_archive::NAME {
+        return gmail_archive::request_line(action);
+    }
     format!("{} {}", action.tool, action.args)
 }
 
@@ -408,13 +414,14 @@ fn review(home: &AssistantHome, action: &StoredAction) -> String {
     let args = serde_json::to_string_pretty(&action.args).unwrap_or_else(|_| "?".into());
     let args: Vec<String> = args.split('\n').map(shown).collect();
     format!(
-        "id: {id}\ntool: {tool}\nclass now: {class}\nstatus: {status}\narguments:\n{args}\n\n\
-         Nothing was run. To run it, re-run with --yes: {bin} approve {instance} {id} --yes\n",
+        "id: {id}\ntool: {tool}\nclass now: {class}\nstatus: {status}\narguments:\n{args}\n\
+         {messages}\nNothing was run. To run it, re-run with --yes: {bin} approve {instance} {id} --yes\n",
         id = shown(&action.id),
         tool = shown(&action.tool),
         class = class_now_for(home, &action.tool, &action.args).as_str(),
         status = shown(&status),
         args = args.join("\n"),
+        messages = gmail_archive::review_lines(action),
         bin = env!("TA_BIN_NAME"),
         instance = home.id(),
     )

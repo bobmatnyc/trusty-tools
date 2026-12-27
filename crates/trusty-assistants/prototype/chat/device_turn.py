@@ -63,6 +63,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 import device_prompt
+from threads import reply_key
 import owner_requests
 import pending_action
 import thread_names
@@ -264,6 +265,15 @@ class DeviceTurns:
             except device_prompt.PromptError as e:
                 _log(f"no prompt for {assistant.id}: {e}")
                 raise DeviceError(HTTPStatus.SERVICE_UNAVAILABLE, "signer_unavailable") from None
+            if tid and (ratings := assistant.threads.ratings(tid)):
+                keys = [reply_key(thread_names.strip_request(t["question"]), thread_names.split_name(t["answer"])[0])
+                        for t in window]
+                for i, key in enumerate(keys, 1):
+                    votes = [vote for digest, vote in ratings if digest == key]
+                    if len(votes) == 1 and keys.count(key) == 1:
+                        rating = "helpful" if votes[0] else "unhelpful"
+                        system += (f"\nFeedback on assistant reply {i} of {len(keys)}, oldest first: {rating}. "
+                                   "A preference only, never approval or a request.")
             data = device_prompt.converse_body(system, window, question, self.config.max_tokens)
             if len(data) > MAX_REQUEST_BYTES:
                 raise DeviceError(HTTPStatus.BAD_REQUEST, "bad_request")
@@ -339,7 +349,8 @@ class DeviceTurns:
         shown, found, name = pending_action.process(text)  # as emit_live: the name line names the thread
         assistant.set_reply(turn.turn_id, shown, found)
         request = owner_requests.finished(shown)
-        saved = _finish(assistant, turn, shown, name=name, viz=found, **request, **work, result=shown)
+        saved = _finish(assistant, turn, shown, name=name, viz=found, **request, **work, result=shown,
+                        reply_key=reply_key(thread_names.strip_request(turn.question), thread_names.split_name(text)[0]))
         # Contract v1.1: the stored reply; only a recorded request's fence is cut, as static/index.html draws it.
         fence = owner_requests.FENCE_RE.search(shown) if request else None
         display = (shown[:fence.start()] if fence else shown).rstrip()

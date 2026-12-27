@@ -9,10 +9,14 @@
 //! body as an in-memory reader and writes the response into a buffer:
 //! [`Conn::start`] (status line, `Server`, `Date`), header lines, the body.
 //! [`send_error`] is `send_error`. [`DashResponse::parse`] splits the
-//! written bytes back into status, headers and body for the caller.
+//! written bytes back into status, headers and body for the caller; an SSE
+//! answer also carries its open [`EventStream`] (#13508).
 //! Test: `unsupported-method` and every case in `tests/dashboard_serve_parity.rs`.
 
 use std::io::{self, Cursor, Read, Write};
+use std::sync::Arc;
+
+use super::events::EventStream;
 
 /// `server_version`.
 const SERVER: &str = "dashboard-serve";
@@ -86,6 +90,7 @@ pub struct DashResponse {
     /// The body.
     pub body: Vec<u8>,
     raw: Vec<u8>,
+    events: Option<Arc<EventStream>>,
 }
 
 impl DashResponse {
@@ -117,7 +122,22 @@ impl DashResponse {
             headers,
             body,
             raw,
+            events: None,
         }
+    }
+
+    /// The same response, left open for `events`.
+    pub(crate) fn with_events(mut self, events: Option<EventStream>) -> Self {
+        self.events = events.map(Arc::new);
+        self
+    }
+
+    /// The open part of an SSE answer, for the host to send after `body`;
+    /// `None` for a complete answer. Dropping it ends the subscription.
+    /// Test: `a_write_wakes_the_stream_the_handler_returns`.
+    // #13508
+    pub fn take_events(&mut self) -> Option<Arc<EventStream>> {
+        self.events.take()
     }
 
     /// The response exactly as the server framed it.
@@ -139,6 +159,8 @@ pub(crate) struct Conn {
     pub(crate) req: DashRequest,
     reader: Cursor<Vec<u8>>,
     writer: Vec<u8>,
+    /// #13508: set by the SSE route, whose answer stays open.
+    pub(crate) events: Option<EventStream>,
 }
 
 impl Conn {
@@ -148,12 +170,13 @@ impl Conn {
             req,
             reader: Cursor::new(body),
             writer: Vec::new(),
+            events: None,
         }
     }
 
-    /// The bytes written so far.
-    pub(crate) fn into_output(self) -> Vec<u8> {
-        self.writer
+    /// The response written so far.
+    pub(crate) fn into_response(self) -> DashResponse {
+        DashResponse::parse(self.writer).with_events(self.events)
     }
 
     /// Reads up to `n` body bytes (`rfile.read(n)`).

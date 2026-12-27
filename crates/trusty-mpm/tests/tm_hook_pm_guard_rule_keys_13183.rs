@@ -22,12 +22,10 @@ use crate::tm_hook_pm_guard_trust_anchor_8878::{Fixture, bash_payload, run};
 const PATHS: [Option<(&str, &str)>; 2] = [None, Some(("TRUSTY_MPM_PM_UNRESTRICTED", "1"))];
 
 /// The cited false positives the key lifts, each a command that reads no
-/// credential (#13183): #12361 refusal 2 (computed script path), the #12361
-/// datg.py varargs `*a`, #10567 (a body the parser cannot read) and the
-/// #10567 computed `sh -c` word.
-const LIFTED: [(&str, &str); 4] = [
+/// credential (#13183): #12361 refusal 2 (computed script path), #10567 (a
+/// body the parser cannot read) and the #10567 computed `sh -c` word.
+const LIFTED: [(&str, &str); 3] = [
     ("python3 -I $D/scan.py", "GP-007"),
-    ("python3 varargs.py", "GP-007"),
     // #10567: P4 released scripts/package_content.sh (line 42 comment ending in a backslash); fixture now synthetic
     ("bash unparsed.sh", "GP-007"),
     (
@@ -115,7 +113,7 @@ fn refused_by(out: &str, id: &str) -> bool {
 
 /// 🔴 REGRESSION (#13183 AC1): with `secrets = false`, each cited false
 /// positive runs on the guarded path and under the bypass; with the key on
-/// it refuses.
+/// it refuses. #12361: the Python varargs script runs with the key on too.
 #[test]
 fn secrets_off_lets_the_cited_false_positives_run_13183() {
     let off = fixture("\n[pm_guard.rules]\nsecrets = false\n");
@@ -130,6 +128,20 @@ fn secrets_off_lets_the_cited_false_positives_run_13183() {
             }
             let out = run(&on, &bash_payload(&on, command), &env, None);
             assert!(refused_by(&out, id), "key on, {path:?} {command}: {out}");
+        }
+    }
+    // #12361: `*a` in Python is a splat, not a glob, so no key is needed.
+    for (key, fx) in [("off", &off), ("on", &on)] {
+        let payload = bash_payload(fx, "python3 varargs.py");
+        for path in PATHS {
+            let env: Vec<(&str, &str)> = path.into_iter().collect();
+            for stdin in [payload.clone(), as_subagent(&payload)] {
+                let out = run(fx, &stdin, &env, None);
+                assert!(
+                    !out.contains("\"deny\""),
+                    "key {key}, {path:?} {stdin}: {out}"
+                );
+            }
         }
     }
 }
@@ -193,7 +205,7 @@ fn secrets_off_keeps_the_other_checks_13183() {
 /// KEPT row would stay refused with the key off and prove nothing.
 #[test]
 fn a_missing_or_unparseable_key_keeps_the_refusal_13183() {
-    let (command, id) = LIFTED[3];
+    let (command, id) = LIFTED[2];
     for extra in [
         "",
         "\n[pm_guard.rules]\n",
@@ -217,7 +229,7 @@ fn a_missing_or_unparseable_key_keeps_the_refusal_13183() {
 /// rule refuses it in this fixture.
 #[test]
 fn a_project_layer_key_lifts_nothing_13183() {
-    let (command, id) = LIFTED[3];
+    let (command, id) = LIFTED[2];
     for (operator, refused) in [("", true), ("\n[pm_guard.rules]\nsecrets = false\n", false)] {
         let fx = fixture(operator);
         let project = fx.project.join(".trusty-mpm.toml");

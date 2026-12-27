@@ -218,6 +218,8 @@ class FieldTest(GatewayCase):
             ("GET", "/api/assistants/uat/threads/thr_0123456789abcdef"): ("/api/assistants/uat/threads/{thread}", "read"),
             ("GET", "/api/assistants/uat/chat/stream/turn_0123456789abcdef"): ("/api/assistants/uat/chat/stream/{stream}", "read"),
             ("POST", "/api/assistants/uat/threads/thr_0123456789abcdef/name"): ("/api/assistants/uat/threads/{thread}/name", "thread_write"),
+            ("POST", "/api/assistants/uat/threads/thr_0123456789abcdef/turns/turn_0123456789abcdef/request/dismiss"):
+                ("/api/assistants/uat/threads/{thread}/turns/{turn}/request/dismiss", "thread_write"),
             ("POST", "/api/assistants/uat/chat/cancel/turn_0123456789abcdef"): ("/api/assistants/uat/chat/cancel/{turn}", "cancel"),
             ("POST", "/api/assistants/uat/chat/attach/c2VjcmV0"): ("/api/assistants/uat/chat/attach/{name}", "attach"),
             ("GET", "/api/assistants/../projects"): ("/api/assistants/{id}/projects", "read"),
@@ -235,6 +237,41 @@ class FieldTest(GatewayCase):
         self.assertEqual(access_log.source({"X-Forwarded-For": "203.0.113.7"}), "tailnet")
         self.assertEqual(access_log.source({}), "local")
         self.assertEqual(access_log.source({"Tailscale-Funnel-Request": "?1", "X-Forwarded-For": "a b"}), "invalid")
+
+
+class SpeechEndTest(GatewayCase):
+    """#14217: speech refused before it starts writes one stderr line, without the text."""
+
+    def speech_log(self, status: int) -> str:
+        handle = self.pair()
+        with mock.patch("sys.stderr", io.StringIO()) as errors, mock.patch("marin_speech.start_worker") as start:
+            reply = self.signed(handle, "POST", "/api/speech", json.dumps({"text": ANSWER}).encode())
+        self.assertEqual(reply[0], status)
+        start.assert_not_called()
+        return errors.getvalue()
+
+    def test_busy_speech_slots_log_one_line(self) -> None:
+        for _ in range(2):
+            self.gateway.speech_slots.acquire()
+        self.assertEqual(self.speech_log(429),
+                         "speech ended: reason=busy status=429 ms=0 characters=0 frames=0 audio_bytes=0\n")
+
+    def test_ended_session_speech_logs_one_line(self) -> None:
+        with mock.patch.object(mobile_gateway.MobileGateway, "may_deliver", return_value=False):
+            self.assertEqual(self.speech_log(401),
+                             "speech ended: reason=session_ended status=401 ms=0 characters=0 frames=0 audio_bytes=0\n")
+
+    def test_expired_session_speech_logs_one_line_and_other_routes_none(self) -> None:
+        handle = self.pair()
+        wall, awake = self.gateway.sessions.sessions[handle]["signed_in_at"]
+        self.gateway.sessions.clock = lambda: (wall + 12 * 3600, awake + 12 * 3600)
+        with mock.patch("sys.stderr", io.StringIO()) as errors:
+            self.assertEqual(self.signed(handle, "GET", "/api/threads", b"")[0], 401)
+            self.assertEqual(errors.getvalue(), "")
+            body = json.dumps({"text": ANSWER}).encode()
+            self.assertEqual(self.signed(handle, "POST", "/api/speech", body)[0], 401)
+        self.assertEqual(errors.getvalue(),
+                         "speech ended: reason=session_ended status=401 ms=0 characters=0 frames=0 audio_bytes=0\n")
 
 
 class ModeTest(GatewayCase):

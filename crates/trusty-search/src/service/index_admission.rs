@@ -1,5 +1,6 @@
 //! Shared initial-walk and live-event admission (#7379).
 use crate::core::registry::IndexHandle;
+use crate::service::deletion_proof::{for_event, Presence};
 use crate::service::walker::{self, walk_source_files_with_options, WalkOptions};
 use crate::service::watch_rescan::RescanGate;
 use std::path::{Path, PathBuf};
@@ -513,11 +514,11 @@ pub(crate) fn defer_to_rescan(
         path = %path.display(),
         reason,
         armed,
-        "live admission could not be decided — index left untouched, deferring to a rescan",
+        "live change could not be applied — index left untouched, deferring to a rescan",
     );
 }
 
-/// Settle a watcher edit whose file could not be read.
+/// Settle a watcher edit whose file could not be read or written to the index.
 ///
 /// Why (#13137): a read that timed out (a stalled cloud folder, or every read
 /// slot held) can succeed later, so dropping it loses the edit; a read that
@@ -538,7 +539,7 @@ pub(crate) fn settle_read_failure(
             defer_to_rescan(
                 index_id,
                 path,
-                &format!("file could not be read: {err}"),
+                &format!("edit could not be applied: {err}"),
                 rescan,
             );
         }
@@ -589,14 +590,13 @@ pub(crate) async fn apply_modified(
             }
         }
         Admission::Excluded => {
-            crate::service::watch_loop::handle_removed_in_root(
-                path,
-                index_id,
-                watched,
-                indexer,
-                indexed_files,
-            )
-            .await;
+            // #14284: `admits` answers `Excluded` for a missing path too, and
+            // an unmounted root's files are missing.
+            if let Presence::Unproven(reason) = for_event(watched, path) {
+                defer_to_rescan(index_id, path, &reason, rescan);
+                return;
+            }
+            remove_or_defer(index_id, path, watched, indexer, indexed_files, rescan).await;
         }
         Admission::Undetermined => {
             // #9059: name the hold, not a resolution failure, when that is why.
@@ -610,6 +610,67 @@ pub(crate) async fn apply_modified(
         }
     }
 }
+
+/// Remove one file from the index; a removal that fails arms a rescan (#14284).
+///
+/// Why: no second event follows a delete, so a failure that was only logged
+/// left the file answering searches until some later rescan.
+/// Test: `a_live_delete_whose_purge_fails_is_retried_by_a_rescan`,
+/// `a_live_delete_whose_store_read_fails_is_retried_by_a_rescan`.
+async fn remove_or_defer(
+    index_id: &crate::core::registry::IndexId,
+    path: &Path,
+    watched: &crate::service::watch_roots::WatchedRoot,
+    indexer: &std::sync::Arc<tokio::sync::RwLock<crate::core::CodeIndexer>>,
+    indexed_files: &crate::service::IndexedFiles,
+    rescan: Option<&RescanGate>,
+) {
+    let failed = crate::service::watch_loop::handle_removed_in_root(
+        path,
+        index_id,
+        watched,
+        indexer,
+        indexed_files,
+    )
+    .await;
+    if let Some(err) = failed {
+        let reason = format!("its chunks could not be removed: {err:#}");
+        defer_to_rescan(index_id, path, &reason, rescan);
+    }
+}
+
+/// Apply a live delete, once the filesystem proves it (#14284).
+///
+/// Why: the watcher reports a path as removed on any failed stat, so an
+/// unmount or a refused folder arrives here looking like a deletion.
+/// What: a proven deletion is removed and an unproven one defers to a rescan.
+/// A path that is back on disk is skipped: its write sends its own event.
+/// Test: `a_live_delete_of_an_unproven_file_defers_to_a_rescan`.
+pub(crate) async fn apply_removed(
+    index_id: &crate::core::registry::IndexId,
+    path: &Path,
+    watched: &crate::service::watch_roots::WatchedRoot,
+    indexer: &std::sync::Arc<tokio::sync::RwLock<crate::core::CodeIndexer>>,
+    indexed_files: &crate::service::IndexedFiles,
+    rescan: &RescanGate,
+) {
+    match for_event(watched, path) {
+        Presence::Deleted => {
+            remove_or_defer(
+                index_id,
+                path,
+                watched,
+                indexer,
+                indexed_files,
+                Some(rescan),
+            )
+            .await;
+        }
+        Presence::Unproven(reason) => defer_to_rescan(index_id, path, &reason, Some(rescan)),
+        Presence::OnDisk | Presence::Outside => {}
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

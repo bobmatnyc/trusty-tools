@@ -1,0 +1,64 @@
+<!doctype html>
+<!-- #14340: native value inputs for page_type. window.events logs every focus, key, input and change event
+     as "<aria-label>:<type>", so a test can show that a refusal fired nothing. -->
+<html lang="en">
+<head><meta charset="utf-8"><title>Native values</title></head>
+<body>
+  <input aria-label="date" type="date" value="2026-01-01">
+  <input aria-label="time" type="time">
+  <input aria-label="datetime" type="datetime-local">
+  <input aria-label="datetime-sec" type="datetime-local" step="1">
+  <input aria-label="month" type="month">
+  <input aria-label="week" type="week">
+  <input aria-label="color" type="color" value="#000000">
+  <input aria-label="range" type="range" min="0" max="10" step="2" value="4">
+  <!-- The step base is the value attribute when there is no min: Mondays from 2026-03-02. -->
+  <input aria-label="weekly" type="date" step="7" value="2026-03-02">
+  <input aria-label="bounded" type="date" min="2026-01-01" max="2026-12-31" value="2026-06-01">
+  <input aria-label="disabled-date" type="date" disabled value="2026-01-01">
+  <fieldset disabled>
+    <input aria-label="fieldset-date" type="date" value="2026-01-01">
+    <input aria-label="fieldset-text" type="text" value="kept">
+  </fieldset>
+  <input aria-label="readonly-date" type="date" readonly value="2026-01-01">
+  <input aria-label="readonly-color" type="color" readonly value="#000000">
+  <input aria-label="readonly-range" type="range" readonly value="50">
+  <input aria-label="otp-date" type="date" autocomplete="one-time-code" value="2026-01-01">
+  <input aria-label="sync-revert" type="date" value="2026-01-01">
+  <input aria-label="micro-revert" type="date" value="2026-01-01">
+  <input aria-label="removed" type="date" value="2026-01-01">
+  <div id="react"></div>
+  <script>
+    window.events = [];
+    for (const type of ["focus", "blur", "keydown", "keyup", "beforeinput", "input", "change"]) {
+      document.addEventListener(type, ev => {
+        const label = ev.target?.getAttribute?.("aria-label");
+        if (label) window.events.push(label + ":" + type);
+      }, true);
+    }
+    const field = label => document.querySelector("[aria-label=" + JSON.stringify(label) + "]");
+    field("sync-revert").addEventListener("input", ev => { ev.target.value = "2026-01-01"; });
+    field("micro-revert").addEventListener("input", ev => {
+      queueMicrotask(() => { ev.target.value = "2026-01-01"; });
+    });
+    field("removed").addEventListener("input", ev => ev.target.remove());
+  </script>
+  <script src="vendor/react-18.3.1/react.production.min.js"></script>
+  <script src="vendor/react-18.3.1/react-dom.production.min.js"></script>
+  <script>
+    // A controlled date field: React renders it from state, so a value React never saw is undone on re-render.
+    const e = React.createElement;
+    function App() {
+      const [date, setDate] = React.useState("");
+      const [applied, setApplied] = React.useState("");
+      const [renders, setRenders] = React.useState(0);
+      return e("div", null,
+        e("input", {"aria-label": "react-date", type: "date", value: date, onChange: ev => setDate(ev.target.value)}),
+        e("button", {"aria-label": "Rerender", onClick: () => setRenders(n => n + 1)}, "Rerender " + renders),
+        e("button", {"aria-label": "Apply", onClick: () => setApplied(date)}, "Apply"),
+        e("p", {id: "applied"}, applied));
+    }
+    ReactDOM.createRoot(document.getElementById("react")).render(e(App));
+  </script>
+</body>
+</html>

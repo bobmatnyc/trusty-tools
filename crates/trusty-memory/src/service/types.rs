@@ -387,7 +387,7 @@ pub enum ServiceError {
     #[error("{0}")]
     PalaceOpening(crate::tools::recall_open::PalaceOpening),
     /// The drawer was removed, but its audit record could not be written
-    /// (#13235).
+    /// (#13235). #14232: no longer returned; see the wire code.
     ///
     /// Why: a caller must tell "removed, record lost" apart from a failure that
     /// removed nothing, so it keeps any recovery copy it made first.

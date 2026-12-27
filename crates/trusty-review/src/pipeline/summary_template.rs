@@ -107,7 +107,7 @@ fn is_truncated_partial(result: &ReviewResult) -> bool {
 
 /// `text` on one line, with no control character and no run of three
 /// backticks, so a finding's text cannot break the list or open a fence.
-fn one_line(text: &str) -> String {
+pub(crate) fn one_line(text: &str) -> String {
     let spaced: String = text
         .chars()
         .map(|c| if c.is_control() { ' ' } else { c })

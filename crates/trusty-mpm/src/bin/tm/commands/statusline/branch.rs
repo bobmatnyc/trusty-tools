@@ -146,13 +146,12 @@ fn git_branch(cwd: &str) -> Option<String> {
     let (tx, rx) = mpsc::channel::<Option<String>>();
     std::thread::spawn(move || {
         let result = (|| -> Option<String> {
-            let args = [
-                "-C".to_string(),
-                cwd.clone(),
-                "rev-parse".to_string(),
-                "--abbrev-ref".to_string(),
-                "HEAD".to_string(),
-            ];
+            let args: Vec<String> = trusty_common::git::EXPLICIT_BARE_ARGS
+                .iter()
+                .copied()
+                .chain(["-C", cwd.as_str(), "rev-parse", "--abbrev-ref", "HEAD"])
+                .map(str::to_string)
+                .collect();
             let out = trusty_mpm::core::spawn_disclaim::disclaimed_output("git", &args).ok()?;
             if !out.status.success() {
                 return None;

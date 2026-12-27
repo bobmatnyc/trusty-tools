@@ -77,7 +77,7 @@ fn parse_interval_falls_back_on_junk_and_zero() {
 /// An outcome carrying a failed removal, with everything else clean.
 fn outcome_with(removal_failed: Vec<String>, removed: Vec<PathBuf>) -> ReclaimOutcome {
     ReclaimOutcome {
-        survey: ReclaimSurvey::from_candidates(Vec::new()),
+        survey: ReclaimSurvey::from_candidates(Vec::new(), true),
         removed,
         removed_bytes: 0,
         refused_at_recheck: Vec::new(),
