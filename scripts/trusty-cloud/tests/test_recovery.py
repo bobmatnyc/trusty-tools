@@ -79,9 +79,9 @@ class CopyCase(CompletionCase):
 class HungSaveTest(CopyCase):
     """The last save hangs: the copy survives, the container goes by the deadline, and the run is failed."""
 
-    def check(self, by, fire, left=18, **fake):
+    def check(self, by, fire, left=18, slow="", **fake):
         self.up(wait_s=600, **fake)
-        (self.evo / "slow").write_text("600 git diff")
+        (self.evo / "slow").write_text(f"600 git diff\n{slow}")
         self.leave(left)                                # of 120 s; the deadline's own stop comes at 12
         fire()
         self.thread.join(200)
@@ -90,7 +90,7 @@ class HungSaveTest(CopyCase):
         self.assertEqual(state["stop"]["by"], by)
         with self.subTest(says="the container is gone by the deadline"):
             self.assertEqual(state["cleanup"]["result"], "clean")
-            self.assertLess(self.used(state), 120)
+            self.assertLess(self.ended(state), 120)
         self.assertIsNotNone(self.agent.tunnel.poll(), "the model link")
         self.assert_nothing_left()
         self.assert_failed()
@@ -108,6 +108,10 @@ class HungSaveTest(CopyCase):
 
     def test_deadline(self):
         self.check("deadline", lambda: None, left=13, **RUNNING)
+
+    def test_deadline_on_a_slow_node(self):
+        """All containers go in one command: 2 s are kept for the removal, and each command takes 1.5 s."""
+        self.check("deadline", lambda: None, left=13, slow="1.5 docker --context rootless rm -f", **RUNNING)
 
     def test_no_reply(self):
         self.check("no-reply", self.follow_up, FAKE_TCODE_NO_REPLY="[2]")

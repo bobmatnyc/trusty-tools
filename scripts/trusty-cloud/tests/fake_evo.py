@@ -8,7 +8,9 @@ ends or `rm -f` kills it; killing the ssh alone does not end it, as on a real no
 container first shows up after the next listing. With `stuck`, `rm -f` removes nothing and
 exits 1. `patch` holds the coder's change; with `cut`, half of the answer that carries it is lost, though the command
 exits 0. `volume` is a volume with the run's label. A command
-that holds the text in `fail` does nothing and exits 255. `slow` ("<seconds> <text>") delays each command that holds the text.
+that holds the text in `fail` does nothing and exits 255. Each line of `slow`
+("<seconds> <text>") delays the commands that hold its text; the first line that fits counts. `gone` gets a line (time, name)
+per container at the moment `rm -f` has killed it: the node's own word for when it ended.
 Test: used by `tests.test_stop_paths`.
 """
 # #14192: a fake node with state.
@@ -102,6 +104,8 @@ def docker(words):
                 if pid:
                     with contextlib.suppress(ProcessLookupError, PermissionError):      # macOS: EPERM for a zombie's
                         os.killpg(pid, signal.SIGKILL)                                  # a container ends as a whole
+                    with open(ROOT / "gone", "a") as gone:
+                        gone.write(f"{time.time()} {name}\n")
         if words[0] == "rm" and (ROOT / "stuck").exists():
             print("Error response from daemon: cannot remove", file=sys.stderr)
             return 1
@@ -155,9 +159,8 @@ def main(argv):
         print(f"fake node: {text[:40]} failed", file=sys.stderr)
         return 255
     if (ROOT / "slow").exists():
-        seconds, slow = (ROOT / "slow").read_text().split(" ", 1)
-        if slow in text:
-            time.sleep(float(seconds))
+        delays = [line.split(" ", 1) for line in (ROOT / "slow").read_text().splitlines()]
+        time.sleep(next((float(seconds) for seconds, slow in delays if slow in text), 0))
     if text == "tunnel":
         hold(text, "after")
         os.execv("/usr/bin/perl", ["ssh", "-e", "sleep 600", "--", *argv])      # `ps` must show an ssh, as for a real one

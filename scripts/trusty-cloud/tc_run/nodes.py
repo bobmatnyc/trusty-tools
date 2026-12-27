@@ -477,9 +477,13 @@ class EvoNode(Node):
         return parse_sample(proc.stdout.decode(errors="replace"))
 
     def remove(self) -> None:
-        """Remove the three containers by name. A TimeoutExpired propagates: the caller marks cleanup unproven."""
-        for name in (self.container, f"{self.container}-fwd", f"{self.container}-test"):
-            self.run(self._ssh(self._docker("rm", "-f", name)), timeout=NODE_CMD_TIMEOUT_S, check=False)
+        """Remove the three containers by name. A TimeoutExpired propagates: the caller marks cleanup unproven.
+
+        #14479: one command, as each costs a connection and the time before the deadline is short; docker goes on after
+        a name that it does not find.
+        """
+        names = (self.container, f"{self.container}-fwd", f"{self.container}-test")
+        self.run(self._ssh(self._docker("rm", "-f", *names)), timeout=NODE_CMD_TIMEOUT_S, check=False)
 
     def leftovers(self) -> list[str]:
         return self.labelled(self.run_id)

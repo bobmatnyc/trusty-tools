@@ -70,7 +70,10 @@ the patch is saved, with the `NOT SAVED` text below, so none is accepted and los
   and also during a task (#14479): at the deadline a save has about 50 s. When that is not enough, the work is failed, and
   the last copy is what is left.
 - A shorter deadline keeps less for the removal (5 s of 5 min, 1 s of 1 min), as saving the patch goes first. Under about
-  5 min, a slow or hung last try can therefore let the removal end after the deadline. The container does not outlive it by
+  5 min, a slow or hung last try can therefore let the removal end after the deadline: the containers all go in the first
+  command after that try (#14479), so when that one command takes longer than the time kept. `cleanup.at` in `run.json` is
+  the time of the last proof (more commands, made twice when the stop cut one), so it can be later than the deadline when
+  the containers were gone in time. The container does not outlive it by
   much: its own `timeout` sends SIGTERM at the deadline and SIGKILL 10 s later, and `--rm` removes it.
 - Another step that fails (no test result, a full disk) is in `run.json` `stop.errors` and printed as `stop.error=`; the
   run ends in any case. With a saved patch and no test exit code, `tc-run finalize` runs the test. When that gives no exit

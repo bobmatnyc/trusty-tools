@@ -191,8 +191,8 @@ class LinkTest(unittest.TestCase):
         node = live()
         node.run = lambda argv, *a, **k: calls.append(remote(argv)) or subprocess.CompletedProcess(argv, 0, b"", b"")
         node.remove()
-        self.assertEqual([c[-1] for c in calls], ["tc-r20261223-220000-abcd", "tc-r20261223-220000-abcd-fwd",
-                                                  "tc-r20261223-220000-abcd-test"])
+        self.assertEqual([c[-5:] for c in calls], [["rm", "-f", "tc-r20261223-220000-abcd", "tc-r20261223-220000-abcd-fwd",
+                                                    "tc-r20261223-220000-abcd-test"]])
 
 
 class LiveFilesTest(unittest.TestCase):

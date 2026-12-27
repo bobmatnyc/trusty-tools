@@ -146,8 +146,17 @@ class CompletionCase(NodeCase):
             self.agent.state["times"]["started"], self.agent.state["deadline_s"] = begun, 120
 
     def used(self, state):
-        """Seconds from the start to the proof that the node is empty."""
+        """Seconds from the start to the record of the last proof that the node is empty; later than `ended`."""
         return (parse_iso(state["cleanup"]["at"]) - parse_iso(state["times"]["started"])).total_seconds()
+
+    def ended(self, state):
+        """Seconds from the start to the end of the run's last container, by the node's own log (#14479)."""
+        lines = [line.split() for line in (self.evo / "gone").read_text().splitlines()]
+        at = {name: float(when) for when, name in lines if name.startswith(state["container"])}
+        self.assertEqual(set(at), {state["container"], state["container"] + "-fwd"})
+        self.assertGreaterEqual(self.used(state), max(at.values()) - parse_iso(state["times"]["started"]).timestamp(),
+                                "the proof is older than the removal")
+        return max(at.values()) - parse_iso(state["times"]["started"]).timestamp()
 
     def signer_gone(self):
         self.assertTrue(wait_until(lambda: self.agent.completion.signer_gone or self.agent.ending, LIMIT_S))
@@ -536,8 +545,8 @@ class SlowPatchTest(CompletionCase):
         self.assertEqual((state["stop"]["by"], state["stop"]["patch_saved"], state["node_status"],
                           state["cleanup"]["result"]), ("deadline", False, "failed", "clean"))
         self.assertIn("the patch was never saved (", self.status()["stop.error"])
-        self.assertLess(self.used(state), 120, "the last try left no time for the removal")
-        self.assertGreater(self.used(state), 116, "the last try gave up more time than the removal needs")
+        self.assertLess(self.ended(state), 120, "the last try left no time for the removal")
+        self.assertGreater(self.ended(state), 116, "the last try gave up more time than the removal needs")
         self.assert_nothing_left()
 
     def test_a_save_that_the_deadlines_stop_cuts_is_made_again_when_it_fits_before_the_removal(self):
@@ -552,7 +561,7 @@ class SlowPatchTest(CompletionCase):
                           state["cleanup"]["result"]), ("deadline", True, [], "clean"))
         self.assertEqual((self.evo / "steps").read_text().count("git diff"), 2, "the first try was cut")
         self.assertTrue(self.rd.patch.read_bytes())
-        self.assertLess(self.used(state), 120)
+        self.assertLess(self.ended(state), 120)
         self.assert_nothing_left()
 
     def test_every_stop_cuts_a_slow_save_and_tries_once_more(self):
