@@ -139,7 +139,7 @@ private final class SilentMac: URLProtocol, @unchecked Sendable {
         for _ in 0..<10 where !seen() { try await Task.sleep(for: .milliseconds(50)) }
         let caret = view.caretRect(for: end)
         XCTAssertTrue(seen(),
-                      "\(what): caret \(caret.minY) to \(caret.maxY), shown \(view.bounds.minY) to \(view.bounds.maxY), text \(view.contentSize.height)", line: line)
+                      "\(what): caret \(caret.minY) to \(caret.maxY), shown \(view.bounds.minY) to \(view.bounds.maxY), text \(view.contentSize.height), focus \(view.isFirstResponder), opened \(view.escape != nil), scrolls \(view.isScrollEnabled)", line: line)
     }
 
     func testTheEditorGrowsWithTheTextAndThenScrollsWithTheCaretInSight() async throws {
@@ -148,6 +148,7 @@ private final class SilentMac: URLProtocol, @unchecked Sendable {
         let original = try field()
         try tapField()
         try await settle()
+        XCTAssertTrue(original.isFirstResponder, "one tap gives the focus")
         XCTAssertEqual(try frame().height, try line() * 3, accuracy: 2, "empty")
         original.insertText("one\ntwo\nthree\nfour\nfive")
         try await settle()

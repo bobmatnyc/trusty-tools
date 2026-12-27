@@ -39,7 +39,7 @@ struct PhoneDraftEditor: UIViewRepresentable {
             shownHeight = bounds.height
             showCaret()
         }
-        /// Now, and once more when the size of a long text is known. #14464: `scrollRangeToVisible` during a layout left the text where it was.
+        /// Now, and once more when the size of a long text is known.
         func showCaret() {
             scrollToCaret()
             Task { [weak self] in self?.scrollToCaret() }
@@ -80,8 +80,10 @@ struct PhoneDraftEditor: UIViewRepresentable {
         var restore: NSRange?
         init(_ owner: PhoneDraftEditor) { self.owner = owner }
         @objc func tapped(_ tap: UITapGestureRecognizer) {
-            owner.tapped()
+            // #14464: the focus first. With the opening still to be laid out, the keyboard ran `updateUIView` before
+            // `editing` was true, and that took the focus away again.
             if let view = tap.view as? UITextView, view.isEditable { view.becomeFirstResponder() }
+            owner.tapped()
         }
         func gestureRecognizer(_ one: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
         func textViewDidChangeSelection(_ view: UITextView) {
