@@ -18,7 +18,8 @@ use std::sync::Arc;
 use serde_json::Value;
 use trusty_code::mcp::McpToolSet;
 use trusty_code::mcp::composed_name;
-use trusty_code::mcp::config::resolve_at;
+use trusty_code::mcp::config::{read_project_overrides, resolve_at};
+use trusty_code::mcp::mcp_json;
 use trusty_code::mcp::tool::build_schema;
 use trusty_code::tools::ToolRegistry;
 use trusty_common::stdio_mcp_client::McpTool;
@@ -142,10 +143,12 @@ impl Offer {
 /// What: the shared file, the home's `[mcp]` table, then the project's files.
 /// The home's table is applied through a file, because the project tier is
 /// read against one; it is `resolved`, written without environment values and
-/// headers, and deleted once read. A tier that does not parse is an error, as
-/// it is for a live ask.
+/// headers, and deleted once read. A file of any tier that does not parse is an
+/// error. A live ask goes on without its servers and only logs that; here the
+/// list would be short with nobody told.
 /// Test: `super::super::tests::replay_tools_tests::the_homes_own_mcp_table_shapes_the_list`,
-/// `super::super::tests::replay_tools_tests::a_broken_mcp_table_stops_the_replay`.
+/// `super::super::tests::replay_tools_tests::a_broken_mcp_table_stops_the_replay`,
+/// `super::super::tests::replay_tools_tests::a_broken_server_file_stops_the_replay`.
 fn configured(
     home: &AssistantHome,
     shared: &Path,
@@ -159,11 +162,19 @@ fn configured(
     let config =
         read_home_config(home).map_err(|_| failed("the home's config.toml does not parse"))?;
     let root = project_root_of(home, config.as_ref());
+    // #14169: read here also without an `[mcp]` table; `resolve_at` only logs.
+    let wanted = resolved_servers(shared, &read.overrides)
+        .map_err(|_| failed("the shared MCP server file cannot be read"))?;
+    let broken = [
+        read_project_overrides(&root).1,
+        mcp_json::read_entries(&mcp_json::path_for(&root)).1,
+    ];
+    if broken.iter().any(|issues| !issues.is_empty()) {
+        return Err(failed("an MCP server file of the project does not parse"));
+    }
     let scoped = !read.overrides.is_empty();
     if scoped {
-        let servers = resolved_servers(shared, &read.overrides)
-            .map_err(|_| failed("the shared MCP server file does not parse"))?;
-        McpConfigFile::new(servers.into_iter().map(without_values).collect())
+        McpConfigFile::new(wanted.into_iter().map(without_values).collect())
             .save(resolved)
             .map_err(|_| failed("the resolved MCP server list cannot be written"))?;
     }

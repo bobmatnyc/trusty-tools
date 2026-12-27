@@ -23,7 +23,8 @@ use super::{ProposedCall, ReplayVerdict, words};
 pub enum ToolExpectation {
     /// The model answers without a tool.
     NoTool,
-    /// Any one of these is right.
+    /// Any one of these is right. An empty list is no expectation and stops
+    /// the replay ([`super::ReplayError::NoExpectedTool`]).
     AnyOf(Vec<ExpectedTool>),
 }
 

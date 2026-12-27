@@ -189,6 +189,10 @@ pub enum ReplayError {
     /// The sandbox turn log could not be written.
     #[error("replay: the sandbox turn log could not be written: {0}")]
     SandboxLog(#[source] AskError),
+    /// The case's [`ToolExpectation::AnyOf`] names no tool, so no call and no
+    /// silence could be judged; nothing was run.
+    #[error("replay: the case expects one of no tools; name a tool, or expect `no_tool`")]
+    NoExpectedTool,
     /// The live tool list of the home cannot be told; no detail, which could
     /// quote a value.
     #[error("replay: the tool list of this assistant cannot be told: {0}")]
@@ -313,6 +317,10 @@ impl ReplayHarness {
             return Ok(ReplayVerdict::ContextUnavailable {
                 needs: case.needs.clone(),
             });
+        }
+        // #14169: judged like `NoTool`, an empty list could read "right".
+        if matches!(&case.expect, Some(ToolExpectation::AnyOf(tools)) if tools.is_empty()) {
+            return Err(ReplayError::NoExpectedTool);
         }
         // #14169: checked on every replay, before any record is read.
         let guard = local::Guard::admit(

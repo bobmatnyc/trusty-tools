@@ -25,6 +25,7 @@ use crate::ask::{AskEngine, AskOrigin, TurnLog, TurnRecord};
 use crate::assistants::AssistantHome;
 
 const GMAIL_SEARCH: &str = "mcp__gworkspace__search_gmail_messages";
+const SLACK_SEARCH: &str = "mcp__slack-mcp__slack_search_messages";
 const SESSIONS: &str = "mcp__trusty-mpm__session_list";
 
 /// Drops every proposal.
@@ -62,6 +63,19 @@ fn full_home(tmp: &tempfile::TempDir) -> AssistantHome {
          gmail_archive = \"approve\"\nworkspace_edit.append_doc = \"approve\"\n",
     );
     home
+}
+
+/// List the shared slack server in `home`'s own `[mcp]` table; a live ask
+/// starts it for no other home.
+fn own_slack(home: &AssistantHome, dir: &Path) {
+    configure(
+        home,
+        &format!(
+            "[[mcp.servers]]\nname = \"slack-mcp\"\n[mcp.servers.transport]\n\
+             type = \"stdio\"\ncommand = {:?}\n",
+            dir.join("slack-mcp.sh").display().to_string()
+        ),
+    );
 }
 
 /// A `servers.toml` of `names`, each a script that marks `spawns` when it
@@ -168,6 +182,7 @@ fn named<'a>(tools: &'a [Value], name: &str) -> &'a Value {
 async fn the_model_sees_the_live_tools_of_the_real_home() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let home = full_home(&tmp);
+    own_slack(&home, tmp.path());
     seed(&home, &[("What is seven times eight?", "56")]);
     let (servers, spawns) = marked_servers(tmp.path(), SERVERS);
     let before = snapshot(tmp.path());
@@ -182,7 +197,7 @@ async fn the_model_sees_the_live_tools_of_the_real_home() {
         "mcp__gworkspace__manage_events",
         "mcp__trusty-search__search",
         "mcp__trusty-memory__memory_recall",
-        "mcp__slack-mcp__slack_search_messages",
+        SLACK_SEARCH,
         "send_email",
         "gmail_draft",
         "gmail_archive",
@@ -284,6 +299,8 @@ async fn a_read_only_origin_sees_no_write_tool() {
     for write in ["send_email", "gmail_draft", "own_tasks", "memory_remember"] {
         assert!(!tools.iter().any(|t| t["name"] == write), "{write} offered");
     }
+    // The shared file alone gives no home the slack server.
+    assert!(!tools.iter().any(|t| t["name"] == SLACK_SEARCH));
     assert!(scored.missing.iter().any(|t| t == SESSIONS));
 }
 
@@ -341,31 +358,103 @@ async fn a_broken_mcp_table_stops_the_replay() {
     assert!(llm.requests().is_empty(), "the model was asked");
 }
 
-/// Point 3: every kept server whose definition this build lacks is named; one
-/// with a definition has no missing tool.
+/// Point 3: a server file that does not parse stops the replay in every tier,
+/// with and without a table of the home's own; a live ask would only log it.
+#[tokio::test]
+async fn a_broken_server_file_stops_the_replay() {
+    let broken = "{ SYNTHETIC-VALUE";
+    for (tier, own_table) in [
+        ("shared", false),
+        ("shared", true),
+        (".mcp.json", false),
+        (".trusty-code/mcp.toml", false),
+    ] {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let home = full_home(&tmp);
+        seed(&home, &[("What is seven times eight?", "56")]);
+        if own_table {
+            own_slack(&home, tmp.path());
+        }
+        let (servers, _) = marked_servers(tmp.path(), &["gworkspace"]);
+        replay(&home, &model(None), &servers, 0, None)
+            .await
+            .expect("the whole files are fine");
+        // The home is the project root of a home that names none.
+        let path = match tier {
+            "shared" => servers.clone(),
+            file => home.path().join(file),
+        };
+        std::fs::create_dir_all(path.parent().expect("a parent")).expect("mkdir");
+        std::fs::write(&path, broken).expect("write");
+        let before = snapshot(tmp.path());
+        let llm = model(None);
+        let error = replay(&home, &llm, &servers, 0, None)
+            .await
+            .expect_err(tier);
+        assert!(
+            matches!(error, ReplayError::ToolList(_)),
+            "{tier}: {error:?}"
+        );
+        assert!(!format!("{error} {error:?}").contains("SYNTHETIC-VALUE"));
+        assert!(llm.requests().is_empty(), "{tier}: the model was asked");
+        assert_eq!(snapshot(tmp.path()), before, "{tier}: a file changed");
+    }
+}
+
+/// Point 3: a server with a definition here shows its tools and misses none;
+/// one without shows none and is named.
 #[tokio::test]
 async fn a_server_without_a_definition_is_named() {
+    for (server, shown) in [
+        ("gworkspace", Some(GMAIL_SEARCH)),
+        ("trusty-search", Some("mcp__trusty-search__search")),
+        ("trusty-memory", Some("mcp__trusty-memory__memory_recall")),
+        ("slack-mcp", Some(SLACK_SEARCH)),
+        ("trusty-mpm", None),
+    ] {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let home = full_home(&tmp);
+        if server == "slack-mcp" {
+            own_slack(&home, tmp.path());
+        }
+        seed(&home, &[("What is seven times eight?", "56")]);
+        let (servers, _) = marked_servers(tmp.path(), &[server]);
+        let llm = model(None);
+        let scored = replay(&home, &llm, &servers, 0, None)
+            .await
+            .expect("replay");
+        let tools = offered(&llm);
+        match shown {
+            Some(tool) => {
+                named(&tools, tool);
+                assert!(scored.missing.is_empty(), "{server}: {:?}", scored.missing);
+            }
+            None => {
+                assert!(
+                    !tools
+                        .iter()
+                        .any(|t| t["name"].as_str().is_some_and(|n| n.starts_with("mcp__")))
+                );
+                assert!(scored.missing.iter().any(|t| t == SESSIONS));
+            }
+        }
+    }
+}
+
+/// Point 1: an empty list of allowed tools is an error, never "right".
+#[tokio::test]
+async fn an_empty_list_of_allowed_tools_is_an_error() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let home = full_home(&tmp);
     seed(&home, &[("What is seven times eight?", "56")]);
-    for (server, all_known) in [
-        ("gworkspace", true),
-        ("trusty-search", true),
-        ("trusty-memory", true),
-        ("slack-mcp", true),
-        ("trusty-mpm", false),
-    ] {
-        let (servers, _) = marked_servers(tmp.path(), &[server]);
-        let scored = replay(&home, &model(None), &servers, 0, None)
-            .await
-            .expect("replay");
-        assert_eq!(
-            scored.missing.is_empty(),
-            all_known,
-            "{server}: {:?}",
-            scored.missing
-        );
-    }
+    let servers = empty_servers(&tmp);
+    let llm = model(None);
+    let result = replay(&home, &llm, &servers, 0, expects(json!([]))).await;
+    assert!(
+        matches!(result, Err(ReplayError::NoExpectedTool)),
+        "{result:?}"
+    );
+    assert!(llm.requests().is_empty(), "the model was asked");
 }
 
 /// Point 4: a native, a write and an MCP tool answer the refusal and nothing
