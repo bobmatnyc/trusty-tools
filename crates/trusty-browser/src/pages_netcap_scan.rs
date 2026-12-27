@@ -14,6 +14,8 @@
 //! `url_path_parameters_and_token_segments_are_masked`,
 //! `a_repeated_jwt_prefix_body_is_redacted_in_linear_time` in `src/pages_netcap_tests.rs`.
 
+use std::borrow::Cow;
+
 use trusty_common::catchup::secret_scrub::scrub_secret_like;
 
 use crate::pages_netcap_names::{class, masks_text, percent_decode};
@@ -281,12 +283,51 @@ fn value_end(b: u8) -> bool {
     )
 }
 
+/// Where a bracketed name goes on after its first word ending at `from` (`card[number]`,
+/// `card%5Bnumber%5D`), over at most 4 brackets so a scan stays linear (R2); `from` when none follows (#14496).
+fn brackets(bytes: &[u8], from: usize) -> usize {
+    let mark = |at: usize, plain: u8, hex: u8| match bytes.get(at..) {
+        Some([c, ..]) if *c == plain => 1,
+        Some([b'%', b'5', c, ..]) if c.eq_ignore_ascii_case(&hex) => 3,
+        _ => 0,
+    };
+    let mut end = from;
+    for _ in 0..4 {
+        let open = mark(end, b'[', b'b');
+        let inner = end + open;
+        let word = bytes[inner..].iter().take_while(|b| word_byte(**b));
+        let shut = inner + word.count();
+        let close = mark(shut, b']', b'd');
+        if open == 0 || close == 0 {
+            break;
+        }
+        end = shut + close;
+    }
+    end
+}
+
+/// Where the value after the name ending at `from` starts: past an optional quote, a `=` or
+/// `:` between whitespace, and an optional quote. `None` when no separator follows.
+fn value_start(bytes: &[u8], from: usize) -> Option<usize> {
+    let quote = |j: usize| usize::from(matches!(bytes.get(j), Some(b'"' | b'\'')));
+    let blank = |j: usize| {
+        let rest = bytes[j..].iter();
+        j + rest.take_while(|b| b.is_ascii_whitespace()).count()
+    };
+    let at = blank(from + quote(from));
+    if !matches!(bytes.get(at), Some(b'=' | b':')) {
+        return None;
+    }
+    let start = blank(at + 1);
+    Some(start + quote(start))
+}
+
 /// The keyed `name=value` / `name: value` and credential-scheme part of
 /// [`scrub_text`]; a value already masked is left alone. R8: whitespace,
 /// newlines included, may sit on either side of the separator (`token:\nX`).
+/// #14496: a bracketed name ([`brackets`]) is read whole first, then its first word alone.
 fn scrub_keyed(text: &str) -> (String, u64) {
     let bytes = text.as_bytes();
-    let blank = |j: usize| j < bytes.len() && bytes[j].is_ascii_whitespace();
     let mut out = String::with_capacity(text.len());
     let (mut i, mut copied, mut hits) = (0, 0, 0u64);
     while i < bytes.len() {
@@ -299,7 +340,14 @@ fn scrub_keyed(text: &str) -> (String, u64) {
             i += 1;
         }
         // Word bytes are ASCII, so `start..i` lies on char boundaries.
-        let word = &text[start..i];
+        let mut word = Cow::Borrowed(&text[start..i]);
+        let full = brackets(bytes, i);
+        if full > i {
+            let name = percent_decode(&text[start..full]);
+            if class(&name).is_some() && value_start(bytes, full).is_some() {
+                (word, i) = (Cow::Owned(name), full);
+            }
+        }
         let scheme = word.eq_ignore_ascii_case("bearer") || word.eq_ignore_ascii_case("basic");
         let mut j = i;
         if scheme {
@@ -308,23 +356,11 @@ fn scrub_keyed(text: &str) -> (String, u64) {
             } else {
                 continue;
             }
-        } else if class(word).is_some() {
-            if j < bytes.len() && matches!(bytes[j], b'"' | b'\'') {
-                j += 1;
-            }
-            while blank(j) {
-                j += 1;
-            }
-            if j >= bytes.len() || !matches!(bytes[j], b'=' | b':') {
+        } else if class(&word).is_some() {
+            let Some(value) = value_start(bytes, i) else {
                 continue;
-            }
-            j += 1;
-            while blank(j) {
-                j += 1;
-            }
-            if j < bytes.len() && matches!(bytes[j], b'"' | b'\'') {
-                j += 1;
-            }
+            };
+            j = value;
         } else {
             continue;
         }
@@ -338,7 +374,7 @@ fn scrub_keyed(text: &str) -> (String, u64) {
         }
         // A value is read once: masked, or (a weak name's plain word) skipped whole.
         let whole = text.is_char_boundary(from) && text.is_char_boundary(j);
-        if j > from && whole && (scheme || masks_text(word, &text[from..j])) {
+        if j > from && whole && (scheme || masks_text(&word, &text[from..j])) {
             out.push_str(&text[copied..from]);
             out.push_str(MASK);
             copied = j;

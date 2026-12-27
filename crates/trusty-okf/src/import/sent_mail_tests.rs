@@ -10,6 +10,7 @@ use super::entry::strings;
 use super::*;
 use crate::build::registry::{ConnectorParams, Locator};
 use crate::bundle::ops::fail;
+use crate::bundle::tree::read_tree;
 
 const BO: &str = "people/bo-marsh-";
 /// The text of a person the first import wrote, below its first line.

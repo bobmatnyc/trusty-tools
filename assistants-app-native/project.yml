@@ -18,6 +18,7 @@ targets:
       - Sources/TrustyDesktop/TurnActivity.swift
       - Sources/TrustyDesktop/StepTable.swift
       - Sources/TrustyDesktop/ChatAPI.swift
+      - Sources/TrustyDesktop/PostedMessage.swift
       - Sources/TrustyDesktop/AttachmentImage.swift
       - Sources/TrustyDesktop/AttachmentMark.swift
       - Sources/TrustyDesktop/AttachmentImports.swift
@@ -95,6 +96,7 @@ targets:
       - Tests/TrustyDesktopTests/AttachmentMarkTests.swift
       - Tests/TrustyDesktopTests/OwnerRequestTests.swift
       - Tests/TrustyDesktopTests/OwnerRequestStoreTests.swift
+      - Tests/TrustyDesktopTests/PostedMessageTests.swift
     dependencies:
       - target: Trusty
     configFiles:

@@ -130,7 +130,7 @@ pub(super) fn person_item(address: &str) -> String {
 }
 
 /// `at` to the second, as an entry writes it.
-pub(super) fn stamp(at: DateTime<Utc>) -> String {
+pub(in crate::import) fn stamp(at: DateTime<Utc>) -> String {
     at.to_rfc3339_opts(SecondsFormat::Secs, true)
 }
 
@@ -139,7 +139,7 @@ pub(super) fn day_of(at: &str) -> String {
     at.chars().take(10).collect()
 }
 
-pub(super) fn text(s: &str) -> Value {
+pub(in crate::import) fn text(s: &str) -> Value {
     Value::String(s.to_string())
 }
 
@@ -184,7 +184,7 @@ fn with_head(body: &str, head: &str) -> String {
 }
 
 /// The SHA-256 of `s` in hex.
-pub(super) fn hex(s: &str) -> String {
+pub(in crate::import) fn hex(s: &str) -> String {
     let digest = Sha256::digest(s.as_bytes());
     digest.iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -193,7 +193,7 @@ pub(super) fn hex(s: &str) -> String {
 /// [`SLUG`] characters, `x` when nothing is left.
 ///
 /// Test: `ids_are_the_ones_of_the_first_import`.
-pub(super) fn slug(name: &str) -> String {
+pub(in crate::import) fn slug(name: &str) -> String {
     let mut out = String::new();
     for c in name.nfkd().filter(char::is_ascii) {
         if c.is_ascii_alphanumeric() {
