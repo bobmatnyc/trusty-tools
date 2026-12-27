@@ -23,6 +23,8 @@
 
 use std::sync::Mutex;
 
+use super::CodeIndexer;
+
 /// The durable corpus opened, then failed a read (#5917).
 ///
 /// Why: the search path must raise something the HTTP layer can recognise. A
@@ -64,9 +66,9 @@ pub struct CorpusReadUnavailable {
 pub(crate) struct CorpusReadFault {
     // `record` and `clear` are last-writer-wins against each other: a clear
     // racing a just-recorded fault can mask it until the next failed read, and
-    // a slow-failing rehydrate can record after a search's tail check already
-    // passed. Both windows lose one query's refusal, never a wrong result.
-    // See #5917.
+    // a rehydrate that fails past the corpus's first rows can record after a
+    // search's tail check (`refuse_if_corpus_unread`) already passed. Both
+    // windows lose one query's refusal, never a wrong result. See #5917.
     last: Mutex<Option<String>>,
 }
 
@@ -107,5 +109,43 @@ impl CorpusReadFault {
     /// corpus fault into a daemon-wide one.
     fn lock(&self) -> std::sync::MutexGuard<'_, Option<String>> {
         self.last.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+impl CodeIndexer {
+    /// Refuse a search page the durable corpus cannot vouch for (#5917).
+    ///
+    /// Why: a query waits only briefly for a rehydrate. One still running when
+    /// the wait ends has recorded no fault yet, so an empty page used to go out
+    /// as `200` over a corpus that could not be read.
+    /// What: raises the recorded fault. When `page_is_empty` and the corpus is
+    /// still evicted, no lane has read it, so this reads its first rows
+    /// (`CorpusStore::check_readable`): a failure is recorded and raised; a
+    /// success lets the empty page out, flagged degraded by its lanes, so a
+    /// healthy slow rehydrate answers as #10193 requires. A passed check never
+    /// clears a recorded fault: it proves less than the read that failed.
+    /// Test: `a_search_during_a_reload_of_an_unreadable_corpus_is_refused`,
+    /// `a_semantic_search_during_a_reload_of_an_unreadable_corpus_is_refused`,
+    /// `a_search_during_a_slow_healthy_reload_answers_empty_and_degraded`.
+    pub(super) async fn refuse_if_corpus_unread(&self, page_is_empty: bool) -> anyhow::Result<()> {
+        if self.corpus_read_fault.detail().is_none() && page_is_empty && self.corpus_evicted() {
+            if let Some(corpus) = self.corpus.clone() {
+                let failed =
+                    match tokio::task::spawn_blocking(move || corpus.check_readable()).await {
+                        Ok(Ok(())) => None,
+                        Ok(Err(e)) => Some(format!("corpus check failed: {e:#}")),
+                        Err(e) => Some(format!("corpus check task panicked: {e}")),
+                    };
+                if let Some(detail) = failed {
+                    tracing::warn!("index '{}': {detail}", self.index_id);
+                    self.corpus_read_fault.record(detail);
+                }
+            }
+        }
+        // Read last: the rehydrate may have failed while the check ran.
+        match self.corpus_read_fault.error(&self.index_id) {
+            Some(err) => Err(anyhow::Error::new(err)),
+            None => Ok(()),
+        }
     }
 }

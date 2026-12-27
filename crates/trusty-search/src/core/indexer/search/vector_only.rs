@@ -178,9 +178,7 @@ impl CodeIndexer {
             )
             .await?;
         // #5917: an unreadable corpus is an error, never an empty page.
-        if let Some(err) = self.corpus_read_fault.error(&self.index_id) {
-            return Err(anyhow::Error::new(err));
-        }
+        self.refuse_if_corpus_unread(results.is_empty()).await?;
         Ok(SearchOutcome {
             results,
             dropped,

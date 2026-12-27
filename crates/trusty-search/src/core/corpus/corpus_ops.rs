@@ -695,6 +695,22 @@ impl CorpusStore {
         Ok(table.len().context("count chunks")? as usize)
     }
 
+    /// Read the first row of each table a corpus reload scans (#5917).
+    ///
+    /// Why: a search whose reload is still running must learn whether the
+    /// corpus can be read at all, without paying for the whole scan.
+    /// What: `Err` when the chunks or entities table cannot be opened or its
+    /// first row cannot be read. Damage further in is found only by the scan.
+    /// Test: `a_search_during_a_reload_of_an_unreadable_corpus_is_refused`.
+    pub fn check_readable(&self) -> Result<()> {
+        let txn = self.db.begin_read().context("begin corpus check txn")?;
+        let chunks = txn.open_table(CHUNKS_TABLE)?;
+        chunks.first().context("read first chunk row")?;
+        let entities = txn.open_table(ENTITIES_TABLE)?;
+        entities.first().context("read first entity row")?;
+        Ok(())
+    }
+
     /// Borrow the underlying `redb::Database` (issue #41 phase 2).
     ///
     /// Why: the `SymbolGraph` persistence helpers (`save_to_corpus`,

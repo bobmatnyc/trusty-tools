@@ -559,9 +559,8 @@ impl CodeIndexer {
         // which is the one reading this state is not. The record is cleared by
         // any successful durable read (`fetch_chunks_for_ids`, or a rehydrate
         // that commits), so a query that DID read the corpus never lands here.
-        if let Some(err) = self.corpus_read_fault.error(&self.index_id) {
-            return Err(anyhow::Error::new(err));
-        }
+        // An empty page beside a rehydrate still running is checked first.
+        self.refuse_if_corpus_unread(result.is_empty()).await?;
         // #7675: the LAST ranking step, after the archive/mode pass has done its
         // own score sort — otherwise that sort would undo the floor.
         let mut exact_match = ExactMatchReport {
