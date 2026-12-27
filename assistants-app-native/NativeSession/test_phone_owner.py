@@ -421,6 +421,9 @@ class RealChatService(PhoneCase):
         stored = self.call("GET", path)[1]["turns"][0]["request"]
         self.assertEqual((stored["shortcut"], stored["fields"]), ({"name": "Tea timer", "text": "green"}, []))
         answer = {"id": "run", "values": {"result": "success", "output": "yes\n```\n" + "\U0001f9ea" * 1000}}
+        status, won = self.call("POST", f"{path}/turns/{turn}/request/claim", {"id": "run", "device": "phone-test-1"})
+        self.assertEqual(status, 200, won)
+        answer["token"] = won["token"]
         status, sent = self.call("POST", f"{path}/turns/{turn}/request/answer", answer)
         self.assertEqual((status, sent["request"]["values"]), (200, answer["values"]))
         self.assertEqual(self.call("POST", f"{path}/turns/{turn}/request/answer", answer),

@@ -776,8 +776,8 @@ it after the owner's tap; the chat server never runs anything.
 - Only a turn the owner started records one. A `digest` turn records none and
   is not told of the format; scheduled runs, routine checks and event turns
   never reach this code.
-- The answer route takes `{"id", "values": {"result", "output"}}`, both keys
-  always. `result` is `success`, `cancelled`, `failed` or `unknown`; `output`
+- The answer route takes `{"id", "values": {"result", "output"}, "token"}`;
+  both value keys always. `result` is `success`, `cancelled`, `failed` or `unknown`; `output`
   is at most 4000 characters, and at most 12 KiB as sent to the assistant.
   The body cap (16 KiB) holds here too: send it as UTF-8, not as escapes.
   A second result gets the 409 of a second answer.
@@ -790,16 +790,34 @@ it after the owner's tap; the chat server never runs anything.
   owner's words. Then come `result: <result>` and `output: <JSON string>` on one
   line each. Beside JSON's own escapes, hidden characters, backticks and angle
   brackets are written `\uXXXX`, so the output can start no line of its own.
-- This page shows the name, the text, "Run this on your iPhone or iPad" and
-  Dismiss. An older page shows the block as code. An older app shows "This
+- One device runs it. Before it opens Shortcuts it posts `.../request/claim`
+  `{"id", "device"}`; one device wins and gets a token, another gets 409, the
+  same device gets the same token again. The thread shows `claimed: true`,
+  never the token or the device. `.../request/release`
+  `{"id", "token", "started": false}` gives a claim back when nothing was
+  started. No claim ends by time; an open claimed request can be dismissed
+  from any device.
+- The result's turn is a `shortcut_result` ask. The server names the kind from
+  the stored request; a page cannot. The daemon runs it off the owner's
+  channel whatever the login: read tools only, no memory write or proposal,
+  not an owner turn. Its reply records no request. A console or daemon from
+  before the kind refuses it.
+- A result turn that fails or dies leaves the request answered, with
+  `unread: true`. The shortcut is never offered again. `.../request/resend`
+  `{"id"}` sends the stored result once more.
+- This page shows the name, the text, "Run this on your iPhone or iPad" (or
+  "Running on another device"), Dismiss, and "Send result again" for an unread
+  result. An older page shows the block as code. An older app shows "This
   request could not be read. Ask the assistant to send it again."
 
 `owner_requests.SHORTCUT_NOTE` teaches the format: 450 characters, about 113
 tokens, before the format note on every ask except a digest and a slash
 command. `WINDOW_SHORTCUT_NOTE` in `src/ask/owner_turns.rs` is its exact copy;
 the ask daemon takes the note off again and accepts an ask without it. Install
-the ask daemon first, then the chat server: an older daemon does not know the
-note and reads it as part of the question. Tests: `test_shortcut_requests.py`.
+the ask daemon (`ta`) first, then the console, then the chat server and the
+gateways: an older daemon does not know the note and reads it as part of the
+question, and an older console or daemon refuses a result, which stays unread.
+Tests: `test_shortcut_requests.py`, `test_shortcut_claims.py`.
 
 ## Device-signed turns (latency measurement)
 

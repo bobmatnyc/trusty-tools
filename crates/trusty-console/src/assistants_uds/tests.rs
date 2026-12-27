@@ -244,7 +244,8 @@ fn the_wire_structs_match_the_source() {
     for needle in [
         "#[serde(rename_all = \"lowercase\")]\npub enum AskKind {",
         // #13525: `digest`, the kind the console forwards from the page.
-        "    #[default]\n    Ask,\n    /// A brief.\n    Brief,\n    /// #13525: a thread digest that may draft replies: the everyday model,\n    /// and no send, draft-creating or handoff tool for any origin.\n    Digest,\n}",
+        "    #[default]\n    Ask,\n    /// A brief.\n    Brief,\n    /// #13525: a thread digest that may draft replies: the everyday model,\n    /// and no send, draft-creating or handoff tool for any origin.\n    Digest,",
+        "    #[serde(rename = \"shortcut_result\")]\n    ShortcutResult,\n}",
     ] {
         assert!(
             config.contains(needle),
@@ -541,7 +542,11 @@ fn the_wire_shapes_are_pinned() {
     ] {
         assert_eq!(serde_json::to_value(kind).expect("ser"), json!(text));
     }
-    for (kind, text) in [(AskKind::Ask, "ask"), (AskKind::Brief, "brief")] {
+    for (kind, text) in [
+        (AskKind::Ask, "ask"),
+        (AskKind::Brief, "brief"),
+        (AskKind::ShortcutResult, "shortcut_result"),
+    ] {
         assert_eq!(serde_json::to_value(kind).expect("ser"), json!(text));
     }
 }

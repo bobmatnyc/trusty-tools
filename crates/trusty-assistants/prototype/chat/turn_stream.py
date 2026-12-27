@@ -235,7 +235,7 @@ def emit_live(handler: Any, assistant: Any, turn_id: str, backend: ConsoleBacken
     try:
         # #12617: the naming request rides on the question; no second model call.
         # #12453: the window's thread id rides as thread_key, so the console keeps one ask thread per window.
-        # #13525: a digest turn names its kind; an ordinary ask passes none, as before.
+        # #13525, #14459: a digest or a shortcut result names its kind; an ordinary ask passes none.
         kind = assistant.kind_of(turn_id)
         extra = {"kind": kind} if kind is not None else {}
         tid = assistant.thread_of(turn_id)
@@ -273,7 +273,7 @@ def emit_live(handler: Any, assistant: Any, turn_id: str, backend: ConsoleBacken
         # #12453 Part F: a closing ta-request fence is recorded on the turn; the text is stored as is.
         renamed, lost = _try_store(assistant, turn_id, text, name, viz=found,
                                    reply_key=reply_key(assistant.text_of(turn_id), thread_names.split_name(reply)[0]),
-                                   **owner_requests.finished(text, shortcuts=kind is None),  # #14459: never a digest's
+                                   **owner_requests.finished(text, shortcuts=kind is None),  # #14459: never a turn with a kind
                                    **work.record())  # before any reply byte
         if progress and not lost and assistant.thread_of(turn_id) is not None:
             out._send_event("progress", {"state": "saved"})

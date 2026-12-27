@@ -116,7 +116,16 @@ class RustCopyTests(unittest.TestCase):
         self.assertNotIn(owner_requests.SHORTCUT_NOTE, thread_names.ask_text(" /code fix it"))
 
 
-class ResultRouteTests(RequestCase):
+class Claiming:
+    """``answer`` as the app sends it: claim first, then the result with the token (#14459)."""
+
+    def answer(self, tid: str, turn_id: str, values: Any = None, rid: str = "run-timer") -> tuple[int, Any]:
+        _, claimed = self.act(tid, turn_id, "claim", {"id": rid, "device": "device-one"})
+        body = {"id": rid, "values": OK if values is None else values, "token": claimed.get("token")}
+        return self.act(tid, turn_id, "answer", body)
+
+
+class ResultRouteTests(Claiming, RequestCase):
     def test_one_result_posts_one_data_turn_and_a_second_is_refused(self) -> None:
         tid, turn_id = self.asked(fence(RUN))
         self.assertEqual(self.turn_of(tid, turn_id)["request"], STORED)
@@ -153,7 +162,9 @@ class ResultRouteTests(RequestCase):
         for char in ("n", "\u00fc", "\u4e16"):
             tid, turn_id = self.asked(fence(RUN))
             self.say("Noted.")
-            body = {"id": "run-timer", "values": {"result": "success", "output": char * owner_requests.MAX_VALUE}}
+            token = self.act(tid, turn_id, "claim", {"id": "run-timer", "device": "device-one"})[1]["token"]
+            body = {"id": "run-timer", "values": {"result": "success", "output": char * owner_requests.MAX_VALUE},
+                    "token": token}
             status, d = self.call(f"/api/assistants/{self.aid}/threads/{tid}/turns/{turn_id}/request/answer",
                                   raw=json.dumps(body, ensure_ascii=False).encode("utf-8"))  # as the app and the page send it
             self.assertEqual(status, 200, d)
@@ -170,7 +181,7 @@ class ResultRouteTests(RequestCase):
         self.assertEqual(self.answer(tid, turn_id, OK, "run-timer"), (409, {"error": "request is dismissed, not open"}))
 
 
-class OriginTests(LiveCase):
+class OriginTests(Claiming, LiveCase):
     def digest(self, reply: str) -> dict[str, Any]:
         self.say(reply)
         status, d = self.call("/api/assistants/uat/chat/turn", {"text": "sum up the inbox", "kind": ASK_KIND_DIGEST})
@@ -186,14 +197,16 @@ class OriginTests(LiveCase):
         self.assertNotIn(owner_requests.SHORTCUT_NOTE, asked)
         self.assertIn("request", self.digest(fence(REQ)))  # an ordinary question is unchanged
 
-    def test_an_owner_turn_offers_one_and_a_failed_result_turn_opens_it_again(self) -> None:
+    def test_an_owner_turn_offers_one_and_a_failed_result_turn_never_offers_it_again(self) -> None:
         tid, turn_id = self.asked(fence(RUN))
         self.assertEqual(self.turn_of(tid, turn_id)["request"], STORED)
         status, d = self.answer(tid, turn_id, OK, "run-timer")
         self.assertEqual(status, 200, d)
         self.fake.status = 409  # the ask daemon is busy: the assistant never read the result
         self.stream(self.aid, d["turn_id"])
-        self.assertEqual(self.turn_of(tid, turn_id)["request"], STORED)  # the shortcut is kept, not only the question
+        kept = self.turn_of(tid, turn_id)["request"]  # it ran: never offered again
+        self.assertEqual((kept["status"], kept["values"], kept["unread"]), ("answered", OK, True))
+        self.assertEqual(self.answer(tid, turn_id, OK, "run-timer"), (409, {"error": "request is answered, not open"}))
 
     def test_only_a_caller_that_says_so_records_a_shortcut(self) -> None:
         self.assertEqual(owner_requests.finished(fence(RUN)), {})
