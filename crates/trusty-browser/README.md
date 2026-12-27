@@ -243,8 +243,11 @@ A narrower mode for a QA workflow tied to one enrolled page and identity.
 permission. A coordinate action takes pixels of that image and its
 `capture_id`. The broker maps them to CSS pixels by the image-to-viewport
 ratio, which is `devicePixelRatio` (page zoom included). A capture too large
-for the 1 MiB frame answers `CaptureTooLarge`; it is never downscaled or
-truncated. A capture older than 5 s, or one whose viewport
+for the 1 MiB frame answers `CaptureTooLarge` with its size
+(`captured_base64_chars`) and the limit (`limit_base64_chars`); it is never
+downscaled or truncated. Chrome's debugging bar makes the page lower just after
+the debugger attaches, so a screenshot first waits until the page size holds
+(about 0.2 s on a stable page, 0.8 s at most). A capture older than 5 s, or one whose viewport
 size, ratio, zoom, scroll or document changed, answers `StaleCapture`, and a
 point outside the viewport answers `OutOfViewport`. The agent still never
 writes a selector.

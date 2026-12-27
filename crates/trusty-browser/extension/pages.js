@@ -793,7 +793,8 @@ TrustyPages.commands = deps => {
   // #12446: `fallback` says why the script click could not run after a refused trusted click.
   const RELAYED = ["tab","origin","access","document","typed","accepted","entered","frame","holder","cause","next",
     "reason","site","landed","stage","fallback","exception", // #14034: `exception` names a worker_exception's class.
-    "matches","before","after"]; // #14053: what page_replace_text found, and the blocks before and after damage.
+    "matches","before","after", // #14053: what page_replace_text found, and the blocks before and after damage.
+    "captured_base64_chars","limit_base64_chars"]; // #12777: the size and limit of a CaptureTooLarge.
   const REASONS = ["revoked","tab_closed","browser_gone","unenrolled","audit","closed","expired"];
   const REF = /^[0-9]{1,9}\.[0-9]{1,6}$/;
   const tab = v => Number.isInteger(v) && v >= 0;
@@ -1317,7 +1318,7 @@ TrustyPages.commands = deps => {
         await raw("Emulation.setFocusEmulationEnabled", {enabled:true});
       }
       stage = "target";
-      const point = await (aim || (() => targetOf(req, frame)))();
+      const point = await (aim || (() => targetOf(req, frame)))(own); // #14448: `own` tells atPoint the attach is ours.
       // #11808: a child's point is in its own viewport; CDP maps it through the owner iframe's quad, and the
       //   child must then confirm a trusted pointer event reached the target.
       if (frame) stage = "frame_locate";
@@ -1459,12 +1460,42 @@ TrustyPages.commands = deps => {
     return metrics;
   }
 
+  // Why: Chrome shows its debugging bar after an attach and the page shrinks for about 150 ms, so a size read in
+  //   that time is wrong a moment later and the next coordinate action was refused StaleCapture (#14448).
+  // What: from the first read `metrics`, reads the view again every VIEW_STEP ms until its size held for VIEW_HOLD
+  //   reads in a row, and returns the last read. It ends at VIEW_WAIT ms at the latest, also while a read is
+  //   unanswered; a page that never settles is then captured as it is. It sends no CDP command. Callers skip it
+  //   when the debugger was attached before (`own` false). It runs inside the caller's own bound.
+  // Test: tests/js/pages.test.mjs `a first screenshot waits for the page size to settle and its click is accepted`,
+  //   `a page size that never settles is captured at the bound`,
+  //   `a stable page costs one short hold and a held attachment none`,
+  //   `a click whose own attach shrinks the page waits before it compares`; real Chromium in
+  //   tests/extension/test_first_click_at.mjs.
+  const VIEW_STEP = 25, VIEW_HOLD = 6, VIEW_WAIT = 800;
+  const sameSize = (a, b) => a.css_width === b.css_width && a.css_height === b.css_height;
+  async function settledView(req, metrics) {
+    let late = false, timer;
+    const over = new Promise(done => { timer = setTimeout(() => { late = true; done(null); }, VIEW_WAIT); });
+    try {
+      for (let held = 0; held < VIEW_HOLD;) {
+        await Promise.race([over, new Promise(done => setTimeout(done, VIEW_STEP))]);
+        const now = late ? null : await Promise.race([over, viewOf(req)]);
+        if (!now) break;
+        held = sameSize(now, metrics) ? held + 1 : 0;
+        metrics = now;
+      }
+    } finally { clearTimeout(timer); }
+    return metrics;
+  }
+
   // Why: an agent must see what it cannot read as elements (canvas, maps, drawn controls), and a later
   //   coordinate action must know which pixels the picture showed (#11211).
   // What: probes, attaches chrome.debugger only to an accessible tab still on the lease's document (the
   //   debugging bar resizes the viewport, so the metrics are read after the attach, as a coordinate action
-  //   reads them), then CDP Page.captureScreenshot as PNG of the viewport. A PNG
-  //   over CAPTURE_BUDGET answers CaptureTooLarge; it is never retaken smaller (#11211 AC4).
+  //   reads them, and after an attach of our own once the size has settled, #14448),
+  //   then CDP Page.captureScreenshot as PNG of the viewport. A PNG
+  //   over CAPTURE_BUDGET answers CaptureTooLarge, naming its size and the limit in base64 characters (#12777);
+  //   it is never retaken smaller (#11211 AC4).
   //   Bounded at 6 s; always detaches, and once it returns no leftover capture reaches a later attachment.
   //   Uses the existing debugger permission only.
   // Test: tests/js/pages.test.mjs `the first png over the budget is refused CaptureTooLarge with no retake`,
@@ -1496,7 +1527,8 @@ TrustyPages.commands = deps => {
     }
 
     async function shoot() {
-      const metrics = await viewOf(req);
+      let metrics = await viewOf(req);
+      if (own) metrics = await settledView(req, metrics); // #14448
       const region = {x:0, y:0, width:metrics.css_width, height:metrics.css_height};
       // #12983: the capture tries to show the page without the agent's marks; a failed conceal never refuses it.
       let shot;
@@ -1508,15 +1540,20 @@ TrustyPages.commands = deps => {
       }
       if (typeof shot?.data !== "string") throw new Error("capture");
       // #11211 AC4: the first capture over the budget is refused; no downscale retry.
-      if (shot.data.length > CAPTURE_BUDGET) throw refuse("CaptureTooLarge", {tab:req.tab});
+      if (shot.data.length > CAPTURE_BUDGET) {
+        throw refuse("CaptureTooLarge", {tab:req.tab, captured_base64_chars:shot.data.length,
+          limit_base64_chars:CAPTURE_BUDGET});
+      }
       return {document:req.document, data:shot.data, region, metrics};
     }
   }
 
   // #11211: the point of a coordinate action, refused StaleCapture when the viewport metrics (read after the
   //   attach, as the capture read them) differ from the capture's, OutOfViewport when it lies outside.
-  const atPoint = req => async () => {
-    const metrics = await viewOf(req);
+  // #14448: its own attach can bring the debugging bar back, so a size that differs then is compared once settled.
+  const atPoint = req => async own => {
+    let metrics = await viewOf(req);
+    if (own && !sameSize(metrics, req.metrics)) metrics = await settledView(req, metrics);
     if (!VIEW.every(k => metrics[k] === req.metrics[k])) throw refuse("StaleCapture", {tab:req.tab});
     if (!(req.x < metrics.css_width && req.y < metrics.css_height)) throw refuse("OutOfViewport", {tab:req.tab});
     return {ok:true, x:req.x, y:req.y};
