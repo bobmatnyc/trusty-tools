@@ -131,6 +131,19 @@ impl Host {
         }
     }
 
+    /// Assert a refusal that names `policy`, for both callers: for a call that
+    /// an earlier rule also refuses.
+    fn assert_refused_by(&self, policy: &str, command: &str) {
+        for subagent in CALLERS {
+            let found = self.refusals(command, subagent);
+            assert!(
+                found.iter().any(|out| out.contains(policy)),
+                "on={} subagent={subagent} {command}: no {policy}: {found:?}",
+                self.on
+            );
+        }
+    }
+
     /// Assert no refusal by this rule, for both callers.
     fn assert_runs(&self, command: &str) {
         for subagent in CALLERS {
@@ -480,6 +493,7 @@ const KILLS: [&str; 2] = ["tmux kill-server", "pkill -x tmux"];
 fn a_script_the_call_writes_and_runs_is_refused() {
     for on in [false, true] {
         let host = Host::new(on);
+        let dir = host.root.join("s").display().to_string();
         for kill in KILLS {
             let body = format!("<<'EOF'\n{kill}\nEOF\n");
             for command in [
@@ -487,21 +501,32 @@ fn a_script_the_call_writes_and_runs_is_refused() {
                 format!("cat >> k.sh {body}bash -x ./k.sh now"),
                 format!("tee k.sh {body}sh k.sh"),
                 format!("cat > k.sh {body}chmod +x k.sh && ./k.sh"),
-                format!("cat > /tmp/d/k.sh {body}cd /tmp/d && . ./k.sh"),
-                format!("cat > \"$F\" {body}source \"${{F}}\""),
+                format!("cat > {dir}/k.sh {body}cd {dir} && . ./k.sh"),
+                format!("cat > {dir}/k.sh {body}source {dir}/k.sh"),
+                format!("F={dir}/k.sh\ncat > \"$F\" {body}bash \"${{F}}\""),
                 format!("cat > notes.md {body}bash notes.md"),
             ] {
                 host.assert_refused(&command);
             }
+            // #12322 refuses the write to an unknown path first, in the egress
+            // hook; pm-guard asks the kill rule first.
+            host.assert_refused_by(
+                if on { "GP-050" } else { "GP-006" },
+                &format!("cat > \"$F\" {body}source \"${{F}}\""),
+            );
         }
         // The signal forms #10702 refused before.
         for command in [
             "x=$(cat <<'EOF'\npkill -x tmux\nEOF\n)\neval \"$x\"",
             "{ cat <<'EOF'\npkill -x tmux\nEOF\n} > k.sh; sh k.sh",
-            "ssh localhost <<'EOF'\npkill -x tmux\nEOF",
         ] {
             host.assert_refused(command);
         }
+        // With pm-guard on, its upload rule refuses `ssh` with a body first.
+        host.assert_refused_by(
+            if on { "GP-010" } else { "GP-050" },
+            "ssh localhost <<'EOF'\npkill -x tmux\nEOF",
+        );
     }
 }
 
