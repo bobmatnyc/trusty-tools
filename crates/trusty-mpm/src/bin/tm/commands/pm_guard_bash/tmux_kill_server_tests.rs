@@ -1159,6 +1159,9 @@ fn a_script_kill_is_shown_only_for_the_shared_server_14510() {
     };
     for body in [
         "tmux kill-server",
+        // #14510: every other session at once.
+        "tmux kill-session -a",
+        "tmux kill-session -t \"$S\" -a",
         "tidy() {\n    TMUX_TMPDIR=$B/tmux tmux kill-server 2>/dev/null\n}\ntrap tidy EXIT",
         "trap 'tmux kill-server' EXIT",
         "env -u TMUX tmux kill-server",
@@ -1175,9 +1178,11 @@ fn a_script_kill_is_shown_only_for_the_shared_server_14510() {
         assert!(shown(body), "{body}");
     }
     for body in [
-        // Sessions, not the server.
-        "tmux kill-session -a",
+        // One session.
+        "tmux kill-session",
         "tmux kill-session -t tm-x",
+        "tmux -L mine kill-session -a",
+        "tmux -S \"$B/s\" kill-session -a",
         // A private or an unknown server.
         "tmux -S \"$B/s\" kill-server",
         "tmux -L mine kill-server",

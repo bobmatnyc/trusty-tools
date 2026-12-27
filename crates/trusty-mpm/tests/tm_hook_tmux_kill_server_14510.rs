@@ -178,6 +178,7 @@ const TYPED: &[&str] = &[
     "pkill -x tmux",
     "killall tmux",
     "kill $(tmux display-message -p '#{pid}')",
+    "tmux kill-session -a",
 ];
 
 /// Script bodies that end the shared server.
@@ -195,6 +196,41 @@ const BODIES: &[&str] = &[
     "#!/bin/bash\nfor p in $(pgrep -x tmux); do kill \"$p\"; done\n",
     "#!/bin/bash\npid=$(pgrep -x tmux)\nkill -9 $pid\n",
     "#!/bin/bash\npgrep -x tmux | xargs kill\n",
+    "#!/bin/bash\ntidy() { tmux kill-session -a 2>/dev/null; }\ntrap tidy EXIT\n",
+    "#!/bin/bash\ntrap 'tmux kill-session -a' EXIT\n",
+];
+
+/// The spellings of the command that ends every other session: each option
+/// order, a joined option, an attached target, a short command name.
+const ALL_OTHERS: &[&str] = &[
+    "tmux kill-session -a",
+    "tmux kill-session -aC",
+    "tmux kill-session -Ca",
+    "tmux kill-session -C -a",
+    "tmux kill-session -a -t =keep",
+    "tmux kill-session -t =keep -a",
+    "tmux kill-session -t=keep -a",
+    "tmux kill-session -a -t=keep",
+    "tmux kill-session -at =keep",
+    "tmux kill-session -at=keep",
+    "tmux kill-session -aCt =keep",
+    "tmux kill-session -t \"$S\" -a",
+    "tmux kill-session -t\"$S\" -a",
+    "tmux kill-session -at\"$S\"",
+    "tmux kill-session -a -t $(tmux display-message -p '#S')",
+    "tmux kill-session -t $(tmux display-message -p '#S') -a",
+    "tmux kill-session -t \"$(tmux display-message -p '#S')\" -a",
+    "tmux kill-session -t `tmux display-message -p '#S'` -a",
+    "tmux kill-sessio -a",
+    "tmux kill-ses -a",
+    "tmux kill-ses -t =keep -a",
+    "tmux kill-session \\\n  -a",
+    "tmux list-sessions \\; kill-session -a",
+    "tmux -L default kill-session -a",
+    "TMUX_TMPDIR=/tmp/scratch-x tmux kill-session -a",
+    "env -u TMUX tmux kill-session -a",
+    "sh -c 'tmux kill-session -a'",
+    "eval tmux kill-session -a",
 ];
 
 #[test]
@@ -324,12 +360,103 @@ fn a_private_server_kill_runs_typed_and_in_a_script() {
     }
 }
 
-/// The ruling covers the server, not its sessions: a session kill is refused
-/// typed with the guard on, as before, and nowhere else.
+/// #14510: the end of all other sessions is refused where the
+/// end of the server is, in every spelling tmux takes. A failure lists every
+/// form that passed.
+#[test]
+fn tmux_kill_server_refuses_the_end_of_all_other_sessions() {
+    let mut passed = Vec::new();
+    for on in [false, true] {
+        let host = Host::new(on);
+        for form in ALL_OTHERS {
+            let path = host.script("a.sh", &format!("#!/bin/bash\n{form}\n"));
+            for (place, command) in [
+                ("typed", form.to_string()),
+                ("in a script", format!("bash {path}")),
+            ] {
+                for subagent in CALLERS {
+                    let found = host.refusals(&command, subagent);
+                    if !(found.len() == 1 && found[0].contains("GP-050")) {
+                        passed.push(format!("on={on} subagent={subagent} {place}: {form}"));
+                    }
+                }
+            }
+        }
+    }
+    assert!(passed.is_empty(), "not refused:\n{}", passed.join("\n"));
+}
+
+/// A script that another script runs is read too.
+#[test]
+fn tmux_kill_server_refuses_the_end_of_all_other_sessions_two_scripts_down() {
+    for on in [false, true] {
+        let host = Host::new(on);
+        let inner = host.script("inner.sh", "#!/bin/bash\ntmux kill-session -a\n");
+        let outer = host.script("outer.sh", &format!("#!/bin/bash\nbash {inner}\n"));
+        host.assert_refused(&format!("bash {outer}"));
+    }
+}
+
+/// The refusal names the command and the way to end one session.
+#[test]
+fn tmux_kill_server_refusal_of_all_other_sessions_says_what_to_do() {
+    for on in [false, true] {
+        let host = Host::new(on);
+        let path = host.script("k.sh", "#!/bin/bash\ntmux kill-session -a\n");
+        for command in ["tmux kill-session -a".to_string(), format!("bash {path}")] {
+            let found = host.refusals(&command, false);
+            assert_eq!(found.len(), 1, "on={on} {command}: {found:?}");
+            for part in [
+                "`tmux kill-session -a`, which ends every other session",
+                "`tmux kill-session -t =<name>`",
+            ] {
+                assert!(found[0].contains(part), "on={on} {command}: {found:?}");
+            }
+        }
+    }
+}
+
+/// One named session, a private server, and text about the command.
+#[test]
+fn tmux_kill_server_allows_one_session_a_private_server_and_text() {
+    for on in [false, true] {
+        let host = Host::new(on);
+        let dir = host.root.join("p").display().to_string();
+        for command in [
+            "tmux kill-session -t =one-name".to_string(),
+            "tmux kill-session -t=one-name".to_string(),
+            // An attached target with an `a` in it is no `-a`.
+            "tmux kill-session -t=alpha".to_string(),
+            format!("tmux -S {dir}/s kill-session -a"),
+            format!("tmux -S {dir}/s kill-session -t =keep -a"),
+            "tmux -L mine-1 kill-session -a".to_string(),
+            "tmux -L mine-1 kill-session -t \"$S\" -a".to_string(),
+            format!("env -u TMUX TMUX_TMPDIR={dir} tmux kill-session -a"),
+            "echo 'tmux kill-session -a'".to_string(),
+            "grep -rn 'kill-session -a' notes.md".to_string(),
+            "git commit -m 'docs: tmux kill-session -a is refused'".to_string(),
+            // Outside the rule.
+            "tmux kill-window -a -t =work:1".to_string(),
+            "tmux kill-pane -a -t %1".to_string(),
+        ] {
+            host.assert_runs(&command);
+            let path = host.script("r.sh", &format!("#!/bin/bash\n{command}\n"));
+            host.assert_runs(&format!("bash {path}"));
+        }
+        // A socket the rule cannot place is only logged in a script.
+        let body = "B=$(mktemp -d)\ntmux -S \"$B/sock\" kill-session -a";
+        let path = host.script("q.sh", &format!("#!/bin/bash\n{body}\n"));
+        host.assert_runs(&format!("bash {path}"));
+    }
+}
+
+/// The rule covers the server and all other sessions at once: a kill of a
+/// named session is refused typed with the guard on, as before, and nowhere
+/// else.
 #[test]
 fn a_session_kill_is_refused_only_typed_with_pm_guard_on() {
     let (off, on) = (Host::new(false), Host::new(true));
-    for command in ["tmux kill-session -a", "tmux kill-session -t tm-work"] {
+    for command in ["tmux kill-session", "tmux kill-session -t tm-work"] {
         assert!(off.refusals(command, false).is_empty(), "off: {command}");
         assert!(off.refusals(command, true).is_empty(), "off: {command}");
         let found = on.refusals(command, false);
@@ -485,8 +612,9 @@ fn prose_about_the_kill_is_data() {
     }
 }
 
-/// The kill of the server, and the signal to its process.
-const KILLS: [&str; 2] = ["tmux kill-server", "pkill -x tmux"];
+/// The kill of the server, the signal to its process, and the end of every
+/// other session on it.
+const KILLS: [&str; 3] = ["tmux kill-server", "pkill -x tmux", "tmux kill-session -a"];
 
 /// A script that one call writes and runs is judged by its text in the call.
 #[test]
