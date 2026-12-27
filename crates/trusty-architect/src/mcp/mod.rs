@@ -9,7 +9,8 @@
 //! What: [`rpc`] is `handle` and `serve` (JSON-RPC 2.0, one object per line,
 //! MCP 2025-06-18); [`tools`] holds `architect_send`, `architect_status` and
 //! `architect_get_reply`; [`verbs`] holds the Architect-side commands;
-//! [`cli`] is the argparse front. [`Deps`] carries what one run reads from
+//! [`cli`] is the argparse front; [`codex`] records which Codex thread asked
+//! and that a reply was read (#14516). [`Deps`] carries what one run reads from
 //! its surroundings, so the replay driver and the binary differ only there.
 //! No network listener (ADR-0032): stdio only.
 //! Divergences: a run that ends in a Python traceback (an unhashable tool
@@ -24,6 +25,7 @@
 //! `tests/mcp_stub.rs` (the stub), and the unit tests in `tests.rs`.
 
 pub mod cli;
+pub(crate) mod codex;
 pub(crate) mod rpc;
 pub(crate) mod tools;
 pub(crate) mod verbs;

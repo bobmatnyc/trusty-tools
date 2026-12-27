@@ -64,7 +64,7 @@ fn send_logged(dir: &Path, verifier: Option<PathBuf>, args: &str) -> (serde_json
     };
     let inbox = Inbox::locate(&no_env, Some(dir)).unwrap();
     let mut err = Vec::new();
-    let out = send(&loads(args).unwrap(), &d, &inbox, &mut err);
+    let out = send(&loads(args).unwrap(), None, &d, &inbox, &mut err);
     assert!(out.is_ok(), "the send is queued: {out:?}");
     let q = std::fs::read_to_string(dir.join("inbox/pm-messages.jsonl")).unwrap();
     let last = q.lines().last().unwrap();
