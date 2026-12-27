@@ -6,6 +6,350 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [1.2.4] — 2026-12-27
+
+### Added
+
+- Tests: a regression check for the cold first query. A cold-parked index is loaded from disk by its first search, its vector lane reads the mmap view without promoting it, and the stage and vector-split timings nest inside `latency_ms`; the repeat query takes the warm path ([#12108](https://github.com/bobmatnyc/trusty-tools/issues/12108))
+- An index can now opt in to file extensions beyond the built-in source list with `extra_extensions` (for example `["sql"]`): set it on `POST /indexes` / `search.index.create`, the MCP `create_index` tool, `trusty-search.yaml`, or the index's `indexes.toml` entry (then restart). The walk, the watcher, `trusty-search add` and reindex all admit the listed extensions; the `extensions` narrowing list, name skips and size caps still apply. The list is set at registration: re-registering an existing index with another list answers `extra_extensions_applied: false` (and `trusty-search index` prints a warning), and `PATCH /indexes/:id/config` refuses the field with `400 extra_extensions_not_patchable`. An index without the setting is unchanged ([#12936](https://github.com/bobmatnyc/trusty-tools/issues/12936))
+- Delphi / Object Pascal sources are indexed: `.pas`, `.dpr`, `.dpk`, `.inc`
+  and text-form `.dfm`, in any extension case. A file with a UTF-16 byte-order
+  mark is decoded as UTF-16; any other file that is not UTF-8 is decoded as
+  Windows-1252, so search, `grep` and boot reconcile find it instead of
+  skipping it. Only a binary `.dfm` form adds no chunks; a source file is
+  never emptied. `.pas`, `.dpr`, `.dpk` and `.inc` count as source in
+  code-mode filtering and ranking, and their filenames earn the exact-match
+  floor in any case.
+- `index add --download-cloud-docs[=BYTES]` lets a reindex download the
+  cloud-only (not downloaded) documents of that exact folder, up to BYTES in
+  total (bare flag: 4 GiB), and index them. Files already on disk in the
+  folder count against BYTES, and so do indexed files the provider has
+  evicted, so a second reindex of an unchanged folder downloads nothing. The budget is stored on the
+  allowlist entry as `download_cloud_docs` and is also the folder's index
+  byte budget, for the reindex walk and the file watcher. Folders inside it,
+  worktrees under it, project-registry roots and an index's additional roots
+  do not gain it, and no HTTP
+  or MCP request sets it. Without the flag nothing is downloaded and
+  cloud-only files are skipped and counted as before.
+- Downloads run on dedicated threads that set the macOS per-thread I/O
+  policy that allows a dataless file to be fetched; no other daemon thread
+  gets it. At most 8 downloads run at once, each has a 5-minute limit, a
+  reindex downloads for at most 2 hours, before it takes a reindex slot, so
+  other indexes keep reindexing meanwhile. Free space is read before each
+  file, counting every download still running, and a download that would
+  leave less than 210 GiB free on the volume is skipped. Deleting the index
+  stops the downloads after the current files. A file still to download
+  waits for the next reindex; an indexed file the provider evicted is not
+  downloaded again until it changes. Off macOS nothing is downloaded.
+- `index_status` reports `skipped_by_reason`, a per-reason count of files and
+  bytes: `cloud_only`, `download_timeout`, `download_error`, `budget`,
+  `disk_floor`, `not_yet_downloaded`, `exceeds_size_limit` and
+  `unsupported_extension` (files only). `index` prints a one-line summary and
+  the daemon logs one line per reindex.
+- `AllowlistEntry` gained the public field `download_cloud_docs`; struct
+  literals that end in `..Default::default()` keep compiling.
+- A markdown file that opens with a YAML front-matter block (`---` on line 1
+  through a closing `---` or `...` by line 100) now indexes that block as its
+  own chunk, headed by its `title:` value the way `#` heading chunks are
+  headed, so a search can match a document by its front-matter title. The
+  chunk covers exactly the front-matter lines, and every later chunk keeps
+  its real line numbers. A file without front matter, with an unclosed
+  block, or opening with a `---` rule followed by prose chunks as before.
+  Existing indexes pick this up on their next reindex (Refs #13627).
+- MCP tool `document_read`: one read of one document in the session's pinned index, served by `trusty-summarizer open` in a child process. Refused with no pin, with an `index_id` other than the pin, and for a real path outside the index's roots (symlinks included). A summarizer that cannot be started, times out or answers no JSON gives `form: reader_unavailable`; Search keeps serving (#13630).
+
+### Fixed
+
+- On an index with no vector lane, a search that arrives while BM25 is
+  rebuilding after idle eviction now answers from the grep fallback within
+  the 500 ms query wait, still flagged `meta.bm25_lane_degraded`. It used to
+  return no results. The rehydrate now publishes the chunk map before it
+  builds BM25, so the grep fallback can scan it during the build. Indexes
+  with a vector lane answer as before (Refs #10193).
+- A natural-language `search` at the default mode no longer multiplies prose
+  and data files by Code's 0.1x and 0.2x penalty. The default mode already
+  upgrades such a query to `all`, but `all` still took Code's penalty row, so
+  a doc that ranked first in `mode: "text"` fell below every code chunk.
+  Explicit `mode: "all"` now applies no file-type penalty either (Refs #11349).
+- A search that sets no `mode` no longer applies the `code` file-type penalty (prose 0.1x, data 0.2x) or drops prose and data hits, for any query intent; Usage and BugDebt queries used to keep it. A request body without `mode`, the all-index fan-out and the UI search now run as `all`. An explicit `mode: "code"` behaves as before. The MCP `mode` descriptors no longer declare a `"code"` default (#11349).
+- The python embedder background retry rounds now grow the readiness-probe budget by one base per attempt up to 8x (240 s at the default 30 s base), instead of reusing the 3x startup cap every round, so a cold start slower than 90 s eventually reaches Ready. A sidecar that never starts still falls back to ort each round ([#12582](https://github.com/bobmatnyc/trusty-tools/issues/12582))
+- Full Disk Access is named only for an index root on an external or network
+  volume (refs [#12587](https://github.com/bobmatnyc/trusty-tools/issues/12587)).
+  Registering such a root (`search.index.create`, the `create_index` MCP tool,
+  `trusty-search index`) answers a one-line `fda_notice`, and the CLI prints it;
+  a local root's answer carries none.
+- The warm-boot "< 80% of prior" error no longer blames a revoked Full Disk
+  Access grant or a changed cdhash. With no skipped root on an external volume
+  it names no permission cause; the allowlist error no longer mentions Full
+  Disk Access. A probe-skipped root on an external volume gets its own error
+  line with the Full Disk Access notice, and a permission error on a local root
+  during the colocated scan no longer names Full Disk Access.
+- `/health` `warmboot_summary` gains `indexes_skipped_external`, the live count
+  of probe-skipped roots on an external volume (a subset of
+  `indexes_skipped_tcc`). `WarmBootSummary` gained that public field, and
+  `ColdIndexStore` gained `probe_skipped_external_len`.
+- Tests: the warm-boot probe-stall tests restore `TRUSTY_DISABLE_WATCHER` and `TRUSTY_DATA_DIR` when they end, so later park/decommission tests start real watchers, and the standby SIGTERM test signals only once the standby is waiting ([#12754](https://github.com/bobmatnyc/trusty-tools/issues/12754))
+- A `serve` session started in a linked git worktree with no index of its own now pins the index rooted at the worktree's main checkout, for a worktree nested under the checkout or beside it, from any directory inside it. A worktree with its own registered index keeps it. A submodule, a worktree whose common dir is not named `.git`, and a worktree whose main checkout is gone resolve as before. `search_health` reports the same index as `cwd_root_match` (#12771).
+- A `trusty-search start` on the production data dir and a socket other than `<data dir>/trusty-search.sock` (an explicit `--socket`, or `TRUSTY_DATA_DIR_OVERRIDE` without `TRUSTY_DATA_DIR`) is now refused with exit 1 before it takes the daemon lock, so launchd's `com.trusty.search` starts in either boot order. The error names the lock holder's pid and the socket it serves, which a running daemon now records in `<data dir>/daemon.socket`; a holder without a record is named with an unknown socket. The CLI auto-start fails at once on such a socket instead of waiting 60 s. A start on the production data dir whose socket cannot be resolved (for example a relative `TRUSTY_DATA_DIR_OVERRIDE`) is refused the same way, before the lock, instead of taking the lock and then failing. An isolated daemon (`--data-dir` / `TRUSTY_DATA_DIR`) still binds any socket (#12840).
+- A corpus open that times out while redb flushes the header of an uncleanly stopped file, before redb reports its repair, now says a repair may be pending instead of the ordinary "an opener is still running" message. The open still times out at `TRUSTY_CORPUS_OPEN_TIMEOUT_SECS`, so a hung volume is still released (#12884).
+- A SIGTERM sent to a launchd standby right after it installs its stop handling
+  no longer kills it with the default signal action. The handlers are now
+  registered before setup continues, so the standby logs the signal and exits 0
+  (Refs #13062).
+- A launchd copy standing by behind a healthy daemon now exits 0 on a SIGTERM
+  that arrives before its wait loop first checks for a stop. Such a signal used
+  to be recorded only for the later daemon startup, so the standby kept running
+  until something killed it (Refs #13062).
+- A binary Pascal-family file (`.pas`, `.dpr`, `.dpk`, `.inc`, `.dfm`) or a
+  UTF-16 one with no byte-order mark is no longer decoded as Windows-1252 and
+  indexed as garbage text. A file where more than one byte in eight is NUL now
+  yields no chunks, for every Pascal extension; a source with a stray NUL
+  still keeps its text (Refs #13095).
+- `search.index.create` no longer hangs on a root whose git probe stalls, such as a folder under `~/Library/CloudStorage`. The repo-identity probe and `head_sha` give up after 5 s, kill and reap git, log a warning naming the root, and the index registers without a remote identity ([#13137](https://github.com/bobmatnyc/trusty-tools/issues/13137))
+- `index` now prints the skipped cloud-only file count when its output is not a terminal (piped, redirected or run from a script). Before, the note was drawn only above the progress bars, which are hidden then ([#13137](https://github.com/bobmatnyc/trusty-tools/issues/13137))
+- `index add --allow-sensitive-path` now admits a folder on any part of the
+  sensitive-path denylist, such as a cloud-storage folder under `~/Library`,
+  a credential-style folder name or a top-level home folder. The approval is
+  stored on the allowlist entry (`allow_sensitive_path`, plus the
+  `sensitive_classes` it overrode) and survives a daemon restart. It applies
+  to that exact folder only: folders inside it, worktrees under it,
+  project-registry roots and the request-body `allow_sensitive_path` flag do
+  not gain it. Without the approval the CLI refusal names
+  `--allow-sensitive-path`; a daemon (MCP) refusal names it for home and
+  temporary folders only, and for a credential-style or `.env` path says the
+  user can approve it from their own terminal. A credential-style folder name prints a warning
+  that its search results can leave the machine through the model provider.
+  `index list --json` shows both fields.
+- Cloud-only files (not downloaded, `SF_DATALESS` on macOS) are skipped
+  without being opened or read. `index` prints how many were skipped, and
+  `index_status` reports `skipped_cloud_only_total`. An indexed file that
+  becomes cloud-only keeps its chunks until it is downloaded again.
+- A reindex walk that stalls now fails after `TRUSTY_WALK_DEADLINE_SECS`
+  (default 1800, `0` disables) instead of holding its reindex slot forever,
+  and a plain-text read gives up after 30 seconds. While a timed-out walk is
+  still stuck, a new reindex of that index is refused with that reason, and
+  at most 32 file reads (stuck ones included) run at once.
+- `AllowlistEntry` gained the public fields `allow_sensitive_path` and
+  `sensitive_classes`. A downstream struct literal of `AllowlistEntry` no
+  longer compiles; add `..Default::default()` to it.
+- A residency park now closes the index's redb corpus before it reports
+  success. It takes the store out of the indexer and waits up to 3 s for the
+  last reference to drop; if a holder keeps it longer, the park rolls back and
+  the index stays resident. Before, a park after a staged-swap force reindex
+  could leave `index.redb` open, so every reload failed with
+  `DatabaseAlreadyOpen` and queries answered `503 index_loading` until a
+  restart (Refs #13216).
+- A finished on-demand restore now counts as activity, so the next residency
+  sweep no longer parks a large index before its first query. The idle clock
+  used to start when the indexer was built, before a corpus open that can run
+  for minutes (Refs #13265).
+- `POST /indexes` on an id that is parked cold at the same root answers
+  `200 {created: false, reason: "already exists", parked: true}` and opens no
+  second indexer. It used to race the lazy load for the redb file and answer
+  `503 index_corpus_unavailable`. A request that also carries `roots`,
+  `colocated: false`, a size cap or `extra_extensions` is refused with the
+  retryable `503 index_not_resident` instead, so the option is checked once
+  the index loads rather than dropped. A restore in flight with no cold entry
+  answers the retryable `503 index_loading`. A failed cold entry, or one at
+  another root, keeps the re-create path (Refs #13265).
+- When a lazy load is in flight, the `503 index_corpus_unavailable` message on
+  create names it as the holder instead of an embed pass or a delete
+  (Refs #13265).
+- `trusty-search status <index>` (and `index-status`, including the `--watch`
+  line) prints semantic coverage from `semantic_coverage.vectors_present`
+  over the chunk count. After a daemon restart a fully embedded index read
+  `0/23,589 chunks  (0%)` because the line used the per-boot embed count; it
+  now reads `23,589/23,589 chunks  (100%)  (0 embedded since start)`
+  (Refs #13283).
+- The first query on a cold-parked index whose restore outlasts the query
+  deadline now answers the retryable `503 index_loading` with
+  `retry_after_secs`, not `408 query_timeout`. The lazy-load wait inside a
+  query now ends one second before the query deadline. The restore keeps
+  running detached and registers the index, so a later query is served. The
+  wait used to follow only `TRUSTY_INDEX_COLD_RELOAD_TIMEOUT_SECS`, so a
+  restore bound above the deadline (the host's
+  `TRUSTY_WARMBOOT_INDEX_TIMEOUT_SECS=60`) let the deadline fire first at
+  stage=resolve. The corpus open now logs `corpus: opened <path> in <ms> ms`
+  beside the existing `corpus: opening` line (Refs #13387).
+- A query on a cold-parked index that queues behind a write already loading
+  it now answers the retryable `503 index_loading` before the query deadline,
+  not `408 query_timeout`. Inside a query, the wait for the per-index loading
+  gate now counts against the same lazy-load wait as the restore. Writes and
+  reloads still wait for the gate as before. Adds
+  `get_or_load_index_with_gate_wait` and `GateWait` (Refs #13392).
+- A semantic query refused with `503 vector_unavailable` now answers
+  `retryable: false` when the reason is `no_vector_store` or
+  `no_query_vector`. Both are configuration states, so a caller that retried
+  on `retryable` looped forever on a BM25-only index. `no_vectors`, which an
+  embed pass fills, stays `retryable: true` (#13424).
+- A semantic query pinned to a `lexical_only` index now answers
+  `503 vector_unavailable` with `reason: skipped_by_config` and
+  `retryable: false`. It answered `stage_not_ready` and `retryable: true`, so a
+  caller that retried never ended. The message says to register the index again
+  without `lexical_only`. `meta.vector_disabled_by_config` of an unpinned search
+  and the `search_semantic` refusal (MCP and `trusty-search semantic`) follow
+  the same rule. The `skip_vector` message now names the config field that
+  exists, `{"vector": true}`, and a query that arrives while vectors are being
+  turned on stays retryable (#13424).
+- A clean exit of the embedder sidecar (for example a SIGTERM to the python child) no longer leaves embedding unhealthy: the supervisor restarts it, and repeated clean exits exhaust `TRUSTY_EMBEDDERD_MAX_RESTARTS` and trigger the ort fallback and python re-arm, as crashes do (#13576).
+- On macOS the file watcher no longer asks the operating system for events
+  under directories that are never indexed. For each index root it now
+  watches the root's top-level directories one by one and skips `.claude`,
+  `.git`, `.trusty-search`, `.worktrees`, `.venv`, `__pycache__`,
+  `node_modules` and `target`; the root level itself is polled every 2 s. This
+  stops fseventsd from carrying events for agent worktrees, build output and
+  dependency trees. A new top-level directory is picked up by the poll, and a
+  reconcile covers the moment its watch is added. Changes to files directly in
+  the root now arrive up to 2 s late. On Linux and every other platform the
+  watcher keeps one recursive watch on the root, as before (Refs #13721).
+- On macOS, when a root's watch starts, one reconcile of the root now runs, so
+  an edit made while its top-level directories were being watched is indexed.
+  A top-level directory that is deleted and recreated is watched again, and
+  one that cannot be watched is logged as a warning, still reconciled, and
+  retried later (Refs #13721).
+- A dropped-event rescan no longer writes to a write-quarantined index. A
+  queue-overflow rescan could fill such an index's in-memory chunks, which
+  search and status then reported; it is now refused and counted like a
+  per-file watcher save, and no retry is scheduled (Refs #13721).
+- On macOS a save under an index rooted inside `.claude/worktrees/<id>` is
+  indexed again: the watcher judged excluded directory names against the
+  whole path, so the root's own `.claude` segment dropped every save. On macOS
+  watcher events under a nested `.worktrees/` directory are now dropped; what
+  a full reindex admits is unchanged. Linux and every other platform keep the
+  watcher's skip-directory handling unchanged (Refs #13721).
+- On macOS the watcher drops events under excluded directories nested at any
+  depth inside a watched root (`a/node_modules/`, `scripts/__pycache__/`,
+  `pkg/sub/target/`, and the other directory names a full reindex skips) as
+  soon as the operating system reports them, before the 500 ms debounce, so
+  they queue no index work. These directories still sit inside a watched
+  top-level directory, so the operating system still reports them (Refs
+  #13721).
+- On macOS, under the Architect's project root only, the watcher also drops,
+  before the debounce, everything under `local/cache/`, files in
+  `local/meta/` whose name starts with `sched.alive`, and files in `inbox/`
+  whose name starts with `statusline-usage.json` (temp and rename siblings
+  included). The Architect's root is the one whose `.trusty-mpm.toml` sets
+  `profile = "supervisor"`. Any other root keeps live updates for these
+  paths. Under the Architect's root, files in `local/cache/` get no live
+  updates; a full reindex still covers them. The paths are judged relative to
+  each index root, so `local/cache2/` is kept, and a root configured at or
+  below one of these paths keeps its own events (Refs #13721).
+- On macOS a root that sits inside a directory another index already watches
+  no longer opens its own operating-system watches; it is fed from the
+  enclosing root's event stream. A root watched before its enclosing root
+  keeps its own watches until it restarts (Refs #13721).
+- A forced reindex whose walk finds zero files no longer replaces a populated index with an empty one, and an incremental reindex that finds zero files no longer prunes every file when the primary root is absent or unreadable, or when the walk met entries it could not read. The run now fails, `last_walk_error` says nothing was replaced, and the old index stays searchable. To empty an index on purpose, run `trusty-search index remove` and register it again ([#13768](https://github.com/bobmatnyc/trusty-tools/issues/13768))
+- An embedder init that outlasts the startup deadline (`TRUSTY_EMBEDDER_INIT_TIMEOUT_SECS`, 60 s by default), such as a first python venv bootstrap, now installs the embedder when it finishes, with no daemon restart. Until then `/health` reports the embedder as `initializing` and `POST /indexes` answers the retryable "embedder initializing" 503; only an init that fails reports `error` and the init-failure answer ([#13800](https://github.com/bobmatnyc/trusty-tools/issues/13800))
+- A reindex no longer removes the stored chunks of files it could not see. An incremental reindex removes a file only when its deletion is proven or the index's settings exclude it; files under a folder that cannot be read or listed, an absent index root, a link that does not resolve or an index root with no entry are kept, `last_walk_error` says why, and `last_indexed_at` is not stamped. To empty an index whose root is empty, remove it and register it again. A forced reindex that would lose such files is refused and names the location. Files whose content is only in the cloud are the exception: a forced reindex leaves them out and names each one in the log and in `last_walk_error`; download them, then reindex. Refusing would switch vector search off after every model change until every placeholder is downloaded. A volume lost during a forced reindex can still replace the index with a partial one; a new reindex restores it. A run that cannot list the stored files is no longer stamped as current (#13873)
+- A search whose `path_prefix` names one Markdown, TOML, YAML or XML file again returns that file's named chunks (headings, tables, top-level keys, elements). The path filter took their ids for outdated ones on every index past the chunk-id migration. No reindex is needed. Removing such a file also deletes vectors it left orphaned ([#14263](https://github.com/bobmatnyc/trusty-tools/issues/14263))
+- The rescan that follows a dropped watcher event stores a file's content hash
+  only after a vector snapshot that holds the file's new vectors is on disk. A
+  kill, or a snapshot save that fails or is refused, costs one more embed of
+  those files and never leaves an old vector behind a matching hash. The
+  snapshot is written every 16,384 chunks or 120 seconds of a pass
+  (`TRUSTY_EMBED_CHECKPOINT_CHUNKS`, `TRUSTY_EMBED_CHECKPOINT_SECS`) and at its
+  end. A file whose chunks exceed the index's chunk cap never gets a hash, so
+  each rescan indexes it again (Refs #14269).
+- A rescan no longer adds hashes to the cache of a reindex that is running or
+  resumed, and a watcher delete holds the file's write lock (Refs #14269).
+- A daemon restart no longer embeds unchanged files again. The rescan that
+  follows a dropped watcher event now stores each file's content hash in the
+  corpus, after the file's chunks are committed and only when the corpus holds
+  exactly those chunks. Files edited while the daemon was down are still
+  indexed again. The first restart after this upgrade re-indexes the files that
+  have no stored hash yet (Refs #14269).
+- A file deleted while the watcher runs also loses its stored content hash, so
+  the same content restored later is indexed again (Refs #14269).
+- The rescan that follows a dropped watcher event no longer embeds the files of
+  an index whose vector lane is off (`skip_vector`). Keyword search and symbols
+  are updated as before. A vector left from the time the lane was on is removed
+  when its file is indexed again (Refs #14269).
+- A file deleted while the daemon was down leaves the index after the restart.
+  A watcher start on an index that already holds files now runs one rescan;
+  while a reindex runs, the rescan waits for it. On macOS the watcher of a root
+  with a top-level folder sends its own start rescan whatever the index holds,
+  and the first reindex may wait for it. The rescan removes each stored file
+  that is proven deleted: its chunks, vectors, content hash, entities and graph
+  nodes. A delete seen while the daemon runs also removes a file this process
+  had not tracked yet, and a delete that fails is tried again by a rescan
+  (Refs #14284).
+- The rescan and the watcher no longer remove files when an index root is
+  absent or empty, when a folder cannot be read, or when a stat fails for any
+  reason that does not prove the file gone. The files are kept and the rescan
+  is retried, with one retry timer per index and at most 5 minutes between
+  tries (Refs #14284).
+- Behaviour change: content pushed through `index_file` for a path with no file
+  on disk is removed at the next rescan, and the index generation is raised. A
+  rescan runs after a restart, after an idle index wakes, after the system
+  loses file events, and on macOS after a top-level folder is added, removed or
+  renamed. This affects outside clients that push content without a file, on an
+  index with a file watcher. A reindex already removed such content
+  (Refs #14284).
+- Known limit: a volume that is mounted inside a healthy index root and is not
+  mounted when a rescan runs looks like a deleted folder, so its files leave
+  the index. They are indexed again by the first rescan after it is mounted,
+  which costs a full index of those files (Refs #14284).
+- Known limit: files deleted while the index could not be opened stay until the
+  next full rescan, reindex or restart (Refs #14284).
+- A removed file's entity rows leave the corpus in the same transaction as its
+  chunks and hash, so a kill during the removal cannot leave them behind
+  (Refs #14284).
+- A search that ran while a file's entries were being replaced or removed
+  could miss that file, or answer with nothing. It now waits and repeats, for
+  up to 1 second and 3 repeats. If files are still being replaced then, the
+  answer says so in `meta.dropped.index_changing`; the all-index search uses a
+  top-level `index_changing`. `grep`, `search_similar`, typeahead and the UI
+  chat neither wait nor report this. A failed or cancelled commit still leaves
+  the file missing until the retry (Refs #14411).
+- Known cost: searches are slower during a large rescan. While 1,024 files were rescanned, the median search time rose from 8-9 ms to 127-182 ms, the 95th percentile from 0.23-0.37 s to 1.6-2.4 s, and the slowest search from 1.4 to 2.4 seconds. 28 of 66 answers carried the mark above. Searches while no rescan runs are as fast as before (three runs per side, release build, index of 165,000 chunks, test embedder, one search at a time) (Refs #14411).
+- A save seen by the watcher no longer removes the file's entries before the
+  new ones are embedded, so a search finds the old ones until then, and a failed
+  embedding keeps them. An entry that the symbol graph still names but a save has
+  replaced no longer takes the place of a search result. The symbol graph
+  follows a save 2 to 3 seconds after the last write, or within about 60 seconds
+  while writes go on (Refs #14411).
+- A save that could not be written to the index is now retried by a rescan,
+  except when the chunk cap refused it. Known limits (Refs #14411):
+  - If only the write of the new entries to the on-disk store fails, the failure
+    is logged and no rescan follows. A search then no longer returns the file,
+    until the file changes again or the index is rebuilt with a forced reindex.
+    The reply has no warning; its JSON only counts the missing entries, in
+    `meta.dropped.unresolved_corpus`. Not new in 1.2.4.
+  - A file that can never be embedded is retried without end: after 5 seconds,
+    then at growing intervals of up to 5 minutes. Each retry walks the whole
+    tree.
+  - A rescan writes changed files in batches of up to 256. A batch that fails
+    ends that rescan: its other files, the later batches and the removal of
+    deleted files wait for a retry that gets past it.
+- The text output of `search`, `query`, `lexical`, `semantic` and `kg` now ends
+  with a warning line when files are being re-indexed and the results may be
+  incomplete. Before, only the JSON output said so (Refs #14411).
+
+### Changed
+
+- Semantic search (`search_semantic`, `trusty-search semantic`, `stage: "semantic"`) is now vector-only: results are ranked by vector similarity alone, each hit's `score` is that similarity and its `match_reason` is `vector`. The BM25 and grep lanes, RRF fusion, entity exact-match injection, the MMR pass and the score multipliers no longer run for it, and the #7675 exact-literal floor no longer applies to it. Hybrid `search` and every other stage are unchanged ([#13406](https://github.com/bobmatnyc/trusty-tools/issues/13406))
+- Semantic hits no longer take the archive or docs score multipliers: `exclude_archived` still filters archived chunks out, but an archived chunk that stays on the page keeps its raw similarity and carries no `archive_reason` ([#13406](https://github.com/bobmatnyc/trusty-tools/issues/13406))
+- `lexical_limit` and `ripgrep_fallback` no longer change semantic results, because the semantic stage runs no lexical lane ([#13406](https://github.com/bobmatnyc/trusty-tools/issues/13406))
+- A semantic search on an index whose vector lane is blocked by an embedder mismatch (#10664) now fails with `503 vector_lane_blocked`, the refusal `search_similar` already returns, on HTTP, the socket, MCP `search_semantic` and `trusty-search semantic`, instead of answering from the text lanes. Unpinned search still answers from the text lanes ([#13406](https://github.com/bobmatnyc/trusty-tools/issues/13406))
+- A semantic search whose vector lane cannot run now fails with `503 vector_unavailable` instead of an empty `200`. `reason` is `no_vector_store` (no vector store is wired), `no_query_vector` (no embedder is wired, so the query has no vector) or `no_vectors` (the index holds chunks but none has a vector); `retryable` is `true`. A semantic search whose lane ran and matched nothing still answers an empty `200`. In the all-index fan-out such an index is skipped and counted as errored ([#13406](https://github.com/bobmatnyc/trusty-tools/issues/13406))
+- Blended typeahead runs the hybrid stage without KG expansion, so its results and `source` tags match what it returned before semantic search became vector-only. One change: when the query embed fails, blended typeahead now returns text-lane rows within the query-embed deadline instead of a `500` ([#13406](https://github.com/bobmatnyc/trusty-tools/issues/13406))
+
+### Security
+
+- MCP tool `document_read` serves only files the session's pinned index holds. A file under an index root that the index leaves out (gitignored or glob-excluded, such as an ignored env file or `.git/config`) is now refused before the reader starts, and a failed membership lookup refuses the read (#13630).
+
+### Documentation
+
+- The M005 migration doc comments no longer name an index after the owner (#13223).
+- Known limit, not new in 1.2.4: combined search often leaves the file that
+  contains a rare word out of its first ten results when that single word is the
+  whole query. Keyword search finds it. On a 330,000-chunk index, combined search
+  missed 47 of 71 such words in 1.2.2 and 46 in 1.2.4 in the first minutes after
+  the start. After the graph rebuild it missed 44 and 40, so most misses stay.
+  The rebuild took 207 seconds in 1.2.2 and 417 seconds in 1.2.4. Limits of the
+  measurement: one index, one run per version, only single words that keyword
+  search found in its first ten results; 1.2.3 was not measured (Refs #14417).
+
 ## [1.2.2] — 2026-12-07
 
 ### Breaking
@@ -832,7 +1176,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   instead of leaving the session UNPINNED, and the startup line names it
   (#6864).
 - **Cold-parking an index no longer drops its unpersisted vector writes.** `cold_park_index` detached the handle and dropped the last reference to it without calling `save()`, so a heap-resident HNSW store holding writes the incremental persister had not yet checkpointed lost them; the next query rebuilt from the stale on-disk snapshot with the index reporting healthy. The park now saves the store first, through the same `save_vector_store` path the shutdown flush takes, and refuses to park when that save fails — the next sweep retries. `indexes.toml`, `roots.toml`, and the redb corpus are still untouched; the one durable write is to the index's own snapshot. This was rare while `TRUSTY_MAX_RESIDENT_INDEXES` shipped off by default and is the ordinary path now that #6821 turns it on ([#6870](https://github.com/bobmatnyc/trusty-tools/issues/6870))
-- M005 re-reads each file through `core::extract::read_content`, the same seam the ingest and watch paths use, so `.docx`, `.pdf` and spreadsheet files are extracted rather than read as raw UTF-8. Reading them as text produced no chunks, and the orphan sweep then dropped every vector they had — matsuoka-com fell from 64,517 chunks to 3,526 on its first query after upgrading (#6910).
+- M005 re-reads each file through `core::extract::read_content`, the same seam the ingest and watch paths use, so `.docx`, `.pdf` and spreadsheet files are extracted rather than read as raw UTF-8. Reading them as text produced no chunks, and the orphan sweep then dropped every vector they had — one website index fell from 64,517 chunks to 3,526 on its first query after upgrading (#6910).
 - A file that is still on disk but yields no chunks keeps its vectors instead of being swept as an orphan. That covers both an extraction error and an extraction that succeeds with no usable text — `extract::pdf` returns `Ok` with empty text for a scanned/image-only PDF, which reached the sweep by a different route and dropped the same vectors. Removal now needs affirmative evidence that the file is gone from disk; an existence probe that errors keeps the vectors (#6910).
 - M005 reads each 64-file batch concurrently, as the reindex batch reader does. Sequential extraction cost the sum of the batch's files, so a pathological batch could hold the pass for ~32 minutes at the 30s per-file extraction timeout before reaching the next cancel checkpoint — long past the 30s an index delete waits for the pass to quiesce (#6910).
 - `trusty-search index -n <name>` on a root carrying a `trusty-search.yaml` manifest no longer discards `-n` (#6920). A `-n` that names no declared index is now refused, with an error naming the manifest path, every declared index name, the conflicting value, and the two ways forward. It used to be dropped with only an informational line, so `index --force -n internal-monolith <root>` reindexed the manifest's `backend` instead and tore that index's HNSW snapshot during the #6910 recovery. A `-n` that matches one declared name now indexes only that index; it previously ran every declared index. Omitting `-n` still fans out over every declared index, and a root without a manifest is unchanged.
