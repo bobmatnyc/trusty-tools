@@ -633,7 +633,7 @@ impl CodeIndexer {
                 .await?;
         }
         // #13905: a file with no chunks now has nothing left to save.
-        self.track_unsaved([file_path], false);
+        self.clear_unsaved([file_path]);
         // #9230: stamp only a write that is reported as a success and landed.
         if durable {
             self.record_incremental_commit(file_path).await;
