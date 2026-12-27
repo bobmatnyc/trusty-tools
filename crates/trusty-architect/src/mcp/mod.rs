@@ -32,6 +32,8 @@ mod verify;
 pub use verify::default_verifier;
 
 #[cfg(test)]
+mod codex_tests;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod verify_tests;
