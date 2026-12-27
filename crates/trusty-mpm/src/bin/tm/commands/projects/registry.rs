@@ -136,6 +136,10 @@ pub(crate) async fn register(client: &DaemonClient, input: RegisterInput) -> any
     for line in register_report_lines(&registered.project, registered.inactive_reason.as_deref()) {
         println!("{line}");
     }
+    // #14185: registered, but its search index was refused or not confirmed.
+    if let Some(error) = &registered.search_index_error {
+        eprintln!("tm: warning: {error}");
+    }
     // #7166 review follow-up: a successful upsert that REPLACES a previously
     // pinned account is a fact worth a visible trail, not just a failure warning.
     if let Some(line) = account_change_log_line(

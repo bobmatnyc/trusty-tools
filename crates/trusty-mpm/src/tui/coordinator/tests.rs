@@ -1560,6 +1560,7 @@ fn render_result_renders_lifecycle() {
         state: "Stopped".to_string(),
         action: "stopped".to_string(),
         workspace_removed: None,
+        search_index_warning: None,
     });
     let text = line_text(&lines[0]);
     assert!(text.starts_with('✓'), "{text}");
