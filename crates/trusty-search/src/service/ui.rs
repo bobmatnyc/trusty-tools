@@ -284,7 +284,7 @@ async fn search_for_context(
         lexical_limit: None,
     };
     let indexer = handle.indexer.read().await;
-    let found = indexer.search_with_outcome(&q).await;
+    let found = indexer.search_once(&q, None).await;
     let found = found.map_err(|e| e.to_string())?;
     let results = found.results;
     let mut out = String::new();

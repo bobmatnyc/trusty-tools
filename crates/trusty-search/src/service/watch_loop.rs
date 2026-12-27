@@ -1,7 +1,7 @@
 //! Glue between [`crate::service::watcher::FileWatcher`] and `CodeIndexer`.
 //!
 //! Why: The watcher emits raw filesystem events; the indexer wants
-//! `index_file` / `remove_chunk_ids_committed` calls. This module bridges them and
+//! `index_file` / `purge_file_committed` calls. This module bridges them and
 //! maintains an [`IndexedFiles`] side-map so that file deletions can locate
 //! the chunk IDs that need to come out of the HNSW + corpus.
 //!
@@ -465,9 +465,9 @@ pub fn watcher_relative_path(canonical_root: &Path, raw_root: &Path, event_path:
     event_path.to_string_lossy().into_owned()
 }
 
-/// Re-chunk the file and merge it into the indexer. Stale chunks from a
-/// previous version of the same file are removed first so we don't accumulate
-/// dead entries on edit.
+/// Re-chunk the file and merge it into the indexer. Chunks of the previous
+/// version stay until the new ones are embedded, then leave with the commit
+/// (#14411).
 ///
 /// Every chunk this function leaves in the corpus is recorded in
 /// `indexed_files`, including on the `index_file` error path — see the comment
@@ -476,8 +476,10 @@ pub fn watcher_relative_path(canonical_root: &Path, raw_root: &Path, event_path:
 ///
 /// Test: `partial_commit_at_cap_then_delete_leaves_no_orphan_chunks` and
 /// `partial_commit_at_cap_then_edit_replaces_the_landed_chunk` in
-/// `tests/watcher_chunk_cap_orphans_100.rs`; the #9230 stale-chunk delete by
-/// `watcher_edit_delete_stamps_only_when_committed`.
+/// `tests/watcher_chunk_cap_orphans_100.rs`; the #9230 stamp by
+/// `watcher_edit_delete_stamps_only_when_committed`; #14411 by
+/// `a_search_while_a_watcher_save_embeds_finds_the_old_rows`,
+/// `a_watcher_save_whose_embedding_fails_keeps_the_old_rows`.
 ///
 /// Public so that integration test can call it directly instead of racing real
 /// OS watcher events for a state the debouncer makes hard to hit on purpose;
@@ -511,11 +513,13 @@ pub async fn handle_modified(
 /// chunks are replaced.
 /// What: the pre-#7434 body keyed by `watched.corpus_path(path)`; for the
 /// primary root that is byte-identical to `watcher_relative_path`. #13137:
-/// returns the typed read failure when the file could not be read, so the
-/// caller settles it with `index_admission::settle_read_failure` (a
-/// transient one is deferred to a rescan); `None` otherwise.
+/// returns the typed failure when the file could not be read, so the caller
+/// settles it with `index_admission::settle_read_failure` (a transient one is
+/// deferred to a rescan). #14411: a write that failed is transient too, unless
+/// the chunk cap refused it; `None` otherwise.
 /// Test: `modified_file_under_additional_root_updates_its_root_relative_chunks`,
-/// `edit_whose_read_times_out_is_deferred_to_rescan_not_dropped`.
+/// `edit_whose_read_times_out_is_deferred_to_rescan_not_dropped`,
+/// `a_watcher_save_whose_embedding_fails_arms_a_rescan`.
 #[doc(hidden)]
 pub async fn handle_modified_in_root(
     path: &Path,
@@ -608,60 +612,24 @@ pub async fn handle_modified_in_root(
     // silently breaking branch-boost (`set.contains("src/lib.rs")`) as well
     // as making the index non-portable across worktrees and CI machines.
     //
-    // Compute the relative key first so the stale-chunk removal and the
-    // subsequent record both use the same key (the relative path string).
+    // Compute the relative key first so the tracker, the write and the
+    // subsequent record all use the same key (the relative path string).
     // This also ensures a subsequent Removed event — which computes the same
     // relative key — finds the entry even when `notify` delivers a different
     // symlink form for the delete event.
     // #7434: keyed through the watch's own root (`@root<n>/…` off the primary).
     let path_str = watched.corpus_path(path);
 
-    // #3049 round 4: acquired BEFORE the stale-chunk removal below, not just
-    // before `index_file`. `remove_chunk_ids_committed` deletes from redb
-    // (fail-closed, #9212), so the removal is a durable write of its
-    // own; taking the guard after it left that loop racing a delete's
-    // `remove_dir_all`. Held to the end of the function, which covers the
-    // `index_file` write too.
+    // #3049 round 4: held to the end of the function, so no part of the
+    // durable write below races a delete's `remove_dir_all`.
     let _teardown_guard = crate::service::reindex::acquire_index_teardown_read(index_id).await;
 
-    // Drop any prior chunks for this file before re-indexing.
-    if let Some(stale_ids) = indexed_files
+    // #14411: only the tracker entry goes now. `index_file_outcome` embeds first,
+    // then replaces the stored rows, so a search or a failed embed keeps them.
+    let mut old_ids = indexed_files
         .take(&std::path::PathBuf::from(&path_str))
         .await
-    {
-        let idx = indexer.read().await;
-        // #9230: fail-closed and stamped, so an edit whose new content commits
-        // no chunks still moves `reindexed_unix`. A refused delete keeps the
-        // ids and their entry, and this edit is retried on the next event.
-        // #14269: the hash goes first, or an exit before `index_file` below
-        // leaves it over no rows and the next rescan skips the file. Under the
-        // path lock, released before `index_file` takes it.
-        let path_lock = idx.lock_path_for_write(&path_str).await;
-        let removed = match crate::service::reindex::hash::forget_file_hash(
-            index_id, &idx, &path_str,
-        )
-        .await
-        {
-            Ok(()) => idx.remove_chunk_ids_committed(&stale_ids).await,
-            Err(err) => Err(err),
-        };
-        drop(path_lock);
-        match removed {
-            Ok(true) => {
-                idx.rebuild_symbol_graph_now().await;
-                idx.record_incremental_commit(&path_str).await;
-            }
-            Ok(false) => {}
-            Err(err) => {
-                tracing::warn!(?err, file = %path_str, "watcher stale-chunk delete failed; kept for retry (#9230)");
-                drop(idx);
-                indexed_files
-                    .record(std::path::PathBuf::from(&path_str), stale_ids)
-                    .await;
-                return None;
-            }
-        }
-    }
+        .unwrap_or_default();
     let (chunks, _entities) = chunk_ast(&path_str, &content);
     let new_ids: Vec<String> = chunks.iter().map(|c| c.id.clone()).collect();
 
@@ -686,24 +654,22 @@ pub async fn handle_modified_in_root(
         // did fit. Returning without recording anything would leave those
         // committed chunks untracked: a later delete finds no `IndexedFiles`
         // entry, `handle_removed` returns early, and they stay in the corpus,
-        // BM25 and HNSW forever, with a later edit's stale-removal pass
-        // skipped the same way.
+        // BM25 and HNSW forever.
         //
         // Recorded from the corpus rather than from `new_ids` above, which is
         // what the file PARSED into, not what landed. When the two disagree
         // the corpus is the set a removal has to act on, so reading it here
-        // cannot leave a real chunk untracked. Error paths that commit nothing
-        // (the quarantine refusal, an embed failure) return an empty set and
-        // record nothing, which is also correct — the stale-removal pass above
-        // already took this file's prior entry.
-        // #10209: an unreadable corpus falls back to the parsed ids, a
-        // superset of what landed; removing an id that never landed is harmless.
+        // cannot leave a real chunk untracked. Error paths that change nothing
+        // (an embed failure, a refused delete) read the old rows back (#14411).
+        // #10209: an unreadable corpus falls back to the old and the parsed ids,
+        // a superset of what is stored; removing an id that is not is harmless.
         let landed = idx.file_chunk_ids(&path_str).await.unwrap_or_else(|e| {
             tracing::warn!(
                 ?path,
                 "landed-chunk read failed; tracking parsed ids: {e:#}"
             );
-            new_ids
+            old_ids.extend(new_ids);
+            old_ids
         });
         drop(idx);
         if !landed.is_empty() {
@@ -711,7 +677,9 @@ pub async fn handle_modified_in_root(
                 .record(std::path::PathBuf::from(&path_str), landed)
                 .await;
         }
-        return None;
+        // #14411: without a retry the old rows answer until the next save.
+        return (!err.is::<crate::core::indexer::ChunkCapRefusal>())
+            .then(|| crate::core::extract::ReadFailure::Transient(format!("{err:#}")));
     }
     drop(idx);
 

@@ -105,7 +105,7 @@ fn sha256_hex(bytes: &[u8]) -> String {
 
 /// `text` cut to at most `max` bytes at a character boundary.
 /// Test: `super::tests::read_saved_tests::a_long_saved_file_is_cut_at_a_character_boundary_with_a_marker`.
-fn cut(text: &str, max: usize) -> &str {
+pub(super) fn cut(text: &str, max: usize) -> &str {
     if text.len() <= max {
         return text;
     }

@@ -79,6 +79,11 @@ daemon (`ta ask-daemon <instance>`), which takes about 10 s; during that start
 asks reuse the running daemon and print no progress line. The daemon exits
 when idle. Each turn is appended to `~/trusty-agents/<id>/stores/ask-turns.jsonl`.
 
+The instance `architect` is reached only through the Architect chat's relay
+(#14124). `ta ask`, `/code`, the console ask route (409 `relay_only`), MCP
+`chat` and `post_decision`, and scheduled plan posts refuse it before a daemon
+starts. `ta list` still names it.
+
 Exit codes of `ta ask-daemon <instance>` (#13116): 0 when idle, when another
 daemon already serves the instance, or when the instance has a recorded stop
 (the refusal is on stderr, nothing is bound); 1 when the stop marker is
@@ -194,6 +199,11 @@ another daemon holds is retried until that daemon exits. While the Runner waits
 to retry an instance, `ta ask` can still start that instance's own daemon on
 demand, which then holds the socket until it exits idle.
 
+A reinstall of this file or of the plan runner's (`ta plan install-agent`)
+keeps the environment variables you added to it and prints their names. An
+existing file it cannot read or parse, or a symbolic link, stops the install
+and is left as it is.
+
 An instance whose serve ends within 60 s of its bind keeps backing off; only a
 serve that lasted 60 s resets the delay. A stop does not wait for an MCP start.
 launchd discards the Runner's stderr, so a startup failure or a panic is also
@@ -234,6 +244,124 @@ A pending write action (`pa-` id) is declined the same way: `ta decline
 recorded in the instance's `pending_actions.jsonl`; the write never runs,
 and a later `ta approve` of the id is refused. An action that was already
 approved cannot be declined.
+
+## Import sent mail into an assistant's OKG
+
+`ta okg import-mail <instance> --account <sign-in>` reads the sent mail of one
+Google account and writes the mails, the people they went to (`To` and `Cc`)
+and the relation `sent_to` into `<home>/okg`. It needs this table in the
+assistant's own `config.toml`:
+
+```toml
+[okg.import]
+account = "work"               # the sign-in's name; must equal --account
+mailbox = "ada@example.com"    # the address that sign-in must open
+own = ["ada@example.net"]      # the owner's other addresses; optional
+months = 12                    # the window, 1 to 600; optional
+```
+
+- Every call to Google is a read. The output is counts only.
+- The command stops before the first listing when the sign-in opens another
+  mailbox, and when another assistant already has this account or mailbox.
+- A mail from an address the table does not name is left out and counted.
+- A second run reads only new mails. A wider window adds; a narrower one
+  deletes nothing. An entry changed or removed by hand is left alone.
+- Rate limits are waited out for up to ten minutes per call. After any stop,
+  the same command goes on.
+- `--dry-run` gives the same counts and writes nothing.
+- `--takeover <file>` names a list an earlier import wrote (JSON lines with
+  `assistant`, `id`, `sha256`). Give it once per list; for an entry in more
+  than one, any listed hash counts. The entries stay as they are, and a person
+  among them changes only when a new mail names them.
+- An own address also stands for its `+tag` forms.
+- An entry whose title is only an address has `name_status: unknown` until a
+  mail names the person. A role mailbox (`info@`, `support@`) has the type
+  `Mailbox`; one with a personal name stays a `Person`.
+
+## Import Drive documents into an assistant's OKG
+
+`ta okg import-drive` reads the own documents of one Google Drive and writes one
+entry per document into `<home>/okg/documents`. The owner accepts the list of a
+dry run, and the real run reads only what stands in it:
+
+```bash
+ta okg import-drive <instance> --account <sign-in> --leave-out <list> \
+  --dry-run --list-file <file>
+ta okg import-drive <instance> --account <sign-in> --leave-out <list> \
+  --accepted <file>
+```
+
+It uses the `[okg.import]` table of the mail import; `mailbox` is the address the
+Drive must belong to.
+
+- It takes own files that changed in the last twelve months and are not in the
+  bin: Google documents, sheets and slides, PDF, text, Markdown, CSV, DOCX,
+  XLSX and PPTX. Shared drives and files of others are never listed. Every
+  call to Google is a read.
+- The leave-out list is a private file (mode 600) with one
+  `reason<TAB>folder / subfolder` per line, the path from the top of the Drive.
+  A folder covers its subfolders; the longest listed path gives the reason.
+  Without a readable list nothing is read. A listed folder that matches
+  nothing stops the import, since its files would otherwise come in.
+- A file whose folders do not lead to the top is left out and counted.
+- `--dry-run` lists and counts. It opens no file and writes nothing in the
+  tree. `--list-file <path>` writes the files by name to a private file (mode
+  600). The list of a dry run ends with a seal over its text, the assistant, the
+  account and the leave-out list; the reports of both runs show its start.
+- `--accepted <file>` takes that list. A missing or changed one, or another
+  leave-out list, stops the run before any call. New and renamed files are
+  counted and wait for the next dry run. A folder with another path than in the
+  list stops the run.
+- Right before a file is opened, its folder, owner, bin and drive are asked for
+  again; a file with another place is left out and counted. The folders are read
+  again every two minutes, and a renamed or moved one stops the run.
+- A PDF or Office file is read in a process of its own with at most 60 seconds
+  and 1 GiB of memory. One that breaks or outlasts it is counted as held and not
+  opened again until it changes. `--try-again`, given to the dry run and the
+  real run, opens it once more.
+- An entry holds the name, the sort, the link (`resource`), the date and up to
+  64 KiB of text, marked `untrusted-external`. A file over 10 MiB, one without
+  text (a scan), one with a password and a damaged one are counted, not
+  imported.
+- A second run reads only new and changed files. An entry changed or removed
+  by hand is left alone, and an entry stays when its file goes.
+- A file that fails is counted and the run goes on. A failed sign-in, a
+  lasting rate limit or ten failures in a row stop it; the same command goes
+  on from there.
+- `NOT COMPLETE` and exit 1 mean that a part of the listing could not be shown
+  to be whole, that a file failed, or that a listed folder matched nothing.
+- An entry whose file is left out now stays. Both runs count it (`left out, but
+  an entry stands`), and the list marks it `left-out-entry-stands`.
+  `ta okg import-drive <instance> --account <sign-in> --leave-out <list>
+  --remove-left-out <file>` removes exactly the marked entries of a dry run's
+  list, with an undo list of its own.
+- Each run that writes prints the name of its undo list before its first change.
+  `ta okg import-drive <instance> --account <sign-in> --undo <name>` puts back
+  what that run wrote, except entries changed since.
+
+## Read an assistant's OKG
+
+`ta okg types|list|suggest|search|neighbours|show <instance> …` reads one
+assistant's knowledge tree (`<home>/okg`) and writes nothing. `--json` prints
+the versioned answer, `--limit` and `--cursor` page it, and each answer counts
+the files it left out. Top-level folders starting with `_` or `.` hold ingest
+state, are not part of the tree and are not counted.
+
+`show <instance> <id>` prints one whole entry: its properties, text, sources
+and relations. A text over 64 KiB is marked as cut; `--cursor` asks for the next
+piece. A property is cut at 16 KiB, and those past 64 KiB in all are left out;
+`properties_total` counts them all.
+
+No reply is over 1 MiB. A page may hold fewer items than `--limit` and then
+leads on with its cursor. An entry shows at most 10 sources and an ambiguous
+link at most 10 candidates, with `sources_total` and `candidates_total`. A
+title, type, label, link, source field or search hit is cut at 2,000 bytes and
+then ends in `…`.
+
+A refused request exits 2, a failed read 1. With `--json` both also print
+`{"version", "error": {"kind", "message"}}`. The kinds are `not_found`,
+`ambiguous` (the text is no id and several entries have it as a name),
+`changed` (the cursor does not fit any more), `invalid_input` and `unreadable`.
 
 ## Where it keeps data
 

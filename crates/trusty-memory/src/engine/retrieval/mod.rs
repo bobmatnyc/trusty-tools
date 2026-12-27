@@ -28,6 +28,7 @@ mod alias_repair;
 mod embed_repair;
 mod embed_store;
 mod embedder;
+mod exact;
 mod handle;
 // #12271: embedder-identity check and the full rebuild it schedules.
 mod identity_rebuild;
@@ -45,6 +46,7 @@ mod refill;
 mod relevance;
 // ADR-0027 T9: room/wing recall scoping, shared by L2 and the list paths.
 mod scope;
+mod superseded_edges;
 // ADR-0028 D3/D4/D5 (#4886): Tier C admission and atomic retire-on-write.
 mod tier_c;
 // #9390: a slot's re-verify command, stored as a `verify_with` KG triple.
@@ -103,6 +105,8 @@ mod write_pipeline_tests;
 // docs/reference/trusty-memory-engine-api-audit.tsv.
 
 // Shared embedder
+#[cfg(feature = "server")]
+pub(crate) use embedder::shared_embedder_if_loaded;
 #[cfg(any(test, feature = "embedder-test-support"))]
 pub use embedder::{seed_shared_embedder_with, seed_shared_embedder_with_mock};
 pub use embedder::{shared_embedder, shared_embedder_initialized};
@@ -116,6 +120,20 @@ pub use types::{ForgetOutcome, RecallResult, RememberOptions};
 
 // Palace handle
 pub use handle::PalaceHandle;
+// #14232: exact lookup of numbers and names, off by default.
+pub use exact::{
+    CheckedPalaces, CheckedRecall, EXACT_LOOKUP_ENV, ExactMatch, LiteralCount, MatchedIn,
+    PalaceTextSearch, RecallHit, RecallRequest, TextIndexReport, TextIndexState, TextSearchReason,
+    TextSearchReport, TextSearchState, exact_literals, exact_lookup_configured, recall_with_report,
+    recall_with_report_across_palaces,
+};
+#[cfg(feature = "server")]
+pub(crate) use exact::{
+    ExactContext, ExactPalaces, SurfaceQuery, locate, recall_window, recall_window_cold,
+    recall_window_pooled, recall_windows_across, recount_shown,
+};
+#[cfg(feature = "server")]
+pub(crate) use superseded_edges::resolved_edges;
 
 // #4906: vector-coverage health and the repair backfill. `RetryPolicy` is
 // public because it is a field of `VectorBackfillOptions`.
@@ -166,7 +184,7 @@ pub(crate) use tier_c::{TierCAdmission, admit_tier_c};
 
 // Layer functions
 #[cfg(feature = "server")]
-pub(crate) use layers::{dedup_extend, recall_deep_scoped, recall_scoped};
+pub(crate) use layers::dedup_extend;
 #[cfg(any(test, feature = "server"))]
 pub(crate) use layers::{expand_query, recall_across_palaces_reporting};
 // #12757: gated like its only caller, `tools::recall_rulings`.

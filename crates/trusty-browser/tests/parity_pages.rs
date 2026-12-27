@@ -8,6 +8,10 @@
 //! clock and the page clocks are the same fixed seams the capture installed.
 
 mod common;
+#[path = "parity_pages/headers.rs"]
+mod headers;
+#[path = "common/secrets.rs"]
+mod secrets;
 
 use std::collections::HashMap;
 use std::fs;
@@ -805,6 +809,54 @@ async fn a_debugger_busy_click_names_the_holder_and_keeps_the_lease() {
         None,
         "a free-text holder stays out of the log"
     );
+    broker.close().await;
+}
+
+/// #12440: a read of a hidden tab that forced no frame is never answered ok.
+/// The worker's `NotPainted` reaches the agent with its `reason` and `next`
+/// and keeps the lease, so the next read reaches the worker; an older
+/// extension's ok read carrying an `unpainted` note is refused the same way,
+/// and its text never reaches the agent.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_unpainted_read_is_refused_not_painted_and_keeps_the_lease() {
+    let dir = state_dir();
+    let state = dir.path();
+    let broker = Broker::start(options(state, Arc::new(At(5000.0)))).expect("start");
+    let mut conns = replay(state, Some("select-reply")).await;
+    let mut a = conns.remove("a").expect("a");
+    let mut worker = conns.remove("worker").expect("worker");
+    let read = format!(r#"{{"op":"page_read","lease":"{A_LEASE}","include_text":true}}"#);
+    let next = "Call page_read again; the frame may land on a later read. If it still refuses, bring the tab to the front with browser_switch, then read";
+    send_json(&mut a, &read).await;
+    refuse_next(
+        &mut worker,
+        "NotPainted",
+        r#","tab":7,"reason":"timed_out""#,
+    )
+    .await;
+    assert_eq!(
+        wire(&recv_json(&mut a).await),
+        format!(
+            r#"{{"ok":false,"error":"NotPainted","tab":7,"reason":"timed_out","next":"{next}"}}"#
+        )
+    );
+    assert_eq!(
+        last_audit(state).get("outcome"),
+        Some(&Json::from("NotPainted"))
+    );
+    send_json(&mut a, &read).await;
+    let fallback = r#"{"document":"d1","origin":"https://example.test","url":"https://example.test/","title":"t","text":"Loading…","elements":[],"truncated":false,"unpainted":"debugger_busy"}"#;
+    answer(&mut worker, fallback).await;
+    let reply = wire(&recv_json(&mut a).await);
+    assert_eq!(
+        reply,
+        format!(r#"{{"ok":false,"error":"NotPainted","reason":"debugger_busy","next":"{next}"}}"#)
+    );
+    send_json(&mut a, &read).await;
+    answer(&mut worker, READ7).await;
+    let ok = recv_json(&mut a).await;
+    assert_eq!(ok.get("ok"), Some(&Json::Bool(true)), "{}", wire(&ok));
+    assert_eq!(ok.get("unpainted"), None);
     broker.close().await;
 }
 
@@ -2004,6 +2056,69 @@ async fn a_capture_maps_clicks_and_goes_stale() {
     broker.close().await;
 }
 
+/// #12777: a screenshot refused as too large reaches the agent of the MCP
+/// server with the captured size and the limit. A size that is not a positive
+/// integer is dropped, so is any other field the worker adds, and no other
+/// refusal carries the two sizes. The lease holds throughout.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_capture_too_large_refusal_tells_the_agent_the_size_and_the_limit() {
+    use trusty_browser::mcp_session::CodeSession;
+    use trusty_browser::mcp_tools::{Mode, Server};
+    let both = r#","captured_base64_chars":700004,"limit_base64_chars":700000"#;
+    let mut cases = vec![
+        (
+            "CaptureTooLarge",
+            r#","limit_base64_chars":700000,"stray":1,"data":"iVBO","url":"https://a.test/x","captured_base64_chars":700004"#
+                .to_owned(),
+            both,
+        ),
+        ("CaptureTooLarge", String::new(), ""),
+        ("DebuggerBusy", both.to_owned(), ""),
+    ];
+    for bad in [
+        r#""700004""#,
+        "-1",
+        "0",
+        "1.5",
+        "true",
+        "null",
+        "[1]",
+        r#"{"n":1}"#,
+    ] {
+        let fields = format!(r#","captured_base64_chars":{bad},"limit_base64_chars":{bad}"#);
+        cases.push(("CaptureTooLarge", fields, ""));
+    }
+    let dir = state_dir();
+    let state = dir.path();
+    let broker = Broker::start(options(state, Arc::new(At(5000.0)))).expect("start");
+    let mut conns = replay(state, Some("select-reply")).await;
+    let mut worker = conns.remove("worker").expect("worker");
+    let (socket, shots) = (state.join("agent.sock"), cases.len());
+    let agent = tokio::task::spawn_blocking(move || {
+        let mode = Mode::Connect(CodeSession::new(socket), None);
+        let mut server = Server { mode };
+        let args = |text: &str| Json::parse(text.as_bytes()).expect("args");
+        server.call_tool("browser_connect", &args("{}"))?;
+        let leased = server.call_tool("browser_select", &args(r#"{"tab":8}"#))?;
+        let shoot = args(&format!(r#"{{"lease":"{}"}}"#, s(&leased, "lease")));
+        let mut shot = || server.call_tool("page_screenshot", &shoot);
+        Ok::<_, String>((0..shots).map(|_| shot()).collect::<Vec<_>>())
+    });
+    let tab = r#"{"access":true,"document":"d8","origin":"https://example.test","title":"t"}"#;
+    answer(&mut worker, tab).await;
+    for (code, fields, _) in &cases {
+        refuse_next(&mut worker, code, &format!(r#","tab":8{fields}"#)).await;
+    }
+    let replies = agent.await.expect("join").expect("connected and leased");
+    for ((code, fields, shown), reply) in cases.iter().zip(replies) {
+        let want = format!(
+            r#"Error executing tool page_screenshot: {{"ok":false,"error":"{code}","tab":8{shown}}}"#
+        );
+        assert_eq!(reply, Err(want), "{fields}");
+    }
+    broker.close().await;
+}
+
 /// #11211 review: a PNG whose aspect ratio is not its region's (the viewport
 /// resized between the metrics read and the shot) is refused `StaleCapture`
 /// and hands out no `capture_id`.
@@ -2754,6 +2869,77 @@ async fn page_replace_text_on_an_older_extension_names_the_reload() {
     assert_eq!(
         wire(&recv_json(&mut a).await),
         format!(r#"{{"ok":false,"error":"InvalidOperation","next":"{next}"}}"#)
+    );
+    broker.close().await;
+}
+
+/// #14340: the frame of one `page_type` into a date field named by `ref_`.
+fn type_date(id: &str, ref_: &str) -> String {
+    format!(
+        r#"{{"op":"page_type","lease":"{A_LEASE}","request_id":"{id}","ref":"{ref_}","text":"2026-03-15"}}"#
+    )
+}
+
+/// #14340: an `InvalidValue` keeps its `cause` and the lease and is not
+/// journaled, so a retry reaches the worker; a value reply reaches the agent with
+/// `value` (null for a secret field, then `frame` for a child frame); a value
+/// reply with another field is not a success.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn page_type_into_a_value_field_relays_its_value_and_keeps_the_lease() {
+    let dir = state_dir();
+    let state = dir.path();
+    let broker = Broker::start(options(state, Arc::new(At(5000.0)))).expect("start");
+    let mut conns = replay(state, Some("select-reply")).await;
+    let mut a = conns.remove("a").expect("a");
+    let mut worker = conns.remove("worker").expect("worker");
+    send_json(&mut a, &type_date("v1", "e1")).await;
+    let cause = r#","tab":7,"cause":"below_min""#;
+    refuse_next(&mut worker, "InvalidValue", cause).await;
+    assert_eq!(
+        wire(&recv_json(&mut a).await),
+        format!(r#"{{"ok":false,"error":"InvalidValue"{cause}}}"#)
+    );
+    let frame = r#""frame":{"id":7,"origin":"https://b.test:8443"}"#;
+    // "v1" again: the refusal was not journaled, so the retry runs.
+    for (id, ref_, result) in [
+        (
+            "v1",
+            "e1",
+            r#""document":"d","value":"2026-03-15""#.to_owned(),
+        ),
+        ("v3", "e1", r#""document":"d","value":null"#.to_owned()),
+        (
+            "v4",
+            "7:22.0",
+            format!(r#""document":"d","value":"2026-03-15",{frame}"#),
+        ),
+    ] {
+        send_json(&mut a, &type_date(id, ref_)).await;
+        answer(&mut worker, &format!("{{{result}}}")).await;
+        assert_eq!(
+            wire(&recv_json(&mut a).await),
+            format!(r#"{{"ok":true,"tab":7,{result}}}"#)
+        );
+    }
+    // #14496: a secret select answers in the same shape.
+    let select = format!(
+        r#"{{"op":"page_select","lease":"{A_LEASE}","request_id":"v5","ref":"e1","value":"04"}}"#
+    );
+    send_json(&mut a, &select).await;
+    answer(&mut worker, r#"{"document":"d","value":null}"#).await;
+    assert_eq!(
+        wire(&recv_json(&mut a).await),
+        r#"{"ok":true,"tab":7,"document":"d","value":null}"#
+    );
+    send_json(&mut a, &type_date("v2", "e1")).await;
+    answer(
+        &mut worker,
+        r#"{"document":"d","value":"x","truncated":true}"#,
+    )
+    .await;
+    assert_eq!(
+        wire(&recv_json(&mut a).await),
+        r#"{"ok":false,"error":"BrowserRefused"}"#
     );
     broker.close().await;
 }

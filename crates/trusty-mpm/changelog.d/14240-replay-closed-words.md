@@ -1,0 +1,2 @@
+Fixed
+- `tm pr queue-check --batch --replay` refuses a review state, role, check status or conclusion that GitHub does not define, and names the PR, the field and the accepted words; before, it ignored an unknown review state, so a blocked PR could enter the replayed list. The batch output marks a member that was admitted on a WARN ([#14240](https://github.com/bobmatnyc/trusty-tools/issues/14240))

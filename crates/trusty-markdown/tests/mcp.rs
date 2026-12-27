@@ -203,6 +203,36 @@ fn worker_formats_convert_inside_the_root() {
     }
 }
 
+/// #14355: both interfaces give the page's own content, byte for byte.
+#[cfg(feature = "worker-tests")]
+#[test]
+fn html_content_is_the_same_from_the_cli_and_the_server() {
+    let w = common::worker();
+    let dir = tempfile::tempdir().unwrap();
+    let root = layout(dir.path());
+    let page = root.join("page.html");
+    std::fs::write(
+        &page,
+        "<html><head><title>T</title><meta name=\"author\" content=\"Ann\">\
+         <link rel=\"canonical\" href=\"https://example.com/c\">\
+         <base href=\"https://example.com/\"></head><body><h1>H</h1>\
+         <pre>name: x\n---\ntitle\n===\n# end</pre></body></html>",
+    )
+    .unwrap();
+    let want = "# H\n\n```\nname: x\n---\ntitle\n===\n# end\n```\n";
+    let (md, is_error) = convert(&server(&root, &w), "page.html");
+    assert!(!is_error, "{md}");
+    assert_eq!(md, want, "mcp");
+    let out = Command::new(BIN)
+        .arg(&page)
+        .arg("--worker")
+        .arg(&w)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(String::from_utf8(out.stdout).unwrap(), want, "cli");
+}
+
 #[test]
 fn stdio_server_answers_over_a_pipe() {
     let dir = tempfile::tempdir().unwrap();
@@ -283,4 +313,48 @@ fn stdio_server_refuses_a_missing_root() {
         .unwrap();
     assert_eq!(output.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&output.stderr).contains("allowed root"));
+}
+
+/// #14382: over the server's option a call is an error naming the limit, and
+/// the next call converts.
+#[cfg(unix)]
+#[test]
+fn the_memory_limit_reaches_the_servers_worker_and_names_itself() {
+    let dir = tempfile::tempdir().unwrap();
+    for (name, body) in [("over.html", "limit"), ("next.html", "setting")] {
+        write(dir.path(), name, body.as_bytes());
+    }
+    let mut child = Command::new(BIN)
+        .args(["mcp", "--memory-limit-mb", "7", "--root"])
+        .arg(dir.path())
+        .arg("--worker")
+        .arg(common::stand_in())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let mut out = BufReader::new(child.stdout.take().unwrap());
+    let mut call = |path: &str| -> (String, Value) {
+        let ask = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": {"name": TOOL, "arguments": {"path": path}}});
+        writeln!(stdin, "{ask}").unwrap();
+        let mut answer = String::new();
+        out.read_line(&mut answer).unwrap();
+        let result = serde_json::from_str::<Value>(&answer).unwrap()["result"].take();
+        let text = result["content"][0]["text"].as_str().unwrap();
+        (text.to_string(), result["isError"].clone())
+    };
+    let (text, is_error) = call("over.html");
+    assert_eq!(is_error, true, "{text}");
+    assert!(
+        text.starts_with("worker_memory_limit: ") && text.contains("limit of 7 MB"),
+        "{text}"
+    );
+    let (text, is_error) = call("next.html");
+    assert_eq!(is_error, false, "{text}");
+    assert!(text.ends_with(" 7"), "{text}");
+    drop(stdin);
+    assert!(child.wait().unwrap().success());
 }

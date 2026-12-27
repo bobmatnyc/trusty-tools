@@ -37,6 +37,7 @@
 //! `a_q2_verb_through_xargs_is_denied`, `reads_and_other_writes_stay_allowed`).
 
 use super::bash_tokens::{RedirectRole, redirect_role, tokenize};
+use super::body_reading::reads_bodies;
 use super::heredoc::split_heredoc_bodies;
 use super::write_targets::{
     UnplaceableWrite, input_redirect, segment_program_targets, segment_redirect_targets,
@@ -149,14 +150,15 @@ pub(crate) fn anchor_writes(command: &str) -> Result<Vec<AnchorWrite>, Unplaceab
 /// ([`segment_anchor_writes`] leaves a placeholder there), so only the writes
 /// after it are judged with an unknown working directory (Architect ruling
 /// 12-22 04:19Z). It goes first when the order cannot be trusted
-/// ([`assigned::unseen_order`]) or no placeholder was left.
+/// ([`assigned::unseen_order`]) or no placeholder was left. #14108: the
+/// mark belongs to the reading of the command as written (`body_reading.rs`).
 /// Test: `a_write_before_unseen_code_keeps_its_verdict_13972`,
 /// `a_write_before_unseen_code_in_a_loop_is_refused_13972`.
 fn with_unseen(command: &str, writes: Vec<AnchorWrite>) -> Vec<AnchorWrite> {
     let placeholder = |write: &AnchorWrite| matches!(write, AnchorWrite::Unseen);
     let at = writes.iter().position(placeholder);
     let mut writes: Vec<AnchorWrite> = writes.into_iter().filter(|w| !placeholder(w)).collect();
-    if writes.iter().all(AnchorWrite::moves_only) {
+    if reads_bodies() || writes.iter().all(AnchorWrite::moves_only) {
         return writes;
     }
     match assigned::unseen_order(command) {
@@ -227,7 +229,7 @@ fn segment_anchor_writes(
     out.extend(writes);
     // #13972: where unseen code first runs; `with_unseen` puts the mark here.
     // The segment's own writes open before its code runs.
-    if unseen.first_in(segment) {
+    if !reads_bodies() && unseen.first_in(segment) {
         out.push(AnchorWrite::Unseen);
     }
     Ok(out)

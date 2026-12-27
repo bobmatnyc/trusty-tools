@@ -26,7 +26,7 @@ Real-time weather data for any location. No API key required.
 ## Default location
 
 When the user asks about weather without specifying a location, default to
-**Hastings-on-Hudson, NY** (Masa's home base). For travel queries, use the
+**Hastings-on-Hudson, NY** (the owner's home base). For travel queries, use the
 location implied by recent calendar events or hotel bookings — call the
 calendar/email tools first before asking the user where they are.
 

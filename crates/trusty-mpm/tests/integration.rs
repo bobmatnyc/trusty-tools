@@ -70,8 +70,14 @@ mod sandbox_daemon_9121;
 mod sandbox_home_13351;
 // #9557: a sandbox daemon reaches only its own tmux server.
 mod sandbox_tmux_9557;
+// `tm rules check`: a changed rule needs a signed approval.
+mod rule_gate_check;
+// The same command in a project that needs an exact approval of each change.
+mod rule_gate_exact;
 mod services_integration;
 mod session_control_api;
+// #14185: `tm` prints why a started session's search index is not refreshed.
+mod session_index_warning_14185;
 mod session_lifecycle;
 mod session_manager_slots;
 mod sm_e2e_smoke;
@@ -153,6 +159,9 @@ mod tm_hook_pm_guard_live_root_12224;
 // #9720: a `<<`-dense command is judged inside the hook timeout.
 mod tm_hook_pm_guard_architect_8453;
 mod tm_hook_pm_guard_heredoc_density_9720;
+// #14108: one verdict for every spelling of a command, and a local corpus count.
+mod tm_hook_command_forms_14108;
+mod tm_hook_corpus_counts_14108;
 // #13775: the payload of a Trusty Code micro-mode command through the real hook.
 mod tm_hook_pm_guard_micro_13775;
 mod tm_hook_pm_guard_operator_checkouts;
@@ -205,6 +214,8 @@ mod tm_hook_completion_evidence_10575;
 // #11431: the shadow minimal pm-guard never blocks.
 mod tm_hook_pm_guard_shadow_11431;
 mod tm_ls_state_colors;
+// #13629: `tm savings record read` priced from the session's own model.
+mod tm_savings_record_price_13629;
 // #9621: `tm secrets exec` on a fake socket, and live on a real server.
 mod tm_secrets_exec;
 mod tm_secrets_exec_live;

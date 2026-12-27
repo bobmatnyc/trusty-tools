@@ -24,6 +24,7 @@ from pathlib import Path
 
 import mock_stream
 from test_threads import ChatCase
+from test_composer_client import PHOTO_STUB
 from test_threads_client import HARNESS as BASE_HARNESS
 from test_threads_client import PAGE
 
@@ -121,16 +122,16 @@ TRANSCRIPT_STEPS = r"""
   // #12615: one live turn with a narration, a tool step, a produced file and a result.
   pendingFor = true;
   byId["attach-btn"].disabled = false;
-  await (async () => { const f = new File(["png"], "shot.png"); byId.file.files = [f]; byId.file.onchange(); })(); await tick();
+  await (async () => { const f = new File([png(40, 30)], "shot.png"); byId.file.files = [f]; byId.file.onchange(); })(); await tick(); await tick();
   byId.text.value = "make the plan"; byId.compose.onsubmit({ preventDefault() {} }); await tick();
   const es2 = sources[sources.length - 1];
-  fire(es2, "chunk", { text: "Let me look." });
-  fire(es2, "tool", { state: "running" });
-  fire(es2, "tool", { state: "done" });
-  fire(es2, "file", { name: "weekly-plan.md", size: 40, kind: "text", url: "/api/assistants/uat/threads/thr_x/files/weekly-plan.md", preview: "# Weekly plan\n- Tuesday" });
-  fire(es2, "file", { name: "board.png", size: 83, kind: "image", url: "/api/assistants/uat/threads/thr_x/files/board.png" });
-  fire(es2, "chunk", { text: "The plan is ready." });
-  fire(es2, "done", {});
+  await fire(es2, "chunk", { text: "Let me look." });
+  await fire(es2, "tool", { state: "running" });
+  await fire(es2, "tool", { state: "done" });
+  await fire(es2, "file", { name: "weekly-plan.md", size: 40, kind: "text", url: "/api/assistants/uat/threads/thr_x/files/weekly-plan.md", preview: "# Weekly plan\n- Tuesday" });
+  await fire(es2, "file", { name: "board.png", size: 83, kind: "image", url: "/api/assistants/uat/threads/thr_x/files/board.png" });
+  await fire(es2, "chunk", { text: "The plan is ready." });
+  await fire(es2, "done", {});
   await tick();
   const thread = byId.events.children.find((t) => t.dataset.assistant === "uat");
   const evs = thread.children.filter((n) => /\bev\b/.test(n.className));
@@ -142,7 +143,7 @@ TRANSCRIPT_STEPS = r"""
   const fold = find(reply, (x) => x.tagName === "details");
   out.fold = { summary: fold && fold.children[0].textContent, open: !!(fold && fold.open),
     steps: fold ? fold.children[1].children.map((li) => li.textContent) : [] };
-  out.reply_order = reply.children.map((c) => c.tagName === "details" ? "fold" : c.className);
+  out.reply_order = reply.children.filter((c) => !c.hidden).map((c) => c.tagName === "details" ? "fold" : c.className);
   out.result = find(reply, (x) => x.className === "bubble").textContent;
   out.files = all(reply, (x) => x.tagName === "a").map((a) => [a.textContent, a.href]);
   out.previews = all(reply, (x) => x.className === "fpreview").map((x) => x.textContent);
@@ -165,7 +166,9 @@ TRANSCRIPT_STEPS = r"""
 
 
 def transcript_harness() -> str:
-    h = BASE_HARNESS.replace("const calls = [];", "const calls = []; let listBody = null, threadBody = null, pendingFor = false;")
+    # #14350: the page converts an attached picture, so the sample is a PNG and the canvas is a stand-in.
+    canvas = "const plain = document.createElement; document.createElement = (tag) => tag === 'canvas' ? canvasNode(plain(tag)) : plain(tag);\n"
+    h = BASE_HARNESS.replace("const calls = [];", PHOTO_STUB + canvas + "const calls = []; let listBody = null, threadBody = null, pendingFor = false;")
     h = h.replace("""  if (url.startsWith("/api/threads")) body = { threads: [], assistants: ["uat"] };""",
                   """  if (url.startsWith("/api/threads")) body = listBody || { threads: [], assistants: ["uat"] };
   if (/\\/threads\\/thr_s$/.test(url)) body = threadBody;
@@ -192,7 +195,7 @@ class TranscriptClientTests(unittest.TestCase):
         self.assertFalse(fold["open"])
         self.assertEqual(len(fold["steps"]), 2)
         self.assertEqual(fold["steps"][0], "Let me look.")
-        self.assertRegex(fold["steps"][1], r"^Tool step 1 · done")
+        self.assertRegex(fold["steps"][1], r"^Using a tool · done")
 
     def test_the_result_is_short_prose_led_by_the_produced_files(self) -> None:
         self.assertEqual(self.got["reply_order"], ["fold", "files", "bubble", "extra", "actions"])  # #12453: actions below
@@ -217,7 +220,7 @@ class TranscriptClientTests(unittest.TestCase):
         s = self.got["saved"]
         self.assertEqual(s["summary"], "Worked for 1m 05s")
         self.assertEqual(s["steps"][0], "Step one. ")
-        self.assertRegex(s["steps"][1], r"^Tool step 1 · done")
+        self.assertRegex(s["steps"][1], r"^Using a tool · done")
         self.assertEqual((s["result"], s["files"]), ("Done.", ["notes.txt"]))
 
 

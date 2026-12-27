@@ -20,29 +20,35 @@
 
 use crate::engine::palace::{Drawer, RoomType};
 use crate::engine::retrieval::{
-    CrossPalaceRecall, PalaceHandle, RecallResult, RecallScope, recall_across_palaces_reporting,
-    recall_deep_scoped, recall_scoped,
+    CrossPalaceRecall, ExactContext, ExactPalaces, PalaceHandle, RecallResult, RecallScope,
+    SurfaceQuery, exact_lookup_configured, recall_window, recall_window_cold,
 };
 use crate::{AppState, DaemonReadiness};
 use anyhow::{Context, Result, anyhow};
 use serde_json::{Value, json};
 
+use uuid::Uuid;
+
 use crate::service::recall_stream::{RecallAllScope, recall_all_scoped};
 
-use super::bm25::{bm25_live_hits, bm25_search_optional, fuse_bm25_into_recall};
+use super::bm25::{bm25_live_hits, bm25_search_optional};
+// #14232: exact matches in the final cut and in the response.
+use super::recall_exact::{
+    AcrossSearch, cut, fuse_uncut, literals_arg, report_exact, weigh_holders,
+};
 use super::recall_open::open_for_recall;
 // #6318: the read tools below fall back to a palace index instead of erroring
 // when the caller names no palace and the server has no default.
 use super::palace_index::{PalaceScope, resolve_palace_or_index};
 // #8246 / #9143: typed temporal ranking and the user-scope rulings leg.
-use super::recall_rank::{demote_stale_snapshots, demote_stale_snapshots_across, ranking_window};
+use super::recall_rank::{demote_stale_snapshots, ranking_window};
 // #9881: the served hits record an access in their owning palace.
 use super::recall_access::{ServedHits, record_served_across};
-use super::recall_rulings::{RulingsFold, fetch_user_rulings, fold_rulings};
+use super::recall_rulings::{RulingsFold, RulingsQuestion, fetch_user_rulings, fold_rulings};
 use super::recall_rulings_floor::apply_rulings_floor;
 // #9421: drawers superseded through a `superseded_by` edge rank below their
 // replacements on every recall path.
-use super::recall_supersede::{SupersessionLookup, supersessions_across, supersessions_for};
+use super::recall_supersede::{SupersessionLookup, supersessions_for};
 // #10609 (ADR-0074, D83): superseded drawers are excluded unless the caller
 // asks for a historical search.
 use super::recall_supersede_view::{annotate_response, include_superseded_arg, settle_superseded};
@@ -184,21 +190,38 @@ pub(crate) fn recall_scope(handle: &PalaceHandle, args: &Value, tool: &str) -> R
 }
 
 pub(crate) async fn handle_memory_recall(state: &AppState, args: Value) -> Result<Value> {
+    recall_one_palace(state, args, "memory_recall", false).await
+}
+
+pub(crate) async fn handle_memory_recall_deep(state: &AppState, args: Value) -> Result<Value> {
+    recall_one_palace(state, args, "memory_recall_deep", true).await
+}
+
+/// `memory_recall` and `memory_recall_deep`, which differ in the vector lane.
+///
+/// Why: one body, so the options, the scope, the rulings leg, the demotion and
+/// the exact matches (#14232) cannot drift apart between the two tools
+/// (ADR-0027 D4.1).
+/// Test: `dispatch_recall_room_filter_scopes_results`,
+/// `n1_the_holder_of_a_number_is_first_on_every_surface`.
+async fn recall_one_palace(state: &AppState, args: Value, tool: &str, deep: bool) -> Result<Value> {
     // #6318: no palace and no default is answered with an index, not an error.
-    let palace = match resolve_palace_or_index(state, &args, "memory_recall").await? {
+    let palace = match resolve_palace_or_index(state, &args, tool).await? {
         PalaceScope::Palace(p) => p,
         PalaceScope::Index(index) => return Ok(index),
     };
     let query = args
         .get("query")
         .and_then(|v| v.as_str())
-        .ok_or_else(|| anyhow!("memory_recall: missing 'query'"))?;
+        .ok_or_else(|| anyhow!("{tool}: missing 'query'"))?;
     let top_k = args.get("top_k").and_then(|v| v.as_u64()).unwrap_or(10) as usize;
     // Owner ruling 2026-09-14: both projection arguments are read once, here,
     // so the warming short-circuit below and the fused path answer identically.
     let include_creator_tags = include_creator_tags_arg(&args);
     let include_superseded = include_superseded_arg(&args);
-    let min_score = min_score_arg(&args, "memory_recall")?;
+    let min_score = min_score_arg(&args, tool)?;
+    // #14232: literals the caller read from a longer text than `query`.
+    let literals = literals_arg(&args, tool)?;
     // A floored recall asks the lanes for a wider candidate set, so hits the
     // floor removes are backfilled instead of leaving the caller short.
     // #8246: and every recall fetches about 2 * top_k, so demotion can lift a
@@ -211,7 +234,16 @@ pub(crate) async fn handle_memory_recall(state: &AppState, args: Value) -> Resul
     // wing- or room-scoped recall is filtered on every path. Resolving it after
     // that early return would let a scoped recall issued during embedder warmup
     // come back unfiltered.
-    let scope = recall_scope(&handle, &args, "memory_recall")?;
+    let scope = recall_scope(&handle, &args, tool)?;
+    let cut = RecallCut::new(top_k, min_score, include_creator_tags, include_superseded);
+    let search = SurfaceQuery {
+        query,
+        literals: literals.as_deref(),
+        scope: &scope,
+        window: fetch_k,
+        deep,
+        include_superseded,
+    };
 
     // Issue #1970: while the embedder is still warming up, return BM25 +
     // L0/L1 results immediately instead of blocking/erroring on embedder
@@ -219,126 +251,62 @@ pub(crate) async fn handle_memory_recall(state: &AppState, args: Value) -> Resul
     // #4836: gate on the embedder's real state, not the readiness latch alone —
     // this fallback ignores the query, so entering it while the embedder is live
     // makes every query return the same drawers.
-    if !vector_lane_available(state) {
+    let (results, fold, exact) = if !vector_lane_available(state) {
         let results = recall_without_embedder(state, &handle, query, &scope, fetch_k).await;
+        // #14232: the text scan needs no embedder, so it runs here too.
+        let (results, exact) = recall_window_cold(&handle, &search, results).await;
         // #8246: stale snapshots rank below current facts on every path. No
         // rulings leg here: it needs the embedder this path is waiting for.
-        let sup = supersessions_for(&handle, &results).await;
         // #13536: no leg ran, so every hit is an own hit.
         let fold = RulingsFold::unfolded(&results);
-        let cut = RecallCut::new(top_k, min_score, include_creator_tags, include_superseded);
-        let (out, served) =
-            cut.rank_and_serialize(&palace, handle.id.as_str(), query, results, fold, sup);
-        served.record(state, &handle); // #9881
-        return Ok(out);
-    }
-
-    let embedder = state.embedder().await?;
-    // Issue #156: when the BM25 lane is enabled, run it in parallel
-    // with the vector recall and RRF-fuse the two ranked lists.
-    // When the daemon is unavailable or the env var is unset, the
-    // helper returns `None` and we return the vector-only results
-    // verbatim — zero behavioural change for existing deployments.
-    // ADR-0027 T7: the BM25 lane needs no scope filter of its own here —
-    // `fuse_bm25_into_recall` only *boosts* drawers already present in the
-    // vector list (it never appends BM25-only hits), and that list is already
-    // scoped, so no out-of-scope drawer can enter through the lexical
-    // lane. The warming path above is different: it hydrates BM25-only hits,
-    // which is why it filters explicitly.
-    let vector_fut = recall_scoped(&handle, embedder.as_ref(), query, &scope, fetch_k);
-    // #5036: key the lexical lane on the RESOLVED palace id. `open_palace`
-    // follows aliases, so the requested slug can address a different palace
-    // than the vector lane just searched.
-    let bm25_fut = bm25_search_optional(state, handle.id.as_str(), query, fetch_k);
-    // #9143: the rulings leg runs beside the project lanes, bounded.
-    let rulings_fut = fetch_user_rulings(state, &handle.id, embedder.clone(), query, &scope, top_k);
-    let (vector_res, bm25_res, rulings) = tokio::join!(vector_fut, bm25_fut, rulings_fut);
-    let mut results = vector_res.context("recall")?;
-    if let Some(bm25_hits) = bm25_res {
-        // `fetch_k`, not `top_k`: this truncation feeds the floor, so cutting to
-        // the caller's count here would undo the widened window.
-        fuse_bm25_into_recall(&mut results, &bm25_hits, fetch_k);
-    }
-    // #9143: user-scope rulings join at L1, after fusion so they compete on
-    // the fused scale; failed rulings palaces are reported, never fatal.
-    let fold = fold_rulings(&mut results, rulings, query, top_k, min_score);
+        (results, fold, exact)
+    } else {
+        let embedder = state.embedder().await?;
+        // Issue #156: when the BM25 lane is enabled, run it in parallel
+        // with the vector recall and RRF-fuse the two ranked lists.
+        // When the daemon is unavailable or the env var is unset, the
+        // helper returns `None` and we return the vector-only results.
+        // ADR-0027 T7: the BM25 lane needs no scope filter of its own here —
+        // `fuse_bm25_into_recall` only *boosts* drawers already present in the
+        // vector list (it never appends BM25-only hits), and that list is
+        // already scoped. The warming path above hydrates BM25-only hits,
+        // which is why it filters explicitly.
+        let vector_fut = recall_window(&handle, embedder.as_ref(), &search);
+        // #5036: key the lexical lane on the RESOLVED palace id. `open_palace`
+        // follows aliases, so the requested slug can address a different palace
+        // than the vector lane just searched.
+        let bm25_fut = bm25_search_optional(state, handle.id.as_str(), query, fetch_k);
+        // #9143: the rulings leg runs beside the project lanes, bounded.
+        let question = RulingsQuestion {
+            query,
+            exact: handle.exact_lookup_enabled(),
+            literals: literals.as_deref(),
+        };
+        let rulings_fut =
+            fetch_user_rulings(state, &handle.id, embedder.clone(), question, &scope, top_k);
+        let (vector_res, bm25_res, rulings) = tokio::join!(vector_fut, bm25_fut, rulings_fut);
+        let (mut results, exact) =
+            vector_res.context(if deep { "recall_deep" } else { "recall" })?;
+        if let Some(bm25_hits) = bm25_res {
+            fuse_uncut(&mut results, &bm25_hits, fetch_k, &exact);
+        }
+        // #9143: user-scope rulings join at L1, after fusion so they compete on
+        // the fused scale; failed rulings palaces are reported, never fatal.
+        let fold = fold_rulings(&mut results, rulings, query, top_k, min_score);
+        (results, fold, exact)
+    };
     let sup = supersessions_for(&handle, &results).await;
     // Owner ruling 2026-09-14: the floor runs AFTER fusion — the RRF bonus is
     // part of the score the caller set a bar against, so filtering before it
     // would judge a hit on a number the response never shows.
-    let cut = RecallCut::new(top_k, min_score, include_creator_tags, include_superseded);
-    let (out, served) =
-        cut.rank_and_serialize(&palace, handle.id.as_str(), query, results, fold, sup);
-    served.record(state, &handle); // #9881
-    Ok(out)
-}
-
-pub(crate) async fn handle_memory_recall_deep(state: &AppState, args: Value) -> Result<Value> {
-    // #6318: no palace and no default is answered with an index, not an error.
-    let palace = match resolve_palace_or_index(state, &args, "memory_recall_deep").await? {
-        PalaceScope::Palace(p) => p,
-        PalaceScope::Index(index) => return Ok(index),
-    };
-    let query = args
-        .get("query")
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| anyhow!("memory_recall_deep: missing 'query'"))?;
-    let top_k = args.get("top_k").and_then(|v| v.as_u64()).unwrap_or(10) as usize;
-    // Owner ruling 2026-09-14: deep recall takes the same two projection
-    // arguments as `memory_recall`, for the reason ADR-0027 D4.1 gives about
-    // `room`/`wing` — two spellings of one option is how these two drift.
-    let include_creator_tags = include_creator_tags_arg(&args);
-    let include_superseded = include_superseded_arg(&args);
-    let min_score = min_score_arg(&args, "memory_recall_deep")?;
-    // #8246: same widened window as `memory_recall`.
-    let fetch_k = ranking_window(top_k, min_score);
-
-    // #11255: same bounded, off-worker open as `memory_recall`.
-    let handle = open_for_recall(state, &palace).await?;
-    // ADR-0027 T7 + T9: deep recall is no longer the odd one out — it takes the
-    // same `room`/`wing` scope as `memory_recall`, resolved before the warming
-    // short-circuit so no path can return unscoped results.
-    let scope = recall_scope(&handle, &args, "memory_recall_deep")?;
-
-    // Issue #1970: same warming-fallback posture as memory_recall.
-    // #4836: and the same embedder-state gate, for the same reason.
-    if !vector_lane_available(state) {
-        let results = recall_without_embedder(state, &handle, query, &scope, fetch_k).await;
-        // #8246: stale snapshots rank below current facts on every path. No
-        // rulings leg here: it needs the embedder this path is waiting for.
-        let sup = supersessions_for(&handle, &results).await;
-        // #13536: no leg ran, so every hit is an own hit.
-        let fold = RulingsFold::unfolded(&results);
-        let cut = RecallCut::new(top_k, min_score, include_creator_tags, include_superseded);
-        let (out, served) =
-            cut.rank_and_serialize(&palace, handle.id.as_str(), query, results, fold, sup);
-        served.record(state, &handle); // #9881
-        return Ok(out);
-    }
-
-    let embedder = state.embedder().await?;
-    // #5036: deep recall runs the lexical lane alongside the vector lane, the
-    // same as its `memory_recall` sibling. It was the one dispatch path that
-    // had the fusion available and did not call it, so a deep recall answered
-    // by vector centroid alone.
-    let vector_fut = recall_deep_scoped(&handle, embedder.as_ref(), query, &scope, fetch_k);
-    let bm25_fut = bm25_search_optional(state, handle.id.as_str(), query, fetch_k);
-    // #9143 / #8246: same rulings leg and demotion as `memory_recall`.
-    let rulings_fut = fetch_user_rulings(state, &handle.id, embedder.clone(), query, &scope, top_k);
-    let (vector_res, bm25_res, rulings) = tokio::join!(vector_fut, bm25_fut, rulings_fut);
-    let mut results = vector_res.context("recall_deep")?;
-    // ADR-0027 T7: no scope filter needed on the lexical side — the fusion only
-    // boosts drawers already in the vector list, which is already scoped.
-    if let Some(bm25_hits) = bm25_res {
-        // `fetch_k`, not `top_k` — see the `memory_recall` sibling.
-        fuse_bm25_into_recall(&mut results, &bm25_hits, fetch_k);
-    }
-    let fold = fold_rulings(&mut results, rulings, query, top_k, min_score);
-    let sup = supersessions_for(&handle, &results).await;
-    // Owner ruling 2026-09-14: after fusion, same as `memory_recall`.
-    let cut = RecallCut::new(top_k, min_score, include_creator_tags, include_superseded);
-    let (out, served) =
-        cut.rank_and_serialize(&palace, handle.id.as_str(), query, results, fold, sup);
+    let (out, served) = cut.with_exact(exact).rank_and_serialize(
+        &palace,
+        handle.id.as_str(),
+        query,
+        results,
+        fold,
+        sup,
+    );
     served.record(state, &handle); // #9881
     Ok(out)
 }
@@ -354,6 +322,8 @@ struct RecallCut {
     include_creator_tags: bool,
     /// #10609: a historical search keeps superseded drawers, tagged.
     include_superseded: bool,
+    /// #14232: the exact matches; the default is exact lookup switched off.
+    exact: ExactContext,
 }
 
 impl RecallCut {
@@ -368,7 +338,14 @@ impl RecallCut {
             min_score,
             include_creator_tags,
             include_superseded,
+            exact: ExactContext::default(),
         }
+    }
+
+    /// Give the exact matches in `exact` their place in the cut (#14232).
+    fn with_exact(mut self, exact: ExactContext) -> Self {
+        self.exact = exact;
+        self
     }
 
     /// Exclude superseded drawers (#10609), demote stale snapshots (#8246) and
@@ -385,12 +362,14 @@ impl RecallCut {
     /// hit is labelled with it or with its rulings palace (`attribute_hits`).
     /// #13550: the envelope carries it as `resolved_palace`, beside `palace`,
     /// the name the caller sent, so a caller using an alias knows its own hits.
+    /// #14232: exact matches are weighed like the hits, placed by the last cut,
+    /// marked on their rows and counted in `text_search`.
     /// Test: `the_rulings_floor_never_lifts_a_superseded_ruling_above_its_replacement`,
     /// `a_superseded_ruling_from_a_rulings_palace_ranks_below_its_replacement`,
     /// `a_folded_ruling_names_its_source_palace_and_own_hits_the_target`,
     /// `recall_and_deep_recall_name_the_resolved_palace`.
     fn rank_and_serialize(
-        &self,
+        mut self,
         palace: &str,
         target: &str,
         query: &str,
@@ -398,26 +377,41 @@ impl RecallCut {
         mut rulings: RulingsFold,
         lookup: SupersessionLookup,
     ) -> (Value, ServedHits) {
-        let unverified = lookup.unverified || rulings.superseded_unverified;
+        let lookup_unverified = lookup.unverified;
+        let unverified = lookup_unverified || rulings.superseded_unverified;
         let mut sup = lookup.edges;
         // #9421: a ruling superseded inside its rulings palace demotes too.
         sup.extend(std::mem::take(&mut rulings.superseded));
+        let now = chrono::Utc::now();
+        // #14232: the engine and this lookup agree on what was replaced.
+        self.exact.share_replacements(&mut sup);
         // #10609 (ADR-0074): leave superseded drawers out before the floor and
         // the cut, unless this is a historical search.
         settle_superseded(&mut results, &mut sup, self.include_superseded);
         // #9421: a superseded ruling is no longer the standing rule, so the
         // floor never lifts it (it could land above its replacement).
         rulings.floored.retain(|id| !sup.contains_key(id));
-        demote_stale_snapshots(&mut results, chrono::Utc::now(), &sup);
+        demote_stale_snapshots(&mut results, now, &sup);
         // #9143 AC2: after the score sort, before the floor and the cut, so
         // the reserved slots sit inside `top_k`.
         apply_rulings_floor(&mut results, &rulings.floored, self.top_k);
-        let dropped_below_floor = apply_score_floor(&mut results, self.min_score, self.top_k);
+        let dropped_below_floor = if self.exact.is_on() {
+            weigh_holders(&mut self.exact, now, &sup);
+            let kept = &rulings.floored;
+            let dropped = cut(&mut results, &self.exact, self.min_score, self.top_k, kept);
+            // An exact match the cut brought back is the target's own hit.
+            let own = results.iter().map(|r| r.drawer.id);
+            rulings.own.extend(own.filter(|id| self.exact.holds(*id)));
+            dropped
+        } else {
+            apply_score_floor(&mut results, self.min_score, self.top_k)
+        };
         // #13536: after the cut; a hit with no provenance is dropped, not
         // labelled the target.
         let hits = attribute_hits(target, results, &rulings.own, &rulings.owners);
         // #9881: classified after the cut, so only what the caller sees counts.
         let served = ServedHits::from_cut(hits.iter().map(|h| &h.result), &rulings.owners);
+        let shown: Vec<Uuid> = hits.iter().map(|h| h.result.drawer.id).collect();
         let mut out = serialize_recall(
             palace,
             query,
@@ -425,12 +419,13 @@ impl RecallCut {
             &RecallProjection {
                 include_creator_tags: self.include_creator_tags,
                 dropped_below_floor,
-                rulings_degraded: rulings.degraded,
+                rulings_degraded: std::mem::take(&mut rulings.degraded),
             },
         );
         // #13550: the id own hits carry, which differs from `palace` on an alias.
         out["resolved_palace"] = json!(target);
         annotate_response(&mut out, &sup, unverified);
+        report_exact(&mut out, self.exact, &shown, lookup_unverified, &rulings);
         (out, served)
     }
 }
@@ -450,13 +445,20 @@ impl RecallCut {
 async fn recall_all_without_embedder(
     state: &AppState,
     handles: &[std::sync::Arc<crate::engine::retrieval::PalaceHandle>],
-    query: &str,
-    top_k: usize,
-) -> Vec<crate::engine::retrieval::CrossPalaceResult> {
+    search: &SurfaceQuery<'_>,
+) -> (
+    Vec<crate::engine::retrieval::CrossPalaceResult>,
+    ExactPalaces,
+) {
+    let (query, top_k) = (search.query, search.window);
+    let mut palaces = ExactPalaces::default();
     let mut merged = Vec::new();
     for handle in handles {
         let palace_id = handle.id.as_str().to_string();
         let hits = recall_without_embedder(state, handle, query, &RecallScope::All, top_k).await;
+        // #14232: the text scan needs no embedder.
+        let (hits, exact) = recall_window_cold(handle, search, hits).await;
+        palaces.add(&palace_id, exact);
         merged.extend(
             hits.into_iter()
                 .map(|result| crate::engine::retrieval::CrossPalaceResult {
@@ -472,7 +474,7 @@ async fn recall_all_without_embedder(
             .unwrap_or(std::cmp::Ordering::Equal)
     });
     merged.truncate(top_k);
-    merged
+    (merged, palaces)
 }
 
 /// MCP `memory_recall_all`: cross-palace recall with a scope and a coverage
@@ -520,14 +522,24 @@ pub(crate) async fn handle_memory_recall_all(state: &AppState, args: Value) -> R
     // #9421: each batch reads its own palaces' `superseded_by` edges while its
     // handles are open; the merged list is demoted once, below. #9299: in
     // either scope, so the resident default demotes as `scope: "all"` does.
-    let sup = std::sync::Arc::new(parking_lot::Mutex::new(SupersessionLookup::default()));
+    // #14232: the exact matches are kept beside the edges, for the same cut.
+    let found = AcrossSearch::for_query(query, exact_lookup_configured());
+    let everywhere = RecallScope::All;
+    let search = SurfaceQuery {
+        query,
+        literals: None,
+        scope: &everywhere,
+        window,
+        deep,
+        include_superseded,
+    };
     let outcome = if !vector_lane_available(state) {
         recall_all_scoped(state, scope, "memory_recall_all", window, |handles| {
-            let sup = sup.clone();
+            let found = found.clone();
             async move {
-                let hits = recall_all_without_embedder(state, &handles, query, window).await;
-                let found = supersessions_across(&handles, &hits).await;
-                sup.lock().absorb(found);
+                found.expect(&handles, search.query);
+                let (hits, palaces) = recall_all_without_embedder(state, &handles, &search).await;
+                found.note(&handles, &hits, palaces).await;
                 Ok(CrossPalaceRecall {
                     results: hits,
                     failed: Vec::new(),
@@ -541,32 +553,21 @@ pub(crate) async fn handle_memory_recall_all(state: &AppState, args: Value) -> R
         let embedder = state.embedder().await?;
         recall_all_scoped(state, scope, "memory_recall_all", window, |handles| {
             let embedder = embedder.clone();
-            let sup = sup.clone();
-            async move {
-                // #9299: the reporting variant names palaces whose recall failed.
-                let recall =
-                    recall_across_palaces_reporting(&handles, &embedder, query, window, deep)
-                        .await?;
-                let found = supersessions_across(&handles, &recall.results).await;
-                sup.lock().absorb(found);
-                Ok(recall)
-            }
+            let found = found.clone();
+            async move { found.batch(&handles, &embedder, &search).await }
         })
         .await
         .context("recall_across_palaces")?
     };
-    let mut results = outcome.results;
-    // #8246: the merged list gets the same snapshot demotion, then the cut.
-    let lookup = std::mem::take(&mut *sup.lock());
-    let unverified = lookup.unverified;
-    let mut sup = lookup.edges;
-    // #10609 (ADR-0074): superseded drawers leave the merged list before the
-    // cut, unless this is a historical search.
-    settle_superseded(&mut results, &mut sup, include_superseded);
-    demote_stale_snapshots_across(&mut results, chrono::Utc::now(), &sup);
-    results.truncate(top_k);
+    let ranked = found.rank(
+        outcome.results,
+        &outcome.coverage,
+        include_superseded,
+        top_k,
+    );
+    let results = &ranked.results;
     // #9881 (Q4): per owning palace. #11255: no reopen after a deadline hit.
-    record_served_across(state, &results, !outcome.coverage.deadline_exceeded);
+    record_served_across(state, results, !outcome.coverage.deadline_exceeded);
 
     let payload: Vec<Value> = results
         .iter()
@@ -592,7 +593,7 @@ pub(crate) async fn handle_memory_recall_all(state: &AppState, args: Value) -> R
     // #9299 (ADR-0071 D4): scope and coverage on every response.
     outcome.coverage.insert_into(scope, &mut out);
     let mut out = Value::Object(out);
-    annotate_response(&mut out, &sup, unverified);
+    ranked.annotate(&mut out);
     Ok(out)
 }
 

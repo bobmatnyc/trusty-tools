@@ -42,7 +42,8 @@ use trusty_code::tools::ToolRegistry;
 use super::SAVE_MARKDOWN_TOOL_NAME;
 use super::about_me::{is_acting_class, is_write_class};
 use super::count_claims;
-use super::live_state::{ToolCallRecord, fenced};
+use super::file_claims::{self, Verdict};
+use super::live_state::{FileRead, ToolCallRecord, fenced};
 use super::memory_write::MEMORY_REMEMBER_TOOL_NAME;
 use super::slack_read::{SEARCH_MESSAGES, SLACK_SERVER};
 
@@ -296,7 +297,7 @@ fn unbacked_slack_result(
     // #13309: a copy of the guard's own line is no Slack claim.
     let own = without_guard_lines(answer, own.to_string());
     // #13526: a question naming Slack makes a Slack turn only if Slack was in it.
-    let slack_in_turn = slack_offered || calls.iter().any(|c| c.name.starts_with(&prefix));
+    let slack_in_turn = slack_offered || slack_called(calls);
     let slack_turn = slack_in_turn && SLACK_NAMED.is_match(question);
     let mut claims = sentences(&own).filter_map(|range| {
         // #13309: a sentence that cannot be read is a claim, so it is never kept.
@@ -314,6 +315,12 @@ fn unbacked_slack_result(
     } else {
         claims.next().map(|_| NO_SLACK_CALL)
     }
+}
+
+/// Whether a `slack-mcp` tool was called, with any outcome.
+fn slack_called(calls: &[ToolCallRecord]) -> bool {
+    let prefix = composed_name(SLACK_SERVER, "");
+    calls.iter().any(|c| c.name.starts_with(&prefix))
 }
 
 /// The byte ranges of `text`'s sentences, split at `.`, `!`, `?` and
@@ -614,7 +621,7 @@ pub(crate) fn qualified<'a>(
     calls: &[ToolCallRecord],
     slack_offered: bool,
 ) -> (Cow<'a, str>, bool) {
-    qualified_with_state(answer, question, "", calls, slack_offered)
+    qualified_with_state(answer, question, "", calls, slack_offered, None)
 }
 
 /// [`qualified`] for a turn whose system prompt carried the saved-state
@@ -623,30 +630,71 @@ pub(crate) fn qualified<'a>(
 /// Why: #13309 — "You have 3 commitments remaining" restates the state
 /// block, so no tool call has to back it.
 /// What: [`qualified`]'s checks, with `state` passed to the match and count
-/// check.
-/// Test: `super::tests::unbacked_claim_cases_tests::a_count_the_state_block_states_passes_with_no_call`.
+/// check. #14330: with a delivered `file`, a Slack claim stands when no Slack
+/// tool was called, and a match or count as [`file_claims::verdict`] says, each
+/// with one line naming the file; every other check stays.
+/// Test: `super::tests::unbacked_claim_cases_tests::a_count_the_state_block_states_passes_with_no_call`,
+/// `super::tests::attachments_guard_tests::a_file_backs_no_claim_of_a_write`,
+/// `super::tests::attachments_guard_tests::a_slack_claim_with_a_file_stands_only_without_a_slack_call`.
 pub(crate) fn qualified_with_state<'a>(
     answer: &'a str,
     question: &str,
     state: &str,
     calls: &[ToolCallRecord],
     slack_offered: bool,
+    file: Option<&FileRead>,
 ) -> (Cow<'a, str>, bool) {
     // #13237: the checks and the line go before a closing thread-name line.
     // #13197: `split_name` keeps a nameless answer byte for byte; trim here.
     let kept = super::writing::split_name(answer).0.trim_end();
     let own = own_words(answer);
     // #13309: the Slack check runs before either early return can skip it.
-    let unbacked = unbacked_slack_result(answer, &own, question, calls, slack_offered);
+    let mut unbacked = unbacked_slack_result(answer, &own, question, calls, slack_offered);
+    // #14330: with a file and no Slack call, the Slack claim can only be the file's.
+    let mut from_file = unbacked.is_some() && file.is_some() && !slack_called(calls);
+    if from_file {
+        unbacked = None;
+    }
     // #13309: a Slack claim with no Slack call behind it is replaced whole.
     if unbacked == Some(NO_SLACK_CALL) {
         return (Cow::Borrowed(NO_SLACK_CALL), true);
     }
     // #13309: so is a match or count no tool result backs, whatever it names.
     // #13309: a count the turn's state block states is no lookup.
-    if count_claims::unbacked(&own, &own_words(kept), question, state, calls) {
-        return (Cow::Borrowed(count_claims::NO_TOOL_RESULT), true);
+    for claim in count_claims::unbacked(&own, &own_words(kept), question, state, calls) {
+        // #14330: with a file, only a tool of the claim's own source decides.
+        let sentence = answer.get(claim).unwrap_or(answer);
+        let verdict = file.map_or(Verdict::Replace, |_| {
+            file_claims::verdict(sentence, answer, question, calls)
+        });
+        match verdict {
+            Verdict::Replace => return (Cow::Borrowed(count_claims::NO_TOOL_RESULT), true),
+            Verdict::KeepWithLine => from_file = true,
+            Verdict::Keep => {}
+        }
     }
+    let (checked, left_out) = saves_checked(answer, kept, &own, question, calls, unbacked);
+    match file.filter(|_| from_file) {
+        Some(file) => {
+            let checked = file_claims::with_line(&checked, file.files);
+            (Cow::Owned(checked), left_out)
+        }
+        None => (checked, left_out),
+    }
+}
+
+/// The save, store and acknowledgement checks of [`qualified_with_state`]
+/// over `answer`, whose body is `kept` and own words `own`; `unbacked` is the
+/// Slack line it gets, if any. #14330: split out, unchanged.
+/// Test: `super::tests::store_claims_tests` — the save cases.
+fn saves_checked<'a>(
+    answer: &'a str,
+    kept: &str,
+    own: &str,
+    question: &str,
+    calls: &[ToolCallRecord],
+    unbacked: Option<&'static str>,
+) -> (Cow<'a, str>, bool) {
     // #13309: a search count keeps its text; only the very line it would add is not repeated.
     let slack = unbacked.filter(|note| !kept.contains(*note));
     if kept.ends_with(NOT_SAVED) || kept.ends_with(NOT_REMEMBERED) {
@@ -673,16 +721,16 @@ pub(crate) fn qualified_with_state<'a>(
             );
         }
         (!acted).then_some(NOT_SAVED)
-    } else if MEMORY_CLAIM.is_match(&own) && !succeeded(&[MEMORY_REMEMBER_TOOL_NAME]) {
+    } else if MEMORY_CLAIM.is_match(own) && !succeeded(&[MEMORY_REMEMBER_TOOL_NAME]) {
         // #13178 criterion 1: only a successful `memory_remember` backs a store.
         Some(if wrote { NOT_REMEMBERED } else { NOT_SAVED })
-    } else if SAVE_CLAIM.is_match(&own) && !succeeded(SAVE_TOOLS) {
+    } else if SAVE_CLAIM.is_match(own) && !succeeded(SAVE_TOOLS) {
         // #13178 review: a calendar, task or forget write is no save.
         Some(NOT_SAVED)
-    } else if BARE_NOTED.is_match(&own) && !acted {
+    } else if BARE_NOTED.is_match(own) && !acted {
         // #13230: "Noted for Friday" may confirm a calendar write; with none it claims a note.
         Some(NOT_SAVED)
-    } else if ALREADY_STORED.is_match(&own) && store_request(question) && !succeeded(SAVE_TOOLS) {
+    } else if ALREADY_STORED.is_match(own) && store_request(question) && !succeeded(SAVE_TOOLS) {
         // #13230: "already stored" answering a store request, with no save, is a false save.
         Some(if wrote { NOT_REMEMBERED } else { NOT_SAVED })
     } else {

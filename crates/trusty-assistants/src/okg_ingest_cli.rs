@@ -1,4 +1,6 @@
-//! `ta okg ingest`: seed one assistant's OKG from a document root (#12453).
+//! `ta okg ingest`: seed one assistant's OKG from a document root (#12453),
+//! and the `ta okg` parser; its read verbs are `crate::okg_read`, the mail
+//! import is `crate::okg_import` (#14391).
 //!
 //! Why: the only doc-store ingest was the model tool `okg_ingest_docstore`,
 //! so seeding an assistant's graph took a model turn. The operator needs one
@@ -60,7 +62,7 @@ pub(crate) struct ItemsFailed(pub usize);
 #[derive(clap::Parser, Debug)]
 #[command(
     name = concat!(env!("TA_BIN_NAME"), " okg"),
-    about = "Build an assistant's knowledge graph (OKG) without a model turn."
+    about = "Build or read an assistant's knowledge graph (OKG) without a model turn."
 )]
 struct OkgParser {
     #[command(subcommand)]
@@ -74,6 +76,21 @@ enum OkgVerb {
     /// content hash, so a rerun reports 0 new. The document root is only read.
     #[command(after_help = AFTER_HELP)]
     Ingest(IngestArgs),
+    /// Import the sent mail of one Google account into an assistant's own OKG:
+    /// the mails, the people they went to and the relation between them.
+    /// Account, mailbox and window stand in [okg.import] of its config.toml.
+    /// Unchanged mails are not read again; nothing is changed at Google.
+    // #14391
+    ImportMail(crate::okg_import::ImportMailArgs),
+    /// Import the own Google Drive documents of the last twelve months into an
+    /// assistant's own OKG, minus the folders of a private leave-out list.
+    /// The account stands in [okg.import] of its config.toml. Unchanged files
+    /// are not read again; nothing is changed at Google. Start with --dry-run.
+    // #14482
+    ImportDrive(crate::okg_import::drive::ImportDriveArgs),
+    // #14392: the verbs that only read an assistant's own OKG.
+    #[command(flatten)]
+    Read(crate::okg_read::cli::ReadVerb),
 }
 
 /// `ta okg ingest`'s arguments.
@@ -109,7 +126,20 @@ pub(crate) struct IngestArgs {
 pub(crate) async fn run(argv_tail: &[String]) -> Result<()> {
     use clap::Parser as _;
     let argv = std::iter::once(format!("{BIN_NAME} okg")).chain(argv_tail[1..].iter().cloned());
-    let OkgVerb::Ingest(args) = OkgParser::parse_from(argv).verb;
+    let parsed = match OkgParser::try_parse_from(argv) {
+        Ok(parsed) => parsed,
+        Err(e) => {
+            // #14392: with `--json` a read verb's refusal is JSON too.
+            crate::okg_read::cli::note_usage_error(&argv_tail[1..], &e)?;
+            e.exit()
+        }
+    };
+    let args = match parsed.verb {
+        OkgVerb::Ingest(args) => args,
+        OkgVerb::ImportMail(args) => return crate::okg_import::run(&args).await,
+        OkgVerb::ImportDrive(args) => return crate::okg_import::drive::run(&args).await,
+        OkgVerb::Read(verb) => return crate::okg_read::cli::run(&verb),
+    };
     let home = crate::ask::daemon::resolve_home(None, &args.instance)?;
     let policy = crate::tools::okg::docstore_policy();
     let outcome = ingest(&home, &args, &policy).await?;

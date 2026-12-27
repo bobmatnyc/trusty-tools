@@ -50,7 +50,7 @@ class DigestTurnTests(BoundedLiveCase):
         self.turn_with({"text": ASK, "kind": "digest"})
         asks = self.asks()
         self.assertEqual(len(asks), 1)
-        self.assertEqual((asks[0].get("kind"), asks[0]["question"]), ("digest", thread_names.ask_text(ASK)))
+        self.assertEqual((asks[0].get("kind"), asks[0]["question"]), ("digest", thread_names.ask_text(ASK, shortcuts=False)))
 
     def test_a_turn_without_kind_sends_no_kind(self) -> None:
         self.turn_with({"text": ASK})
@@ -89,7 +89,7 @@ class AskKindTests(unittest.TestCase):
 STEPS = r"""
   const turns = () => calls.filter((c) => /chat\/turn$/.test(c.url)).map((c) => c.body);
   const say = async (t) => { byId.text.value = t; byId.compose.onsubmit({ preventDefault() {} }); await tick();
-    fire(sources[sources.length - 1], "done", {}); await tick(); };
+    await fire(sources[sources.length - 1], "done", {}); await tick(); };
   await say("/digest " + ASK);
   await say("hello there");
   await say("/digestive biscuits");

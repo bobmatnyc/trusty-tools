@@ -47,8 +47,10 @@ impl DaemonClient {
     /// `launch_session_in_a_sandbox_leaves_the_live_config_dir_byte_identical_13351`,
     /// `a_sandboxed_launch_deploys_nothing_under_the_real_home_13351`,
     /// `a_launch_with_an_unknown_sandbox_dir_refuses_before_any_daemon_call_13351`,
-    /// `a_sandbox_claude_config_that_links_out_refuses_before_any_daemon_call_13351`.
+    /// `a_sandbox_claude_config_that_links_out_refuses_before_any_daemon_call_13351`,
+    /// `launch_session_bare_shape_in_a_checkout_is_refused`.
     pub async fn launch_session(&self, workdir: &str) -> anyhow::Result<String> {
+        crate::core::harness_root::refuse_bare_shape_in_a_checkout(std::path::Path::new(workdir))?;
         // #8405: the operator's config decides the renderer (see `client_claude_spec`).
         let config_root = crate::core::alt_screen::operator_config_root();
         // #13351: in a sandbox, `<sandbox>/home` (what `sandbox_launch_home`
@@ -200,8 +202,10 @@ impl DaemonClient {
     /// `the_tui_resumes_a_stopped_holder_10101`,
     /// `a_sandboxed_connect_writes_nothing_under_the_real_home_13351`,
     /// `a_connect_with_an_unknown_sandbox_dir_refuses_before_any_write_13351`,
-    /// `a_sandboxed_connect_writes_nothing_to_a_config_dir_outside_13351`.
+    /// `a_sandboxed_connect_writes_nothing_to_a_config_dir_outside_13351`,
+    /// `connect_session_bare_shape_in_a_checkout_is_refused`.
     pub async fn connect_session(&self, workdir: &str) -> anyhow::Result<String> {
+        crate::core::harness_root::refuse_bare_shape_in_a_checkout(std::path::Path::new(workdir))?;
         // #8405: the operator's config decides the renderer (see `client_claude_spec`).
         let config_root = crate::core::alt_screen::operator_config_root();
         // #13351: the `--settings` body lands inside the sandbox dir, as

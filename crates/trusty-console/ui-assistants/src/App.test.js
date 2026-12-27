@@ -4,7 +4,8 @@ import App from './App.svelte';
 import { BUSY_TEXT, createApi } from './lib/api.js';
 import { dayLabel, timeOfDay, toDate } from './lib/day.js';
 import { DAILY_BLOCK, fakeConsole, scheduleAnswer, turnsBody } from './lib/fake.js';
-import { MULTI_DAY, NOT_UNDERSTOOD } from './lib/scheduleBlock.js';
+import { MULTI_DAY, NOT_UNDERSTOOD, parseSchedule, zoneRefused } from './lib/scheduleBlock.js';
+import ScheduleCard from './ScheduleCard.svelte';
 
 let target;
 let app;
@@ -241,6 +242,20 @@ describe('day separators', () => {
     expect(rows[1].querySelector('[data-testid="turn-origin"]')).toBeNull();
   });
 
+  // #12800: a check's result names the check; a failure reads as one; neither ever proposes a plan.
+  test('a routine check shows its name and result, a failed one says so, and neither gives a card', async () => {
+    const run = (failed, answer) => ({ at: '2026-11-20T10:00:00Z', question: 'Routine check "New post"', answer, origin: 'scheduled', plan: 'c1', check: { title: 'New post', failed } });
+    const turns = [run(false, scheduleAnswer(DAILY_BLOCK, '2 new messages')), run(true, 'This check failed: no answer in 30 s.')];
+    const fake = await open({ turns: ({ id }) => [200, turnsBody(id, { turns })] });
+    expect(texts('turn-check')).toEqual(['Routine check · New post', 'Routine check failed · New post']);
+    expect(all('turn-check').map((el) => el.classList.contains('failed'))).toEqual([false, true]);
+    expect(texts('turn-answer')).toEqual(['2 new messages', 'This check failed: no answer in 30 s.']);
+    expect(all('turn-question')).toHaveLength(0);
+    expect(all('turn-origin')).toHaveLength(0);
+    expect(all('schedule-card')).toHaveLength(0);
+    expect(fake.calls.filter((c) => c.route.startsWith('plan'))).toHaveLength(0);
+  });
+
   test('an answered ask joins today\'s group without a second separator', async () => {
     await open({ turns: ({ id }) => [200, turnsBody(id, { turns: [{ at: new Date().toISOString(), question: 'q', answer: 'a' }] })] });
     type('later');
@@ -310,6 +325,72 @@ describe('schedule card', () => {
     expect(q('schedule-create')).toBeNull();
   });
 
+  // See #14325: the card and Create use the zone the owner named. The London dates are the days around its
+  // 2027-03-28 clock change: the zone's name is posted, never an offset, so 16:00 is 16:00 in London on both.
+  test.each([
+    ['UTC', { kind: 'weekly', weekday: 'fri', at: '16:00' }, 'Every Friday at 16:00'],
+    ['Europe/London', { kind: 'once', at: '2027-03-27T16:00' }, 'Once, on 2027-03-27 at 16:00'],
+    ['Europe/London', { kind: 'once', at: '2027-03-29T16:00' }, 'Once, on 2027-03-29 at 16:00'],
+  ])('a block naming %s shows and posts that zone (%o)', async (tz, rule, when) => {
+    const named = scheduleAnswer({ instruction: 'Check the build', rule, tz });
+    const fake = await open({ turns: ({ id }) => [200, turnsBody(id, { turns: [turnWith({ answer: named })] })] });
+    expect(q('schedule-when')?.textContent).toBe(when);
+    expect(q('schedule-zone').textContent).toBe(`Times are in ${tz}`);
+    q('schedule-create').click();
+    await settle();
+    expect(creates(fake).map((c) => c.body)).toEqual([{ instruction: 'Check the build', rule, tz }]);
+  });
+
+  // See #14325: a 16:00 UTC plan exists and the owner says "make that 16:00 my time".
+  describe('an equal plan held in some zone, on a card in America/New_York', () => {
+    const asked = { instruction: 'Check the build', rule: { kind: 'weekly', weekday: 'fri', at: '16:00' } };
+    const openCard = async (tz, extra = {}) => {
+      const fake = fakeConsole({ plans: () => [200, { plans: [{ id: 'p1', state: 'active', ...asked, tz }] }] });
+      const schedule = parseSchedule(scheduleAnswer({ ...asked, ...extra }));
+      app = mount(ScheduleCard, { target, props: { api: createApi(fake.fetchImpl), instance: 'cto', schedule, zone: 'America/New_York' } });
+      await settle();
+      return fake;
+    };
+
+    test('UTC: the card names the plan and its zone, and Create posts the zone shown', async () => {
+      const fake = await openCard('UTC');
+      expect(q('schedule-zone').textContent).toBe('Times are in America/New_York');
+      expect(q('schedule-exists')).toBeNull();
+      expect(q('schedule-elsewhere')?.textContent).toBe('Already scheduled in UTC (plan p1)');
+      q('schedule-create').click();
+      await settle();
+      expect(creates(fake).map((c) => c.body)).toEqual([{ ...asked, tz: 'America/New_York' }]);
+    });
+
+    test('another name of the zone shown: already scheduled, no Create', async () => {
+      await openCard('US/Eastern');
+      expect(q('schedule-exists')?.textContent).toBe('Already scheduled (plan p1)');
+      expect(q('schedule-elsewhere')).toBeNull();
+      expect(q('schedule-create')).toBeNull();
+    });
+
+    test('a block that names its zone offers Create with no such line', async () => {
+      await openCard('UTC', { tz: 'America/New_York' });
+      expect(q('schedule-elsewhere')).toBeNull();
+      expect(q('schedule-create').disabled).toBe(false);
+    });
+
+    test('markup in the zone is drawn as text', async () => {
+      await openCard('<img src=x>');
+      expect(q('schedule-elsewhere')?.textContent).toBe('Already scheduled in <img src=x> (plan p1)');
+      expect(target.querySelector('img')).toBeNull();
+    });
+  });
+
+  test('a block naming an unknown zone shows why, no card and no Create', async () => {
+    const named = scheduleAnswer({ ...DAILY_BLOCK, tz: 'Mars/Base' });
+    const fake = await open({ turns: ({ id }) => [200, turnsBody(id, { turns: [turnWith({ answer: named })] })] });
+    expect(texts('schedule-note')).toEqual([zoneRefused('Mars/Base')]);
+    expect(q('schedule-card')).toBeNull();
+    expect(q('schedule-create')).toBeNull();
+    expect(creates(fake)).toHaveLength(0);
+  });
+
   test('an instruction with no messages shows no drafts note', async () => {
     const quiet = { instruction: 'Check the build', rule: { kind: 'hourly' } };
     await open({ turns: ({ id }) => [200, turnsBody(id, { turns: [turnWith({ answer: scheduleAnswer(quiet) })] })] });
@@ -352,7 +433,7 @@ describe('schedule card', () => {
       [held('paused'), 'Already scheduled, paused (plan done1)'],
     ]) {
       const fake = await open({
-        turns: ({ id }) => [200, turnsBody(id, { turns: [turnWith()] })],
+        turns: ({ id }) => [200, turnsBody(id, { turns: [turnWith({ answer: scheduleAnswer({ ...DAILY_BLOCK, tz: 'UTC' }) })] })],
         plans: () => [200, { plans: [plan] }],
       });
       expect(q('schedule-exists')?.textContent).toBe(want);
@@ -390,6 +471,25 @@ describe('schedule card', () => {
     expect(q('schedule-check-error').textContent).toContain('the ta binary was not found');
     expect(q('schedule-create').disabled).toBe(true);
     expect(creates(down)).toHaveLength(0);
+  });
+
+  // #12800: the card names the account, labels, interval and instruction; the store's refusal is shown as it is.
+  test('a proposed check shows what it does and is created only by the click', async () => {
+    const check = { source: 'email', account: 'work', selection: ['INBOX', 'News'] };
+    const block = { instruction: 'Tell me what needs me', rule: { kind: 'every', secs: 900 }, check };
+    const turns = ({ id }) => [200, turnsBody(id, { turns: [{ at: '2026-11-20T10:00:00Z', question: 'q', answer: scheduleAnswer(block), origin: 'owner' }] })];
+    const reason = 'a check runs every 5 minutes at most; give a longer interval';
+    const fake = await open({ turns, 'plan-create': () => [400, { error: reason, kind: 'refused' }] });
+    expect(q('schedule-instruction').textContent).toBe('Tell me what needs me');
+    expect(q('schedule-when').textContent).toBe('Every 15 minutes');
+    expect(q('schedule-check').textContent).toBe('Looks for new email in account work, labels INBOX, News');
+    expect(q('schedule-check-only').textContent).toContain('It has no tools');
+    expect(creates(fake)).toHaveLength(0);
+    q('schedule-create').click();
+    await settle();
+    expect(creates(fake)).toHaveLength(1);
+    expect(creates(fake)[0].body).toMatchObject({ rule: block.rule, check });
+    expect(q('schedule-error').textContent).toContain(reason);
   });
 
   test('Dismiss hides the card and creates nothing', async () => {

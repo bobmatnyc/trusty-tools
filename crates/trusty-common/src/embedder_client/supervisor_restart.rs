@@ -6,9 +6,9 @@ use std::time::Duration;
 use super::RecycleTrigger;
 
 /// Why a process-exit wait and an unhealthy-signal wait produce different
-/// restart handling: a clean exit (code 0) stops supervision entirely, but an
-/// unhealthy signal never carries an exit code (the process may still be
-/// running) and always means "force a restart".
+/// restart handling: an exit has already ended the process, whatever its code
+/// (#13576, #13581), but an unhealthy signal carries no exit code (the process
+/// may still be running) and means "kill it, then restart".
 pub(super) enum RestartTrigger {
     /// `child.wait()` resolved — the process actually exited.
     ProcessExit(std::process::ExitStatus),

@@ -37,6 +37,8 @@ use std::borrow::Cow;
 use std::collections::HashSet;
 
 use super::bash_tokens::{RedirectRole, redirect_role, tokenize};
+use super::body_reading::{self, keep};
+use super::brace_bodies;
 use super::continuation;
 use super::credential_print::heredoc_operators;
 use super::heredoc::scan_work::{Site, charge};
@@ -191,6 +193,8 @@ fn targets_at<T>(
     } else {
         split_shell_segments_raw(&outer)
     };
+    // #14108: a body behind `repeat 2 {`, `f() {` and the like is judged too.
+    let segments = brace_bodies::with_bodies(&outer, segments);
     for raw in segments {
         // #12419: bash removes a `\`-newline before it splits words.
         // #13057: join before trimming, so a segment that ends in `\`-newline
@@ -202,17 +206,20 @@ fn targets_at<T>(
         // #13972: a shell's body is lifted, so its operator opens nothing.
         let past = writes.then(|| past_lifted_body(segment, &heredocs));
         let segment = past.as_deref().unwrap_or(segment);
-        out.extend(per_segment(segment)?);
+        out.extend(keep(per_segment(segment))?);
         match shell_lex::wrapped_command(segment) {
             shell_lex::WrappedCommand::Inner(mut inner) => {
                 // An `env -S` string opens with more of `env`'s own options.
                 if writes && inner.trim_start().starts_with('-') {
                     inner.insert_str(0, "env ");
                 }
-                out.extend(targets_at(&inner, depth + 1, per_segment, writes, walk)?);
+                let found = targets_at(&inner, depth + 1, per_segment, writes, walk);
+                out.extend(keep(found)?);
             }
-            shell_lex::WrappedCommand::Unlexable => return Err(UNLEXABLE_WRAPPER),
-            shell_lex::WrappedCommand::None => {}
+            shell_lex::WrappedCommand::Unlexable if !body_reading::reads_bodies() => {
+                return Err(UNLEXABLE_WRAPPER);
+            }
+            shell_lex::WrappedCommand::Unlexable | shell_lex::WrappedCommand::None => {}
         }
     }
     for body in bodies {
@@ -221,7 +228,8 @@ fn targets_at<T>(
         if !walk.judged.insert(body.clone()) {
             continue;
         }
-        out.extend(targets_at(&body, depth + 1, per_segment, writes, walk)?);
+        let found = targets_at(&body, depth + 1, per_segment, writes, walk);
+        out.extend(keep(found)?);
     }
     Ok(out)
 }

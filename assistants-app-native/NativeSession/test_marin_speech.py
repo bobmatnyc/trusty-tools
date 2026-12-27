@@ -491,3 +491,224 @@ class SpeechRoute(unittest.TestCase):
             else:
                 self.assertEqual((status, kind), (503, "application/json"))
                 self.assertEqual(frames, [{"error": marin_speech.UNAVAILABLE}])
+
+
+def spoken(transcript, pcm=b"\x01\x00", status="completed"):
+    """The provider events of one response; `pcm` marks which response its audio came from."""
+    audio = [{"type": "response.output_audio.delta", "delta": base64.b64encode(pcm).decode()}] if pcm else []
+    return audio + [{"type": "response.done", "response": {"status": status, "output": [
+        {"content": [{"type": "audio", "transcript": transcript}]}]}}]
+
+
+def provider(*responses):
+    ws = MagicMock()
+    ws.recv.side_effect = [event if isinstance(event, Exception) else json.dumps(event)
+                           for response in responses for event in response]
+    return ws
+
+
+def pcm_frame(pcm):
+    return {"audio": base64.b64encode(pcm).decode()}
+
+
+FIRST, BAD, LATER = b"\x01\x00", b"\x66\x66", b"\x02\x00"
+MIDDLE = "ask Catherine first, " + "then walk slowly along the river and look at all the boats, " * 3 + "and rest."
+LAST = "Then go home and tell the others what you saw on the way."
+
+
+class PassagesContinue(unittest.TestCase):
+    """A refused passage is left out and the rest is spoken (#14217)."""
+
+    TEXT = f"Yes, {MIDDLE} {LAST}"
+    WRONG = MIDDLE.replace("Catherine", "Katherine")
+
+    def speak(self, ws, text=None):
+        """The frames of a request that must end as refused."""
+        frames = []
+        with self.assertRaises(marin_speech.SpeechRefused):
+            for frame in marin_speech.render(ws, text or self.TEXT):
+                frames.append(frame)
+        return frames
+
+    def test_refused_passage_does_not_end_the_request(self):
+        self.assertEqual(list(marin_speech.speech_passages(self.TEXT)), ["Yes,", MIDDLE, LAST])
+        ws = provider(spoken("Yes,", FIRST), spoken(self.WRONG, BAD), spoken(self.WRONG, BAD), spoken(LAST, LATER))
+        self.assertEqual(self.speak(ws), [pcm_frame(FIRST), {"skipped": 1}, pcm_frame(LATER)])
+        self.assertEqual(ws.send.call_count, 4)  # one more try for the refused passage, never two
+
+    def test_second_try_is_spoken_in_place(self):
+        ws = provider(spoken("Yes,", FIRST), spoken(self.WRONG, BAD), spoken(MIDDLE, b"\x03\x00"), spoken(LAST, LATER))
+        self.assertEqual(list(marin_speech.render(ws, self.TEXT)),
+                         [pcm_frame(FIRST), pcm_frame(b"\x03\x00"), pcm_frame(LATER)])
+
+    def test_refused_first_passage_is_reported_with_the_first_audio(self):
+        ws = provider(spoken("Yeah,", BAD), spoken("Yeah,", BAD), spoken(MIDDLE, FIRST), spoken(LAST, LATER))
+        self.assertEqual(self.speak(ws), [{"skipped": 1}, pcm_frame(FIRST), pcm_frame(LATER)])
+
+    def test_refused_first_passage_is_never_a_success(self):
+        ws = provider(spoken("Unless it snows,", BAD), spoken("Unless it snows,", BAD), spoken("cancel the trip.", LATER))
+        self.assertEqual(self.speak(ws, "Unless it rains, cancel the trip."), [{"skipped": 1}, pcm_frame(LATER)])
+
+    def test_refused_last_passage_ends_with_an_error(self):
+        ws = provider(spoken("Yes,", FIRST), spoken(MIDDLE, LATER), spoken("Then stay.", BAD), spoken("Then stay.", BAD))
+        self.assertEqual(self.speak(ws), [pcm_frame(FIRST), pcm_frame(LATER), {"skipped": 1}])
+
+    def test_long_first_sentence_with_clauses_then_more_sentences(self):
+        text = ("First, we walk to the station, buy two tickets, and wait for the early train; " * 4
+                + "then we leave. " + "We eat on the way. " * 14 + "At night we return.")
+        parts = list(marin_speech.speech_passages(text))
+        self.assertEqual(parts[0], "First,")
+        self.assertGreater(len(parts), 3)
+        responses = [spoken(part, bytes([number, 0])) for number, part in enumerate(parts)]
+        responses[1:2] = [spoken("Other words.", BAD)] * 2
+        self.assertEqual(self.speak(provider(*responses), text),
+                         [pcm_frame(b"\x00\x00"), {"skipped": 1}]
+                         + [pcm_frame(bytes([number, 0])) for number in range(2, len(parts))])
+
+    def test_doctor_is_not_the_end_of_a_passage(self):
+        self.assertEqual(list(marin_speech.speech_passages("Dr. Smith is in, so ask.")), ["Dr. Smith is in,", "so ask."])
+        self.assertEqual(list(marin_speech.passages("We saw Dr. Smith.", 14)), ["We saw Dr.", "Smith."])
+
+
+class CertainReadings(unittest.TestCase):
+    """Forms with one certain spoken form; everything else stays strict (#14217)."""
+
+    ACCEPTED = """
+        it costs 1,250 today. | it costs one thousand two hundred fifty today.
+        it costs 1,250 today. | it costs twelve hundred fifty today.
+        it costs $1,250 today. | it costs one thousand two hundred and fifty dollars today.
+        it costs 1250 today. | it costs 1,250 today.
+        we meet at 14:00 today. | we meet at two PM today.
+        we meet at 14:00. | we meet at 2 p.m.
+        open until 21:05 | open until nine oh five pm
+        ask Dr. Smith first. | ask Doctor Smith first.
+        Dr. Smith is in | Doctor Smith is in
+        it costs $1,250. | it costs $1250.
+    """
+    REFUSED = """
+        ask Catherine first. | ask Katherine first.
+        it costs 1,250 today. | it costs one thousand two hundred fifteen today.
+        it costs 1,250 today. | it costs one two hundred fifty today.
+        sizes 1,250,300 | sizes one thousand two hundred fifty, three hundred
+        1,000, 5 | 1005
+        we meet at 14:00 today. | we meet at two today.
+        we meet at 14:00 today. | we meet at two AM today.
+        we meet at 14:00 today. | we meet at three PM today.
+        a ratio of 16:10 | a ratio of four ten pm
+        stop at 14:30:15 | stop at two thirty pm fifteen
+        read [the guide](https://example.com/a) now. | read a guide now.
+        see ![the guide](https://example.com/a) now. | see the guide now.
+        12 Elm Dr. Smith lives there | 12 Elm Doctor Smith lives there
+        ask Dr. Smith first. | ask Drive Smith first.
+        ask Mr. Smith first. | ask Mrs. Smith first.
+        It costs $1,250. | It costs €1250.
+        up 1,250% | up 1250
+        -1,250 | 1250
+        $5[1](https://a.example/x) | fifty-one dollars
+        Room 12[3](https://a.example/x) | Room one hundred twenty three
+        it costs $5.[10](https://a.example/x) | it costs five dollars ten cents
+        it costs [5](https://a.example/x)0 | it costs fifty
+        read [the guide](https://example.com/a) now. | read the guide now.
+        see ([the guide](https://a.example/x)), then go. | see the guide, then go.
+        read [chapter 5](https://a.example/x) now. | read chapter five now.
+        [C#](https://a.example/x) | C
+        [A+](https://a.example/x) | A
+        one hundred [five](https://a.example/x) | 105
+        five [ten](https://a.example/x) | 5:10
+        [We're](https://a.example/x) here. | Were here.
+        Use version 5 [1](https://a.example/x) | Use version 5.1
+        It costs $5 [10](https://a.example/x) | It costs $5.10
+        costs [$5](https://a.example/x) | costs €5
+        it is [-5](https://a.example/x) | it is 5
+        by 16:10 | by four ten pm
+        at 14:30 in the video | at two thirty pm in the video
+        turn on the Dr. King side | turn on the Doctor King side
+        a Dr. King street | a Doctor King street
+        on this Dr. King street | on this Doctor King street
+        on that Dr. King street | on that Doctor King street
+        on elm Dr. North of here | on elm Doctor North of here
+        we live on elm Dr. We like it | we live on elm Doctor We like it
+    """
+
+    def rows(self, table):
+        return [row.strip().split(" | ") for row in table.strip().splitlines()]
+
+    def test_certain_readings(self):
+        for text, transcript in self.rows(self.ACCEPTED):
+            with self.subTest(text=text, transcript=transcript):
+                ws = provider(spoken(transcript, FIRST), spoken(transcript, FIRST))
+                self.assertEqual(marin_speech.render_passage(ws, text), FIRST)
+
+    def test_uncertain_readings_are_refused(self):
+        for text, transcript in self.rows(self.REFUSED):
+            with self.subTest(text=text, transcript=transcript):
+                self.assertIsNone(marin_speech.render_passage(provider(spoken(transcript)), text))
+
+    def test_listed_refusals_stay_refused_except_grouped_thousands(self):
+        """`same_speech` still refuses "1,250"; only the wider rule accepts it."""
+        accepted = [pair for pair in SpokenNumbers.cases(SpokenNumbers.REFUSED) if marin_speech.same_reading(*pair)]
+        spelled = "one thousand two hundred fifty"
+        self.assertEqual(sorted(accepted), sorted([("1,250", spelled), (spelled, "1,250")]))
+
+
+class EndReasons(unittest.TestCase):
+    """The log tells the endings apart, without text; the client gets a true ending (#14217)."""
+
+    # Reuse the scripted worker without running the other tests twice.
+    SECRET, AUDIO, serve, assertEnded = EndLog.SECRET, EndLog.AUDIO, EndLog.serve, EndLog.assertEnded
+
+    def test_skipped_passage_reaches_the_client_and_the_log(self):
+        lines, handler = self.serve(self.AUDIO, {"skipped": 1}, self.AUDIO, {"done": True})
+        self.assertEqual([json.loads(frame) for frame in handler.wfile.getvalue().splitlines()],
+                         [self.AUDIO, {"skipped": 1}, self.AUDIO, {"error": marin_speech.PART_UNSPOKEN}])
+        self.assertEqual(len(lines), 1)
+        self.assertRegex(lines[0], r"reason=refused status=200 .* frames=2 audio_bytes=4 skipped=1$")
+
+    def test_skip_before_the_first_audio_starts_the_stream(self):
+        lines, handler = self.serve({"skipped": 2}, self.AUDIO, {"done": True})
+        handler.send_response.assert_called_once_with(200)
+        self.assertEqual(json.loads(handler.wfile.getvalue().splitlines()[-1]), {"error": marin_speech.PART_UNSPOKEN})
+        self.assertRegex(lines[0], r"reason=refused .* skipped=2$")
+
+    def test_missing_end_is_named_and_a_failure_is_an_interruption(self):
+        for reason, message in (("refused", marin_speech.PART_UNSPOKEN), ("cut_stream", marin_speech.INTERRUPTED)):
+            _, handler = self.serve(self.AUDIO, {"error": "x", "reason": reason})
+            self.assertEqual(json.loads(handler.wfile.getvalue().splitlines()[-1]), {"error": message})
+
+    def test_failure_reasons_are_kept(self):
+        for reason in ("provider_error", "empty_audio", "cut_stream", "timed_out"):
+            self.assertEnded(self.serve({"error": "x", "reason": reason})[0], reason, 503)
+
+    def test_skips_do_not_extend_the_time_limit(self):
+        # The skip is read at 20 s. At 46 s the first 45 s limit has passed, before the closed worker is noticed.
+        lines, _ = self.serve({"skipped": 1}, clock=itertools.chain([0, 0, 20], itertools.count(46)))
+        self.assertRegex(lines[0], r"reason=timed_out status=200 .* skipped=1$")
+
+    def test_client_that_leaves_after_a_skip_stops_the_worker(self):
+        client = MagicMock()
+        client.write.side_effect = [None, BrokenPipeError]
+        lines, handler = self.serve(self.AUDIO, {"skipped": 1}, close_worker=False, client=client)
+        self.assertRegex(lines[0], r"reason=client_closed ")
+        relay, worker = handler.server.prepared_voice.take.return_value
+        self.assertEqual(relay.fileno(), -1)  # its end closes the worker and the provider socket
+        worker.wait.assert_called()
+
+    def test_worker_names_each_provider_failure(self):
+        from websockets.exceptions import ConnectionClosedError
+        cases = {"provider_error": [[{"type": "error"}], spoken("", FIRST, "failed")],
+                 "empty_audio": [spoken("Yes,", b"")],
+                 "cut_stream": [spoken("Yes,", FIRST, "incomplete"), [ConnectionClosedError(None, None)]],
+                 "timed_out": [[TimeoutError()]]}
+        for reason, endings in cases.items():
+            for ending in endings:
+                ws = provider([{"type": "session.created"}], ending)
+                ours, theirs = socket.socketpair()
+                with self.subTest(reason=reason), ours, patch.dict("os.environ", {"OPENAI_API_KEY": "fake-key"}), \
+                        patch("websockets.sync.client.connect") as connect, patch("marin_speech.threading.Thread"):
+                    connect.return_value.__enter__.return_value = ws
+                    connect.return_value.__exit__.return_value = False
+                    ours.sendall(marin_speech.line({"text": "Yes, private words."}))
+                    marin_speech.worker(theirs.detach())
+                    with ours.makefile("rb") as reader:
+                        self.assertEqual(json.loads(reader.readline()),
+                                         {"error": marin_speech.UNAVAILABLE, "reason": reason})

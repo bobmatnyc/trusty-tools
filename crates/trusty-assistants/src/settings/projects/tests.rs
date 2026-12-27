@@ -58,6 +58,34 @@ impl Fixture {
         set_at(&self.path, &self.root, action, revision.as_str())
     }
 
+    /// [`Self::update`] with the clock held at `now`.
+    fn update_at(
+        &self,
+        id: &Value,
+        revision: &Value,
+        change: Change,
+        now: DateTime<Utc>,
+    ) -> Result<Value, SettingsError> {
+        let id = id.as_str().expect("id").to_owned();
+        let action = Action::Update { id, change };
+        set_with_clock(&self.path, &self.root, action, revision.as_str(), || now)
+    }
+
+    /// [`Self::one`] with the clock held at `now`.
+    fn one_at(&self, now: DateTime<Utc>) -> Value {
+        let action = Action::Create {
+            title: "Trusty".into(),
+            roots: vec![text(&self.work.join("a"))],
+        };
+        set_with_clock(&self.path, &self.root, action, None, || now).expect("create")
+    }
+
+    /// Put `bytes` at the owner file's path.
+    fn write_raw(&self, bytes: &[u8]) {
+        std::fs::create_dir_all(self.path.parent().expect("parent")).expect("mkdir");
+        std::fs::write(&self.path, bytes).expect("write");
+    }
+
     /// One project made with root `a`; its view.
     fn one(&self) -> Value {
         self.create("Trusty", &[&self.work.join("a")])
@@ -237,6 +265,213 @@ fn a_lost_race_is_stale_and_keeps_the_winner() {
     let err = lost.expect_err("the racer compared under the lock");
     assert_eq!(err.kind(), Some("stale_revision"), "{err}");
     assert_eq!(f.file(), winner);
+}
+
+fn instant(raw: &str) -> DateTime<Utc> {
+    raw.parse().expect("RFC 3339")
+}
+
+/// #14120: the four steps of the issue, all at one instant.
+#[test]
+fn hide_then_show_at_one_instant_never_repeats_a_revision() {
+    let f = fixture(&[]);
+    let now = instant("2026-12-25T10:00:00Z");
+    let made = f.one_at(now);
+    let id = &made["id"];
+    let hidden = f
+        .update_at(id, &made["revision"], Change::Hide, now)
+        .expect("hide");
+    let shown = f
+        .update_at(id, &hidden["revision"], Change::Show, now)
+        .expect("show");
+    assert_ne!(
+        shown["revision"], made["revision"],
+        "show returned the list to its revision before hide"
+    );
+    assert_ne!(shown["revision"], hidden["revision"]);
+    assert_ne!(hidden["revision"], made["revision"]);
+    assert_eq!(shown["revision"], revision_of(&f.file()));
+    let before = f.file();
+    for old in [&made["revision"], &hidden["revision"]] {
+        let err = f
+            .update_at(id, old, Change::Rename("stale".into()), now)
+            .expect_err("an earlier revision");
+        assert_eq!(err.kind(), Some("stale_revision"), "{err}");
+    }
+    assert_eq!(f.file(), before, "a refused write changes nothing");
+}
+
+/// #14120: every inverse pair and a no-op, with the clock held still and with
+/// the clock stepping back to an instant it had before.
+#[test]
+fn inverse_and_no_op_writes_never_repeat_a_revision() {
+    let t0 = instant("2026-12-25T10:00:00Z");
+    let t1 = instant("2026-12-25T10:00:01Z");
+    for there in [t0, t1] {
+        let f = fixture(&["izzie"]);
+        let (a, b) = (text(&f.work.join("a")), text(&f.work.join("b")));
+        let made = f.one_at(t0);
+        let mut issued = vec![made["revision"].clone()];
+        let pairs = [
+            (Change::Hide, Change::Show),
+            (
+                Change::Rename("Other".into()),
+                Change::Rename("Trusty".into()),
+            ),
+            (Change::Link("izzie".into()), Change::Unlink("izzie".into())),
+            (Change::AddRoot(b.clone()), Change::RemoveRoot(b)),
+            (Change::RemoveRoot(a.clone()), Change::AddRoot(a)),
+            (Change::Show, Change::Show),
+        ];
+        for (forth, back) in pairs {
+            for (change, now) in [(forth, there), (back, t0)] {
+                let step = format!("{change:?} at {now}");
+                let last = issued.last().expect("a revision").clone();
+                let next = f
+                    .update_at(&made["id"], &last, change, now)
+                    .expect("update");
+                assert_eq!(next["revision"], revision_of(&f.file()), "{step}");
+                assert!(
+                    !issued.contains(&next["revision"]),
+                    "{step} repeated a revision"
+                );
+                issued.push(next["revision"].clone());
+            }
+        }
+    }
+}
+
+/// #14120: an older `ta` keeps only the fields it knows when it rewrites the
+/// file. That loss must not lead this `ta` to issue a revision twice.
+#[test]
+fn a_rewrite_by_an_older_ta_never_repeats_an_issued_revision() {
+    #[derive(Serialize, Deserialize)]
+    struct OlderFile {
+        projects: Vec<Project>,
+    }
+    let f = fixture(&[]);
+    let now = instant("2026-12-25T10:00:00Z");
+    let made = f.one_at(now);
+    let id = &made["id"];
+    let mut issued = vec![made["revision"].clone()];
+    for change in [Change::Hide, Change::Show, Change::Hide, Change::Show] {
+        let current = json!(revision_of(&f.file()));
+        let next = f
+            .update_at(id, &current, change, now)
+            .expect("update after the older rewrite");
+        assert!(
+            !issued.contains(&next["revision"]),
+            "a revision was issued twice"
+        );
+        issued.push(next["revision"].clone());
+        let older: OlderFile = serde_json::from_str(&f.file()).expect("the older ta reads it");
+        let rewritten = serde_json::to_string_pretty(&older).expect("serialize") + "\n";
+        f.write_raw(rewritten.as_bytes());
+    }
+    let before = f.file();
+    for old in &issued {
+        let err = f
+            .update_at(id, old, Change::Hide, now)
+            .expect_err("an earlier revision");
+        assert_eq!(err.kind(), Some("stale_revision"), "{err}");
+    }
+    assert_eq!(f.file(), before);
+}
+
+/// #14120: a file written before the fix loads, is not rewritten by a read,
+/// and stays revision-checked.
+#[test]
+fn a_list_without_the_new_field_loads_and_is_checked() {
+    let f = fixture(&[]);
+    let raw = r#"{
+  "projects": [
+    {
+      "id": "prj_old",
+      "title": "Old",
+      "hidden": false,
+      "roots": [],
+      "assistants": [],
+      "created_at": "2026-12-01T09:00:00Z",
+      "updated_at": "2026-12-01T09:00:00Z"
+    }
+  ]
+}
+"#;
+    f.write_raw(raw.as_bytes());
+    let revision = json!(revision_of(raw));
+    let want = json!({
+        "id": "prj_old", "title": "Old", "hidden": false, "roots": [], "assistants": [],
+        "revision": revision,
+        "created_at": "2026-12-01T09:00:00Z", "updated_at": "2026-12-01T09:00:00Z",
+    });
+    assert_eq!(
+        list_at(&f.path).expect("list"),
+        json!({ "projects": [want] })
+    );
+    assert_eq!(get_at(&f.path, "prj_old").expect("get"), want);
+    let id = json!("prj_old");
+    let err = f
+        .update(&id, &json!("stale"), Change::Hide)
+        .expect_err("stale");
+    assert_eq!(err.kind(), Some("stale_revision"), "{err}");
+    assert_eq!(f.file(), raw, "a read and a refused write change nothing");
+    let hidden = f.update(&id, &revision, Change::Hide).expect("hide");
+    assert_eq!(hidden["revision"], revision_of(&f.file()));
+    let err = f
+        .update(&id, &revision, Change::Show)
+        .expect_err("the old file's revision is spent");
+    assert_eq!(err.kind(), Some("stale_revision"), "{err}");
+}
+
+/// Every verb on `f` fails, with no refusal kind and no answer.
+fn assert_every_write_fails(f: &Fixture, revision: &Value) {
+    let err = f.create("x", &[]).expect_err("create");
+    assert_eq!(err.kind(), None, "{err}");
+    let err = f
+        .update(&json!("prj_1"), revision, Change::Hide)
+        .expect_err("update");
+    assert_eq!(err.kind(), None, "{err}");
+}
+
+#[test]
+fn a_non_utf8_list_is_a_failure_and_is_kept() {
+    let f = fixture(&[]);
+    let bytes = b"{\"projects\": [\xff]}";
+    f.write_raw(bytes);
+    let err = list_at(&f.path).expect_err("not UTF-8");
+    assert_eq!(err.kind(), None, "{err}");
+    assert_every_write_fails(&f, &json!("any"));
+    assert_eq!(std::fs::read(&f.path).expect("read"), bytes);
+}
+
+/// A directory at the file's path cannot be read as a file by any user, root
+/// included, so the case needs no permission bits.
+#[test]
+fn an_unreadable_list_is_a_failure_and_writes_nothing() {
+    let f = fixture(&[]);
+    std::fs::create_dir_all(&f.path).expect("mkdir at the file's path");
+    let err = list_at(&f.path).expect_err("unreadable");
+    assert_eq!(err.kind(), None, "{err}");
+    assert_every_write_fails(&f, &json!("any"));
+    assert!(f.path.is_dir(), "the path is untouched");
+}
+
+/// A directory at `<file>.tmp` stops the writer before it publishes.
+#[test]
+fn a_failed_write_is_a_failure_and_keeps_the_list() {
+    let f = fixture(&[]);
+    let made = f.one();
+    let before = f.file();
+    let tmp = PathBuf::from(format!("{}.tmp", text(&f.path)));
+    std::fs::create_dir(&tmp).expect("block the tmp file");
+    let err = f.create("x", &[]).expect_err("create");
+    assert_eq!(err.kind(), None, "{err}");
+    let err = f
+        .update(&made["id"], &made["revision"], Change::Hide)
+        .expect_err("update");
+    assert_eq!(err.kind(), None, "{err}");
+    assert_eq!(f.file(), before, "a failed write keeps the list");
+    assert_eq!(list_at(&f.path).expect("list"), json!({"projects": [made]}));
 }
 
 /// AC 4: `/`, the home directory and the temp directory are each `invalid`

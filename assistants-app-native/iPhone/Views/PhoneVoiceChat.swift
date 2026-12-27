@@ -30,38 +30,63 @@ final class PhoneVoiceChat {
         }
     }
 
+    /// True from the start of the capture to its end, also while a reply is awaited or spoken (#14212). A muted
+    /// conversation has closed the microphone.
+    var microphoneOn: Bool {
+        switch voice.mode {
+        case .dictation, .standby, .awake: !voice.requesting
+        case .off, .muted: false
+        }
+    }
+
+    /// Ends a dictation or a voice conversation at once. The words heard so far go to the draft and are not sent.
+    func stopListening() {
+        stopReading()
+        voice.stop()
+    }
+
     private(set) var heldTurn: String?
     private var speechEnd: ContinuousClock.Instant?
     private var utteranceSubmitted: ContinuousClock.Instant?
     private var turnAccepted: ContinuousClock.Instant?
 
-    func send(store: ChatStore, key: ThreadKey, words: String? = nil) async {
-        let end = words == nil ? nil : voice.lastUtteranceEnd
-        if let words, store.messages[key] == nil {
-            await store.load(key)
-            guard store.selection == key else { return }
-            guard store.messages[key] != nil else {
-                let draft = store.drafts[key] ?? ""
-                store.drafts[key] = draft.isEmpty ? words : draft + " " + words
-                store.errors[key] = "Couldn’t load this thread. Your dictation is in the message box."
-                return
-            }
-        }
+    /// The Send button. Dictation still running ends first, so its last words go with the message.
+    func send(store: ChatStore, key: ThreadKey) async {
+        if voice.mode == .dictation { await voice.endDictation() }
         let submitted = ContinuousClock.now
-        await store.send(key, voiceText: words) { [weak self] turn in
-            if let end { VoiceTiming.mark("speech_end", turn: turn, at: end) } // #13694
-            guard let self, self.voice.mode == .awake, store.selection == key else { return }
-            self.heldTurn = turn
-            self.speechEnd = end
-            self.utteranceSubmitted = submitted
-            self.turnAccepted = .now
+        await store.send(key) { [weak self] turn in
+            self?.accepted(turn, store: store, key: key, end: nil, submitted: submitted)
         }
+        releaseHold(store: store, key: key)
+    }
+
+    private func accepted(_ turn: String, store: ChatStore, key: ThreadKey,
+                          end: ContinuousClock.Instant?, submitted: ContinuousClock.Instant) {
+        if let end { VoiceTiming.mark("speech_end", turn: turn, at: end) } // #13694
+        guard voice.mode == .awake, store.selection == key else { return }
+        heldTurn = turn
+        speechEnd = end
+        utteranceSubmitted = submitted
+        turnAccepted = .now
+    }
+
+    private func releaseHold(store: ChatStore, key: ThreadKey) {
         if store.errors[key] != nil || (heldTurn != nil && store.completedSpeechTurn[key] != heldTurn) {
             heldTurn = nil
         }
     }
 
     func attach(store: ChatStore, key: ThreadKey) {
+        let box = store.draftBox
+        voice.onKeep = { box.append($0, to: key) }
+        // #13703: Stop before a turn's first audio silences that turn, whatever happens to the request.
+        store.replyStopAsked = { [weak self] turn in
+            guard let self else { return }
+            if reply.turn != turn { reply.silence(turn) }
+            else if !playbackLive { stopReading() }
+            else { return }
+            if heldTurn == turn { heldTurn = nil } // Show its text.
+        }
         voice.onSpeechEnding = { [weak store] in
             guard let store, store.selection == key else { return }
             Task { await store.api.prepareSpeech() }
@@ -69,13 +94,18 @@ final class PhoneVoiceChat {
         voice.onPlaybackPause = { [weak self] paused in self?.output.setPaused(paused) }
         voice.onPlaybackStop = { [weak self] in self?.stopReading() }
         voice.onUtterance = { [weak self, weak store] words in
-            guard let self, let store, store.selection == key else { return }
-            self.stopReading()
-            self.voice.setWaiting(true)
-            Task { @MainActor [weak self] in
-                guard store.selection == key else { return }
-                await self?.send(store: store, key: key, words: words)
-                if store.selection == key, self?.speaking == false, self?.heldTurn == nil { self?.voice.setWaiting(false) }
+            guard let self, let store else { box.append(words, to: key); return }
+            stopReading()
+            voice.setWaiting(true)
+            let end = voice.lastUtteranceEnd
+            Task { @MainActor in
+                let submitted = ContinuousClock.now
+                await VoiceDelivery.deliver(words, to: key, in: store,
+                                            interactive: { self.voice.mode == .awake && store.selection == key }) { turn in
+                    self.accepted(turn, store: store, key: key, end: end, submitted: submitted)
+                }
+                self.releaseHold(store: store, key: key)
+                if store.selection == key, !self.speaking, self.heldTurn == nil { self.voice.setWaiting(false) }
             }
         }
     }
@@ -89,17 +119,17 @@ final class PhoneVoiceChat {
               store.isStreaming(message, in: key) else { return }
         target = (store, key)
         // #14217: a reply that breaks off closes its queue, so speech ends after the text received.
-        store.replyCutShort = { [weak self, weak store] turn, text in
-            guard let self, let store, self.reply.turn == turn else { return }
-            // #14217: a stopped reply, or one that ends with voice mode off, starts no speech.
-            if !self.speaking, store.stopping.contains(key) || self.voice.mode != .awake {
+        store.replyCutShort = { [weak self] turn, text in
+            guard let self, self.reply.turn == turn else { return }
+            // #14217: a reply that ends with voice mode off starts no speech.
+            if !self.playbackLive, self.voice.mode != .awake {
                 self.stopReading()
                 return
             }
-            self.reply.finish(turn: turn, text: text)
+            self.reply.finish(turn: turn, text: ReplyPart.spoken(text, final: true))
             self.syncEcho()
         }
-        reply.progress(turn: turn, text: message.text)
+        reply.progress(turn: turn, text: ReplyPart.spoken(message.text, final: false))
         syncEcho()
     }
 
@@ -109,7 +139,7 @@ final class PhoneVoiceChat {
               let message = store.messages[key]?.last(where: { $0.replyTurnID == turn }),
               !message.text.isEmpty else { return }
         target = (store, key)
-        reply.finish(turn: turn, text: message.text)
+        reply.finish(turn: turn, text: ReplyPart.spoken(message.text, final: true))
         syncEcho()
     }
 
@@ -218,6 +248,7 @@ final class PhoneVoiceChat {
         stopReading()
         voice.onSpeechEnding = nil
         voice.onUtterance = nil
+        voice.onKeep = nil
         voice.onPlaybackPause = nil
         voice.onPlaybackStop = nil
     }

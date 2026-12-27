@@ -32,7 +32,7 @@ fn subagent_task_roundtrip_dispatch_grammar() {
     );
     assert_eq!(dispatch_task("Task: ti-G01@1123"), None, "goal id");
     assert_eq!(dispatch_task("Task: #11674"), None, "issue number");
-    assert_eq!(dispatch_task("Task: ti-T03"), None, "no stamp");
+    assert_eq!(dispatch_task("Task: T93"), None, "dashboard id");
     assert_eq!(
         dispatch_task("see (Task: ti-T03@1123)"),
         None,
@@ -46,6 +46,145 @@ fn subagent_task_roundtrip_dispatch_grammar() {
     assert_eq!(
         dispatch_task("Task: ti-G01@1123\nTask: ti-T05@1123").as_deref(),
         Some("ti-T05@1123")
+    );
+}
+
+// #14486: an unstamped id binds, and binds as written.
+#[test]
+fn subagent_task_roundtrip_unstamped_dispatch_binds() {
+    for prompt in [
+        "Task: zz-T0x",
+        "Goal: zz-G00\n  Task: zz-T0x\nFix it.",
+        "Task: zz-T0x | rung 3",
+        "Task: zz-T0x fix the parser",
+        "Task: zz-T0x.",
+        "```\ncargo check\n```\nTask: zz-T0x",
+    ] {
+        assert_eq!(dispatch_task(prompt).as_deref(), Some("zz-T0x"), "{prompt}");
+    }
+}
+
+// #14486: a later line that quotes another task never takes the header's place.
+#[test]
+fn subagent_task_roundtrip_a_later_line_with_another_id_never_replaces_the_header() {
+    for rest in [
+        "Task: zz-T0y@0101",
+        "Task: zz-T0y@0101. From the relay: ready.",
+        "```\nTask: zz-T0y@0101\n```",
+        "Task: zz-T0y@0101\nTask: zz-T0w@0102",
+    ] {
+        let prompt = format!("Task: zz-T0x\nFix it.\n{rest}");
+        let task = dispatch_task(&prompt);
+        assert_eq!(task.as_deref(), Some("zz-T0x"), "{prompt}");
+        let ok = judge(
+            Some(&bound(task.as_deref())),
+            Some("Task: zz-T0x | done: r"),
+        );
+        assert_eq!(ok.outcome, Outcome::Ok, "{prompt}");
+    }
+    // The header's own stamp still counts after a line with another id.
+    assert_eq!(
+        dispatch_task("Task: zz-T0x\nTask: zz-T0y@0101\nTask: zz-T0x@0102").as_deref(),
+        Some("zz-T0x@0102")
+    );
+}
+
+// #14486: a stamped line wins over an unstamped one that names the same id.
+#[test]
+fn subagent_task_roundtrip_a_stamped_line_wins_over_an_unstamped_one() {
+    for prompt in [
+        "Task: zz-T0x\nTask: zz-T0x@0101",
+        "Task: zz-T0x@0101\nTask: zz-T0x",
+        "Task: zz-T0x\n```\nTask: zz-T0x@0101\n```",
+    ] {
+        assert_eq!(
+            dispatch_task(prompt).as_deref(),
+            Some("zz-T0x@0101"),
+            "{prompt}"
+        );
+    }
+}
+
+// #14486: the guard passes a prompt exactly when the binder binds it, and text
+// that only looks like an id does neither.
+#[test]
+fn subagent_task_roundtrip_guard_and_binder_agree() {
+    use crate::core::task_ref::dispatch_has_task;
+    for prompt in [
+        "Task: zz-T0x",
+        "Task: zz-T0x@0101",
+        "Task: zz-T0x@0101, then report",
+        "```\nTask: zz-T0x@0101\n```",
+    ] {
+        assert!(dispatch_task(prompt).is_some(), "binder: {prompt}");
+        assert!(dispatch_has_task(prompt), "guard: {prompt}");
+    }
+    for prompt in [
+        "Task: zz-T0x/notes.md",
+        "Task: zz-T0x.md",
+        "Task: zz-T0x-parser",
+        "Task: zz-T0x@01",
+        "Task: zz-T0x@01012",
+        "Task: zz-T0l",
+        "Task: fix zz-T0x",
+        "Fix it. Task: zz-T0x",
+        "- Task: zz-T0x",
+        "`Task: zz-T0x`",
+        "```\nTask: zz-T0x\n```",
+        "~~~text\nTask: zz-T0x\n~~~\nFix it.",
+        "Example:\n\n    Task: zz-T0x\n",
+        "\tTask: zz-T0x",
+        "",
+    ] {
+        assert_eq!(dispatch_task(prompt), None, "binder: {prompt}");
+        assert!(!dispatch_has_task(prompt), "guard: {prompt}");
+    }
+}
+
+// #14486: an unstamped binding is matched on the id; the event keeps the text.
+#[test]
+fn subagent_task_roundtrip_unstamped_binding_accepts_both_handbacks() {
+    let b = bound(Some("zz-T0x"));
+    for tag in ["zz-T0x", "zz-T0x@0101"] {
+        let ok = judge(Some(&b), Some(&format!("r\nTask: {tag} | done: r")));
+        assert_eq!(
+            (ok.outcome, ok.returned.as_deref()),
+            (Outcome::Ok, Some(tag))
+        );
+        assert_eq!(ok.bound.as_deref(), Some("zz-T0x"));
+        assert_eq!(ok.error, None);
+        assert!(!wants_block(&ok, false), "{tag}");
+    }
+    for tag in ["zz-T0y", "zz-T0y@0101", "yy-T0x"] {
+        let other = judge(Some(&b), Some(&format!("Task: {tag} | done: r")));
+        assert_eq!(
+            (other.outcome, other.returned.as_deref()),
+            (Outcome::Mismatch, Some(tag))
+        );
+        assert!(wants_block(&other, false), "{tag}");
+    }
+    for text in ["all done", "Task: zz-T0x", "Task: zz-T0x@01 | done: r"] {
+        let missing = judge(Some(&b), Some(text));
+        assert_eq!(missing.outcome, Outcome::Missing, "{text}");
+        assert!(wants_block(&missing, false), "{text}");
+        assert!(!wants_block(&missing, true), "{text}");
+    }
+}
+
+// #14486: only an unstamped binding relaxes the stamp.
+#[test]
+fn subagent_task_roundtrip_stamped_binding_still_needs_the_stamp() {
+    let bare = Some("Task: zz-T0x | done: r");
+    let stamped = judge(Some(&bound(Some("zz-T0x@0101"))), bare);
+    assert_eq!(
+        (stamped.outcome, stamped.returned),
+        (Outcome::Missing, None)
+    );
+    assert!(stamped.error.is_some_and(|e| e.contains("malformed")));
+    let unbound = judge(Some(&bound(None)), bare);
+    assert_eq!(
+        (unbound.outcome, unbound.returned),
+        (Outcome::Unbound, None)
     );
 }
 

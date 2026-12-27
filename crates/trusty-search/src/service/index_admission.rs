@@ -518,7 +518,7 @@ pub(crate) fn defer_to_rescan(
     );
 }
 
-/// Settle a watcher edit whose file could not be read.
+/// Settle a watcher edit whose file could not be read or written to the index.
 ///
 /// Why (#13137): a read that timed out (a stalled cloud folder, or every read
 /// slot held) can succeed later, so dropping it loses the edit; a read that
@@ -539,7 +539,7 @@ pub(crate) fn settle_read_failure(
             defer_to_rescan(
                 index_id,
                 path,
-                &format!("file could not be read: {err}"),
+                &format!("edit could not be applied: {err}"),
                 rescan,
             );
         }

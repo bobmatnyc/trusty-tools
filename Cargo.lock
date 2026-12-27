@@ -11910,6 +11910,7 @@ dependencies = [
  "chrono-tz",
  "clap",
  "dirs 5.0.1",
+ "encoding_rs",
  "fastembed",
  "flate2",
  "fs4 1.1.0",
@@ -11948,6 +11949,7 @@ dependencies = [
  "trusty-okf",
  "trusty-search",
  "trusty-websearch",
+ "unicode-normalization",
  "unicode-width",
  "usearch",
  "uuid",
@@ -11978,6 +11980,7 @@ dependencies = [
  "trusty-common",
  "trusty-daemon-common",
  "trusty-mcp",
+ "trusty-secrets",
  "unicode-normalization",
 ]
 
@@ -12084,7 +12087,7 @@ dependencies = [
 
 [[package]]
 name = "trusty-common"
-version = "0.71.4"
+version = "0.71.6"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -12397,7 +12400,7 @@ dependencies = [
 
 [[package]]
 name = "trusty-markdown"
-version = "0.1.0"
+version = "0.6.0"
 dependencies = [
  "clap",
  "csv",
@@ -12414,7 +12417,7 @@ dependencies = [
 
 [[package]]
 name = "trusty-mcp"
-version = "0.2.6"
+version = "0.2.7"
 dependencies = [
  "anyhow",
  "dirs 5.0.1",
@@ -12545,6 +12548,7 @@ dependencies = [
  "trusty-memory",
  "trusty-progress",
  "trusty-secrets",
+ "unicode-normalization",
  "unicode-width",
  "utoipa",
  "utoipa-swagger-ui",
@@ -12775,7 +12779,7 @@ dependencies = [
 
 [[package]]
 name = "trusty-summarizer"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "clap",
  "fastembed",

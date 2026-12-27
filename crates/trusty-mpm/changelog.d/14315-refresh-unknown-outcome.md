@@ -1,0 +1,2 @@
+Fixed
+- `tm memory import --refresh` no longer reports "nothing changed" when the reply to a `memory_forget` is lost or the daemon fails after the removal: the row fails as "outcome unknown", says the stale drawer may already be removed, and tells you to keep the source file and run the import again. A replacement write that was not confirmed now says the file "may no longer be in the palace" instead of stating that it is gone ([#14315](https://github.com/bobmatnyc/trusty-tools/issues/14315))

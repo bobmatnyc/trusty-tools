@@ -315,6 +315,29 @@ async fn a_finished_key_posts_one_turn_and_records_it() {
     assert!(turn_text("k9", Target::Tc, &empty).ends_with(NO_OUTPUT));
 }
 
+/// Why: #14124 — a turn posted to `architect` is always refused, so its
+/// finished handoffs post nothing and write no row, instead of failing on
+/// every tick.
+/// Test: itself.
+#[tokio::test]
+async fn a_relay_only_instance_gets_no_finished_turn() {
+    let (_root, izzie) = home();
+    let root = izzie.path().parent().expect("root");
+    let id = AssistantInstanceId::new("architect").expect("id");
+    let home = AssistantHome::under(root, id);
+    std::fs::create_dir_all(home.path()).expect("home dir");
+    dispatch(&home, "k1", Target::Tc, "tc-1").await;
+    let reader = FakeReader::default();
+    reader.set("tc-1", finished(Some("built and tested")));
+    let poster = ThreadPoster::new(&home);
+    let before = tree(home.path());
+
+    let pass = notify_home(&home, &reader, &poster).await;
+    assert_eq!(pass, NotifyPass::default());
+    assert!(poster.posts().is_empty());
+    assert_eq!(tree(home.path()), before, "no byte changed");
+}
+
 /// Why: AC2 — an unfinished, cancelled (requested or done), resolved,
 /// failed or unknown-outcome key, a tm or Architect key, and a proposed or
 /// declined proposal post nothing and change no byte; a home with no

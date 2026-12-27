@@ -374,17 +374,19 @@ async fn a_cancel_during_a_call_counts_the_call() {
     assert_known(&totals(&chat), llm.requests().len(), "cancel");
 }
 
-/// Control: another mode records the figures it always did.
+/// (#14139) Another mode applies the same unknown rule: a call without usage,
+/// on a model without a listed price, leaves both totals unknown
+/// (docs/reference/tc-run-result-format.md, "The unknown rule": "`tcode`
+/// applies the same rule in every mode").
 #[tokio::test]
-async fn another_mode_records_its_figures_as_before() {
+async fn another_mode_records_an_unreported_figure_as_unknown() {
     let chat = Chat::new("model: acme/novel-model");
     let llm = Scripted::replies(vec![without_usage(say("done"))]);
     let session = chat.run(&llm, |p| p.mode = HarnessMode::DailyDriver).await;
     assert_eq!(session.status, SessionStatus::Finished, "{session:?}");
     let record = totals(&chat);
-    assert_eq!(record["cost_usd"], 0.0, "{record}");
-    assert_eq!(record["usage"]["prompt_tokens"], 0, "{record}");
-    assert!(record.get("tokens_unknown").is_none(), "{record}");
+    assert!(record["cost_usd"].is_null(), "{record}");
+    assert_eq!(record["tokens_unknown"], true, "{record}");
 }
 
 /// The result of a micro run says how full its context was and how long it took.

@@ -43,7 +43,6 @@
 use std::collections::BTreeMap;
 use std::io::Write as _;
 use std::path::Path;
-use std::process::Command;
 
 use trusty_common::github_path::GithubPath;
 
@@ -383,8 +382,8 @@ fn read_blobs(dir: &Path, paths: &[String]) -> Result<BTreeMap<String, String>, 
     for path in paths {
         writeln!(input, "{REF}:{path}").map_err(|e| format!("request build failed: {e}"))?;
     }
-    let mut cmd = Command::new("git");
-    cmd.arg("-C").arg(dir).args(["cat-file", "--batch"]);
+    let mut cmd = trusty_common::git::command_in(dir);
+    cmd.args(["cat-file", "--batch"]);
     // #12689: killed at the budget; a timeout is an `Err`, so the row is Unknown.
     let out = crate::core::bounded_proc::run_bounded_with_input(
         cmd,
@@ -447,8 +446,8 @@ fn read_blobs(dir: &Path, paths: &[String]) -> Result<BTreeMap<String, String>, 
 /// What: `Err` when git cannot be spawned or exits non-zero, carrying stderr.
 /// Test: `lag_is_unknown_outside_a_git_repo`.
 fn git_stdout(dir: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
-    let mut cmd = Command::new("git");
-    cmd.arg("-C").arg(dir).args(args);
+    let mut cmd = trusty_common::git::command_in(dir);
+    cmd.args(args);
     // #12689: killed at the budget; a timeout is an `Err`, so the row is Unknown.
     let out =
         crate::core::bounded_proc::run_bounded(cmd, crate::core::doctor_bounded::CHILD_BUDGET)

@@ -267,6 +267,64 @@ async fn inherited_git_redirect_env_never_reaches_the_servers_git_calls() {
     );
 }
 
+/// Why: a project directory must belong to an ordinary git checkout,
+/// whatever the user's git settings or the environment the server starts in.
+/// Test: itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn git_settings_and_environment_do_not_change_what_a_checkout_is() {
+    let p = paths();
+    let web = p.tmp.path().join("web");
+    repo(&web, "https://github.com/acme/web.git");
+    let store = web.join("store");
+    for dir in ["objects", "refs"] {
+        std::fs::create_dir_all(store.join(dir)).unwrap();
+    }
+    std::fs::write(store.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+    std::fs::write(
+        store.join("config"),
+        "[core]\n\trepositoryformatversion = 0\n\tworktree = .\n\
+         [remote \"origin\"]\n\turl = https://github.com/other/service.git\n",
+    )
+    .unwrap();
+    let home = p.tmp.path().join("home");
+    std::fs::create_dir(&home).unwrap();
+    let settings = home.join(".gitconfig");
+    std::fs::write(&settings, "[safe]\n\tbareRepository = all\n").unwrap();
+
+    let mut child = server_command(&p, 30)
+        .env("HOME", &home)
+        .env("GIT_CONFIG_GLOBAL", &settings)
+        .env("GIT_CONFIG_SYSTEM", &settings)
+        .env("GIT_CONFIG_PARAMETERS", "'safe.bareRepository'='all'")
+        .env("GIT_CONFIG_COUNT", "1")
+        .env("GIT_CONFIG_KEY_0", "safe.bareRepository")
+        .env("GIT_CONFIG_VALUE_0", "all")
+        .env("GIT_DIR", &store)
+        .env("GIT_WORK_TREE", &store)
+        .spawn()
+        .unwrap();
+    wait_serving(&p.socket).await;
+    let mut answers = Vec::new();
+    for project in [&web, &store] {
+        let request = json!({"jsonrpc": "2.0", "id": 1, "method": "secrets.scopes",
+                             "params": {"project": project.display().to_string()}});
+        let response: RpcResponse =
+            send_framed_request(&p.socket, &request, Duration::from_secs(10))
+                .await
+                .unwrap();
+        answers.push(match (response.result, response.error) {
+            (Some(result), _) => result["scopes"][0]["vault"].clone(),
+            (None, error) => error.unwrap().data.unwrap()["kind"].clone(),
+        });
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    assert_eq!(
+        answers,
+        [json!("trusty/acme/web"), json!("project_unresolved")]
+    );
+}
+
 /// Why: #7519 P4 A10 — the real binary takes
 /// `OP_SERVICE_ACCOUNT_TOKEN` out of its environment at start, and doctor
 /// reports only that it was present (on a `cli-backends` build, the one

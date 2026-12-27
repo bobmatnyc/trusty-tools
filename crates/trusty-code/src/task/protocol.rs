@@ -264,6 +264,12 @@ struct TaskRunRequestParams {
     /// `task::protocol::tests::task_run_params_parse_no_delegate_true`.
     #[serde(default)]
     no_delegate: bool,
+    /// (#14138) `micro` runs every delegated agent as a micro coder while the
+    /// PM keeps its own mode. Any other value, a solo run or a projectless
+    /// one is `invalid_argument`. See [`super::micro_delegate::parse_request`].
+    /// Test: `task::micro_delegate_tests::task_run_refuses_a_coder_mode_it_cannot_honour`.
+    #[serde(default)]
+    coder_mode: Option<String>,
 }
 
 /// `task.run(task_description, agent_name?, context?, model_override?,
@@ -454,6 +460,11 @@ async fn task_run_with_permissions(
             .await
             .map_err(|e| RpcError::invalid_argument(format!("task.run: {e}")))?;
     }
+    // #14138: refused before a session is minted, like `mode` above.
+    let solo = effective_no_delegate || existing.as_ref().is_some_and(|s| s.no_delegate);
+    let micro_coder =
+        super::micro_delegate::parse_request(p.coder_mode.as_deref(), solo, &run_binding)
+            .map_err(|e| RpcError::invalid_argument(format!("task.run: {e}")))?;
     let session_id = match existing {
         Some(existing) => {
             // Project (PR #3189), workstream (#3298) and agent shape (#8184)
@@ -553,6 +564,7 @@ async fn task_run_with_permissions(
         // would differ), on the mint path this call's own param, which the
         // mint persisted — so the run and the record always agree.
         no_delegate: effective_no_delegate,
+        micro_coder,
     };
     spawn_task_run(registry, llm, task_params)?;
 
@@ -564,6 +576,8 @@ async fn task_run_with_permissions(
         "session_id": session_id,
         "status": "running",
         "mode": mode.as_str(),
+        // #14138: the delegates' mode when it differs from the PM's.
+        "coder_mode": micro_coder.then_some("micro"),
         "binding": run_binding.to_json(),
         "result": crate::session::TaskResult::pending(),
     }))

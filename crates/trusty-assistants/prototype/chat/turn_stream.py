@@ -41,7 +41,7 @@ step stream and sends each model step as one ``inference`` event and each
 tool step as one ``tool`` event (``live_steps``), as they happen; a quiet
 period still sends a ``keepalive``. Every step still open is settled before
 the reply's events (``done``) or the failure or stop (``failed``). A stream
-without the header asks the console exactly as before.
+without the header, whatever its ``Accept``, asks the console exactly as before.
 Test: ``test_live_steps.StreamTests``, ``test_keepalive.KeepaliveTests``, ``test_keepalive.DisconnectTests``, ``test_requests.RecordTests``, ``test_requests.LiveAnswerTests``, ``test_cancel.LiveCancelTests``, ``test_threads.StreamNameTests``, ``test_threads.LiveNameTests``, ``test_name_hidden.MockTableTests``, ``test_transcript.WorkRecordTests``,
 ``test_threads.SaveFailureTests.test_a_reply_that_cannot_be_saved_ends_in_a_failure_event``,
 ``test_write_tools.StreamOwnerTests``.
@@ -57,6 +57,7 @@ import threading
 import time
 from typing import Any, Callable, Optional
 
+import ask_attachments
 import live_steps
 import mock_stream
 import owner_requests
@@ -64,7 +65,7 @@ import pending_action
 import thread_names
 import turn_files
 import viz
-from console_backend import BackendError, Cancelled, ConsoleBackend
+from console_backend import ASK_KIND_SHORTCUT, BackendError, Cancelled, ConsoleBackend
 from threads import ThreadError, reply_key
 
 KEEPALIVE_SECS = 5.0  # #13419 AC1: under half the 10 s longest gap a phone may see while an ask runs
@@ -234,24 +235,29 @@ def emit_live(handler: Any, assistant: Any, turn_id: str, backend: ConsoleBacken
     try:
         # #12617: the naming request rides on the question; no second model call.
         # #12453: the window's thread id rides as thread_key, so the console keeps one ask thread per window.
-        # #13525: a digest turn names its kind; an ordinary ask passes none, as before.
+        # #13525, #14459: a digest or a shortcut result names its kind; an ordinary ask passes none.
         kind = assistant.kind_of(turn_id)
+        forms = kind != ASK_KIND_SHORTCUT  # #14459: a result turn may ask for nothing
         extra = {"kind": kind} if kind is not None else {}
         tid = assistant.thread_of(turn_id)
         if tid and kind is None and (ratings := assistant.threads.ratings(tid)):
             extra["reply_feedback"] = ratings
         if progress:
             out._send_event("progress", {"state": "dispatched"})
-        reply = _ask_with_keepalive(out, period, lambda: backend.ask(
-            thread_names.ask_text(assistant.text_of(turn_id)), instance=assistant.id, key=turn_id,
-            thread_key=assistant.thread_of(turn_id), thread=assistant.thread_of(turn_id), **extra, **step_args),
-            steps, show)
+        # #14330: the turn's files, where the ask daemon reads them, until the ask ends.
+        with ask_attachments.staged(handler.server, assistant, tid, assistant.attachments_of(turn_id)) as names:
+            if names:
+                extra["attachments"] = names
+            reply = _ask_with_keepalive(out, period, lambda: backend.ask(
+                thread_names.ask_text(assistant.text_of(turn_id), shortcuts=kind is None, forms=forms), instance=assistant.id, key=turn_id,
+                thread_key=assistant.thread_of(turn_id), thread=assistant.thread_of(turn_id), **extra, **step_args),
+                steps, show)
     except Cancelled:  # #12453 I7: the console connection was closed by the turn's cancel
-        settle("failed")  # #14098: a stopped turn leaves no step running
+        settle("ended")  # #14098: a stopped turn leaves no step running; the step itself did not report a failure
         # #12453 I7: a failed `interrupted` save is sent as a failure event, never dropped.
         _settle(out, *_try_store(assistant, turn_id, "", None, state="interrupted", **work.record()))
     except BackendError as e:
-        settle("failed")  # #14098: a failed or lost console ask leaves no step running
+        settle("ended")  # #14098: a failed or lost console ask leaves no step running
         _, lost = _try_store(assistant, turn_id, "", None, state="failed", error=str(e), **work.record())
         # #12453 Part F: a failed `failed` save rides on the one failure event; stderr alone hides it.
         out._send_event("failure", {"error": f"{e}; {lost}" if lost else str(e)})
@@ -268,7 +274,7 @@ def emit_live(handler: Any, assistant: Any, turn_id: str, backend: ConsoleBacken
         # #12453 Part F: a closing ta-request fence is recorded on the turn; the text is stored as is.
         renamed, lost = _try_store(assistant, turn_id, text, name, viz=found,
                                    reply_key=reply_key(assistant.text_of(turn_id), thread_names.split_name(reply)[0]),
-                                   **owner_requests.finished(text),
+                                   **owner_requests.finished(text, shortcuts=kind is None, forms=forms),  # #14459
                                    **work.record())  # before any reply byte
         if progress and not lost and assistant.thread_of(turn_id) is not None:
             out._send_event("progress", {"state": "saved"})
@@ -355,7 +361,9 @@ def emit_script(handler: Any, assistant: Any, turn_id: str) -> None:
             handler._send_event("viz", shown)
         stored = True
         reply = "".join(sent)  # #12453 Part F: only a turn that finished done can hold a request
-        _settle(handler, *_try_store(assistant, turn_id, reply, name, viz=shown, **owner_requests.finished(reply),
+        _settle(handler, *_try_store(assistant, turn_id, reply, name, viz=shown,
+                                     **owner_requests.finished(reply, shortcuts=assistant.kind_of(turn_id) is None,
+                                                              forms=assistant.kind_of(turn_id) != ASK_KIND_SHORTCUT),
                                      **work.record()))
         handler._send_event("done", {})
     finally:

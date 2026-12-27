@@ -39,6 +39,14 @@ pub fn survey(ext: &str) -> PathBuf {
         .join(format!("survey.{ext}"))
 }
 
+/// The summarizer's stand-in worker: `limit` stops it as its memory limit
+/// does, and `setting` answers with the limit it was started with (#14382).
+#[cfg(unix)]
+pub fn stand_in() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../trusty-summarizer/tests/fixtures/stand_in_worker.sh")
+}
+
 /// The survey's known sentence fragments.
 pub const SURVEY_TEXT: &[&str] = &["forty two lights", "three were dark"];
 

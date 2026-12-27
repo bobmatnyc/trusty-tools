@@ -3,10 +3,10 @@
 //! Why: the method is socket-only (#13316 ruling): HTTP carries no kernel
 //! peer, so no HTTP route exists for it, not even a refusing one. Its caller
 //! must be the proven `ta ask-daemon` (`ta_caller_proof`).
-//! What: [`register`] mounts [`RESULT_SEND_METHOD`]; the handler reads the
+//! What: `register` mounts `RESULT_SEND_METHOD`; the handler reads the
 //! kernel peer for this dispatch, then on the blocking pool runs
 //! `ta_caller_proof::prove` and `channels::result_send::result_send` over
-//! [`DaemonResultEnv`]. A refusal is a JSON-RPC error whose code follows
+//! `DaemonResultEnv`. A refusal is a JSON-RPC error whose code follows
 //! `rpc_code_for_status` and whose `data` carries `error` (the closed
 //! `ERROR_CODES` name) and `retryable`; the caller branches on `data.error`.
 //! The proof shows which program held the connecting pid, not who wrote the

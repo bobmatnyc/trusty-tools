@@ -13,6 +13,7 @@
 //! `tools_call_search_messages_without_user_token_is_internal_error` in `mod tests`.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use serde_json::{json, Value};
 use thiserror::Error;
@@ -48,9 +49,31 @@ pub enum ToolCallError {
     /// A required argument was missing or the wrong JSON type.
     #[error("invalid arguments: {0}")]
     InvalidArgs(String),
+    /// Slack asked for a wait, and the client was told not to wait (#12800,
+    /// `serve --no-rate-limit-retry`).
+    #[error("Slack rate limit: retry after {} s", .0.as_secs())]
+    RateLimited(Duration),
     /// The live Slack Web API call failed (auth, rate-limit, `ok:false`, …).
     #[error(transparent)]
-    Slack(#[from] SlackError),
+    Slack(SlackError),
+}
+
+/// JSON-RPC code of [`ToolCallError::RateLimited`], from the range JSON-RPC
+/// leaves to servers.
+pub const RATE_LIMITED: i32 = -32029;
+
+impl From<SlackError> for ToolCallError {
+    /// #12800: a `429` nobody waited for is its own error; one that outlasted
+    /// its retries stays a Slack failure, as before.
+    fn from(e: SlackError) -> Self {
+        match e {
+            SlackError::RateLimited {
+                retries: 0,
+                retry_after,
+            } => Self::RateLimited(retry_after),
+            e => Self::Slack(e),
+        }
+    }
 }
 
 impl ToolCallError {
@@ -58,12 +81,14 @@ impl ToolCallError {
     ///
     /// Why: `handle_message` needs a numeric code for the wire response.
     /// What: Unknown tools map to `METHOD_NOT_FOUND`; bad arguments map to
-    /// `INVALID_PARAMS`; live Slack API failures map to `INTERNAL_ERROR`.
+    /// `INVALID_PARAMS`; a rate limit nobody waited for maps to
+    /// [`RATE_LIMITED`]; other live Slack API failures map to `INTERNAL_ERROR`.
     /// Test: Covered by the dispatcher tests and `tests/tools_http.rs`.
     pub fn code(&self) -> i32 {
         match self {
             ToolCallError::UnknownTool(_) => error_codes::METHOD_NOT_FOUND,
             ToolCallError::InvalidArgs(_) => error_codes::INVALID_PARAMS,
+            ToolCallError::RateLimited(_) => RATE_LIMITED,
             ToolCallError::Slack(_) => error_codes::INTERNAL_ERROR,
         }
     }
@@ -117,9 +142,13 @@ pub async fn handle_message(state: AppState, req: Value) -> Value {
                     let text = serde_json::to_string(&result).unwrap_or_default();
                     json!({ "content": [{ "type": "text", "text": text }] })
                 }
-                Err(e) => json!({
-                    "error": { "code": e.code(), "message": e.to_string() }
-                }),
+                Err(e) => {
+                    let mut error = json!({ "code": e.code(), "message": e.to_string() });
+                    if let ToolCallError::RateLimited(wait) = &e {
+                        error["data"] = json!({ "retry_after_seconds": wait.as_secs() });
+                    }
+                    json!({ "error": error })
+                }
             }
         }
         _ => json!({
@@ -145,25 +174,37 @@ pub async fn run_stdio(state: AppState) -> anyhow::Result<()> {
             let id = req.id.clone();
             let raw = serde_json::to_value(&req).unwrap_or(Value::Null);
             let resp = handle_message(state, raw).await;
-            if resp.is_null() {
-                return Response::suppressed();
-            }
-            if let Some(err) = resp.get("error") {
-                let code =
-                    err.get("code")
-                        .and_then(|v| v.as_i64())
-                        .unwrap_or(error_codes::INTERNAL_ERROR as i64) as i32;
-                let message = err
-                    .get("message")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("Internal error")
-                    .to_string();
-                return Response::err(id, code, message);
-            }
-            Response::ok(id, resp)
+            to_response(id, resp)
         }
     })
     .await
+}
+
+/// The JSON-RPC response for what [`handle_message`] returned.
+///
+/// Test: `a_rate_limit_keeps_its_wait_on_the_wire`.
+fn to_response(id: Option<Value>, resp: Value) -> Response {
+    if resp.is_null() {
+        return Response::suppressed();
+    }
+    let Some(err) = resp.get("error") else {
+        return Response::ok(id, resp);
+    };
+    let code = err
+        .get("code")
+        .and_then(|v| v.as_i64())
+        .unwrap_or(error_codes::INTERNAL_ERROR as i64) as i32;
+    let message = err
+        .get("message")
+        .and_then(|v| v.as_str())
+        .unwrap_or("Internal error")
+        .to_string();
+    let mut response = Response::err(id, code, message);
+    // #12800: the wait of a rate limit; no other error has data.
+    if let Some(error) = &mut response.error {
+        error.data = err.get("data").cloned();
+    }
+    response
 }
 
 #[cfg(test)]
@@ -264,6 +305,21 @@ mod tests {
         });
         let resp = handle_message(state, req).await;
         assert_eq!(resp["error"]["code"], error_codes::METHOD_NOT_FOUND);
+    }
+
+    // See #12800
+    #[test]
+    fn a_rate_limit_keeps_its_wait_on_the_wire() {
+        let limited = json!({ "error": {
+            "code": RATE_LIMITED, "message": "m", "data": { "retry_after_seconds": 90 }
+        }});
+        let wire = serde_json::to_value(to_response(Some(json!(1)), limited)).unwrap();
+        assert_eq!(wire["error"]["code"], RATE_LIMITED);
+        assert_eq!(wire["error"]["data"]["retry_after_seconds"], 90);
+        // Every other error is as it was, without the key.
+        let other = json!({ "error": { "code": -32603, "message": "m" } });
+        let wire = serde_json::to_value(to_response(Some(json!(1)), other)).unwrap();
+        assert_eq!(wire["error"], json!({ "code": -32603, "message": "m" }));
     }
 
     #[tokio::test(flavor = "current_thread")]

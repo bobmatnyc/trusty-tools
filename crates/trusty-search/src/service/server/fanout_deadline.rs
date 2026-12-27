@@ -231,8 +231,9 @@ pub(super) enum SkipReason {
 pub(super) enum LaneOutcome {
     /// The index answered within the deadline, with its BM25 truncation
     /// report (#12809; `None` when the durable count was unreadable) and
-    /// whether its word lane gave no answer, or one with older words (#14194).
-    Searched(IndexId, Vec<CodeChunk>, Option<Bm25Truncation>, bool),
+    /// whether its word lane gave no answer, or one with older words (#14194),
+    /// then whether the answer may miss files being replaced (#14411).
+    Searched(IndexId, Vec<CodeChunk>, Option<Bm25Truncation>, bool, bool),
     /// The index contributed nothing, for `SkipReason`.
     Skipped(IndexId, SkipReason),
     /// The index left the registry between listing and searching.
@@ -268,7 +269,7 @@ pub(super) async fn search_one_index(
             Err(e) => PrecomputedQueryVector::Failed(e.as_str()),
         });
         let indexer = handle.indexer.read().await;
-        match indexer.search_with_outcome_vec(&query, pre).await {
+        match indexer.search_with_query_vector(&query, pre).await {
             // #12809: the fan-out reports what the BM25 cap kept out.
             // #14194: and that the word lane is missing from this answer.
             Ok(found) => LaneOutcome::Searched(
@@ -276,6 +277,7 @@ pub(super) async fn search_one_index(
                 found.results,
                 indexer.bm25_truncation().await,
                 found.word_lane_degraded,
+                found.dropped.index_changing,
             ),
             Err(e) if e.downcast_ref::<CorpusReadUnavailable>().is_some() => {
                 tracing::warn!(index_id = %id, "global search: corpus unreadable ({e:#}) (#5917)");
@@ -321,6 +323,8 @@ pub(super) struct SkipTally {
     /// #14194: sorted ids of searched indexes whose word lane gave no answer,
     /// or one with older words. Always empty with the in-memory engine.
     pub(super) word_lane_degraded_ids: Vec<String>,
+    /// #14411: some searched index was still replacing files at the limit.
+    pub(super) index_changing: bool,
 }
 
 /// Split fan-out outcomes into the searched lanes and the skip tally.
@@ -334,7 +338,8 @@ pub(super) fn split_outcomes(
     let mut tally = SkipTally::default();
     for outcome in outcomes {
         match outcome {
-            LaneOutcome::Searched(id, results, bm25, word_lane_degraded) => {
+            LaneOutcome::Searched(id, results, bm25, word_lane_degraded, changing) => {
+                tally.index_changing |= changing;
                 if word_lane_degraded {
                     tally.word_lane_degraded_ids.push(id.0.clone());
                 }
