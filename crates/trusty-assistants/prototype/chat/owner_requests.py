@@ -178,14 +178,16 @@ def parse(text: str) -> Optional[dict[str, Any]]:
         return None
 
 
-def finished(text: str, shortcuts: bool = False) -> dict[str, Any]:
+def finished(text: str, shortcuts: bool = False, forms: bool = True) -> dict[str, Any]:
     """``finish_turn`` extras for a turn that finished ``done``: ``{"request": ...}`` or nothing.
 
     #14459: only a caller that knows the owner typed this turn passes ``shortcuts``; every other turn, such
     as a digest of mail or Slack, records no shortcut request.
-    Test: ``test_shortcut_requests.OriginTests``.
+    A shortcut result's turn passes ``forms`` False and records no request of any kind; its block stays in
+    the reply as any unrecorded one does.
+    Test: ``test_shortcut_requests.OriginTests``, ``test_shortcut_claims.ResultTurnTests``.
     """
-    found = parse(text)
+    found = parse(text) if forms else None
     return {"request": found} if found and (shortcuts or "shortcut" not in found) else {}
 
 

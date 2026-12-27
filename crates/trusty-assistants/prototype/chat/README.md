@@ -800,7 +800,8 @@ it after the owner's tap; the chat server never runs anything.
 - The result's turn is a `shortcut_result` ask. The server names the kind from
   the stored request; a page cannot. The daemon runs it off the owner's
   channel whatever the login: read tools only, no memory write or proposal,
-  not an owner turn. Its reply records no request. A console or daemon from
+  not an owner turn. Its ask carries neither note and its reply records no
+  request, form or shortcut. A console or daemon from
   before the kind refuses it.
 - A result turn that fails or dies leaves the request answered, with
   `unread: true`. The shortcut is never offered again. `.../request/resend`

@@ -22,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import owner_requests  # noqa: E402
 from console_backend import ASK_KIND_SHORTCUT  # noqa: E402
-from test_requests import LiveCase, RequestCase, fence  # noqa: E402
+from test_requests import REQ, LiveCase, RequestCase, fence  # noqa: E402
 from test_shortcut_requests import CARD, OK, RUN, STORED, Claiming  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
@@ -39,17 +39,37 @@ class ResultTurnTests(Claiming, LiveCase):
         return [json.loads(r["body"]) for r in self.fake.requests if r["method"] == "POST"]
 
     def test_the_result_turn_names_its_own_kind_and_offers_no_shortcut(self) -> None:
+        for reply in (fence(RUN), fence(REQ)):  # the result's own reply tries a shortcut, then a form
+            with self.subTest(reply=reply):
+                tid, turn_id = self.asked(fence(RUN))
+                self.say(reply)
+                status, d = self.answer(tid, turn_id, SPOKEN)
+                self.assertEqual(status, 200, d)
+                self.stream(self.aid, d["turn_id"])
+                first, result = self.asks()[-2:]
+                self.assertNotIn("kind", first)  # an ordinary ask is unchanged
+                self.assertIn(owner_requests.FORMAT_NOTE, first["question"])
+                self.assertEqual(result["kind"], ASK_KIND_SHORTCUT)
+                self.assertIn(SPOKEN["output"], result["question"])
+                for note in (owner_requests.SHORTCUT_NOTE, owner_requests.FORMAT_NOTE):
+                    self.assertNotIn(note, result["question"])
+                turn = self.turn_of(tid, d["turn_id"])
+                self.assertEqual((turn["state"], turn["reply"]), ("done", reply))
+                self.assertNotIn("request", turn)
+
+    def test_a_result_sent_again_records_no_request_either(self) -> None:
         tid, turn_id = self.asked(fence(RUN))
-        self.say(fence(RUN))  # the result's own reply tries to offer one again
-        status, d = self.answer(tid, turn_id, SPOKEN)
+        status, d = self.answer(tid, turn_id)
         self.assertEqual(status, 200, d)
+        self.fake.status = 409
         self.stream(self.aid, d["turn_id"])
-        first, result = self.asks()
-        self.assertNotIn("kind", first)  # an ordinary ask is unchanged
-        self.assertEqual(result["kind"], ASK_KIND_SHORTCUT)
-        self.assertIn(SPOKEN["output"], result["question"])
-        self.assertNotIn(owner_requests.SHORTCUT_NOTE, result["question"])
-        turn = self.turn_of(tid, d["turn_id"])
+        self.fake.status = 200
+        self.say(fence(REQ))
+        status, again = self.act(tid, turn_id, "resend", {"id": "run-timer"})
+        self.assertEqual(status, 200, again)
+        self.stream(self.aid, again["turn_id"])
+        self.assertNotIn(owner_requests.FORMAT_NOTE, self.asks()[-1]["question"])
+        turn = self.turn_of(tid, again["turn_id"])
         self.assertEqual(turn["state"], "done")
         self.assertNotIn("request", turn)
 
@@ -138,12 +158,13 @@ class UnreadTests(Claiming, RequestCase):
         kept = self.turn_of(tid, turn_id)["request"]
         self.assertEqual((kept["status"], kept["values"], kept["unread"]), ("answered", OK, True))
         self.assertEqual(claim(self, tid, turn_id), (409, {"error": "request is answered, not open"}))
-        self.say("Noted.")
+        self.say(fence(REQ))  # the mock path records no form on a result turn either
         status, again = self.resend(tid, turn_id)
         self.assertEqual(status, 200, again)
         self.assertNotIn("unread", again["request"])
         self.assertEqual(self.resend(tid, turn_id)[0], 409)  # one send at a time
         self.stream(self.aid, again["turn_id"])
+        self.assertNotIn("request", self.turn_of(tid, again["turn_id"]))
         done = self.turn_of(tid, turn_id)["request"]
         self.assertEqual((done["values"], done["answer_turn"], "unread" in done), (OK, again["turn_id"], False))
         self.assertEqual(self.turn_of(tid, again["turn_id"])["text"], owner_requests.answer_text(STORED, OK))
