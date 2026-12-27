@@ -53,8 +53,8 @@ async fn exactly_the_marked_entries_go_and_come_back() {
     assert_eq!(root.entries(), before);
     // An entry with a note of its owner stays.
     let files = root.files().into_iter();
-    let two = files.filter(|(_, t)| t.ends_with(b"\nTwo.\n"));
-    let (path, text) = two.last().unwrap();
+    let mut two = files.filter(|(_, t)| t.ends_with(b"\nTwo.\n"));
+    let (path, text) = two.next_back().unwrap();
     std::fs::write(path, [text.as_slice(), b"My note.\n"].concat()).unwrap();
     assert_eq!(go().unwrap(), one(0, 0, 1));
     // The list serves only the leave-out list it was made with.

@@ -115,7 +115,7 @@ impl Reader {
         };
         if code != Some(0) {
             let known = CODES.iter().find(|(c, _)| Some(*c) == code);
-            return Err(known.map_or(Bad::Broke(CRASHED), |(_, why)| Bad::Held(*why)));
+            return Err(known.map_or(Bad::Broke(CRASHED), |(_, why)| Bad::Held(why)));
         }
         let text = String::from_utf8(text).ok();
         text.filter(|t| whole && t.len() <= MOST)
