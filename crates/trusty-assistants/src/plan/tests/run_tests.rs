@@ -16,10 +16,12 @@ use notify::{Event, EventKind};
 
 use super::tick_tests::FakePoster;
 use super::utc;
-use crate::assistants::STORES_DIR;
+use crate::ask::ThreadRef;
+use crate::assistants::{AssistantHome, STORES_DIR};
+use crate::handoff::notify::NotifyPass;
 use crate::plan::rule::{Rule, parse_every};
 use crate::plan::run::{SAFETY_CHECK, run_loop, wait_for};
-use crate::plan::store::{NewPlan, PlanStore};
+use crate::plan::store::{NewPlan, PlanStore, RunState};
 use crate::plan::tick::{Poster, TickReport};
 use crate::plan::watch::{
     EventSink, NotifyWatch, Signal, StoreEvents, StoreFilter, StoreWatch, WATCH_FAILED,
@@ -697,4 +699,120 @@ async fn shutdown_during_a_post_returns_at_once() {
         .await
         .expect("the loop returns within 2 s of the shutdown")
         .expect("join");
+}
+
+/// A poster that answers until one call, which never returns: post number
+/// `hang_post` (from 1), or with none the first hand-off notice pass.
+#[derive(Default)]
+struct HangingPoster {
+    hang_post: Option<usize>,
+    posts: AtomicUsize,
+    /// Holds a permit once the hanging call has begun.
+    hanging: tokio::sync::Notify,
+}
+
+#[async_trait::async_trait]
+impl Poster for HangingPoster {
+    async fn post(
+        &self,
+        _assistant: &str,
+        _text: &str,
+        _thread: &ThreadRef,
+    ) -> Result<String, String> {
+        let number = self.posts.fetch_add(1, Ordering::SeqCst) + 1;
+        if self.hang_post == Some(number) {
+            self.hanging.notify_one();
+            std::future::pending::<()>().await;
+        }
+        Ok("ok".to_string())
+    }
+
+    async fn notify_finished(&self, _home: &AssistantHome) -> NotifyPass {
+        if self.hang_post.is_none() {
+            self.hanging.notify_one();
+            std::future::pending::<()>().await;
+        }
+        NotifyPass::default()
+    }
+}
+
+/// Add a due plan to the store of `home`; the store and the plan's id.
+async fn add_due(home: &Path) -> (PlanStore, String) {
+    let store = PlanStore::at(home.join(STORES_DIR).join("plans.jsonl"));
+    let mut new = every_minute();
+    // An hour, so no second slot falls due while the test runs.
+    new.rule = Rule::Every {
+        secs: parse_every("1h").expect("1h"),
+    };
+    let created = Utc::now() - chrono::Duration::minutes(61);
+    let plan = store.add(new, created).await.expect("add");
+    (store, plan.id)
+}
+
+/// The last run state of plan `id` in `store`.
+async fn last_state(store: &PlanStore, id: &str) -> Option<RunState> {
+    let fold = store.fold().await.expect("fold");
+    fold.get(id).expect("plan").last_state
+}
+
+/// Run the loop, stop it once `poster` hangs, and return the reported runs.
+async fn runs_at_stop(root: &Path, poster: &HangingPoster) -> Vec<(String, RunState)> {
+    let mut runs = Vec::new();
+    let report = |r: &TickReport| {
+        assert!(r.errors.is_empty(), "{:?}", r.errors);
+        runs.extend(r.runs.iter().map(|run| (run.id.clone(), run.state)));
+    };
+    let run = run_loop(
+        root,
+        poster,
+        StoreEvents::new(),
+        FakeWatch::default(),
+        poster.hanging.notified(),
+        report,
+    );
+    tokio::time::timeout(Duration::from_secs(20), run)
+        .await
+        .expect("the loop stops while the call hangs");
+    runs
+}
+
+// #14492: the slot is settled before the home's hand-off notices, so a stop
+// while they hang must not lose its line.
+#[tokio::test]
+async fn a_stop_during_the_handoff_notices_keeps_the_line_of_a_settled_plan() {
+    let (root, home) = root_with_home();
+    let (store, id) = add_due(&home).await;
+    let runs = runs_at_stop(root.path(), &HangingPoster::default()).await;
+    assert_eq!(last_state(&store, &id).await, Some(RunState::Done));
+    assert_eq!(runs, [(id, RunState::Done)]);
+}
+
+// #14492: a post that hangs, for another home or for a second plan of the
+// same home, must not lose the line of the plan settled before it; its own
+// claim stays `running` and has no line.
+#[tokio::test]
+async fn a_stop_during_a_later_post_keeps_the_line_of_a_settled_plan() {
+    for second_home in ["demo-b", "demo-a"] {
+        let (root, home) = root_with_home();
+        let other = root.path().join(second_home);
+        std::fs::create_dir_all(other.join(STORES_DIR)).expect("home");
+        std::fs::write(other.join("instructions.md"), "You help.\n").expect("md");
+        let plans = [add_due(&home).await, add_due(&other).await];
+        let poster = HangingPoster {
+            hang_post: Some(2),
+            ..HangingPoster::default()
+        };
+        let runs = runs_at_stop(root.path(), &poster).await;
+        let mut done = Vec::new();
+        let mut running = 0;
+        for (store, id) in &plans {
+            match last_state(store, id).await {
+                Some(RunState::Done) => done.push((id.clone(), RunState::Done)),
+                Some(RunState::Running) => running += 1,
+                state => panic!("{second_home}: unexpected state {state:?}"),
+            }
+        }
+        assert_eq!((done.len(), running), (1, 1), "{second_home}");
+        assert_eq!(runs, done, "{second_home}");
+    }
 }
