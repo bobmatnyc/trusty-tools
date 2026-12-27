@@ -341,6 +341,9 @@ mod tests_9027;
 // #9235: status and search meta report BM25 corpus-cap truncation.
 #[cfg(test)]
 mod tests_9235;
+// #13905: removed text after a refused redb write, a normal stop and a reopen.
+#[cfg(test)]
+mod deleted_text_124_tests;
 #[cfg(test)]
 mod tests_list;
 #[cfg(test)]
