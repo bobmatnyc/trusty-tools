@@ -26,8 +26,9 @@ use super::state::SearchAppState;
 /// registry `std::sync::Mutex` (#4871) and does synchronous file I/O. A
 /// failed write is logged at debug. #14528: before that, an index that was only
 /// opened gets its watcher and owed repairs; see
-/// [`super::project_open::settle_opened`].
-pub(super) async fn record_query_stamp(state: &Arc<SearchAppState>, index_id: &IndexId) {
+/// [`super::project_open::settle_opened`]. That work reads the indexer, so the
+/// caller must hold no guard on it.
+pub(crate) async fn record_query_stamp(state: &Arc<SearchAppState>, index_id: &IndexId) {
     // #14528: checked first, so a normal read costs one map lookup.
     if state.opened_idle.contains_key(index_id) {
         if let Some(handle) = state.registry.get(index_id) {

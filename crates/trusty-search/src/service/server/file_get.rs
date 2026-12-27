@@ -61,6 +61,8 @@ pub(crate) async fn file_get_report(
     let handle = super::index_resolve::resolve_or_load_index(state, &index_id)
         .await
         .map_err(|(status, body)| (status, body.0))?;
+    // #14528: a file read is a use of an index a session start opened.
+    super::project_open::settle_opened(state, &handle).await;
     let FileGetParams { path, diff, .. } = params;
     tokio::task::spawn_blocking(move || {
         let _permit = permit;

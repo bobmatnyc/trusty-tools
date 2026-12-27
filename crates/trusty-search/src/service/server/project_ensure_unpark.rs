@@ -47,8 +47,8 @@ pub(super) fn parked_id_at_root(state: &SearchAppState, root: &Path) -> Option<S
 }
 
 /// Whether the project map parks `index_id`; an unreadable map parks nothing.
-/// Test: `opening_a_parked_index_clears_the_park_and_queues_nothing`.
-pub(super) fn is_map_parked(ctx: &MapContext, index_id: &str) -> bool {
+/// Test: `ensure_unparks_a_map_parked_main_checkout`.
+fn is_map_parked(ctx: &MapContext, index_id: &str) -> bool {
     map(ctx).is_some_and(|m| m.is_parked(index_id))
 }
 

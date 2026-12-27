@@ -634,6 +634,8 @@ pub(crate) async fn graph_report(
         .registry
         .get(&index_id)
         .ok_or_else(|| unknown_index(&index_id))?;
+    // #14528: an export is a use. `graph/stats` is not: a dashboard polls it.
+    super::project_open::settle_opened(state, &handle).await;
     // #8959: the flush may run a full rebuild that persists to redb, so it
     // holds the #3049 teardown read guard, as the graph-refresh ticker does.
     let teardown_guard = crate::service::reindex::acquire_index_teardown_read(&index_id).await;

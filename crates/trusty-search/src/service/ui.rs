@@ -136,7 +136,7 @@ pub(crate) async fn chat_report(
 
     // 1. Search the index for context (best-effort — empty context is fine).
     let (context_snippet, sources) =
-        match search_for_context(state.as_ref(), &req.index_id, &req.message, top_k).await {
+        match search_for_context(state, &req.index_id, &req.message, top_k).await {
             Ok(pair) => pair,
             Err(e) => {
                 tracing::warn!("chat: search for context failed: {e}");
@@ -239,11 +239,12 @@ pub(crate) async fn chat_report(
 /// Why: The chat endpoint needs the formatted context for the system prompt
 /// *and* the structured chunks so callers (MCP, CLI) can cite sources.
 /// What: Performs a `top_k` search on `index_id` with `query`, returns
-/// `(context_string, sources_json_array)`.
-/// Test: With an unknown index_id, returns Err. With a valid index, the
+/// `(context_string, sources_json_array)`. #14528: a chat is a use of the index,
+/// so it starts the watcher of one a session start only opened.
+/// Test: `a_chat_after_an_open_picks_up_edits_and_deletes`. With an unknown index_id, returns Err. With a valid index, the
 /// returned context contains `[File: ...]` markers and `sources.len() <= top_k`.
-async fn search_for_context(
-    state: &SearchAppState,
+pub(crate) async fn search_for_context(
+    state: &Arc<SearchAppState>,
     index_id: &str,
     query: &str,
     top_k: usize,
@@ -254,6 +255,8 @@ async fn search_for_context(
         .registry
         .get(&id)
         .ok_or_else(|| "index not found".to_string())?;
+    // #14528: before the read guard below; the owed work reads the indexer.
+    crate::service::server::record_query_stamp(state, &id).await;
     let q = SearchQuery {
         text: query.to_string(),
         top_k,

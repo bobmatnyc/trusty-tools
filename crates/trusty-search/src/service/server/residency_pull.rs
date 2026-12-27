@@ -177,18 +177,28 @@ pub(super) fn prewake_targets(
 /// [`super::project_open::settle_opened`], on its first real use.
 /// What: gated on `needs_root_resync` (#7434). Only when the spawn actually
 /// established every root does it start a background `reconcile_one_index`,
-/// so `TRUSTY_DISABLE_WATCHER=1` never spins a reconcile per call.
-/// Test: `every_index_root_is_watched`,
+/// so `TRUSTY_DISABLE_WATCHER=1` never spins a reconcile per call. #14528: both
+/// run on their own task, so a request dropped between them cannot leave a
+/// watched index without its catch-up.
+/// Test: `a_cancelled_first_use_still_starts_the_watcher`,
+/// `every_index_root_is_watched`,
 /// `a_stuck_root_start_does_not_block_the_other_roots` (the resync gate).
 pub(super) async fn resume_watcher(state: &Arc<SearchAppState>, handle: &Arc<IndexHandle>) {
-    if state.watcher_manager.needs_root_resync(handle).await {
-        state.watcher_manager.spawn_for_index(handle).await;
-        if !state.watcher_manager.needs_root_resync(handle).await {
-            let woken = Arc::clone(handle);
-            let summary = Arc::clone(&state.reconcile_summary);
+    if !state.watcher_manager.needs_root_resync(handle).await {
+        return;
+    }
+    let watchers = state.watcher_manager.clone();
+    let summary = Arc::clone(&state.reconcile_summary);
+    let woken = Arc::clone(handle);
+    let start = tokio::spawn(async move {
+        watchers.spawn_for_index(&woken).await;
+        if !watchers.needs_root_resync(&woken).await {
             tokio::spawn(crate::service::reconcile::reconcile_one_index(
                 woken, summary,
             ));
         }
+    });
+    if let Err(e) = start.await {
+        tracing::warn!(index_id = %handle.id, "the file watcher start failed: {e}");
     }
 }

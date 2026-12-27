@@ -319,6 +319,8 @@ pub(crate) async fn graph_neighbors_report(
         return Err((status, body.0));
     }
 
+    // #14528: a traversal is a use of an index a session start opened.
+    super::project_open::settle_opened(state, &handle).await;
     // #8959: the flush may run a full rebuild that persists to redb, so it
     // holds the #3049 teardown read guard, as the graph-refresh ticker does.
     let teardown_guard = crate::service::reindex::acquire_index_teardown_read(&index_id).await;

@@ -57,6 +57,8 @@ pub(crate) async fn file_status_report(
             }),
         )
     };
+    // #14528: before the guard below; the owed work reads the indexer.
+    super::project_open::settle_opened(state, &handle).await;
     let indexer = handle.indexer.read().await;
     let chunk_count = indexer.file_chunk_ids(&key).await.map_err(failed)?.len();
     let present = chunk_count > 0;

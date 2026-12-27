@@ -7,17 +7,18 @@
 //! Test: this module.
 
 use std::path::PathBuf;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
 use trusty_common::uds::server::{RpcResponse, RpcRouter};
 
+use crate::core::project_map::{ParkReason, ParkedIndex, ProjectMap};
 use crate::core::registry::{IndexId, IndexRegistry, StageStatus};
 use crate::core::Embedder;
 use crate::service::persistence::PersistedIndex;
 use crate::service::reindex::ReindexStatus;
-use crate::service::rpc::error::CODE_NOT_FOUND;
+use crate::service::rpc::error::{CODE_CONFLICT, CODE_NOT_FOUND};
 use crate::service::rpc::project_ensure::{self, METHOD_PROJECT_ENSURE};
 use crate::service::rpc::project_map::{self, METHOD_PROJECT_PARK, METHOD_PROJECT_UNPARK};
 use crate::service::rpc::project_open::{self, METHOD_PROJECT_OPEN};
@@ -98,6 +99,54 @@ impl Fixture {
 
     fn registry(&self) -> PathBuf {
         self.tmp.path().join("indexes.toml")
+    }
+
+    fn map_path(&self) -> PathBuf {
+        crate::core::project_map_io::map_path_beside(&self.registry())
+    }
+
+    /// The project map as it is on disk.
+    fn map(&self) -> ProjectMap {
+        crate::core::project_map_io::load(&self.map_path())
+            .expect("read the map")
+            .unwrap_or_default()
+    }
+
+    /// Record that `index_id` at this root is parked for `reason`.
+    fn write_park(&self, index_id: &str, reason: ParkReason) {
+        let row = ParkedIndex {
+            index_id: index_id.to_string(),
+            key: format!("root:{}", self.root.display()),
+            root_path: self.root.clone(),
+            reason,
+            parked_unix: 1,
+        };
+        crate::core::project_map_io::update(&self.map_path(), |map| {
+            let mut map = map.unwrap_or_default();
+            map.park(row);
+            Ok((Some(map), ()))
+        })
+        .expect("write the map");
+    }
+
+    /// Grep this index; the number of matches. No search runs, so only the
+    /// first-use step can start the watcher.
+    async fn grep(&self, pattern: &str) -> usize {
+        let req = serde_json::from_value(serde_json::json!({ "pattern": pattern }));
+        crate::service::server::grep_report(&self.state, &self.id.0, req.expect("request"))
+            .await
+            .map_or(0, |found| found.total)
+    }
+
+    /// Grep until the watcher runs, within [`SETTLE`]. An OS watch start can
+    /// fail once under load, so each round is one more use.
+    async fn grep_until_watching(&self, why: &str) {
+        let deadline = tokio::time::Instant::now() + SETTLE;
+        while !self.watching().await {
+            assert!(tokio::time::Instant::now() < deadline, "{why}");
+            self.grep("first_symbol").await;
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
     }
 
     fn row(&self) -> PersistedIndex {
@@ -194,11 +243,11 @@ async fn opening_an_unloaded_index_queues_nothing_and_starts_no_watcher() {
 }
 
 /// Why: rule 3 — `search.project.unpark` and `search.project.ensure` queue a
-/// reindex for a parked index; an open clears the park without one.
+/// reindex for a parked index; an open ends a decommission park without one.
 /// Test: this test.
 #[tokio::test(flavor = "multi_thread")]
 #[serial_test::parallel]
-async fn opening_a_parked_index_clears_the_park_and_queues_nothing() {
+async fn opening_a_decommissioned_index_clears_the_park_and_queues_nothing() {
     let fx = fixture("open-parked-14528").await;
     fx.park().await;
 
@@ -404,6 +453,246 @@ async fn a_prewake_loads_the_index_and_starts_no_watcher() {
     assert!(fx.live(), "the member is resident");
     assert!(!fx.watching().await, "a pre-wake starts no watcher");
     assert!(!fx.reindexed());
+}
+
+/// Why: #14528 — a park an operator asked for must survive a session start, and
+/// the session must hear about it with the command that ends it. A map that
+/// cannot be read may hold such a park.
+/// What: every reason `project park` writes is refused and nothing loads; then
+/// a corrupt map is refused too.
+/// Test: this test. Before the fix the open cleared every park.
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::parallel]
+async fn an_open_leaves_an_operator_park_and_reports_it() {
+    let fx = fixture("open-operator-14528").await;
+    fx.park().await;
+    let params = serde_json::json!({ "root": fx.root });
+    for reason in [
+        ParkReason::Operator,
+        ParkReason::Worktree,
+        ParkReason::Orphaned,
+    ] {
+        fx.write_park(&fx.id.0, reason);
+        let refused = fx.call(METHOD_PROJECT_OPEN, params.clone()).await;
+        let err = refused.error.expect("a parked index is not opened");
+        assert_eq!(err.code, CODE_CONFLICT, "{reason:?}");
+        let data = err.data.expect("data");
+        assert_eq!(data["error"], "index_parked", "{data}");
+        assert_eq!(data["index_id"], fx.id.0.as_str(), "{data}");
+        assert_eq!(data["reason"], serde_json::json!(reason), "{data}");
+        let fix = format!("trusty-search project unpark {}", fx.id.0);
+        let text = data["message"].as_str().expect("message");
+        assert!(text.contains(&fix), "{text}");
+        assert!(!fx.live(), "{reason:?}: nothing is loaded");
+        assert!(!fx.state.cold_store.contains(&fx.id), "{reason:?}");
+        assert!(!fx.reindexed(), "{reason:?}: nothing is queued");
+        let row = fx.map().parked_row(&fx.id.0).cloned();
+        assert_eq!(row.expect("still parked").reason, reason);
+    }
+
+    std::fs::write(fx.map_path(), "{ not a map").expect("damage the map");
+    let refused = fx.call(METHOD_PROJECT_OPEN, params).await;
+    assert!(refused.result.is_none(), "{:?}", refused.result);
+    assert!(!fx.live(), "an unread map opens nothing");
+}
+
+/// Why: `operator` is the reason of a parked same-root sibling, so the index
+/// in use at that root must still open.
+/// Test: this test. Before the fix the open picked the parked sibling.
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::parallel]
+async fn an_open_ignores_a_parked_sibling_of_the_same_root() {
+    let fx = fixture("open-sibling-14528").await;
+    fx.unload().await;
+    fx.write_park("open-sibling-parked-14528", ParkReason::Operator);
+
+    let out = fx.open().await;
+    assert_eq!(out["index_id"], fx.id.0.as_str(), "{out}");
+    assert_eq!(out["unparked"], false, "{out}");
+    assert!(fx.map().is_parked("open-sibling-parked-14528"));
+}
+
+/// Why: a chunk page held the indexer's read guard while the first-use step
+/// read the indexer again. A writer that queued between the two reads blocked
+/// both for ever.
+/// What: four writers take turns, so one is always queued when the page gets a
+/// read guard.
+/// Test: this test. On the old code the page never answers and the bounded
+/// wait fails.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[serial_test::parallel]
+async fn a_chunk_page_after_an_open_does_not_deadlock_behind_a_writer() {
+    let fx = fixture("open-chunks-14528").await;
+    fx.unload().await;
+    fx.open().await;
+    let handle = fx.state.registry.get(&fx.id).expect("resident");
+    let done = Arc::new(AtomicBool::new(false));
+    let writers: Vec<_> = (0..4)
+        .map(|_| {
+            let (indexer, done) = (Arc::clone(&handle.indexer), Arc::clone(&done));
+            tokio::spawn(async move {
+                while !done.load(Ordering::SeqCst) {
+                    let _held = indexer.write().await;
+                    tokio::time::sleep(Duration::from_millis(2)).await;
+                }
+            })
+        })
+        .collect();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    let params = serde_json::from_value(serde_json::json!({})).expect("params");
+    let page = crate::service::server::files::index_chunks_report(&fx.state, &fx.id.0, &params);
+    let page = tokio::time::timeout(SETTLE, page).await;
+    done.store(true, Ordering::SeqCst);
+    let page = page.expect("the page is deadlocked behind a queued writer");
+    let body = page.expect("a page");
+    assert!(body["total"].as_u64() > Some(0), "{body}");
+    for writer in writers {
+        let ended = tokio::time::timeout(SETTLE, writer).await;
+        ended.expect("every writer got its turn").expect("no panic");
+    }
+    fx.state.watcher_manager.stop_for_index(&fx.id).await;
+}
+
+/// Why: `search.chat` read the index without the first-use step, so it answered
+/// from the state at the session start for ever.
+/// What: only chat's own context search runs.
+/// Test: this test. On the old code neither the edit nor the delete arrives.
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::parallel]
+async fn a_chat_after_an_open_picks_up_edits_and_deletes() {
+    let fx = fixture("open-chat-14528").await;
+    fx.unload().await;
+    fx.open().await;
+    let edited = fx.root.join("chat.rs");
+    std::fs::write(&edited, "pub fn chat_edit_symbol() -> u32 { 4 }\n").expect("edit");
+
+    for want in [true, false] {
+        let deadline = tokio::time::Instant::now() + SETTLE;
+        loop {
+            let asked =
+                crate::service::ui::search_for_context(&fx.state, &fx.id.0, "chat_edit_symbol", 10);
+            let (_, sources) = asked.await.expect("context");
+            let cited = |s: &serde_json::Value| {
+                let file = s["file"].as_str();
+                file.is_some_and(|f| f.ends_with("chat.rs"))
+            };
+            if sources.iter().any(cited) == want {
+                break;
+            }
+            let late = tokio::time::Instant::now() >= deadline;
+            assert!(!late, "chat still cites the old state (wanted {want})");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        if want {
+            std::fs::remove_file(&edited).expect("delete");
+        }
+    }
+    fx.state.watcher_manager.stop_for_index(&fx.id).await;
+}
+
+/// Why: an open that finds its index loaded recorded nothing, so a watcher
+/// stopped for idleness stayed stopped for every route but plain search.
+/// What: the first use is a sweep over all indexes; a second loaded index that
+/// no session opened stays unwatched.
+/// Test: this test. On the old code the opened index is never watched.
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::parallel]
+async fn any_first_use_after_an_open_restarts_a_stopped_watcher() {
+    let fx = fixture("open-resident-14528").await;
+    let (_guard, other_root) =
+        crate::service::server::test_support::allowlisted_index_root("ts-14528-other-");
+    let other = IndexId::new("open-resident-other-14528");
+    let row = PersistedIndex {
+        colocated: true,
+        ..PersistedIndex::new(&other.0, &other_root)
+    };
+    fx.state.cold_store.register_cold_entries(vec![row]);
+    let source = "pub fn other_symbol() -> u32 { 5 }\n";
+    std::fs::write(other_root.join("o.rs"), source).expect("file");
+    let req = serde_json::from_value(serde_json::json!({ "path": "o.rs", "content": source }));
+    crate::service::server::index_file_report(&fx.state, &other.0, req.expect("request"))
+        .await
+        .expect("the write loads the second index");
+    fx.state.watcher_manager.stop_for_index(&fx.id).await;
+    fx.state.watcher_manager.stop_for_index(&other).await;
+
+    let out = fx.open().await;
+    assert_eq!(out["loaded"], false, "premise: already resident: {out}");
+    assert!(!fx.watching().await, "an open starts no watcher");
+
+    let deadline = tokio::time::Instant::now() + SETTLE;
+    while !fx.watching().await {
+        assert!(tokio::time::Instant::now() < deadline, "never restarted");
+        let req = serde_json::from_value(serde_json::json!({ "pattern": "_symbol" }));
+        crate::service::server::global_grep_report(&fx.state, req.expect("request"))
+            .await
+            .expect("the sweep answers");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(
+        !fx.state.watcher_manager.is_watching(&other).await,
+        "a sweep must not wake an index no session opened"
+    );
+    fx.state.watcher_manager.stop_for_index(&fx.id).await;
+}
+
+/// Why: the first use dropped its record before the work ran, so a client that
+/// went away during it lost the watcher for good.
+/// What: the watcher start is held; the first use is dropped while it waits.
+/// Test: this test. On the old code no later use starts the watcher.
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::parallel]
+async fn a_cancelled_first_use_still_starts_the_watcher() {
+    use crate::service::watcher_start::{hold_next_start_for, starts_in_flight_for};
+    let fx = Arc::new(fixture("open-cancel-14528").await);
+    fx.unload().await;
+    fx.open().await;
+
+    let release = hold_next_start_for(&fx.root);
+    let user = Arc::clone(&fx);
+    let used = tokio::spawn(async move { user.grep("first_symbol").await });
+    let deadline = tokio::time::Instant::now() + SETTLE;
+    while starts_in_flight_for(&fx.root) == 0 {
+        assert!(tokio::time::Instant::now() < deadline, "no start began");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    used.abort();
+    let cut = used.await.expect_err("premise: the request was cut off");
+    assert!(cut.is_cancelled(), "{cut}");
+    drop(release);
+
+    fx.grep_until_watching("the owed watcher was lost with the request")
+        .await;
+    let deadline = tokio::time::Instant::now() + SETTLE;
+    while fx.state.opened_idle.contains_key(&fx.id) {
+        assert!(tokio::time::Instant::now() < deadline, "still owed");
+        fx.grep("first_symbol").await;
+    }
+    fx.state.watcher_manager.stop_for_index(&fx.id).await;
+}
+
+/// Why: a watcher start that failed (a root on a disk that is not mounted) was
+/// not tried again by any route but plain search.
+/// What: the root is moved away for the first use, then moved back.
+/// Test: this test. On the old code the record is gone after the failed start.
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::parallel]
+async fn a_first_use_that_fails_leaves_the_work_for_the_next_one() {
+    let fx = fixture("open-retry-14528").await;
+    fx.unload().await;
+    fx.open().await;
+    let away = fx.root.with_extension("away");
+    std::fs::rename(&fx.root, &away).expect("move the root away");
+    fx.grep("first_symbol").await;
+    assert!(!fx.watching().await, "premise: no root, no watcher");
+    let owed = fx.state.opened_idle.get(&fx.id).map(|r| r.owes_repairs());
+    assert_eq!(owed, Some(false), "only the watcher is still owed");
+    std::fs::rename(&away, &fx.root).expect("move the root back");
+
+    fx.grep_until_watching("the failed start was never tried again")
+        .await;
+    fx.state.watcher_manager.stop_for_index(&fx.id).await;
 }
 
 /// Collects the log lines written on this thread.

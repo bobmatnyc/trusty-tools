@@ -319,11 +319,13 @@ Socket-only, free lane. The map sits next to `indexes.toml` (with a
   registered again at the same root is not parked.
 - `search.project.open {root}` (#14528) → `{index_id, root_path, loaded,
   unparked, reindex_queued: false, status | status_error}`. The call of a
-  session start: it loads the index registered at `root`, clears a park, and
-  starts nothing else — no reindex, embed, rebuild or watcher. No index there is
-  `-32004` with `data.error = "project_not_indexed"`; nothing is created. The
-  first search, grep, chunk page, call chain, similar or typeahead request on an
-  opened index starts its watcher, the catch-up check and any repair it is owed.
+  session start: it loads the index registered at `root`, clears a decommission
+  park, and starts nothing else — no reindex, embed, rebuild or watcher. A park
+  for any other reason stays: `-32009` with `data.error = "index_parked"`. No
+  index there is `-32004` with `data.error = "project_not_indexed"`; nothing is
+  created. The first search, grep, chunk page, chat, call chain, similar,
+  typeahead, graph or file read on an opened index starts its watcher, the
+  catch-up check and any repair it is owed; `graph/stats` and status do not.
 - `search.project.ensure {project_key, name, root, profile?}` (#10531) →
   `{index_id, project_key, created, root_path, reindex_queued, reindex |
   reindex_error, profile, profile_applied, project_map_error?}`. Find-or-create
