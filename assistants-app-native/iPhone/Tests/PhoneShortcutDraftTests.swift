@@ -358,6 +358,7 @@ import XCTest
         let code = try String(contentsOf: source, encoding: .utf8)
         let part = try XCTUnwrap(code.components(separatedBy: "func keepUnsent(").last?.components(separatedBy: "private func file(").first)
         XCTAssertTrue(part.contains("func readUnsent()"))
-        XCTAssertNil(part.firstMatch(of: /\b(log|print|NSLog|os_log|Logger|debugPrint|dump)\b/))
+        // `.simple`: by default `Self.log.debug` is one word and would pass.
+        XCTAssertNil(part.firstMatch(of: /\b(log|print|NSLog|os_log|Logger|debugPrint|dump)\b/.wordBoundaryKind(.simple)))
     }
 }
