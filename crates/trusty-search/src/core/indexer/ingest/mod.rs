@@ -424,10 +424,11 @@ impl CodeIndexer {
     /// record sit under the same lock as the write, or two writes interleave
     /// and the stored hash names content whose chunks were replaced.
     /// What: forgets the path's hash before any mutation, and records the
-    /// SHA-256 of `content` only when the write left chunks behind. A failed
-    /// forget or record fails the write.
+    /// SHA-256 of `content` only when the write left chunks in redb. A failed
+    /// forget or record fails the write; a failed chunk write is only logged.
     /// Test: `concurrent_puts_to_one_path_store_the_hash_of_the_committed_chunks`,
-    /// `a_watcher_rewrite_after_a_put_never_reports_the_put_hash`.
+    /// `a_watcher_rewrite_after_a_put_never_reports_the_put_hash`,
+    /// `a_single_file_write_redb_refused_keeps_no_hash_and_the_next_rescan_indexes_it`.
     pub(crate) async fn index_file_outcome_path_locked(
         &self,
         file_path: &str,
@@ -556,7 +557,7 @@ impl CodeIndexer {
         // discarded. Non-zero means the file is NOT fully indexed, and this
         // call must report that rather than answer `Ok` — see the refusal at
         // the end of the function for why it is deferred to there.
-        let mut dropped_by_cap = 0usize;
+        let (mut dropped_by_cap, mut redb_refused) = (0usize, false);
         // #9230: did rows reach redb? Superseded ids were deleted fail-closed.
         let mut durable = !superseded.is_empty();
         if let Some(embeddings) = embeddings {
@@ -570,6 +571,7 @@ impl CodeIndexer {
             };
             let timings = self.commit_parsed_batch(parsed, true).await?;
             dropped_by_cap = timings.chunks_dropped_by_cap;
+            redb_refused = timings.corpus_write_failed;
             // #9230: a redb write logged at warn is not a commit; never stamp it.
             durable = !timings.corpus_write_failed && (durable || timings.chunks > 0);
         }
@@ -619,7 +621,8 @@ impl CodeIndexer {
             return Err(outcome::ChunkCapRefusal(refusal).into());
         }
         // #10738: the hash of the bytes these chunks came from, for every writer.
-        if matches!(outcome, IndexFileOutcome::Indexed { chunks } if chunks > 0) {
+        // #13896: none when redb refused them, so the next rescan sends the file again.
+        if !redb_refused && matches!(outcome, IndexFileOutcome::Indexed { chunks } if chunks > 0) {
             let hash = crate::service::reindex::hash::hash_content(content);
             crate::service::reindex::hash::record_file_hash(&hash_id, self, file_path, &hash)
                 .await?;

@@ -22,6 +22,10 @@ use crate::service::watcher::{classify_debounced, rescan_sentinel_path, tag_resc
 #[path = "watcher_filters_7379_tests.rs"]
 mod watcher_filters_7379_tests;
 
+// #13896: a rescan whose redb batch write fails.
+#[path = "watch_rescan_13896_tests.rs"]
+mod watch_rescan_13896_tests;
+
 // #14269: a rescan's content hashes across a daemon restart.
 #[path = "watch_rescan_14269_tests.rs"]
 mod watch_rescan_14269_tests;
