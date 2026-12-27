@@ -131,7 +131,12 @@ impl CodeIndexer {
         }
 
         let vec_start = std::time::Instant::now();
-        self.commit_vectors_batch(&all_chunks, &embeddings).await?;
+        if let Err(e) = self.commit_vectors_batch(&all_chunks, &embeddings).await {
+            // #13905: the caller deleted the files' old rows before this call,
+            // so a search misses them until a later write lands.
+            self.mark_unsaved(&all_chunks);
+            return Err(e);
+        }
         let vector_upsert_ms = vec_start.elapsed().as_millis() as u64;
 
         // #10209: BM25, redb, the chunk map and entities land wholly before a
@@ -149,8 +154,11 @@ impl CodeIndexer {
                 .commit_corpus_to_redb(&all_chunks, &entities_by_file)
                 .await;
         // #13905: searches carry a mark until these files are saved.
-        let files = all_chunks.iter().map(|c| c.file.as_str());
-        self.track_unsaved(files, corpus_write_failed);
+        if corpus_write_failed {
+            self.mark_unsaved(&all_chunks);
+        } else {
+            self.clear_unsaved(all_chunks.iter().map(|c| c.file.as_str()));
+        }
         // The pre-filter above read the corpus under a READ lock and released
         // it; `commit_corpus` re-checks under the write lock. A concurrent
         // commit that filled the remaining headroom in that window makes the

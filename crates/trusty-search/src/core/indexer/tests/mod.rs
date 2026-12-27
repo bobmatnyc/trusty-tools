@@ -124,6 +124,8 @@ pub(super) mod incremental_stamp_9230;
 // #10301: a sidecar ahead of the graph is reconciled on load.
 mod load_reconcile_10301;
 mod path_filter_search;
+// #13905: removal and refused writes over the vector and redb stores.
+mod refused_write_13905;
 // #9450: the persister compacts a churned graph before it saves.
 mod persist_compact_9450;
 mod persist_root_8438;

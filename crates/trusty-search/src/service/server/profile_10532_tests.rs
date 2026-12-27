@@ -499,3 +499,52 @@ async fn a_reindex_after_a_profile_patch_keeps_excluded_files_out() {
     }
     assert!(chunks_of(&state, "prof-re", SOURCE).await > 0);
 }
+
+/// #13905: an exclude change removes a file whose last write redb refused.
+///
+/// Why: the purge removes by redb row, and a refused write has none, so its
+/// chunks stayed in memory, for the shutdown flush to write back, and its mark
+/// stayed. Red before the fix at the chunks.
+/// Test: this test.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn an_exclude_change_removes_a_file_whose_write_was_refused() {
+    use crate::core::indexer::set_batch_writes_fail;
+
+    const REFUSED: &str = "local/refused.rs";
+    let _data = IsolatedDataDir::new();
+    let state = mock_state().await;
+    let (_dir, root) = tree();
+    let id = "prof-refused-13905";
+    create(&state, id, &root, Some(vec!["nothing/**".into()])).await;
+    reindex(&state, id).await;
+    let indexer = {
+        let handle = state.registry.get(&IndexId::new(id)).expect("handle");
+        Arc::clone(&handle.indexer)
+    };
+    {
+        let idx = indexer.read().await;
+        let corpus = idx.corpus_store().expect("corpus");
+        set_batch_writes_fail(&corpus, true);
+        let outcome = idx.index_file(REFUSED, "fn refused_13905() {}\n").await;
+        set_batch_writes_fail(&corpus, false);
+        assert!(outcome.is_err(), "precondition: {outcome:?}");
+    }
+    assert!(chunks_of(&state, id, REFUSED).await > 0, "precondition");
+
+    let request = PatchIndexConfigRequest {
+        exclude_globs: Some(vec!["local/**".into()]),
+        ..Default::default()
+    };
+    let patched = patch_index_config_report(&state, id, request)
+        .await
+        .expect("PATCH");
+    assert!(patched["profile_purge"]["error"].is_null(), "{patched}");
+    assert_eq!(chunks_of(&state, id, REFUSED).await, 0, "{patched}");
+    let idx = indexer.read().await;
+    assert!(!idx.has_unsaved_files(), "a purged file kept the mark");
+    idx.flush_corpus_to_disk(&root).await.expect("flush");
+    let rows = idx.corpus_store().expect("corpus").load_all_chunks();
+    let mut rows = rows.expect("rows").into_iter();
+    assert!(!rows.any(|c| c.file == REFUSED), "the flush wrote it back");
+}

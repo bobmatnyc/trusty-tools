@@ -734,7 +734,10 @@ async fn stored_files(
     indexer: &Arc<RwLock<CodeIndexer>>,
 ) -> (BTreeSet<PathBuf>, anyhow::Result<()>) {
     let mut files: BTreeSet<PathBuf> = tracked.iter().chain(hashes.keys()).cloned().collect();
-    let chunked = indexer.read().await.indexed_file_set().await;
+    let idx = indexer.read().await;
+    // #13905: no store lists a refused write's file once the chunk map is evicted.
+    files.extend(idx.unsaved_files().into_iter().map(PathBuf::from));
+    let chunked = idx.indexed_file_set().await;
     let listed = chunked.map(|chunked| files.extend(chunked.into_iter().map(PathBuf::from)));
     (files, listed)
 }

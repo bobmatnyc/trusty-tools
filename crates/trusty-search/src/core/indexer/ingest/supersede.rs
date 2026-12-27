@@ -20,6 +20,7 @@
 //! `concurrent_writes_to_one_path_keep_only_the_last_version` in
 //! `indexer::tests::file_lifecycle_8959`.
 
+use std::collections::BTreeSet;
 use std::sync::atomic::Ordering::SeqCst;
 
 use anyhow::Result;
@@ -47,6 +48,9 @@ pub(crate) enum RedbChunkDelete {
     FailClosed,
 }
 
+/// The refused chunk ids of each file (#13905).
+type UnsavedChunks = std::collections::BTreeMap<String, BTreeSet<String>>;
+
 /// Number of lock stripes; two paths sharing a stripe only serialize.
 const PATH_LOCK_STRIPES: usize = 64;
 
@@ -66,8 +70,9 @@ pub(crate) struct PathWriteLocks {
     /// #14411: replacements begun and ended; none runs while they are equal.
     replace_started: std::sync::atomic::AtomicU64,
     replace_finished: std::sync::atomic::AtomicU64,
-    /// #13905: files whose last chunk write redb refused.
-    unsaved: std::sync::Mutex<std::collections::HashSet<String>>,
+    /// #13905: files whose last chunk write a store refused, and the chunk ids
+    /// of every refused write since the file was last saved or removed.
+    unsaved: std::sync::Mutex<UnsavedChunks>,
 }
 
 impl Default for PathWriteLocks {
@@ -234,34 +239,68 @@ impl CodeIndexer {
         Some(self.path_write_locks.replace_started.load(SeqCst)).filter(|s| *s == finished)
     }
 
-    /// Remember `files` as refused by redb, or forget them once saved or removed.
+    /// The record of refused writes (#13905).
+    fn unsaved(&self) -> std::sync::MutexGuard<'_, UnsavedChunks> {
+        let unsaved = self.path_write_locks.unsaved.lock();
+        unsaved.unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Record `chunks` as refused by redb or by the vector store.
     ///
-    /// Why (#13905): a write redb refused comes after the delete of the file's
-    /// old rows, and a search reads chunk text from redb, so it missed the file
-    /// without a word until a later write landed.
+    /// Why (#13905): a refused write comes after the delete of the file's old
+    /// rows, and a search reads chunk text from redb, so it missed the file
+    /// without a word until a later write landed. redb has no row that names
+    /// such a chunk, yet memory and the vector store can hold it, so every
+    /// removal route also reads this record.
     /// What: in memory only. The file keeps no hash, so a rescan sends it again.
     /// Test: `a_refused_write_after_the_delete_marks_searches_until_a_rescan_lands_it`,
-    /// `a_refused_file_that_is_deleted_or_emptied_leaves_no_mark`.
-    pub(crate) fn track_unsaved<'a>(
-        &self,
-        files: impl IntoIterator<Item = &'a str>,
-        refused: bool,
-    ) {
-        let unsaved = self.path_write_locks.unsaved.lock();
-        let mut unsaved = unsaved.unwrap_or_else(|e| e.into_inner());
+    /// `a_failed_vector_write_after_the_delete_marks_searches_until_a_write_lands`.
+    pub(crate) fn mark_unsaved(&self, chunks: &[RawChunk]) {
+        let mut unsaved = self.unsaved();
+        for chunk in chunks {
+            let ids = unsaved.entry(chunk.file.clone()).or_default();
+            ids.insert(chunk.id.clone());
+        }
+    }
+
+    /// Forget `files`: each one was saved, or is gone from every store (#13905).
+    /// Test: `a_refused_file_that_is_deleted_or_emptied_leaves_no_mark`.
+    pub(crate) fn clear_unsaved<'a>(&self, files: impl IntoIterator<Item = &'a str>) {
+        let mut unsaved = self.unsaved();
         for file in files {
-            if !refused {
-                unsaved.remove(file);
-            } else if !unsaved.contains(file) {
-                unsaved.insert(file.to_string());
-            }
+            unsaved.remove(file);
         }
     }
 
     /// Whether some file's last write was refused, so a search can miss it (#13905).
     pub(crate) fn has_unsaved_files(&self) -> bool {
-        let unsaved = self.path_write_locks.unsaved.lock();
-        !unsaved.unwrap_or_else(|e| e.into_inner()).is_empty()
+        !self.unsaved().is_empty()
+    }
+
+    /// The files whose last write was refused (#13905).
+    ///
+    /// Why: a removal route that lists its files from redb never sees them.
+    pub(crate) fn unsaved_files(&self) -> Vec<String> {
+        self.unsaved().keys().cloned().collect()
+    }
+
+    /// `(chunk id, file)` of each refused chunk whose file `selects` names (#13905).
+    pub(crate) fn unsaved_chunks(&self, selects: impl Fn(&str) -> bool) -> Vec<(String, String)> {
+        let unsaved = self.unsaved();
+        let files = unsaved.iter().filter(|(file, _)| selects(file));
+        files
+            .flat_map(|(file, ids)| ids.iter().map(move |id| (id.clone(), file.clone())))
+            .collect()
+    }
+
+    /// `ids` plus the refused chunk ids of `file_path` (#13905).
+    ///
+    /// Why: with the chunk map evicted, or after a vector upsert that failed
+    /// part-way, neither the map nor redb names a chunk the vector store holds.
+    pub(crate) fn with_unsaved_ids(&self, file_path: &str, ids: &[String]) -> Vec<String> {
+        let mut all: BTreeSet<String> = ids.iter().cloned().collect();
+        all.extend(self.unsaved().get(file_path).into_iter().flatten().cloned());
+        all.into_iter().collect()
     }
 
     /// Chunk ids the corpus holds for `file_path` that `fresh` does not reuse.
@@ -277,9 +316,9 @@ impl CodeIndexer {
         fresh: &[RawChunk],
     ) -> Result<Vec<String>> {
         let keep: std::collections::HashSet<&str> = fresh.iter().map(|c| c.id.as_str()).collect();
+        let held = self.file_chunk_ids(file_path).await?;
         Ok(self
-            .file_chunk_ids(file_path)
-            .await?
+            .with_unsaved_ids(file_path, &held) // #13905
             .into_iter()
             .filter(|id| !keep.contains(id.as_str()))
             .collect())
@@ -343,6 +382,7 @@ impl CodeIndexer {
     /// hash row of `file_path` in one transaction. A failure is an `Err` with
     /// every store unchanged. On success it drops the ids, the entity list and
     /// the in-process hash from memory. No corpus wired: memory only.
+    /// #13905: the file's refused chunk ids go too, and then its record.
     /// Test: `a_term_between_a_batch_delete_and_insert_leaves_the_file_served_after_resume`;
     /// the refused arm by `a_refused_prune_delete_keeps_the_file_and_withholds_the_stamps`;
     /// a fault inside the transaction by
@@ -354,6 +394,7 @@ impl CodeIndexer {
         ids: &[String],
     ) -> Result<()> {
         let _fence = self.rehydrate_write_fence().await; // #10209
+        let ids = &self.with_unsaved_ids(file_path, ids); // #13905
         let _replacing = self.mark_replacing(ids); // #14411
         #[cfg(test)]
         if TEST_FAIL_CHUNK_DELETE
@@ -369,7 +410,7 @@ impl CodeIndexer {
             let fail_in_txn = crate::service::reindex::hash::TEST_FAIL_FORGET_HASH
                 .lock()
                 .is_ok_and(|f| f.contains(&self.index_id));
-            let (ids, file) = (ids.to_vec(), vec![file_path.to_string()]);
+            let (ids, file) = (ids.clone(), vec![file_path.to_string()]);
             tokio::task::spawn_blocking(move || {
                 #[cfg(test)]
                 if fail_in_txn {
@@ -385,7 +426,7 @@ impl CodeIndexer {
         }
         self.drop_chunk_ids_from_memory(ids).await;
         self.entities.write().await.remove(file_path);
-        self.track_unsaved([file_path], false); // #13905
+        self.clear_unsaved([file_path]); // #13905
         crate::service::reindex::hash::hashes_for(index_id).remove(std::path::Path::new(file_path));
         Ok(())
     }

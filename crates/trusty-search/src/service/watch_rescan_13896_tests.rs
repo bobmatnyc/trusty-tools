@@ -351,3 +351,76 @@ async fn a_refused_file_that_is_deleted_or_emptied_leaves_no_mark() {
     idx.remove_file("a.rs").await.expect("remove the file");
     assert!(!idx.has_unsaved_files(), "a removed file kept the mark");
 }
+
+/// #13905: a live delete of a refused file the tracker does not hold.
+///
+/// Why: the watcher asked redb whether it holds the file. Redb has no row for
+/// a refused write, so the delete returned early: the chunk stayed in memory
+/// for the shutdown flush to write back, and the mark stayed. Red before the
+/// fix at the chunks.
+/// What: the delete must empty every store. A delete redb refuses must be an
+/// error that keeps the mark, for the retry.
+/// Test: this test.
+#[tokio::test]
+#[serial_test::parallel]
+async fn a_live_delete_of_an_untracked_refused_file_leaves_nothing() {
+    use crate::core::indexer::TEST_FAIL_CHUNK_DELETE;
+    use crate::service::watch_loop::handle_removed_in_root;
+    use crate::service::watch_roots::WatchedRoot;
+
+    let fx = Fx::new().await;
+    std::fs::write(fx.root.join("kept.rs"), "fn kept() {}\n").expect("write kept.rs");
+    let watched = WatchedRoot::from_pair(&fx.root, &fx.root);
+    let path = fx.root.join("a.rs");
+    let refuse_then_delete = || async {
+        fx.write(OLD);
+        set_batch_writes_fail(&fx.corpus, true);
+        let outcome = fx.indexer.read().await.index_file("a.rs", OLD).await;
+        set_batch_writes_fail(&fx.corpus, false);
+        assert!(outcome.is_err(), "precondition: {outcome:?}");
+        std::fs::remove_file(&path).expect("delete a.rs");
+        handle_removed_in_root(&path, &fx.id, &watched, &fx.indexer, &fx.tracker).await
+    };
+
+    let failed = refuse_then_delete().await;
+    assert!(failed.is_none(), "{failed:?}");
+    assert_eq!(fx.chunks_in_memory("a.rs").await, Vec::<String>::new());
+    {
+        let idx = fx.indexer.read().await;
+        assert!(!idx.has_unsaved_files(), "a removed file kept the mark");
+        idx.flush_corpus_to_disk(&fx.root).await.expect("flush");
+    }
+    assert_eq!(fx.durable_text(), "", "the flush wrote removed text back");
+
+    let seam = &TEST_FAIL_CHUNK_DELETE;
+    seam.lock().expect("seam").push(fx.id.0.clone());
+    let failed = refuse_then_delete().await;
+    seam.lock().expect("seam").retain(|id| *id != fx.id.0);
+    assert!(failed.is_some(), "redb refused the delete");
+    let marked = fx.indexer.read().await.has_unsaved_files();
+    assert!(marked, "an unfinished delete ended the mark");
+}
+
+/// #13905: the rescan sweep of a refused file that memory no longer holds.
+///
+/// Why: the sweep lists the tracked files, the hashes and the stored chunks. A
+/// refused, untracked file is in none of them once the chunk map is evicted,
+/// so its mark stayed until a restart. Red before the fix.
+/// Test: this test.
+#[tokio::test]
+#[serial_test::parallel]
+async fn a_rescan_ends_the_mark_of_a_deleted_refused_file_after_an_eviction() {
+    let fx = Fx::new().await;
+    std::fs::write(fx.root.join("kept.rs"), "fn kept() {}\n").expect("write kept.rs");
+    {
+        let idx = fx.indexer.read().await;
+        set_batch_writes_fail(&fx.corpus, true);
+        let outcome = idx.index_file("a.rs", OLD).await;
+        set_batch_writes_fail(&fx.corpus, false);
+        assert!(outcome.is_err(), "precondition: {outcome:?}");
+        assert!(idx.reclaim_memory_now().await > 0, "precondition");
+    }
+    let pass = fx.rescan().await.expect("rescan");
+    let marked = fx.indexer.read().await.has_unsaved_files();
+    assert!(!marked, "a deleted file kept the mark: {pass:?}");
+}
