@@ -17,8 +17,11 @@ use trusty_common::uds::server::{RpcResponse, RpcRouter};
 use super::state::SearchAppState;
 use crate::core::registry::{IndexId, IndexRegistry};
 use crate::core::Embedder;
+use crate::service::lazy_loader::{ParkRefused, UnloadLimits};
 use crate::service::persistence::PersistedIndex;
-use crate::service::reindex::{hold_index, index_semaphore, mark_index_permit_holder, HoldReason};
+use crate::service::reindex::{
+    hold_for_rescan, hold_index, index_semaphore, mark_index_permit_holder, HoldReason,
+};
 use crate::service::rpc::error::CODE_CONFLICT;
 use crate::service::rpc::project_map;
 
@@ -85,6 +88,20 @@ impl Fixture {
         HeldPermit {
             _label: Box::new(mark_index_permit_holder(&id, label)),
             _permit: permit,
+        }
+    }
+
+    /// A decommission park with short limits, counted from now.
+    async fn park_within(&self, wait: Duration, detach: Duration) -> RpcResponse {
+        let now = tokio::time::Instant::now();
+        let limits = UnloadLimits {
+            wait_until: now + wait,
+            detach_by: now + detach,
+        };
+        let id = serde_json::json!(1);
+        match project_map::park_report(&self.state, self.id, Some(limits)).await {
+            Ok(result) => RpcResponse::success(id, result),
+            Err(error) => RpcResponse::failure(id, error),
         }
     }
 
@@ -385,4 +402,73 @@ async fn a_job_that_starts_while_a_park_waits_for_a_rescan_refuses_it_14094() {
         let (answer, _job) = tokio::join!(park, start_job);
         fx.assert_refused_by(answer, label).await;
     }
+}
+
+/// Why: #14094 — the watcher can start one rescan after another. The wait
+/// must end at its bound, with a refusal that changes nothing.
+/// What: each stand-in rescan starts before the last one ends, for as long as
+/// the park runs, so the index is never free.
+/// Test: this test. Fails if a new rescan restarts the wait: it then hangs
+/// until the 20 s ceiling.
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::parallel]
+async fn back_to_back_rescans_do_not_extend_the_wait_14094() {
+    let fx = fixture("decom-bound-14094").await;
+    let id = IndexId::new(fx.id);
+    let mut current = vec![hold_for_rescan(&id)];
+    let rescans = tokio::spawn(async move {
+        // 30 s of rescans: longer than the ceiling below.
+        for _ in 0..1_500 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            current.push(hold_for_rescan(&id));
+            drop(current.remove(0));
+        }
+    });
+    let wait = Duration::from_millis(400);
+    let started = std::time::Instant::now();
+    let answer = tokio::time::timeout(
+        Duration::from_secs(20),
+        fx.park_within(wait, Duration::from_secs(60)),
+    )
+    .await
+    .expect("the wait has an upper bound");
+    assert!(started.elapsed() >= wait, "it waited for the rescans");
+    fx.assert_refused_by(answer, "rescan").await;
+    rescans.abort();
+}
+
+/// Why: #14094 — tm gives up on the call after 30 s, so a park must not
+/// complete later than that.
+/// Test: this test. Fails if a late park still detaches the index.
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::parallel]
+async fn a_park_past_its_detach_deadline_is_refused_14094() {
+    let fx = fixture("decom-late-14094").await;
+    let answer = fx
+        .park_within(Duration::from_secs(20), Duration::ZERO)
+        .await;
+    fx.assert_refused_by(answer, "took too long").await;
+}
+
+/// Why: #14094 — only a decommission park waits; a plain one answers at once.
+/// Test: this test. Fails if a park without limits waits for the rescan.
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::parallel]
+async fn a_plain_park_does_not_wait_for_a_rescan_14094() {
+    let fx = fixture("decom-plain-14094").await;
+    let _rescan = fx.hold_permit("rescan").await;
+    let rows =
+        crate::service::persistence::load_index_registry_at(&fx.tmp.path().join("indexes.toml"))
+            .expect("rows");
+    let row = rows.into_iter().find(|e| e.id == fx.id);
+    let plain = super::detach_parked(&fx.state, fx.id, row, None);
+    let refused = tokio::time::timeout(Duration::from_secs(10), plain)
+        .await
+        .expect("no wait")
+        .expect_err("held by a rescan");
+    assert!(
+        matches!(refused, ParkRefused::Held(h) if h.is_rescan()),
+        "{refused}"
+    );
+    assert!(fx.watching().await, "still watched");
 }

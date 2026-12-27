@@ -32,6 +32,7 @@ mod env;
 mod loader;
 // #13216: a park closes the corpus before it reports success.
 mod park_close;
+mod park_refused;
 mod residency;
 mod store;
 
@@ -59,6 +60,9 @@ pub use store::{
 // interleaving deterministically. Crate-internal on purpose — `cold_park_index`
 // stays the public entry point.
 pub(crate) use residency::cold_park_index_inner;
+// #14094: a decommission park names its refusal and has deadlines.
+pub(crate) use park_refused::{ParkRefused, UnloadLimits, WATCH_STOP_WAIT};
+pub(crate) use residency::try_cold_park_index;
 
 #[cfg(test)]
 mod tests {

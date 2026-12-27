@@ -14,18 +14,21 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::http::StatusCode;
 use axum::Json;
+use tokio::time::Instant;
 
 use super::state::SearchAppState;
 use super::ListIndexesParams;
 use crate::core::project_map::{ProjectMap, ProjectMapError};
 use crate::core::project_map_io;
 use crate::core::registry::IndexId;
+use crate::service::lazy_loader::{ParkRefused, UnloadLimits, WATCH_STOP_WAIT};
 use crate::service::persistence::PersistedIndex;
 use crate::service::project_map_state::{group_answer, registry_path, MapContext};
-use crate::service::reindex::ReindexStatus;
+use crate::service::reindex::{unload_hold, ReindexStatus};
 
 /// The map beside this daemon's registry, never migrated: `Ok(None)` when it
 /// is absent, `Err` when it cannot be read.
@@ -210,10 +213,12 @@ pub(crate) async fn with_map_parked(
 /// What: a resident index is detached through the residency park, which saves
 /// its vector store first and refuses while a reindex or an embed job is live
 /// (#14094); then the cold
-/// entry is dropped so nothing lazy-loads it. Returns whether the index is
-/// now unloaded. The corpus and the registry row are never touched. The
+/// entry is dropped so nothing lazy-loads it. `Ok` means the index is
+/// now unloaded; `Err` says what kept it loaded, with its watcher running. The
+/// corpus and the registry row are never touched. The
 /// watcher is stopped on both paths (#10989), so an unloaded index is never
-/// watched, whatever left a watch behind.
+/// watched, whatever left a watch behind. `limits` is `Some` for a
+/// decommission park only; see [`unload_resident`] and [`stop_watch`].
 /// Test: `park_and_unpark_keep_the_corpus_and_queue_a_reindex`,
 /// `a_park_of_an_index_with_a_queued_embed_job_reports_unloaded_false`,
 /// `a_decommission_park_unloads_a_main_checkout_stops_its_watcher_and_keeps_its_corpus`.
@@ -221,35 +226,108 @@ pub(crate) async fn detach_parked(
     state: &Arc<SearchAppState>,
     index_id: &str,
     entry: Option<PersistedIndex>,
-) -> bool {
+    limits: Option<UnloadLimits>,
+) -> Result<(), ParkRefused> {
     let id = IndexId::new(index_id);
     if state.registry.get(&id).is_some() {
-        let Some(entry) = entry else {
-            return false;
-        };
-        let running = || {
-            state
-                .reindex_progress
-                .get(&id)
-                .is_some_and(|p| p.status.load() == ReindexStatus::Running)
-        };
-        let parked = crate::service::lazy_loader::cold_park_index(
-            &id,
-            &state.registry,
-            &state.cold_store,
-            entry,
-            running,
-        )
-        .await;
-        if !parked {
-            return false;
-        }
+        let entry = entry.ok_or(ParkRefused::NoRow)?;
+        unload_resident(state, &id, entry, limits).await?;
     }
     // #10989: stopped on both paths; a no-op when nothing watches the index.
-    state.watcher_manager.stop_for_index(&id).await;
+    stop_watch(state, &id, limits.is_some()).await;
     let token = state.cold_store.entry_token(&id);
     state.cold_store.mark_loaded_if(&id, token);
-    true
+    Ok(())
+}
+
+/// How often a decommission park looks whether the rescan has ended.
+const RESCAN_POLL: Duration = Duration::from_millis(50);
+
+/// Cold-park the resident `id`, waiting for a rescan when `limits` allows it.
+///
+/// Why: #14094 — a rescan runs on every watch start, and tm does not repeat a
+/// refused decommission park.
+/// What: without `limits`, one attempt. With them, a rescan that is the only
+/// holder is waited for until `wait_until`, a fixed instant, so later rescans
+/// add no time. Any other holder refuses at once, also during the wait. The
+/// index is not detached after `detach_by`. The wait polls and holds no lock.
+/// The rescan is never stopped: an abort leaves its blocking writes running.
+/// Test: `a_decommission_park_waits_for_a_rescan_then_unloads_14094`,
+/// `a_job_that_starts_while_a_park_waits_for_a_rescan_refuses_it_14094`,
+/// `back_to_back_rescans_do_not_extend_the_wait_14094`,
+/// `a_plain_park_does_not_wait_for_a_rescan_14094`.
+async fn unload_resident(
+    state: &Arc<SearchAppState>,
+    id: &IndexId,
+    entry: PersistedIndex,
+    limits: Option<UnloadLimits>,
+) -> Result<(), ParkRefused> {
+    let running = || {
+        state
+            .reindex_progress
+            .get(id)
+            .is_some_and(|p| p.status.load() == ReindexStatus::Running)
+    };
+    loop {
+        let may_wait = limits.is_some_and(|l| Instant::now() < l.wait_until);
+        if may_wait && !running() && unload_hold(id).is_some_and(|held| held.is_rescan()) {
+            tokio::time::sleep(RESCAN_POLL).await;
+            continue;
+        }
+        let mut late = false;
+        let parked = crate::service::lazy_loader::try_cold_park_index(
+            id,
+            &state.registry,
+            &state.cold_store,
+            entry.clone(),
+            || {
+                late = limits.is_some_and(|l| Instant::now() >= l.detach_by);
+                late || running()
+            },
+            || {},
+        )
+        .await;
+        match parked {
+            Err(ParkRefused::Rechecked) if late => return Err(ParkRefused::OutOfTime),
+            // A rescan started during the save, or beside a running reindex.
+            Err(refused) if limits.is_some() && refused.is_rescan() => {
+                if running() {
+                    return Err(ParkRefused::Rechecked);
+                }
+                if !may_wait {
+                    return Err(refused);
+                }
+            }
+            other => return other,
+        }
+    }
+}
+
+/// Stop `id`'s watcher; `bounded` caps the wait for a decommission park.
+///
+/// Why: #14094 — a rescan lists files without a hold and without an await, so
+/// a stop can wait as long as a stalled folder does. tm would give up first.
+/// What: the stop runs on its own task and is awaited for
+/// [`WATCH_STOP_WAIT`]. Past that it goes on alone: the watch is out of the
+/// manager and its task is cancelled at its next await. Until then it changes
+/// nothing: its rescan re-reads the registry, finds no index and stops.
+/// Test: `a_decommission_park_unloads_a_main_checkout_stops_its_watcher_and_keeps_its_corpus`.
+async fn stop_watch(state: &Arc<SearchAppState>, id: &IndexId, bounded: bool) {
+    if !bounded {
+        state.watcher_manager.stop_for_index(id).await;
+        return;
+    }
+    let (watchers, owned) = (state.watcher_manager.clone(), id.clone());
+    let stop = tokio::spawn(async move { watchers.stop_for_index(&owned).await });
+    match tokio::time::timeout(WATCH_STOP_WAIT, stop).await {
+        Ok(Ok(_)) => {}
+        Ok(Err(e)) => tracing::warn!(index_id = %id.0, "park: the watcher stop failed: {e}"),
+        Err(_) => tracing::warn!(
+            index_id = %id.0,
+            "park: the watcher is still stopping after {WATCH_STOP_WAIT:?}; the index is \
+             unloaded and the stop goes on (#14094)"
+        ),
+    }
 }
 
 /// Reload an unparked index if needed, restart its watcher, then queue its

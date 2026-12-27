@@ -200,7 +200,7 @@ pub(crate) use permit_holder::{index_permit_holder, mark_index_permit_holder};
 // #14094: `pub` because the eager warm-boot restore in the binary takes one.
 pub use unload_hold::{hold_index, HoldReason, UnloadHold};
 // #14094: read by every unload path.
-pub(crate) use unload_hold::{detach_unless_held, unload_hold};
+pub(crate) use unload_hold::{detach_unless_held, hold_for_rescan, unload_hold, HeldIndex, RESCAN};
 
 /// Re-export the cancel-signal accessors `service::server::search` needs (#3049).
 ///

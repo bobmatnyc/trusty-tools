@@ -41,6 +41,7 @@ use crate::core::registry::{IndexId, IndexRegistry};
 use crate::service::persistence::PersistedIndex;
 use crate::service::reindex::{detach_unless_held, unload_hold};
 
+use super::park_refused::ParkRefused;
 use super::store::{select_warmboot_entries, ColdIndexStore};
 
 /// The one env value that turns the resident-index cap off entirely (#6821).
@@ -634,20 +635,38 @@ pub(crate) async fn cold_park_index_inner(
     reindex_in_flight: impl FnOnce() -> bool,
     hook: impl FnOnce(),
 ) -> bool {
+    try_cold_park_index(id, registry, cold_store, entry, reindex_in_flight, hook)
+        .await
+        .is_ok()
+}
+
+/// [`cold_park_index_inner`], naming why a refused park left the index loaded.
+///
+/// Why: #14094 — a decommission park waits for one holder only, a watcher
+/// rescan, and its refusal must name the real one.
+/// Test: `a_refused_decommission_park_names_the_actual_holder_14094`.
+pub(crate) async fn try_cold_park_index(
+    id: &IndexId,
+    registry: &IndexRegistry,
+    cold_store: &ColdIndexStore,
+    entry: PersistedIndex,
+    reindex_in_flight: impl FnOnce() -> bool,
+    hook: impl FnOnce(),
+) -> Result<(), ParkRefused> {
     // 0. In-flight-cold-load guard: `id` still being a member of `cold_store`
     //    means a concurrent `get_or_load_index` call has this id's cold entry
     //    claimed and has not yet reached `mark_loaded` — see the function doc
     //    for the full race analysis. Skip; the next sweep tick retries once
     //    the load has settled.
     if cold_store.contains(id) {
-        return false;
+        return Err(ParkRefused::Loading);
     }
     // 0.5. Snapshot the handle we intend to park (issue #3995 round 4 HIGH —
     //    see "Concurrent-write guard" on `cold_park_index`). `None` means the
     //    id has already been removed (concurrent delete/orphan-reap) —
     //    nothing to park.
     let Some(expected) = registry.get(id) else {
-        return false;
+        return Err(ParkRefused::Replaced);
     };
     // 0.6. #14094: a reindex, an embed job in any state or a restore owes this
     //    handle work. Refused here, before the save, and again at the detach.
@@ -656,12 +675,12 @@ pub(crate) async fn cold_park_index_inner(
             "residency-park: '{}' stays resident, held by {held} (#14094)",
             id.0
         );
-        return false;
+        return Err(ParkRefused::Held(held));
     }
     // 0.75. #6870: persist before detaching. Nothing has been mutated yet, so a
     //    failed save is a clean no-op and the next sweep retries.
     if !persist_before_park(id, &expected, &entry).await {
-        return false;
+        return Err(ParkRefused::SaveFailed);
     }
     // 1. Make the index discoverable as "cold" FIRST — closes the gap where a
     //    concurrent query would otherwise see it in neither store. Capture
@@ -693,7 +712,7 @@ pub(crate) async fn cold_park_index_inner(
             id.0
         );
         cold_store.mark_loaded_if(id, own_token);
-        return false;
+        return Err(ParkRefused::Rechecked);
     }
     // 2. Atomically detach the live handle. In-flight readers holding the old
     //    Arc finish safely (see `IndexRegistry::remove_and_get`'s own doc).
@@ -708,7 +727,7 @@ pub(crate) async fn cold_park_index_inner(
                 id.0
             );
             cold_store.mark_loaded_if(id, own_token);
-            return false;
+            return Err(ParkRefused::Held(held));
         }
     };
     match handle {
@@ -720,7 +739,7 @@ pub(crate) async fn cold_park_index_inner(
             if super::park_close::close_corpus_for_park(id, &h, super::park_close::PARK_CLOSE_WAIT)
                 .await
             {
-                return true;
+                return Ok(());
             }
             // #13216: rollback — the store is back in the indexer; put the
             // handle back unless a concurrent registration took the id, then
@@ -729,7 +748,7 @@ pub(crate) async fn cold_park_index_inner(
                 registry.restore(h);
             }
             cold_store.mark_loaded_if(id, own_token);
-            false
+            Err(ParkRefused::CorpusBusy)
         }
         Some(h) => {
             // A concurrent create/relocate/reindex-override swapped in a
@@ -740,7 +759,7 @@ pub(crate) async fn cold_park_index_inner(
             // `id` is never left in neither store.
             registry.restore(h);
             cold_store.mark_loaded_if(id, own_token);
-            false
+            Err(ParkRefused::Replaced)
         }
         None => {
             // Lost a race with a concurrent delete/orphan-reap: undo the cold
@@ -748,7 +767,7 @@ pub(crate) async fn cold_park_index_inner(
             // gone index doesn't linger as an orphaned, permanently-unloadable
             // cold entry.
             cold_store.mark_loaded_if(id, own_token);
-            false
+            Err(ParkRefused::Replaced)
         }
     }
 }

@@ -47,10 +47,16 @@ impl HoldReason {
     }
 }
 
+/// The label of a watcher rescan, as a hold and as a permit holder.
+///
+/// Why: a decommission park waits for this holder and for no other.
+pub(crate) const RESCAN: &str = "rescan";
+
 #[derive(Debug)]
 struct Hold {
     id: IndexId,
-    reason: HoldReason,
+    /// A [`HoldReason`] label, or [`RESCAN`].
+    reason: &'static str,
     since: Instant,
 }
 
@@ -83,6 +89,21 @@ impl Drop for UnloadHold {
 /// Test: `a_hold_lasts_until_its_last_guard_drops`,
 /// `a_panicking_holder_releases_its_index`.
 pub fn hold_index(id: &IndexId, reason: HoldReason) -> UnloadHold {
+    add_hold(id, reason.label())
+}
+
+/// Keep `id` resident while a watcher rescan writes to it (#14094).
+///
+/// Why: the permit is not taken under the table lock, so a rescan could take
+/// it between the last check and the detach, then write to a detached index.
+/// What: the rescan takes this first, then the permit, then re-reads the
+/// registry. A detach either sees the hold, or is over before that read.
+/// Test: `a_rescan_hold_never_hides_another_holder`.
+pub(crate) fn hold_for_rescan(id: &IndexId) -> UnloadHold {
+    add_hold(id, RESCAN)
+}
+
+fn add_hold(id: &IndexId, reason: &'static str) -> UnloadHold {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let key = NEXT.fetch_add(1, Ordering::Relaxed);
     let hold = Hold {
@@ -102,6 +123,13 @@ pub(crate) struct HeldIndex {
     pub(crate) held_for: Option<Duration>,
 }
 
+impl HeldIndex {
+    /// Whether a watcher rescan is the only holder; see [`held_in`].
+    pub(crate) fn is_rescan(&self) -> bool {
+        self.reason == RESCAN
+    }
+}
+
 impl std::fmt::Display for HeldIndex {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self.held_for {
@@ -112,21 +140,34 @@ impl std::fmt::Display for HeldIndex {
 }
 
 /// The oldest hold on `id`, else the task holding its per-index permit.
+///
+/// What: a rescan is named only when nothing else holds `id` (#14094), so a
+/// caller that waits for a rescan never waits past another job.
+/// Test: `a_rescan_hold_never_hides_another_holder`.
 fn held_in(table: &Holds, id: &IndexId) -> Option<HeldIndex> {
-    let oldest = table
-        .values()
-        .filter(|h| &h.id == id)
-        .min_by_key(|h| h.since);
-    if let Some(hold) = oldest {
-        return Some(HeldIndex {
-            reason: hold.reason.label(),
-            held_for: Some(hold.since.elapsed()),
-        });
+    let oldest = |rescan: bool| {
+        table
+            .values()
+            .filter(|h| &h.id == id && (h.reason == RESCAN) == rescan)
+            .min_by_key(|h| h.since)
+            .map(|h| HeldIndex {
+                reason: h.reason,
+                held_for: Some(h.since.elapsed()),
+            })
+    };
+    if let Some(job) = oldest(false) {
+        return Some(job);
     }
-    index_task_in_flight(id).then(|| HeldIndex {
-        reason: index_permit_holder(id).unwrap_or("index_task"),
+    let permit = index_task_in_flight(id).then(|| index_permit_holder(id));
+    let named = |reason| HeldIndex {
+        reason,
         held_for: None,
-    })
+    };
+    match permit.flatten() {
+        Some(label) if label != RESCAN => Some(named(label)),
+        // A rescan labels its permit only after it takes it.
+        _ => oldest(true).or_else(|| permit.map(|label| named(label.unwrap_or("index_task")))),
+    }
 }
 
 /// What keeps `id` resident now, or `None` when it may be unloaded (#14094).
@@ -206,6 +247,29 @@ mod tests {
             assert_eq!(unload_hold(&id).expect("held").reason, "migration");
         }
         drop(permit);
+        assert_eq!(unload_hold(&id), None);
+    }
+
+    /// A rescan is named only while no other job holds the index (#14094).
+    #[tokio::test]
+    async fn a_rescan_hold_never_hides_another_holder() {
+        let id = IndexId::new("unload-hold-rescan-14094");
+        let rescan = hold_for_rescan(&id);
+        let held = unload_hold(&id).expect("held");
+        assert!(held.is_rescan() && held.held_for.is_some(), "{held}");
+        assert!(detach_unless_held(&id, || 7).is_err(), "a rescan is held");
+
+        let permit = index_semaphore(&id).acquire_owned().await.expect("permit");
+        assert!(unload_hold(&id).expect("held").is_rescan(), "no label yet");
+        {
+            let _mark = mark_index_permit_holder(&id, "relocate");
+            assert_eq!(unload_hold(&id).expect("held").reason, "relocate");
+        }
+        for reason in [HoldReason::Reindex, HoldReason::Embedding] {
+            let _job = hold_index(&id, reason);
+            assert_eq!(unload_hold(&id).expect("held").reason, reason.label());
+        }
+        drop((permit, rescan));
         assert_eq!(unload_hold(&id), None);
     }
 

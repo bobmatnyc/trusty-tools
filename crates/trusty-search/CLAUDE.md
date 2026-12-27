@@ -299,10 +299,14 @@ Socket-only, free lane. The map sits next to `indexes.toml` (with a
   reindexed, or searched by `search.query.all`.
 - `search.project.park {index_id, decommission: true}` (#10989) is tm's
   project decommission. Any registered index parks, a main checkout and the
-  group's live index included, with `reason = decommissioned`. If the unload
-  is refused (a reindex runs), the park is rolled back (row removed, dropped
+  group's live index included, with `reason = decommissioned`. A watcher
+  rescan is waited for, at most 15 s, and the index is not unloaded later than
+  20 s into the call, because tm stops waiting at 30 s (#14094). If the unload
+  is refused (a reindex or embed job runs, or the wait ends), the park is
+  rolled back (row removed, dropped
   pins restored) and the call fails `-32009` with
-  `data.error = "park_unload_refused"` and `data.rolled_back`. Unpark
+  `data.error = "park_unload_refused"`, `data.rolled_back` and `data.holder`
+  (the job that holds the index, or `null`). Unpark
   reloads it as for any park.
 - `search.project.unpark {index_id}` → `{index_id, unparked, watching,
   reindex_queued, reindex | reindex_error}`: clears the row, reloads the
