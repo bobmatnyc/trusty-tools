@@ -89,8 +89,8 @@ impl RegisterProjectResponse {
 /// the search index, nor hide that the index was refused.
 /// What: starts the search-index request, adopts the checkout's worktrees, then
 /// waits a short bound for the request. #14528: only a `new` project with no
-/// index gets one built. A failed index never fails the registration; it is
-/// `search_index_error`.
+/// index gets one built, and one with no checkout is told that none was. A
+/// failed index never fails the registration; it is `search_index_error`.
 /// Test: `parity_register_adopts_the_same_worktrees_across_transports`,
 /// `register_response_carries_the_search_index_error_14185`.
 pub(crate) async fn finish_registration(
@@ -98,8 +98,11 @@ pub(crate) async fn finish_registration(
     project: Project,
     new: bool,
 ) -> RegisterProjectResponse {
-    use crate::daemon::search_project_ensure::{REPORT_WAIT, plan, settled, spawn_first_index};
-    let ensure = spawn_first_index(state.framework_root(), &project, plan(&project), new);
+    use crate::daemon::search_project_ensure::{
+        REPORT_WAIT, Registration, plan, settled, spawn_first_index,
+    };
+    let by = Registration::by_user(new);
+    let ensure = spawn_first_index(state.framework_root(), &project, plan(&project), by);
     let adoption = adopt_pre_existing_worktrees(state, &project);
     let mut response = RegisterProjectResponse::new(project, adoption);
     response.search_index_error = settled(ensure, REPORT_WAIT).await;
