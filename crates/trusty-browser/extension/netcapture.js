@@ -43,9 +43,20 @@ globalThis.TrustyNetCapture = (() => {
   //   first or last segment; a WEAK name's value only when it is not a plain word (R6).
   const PARTS = ["token", "secret", "passw", "passphrase", "auth", "session", "sessid", "connectsid", "csrf", "xsrf",
     "cookie", "apikey", "credential", "privatekey", "jwt", "signature", "ticket", "saml", "relaystate", "bearer", "totp",
-    "hmac", "pswd", "pword", "codeverifier", "assertion"];
-  const SHORT = ["pw", "pin", "sid", "otp", "psk", "tkn", "pass", "pwd", "sess", "mfa", "sig", "sso", "refresh"];
+    "hmac", "pswd", "pword", "codeverifier", "assertion", "securitycode"];
+  const SHORT = ["pw", "pin", "sid", "otp", "psk", "tkn", "pass", "pwd", "sess", "mfa", "sig", "sso", "refresh",
+    "cvc", "cvc2", "cvv", "cvv2", "csc"];
   const WEAK = ["key", "code", "access"];
+  // #14496: card names. WHOLE: strong only as the whole normalized name. A CARD word and one of CARD_FIELDS closing
+  //   a name is strong (`cc-exp`, `billingCardNumber`, `card[number]`); a CARD_FIELDS name alone is strong only
+  //   directly in a card object, whose key closes with a CARD word and one of CARD_HOLDS.
+  const WHOLE = ["pan", "primaryaccountnumber"];
+  const CARD = ["card", "cc", "creditcard", "debitcard", "bankcard", "paymentcard"];
+  const CARD_FIELDS = ["number", "no", "num", "pan", "cvc", "cvc2", "cvv", "cvv2", "csc", "validthru",
+    "exp", "expdate", "expmonth", "expyear", "expmm", "expyy", "expire", "expiredate", "expires",
+    "expiry", "expirydate", "expirymonth", "expiryyear",
+    "expiration", "expirationdate", "expirationmonth", "expirationyear"];
+  const CARD_HOLDS = ["", "s", "detail", "details", "info", "data"];
   // #13580 R4: a pair object's name fields and value fields; JSON inside a string is masked to STRING_DEPTH layers.
   const NAME_FIELDS = ["name", "key", "id", "field", "param", "setting", "label", "header", "k"];
   const VALUE_FIELDS = ["value", "val", "v", "data", "text", "content"];
@@ -61,6 +72,8 @@ globalThis.TrustyNetCapture = (() => {
   const XSSI = /^\s*\)\]\}'[^\n]*\n?/;
   // `name=value` or `name: value`, the name starting a word; whether it is a secret is decided per match.
   const KEYED = /(?<![A-Za-z0-9_.-])([A-Za-z0-9_.-]+)(["']?\s*[:=]\s*["']?)([^&;,"'}\]\s]+)/g;
+  // #14496: the same for a bracketed name (`card[number]=`, `card%5Bnumber%5D=`), of at most 4 brackets (R2).
+  const BRACKETED = /(?<![A-Za-z0-9_.-])([A-Za-z0-9_.-]+(?:(?:\[|%5[Bb])[A-Za-z0-9_.-]*(?:\]|%5[Dd])){1,4})(["']?\s*[:=]\s*["']?)([^&;,"'}\]\s]+)/g;
   const SCHEME = /\b(bearer|basic) +([^\s"',;]+)/gi;
   const flag = v => typeof v === "boolean";
   const spec = {
@@ -88,17 +101,26 @@ globalThis.TrustyNetCapture = (() => {
     const s = segments(name);
     return set.includes(norm) || set.includes(s[0]) || set.includes(s[s.length - 1]);
   };
-  // "strong", "weak" or null (#13580 R3).
-  function nameClass(name) {
+  // Do the last segments of `name` (at most 3) join to a CARD word followed by one of `set`? (#14496)
+  function cardTail(name, set) {
+    const s = segments(name).slice(-3);
+    return s.some((_, i) => {
+      const tail = s.slice(i).join("");
+      return CARD.some(c => tail.startsWith(c) && set.includes(tail.slice(c.length)));
+    });
+  }
+  // "strong", "weak" or null (#13580 R3). #14496: `card` when the name sits directly in a card object.
+  function nameClass(name, card = false) {
     const norm = normalize(name);
     if (!norm) return null;
-    if (PARTS.some(p => norm.includes(p)) || shortMatch(name, norm, SHORT)) return "strong";
+    if (PARTS.some(p => norm.includes(p)) || shortMatch(name, norm, SHORT) || WHOLE.includes(norm) ||
+      cardTail(name, CARD_FIELDS) || (card && CARD_FIELDS.includes(norm))) return "strong";
     return shortMatch(name, norm, WEAK) ? "weak" : null;
   }
   const plain = v => /^[A-Za-z0-9_.-]{1,15}$/.test(v) && /[A-Za-z]/.test(v);
   const masksText = (name, value) => { const c = nameClass(name); return c === "strong" || (c === "weak" && !plain(value)); };
-  const secretJson = (name, value) => {
-    const c = nameClass(name);
+  const secretJson = (name, value, card) => {
+    const c = nameClass(name, card);
     return c === "strong" || (c === "weak" && typeof value === "string" && !plain(value));
   };
   const headerDenied = name => {
@@ -134,10 +156,11 @@ globalThis.TrustyNetCapture = (() => {
   }
   // URLs masked, JWTs masked, then credential schemes and keyed secrets. #13580 R8: a value already masked (the
   //   JWT pass ran first) is left alone, so `password=[REDACTED]` gains no stray `]`.
+  const maskKeyed = (all, key, sep, value, at, whole) =>
+    (whole.startsWith(MASK, at + key.length + sep.length) || !masksText(decode(key), value) ? all : `${key}${sep}${MASK}`);
   const scrubText = text => String(text).replace(URL_IN_TEXT, u => maskUrl(u)).replace(JWT, MASK)
     .replace(SCHEME, (_, scheme) => `${scheme} ${MASK}`)
-    .replace(KEYED, (all, key, sep, value, at, whole) =>
-      (whole.startsWith(MASK, at + key.length + sep.length) || !masksText(key, value) ? all : `${key}${sep}${MASK}`));
+    .replace(KEYED, maskKeyed).replace(BRACKETED, maskKeyed);
   function maskHeaders(headers, masks = none) {
     if (!headers || typeof headers !== "object") return null;
     const out = {};
@@ -151,22 +174,23 @@ globalThis.TrustyNetCapture = (() => {
     (v !== null && typeof v === "object" && Object.values(v).some(x => tooDeep(x, depth + 1)));
   // #13580 R3, R4, R6: secret-named values, a pair's value beside a secret name, the second of a [name, value]
   //   array, and secrets inside JSON strings are masked; `st.hits` counts them. GraphQL variables are no exception.
-  function maskJson(value, depth, st) {
+  //   #14496: `card` when `value` is a card object, a list of them, or JSON text of either.
+  function maskJson(value, depth, st, card = false) {
     if (Array.isArray(value)) {
-      if (value.length === 2 && typeof value[0] === "string" && secretJson(value[0], value[1])) {
+      if (value.length === 2 && typeof value[0] === "string" && secretJson(value[0], value[1], card)) {
         st.hits += 1;
         return [value[0], MASK];
       }
-      return value.map(v => maskJson(v, depth, st));
+      return value.map(v => maskJson(v, depth, st, card));
     }
     if (value && typeof value === "object") {
       const entries = Object.entries(value);
       const named = entries.find(([k, v]) => NAME_FIELDS.includes(k.toLowerCase()) && typeof v === "string" &&
-        nameClass(v))?.[1];
+        nameClass(v, card))?.[1];
       return Object.fromEntries(entries.map(([k, v]) => {
-        const beside = named !== undefined && VALUE_FIELDS.includes(k.toLowerCase()) && secretJson(named, v);
-        if (secretJson(k, v) || beside) { st.hits += 1; return [k, MASK]; }
-        return [k, maskJson(v, depth, st)];
+        const beside = named !== undefined && VALUE_FIELDS.includes(k.toLowerCase()) && secretJson(named, v, card);
+        if (secretJson(k, v, card) || beside) { st.hits += 1; return [k, MASK]; }
+        return [k, maskJson(v, depth, st, cardTail(k, CARD_HOLDS))];
       }));
     }
     if (typeof value !== "string") return value;
@@ -174,7 +198,7 @@ globalThis.TrustyNetCapture = (() => {
       let inner;
       try { inner = JSON.parse(value); } catch { inner = null; }
       if (inner !== null && typeof inner === "object" && !tooDeep(inner, 1)) {
-        const sub = {hits:0}, out = maskJson(inner, depth - 1, sub);
+        const sub = {hits:0}, out = maskJson(inner, depth - 1, sub, card);
         st.hits += sub.hits;
         return sub.hits > 0 ? JSON.stringify(out) : value;
       }
