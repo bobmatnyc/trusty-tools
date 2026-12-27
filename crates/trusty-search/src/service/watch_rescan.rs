@@ -229,6 +229,8 @@ pub enum RescanError {
 /// `rescan_reconcile_keys_files_under_a_symlinked_root_alias`;
 /// #12315 by `a_rescan_records_the_committed_window_ids` and
 /// `a_failed_batch_commit_forgets_the_hash_so_the_next_rescan_readmits`;
+/// #13896 by
+/// `a_failed_redb_batch_write_fails_the_rescan_and_the_next_one_indexes_the_file`;
 /// #14269 by `a_restart_after_a_rescan_reindexes_no_unchanged_file`;
 /// #14284 by `an_offline_delete_leaves_nothing_after_one_restart_or_two`.
 pub async fn reconcile_after_rescan(
@@ -509,6 +511,9 @@ async fn reconcile_listed<P>(
             Err(source) => {
                 // The batches before this one landed; the retry skips them.
                 pending.settle(indexer, true).await;
+                // #13896: redb-refused chunks stay in memory; a delete must find them.
+                let idx = indexer.read().await;
+                indexed_files.record_landed(&idx, recorded).await;
                 return Err(index_err(source));
             }
         };
