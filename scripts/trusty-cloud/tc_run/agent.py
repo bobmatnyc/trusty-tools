@@ -37,7 +37,7 @@ import time
 import traceback
 from typing import Any, Callable
 
-from . import ctl, metrics, ops, records, stops
+from . import ctl, metrics, ops, records, recovery, stops
 from .completion import Completion
 from .gate import LINKS, Gate, RunEnding
 from .guard import CODER_MODE, mode_problem
@@ -532,6 +532,7 @@ class Agent:
             self.save()
         threading.Thread(target=self.serve_ctl, args=(sock,), daemon=True).start()
         self.work(self.sample_loop)
+        self.work(recovery.Copier(self).loop)
         self.events_thread.start()
         threading.Thread(target=self.watch_deadline, daemon=True).start()
         self.watch_signer()

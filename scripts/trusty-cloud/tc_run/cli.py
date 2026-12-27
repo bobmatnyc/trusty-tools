@@ -38,7 +38,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from . import completion, ctl, guard, metrics, ops, records
+from . import completion, ctl, guard, metrics, ops, records, recovery
 from .args import DEFAULT_SIGNER_PORT, MAX_DEADLINE_MIN, parser as _parser
 from .nodes import EvoNode, LINK_MODELS, NodeError, check_evo_start, make_node
 from .rundir import RunDir, new_run_id, now_iso, pid_alive, runs_root
@@ -114,7 +114,7 @@ def new_state(args: argparse.Namespace, run_id: str) -> dict[str, Any]:
         "container": f"tc-{run_id}", "session_id": None, "accepted": None,
         "times": {"started": now_iso(), "checkout_done": None, "ended": None},
         "tasks": [], "node_status": "provisioning", "node_error": None, "stats": {"samples": 0},
-        "patch": None, "test_run": None, "teardown": None, "finalized_at": None, "agent_pid": None,
+        "patch": None, "copy": None, "copy_error": None, "test_run": None, "teardown": None, "finalized_at": None, "agent_pid": None,
         "records": {"format": records.FORMAT, "state": "open"},     # #14192: only the agent's last save says complete
     }
     node = make_node(state, RunDir(Path("/nonexistent")))  # AwsNode raises here
@@ -331,17 +331,20 @@ def cmd_stop(args: argparse.Namespace) -> int:
         if record:                                          # #14192: only the agent's answer has it
             state["stop"] = record
             ops.record_cleanup(state, record["cleanup"], "stop")
+            recovery.settle(state, rd)
         else:
             node = make_node(state, rd)
             cleanup, _, _, _ = ops.end_without_agent(state, node, "stop", node.remove, node.leftovers)
             state["node_status"] = "decommissioning" if cleanup != "unproven" else "failed"
             if cleanup == "unproven":                       # #14140: as end_run, metrics.json schema 1
                 state["teardown"] = {"result": "failed", "leftover": None, "at": state["stop"]["at"]}
+            recovery.settle(state, rd, "its agent was gone")
         rd.save(state)
         metrics.write(rd, state, rd.read_events(), ops.load_transcript(rd))
     lost = (state.get("cleanup") or {}).get("result") != "clean" and ops.end_tunnel(state)
     record, left = state["stop"], (state.get("cleanup") or {}).get("detail") or lost
-    print(f"stopped:{record['by']} patch_saved:{json.dumps(bool(record.get('patch_saved')))} "
+    empty = record.get("patch_saved") and (state.get("patch") or {}).get("bytes") == 0
+    print(f"stopped:{record['by']} patch_saved:{json.dumps(bool(record.get('patch_saved')))}{' (no changes)' if empty else ''} "
           f"cleanup:{'unproven' if lost else record.get('cleanup')}" + (f": {left}" if left else ""))
     return 1 if lost else 0
 
@@ -367,6 +370,9 @@ def cmd_finalize(args: argparse.Namespace) -> int:
     if ops.untested(state):                                 # #14187: e.g. the node does not answer; a later try can
         last = (rd.test_log.read_text(errors="replace").strip().splitlines() or ["test.log is empty"])[-1]
         print(f"tc-run: the test step gave no exit code: {last}", file=sys.stderr)
+        return 1
+    if (state.get("patch") or {}).get("bytes") is None:         # #14479
+        print(f"tc-run: no patch was read: {(state.get('patch') or {}).get('error')}", file=sys.stderr)
         return 1
     return 0
 
@@ -452,8 +458,9 @@ def _end_live(rd: RunDir) -> bool:
 def cmd_cleanup(args: argparse.Namespace) -> int:
     """#14140: remove by the run label; prove it with a second listing; record it in each run it settles."""
     runs: list[RunDir] = []
-    gone, lost = True, None             # every agent; why a tunnel may still live
+    gone, lost, failed = True, None, False      # every agent; why a tunnel may still live; work was lost
     if args.all:
+        known = set()                   # runs whose lost work a verb has reported already
         node = EvoNode({"run_id": "all", "node": "evo", "model": "mock"}, RunDir(Path("/nonexistent")))
         runs = [RunDir(p) for p in sorted(runs_root().glob("*")) if (p / "run.json").exists()]
         for rd in runs:
@@ -462,6 +469,8 @@ def cmd_cleanup(args: argparse.Namespace) -> int:
             except ValueError as exc:
                 print(f"tc-run: {rd.path.name}: run.json not read: {exc}", file=sys.stderr)
                 continue
+            if state.get("work"):
+                known.add(rd.path.name)
             if state.get("node") == "evo":
                 gone = _end_live(rd) and gone
                 lost = ops.end_tunnel(state) or lost
@@ -469,9 +478,14 @@ def cmd_cleanup(args: argparse.Namespace) -> int:
         if result == "clean" and gone and not lost:           # nothing of any run is left on the node, so every run not proven clean is settled
             for rd in runs:
                 state, _ = records.load(rd)
-                if (state.get("cleanup") or {}).get("result") in ("unproven", "leftovers") and state.get("node") == "evo":
+                if ((state.get("cleanup") or {}).get("result") in ("unproven", "leftovers")
+                        or not state.get("stop") and recovery.unsaved(state, rd)) and state.get("node") == "evo":
                     ops.cleanup(state, rd, make_node(state, rd), state["run_id"])
                     rd.save(state)
+        for rd in runs:
+            if rd.path.name not in known and (text := recovery.text(records.load(rd)[0])):
+                failed = True
+                print(f"{rd.path.name} work={text}")
     else:
         rd = RunDir.for_id(args.run_id)
         if rd.exists():
@@ -488,7 +502,7 @@ def cmd_cleanup(args: argparse.Namespace) -> int:
     print(f"removed: {', '.join(removed) or 'none'}")
     print(f"left: {'unknown' if left is None else (', '.join(left) or 'none')}")
     print(f"cleanup:{result}" + (f": {detail}" if result == "unproven" else ""))
-    return 0 if result == "clean" else 1
+    return 0 if result == "clean" and not failed else 1
 
 
 VERBS = {"start": cmd_start, "watch": cmd_watch, "send": cmd_send, "cancel": cmd_cancel, "stop": cmd_stop,

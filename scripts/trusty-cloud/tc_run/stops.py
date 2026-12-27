@@ -9,7 +9,7 @@ the first and returns its record): closes the gate (`gate.Gate.close`) before it
 tunnel and forwarder ssh and every worker's node command, so no paid call can start during the slow steps and no
 process can start after them, whatever the cause;
 then `session.cancel` (short timeout), ends a local serve process, saves `patch.diff` and the patched tree id from the coding
-container, removes the coding, forwarder and test containers and checks the
+container (when that fails, `recovery.settle` records the work as failed, with its last copy, #14479), removes the coding, forwarder and test containers and checks the
 run label is gone, clears the link's socket path, and
 records `state["stop"]`, `node_status`, `node_error`, `cleanup` and each
 running task's status. #14192: each step runs whatever failed before it (a
@@ -31,8 +31,8 @@ import subprocess
 import threading
 from typing import TYPE_CHECKING, Any, Callable
 
-from . import nodes
-from .nodes import PATCH_SCRIPT, TREE_SCRIPT, NodeError, driver_lead_s
+from . import nodes, recovery
+from .nodes import NodeError, driver_lead_s
 from .ops import prove_removed, record_cleanup, save_mock_requests
 from .records import set_metrics_aside
 from .rpc import RpcError
@@ -73,8 +73,8 @@ def _end_run(agent: "Agent", by: str, reason: str, on_cut: Callable[[], None] | 
     cancelled = agent.attempt("cancel the session", lambda: cancel_session(agent))
     agent.attempt("end the local serve process", agent.node.end_serve)
     patch_saved = agent.attempt("save the patch", lambda: save_patch(agent), False)
-    if not patch_saved and (why := agent.completion.unsaved):
-        agent.completion.note(f"the patch was never saved ({why}), and its container was removed at the end")
+    if not patch_saved and recovery.unsaved(agent.state, agent.rd):
+        agent.completion.note(f"the patch was never saved ({agent.completion.unsaved or 'see the error before this'})")
     cleanup, detail, left = remove_all(agent)
     record = {"by": by, "reason": reason, "at": now_iso(), "cancel": cancelled, "patch_saved": patch_saved,
               "errors": agent.stop_errors}
@@ -119,6 +119,7 @@ def settle(agent: "Agent", cleanup: str, detail: str | None, left: list[str] | N
         elif agent.state["stop"]["by"] == "completion":
             agent.state["node_status"] = "decommissioned" if cleanup == "clean" else "failed"
             agent.state["teardown"] = {"result": cleanup, "leftover": left, "at": now_iso()}
+        recovery.settle(agent.state, agent.rd, agent.completion.unsaved)
         write_figures(agent)
 
 
@@ -136,7 +137,8 @@ def cancel_session(agent: "Agent") -> str | None:
     if agent.pipe is None or agent.pipe.closed or not sid:
         return None
     try:
-        return (agent.pipe.call("session.cancel", {"session_id": sid}, timeout=CANCEL_TIMEOUT_S) or {}).get("status")
+        limit = min(CANCEL_TIMEOUT_S, max(1.0, remaining_s(agent.state) / 3))        # #14479: the save comes after it
+        return (agent.pipe.call("session.cancel", {"session_id": sid}, timeout=limit) or {}).get("status")
     except RpcError as exc:
         agent.log(f"cancel failed: {exc}")
         return None
@@ -146,11 +148,10 @@ def save_limit_s(agent: "Agent", strict: bool) -> float:
     """How long the next command of `save_patch` may take (#14472).
 
     The automatic end (`strict`) has until the deadline's stop, which comes `driver_lead_s` before the deadline. A stop's
-    try has `NODE_CMD_TIMEOUT_S`; after an automatic end it also leaves `1 / REMOVAL_SHARE` of that lead for the removal.
-    Test: `tests.test_completion.SlowPatchTest`.
+    try has `NODE_CMD_TIMEOUT_S`, and leaves `1 / REMOVAL_SHARE` of that lead for the removal, whatever the stop's cause
+    (#14479).
+    Test: `tests.test_completion.SlowPatchTest`, `tests.test_recovery`.
     """
-    if not strict and not agent.completion.claimed:
-        return nodes.NODE_CMD_TIMEOUT_S
     left, lead = remaining_s(agent.state), driver_lead_s(agent.state)
     return max(1.0, left - lead if strict else min(nodes.NODE_CMD_TIMEOUT_S, left - lead / REMOVAL_SHARE))
 
@@ -162,18 +163,18 @@ def save_patch(agent: "Agent", strict: bool = False) -> bool:
     if agent.state.get("finalized_at") and (agent.state.get("patch") or {}).get("bytes") is not None:
         return True                             # #14192: finalize saved it, and tested exactly that patch
     try:
-        patch = agent.node.shell(PATCH_SCRIPT, timeout=save_limit_s(agent, strict))
-        tree = agent.node.shell(TREE_SCRIPT, timeout=save_limit_s(agent, strict)).decode().strip() or None
+        patch, tree = recovery.read(agent.node, agent.state, save_limit_s(agent, strict))
     except (NodeError, subprocess.TimeoutExpired, OSError) as exc:
         if strict:
             raise
-        agent.log(f"patch not saved: {exc}")
+        agent.completion.unsaved = agent.completion.unsaved or recovery.reason(exc)
+        agent.log(f"patch not saved: {recovery.reason(exc)}")
         return False
     write_atomic(agent.rd.patch, patch)
     with agent.lock:
         agent.state["patch"] = {"tree": tree, "bytes": len(patch)}
     agent.completion.unsaved = None             # #14472: a stop saved it after it had cut the automatic end's try
-    save_mock_requests(agent.state, agent.rd, agent.node)  # #14140: before the container goes
+    save_mock_requests(agent.state, agent.rd, agent.node, save_limit_s(agent, False))  # #14140: before the container goes
     return True
 
 

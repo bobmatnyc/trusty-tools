@@ -23,7 +23,7 @@ import threading
 import time
 from typing import TYPE_CHECKING, Iterator
 
-from . import ops, stops
+from . import ops, recovery, stops
 from .gate import RunEnding
 from .nodes import driver_lead_s
 from .rundir import now_iso
@@ -137,10 +137,10 @@ class Completion:
         except RunEnding:
             return False                        # the stop makes the last try
         except Exception as exc:  # noqa: BLE001 - e.g. a full disk here
-            why = f"{type(exc).__name__}: {exc}"
+            why = recovery.reason(exc)
         if not self.patch_saved and first:
             self.agent.log(f"the run is not ended: the patch is not saved: {why}")
-        self.unsaved = None if self.patch_saved else " ".join(why.split())[:300]
+        self.unsaved = None if self.patch_saved else why
         return self.patch_saved
 
     def held(self) -> str | None:
@@ -153,7 +153,8 @@ class Completion:
                 f"{state['container']} on node {state['node']} has the only copy. A slow save may go on until the "
                 "deadline. After one that failed, remove the cause (there, or free disk space here): the agent tries again "
                 f"every {PATCH_RETRY_S:g} s and then ends the run. At the deadline, in {left} min, and at "
-                "`tc-run stop` it tries once more and removes the container in any case")
+                "`tc-run stop` it tries once more and removes the container in any case; a run whose patch is then not saved "
+                "is failed, with only the last copy (recovered.diff) left")
 
     def finalize(self) -> None:
         agent = self.agent

@@ -6,7 +6,8 @@ directories; `pids` gets a line (pid, time) per process, `steps` a line per comm
 ends or `rm -f` kills it; killing the ssh alone does not end it, as on a real node. `hold` ("before <text>" or
 "after <text>") blocks the first command that holds the text there, after making `held`, until `go` exists. With `late`, the coding
 container first shows up after the next listing. With `stuck`, `rm -f` removes nothing and
-exits 1. `volume` is a volume with the run's label. A command
+exits 1. `patch` holds the coder's change; with `cut`, half of the answer that carries it is lost, though the command
+exits 0. `volume` is a volume with the run's label. A command
 that holds the text in `fail` does nothing and exits 255. `slow` ("<seconds> <text>") delays each command that holds the text.
 Test: used by `tests.test_stop_paths`.
 """
@@ -14,6 +15,7 @@ Test: used by `tests.test_stop_paths`.
 
 import contextlib
 import fcntl
+import hashlib
 import json
 import os
 import shlex
@@ -79,12 +81,20 @@ def run_container(words):
     return code
 
 
+def send_patch():
+    patch = (ROOT / "patch").read_bytes() if (ROOT / "patch").exists() else b"diff\n"
+    blob = hashlib.sha1(b"blob %d\0" % len(patch) + patch).hexdigest()
+    answer = patch + f"\nTC_PATCH {'1' * 40} {blob}\n".encode()
+    sys.stdout.buffer.write(answer[:len(answer) // 2] if (ROOT / "cut").exists() else answer)
+    sys.stdout.flush()
+
+
 def docker(words):
     if words[0] == "run":
         return run_container(words)
     if words[0] == "exec":
         sys.stdin.buffer.read()
-        print("0" * 40)
+        print("0" * 40) if "TC_PATCH" not in words[-1] else send_patch()
     with node() as state:
         if words[:2] == ["rm", "-f"] and not (ROOT / "stuck").exists():
             for name in words[2:]:
@@ -139,7 +149,7 @@ def main(argv):
     text = "tunnel" if "-N" in argv else argv[-1]
     note_pid(os.getpid())
     with open(ROOT / "steps", "a") as steps:
-        steps.write(f"{count} {text[:110]}\n")
+        steps.write(f"{count} {text[:600]}\n")
     hold(text, "before")
     if (ROOT / "fail").exists() and (ROOT / "fail").read_text() in text:
         print(f"fake node: {text[:40]} failed", file=sys.stderr)

@@ -285,7 +285,8 @@ class KillTest(RealAgentCase):
                         self.assertIn(self.verb("cleanup", run_id)[0], (1,), "it still fails")
                         (self.evo / "fail").unlink()
                         code, out, err = self.verb("cleanup", run_id)
-                        self.assertEqual((code, "cleanup:clean" in out), (0, True), out + err)
+                        # #14479: a killed agent saved no work
+                        self.assertEqual((code, "cleanup:clean" in out), (int(agent == "killed"), True), out + err)
                         self.assertEqual(self.rd.load()["cleanup"]["result"], "clean")
                         self.assert_nothing_left()
 
@@ -329,7 +330,7 @@ class KillTest(RealAgentCase):
                 self.assertTrue(pid_alive(self.state["tunnel_pid"]), "nothing could end the tunnel")
                 code, out, err = self.verb(verb, self.state["run_id"])
                 self.assertFalse(pid_alive(self.state["tunnel_pid"]), "the verb returned before the tunnel's end")
-                self.assertEqual(code, 0, out + err)
+                self.assertEqual((code, "work=FAILED: " in out), (1, True), out + err)      # #14479: its work is lost
                 self.assert_nothing_left()
                 state = self.rd.load()
                 self.assertEqual((state["stop"]["by"], state["cleanup"]["result"]), ("operator", "clean"))
@@ -502,7 +503,7 @@ class NotGoneTest(RealAgentCase):
                 self.assertTrue(verb == ("stop",) or code == 1, out)
                 self.assertTrue(pid_alive(tunnel))
                 code, out, err = self.verb(*self.ending(("teardown",) if verb == ("stop",) else verb, run_id))
-                self.assertEqual((code, ":clean" in out), (0, True), out + err)
+                self.assertEqual((code, ":clean" in out, "work=FAILED: " in out), (1, True, True), out + err)
                 self.gone(tunnel)
                 self.assert_nothing_left()
 
@@ -533,7 +534,7 @@ class TunnelProofTest(RealAgentCase):
 
     def assert_a_later_verb_is_clean(self, verb):
         code, out, err = self.end(("teardown",) if verb == ("stop",) else verb)
-        self.assertEqual((code, ":clean" in out), (0, True), out + err)
+        self.assertEqual((code, ":clean" in out, "work=FAILED: " in out), (1, True, True), out + err)      # #14479
         self.gone(self.state["tunnel_pid"])
         self.assert_nothing_left()
 
@@ -613,8 +614,9 @@ class TunnelProofTest(RealAgentCase):
                     self.rd.save(state)
                     code, out, err = self.end(verb)
                     self.assertNotIn("unproven", out, err)
+                    self.assertEqual((code, "work=FAILED: " in out), (1, True), out + err)        # #14479
                     if evo_dir == "kept" or verb == ("cleanup", "--all"):   # else its folder is left, and named
-                        self.assertEqual((code, ":clean" in out), (0, True), out + err)
+                        self.assertIn(":clean", out, err)
                     self.assertIsNone(foreign.poll(), "it is not the tunnel")
 
 

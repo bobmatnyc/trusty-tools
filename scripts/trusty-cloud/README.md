@@ -59,15 +59,16 @@ the patch is saved, with the `NOT SAVED` text below, so none is accepted and los
   has the only copy. The model link stays cut, and every request is refused. `status` prints `patch=NOT SAVED (why)` with
   what to do, and `cleanup=not started`; it does so also while the first try is still running. The agent tries again 15 s
   after a try that failed; once the patch is saved the run ends as usual.
-  At the deadline it tries once more and then removes the container: a patch that still cannot be saved is lost,
-  `stop.by` is `deadline`, and `stop.error=` says so. `stop`, `teardown` and `cleanup` also try once more and remove.
+  At the deadline it tries once more and then removes the container: a patch that still cannot be saved is lost, but for
+  the last copy (see "Copies of the change"), `stop.by` is `deadline`, and `stop.error=` says so. `stop`, `teardown` and
+  `cleanup` also try once more and remove.
 - How long saving the patch may take (#14472, `stops.save_limit_s`). The automatic end: until the deadline's stop, which
   comes min(60 s, deadline/10) before the deadline. Any stop cuts that try at once, and its own last try starts from
-  nothing: at most 60 s for each of its two commands, and never into the last sixth of that lead, which is for the removal:
+  nothing: at most 60 s, and never into the last sixth of that lead, which is for the removal:
   10 s when the deadline is 10 min or more. On the real node the removal took 1.6 and 2.5 s (two stops), and a whole stop,
-  with its save, 1.7 to 5.1 s (13 stops), so 10 s is about twice the longest. So a patch that a stop cuts and that needs
-  longer than that is lost: at the deadline, one of more than about 50 s. A stop while no automatic end has begun, e.g.
-  during a task, has 60 s for each command, also at the deadline.
+  with its save, 1.7 to 5.1 s (13 stops), so 10 s is about twice the longest. This holds for every stop, whatever its cause
+  and also during a task (#14479): at the deadline a save has about 50 s. When that is not enough, the work is failed, and
+  the last copy is what is left.
 - A shorter deadline keeps less for the removal (5 s of 5 min, 1 s of 1 min), as saving the patch goes first. Under about
   5 min, a slow or hung last try can therefore let the removal end after the deadline. The container does not outlive it by
   much: its own `timeout` sends SIGTERM at the deadline and SIGKILL 10 s later, and `--rm` removes it.
@@ -153,10 +154,38 @@ Mock runs (#14140), local and on the remote node:
 
 Run directory: `$TC_RUNS_DIR/<run-id>/` (default
 `~/.local/share/trusty-cloud/runs`), mode 0700:
-`run.json`, `events.jsonl`, `transcript.json`, `patch.diff`, `test.log`,
+`run.json`, `events.jsonl`, `transcript.json`, `patch.diff`, `recovered.diff`, `test.log`,
 `metrics.json`, `measurements.json`, `agent.log`, `node.stderr`, `node.argv.log` (the remote
 `docker run` argv of each container, one JSON list per line, `-e` names without values),
 `mock-requests.jsonl` (mock runs only, see below), and `ctl.sock` (0600) while the agent lives.
+
+## Copies of the change
+
+The container is removed by the deadline in any case, so while the run lives the driver copies the coder's change out of it
+(#14479, `tc_run/recovery.py`) to `recovered.diff` in the run directory on this Mac.
+
+- When: 15 s after the agent's start, then 15 s after the end of the last copy, or 4 times as long as that copy took, if
+  that is more. One copy may take 300 s. Copies end when the automatic end or a stop begins. So the last whole copy is at
+  most about 15 s and two copy times old, or six copy times for a slow one, and older only when copies fail. Work before
+  the first copy, and changes after the last one, are lost when the save at the stop also fails.
+- What: the same patch as `patch.diff`, against the pinned tree: what `git add -A` would take in `/work`, so no ignored
+  file, and nothing from outside `/work`. The container has only dummy keys, so there is no credential to copy; a secret
+  that a task itself writes into a file in `/work` is in the copy as it is in `patch.diff`. The run directory has mode 0700.
+- How: with its own index and object folder in `/tmp` of the container and `nice -n 19`, so the coder's work tree, index and
+  repository do not change. It does use some of the container's CPU and disk.
+- Whole or not at all: the answer ends with git's hash of the patch, which the driver checks, for a copy and for
+  `patch.diff`. A failed read, a cut answer or a full disk leaves the last good copy, and is named in the record. An empty
+  patch with that hash means that there are no changes, and `stop` prints `patch_saved:true (no changes)`.
+
+A run whose change was not saved at its end is failed, whatever its tasks and its removal say. `run.json` has `work`
+(`result: failed`, `why`, and `recovered`: path, bytes, tree, `at`, `age_s` before the stop, or null) and
+`node_status: failed`; `metrics.json` has `run.work_status: failed` and `teardown.result: failed`. `cleanup=` still says
+only whether the containers are proven gone. `stop`, `teardown`, `cleanup <run-id>` and `finalize` print
+`work=FAILED: ...` with the file, its time and its age, and exit 1, each time; `cleanup --all` does so once per run.
+`status` prints it and exits 0. After a kill of the agent, `stop`, `teardown` and `cleanup` do not try to save, so they
+report the last copy in the same way. On `--node local` the work directory stays in the run directory, where `finalize`
+reads it, so nothing counts as lost there. The driver never tests or applies `recovered.diff`: look at it, then use
+`git apply` on the pinned SHA.
 
 ## Pinned node host key
 
@@ -217,8 +246,8 @@ answers on the network, so its output is only a candidate, written when its fing
   `/work`, then commits it as a base. The image has git but no tar, and
   `docker cp` would write the files as root; this way user `tc` owns them.
   `measurements.json` records the pinned and checked-out tree ids.
-- Finalize: `git diff --cached --binary HEAD` in `/work` is `patch.diff`;
-  `git write-tree` there is the patched tree id. The test does NOT run in
+- Finalize: the binary git diff of `/work` against the pinned tree, untracked files and the coder's own commits
+  included, is `patch.diff`; `git write-tree` gives the patched tree id. When it cannot be read, `finalize` exits 1. The test does NOT run in
   the coding container. On the node it runs in a second container from
   `--test-image`; `start --node evo` refuses without that image, and so does
   `finalize` for a saved run that has none. `--node local` runs it on this host:
@@ -344,6 +373,7 @@ python3 -I -m unittest discover -s scripts/trusty-cloud/signer/tests -v
 
 No docker, ssh or tcode build is needed. `tests/test_stops.py` proves each stop control offline;
 `tests/test_stop_paths.py` a stop at every boot step, the kills and signals (through `tests/fake_evo.py`);
+`tests/test_recovery.py` a save that hangs at five kinds of stop, and the copies;
 `tests/test_live_fixes.py` proves the fake-upstream refusals, the container deadline (`start.sh` with a
 stand-in `timeout`), the unproven-cleanup stop and `tc-run cleanup` (through `tests/fake_ssh.py`), and that
 no node argv, env, log or run file holds the credential.

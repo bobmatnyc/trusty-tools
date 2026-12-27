@@ -139,6 +139,16 @@ class CompletionCase(NodeCase):
         with open(self.tmp / "signer.jsonl", "a", encoding="utf-8") as log:
             log.write(json.dumps({"time": now_iso().replace("Z", "+00:00"), **line}) + "\n")
 
+    def leave(self, seconds):
+        """`seconds` are left of a 120 s deadline, whose stop comes 12 s before it."""
+        begun = (now_utc() - datetime.timedelta(seconds=120 - seconds)).isoformat()
+        with self.agent.lock:
+            self.agent.state["times"]["started"], self.agent.state["deadline_s"] = begun, 120
+
+    def used(self, state):
+        """Seconds from the start to the proof that the node is empty."""
+        return (parse_iso(state["cleanup"]["at"]) - parse_iso(state["times"]["started"])).total_seconds()
+
     def signer_gone(self):
         self.assertTrue(wait_until(lambda: self.agent.completion.signer_gone or self.agent.ending, LIMIT_S))
         self.assertFalse(self.agent.ending, "the signer's end failed the run")
@@ -444,7 +454,7 @@ class UnsavedPatchTest(CompletionCase):
             with self.subTest(verb=verb):
                 self.hold()
                 code, out, err = self.verb(verb, self.rd.path.name)
-                self.assertEqual((code, "clean" in out), (0, True), out + err)
+                self.assertEqual((code, ":clean" in out, "work=FAILED: " in out), (1, True, True), out + err)
                 self.join()
                 state = self.rd.load()
                 self.assertEqual((state["stop"]["by"], state["stop"]["patch_saved"]), ("operator", False))
@@ -481,16 +491,6 @@ class SlowPatchTest(CompletionCase):
         self.thread.start()
         steps = self.evo / "steps"
         self.assertTrue(wait_until(lambda: steps.exists() and "git diff" in steps.read_text(), LIMIT_S))
-
-    def leave(self, seconds):
-        """`seconds` are left of a 120 s deadline, whose stop comes 12 s before it."""
-        begun = (now_utc() - datetime.timedelta(seconds=120 - seconds)).isoformat()
-        with self.agent.lock:
-            self.agent.state["times"]["started"], self.agent.state["deadline_s"] = begun, 120
-
-    def used(self, state):
-        """Seconds from the start to the proof that the node is empty."""
-        return (parse_iso(state["cleanup"]["at"]) - parse_iso(state["times"]["started"])).total_seconds()
 
     def assert_not_saved_yet(self):
         said = self.status()
@@ -579,11 +579,12 @@ class SlowPatchTest(CompletionCase):
                 self.assert_nothing_left()
 
     def test_which_limit_a_save_has(self):
-        """The automatic end: until the deadline's stop. A stop: 60 s, less near the deadline after an automatic end."""
+        """The automatic end: until the deadline's stop. A stop: 60 s, less near the deadline."""
         for deadline, claimed, strict, left, want in (
                 (1800, True, True, 1000, 940), (1800, True, True, 61, 1), (1800, True, False, 1000, 60),
                 (1800, True, False, 70, 60), (1800, True, False, 60, 50), (1800, True, False, 5, 1),
-                (300, True, False, 30, 25), (60, True, False, 6, 5), (1800, False, False, 60, 60)):
+                (300, True, False, 30, 25), (60, True, False, 6, 5), (1800, False, False, 1000, 60),
+                (1800, False, False, 60, 50)):
             with self.subTest(deadline=deadline, claimed=claimed, strict=strict, left=left), \
                     mock.patch.object(stops, "remaining_s", lambda _, left=left: left):
                 agent = types.SimpleNamespace(state={"deadline_s": deadline},

@@ -79,6 +79,8 @@ def known_part(parts: list[Any]) -> float:
 def work_status(state: dict[str, Any]) -> str:
     """`run.work_status` from the task list."""
     tasks = state.get("tasks") or []
+    if state.get("work"):                   # #14479: the change was lost, whatever its tasks say
+        return "failed"
     if not tasks:
         return "failed" if state.get("node_status") == "failed" else "queued"
     if any(t.get("status") == "running" for t in tasks):
@@ -244,7 +246,8 @@ def build(state: dict[str, Any], events: list[dict[str, Any]],
                  "budget_left_usd": total([budget, -cost_total if cost_total != UNKNOWN else None]),
                  "cost_basis": "signer" if spend else "price-table",
                  "is_worst_case": spend.is_worst_case if spend and (spend.is_worst_case or model_usd != UNKNOWN) else UNKNOWN,
-                 "is_final": teardown.get("result") in ("clean", "leftovers") and compute is not None
+                 "is_final": (teardown.get("result") in ("clean", "leftovers") or bool(state.get("work"))
+                              and (state.get("cleanup") or {}).get("result") == "clean") and compute is not None
                  and (settled or not has_signer(state))},
         "test": {"command": fig(tr.get("command")), "exit_code": fig(tr.get("exit_code"))},
         "teardown": {"result": fig(teardown.get("result")), "leftover": fig(teardown.get("leftover"))},

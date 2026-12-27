@@ -31,9 +31,9 @@ import tarfile
 import time
 from typing import Any, Callable
 
-from . import metrics
+from . import metrics, recovery
 from .gate import GRACE_S, Gate
-from .nodes import CHECKOUT_SCRIPT, LINK_MODELS, PATCH_SCRIPT, TREE_SCRIPT, Node, NodeError, not_this_runs_tunnel
+from .nodes import CHECKOUT_SCRIPT, LINK_MODELS, Node, NodeError, not_this_runs_tunnel
 from .rpc import RpcError, RpcPipe
 from .rundir import RunDir, dump_json, now_iso, pid_alive, remaining_s, write_atomic  # noqa: F401 - re-export
 from .signers import processes, signer_state
@@ -118,12 +118,12 @@ def run_test_step(state: dict[str, Any], run_dir: RunDir, node: Node, patch: byt
     }
 
 
-def save_mock_requests(state: dict[str, Any], run_dir: RunDir, node: Node) -> None:
+def save_mock_requests(state: dict[str, Any], run_dir: RunDir, node: Node, timeout: float = 60) -> None:
     """#14140: copy a mock run's `TCODE_MOCK_RECORD` file to `mock-requests.jsonl`; never fails the caller."""
     if state.get("model") != "mock":
         return
     try:
-        data = node.shell(f"cat -- {shlex.quote(node.mock_record_path)} 2>/dev/null || true", timeout=60)
+        data = node.shell(f"cat -- {shlex.quote(node.mock_record_path)} 2>/dev/null || true", timeout=timeout)
     except (NodeError, subprocess.TimeoutExpired, OSError) as exc:
         print(f"tc-run: mock requests not saved: {exc}", flush=True)
         return
@@ -175,19 +175,20 @@ def finalize(state: dict[str, Any], run_dir: RunDir, node: Node, pipe: RpcPipe |
         state["patch"] = {"tree": (state.get("patch") or {}).get("tree"), "bytes": len(patch)}
     else:
         try:
-            patch = node.shell(PATCH_SCRIPT)
-            tree = node.shell(TREE_SCRIPT).decode().strip() or None
-            run_dir.patch.write_bytes(patch)
+            patch, tree = recovery.read(node, state, 600)
+            write_atomic(run_dir.patch, patch)
             state["patch"] = {"tree": tree, "bytes": len(patch)}
             save_mock_requests(state, run_dir, node)
         except (NodeError, subprocess.TimeoutExpired, OSError) as exc:
             patch = None
-            state["patch"] = {"tree": None, "bytes": None, "error": str(exc)}
+            state["patch"] = {"tree": None, "bytes": None, "error": recovery.reason(exc)}
     if patch is not None:
         run_test_step(state, run_dir, node, patch)
     transcript = fetch_transcript(pipe, state, run_dir)
     state["times"]["ended"] = state["times"].get("ended") or now_iso()
     state["finalized_at"] = now_iso()
+    if state.get("work"):
+        recovery.settle(state, run_dir)
     metrics.write(run_dir, state, run_dir.read_events(), transcript)
     exit_code = (state.get("test_run") or {}).get("exit_code")
     return f"patch {len(patch) if patch is not None else 'unknown'} bytes; test exit {metrics.fig(exit_code)}"
@@ -209,7 +210,10 @@ def teardown(state: dict[str, Any], run_dir: RunDir, node: Node) -> str:
     state["teardown"] = {"result": result, "leftover": left, "at": now_iso()}
     state["node_status"] = "decommissioned" if result == "clean" else "failed"
     state["compute_usd"] = node.compute_usd()
+    recovery.settle(state, run_dir)
     metrics.write(run_dir, state, run_dir.read_events(), load_transcript(run_dir))
+    if state.get("work"):
+        return f"failed cleanup:{state['cleanup']['result']}" + (f": {detail}" if detail else "")
     return f"{result}: {detail}" if detail else result
 
 
@@ -319,5 +323,6 @@ def cleanup(state: dict[str, Any] | None, run_dir: RunDir | None, node: Node,
     if result != "unproven":
         state["teardown"] = {"result": result, "leftover": left, "at": now_iso()}
         state["node_status"] = "decommissioned" if result == "clean" else "failed"
+    recovery.settle(state, run_dir)
     metrics.write(run_dir, state, run_dir.read_events(), load_transcript(run_dir))
     return result, removed or [], left, detail

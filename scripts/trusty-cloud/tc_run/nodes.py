@@ -21,7 +21,7 @@ and the literal dummy keys `tc-dummy`; the signer outside the container signs.
 #14140: the coding container and the sidecar run under a hard limit set here
 (`TC_DEADLINE_S`, `timeout -k`), so they end and `--rm` removes them with no
 Studio action when the Studio loses the node; the driver's own stop comes
-`driver_lead_s` earlier so the patch is saved first. `--model fake-upstream`
+`driver_lead_s` earlier so the patch is saved first; `recovery` has the script that reads it. `--model fake-upstream`
 opens the same link as `live` (the signer forwards to a loopback fake).
 Live on the remote node (#14140) `EvoNode` also owns the signer link: a per-run directory
 `$HOME/tc-runs/<run-id>/` on the node, the Studio-side `ssh -N -R` tunnel to its
@@ -83,10 +83,6 @@ CHECKOUT_SCRIPT = (
     "git -c user.name=tc-run -c user.email=tc-run@invalid -c commit.gpgsign=false "
     "commit -q --no-verify -m 'tc-run base'; git write-tree"
 )
-# The coder's change, untracked files included, against the base commit.
-PATCH_SCRIPT = "set -e; cd {w}; git add -A; git diff --cached --binary HEAD"
-# The tree id of base plus that change.
-TREE_SCRIPT = "set -e; cd {w}; git add -A; git write-tree"
 # The separate test step: stdin is a tar of `src/` (the pinned SHA) and
 # `patch.diff`. It rebuilds the tree, prints both tree ids, runs $TC_TEST.
 # #14139: `-f`, since a tracked file that matches .gitignore is in the pinned tree.

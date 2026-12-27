@@ -233,7 +233,7 @@ class PinnedTreeTest(unittest.TestCase):
                               capture_output=True, check=True).stdout.decode().strip()
 
     def test_tracked_files_that_match_gitignore_reach_the_tested_tree(self):
-        from tc_run import ops
+        from tc_run import ops, recovery
 
         tmp = Path(tempfile.mkdtemp(prefix="tcpin", dir="/tmp"))
         self.addCleanup(shutil.rmtree, tmp, True)
@@ -254,8 +254,7 @@ class PinnedTreeTest(unittest.TestCase):
         self.assertEqual(st["checkout_tree"], st["base_tree"], "control: the checkout is the pinned tree")
         (Path(node.workdir) / "kept.log").write_text("changed by the coder\n")
         (Path(node.workdir) / "b.txt").write_text("b\n")
-        patch = node.shell(nodes.PATCH_SCRIPT)
-        patched = node.shell(nodes.TREE_SCRIPT).decode().strip()
+        patch, patched = recovery.read(node, st, 60)
         ops.run_test_step(st, node.run_dir, node, patch)
         log = node.run_dir.test_log.read_text()
         self.assertEqual(st["test_run"]["base_tree"], st["base_tree"], log)
