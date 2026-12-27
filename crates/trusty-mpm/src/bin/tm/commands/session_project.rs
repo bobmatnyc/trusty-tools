@@ -43,7 +43,8 @@ pub(crate) async fn register_at_session_start(dir: &Path, home: Option<&Path>) {
 /// [`register_at_session_start`]'s work: the line to print, or `None`.
 ///
 /// What: a failure's warning; for a row kept for another checkout, a note
-/// naming both paths; otherwise `None`.
+/// naming both paths; for a new row, why its first search index is not queued
+/// (#14528); otherwise `None`.
 /// Test: `a_session_started_checkout_is_an_assign_target`,
 /// `a_failed_session_start_registration_leaves_assign_refusing`,
 /// `a_session_start_reports_a_project_registered_to_another_clone`.
@@ -60,6 +61,11 @@ pub(crate) async fn project_notice(dir: &Path, home: Option<&Path>) -> Option<St
             root,
         }) if checkout.as_ref() != Some(&root) => {
             Some(stale_checkout_notice(&name, checkout.as_deref(), &root))
+        }
+        // #14528: a project this start newly registered gets its first index.
+        Ok(SessionRegistration::Registered { name }) => {
+            let root = trusty_mpm::core::paths::FrameworkPaths::under_home(home).root;
+            trusty_mpm::daemon::search_project_ensure::first_index_notice(&root, &name).await
         }
         Ok(_) => None,
         // #10368: a failure is reported, never taken as registered.

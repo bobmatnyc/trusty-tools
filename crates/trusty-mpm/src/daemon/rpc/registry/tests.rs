@@ -664,6 +664,42 @@ async fn project_init_with_ssh_origin_keeps_the_https_record_10586() {
     assert_eq!(projects[0].repo_url, stored);
 }
 
+/// Why: #14528 — `tm project init` is a registration, so it builds the first
+/// index of the checkout it is pointed at, once; a dead daemon is reported.
+/// Test: this function IS the test. On the old code init sends nothing.
+#[tokio::test]
+#[serial_test::serial]
+async fn project_init_builds_the_first_index_once_14528() {
+    use crate::daemon::search_project_ensure::search_project_ensure_tests::FakeSearch;
+    let (state, dir, _home_dir, _home) = hermetic_isolated_home();
+    let url = "https://github.com/acme/gizmo";
+    let Some(repo) = git_repo(&dir, "gizmo", Some(url)) else {
+        return; // no git on this runner
+    };
+    let search = FakeSearch::start(&[]).await;
+    let _here = search.point_here();
+    for _ in 0..2 {
+        let (status, body) = http(&state, "POST", "/projects", Some(json!({ "path": repo }))).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert!(body.get("search_index_error").is_none(), "{body}");
+    }
+    assert_eq!(search.builds(), 1, "{:?}", search.calls());
+
+    let other = Some("https://github.com/acme/sprocket");
+    let repo = git_repo(&dir, "sprocket", other).expect("git worked above");
+    let _down = crate::secret_source::test_env::EnvVarGuard::set(
+        trusty_common::search_rpc::TRUSTY_SEARCH_SOCKET_ENV,
+        dir.path().join("none.sock"),
+    );
+    let (status, body) = http(&state, "POST", "/projects", Some(json!({ "path": repo }))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let told = body["search_index_error"].as_str().unwrap_or_default();
+    assert!(
+        told.contains("has no search index") && told.contains("`trusty-search index "),
+        "{body}"
+    );
+}
+
 /// A registry write failure reaches the caller with the store's own text
 /// (#10586 critic MEDIUM).
 ///

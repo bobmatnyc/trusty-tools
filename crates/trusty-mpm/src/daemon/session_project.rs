@@ -32,11 +32,13 @@ use crate::project::{SessionRegistration, SessionRegistrationError, register_ses
 /// every error at warn with its cause. A linked worktree registers its main
 /// checkout (#11217); one whose main checkout git cannot name is
 /// `MainCheckoutUnresolved`, logged at warn, with no row written. The result
-/// is returned for tests and is never turned into a session failure.
+/// is returned for tests and is never turned into a session failure. #14528: a
+/// new row, and only a new row, starts the project's first search index.
 /// Test: `a_registered_session_registers_its_checkout_as_a_project`,
 /// `a_linked_worktree_session_registers_the_main_checkout_from_the_daemon_11217`,
 /// `a_failed_registry_write_leaves_the_session_registered_and_warns`,
-/// `daemon_registers_by_path_on_a_broken_install_file_11828` (env_serial).
+/// `daemon_registers_by_path_on_a_broken_install_file_11828` (env_serial),
+/// `only_the_session_start_that_registers_a_project_builds_its_index_14528`.
 pub async fn register_seen_session_project(
     framework_root: &Path,
     dir: &Path,
@@ -57,6 +59,12 @@ pub async fn register_seen_session_project(
     match &result {
         Ok(SessionRegistration::Registered { name }) => {
             tracing::info!(project = %name, dir = %dir.display(), "#10368: registered the session's checkout as a project");
+            // #14528: a new project gets its first index; its outcome is logged.
+            if let Err(why) =
+                crate::daemon::search_project_ensure::spawn_for_new_row(framework_root, name)
+            {
+                tracing::warn!(project = %name, "#14528: no search index was asked for: {why}");
+            }
         }
         Ok(SessionRegistration::AlreadyRegistered {
             name,

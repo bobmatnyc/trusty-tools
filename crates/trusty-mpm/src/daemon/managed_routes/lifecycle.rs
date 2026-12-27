@@ -899,11 +899,18 @@ pub(super) async fn spawn_managed_inproject(
 
     // #3822: explicit spawn-time project registration — the one-shot boot
     // pass never sees a session created after the registry's first touch.
-    state
+    let registered = state
         .project_registry()
         .await
         .register_from_session(&record)
         .await;
+    // #14528: only a project this spawn newly registered gets a first index.
+    if let Some(name) = registered
+        && let Err(why) =
+            crate::daemon::search_project_ensure::spawn_for_new_row(state.framework_root(), &name)
+    {
+        warn!(project = %name, "#14528: no search index was asked for: {why}");
+    }
 
     // Front gate with the original repo_url so GitHub identity is parseable.
     if let Some(record) =

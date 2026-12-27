@@ -456,7 +456,7 @@ pub(super) fn read_projects_blocking(data_dir: &Path) -> Option<Vec<Project>> {
 /// What: an absent `projects.json` is an empty list, as in [`ProjectStore::load`];
 /// any other read error and any parse error is returned.
 /// Test: `session_start_registration_failure_is_an_error_not_a_registration`.
-pub(super) fn read_projects(data_dir: &Path) -> Result<Vec<Project>, ProjectStoreError> {
+pub(crate) fn read_projects(data_dir: &Path) -> Result<Vec<Project>, ProjectStoreError> {
     let bytes = match std::fs::read(data_dir.join("projects.json")) {
         Ok(bytes) => bytes,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),

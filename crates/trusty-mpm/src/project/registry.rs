@@ -289,7 +289,9 @@ impl ProjectRegistry {
         };
 
         for record in records {
-            self.register_implicit_from_record(record, &existing, "auto_register")
+            // #14528: a boot replay of old sessions builds no index.
+            let _ = self
+                .register_implicit_from_record(record, &existing, "auto_register")
                 .await;
         }
     }
@@ -317,20 +319,22 @@ impl ProjectRegistry {
     /// the two entry points never drift on what "implicit registration"
     /// means. A no-op when `record.repo_url` is `None`, a name cannot be
     /// derived, or a project with that name is already registered
-    /// (never overwrites a manually-configured entry).
+    /// (never overwrites a manually-configured entry). #14528: answers the name
+    /// of a project it newly registered, so the caller can build its first
+    /// search index; `None` in every other case.
     /// Test: `registry_register_from_session_registers_new_project`,
     /// `registry_register_from_session_skips_when_repo_url_missing`,
     /// `registry_register_from_session_does_not_overwrite_existing`.
-    pub async fn register_from_session(&self, record: &SessionRecord) {
+    pub async fn register_from_session(&self, record: &SessionRecord) -> Option<String> {
         let existing = match self.list().await {
             Ok(projects) => ExistingProjects::from_projects(&projects),
             Err(e) => {
                 warn!("register_from_session: failed to list existing projects: {e}");
-                return;
+                return None;
             }
         };
         self.register_implicit_from_record(record, &existing, "register_from_session")
-            .await;
+            .await
     }
 
     /// Mark `name` decommissioned at `at` (#10988).
@@ -436,10 +440,8 @@ impl ProjectRegistry {
         record: &SessionRecord,
         existing: &ExistingProjects,
         log_prefix: &str,
-    ) {
-        let Some(repo_url) = &record.repo_url else {
-            return;
-        };
+    ) -> Option<String> {
+        let repo_url = record.repo_url.as_ref()?;
         // #9124: a remote URL may embed `user:token@`; every arm logs this.
         let shown = crate::core::remote_url_redact::redact_stored_url(repo_url);
         let Some(name) = derive_name_from_url(repo_url) else {
@@ -447,17 +449,17 @@ impl ProjectRegistry {
                 repo_url = %shown,
                 "{log_prefix}: could not derive project name from URL; skipping"
             );
-            return;
+            return None;
         };
         if existing.names.contains(&name) {
             debug!(name = %name, "{log_prefix}: project already registered; skipping");
-            return;
+            return None;
         }
         // #10696: a record under another name (e.g. a directory-named
         // `tm project init` record) may already own this origin.
         if existing.holds_origin(repo_url) {
             debug!(name = %name, repo_url = %shown, "{log_prefix}: origin already registered; skipping");
-            return;
+            return None;
         }
         let default_branch = record.branch.clone().unwrap_or_else(|| "main".to_string());
         let project = Project {
@@ -485,8 +487,10 @@ impl ProjectRegistry {
         };
         if let Err(e) = self.register(project).await {
             warn!(name = %name, "{log_prefix}: failed to register: {e}");
+            None
         } else {
             info!(name = %name, repo_url = %shown, "{log_prefix}: registered project from session history");
+            Some(name)
         }
     }
 }

@@ -14,6 +14,7 @@ use crate::daemon::managed_routes::project_registry_routes::{
     RegisterProjectBody, register_project_registry_op,
 };
 use crate::daemon::mcp_project::project_register;
+use crate::daemon::search_project_ensure::search_project_ensure_tests::FakeSearch;
 use crate::project::{AdoptionStore, SkipReason};
 use crate::session_manager::worktree_git_fixture::GitWorktreeFixture;
 
@@ -440,8 +441,9 @@ async fn register_response_carries_the_search_index_error_14185() {
 
 /// Why: #14185 — the registration itself, not only its response type, must
 /// carry a refused index to the caller.
-/// What: `finish_registration` against a trusty-search stand-in that refuses,
-/// then one that ensures the index.
+/// What: `finish_registration` against a trusty-search stand-in that refuses
+/// the index, one that is not running, and one that creates it. #14528: the
+/// text names the command, and the repeat builds nothing.
 /// Test: this test.
 #[tokio::test]
 #[serial_test::serial]
@@ -456,33 +458,84 @@ async fn finish_registration_reports_a_refused_index_14185() {
     }))
     .expect("project");
     let state = isolated_state().await;
-    let refusing = crate::uds_mock::spawn(|_, _| {
-        Box::pin(async {
-            Err(crate::uds_mock::RpcError::new(
-                -32009,
-                "project_root_overlap",
-            ))
+    let refusing = crate::uds_mock::spawn(|method, _| {
+        let missing = method == trusty_common::search_rpc::METHOD_PROJECT_OPEN;
+        Box::pin(async move {
+            Err(if missing {
+                crate::uds_mock::RpcError::new(-32004, "no index")
+                    .with_data(serde_json::json!({ "error": "project_not_indexed" }))
+            } else {
+                crate::uds_mock::RpcError::new(-32009, "project_root_overlap")
+            })
         })
     })
     .await;
-    let ensuring = crate::uds_mock::spawn(crate::uds_mock::always(serde_json::json!({
-        "index_id": "demo", "created": true, "reindex_queued": true,
-    })))
-    .await;
-    for (daemon, want) in [(refusing, Some("project_root_overlap")), (ensuring, None)] {
-        let _socket = EnvVarGuard::set(
-            trusty_common::search_rpc::TRUSTY_SEARCH_SOCKET_ENV,
-            daemon.socket(),
-        );
-        let error = finish_registration(&state, project.clone())
-            .await
-            .search_index_error;
-        match want {
-            Some(want) => assert!(
-                error.as_deref().is_some_and(|e| e.contains(want)),
-                "{error:?}"
-            ),
-            None => assert_eq!(error, None),
-        }
+    let none = checkout.path().join("none.sock");
+    let command = format!("`trusty-search index {}`", checkout.path().display());
+    for (socket, want) in [
+        (refusing.socket(), "project_root_overlap"),
+        (none.as_path(), "has no search index"),
+    ] {
+        let _socket = EnvVarGuard::set(trusty_common::search_rpc::TRUSTY_SEARCH_SOCKET_ENV, socket);
+        let done = finish_registration(&state, project.clone(), true).await;
+        let error = done.search_index_error.expect("a problem");
+        assert!(error.contains(want) && error.contains(&command), "{error}");
     }
+
+    let search = FakeSearch::start(&[]).await;
+    let _here = search.point_here();
+    for new in [true, false] {
+        let done = finish_registration(&state, project.clone(), new).await;
+        assert_eq!(done.search_index_error, None, "new={new}");
+    }
+    assert_eq!(search.builds(), 1);
+}
+
+/// Why: #11969 — only a session start revives a decommissioned project's
+/// index; an open would clear its park.
+/// Test: this test.
+#[tokio::test]
+#[serial_test::serial]
+async fn a_repeated_registration_of_a_decommissioned_project_sends_nothing_14528() {
+    let checkout = tempfile::tempdir().expect("checkout");
+    let project: Project = serde_json::from_value(serde_json::json!({
+        "name": "demo", "repo_url": checkout.path(), "default_branch": "main",
+        "project_key": "acme/demo", "decommissioned_at": "2026-12-01T00:00:00Z",
+    }))
+    .expect("project");
+    let state = isolated_state().await;
+    let search = FakeSearch::start(&[]).await;
+    let _here = search.point_here();
+    let done = finish_registration(&state, project, false).await;
+    assert_eq!(done.search_index_error, None);
+    assert!(done.inactive_reason.is_some(), "the way back is named");
+    assert!(search.calls().is_empty(), "{:?}", search.calls());
+}
+
+/// Why: #14528 — the route decides what "first" means, on both transports.
+/// What: registers one checkout twice; the second call builds nothing.
+/// Test: this test.
+#[tokio::test]
+#[serial_test::serial]
+async fn both_registration_transports_build_the_first_index_once_14528() {
+    let search = FakeSearch::start(&[]).await;
+    let _here = search.point_here();
+    let (http, mcp) = (
+        tempfile::tempdir().expect("checkout"),
+        tempfile::tempdir().expect("checkout"),
+    );
+    let state = isolated_state().await;
+    for _ in 0..2 {
+        let url = http.path().to_str().expect("utf8");
+        let done = register_project_registry_op(&state, register_body("one", url))
+            .await
+            .expect("HTTP register");
+        assert_eq!(done.search_index_error, None);
+        let url = mcp.path().to_str().expect("utf8");
+        let done = project_register(&state, "two", url, None, None, None, None, None, None)
+            .await
+            .expect("MCP register");
+        assert!(done.get("search_index_error").is_none(), "{done}");
+    }
+    assert_eq!(search.builds(), 2, "one per project: {:?}", search.calls());
 }

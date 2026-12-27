@@ -477,7 +477,10 @@ async fn registry_register_from_session_registers_new_project() {
 
     let session =
         make_session_with_repo("https://github.com/octocat/Hello-World.git", Some("master"));
-    registry.register_from_session(&session).await;
+    // #14528: the new name is answered once, so its first index is built once.
+    let new = registry.register_from_session(&session).await;
+    assert_eq!(new.as_deref(), Some("Hello-World"));
+    assert_eq!(registry.register_from_session(&session).await, None);
 
     let all = registry
         .list()
