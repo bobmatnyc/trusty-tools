@@ -357,7 +357,7 @@ trusty-agents, both through the same tool; one leaves trusty-mpm.
 |---|------|----|---------|-----------|----------|
 | 1 | trusty-agents | trusty-code | `dispatch_task` with `route_task` returning `Tcode` — a repo-file token or a coding verb in the task text | One-shot subprocess `tcode run-task pm <task> --project <dir> --json`, which blocks until the daemon-owned session reaches a terminal state | The full transcript, with backend identity scrubbed |
 | 2 | trusty-agents | trusty-mpm | `dispatch_task` with `route_task` returning `Tm` — orchestration, project, session, issue, or multi-agent vocabulary, and the default when no signal is present | Spawns `tm serve --stdio` as an MCP client, calls `session_new`, polls `session_activity`, then `session_decommission` | Observed pane transcript, identity scrubbed |
-| 3 | trusty-mpm | trusty-code | A managed session created with `--runtime tcode` instead of the default `claude-code` | `TcodeAdapter` verifies `tcode` is on PATH and sends `tcode run-task <agent> <task> --project <cwd>` into the session's tmux pane | Session events via the hook relay and pane capture |
+| 3 | trusty-mpm | trusty-code | A managed session created with `--runtime tcode` (or the opt-in `tcode-micro`) instead of the default `claude-code` | `TcodeAdapter` verifies `tcode` is on PATH and sends `tcode run-task <agent> <task> --project <cwd>` into the session's tmux pane; `tcode-micro` appends `--mode micro` | Session events via the hook relay and pane capture |
 
 Two properties of edge 2 are worth stating plainly. trusty-mpm has no
 synchronous run-this-and-block RPC, so the bridge polls with a bounded attempt

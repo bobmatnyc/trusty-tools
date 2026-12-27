@@ -12,11 +12,13 @@
 //! (any method but `GET`/`HEAD`) needs a same-origin `Origin`. The handler
 //! adapts the axum request to a [`DashRequest`], runs [`Dashboard::handle`]
 //! on a blocking thread, and turns the [`DashResponse`] back into a response.
-//! The SSE stream `GET /api/architect/events` is not served: the dashboard
-//! answers it 404. A dashboard that failed to build answers every route
-//! `503` with the build error, behind the same guards.
+//! The SSE stream `GET /api/architect/events` takes the same path: its answer
+//! carries an open stream, which [`events`] sends as the body (#13508). A
+//! dashboard that failed to build answers every route `503` with the build
+//! error, behind the same guards.
 //! Test: `tests/architect_dashboard_mount.rs`,
-//! `tests/architect_dashboard_console_mount.rs`.
+//! `tests/architect_dashboard_console_mount.rs`,
+//! `tests/architect_dashboard_events.rs`.
 
 use std::sync::Arc;
 
@@ -36,6 +38,8 @@ use crate::routes::origin_guard::WriteOrigins;
 use crate::server::AppState;
 use crate::tailnet_peer::AdmittedBy;
 
+#[path = "architect_events.rs"]
+pub mod events; // #13508: the SSE body and its shutdown
 #[path = "architect_mount.rs"]
 pub mod mount;
 
@@ -231,10 +235,15 @@ async fn serve(dash: Arc<Dashboard>, req: Request, target: String) -> Response {
 }
 
 /// The axum response for a dashboard answer: its status, its headers minus
-/// [`HOP_HEADERS`], and its body.
-fn to_response(resp: DashResponse) -> Response {
+/// [`HOP_HEADERS`], and its body, kept open when the answer is a stream.
+fn to_response(mut resp: DashResponse) -> Response {
     let status = StatusCode::from_u16(resp.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
-    let mut out = Response::new(Body::from(resp.body));
+    let body = std::mem::take(&mut resp.body);
+    let body = match resp.take_events() {
+        Some(stream) => events::body(body, stream),
+        None => Body::from(body),
+    };
+    let mut out = Response::new(body);
     *out.status_mut() = status;
     for (k, v) in &resp.headers {
         if HOP_HEADERS.iter().any(|h| h.eq_ignore_ascii_case(k)) {

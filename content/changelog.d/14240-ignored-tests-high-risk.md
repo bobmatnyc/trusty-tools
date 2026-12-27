@@ -1,0 +1,2 @@
+Changed
+- `tm-workflow` and `tm-init` state the ignored-test rule: before a high-risk PR merges, the ignored tests that check the changed behaviour run, the reviewer names them or states that there are none, the PR lists those not run, and the full set runs before a large release only; a one-package patch release with no high-risk change lists in its release notes that package's ignored tests that did not run. An internal test build is not a publish and needs no regression run ([#14240](https://github.com/bobmatnyc/trusty-tools/issues/14240)).

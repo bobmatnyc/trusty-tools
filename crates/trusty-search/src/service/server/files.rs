@@ -14,6 +14,7 @@ use std::sync::Arc;
 
 use crate::core::registry::{IndexHandle, IndexId};
 
+use super::deferred_reindex::{loaded_or_deferred, Change};
 use super::helpers::file_is_within_any_root;
 use super::router::{IndexFileRequest, RemoveFileRequest};
 use super::state::SearchAppState;
@@ -55,9 +56,8 @@ pub(crate) async fn index_file_report(
     let index_id = IndexId::new(id);
     // #5349: the write path drives the same lazy load the read path drives —
     // a cold-parked index is reloaded here, not reported as unwritable.
-    let handle = super::index_resolve::resolve_or_load_index(state, &index_id)
-        .await
-        .map_err(|(status, body)| (status, body.0))?;
+    // #14185: a write refused while loading may be owed a reindex.
+    let handle = loaded_or_deferred(state, &index_id, Change::Put(&req)).await?;
     // #9510: an absolute in-root path is written under its root-relative key,
     // the one the watcher and reindex store; one outside the root is a 400.
     let key = super::remove_path::index_key(&index_id.0, &handle.roots(), &req.path)?;
@@ -160,9 +160,9 @@ pub(crate) async fn remove_file_report(
     let index_id = IndexId::new(id);
     // #5349: see the sibling handler — a delete drives the load too, so the two
     // halves of the incremental contract cannot disagree about reachability.
-    let handle = super::index_resolve::resolve_or_load_index(state, &index_id)
-        .await
-        .map_err(|(status, body)| (status, body.0))?;
+    // #14185: a removal refused while loading may be owed a reindex.
+    let change = Change::Remove(std::slice::from_ref(&req.path));
+    let handle = loaded_or_deferred(state, &index_id, change).await?;
     // #9236: an absolute in-root path is removed under its stored key; one
     // outside the root is a 400 naming the accepted forms, not a silent 0.
     let keys = super::remove_path::remove_keys(&index_id.0, &handle.roots(), &req.path)?;

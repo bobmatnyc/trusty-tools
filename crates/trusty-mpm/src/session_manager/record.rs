@@ -291,6 +291,51 @@ pub enum StopCause {
     /// [`SessionRecord::auto_resume_park_reason`] (the operator-facing string).
     /// An operator's own `tm session resume` clears it like any other cause.
     ResumeFlapping,
+    /// A one-shot run ended on its own with exit status 0 (#13833).
+    ///
+    /// Why: a finished `tcode` run reads as a stopped session, and relaunching
+    /// it pays for the same task again. Before #13833 only the false `errored`
+    /// mark of the launch probe kept the sweep away from it.
+    /// What: written by `tm __run-finished` from the pane, after `tcode`
+    /// returns ([`super::run_finished::record_run_finished`]). The runtime-exit
+    /// reaper and both arms of boot reconcile keep it, a stale whole-record
+    /// upsert cannot erase it (`keep_run_end` in `store.rs`), and
+    /// [`SessionRecord::is_auto_resumable`] reads it as false. An operator's
+    /// own `tm session resume` clears it like any other cause. Records written
+    /// before this variant never carry it, so they load unchanged. On disk it
+    /// is `deliberate` plus `"stop_completed": true` (`stored_stop_cause.rs`),
+    /// so an older `tm` loads it as a deliberate stop.
+    /// Test: `a_sweep_never_reruns_a_finished_tcode_run` in `supervisor::tests`,
+    /// `boot_reconcile_never_reruns_a_finished_tcode_run` and
+    /// `a_run_cut_off_by_a_crash_is_still_resumed` in `stop_cause_tests.rs`,
+    /// `a_record_from_before_completed_still_loads` and
+    /// `a_completed_record_round_trips_and_loads_in_an_older_tm` in
+    /// `record_tests.rs`.
+    Completed,
+    /// A one-shot run ended on its own, but not cleanly (#13833): `tcode`
+    /// exited 3 (the run errored), 5 (deadline) or 6 (turn cap).
+    ///
+    /// Why: an automatic relaunch pays for the same task again and meets the
+    /// same limit. `Completed` would tell a user that the task succeeded.
+    /// What: written and kept exactly as [`Self::Completed`] is
+    /// ([`Self::is_run_end`]), and never auto-resumed. The listing shows
+    /// [`SessionRecord::ended_in_error_reason`]. On disk it is `deliberate`
+    /// plus `"stop_ended_in_error": true` (`stored_stop_cause.rs`).
+    /// Test: `a_tcode_run_that_ended_with_a_provider_error_is_not_resumed`,
+    /// `a_tcode_run_that_hit_its_deadline_is_not_resumed`,
+    /// `a_tcode_run_that_hit_its_turn_cap_is_not_resumed` in
+    /// `stop_cause_tests.rs`.
+    EndedInError,
+}
+
+impl StopCause {
+    /// Whether a one-shot run reported its own end (#13833).
+    ///
+    /// Why: every writer that keeps one of these causes must keep both.
+    /// Test: `a_stale_upsert_keeps_a_run_that_ended_in_error`.
+    pub(crate) fn is_run_end(self) -> bool {
+        matches!(self, Self::Completed | Self::EndedInError)
+    }
 }
 
 /// Full record for a managed session, persisted to disk.
@@ -357,20 +402,24 @@ pub struct SessionRecord {
     /// SAME backend; persisting it on the record keeps the choice authoritative
     /// across daemon restarts and resume cycles.
     ///
-    /// `#[serde(default)]` makes records persisted before this field existed
+    /// #13775: `crate::runtime::stored` keeps the stored form loadable by an
+    /// older `tm`, and makes records persisted before this field existed
     /// deserialize to [`RuntimeKind::ClaudeCode`](crate::runtime::RuntimeKind::ClaudeCode) — the pre-#1203 behavior — so
     /// old sessions resume on Claude Code exactly as before.
-    #[serde(default)]
+    #[serde(flatten, with = "crate::runtime::stored")]
     pub runtime: crate::runtime::RuntimeKind,
-    /// Whether this session is EPHEMERAL — a test / throwaway session that the
-    /// bulk-teardown and age-based auto-reap paths may decommission automatically.
+    // #13775: a `tcode-micro` run is ephemeral too.
+    /// Whether this session is EPHEMERAL — a test / throwaway session, or a
+    /// one-shot `tcode-micro` run, that the bulk-teardown and age-based
+    /// auto-reap paths may decommission automatically.
     ///
     /// Why (#1508): the store was monotonically append-only and accumulated 239
     /// stale TEST sessions because there was no way to mark a session as
     /// throwaway and no bulk teardown. Tagging a session at creation lets
     /// [`SessionManager::decommission_all_ephemeral`](crate::session_manager::SessionManager::decommission_all_ephemeral) and the age-based reaper
-    /// target ONLY test sessions — REAL sessions default `false` and so are
-    /// unreachable by either automatic path (the core safety invariant).
+    /// target ONLY test sessions and `tcode-micro` runs, whose record is
+    /// always ephemeral (#13775). Other real sessions default `false` and so
+    /// are unreachable by either automatic path (the core safety invariant).
     ///
     /// `#[serde(default)]` (→ `false`) keeps the 239 legacy records — and every
     /// other pre-#1508 record — deserializable: they load as non-ephemeral, so an
@@ -624,7 +673,10 @@ pub struct SessionRecord {
     /// records already had. A record is not migrated on load: the next
     /// transition into `Stopped` writes the cause, and a record already sitting
     /// in `Stopped` from before the fix stays auto-resumable until then.
-    #[serde(default)]
+    /// #13833: `super::stored_stop_cause` stores `Completed` and
+    /// `EndedInError` as `deliberate` plus a marker key, so an older `tm`
+    /// still loads the store.
+    #[serde(flatten, with = "super::stored_stop_cause")]
     pub stop_cause: Option<StopCause>,
 
     /// This session's role in the fleet (#8942).
@@ -707,8 +759,11 @@ impl SessionRecord {
     /// single place both paths ask the question, so the two cannot drift.
     /// What: `true` only for a `Stopped` record whose stop was not
     /// [`StopCause::Deliberate`] and which is not a leaked test adoption
-    /// ([`Self::is_leaked_test_adoption`], #6116). Every other state is `false`, including
-    /// `Errored` — neither caller relaunches those today, and this predicate
+    /// ([`Self::is_leaked_test_adoption`], #6116), on any runtime but
+    /// `tcode-micro`: a micro run ends when its task ends, so a stopped one is
+    /// no sign of a crash, and a relaunch would pay for the task again (#13775).
+    /// Plain `tcode` keeps its automatic resume. Every other
+    /// state is `false`, including `Errored` — neither caller relaunches those today, and this predicate
     /// answers "may an automatic path relaunch it", not "may it be resumed":
     /// an operator's own `tm session resume` is unaffected by this and still
     /// revives a deliberately-stopped session.
@@ -722,16 +777,25 @@ impl SessionRecord {
     /// `supervisor::tests` and
     /// `boot_reconcile_never_requeues_a_deliberately_stopped_session` in
     /// `stop_cause_tests.rs`; the #8942 protected-kind clause by
-    /// `tick_never_resumes_a_supervisor_record` in `supervisor::tests`.
+    /// `tick_never_resumes_a_supervisor_record` in `supervisor::tests`; the
+    /// #13775 runtime clause by
+    /// `every_runtime_but_tcode_micro_is_auto_resumable` and
+    /// `boot_reconcile_relaunches_tcode_but_never_tcode_micro` in
+    /// `stop_cause_tests.rs` and `a_sweep_resumes_tcode_but_never_tcode_micro`
+    /// in `supervisor::tests`.
     pub fn is_auto_resumable(&self) -> bool {
         matches!(self.state, ManagedSessionState::Stopped)
             // #6568: `ResumeFlapping` joins `Deliberate` here — a session whose
             // runtime died within the flap window of its own auto-resume K
             // times in a row is parked, and an automatic path must leave it
             // down until an operator resumes it by hand.
+            // #13833: a run that ended by itself, cleanly or not, is never
+            // started again by itself.
             && !matches!(
                 self.stop_cause,
-                Some(StopCause::Deliberate) | Some(StopCause::ResumeFlapping)
+                Some(StopCause::Deliberate)
+                    | Some(StopCause::ResumeFlapping)
+                    | Some(StopCause::Completed | StopCause::EndedInError)
             )
             // #6116: never relaunch a test's session. The reaper stamps a
             // gone-tmux record `Unexpected` when other sessions are live, which
@@ -741,6 +805,9 @@ impl SessionRecord {
             && !self.is_leaked_test_adoption()
             // #8942: the Architect is relaunched only by `tm fleet init`.
             && !self.kind.is_protected()
+            // #13775: a micro run is one-shot; a stopped one may be finished.
+            // Plain `tcode` keeps its automatic resume.
+            && !matches!(self.runtime, crate::runtime::RuntimeKind::TcodeMicro)
     }
 
     /// The operator-facing reason auto-resume is parked, if it is (#6568).
@@ -764,6 +831,22 @@ impl SessionRecord {
             ),
             _ => None,
         }
+    }
+
+    /// The operator-facing note on a run that ended in error, if this is one
+    /// (#13833).
+    ///
+    /// Why: such a record is `stopped`, and must not read as a clean finish.
+    /// What: `Some` exactly for [`StopCause::EndedInError`]. The summary sends
+    /// it as `auto_resume_parked`. It is kept out of
+    /// [`Self::auto_resume_park_reason`], whose records the boot notice lists.
+    /// Test: `summary_says_a_run_ended_in_error`.
+    pub fn ended_in_error_reason(&self) -> Option<&'static str> {
+        (self.stop_cause == Some(StopCause::EndedInError)).then_some(
+            "auto-resume off: the tcode run ended with an error, at its deadline \
+             or at its turn cap (#13833). The task may be unfinished; `tm session \
+             resume <id>` runs it again.",
+        )
     }
 
     /// Whether this record is an AUTOMATIC adoption of a session in the

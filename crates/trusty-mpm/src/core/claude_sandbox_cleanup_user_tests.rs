@@ -881,3 +881,57 @@ fn a_relocated_user_tier_statusline_is_removed_once_12077() {
         user_with_statusline(tm)
     );
 }
+
+/// #13351: a sandboxed launch's #12077 pass never rewrites a user tier outside
+/// the sandbox, and an unresolved sandbox rewrites none; one inside is cleaned.
+///
+/// Red before #13351 (revert `admitted` to always `true`): the live file's
+/// tm `statusLine` was stripped, as the 2026-12-12 sandbox run did.
+#[test]
+fn a_sandboxed_launch_never_rewrites_a_live_user_tier_13351() {
+    use crate::core::launch_home::SandboxScope;
+    let fx = Fx::new();
+    let tm = "/Users/user/.cargo/bin/tm statusline";
+    let live_tmp = tempfile::tempdir().expect("tempdir");
+    let live = std::fs::canonicalize(live_tmp.path())
+        .expect("canonical")
+        .join("claude-config");
+    let live_file = live.join("settings.json");
+    write_text(&live_file, &user_with_statusline(tm));
+    let before = std::fs::read(&live_file).expect("read");
+    let sandbox = SandboxScope::Root(fx.root.clone());
+    for scope in [
+        sandbox.clone(),
+        SandboxScope::Unresolved("no data dir".to_owned()),
+    ] {
+        clean_tm_sandbox_keys_on_launch_scoped(
+            &fx.ws,
+            Some(&live),
+            &fx.home,
+            SandboxRole::Pm,
+            false,
+            &scope,
+        );
+        assert_eq!(
+            std::fs::read(&live_file).expect("read"),
+            before,
+            "{scope:?}"
+        );
+    }
+    // A user tier inside the sandbox is still the pass's to clean.
+    let inside = fx.root.join("relocated-claude");
+    let inside_file = inside.join("settings.json");
+    write_text(&inside_file, &user_with_statusline(tm));
+    clean_tm_sandbox_keys_on_launch_scoped(
+        &fx.ws,
+        Some(&inside),
+        &fx.home,
+        SandboxRole::Pm,
+        false,
+        &sandbox,
+    );
+    assert_eq!(
+        std::fs::read_to_string(&inside_file).expect("read"),
+        USER_WITHOUT_STATUSLINE
+    );
+}

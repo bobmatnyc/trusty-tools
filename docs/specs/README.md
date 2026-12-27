@@ -114,6 +114,7 @@ normative grammar — this note does not restate it.
 | DOC-95 | `SPEC-LOGSVC-01~draft` … `-13~draft` | [Log management service](./DOC-95-log-management-service.md) | trusty-common (`log_retention`) and trusty-mpm (`tm logs sweep`, launchd job `com.trusty.logs.sweep`) — one retention service for every trusty log file under `~/`: inventory, hard requirements, retention parameters, copytruncate for launchd-held files, rollout phases. |
 | DOC-96 | `SPEC-NAMEONLY-01~draft` … `-08~draft` | [trusty-search name-only entries for online-only files](./DOC-96-trusty-search-name-only-entries.md) | `trusty-search` — name-only index entries for cloud-evicted files, the online-only result marker, on-demand download, eviction lifecycle, prune WARN fix. Tracked under [#13428](https://github.com/bobmatnyc/trusty-tools/issues/13428) |
 | DOC-97 | `SPEC-BROWSEOBS-01~draft` … `-10~draft` | [Trusty Browser read-only observe capabilities](./DOC-97-trusty-browser-observe-capabilities.md) | `trusty-browser` — rendering timing observer (`page_timing`), click-path explorer, API crawler: one typed contract for the broker op and the MCP tool, read-only guarantees, redaction, budget, trace id. Observer first; explorer and crawler are later phases. Tracked under [#13486](https://github.com/bobmatnyc/trusty-tools/issues/13486), [#13487](https://github.com/bobmatnyc/trusty-tools/issues/13487), [#13488](https://github.com/bobmatnyc/trusty-tools/issues/13488) |
+| DOC-98 | `SPEC-TESTTIERS-01~draft` | [Tiered testing](./DOC-98-tiered-testing.md) | test gates — three tiers, required checks, result reuse on gate rows, what each GitHub event runs, release run, miss log. Tracked under [#14170](https://github.com/bobmatnyc/trusty-tools/issues/14170) |
 
 > **Related catalog — Trusty Code implementation status.** [Trusty Code
 > specification and ADR reconciliation](../trusty-code/spec-adr-reconciliation.md)
@@ -125,8 +126,10 @@ normative grammar — this note does not restate it.
 > **Catalog note — `DOC-73` claim.** `DOC-72` is claimed by open pull request
 > [#6607](https://github.com/bobmatnyc/trusty-tools/pull/6607) on branch
 > `docs/6606-analyze-lsp-spec`, which the note below could not have seen when it
-> named `DOC-72` as next free. **Next free `DOC-N` = `DOC-98`** (updated
-> 2026-12-13 — `DOC-97` claimed by
+> named `DOC-72` as next free. **Next free `DOC-N` = `DOC-99`** (updated
+> 2026-12-24 — `DOC-98` claimed by
+> [Tiered testing](./DOC-98-tiered-testing.md) under #14170.
+> Prior note: 2026-12-13 — `DOC-97` claimed by
 > [Trusty Browser read-only observe capabilities](./DOC-97-trusty-browser-observe-capabilities.md) under #13486.
 > Prior note: 2026-12-12 — `DOC-96` claimed by
 > [trusty-search name-only entries](./DOC-96-trusty-search-name-only-entries.md) under #13428.

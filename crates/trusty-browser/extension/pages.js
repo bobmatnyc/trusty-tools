@@ -9,8 +9,13 @@ if (!globalThis.TrustyEmulation && typeof importScripts === "function") importSc
 if (!globalThis.TrustyFrameActs && typeof importScripts === "function") importScripts("pages_frames.js");
 // #13486: the rendering timing observer (page_timing), under its own guard.
 if (!globalThis.TrustyTiming && typeof importScripts === "function") importScripts("timing.js");
+// #14102: extra request headers (page_headers), and what a capture hides of them; both before netcapture.js.
+if (!globalThis.TrustyHeaderMasks && typeof importScripts === "function") importScripts("header_masks.js");
+if (!globalThis.TrustyHeaders && typeof importScripts === "function") importScripts("headers.js");
 // #13580: the network capture (page_capture_network), under its own guard.
 if (!globalThis.TrustyNetCapture && typeof importScripts === "function") importScripts("netcapture.js");
+// #14053: the rich-text range replacement (page_replace_text), under its own guard.
+if (!globalThis.TrustyPageText && typeof importScripts === "function") importScripts("pages_text.js");
 globalThis.TrustyPages = (() => {
   // Returns [origin, title, url, visibilityState] and changes nothing; the InjectionResult supplies the documentId.
   // #12440: visibilityState tells page_read the tab draws no frames (a background tab or a hidden window).
@@ -217,13 +222,15 @@ globalThis.TrustyPages = (() => {
   //   modifier keyups. Self-contained: Chrome serializes this one function into the page.
   //   Text a maxlength cut answers ok with truncated, typed and accepted; text a cancelled beforeinput
   //   refused answers TextDropped with typed, accepted and entered (#11352).
+  //   #14340: "type" into a date, time, datetime-local, month, week, color or range input sets its value in one
+  //   step (native, below) and returns a Promise; any field inside a disabled fieldset answers NotEditable.
   // Test: tests/test_pages_dom.py `test_type_emits_key_events_and_enter_submits_the_form`,
   //   `test_type_reports_text_dropped_by_maxlength_or_a_cancelled_beforeinput`,
   //   `test_press_tab_and_shift_tab_follow_the_focus_order`,
   //   `test_press_edits_fields_and_honours_chords_and_prevent_default`,
   //   `test_type_sets_values_and_refuses_non_editable`.
-  //   #12437: a secret field (computed type password, or an autocomplete token current-password,
-  //   new-password or one-time-code on the field or its editing host) types like any other field, with no
+  //   #12437: a secret field (computed type password, or an autocomplete token of SECRET below, #14496,
+  //   on the field or its editing host) types like any other field, with no
   //   grant. The check runs before focus, after focus and before every key into the node the key would
   //   reach: a TextDropped reply that touched a secret field carries an empty `entered`, and focus on a frame
   //   owner whose document is unreadable answers NotTypable, for a press and for a typed key that would reach it.
@@ -236,11 +243,16 @@ globalThis.TrustyPages = (() => {
       if (!el) return {error:"StaleElement"};
     }
     const KINDS = ["text","search","email","url","tel","password","number"];
+    // #14340: these fields hold a value, not typed text: every partial value sanitizes to "", so `native` sets them.
+    const VALUES = ["date","time","datetime-local","month","week","color","range"];
     const typeOf = node => (node.getAttribute("type") || "text").toLowerCase();
     const isField = node => node?.localName === "textarea" || (node?.localName === "input" && KINDS.includes(typeOf(node)));
-    const writable = node => (isField(node) || node?.isContentEditable === true) && !node.disabled && !node.readOnly;
-    // #12246: the secret-field classifier; keep it identical to pageInspect's copy.
-    const SECRET = ["current-password","new-password","one-time-code"];
+    // #14340: one check for every field; `:disabled` also matches a field inside a disabled fieldset.
+    const editable = node => !node.matches(":disabled") && !node.readOnly;
+    const writable = node => (isField(node) || node?.isContentEditable === true) && editable(node);
+    // #12246: the secret-field classifier; keep it identical to pageInspect's copy, and SECRET to pages_text.js's too.
+    const SECRET = ["current-password","new-password","one-time-code",
+      "cc-number","cc-csc","cc-exp","cc-exp-month","cc-exp-year"];
     const secret = node => {
       if (!node || node.nodeType !== 1) return false;
       if (node.localName === "input" && node.type === "password") return true;
@@ -269,6 +281,8 @@ globalThis.TrustyPages = (() => {
       if (secret(node)) touchedSecret = true;
     };
     const notTypable = () => ({error:"NotTypable"});
+    // #14340: a value field takes its value in one step, before any focus or key event.
+    if (action === "type" && el?.localName === "input" && VALUES.includes(typeOf(el))) return native(el, input);
     if (action === "type" && !writable(el)) return {error:"NotEditable"};
     if (action === "type") { try { guard(el); } catch (error) { if (error === BLOCKED) return notTypable(); throw error; } }
     const NAMED = {Enter:["Enter",13], Tab:["Tab",9], Escape:["Escape",27], Backspace:["Backspace",8],
@@ -515,6 +529,63 @@ globalThis.TrustyPages = (() => {
       }
       for (const touched of [...dirty]) commit(touched);
     }
+    // Why: #14340: a date, time, datetime-local, month, week, color or range input sanitizes each partial value
+    //   to "" and has no selection, so key emulation cannot set it.
+    // What: refuses with no event: NotEditable for a disabled (own attribute or fieldset) or readonly field, or a
+    //   type this browser does not implement; InvalidValue with `cause` malformed, below_min, above_max or
+    //   step_mismatch, judged on a detached probe input carrying the field's type, min, max, step and value
+    //   attribute (the step base). "" clears a date-like field and is malformed for color and range. A value the
+    //   field already holds fires nothing. Otherwise it focuses, checks again, sets the value through the native
+    //   setter, dispatches input then change, and settles after one microtask and one 0 ms task. The reply carries
+    //   `native` and the field's value then (`secret` instead of the value for a secret field); a field gone by
+    //   then answers ValueUnconfirmed. A page that reverts the value later than the settle is not seen.
+    // Test: tests/extension/test_native_values.py `test_each_value_type_is_set`,
+    //   `test_each_cause_refuses_with_no_event`, `test_disabled_fieldset_and_readonly_refuse_with_no_event`,
+    //   `test_a_react_date_field_keeps_the_value`, `test_a_revert_is_reported`,
+    //   `test_a_secret_value_field_never_echoes_its_value`.
+    function native(node, text) {
+      const kind = typeOf(node);
+      if (!editable(node)) return {error:"NotEditable"};
+      const probe = node.ownerDocument.createElement("input");
+      probe.type = kind;
+      if (probe.type !== kind) return {error:"NotEditable"};
+      for (const name of ["min","max","step","value"]) {
+        const attr = node.getAttribute(name);
+        if (attr !== null) probe.setAttribute(name, attr);
+      }
+      probe.value = text;
+      const invalid = cause => ({error:"InvalidValue", cause});
+      if (kind === "color") {
+        if (!/^#[0-9a-f]{6}$/i.test(text)) return invalid("malformed");
+      } else if (kind === "range") {
+        // The HTML valid floating-point number; a range sanitizes its value, so no validity flag is ever set.
+        const FLOAT = /^-?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$/;
+        const number = s => FLOAT.test(s ?? "") && Number.isFinite(parseFloat(s)) ? parseFloat(s) : null;
+        const wanted = number(text);
+        if (wanted === null) return invalid("malformed");
+        if (wanted < (number(probe.getAttribute("min")) ?? 0)) return invalid("below_min");
+        if (wanted > (number(probe.getAttribute("max")) ?? 100)) return invalid("above_max");
+        if (parseFloat(probe.value) !== wanted) return invalid("step_mismatch");
+      } else if (text !== "") {
+        if (probe.value === "") return invalid("malformed");
+        if (probe.validity.rangeUnderflow) return invalid("below_min");
+        if (probe.validity.rangeOverflow) return invalid("above_max");
+        if (probe.validity.stepMismatch) return invalid("step_mismatch");
+      }
+      const next = text === "" ? "" : probe.value;
+      // #12246: a secret field's value never comes back, as in a read.
+      const report = () => secret(node) ? {ok:true, native:true, secret:true}
+        : {ok:true, native:true, value:node.value.slice(0, 8192)};
+      if (node.value === next) return report();
+      node.focus();
+      // A focus handler may have removed, retyped, disabled or locked the field.
+      if (!node.isConnected || typeOf(node) !== kind || !editable(node)) return {error:"NotEditable"};
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(node, next);
+      node.dispatchEvent(new Event("input", {bubbles:true, composed:true}));
+      node.dispatchEvent(new Event("change", {bubbles:true}));
+      return new Promise(resolve => queueMicrotask(() => setTimeout(resolve, 0)))
+        .then(() => node.isConnected ? report() : {error:"ValueUnconfirmed"});
+    }
   }
 
   // Why: offscreen content and infinite-scroll feeds load only when the page scrolls, and an agent needs
@@ -609,9 +680,11 @@ globalThis.TrustyPages = (() => {
   //   the first enabled option whose value equals `value`, else whose label does; none answers NoSuchOption.
   //   An option already selected dispatches nothing. Otherwise sets selectedIndex and dispatches bubbling
   //   input and change. `changed` compares the value before and after, so a handler that reverts the choice
-  //   reports changed:false; `value` is the select's value afterwards.
+  //   reports changed:false; `value` is the select's value afterwards. #14496: a secret select (pageInspect's
+  //   `secret`, kept beside `resolve`) answers `secret` instead of both, as pageKeys's native does.
   // Test: tests/test_pages_dom.py `test_select_sets_value_and_reports_no_effect`,
-  //   `test_select_refuses_non_select_and_unknown_options`, `test_select_fixture_logs_the_change`.
+  //   `test_select_refuses_non_select_and_unknown_options`, `test_select_fixture_logs_the_change`;
+  //   tests/js/protected_fields.test.mjs `page_select answers a protected select like a protected value field`.
   function pageSelect(ref, value) {
     const el = globalThis.__trustyBrowserRefs?.resolve?.(ref);
     if (!el) return {error:"StaleElement"};
@@ -620,12 +693,14 @@ globalThis.TrustyPages = (() => {
     const option = options.find(o => o.value === value) || options.find(o => o.label.trim() === value.trim());
     if (!option) return {error:"NoSuchOption"};
     const before = el.value;
-    if (option.selected) return {ok:true, changed:false, value:before};
+    const report = changed => globalThis.__trustyBrowserRefs.secret?.(el) !== false ? {ok:true, secret:true}
+      : {ok:true, changed, value:el.value};
+    if (option.selected) return report(false);
     el.focus();
     el.selectedIndex = option.index;
     el.dispatchEvent(new Event("input", {bubbles:true, composed:true}));
     el.dispatchEvent(new Event("change", {bubbles:true}));
-    return {ok:true, changed:el.value !== before, value:el.value};
+    return report(el.value !== before);
   }
 
   // Why: menus and tooltips open on pointer entry, and an agent had no way to move the pointer (#11287).
@@ -722,7 +797,9 @@ TrustyPages.commands = deps => {
   // #12438: `stage` says which step of a click was reached when it was refused or its outcome was lost.
   // #12446: `fallback` says why the script click could not run after a refused trusted click.
   const RELAYED = ["tab","origin","access","document","typed","accepted","entered","frame","holder","cause","next",
-    "reason","site","landed","stage","fallback","exception"]; // #14034: `exception` names a worker_exception's class.
+    "reason","site","landed","stage","fallback","exception", // #14034: `exception` names a worker_exception's class.
+    "matches","before","after", // #14053: what page_replace_text found, and the blocks before and after damage.
+    "captured_base64_chars","limit_base64_chars"]; // #12777: the size and limit of a CaptureTooLarge.
   const REASONS = ["revoked","tab_closed","browser_gone","unenrolled","audit","closed","expired"];
   const REF = /^[0-9]{1,9}\.[0-9]{1,6}$/;
   const tab = v => Number.isInteger(v) && v >= 0;
@@ -760,6 +837,9 @@ TrustyPages.commands = deps => {
     "page_capture_fetch"]; // #13580: a capture draws nothing into the page either.
   // #13580: the capture ops exist where netcapture.js is loaded (the worker always loads it).
   const netcap = globalThis.TrustyNetCapture;
+  const headers = globalThis.TrustyHeaders; // #14102: absent in some unit tests.
+  // #14053: one line of text; a control character in the replacement would press a key or split the block.
+  const line = v => typeof v === "string" && v.length <= 8192 && !/\p{Cc}/u.test(v);
   const SPECS = {
     page_tabs:{}, page_tab:{tab}, page_click:{tab, document:doc, ref:actRef, dialog},
     page_drag:{tab, document:doc, ref, target:ref},
@@ -771,6 +851,10 @@ TrustyPages.commands = deps => {
       limit:v => Number.isInteger(v) && v >= 1 && v <= 50},
     page_hover:{tab, document:doc, ref:actRef},
     page_type:{tab, document:doc, ref:actRef, text:v => typeof v === "string" && v.length <= 8192},
+    // #14053: `occurrence` null needs a single match; "" as `replace` deletes the range.
+    page_replace_text:{tab, document:doc, ref:actRef, replace:line,
+      find:v => typeof v === "string" && v.length > 0 && v.length <= 8192,
+      occurrence:v => v === null || (Number.isInteger(v) && v >= 1 && v <= 10000)},
     // #11291: `ref` is a string exactly when `to` is "element"; `wait_ms` bounds the wait for new content.
     page_scroll:{tab, document:doc, to:v => SCROLL_TO.includes(v), ref:scopeRef,
       wait_ms:v => Number.isInteger(v) && v >= 0 && v <= 5000},
@@ -793,6 +877,7 @@ TrustyPages.commands = deps => {
     grant_end:{reason:v => REASONS.includes(v), last:v => typeof v === "boolean"},
     ...(netcap ? {page_capture_network:{tab, document:doc, ...netcap.spec}, page_capture_fetch:{tab, ...netcap.fetchSpec}}
       : {}), // #13580: settings as data only.
+    ...(headers ? {page_headers:{tab, ...headers.spec}} : {}), // #14102
   };
   const refuse = (error, fields = {}) => Object.assign(new Error(error), {fields});
   // #12255: an OutcomeUnknown names a distinct `reason` and the `site` that raised it.
@@ -1016,6 +1101,11 @@ TrustyPages.commands = deps => {
     return arrived(tabId, wait);
   }
 
+  // #14340: the causes of an InvalidValue refusal (pageKeys native).
+  const VALUE_CAUSES = ["malformed","below_min","above_max","step_mismatch"];
+  // #14053: the `next` of a TextDamaged refusal.
+  const DAMAGE_NEXT = "The page keeps the content in `after`; nothing was undone. Compare it with `before` and " +
+    "repair it, or ask the user to; the same call would edit it again";
   // Why: hover/type/press/scroll/select/upload/drag run only inside the lease's document, or inside the
   //   child document a frame-scoped ref names (#11808), and never report work they did not do.
   // What: `args(ref)` builds the injected arguments from the ref to resolve: the request's own, or the
@@ -1048,6 +1138,19 @@ TrustyPages.commands = deps => {
     if (["StaleElement","NotEditable","NotSelectable","NoSuchOption","NotDraggable"].includes(error)) {
       throw refuse(error, {tab:req.tab});
     }
+    // #14053: nothing was changed, or the editor changed something else; `cause`, `before` and `after` say what.
+    if (["TextNotFound","AmbiguousText","LinkInRange","EmbeddedContent","TextDamaged"].includes(error)) {
+      throw refuse(error, {tab:req.tab, matches:result.matches, ...(error === "TextDamaged" ? {cause:result.cause,
+        next:DAMAGE_NEXT, before:result.before, after:result.after} : {})});
+    }
+    if (error === "EditorReplaced") throw unknown("editor_replaced", "inject.text");
+    // #14340: a value field refused the value; anything but one of the four cause tokens is not a known refusal.
+    if (error === "InvalidValue") {
+      if (!VALUE_CAUSES.includes(result.cause)) throw unknown("cause_unknown", "inject.value");
+      throw refuse(error, {tab:req.tab, cause:result.cause});
+    }
+    // #14340: the field left the page before its value could be read back.
+    if (error === "ValueUnconfirmed") throw unknown("value_unconfirmed", "inject.value");
     // #12246: focus on a frame owner no key can reach; nothing was typed. #12437: no `origin` any more.
     if (error === "NotTypable") throw refuse(error, {tab:req.tab});
     const counts = Number.isInteger(result?.typed) && Number.isInteger(result?.accepted);
@@ -1057,6 +1160,12 @@ TrustyPages.commands = deps => {
     }
     if (result?.ok !== true || hit.documentId !== target) throw unknown("reply_unconfirmed", "inject.reply");
     const where = frame ? {frame:{id:frame.id, origin:frame.origin}} : {};
+    // #14340: a value field reports what it holds after the page handled the events; a secret one, null.
+    if (func === pageKeys && result.native === true) {
+      if (result.secret === true) return {document:req.document, value:null, ...where};
+      if (typeof result.value !== "string") throw unknown("value_unreported", "inject.value");
+      return {document:req.document, value:result.value.slice(0, 8192), ...where};
+    }
     // #11352: maxlength cut the typed text; the typing still succeeded.
     if (func === pageKeys && result.truncated === true) {
       if (!counts) throw unknown("truncation_uncounted", "inject.keys");
@@ -1067,6 +1176,7 @@ TrustyPages.commands = deps => {
       return {document:req.document, dropped:result.dropped};
     }
     if (func !== pageSelect) return {document:req.document, ...(result.view || {}), ...where};
+    if (result.secret === true) return {document:req.document, value:null, ...where}; // #14496
     // #11285: a select reply must say whether the value moved; anything else cannot show what ran.
     if (typeof result.changed !== "boolean" || typeof result.value !== "string") {
       throw unknown("select_unreported", "inject.select");
@@ -1214,7 +1324,7 @@ TrustyPages.commands = deps => {
         await raw("Emulation.setFocusEmulationEnabled", {enabled:true});
       }
       stage = "target";
-      const point = await (aim || (() => targetOf(req, frame)))();
+      const point = await (aim || (() => targetOf(req, frame)))(own); // #14448: `own` tells atPoint the attach is ours.
       // #11808: a child's point is in its own viewport; CDP maps it through the owner iframe's quad, and the
       //   child must then confirm a trusted pointer event reached the target.
       if (frame) stage = "frame_locate";
@@ -1356,12 +1466,42 @@ TrustyPages.commands = deps => {
     return metrics;
   }
 
+  // Why: Chrome shows its debugging bar after an attach and the page shrinks for about 150 ms, so a size read in
+  //   that time is wrong a moment later and the next coordinate action was refused StaleCapture (#14448).
+  // What: from the first read `metrics`, reads the view again every VIEW_STEP ms until its size held for VIEW_HOLD
+  //   reads in a row, and returns the last read. It ends at VIEW_WAIT ms at the latest, also while a read is
+  //   unanswered; a page that never settles is then captured as it is. It sends no CDP command. Callers skip it
+  //   when the debugger was attached before (`own` false). It runs inside the caller's own bound.
+  // Test: tests/js/pages.test.mjs `a first screenshot waits for the page size to settle and its click is accepted`,
+  //   `a page size that never settles is captured at the bound`,
+  //   `a stable page costs one short hold and a held attachment none`,
+  //   `a click whose own attach shrinks the page waits before it compares`; real Chromium in
+  //   tests/extension/test_first_click_at.mjs.
+  const VIEW_STEP = 25, VIEW_HOLD = 6, VIEW_WAIT = 800;
+  const sameSize = (a, b) => a.css_width === b.css_width && a.css_height === b.css_height;
+  async function settledView(req, metrics) {
+    let late = false, timer;
+    const over = new Promise(done => { timer = setTimeout(() => { late = true; done(null); }, VIEW_WAIT); });
+    try {
+      for (let held = 0; held < VIEW_HOLD;) {
+        await Promise.race([over, new Promise(done => setTimeout(done, VIEW_STEP))]);
+        const now = late ? null : await Promise.race([over, viewOf(req)]);
+        if (!now) break;
+        held = sameSize(now, metrics) ? held + 1 : 0;
+        metrics = now;
+      }
+    } finally { clearTimeout(timer); }
+    return metrics;
+  }
+
   // Why: an agent must see what it cannot read as elements (canvas, maps, drawn controls), and a later
   //   coordinate action must know which pixels the picture showed (#11211).
   // What: probes, attaches chrome.debugger only to an accessible tab still on the lease's document (the
   //   debugging bar resizes the viewport, so the metrics are read after the attach, as a coordinate action
-  //   reads them), then CDP Page.captureScreenshot as PNG of the viewport. A PNG
-  //   over CAPTURE_BUDGET answers CaptureTooLarge; it is never retaken smaller (#11211 AC4).
+  //   reads them, and after an attach of our own once the size has settled, #14448),
+  //   then CDP Page.captureScreenshot as PNG of the viewport. A PNG
+  //   over CAPTURE_BUDGET answers CaptureTooLarge, naming its size and the limit in base64 characters (#12777);
+  //   it is never retaken smaller (#11211 AC4).
   //   Bounded at 6 s; always detaches, and once it returns no leftover capture reaches a later attachment.
   //   Uses the existing debugger permission only.
   // Test: tests/js/pages.test.mjs `the first png over the budget is refused CaptureTooLarge with no retake`,
@@ -1393,7 +1533,8 @@ TrustyPages.commands = deps => {
     }
 
     async function shoot() {
-      const metrics = await viewOf(req);
+      let metrics = await viewOf(req);
+      if (own) metrics = await settledView(req, metrics); // #14448
       const region = {x:0, y:0, width:metrics.css_width, height:metrics.css_height};
       // #12983: the capture tries to show the page without the agent's marks; a failed conceal never refuses it.
       let shot;
@@ -1405,15 +1546,20 @@ TrustyPages.commands = deps => {
       }
       if (typeof shot?.data !== "string") throw new Error("capture");
       // #11211 AC4: the first capture over the budget is refused; no downscale retry.
-      if (shot.data.length > CAPTURE_BUDGET) throw refuse("CaptureTooLarge", {tab:req.tab});
+      if (shot.data.length > CAPTURE_BUDGET) {
+        throw refuse("CaptureTooLarge", {tab:req.tab, captured_base64_chars:shot.data.length,
+          limit_base64_chars:CAPTURE_BUDGET});
+      }
       return {document:req.document, data:shot.data, region, metrics};
     }
   }
 
   // #11211: the point of a coordinate action, refused StaleCapture when the viewport metrics (read after the
   //   attach, as the capture read them) differ from the capture's, OutOfViewport when it lies outside.
-  const atPoint = req => async () => {
-    const metrics = await viewOf(req);
+  // #14448: its own attach can bring the debugging bar back, so a size that differs then is compared once settled.
+  const atPoint = req => async own => {
+    let metrics = await viewOf(req);
+    if (own && !sameSize(metrics, req.metrics)) metrics = await settledView(req, metrics);
     if (!VIEW.every(k => metrics[k] === req.metrics[k])) throw refuse("StaleCapture", {tab:req.tab});
     if (!(req.x < metrics.css_width && req.y < metrics.css_height)) throw refuse("OutOfViewport", {tab:req.tab});
     return {ok:true, x:req.x, y:req.y};
@@ -1433,12 +1579,14 @@ TrustyPages.commands = deps => {
   //   whose image it discards: Chrome draws a frame for it without activating the tab or focusing its window,
   //   and the frame runs the page's animation-frame callbacks. A JPEG at quality 1 with no clip is the cheapest
   //   form of the capture page_screenshot already takes (a clip would set a device-metrics override). Bounded at
-  //   PAINT_WAIT, claim included; it never refuses. Returns null after a frame, else why none was forced:
-  //   "debugger_busy" (the attach was refused), "timed_out" or "capture_failed". The turn ends, detaching an
-  //   attachment of its own, before it returns or, after a timeout, once the claim resolves.
+  //   PAINT_WAIT, claim included; it never throws. Returns null after a frame, else why none was forced:
+  //   "debugger_busy" (the attach was refused), "timed_out" or "capture_failed"; page_read then refuses
+  //   NotPainted (#12440). The turn ends, detaching an attachment of its own, before it returns or, after a
+  //   timeout, once the claim resolves.
   // Test: tests/js/pages.test.mjs `a read of a hidden tab forces one frame before it reads`,
   //   `a read of a visible tab never attaches the debugger`,
-  //   `a read of a hidden tab whose debugger is busy still reads and names why`; real Chromium in
+  //   `a read of a hidden tab that forces no frame refuses NotPainted and never reads`,
+  //   `a read whose frame capture hangs refuses NotPainted after the bound and detaches`; real Chromium in
   //   tests/extension/test_streamed_read.mjs.
   const PAINT_WAIT = 2000;
   async function painted(tabId) {
@@ -1480,13 +1628,14 @@ TrustyPages.commands = deps => {
     page_tab:req => probe(req.tab),
     async page_read(req) {
       await landed(req.tab);
-      // #12440: a hidden tab draws one frame first, so a streamed swap waiting on a frame has run; a read that
-      //   could not force one still reads and says why in `unpainted`.
+      // #12440: a hidden tab draws one frame first, so a streamed swap waiting on a frame has run. A read that
+      //   could not force one refuses NotPainted with the `reason`: its DOM may still hold a loading fallback,
+      //   so it is never answered ok.
       const unpainted = await hidden(req.tab) ? await painted(req.tab) : null;
-      const noted = out => unpainted ? {...out, unpainted} : out;
+      if (unpainted) throw refuse("NotPainted", {tab:req.tab, reason:unpainted});
       const options = {scope_ref:req.scope_ref, max_chars:req.max_chars, viewport_only:req.viewport_only,
         include_text:req.include_text};
-      if (FRAME_REF.test(req.scope_ref ?? "")) return noted(await frameScoped(req, "read", "scope_ref", options));
+      if (FRAME_REF.test(req.scope_ref ?? "")) return frameScoped(req, "read", "scope_ref", options);
       // #11301: an unscoped read also reads the granted cross-origin child frames, which share half the budget.
       const plan = req.scope_ref === null ? await framesOf(req.tab) : null;
       const many = plan !== null && (plan.frames.length > 0 || plan.denied.length > 0);
@@ -1503,9 +1652,9 @@ TrustyPages.commands = deps => {
       await deps.remember(req.tab, result.origin);
       const base = {document:hit.documentId, origin:result.origin, url:result.url, title:result.title,
         text:result.text, elements:result.elements, truncated:result.truncated};
-      if (!many || hit.documentId !== plan.top.documentId) return noted(base);
-      return noted(await withFrames(req, base, plan, "read", {scope_ref:null, max_chars:Math.max(1, share),
-        viewport_only:req.viewport_only, include_text:req.include_text}, 500, budget));
+      if (!many || hit.documentId !== plan.top.documentId) return base;
+      return withFrames(req, base, plan, "read", {scope_ref:null, max_chars:Math.max(1, share),
+        viewport_only:req.viewport_only, include_text:req.include_text}, 500, budget);
     },
     // #11357: a read like page_read, of matches only.
     async page_find(req) {
@@ -1569,6 +1718,10 @@ TrustyPages.commands = deps => {
       await pointAtRef(req); // #12983
       return inject(req, pageKeys, at => [at, "type", req.text]);
     },
+    async page_replace_text(req) { // #14053
+      await pointAtRef(req); // #12983
+      return inject(req, globalThis.TrustyPageText.pageReplaceText, at => [at, req.find, req.replace, req.occurrence]);
+    },
     page_press:req => inject(req, pageKeys, at => [at, "press", {key:req.key, modifiers:req.modifiers}]),
     page_scroll(req) {
       if ((req.to === "element") !== (req.ref !== null)) throw refuse("InvalidRequest");
@@ -1613,7 +1766,8 @@ TrustyPages.commands = deps => {
     page_reload:req => step(req.tab, "reload"),
     page_emulate:req => TrustyEmulation.apply(req),
     page_timing:req => TrustyTiming.observe(req, {probe, hidden, claim:TrustyEmulation.claim}), // #13486
-    page_capture_network:req => netcap.capture(req, {probe, claim:TrustyEmulation.claim}), // #13580
+    page_capture_network:req => netcap.capture(req, {probe, claim:TrustyEmulation.claim,
+      headers:TrustyEmulation.headers, bypass:TrustyEmulation.bypass}), // #13580, #14102
     page_capture_fetch:req => netcap.fetch(req), // #13580
     // #11293: focus changes browser-wide state, so a tab grant may not switch even to its own tab.
     async page_switch(req, row) {
@@ -1626,7 +1780,8 @@ TrustyPages.commands = deps => {
     },
   };
 
-  async function command(req) {
+  // #14102: `live` answers whether the port `req` came on still stands.
+  async function command(req, live = () => true) {
     const spec = SPECS[req.op];
     if (!spec) throw refuse("InvalidOperation");
     // #12437: a typing op no longer carries `secret_origins`; the key now refuses like any unknown key.
@@ -1634,13 +1789,20 @@ TrustyPages.commands = deps => {
     if (Object.keys(req).length !== keys.length || !keys.every(k => Object.hasOwn(req, k)) ||
         typeof req.email !== "string" || typeof req.grant !== "string" || !req.grant ||
         !Object.entries(spec).every(([k, ok]) => ok(req[k]))) throw refuse("InvalidRequest");
+    // #14102: takes its tab's queue before any wait, needs no row for a clear, and draws nothing into the page.
+    if (req.op === "page_headers") {
+      const result = await headers.command(req, {identity:deps.identity, grant:deps.grant, live});
+      return {id:req.id, ok:true, email:req.email, result, tab:req.tab};
+    }
     if (await deps.identity() !== req.email) throw refuse("ProfileMismatch");
     if (req.op === "grant_end") {
+      const gone = headers?.ended(req.grant); // #14102: first, so no set of the grant installs from here on.
       // grant_end refuses only a malformed frame or another account; an unknown grant is already ended.
       try { await deps.ended(req.grant, req.last); } catch { /* The next acknowledgement prunes the row. */ }
       // #11371, #13486: the grant's emulation is reset and its observation, if any, ends.
       await TrustyEmulation.resetGrant(req.grant); await TrustyTiming.cancelGrant(req.grant);
       await netcap?.cancelGrant(req.grant); // #13580: its capture and any buffer it left end too.
+      await gone;
       await marks.ended?.(req.grant); // #12983: the grant's work ends, so its banners go.
       return {id:req.id, ok:true, email:req.email, result:"ended"};
     }
@@ -1649,6 +1811,7 @@ TrustyPages.commands = deps => {
     if ("tab" in spec) {
       if (row.scope === "tab" && req.tab !== row.tab) throw refuse("OutOfScope", {tab:req.tab});
       try { await chrome.tabs.get(req.tab); } catch { throw refuse("TabNotFound", {tab:req.tab}); }
+      await headers?.free(req.tab); // #14102 N1: no op on a tab an earlier set may still reach.
       await TrustyEmulation.guard(req); // #11371: another grant never sees this tab emulated.
       // #12983: the tab the agent acts on shows the banner but keeps its own group (AC3); this never fails the op.
       if (!UNMARKED.includes(req.op)) await marks.working?.(req.tab, req.grant);
@@ -1664,7 +1827,8 @@ TrustyPages.commands = deps => {
   //   never a bare BrowserDisconnected`.
   function failure(req, error) {
     if (!error?.fields) {
-      const acting = ["page_click","page_hover","page_type","page_press","page_select","page_scroll","page_navigate",
+      if (req.op === "page_headers") return {id:req.id, ok:false, error:"HeadersFailed"}; // #14102 D2
+      const acting = ["page_click","page_hover","page_type","page_replace_text","page_press","page_select","page_scroll","page_navigate",
         "page_upload","page_back","page_forward","page_reload","page_drag","page_emulate","page_open_tab",
         "page_close_tab","page_click_at","page_type_at"].includes(req.op);
       // #12255: the unexpected exception is named by its site, never by Chrome's text.

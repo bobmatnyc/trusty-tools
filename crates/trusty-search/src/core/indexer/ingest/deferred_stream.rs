@@ -47,7 +47,7 @@ const CHECKPOINT_ATTEMPTS: u32 = 3;
 /// other value logs a WARN and uses the default. Each checkpoint holds the
 /// index write lock for the whole save, so queries stall for that time.
 /// Test: `checkpoint_cadence_fires_at_either_threshold`.
-struct Cadence {
+pub(super) struct Cadence {
     chunks: usize,
     every: Duration,
     since: usize,
@@ -55,7 +55,7 @@ struct Cadence {
 }
 
 impl Cadence {
-    fn from_env() -> Self {
+    pub(super) fn from_env() -> Self {
         fn positive<T: std::str::FromStr + PartialOrd + Default>(key: &str) -> Option<T> {
             let v = std::env::var(key).ok()?;
             let n = v.parse::<T>().ok().filter(|n| *n > T::default());
@@ -82,12 +82,12 @@ impl Cadence {
     }
 
     /// Count `n` committed chunks; `true` when a snapshot is due.
-    fn record(&mut self, n: usize) -> bool {
+    pub(super) fn record(&mut self, n: usize) -> bool {
         self.since += n;
         self.since >= self.chunks || self.last.elapsed() >= self.every
     }
 
-    fn reset(&mut self) {
+    pub(super) fn reset(&mut self) {
         self.since = 0;
         self.last = Instant::now();
     }
@@ -159,7 +159,7 @@ where
             }
             // #10294: a due snapshot is written before the next wave starts.
             if cadence.record(n) {
-                checkpoint(&access, false).await?;
+                checkpoint_pass(&access, false).await?;
                 cadence.reset();
             }
         }
@@ -173,12 +173,36 @@ where
         return ended.map(|()| out);
     }
     // #10294: every exit after a commit makes the committed waves durable.
-    match (ended, checkpoint(&access, true).await) {
+    match (ended, checkpoint_pass(&access, true).await) {
         (Ok(()), Ok(())) => Ok(out),
         (Ok(()), Err(save)) => Err(save),
         (Err(e), Ok(())) => Err(e),
         (Err(e), Err(save)) => Err(e.context(format!("and the final checkpoint failed: {save:#}"))),
     }
+}
+
+/// [`checkpoint`] for the embed pass: clears `embed_unsaved` once the vectors
+/// are in the live snapshot (#14094).
+///
+/// Why: only the pass may clear it. The per-index permit runs one pass at a
+/// time, so nothing it committed can be newer than its own save. A rescan's
+/// save (#14269) can end just before a wave commits, and would clear the flag
+/// over that wave.
+/// What: a refused save, a staging target and nothing to save keep the flag.
+/// Test: `only_a_live_save_clears_the_unsaved_flag`,
+/// `only_the_pass_checkpoint_clears_the_unsaved_flag`.
+async fn checkpoint_pass<F, Fut, G>(access: &F, compact: bool) -> Result<()>
+where
+    F: Fn() -> Fut,
+    Fut: Future<Output = G>,
+    G: Deref<Target = CodeIndexer>,
+{
+    if checkpoint(access, compact).await? {
+        let indexer = access().await;
+        let unsaved = &indexer.persist_state.embed_unsaved;
+        unsaved.store(false, Ordering::Release);
+    }
+    Ok(())
 }
 
 /// Write the vector snapshot now, retrying up to [`CHECKPOINT_ATTEMPTS`] times.
@@ -187,41 +211,42 @@ where
 /// embedding past one reported vectors durable that were not (#10294).
 /// What: resolves the store and target under a short guard, then saves with
 /// no guard held, so a long save does not block a queued writer (#8600).
-/// Nothing to save (no store, no resolvable path) is `Ok`; a refused write is
-/// an `Err` (#14094). An `Ok` clears `embed_unsaved`. Each attempt that fails
-/// waits 250 ms × attempt before the next.
+/// Nothing to save (no store, no resolvable path) is `Ok(false)`; an indexer
+/// that refuses durable writes (a quarantined one) is an `Err` (#14094).
+/// #14269: `Ok(true)` only when the LIVE snapshot now holds the store, not on
+/// a refused save or a staging target. It never clears `embed_unsaved`: a
+/// rescan's checkpoint may run beside a pass; see [`checkpoint_pass`]. Each
+/// attempt that fails waits 250 ms × attempt before the next.
 /// `compact` first runs the `IfDue` compaction the incremental persist runs
 /// outside a reindex, or starts it for when writes go quiet (#9450).
 /// Test: `a_failed_checkpoint_fails_the_pass_instead_of_settling_ready`,
 /// `a_finished_pass_compacts_a_churned_graph`.
-async fn checkpoint<F, Fut, G>(access: &F, compact: bool) -> Result<()>
+pub(super) async fn checkpoint<F, Fut, G>(access: &F, compact: bool) -> Result<bool>
 where
     F: Fn() -> Fut,
     Fut: Future<Output = G>,
     G: Deref<Target = CodeIndexer>,
 {
-    let (store, path, quiet, persist_state) = {
+    let (store, path, quiet, live) = {
         let indexer = access().await;
-        let persist_state = Arc::clone(&indexer.persist_state);
+        // Read before the target is resolved, so a flag that flips between the
+        // two never calls a staging save live.
+        let staged = indexer.is_reindex_staging();
         let Some((store, path)) = indexer.vector_checkpoint_target()? else {
-            persist_state.embed_unsaved.store(false, Ordering::Release);
-            return Ok(());
+            return Ok(false);
         };
         let reindexing = indexer.is_reindex_staging();
         let quiet = (compact && !reindexing)
             .then(|| (indexer.index_id.clone(), indexer.reindex_staging_probe()));
-        (store, path, quiet, persist_state)
+        (store, path, quiet, !staged && !reindexing)
     };
     if let Some((index_id, probe)) = quiet {
         compact_if_due(&store, index_id, probe).await;
     }
     let mut attempt = 1;
     loop {
-        match store.save_to(&path).await {
-            Ok(()) => {
-                persist_state.embed_unsaved.store(false, Ordering::Release);
-                return Ok(());
-            }
+        match store.save_to_checked(&path).await {
+            Ok(written) => return Ok(written && live),
             Err(e) if attempt >= CHECKPOINT_ATTEMPTS => {
                 return Err(e).with_context(|| {
                     format!(
@@ -327,5 +352,27 @@ mod tests {
 
         let mut by_time = Cadence::new(usize::MAX, Duration::ZERO);
         assert!(by_time.record(0));
+    }
+
+    /// A rescan calls [`checkpoint`] and may run beside a pass, so its live
+    /// save leaves `embed_unsaved` set; the pass's own save clears it (#14094).
+    /// Test: this IS the test.
+    #[tokio::test]
+    async fn only_the_pass_checkpoint_clears_the_unsaved_flag() {
+        let root = tempfile::tempdir().expect("tempdir");
+        std::fs::create_dir(root.path().join(".trusty-search")).expect("mkdir");
+        let store = crate::core::store::UsearchStore::new(8).expect("store");
+        store.upsert("a:1:1", vec![1.0; 8]).await.expect("upsert");
+        let mut indexer = CodeIndexer::new("pass-flag-14094", root.path())
+            .with_storage_layout(crate::service::storage_layout::StorageLayout::Colocated);
+        indexer.set_store(Arc::new(store));
+        let flag = &indexer.persist_state.embed_unsaved;
+        flag.store(true, Ordering::Release);
+        let access = || std::future::ready(&indexer);
+
+        assert!(checkpoint(&access, false).await.expect("save"), "live save");
+        assert!(indexer.embed_unsaved(), "a rescan's save cleared the flag");
+        checkpoint_pass(&access, false).await.expect("save");
+        assert!(!indexer.embed_unsaved(), "the pass's live save clears it");
     }
 }

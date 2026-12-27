@@ -27,6 +27,14 @@ mod data_design;
 #[path = "bundle_issue_cluster_tests.rs"]
 mod issue_cluster;
 
+// #13857: the shipped milestone-selection order.
+#[path = "bundle_milestone_order_tests.rs"]
+mod milestone_order;
+
+// #14174: the scratch-git guards reach every agent, and stop a failed clone.
+#[path = "bundle_scratch_git_tests.rs"]
+mod scratch_git;
+
 /// A skill file's text from the checkout's content (#9012: skills are runtime
 /// content, no longer compiled-in constants).
 fn skill_text(path: &str) -> &'static str {
@@ -1239,6 +1247,7 @@ fn base_agent_guidance_sections_survive_composition() {
         ("base-agent/report-dont-promise", "#2610"),
         ("base-agent/pm-directives-scope", "#2502"),
         ("base-agent/no-background-monitor", "#2610"),
+        ("base-agent/scratch-git-guards", "#14174"),
     ] {
         assert!(
             has_rule(base, rule),

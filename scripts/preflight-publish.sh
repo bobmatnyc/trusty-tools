@@ -25,6 +25,10 @@
 #     == `git rev-parse origin/main`) — not merely an ancestor. Publishing
 #     must only happen from a checkout sitting AT merged main.
 #
+#       This proves nothing about tests: a push to main skips the full
+#       workspace tests (#14170). CHECK 8 is what requires them, through
+#       pre-publish.yml's `ci-parity` job, on this exact commit.
+#
 #       Override: PREFLIGHT_ALLOW_DETACHED=1 downgrades ONLY this check to a
 #       WARN and continues. This exists for legitimate release worktrees
 #       checked out at some other validated commit (e.g. a hotfix cherry-pick

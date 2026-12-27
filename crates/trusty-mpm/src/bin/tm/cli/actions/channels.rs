@@ -76,5 +76,5 @@ fn parse_kind(s: &str) -> Result<MessageKind, String> {
     MessageKind::ALL
         .into_iter()
         .find(|k| k.as_str() == s)
-        .ok_or_else(|| format!("unknown kind {s:?}; expected question or review_notice"))
+        .ok_or_else(|| format!("unknown kind {s:?}; expected question, review_notice or result"))
 }

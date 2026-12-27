@@ -14,7 +14,7 @@ use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 use super::super::{CheckResult, CheckStatus};
-use super::{check_daemon_health_at, interpret_health_body, summarize};
+use super::{check_daemon_health_at, daemon_rows_at, interpret_health_body, summarize};
 
 /// How a stand-in daemon treats each request.
 #[derive(Clone, Copy)]
@@ -164,6 +164,29 @@ async fn a_responsive_daemon_passes() {
         );
         assert!(summarize(&[result]).healthy, "delay {delay:?}");
     }
+}
+
+/// Why (#14232): doctor must take the loaded model from the daemon's answer,
+/// and a daemon that gives none must not get a second row that says anything.
+/// Test: itself.
+#[tokio::test]
+async fn one_health_answer_gives_both_rows() {
+    const ANSWER: &str = r#"{"jsonrpc":"2.0","id":1,"result":{"status":"ok","daemon_state":"ready","worker":{"in_flight":0,"wedged":false,"stall_tracking_ok":true},"embedder":{"model":"model-a","precision":"fp32","dimension":384},"text_index":{"state":"off","missing":0}}}"#;
+    let budget = Duration::from_secs(2);
+    let label = || "daemon socket".to_string();
+
+    let (socket, _tmp, task) = stand_in(Reply::Frame(ANSWER)).await;
+    let rows = daemon_rows_at(label(), &socket, budget).await;
+    task.abort();
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert!(summarize(&rows).healthy, "{rows:?}");
+    let detail = rows[1].detail.as_deref().unwrap_or_default();
+    assert!(detail.contains("model-a, precision fp32"), "{detail}");
+
+    let nobody = tempfile::tempdir().expect("tempdir");
+    let rows = daemon_rows_at(label(), &nobody.path().join("none.sock"), budget).await;
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].status, CheckStatus::Fail, "{rows:?}");
 }
 
 /// Why (issue #4001, dream-cycle shape): a wedge caused by a held handle lock

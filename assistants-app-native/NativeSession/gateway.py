@@ -7,6 +7,7 @@ import os
 import pwd
 import re
 import secrets
+import stat
 import sys
 import subprocess
 import threading
@@ -24,6 +25,53 @@ import marin_speech
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec
+
+
+OWNER_TOKEN_HEADER = "X-TA-Owner-Token"
+
+
+def owner_token(path):
+    """The owner token in ``path``, or None (#13070).
+
+    Why: a symlink or another user's file must not stand in for the owner's
+    token, and a stat-then-open pair lets the file change between the check
+    and the read (#14092).
+    What: opens ``path`` once with ``O_NOFOLLOW`` and ``O_NONBLOCK``, then
+    checks the open descriptor with ``fstat``: a regular file owned by
+    ``os.geteuid()`` with no group or other permission bit, holding 32 to 4096
+    visible ASCII bytes after trailing whitespace (trusty-console's rules).
+    Any refusal or ``OSError`` is None: the Mac verifier then forwards with no
+    owner header, the phone server refuses the request (#14306). No fallback
+    source; the value is never logged.
+    Test: ``test_gateway.SessionRequests.test_refused_owner_token_file_forwards_without_header``,
+    ``test_phone_owner.TokenFileTests.test_unusable_token_file_refuses_the_write``.
+    """
+    if path is None:
+        return None
+    # #14092: one O_NOFOLLOW open, then fstat on that descriptor (no TOCTOU, no symlink).
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0)
+    try:
+        fd = os.open(path, flags)
+    except OSError:
+        return None
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_mode & 0o077 or st.st_uid != os.geteuid():
+            return None
+        raw = b""
+        while len(raw) <= 4096:
+            chunk = os.read(fd, 4097 - len(raw))
+            if not chunk:
+                break
+            raw += chunk
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+    token = raw.rstrip(b" \t\r\n\f\v")
+    if len(raw) > 4096 or len(token) < 32 or not all(33 <= b <= 126 for b in token):
+        return None
+    return token.decode("ascii")
 
 
 def public(encoded):
@@ -90,18 +138,19 @@ def hold(stream, start, limit, clocks=sign_in_clocks, tick=30.0):
 BEDROCK_RESULT_HEADERS = ("X-TA-Bedrock-Round", "X-TA-Bedrock-Status")
 segment = r"[A-Za-z0-9_.-]+"
 upload_route = re.compile(r"/api/assistants/([A-Za-z0-9_-]{1,64})/chat/attach/([A-Za-z0-9_-]{1,340})")
+# #14331: the owner may answer or dismiss an assistant's question from the Mac and from a paired phone.
 routes = {
     "GET": re.compile(rf"/api/(assistants|threads|assistants/{segment}/(projects|threads/{segment}|chat/stream/{segment}))"),
-    "POST": re.compile(rf"/api/assistants/{segment}/(threads|threads/thr_[0-9a-f]{{16}}/(name|project|delete)|chat/turn|chat/cancel/turn_[0-9a-f]{{16}}|chat/turn/turn_[0-9a-f]{{16}}/bedrock-result)"),
+    "POST": re.compile(rf"/api/assistants/{segment}/(threads|threads/thr_[0-9a-f]{{16}}/(name|project|delete|feedback|turns/turn_[0-9a-f]{{16}}/request/(answer|dismiss|claim|release|resend))|chat/turn|chat/cancel/turn_[0-9a-f]{{16}}|chat/turn/turn_[0-9a-f]{{16}}/bedrock-result)"),
 }
-
 
 config_instance = r"(?!settings/)[A-Za-z0-9_-]{1,64}"
 config_prefix = "/api/console/assistants/"
 config_routes = {
-    "GET": re.compile(config_prefix + rf"(settings/profile|{config_instance}/(project|search-indexes|skills|sign-ins))"),
+    "GET": re.compile(config_prefix + rf"(settings/(profile|projects)|{config_instance}/(project|search-indexes|skills|sign-ins))"),
     "PUT": re.compile(config_prefix + config_instance + "/project"),
-    "PATCH": re.compile(config_prefix + "settings/profile"),
+    "POST": re.compile(config_prefix + "settings/projects"),
+    "PATCH": re.compile(config_prefix + r"settings/(profile|projects)"),
 }
 
 
@@ -141,6 +190,8 @@ def workspace_target(operation, body):
         if not all(isinstance(v, str) for v in values.values()):
             raise ValueError("Invalid document reference")
         leaf = {"files": "list", "read": "read", "document": "blocks"}[operation]
+        if operation == "files" and fields.get("dates") is True:
+            values["dates"] = "1"
         return "GET", "/api/docs/" + leaf + "?" + urlencode(values), None
     if operation in ("save", "append"):
         return "POST", "/api/docs/" + ("block" if operation == "save" else "append"), body
@@ -159,14 +210,14 @@ def workspace_target(operation, body):
     return "GET", prefix + "/threads/" + thread + "/files/" + quote(name, safe=""), None
 
 
-device_route = re.compile(r"/api/paired-devices/(status|invite|approve|revoke|workspace)")
+device_route = re.compile(r"/api/paired-devices/(status|invite|approve|revoke|workspace|okg)")
 
 
 def administer_device(operation, body):
     """Use the installed pairing service's local control interface."""
     fields = json.loads(body)
     required = {"status": set(), "invite": set(), "approve": {"id"}, "revoke": {"id"},
-                "workspace": {"id", "enabled"}}[operation]
+                "workspace": {"id", "enabled"}, "okg": {"id", "assistant", "enabled"}}[operation]
     if not isinstance(fields, dict) or fields.keys() != required:
         raise ValueError("Invalid pairing request")
     args = [operation]
@@ -174,7 +225,11 @@ def administer_device(operation, body):
         if not isinstance(fields["id"], str) or not re.fullmatch(r"[a-f0-9]{64}", fields["id"]):
             raise ValueError("Invalid device ID")
         args.append(fields["id"])
-    if operation == "workspace":
+    if operation == "okg":  # #14438: the switch for one assistant's knowledge tree
+        if not isinstance(fields["assistant"], str) or not re.fullmatch(config_instance, fields["assistant"]):
+            raise ValueError("Invalid assistant name")
+        args.append(fields["assistant"])
+    if operation in ("workspace", "okg"):
         if not isinstance(fields["enabled"], bool):
             raise ValueError("Expected a boolean")
         args.append("on" if fields["enabled"] else "off")
@@ -190,7 +245,7 @@ def administer_device(operation, body):
     response = json.loads(result.stdout)
     if operation == "status":
         # The control interface also returns public keys; the UI needs fingerprints only.
-        return {group: [{key: item[key] for key in ("id", "fingerprint", "workspace") if key in item}
+        return {group: [{key: item[key] for key in ("id", "fingerprint", "workspace", "okg_assistants") if key in item}
                         for item in response[group]] for group in ("devices", "pending")}
     if operation == "invite":
         return {"url": response["url"], "expires": response["expires"]}
@@ -241,13 +296,14 @@ class Gateway(BaseHTTPRequestHandler):
         devices = device_route.fullmatch(self.path) if self.command == "POST" else None
         rule = config_routes.get(self.command)
         config = rule is not None and rule.fullmatch(self.path) is not None
-        if (devices or config) and (not getattr(self.server, "owner_admin", False) or
+        usage = self.command == "POST" and self.path == "/api/usage"
+        if (usage or devices or config) and (not getattr(self.server, "owner_admin", False) or
                         self.client_address[0] != "127.0.0.1" or self.server.server_address[0] != "127.0.0.1"):
             return self.send_error(404)
         speech = self.command == "POST" and self.path == "/api/speech"
         prepare = self.command == "POST" and self.path == "/api/speech/prepare"
         chat_route = routes.get(self.command)
-        if not (prepare or speech or upload or workspace or devices or config or (chat_route and chat_route.fullmatch(self.path))):
+        if not (usage or prepare or speech or upload or workspace or devices or config or (chat_route and chat_route.fullmatch(self.path))):
             return self.send_error(404)
         try:
             length = int(self.headers.get("Content-Length", "0"))
@@ -267,6 +323,9 @@ class Gateway(BaseHTTPRequestHandler):
             body = self.rfile.read(length)
             status = self.authenticate(body)
             if status != 200:
+                # #14217: with a well-formed nonce, a returned 401 means the session is not valid.
+                if speech and status == 401 and re.fullmatch(r"[0-9A-Fa-f-]{36}", self.headers.get("X-TA-Nonce", "")):
+                    marin_speech.log_end("session_ended", 401)
                 return self.send_error(status)
         except (TypeError, ValueError, InvalidSignature):
             return self.send_error(401)
@@ -302,6 +361,16 @@ class Gateway(BaseHTTPRequestHandler):
             return self.speak(body)
 
         method, path = self.command, self.path
+        if usage:
+            try:
+                from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+                zone = json.loads(body)["zone"]
+                if not isinstance(zone, str) or len(zone) > 128:
+                    return self.send_error(400)
+                ZoneInfo(zone)
+            except (TypeError, ValueError, KeyError, RecursionError, ZoneInfoNotFoundError):
+                return self.send_error(400)
+            method, path, body = "GET", "/api/usage?" + urlencode({"zone": zone}), None
         if workspace:
             if not self.workspace_allowed():
                 self.send_response(403)
@@ -336,6 +405,8 @@ class Gateway(BaseHTTPRequestHandler):
             if self.command != "GET" or config_origin is not None:
                 if config_origin != f"http://127.0.0.1:{port}":
                     return self.send_error(403, "Matching console origin required")
+            # #14320: the console's reads need its Origin too; the app sends none on a GET.
+            config_origin = f"http://127.0.0.1:{port}"
         upstream = http.client.HTTPConnection("127.0.0.1", port, timeout=300)
         started = False
         try:
@@ -348,6 +419,26 @@ class Gateway(BaseHTTPRequestHandler):
                         headers[name] = self.headers[name]
             if config_origin is not None:
                 headers["Origin"] = config_origin
+            # Only a verified Mac or phone session may authenticate writes to local TA.
+            # Never relay caller credentials or attach these to console/config routes.
+            # The ask runs on the signed stream GET, after the turn POST.
+            stream = method == "GET" and re.fullmatch(
+                r"/api/assistants/[A-Za-z0-9_-]{1,64}/chat/stream/turn_[0-9a-f]{16}", path)
+            loopback = self.client_address[0] == self.server.server_address[0] == "127.0.0.1"
+            phone_file = getattr(self.server, "phone_owner_file", None)
+            if phone_file is not None and (method == "POST" or stream):
+                # #14306: the phone server sets this and never owner_admin, so admin routes stay
+                # refused. Without a usable token the request stops here, not at ta-chat.
+                token = owner_token(phone_file) if loopback and not config and port == self.upstream_port else None
+                if token is None:
+                    self.log_fail = "owner_token"
+                    return self.send_error(503, "Owner token unavailable")
+                headers[OWNER_TOKEN_HEADER] = token
+            elif ((method == "POST" or stream) and not config and port == 47617
+                    and getattr(self.server, "owner_admin", False) and loopback):
+                token = owner_token(getattr(self.server, "mac_owner_file", None))
+                if token is not None:
+                    headers[OWNER_TOKEN_HEADER] = token
             upstream.request(method, path, body=body or None, headers=headers)
             reply = upstream.getresponse()
             self.send_response(reply.status)
@@ -391,6 +482,8 @@ def main():
     with ThreadingHTTPServer(("127.0.0.1", 0), Gateway) as server:
         server.prepared_voice = marin_speech.PreparedVoice()
         server.owner_admin = not phone
+        if sys.argv[1:] == ["--mac-unlock"]:
+            server.mac_owner_file = Path.home() / "Library/Application Support/Trusty Mobile Gateway/owner-token"
         server.key = public(grant["key"])
         if phone:
             server.phone_grant = {"key": grant["key"], "challenge": challenge, "identity": enrolled["publicKey"]}

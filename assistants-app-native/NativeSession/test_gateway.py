@@ -63,6 +63,101 @@ class SessionRequests(unittest.TestCase):
         finally:
             conn.close()
 
+    def test_usage_requires_local_signed_owner(self):
+        path = "/api/usage"
+        body = b'{"zone":"America/New_York"}'
+        self.assertEqual(self.request("POST", path, self.headers("POST", path, body), body), 404)
+        self.server.owner_admin = True
+        self.assertEqual(self.request("POST", path, self.headers("POST", path, body), body), 200)
+        args = self.upstream.return_value.request.call_args
+        self.assertEqual(args.args, ("GET", "/api/usage?zone=America%2FNew_York"))
+        self.assertNotIn("X-TA-Owner-Token", args.kwargs["headers"])
+
+    def test_signed_mac_delete_uses_only_local_owner_proof(self):
+        path = "/api/assistants/demo/threads/thr_1234567890abcdef/delete"
+        with tempfile.TemporaryDirectory() as temp:
+            proof = Path(temp) / "test"
+            proof.write_text("a" * 40)
+            proof.chmod(0o600)
+            self.server.mac_owner_file = proof
+            for owner in (False, True):
+                self.server.owner_admin = owner
+                headers = self.headers("POST", path, b"{}")
+                headers["X-TA-Owner-Token"] = "untrusted"
+                self.upstream.return_value.getresponse.return_value.read1.side_effect = [b"{}", b""]
+                self.assertEqual(self.request("POST", path, headers, b"{}"), 200)
+                sent = self.upstream.return_value.request.call_args.kwargs["headers"]
+                self.assertEqual(sent.get("X-TA-Owner-Token"), "a" * 40 if owner else None)
+
+    def test_refused_owner_token_file_forwards_without_header(self):
+        # See #12453: each refusal in owner_token() still forwards, with no owner header.
+        path = "/api/assistants/demo/threads/thr_1234567890abcdef/delete"
+        self.server.owner_admin = True
+        # #14092: "missing" is never created; "symlink" and "foreign_uid" are set up below.
+        cases = (("group_other_bits", b"a" * 40, 0o644), ("directory", None, 0o700),
+                 ("31_bytes", b"a" * 31, 0o600), ("4097_bytes", b"a" * 4097, 0o600),
+                 ("outside_33_126", b"a" * 20 + b"\x7f" + b"a" * 20, 0o600),
+                 ("empty", b"", 0o600), ("missing", None, None), ("fifo", None, 0o600),
+                 ("symlink", None, None), ("foreign_uid", b"a" * 40, 0o600))
+        if os.geteuid() != 0:  # root reads a 0o000 file, so this arm needs a normal user
+            cases += (("permission_error", b"a" * 40, 0o000),)
+        with tempfile.TemporaryDirectory() as temp:
+            valid = Path(temp) / "valid"
+            valid.write_bytes(b"a" * 40)
+            valid.chmod(0o600)
+            for name, content, mode in cases:
+                with self.subTest(case=name):
+                    proof = Path(temp) / name
+                    if name == "symlink":
+                        proof.symlink_to(valid)
+                    elif name == "fifo":
+                        os.mkfifo(proof, mode)
+                    elif content is None and mode is not None:
+                        proof.mkdir()
+                    elif content is not None:
+                        proof.write_bytes(content)
+                    if mode is not None and name != "fifo":
+                        proof.chmod(mode)
+                    self.server.mac_owner_file = proof
+                    self.upstream.return_value.request.reset_mock()
+                    self.upstream.return_value.getresponse.return_value.read1.side_effect = [b"{}", b""]
+                    # Seam: the real fstat st_uid is compared with a patched effective uid (no root needed).
+                    uid = valid.stat().st_uid + 1 if name == "foreign_uid" else os.geteuid()
+                    with patch("gateway.os.geteuid", return_value=uid):
+                        status = self.request("POST", path, self.headers("POST", path, b"{}"), b"{}")
+                    self.assertEqual(status, 200)
+                    sent = self.upstream.return_value.request.call_args.kwargs["headers"]
+                    # A failure names the case only, never the header value.
+                    self.assertFalse("X-TA-Owner-Token" in sent, f"{name}: an owner header was sent")
+
+    def test_unsigned_post_with_valid_owner_file_is_refused(self):
+        # See #12453: a valid token file never stands in for a signature.
+        path = "/api/assistants/demo/threads/thr_1234567890abcdef/delete"
+        self.server.owner_admin = True
+        with tempfile.TemporaryDirectory() as temp:
+            proof = Path(temp) / "owner-token"
+            proof.write_text("a" * 40)
+            proof.chmod(0o600)
+            self.server.mac_owner_file = proof
+            self.assertEqual(self.request("POST", path, {}, b"{}"), 401)
+            self.upstream.assert_not_called()
+
+    def test_signed_mac_stream_proof_stays_on_exact_chat_route(self):
+        with tempfile.TemporaryDirectory() as temp:
+            proof = Path(temp) / "test"
+            proof.write_text("a" * 40)
+            proof.chmod(0o600)
+            self.server.mac_owner_file = proof
+            stream = "/api/assistants/cto-assistant/chat/stream/turn_1234567890abcdef"
+            for path, owner in [(stream, True), (stream, False), (stream + "x", True), ("/api/threads", True)]:
+                self.server.owner_admin = owner
+                headers = self.headers("GET", path)
+                headers["X-TA-Owner-Token"] = "untrusted"
+                self.upstream.return_value.getresponse.return_value.read1.side_effect = [b"{}", b""]
+                self.assertEqual(self.request("GET", path, headers), 200)
+                sent = self.upstream.return_value.request.call_args.kwargs["headers"]
+                self.assertEqual(sent.get("X-TA-Owner-Token"), "a" * 40 if owner and path == stream else None)
+
     def test_valid_request_only_forwarded_once(self):
         path = "/api/assistants"
         headers = self.headers("GET", path)
@@ -76,7 +171,9 @@ class SessionRequests(unittest.TestCase):
             for method, tail, payload in (
                 ("GET", "writer/project", b""), ("GET", "writer/search-indexes", b""),
                 ("GET", "writer/skills", b""), ("GET", "writer/sign-ins", b""),
-                ("GET", "settings/profile", b""),
+                ("GET", "settings/profile", b""), ("GET", "settings/projects", b""),
+                ("POST", "settings/projects", b'{"id":"demo"}'),
+                ("PATCH", "settings/projects", b'{"id":"demo","action":"link","assistant":"writer","revision":"v1"}'),
                 ("PUT", "writer/project", b'{"project_dir":"/tmp/test"}'),
                 ("PATCH", "settings/profile", b'{"name":"Test"}'),
             ):
@@ -91,7 +188,7 @@ class SessionRequests(unittest.TestCase):
                     sent = self.upstream.return_value.request.call_args
                     self.assertEqual(sent.args, (method, path))
                     self.assertEqual(sent.kwargs["body"], payload or None)
-                    self.assertEqual(sent.kwargs["headers"].get("Origin"), headers.get("Origin"))
+                    self.assertEqual(sent.kwargs["headers"].get("Origin"), "http://127.0.0.1:12345")
 
     def test_remote_grant_cannot_read_config_and_owner_writes_require_origin(self):
         path = "/api/console/assistants/settings/profile"
@@ -108,6 +205,35 @@ class SessionRequests(unittest.TestCase):
             self.assertEqual(self.request("PATCH", "/api/secrets/set", {}, payload), 404)
             self.assertEqual(self.request("POST", path, {}, payload), 404)
             self.upstream.assert_not_called()
+
+    def test_configuration_routes_exclude_remote_and_arbitrary_writes(self):
+        for method, tail in [("GET", "settings/projects"), ("POST", "settings/projects"),
+                             ("PATCH", "settings/projects"), ("PATCH", "writer/hooks"), ("GET", "writer/hooks"), ("GET", "writer/memory"),
+                             ("POST", "writer/media/share"), ("PATCH", "writer/connectors")]:
+            path = "/api/console/assistants/" + tail
+            self.assertEqual(self.request(method, path, self.headers(method, path)), 404)
+        self.server.owner_admin = True
+        for tail in ["writer/hooks", "writer/memory", "writer/channels", "writer/connectors/new"]:
+            path = "/api/console/assistants/" + tail
+            self.assertEqual(self.request("PUT", path, self.headers("PUT", path)), 404)
+        self.upstream.assert_not_called()
+
+    def test_hooks_are_local_only(self):
+        self.server.owner_admin = True
+        path = "/api/console/assistants/writer/hooks"
+        for method in ("GET", "PATCH"):
+            self.assertEqual(self.request(method, path, self.headers(method, path)), 404)
+        self.upstream.assert_not_called()
+
+    def test_unavailable_settings_do_not_reach_console_even_for_owner(self):
+        self.server.owner_admin = True
+        for route in ("instructions", "instructions/suggest", "channels", "connectors",
+                      "assistant-skills", "memory", "media/share"):
+            path = "/api/console/assistants/writer/" + route
+            for method in ("GET", "POST", "PUT", "PATCH"):
+                with self.subTest(route=route, method=method):
+                    self.assertEqual(self.request(method, path, self.headers(method, path)), 404)
+        self.upstream.assert_not_called()
 
     def test_console_discovery_requires_advertised_ipv4_loopback(self):
         reply = self.upstream.return_value.getresponse.return_value
@@ -131,11 +257,51 @@ class SessionRequests(unittest.TestCase):
     def test_thread_actions_require_signed_target_and_payload(self):
         tid = "thr_0123456789abcdef"
         for method, tail, body in [("GET", "projects", b""), ("POST", f"threads/{tid}/project", b'{"project":"notes"}'),
+                                   ("POST", f"threads/{tid}/feedback", b'{"turn_id":"turn_1","feedback":"up"}'),
                                    ("POST", f"threads/{tid}/delete", b"{}")]:
             path = "/api/assistants/assistant/" + tail
             self.upstream.return_value.getresponse.return_value.read1.side_effect = [b"{}", b""]
             self.assertEqual(self.request(method, path, {}, body), 401)
             self.assertEqual(self.request(method, path, self.headers(method, path, body), body), 200)
+
+    def test_a_question_is_answered_or_dismissed_by_a_signed_post_only(self):
+        # See #14331: the same signature, owner token and body cap as the other thread posts.
+        turn = "/api/assistants/izzie/threads/thr_0123456789abcdef/turns/turn_0123456789abcdef/request/"
+        with tempfile.TemporaryDirectory() as temp:
+            proof = Path(temp) / "test"
+            proof.write_text("a" * 40)
+            proof.chmod(0o600)
+            self.server.mac_owner_file = proof
+            # See #14459: a shortcut's result, at its largest, passes unchanged through the same rule.
+            result = '{"id":"run","values":{"result":"unknown","output":"%s"}}' % ("\U0001f9ea" * 4000)
+            for path, body in ((turn + "answer", b'{"id":"pick","values":{"slot":"pm"}}'), (turn + "answer", result.encode()), (turn + "dismiss", b'{"id":"pick"}')):
+                self.upstream.return_value.request.reset_mock()
+                self.upstream.return_value.getresponse.return_value.read1.side_effect = [b"{}", b""]
+                self.server.owner_admin = True
+                self.assertEqual(self.request("POST", path, {}, body), 401)
+                self.assertEqual(self.request("POST", path, self.headers("POST", path, body), b"{}"), 401, "changed body")
+                large = dict(self.headers("POST", path), **{"Content-Length": str(1024 * 1024 + 1)})
+                self.assertEqual(self.request("POST", path, large), 400)
+                self.assertEqual(self.request("GET", path, self.headers("GET", path)), 404)
+                self.upstream.return_value.request.assert_not_called()
+                self.assertEqual(self.request("POST", path, self.headers("POST", path, body), body), 200)
+                sent = self.upstream.return_value.request.call_args
+                self.assertEqual((sent.args, sent.kwargs["body"]), (("POST", path), body))
+                self.assertEqual(sent.kwargs["headers"].get("X-TA-Owner-Token"), "a" * 40)
+
+    def test_paths_near_a_questions_answer_stay_refused(self):
+        turn = "/api/assistants/izzie/threads/thr_0123456789abcdef/turns/turn_0123456789abcdef/request/"
+        near = [turn + "answer/x", turn + "answer?x=1", turn + "reopen", turn, turn + "%61nswer", turn + "../name",
+                turn.replace("turn_0123456789abcdef", "") + "answer", turn.replace("turn_0123456789abcdef", "..") + "answer",
+                turn.replace("thr_0123456789abcdef", "") + "answer", turn.replace("thr_0123456789abcdef", "..") + "answer",
+                turn.replace("/request/", "%2Frequest%2F") + "answer", turn.replace("cdef/request", "cde/request") + "answer",
+                turn.replace("cdef/request", "CDEF/request") + "answer", turn.replace("izzie", "a%2Fb") + "answer",
+                turn.replace("/api/assistants/izzie", "/api") + "answer"]
+        self.server.owner_admin = True
+        for path in near:
+            with self.subTest(path=path):
+                self.assertEqual(self.request("POST", path, self.headers("POST", path, b"{}"), b"{}"), 404)
+        self.upstream.assert_not_called()
 
     def test_cancel_is_signed_for_one_specific_turn(self):
         path = "/api/assistants/assistant/chat/cancel/turn_0123456789abcdef"
@@ -228,7 +394,8 @@ class SessionRequests(unittest.TestCase):
 
     def test_pairing_request_schema_rejects_unrecognized_options(self):
         for operation, body in [("status", b'{"cmd":"invite"}'), ("invite", b'{"origin":"https://wrong.invalid"}'),
-                                ("approve", b'{"id":"--help"}'), ("workspace", b'{}'),
+                                ("approve", b'{"id":"--help"}'), ("workspace", b'{}'), ("okg", b'{}'),
+                                ("okg", b'{"id":"' + b'1' * 64 + b'","assistant":"writer","enabled":1}'),
                                 ("workspace", b'{"id":"' + b'1' * 64 + b'","enabled":"false"}')]:
             with self.subTest(operation=operation), self.assertRaises(ValueError):
                 administer_device(operation, body)

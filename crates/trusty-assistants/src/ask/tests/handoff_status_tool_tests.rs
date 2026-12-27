@@ -465,9 +465,15 @@ fn ledgers(home: &AssistantHome) -> (Option<Vec<u8>>, Option<Vec<u8>>) {
 async fn a_later_turn_reads_a_keyed_handoffs_state_without_proposing_again() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let home = instance(&tmp);
-    propose(&home, Target::Architect, Some(KEY), "build the parser")
-        .await
-        .expect("propose");
+    propose(
+        &home,
+        None,
+        Target::Architect,
+        Some(KEY),
+        "build the parser",
+    )
+    .await
+    .expect("propose");
     let before = ledgers(&home);
     assert!(before.1.is_none(), "nothing dispatched yet");
     let question = format!("What is the state of the task with key {KEY}?");

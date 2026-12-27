@@ -554,7 +554,8 @@ impl DaemonState {
             activity_monitor: std::sync::OnceLock::new(),
             project_registry: tokio::sync::OnceCell::new(),
             deliverable_manager: tokio::sync::OnceCell::new(),
-            disk: Default::default(),
+            // #13915: the index runs under the configured entry cap.
+            disk: crate::daemon::disk_survey_cache::DiskResources::configured(),
             session_registry,
             proxy_focus: Arc::new(std::sync::Mutex::new(HashMap::new())),
             supervised: std::sync::atomic::AtomicBool::new(true),

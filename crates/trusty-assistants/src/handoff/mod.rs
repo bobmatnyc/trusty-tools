@@ -51,6 +51,8 @@ pub mod cancel;
 pub mod clients;
 // #13350: the owner's decline of a pending proposal.
 pub mod decline;
+// See #12453: a tm or tc handoff binds only an isolated project_dir.
+pub mod isolation;
 pub mod ledger;
 // #12797: the finished-handoff turn the plan runner posts.
 pub mod notify;

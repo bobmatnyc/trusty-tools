@@ -25,7 +25,7 @@ async fn send(
     };
     // #13004: every approve passes a granted presence gate.
     let gate = TestGate::granted();
-    approve(home, key, clients, &gate.gate()).await
+    approve(home, None, key, clients, &gate.gate()).await
 }
 
 /// The number of `proposed` lines in `home`'s approvals ledger.
@@ -47,6 +47,7 @@ async fn an_architect_proposal_sends_once_on_approve() {
     let (_root, home) = home();
     let first = propose(
         &home,
+        None,
         Target::Architect,
         Some("k"),
         "add a retry to the fetcher",
@@ -57,6 +58,7 @@ async fn an_architect_proposal_sends_once_on_approve() {
     assert_eq!(first.project_dir, None);
     let again = propose(
         &home,
+        None,
         Target::Architect,
         Some("k"),
         "add a retry to the fetcher",
@@ -70,6 +72,7 @@ async fn an_architect_proposal_sends_once_on_approve() {
     let architect = FakeArchitect::default();
     let review = approve_step(
         &home,
+        None,
         "k",
         false,
         Clients {
@@ -110,6 +113,7 @@ async fn an_architect_proposal_sends_once_on_approve() {
     assert_eq!(replay.handle, "arch-1");
     let late = propose(
         &home,
+        None,
         Target::Architect,
         Some("k"),
         "add a retry to the fetcher",
@@ -129,9 +133,15 @@ async fn an_architect_proposal_sends_once_on_approve() {
 #[tokio::test]
 async fn a_failed_architect_send_stays_pending_and_a_retry_sends_it() {
     let (_root, home) = home();
-    propose(&home, Target::Architect, Some("k"), "fix the flaky test")
-        .await
-        .expect("propose");
+    propose(
+        &home,
+        None,
+        Target::Architect,
+        Some("k"),
+        "fix the flaky test",
+    )
+    .await
+    .expect("propose");
     let architect = FakeArchitect::default();
     architect.fail_next(CallError::NotSent(
         "architect_send: failed: inbox unwritable".into(),
@@ -175,7 +185,7 @@ async fn an_unknown_authority_is_refused_at_config_load() {
             text.contains(&format!("`{bad}`")) && text.contains("accepts only: advisory"),
             "{text}"
         );
-        let err = propose(&home, Target::Architect, Some("k"), "x")
+        let err = propose(&home, None, Target::Architect, Some("k"), "x")
             .await
             .expect_err("refused");
         assert!(err.to_string().contains(&format!("`{bad}`")), "{err}");
@@ -187,7 +197,7 @@ async fn an_unknown_authority_is_refused_at_config_load() {
         "id = \"izzie\"\n[architect]\nauthority = \"advisory\"\n",
     )
     .expect("config");
-    propose(&home, Target::Architect, Some("k"), "x")
+    propose(&home, None, Target::Architect, Some("k"), "x")
         .await
         .expect("propose");
     let architect = FakeArchitect::default();
@@ -204,7 +214,7 @@ async fn a_message_the_architect_would_refuse_is_never_proposed() {
     let long = "x".repeat(ARCHITECT_MAX_TEXT);
     let bell = format!("ring{}it", char::from(7u8));
     for task in [long.as_str(), bell.as_str()] {
-        let err = propose(&home, Target::Architect, Some("k"), task)
+        let err = propose(&home, None, Target::Architect, Some("k"), task)
             .await
             .expect_err("refused");
         assert!(

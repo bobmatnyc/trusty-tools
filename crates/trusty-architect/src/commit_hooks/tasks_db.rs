@@ -81,6 +81,9 @@ pub(crate) fn tokens_line(tid: &str, since_ts: Option<f64>, db: &Path) -> String
     format!("msgs={n} out={sum} since={since}")
 }
 
+/// How long the commit-event write may run `sqlite3`.
+const RECORD_LIMIT: Duration = Duration::from_secs(10);
+
 /// `track_events.record("commit", ts, True, task, src, ref=sha, db=db)`:
 /// `Ok(true)` when a new row was written, `Ok(false)` when the row was
 /// already there (`INSERT OR IGNORE`).
@@ -95,6 +98,21 @@ pub(crate) fn record_commit(
     src: &str,
     sha: &str,
     now: f64,
+) -> Result<bool, String> {
+    record_commit_within(db, ts, task, src, sha, now, RECORD_LIMIT)
+}
+
+// #13796: a test seam; the hook always passes RECORD_LIMIT.
+/// [`record_commit`] with `sqlite3` bounded by `limit`.
+/// Test: `lit_keeps_a_nul_from_breaking_the_script`.
+fn record_commit_within(
+    db: &Path,
+    ts: f64,
+    task: &str,
+    src: &str,
+    sha: &str,
+    now: f64,
+    limit: Duration,
 ) -> Result<bool, String> {
     if let Some(dir) = db.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -112,7 +130,7 @@ pub(crate) fn record_commit(
         .arg(db);
     let done = super::checked(
         "sqlite3",
-        run_bounded_input(cmd, Some(script.into_bytes()), Duration::from_secs(10)),
+        run_bounded_input(cmd, Some(script.into_bytes()), limit),
     )?;
     Ok(String::from_utf8_lossy(&done.stdout).trim() == "1")
 }
@@ -120,6 +138,10 @@ pub(crate) fn record_commit(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #13796: the test's `sqlite3` bound. It catches a hung `sqlite3`, not a
+    /// slow disk: 12x the hook's 10 s, where one slow write measured 2.6 s.
+    const TEST_LIMIT: Duration = Duration::from_secs(120);
 
     #[test]
     fn lit_keeps_a_nul_from_breaking_the_script() {
@@ -129,10 +151,12 @@ mod tests {
         let tmp = tempfile::tempdir().expect("tmp");
         let db = tmp.path().join("tasks.db");
         // Needs the host `sqlite3`, as the hook does.
-        let first = record_commit(&db, 1.0, "aq-T0b@1120", "stamp", "s\0ha", 2.0);
+        let record =
+            |now| record_commit_within(&db, 1.0, "aq-T0b@1120", "stamp", "s\0ha", now, TEST_LIMIT);
+        let first = record(2.0);
         assert_eq!(first, Ok(true), "the write survives the NUL");
         assert_eq!(
-            record_commit(&db, 1.0, "aq-T0b@1120", "stamp", "s\0ha", 3.0),
+            record(3.0),
             Ok(false),
             "the same row, so the same stored ref"
         );

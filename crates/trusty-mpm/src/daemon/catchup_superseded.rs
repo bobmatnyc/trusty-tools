@@ -145,9 +145,7 @@ fn git_context_token<'a>(markdown: &'a str, prefix: &str) -> Option<&'a str> {
 /// `not_superseded_when_the_snapshot_commit_is_head`,
 /// `an_unknown_commit_is_not_superseded`.
 fn commits_since(project_dir: &Path, commit: &str) -> Option<Vec<String>> {
-    let output = std::process::Command::new("git")
-        .arg("-C")
-        .arg(project_dir)
+    let output = trusty_common::git::command_in(project_dir)
         .args(["log", "--oneline", "--no-decorate"])
         .arg(format!("{commit}..HEAD"))
         .output()

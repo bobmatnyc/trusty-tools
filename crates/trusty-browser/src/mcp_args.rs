@@ -29,6 +29,8 @@ pub enum Kind {
     OptStr,
     /// `int`.
     Int,
+    /// `int | None` (#14053).
+    OptInt,
     /// `bool`.
     Bool,
     /// `list[str]`.
@@ -37,6 +39,8 @@ pub enum Kind {
     OptListStr,
     /// `list[int] | None` (#12977).
     OptListInt,
+    /// `list[dict]` (#14102); the tool checks the items.
+    ListObject,
 }
 
 /// A field's default; [`Default::Required`] has none.
@@ -162,7 +166,10 @@ fn coerce(f: &Field, v: &Json, issues: &mut Vec<Issue>) -> Option<Json> {
         });
         None
     };
-    let nullable = matches!(f.kind, Kind::OptStr | Kind::OptListStr | Kind::OptListInt);
+    let nullable = matches!(
+        f.kind,
+        Kind::OptStr | Kind::OptInt | Kind::OptListStr | Kind::OptListInt
+    );
     if nullable && *v == Json::Null {
         return Some(Json::Null);
     }
@@ -171,7 +178,7 @@ fn coerce(f: &Field, v: &Json, issues: &mut Vec<Issue>) -> Option<Json> {
             Json::Str(_) => Some(v.clone()),
             _ => fail("string_type", "Input should be a valid string"),
         },
-        Kind::Int => match int(v) {
+        Kind::Int | Kind::OptInt => match int(v) {
             Ok(i) => Some(i),
             Err((kind, msg)) => fail(kind, msg),
         },
@@ -197,6 +204,11 @@ fn coerce(f: &Field, v: &Json, issues: &mut Vec<Issue>) -> Option<Json> {
             }
             ok.then(|| v.clone())
         }
+        // #14102: only `page_headers` has one, and it never shows this error's text.
+        Kind::ListObject => match v {
+            Json::Array(_) => Some(v.clone()),
+            _ => fail("list_type", "Input should be a valid list"),
+        },
         // #12977: each item is a pydantic lax int, located `<field>.<index>`.
         Kind::OptListInt => {
             let Json::Array(items) = v else {

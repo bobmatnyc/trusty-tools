@@ -457,3 +457,35 @@ fn jaccard_similarity_similar_descriptions() {
     let sim = jaccard_similarity(a, b);
     assert!(sim >= 0.6, "similar descriptions: sim={sim:.3}");
 }
+
+/// #14133: an unread reply's cost and finding are kept and its rejection
+/// counts, while its approval never makes a review of no file approve.
+#[test]
+fn reduce_unread_reply_tightens_and_never_approves() {
+    use crate::pipeline::mapreduce::map::UnreadReply;
+    let failed = || MapOutcome::Failed {
+        file: "src/cut.rs".to_string(),
+        error: "reply cut off".to_string(),
+        hunk_oversized: false,
+    };
+    let unread = |verdict| UnreadReply {
+        verdict,
+        findings: vec![finding("src/cut.rs", "f", "a kept issue", 0.9, Effort::Low)],
+        tokens: TokenUsage {
+            output_tokens: 7,
+            ..TokenUsage::default()
+        },
+    };
+
+    let approving =
+        super::reduce_with_unread(vec![failed()], vec![unread(Verdict::Approve)], &cfg());
+    assert_eq!(approving.verdict, Verdict::Unknown);
+    assert_eq!(approving.findings.len(), 1);
+    assert_eq!(approving.tokens.output_tokens, 7);
+    assert_eq!(approving.stats.files_reviewed, 0);
+    assert!(approving.stats.is_partial());
+
+    let outcomes = vec![reviewed("src/a.rs", Verdict::Approve, vec![]), failed()];
+    let rejecting = super::reduce_with_unread(outcomes, vec![unread(Verdict::Block)], &cfg());
+    assert_eq!(rejecting.verdict, Verdict::Block);
+}

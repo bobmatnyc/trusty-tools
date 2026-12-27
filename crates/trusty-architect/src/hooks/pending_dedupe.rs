@@ -336,9 +336,9 @@ pub(crate) fn decide(
     let mut state = load(state_path);
     let prev = entry(&state, session)?;
     let ifp = fingerprint(&kept)?;
-    let say_items = !ifp.is_empty() && !(same(&prev, "fp", &ifp) && recent(&prev, "last", now)?);
+    let say_items = !ifp.is_empty() && (!same(&prev, "fp", &ifp) || !recent(&prev, "last", now)?);
     let say_state = !user_state.is_empty()
-        && !(same(&prev, "us", user_state) && recent(&prev, "us_last", now)?);
+        && (!same(&prev, "us", user_state) || !recent(&prev, "us_last", now)?);
     let old = prev.clone().unwrap_or_default();
     let mut new = old.clone();
     if ifp.is_empty() {

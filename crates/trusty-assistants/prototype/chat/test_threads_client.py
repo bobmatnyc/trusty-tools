@@ -6,7 +6,7 @@ tap on the project must re-select it, and a file picked from a document
 folder must tell the server its root.
 What: runs the page's own script under Node against a stand-in DOM (the
 ``test_docs_client.py`` approach); fetch answers from a test-only table and
-records every request; EventSource is a stub whose listeners the test fires.
+records every request; the test fires the turn stream's events (``STREAM_STUB``).
 Skipped when ``node`` is not installed.
 Run: ``python3 -m unittest -v test_threads_client`` from this directory.
 """
@@ -19,6 +19,8 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+
+from test_stream_reader import STREAM_STUB
 
 PAGE = Path(__file__).resolve().parent / "static" / "index.html"
 
@@ -50,9 +52,7 @@ global.document = { getElementById: (id) => (byId[id] = byId[id] || node("div"))
   createElement: (tag) => node(tag), createElementNS: (ns, tag) => node(tag), createTextNode: text };
 global.window = global;
 global.location = { hostname: "host.example.com", host: "host.example.com" };
-const sources = [];
-global.EventSource = function (url) { this.url = url; this.l = {}; this.addEventListener = (k, f) => { this.l[k] = f; }; this.close = () => {}; sources.push(this); };
-const calls = [];
+""" + STREAM_STUB + r"""const calls = [];
 const THREAD = { id: "thr_" + "1".repeat(16), assistant: "uat", name: "plan the fixture", name_source: "first-message",
   project: "Unsorted", project_source: "unsorted", parent: null, updated: 2, created: 1, turn_count: 1 };
 global.fetch = async (url, opts) => {
@@ -70,7 +70,6 @@ global.fetch = async (url, opts) => {
   return { ok: true, status: 200, json: async () => body, blob: async () => new Blob(["x"]) };
 };
 const tick = () => new Promise((r) => setTimeout(r, 30));
-const fire = (es, k, d) => es.l[k]({ data: JSON.stringify(d) });
 const out = {};
 (async () => {
   new Function(code)();
@@ -81,9 +80,9 @@ const out = {};
   out.first = { title: byId["thread-title"].textContent, project: byId["hdr-project"].textContent,
     chip: byId["project-btn"].textContent, row_hidden: byId["project-row"].hidden };
   const es = sources[sources.length - 1];
-  fire(es, "chunk", { text: "Answer for the fixture." });
-  fire(es, "thread", { id: THREAD.id, name: "Fixture plan", project: "Unsorted", project_source: "unsorted" });
-  fire(es, "done", {});
+  await fire(es, "chunk", { text: "Answer for the fixture." });
+  await fire(es, "thread", { id: THREAD.id, name: "Fixture plan", project: "Unsorted", project_source: "unsorted" });
+  await fire(es, "done", {});
   await tick();
   out.named = byId["thread-title"].textContent;
   out.events_text = byId.events.textContent;
@@ -97,7 +96,7 @@ const out = {};
   out.after = { project: byId["hdr-project"].textContent, chip: byId["project-btn"].textContent, dialog_open: byId["project-dialog"].open };
   byId.text.value = "again"; byId.compose.onsubmit({ preventDefault() {} }); await tick();
   out.second = calls.filter((c) => /chat\/turn$/.test(c.url))[1].body;
-  fire(sources[sources.length - 1], "done", {}); await tick();
+  await fire(sources[sources.length - 1], "done", {}); await tick();
   // A file picked from a document folder names its root to the server.
   byId["docs-btn"].onclick(); await tick();
   const cb = byId["docs-list"].children[0].children[0]; cb.checked = true; cb.onchange();

@@ -29,7 +29,7 @@ use serde_json::Value;
 
 use super::{GrantedError, Refusal};
 use crate::api::methods::{ResolveRequest, ResolveResponse, method};
-use crate::api::{SecretKey, SecretValue};
+use crate::api::{SecretKey, SecretValue, SiteOrigin};
 
 /// The largest answer frame read: trusty-common's `uds::MAX_FRAME_BYTES`.
 ///
@@ -42,16 +42,18 @@ const REQUEST_ID: u64 = 1;
 const DIR_MODE: u32 = 0o700;
 const SOCKET_MODE: u32 = 0o600;
 
-/// One `secrets.resolve` of `key` under `token` on `socket`, within `wait`.
+/// One `secrets.resolve` of `key` under `token` on `socket`, within `wait`,
+/// naming `destination` when given (#14196).
 pub(crate) fn resolve(
     socket: &Path,
     token: &str,
     key: &SecretKey,
+    destination: Option<&SiteOrigin>,
     wait: Duration,
 ) -> Result<SecretValue, GrantedError> {
     let deadline = Instant::now() + wait;
     verify_socket(socket)?;
-    let frame = request_frame(token, key)?;
+    let frame = request_frame(token, key, destination)?;
     let mut stream = UnixStream::connect(socket).map_err(|source| GrantedError::Unavailable {
         path: socket.to_path_buf(),
         source,
@@ -122,12 +124,18 @@ struct Request {
 }
 
 /// The request as one newline-terminated frame, built by serde.
-fn request_frame(token: &str, key: &SecretKey) -> Result<Vec<u8>, GrantedError> {
+fn request_frame(
+    token: &str,
+    key: &SecretKey,
+    destination: Option<&SiteOrigin>,
+) -> Result<Vec<u8>, GrantedError> {
+    let mut params = ResolveRequest::new(token, key.clone());
+    params.destination = destination.cloned();
     let request = Request {
         jsonrpc: "2.0",
         id: REQUEST_ID,
         method: method::RESOLVE,
-        params: ResolveRequest::new(token, key.clone()),
+        params,
     };
     let mut frame = serde_json::to_vec(&request)
         .map_err(|_| GrantedError::Transport(io::Error::other("the request did not encode")))?;

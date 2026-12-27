@@ -6,6 +6,33 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [0.44.1] — 2026-12-24
+
+### Fixed
+
+- A map-reduce review no longer counts a file as reviewed when its reply was cut off at the output cap, did not parse, or carried no usable verdict. When other files were reviewed, the review is `degraded`, `error` names every such file, the coverage notice names them up to about 8,000 characters, and an APPROVE is capped at APPROVE*. When no file was reviewed the verdict is UNKNOWN, there is no coverage notice, `error` names the files, and no synthesis call is made. Tokens and cost still count those replies, and findings that could be read are kept (refs [#14133](https://github.com/bobmatnyc/trusty-tools/issues/14133))
+- A map-reduce review that leaves changed code past the call limit (40) or the character limit (1,000,000) is now `degraded` too, also when only part of one large file is past it, and an APPROVE is capped at APPROVE*. The coverage notice and the new optional result field `over_limit_files` (omitted when empty) name those files, apart from the files whose review failed; the MCP envelope gives them as `degraded_reason`. When a limit is the only gap, `error` stays unset, so `run` exits 0. Deleted files, pure renames and binary files are not a gap. The limits are unchanged (refs [#14133](https://github.com/bobmatnyc/trusty-tools/issues/14133))
+- The webhook drain no longer retries every review that sets `error`. It accepts a review that was posted, and a dry run that reached a verdict. It still retries, at most 5 attempts in all, when the verdict is UNKNOWN and `error` is set, or when a review that was meant to be posted was not. A failed post is now added to `error` instead of being hidden behind an earlier reason (refs [#14133](https://github.com/bobmatnyc/trusty-tools/issues/14133))
+
+## [0.44.0] — 2026-12-23
+
+### Breaking
+
+- A model with no price entry now reports `cost_estimate_usd: null` and `cost_unpriced: true` instead of `0.0`, for Bedrock, OpenRouter and Fireworks. `ReviewResult::cost_estimate_usd`, `LlmResponse::cost_usd`, `TokenUsage::cost_usd`, `estimate_bedrock_cost_usd` and both providers' `estimate_cost_usd` change from `f64` to `Option<f64>`, and `format_review_footer` takes `Option<f64>`. The footer, text output and `compare` table say `unpriced` instead of `$0`. A Converse, OpenRouter or Fireworks reply with no usage block, cache tokens on a model with no cache rate, or a cache write at a non-default TTL is also unpriced. ([#13849](https://github.com/bobmatnyc/trusty-tools/issues/13849))
+- The review's cost and token counts cover the single-pass reviewer reply or, in a map-reduce review, every per-file reply plus the synthesis reply. A reply that cannot be parsed still counts. If any counted reply is unpriced, the review is unpriced. Verifier calls and calls that end in an error are not counted, so an unpriced verifier model does not set `cost_unpriced`. A review with no successful reviewer call reports `0.0`. ([#13849](https://github.com/bobmatnyc/trusty-tools/issues/13849))
+- Two public config fields are renamed and change type. `RoleModels::reviewer_max_tokens_configured: Option<u32>` is now `RoleModels::reviewer_output_caps: ReviewerOutputCaps`. `MapContext::reviewer_max_tokens: Option<u32>` is now `MapContext::reviewer_caps: &ReviewerOutputCaps`. The old value is in `ReviewerOutputCaps::configured`. ([#13849](https://github.com/bobmatnyc/trusty-tools/issues/13849))
+- Public structs gain fields, so code that builds them with a full struct literal must set the new fields. `RoleModels`: `reviewer_reasoning`. `RoleConfigOverride`: `max_tokens_by_model`, `reasoning_by_model`. `MapContext` and `LlmRequest`: `reasoning`. `LlmResponse` and `TokenUsage`: `cache_read_input_tokens`, `cache_write_input_tokens`. `ReviewResult`: `cache_read_input_tokens`, `cache_write_input_tokens`, `cost_unpriced`. ([#13849](https://github.com/bobmatnyc/trusty-tools/issues/13849))
+
+### Added
+
+- Bedrock prices `amazon.ergo-1.0` (geo `us.` and `global.` profiles) and reads Converse cache-read and cache-write token counts. They are reported as `cache_read_input_tokens` and `cache_write_input_tokens` (omitted when 0) and priced at each model's cache rates, from the AWS us-east-1 offer files. ([#13849](https://github.com/bobmatnyc/trusty-tools/issues/13849))
+- The reviewer output cap can be set per model id in `[models.reviewer.max_tokens_by_model]`. An entry for the reviewer model wins over `[models.reviewer].max_tokens` and reaches the single-pass and map-reduce per-file calls; it also raises the map-reduce synthesis call to `max(512, cap)` and the `report` synthesis ceiling to `max(16384, cap)`. A model with no entry keeps its current requests (refs [#13849](https://github.com/bobmatnyc/trusty-tools/issues/13849))
+- A Bedrock reviewer model can be given a reasoning setting in `[models.reviewer.reasoning_by_model."<model id>"]`: `budget_tokens = N` for Claude Sonnet 4.5, Haiku 4.5 and Sonnet 4.6, or `effort = "low" | "medium" | "high"` for the Claude 5.5 models, Opus 4.8 and Sonnet 4.6. The setting reaches the single-pass, map-reduce per-file and map-reduce synthesis calls; while it is on, the request omits `temperature` and sends `toolChoice = auto`. A setting the model cannot take (Amazon Ergo, Nova, Claude 3.x, a non-Bedrock provider, a malformed entry, or a budget outside 1024 to below `max_tokens`) fails the review with an error naming the model. A model with no entry sends the same request as before (refs [#13849](https://github.com/bobmatnyc/trusty-tools/issues/13849))
+
+### Documentation
+
+- Known limit for large reviews: in a map-reduce review, a file whose model reply is cut off or cannot be parsed is counted as reviewed. The review is not marked partial, and the final verdict can still be `APPROVE`. The log has a warning, `chunk review not parsed`, that names the file. Earlier releases have the same limit. ([#13849](https://github.com/bobmatnyc/trusty-tools/issues/13849))
+
 ## [0.43.0] — 2026-12-19
 
 ### Fixed

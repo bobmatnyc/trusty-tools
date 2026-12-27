@@ -393,7 +393,7 @@ fn divert_row_names_the_model_source() {
 /// Why (#6972 closure condition 1, end to end): the render writes the record,
 /// the diversion reads it, and the row that lands in the ledger is priced at
 /// Opus rather than the config chain's Sonnet. This is the whole issue in one
-/// assertion — 99,000 tokens at $15/Mtok is $1.485, less the worker's $0.02.
+/// assertion — 99,000 tokens at $5/Mtok is $0.495, less the worker's $0.02.
 /// Test: itself.
 #[test]
 fn a_recorded_opus_session_prices_its_diversion_at_opus() {
@@ -402,15 +402,72 @@ fn a_recorded_opus_session_prices_its_diversion_at_opus() {
 
     let parent = resolve_session_price(dir.path(), "sess-a").expect("opus must price");
     assert_eq!(parent.id, "claude-opus-4-5");
-    assert_eq!(parent.input_per_million, 15.0);
+    assert_eq!(parent.input_per_million, 5.0);
     assert_eq!(parent.source, MODEL_SOURCE_STATUSLINE);
 
     record_divert(dir.path(), "sess-a", 400_000, 4_000, 0.02);
     let total = fold_session(&savings_log_in(dir.path()), "sess-a");
     assert_eq!(total.rows, 1);
     assert!(
-        (total.cost_saved_usd - 1.465).abs() < 1e-9,
+        (total.cost_saved_usd - 0.475).abs() < 1e-9,
         "the row must be priced at Opus, not the config chain: {}",
         total.cost_saved_usd
+    );
+}
+
+/// Why (#13818): a Claude version outside the price table took its family's old
+/// price, and the ledger stored it as a measured saving. Haiku 5.5 has two
+/// prices by prompt size, which a savings row does not know, so it writes none.
+/// What: both producers that share `resolve_session_price` leave no ledger.
+/// Test: itself.
+#[test]
+fn a_session_without_one_certain_price_writes_no_row() {
+    for model in ["claude-opus-5-7", "claude-haiku-5-5"] {
+        let dir = tempfile::tempdir().expect("temp dir");
+        crate::core::session_model::record_session_model(dir.path(), "sess-a", model);
+
+        assert_eq!(resolve_session_price(dir.path(), "sess-a"), None, "{model}");
+        record_divert(dir.path(), "sess-a", 400_000, 4_000, 0.0);
+        crate::core::savings_compress::record_compress(
+            dir.path(),
+            "sess-a",
+            "cargo",
+            400_000,
+            4_000,
+            "native_fallback",
+        );
+        assert!(!savings_log_in(dir.path()).exists(), "{model} wrote a row");
+    }
+}
+
+/// Why (#13629): a model the table does not know must never price at zero, and
+/// the caller that reports the refusal has to name the model.
+/// Test: itself.
+#[test]
+fn an_unpriced_model_is_an_error_naming_the_model() {
+    for model in ["acme-unpriced-1", "claude-opus-5-7", "claude-haiku-5-5"] {
+        let err = price_model(model.to_string(), MODEL_SOURCE_STATUSLINE)
+            .expect_err("a model without one price is refused");
+        let text = err.to_string();
+        assert!(text.contains(model), "{text}");
+        assert!(text.contains(MODEL_SOURCE_STATUSLINE), "{text}");
+    }
+}
+
+/// Why (#13629): `tm savings record read` refuses an unreadable model record;
+/// the divert and compress producers must keep treating it as absent.
+/// What: a directory in the record's place resolves as an empty root does.
+/// Test: itself.
+#[test]
+fn an_unreadable_model_record_counts_as_absent_for_a_diversion() {
+    let empty = tempfile::tempdir().expect("temp dir");
+    let broken = tempfile::tempdir().expect("temp dir");
+    let record = crate::core::session_model::session_model_path_in(broken.path(), "sess-a")
+        .expect("a safe id");
+    std::fs::create_dir_all(&record).expect("mkdir");
+    assert!(try_read_session_model(broken.path(), "sess-a").is_err());
+    assert_eq!(
+        resolve_session_price(broken.path(), "sess-a"),
+        resolve_session_price(empty.path(), "sess-a")
     );
 }

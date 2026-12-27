@@ -12,7 +12,7 @@ spec_refs: []
 `report/section_instructions.rs`, `report/investigate/{select,deps}.rs`);
 `trusty-git-analytics` (tga) — agentic-commit detection and authorship/bus-factor
 data consumed by the new dimensions.
-**Owner:** Bob Matsuoka
+**Owner:** owner
 **Last-updated:** 2026-08-21
 **DOC-N claim:** `DOC-71`, scan-before-claim per DOC-38 §4.1. `docs/specs/README.md`'s
 catalog note names DOC-71 as the next free number after DOC-70; `scripts/check_doc_numbers.sh`

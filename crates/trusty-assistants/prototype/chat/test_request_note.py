@@ -27,6 +27,9 @@ import thread_names  # noqa: E402
 from test_requests import ANSWER, REQ, STORED, LiveCase, fence  # noqa: E402
 
 NOTE = owner_requests.FORMAT_NOTE
+SHORTCUT = owner_requests.SHORTCUT_NOTE  # #14459
+# #12850: one sent question, shared with the ask engine's Rust tests (src/ask/tests/live_state_tests.rs).
+WINDOW_ASK = json.loads((Path(__file__).resolve().parent / "fixtures" / "window_ask.json").read_text(encoding="utf-8"))
 MARK = "Owner requests, not part of the question"  # survives JSON escaping, unlike the note's newlines
 
 
@@ -69,11 +72,18 @@ class NoteSendTests(LiveCase):
 
     def test_an_owner_turn_and_an_answer_turn_both_carry_the_note(self) -> None:
         tid, turn_id = self.asked(fence(REQ))
-        self.assertEqual(self.sent(), ["plan the fixture review" + NOTE + thread_names.NAME_REQUEST])
+        self.assertEqual(self.sent(), ["plan the fixture review" + SHORTCUT + NOTE + thread_names.NAME_REQUEST])
         status, d = self.answer(tid, turn_id)
         self.assertEqual(status, 200, d)
         self.stream(self.aid, d["turn_id"])
-        self.assertEqual(self.sent()[-1], ANSWER + NOTE + thread_names.NAME_REQUEST)
+        self.assertEqual(self.sent()[-1], ANSWER + SHORTCUT + NOTE + thread_names.NAME_REQUEST)
+
+    def test_the_sent_question_is_the_one_the_ask_engine_is_tested_with(self) -> None:
+        # #12850: the engine takes this added text off before it decides on a task read. A change here also needs
+        # the fixture and the Rust copies in src/ask/owner_turns.rs, or web task questions lose the read.
+        self.say("Noted.")
+        self.stream(self.aid, self.turn(self.aid, WINDOW_ASK["typed"])["turn_id"])
+        self.assertEqual(self.sent(), [WINDOW_ASK["sent"]])
 
     def test_the_note_is_never_stored_or_shown(self) -> None:
         self.say("Noted.")
@@ -97,7 +107,7 @@ class NoteSendTests(LiveCase):
     def test_one_reply_yields_both_the_thread_name_and_the_request(self) -> None:
         tid, turn_id = self.asked(fence(REQ) + "\n\nthread-name: Fixture review")
         asked = self.sent()[0]  # the note first, the naming request last: the name line ends the reply
-        self.assertEqual(asked, "plan the fixture review" + NOTE + thread_names.NAME_REQUEST)
+        self.assertEqual(asked, "plan the fixture review" + SHORTCUT + NOTE + thread_names.NAME_REQUEST)
         self.assertLess(asked.index(MARK), asked.index("Thread naming, not part of the question"))
         self.assertEqual(self.listed()[tid]["name"], "Fixture review")
         self.assertEqual(self.turn_of(tid, turn_id)["request"], STORED)

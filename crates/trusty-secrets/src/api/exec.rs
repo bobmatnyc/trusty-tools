@@ -19,7 +19,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-use crate::api::{SecretKey, SecretValue, VaultName};
+use crate::api::{SecretKey, SecretValue, SiteOrigin, VaultName};
 
 /// The variable that names the inherited fd carrying the grant token.
 ///
@@ -44,6 +44,13 @@ pub struct ExecGrantRequest {
     /// Remove the grant on its first successful resolve.
     #[serde(default)]
     pub one_shot: bool,
+    /// The one site the values are for (#14196). The server refuses the
+    /// grant unless the account's `secrets.header_sites` lists it for every
+    /// key, and the grant then opens only for a resolve naming the same
+    /// site. Absent (and not written) for any other use.
+    // A server older than this field refuses the request: `invalid_params`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub destination: Option<SiteOrigin>,
 }
 
 impl ExecGrantRequest {
@@ -54,7 +61,14 @@ impl ExecGrantRequest {
             keys: keys.into_iter().collect(),
             ttl_secs,
             one_shot: false,
+            destination: None,
         }
+    }
+
+    /// The same request, for values that go to `origin` only (#14196).
+    pub fn for_destination(mut self, origin: SiteOrigin) -> Self {
+        self.destination = Some(origin);
+        self
     }
 
     /// The same request, removed after its first successful resolve.
@@ -96,6 +110,10 @@ pub struct ResolveRequest {
     pub token: String,
     /// The key to read.
     pub key: SecretKey,
+    /// The site the value is for (#14196): it must equal the grant's own
+    /// destination, absent included, and still be listed for the key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub destination: Option<SiteOrigin>,
 }
 
 impl ResolveRequest {
@@ -104,7 +122,14 @@ impl ResolveRequest {
         Self {
             token: token.into(),
             key,
+            destination: None,
         }
+    }
+
+    /// The same request, for a value that goes to `origin` (#14196).
+    pub fn for_destination(mut self, origin: SiteOrigin) -> Self {
+        self.destination = Some(origin);
+        self
     }
 }
 
@@ -113,6 +138,7 @@ impl fmt::Debug for ResolveRequest {
         f.debug_struct("ResolveRequest")
             .field("token", &"<redacted>")
             .field("key", &self.key)
+            .field("destination", &self.destination)
             .finish()
     }
 }

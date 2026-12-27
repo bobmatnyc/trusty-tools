@@ -271,6 +271,48 @@ fn runner_install_agent_writes_only_its_plist() {
     );
 }
 
+/// #13389: `ta runner install-agent` keeps a variable added to its file, names
+/// it without its value, and refuses a file it cannot parse.
+#[test]
+fn runner_install_agent_keeps_added_variables() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let env = Env::with_instances(&[]);
+    let bins = tempfile::tempdir().expect("bins");
+    let ta = bins.path().join("ta");
+    std::fs::write(&ta, "#!/bin/sh\n").expect("stub");
+    std::fs::set_permissions(&ta, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    let install = || {
+        env.ta()
+            .args(["runner", "install-agent"])
+            .env("PATH", bins.path())
+            .output()
+            .expect("install-agent")
+    };
+    let agents = env.home.path().join("Library/LaunchAgents");
+    let plist = agents.join("com.trusty.assistants.runner.plist");
+    std::fs::create_dir_all(&agents).expect("mkdir");
+    let extra = "<key>EXTRA</key><string>hunter2</string>";
+    let old = format!(
+        "<plist version=\"1.0\"><dict><key>EnvironmentVariables</key><dict>{extra}</dict></dict></plist>"
+    );
+    std::fs::write(&plist, old).expect("plist");
+    let out = install();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{out:?}");
+    let body = std::fs::read_to_string(&plist).expect("read");
+    assert!(body.contains(extra), "{body}");
+    assert!(body.contains("<string>runner</string>"), "{body}");
+    assert!(stdout.contains("existing file: EXTRA\n"), "{stdout}");
+    assert!(!stdout.contains("hunter2"), "{stdout}");
+
+    std::fs::write(&plist, "not a plist").expect("plist");
+    assert!(!install().status.success());
+    assert_eq!(
+        std::fs::read_to_string(&plist).expect("read"),
+        "not a plist"
+    );
+}
+
 /// #12951 fix round, items 3 and 4: a Runner that cannot start leaves its
 /// reason in the existing instance logs, since launchd discards stderr, and
 /// a KeepAlive restart loop adds no line while nothing changes.

@@ -56,7 +56,11 @@ pub mod identity;
 pub mod intent;
 // #12453: the user-confirmed stop and the goals/commitments agenda.
 pub mod lifecycle;
+// #14391: `ta okg import-mail`, the owner's sent mail into one OKG.
+mod okg_import;
 mod okg_ingest_cli;
+// #14392: `ta okg types|list|suggest|search|neighbours|show`, read-only.
+mod okg_read;
 // #10746 S11: the agent-side KB glue over trusty-okf, moved from the deleted
 // trusty-kb crate (SPEC-OKF-01 §2.7.2).
 pub mod kb;
@@ -89,6 +93,8 @@ pub mod runner;
 // #11632: the project registry the knowledge pipeline reads its sources from.
 pub mod registry;
 pub mod rpc;
+// #14063: `ta settings`, the configuration routes the console serves.
+pub mod settings;
 // #13437: native task lists, their store, `ta tasks` and the `task_lists` ask tool.
 pub mod tasks;
 // #13436: native work and personal contact tables, their tiers and `ta contacts`.

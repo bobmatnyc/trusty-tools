@@ -1050,3 +1050,24 @@ fn force_utf8_client_env_is_a_no_op_under_a_utf8_locale() {
          declare UTF-8 (#6529)"
     );
 }
+
+/// tmux expands formats in a start directory and takes a `;` at its end as a
+/// command separator, so the folder tm judged is sent in the form that tmux
+/// reads back unchanged.
+#[test]
+fn bare_shape_checked_start_directory_is_literal_for_tmux() {
+    for (dir, sent) in [
+        ("/p/plain", "/p/plain"),
+        ("/p/x#{l:y}", "/p/x##{l:y}"),
+        ("/p/x##{l:y}/C#", "/p/x####{l:y}/C##"),
+        ("/p/#[a/#S", "/p/#[a/##S"),
+        ("/p/data;", r"/p/data\;"),
+        (r"/p/data\;", r"/p/data\\;"),
+    ] {
+        let cmds = managed_session_command_sequence("s", Some(dir), 1_000, true, false, true);
+        let Some(TmuxCommand::NewSession { workdir, .. }) = cmds.last() else {
+            panic!("the sequence must end with NewSession");
+        };
+        assert_eq!(workdir.as_deref(), Some(sent));
+    }
+}

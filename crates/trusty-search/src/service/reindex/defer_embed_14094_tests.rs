@@ -159,3 +159,67 @@ async fn a_resume_never_settles_vectors_that_were_not_saved() {
     let settled = resume_semantic(&handle, false).await.expect("resume");
     assert_eq!(settled.action, ResumeAction::Settled, "{settled:?}");
 }
+
+/// `embed_unsaved` stays set until the live snapshot holds the vectors.
+///
+/// What: the shrink guard (#1717) refuses the first pass's save, because the
+/// sidecar claims 4,000 vectors on disk. The second pass saves to staging. The
+/// third writes the live snapshot, and only that one clears the flag.
+/// Fails when a refused save clears the flag: the store answers `Ok(false)`,
+/// not an error (#14269).
+/// Test: this IS the test.
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::parallel]
+async fn only_a_live_save_clears_the_unsaved_flag() {
+    if !isolate(
+        "service::reindex::defer_embed::tests_10294::refused_save_14094::\
+         only_a_live_save_clears_the_unsaved_flag",
+    ) {
+        return;
+    }
+    let id = "unsaved-flag-14094";
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let embedder = Arc::new(ParkingEmbedder {
+        park_at: usize::MAX,
+        park: Mutex::new(None),
+        calls: AtomicUsize::new(0),
+        answered: Arc::default(),
+    });
+    let store: Arc<dyn VectorStore> = Arc::new(UsearchStore::new(DIM).expect("usearch"));
+    let handle = handle_with(id, tmp.path(), embedder, Arc::clone(&store), N).await;
+    let path = StorageLayout::default()
+        .file(id, tmp.path(), HNSW_FILE)
+        .expect("hnsw path");
+    let sidecar = path.with_extension("keys.json");
+    let keys: std::collections::HashMap<String, u64> =
+        (0..4_000).map(|n| (format!("k{n}"), n)).collect();
+    let map = serde_json::json!({ "id_to_key": keys, "next_key": 4_000, "dim": DIM });
+    std::fs::create_dir_all(sidecar.parent().expect("parent")).expect("mkdir");
+    std::fs::write(&sidecar, map.to_string()).expect("sidecar");
+    let pass = || run_embed_catch_up(Arc::clone(&handle), Arc::new(ReindexProgress::new()));
+
+    pass().await;
+    assert_eq!(store.len().await.expect("len"), N, "premise: all in memory");
+    assert!(!path.exists(), "premise: the guard refused the save");
+    assert!(
+        handle.indexer.read().await.embed_unsaved(),
+        "a refused save cleared embed_unsaved over vectors held only in memory"
+    );
+
+    std::fs::remove_file(&sidecar).expect("lift the refusal");
+    handle.indexer.read().await.begin_reindex_staging();
+    pass().await;
+    assert!(!path.exists(), "premise: the save went to staging");
+    assert!(
+        handle.indexer.read().await.embed_unsaved(),
+        "a staging save cleared embed_unsaved"
+    );
+
+    handle.indexer.read().await.end_reindex_staging();
+    pass().await;
+    assert!(path.is_file(), "premise: the live snapshot was written");
+    assert!(
+        !handle.indexer.read().await.embed_unsaved(),
+        "a live save must clear embed_unsaved"
+    );
+}

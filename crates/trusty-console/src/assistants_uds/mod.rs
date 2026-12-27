@@ -13,19 +13,34 @@
 //!   [`AskReply`], [`PROTOCOL_VERSION`], [`FilesSession`], [`socket_path_in`]);
 //! - `ask` and `ask_route`, the #11748 ask client and
 //!   `POST /api/console/assistants/{id}/ask`, with the guards on every route;
+//!   `ask_progress`, its opt-in live step stream (#14098);
 //! - `turns`, the tolerant tail read of `<home>/stores/ask-turns.jsonl`;
 //! - `scheduled`, the finished plan turns in `<home>/stores/threads/` (#13112);
 //! - `handoffs`, the tolerant fold of `<home>/stores/handoffs.jsonl` (#12453);
 //! - `plans` and `plans_cli`, the plan routes that run `ta plan` (#12865);
+//! - `config_routes`, the project, index, skill, sign-in and profile routes
+//!   that run `ta settings` (#14063);
+//! - `project_routes`, the owner-made project list routes that run
+//!   `ta settings projects` (#14069);
 //! - `routes`, the two `GET /api/console/assistants…` handlers.
 //!
 //! Test: `tests.rs` (rules and contract) and `tests/assistants_routes.rs`
 //! (the routes through the real router).
 
 pub mod ask;
+// #14330: the ask route's body checks, split out for the SLOC cap.
+mod ask_body;
+// #14098: the opt-in live step stream of the ask route.
+pub mod ask_progress;
 pub mod ask_route;
+// #12800: the routine checks and their failures, from the plan store.
+pub(crate) mod check_runs;
+// #14063: the configuration routes the native app calls, run through `ta settings`.
+pub mod config_routes;
 // #12453: `GET /api/console/assistants/{id}/handoffs`.
 pub mod handoffs;
+// #14392: the read routes over one assistant's knowledge tree, run through `ta okg`.
+pub mod okg_routes;
 // #13070: the owner login and owner token file, from config.yaml.
 pub mod owner_config;
 // #12453: which asks the console forwards as the owner's.
@@ -33,19 +48,29 @@ pub mod owner_origin;
 // #12865: the plan routes, run through `ta plan`.
 pub mod plans;
 pub mod plans_cli;
+// #14069: the owner-made project routes, mounted by `config_routes::router`.
+pub mod project_routes;
 pub mod routes;
 // #13112: finished `ta plan` runs, read from their thread files.
 pub mod scheduled;
 // #13414: the startup report on the ask-socket directory.
 pub(crate) mod socket_dir_report;
 pub mod turns;
-// #13133: the same-origin guard and the plan-write owner guard.
+// #13133, #14320: the same-origin guard and the owner guards.
 pub(crate) mod write_guard;
 
+#[cfg(all(test, unix))]
+mod ask_progress_tests;
 #[cfg(test)]
 mod ask_tests;
+// #14320: the owner rule on every configuration and history route.
+#[cfg(all(test, unix))]
+mod config_access_tests;
 #[cfg(all(test, unix))]
 mod gate_tests;
+// #14392: what the okg read routes leave in the log.
+#[cfg(all(test, unix))]
+mod okg_log_tests;
 #[cfg(all(test, unix))]
 mod owner_origin_tests;
 #[cfg(all(test, unix))]
@@ -107,6 +132,22 @@ pub const FILES_PROTOCOL_VERSION: u32 = 4;
 /// `ask_tests::an_owner_request_is_sent_at_protocol_5`.
 pub const OWNER_PROTOCOL_VERSION: u32 = 5;
 
+/// The version a request naming files is sent at
+/// (`ask/daemon/mod.rs` `ATTACHMENTS_PROTOCOL_VERSION`, #14330). A daemon
+/// without them refuses it instead of answering as if there were no files.
+/// Test: `tests::the_attachment_contract_matches_the_source`.
+pub const ATTACHMENTS_PROTOCOL_VERSION: u32 = 7;
+
+/// [`ATTACHMENTS_PROTOCOL_VERSION`] with files, else no floor.
+/// Test: `ask_forwards_attachments_at_protocol_7` (`tests/assistants_ask.rs`).
+pub fn attachments_protocol(attachments: &[String]) -> u32 {
+    if attachments.is_empty() {
+        MIN_PROTOCOL_VERSION
+    } else {
+        ATTACHMENTS_PROTOCOL_VERSION
+    }
+}
+
 /// The version the console sends a request at: [`FILES_PROTOCOL_VERSION`]
 /// with a files session, else [`request_protocol`] of no kind.
 /// Test: `tests::a_files_session_goes_at_version_4_and_a_bad_one_is_refused`.
@@ -166,7 +207,8 @@ impl From<FilesSession> for String {
 }
 
 /// Which model an ask runs on (`ask/config.rs` `AskKind`, #12453). The
-/// console sets only `digest` (#13525), when the page asks for one.
+/// console sets only `digest` (#13525) and `shortcut_result` (#14459), when
+/// its caller asks for one.
 /// Test: `tests::the_wire_structs_match_the_source`, `tests::the_wire_shapes_are_pinned`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -179,6 +221,10 @@ pub enum AskKind {
     /// #13525: a thread digest; the engine offers it no send, draft-creating
     /// or handoff tool.
     Digest,
+    /// #14459: a shortcut's result; the engine reads only and counts no owner
+    /// turn.
+    #[serde(rename = "shortcut_result")]
+    ShortcutResult,
 }
 
 /// The entry point an ask names (`ask/owner_turns.rs` `AskOrigin`, #12453).
@@ -249,6 +295,11 @@ pub fn daemon_hint(id: &InstanceId) -> String {
     )
 }
 
+/// The instance the console never dials: only the Architect relay reaches it
+/// (`assistants/instance.rs` `RELAY_ONLY_ID`, #14124).
+/// Test: `tests::the_mirrored_constants_match_the_source`.
+pub const RELAY_ONLY_ID: &str = "architect";
+
 /// The file whose existence means an instance is stopped
 /// (`trusty-assistants/src/lifecycle/mod.rs` `STOPPED_FILE`, #12453).
 /// Test: `tests::the_mirrored_constants_match_the_source`.
@@ -313,6 +364,9 @@ pub struct AskRequest {
     /// Test: `tests::the_wire_shapes_are_pinned`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client_surface: Option<String>,
+    /// Reply digests and helpfulness only. Never an owner decision.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reply_feedback: Vec<(String, bool)>,
     /// #12453: the origin, set only by `owner_origin::ask_origin`: `chat` for
     /// every ask (#13140), the owner's included (#12975). `None` (a caller
     /// of `ask_socket`) is omitted from the wire.
@@ -326,6 +380,20 @@ pub struct AskRequest {
     /// `ask_tests::an_owner_request_is_sent_at_protocol_5`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner_channel: Option<bool>,
+    /// #14098: `Some(true)` only when the caller sent `X-TA-Progress: 1`;
+    /// the daemon then sends its step lines before the reply line. `None`
+    /// is omitted from the wire, so every other ask keeps its bytes.
+    /// Test: `tests::the_wire_shapes_are_pinned`,
+    /// `ask_progress_tests::the_exchange_hands_step_lines_to_the_sink_then_reads_the_reply`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress: Option<bool>,
+    /// #14330: the message's files, as upload names in the uploads directory
+    /// of `files_session`, already checked by the route. Empty is omitted
+    /// from the wire, so every other ask keeps its bytes.
+    /// Test: `tests::the_attachment_contract_matches_the_source`,
+    /// `tests::a_request_without_a_usage_log_keeps_the_old_wire_shape`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<String>,
 }
 
 /// The daemon's one reply on a connection.
@@ -410,6 +478,9 @@ pub enum ReplyErrorKind {
     ProtocolMismatch,
     /// The request was not a valid [`AskRequest`].
     BadRequest,
+    /// #14330: an attached file was refused; the message is fixed text naming
+    /// the file, and the route returns it.
+    Attachment,
     /// The ask itself failed.
     Ask,
 }

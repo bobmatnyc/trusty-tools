@@ -52,8 +52,10 @@ _ROUTES = [
     ("GET", rf"/api/assistants/({_SEG})/threads/{_SEG}", "/api/assistants/{a}/threads/{thread}", "read"),
     ("GET", rf"/api/assistants/({_SEG})/chat/stream/{_SEG}", "/api/assistants/{a}/chat/stream/{stream}", "read"),
     ("POST", rf"/api/assistants/({_SEG})/threads", "/api/assistants/{a}/threads", "thread_write"),
-    ("POST", rf"/api/assistants/({_SEG})/threads/thr_[0-9a-f]{{16}}/(name|project|delete)",
+    ("POST", rf"/api/assistants/({_SEG})/threads/thr_[0-9a-f]{{16}}/(name|project|delete|feedback)",
      "/api/assistants/{a}/threads/{thread}/{op}", "thread_write"),
+    ("POST", rf"/api/assistants/({_SEG})/threads/thr_[0-9a-f]{{16}}/turns/turn_[0-9a-f]{{16}}/request/(answer|dismiss|claim|release|resend)",
+     "/api/assistants/{a}/threads/{thread}/turns/{turn}/request/{op}", "thread_write"),  # #14331
     ("POST", rf"/api/assistants/({_SEG})/chat/turn", "/api/assistants/{a}/chat/turn", "turn"),
     ("POST", rf"/api/assistants/({_SEG})/chat/cancel/turn_[0-9a-f]{{16}}",
      "/api/assistants/{a}/chat/cancel/{turn}", "cancel"),

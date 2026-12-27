@@ -19,6 +19,7 @@
 use chrono::{Duration, Utc};
 use tracing::{debug, info, warn};
 
+use super::decommission_reap::removes_nothing;
 use super::driver::ManagedTmuxDriver;
 use super::git_ceiling::{git_ceiling, with_git_ceiling};
 use super::manager::{ManagedError, SessionManager};
@@ -44,6 +45,9 @@ pub use types::{PruneAction, PruneFilter, PruneOutcome, PrunedSession};
 // #8782: the orphan-scan half, split out so this file stays under the cap.
 #[path = "prune_orphan_scan.rs"]
 mod orphan_scan;
+// #13927: the ephemeral sweep's in-flight `tcode-micro` exception.
+#[path = "prune_micro.rs"]
+mod micro;
 use super::prune_progress::{PruneCancel, log_cancelled};
 use super::worktree_open_pr_budget::log_pr_lookup_counts;
 use super::worktree_open_pr_gate::{log_open_pr_summary, open_pr_skip_blocking};
@@ -52,6 +56,7 @@ pub use orphan_scan::OrphanSweepOutcome;
 use orphan_scan::SweepClassification;
 pub(crate) use orphan_scan::{OrphanCandidates, find_orphaned_worktrees_in};
 
+// #13775: a `tcode-micro` record is ephemeral, so this reap covers it.
 /// Maximum age an EPHEMERAL session may reach before the auto-reaper tears it
 /// down — default 24 hours (#1508).
 ///
@@ -60,9 +65,10 @@ pub(crate) use orphan_scan::{OrphanCandidates, find_orphaned_worktrees_in};
 /// these would accumulate exactly like the 239 legacy records this feature exists
 /// to prevent. 24h is long enough that no legitimate short-lived test session is
 /// ever caught, yet short enough that leaks are reclaimed within a day. ONLY
-/// `ephemeral == true` records are ever in scope — real sessions default `false`
-/// and are unreachable by this path, so the threshold can be aggressive without
-/// risking real work.
+/// `ephemeral == true` records are ever in scope: test sessions, and every
+/// `tcode-micro` run, a one-shot session whose record is always ephemeral
+/// (#13775). Other real sessions default `false` and are unreachable by this
+/// path; a workspace holding unsaved work is still kept.
 /// What: a `chrono::Duration` of 24 hours; the reaper decommissions any
 /// `ephemeral` session whose `created_at` is older than `now - MAX_EPHEMERAL_AGE`.
 /// Test: `reap_aged_ephemeral_picks_old_ephemeral_only` drives both the "too
@@ -200,9 +206,11 @@ impl SessionManager {
     /// What: delegates to [`prune_managed`](Self::prune_managed) with
     /// `PruneFilter::Ephemeral` and `include_active = true` — a running
     /// ephemeral session is throwaway by definition, so a panicking test that
-    /// left one Active is still cleaned up. `caller`/`invoker` are `None`: this
-    /// is an operator/daemon-internal bulk sweep occupying no pane.
-    /// Test: `ephemeral_dry_run_selects_exactly_what_the_real_run_does`.
+    /// left one Active is still cleaned up. #13927: an `Active`/`Provisioning`
+    /// micro run whose tmux session lives is skipped. `caller`/`invoker` are
+    /// `None`: this is an operator/daemon-internal bulk sweep occupying no pane.
+    /// Test: `ephemeral_dry_run_selects_exactly_what_the_real_run_does`,
+    /// `the_ephemeral_sweep_spares_an_in_flight_micro_run`.
     pub async fn sweep_all_ephemeral(&self, dry_run: bool) -> Result<PruneOutcome, ManagedError> {
         self.prune_managed(PruneFilter::Ephemeral, dry_run, true, None, None)
             .await
@@ -331,7 +339,8 @@ impl SessionManager {
             if super::architect::skip_protected(&record, "prune") {
                 continue;
             }
-            if ignore_liveness || !is_running(&record, tmux)? {
+            // #13927: the probe decision, with the in-flight micro exception.
+            if !micro::held_back(&record, filter, ignore_liveness, tmux)? {
                 targets.push(record);
             }
         }
@@ -1074,6 +1083,7 @@ impl SessionManager {
             .await
     }
 
+    // #13775: also tears down finished `tcode-micro` runs.
     /// Age-based auto-reap of stale ephemeral sessions (#1508).
     ///
     /// Why: a panicking or abandoned e2e test can leave an ephemeral session behind
@@ -1082,7 +1092,8 @@ impl SessionManager {
     /// each sweep so leaked test sessions are reclaimed within
     /// [`MAX_EPHEMERAL_AGE_HOURS`].
     ///
-    /// SAFETY: only `ephemeral == true` records are EVER in scope — real sessions
+    /// SAFETY: only `ephemeral == true` records are EVER in scope — test
+    /// sessions and every `tcode-micro` run (#13775); other real sessions
     /// default `false` and are unreachable by this path. State is irrelevant
     /// (a stuck Active ephemeral session past the age cutoff is reaped too, since
     /// `decommission` kills the runtime first — #8935: only a runtime proved to
@@ -1091,7 +1102,11 @@ impl SessionManager {
     /// store, selects `ephemeral && created_at < now - max_age`, and decommissions
     /// each (best-effort; a per-session failure is logged and skipped). Returns the
     /// count reaped and logs the tmux names so the sweep is visible in daemon logs.
-    /// Test: `reap_aged_ephemeral_picks_old_ephemeral_only`.
+    /// #13775: a `tcode-micro` record decommission removes nothing for skips
+    /// the dirt and foreign-claim guards; see `decommission_reap`.
+    /// Test: `reap_aged_ephemeral_picks_old_ephemeral_only`,
+    /// `an_on_main_micro_record_is_reaped_beside_an_active_pm_on_a_dirty_checkout`,
+    /// `an_aged_non_micro_ephemeral_record_on_main_keeps_both_guards`.
     pub async fn reap_aged_ephemeral(&self, max_age: Duration) -> Result<usize, ManagedError> {
         let cutoff = Utc::now() - max_age;
         // Reload under a brief write lock (the reload is `&mut`), then snapshot under
@@ -1118,13 +1133,16 @@ impl SessionManager {
             // no discard opt-in here by design: an automatic reaper must never
             // be able to destroy work.
             //
-            // Checked UNCONDITIONALLY, not just for `.worktrees/<leaf>` paths:
-            // `decommission` also `remove_dir_all`s the whole workspace when
-            // `workspace_owned` is true, which an `is_session_worktree` filter
-            // would have excused entirely. No current call site sets that flag,
-            // but it is persisted store data that outlives upgrades — and "no
-            // caller does this today" is not a safety property.
-            if let Some(dirt) = record.workspace_path.as_deref().and_then(inspect_dirt) {
+            // Checked for every record decommission can remove anything from,
+            // not just `.worktrees/<leaf>` paths: `decommission` also
+            // `remove_dir_all`s the whole workspace when `workspace_owned` is
+            // true. That flag is persisted store data that outlives upgrades.
+            //
+            // #13775: a micro record decommission removes nothing for (unowned,
+            // not a session worktree: an on-main run) skips this guard and
+            // the #3764 one inside `decommission_aged_ephemeral`.
+            let guarded = !removes_nothing(&record);
+            if guarded && let Some(dirt) = record.workspace_path.as_deref().and_then(inspect_dirt) {
                 warn!(
                     id = %record.id, path = %dirt.path.display(), reason = %dirt.reason,
                     "auto-reap: workspace holds unsaved work — leaving the session in \
@@ -1132,7 +1150,7 @@ impl SessionManager {
                 );
                 continue;
             }
-            match self.decommission(&record.id, None).await {
+            match self.decommission_aged_ephemeral(&record.id).await {
                 Ok(_) => {
                     reaped += 1;
                     info!(
@@ -1158,6 +1176,11 @@ mod orphan_tests;
 #[cfg(test)]
 #[path = "prune_slot_tests.rs"]
 mod slot_tests;
+
+// #13775: the ephemeral reap tears down a finished `tcode-micro` session.
+#[cfg(test)]
+#[path = "prune_micro_tests.rs"]
+mod micro_tests;
 
 #[cfg(test)]
 #[path = "prune_unresolvable_tests.rs"]

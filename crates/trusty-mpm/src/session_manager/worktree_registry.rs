@@ -45,7 +45,7 @@
 //! fully intact worktrees. Callers decide what a `None` means in their own
 //! direction of safety — [`enumerate_registered_worktrees_in`] treats it as "no
 //! candidates from this anchor" (nothing is proposed for deletion), while
-//! `git_worktree_list_agrees` keeps its long-standing best-effort `true`.
+//! `git_worktree_list_agrees` answers `false`, which keeps the tree.
 //!
 //! Test: `worktree_registry_tests`.
 
@@ -55,18 +55,6 @@ use std::path::{Path, PathBuf};
 use super::git_ceiling::bounded_git_output;
 use super::worktree_safety::git_command;
 use super::worktree_scope::WorktreeScope;
-
-/// The bare-clone checkout trusty-mpm provisions alongside a managed project.
-///
-/// Why: a managed project has at most TWO git checkouts that can own a worktree
-/// registry — the project checkout itself and the `.base` clone
-/// `inproject::create_session_worktree` creates. Naming the segment
-/// once keeps [`enumerate_registered_worktrees_in`] from repeating the literal.
-/// This is NOT a worktree-location guess: it names a CHECKOUT to interrogate,
-/// and git then reports where that checkout's worktrees actually live.
-/// What: `".base"`.
-/// Test: `enumerate_finds_worktree_registered_to_base_clone`.
-pub(crate) const BASE_CLONE_DIRNAME: &str = ".base";
 
 /// One worktree exactly as `git worktree list --porcelain` reports it (#4207).
 ///
@@ -374,25 +362,84 @@ pub(crate) fn parse_worktree_list(stdout: &str) -> Vec<RegisteredWorktree> {
 /// `registry_root_for_non_repo_is_none`.
 pub(crate) fn registry_root_for(anchor: &Path) -> Option<PathBuf> {
     // #8306: bounded; a timeout is `None`, the same "never a guessed path".
+    probe_registry_root(anchor).ok().flatten()
+}
+
+/// [`registry_root_for`], keeping WHY git gave no answer (#14380).
+///
+/// What: `Err` when git's answer was not read: it could not be run, a time
+/// limit stopped it ([`std::io::ErrorKind::TimedOut`]), a signal killed it, or
+/// its output pipe stayed open. `Ok(None)` when git answered that `anchor` has
+/// no usable registry.
+/// Test: `a_timed_out_scan_is_marked_incomplete`,
+/// `worktree_14380_a_git_killed_by_a_signal_reports_scan_incomplete`.
+fn probe_registry_root(anchor: &Path) -> std::io::Result<Option<PathBuf>> {
     let out = bounded_git_output(git_command(
         anchor,
         &["rev-parse", "--path-format=absolute", "--git-common-dir"],
-    ))
-    .ok()?;
+    ))?;
+    if out.status.code().is_none() {
+        // #14380: a signal ended git, so it answered nothing.
+        return Err(std::io::Error::other(format!(
+            "`git rev-parse` ended on {}",
+            out.status
+        )));
+    }
     if !out.status.success() {
-        return None;
+        return Ok(None);
     }
     let raw = String::from_utf8_lossy(&out.stdout);
     let common_dir = PathBuf::from(raw.trim());
     if common_dir.as_os_str().is_empty() {
-        return None;
+        return Ok(None);
     }
     // A non-bare repository's common dir is `<root>/.git`; a bare one IS the root.
     if common_dir.file_name().is_some_and(|n| n == ".git") {
-        common_dir.parent().map(Path::to_path_buf)
+        Ok(common_dir.parent().map(Path::to_path_buf))
     } else {
-        Some(common_dir)
+        Ok(Some(common_dir))
     }
+}
+
+/// Does `dir` have the shape of a git directory while holding no `.git` entry?
+///
+/// Why: tm's git calls refuse to work in such a directory unless the call names
+/// it, and that refusal looks like "no repository". Callers use the shape to
+/// name a repository they mean, or to not read the refusal as an absence.
+/// What: a file-system check only: `HEAD` together with `objects/` and `refs/`,
+/// or with the `commondir` file of a git directory that shares them.
+/// Test: `a_leftover_below_a_bare_clone_is_kept`,
+/// `a_worktree_of_a_bare_clone_and_its_branch_are_removed`.
+pub(crate) fn is_bare_shaped(dir: &Path) -> bool {
+    let present = |name: &str| dir.join(name).symlink_metadata().is_ok();
+    !present(".git")
+        && present("HEAD")
+        && (present("commondir") || (present("objects") && present("refs")))
+}
+
+/// [`git_command`] in a root that [`registry_root_for`] answered.
+///
+/// Why: that root is the shared git directory itself when it is not called
+/// `.git`, and git works there only when the call names it.
+/// What: `--git-dir=.` ahead of `args` for such a root, because git resolves it
+/// after `-C`; the plain command for a checkout. `root` must come from
+/// [`registry_root_for`]: git named it through a worktree's own `.git` entry.
+/// Test: `a_worktree_of_a_bare_clone_and_its_branch_are_removed`.
+pub(crate) fn registry_command(root: &Path, args: &[&str]) -> std::process::Command {
+    if !is_bare_shaped(root) {
+        return git_command(root, args);
+    }
+    let mut cmd = git_command(root, &["--git-dir=."]);
+    cmd.args(args);
+    cmd
+}
+
+/// The output of [`registry_command`], under [`git_stdout`]'s contract.
+///
+/// [`git_stdout`]: super::worktree_safety::git_stdout
+/// Test: `a_worktree_of_a_bare_clone_and_its_branch_are_removed`.
+pub(crate) fn registry_stdout(root: &Path, args: &[&str]) -> Result<String, String> {
+    super::worktree_safety::command_stdout(registry_command(root, args), args)
 }
 
 /// Every worktree git registers for the repository that owns `anchor` (#4207).
@@ -418,12 +465,13 @@ pub(crate) fn list_registered_worktrees(anchor: &Path) -> Option<Vec<RegisteredW
 /// Why: a caller that must fail closed on a wedged git has to tell a timeout
 /// from "not a repository"; the `Option` form erases that.
 /// What: `Err` with [`std::io::ErrorKind::TimedOut`] when git was killed at the
-/// ceiling; any other `Err` for a spawn failure or a non-zero exit.
+/// ceiling; any other `Err` for a spawn failure, an output pipe held open, or a
+/// non-zero exit.
 /// Test: `a_timed_out_worktree_list_disagrees`.
 pub(crate) fn probe_registered_worktrees(
     anchor: &Path,
 ) -> std::io::Result<Vec<RegisteredWorktree>> {
-    let out = bounded_git_output(git_command(anchor, &["worktree", "list", "--porcelain"]))?;
+    let out = worktree_list_output(anchor)?;
     if !out.status.success() {
         return Err(std::io::Error::other(format!(
             "`git worktree list` exited {}",
@@ -431,6 +479,12 @@ pub(crate) fn probe_registered_worktrees(
         )));
     }
     Ok(parse_worktree_list(&String::from_utf8_lossy(&out.stdout)))
+}
+
+/// `git worktree list --porcelain` at `anchor`: the exit status and raw output.
+/// Test: covered by every `scan_*` test.
+fn worktree_list_output(anchor: &Path) -> std::io::Result<std::process::Output> {
+    bounded_git_output(git_command(anchor, &["worktree", "list", "--porcelain"]))
 }
 
 /// Every git-registered worktree living under `repos_root` (#4207 slice 1).
@@ -442,17 +496,16 @@ pub(crate) fn probe_registered_worktrees(
 /// #3971 follow-up were all "we missed a location" fixes). Asking git removes
 /// the category: a worktree is discovered because it is REGISTERED, wherever
 /// it sits.
-/// What: for each `<repos_root>/<owner>/<repo>/`, interrogates the two
-/// checkouts trusty-mpm actually provisions — `<repo>` and
-/// `<repo>/.base` — but only after confirming (via [`registry_root_for`]) that
+/// What: for each `<repos_root>/<owner>/<repo>/`, interrogates the checkout
+/// trusty-mpm provisions, `<repo>`, but only after confirming (via
+/// [`registry_root_for`]) that
 /// the anchor IS that repository's root. That confirmation is load-bearing:
 /// without it, `git -C <non-repo>` walks UP the filesystem and would report an
 /// unrelated enclosing repository's worktrees. Records that are bare, main,
 /// already prunable, or git-`locked` are dropped, as is any worktree failing
 /// the [`scan_from_anchor`] containment rule. Results are canonicalized (so
 /// they compare cleanly against the canonicalized active-session set) and
-/// returned sorted and de-duplicated, since both anchors may report the same
-/// worktree.
+/// returned sorted and de-duplicated.
 ///
 /// # Containment is a POSITIVE assertion, not a denylist (#4224 review, HIGH)
 ///
@@ -472,8 +525,8 @@ pub(crate) fn probe_registered_worktrees(
 /// project directory whose registry named it. That is an assertion the path IS
 /// inside a tree trusty-mpm provisions and manages, which is an invariant of
 /// the WRITE side: `provisioner::workspace` only ever creates worktrees beneath
-/// `<repos_root>/<owner>/<repo>/` (in the checkout, in its `.base` clone, or in
-/// an agent runtime's directory inside either). It is deliberately NOT a list
+/// `<repos_root>/<owner>/<repo>/` (in the checkout, or in an agent runtime's
+/// directory inside it). It is deliberately NOT a list
 /// of blessed path shapes — any depth and any directory name inside the project
 /// qualifies, so the "we forgot a location" bug class this PR deletes (#3649,
 /// #3971) stays deleted. And it is not a denylist of known operator paths: an
@@ -519,7 +572,7 @@ pub(crate) fn probe_registered_worktrees(
 /// i.e. actually reclaimable — candidates unchanged at 3. The narrowing costs
 /// no reclaim capability; it only removes reach the sweep never needed.
 /// Test: `enumerate_finds_worktree_at_an_unwalked_location`,
-/// `enumerate_finds_worktree_registered_to_base_clone`,
+/// `enumerate_ignores_a_worktree_registered_to_the_old_clone`,
 /// `enumerate_ignores_plain_directory_that_is_not_a_worktree`,
 /// `enumerate_excludes_the_main_checkout`,
 /// `enumerate_excludes_worktrees_outside_the_repos_root`,
@@ -546,6 +599,7 @@ pub(crate) fn enumerate_registered_worktrees_in(
 ) -> Vec<ScannedWorktree> {
     let mut seen: BTreeSet<PathBuf> = BTreeSet::new();
     let mut out: Vec<ScannedWorktree> = scan_registered_worktrees_in(repos_root, adopted, scope)
+        .rows
         .into_iter()
         .filter(|s| s.admission == Admission::Admitted && seen.insert(s.path.clone()))
         .collect();
@@ -679,7 +733,7 @@ pub(crate) struct ScannedWorktree {
     pub admission: Admission,
 }
 
-/// Every worktree BOTH managed anchors register under `repos_root`, admitted
+/// Every worktree the managed checkouts register under `repos_root`, admitted
 /// or not (#4288).
 ///
 /// Why: this is [`enumerate_registered_worktrees_in`] with the `continue`
@@ -687,9 +741,10 @@ pub(crate) struct ScannedWorktree {
 /// instead of inheriting enumeration's blind spot. Sharing one traversal is
 /// the point — a second, parallel enumerator is exactly the drift that let the
 /// pre-#4207 five-shape walk disagree with itself.
-/// What: for each `<repos_root>/<owner>/<repo>/`, interrogates `<repo>` and
-/// `<repo>/.base` (each only after [`registry_root_for`] confirms the anchor
-/// IS that repository's root), and returns one [`ScannedWorktree`] per
+/// What: for each `<repos_root>/<owner>/<repo>/`, interrogates `<repo>`
+/// (only after [`registry_root_for`] confirms the anchor IS that repository's
+/// root; the old `<repo>/.base` clone is not read), and returns one
+/// [`ScannedWorktree`] per
 /// porcelain record, deduplicated on (path, registry root) and sorted.
 /// Test: `scan_reports_the_excluded_set_with_reasons`,
 /// `scan_reports_both_registries_for_the_same_path_prefix`.
@@ -723,8 +778,36 @@ pub(crate) fn scan_registered_worktrees(
     repos_root: &Path,
     adopted: &[PathBuf],
 ) -> Vec<ScannedWorktree> {
-    // A predicate that never stops cannot yield `None`.
-    scan_registered_worktrees_until(repos_root, adopted, &|| false).unwrap_or_default()
+    scan_registry(repos_root, adopted).rows
+}
+
+/// The rows one scan listed, and whether it read every project (#14380).
+///
+/// Why: a project whose git answer was never read contributes no row, so the
+/// list alone reads the same as one from a workspace without that project.
+/// What: `complete` is `true` only when every git call the scan made exited and
+/// its output was read. A git that exited non-zero answered. A git that was
+/// refused, killed, never started, or left its output pipe held open did not.
+/// Test: `a_timed_out_scan_is_marked_incomplete`,
+/// `a_failed_git_leaves_the_scan_complete`,
+/// `worktree_14380_a_held_pipe_in_one_project_reports_scan_incomplete`.
+#[derive(Debug, Clone)]
+pub(crate) struct RegistryScan {
+    /// Every worktree the scan listed.
+    pub rows: Vec<ScannedWorktree>,
+    /// Whether every git call exited and its output was read.
+    pub complete: bool,
+}
+
+/// [`scan_registered_worktrees`], saying whether it read every project (#14380).
+/// Test: `a_timed_out_scan_is_marked_incomplete`.
+pub(crate) fn scan_registry(repos_root: &Path, adopted: &[PathBuf]) -> RegistryScan {
+    scan_registry_until(repos_root, adopted, &|| false).unwrap_or(RegistryScan {
+        // A predicate that never stops cannot yield `None`; were it to, nothing
+        // was read.
+        rows: Vec::new(),
+        complete: false,
+    })
 }
 
 /// [`scan_registered_worktrees`], ended at `stop` (#12403).
@@ -740,10 +823,23 @@ pub(crate) fn scan_registered_worktrees_until(
     adopted: &[PathBuf],
     stop: &dyn Fn() -> bool,
 ) -> Option<Vec<ScannedWorktree>> {
+    scan_registry_until(repos_root, adopted, stop).map(|scan| scan.rows)
+}
+
+/// The traversal behind every scan above.
+fn scan_registry_until(
+    repos_root: &Path,
+    adopted: &[PathBuf],
+    stop: &dyn Fn() -> bool,
+) -> Option<RegistryScan> {
     let canonical_root = std::fs::canonicalize(repos_root).unwrap_or_else(|_| repos_root.into());
     let mut found: BTreeSet<(PathBuf, PathBuf, ScannedKey)> = BTreeSet::new();
+    let mut complete = true;
     let Ok(owner_entries) = std::fs::read_dir(repos_root) else {
-        return Some(Vec::new());
+        return Some(RegistryScan {
+            rows: Vec::new(),
+            complete,
+        });
     };
     for owner_entry in owner_entries.flatten() {
         let owner_path = owner_entry.path();
@@ -766,29 +862,25 @@ pub(crate) fn scan_registered_worktrees_until(
             let Ok(canonical_project) = std::fs::canonicalize(&repo_path) else {
                 continue;
             };
-            for anchor in [repo_path.clone(), repo_path.join(BASE_CLONE_DIRNAME)] {
-                scan_from_anchor(&anchor, &canonical_root, &canonical_project, &mut found);
-            }
+            complete &=
+                scan_from_anchor(&repo_path, &canonical_root, &canonical_project, &mut found);
         }
     }
-    if !scan_adopted_checkouts(adopted, &canonical_root, &mut found, stop) {
-        return None;
-    }
-    Some(
-        found
-            .into_iter()
-            .map(|(path, registry_root, key)| ScannedWorktree {
-                path,
-                project: key.project,
-                registry_root,
-                branch: key.branch,
-                admission: key.admission,
-            })
-            .collect(),
-    )
+    complete &= scan_adopted_checkouts(adopted, &canonical_root, &mut found, stop)?;
+    let rows = found
+        .into_iter()
+        .map(|(path, registry_root, key)| ScannedWorktree {
+            path,
+            project: key.project,
+            registry_root,
+            branch: key.branch,
+            admission: key.admission,
+        })
+        .collect();
+    Some(RegistryScan { rows, complete })
 }
 
-/// [`scan_registered_worktrees`], keeping only the rows `scope` admits (#8782).
+/// [`scan_registry`], keeping only the rows `scope` admits (#8782).
 ///
 /// Why: the one chokepoint both prune passes enumerate through, so a scoped
 /// run cannot survey — or reclaim — another project's worktrees.
@@ -797,11 +889,10 @@ pub(crate) fn scan_registered_worktrees_in(
     repos_root: &Path,
     adopted: &[PathBuf],
     scope: &WorktreeScope,
-) -> Vec<ScannedWorktree> {
-    scan_registered_worktrees(repos_root, adopted)
-        .into_iter()
-        .filter(|s| scope.admits(s))
-        .collect()
+) -> RegistryScan {
+    let mut scan = scan_registry(repos_root, adopted);
+    scan.rows.retain(|s| scope.admits(s));
+    scan
 }
 
 /// Record every worktree registered at an ADOPTED project checkout (#7357).
@@ -811,21 +902,23 @@ pub(crate) fn scan_registered_worktrees_in(
 /// adopted anchor can only ADD rows for paths nothing else produced.
 /// What: skips an anchor that lies inside `canonical_root` (the walk already
 /// covers it) and any path already present in `found`; otherwise interrogates
-/// the checkout and its `.base` clone exactly as the walk does, with the
-/// checkout itself as BOTH the containment root and the bounding project.
+/// the checkout exactly as the walk does, with the checkout itself as BOTH the
+/// containment root and the bounding project.
 /// Test: `scan_admits_a_worktree_under_an_adopted_checkout`,
 /// `scan_ignores_an_adopted_checkout_inside_the_repos_root`,
 /// `scan_does_not_duplicate_a_repeated_adopted_checkout`.
-/// #12403: `false` when `stop` ended it before every checkout was read.
+/// #12403: `None` when `stop` ended it before every checkout was read.
+/// #14380: `Some(false)` when git's answer was not read for one of them.
 fn scan_adopted_checkouts(
     adopted: &[PathBuf],
     canonical_root: &Path,
     found: &mut BTreeSet<(PathBuf, PathBuf, ScannedKey)>,
     stop: &dyn Fn() -> bool,
-) -> bool {
+) -> Option<bool> {
+    let mut complete = true;
     for checkout in adopted {
         if stop() {
-            return false;
+            return None;
         }
         let Ok(canonical_checkout) = std::fs::canonicalize(checkout) else {
             continue;
@@ -836,17 +929,12 @@ fn scan_adopted_checkouts(
         }
         let already: BTreeSet<PathBuf> = found.iter().map(|(p, _, _)| p.clone()).collect();
         let mut fresh: BTreeSet<(PathBuf, PathBuf, ScannedKey)> = BTreeSet::new();
-        for anchor in [
-            canonical_checkout.clone(),
-            canonical_checkout.join(BASE_CLONE_DIRNAME),
-        ] {
-            scan_from_anchor(
-                &anchor,
-                &canonical_checkout,
-                &canonical_checkout,
-                &mut fresh,
-            );
-        }
+        complete &= scan_from_anchor(
+            &canonical_checkout,
+            &canonical_checkout,
+            &canonical_checkout,
+            &mut fresh,
+        );
         // Guard 2: never restate a path some earlier anchor already attributed.
         for row in fresh {
             if !already.contains(&row.0) {
@@ -854,7 +942,7 @@ fn scan_adopted_checkouts(
             }
         }
     }
-    true
+    Some(complete)
 }
 
 /// The non-key remainder of a [`ScannedWorktree`], carried through the dedup
@@ -875,7 +963,7 @@ struct ScannedKey {
 
 /// Record every worktree registered at `anchor`, with its admission verdict.
 ///
-/// Why: extracted so [`scan_registered_worktrees`]' two anchors share one rule
+/// Why: extracted so [`scan_registered_worktrees`]' walk and adopted anchors share one rule
 /// rather than duplicating the root-confirmation, filtering, and containment
 /// logic — the duplication that let the old walk's five shapes drift apart
 /// from each other.
@@ -891,30 +979,44 @@ struct ScannedKey {
 /// the second: `canonical_project` is derived by canonicalizing a `read_dir`
 /// entry, so a symlinked project directory could resolve OUTSIDE the managed
 /// root, and the pair keeps the sweep bounded in that case too.
-/// Test: covered by every `enumerate_*` and `scan_*` test.
+///
+/// #14380: `false` when a git call for this anchor gave no answer that was
+/// read, so its worktrees are unknown rather than absent. A git that exited
+/// non-zero is `true`: it answered, and the anchor has nothing to list.
+/// Test: covered by every `enumerate_*` and `scan_*` test;
+/// `a_timed_out_scan_is_marked_incomplete`,
+/// `worktree_14380_a_held_pipe_in_every_project_reports_scan_incomplete`,
+/// `worktree_14380_a_git_killed_by_a_signal_reports_scan_incomplete`.
 fn scan_from_anchor(
     anchor: &Path,
     canonical_root: &Path,
     canonical_project: &Path,
     found: &mut BTreeSet<(PathBuf, PathBuf, ScannedKey)>,
-) {
+) -> bool {
     if !anchor.is_dir() {
-        return;
+        return true;
     }
     // Confirm the anchor is a repository ROOT, not merely a directory inside
     // one — otherwise git walks up and reports a foreign repository's registry.
-    let Some(root) = registry_root_for(anchor) else {
-        return;
+    let root = match probe_registry_root(anchor) {
+        Ok(Some(root)) => root,
+        Ok(None) => return true,
+        Err(_) => return false,
     };
     let canonical_anchor = std::fs::canonicalize(anchor).unwrap_or_else(|_| anchor.into());
     let canonical_repo_root = std::fs::canonicalize(&root).unwrap_or(root);
     if canonical_anchor != canonical_repo_root {
-        return;
+        return true;
     }
-    let Some(worktrees) = list_registered_worktrees(anchor) else {
-        return;
+    // #14380: read here, not through `probe_registered_worktrees`, whose `Err`
+    // does not tell a non-zero exit from an answer that was never read.
+    let Ok(list) = worktree_list_output(anchor) else {
+        return false;
     };
-    for wt in worktrees {
+    if !list.status.success() {
+        return list.status.code().is_some();
+    }
+    for wt in parse_worktree_list(&String::from_utf8_lossy(&list.stdout)) {
         let admission = admission_for(&wt, canonical_root, canonical_project);
         let path = std::fs::canonicalize(&wt.path).unwrap_or_else(|_| wt.path.clone());
         found.insert((
@@ -927,6 +1029,7 @@ fn scan_from_anchor(
             },
         ));
     }
+    true
 }
 
 /// The [`Admission`] verdict for one porcelain record (#4288).
@@ -1010,6 +1113,10 @@ fn admission_for(
         Admission::Admitted
     }
 }
+
+#[cfg(test)]
+#[path = "worktree_named_root_tests.rs"]
+mod worktree_named_root_tests;
 
 #[cfg(test)]
 #[path = "worktree_registry_tests.rs"]

@@ -53,6 +53,10 @@ pub struct RegisterProjectResponse {
     /// (#11969). Absent, never `null`, for an active project.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub inactive_reason: Option<String>,
+    /// Why the project's search index is missing, not refreshed or not yet
+    /// confirmed (#14185). Absent when it is ensured or nothing was asked.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub search_index_error: Option<String>,
 }
 
 impl RegisterProjectResponse {
@@ -73,8 +77,31 @@ impl RegisterProjectResponse {
             project,
             adoption,
             inactive_reason,
+            search_index_error: None,
         }
     }
+}
+
+/// Run registration's follow-ups for `project` and build the response both
+/// transports return (#7357, #14185).
+///
+/// Why: both transports pass through here, so neither can skip the adoption or
+/// the search index, nor hide that the index was refused.
+/// What: starts the search-index request, adopts the checkout's worktrees, then
+/// waits a short bound for the request. A failed index never fails the
+/// registration; it is `search_index_error`.
+/// Test: `parity_register_adopts_the_same_worktrees_across_transports`,
+/// `register_response_carries_the_search_index_error_14185`.
+pub(crate) async fn finish_registration(
+    state: &Arc<DaemonState>,
+    project: Project,
+) -> RegisterProjectResponse {
+    use crate::daemon::search_project_ensure::{REPORT_WAIT, settled, spawn_ensure_project_index};
+    let ensure = spawn_ensure_project_index(state, &project);
+    let adoption = adopt_pre_existing_worktrees(state, &project);
+    let mut response = RegisterProjectResponse::new(project, adoption);
+    response.search_index_error = settled(ensure, REPORT_WAIT).await;
+    response
 }
 
 /// Why a registered project is still inactive, and how to reactivate it.
@@ -127,15 +154,8 @@ pub fn inactive_reason(project: &Project) -> Option<String> {
 /// Test: `project_register_backfills_pre_existing_worktrees`,
 /// `project_register_backfill_is_idempotent`,
 /// `project_register_succeeds_when_the_checkout_is_not_a_repository`,
-/// `plan_is_empty_without_a_key_or_a_checkout` (the search hook, #10531),
 /// `parity_register_adopts_the_same_worktrees_across_transports`.
-pub(crate) fn adopt_pre_existing_worktrees(
-    state: &Arc<DaemonState>,
-    project: &Project,
-) -> BackfillReport {
-    // #10531: both transports pass through here, so neither can skip the index.
-    // Detached and best effort; registration never waits on the search daemon.
-    crate::daemon::search_project_ensure::spawn_ensure_project_index(state, project);
+fn adopt_pre_existing_worktrees(state: &Arc<DaemonState>, project: &Project) -> BackfillReport {
     let checkout = std::path::Path::new(&project.repo_url);
     if !checkout.is_dir() {
         return BackfillReport::default();
@@ -166,7 +186,10 @@ pub(crate) fn adopt_pre_existing_worktrees(
 /// What: refuses on a scratch framework root (a test process, #6348), then runs
 /// [`crate::session_manager::worktree_marker_migration::migrate_registered_projects`]
 /// over the orphan-GC's repos root and the adopted anchors on a blocking thread,
-/// awaited by a small task that logs the tally or a panic (`JoinError`).
+/// awaited by a small task that logs the tally or a panic (`JoinError`). Before
+/// that pass it logs [`crate::core::git_version::notice`] when git is too old,
+/// and [`crate::core::old_layout::notice`] for each project that still has the
+/// old layout.
 /// Test: the pass itself is `the_fleet_pass_migrates_every_tree_and_excludes_once`.
 pub(crate) fn spawn_startup_marker_migration(state: &Arc<DaemonState>) {
     if let Some(reason) = crate::daemon::host_state_refusal(state) {
@@ -183,6 +206,14 @@ pub(crate) fn spawn_startup_marker_migration(state: &Arc<DaemonState>) {
     };
     let adopted = crate::project::adopted_anchors_under(state.framework_root());
     let pass = tokio::task::spawn_blocking(move || {
+        if let Some(text) = crate::core::git_version::notice() {
+            tracing::warn!("{text}");
+        }
+        // Told once per project and daemon start; the pass skips that layout.
+        // `tm doctor` prints the steps.
+        for project in crate::core::old_layout::projects_with_old_layout(&repos_root, &adopted) {
+            tracing::warn!("{}", crate::core::old_layout::notice(&project));
+        }
         crate::session_manager::worktree_marker_migration::migrate_registered_projects(
             &repos_root,
             &adopted,

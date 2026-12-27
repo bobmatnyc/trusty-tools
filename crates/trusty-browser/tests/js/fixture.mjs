@@ -18,6 +18,11 @@ const indicatorSource = await readFile(new URL("../../extension/indicator.js",im
 const timingSource = await readFile(new URL("../../extension/timing.js",import.meta.url),"utf8");
 // #13580: the network capture pages.js loads.
 const netcapSource = await readFile(new URL("../../extension/netcapture.js",import.meta.url),"utf8");
+// #14102: the extra request headers and the capture masks pages.js loads.
+const masksSource = await readFile(new URL("../../extension/header_masks.js",import.meta.url),"utf8");
+const headersSource = await readFile(new URL("../../extension/headers.js",import.meta.url),"utf8");
+// #14053: the range replacement pages.js loads.
+const textSource = await readFile(new URL("../../extension/pages_text.js",import.meta.url),"utf8");
 // #13300: the Architect side panel's link to the broker.
 const panelSource = await readFile(new URL("../../extension/panel_link.js",import.meta.url),"utf8");
 // #12437: getManifest answers the real manifest, so the worker keeps exactly the host patterns it declares.
@@ -26,7 +31,8 @@ const manifest = JSON.parse(await readFile(new URL("../../extension/manifest.jso
 // itself (#11355); #12983: indicator.js is the real one.
 const scripts = {"pages.js":pagesSource, "pages_read.js":readSource, "emulation.js":emulationSource,
   "pages_frames.js":framesSource, "codes.js":codesSource, "indicator.js":indicatorSource,
-  "panel_link.js":panelSource, "timing.js":timingSource, "netcapture.js":netcapSource};
+  "panel_link.js":panelSource, "timing.js":timingSource, "netcapture.js":netcapSource,
+  "header_masks.js":masksSource, "headers.js":headersSource, "pages_text.js":textSource};
 const loader = ctx => (...files) => { for (const file of files) vm.runInContext(scripts[file], ctx); };
 const id = "jabfhcolknbbdajilgpficniedhcfahc";
 // #11356: every page_read frame carries its read controls.
@@ -62,6 +68,9 @@ async function codeFixture({session:seed = {}, held = false, tabs:layout, live =
   const groups = new Map(); let groupSerial = 100;
   // #12983: indicator_content.js injections and the messages the content script answered.
   const injected = [], marks = [];
+  // #14448: `clock.now` is the fake time in ms. A 25 ms timer (a read of the settling page size) fires by itself,
+  //   unless a test sets `clock.manual` and fires every timer at its `at`.
+  const VIEW_STEP = 25, clock = {now:0, manual:false};
   const timers = new Map(); let serial = 0, mintSerial = 0, generation = 0, reloads = 0;
   const tabs = new Map(Object.entries(layout || {
     7:{origin:"https://a.test", title:"Alpha", active:true},
@@ -250,7 +259,12 @@ async function codeFixture({session:seed = {}, held = false, tabs:layout, live =
       }},
   };
   const ctx = vm.createContext({chrome, crypto:webcrypto, TextEncoder, URL, console:{error:(...a) => logs.push(a.join(" "))},
-    setTimeout:(fn, ms) => { timers.set(++serial, {fn, ms}); return serial; }, clearTimeout:t => timers.delete(t)});
+    setTimeout:(fn, ms) => {
+      const id = ++serial;
+      timers.set(id, {fn, ms, at:clock.now + ms});
+      if (ms === VIEW_STEP && !clock.manual) setImmediate(() => { if (timers.delete(id)) fn(); });
+      return id;
+    }, clearTimeout:t => timers.delete(t)});
   ctx.importScripts = loader(ctx);
   vm.runInContext(source, ctx);
   await settle();
@@ -283,7 +297,7 @@ async function codeFixture({session:seed = {}, held = false, tabs:layout, live =
     return plain(reply);
   });
   const table = () => plain(sessionStore.grants || {});
-  return {chrome, native, logs, registered, sent, ran, cdp, queries, updates, switches, focused, brokerCalls, alarms, badge, timers, tabs, perms, failures, groups, injected, marks,
+  return {chrome, native, logs, registered, sent, ran, cdp, queries, updates, switches, focused, brokerCalls, alarms, badge, timers, clock, tabs, perms, failures, groups, injected, marks,
     sessionStore, localStore, command, popup, table, handshake, live:ok, fakeBroker, reloads:() => reloads,
     setBroker(fn){ broker = fn; },
     end:(grant, last, reason = "closed") => command("grant_end", {grant, reason, last}),

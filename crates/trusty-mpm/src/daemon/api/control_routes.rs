@@ -360,7 +360,8 @@ pub(crate) fn validate_prompt_file(prompt_file: Option<&str>) -> Result<(), Rout
 /// any single project root (which these handlers do not have on hand).
 /// What: returns `Err((400, msg))` when `workdir` is not absolute, contains a
 /// `ParentDir` (`..`) component, or is not an existing directory; `Ok(())`
-/// otherwise.
+/// otherwise. A bare-shaped folder inside a checkout is refused with the 400
+/// text of `refuse_bare_shape_in_a_checkout`.
 ///
 /// TOCTOU: the `is_dir()` check races the later `tmux new-session -c <workdir>`
 /// (#6197 MEDIUM). It is a narrow, accepted race — `workdir` is passed argv-style
@@ -368,13 +369,16 @@ pub(crate) fn validate_prompt_file(prompt_file: Option<&str>) -> Result<(), Rout
 /// what executes; closing it would require an openat/fd-based launch tmux does
 /// not offer. Tracked, not fixed here. See #6197.
 /// Test: `ctl_run_session_rejects_relative_workdir`,
-/// `ctl_run_session_rejects_workdir_traversal`.
+/// `ctl_run_session_rejects_workdir_traversal`,
+/// `validate_workdir_bare_shape_in_a_checkout_is_refused`,
+/// `ctl_run_bare_shape_in_a_checkout_is_refused_before_the_launch`.
 pub(crate) fn validate_workdir(workdir: &std::path::Path) -> Result<(), RouteOutcome> {
     let traversal = workdir
         .components()
         .any(|c| matches!(c, std::path::Component::ParentDir));
     if workdir.is_absolute() && !traversal && workdir.is_dir() {
-        Ok(())
+        crate::core::harness_root::refuse_bare_shape_in_a_checkout(workdir)
+            .map_err(|e| RouteOutcome::text(400, e.to_string()))
     } else {
         tracing::warn!(workdir = %workdir.display(), "rejected invalid control-plane workdir (#6197)");
         Err(RouteOutcome::text(
@@ -1395,5 +1399,66 @@ mod tests {
             validate_workdir(std::path::Path::new("/no/such/dir/xyz-6197")).is_err(),
             "a non-existent absolute path must be refused"
         );
+    }
+
+    /// `validate_workdir` refuses a bare-shaped folder inside a checkout and
+    /// names the project folder; a managed worktree there and a bare
+    /// repository outside a checkout are accepted.
+    #[test]
+    fn validate_workdir_bare_shape_in_a_checkout_is_refused() {
+        let (repo, folder, worktree) = bare_shape_fixture();
+        for dir in [folder.clone(), folder.join("refs")] {
+            let error = validate_workdir(&dir)
+                .expect_err("the folder is refused")
+                .into_rpc()
+                .expect_err("400 is an error");
+            assert!(
+                error.message.contains("Start in the project folder"),
+                "{}",
+                error.message
+            );
+        }
+        assert!(validate_workdir(&worktree).is_ok(), "a managed worktree");
+        assert!(validate_workdir(repo.path()).is_ok(), "the checkout");
+        std::fs::remove_dir(repo.path().join(".git")).unwrap();
+        assert!(validate_workdir(&folder).is_ok(), "no checkout around it");
+    }
+
+    /// The run route answers 400 for that folder, before the registry is asked;
+    /// a managed worktree reaches the registry, which the test state caps at 0.
+    #[tokio::test]
+    async fn ctl_run_bare_shape_in_a_checkout_is_refused_before_the_launch() {
+        let (_repo, folder, worktree) = bare_shape_fixture();
+        for (dir, backend, status) in [
+            (&folder, "stream-json", 400),
+            (&folder, "tmux", 400),
+            (&worktree, "stream-json", 500),
+        ] {
+            let (state, _dir) = test_state_no_spawn();
+            let req = serde_json::json!({
+                "project_id": "p",
+                "workdir": dir.to_string_lossy(),
+                "backend": backend,
+            });
+            let req = serde_json::from_value(req).expect("decode");
+            let outcome = ctl_run_core(&state, loopback_guard(&loopback_peer()), req).await;
+            assert_eq!(outcome.status, status, "{} {backend}", dir.display());
+        }
+    }
+
+    /// A checkout with a bare-shaped `.base` and a linked worktree inside it:
+    /// `(checkout, .base, worktree)`.
+    fn bare_shape_fixture() -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
+        let repo = tempfile::tempdir().expect("temp dir");
+        std::fs::create_dir(repo.path().join(".git")).unwrap();
+        let folder = repo.path().join(".base");
+        for sub in ["objects", "refs"] {
+            std::fs::create_dir_all(folder.join(sub)).unwrap();
+        }
+        std::fs::write(folder.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+        let worktree = folder.join(".worktrees").join("s1");
+        std::fs::create_dir_all(&worktree).unwrap();
+        std::fs::write(worktree.join(".git"), "gitdir: ../../worktrees/s1\n").unwrap();
+        (repo, folder, worktree)
     }
 }

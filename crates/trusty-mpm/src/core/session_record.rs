@@ -306,10 +306,33 @@ pub fn session_record_ids(root: &Path, kind: &str) -> Vec<String> {
 /// absent or unreadable, or it holds only whitespace.
 /// Test: `a_recorded_value_reads_back`, `reading_an_absent_record_is_none`.
 pub fn read_session_record(root: &Path, kind: &str, session_id: &str) -> Option<String> {
-    let path = session_record_path_in(root, kind, session_id)?;
-    let text = std::fs::read_to_string(path).ok()?;
+    try_read_session_record(root, kind, session_id)
+        .ok()
+        .flatten()
+}
+
+/// [`read_session_record`] that tells an unreadable record from an absent one.
+///
+/// Why (#13629): a caller that must not guess refuses when a record exists and
+/// cannot be read.
+/// What: `Ok(None)` when the id is unsafe, the file is absent, or it holds only
+/// whitespace; any other read failure is `Err`.
+/// Test: `an_unreadable_record_is_an_error_and_an_absent_one_is_not`.
+pub fn try_read_session_record(
+    root: &Path,
+    kind: &str,
+    session_id: &str,
+) -> std::io::Result<Option<String>> {
+    let Some(path) = session_record_path_in(root, kind, session_id) else {
+        return Ok(None);
+    };
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(err),
+    };
     let trimmed = text.trim();
-    (!trimmed.is_empty()).then(|| trimmed.to_string())
+    Ok((!trimmed.is_empty()).then(|| trimmed.to_string()))
 }
 
 /// Remember `value` for `session_id`, writing only when it changed.

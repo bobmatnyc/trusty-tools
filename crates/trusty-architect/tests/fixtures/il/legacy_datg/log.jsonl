@@ -1,0 +1,4 @@
+{"t":"2026-11-19T09:00Z","id":"zq-init","ev":"open","note":"init"}
+{"t":"2026-11-19T09:02Z","id":"zq-T02","ev":"open","note":"Label the first ten boxes"}
+{"ts":"2026-11-19T11:30Z","session":"","kind":"act","who":"helper-a","what":"labelled four boxes","owner_words":"","evidence":"","goal":"zq-G01","refs":""}
+{"t":"2026-11-19T14:10Z","id":"zq-D01","ev":"answered","note":"green"}

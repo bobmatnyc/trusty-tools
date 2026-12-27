@@ -252,7 +252,7 @@ class TestPageGates(ServerCase):
             self.assertIn(needle, self.page_src)
         # 14 = 11 (7 + sec-il + sec-visualize + the Live link + the morning brief settings group) + sec-projects, sec-cliprof
         # and the reader's edit button (rd-edit-btn): the page at prototype 23da8a9 (#10571); 15 with the technical level group (#11064)
-        self.assertEqual(self.page_src.count(" data-arch-only"), 16)   # 16 with the Worktrees section
+        self.assertEqual(self.page_src.count(" data-arch-only"), 19)   # 16 with the Worktrees section; 19 with the two goal ledger notes and the goals kept apart (#14005)
         self.assertIn('html[data-mode="session"] [data-arch-only] { display: none !important; }', self.page_src)
 
     def test_page_reads_config_json_and_falls_back_to_architect(self):

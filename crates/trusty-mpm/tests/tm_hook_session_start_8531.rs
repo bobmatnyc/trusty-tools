@@ -80,6 +80,20 @@ fn fake_claude(dir: &Path) -> PathBuf {
 /// `SessionStart` for `session` on stdin and `TRUSTY_MPM_SOCKET=socket`;
 /// returns the output and the fake `claude`'s pid.
 fn run_session_start(dir: &Path, url: &str, socket: &Path, session: SessionId) -> (Output, u32) {
+    let cwd = serde_json::json!(dir.display().to_string());
+    run_session_start_in(dir, url, socket, session, None, cwd)
+}
+
+/// [`run_session_start`] with the hook process in `process_dir` (inherited
+/// when `None`) and `payload_cwd` as the payload's `cwd`.
+fn run_session_start_in(
+    dir: &Path,
+    url: &str,
+    socket: &Path,
+    session: SessionId,
+    process_dir: Option<&Path>,
+    payload_cwd: serde_json::Value,
+) -> (Output, u32) {
     // `; true` keeps bash alive as the parent instead of exec'ing `tm`.
     let mut cmd = Command::new(fake_claude(dir));
     common::isolate_spawned_tm(&mut cmd, &dir.join("home"));
@@ -95,13 +109,16 @@ fn run_session_start(dir: &Path, url: &str, socket: &Path, session: SessionId) -
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    if let Some(process_dir) = process_dir {
+        cmd.current_dir(process_dir);
+    }
     let mut child = cmd.spawn().expect("spawn the fake claude");
     let claude_pid = child.id();
     let payload = serde_json::json!({
         "session_id": session.0.to_string(),
         "hook_event_name": "SessionStart",
         "source": "startup",
-        "cwd": dir.display().to_string(),
+        "cwd": payload_cwd,
     });
     child
         .stdin
@@ -110,6 +127,79 @@ fn run_session_start(dir: &Path, url: &str, socket: &Path, session: SessionId) -
         .write_all(payload.to_string().as_bytes())
         .expect("write the payload");
     (child.wait_with_output().expect("wait"), claude_pid)
+}
+
+/// #13910 AC1, through the real hook: `mpm.sessions.list` shows the payload's
+/// canonical `cwd` as the workdir, not the hook process's folder. A payload
+/// `cwd` that is absent, empty, relative or missing on disk still registers,
+/// under the process folder.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hook_session_start_lists_the_payload_cwd_as_its_workdir_13910() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let state = daemon_state(&dir.path().join("root"));
+    let socket = dir.path().join("mpm.sock");
+    let stop = serve_socket(Arc::clone(&state), &socket).await;
+    let canonical = |name: &str| {
+        let path = dir.path().join(name);
+        std::fs::create_dir_all(&path).expect("mkdir");
+        std::fs::canonicalize(path).expect("canonical")
+    };
+    let (process, payload) = (canonical("process"), canonical("payload"));
+    let gone = dir.path().join("gone").display().to_string();
+
+    for (payload_cwd, expected) in [
+        // The raw temp path: on macOS its canonical form differs.
+        (
+            serde_json::json!(dir.path().join("payload").display().to_string()),
+            &payload,
+        ),
+        (serde_json::Value::Null, &process),
+        (serde_json::json!(""), &process),
+        (serde_json::json!("."), &process),
+        (serde_json::json!(gone), &process),
+    ] {
+        let session = SessionId::new();
+        let (out, _) = tokio::task::spawn_blocking({
+            let (dir, socket) = (dir.path().to_path_buf(), socket.clone());
+            let (process, cwd) = (process.clone(), payload_cwd.clone());
+            move || {
+                // #6288: the hook sends no TCP, so nothing serves this URL.
+                let url = "http://127.0.0.1:9";
+                // One fake `claude` per run: `fake_claude` creates the link.
+                let _ = std::fs::remove_file(dir.join("claude"));
+                run_session_start_in(&dir, url, &socket, session, Some(&process), cwd)
+            }
+        })
+        .await
+        .expect("join");
+        assert!(
+            out.status.success(),
+            "stderr: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+
+        let listed = trusty_mpm::client::DaemonClient::over_socket(&socket)
+            .get("/sessions")
+            .send()
+            .await
+            .expect("mpm.sessions.list")
+            .json::<serde_json::Value>()
+            .await
+            .expect("json");
+        let id = session.0.to_string();
+        let row = listed["sessions"]
+            .as_array()
+            .expect("sessions")
+            .iter()
+            .find(|row| row["id"] == id.as_str())
+            .unwrap_or_else(|| panic!("{payload_cwd}: not registered in {listed}"));
+        assert_eq!(
+            row["workdir"],
+            expected.to_string_lossy().as_ref(),
+            "payload cwd {payload_cwd}"
+        );
+    }
+    let _ = stop.send(());
 }
 
 /// How many `SessionStart` events `state` ingested for `session`.

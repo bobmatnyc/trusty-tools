@@ -61,6 +61,8 @@ pub(crate) async fn start_session(
     trusty_mpm::core::claude_sandbox::require_config_dir_for_opt_in()?;
     let path = resolve_dir(dir)?;
     let path = path.canonicalize().unwrap_or(path);
+    // Before `derive_project`, which runs git in `path`.
+    trusty_mpm::core::harness_root::refuse_bare_shape_in_a_checkout(&path)?;
 
     if let Some((_source_id, _workspace, git_root)) = crate::commands::guided::derive_project(&path)
     {
@@ -101,7 +103,16 @@ pub(crate) async fn start_session(
         .map_err(|err| anyhow::anyhow!("refusing to deploy the framework: {err}"))?;
     // #9999: the user tier `CLAUDE_CONFIG_DIR` names, as `tm validate --repair` uses.
     let ambient = trusty_mpm::core::session_record::claude_config_dir_override();
-    let config_dir = start_config_dir(home.as_deref(), dirs::home_dir().as_deref(), ambient);
+    // #13351: the sandbox bounds the config dir; `launch_home` above already
+    // refused a sandbox whose dir cannot be determined.
+    let scope = trusty_mpm::core::launch_home::sandbox_scope();
+    let config_dir = start_config_dir(
+        home.as_deref(),
+        dirs::home_dir().as_deref(),
+        ambient,
+        &scope,
+    )
+    .map_err(|why| anyhow::anyhow!(why))?;
     start_session_in_place(daemon, &path, &fw, home.as_deref(), config_dir.as_deref()).await
 }
 
@@ -111,15 +122,19 @@ pub(crate) async fn start_session(
 /// inherits the caller's `CLAUDE_CONFIG_DIR`. Passing that on sent the trust
 /// seed, statusLine seed and legacy-hook strip into the real config dir.
 /// What: `ambient` only when `home` is `process_home`; a sandbox home keeps
-/// the user tier under `<sandbox>/home/.claude`.
-/// Test: `a_sandboxed_session_start_writes_nothing_to_the_real_config_dir_10025`.
+/// the user tier under `<sandbox>/home/.claude`. #13351: in a sandbox, never a
+/// dir outside it, even with `HOME=<sandbox>/home`
+/// (`config_dir_for_home_in`); `Err` when the sandbox dir is unknown.
+/// Test: `a_sandboxed_session_start_writes_nothing_to_the_real_config_dir_10025`,
+/// `a_sandboxed_session_start_with_the_sandbox_home_leaves_the_live_config_byte_identical_13351`.
 pub(crate) fn start_config_dir(
     home: Option<&std::path::Path>,
     process_home: Option<&std::path::Path>,
     ambient: Option<std::path::PathBuf>,
-) -> Option<std::path::PathBuf> {
+    scope: &trusty_mpm::core::launch_home::SandboxScope,
+) -> Result<Option<std::path::PathBuf>, String> {
     // #10025: a sandbox home never takes the caller's raw `CLAUDE_CONFIG_DIR`.
-    trusty_mpm::core::session_launch::config_dir_for_home_in(home, process_home, ambient)
+    trusty_mpm::core::session_launch::config_dir_for_home_in(home, process_home, ambient, scope)
 }
 
 /// The framework layout `tm session start` writes under, for a resolved home.
@@ -206,13 +221,20 @@ pub(crate) struct InplacePrompt {
 /// silently litters — and this is the routing point that decides it, so the
 /// check cannot be bypassed by a caller that forgets it.
 /// What: `Ok(())` when [`trusty_mpm::core::harness_root::harness_root_for`]
-/// resolves a checkout for `path`; otherwise an error naming the directory and
-/// telling the operator to run `git init` or `cd` into a repository. Split out
-/// as a named function so the refusal is unit-testable without a daemon.
+/// resolves a checkout for `path`, or `path` is in a bare repository
+/// ([`trusty_mpm::core::harness_root::in_bare_repository`]); otherwise an error
+/// naming the directory and telling the operator to run `git init` or `cd` into
+/// a repository. Split out as a named function so the refusal is unit-testable
+/// without a daemon.
 /// Test: `session_start_refuses_a_non_git_directory`,
-/// `session_start_accepts_a_git_directory`.
+/// `session_start_accepts_a_git_directory`,
+/// `session_start_accepts_a_bare_repository`,
+/// `session_start_refuses_the_separate_git_directory_of_a_checkout`.
 pub(crate) fn refuse_outside_a_git_project(path: &std::path::Path) -> anyhow::Result<()> {
-    if trusty_mpm::core::harness_root::harness_root_for(path).is_some() {
+    // git does not answer in a bare repository, so its files are asked too.
+    if trusty_mpm::core::harness_root::harness_root_for(path).is_some()
+        || trusty_mpm::core::harness_root::in_bare_repository(path)
+    {
         return Ok(());
     }
     anyhow::bail!(
