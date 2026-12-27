@@ -15,6 +15,7 @@ use super::run_embed_catch_up;
 use crate::core::chunker::{ChunkType, RawChunk};
 use crate::core::corpus::CorpusStore;
 use crate::core::embed::Embedder;
+use crate::core::indexer::test_engines::corpus_let_go;
 use crate::core::indexer::{CodeIndexer, ParsedBatch};
 use crate::core::registry::{IndexHandle, IndexId, StageStatus};
 use crate::core::store::{UsearchStore, VectorHit, VectorStore};
@@ -347,7 +348,9 @@ async fn a_pass_killed_mid_embedding_keeps_its_waves_and_a_restart_does_not_re_e
     // Kill: drop the pass, the handle, and with them the in-memory store.
     pass.abort();
     let _ = pass.await;
+    let lane = handle.indexer.read().await.lexical_lane().cloned();
     drop(handle);
+    corpus_let_go(lane).await;
 
     // Restart: the snapshot on disk is all that survives.
     let path = StorageLayout::default()

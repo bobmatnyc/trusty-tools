@@ -11,7 +11,7 @@
 //! Test: the submodules (`persistence_and_search`, `ranking_and_modes`,
 //! `branch_and_corpus`, `eviction_kg_paths`) contain the actual assertions.
 
-use super::test_engines::{id_in, on_both, TestEngine};
+use super::test_engines::{corpus_let_go, id_in, on_both, TestEngine};
 use super::*;
 use crate::core::corpus::CorpusStore;
 use crate::core::embed::MockEmbedder;

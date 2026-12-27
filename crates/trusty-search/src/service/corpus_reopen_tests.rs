@@ -66,6 +66,7 @@ async fn contended_index(id: &str, root: &Path) -> (Arc<SearchAppState>, PathBuf
             .expect("seed chunk");
     }
     indexer.quarantine_detached_corpus(CorpusOpenFailure::Contention, "test holder");
+    crate::core::indexer::test_engines::corpus_let_go(indexer.lexical_lane().cloned()).await;
     let holder = CorpusStore::open(&redb).expect("holder takes the lock");
     let registry = IndexRegistry::new();
     registry.register(IndexHandle::bare(
