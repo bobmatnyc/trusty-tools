@@ -335,9 +335,12 @@ pub fn create_session_worktree_gated(
 /// daemon and the CLI so the two routes record identically.
 /// What: [`crate::core::worktree_ledger::record::create_recorded`] around
 /// [`create_session_worktree_gated`], with the session branch and `origin`.
+/// #14528: every worktree tm makes for a session passes here, so its search
+/// index is created and built once here; a failure is logged, never raised.
 /// Test: `reserve_inproject_worktree_refuses_when_the_ledger_cannot_record`,
 /// `reserve_inproject_worktree_records_the_created_tree`,
-/// `a_launch_worktree_is_refused_when_the_ledger_cannot_record`.
+/// `a_launch_worktree_is_refused_when_the_ledger_cannot_record`,
+/// `a_session_worktree_gets_one_first_build_14528`.
 pub fn create_session_worktree_recorded(
     base_path: &Path,
     worktree_name: &str,
@@ -353,10 +356,15 @@ pub fn create_session_worktree_recorded(
         origin,
         session: Some(owner_session_id.to_string()),
     };
-    create_recorded(ledger, intent, || {
+    let worktree = create_recorded(ledger, intent, || {
         create_session_worktree_gated(base_path, worktree_name, owner_session_id, gate)
     })
-    .map_err(|e| e.to_string())
+    .map_err(|e| e.to_string())?;
+    // #14528: before the session starts, because a session start builds nothing.
+    if let Some(problem) = crate::core::worktree_index::build_session_worktree_index(&worktree) {
+        warn!("#14528: {problem}");
+    }
+    Ok(worktree)
 }
 
 /// The daemon's [`create_session_worktree`], recorded in the operator's ledger
@@ -536,8 +544,8 @@ pub fn create_session_worktree_unchecked(
 
     info!(worktree = %worktree_path.display(), "inproject: per-session worktree created");
 
-    // #10534: no trusty-search index is made here. #14528: nor when a session
-    // starts in the worktree.
+    // #10534: no trusty-search index is made here. #14528: only
+    // `create_session_worktree_recorded` builds one, for a session's worktree.
     Ok(worktree_path)
 }
 

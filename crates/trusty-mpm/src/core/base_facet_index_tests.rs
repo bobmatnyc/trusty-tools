@@ -274,11 +274,14 @@ fn a_worktree_session_start_creates_and_reindexes_nothing() {
     assert_only_opens(&seen, &fx.worktree, watch);
 }
 
-/// Worktree creation registers no trusty-search index (#10534).
+/// Creating a worktree registers no trusty-search index by itself (#10534).
 ///
 /// Why (regression): the owner removed the creation-time index path. Before
 /// #10534, `create_session_worktree_unchecked` posted two creates from detached
-/// threads — the worktree's own BM25+KG index and its base facet.
+/// threads — the worktree's own BM25+KG index and its base facet. #14528 builds
+/// a SESSION worktree's index one level up, in
+/// `create_session_worktree_recorded`; see
+/// `a_session_worktree_gets_one_first_build_14528`.
 /// What: creates a real session worktree through the production function with
 /// discovery pointed at the fake daemon and the #4255 suppression lifted, then
 /// watches for 3 s — far longer than the detached posts took — and requires no
@@ -327,7 +330,7 @@ fn worktree_creation_registers_no_index() {
             .collect();
         assert!(
             ours.is_empty(),
-            "worktree creation must register no index (#10534); got {ours:?}"
+            "creating the tree alone must register no index (#10534); got {ours:?}"
         );
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
