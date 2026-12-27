@@ -35,6 +35,7 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
+use crate::core::indexer::{UnloadSave, UNLOAD_SAVE_RETRY};
 use crate::core::memory_policy::{detect_total_ram_mb, MemoryTier};
 use crate::core::registry::{IndexId, IndexRegistry};
 use crate::service::persistence::PersistedIndex;
@@ -528,21 +529,23 @@ pub async fn cold_park_index(
 /// gone — silently, with the index looking healthy. #2161 shipped the park with
 /// the cap off by default, which made this rare; #6821 turns the cap on for
 /// every host and makes it the ordinary path.
-/// What: calls [`CodeIndexer::save_vector_store`] — the same path the shutdown
-/// flush takes — against the entry's snapshot path, under the indexer read
-/// lock. Returns `true` when the caller may proceed to detach: the save
-/// succeeded, no store is wired (BM25-only), or the entry has no resolvable
-/// snapshot path. Returns `false` on a save error so the caller parks nothing
-/// and the next sweep retries; losing 120 s of residency headroom is cheaper
-/// than losing the writes. A store already serving from its mmap view has
-/// nothing unpersisted and `UsearchStore::save` short-circuits it.
+/// What: calls `CodeIndexer::save_before_unload` against the entry's snapshot
+/// path, under the indexer read lock. Returns `true` when the caller may
+/// proceed to detach: the save succeeded, there is nothing to save, or the
+/// entry has no resolvable snapshot path. Returns `false` on a save error so
+/// the caller parks nothing and the next sweep retries; losing 120 s of
+/// residency headroom is cheaper than losing the writes. #14094: a refused
+/// save of a non-empty store is `false` too, and no save is tried again for
+/// `UNLOAD_SAVE_RETRY`; a call inside that period only logs at debug. A store
+/// already serving from its mmap view has nothing unpersisted and `UsearchStore::save` short-circuits it.
 ///
 /// This is a durable write to the index's OWN snapshot path, which the
 /// non-destructive contract in [`cold_park_index`] already permits — it is what
 /// the shutdown flush and the incremental persister write. `indexes.toml`,
 /// `roots.toml`, and the redb corpus are still untouched.
 /// Test: `cold_park_persists_a_dirty_vector_store_before_detaching` in
-/// `tests/residency_cold_park.rs`.
+/// `tests/residency_cold_park.rs`,
+/// `an_index_whose_save_is_refused_is_never_unloaded`.
 async fn persist_before_park(
     id: &IndexId,
     handle: &Arc<crate::core::registry::IndexHandle>,
@@ -572,14 +575,19 @@ async fn persist_before_park(
         }
     };
     let started = std::time::Instant::now();
-    let saved = handle
-        .indexer
-        .read()
-        .await
-        .save_vector_store(&hnsw_path)
-        .await;
+    let saved = {
+        let indexer = handle.indexer.read().await;
+        if indexer.unload_save_on_hold(started) {
+            tracing::debug!(
+                "residency-park: '{}' stays resident, its save was refused (#14094)",
+                id.0
+            );
+            return false;
+        }
+        indexer.save_before_unload(&hnsw_path).await
+    };
     match saved {
-        Ok(true) => {
+        Ok(UnloadSave::Written) => {
             let bytes = std::fs::metadata(&hnsw_path).map(|m| m.len()).unwrap_or(0);
             tracing::info!(
                 "residency-park: saved '{}' HNSW snapshot before detaching \
@@ -589,12 +597,22 @@ async fn persist_before_park(
             );
             true
         }
-        Ok(false) => {
+        Ok(UnloadSave::NothingToSave) => {
             tracing::debug!(
-                "residency-park: '{}' has no vector store to save — parking (#6870)",
+                "residency-park: '{}' has nothing to save — parking (#6870)",
                 id.0
             );
             true
+        }
+        Ok(UnloadSave::Refused) => {
+            tracing::warn!(
+                "residency-park: refusing to park '{}' — its vector store refused to save, \
+                 and parking now could drop vectors held only in memory. No save is tried \
+                 again for {}s (#14094)",
+                id.0,
+                UNLOAD_SAVE_RETRY.as_secs()
+            );
+            false
         }
         Err(e) => {
             tracing::warn!(

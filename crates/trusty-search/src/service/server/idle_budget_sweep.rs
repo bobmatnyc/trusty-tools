@@ -59,6 +59,17 @@ impl EvictReason {
     }
 }
 
+/// Whether a recent refused save keeps `id` resident (#14094). A busy indexer
+/// lock reads as no; the park then asks again under the lock.
+/// Test: `an_index_whose_save_is_refused_is_never_unloaded`.
+pub(super) fn save_refused(state: &SearchAppState, id: &IndexId) -> bool {
+    let now = std::time::Instant::now();
+    state.registry.get(id).is_some_and(|handle| {
+        let indexer = handle.indexer.try_read();
+        indexer.is_ok_and(|indexer| indexer.unload_save_on_hold(now))
+    })
+}
+
 /// Why `entry` must stay resident now, or `None` when it may be evicted.
 ///
 /// What: a `Running` reindex, a live job's hold (`reindex::unload_hold`: an
@@ -68,7 +79,8 @@ impl EvictReason {
 /// refused before it registers
 /// (`budget_admit::admit_at_register`), so no eviction ever needs to override
 /// a reader. Durable class (b), an index whose unsaved vectors cannot be
-/// persisted, is refused by the park itself (#6870). A warm-all pin does not
+/// persisted, is refused by the park itself (#6870); after a refused save it
+/// is skipped here until the save may be tried again. A warm-all pin does not
 /// block.
 /// Test: `an_in_flight_query_blocks_query_idle_eviction`,
 /// `a_running_reindex_blocks_query_idle_eviction`,
@@ -87,6 +99,8 @@ pub(super) fn never_evict(state: &SearchAppState, entry: &PersistedIndex) -> Opt
         Some("query_in_flight")
     } else if entry.resident_pin {
         Some("resident_pin")
+    } else if save_refused(state, &id) {
+        Some("save_refused")
     } else {
         None
     }

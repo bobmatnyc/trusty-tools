@@ -93,6 +93,17 @@ impl Cadence {
     }
 }
 
+/// What a checkpoint left on disk (#14269, #14094).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Snapshot {
+    /// The live snapshot holds the store.
+    Live,
+    /// The store holds vectors and refused to write the live snapshot.
+    Refused,
+    /// A staging target, or nothing to save.
+    NotLive,
+}
+
 /// Embed every owed chunk, one wave at a time (#10294).
 ///
 /// Why: see the module docs. `access` hands out the indexer for each phase so
@@ -105,7 +116,10 @@ impl Cadence {
 /// on an error exit it is attached to the first error. That final snapshot
 /// first compacts a churned graph, as the forced persist it replaced did
 /// (#9450). A pass that commits nothing still writes it when an earlier pass
-/// left its vectors unsaved (#14094). `embedded` and `rejected` sum the waves;
+/// left its vectors unsaved (#14094). A refused final live save is the pass's
+/// error too, unless the pass is paused: it then still owes work and its next
+/// run saves. A refusal between waves is not final, since the store still
+/// grows. `embedded` and `rejected` sum the waves;
 /// `total` is the corpus size.
 /// Test: `a_finished_wave_is_searchable_and_on_disk_before_the_next_wave_starts`,
 /// `a_failed_checkpoint_fails_the_pass_instead_of_settling_ready`,
@@ -113,7 +127,8 @@ impl Cadence {
 /// `a_stalled_wave_commits_the_waves_before_it`,
 /// `a_tripped_coreml_batch_size_holds_for_the_rest_of_the_pass`,
 /// `a_finished_pass_compacts_a_churned_graph`,
-/// `a_resume_never_settles_vectors_that_were_not_saved`.
+/// `a_resume_never_settles_vectors_that_were_not_saved`,
+/// `a_refused_final_save_fails_the_pass_and_keeps_the_marker`.
 pub(crate) async fn run_deferred_embed<F, Fut, G>(
     access: F,
     progress_tx: Option<&tokio::sync::mpsc::UnboundedSender<(usize, u64)>>,
@@ -173,7 +188,15 @@ where
         return ended.map(|()| out);
     }
     // #10294: every exit after a commit makes the committed waves durable.
-    match (ended, checkpoint_pass(&access, true).await) {
+    let saved = match checkpoint_pass(&access, true).await {
+        // #14094: Ready over vectors no snapshot holds would lose them.
+        Ok(Snapshot::Refused) if !out.paused => Err(anyhow::anyhow!(
+            "the vector store refused to replace the live snapshot, so the embedded vectors \
+             are only in memory (#14094)"
+        )),
+        saved => saved.map(|_| ()),
+    };
+    match (ended, saved) {
         (Ok(()), Ok(())) => Ok(out),
         (Ok(()), Err(save)) => Err(save),
         (Err(e), Ok(())) => Err(e),
@@ -191,18 +214,36 @@ where
 /// What: a refused save, a staging target and nothing to save keep the flag.
 /// Test: `only_a_live_save_clears_the_unsaved_flag`,
 /// `only_the_pass_checkpoint_clears_the_unsaved_flag`.
-async fn checkpoint_pass<F, Fut, G>(access: &F, compact: bool) -> Result<()>
+async fn checkpoint_pass<F, Fut, G>(access: &F, compact: bool) -> Result<Snapshot>
 where
     F: Fn() -> Fut,
     Fut: Future<Output = G>,
     G: Deref<Target = CodeIndexer>,
 {
-    if checkpoint(access, compact).await? {
+    let snapshot = write_snapshot(access, compact).await?;
+    if snapshot == Snapshot::Live {
         let indexer = access().await;
         let unsaved = &indexer.persist_state.embed_unsaved;
         unsaved.store(false, Ordering::Release);
     }
-    Ok(())
+    Ok(snapshot)
+}
+
+/// [`write_snapshot`] as `true` only when the LIVE snapshot now holds the
+/// store, not on a refused save or a staging target (#14269).
+///
+/// It never clears `embed_unsaved`: a rescan's checkpoint may run beside a
+/// pass; see [`checkpoint_pass`].
+/// Test: `a_refused_snapshot_save_stores_no_hash`,
+/// `only_the_pass_checkpoint_clears_the_unsaved_flag`.
+pub(super) async fn checkpoint<F, Fut, G>(access: &F, compact: bool) -> Result<bool>
+where
+    F: Fn() -> Fut,
+    Fut: Future<Output = G>,
+    G: Deref<Target = CodeIndexer>,
+{
+    let snapshot = write_snapshot(access, compact).await?;
+    Ok(snapshot == Snapshot::Live)
 }
 
 /// Write the vector snapshot now, retrying up to [`CHECKPOINT_ATTEMPTS`] times.
@@ -211,17 +252,15 @@ where
 /// embedding past one reported vectors durable that were not (#10294).
 /// What: resolves the store and target under a short guard, then saves with
 /// no guard held, so a long save does not block a queued writer (#8600).
-/// Nothing to save (no store, no resolvable path) is `Ok(false)`; an indexer
-/// that refuses durable writes (a quarantined one) is an `Err` (#14094).
-/// #14269: `Ok(true)` only when the LIVE snapshot now holds the store, not on
-/// a refused save or a staging target. It never clears `embed_unsaved`: a
-/// rescan's checkpoint may run beside a pass; see [`checkpoint_pass`]. Each
-/// attempt that fails waits 250 ms × attempt before the next.
+/// Nothing to save (no store, no resolvable path, a store that was empty when
+/// its save was refused) is `NotLive`; an indexer that refuses durable writes
+/// (a quarantined one) is an `Err` (#14094). Each attempt that fails waits
+/// 250 ms × attempt before the next.
 /// `compact` first runs the `IfDue` compaction the incremental persist runs
 /// outside a reindex, or starts it for when writes go quiet (#9450).
 /// Test: `a_failed_checkpoint_fails_the_pass_instead_of_settling_ready`,
 /// `a_finished_pass_compacts_a_churned_graph`.
-pub(super) async fn checkpoint<F, Fut, G>(access: &F, compact: bool) -> Result<bool>
+async fn write_snapshot<F, Fut, G>(access: &F, compact: bool) -> Result<Snapshot>
 where
     F: Fn() -> Fut,
     Fut: Future<Output = G>,
@@ -233,7 +272,7 @@ where
         // two never calls a staging save live.
         let staged = indexer.is_reindex_staging();
         let Some((store, path)) = indexer.vector_checkpoint_target()? else {
-            return Ok(false);
+            return Ok(Snapshot::NotLive);
         };
         let reindexing = indexer.is_reindex_staging();
         let quiet = (compact && !reindexing)
@@ -243,10 +282,14 @@ where
     if let Some((index_id, probe)) = quiet {
         compact_if_due(&store, index_id, probe).await;
     }
+    // Read before the save: a refused empty store may adopt the disk snapshot.
+    let held = store.len().await.map_or(true, |n| n > 0);
     let mut attempt = 1;
     loop {
         match store.save_to_checked(&path).await {
-            Ok(written) => return Ok(written && live),
+            Ok(true) if live => return Ok(Snapshot::Live),
+            Ok(false) if live && held => return Ok(Snapshot::Refused),
+            Ok(_) => return Ok(Snapshot::NotLive),
             Err(e) if attempt >= CHECKPOINT_ATTEMPTS => {
                 return Err(e).with_context(|| {
                     format!(

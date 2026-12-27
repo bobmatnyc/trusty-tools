@@ -19,7 +19,66 @@ use crate::core::store::VectorStore;
 
 use super::{ChunkSnapshot, CodeIndexer};
 
+/// How long after a refused save the next unload attempt saves again (#14094).
+///
+/// Why: a refusal rarely clears by itself, and each attempt logs an error and
+/// holds the store's write lock. The sweeps run every 60 s and 120 s.
+pub(crate) const UNLOAD_SAVE_RETRY: std::time::Duration = std::time::Duration::from_secs(3600);
+
+/// What [`CodeIndexer::save_before_unload`] did (#14094).
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum UnloadSave {
+    Written,
+    /// No store, an empty store, or a write-refusing index with no unsaved write.
+    NothingToSave,
+    /// The save was refused over vectors held only in memory.
+    Refused,
+}
+
 impl CodeIndexer {
+    /// Save the vector store before an unload drops it (#14094).
+    ///
+    /// Why: [`Self::save_vector_store`] answers `Ok(true)` when a data-loss
+    /// guard refuses the write, so an unload dropped the vectors.
+    /// What: a refusal counts when the store held vectors before the save (an
+    /// empty one may adopt the disk snapshot during it), whatever the store's
+    /// dirty mark says: a save to a staging path clears that mark too. An index
+    /// that refuses every durable write is not saved, so there the mark
+    /// decides. A refusal starts the [`Self::unload_save_on_hold`] period.
+    /// Test: `an_index_whose_save_is_refused_is_never_unloaded`.
+    pub(crate) async fn save_before_unload(&self, path: &std::path::Path) -> Result<UnloadSave> {
+        let Some(store) = &self.store else {
+            return Ok(UnloadSave::NothingToSave);
+        };
+        // An unreadable count is taken as vectors to lose.
+        let held = store.len().await.map_or(true, |n| n > 0);
+        let at_risk = if self.refuse_durable_write("save_before_unload", &path.to_string_lossy()) {
+            held && store.has_unsaved_writes()
+        } else if store.save_to_checked(path).await? {
+            return Ok(UnloadSave::Written);
+        } else {
+            held
+        };
+        if !at_risk {
+            return Ok(UnloadSave::NothingToSave);
+        }
+        *self.unload_refused_at() = Some(std::time::Instant::now());
+        Ok(UnloadSave::Refused)
+    }
+
+    /// Whether a refused save is recent enough at `now` that an unload must not
+    /// try again (#14094). In memory only: it ends with this indexer.
+    /// Test: `an_index_whose_save_is_refused_is_never_unloaded`.
+    pub(crate) fn unload_save_on_hold(&self, now: std::time::Instant) -> bool {
+        self.unload_refused_at()
+            .is_some_and(|at| now.saturating_duration_since(at) < UNLOAD_SAVE_RETRY)
+    }
+
+    fn unload_refused_at(&self) -> std::sync::MutexGuard<'_, Option<std::time::Instant>> {
+        let at = &self.persist_state.unload_refused_at;
+        at.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     /// Snapshot the HNSW vector store, if one is wired. Best-effort: returns
     /// `Ok(false)` if no store is attached (BM25-only mode) or if the index is
     /// write-quarantined (issue #4226), so callers can chain without checking.

@@ -304,6 +304,10 @@ impl VectorStore for UsearchStore {
             .await
     }
 
+    fn has_unsaved_writes(&self) -> bool {
+        self.dirty.load(Ordering::Acquire)
+    }
+
     /// Rewrite the in-memory `id_to_key` / `key_to_id` maps under one write-lock
     /// pair, applying `remap` to every stored id. Returns the count rewritten.
     ///

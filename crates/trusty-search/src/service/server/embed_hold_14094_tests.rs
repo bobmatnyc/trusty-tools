@@ -21,10 +21,12 @@ use super::query_idle_14094_tests::{
 };
 use super::state::SearchAppState;
 use crate::core::embed::Embedder;
-use crate::core::indexer::CodeIndexer;
+use crate::core::indexer::{CodeIndexer, UNLOAD_SAVE_RETRY};
 use crate::core::registry::{IndexHandle, IndexId, StageStatus};
 use crate::core::store::{UsearchStore, VectorStore};
-use crate::service::embed_missing_support_tests::{unembedded_handle, wait_for_stage, DIM};
+use crate::service::embed_missing_support_tests::{
+    refuse_saves_to, unembedded_handle, wait_for_stage, DIM,
+};
 use crate::service::persistence::PersistedIndex;
 use crate::service::reindex::{
     index_semaphore, push_job, spawn_deferred_embed_pass, spawn_reindex_awaitable, wait_for_turn,
@@ -502,5 +504,93 @@ async fn a_semantic_rearm_waiting_to_queue_blocks_query_idle_eviction() {
     wait_for_stage(&handle, StageStatus::Ready).await;
     drop(handle);
     assert_next_tick_unloads(&state, id).await;
+    clear_env();
+}
+
+/// An index whose save is refused keeps its vectors in memory, so it stays
+/// resident. One whose store is empty has nothing to lose and still unloads.
+///
+/// What: both saves are refused by the shrink guard. The full store was saved
+/// to a staging file, so its dirty mark is clear. A second tick inside the
+/// retry period tries no save: the refusal is lifted and still nothing is
+/// written.
+/// Fails before the fix: the park read the refusal as a save and unloaded it.
+/// Test: this IS the test.
+#[tokio::test]
+#[serial_test::serial]
+async fn an_index_whose_save_is_refused_is_never_unloaded() {
+    clear_env();
+    let (full, empty) = ("refused-full-14094", "refused-empty-14094");
+    let embedder = || Arc::new(GateEmbedder::default());
+    let (full_handle, store, full_root) = unembedded_handle(full, 1, embedder()).await;
+    let (empty_handle, _store, empty_root) = unembedded_handle(empty, 1, embedder()).await;
+    store.upsert("m0.rs:1:1", vector(0)).await.expect("upsert");
+    let entries = [
+        idle_entry(full, full_root.path()),
+        idle_entry(empty, empty_root.path()),
+    ];
+    let _data = isolate(&entries);
+    let state = state_with(&[]);
+    state.registry.restore(Arc::clone(&full_handle));
+    state.registry.restore(empty_handle);
+    let [path, empty_path] = entries
+        .each_ref()
+        .map(|e| crate::service::persistence::hnsw_path_for_entry(e).expect("path"));
+    let sidecar = refuse_saves_to(&path);
+    refuse_saves_to(&empty_path);
+    let staging = full_root.path().join("staging.usearch");
+    store.save_to(&staging).await.expect("staging save");
+    assert!(!store.has_unsaved_writes(), "premise: the mark is clear");
+
+    tick(&state).await;
+    assert!(
+        resident(&state, full),
+        "an index whose save was refused was unloaded with its vectors"
+    );
+    assert!(!resident(&state, empty), "nothing to save, so it unloads");
+
+    std::fs::remove_file(&sidecar).expect("lift the refusal");
+    tick(&state).await;
+    assert!(resident(&state, full), "still inside the retry period");
+    assert!(!path.exists(), "a save was tried inside the retry period");
+    let now = std::time::Instant::now();
+    {
+        let indexer = full_handle.indexer.read().await;
+        assert!(indexer.unload_save_on_hold(now));
+        assert!(!indexer.unload_save_on_hold(now + UNLOAD_SAVE_RETRY));
+    }
+    clear_env();
+}
+
+/// A quarantined index is never saved, so its dirty mark decides: a clean one
+/// unloads, one with an unsaved write stays.
+/// Test: this IS the test.
+#[tokio::test]
+#[serial_test::serial]
+async fn a_quarantined_index_unloads_only_with_no_unsaved_write() {
+    clear_env();
+    let (clean, dirty) = ("quarantined-clean-14094", "quarantined-dirty-14094");
+    let state = state_with(&[]);
+    let (mut entries, mut keep) = (Vec::new(), Vec::new());
+    for id in [clean, dirty] {
+        let embedder = Arc::new(GateEmbedder::default());
+        let (handle, store, root) = unembedded_handle(id, 1, embedder).await;
+        store.upsert("m0.rs:1:1", vector(0)).await.expect("upsert");
+        if id == clean {
+            let snapshot = root.path().join("saved.usearch");
+            store.save_to(&snapshot).await.expect("save");
+        }
+        let fault = crate::core::corpus::CorpusOpenFailure::Unclassified;
+        let mut indexer = handle.indexer.write().await;
+        indexer.quarantine_detached_corpus(fault, "#14094 test");
+        drop(indexer);
+        entries.push(idle_entry(id, root.path()));
+        state.registry.restore(handle);
+        keep.push(root);
+    }
+    let _data = isolate(&entries);
+    tick(&state).await;
+    assert!(!resident(&state, clean), "nothing unsaved, so it unloads");
+    assert!(resident(&state, dirty), "an unsaved write would be lost");
     clear_env();
 }

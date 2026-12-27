@@ -67,6 +67,7 @@ pub use persist::SnapshotRestore;
 pub(crate) mod promotion_state;
 pub use promotion_state::PromotionDeferred;
 mod persist_hnsw;
+pub(crate) use persist_hnsw::{UnloadSave, UNLOAD_SAVE_RETRY};
 mod quarantine;
 // #10209: writes and a rehydrate's scan-then-publish never interleave.
 mod rehydrate_fence;
@@ -772,6 +773,9 @@ pub(crate) struct PersistState {
     /// and a coverage count alone must not settle the stage.
     /// Test: `a_resume_never_settles_vectors_that_were_not_saved`.
     pub(crate) embed_unsaved: AtomicBool,
+    /// When the save before an unload was last refused (#14094); see
+    /// `CodeIndexer::unload_save_on_hold`.
+    pub(crate) unload_refused_at: std::sync::Mutex<Option<std::time::Instant>>,
 }
 
 impl CodeIndexer {

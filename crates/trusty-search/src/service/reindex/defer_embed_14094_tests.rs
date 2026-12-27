@@ -10,7 +10,7 @@
 
 use super::*;
 use crate::service::embed_missing::{resume_semantic, ResumeAction};
-use crate::service::embed_missing_support_tests::wait_for_stage;
+use crate::service::embed_missing_support_tests::{refuse_saves_to, wait_for_stage};
 
 /// Chunks in one wave on every host.
 const N: usize = 3;
@@ -190,12 +190,7 @@ async fn only_a_live_save_clears_the_unsaved_flag() {
     let path = StorageLayout::default()
         .file(id, tmp.path(), HNSW_FILE)
         .expect("hnsw path");
-    let sidecar = path.with_extension("keys.json");
-    let keys: std::collections::HashMap<String, u64> =
-        (0..4_000).map(|n| (format!("k{n}"), n)).collect();
-    let map = serde_json::json!({ "id_to_key": keys, "next_key": 4_000, "dim": DIM });
-    std::fs::create_dir_all(sidecar.parent().expect("parent")).expect("mkdir");
-    std::fs::write(&sidecar, map.to_string()).expect("sidecar");
+    let sidecar = refuse_saves_to(&path);
     let pass = || run_embed_catch_up(Arc::clone(&handle), Arc::new(ReindexProgress::new()));
 
     pass().await;
@@ -222,4 +217,55 @@ async fn only_a_live_save_clears_the_unsaved_flag() {
         !handle.indexer.read().await.embed_unsaved(),
         "a live save must clear embed_unsaved"
     );
+}
+
+/// A pass whose final live save is refused ends `Failed` with its marker set,
+/// so a restart embeds again. Once the save works, a resume settles it.
+///
+/// What: the marker starts unset, as for a gap backfill, so the pass must
+/// write it.
+/// Fails before the fix: the refusal read as a save, so the pass settled
+/// `Ready` with no marker.
+/// Test: this IS the test.
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::parallel]
+async fn a_refused_final_save_fails_the_pass_and_keeps_the_marker() {
+    if !isolate(
+        "service::reindex::defer_embed::tests_10294::refused_save_14094::\
+         a_refused_final_save_fails_the_pass_and_keeps_the_marker",
+    ) {
+        return;
+    }
+    let id = "refused-final-14094";
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let embedder = Arc::new(ParkingEmbedder {
+        park_at: usize::MAX,
+        park: Mutex::new(None),
+        calls: AtomicUsize::new(0),
+        answered: Arc::default(),
+    });
+    let store: Arc<dyn VectorStore> = Arc::new(UsearchStore::new(DIM).expect("usearch"));
+    let handle = handle_with(id, tmp.path(), embedder, Arc::clone(&store), N).await;
+    crate::service::boot_markers::persist_deferred_embed_pending(id, false);
+    let path = StorageLayout::default()
+        .file(id, tmp.path(), HNSW_FILE)
+        .expect("hnsw path");
+    let sidecar = refuse_saves_to(&path);
+
+    run_embed_catch_up(Arc::clone(&handle), Arc::new(ReindexProgress::new())).await;
+    assert_eq!(store.len().await.expect("len"), N, "premise: all in memory");
+    let semantic = handle.stages.read().await.semantic.clone();
+    assert_eq!(
+        semantic.status,
+        StageStatus::Failed,
+        "a refused final save must not settle Ready: {semantic:?}"
+    );
+    assert!(marker_kept(id), "the marker must be set to embed again");
+
+    std::fs::remove_file(&sidecar).expect("lift the refusal");
+    let resumed = resume_semantic(&handle, false).await.expect("resume");
+    assert_eq!(resumed.action, ResumeAction::Queued, "{resumed:?}");
+    wait_for_stage(&handle, StageStatus::Ready).await;
+    assert!(path.is_file(), "the resumed pass wrote the snapshot");
+    assert!(!marker_kept(id), "saved, so nothing is owed");
 }

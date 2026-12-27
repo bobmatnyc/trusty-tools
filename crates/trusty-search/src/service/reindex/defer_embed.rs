@@ -325,6 +325,11 @@ pub(crate) async fn run_embed_catch_up(handle: Arc<IndexHandle>, progress: Arc<R
             // restart (warm boot re-derives the stage from the on-disk HNSW
             // snapshot), so the marker is what re-arms the pass on the next
             // boot instead of leaving the index silently short its vectors.
+            // #14094: a gap backfill (`vector_gap`) starts with no marker, so
+            // vectors no snapshot holds set it here.
+            if handle.indexer.read().await.embed_unsaved() {
+                crate::service::boot_markers::persist_deferred_embed_pending(&index_id.0, true);
+            }
         }
     }
 }

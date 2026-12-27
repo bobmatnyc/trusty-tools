@@ -256,6 +256,10 @@ fn grace_candidate(
     if crate::service::reindex::unload_hold(&id).is_some() {
         return false;
     }
+    // #14094: nor one whose save was just refused; the park would refuse it.
+    if super::idle_budget_sweep::save_refused(state, &id) {
+        return false;
+    }
     // #10533: the stamp is written at most once per 60 s, and grep, chunk
     // pages and the fan-out never write it; the indexer clock sees them all.
     let Some(handle) = state.registry.get(&id) else {

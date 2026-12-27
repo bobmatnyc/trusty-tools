@@ -320,6 +320,14 @@ pub trait VectorStore: Send + Sync {
         self.save_to(path).await.map(|()| true)
     }
 
+    /// Whether this store holds writes no snapshot has, a staging one included
+    /// (#14094). Default `true`, so a store that cannot tell is never taken
+    /// for a clean one.
+    /// Test: `a_quarantined_index_unloads_only_with_no_unsaved_write`.
+    fn has_unsaved_writes(&self) -> bool {
+        true
+    }
+
     /// Rewrite the in-memory chunk-ID → u64 key mapping from absolute to
     /// root-relative paths, returning the number of keys rewritten.
     ///
