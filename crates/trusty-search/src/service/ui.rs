@@ -74,8 +74,8 @@ pub struct ChatMessage {
 ///
 /// What: resolves the provider, searches `index_id` for grounding context,
 /// streams the completion, and collects the deltas into one envelope —
-/// `{reply, answer, sources, model, provider}`. The stream is internal: the
-/// socket answers one frame (#6285 slice 5's streaming pair is reindex progress
+/// `{reply, answer, sources, model, provider, bm25_lane_degraded}`. The stream
+/// is internal: the socket answers one frame (#6285 slice 5's streaming pair is reindex progress
 /// and the daemon status feed, not this).
 ///
 /// # Errors
@@ -135,12 +135,12 @@ pub(crate) async fn chat_report(
     };
 
     // 1. Search the index for context (best-effort — empty context is fine).
-    let (context_snippet, sources) =
+    let (context_snippet, sources, word_lane_degraded) =
         match search_for_context(state.as_ref(), &req.index_id, &req.message, top_k).await {
-            Ok(pair) => pair,
+            Ok(found) => found,
             Err(e) => {
                 tracing::warn!("chat: search for context failed: {e}");
-                (String::new(), Vec::new())
+                (String::new(), Vec::new(), false)
             }
         };
 
@@ -230,6 +230,8 @@ pub(crate) async fn chat_report(
         "sources": sources,
         "model": model,
         "provider": provider.name(),
+        // #14425: the context search ran without its word lane.
+        "bm25_lane_degraded": word_lane_degraded,
     }))
 }
 
@@ -239,7 +241,8 @@ pub(crate) async fn chat_report(
 /// Why: The chat endpoint needs the formatted context for the system prompt
 /// *and* the structured chunks so callers (MCP, CLI) can cite sources.
 /// What: Performs a `top_k` search on `index_id` with `query`, returns
-/// `(context_string, sources_json_array)`.
+/// `(context_string, sources_json_array, word_lane_degraded)`; the last says the
+/// word lane gave up waiting for a reload (#14425).
 /// Test: With an unknown index_id, returns Err. With a valid index, the
 /// returned context contains `[File: ...]` markers and `sources.len() <= top_k`.
 async fn search_for_context(
@@ -247,7 +250,7 @@ async fn search_for_context(
     index_id: &str,
     query: &str,
     top_k: usize,
-) -> Result<(String, Vec<serde_json::Value>), String> {
+) -> Result<(String, Vec<serde_json::Value>, bool), String> {
     use crate::core::{indexer::SearchQuery, registry::IndexId};
     let id = IndexId::new(index_id.to_string());
     let handle = state
@@ -273,7 +276,11 @@ async fn search_for_context(
         lexical_limit: None,
     };
     let indexer = handle.indexer.read().await;
-    let results = indexer.search(&q).await.map_err(|e| e.to_string())?;
+    let found = indexer
+        .search_once(&q, None)
+        .await
+        .map_err(|e| e.to_string())?;
+    let results = found.results;
     let mut out = String::new();
     let mut sources: Vec<serde_json::Value> = Vec::with_capacity(results.len());
     for (i, r) in results.iter().enumerate() {
@@ -298,5 +305,5 @@ async fn search_for_context(
             "match_reason": r.match_reason,
         }));
     }
-    Ok((out, sources))
+    Ok((out, sources, found.word_lane_degraded))
 }

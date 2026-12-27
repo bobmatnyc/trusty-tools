@@ -230,9 +230,10 @@ pub(super) enum SkipReason {
 /// What one index's search produced.
 pub(super) enum LaneOutcome {
     /// The index answered within the deadline, with its BM25 truncation
-    /// report (#12809; `None` when the durable count was unreadable) and
-    /// whether the answer may miss files being replaced (#14411).
-    Searched(IndexId, Vec<CodeChunk>, Option<Bm25Truncation>, bool),
+    /// report (#12809; `None` when the durable count was unreadable), whether
+    /// the answer may miss files being replaced (#14411), and whether its word
+    /// lane gave up on a rehydrate (#14425).
+    Searched(IndexId, Vec<CodeChunk>, Option<Bm25Truncation>, bool, bool),
     /// The index contributed nothing, for `SkipReason`.
     Skipped(IndexId, SkipReason),
     /// The index left the registry between listing and searching.
@@ -275,6 +276,7 @@ pub(super) async fn search_one_index(
                 found.results,
                 indexer.bm25_truncation().await,
                 found.dropped.index_changing,
+                found.word_lane_degraded,
             ),
             Err(e) if e.downcast_ref::<CorpusReadUnavailable>().is_some() => {
                 tracing::warn!(index_id = %id, "global search: corpus unreadable ({e:#}) (#5917)");
@@ -319,6 +321,8 @@ pub(super) struct SkipTally {
     pub(super) bm25_docs_dropped: u64,
     /// #14411: some searched index was still replacing files at the limit.
     pub(super) index_changing: bool,
+    /// #14425: sorted ids of searched indexes whose word lane gave up.
+    pub(super) word_lane_degraded_ids: Vec<String>,
 }
 
 /// Split fan-out outcomes into the searched lanes and the skip tally.
@@ -332,7 +336,10 @@ pub(super) fn split_outcomes(
     let mut tally = SkipTally::default();
     for outcome in outcomes {
         match outcome {
-            LaneOutcome::Searched(id, results, bm25, changing) => {
+            LaneOutcome::Searched(id, results, bm25, changing, word_lane_degraded) => {
+                if word_lane_degraded {
+                    tally.word_lane_degraded_ids.push(id.0.clone());
+                }
                 tally.index_changing |= changing;
                 if let Some(b) = bm25.filter(|b| b.truncated) {
                     tally.bm25_truncated_ids.push(id.0.clone());
@@ -353,6 +360,7 @@ pub(super) fn split_outcomes(
     }
     tally.deadline_ids.sort();
     tally.bm25_truncated_ids.sort();
+    tally.word_lane_degraded_ids.sort();
     (searched, tally)
 }
 

@@ -46,7 +46,7 @@ use crate::core::search::rrf::{rrf_fuse, RRF_K};
 
 use super::archive::{self, MarkerCache};
 use super::docs_penalty;
-use super::idle_evict::query_rehydrate_waited_ms;
+use super::idle_evict::{query_rehydrate_waited_ms, query_word_lane_gave_up};
 use super::{
     definition_boost_query_tokens, file_type_score_multiplier, is_function_definition_chunk_type,
     is_struct_definition_chunk_type, CodeChunk, CodeIndexer, SearchQuery, HNSW_OVERSAMPLE,
@@ -102,6 +102,9 @@ pub struct SearchOutcome {
     /// #8348: the query embed failed and the vector lane was skipped; the
     /// embedder's error text. `None` when the lane ran or was never asked for.
     pub vector_lane_error: Option<String>,
+    /// #14425: a word lane of THIS query gave up waiting for the rehydrate,
+    /// whatever happened to the index afterwards.
+    pub word_lane_degraded: bool,
     /// #10195: milliseconds per stage, for the search log line and `meta`.
     pub timings: SearchTimings,
 }
@@ -579,6 +582,7 @@ impl CodeIndexer {
             dropped,
             exact_match,
             vector_lane_error,
+            word_lane_degraded: query_word_lane_gave_up(),
             timings: clock.finish(self.hnsw_promotions(), query_rehydrate_waited_ms()),
         })
     }

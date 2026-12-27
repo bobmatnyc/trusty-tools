@@ -232,6 +232,9 @@ pub(crate) async fn global_search_report(
             "index_changing": false,
             "bm25_docs_dropped": 0_u64,
             "bm25_truncated_index_ids": Vec::<String>::new(),
+            // #14425: same contract — present on every response.
+            "bm25_lane_degraded": false,
+            "bm25_lane_degraded_index_ids": Vec::<String>::new(),
             "per_index_deadline_ms": per_index_deadline_ms,
             "query_embed": "not_run",
             "embed_degraded": false,
@@ -491,7 +494,9 @@ pub(crate) async fn global_search_report(
         + skips.errored
         + deadline_skipped
         > 0
-        || embed.status.degraded();
+        || embed.status.degraded()
+        // #14425: such an index was searched without its word lane.
+        || !skips.word_lane_degraded_ids.is_empty();
     let n_searched = indexes_searched.len();
     super::search_log::log_fanout(
         &targets,
@@ -540,6 +545,11 @@ pub(crate) async fn global_search_report(
         "bm25_truncated": !skips.bm25_truncated_ids.is_empty(),
         "bm25_docs_dropped": skips.bm25_docs_dropped,
         "bm25_truncated_index_ids": skips.bm25_truncated_ids,
+        // #14425: the fan-out's form of `meta.bm25_lane_degraded`: these
+        // indexes were searched, but their word lane gave up waiting for a
+        // reload, so their matches are incomplete or missing.
+        "bm25_lane_degraded": !skips.word_lane_degraded_ids.is_empty(),
+        "bm25_lane_degraded_index_ids": skips.word_lane_degraded_ids,
         // #14411: the fan-out's form of `meta.dropped.index_changing`.
         "index_changing": skips.index_changing,
         // One deadline for the whole fan-out, not a per-index budget.
@@ -550,7 +560,8 @@ pub(crate) async fn global_search_report(
         // index answered from the lexical lane because the embed failed.
         "query_embed": embed.status.label(),
         "embed_degraded": embed.status.degraded(),
-        // #9027: true when any index was skipped or the embed degraded.
+        // #9027: true when any index was skipped, the embed degraded, or an
+        // index answered without its word lane (#14425).
         "partial": partial,
         // #9970: the active/intended embedder and the agent note.
         "embedder": super::search_meta::embedder_entry(state),

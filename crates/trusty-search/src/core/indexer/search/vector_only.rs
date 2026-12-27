@@ -184,6 +184,7 @@ impl CodeIndexer {
             dropped,
             exact_match: ExactMatchReport::default(),
             vector_lane_error: None,
+            word_lane_degraded: false, // #14425: no word lane ran
             timings: clock.finish(self.hnsw_promotions(), query_rehydrate_waited_ms()),
         })
     }

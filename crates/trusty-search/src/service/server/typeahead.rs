@@ -76,6 +76,7 @@ pub(crate) async fn typeahead_report(
             hits: vec![],
             mode: "lexical".to_string(),
             latency_ms: 0,
+            bm25_lane_degraded: false,
         });
     }
 
@@ -122,7 +123,8 @@ pub(crate) async fn typeahead_report(
     // mislead callers who use `latency_ms` to budget ONNX / BM25 time.
     let indexer = handle.indexer.read().await;
     let started = std::time::Instant::now();
-    let chunks = indexer.search(&query).await.map_err(|e| {
+    // #14425: `search` is this pass without the word lane's give-up mark.
+    let outcome = indexer.search_once(&query, None).await.map_err(|e| {
         tracing::warn!(index_id = %id, err = %e, "typeahead search error");
         (
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -137,7 +139,8 @@ pub(crate) async fn typeahead_report(
         TypeaheadMode::Blended => "blended",
     };
 
-    let hits: Vec<TypeaheadHit> = chunks
+    let hits: Vec<TypeaheadHit> = outcome
+        .results
         .iter()
         .take(limit)
         .map(|chunk| {
@@ -159,5 +162,6 @@ pub(crate) async fn typeahead_report(
         hits,
         mode: mode_str.to_owned(),
         latency_ms,
+        bm25_lane_degraded: outcome.word_lane_degraded,
     })
 }

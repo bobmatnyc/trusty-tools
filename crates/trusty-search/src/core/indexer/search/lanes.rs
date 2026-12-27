@@ -363,7 +363,7 @@ impl CodeIndexer {
         // result without tailing logs. Reset (finding 5) happens in
         // `idle_evict::spawn_detached_rehydrate`'s commit-success branch,
         // the actual recovery instant, not on some later query noticing.
-        self.lane_degraded.store(true, Ordering::Relaxed);
+        self.mark_word_lane_gave_up();
         metrics::gauge!("trusty_bm25_lane_degraded", "index" => self.index_id.clone()).set(1.0);
         metrics::counter!("trusty_bm25_lane_degraded_total", "index" => self.index_id.clone())
             .increment(1);
@@ -472,7 +472,7 @@ impl CodeIndexer {
         // signal rather than adding a second gauge for what is, from an
         // operator's point of view, the same "this index's lexical results
         // are degraded" condition.
-        self.lane_degraded.store(true, Ordering::Relaxed);
+        self.mark_word_lane_gave_up();
         metrics::gauge!("trusty_bm25_lane_degraded", "index" => self.index_id.clone()).set(1.0);
         metrics::counter!("trusty_grep_fallback_lane_degraded_total", "index" => self.index_id.clone())
             .increment(1);

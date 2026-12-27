@@ -872,6 +872,7 @@ pub(crate) async fn search_report(
         mut dropped,
         exact_match,
         vector_lane_error,
+        word_lane_degraded,
         timings,
         ..
     } = outcome;
@@ -910,7 +911,8 @@ pub(crate) async fn search_report(
     // otherwise indistinguishable from a genuine empty match. Mirrors how
     // `WarmBootSummary.warm_boot_degraded` surfaces warm-boot degradation
     // on `/health`, just scoped to a single query instead of a boot.
-    let bm25_lane_degraded = indexer.lane_degraded();
+    // #14425: this query's own mark first; a commit since then clears the flag.
+    let bm25_lane_degraded = word_lane_degraded || indexer.lane_degraded();
     // #9235: converged-but-truncated, the steady-state sibling of the above.
     let bm25 = indexer.bm25_truncation().await;
     if filtered_out > 0 {
