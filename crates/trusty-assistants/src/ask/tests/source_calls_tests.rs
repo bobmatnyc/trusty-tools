@@ -31,6 +31,15 @@ use crate::assistants::AssistantHome;
 /// The shape of the seen fault: an act on a source, answered in one word.
 const DRIVE_Q: &str = "Open the newest file in my Google Drive. Answer yes or no.";
 
+/// The two requests of 26 December, 05:54:58Z and 05:55:02Z, word for word;
+/// each got a "yes" with `calls=0`.
+const SEEN: [&str; 2] = [
+    "Find one file in my Google Drive. Answer only yes or no: did the search work? \
+     Do not name the file.",
+    "Open one Google document from my Drive, read only. Answer only yes or no: did it open? \
+     Do not name it or quote from it.",
+];
+
 /// The reply the owner must get in place of a bare "yes".
 const DRIVE_NOTED: &str = "yes\n\nNo Drive lookup ran in this turn.";
 
@@ -101,6 +110,23 @@ async fn an_unbacked_yes_is_returned_logged_and_replayed_with_the_line() {
         "{replayed:?}"
     );
     assert!(!replayed.contains(&"yes"), "a bare yes was replayed");
+}
+
+/// Why: #13309 — the two seen requests, through the whole ask: the owner and
+/// the turn log get the line.
+#[tokio::test]
+async fn the_two_seen_requests_get_the_line() {
+    for question in SEEN {
+        for reply in ["Yes", "Yes, it worked."] {
+            let tmp = tempfile::tempdir().expect("tempdir");
+            let home = instance(&tmp);
+            let (engine, _) = engine(&home, &tmp, vec![text(reply)]);
+            let answer = engine.ask(question).await.expect("the ask answers");
+            let expected = format!("{reply}\n\nNo Drive lookup ran in this turn.");
+            assert_eq!(answer, expected, "{question}");
+            assert_eq!(logged(&home), [expected]);
+        }
+    }
 }
 
 /// Why: #13309 — a thread keeps its own turns, which it replays as well.
