@@ -16,6 +16,13 @@ class FollowUpText(unittest.TestCase):
             self.assertEqual("Which station?", visible_reply(text))
         self.assertNotIn("private field", visible_reply(form.replace("text", "bool")))
 
+    def test_a_shortcut_offer_is_never_shown_as_a_question(self):
+        from reply_text import visible_reply
+
+        # #14459: a shortcut runs from the app only; the channel names neither it nor its text.
+        block = '```ta-request\n{"id":"x","question":"Start it?","shortcut":{"name":"Tea timer","text":"green"}}\n```'
+        self.assertIn("couldn’t display that question", visible_reply(block))
+
     def test_long_unbroken_text(self):
         from reply_text import parts
 

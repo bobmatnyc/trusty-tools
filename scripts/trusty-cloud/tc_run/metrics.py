@@ -4,7 +4,7 @@ Why: `docs/reference/tc-run-result-format.md` is the contract the Cloud
 Sessions page reads, and `trusty_code::run_result::RunResult` parses it.
 What: `build` turns `run.json` (where `None` means not measured), the event
 envelopes and the `session.get_transcript` record into the document; `None`
-becomes the string `"unknown"`, never `0` or `null`. (#14139) A transcript
+becomes the string `"unknown"`, never `0` or `null`. (#14193) A run with a signer takes its cost from the signer's log. (#14139) A transcript
 flagged `tokens_unknown` or with `uncertain_calls` makes the token and USD
 totals unknown, and a cache count of 0 is unknown. `validate` checks a
 document against the doc's rules and the reference key set, and `write`
@@ -20,6 +20,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from . import signer_cost
 from .rundir import RunDir, dump_json, ms_between, now_iso, write_atomic
 
 UNKNOWN = "unknown"
@@ -170,6 +171,17 @@ def calls_known(state: dict[str, Any], events: list[dict[str, Any]]) -> bool:
     return bool(state.get("session_id") and events) and not incomplete(state)
 
 
+def has_signer(state: dict[str, Any]) -> bool:
+    return state.get("model") in ("live", "fake-upstream") and bool(state.get("signer_log"))
+
+
+def signer_spend(state: dict[str, Any], events: list[dict[str, Any]]) -> signer_cost.Spend | None:
+    """#14193: what the run's signer logged, for a run that has one; its log is outside the run directory."""
+    if not has_signer(state):
+        return None
+    return signer_cost.read(state["signer_log"], state["times"]["started"], events if calls_known(state, events) else None)
+
+
 def build(state: dict[str, Any], events: list[dict[str, Any]],
           transcript: dict[str, Any] | None, updated_at: str | None = None) -> dict[str, Any]:
     """The full `metrics.json` document."""
@@ -192,7 +204,14 @@ def build(state: dict[str, Any], events: list[dict[str, Any]],
             use.update(dict.fromkeys(open_keys, UNKNOWN))
         pm_usd = coder_usd = UNKNOWN
     compute = state.get("compute_usd")
-    model_usd = total([pm_usd, coder_usd])
+    model_usd = priced = total([pm_usd, coder_usd])
+    spend = signer_spend(state, events)
+    settled = spend is not None and spend.settled and work_status(state) != "running"
+    if spend:                               # #14193: the signer's price, never a sum of two sources
+        pm_usd, coder_usd = (fig(spend.roles[role] if settled else None) for role in signer_cost.ROLES)
+        model_usd, measured = spend.usd if settled else UNKNOWN, [spend.measured_usd]
+    elif has_signer(state):                 # its log cannot be read: a call may be open
+        pm_usd = coder_usd = model_usd = UNKNOWN
     cost_total = total([model_usd, compute])
     budget = state.get("budget_usd")
     teardown = state.get("teardown") or {}
@@ -223,12 +242,15 @@ def build(state: dict[str, Any], events: list[dict[str, Any]],
                                     + known_part([compute]), 6),
                  "total_usd": cost_total, "budget_usd": fig(budget),
                  "budget_left_usd": total([budget, -cost_total if cost_total != UNKNOWN else None]),
-                 "cost_basis": "price-table", "is_worst_case": UNKNOWN,
-                 "is_final": teardown.get("result") in ("clean", "leftovers") and compute is not None},
+                 "cost_basis": "signer" if spend else "price-table",
+                 "is_worst_case": spend.is_worst_case if spend and (spend.is_worst_case or model_usd != UNKNOWN) else UNKNOWN,
+                 "is_final": teardown.get("result") in ("clean", "leftovers") and compute is not None
+                 and (settled or not has_signer(state))},
         "test": {"command": fig(tr.get("command")), "exit_code": fig(tr.get("exit_code"))},
         "teardown": {"result": fig(teardown.get("result")), "leftover": fig(teardown.get("leftover"))},
         "reconciliation": {"signer_tokens": UNKNOWN, "transcript_tokens": transcript_tokens,
-                           "signer_usd": UNKNOWN, "transcript_usd": model_usd, "mismatch": UNKNOWN},
+                           "signer_usd": model_usd if spend else UNKNOWN, "transcript_usd": priced,
+                           "mismatch": UNKNOWN},
     }
     return doc
 

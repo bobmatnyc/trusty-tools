@@ -277,6 +277,21 @@ class StopControlTests(StopCase):
         rec = self.assert_ended(agent, "no-reply", upstream_calls=1)
         self.assertEqual(rec["stop"]["errors"], [])
 
+    def test_a_reply_without_micro_cuts_the_model_link_before_the_slow_steps(self):
+        agent = self.agent(self.signer_in_process())
+        self.assertEqual(self.post()[0], 200)
+        agent.state["tasks"].clear()
+        seen = self.watch_link(agent)
+        watched = agent.pipe.call
+        agent.pipe.call = lambda method, params, timeout=60.0: \
+            {"session_id": "s1", "coder_mode": None} if method == "task.run" else watched(method, params, timeout)
+        with self.assertRaises(RpcError):
+            agent.start_task("more")
+        agent.stop.set()                                # serve_conn sets it after the answer
+        self.assert_link_cut_first(seen)
+        rec = self.assert_ended(agent, "mode-check", upstream_calls=1)
+        self.assertEqual(rec["stop"]["errors"], [])
+
     def test_lost_events_cut_the_model_link_before_the_slow_steps(self):
         agent = self.agent(self.signer_in_process())
         self.assertEqual(self.post()[0], 200)
@@ -353,11 +368,11 @@ class StopControlTests(StopCase):
     def test_every_stop_cause_is_in_the_list_the_tests_cover(self):
         """A new `by` in the code must get a test here."""
         import re
-        src = "".join((HERE.parent / "tc_run" / f).read_text() for f in ("agent.py", "stops.py"))
-        named = set(re.findall(r'(?:auto_stop|end_run|end_failed)\((?:self, )?"([a-z-]+)"', src))
+        src = "".join((HERE.parent / "tc_run" / f).read_text() for f in ("agent.py", "stops.py", "completion.py"))
+        named = set(re.findall(r'(?:auto_stop|end_run|end_failed)\((?:self, |agent, )?"([a-z-]+)"', src))
         self.assertEqual(named | {"tunnel", "forwarder"},          # these two are `on_child_exit`'s `name`
                          {"operator", "tunnel", "forwarder", "signer", "deadline", "node", "boot", "no-reply", "events",
-                          "signal"})
+                          "signal", "mode-check", "completion"})
 
     def test_cut_first_on_tc_run_stop(self):
         self.check_cut("operator", lambda a: (a.handle({"op": "stop"}), a.stop.set()), "tc-run stop")
@@ -404,6 +419,21 @@ class StopControlTests(StopCase):
                 shutil.rmtree(self.tmp)
                 self.tmp.mkdir()
                 self.check_cut("signer", log(line), reason)
+
+    def test_cut_first_on_a_completion(self):
+        """No request is open then, but the rule holds: the link is down before the patch, the test and the removal."""
+        agent = self.agent(self.signer_in_process())
+        self.assertEqual(self.post()[0], 200)
+        agent.state["tasks"][0]["status"], agent.completion.wait_s = "done", 0
+        agent.state["repo"] = agent.node.workdir
+        seen, real = self.watch_link(agent), agent.node.run_test
+        agent.node.run_test = lambda *a, **k: (seen.append(("test", agent.tunnel.poll() is None, None)), real(*a, **k))[1]
+        self.main_with_boot(agent, lambda: None)
+        self.wait_for(lambda: agent.state.get("stop"), "the completion", 30)
+        self.assertEqual({s[0] for s in seen}, {"patch", "test", "cancel", "remove"})
+        self.assertEqual({s[1:] for s in seen}, {(False, None)}, "the link must be down in every slow step")
+        self.assertEqual((agent.state["stop"]["by"], agent.state["test_run"]["exit_code"]), ("completion", 0))
+        self.assertEqual(len(self.upstream.requests), 1)
 
     def test_tc_run_stop_ends_the_run(self):
         agent = self.agent(self.signer_in_process())

@@ -20,8 +20,26 @@ RUN dnf install -y --setopt=install_weak_deps=False \
         gcc gcc-c++ make cmake perl openssl-devel pkgconf-pkg-config \
         git-core tar gzip findutils python3 time \
     && dnf clean all
-RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
-        | sh -s -- -y --profile minimal --default-toolchain "${RUST_TOOLCHAIN}"
+# The rustup installer, pinned by version and SHA-256. Source: the rustup release archive. The version is the one
+# https://static.rust-lang.org/rustup/release-stable.toml names; each checksum is the published
+# https://static.rust-lang.org/rustup/archive/<version>/<target>/rustup-init.sha256 (read 2026-12-26).
+# A checksum that does not match, or another architecture, fails the build.
+ARG RUSTUP_VERSION=1.29.4
+ARG RUSTUP_SHA256_X86_64=dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13
+ARG RUSTUP_SHA256_AARCH64=62688ed6e38d7331725d3d7d6029811188350be85d74f07f6edf22929a8a9125
+RUN set -eu; \
+    arch=$(uname -m); \
+    case "$arch" in \
+      x86_64) sha="${RUSTUP_SHA256_X86_64}" ;; \
+      aarch64) sha="${RUSTUP_SHA256_AARCH64}" ;; \
+      *) echo "no pinned rustup-init checksum for $arch" >&2; exit 1 ;; \
+    esac; \
+    curl --proto '=https' --tlsv1.2 -sSf -o /tmp/rustup-init \
+        "https://static.rust-lang.org/rustup/archive/${RUSTUP_VERSION}/$arch-unknown-linux-gnu/rustup-init"; \
+    echo "$sha  /tmp/rustup-init" | sha256sum -c -; \
+    chmod 0755 /tmp/rustup-init; \
+    /tmp/rustup-init -y --profile minimal --default-toolchain "${RUST_TOOLCHAIN}"; \
+    rm /tmp/rustup-init
 ENV PATH=/root/.cargo/bin:${PATH}
 
 FROM toolchain AS build

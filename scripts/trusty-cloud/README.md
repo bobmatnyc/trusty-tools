@@ -14,6 +14,7 @@ tc-run start --node evo --repo <path|url> --sha <sha> (--task "<text>" | --task-
              --image <ref> --test-image <ref> [--model mock|live|fake-upstream] [--model-id us.amazon.ergo-1.0]
              [--mock-mode echo] [--signer-url <url>] [--cpus N] [--memory SIZE]
              [--deadline-min 30 (at most 30)] [--budget-usd 3] [--pm-max-turns 1000]
+             [--follow-up-wait-s 60 (0 to 600)]
              live on the node also: --fwd-image <ref> --signer-log <path> [--signer-port <port>] [--fwd-idle-s 300]
 tc-run watch <run-id> [--after-seq N] [--follow] [--json]
 tc-run send <run-id> ("<text>" | --text-file <path>)       # session.send; prints queued:true|false
@@ -42,12 +43,41 @@ fake upstream for `live`, the real Bedrock for `fake-upstream`, and a signer tha
 never acceptance: `metrics.json` `run.accepted` is `false`, and `run.json`/`measurements.json` say
 `upstream: fake`.
 
+A run ends by itself when its work is done (#14187, `tc_run/completion.py`). After the last task has ended (done, failed
+or cancelled) it waits `--follow-up-wait-s` (default 60 s, at most 600 s, `0` for none). Each `send`, `follow-up`,
+`cancel` or `finalize` in that time is served and starts the wait again; the run deadline bounds all of it. Then the driver
+cuts the model link, saves the patch, runs the test step, writes `metrics.json`, and removes everything, in that order.
+From the start of that end every further request is refused with "the run is complete and is ending by itself", so none
+is accepted and lost; a request that came first is served, and the run goes on.
+
+- `status` prints `stop.by=completion` and `cleanup=clean`, and `metrics.json` has `teardown.result: clean`. No `finalize`
+  or `teardown` is needed; both still work and write nothing.
+- A removal that is not proven gives `cleanup=unproven` (`leftovers` when the listing still names something) and
+  `node.status=failed`; `tc-run cleanup <run-id>` settles it. While the agent has not ended yet, `status` prints
+  `cleanup=ending (...)`, never `clean`.
+- A patch that cannot be saved (e.g. git fails on the node, or the disk here is full) keeps the run up, as its container
+  has the only copy. The model link stays cut, and every request is refused. `status` prints `patch=NOT SAVED (why)` with
+  what to do, and `cleanup=not started`. The agent tries again every 15 s; once the patch is saved the run ends as usual.
+  At the deadline it tries once more and then removes the container: a patch that still cannot be saved is lost,
+  `stop.by` is `deadline`, and `stop.error=` says so. `stop`, `teardown` and `cleanup` also try once more and remove.
+- Another step that fails (no test result, a full disk) is in `run.json` `stop.errors` and printed as `stop.error=`; the
+  run ends in any case. With a saved patch and no test exit code, `tc-run finalize` runs the test. When that gives no exit
+  code either, e.g. because the node does not answer, it says why and exits 1, and can be run again.
+- A signer that stops, dies, or refuses on budget or deadline while no task runs does not fail the run. The driver cuts the
+  model link, refuses `send` and `follow-up` with the reason, and the run completes as usual, with its test step. While a
+  task runs or is being started, or before the first one, the same event stops the run as failed (`stop.by=signer`).
+- `stop`, `teardown`, the deadline, a signal or a dead node during the automatic test step cuts that step. Then that stop
+  is the recorded cause and there is no test result.
+- The signer does not end with the run: the operator ends it (`kill <pid>`, the pid that `status` prints), or its own
+  deadline does (at most 30 min). See the signer paragraph below. With the link gone, nothing on the node can reach it.
+
 `stop` runs `tc_run/stops.py` `end_run`: end the tunnel and forwarder ssh, so no paid model call can start
 during the slower steps, then `session.cancel`, save `patch.diff`, remove the coding, forwarder and test containers, clear the run's socket path, record `stop` in `run.json`. The driver runs the
-same function itself when the tunnel ssh or the forwarder exits, when the signer stops, refuses on budget or
+same function itself when the tunnel ssh or the forwarder exits, when during a task the signer stops, refuses on budget or
 deadline, dies, or its log cannot be read, at the run deadline (also during boot), when boot fails, when the agent
 gets SIGTERM, SIGINT or SIGHUP (`stop.by` is `signal`), when no reply to `task.run` comes
-within 60 s (`stop.by` is `no-reply`), on the first task and on a follow-up, and when events can no longer be read or
+within 60 s (`stop.by` is `no-reply`), when a `task.run` reply does not confirm the micro coder
+(`stop.by` is `mode-check`), both on the first task and on a follow-up, and when events can no longer be read or
 recorded, e.g. on a full disk (`stop.by` is `events`).
 `teardown` and `cleanup` of a live run go through it too (`stop.by` is `operator`). With no live agent, `stop`, `teardown`
 and `cleanup` share `ops.end_without_agent`: end the run's own tunnel and wait for its end, remove, list, record the stop.
@@ -78,7 +108,7 @@ A run's records count as incomplete until the agent has proven them complete (#1
 event is on disk with no gap in `seq`, and each task's own end came. Otherwise it writes `incomplete` and `why`. When the
 agent ended without that save (a full disk, a kill), the next verb on the run, whichever it is, marks it incomplete
 (`tc_run/records.py`) and ends its tunnel; a running task becomes `failed`. Calls, latency, tokens and cost of an
-incomplete run are `unknown`. Every verb prints `records incomplete: <why>` on stderr for it. `status` prints
+incomplete run are `unknown`; only the cost total can still come from a signer that has ended. Every verb prints `records incomplete: <why>` on stderr for it. `status` prints
 `records=open|complete|incomplete: <why>`, or `unproven` for a run of an older tc-run. An incomplete run is no failure of
 the verb: exit 1 means that the verb failed or that the mark could not be saved. The agent is taken for dead only when its
 pid is gone or the lock it holds on the run directory is free, so a busy or hung agent is left alone.
@@ -106,7 +136,7 @@ Mock runs (#14140), local and on the remote node:
   this checkout does not have, or other output prints `tc-run: start refused: tcode check: ...` and exits 1.
 - tcode starts with an empty credential chain: `AWS_EC2_METADATA_DISABLED=true`, `AWS_CONFIG_FILE` and
   `AWS_SHARED_CREDENTIALS_FILE` set to `/dev/null`. Locally its env holds only `PATH`, `LANG`, `LC_*`, `TERM`,
-  `TZ`, `TMPDIR`, `USER`, `LOGNAME` and `SHELL` from the driver's env (no `AWS_*`, no provider key), and its
+  `TZ`, `TMPDIR`, `USER`, `LOGNAME` and `SHELL` from the driver's env (no `AWS_*`, no provider key) and the values the driver sets, and its
   `HOME` and cwd are an empty `/tmp/tc-mock-home-*` directory (no `~/.env.local`, `~/.aws` or
   `~/.trusty-tools`); `teardown` removes it. On the node the container gets only the `-e` values the driver names.
 
@@ -155,8 +185,9 @@ answers on the network, so its output is only a candidate, written when its fing
 
 - `start` writes `run.json` and spawns a detached agent (`tc-run _agent`).
   The agent holds the ssh pipe to the container's stdin and stdout, which
-  carry `tcode serve --stdio` JSON-RPC. It prints the run id once the
-  session exists.
+  carry `tcode serve --stdio` JSON-RPC. `start` prints the run id once the
+  first task runs and its events arrive (`run.json` `boot_done`). It exits 1 when the run fails before
+  that, also after the session has started.
 - Events: over stdio the stream is `session.attach` (ring replay, then
   `session.event` notifications); `session.events` is socket-only in tcode.
   The agent appends each envelope once, by rising `seq`, to `events.jsonl`;
@@ -164,6 +195,11 @@ answers on the network, so its output is only a candidate, written when its fing
 - `task.run` always sends `coder_mode: "micro"`, `project: /work`, and pins
   `pm_model` and `model_override` to `bedrock/<model-id>`, with
   `deadline_secs` set to the time left.
+- Mode check: every `task.run` reply, first task and follow-up, must hold `coder_mode: "micro"`. With the key
+  missing, null or another value (a tcode from before the field ignores the request), the task is `failed`, the run
+  is ended (`stop.by` is `mode-check`), and `start` or `follow-up` exits 1 and says what was asked and what came back.
+- PM history: the driver starts every `tcode serve`, on the node and locally, with `TCODE_CADENCE_TURNS=0`, which
+  turns off tcode's compaction every 8 PM turns. Its two size limits stay, so a long history is still compacted.
 - Checkout: the Mac makes a binary diff from the empty tree to the pinned
   SHA (from a local path, or a bare clone of the URL in the run dir) and
   streams it into `docker exec -i <container> sh -c 'git apply --index'` in
@@ -214,8 +250,17 @@ answers on the network, so its output is only a candidate, written when its fing
 it unchanged. It is validated before every write (`tc_run.metrics.validate`).
 The node's `compute_usd` is `0.0` (an owned host). `pm_usd` and `coder_usd` come
 from the transcript's per-turn `cost_usd`, and are `"unknown"` when tcode
-does not price a turn. There is no signer log yet, so `cost_basis` is
-`price-table`.
+does not price a turn; `cost_basis` is then `price-table`.
+
+A run with a signer takes its cost from the signer's log instead (#14193, `tc_run/signer_cost.py`, `cost_basis: signer`).
+`model_usd` is the sum of the `cost_usd` of its `call` lines, to 6 decimals. It is `"unknown"` while a call can still be
+missing: until the signer has stopped with no call in flight and a spend equal to that sum. The AWS client can leave a
+stalled attempt and try again inside one call of tcode, so tcode's own events do not prove that nothing is open. Until then
+no cost of a role is given and `is_final` is false. A signer that was killed leaves no `stop` line, so the total stays
+`"unknown"`. `known_usd` holds the sum so far, without the calls booked at their worst case. The log names no role, so
+`pm_usd` and `coder_usd` come from matching each call's four token counts to tcode's `llm_responded` events; they are
+`"unknown"`, never 0, when a call cannot be matched. A call that a stop cut is logged after the run's last write, so the
+`status` that prints `signer=ended` writes the final total to `metrics.json`.
 
 `measurements.json` (its own `schema_version: 1`) holds what schema 1 has
 no field for: `upstream` (bedrock, fake, none), `cleanup` (result, by,

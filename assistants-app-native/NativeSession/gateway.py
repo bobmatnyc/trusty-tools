@@ -141,7 +141,7 @@ upload_route = re.compile(r"/api/assistants/([A-Za-z0-9_-]{1,64})/chat/attach/([
 # #14331: the owner may answer or dismiss an assistant's question from the Mac and from a paired phone.
 routes = {
     "GET": re.compile(rf"/api/(assistants|threads|assistants/{segment}/(projects|threads/{segment}|chat/stream/{segment}))"),
-    "POST": re.compile(rf"/api/assistants/{segment}/(threads|threads/thr_[0-9a-f]{{16}}/(name|project|delete|feedback|turns/turn_[0-9a-f]{{16}}/request/(answer|dismiss))|chat/turn|chat/cancel/turn_[0-9a-f]{{16}}|chat/turn/turn_[0-9a-f]{{16}}/bedrock-result)"),
+    "POST": re.compile(rf"/api/assistants/{segment}/(threads|threads/thr_[0-9a-f]{{16}}/(name|project|delete|feedback|turns/turn_[0-9a-f]{{16}}/request/(answer|dismiss|claim|release|resend))|chat/turn|chat/cancel/turn_[0-9a-f]{{16}}|chat/turn/turn_[0-9a-f]{{16}}/bedrock-result)"),
 }
 
 config_instance = r"(?!settings/)[A-Za-z0-9_-]{1,64}"
@@ -217,7 +217,7 @@ def administer_device(operation, body):
     """Use the installed pairing service's local control interface."""
     fields = json.loads(body)
     required = {"status": set(), "invite": set(), "approve": {"id"}, "revoke": {"id"},
-                "workspace": {"id", "enabled"}, "okg": {"id", "enabled"}}[operation]
+                "workspace": {"id", "enabled"}, "okg": {"id", "assistant", "enabled"}}[operation]
     if not isinstance(fields, dict) or fields.keys() != required:
         raise ValueError("Invalid pairing request")
     args = [operation]
@@ -225,7 +225,11 @@ def administer_device(operation, body):
         if not isinstance(fields["id"], str) or not re.fullmatch(r"[a-f0-9]{64}", fields["id"]):
             raise ValueError("Invalid device ID")
         args.append(fields["id"])
-    if operation in ("workspace", "okg"):  # #14392: okg is the switch for the knowledge trees
+    if operation == "okg":  # #14438: the switch for one assistant's knowledge tree
+        if not isinstance(fields["assistant"], str) or not re.fullmatch(config_instance, fields["assistant"]):
+            raise ValueError("Invalid assistant name")
+        args.append(fields["assistant"])
+    if operation in ("workspace", "okg"):
         if not isinstance(fields["enabled"], bool):
             raise ValueError("Expected a boolean")
         args.append("on" if fields["enabled"] else "off")
@@ -241,7 +245,7 @@ def administer_device(operation, body):
     response = json.loads(result.stdout)
     if operation == "status":
         # The control interface also returns public keys; the UI needs fingerprints only.
-        return {group: [{key: item[key] for key in ("id", "fingerprint", "workspace", "okg") if key in item}
+        return {group: [{key: item[key] for key in ("id", "fingerprint", "workspace", "okg_assistants") if key in item}
                         for item in response[group]] for group in ("devices", "pending")}
     if operation == "invite":
         return {"url": response["url"], "expires": response["expires"]}

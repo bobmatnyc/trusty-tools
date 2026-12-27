@@ -614,6 +614,10 @@ pub struct ManagedSessionSummary {
     /// Test: `managed_summary_deserializes_with_and_without_parent`.
     #[serde(default)]
     pub parent_session_id: Option<String>,
+    /// #14185: why the session's search index is not refreshed yet. `None` when
+    /// it is, and from an older daemon.
+    #[serde(default)]
+    pub search_index_warning: Option<String>,
 }
 
 /// Wrapper for `GET /api/v1/sessions/managed` (the list endpoint).
@@ -814,6 +818,10 @@ pub struct ManagedSpawnResponse {
     /// Runtime backend hosting the session (`"claude-code"` | `"tcode"` | `"tcode-micro"`).
     #[serde(default)]
     pub runtime: String,
+    /// #14185: why the session's search index is not refreshed yet. `None` when
+    /// it is, and from an older daemon.
+    #[serde(default)]
+    pub search_index_warning: Option<String>,
 }
 
 /// Request body for `POST /api/v1/sessions/managed/adopt` (#1433).
