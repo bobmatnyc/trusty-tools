@@ -8,7 +8,9 @@
 //! Test: this module.
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 
 use trusty_common::uds::server::{RpcResponse, RpcRouter};
 
@@ -16,6 +18,7 @@ use super::state::SearchAppState;
 use crate::core::registry::{IndexId, IndexRegistry};
 use crate::core::Embedder;
 use crate::service::persistence::PersistedIndex;
+use crate::service::reindex::{hold_index, index_semaphore, mark_index_permit_holder, HoldReason};
 use crate::service::rpc::error::CODE_CONFLICT;
 use crate::service::rpc::project_map;
 
@@ -29,6 +32,13 @@ struct Fixture {
     id: &'static str,
     state: Arc<SearchAppState>,
     router: RpcRouter,
+}
+
+/// An index's permit and its holder label, dropped label first as
+/// `watch_rescan::reconcile_registered` drops them.
+struct HeldPermit {
+    _label: Box<dyn Send>,
+    _permit: tokio::sync::OwnedSemaphorePermit,
 }
 
 impl Fixture {
@@ -62,6 +72,47 @@ impl Fixture {
             Some(result) => result,
             None => panic!("the decommission park was refused: {:?}", answer.error),
         }
+    }
+
+    /// Take the index's permit as `label`'s task does; dropping it ends the task.
+    async fn hold_permit(&self, label: &'static str) -> HeldPermit {
+        let id = IndexId::new(self.id);
+        let permit = index_semaphore(&id).acquire_owned();
+        let permit = tokio::time::timeout(Duration::from_secs(30), permit)
+            .await
+            .expect("the watcher's own rescan ends")
+            .expect("the permit is never closed");
+        HeldPermit {
+            _label: Box::new(mark_index_permit_holder(&id, label)),
+            _permit: permit,
+        }
+    }
+
+    /// A refused decommission park left the index loaded, watched and unparked,
+    /// and its error names `holder`.
+    async fn assert_refused_by(&self, answer: RpcResponse, holder: &str) {
+        let err = answer.error.unwrap_or_else(|| {
+            panic!(
+                "held by {holder}, yet the park answered {:?}",
+                answer.result
+            )
+        });
+        assert_eq!(err.code, CODE_CONFLICT, "{err:?}");
+        assert!(
+            err.message.contains(holder),
+            "the refusal must name '{holder}': {}",
+            err.message
+        );
+        let data = err.data.expect("data");
+        assert_eq!(data["error"], "park_unload_refused", "{data}");
+        assert_eq!(data["rolled_back"], true, "{data}");
+        let id = IndexId::new(self.id);
+        assert!(self.state.registry.get(&id).is_some(), "still resident");
+        assert!(self.watching().await, "still watched");
+        let map = crate::core::project_map_io::load(&self.map_path())
+            .expect("map readable")
+            .expect("map exists");
+        assert!(!map.is_parked(self.id), "no parked row is left behind");
     }
 
     async fn watching(&self) -> bool {
@@ -263,4 +314,75 @@ async fn a_decommission_park_then_unpark_reloads_the_index_and_restarts_its_watc
         .expect("the project resolves again");
     assert_eq!(resolved["index_id"], fx.id, "{resolved}");
     fx.state.watcher_manager.stop_for_index(&id).await;
+}
+
+/// Why: #14094 — the watcher's start rescan made a decommission park fail,
+/// and no caller asks again.
+/// What: the test holds the permit as a rescan does, so nothing depends on
+/// timing. The park succeeds, and only after the rescan has ended.
+/// Test: this test. Fails if a rescan refuses the park, or if the park does
+/// not wait for it.
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::parallel]
+async fn a_decommission_park_waits_for_a_rescan_then_unloads_14094() {
+    let fx = fixture("decom-rescan-14094").await;
+    let id = IndexId::new(fx.id);
+    let rescan = fx.hold_permit("rescan").await;
+    let ended = AtomicBool::new(false);
+    let park = async {
+        let parked = fx.decommissioned().await;
+        (parked, ended.load(Ordering::SeqCst))
+    };
+    let end_rescan = async {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let resident = fx.state.registry.get(&id).is_some();
+        ended.store(true, Ordering::SeqCst);
+        drop(rescan);
+        resident
+    };
+    let ((parked, ended_first), resident_during) = tokio::join!(park, end_rescan);
+    assert!(resident_during, "unloaded while the rescan was writing");
+    assert!(ended_first, "the park answered before the rescan ended");
+    assert_eq!(parked["unloaded"], true, "{parked}");
+    assert!(fx.state.registry.get(&id).is_none(), "unloaded");
+    assert!(!fx.watching().await, "the watcher stopped");
+    assert!(fx.corpus().exists(), "the corpus is kept");
+}
+
+/// Why: #14094 — a refusal always said that a reindex was running.
+/// Test: this test. Fails if the message does not name the permit's holder.
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::parallel]
+async fn a_refused_decommission_park_names_the_actual_holder_14094() {
+    let fx = fixture("decom-holder-14094").await;
+    let _relocate = fx.hold_permit("relocate").await;
+    let answer = fx
+        .call(serde_json::json!({ "index_id": fx.id, "decommission": true }))
+        .await;
+    fx.assert_refused_by(answer, "relocate").await;
+}
+
+/// Why: #14094 — waiting out a rescan must not wait out, or hide, a reindex or
+/// an embed job that starts meanwhile.
+/// What: a rescan holds the index throughout; the other job takes its hold
+/// 300 ms into the call. The refusal names that job.
+/// Test: this test. Fails if the wait looks at the oldest holder only.
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::parallel]
+async fn a_job_that_starts_while_a_park_waits_for_a_rescan_refuses_it_14094() {
+    let fx = fixture("decom-midwait-14094").await;
+    let id = IndexId::new(fx.id);
+    let _rescan = fx.hold_permit("rescan").await;
+    for (reason, label) in [
+        (HoldReason::Reindex, "reindex for"),
+        (HoldReason::Embedding, "embedding for"),
+    ] {
+        let start_job = async {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            hold_index(&id, reason)
+        };
+        let park = fx.call(serde_json::json!({ "index_id": fx.id, "decommission": true }));
+        let (answer, _job) = tokio::join!(park, start_job);
+        fx.assert_refused_by(answer, label).await;
+    }
 }
