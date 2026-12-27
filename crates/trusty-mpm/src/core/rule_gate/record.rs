@@ -34,18 +34,41 @@ pub struct ResultRow {
 pub struct ApprovalNote {
     /// Of `approval.toml`; none when no rule changed.
     pub sha256: Option<String>,
+    /// `SHA256:...` of the key that signed it.
+    pub signer_fingerprint: Option<String>,
     pub changes: Vec<Change>,
+}
+
+/// A pass without a new approval: back to the previous version of the pin.
+#[derive(Debug, Clone, Serialize)]
+pub struct RollbackNote {
+    /// The commit whose protected files the candidate has.
+    pub previous: String,
+    /// The approver, who has to be told. The gate tells nobody.
+    pub tell_approver: String,
+    /// From the pinned baseline to the candidate.
+    pub changes: Vec<Change>,
+}
+
+/// Why the rule changes of a pass were allowed.
+#[derive(Debug)]
+pub(super) enum Basis {
+    /// Judged by results; the project has no pin.
+    Results,
+    Approval(ApprovalNote),
+    Rollback(RollbackNote),
 }
 
 /// Everything a pass was decided on.
 #[derive(Debug, Clone, Serialize)]
 pub struct Admission {
     pub format: &'static str,
-    /// `exact` or `results-only`.
+    /// `exact`, `rollback` or `results-only`.
     pub mode: &'static str,
     pub project: String,
     pub ruleset_version: u64,
     pub candidate: String,
+    /// The pinned one, also in a rollback.
     pub baseline: String,
     pub head: Option<String>,
     pub artifact_sha256: Option<String>,
@@ -58,35 +81,38 @@ pub struct Admission {
     pub signer_fingerprint: String,
     /// RFC 3339, UTC.
     pub checked_at: String,
+    /// In a rollback the old results are those of the previous version.
     pub results: Vec<ResultRow>,
-    /// Only in a project with exact approvals (record format 2).
+    /// Only with mode `exact` (record format 2).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub approval: Option<ApprovalNote>,
+    /// Only with mode `rollback` (record format 2).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rollback: Option<RollbackNote>,
 }
 
 impl Admission {
     pub(super) fn new(
         rules: &Ruleset,
         verified: &Verified,
-        candidate: String,
+        [baseline, candidate]: [String; 2],
         artifact_sha256: Option<String>,
         changed_exempt: Vec<String>,
         results: Vec<ResultRow>,
-        approval: Option<ApprovalNote>,
+        basis: Basis,
     ) -> Self {
+        let (format, mode, approval, rollback) = match basis {
+            Basis::Results => ("trusty-rules-record/1", "results-only", None, None),
+            Basis::Approval(note) => ("trusty-rules-record/2", "exact", Some(note), None),
+            Basis::Rollback(note) => ("trusty-rules-record/2", "rollback", None, Some(note)),
+        };
         Self {
-            format: match approval {
-                None => "trusty-rules-record/1",
-                Some(_) => "trusty-rules-record/2",
-            },
-            mode: match approval {
-                None => "results-only",
-                Some(_) => "exact",
-            },
+            format,
+            mode,
             project: rules.project.clone(),
             ruleset_version: rules.version,
             candidate,
-            baseline: rules.baseline.clone(),
+            baseline,
             head: rules.head.clone(),
             artifact_sha256,
             changed_exempt,
@@ -98,25 +124,49 @@ impl Admission {
             checked_at: chrono::Utc::now().to_rfc3339(),
             results,
             approval,
+            rollback,
         }
     }
 
     /// The one line a pass prints.
     ///
-    /// What: ends with `mode=results-only`, or with `mode=exact approval=...`.
+    /// What: ends with `mode=results-only`, with `mode=exact approval=...
+    /// approval_signer=...` or with `mode=rollback previous=...`.
     /// Test: `the_exact_approved_change_passes`,
+    /// `an_exact_rollback_passes_and_says_so`,
     /// `without_a_pin_only_the_flag_checks_results`.
     pub fn pass_line(&self) -> String {
-        let approval = self.approval.as_ref().map_or(String::new(), |note| {
-            format!(" approval={}", note.sha256.as_deref().unwrap_or("none"))
-        });
+        let mut basis = String::new();
+        if let Some(note) = &self.approval {
+            basis = format!(
+                " approval={} approval_signer={}",
+                note.sha256.as_deref().unwrap_or("none"),
+                note.signer_fingerprint.as_deref().unwrap_or("none")
+            );
+        }
+        if let Some(note) = &self.rollback {
+            basis = format!(" previous={}", note.previous);
+        }
         format!(
-            "PASS signer={} candidate={} artifact={} mode={}{approval}",
+            "PASS signer={} candidate={} artifact={} mode={}{basis}",
             self.signer_fingerprint,
             self.candidate,
             self.artifact_sha256.as_deref().unwrap_or("none"),
             self.mode
         )
+    }
+
+    /// What a person has to do after this pass; only a rollback has one.
+    ///
+    /// Test: `an_exact_rollback_passes_and_says_so`.
+    pub fn notice(&self) -> Option<String> {
+        self.rollback.as_ref().map(|note| {
+            format!(
+                "NOTE: rollback to {} without a new approval. Tell the approver {}: \
+                 this command tells nobody.",
+                note.previous, note.tell_approver
+            )
+        })
     }
 }
 

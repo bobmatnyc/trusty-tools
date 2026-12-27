@@ -32,6 +32,16 @@ pub struct Repository {
     pub first_commit: String,
 }
 
+/// The one version an exact rollback may return to.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Previous {
+    /// The commit that was the pinned baseline.
+    pub commit: String,
+    /// SHA-256 of the `rules.toml` that was pinned with it.
+    pub ruleset: String,
+}
+
 /// The pin of one project.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -45,6 +55,11 @@ pub struct Pin {
     pub ruleset: String,
     /// The one name in the signer list whose signature counts.
     pub approver: String,
+    /// `SHA256:...` of the one key that may sign under that name.
+    pub approver_fingerprint: String,
+    /// The version pinned directly before this one, when a return to it needs
+    /// no new approval.
+    pub previous: Option<Previous>,
     /// Path of the rule register in the repository.
     pub register: String,
     /// Which paths hold rules (`locked`) and which do not (`exempt`).
@@ -80,6 +95,13 @@ pub fn missing(signers_root: &Path, project: &str) -> GateError {
     ))
 }
 
+/// Whether `text` is a key fingerprint as `ssh-keygen -l` prints it.
+fn is_fingerprint(text: &str) -> bool {
+    let base64 = |b: u8| b.is_ascii_alphanumeric() || b == b'+' || b == b'/';
+    text.strip_prefix("SHA256:")
+        .is_some_and(|digest| digest.len() == 43 && digest.bytes().all(base64))
+}
+
 fn parse(bytes: &[u8], project: &str) -> Result<Pin, String> {
     let text = std::str::from_utf8(bytes).map_err(|_| "it is not UTF-8")?;
     let pin: Pin = toml::from_str(text).map_err(|e| format!("it is malformed: {e}"))?;
@@ -108,6 +130,17 @@ fn parse(bytes: &[u8], project: &str) -> Result<Pin, String> {
             return Err(format!("the {name} is empty"));
         }
     }
+    if !is_fingerprint(&pin.approver_fingerprint) {
+        return Err("approver_fingerprint is not SHA256: and 43 characters of base64".into());
+    }
+    if let Some(previous) = &pin.previous {
+        if !is_commit_id(&previous.commit) || !is_sha256(&previous.ruleset) {
+            return Err("previous needs a full commit id and the SHA-256 of a ruleset".into());
+        }
+        if previous.commit == pin.baseline || previous.ruleset == pin.ruleset {
+            return Err("previous names the present baseline or ruleset".into());
+        }
+    }
     // A driven path is judged by examples only, which exact approvals exclude.
     if let Some(driven) = pin.surfaces.iter().find(|s| s.mode == Mode::Driven) {
         return Err(format!(
@@ -126,15 +159,43 @@ fn parse(bytes: &[u8], project: &str) -> Result<Pin, String> {
 }
 
 impl Pin {
+    /// Why the signature of `what` is not the approver's, if it is not.
+    ///
+    /// What: the signer list can give one name to several keys, so the name
+    /// alone does not decide.
+    /// Test: `another_key_under_the_approvers_name_is_refused`.
+    pub(super) fn signer_fault(&self, what: &str, signed: &Verified) -> Option<String> {
+        if signed.principal != self.approver {
+            return Some(format!(
+                "{:?} signed the {what}, but the approver is {:?}",
+                signed.principal, self.approver
+            ));
+        }
+        (signed.fingerprint != self.approver_fingerprint).then(|| {
+            format!(
+                "key {} signed the {what}, but the pin names key {}",
+                signed.fingerprint, self.approver_fingerprint
+            )
+        })
+    }
+
     /// Refuse a signed ruleset that does not follow this pin (check 1).
     ///
     /// What: the format, the signer, the baseline, every surface, and the
     /// digest. So no policy folder, also an old signed one, can pick a weaker
-    /// check or fewer examples.
+    /// check or fewer examples. The one other ruleset is that of the previous
+    /// version: it asks for a rollback, and that version is returned. Its
+    /// surfaces are not compared, because those of the pin are used.
     /// Test: `an_older_signed_ruleset_is_refused`,
-    /// `a_ruleset_that_leaves_the_pin_is_refused`.
-    pub fn accept(&self, rules: &Ruleset, signed: &Verified) -> Result<(), GateError> {
-        let principal = &signed.principal;
+    /// `a_ruleset_that_leaves_the_pin_is_refused`,
+    /// `only_the_named_digest_asks_for_a_rollback`.
+    pub fn accept(
+        &self,
+        rules: &Ruleset,
+        signed: &Verified,
+    ) -> Result<Option<&Previous>, GateError> {
+        let digest = sha256_hex(&signed.bytes);
+        let previous = self.previous.as_ref().filter(|p| p.ruleset == digest);
         let mut findings = Vec::new();
         if !rules.exact() {
             findings.push(format!(
@@ -143,11 +204,19 @@ impl Pin {
                 super::policy::EXACT_FORMAT
             ));
         }
-        if *principal != self.approver {
-            findings.push(format!(
-                "{principal:?} signed the ruleset, but the approver is {:?}",
-                self.approver
-            ));
+        findings.extend(self.signer_fault("ruleset", signed));
+        if let Some(previous) = previous {
+            if rules.baseline != previous.commit {
+                findings.push(format!(
+                    "the ruleset has baseline {}, but the previous version is {}",
+                    rules.baseline, previous.commit
+                ));
+            }
+            return if findings.is_empty() {
+                Ok(Some(previous))
+            } else {
+                Err(refuse_all(1, findings))
+            };
         }
         if rules.baseline != self.baseline {
             findings.push(format!(
@@ -163,7 +232,6 @@ impl Pin {
         };
         findings.extend(absent(&rules.surfaces, &self.surfaces, "ruleset"));
         findings.extend(absent(&self.surfaces, &rules.surfaces, "pin"));
-        let digest = sha256_hex(&signed.bytes);
         if digest != self.ruleset {
             findings.push(format!(
                 "rules.toml has sha256 {digest}, but the pin names {}",
@@ -171,7 +239,7 @@ impl Pin {
             ));
         }
         if findings.is_empty() {
-            Ok(())
+            Ok(None)
         } else {
             Err(refuse_all(1, findings))
         }
@@ -179,7 +247,10 @@ impl Pin {
 
     /// Refuse a repository with another first commit than the pinned one.
     ///
-    /// Test: `an_approval_for_another_repository_is_refused`.
+    /// What: a previous version that is not an ancestor of the baseline is an
+    /// error of the pin, also when nobody asks for a rollback.
+    /// Test: `an_approval_for_another_repository_is_refused`,
+    /// `a_previous_version_outside_the_baseline_history_is_an_error`.
     pub fn accept_repository(&self, repo: &Repo) -> Result<(), GateError> {
         let baseline = repo.commit(&self.baseline)?;
         if baseline != self.baseline {
@@ -195,6 +266,17 @@ impl Pin {
                 ),
             ));
         }
+        if let Some(Previous { commit, .. }) = &self.previous {
+            if repo.commit(commit)? != *commit {
+                return Err(tool("the previous version in the pin is not a commit id"));
+            }
+            if !repo.is_ancestor(commit, &baseline)? {
+                return Err(tool(format!(
+                    "the pin names the previous version {commit}, which is not an ancestor \
+                     of the baseline {baseline}"
+                )));
+            }
+        }
         Ok(())
     }
 }
@@ -204,9 +286,14 @@ pub(super) mod tests {
     use super::super::policy::{self, EXACT_FORMAT};
     use super::*;
 
+    /// Shaped like a fingerprint; no key has it.
+    pub(crate) const KEY: &str = "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+
     pub(crate) fn sample() -> String {
         let id = "a".repeat(40);
         let ruleset = sha256_hex(b"rules");
+        let previous = "c".repeat(40);
+        let previous_ruleset = sha256_hex(b"previous rules");
         format!(
             r#"format = "trusty-rules-pin/1"
 project = "parcels"
@@ -214,6 +301,8 @@ repository = {{ name = "parcels-engine", first_commit = "{id}" }}
 baseline = "{id}"
 ruleset = "{ruleset}"
 approver = "rules-signer"
+approver_fingerprint = "{KEY}"
+previous = {{ commit = "{previous}", ruleset = "{previous_ruleset}" }}
 register = "rules/register.toml"
 surfaces = [
   {{ glob = "src/**", mode = "locked" }},
@@ -253,7 +342,25 @@ surfaces = [
                 "first_commit",
             ),
             ("\"rules-signer\"", "\" \"", "approver"),
-            ("ruleset = \"", "ruleset = \"0", "ruleset is not"),
+            ("\nruleset = \"", "\nruleset = \"0", "ruleset is not"),
+            (KEY, &KEY[..49], "approver_fingerprint is not"),
+            (KEY, &KEY.replace("AA", "A="), "approver_fingerprint is not"),
+            (
+                &format!("approver_fingerprint = \"{KEY}\"\n"),
+                "",
+                "missing field `approver_fingerprint`",
+            ),
+            (&"c".repeat(40), "main", "previous needs"),
+            (&sha256_hex(b"previous rules"), "", "previous needs"),
+            (&"c".repeat(40), &id, "previous names the present"),
+            (
+                &sha256_hex(b"previous rules"),
+                &sha256_hex(b"rules"),
+                "previous names the present",
+            ),
+            ("previous = {", "previous = { note = 1,", "note"),
+            ("previous = {", "previous = [{", "malformed"),
+            ("previous = {", "previous = {}\nprevious = {", "duplicate"),
             (
                 "\"src/**\", mode = \"locked\"",
                 "\"src/**\", mode = \"driven\"",
@@ -287,10 +394,20 @@ surfaces = [
         let signed = |bytes: &[u8], who: &str| Verified {
             bytes: bytes.to_vec(),
             principal: who.into(),
-            fingerprint: "SHA256:toy".into(),
+            fingerprint: KEY.into(),
         };
         let accept = |rules: &Ruleset, who: &str| pin.accept(rules, &signed(b"rules", who));
-        accept(&rules, "rules-signer").expect("follows the pin");
+        let plain = accept(&rules, "rules-signer").expect("follows the pin");
+        assert!(plain.is_none(), "this is no rollback");
+        let mut twin = signed(b"rules", "rules-signer");
+        twin.fingerprint = "SHA256:other".into();
+        let twin = pin.accept(&rules, &twin).expect_err("another key");
+        assert_eq!(
+            twin.to_string(),
+            format!(
+                "REFUSE check 1: key SHA256:other signed the ruleset, but the pin names key {KEY}"
+            )
+        );
         let old = pin.accept(&rules, &signed(b"old rules", "rules-signer"));
         let old = old.expect_err("another digest").to_string();
         assert!(old.contains("but the pin names"), "{old}");
@@ -320,5 +437,35 @@ surfaces = [
             "rules-signer",
             "\"notes/**\" Exempt is only in the pin",
         );
+    }
+
+    #[test]
+    fn only_the_named_digest_asks_for_a_rollback() {
+        let mut pin = pin();
+        let mut rules =
+            policy::parse(policy::tests::sample().as_bytes()).expect("the sample is valid");
+        rules.format = EXACT_FORMAT.into();
+        rules.baseline = "c".repeat(40);
+        let signed = |key: &str| Verified {
+            bytes: b"previous rules".to_vec(),
+            principal: "rules-signer".into(),
+            fingerprint: key.into(),
+        };
+        let previous = pin.accept(&rules, &signed(KEY)).expect("a rollback");
+        assert_eq!(previous.expect("named").commit, rules.baseline);
+        let refused = |pin: &Pin, rules: &Ruleset, key: &str, needle: &str| {
+            let error = pin.accept(rules, &signed(key)).expect_err(needle);
+            assert_eq!(error.exit_code(), 1, "{error}");
+            assert!(error.to_string().contains(needle), "{needle}: {error}");
+        };
+        refused(&pin, &rules, "SHA256:other", "but the pin names key");
+        let mut other = rules.clone();
+        other.format = "trusty-rules/1".into();
+        refused(&pin, &other, KEY, "pinned to exact approvals");
+        let mut other = rules.clone();
+        other.baseline = pin.baseline.clone();
+        refused(&pin, &other, KEY, "but the previous version is");
+        pin.previous = None;
+        refused(&pin, &rules, KEY, "but the pin is");
     }
 }

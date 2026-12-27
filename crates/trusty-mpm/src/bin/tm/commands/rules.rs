@@ -2,7 +2,8 @@
 //!
 //! Why: a script that promotes a change needs one exit code per outcome.
 //! What: [`run`] calls `rule_gate::check` for the repository in the current
-//! directory. Exit 0 prints `PASS ...` on stdout, exit 1 prints one
+//! directory. Exit 0 prints `PASS ...` on stdout, after a `NOTE: ...` line on
+//! stderr when it is a rollback, exit 1 prints one
 //! `REFUSE check <n>: ...` line per finding on stderr, exit 2 prints
 //! `ERROR: ...` on stderr. A pass that cannot be printed is an error and
 //! leaves no record; so is a check that SIGINT, SIGTERM or SIGHUP stops. The
@@ -45,7 +46,11 @@ fn run_check(args: RulesCheckArgs) -> Result<(), GateError> {
         .and_then(|()| answer(args, dirs::home_dir(), std::env::current_dir()))
         .and_then(|record| {
             // `println!` panics on a closed stdout.
-            writeln!(io::stdout(), "{}", record.pass_line()).map_err(|e| {
+            let noted = record
+                .notice()
+                .map_or(Ok(()), |note| writeln!(io::stderr(), "{note}"));
+            let printed = noted.and_then(|()| writeln!(io::stdout(), "{}", record.pass_line()));
+            printed.map_err(|e| {
                 let removed = rule_gate::remove_record(&policy);
                 removed.err().unwrap_or(cannot_print(e))
             })

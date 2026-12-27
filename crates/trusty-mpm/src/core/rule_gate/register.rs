@@ -216,8 +216,24 @@ impl Snapshot {
 /// Test: `a_change_under_the_same_version_is_refused`,
 /// `every_kind_of_difference_is_listed`.
 pub fn changes(old: &Snapshot, new: &Snapshot, register: &str) -> Result<Vec<Change>, GateError> {
+    let findings: Vec<String> = old
+        .rules
+        .iter()
+        .filter_map(|(id, was)| Some((was, new.rules.get(id)?)))
+        .flat_map(|(was, is)| version_faults(old, new, was, is))
+        .collect();
+    if findings.is_empty() {
+        Ok(differences(old, new, register))
+    } else {
+        Err(refuse_all(7, findings))
+    }
+}
+
+/// As [`changes`], but versions may go back, as they do in a rollback.
+///
+/// Test: `every_kind_of_difference_is_listed`.
+pub fn differences(old: &Snapshot, new: &Snapshot, register: &str) -> Vec<Change> {
     let mut list = Vec::new();
-    let mut findings = Vec::new();
     let (before, after) = (old.register_state(register), new.register_state(register));
     if before != after {
         list.push(Change {
@@ -229,9 +245,6 @@ pub fn changes(old: &Snapshot, new: &Snapshot, register: &str) -> Result<Vec<Cha
     }
     let ids: BTreeSet<&String> = old.rules.keys().chain(new.rules.keys()).collect();
     for id in ids {
-        if let (Some(was), Some(is)) = (old.rules.get(id), new.rules.get(id)) {
-            findings.extend(version_faults(old, new, was, is));
-        }
         for path in old.files_of(id).union(&new.files_of(id)) {
             let (before, after) = (old.state(id, path), new.state(id, path));
             if before != after {
@@ -244,11 +257,7 @@ pub fn changes(old: &Snapshot, new: &Snapshot, register: &str) -> Result<Vec<Cha
             }
         }
     }
-    if findings.is_empty() {
-        Ok(list)
-    } else {
-        Err(refuse_all(7, findings))
-    }
+    list
 }
 
 /// Why the version of a rule that is in both commits is not right.
@@ -468,5 +477,6 @@ mod tests {
             ]
         );
         assert!(changes(&old, &old, REGISTER).expect("same").is_empty());
+        assert_eq!(differences(&new, &old, REGISTER).len(), list.len());
     }
 }

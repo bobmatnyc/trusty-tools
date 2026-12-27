@@ -10,8 +10,8 @@
 //! baseline, or that an exempt file changes. That is the results-only check,
 //! which the caller must ask for. The normal check needs a pin and replaces
 //! check 4 by two more, before any candidate code runs: 7 the rule register of
-//! both commits; 8 a signed approval of exactly the changes between them. The
-//! pin is a host file, so neither the candidate nor the policy folder turns
+//! both commits; 8 a signed approval of exactly the changes between them, or an
+//! exact rollback to the one previous version the pin names. The pin is a host file, so neither the candidate nor the policy folder turns
 //! them off. [`approval_text`] prints what check 8 wants signed. No model, no daemon and no network is used. The adapter runs
 //! candidate code with the caller's rights: this is not a sandbox. See
 //! `docs/reference/rule-gate.md`.
@@ -28,6 +28,7 @@ mod policy;
 mod policy_files;
 mod record;
 mod register;
+mod rollback;
 mod signature;
 mod stop;
 mod verdict;
@@ -38,11 +39,14 @@ use std::time::Duration;
 pub use approval::{Approval, Change, State};
 pub use error::{EXIT_REFUSED, EXIT_TOOL_ERROR, GateError, Refusal};
 pub use pin::{PIN_FILE, Repository};
-pub use record::{Admission, ApprovalNote, RECORD_FILE, ResultRow, remove as remove_record};
+pub use record::{
+    Admission, ApprovalNote, RECORD_FILE, ResultRow, RollbackNote, remove as remove_record,
+};
 pub use signature::APPROVAL_FILE;
 pub use stop::{finish, stop_on_signals};
 
 use error::{refuse, tool};
+use record::Basis;
 use verdict::Side;
 
 /// How long one adapter run may take.
@@ -174,6 +178,25 @@ fn expected_approval(
     Ok(Approval::expected(pin, candidate, changes))
 }
 
+/// Checks 7 and 8 of a change that is not a rollback.
+fn approved(
+    request: &CheckRequest,
+    repo: &git::Repo,
+    pin: &pin::Pin,
+    surfaces: &changes::Surfaces,
+    [old_tree, new_tree]: [&[changes::TreeFile]; 2],
+    candidate: &str,
+) -> Result<ApprovalNote, GateError> {
+    let expected = expected_approval(pin, surfaces, old_tree, new_tree, candidate)?;
+    let signed = signature::verify_approval(request, repo.top())?;
+    approval::judge(pin, &expected, signed.as_ref())?;
+    Ok(ApprovalNote {
+        sha256: signed.as_ref().map(|s| policy_files::sha256_hex(&s.bytes)),
+        signer_fingerprint: signed.map(|s| s.fingerprint),
+        changes: expected.changes,
+    })
+}
+
 /// The project's pin, or `None` when the caller asked for results only.
 ///
 /// What: no pin is an error unless the caller asked. With a pin the caller may
@@ -209,10 +232,11 @@ fn judge(request: &CheckRequest) -> Result<Admission, GateError> {
     let verified = signature::verify_policy(request, repo.top())?;
     let rules = policy::parse(&verified.bytes)?;
     rules.accept(&request.project, &verified.principal, chrono::Utc::now())?;
-    match &pin {
+    let previous = match &pin {
         Some(pin) => {
-            pin.accept(&rules, &verified)?;
+            let previous = pin.accept(&rules, &verified)?;
             pin.accept_repository(&repo)?;
+            previous
         }
         // The signer asked for more than the caller does.
         None if rules.exact() => {
@@ -221,17 +245,19 @@ fn judge(request: &CheckRequest) -> Result<Admission, GateError> {
                 "the ruleset needs exact approvals, so --results-only is not allowed",
             ));
         }
-        None => {}
-    }
+        None => None,
+    };
     let files = policy_files::load(&request.policy, &rules)?;
     let plan = verdict::Plan::build(&rules, &files)?;
 
-    let baseline = repo.commit(&rules.baseline)?;
-    if baseline != rules.baseline {
+    let named = pin.as_ref().map_or(&rules.baseline, |pin| &pin.baseline);
+    let baseline = repo.commit(named)?;
+    if baseline != *named {
         return Err(refuse(1, "baseline is not a commit id"));
     }
     let candidate = repo.commit(&request.candidate)?;
-    let surfaces = changes::Surfaces::compile(&rules.surfaces)?;
+    let surfaces = pin.as_ref().map_or(&rules.surfaces, |pin| &pin.surfaces);
+    let surfaces = changes::Surfaces::compile(surfaces)?;
     let changed = changes::judge_paths(&repo, &surfaces, &baseline, &candidate)?;
 
     if pin.is_none() {
@@ -240,18 +266,26 @@ fn judge(request: &CheckRequest) -> Result<Admission, GateError> {
     let old_tree = changes::tree_files(&repo, &surfaces, &baseline)?;
     let new_tree = changes::tree_files(&repo, &surfaces, &candidate)?;
     changes::refuse_spellings(&surfaces, [&old_tree, &new_tree])?;
-    let note = match &pin {
-        None => None,
-        Some(pin) => {
-            let expected = expected_approval(pin, &surfaces, &old_tree, &new_tree, &candidate)?;
-            let signed = signature::verify_approval(request, repo.top())?;
-            approval::judge(&expected, signed.as_ref())?;
-            Some(ApprovalNote {
-                sha256: signed.map(|s| policy_files::sha256_hex(&s.bytes)),
-                changes: expected.changes,
-            })
+    let trees = [old_tree.as_slice(), new_tree.as_slice()];
+    // In a rollback, the files whose results the previous ruleset signs.
+    let mut previous_tree = None;
+    let basis = match (&pin, previous) {
+        (None, _) => Basis::Results,
+        (Some(pin), Some(previous)) => {
+            let (tree, note) = rollback::judge(request, &repo, pin, previous, &surfaces, trees)?;
+            previous_tree = Some(tree);
+            Basis::Rollback(note)
         }
+        (Some(pin), None) => approved(request, &repo, pin, &surfaces, trees, &candidate)
+            .map(Basis::Approval)
+            .map_err(|error| match &pin.previous {
+                Some(previous) => rollback::explain(error, &repo, previous, &surfaces, &new_tree),
+                None => error,
+            })?,
     };
+    let compared = previous_tree.as_deref().unwrap_or(&old_tree);
+    // The files of a rollback are the same, so no result may differ.
+    let head = rules.head.as_deref().filter(|_| previous.is_none());
 
     // Hashed before any candidate code runs.
     let artifact_sha256 = request
@@ -264,13 +298,13 @@ fn judge(request: &CheckRequest) -> Result<Admission, GateError> {
         let limit = request.adapter_timeout;
         adapter::run(&rules, &files, tree, with_exempt, plan.inputs(), limit)
     };
-    let before = run(&old_tree, false)?;
+    let before = run(compared, false)?;
     let after = run(&new_tree, false)?;
-    plan.judge(&before, &after, &candidate, rules.head.as_deref())?;
+    plan.judge(&before, &after, &candidate, head)?;
     // Both sides: a baseline that needs an exempt file shows a false old result.
     for (side, tree, without) in [
-        (Side::Baseline, &old_tree, &before),
-        (Side::Candidate, &new_tree, &after),
+        (Side::Baseline, compared, &before),
+        (Side::Candidate, new_tree.as_slice(), &after),
     ] {
         if tree.iter().any(|file| file.exempt) {
             plan.judge_exempt(side, without, &run(tree, true)?)?;
@@ -280,10 +314,10 @@ fn judge(request: &CheckRequest) -> Result<Admission, GateError> {
     Ok(Admission::new(
         &rules,
         &verified,
-        candidate,
+        [baseline, candidate],
         artifact_sha256,
         changed.exempt,
         plan.rows(&before, &after),
-        note,
+        basis,
     ))
 }

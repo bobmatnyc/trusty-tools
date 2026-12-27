@@ -183,8 +183,13 @@ impl Approval {
 /// there is none, the bytes must be those of [`Approval::text`], so no comment
 /// can tell the signer something else.
 /// Test: `an_approval_with_an_added_comment_is_refused`,
-/// `an_approval_with_any_other_content_is_refused`.
-pub(super) fn judge(expected: &Approval, signed: Option<&Verified>) -> Result<(), GateError> {
+/// `an_approval_with_any_other_content_is_refused`,
+/// `another_key_under_the_approvers_name_is_refused`.
+pub(super) fn judge(
+    pin: &Pin,
+    expected: &Approval,
+    signed: Option<&Verified>,
+) -> Result<(), GateError> {
     let Some(signed) = signed else {
         if expected.changes.is_empty() {
             return Ok(());
@@ -193,14 +198,8 @@ pub(super) fn judge(expected: &Approval, signed: Option<&Verified>) -> Result<()
         let findings = findings.map(|change| format!("no approval for {change}"));
         return Err(refuse_all(8, findings.collect()));
     };
-    if signed.principal != expected.approver {
-        return Err(refuse(
-            8,
-            format!(
-                "{:?} signed the approval, but the approver is {:?}",
-                signed.principal, expected.approver
-            ),
-        ));
+    if let Some(fault) = pin.signer_fault("approval", signed) {
+        return Err(refuse(8, fault));
     }
     let given = Approval::parse(&signed.bytes)?;
     let mut findings = Vec::new();
@@ -261,7 +260,7 @@ pub(super) fn judge(expected: &Approval, signed: Option<&Verified>) -> Result<()
 
 #[cfg(test)]
 mod tests {
-    use super::super::pin::tests::pin;
+    use super::super::pin::tests::{KEY, pin};
     use super::*;
 
     fn state(version: u64, scope: &str, digest: char) -> Option<State> {
@@ -295,7 +294,7 @@ mod tests {
         Verified {
             bytes: text.as_bytes().to_vec(),
             principal: "rules-signer".into(),
-            fingerprint: "SHA256:toy".into(),
+            fingerprint: KEY.into(),
         }
     }
 
@@ -313,7 +312,7 @@ mod tests {
         );
         assert_eq!(Approval::parse(shown.as_bytes()).expect("parses"), odd);
         assert!(!odd.changes[0].to_string().chars().any(is_hidden));
-        judge(&approval, Some(&signed(&text))).expect("fits");
+        judge(&pin(), &approval, Some(&signed(&text))).expect("fits");
     }
 
     #[test]
@@ -322,7 +321,7 @@ mod tests {
         let text = approval.text();
         let block = text.rfind("[[changes]]").expect("a change");
         let refused = |text: &str, needle: &str| {
-            let error = judge(&approval, Some(&signed(text))).expect_err(needle);
+            let error = judge(&pin(), &approval, Some(&signed(text))).expect_err(needle);
             assert!(error.to_string().starts_with("REFUSE check 8: "), "{error}");
             assert!(error.to_string().contains(needle), "{needle}: {error}");
         };
@@ -387,12 +386,12 @@ mod tests {
 
         let mut other = signed(&text);
         other.principal = "pilot".into();
-        let error = judge(&approval, Some(&other)).expect_err("another signer");
+        let error = judge(&pin(), &approval, Some(&other)).expect_err("another signer");
         assert_eq!(
             error.to_string(),
             "REFUSE check 8: \"pilot\" signed the approval, but the approver is \"rules-signer\""
         );
-        let error = judge(&approval, None).expect_err("no approval");
+        let error = judge(&pin(), &approval, None).expect_err("no approval");
         assert!(
             error
                 .to_string()
@@ -400,7 +399,7 @@ mod tests {
             "{error}"
         );
         let none = Approval::expected(&pin(), &"c".repeat(40), Vec::new());
-        judge(&none, None).expect("nothing to approve");
-        judge(&none, Some(&signed(&text))).expect_err("an approval of another change");
+        judge(&pin(), &none, None).expect("nothing to approve");
+        judge(&pin(), &none, Some(&signed(&text))).expect_err("an approval of another change");
     }
 }
