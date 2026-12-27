@@ -207,7 +207,9 @@ async fn register_and_reindex(
 
     // 2. Kick off reindex (fire-and-forget — we don't follow the progress
     //    stream here because `convert all` may have many parallel migrations).
-    let reindex = json!({ "index_id": name, "body": { "root_path": root } });
+    // #14528: named in the daemon's accepted-reindex log line.
+    let body = json!({ "root_path": root, "caller": "trusty-search-convert" });
+    let reindex = json!({ "index_id": name, "body": body });
     match client.call(METHOD_INDEX_REINDEX, reindex).await {
         Ok(_) if already_existed => ConvertStatus::AlreadyRegistered,
         Ok(_) => ConvertStatus::Queued,
@@ -496,7 +498,7 @@ mod tests {
                     ),
                     (
                         METHOD_INDEX_REINDEX.to_string(),
-                        json!({ "index_id": "proj", "body": { "root_path": "/tmp/proj" } })
+                        json!({ "index_id": "proj", "body": { "root_path": "/tmp/proj", "caller": "trusty-search-convert" } })
                     ),
                 ]
             );

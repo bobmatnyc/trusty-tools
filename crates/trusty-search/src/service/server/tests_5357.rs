@@ -98,6 +98,7 @@ async fn expect_refusal(
             root_path: Some(fx.root_new.clone()),
             force: None,
             background: None,
+            caller: None,
         }),
     )
     .await;

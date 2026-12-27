@@ -191,6 +191,8 @@ pub(crate) async fn search_similar_report(
         .registry
         .get(&index_id)
         .ok_or_else(|| refuse(StatusCode::NOT_FOUND, &format!("unknown index: {id}")))?;
+    // #14528: a real use; an index that was only opened starts watching.
+    super::project_open::settle_opened(state, &handle).await;
     let started = std::time::Instant::now();
     let indexer = handle.indexer.read().await;
     // #10664: a blocked index's HNSW holds another embedder's vectors; refuse

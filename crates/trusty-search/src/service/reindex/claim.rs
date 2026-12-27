@@ -120,9 +120,38 @@ pub struct ReindexClaim {
     index_id: IndexId,
     slot: Slot,
     run: RunningReindex,
+    /// Who asked, when the request named itself (#14528). Log text only.
+    caller: Option<String>,
 }
 
+/// Longest caller name logged (#14528).
+const MAX_CALLER_LEN: usize = 48;
+
 impl ReindexClaim {
+    /// Name the requester of this run (#14528).
+    ///
+    /// Why: `origin` is `http` for every socket client, so the log could not
+    /// say which one asked. The name is client input.
+    /// What: keeps a name of at most [`MAX_CALLER_LEN`] ASCII letters, digits,
+    /// `-`, `_` or `.`; anything else, or none, is `unknown`, so no path, token
+    /// or line break reaches the log.
+    /// Test: `a_caller_name_is_logged_only_when_it_is_a_plain_name`.
+    #[must_use]
+    pub fn with_caller(mut self, caller: Option<&str>) -> Self {
+        let plain = |c: &&str| {
+            (1..=MAX_CALLER_LEN).contains(&c.len())
+                && c.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+        };
+        self.caller = Some(caller.filter(plain).unwrap_or("unknown").to_string());
+        self
+    }
+
+    /// The requester's name, or the run's origin when no request named one.
+    pub fn caller(&self) -> &str {
+        self.caller.as_deref().unwrap_or(self.run.origin)
+    }
+
     /// The run this claim represents.
     pub fn run(&self) -> &RunningReindex {
         &self.run
@@ -213,6 +242,7 @@ pub fn try_claim_reindex(
         index_id: id.clone(),
         slot,
         run,
+        caller: None,
     })
 }
 

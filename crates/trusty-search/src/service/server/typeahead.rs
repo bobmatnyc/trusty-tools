@@ -96,6 +96,8 @@ pub(crate) async fn typeahead_report(
             ))
         }
     };
+    // #14528: a real use; an index that was only opened starts watching.
+    super::project_open::settle_opened(state, &handle).await;
 
     // Build the SearchQuery. Lexical mode skips the ONNX embedding call
     // entirely; blended runs the hybrid pipeline.

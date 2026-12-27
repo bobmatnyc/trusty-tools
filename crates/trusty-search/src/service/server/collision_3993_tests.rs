@@ -143,6 +143,7 @@ async fn reindex_root_override_rejects_collision_with_live_sibling() {
             root_path: Some(root_a.clone()),
             force: None,
             background: None,
+            caller: None,
         }),
     )
     .await;
@@ -201,6 +202,7 @@ async fn reindex_root_override_distinct_root_succeeds() {
             root_path: Some(root_new.clone()),
             force: None,
             background: None,
+            caller: None,
         }),
     )
     .await
@@ -510,6 +512,7 @@ async fn reindex_root_override_rejects_collision_with_cold_entry() {
             root_path: Some(root_cold.clone()),
             force: None,
             background: None,
+            caller: None,
         }),
     )
     .await;
@@ -814,6 +817,7 @@ async fn reindex_root_override_reaps_stale_cold_entry_for_own_id() {
             root_path: Some(root_new.clone()),
             force: None,
             background: None,
+            caller: None,
         }),
     )
     .await;

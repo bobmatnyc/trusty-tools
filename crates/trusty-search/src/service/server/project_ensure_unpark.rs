@@ -46,6 +46,12 @@ pub(super) fn parked_id_at_root(state: &SearchAppState, root: &Path) -> Option<S
         .map(|row| row.index_id.clone())
 }
 
+/// Whether the project map parks `index_id`; an unreadable map parks nothing.
+/// Test: `opening_a_parked_index_clears_the_park_and_queues_nothing`.
+pub(super) fn is_map_parked(ctx: &MapContext, index_id: &str) -> bool {
+    map(ctx).is_some_and(|m| m.is_parked(index_id))
+}
+
 /// A refusal of the re-activation; never a silent success.
 fn refused(
     index_id: &str,
@@ -99,7 +105,7 @@ pub(super) async fn reactivate_parked(
 ) -> Result<Option<serde_json::Value>, (StatusCode, serde_json::Value)> {
     let internal = |e: String| refused(index_id, StatusCode::INTERNAL_SERVER_ERROR, e.into());
     let ctx = MapContext::capture(state).map_err(|e| internal(e.to_string()))?;
-    let map_parked = map(&ctx).is_some_and(|m| m.is_parked(index_id));
+    let map_parked = is_map_parked(&ctx, index_id);
     let resident = state.registry.get(&IndexId::new(index_id)).is_some();
     if resident && !map_parked {
         return Ok(None);
@@ -136,7 +142,7 @@ pub(super) async fn reactivate_parked(
     // The load re-registers the cold entry from `row`, identity included.
     load(state, index_id, row).await?;
     let mut out = serde_json::json!({ "unparked": true, "repo_identity_set": identity_set });
-    match super::reindex_handlers::reindex_report(state, index_id, None).await {
+    match super::reindex_handlers::reindex_for(state, index_id, "project-ensure").await {
         Ok(reindex) => {
             out["reindex_queued"] = true.into();
             out["reindex"] = reindex;

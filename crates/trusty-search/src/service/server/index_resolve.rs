@@ -29,7 +29,8 @@ use crate::service::lazy_loader::{
     cold_reload_timeout, get_or_load_index_with_gate_wait, GateWait, LazyLoadError,
     LazyRestoreOutcome,
 };
-use crate::service::lazy_restore::restore_index_on_demand;
+use crate::service::lazy_restore::restore_index_on_demand_as;
+use crate::service::persistence_loader::LoadMode;
 use crate::service::warm_boot::reprobe::root_answers;
 use crate::service::warm_boot::{
     restore_one_index_bounded, volume_probe_timeout, warmboot_index_timeout,
@@ -75,6 +76,19 @@ use super::state::SearchAppState;
 pub(super) async fn resolve_or_load_index(
     state: &Arc<SearchAppState>,
     index_id: &IndexId,
+) -> Result<Arc<IndexHandle>, (StatusCode, Json<serde_json::Value>)> {
+    resolve_or_load_index_as(state, index_id, LoadMode::Full).await
+}
+
+/// [`resolve_or_load_index`] with an explicit [`LoadMode`] (#14528).
+///
+/// Why: a session start loads its index through the same gate, so concurrent
+/// starts and a racing query share one load, but starts no repair with it.
+/// Test: `concurrent_opens_load_once_and_queue_nothing`.
+pub(super) async fn resolve_or_load_index_as(
+    state: &Arc<SearchAppState>,
+    index_id: &IndexId,
+    mode: LoadMode,
 ) -> Result<Arc<IndexHandle>, (StatusCode, Json<serde_json::Value>)> {
     // #9169: a parked id is refused even while still resident, never redirected.
     if let Some(refusal) = super::project_park::parked_refusal_json(state, &index_id.0).await {
@@ -166,7 +180,7 @@ pub(super) async fn resolve_or_load_index(
                     let _in_flight = in_flight;
                     #[cfg(test)]
                     test_detached_restore_delay(&en.id);
-                    restore_index_on_demand(&s, &e, en).await;
+                    restore_index_on_demand_as(&s, &e, en, mode).await;
                 })
                 .await,
             )

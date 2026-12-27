@@ -168,7 +168,9 @@ pub fn spawn_embed_retry_ticker(state: Arc<SearchAppState>) {
             let Some(state) = weak.upgrade() else {
                 break;
             };
-            let handles = state.registry.list_handles();
+            let mut handles = state.registry.list_handles();
+            // #14528: an index a session start opened embeds nothing until used.
+            handles.retain(|h| !state.opened_idle.contains_key(&h.id));
             drop(state);
             retry_sweep(&handles, &mut book, Instant::now()).await;
         }

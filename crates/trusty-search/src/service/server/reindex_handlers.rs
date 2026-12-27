@@ -34,6 +34,26 @@ pub struct ReindexRequest {
     /// MCP callers. Defaults to `false` (interactive/priority path).
     #[serde(default)]
     pub background: Option<bool>,
+    /// Who asks, for the log line of an accepted reindex (#14528): a program or
+    /// step name such as `trusty-search-cli`. An older client sends none and is
+    /// logged as `unknown`; see [`crate::service::reindex::ReindexClaim::with_caller`].
+    #[serde(default)]
+    pub caller: Option<String>,
+}
+
+/// [`reindex_report`] for a step inside this daemon, named in the log (#14528).
+///
+/// Test: `an_accepted_reindex_logs_its_caller_and_force_flag`.
+pub(crate) async fn reindex_for(
+    state: &Arc<SearchAppState>,
+    id: &str,
+    caller: &str,
+) -> Result<serde_json::Value, (StatusCode, serde_json::Value)> {
+    let body = ReindexRequest {
+        caller: Some(caller.to_string()),
+        ..Default::default()
+    };
+    reindex_report(state, id, Some(body)).await
 }
 
 /// The body `POST /indexes/{id}/reindex` serves, without the transport
@@ -136,7 +156,9 @@ pub(crate) async fn reindex_report(
     // #9059: a held index is refused at the claim, naming the invalid glob.
     let force = body.as_ref().and_then(|req| req.force).unwrap_or(false);
     let claim = crate::service::exclude_hold::claim_reindex(&handle, "http", force)
-        .map_err(|refused| claim_refusal(&index_id, refused))?;
+        .map_err(|refused| claim_refusal(&index_id, refused))?
+        // #14528: named in the accepted-reindex log line.
+        .with_caller(body.as_ref().and_then(|req| req.caller.as_deref()));
 
     // If caller supplied a root_path and the stored handle doesn't have one
     // (or differs), re-register with the new path. We can't mutate the

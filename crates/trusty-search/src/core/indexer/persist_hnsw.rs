@@ -305,6 +305,18 @@ impl CodeIndexer {
         self.persist_state.reindexing.store(true, Ordering::Release);
     }
 
+    /// Start the store's one-time background compaction of a legacy snapshot
+    /// (#9450); a no-op with no store or nothing due.
+    ///
+    /// Why: #14528 — a load for a session start defers it to the first real use.
+    /// Test: `service::persistence_loader::tests::build_indexer_from_entry_heals_a_legacy_snapshot_in_the_background`.
+    pub fn spawn_heal_on_load(&self) {
+        if let Some(store) = &self.store {
+            Arc::clone(store)
+                .spawn_heal_on_load(self.index_id.clone(), self.reindex_staging_probe());
+        }
+    }
+
     /// A probe for "is a staged reindex running?" that outlives `&self`
     /// (#9450): the background load heal must not write the live snapshot
     /// while one is.

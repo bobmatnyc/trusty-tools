@@ -148,6 +148,7 @@ async fn reindex_root_override_still_returns_search_results() {
             root_path: Some(root_new.clone()),
             force: None,
             background: None,
+            caller: None,
         }),
     )
     .await
@@ -271,6 +272,7 @@ async fn reindex_root_override_is_refused_when_the_corpus_disagrees() {
             root_path: Some(root_new.clone()),
             force: None,
             background: None,
+            caller: None,
         }),
     )
     .await;

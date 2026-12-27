@@ -71,6 +71,8 @@ mod lexical_lane;
 mod project_ensure;
 // #11417: ensure re-activates a parked index.
 mod project_ensure_unpark;
+// #14528: load a project's index and start nothing else.
+mod project_open;
 mod project_park;
 #[cfg(test)]
 mod project_park_tests;
@@ -417,6 +419,7 @@ pub(crate) use indexes_roots::{add_index_roots_report, AddRootsRequest};
 pub(crate) use quantize_handlers::{quantize_report, QuantizeRequest};
 // #9169 PR-B1: the socket's project-map methods drive these.
 pub(crate) use project_ensure::{ensure_project_report, EnsureProjectRequest};
+pub(crate) use project_open::{open_project_report, OpenProjectRequest, OwedAfterOpen};
 pub(crate) use project_park::{detach_parked, reindex_after_unpark, with_map_parked};
 pub(crate) use reindex_handlers::reindex_report;
 #[cfg(test)]

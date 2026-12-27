@@ -265,7 +265,7 @@ pub(crate) async fn reindex_after_unpark(
     entry: Option<PersistedIndex>,
 ) -> Result<serde_json::Value, (StatusCode, serde_json::Value)> {
     reload_after_unpark(state, index_id, entry).await?;
-    super::reindex_handlers::reindex_report(state, index_id, None).await
+    super::reindex_handlers::reindex_for(state, index_id, "project-unpark").await
 }
 
 /// The load half of [`reindex_after_unpark`]: register cold, lazy-load, and

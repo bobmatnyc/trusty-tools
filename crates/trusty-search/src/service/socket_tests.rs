@@ -254,6 +254,8 @@ fn every_family_method_is_spliced_into_the_socket_method_list() {
             "project_ensure",
             crate::service::rpc::project_ensure::METHODS,
         ),
+        // #14528
+        ("project_open", crate::service::rpc::project_open::METHODS),
         ("file", crate::service::rpc::file::METHODS),
     ] {
         for method in names {

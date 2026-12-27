@@ -86,12 +86,13 @@ pub(super) fn pull_interval(enabled: Option<&str>, secs: Option<&str>) -> Option
 ///
 /// What: `Ok` is observed at `now`; `Err` is a pull failure at `now`. Then,
 /// while the set is trusted, each id from [`prewake_targets`] is loaded
-/// through the query path and its watcher resumed. A load that fails (the
+/// through the query path's gate, with no watcher (#14528). A load that fails (the
 /// embedder is not ready, the index is parked in the project map) is logged at
 /// debug and retried on the next tick. A change of the set's freshness is
 /// logged once at info.
 /// Test: `apply_pull_records_a_set_and_keeps_it_across_a_failure`,
-/// `freshness_change_reports_each_transition_once`.
+/// `freshness_change_reports_each_transition_once`,
+/// `a_prewake_loads_the_index_and_starts_no_watcher`.
 pub(super) async fn apply_pull(
     state: &Arc<SearchAppState>,
     pulled: Result<ActiveProjectSet, String>,
@@ -122,11 +123,11 @@ pub(super) async fn apply_pull(
     };
     let cap = crate::service::lazy_loader::resolve_max_resident_indexes_for(state.machine_tier).cap;
     for id in prewake_targets(state, &members, cap) {
-        match super::index_resolve::resolve_or_load_index(state, &id).await {
-            Ok(handle) => {
-                resume_watcher(state, &handle).await;
-                tracing::info!("residency-pull: pre-woke active-set index '{}'", id.0);
-            }
+        // #14528: a session start is what makes a project active, so this load
+        // starts no watcher, reindex or embed; the first real use does.
+        let mode = crate::service::persistence_loader::LoadMode::OpenOnly;
+        match super::index_resolve::resolve_or_load_index_as(state, &id, mode).await {
+            Ok(_) => tracing::info!("residency-pull: pre-woke active-set index '{}'", id.0),
             Err((status, body)) => tracing::debug!(
                 "residency-pull: could not pre-wake '{}' ({status}): {}",
                 id.0,
@@ -172,8 +173,8 @@ pub(super) fn prewake_targets(
 /// Resume the watcher of a handle served without one, and reconcile.
 ///
 /// Why: a lazily restored index never spawns a watcher, and a query against it
-/// resumes one; a pre-wake must leave the index in the same state a query
-/// does. Moved out of `search.rs` (#10533) so both paths share it.
+/// resumes one. #14528: an index a session start opened gets it from
+/// [`super::project_open::settle_opened`], on its first real use.
 /// What: gated on `needs_root_resync` (#7434). Only when the spawn actually
 /// established every root does it start a background `reconcile_one_index`,
 /// so `TRUSTY_DISABLE_WATCHER=1` never spins a reconcile per call.

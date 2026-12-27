@@ -701,6 +701,8 @@ pub(crate) async fn call_chain_report(
             serde_json::json!({ "error": format!("unknown index: {}", index_id.0) }),
         )
     })?;
+    // #14528: a real use; an index that was only opened starts watching.
+    super::project_open::settle_opened(state, &handle).await;
 
     // Issue #313: skip_kg indexes have no symbol graph — return a structured
     // 503 so callers can distinguish "KG disabled" from "no symbols found".

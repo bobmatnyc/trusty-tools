@@ -161,7 +161,8 @@ pub(super) async fn run_reindex_on(
 ) -> Result<ReindexOutcome> {
     let kickoff = serde_json::json!({
         "index_id": index_id,
-        "body": { "root_path": root_path, "force": opts.force },
+        // #14528: named in the daemon's accepted-reindex log line.
+        "body": { "root_path": root_path, "force": opts.force, "caller": "trusty-search-cli" },
     });
     match client.call(METHOD_INDEX_REINDEX, kickoff).await {
         Ok(_) => {}
