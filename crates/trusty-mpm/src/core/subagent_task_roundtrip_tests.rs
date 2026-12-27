@@ -64,7 +64,32 @@ fn subagent_task_roundtrip_unstamped_dispatch_binds() {
     }
 }
 
-// #14486: a stamped line binds whatever unstamped line stands beside it.
+// #14486: a later line that quotes another task never takes the header's place.
+#[test]
+fn subagent_task_roundtrip_a_later_line_with_another_id_never_replaces_the_header() {
+    for rest in [
+        "Task: zz-T0y@0101",
+        "Task: zz-T0y@0101. From the relay: ready.",
+        "```\nTask: zz-T0y@0101\n```",
+        "Task: zz-T0y@0101\nTask: zz-T0w@0102",
+    ] {
+        let prompt = format!("Task: zz-T0x\nFix it.\n{rest}");
+        let task = dispatch_task(&prompt);
+        assert_eq!(task.as_deref(), Some("zz-T0x"), "{prompt}");
+        let ok = judge(
+            Some(&bound(task.as_deref())),
+            Some("Task: zz-T0x | done: r"),
+        );
+        assert_eq!(ok.outcome, Outcome::Ok, "{prompt}");
+    }
+    // The header's own stamp still counts after a line with another id.
+    assert_eq!(
+        dispatch_task("Task: zz-T0x\nTask: zz-T0y@0101\nTask: zz-T0x@0102").as_deref(),
+        Some("zz-T0x@0102")
+    );
+}
+
+// #14486: a stamped line wins over an unstamped one that names the same id.
 #[test]
 fn subagent_task_roundtrip_a_stamped_line_wins_over_an_unstamped_one() {
     for prompt in [

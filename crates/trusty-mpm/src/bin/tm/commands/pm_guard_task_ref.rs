@@ -372,6 +372,14 @@ mod tests {
         }
     }
 
+    // #14486: the refusal asks for the stamped form and offers no other.
+    #[test]
+    fn the_refusal_names_the_stamped_form() {
+        assert!(DISPATCH_REFUSAL.contains("`Task: <id>@MMDD`"));
+        assert!(DISPATCH_REFUSAL.contains("`Task: zz-T0x@0101`"));
+        assert!(!DISPATCH_REFUSAL.contains("`Task: zz-T0x`"));
+    }
+
     // #14486: both warnings ask for the stamped form and offer no other.
     #[test]
     fn the_warnings_name_the_stamped_form() {
