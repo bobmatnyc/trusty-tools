@@ -474,6 +474,7 @@ trusty-console crates/trusty-assistants/src/ask/turn_log.rs
 trusty-console crates/trusty-assistants/src/assistants/home.rs
 trusty-console crates/trusty-assistants/src/assistants/instance.rs
 trusty-console crates/trusty-assistants/src/cli.rs
+trusty-console crates/trusty-assistants/src/handoff/architect.rs
 trusty-console crates/trusty-assistants/src/handoff/ledger.rs
 trusty-console crates/trusty-assistants/src/handoff/mod.rs
 trusty-console crates/trusty-assistants/src/lifecycle/mod.rs
@@ -504,6 +505,7 @@ trusty-console crates/trusty-analyze/src # linux_lifecycle/tests.rs joins a bare
 trusty-console crates/trusty-memory/src # linux_lifecycle/tests.rs joins a bare crate name
 trusty-console crates/trusty-mpm/src # linux_lifecycle/tests.rs joins a bare crate name
 trusty-console crates/trusty-search/src # linux_lifecycle/tests.rs joins a bare crate name
+trusty-console crates/trusty-assistants/src/handoff/architect_requests.rs # assistants_uds/tests.rs names it in a const inside a function (#14492)
 trusty-installer crates/trusty-architect/src/bin # architect_release_12265.rs lists the bins through cargo metadata (#14170)
 trusty-mpm docs/reference/guard-policies.md # guard_policy_tests.rs compares it with the rendered table at run time (#14170)
 trusty-mpm docs/specs/SPEC-PMINSTR-01-p1-p2-instruction-restructure.md # instruction_safety_core_tests.rs reads its table at run time (#14170)
