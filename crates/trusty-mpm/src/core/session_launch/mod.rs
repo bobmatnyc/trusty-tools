@@ -268,10 +268,10 @@ pub(crate) use settings::merge_settings_key;
 /// `.mcp.json` injectors this module owned; ADR-0042 deleted those, and
 /// `core::mcp_session_env` now consumes the same two values to build the
 /// `TRUSTY_INDEX` / `TRUSTY_MEMORY_PALACE` variables the spawn exports.
-/// What: re-exports [`search_index::register_project_index`] and
+/// What: re-exports [`search_index::open_session_index`] and
 /// [`settings::resolve_palace_slug`] — plain re-exports, no logic of their own.
 /// Test: `tests_search_index.rs` and `resolve_palace_slug_*` in `tests.rs`.
-pub(crate) use search_index::register_project_index;
+pub(crate) use search_index::open_session_index;
 pub(crate) use settings::resolve_palace_slug;
 
 /// Re-export of the resume-time worktree/upstream sync primitives (issue
@@ -822,15 +822,14 @@ pub(super) fn prepare_session_inner(
         crate::core::provisioning_stage::ProvisioningStage::ConfiguringMcp,
     );
 
-    // Find-or-create the project's trusty-search index (issues #1373, #1908) so
-    // the `TRUSTY_INDEX` the spawn exports resolves. Gated by the manifest's
-    // `[mcp] trusty_search` toggle, the same gate `mcp_session_env` applies when
-    // it builds the variable. Best-effort: an unreachable daemon yields no index
-    // and the session searches unpinned rather than failing to launch.
-    // #14185: a refused index or reindex is a launch notice.
+    // #14528: open the project's trusty-search index so the `TRUSTY_INDEX` the
+    // spawn exports resolves; never create, rebuild or reindex it here. Gated by
+    // the manifest's `[mcp] trusty_search` toggle, the same gate
+    // `mcp_session_env` applies. An index that is not ready is a launch notice
+    // (#14185); the session starts anyway.
     let mut search_notice = None;
     if plan.inject_trusty_search {
-        search_notice = search_index::register_project_index_reporting(project_dir).problem;
+        search_notice = search_index::open_session_index_reporting(project_dir).problem;
     } else {
         tracing::debug!("manifest disables the trusty-search project index");
     }

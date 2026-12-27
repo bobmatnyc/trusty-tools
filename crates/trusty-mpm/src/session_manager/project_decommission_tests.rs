@@ -452,7 +452,7 @@ async fn decommission_project_unknown_name_errors() {
 async fn decommission_then_spawn_unparks_the_index() {
     use crate::session_manager::index_restore::tests::{Parked, stateful_search};
     use crate::session_manager::index_restore::{
-        IndexRestore, METHOD_UNPARK, RestoreState, restore_for_session,
+        IndexRestore, METHOD_OPEN, RestoreState, restore_for_session,
     };
     use crate::session_manager::index_shutdown::tests::{healthy_memory, rig};
     let (dir, _reg, _fake, mgr, registry) = fixture().await;
@@ -504,7 +504,7 @@ async fn decommission_then_spawn_unparks_the_index() {
         parked.lock().expect("parked").is_empty(),
         "nothing stays parked"
     );
-    assert!(rig.methods().contains(&format!("search:{METHOD_UNPARK}")));
+    assert!(rig.methods().contains(&format!("search:{METHOD_OPEN}")));
     assert!(
         !registry
             .get("widget")
@@ -514,15 +514,15 @@ async fn decommission_then_spawn_unparks_the_index() {
     );
 }
 
-/// #10989 Fail-Open Check: an unpark that fails is the spawn's named error —
-/// it names the session and the still-parked index, and never reads as live.
-/// Test: this function IS the test. Fails if `restore_for_session` maps
-/// `RestoreState::Failed` to `Ok`.
+/// #14528 rule 1, #10989 Fail-Open Check: an open that fails does not fail the
+/// start; its state names the still-parked index and never reads as live.
+/// Test: this function IS the test. On the old code `restore_for_session`
+/// answers `Err`.
 #[tokio::test]
-async fn a_failed_unpark_fails_the_spawn_by_name() {
-    use crate::session_manager::index_restore::tests::row;
-    use crate::session_manager::index_restore::{IndexRestore, METHOD_MAP, restore_for_session};
-    use crate::session_manager::index_shutdown::tests::{Answer, healthy_memory, rig};
+async fn a_failed_open_is_reported_and_the_session_goes_on_14528() {
+    use crate::session_manager::index_restore::tests::open_answering;
+    use crate::session_manager::index_restore::{IndexRestore, restore_for_session};
+    use crate::session_manager::index_shutdown::tests::{healthy_memory, rig};
     use crate::uds_mock::RpcError;
     let (dir, _reg, _fake, mgr, registry) = fixture().await;
     let (id, _ws) = seed_bound(
@@ -533,25 +533,22 @@ async fn a_failed_unpark_fails_the_spawn_by_name() {
     )
     .await;
     let record = mgr.get(&id).await.expect("session");
-    let search: Answer = Arc::new(|m: &str, _: &serde_json::Value| match m {
-        METHOD_MAP => Ok(serde_json::json!({
-            "parked": [row("widget-idx", "acme/widget", "decommissioned")]
-        })),
-        _ => Err(RpcError::new(-32603, "project map unwritable")),
-    });
+    let search = open_answering(Err(RpcError::new(-32603, "project map unwritable")));
     let rig = rig(search, healthy_memory()).await;
 
-    let err = restore_for_session(
+    let told = restore_for_session(
         &registry,
         &record,
         Ok(IndexRestore::at(Some(rig.search_socket()))),
     )
     .await
-    .expect_err("a failed unpark fails the spawn");
+    .expect("the start goes on")
+    .warning()
+    .expect("the state is reported");
 
-    assert!(err.contains(&id.to_string()), "{err}");
-    assert!(err.contains("widget-idx"), "{err}");
-    assert!(err.contains("still parked"), "{err}");
+    assert!(told.contains("project map unwritable"), "{told}");
+    assert!(told.contains("widget-idx"), "{told}");
+    assert!(told.contains("still parked"), "{told}");
 }
 
 /// Why: #14185 — with the project map unread, no index is known to be parked,
@@ -576,7 +573,9 @@ async fn an_unread_map_claims_no_parked_index_14185() {
 
     let err = restore_for_session(&registry, &record, cap)
         .await
-        .expect_err("an unread map is a failure");
+        .expect("the start goes on")
+        .warning()
+        .expect("an unread map is reported");
 
     assert!(err.contains(METHOD_MAP), "{err}");
     assert!(!err.contains("still parked"), "{err}");

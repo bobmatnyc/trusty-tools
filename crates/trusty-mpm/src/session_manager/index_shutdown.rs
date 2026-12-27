@@ -643,7 +643,7 @@ async fn unload_palace(socket: Option<&Path>, target: &ShutdownTarget) -> Shutdo
 }
 
 /// `body[key] == true`; an absent or non-boolean field is not affirmative.
-pub(super) fn is_true(body: &Value, key: &str) -> bool {
+fn is_true(body: &Value, key: &str) -> bool {
     body.get(key).and_then(Value::as_bool) == Some(true)
 }
 
