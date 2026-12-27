@@ -1,27 +1,22 @@
 """The per-run background process that holds the node's stdio pipe (#14140).
 
-Why: `tcode serve --stdio` is one long-lived connection, so one process
-must own it for the run's whole life while short-lived verbs come and go.
-What: `Agent.main` listens on `ctl.sock`, starts the node, waits for
-`ping`, checks the repo out, runs the first `task.run` (micro coder, PM and
-coder model pinned) and `session.attach`es. Every `session.event`
-notification is appended to `events.jsonl` once, by rising `seq`. A thread
-samples the container every 5 s; another enforces the deadline, also during boot: `driver_lead_s` before `deadline_s`
-it cancels the session, saves the patch and removes the container; the
-container's own `timeout` (start.sh) ends it at `deadline_s` regardless. The main loop rewrites `metrics.json`
-every 5 min. If the pipe drops without a shutdown, `node_status` becomes `failed` with the reason.
-Live on the node it also opens the signer link first (the Studio-side `ssh -R`
-tunnel, which it starts and watches by pid) and starts the forwarder sidecar
-once the coding container answers. Every process starts through the node's `gate.Gate`. A run whose work is done ends itself (`completion`). Every stop, automatic or
-`tc-run stop`, goes through `stops.end_run`, then `finish` on the main thread; #14192: so does a signal to the agent, a `task.run` whose reply does not
-come within `TASK_REPLY_LIMIT_S` or does not confirm the micro coder, and an error on the thread that reads or
-records events (`lose_events`).
-Stdio is the transport here, so the live stream is `session.attach`'s
-notifications, not the socket-only `session.events`; resume-by-seq is
-served from `events.jsonl` by `tc-run watch`.
-Test: `tests.test_flow.FlowTest.test_full_rehearsal_flow`,
-`tests.test_flow.FlowTest.test_pipe_drop_marks_node_failed`, `tests.test_stops`,
-`tests.test_no_reply`, `tests.test_event_loss`, `tests.test_stop_paths`.
+Why: `tcode serve --stdio` is one long-lived connection, so one process must own it for the run's whole life while
+short-lived verbs come and go.
+What: `Agent.main` listens on `ctl.sock`, starts the node, waits for `ping`, checks the repo out, runs the first `task.run`
+(micro coder, PM and coder model pinned) and `session.attach`es. Every `session.event` notification is appended to
+`events.jsonl` once, by rising `seq`. A thread samples the container every 5 s; another enforces the deadline, also during boot: `driver_lead_s` before `deadline_s`
+it cancels the session, saves the patch and removes the container; the container's own `timeout` (start.sh) ends it at
+`deadline_s` regardless. The main loop rewrites `metrics.json` every 5 min. If the pipe drops without a shutdown, `node_status` becomes `failed` with the reason.
+Live on the node it also opens the signer link first (the Studio-side `ssh -R` tunnel, which it starts and watches by
+pid) and starts the forwarder sidecar once the coding container answers. Every process starts through the node's
+`gate.Gate`. A run whose work is done ends itself (`completion`). Every stop, automatic or
+`tc-run stop`, goes through `stops.end_run`, then `finish` on the main thread; #14192: so does a signal to the agent, a
+`task.run` whose reply does not come within `TASK_REPLY_LIMIT_S` or does not confirm the micro coder, and an error on the
+thread that reads or records events (`lose_events`).
+Stdio is the transport here, so the live stream is `session.attach`'s notifications, not the socket-only
+`session.events`; resume-by-seq is served from `events.jsonl` by `tc-run watch`.
+Test: `tests.test_flow.FlowTest.test_full_rehearsal_flow`, `tests.test_flow.FlowTest.test_pipe_drop_marks_node_failed`,
+`tests.test_stops`, `tests.test_no_reply`, `tests.test_event_loss`, `tests.test_stop_paths`.
 """
 # #14140: background run agent.
 
@@ -321,8 +316,8 @@ class Agent:
     def start_task(self, text: str) -> dict[str, Any]:
         """`task.run`: the first task mints the session, a follow-up reuses it.
 
-        No reply, or one that does not confirm the micro coder, ends the run (#14192). A JSON-RPC error does not: tcode refused the task before starting it.
-        A closed pipe ends it in `on_eof`.
+        No reply, or one that does not confirm the micro coder, ends the run (#14192). A JSON-RPC error does not: tcode
+        refused the task before starting it. A closed pipe ends it in `on_eof`.
         """
         assert self.pipe is not None
         with self.lock:
@@ -351,11 +346,11 @@ class Agent:
                 self.attempt("save run.json", self.save)
             self.write_metrics()                # the stop may have written its own before this
             raise
-        if self.ending:
-            raise RpcError("the run ended before the reply to task.run came")
-        if problem := mode_problem(result):
+        if problem := mode_problem(result):     # #14479: also while another stop runs, so that the record has it
             self.end_failed("mode-check", problem, task, (result or {}).get("session_id"))
             raise RpcError(problem)
+        if self.ending:
+            raise RpcError("the run ended before the reply to task.run came")
         if not self.state.get("session_id"):
             with self.lock:
                 self.state["session_id"] = result["session_id"]
@@ -374,7 +369,12 @@ class Agent:
                 task.pop("ended_as", None)
                 self.fail_node(problem)
 
-        stops.end_run(self, by, problem, on_cut=record)
+        if stops.end_run(self, by, problem, on_cut=record)["by"] != by:
+            with self.lock:                     # #14479: another stop came first and stays the cause; this was found too
+                task.update(status="failed", ended=task.get("ended") or now_iso())      # tcode: `cancelled`, by the stop
+                self.completion.note(problem)
+                self.write_metrics()
+                self.attempt("save run.json", self.save)
 
     # -- control socket ------------------------------------------------------
     def handle(self, req: dict[str, Any]) -> dict[str, Any]:

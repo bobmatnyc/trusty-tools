@@ -21,7 +21,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from tc_run import nodes, recovery, stops
+from tc_run import agent, nodes, recovery, stops
 from tc_run.rundir import RunDir, now_iso, pid_alive
 from tests.test_completion import LIMIT_S, CompletionCase, setUpModule  # noqa: F401 - the known_hosts
 from tests.test_stop_paths import RealAgentCase, wait_until
@@ -114,6 +114,45 @@ class HungSaveTest(CopyCase):
 
     def test_mode_check(self):
         self.check("mode-check", self.follow_up, FAKE_TCODE_CODER_MODES='["micro", "directed"]')
+
+
+class LateFindingTest(CopyCase):
+    """Another stop comes first while the reply to `task.run` is on its way, or while its mode is checked."""
+
+    def test_a_wrong_mode_found_after_another_stop_began_stays_in_the_record(self):
+        for when, by in (("before the reply is read", "deadline"), ("during the check", "deadline"),
+                         ("during the check", "operator")):
+            with self.subTest(when=when, by=by):
+                self.up(wait_s=600, FAKE_TCODE_CODER_MODES='["micro", "directed"]')
+                self.assertTrue(wait_until(self.done, LIMIT_S))
+                real_call, real_check = self.agent.pipe.call, agent.mode_problem
+
+                def other_first(by=by):
+                    fire = self.agent.enforce_deadline if by == "deadline" else lambda: self.ask("stop")
+                    threading.Thread(target=fire, daemon=True).start()
+                    self.assertTrue(wait_until(lambda: self.agent.ending, LIMIT_S))
+
+                def call(method, *args, **kwargs):
+                    reply = real_call(method, *args, **kwargs)
+                    if method == "task.run" and when == "before the reply is read":
+                        other_first()
+                    return reply
+
+                def check(reply):
+                    if when == "during the check":
+                        other_first()
+                    return real_check(reply)
+
+                self.agent.pipe.call = call
+                with mock.patch.object(agent, "mode_problem", check):
+                    self.ask("follow_up", text="more")
+                    self.join()
+                state = self.rd.load()
+                self.assertEqual((state["stop"]["by"], state["tasks"][-1]["status"]), (by, "failed"))
+                self.assertEqual(json.loads(self.rd.metrics.read_text())["run"]["work_status"], "failed")
+                self.assertIn('the reply had coder_mode "directed"', " ".join(state["stop"]["errors"]))
+                self.assertIn('the reply had coder_mode "directed"', self.status()["stop.error"])
+                self.assert_nothing_left()
 
 
 class CopyTest(CopyCase):
