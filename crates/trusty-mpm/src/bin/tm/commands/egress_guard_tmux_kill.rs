@@ -7,7 +7,8 @@
 //! rule comes back. This hook has no off switch, so it carries the rule.
 //! What: [`check`] judges a `Bash` call this hook would allow, for every
 //! caller: the typed command, then the scripts it runs, each for the server
-//! only (`Kills::ServerOnly`). A finding that does not refuse is recorded as a
+//! and for `kill-session -a` (`Kills::ServerOnly`,
+//! #14510). A finding that does not refuse is recorded as a
 //! would-refuse. With pm-guard on, that hook gives the refusal, so this one
 //! stays silent and a call gets one ([`pm_guard_is_on`]).
 //! Fail-open arms, each on purpose: a script the rule cannot judge, or that

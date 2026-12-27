@@ -13,8 +13,9 @@
 //! from a variable is followed when the last assignment before it is a plain
 //! literal ([`with_literal_variables`]): the 2026-12-27 kill ran two scripts
 //! down, through `bash $S-mac.sh`.
-//! Log-only, so the call runs and the hook records one would-refuse: a session
-//! kill, a kill the body does not show to be of the shared server, a body in
+//! `kill-session -a` counts as such an end.
+//! Log-only, so the call runs and the hook records one would-refuse: a kill of
+//! one session, a kill the body does not show to be of the shared server, a body in
 //! another language that names one, and a script this rule did not judge.
 //! Limits: [`MAX_SCRIPT_DEPTH`] scripts deep, [`MAX_SCRIPTS`] scripts in one
 //! call, and `MAX_SCRIPT_BYTES` (256 KiB) each. A script past one of them, and

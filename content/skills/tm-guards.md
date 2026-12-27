@@ -123,7 +123,7 @@ Narrowest first. The `[pm_guard.rules]` key above is narrower than all of them.
 |---|---|---|---|---|---|
 | per-process env var (below) | the one command's environment | one gate | that process | no | unset it |
 | `TRUSTY_MPM_DISABLE_HOOKS=1` | the session's environment | every pm-guard rule that is not absolute; the absolute floors still run first | that process | no | unset it |
-| `[pm_guard] enabled = false` | `~/.trusty-mpm/config.toml` | the whole `--pm-guard` hook, host-wide, absolute floors included; the only switch that removes them. The kill of the shared tmux server stays refused (GP-050, below) | next session launch | `tm doctor` row warns | remove it, relaunch |
+| `[pm_guard] enabled = false` | `~/.trusty-mpm/config.toml` | the whole `--pm-guard` hook, host-wide, absolute floors included; the only switch that removes them. The kill of the shared tmux server, or of all its other sessions, stays refused (GP-050, below) | next session launch | `tm doctor` row warns | remove it, relaunch |
 
 | Variable | Gate it opens |
 |---|---|
@@ -139,9 +139,10 @@ those hold under `TRUSTY_MPM_PM_UNRESTRICTED` and `TRUSTY_MPM_DISABLE_HOOKS`.
 The egress guard and the shadow guard have no switch.
 
 The egress guard also holds one pm-guard rule while `[pm_guard] enabled = false`
-(#14510): a call that ends the shared tmux server is refused, typed or in a
-script the call runs. No switch turns that off. Session kills and every other
-pm-guard rule stay off with the setting.
+(#14510): a call that ends the shared tmux server, or all its other sessions
+(`kill-session -a`), is refused, typed or in a script the call runs. No switch
+turns that off. To end one session, name it: `tmux kill-session -t =<name>`. The
+rules on such a named kill and every other pm-guard rule stay off with the setting.
 
 ## 6. Known gaps
 
@@ -165,6 +166,8 @@ pm-guard rule stay off with the setting.
   - A script that names the shared socket through a command substitution
     (`-S "/tmp/tmux-$(id -u)/default"`), or a variable it does not set to a
     plain path, is only logged.
+  - An `-a` of `kill-session` that comes after a target from an unquoted
+    substitution with a pipe or `;` in it is not seen.
   - A kill in a Python or other non-shell script is only logged.
   - A kill of a bare variable (`kill "$P"`) with no mention of tmux leaves no
     log line.

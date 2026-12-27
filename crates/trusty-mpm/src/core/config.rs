@@ -345,7 +345,8 @@ impl Default for HooksConfig {
 /// omit the `<tm> hook --pm-guard` `PreToolUse` entry and strip one a prior
 /// launch wrote, leaving every other managed hook as it was. #14510: `false`
 /// also makes `tm hook --egress-guard` refuse the kill of the shared tmux
-/// server, the one pm-guard rule that stays. A missing key, a
+/// server and of all its other sessions (`kill-session -a`), the one pm-guard
+/// rule that stays. A missing key, a
 /// missing section and an unreadable or malformed file all mean `true`, so a
 /// broken config fails closed to guarded. A running Claude Code session keeps
 /// the hooks it loaded at startup; the change applies at its next launch.

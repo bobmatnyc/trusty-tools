@@ -24,7 +24,7 @@
 //! `tm fleet relaunch` (`pm_guard_bash::evaluate_fleet_relaunch`); since
 //! #11821 P6b, any `tm paths set` (`pm_guard_paths_set`); since
 //! #10665, a tmux kill of the fleet's server or of a `tm-` session
-//! (`pm_guard_bash::kill_server`), and since #14510 a script shown to kill that
+//! (`pm_guard_bash::kill_server`), and since #14510 a script shown to end that
 //! server; since #12199, a subagent's by-name
 //! `pkill`/`killall` (`pm_guard_bash::kill_server::name_kill`); since #8878 PR2a, a write of the presence
 //! key's Keychain item (`pm_guard_presence_key`); its other findings are log-only (ruling
@@ -269,7 +269,8 @@ pub(crate) fn evaluate_floors(
     }
     // #10665: an inherited `$TMUX` beats `TMUX_TMPDIR` (not `-L`/`-S`), so a
     // kill of the fleet's server or a `tm-` session is refused for every
-    // caller. #14510: so is a call that runs a script shown to end that
+    // caller. #14510: so is a call that runs a script shown to end all
+    // other sessions with `kill-session -a`, or to end that
     // server. Ruling Dac: every other finding is a would-refuse the hook
     // records while the call runs; the script is judged behind one too.
     if let Some(c) = command {

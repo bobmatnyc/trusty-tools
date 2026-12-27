@@ -6,13 +6,14 @@
 //! those reach a private server. The typed rule may refuse in doubt; here a
 //! doubt leaves the finding to the would-refuse log.
 //! What: [`shown_kill`] reads a body one simple command at a time. A
-//! `kill-server` counts when [`super::walk`] places it on the fleet's server.
+//! `kill-server` or a `kill-session -a` counts when [`super::walk`] places it
+//! on the fleet's server.
 //! It does not count when the command, its script or the caller removed `TMUX`
 //! AND set `TMUX_TMPDIR` ([`TmuxEnv`]); an inherited `$TMUX` wins over
 //! `TMUX_TMPDIR`, so the second alone excuses nothing. A signal counts for a
 //! literal `tmux` name, and for a pid list the script takes from `pgrep`, `ps`
 //! or `#{pid}` of the fleet's server. A command in a function, a branch or a
-//! `trap` counts, reached or not. Session kills never count ([`Kills`]).
+//! `trap` counts, reached or not. A kill of one session never counts ([`Kills`]).
 //! Not shown, so log-only: a socket or pid behind a variable, a `tmux`
 //! function the script defines, and a program that is not a shell.
 //! Test: `tests/tm_hook_tmux_kill_server_14510.rs`,
@@ -228,7 +229,7 @@ fn trap_body(argv: &[String]) -> Option<&str> {
     (program == "trap" && !body.starts_with('-')).then_some(body.as_str())
 }
 
-/// The `kill-server` half of [`shown_kill`].
+/// The `kill-server` and `kill-session -a` half of [`shown_kill`].
 fn verb_kill(
     command: &ScriptCommand,
     script: &str,

@@ -26,7 +26,8 @@
 //! #14510 (owner ruling "Block it everywhere", which narrows ruling Dac): a
 //! script body that is shown to end the shared server refuses the call that
 //! runs it (`script`), and `tm hook --egress-guard` carries both checks with
-//! `[pm_guard] enabled = false`, for the server only ([`Kills`]).
+//! `[pm_guard] enabled = false`. Both cover `kill-session -a` too, but
+//! no kill of one session ([`Kills`]).
 //! Residual (#10706): a symlink to the default socket created in the same
 //! command, and `tmux source-file`.
 //! Test: `tmux_kill_server_tests.rs`; end to end in
@@ -69,23 +70,28 @@ const SAFE_FORM: &str = "the safe form is `tmux -S <absolute scratch socket> kil
      `tmux -L <label> kill-server` with a label other than `default` and this session's own, \
      or `env -u TMUX TMUX_TMPDIR=<absolute scratch dir> tmux kill-server`";
 
+/// The whole-server kill that leaves one session, as a refusal names it.
+const ALL_OTHERS: &str = "`tmux kill-session -a`";
+
 /// Which kills a reading judges (#14510).
 ///
-/// Why: the owner ruled on the server, not on its sessions, so a session kill
-/// is judged only where it was before: typed, with pm-guard on. This is the
-/// one place that says so.
+/// Why: the rule covers the server and `kill-session -a`, so a kill of
+/// one session is judged only where it was before: typed, with pm-guard on.
+/// This is the one place that says so.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Kills {
     /// The server and its sessions.
     All,
-    /// The server only: `kill-server`, and a signal to its process.
+    /// The whole server only: `kill-server`, `kill-session -a`, and a signal
+    /// to its process.
     ServerOnly,
 }
 
 impl Kills {
-    /// Whether the tmux verb `verb` is judged.
-    fn covers(self, verb: &str) -> bool {
-        self == Self::All || verb == "kill-server"
+    /// Whether the tmux command `hit` is judged.
+    fn covers(self, hit: &Hit) -> bool {
+        // #14510: `kill-session -a` counts as the server.
+        self == Self::All || hit.targets.contains(&Target::Server)
     }
 }
 
@@ -237,7 +243,7 @@ pub(crate) fn evaluate_kills(command: &str, env: &ServerEnv, kills: Kills) -> Op
 /// reaches the fleet's server (#10665, ruling Dac; df-D7f: `kill-session -a`
 /// there kills `tm-` sessions; r4: so does a bare `kill-session`).
 fn judge_hit(hit: &Hit, env: &ServerEnv, kills: Kills) -> Result<(), Miss> {
-    if !kills.covers(&hit.verb) {
+    if !kills.covers(hit) {
         return Ok(());
     }
     // #10665 r3: a `tm-` session lives on the fleet's server.
@@ -247,9 +253,9 @@ fn judge_hit(hit: &Hit, env: &ServerEnv, kills: Kills) -> Result<(), Miss> {
     });
     if hit.targets.contains(&Target::Server) {
         let verb = if hit.verb == "kill-server" {
-            "`tmux kill-server`"
+            "`tmux kill-server`".to_string()
         } else {
-            "`tmux kill-session -a`"
+            format!("{ALL_OTHERS}, which ends every other session on its server,")
         };
         return scratch_server(&hit.server, env).map_err(|miss| Miss {
             why: format!("{verb} {}", miss.why),
@@ -455,9 +461,15 @@ fn spells_kill(text: &str) -> bool {
 
 /// The refusal text for `why`, naming the rule and the safe forms.
 pub(crate) fn refusal(why: &str) -> String {
+    // #14510: what to do instead of ending every other session.
+    let one = if why.contains(ALL_OTHERS) {
+        " To end one session, name it: `tmux kill-session -t =<name>`."
+    } else {
+        ""
+    };
     format!(
         "Refused: a whole-server tmux kill (#10665): {why}. An inherited `$TMUX` once \
-         killed the fleet's tmux server this way; {SAFE_FORM}."
+         killed the fleet's tmux server this way; {SAFE_FORM}.{one}"
     )
 }
 

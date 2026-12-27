@@ -35,6 +35,7 @@
 
 use super::super::super::architect_pane_parse::{quote_escaped_semicolons, tmux_hits};
 use super::super::super::command_substitutions;
+use super::super::super::continuation;
 use super::super::super::floor_d4::{Segment, grammar_prefix, program_positions, segments};
 use super::super::super::heredoc::{HeredocBodies, blank_spans};
 use super::super::super::plain_reading;
@@ -138,6 +139,7 @@ impl<'a> Walk<'a> {
                 self.note("a command naming one does not parse");
                 continue;
             };
+            let argv = session_kill_words(&seg.text, argv);
             let positions = program_positions(&argv);
             if let Some(&(pos, _)) = positions
                 .iter()
@@ -195,6 +197,60 @@ impl<'a> Walk<'a> {
         }
         Ok(())
     }
+}
+
+/// Whether `word` is `kill-session` or a short form tmux takes for it.
+fn is_session_kill(word: &str) -> bool {
+    word.len() >= "kill-ses".len() && "kill-session".starts_with(word)
+}
+
+/// `argv`, the words of the segment `text`, spelled so that each option of a
+/// `kill-session` in it is a word the tmux reader sees (#14510).
+///
+/// Why: the reader stops at a word it cannot read, and an `-a` after that word
+/// was lost: `-t $(tmux display -p '#S') -a` splits inside the substitution,
+/// `-t"$S" -a` attaches an expanded value, and a `\`-newline leaves an empty
+/// word.
+/// What: joins line continuations, writes each substitution as `$_` (its text
+/// is judged on its own), and splits an expanded value from its `-t`. Any
+/// other command keeps its words.
+/// Test: `tmux_kill_server_refuses_the_end_of_all_other_sessions` (integration).
+fn session_kill_words(text: &str, argv: Vec<String>) -> Vec<String> {
+    if !argv.iter().any(|w| is_session_kill(w)) {
+        return argv;
+    }
+    let joined = continuation::joined(text).unwrap_or_else(|| text.to_string());
+    let plain = command_substitutions(&joined)
+        .iter()
+        .fold(joined.clone(), |acc, sub| {
+            acc.replacen(&format!("$({})", sub.text()), "$_", 1)
+                .replacen(&format!("`{}`", sub.text()), "$_", 1)
+        });
+    let words = shlex::split(&plain).unwrap_or(argv);
+    let mut out = Vec::with_capacity(words.len() + 1);
+    let mut in_kill = false;
+    for word in words {
+        let at = attached_expansion(&word).filter(|_| in_kill);
+        match at {
+            Some(at) => out.extend([word[..at].to_string(), word[at..].to_string()]),
+            None => {
+                in_kill |= is_session_kill(&word);
+                out.push(word);
+            }
+        }
+    }
+    out
+}
+
+/// Where the value starts in a `kill-session` option word that ends in `t`
+/// and an attached value the shell expands (`-t$S`, `-at=$S`).
+fn attached_expansion(word: &str) -> Option<usize> {
+    let options = word.strip_prefix('-')?;
+    let flags = options.find('t')?;
+    let known = options[..flags].chars().all(|c| matches!(c, 'a' | 'C'));
+    // Past the `-` and the `t`.
+    let at = flags + 2;
+    (known && word[at..].contains(['$', '`'])).then_some(at)
 }
 
 /// The shell text a segment runs in place: the `-c` string of a [`SHELLS`]
