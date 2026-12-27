@@ -41,7 +41,7 @@ struct OwnerRequest: Codable, Equatable, Sendable {
         }
     }
 
-    enum CodingKeys: String, CodingKey { case id, question, fields, status, values, answerTurn = "answer_turn" }
+    enum CodingKeys: String, CodingKey { case id, question, fields, shortcut, claimed, unread, status, values, answerTurn = "answer_turn" }
 
     static let maxBlock = 8 * 1024
     let id: String
@@ -51,6 +51,12 @@ struct OwnerRequest: Codable, Equatable, Sendable {
     var values: [String: Value]? = nil
     /// The owner turn that carried the answer.
     var answerTurn: String? = nil
+    /// #14459: the shortcut to run in place of fields to fill in; `fields` is then empty.
+    var shortcut: OwnerShortcut? = nil
+    /// True while a device holds an open shortcut request; only that device may send the result.
+    var claimed: Bool? = nil
+    /// True when the server holds the result and the assistant did not read it.
+    var unread: Bool? = nil
 }
 
 extension OwnerRequest {
@@ -59,6 +65,9 @@ extension OwnerRequest {
         id = try box.decode(String.self, forKey: .id)
         question = try box.decode(String.self, forKey: .question)
         fields = try box.decode([Field].self, forKey: .fields)
+        shortcut = try box.decodeIfPresent(OwnerShortcut.self, forKey: .shortcut)
+        claimed = try? box.decodeIfPresent(Bool.self, forKey: .claimed)
+        unread = try? box.decodeIfPresent(Bool.self, forKey: .unread)
         status = try box.decode(Status.self, forKey: .status)
         values = try? box.decodeIfPresent([String: Value].self, forKey: .values)
         answerTurn = try? box.decodeIfPresent(String.self, forKey: .answerTurn)
@@ -68,7 +77,11 @@ extension OwnerRequest {
     }
 
     private var isValid: Bool {
-        Self.isName(id) && Self.isText(question, 1000)
+        if let shortcut {
+            return Self.isName(id) && Self.isText(question, 1000) && fields.isEmpty
+                && Self.isLine(shortcut.name) && OwnerShortcut.count(shortcut.text) <= OwnerShortcut.maxText
+        }
+        return Self.isName(id) && Self.isText(question, 1000)
             && (1...12).contains(fields.count) && Set(fields.map(\.name)).count == fields.count
             && fields.allSatisfy { field in
                 guard Self.isName(field.name), Self.isLine(field.label) else { return false }
@@ -107,15 +120,22 @@ extension OwnerRequest {
         let body = Data(reply[lines[open + 1].startIndex..<lines[close].startIndex].utf8)
         guard body.count <= maxBlock,
               var raw = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any],
-              Set(raw.keys) == ["id", "question", "fields"],
-              let fields = raw["fields"] as? [[String: Any]],
-              fields.allSatisfy({
-                  let keys = Set($0.keys), usual: Set = ["name", "label", "kind", "required"]
-                  return keys == usual || keys == usual.union(["choices"])
-              }) else { return nil }
+              hasExactKeys(raw) else { return nil }
+        if raw["shortcut"] != nil { raw["fields"] = [Any]() }
         raw["status"] = "open"
         guard let data = try? JSONSerialization.data(withJSONObject: raw) else { return nil }
         return try? JSONDecoder().decode(OwnerRequest.self, from: data)
+    }
+
+    private static func hasExactKeys(_ raw: [String: Any]) -> Bool {
+        if let shortcut = raw["shortcut"] as? [String: Any] {
+            return Set(raw.keys) == ["id", "question", "shortcut"] && Set(shortcut.keys) == ["name", "text"]
+        }
+        guard Set(raw.keys) == ["id", "question", "fields"], let fields = raw["fields"] as? [[String: Any]] else { return false }
+        return fields.allSatisfy {
+            let keys = Set($0.keys), usual: Set = ["name", "label", "kind", "required"]
+            return keys == usual || keys == usual.union(["choices"])
+        }
     }
 
     /// Every field's value to send: a checkbox left alone is false, and any other field left alone is null.
@@ -139,6 +159,9 @@ extension OwnerRequest {
 
     /// The owner turn that the server writes for an answer; shown until the conversation is next read.
     func answerText(_ values: [String: Value]) -> String {
+        if shortcut != nil { // #14459: the server's own text names the device as the source; these are its two values.
+            return "Shortcut result\n" + ShortcutRows.result(values).map { $0.label + ": " + $0.text }.joined(separator: "\n")
+        }
         let encoder = JSONEncoder()
         encoder.outputFormatting = .withoutEscapingSlashes
         let rows = fields.map { field in
@@ -149,7 +172,7 @@ extension OwnerRequest {
     }
 
     func settled(_ status: Status, values: [String: Value]? = nil) -> OwnerRequest {
-        OwnerRequest(id: id, question: question, fields: fields, status: status, values: values)
+        OwnerRequest(id: id, question: question, fields: fields, status: status, values: values, shortcut: shortcut)
     }
 }
 
@@ -173,12 +196,16 @@ enum ReplyPart: Equatable {
     case question(OwnerRequest)
     /// A good question with no stored request known here: a copied conversation, or a history read that failed.
     case unanswerable(String)
+    /// The same for a shortcut (#14459): a Mac from before shortcuts stores none, so the way out can be an update.
+    case unrunnable(String)
     case arriving
     case unreadable
 
     static let arrivingText = "The assistant is writing a question."
     static let unreadableText = "This request could not be read. Ask the assistant to send it again."
     static let unanswerableText = "The state of this question is not loaded. Reload the conversation, or reply in a message."
+
+    static let unrunnableText = "This shortcut cannot run from here. Reload the conversation. If this stays, update Trusty Assistants on the Mac."
 
     static func lines(of text: String) -> [Substring] {
         text.split(omittingEmptySubsequences: false) { $0 == "\n" || $0 == "\r\n" }
@@ -221,7 +248,7 @@ enum ReplyPart: Equatable {
         if let request {
             if let block { parts[block] = .question(request) } else { parts.append(.question(request)) }
         } else if let block, !streaming, let question = OwnerRequest.parse(String(text[..<start(head)])) {
-            parts[block] = .unanswerable(question.question)
+            parts[block] = question.shortcut == nil ? .unanswerable(question.question) : .unrunnable(question.question)
         }
         if head < lines.count { parts.append(.prose(String(text[start(head)...]))) }
         return parts
@@ -234,7 +261,7 @@ enum ReplyPart: Equatable {
             switch part {
             case .prose(let text): text
             case .question(let request): "\n" + request.question
-            case .unanswerable(let question): "\n" + question
+            case .unanswerable(let question), .unrunnable(let question): "\n" + question
             case .arriving: ""
             case .unreadable: "\n" + unreadableText + "\n"
             }

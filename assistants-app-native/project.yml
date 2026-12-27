@@ -27,6 +27,7 @@ targets:
       - Sources/TrustyDesktop/ReplyFeedback.swift
       - Sources/TrustyDesktop/OwnerRequest.swift
       - Sources/TrustyDesktop/OwnerRequestAnswer.swift
+      - Sources/TrustyDesktop/OwnerShortcut.swift
       - Sources/TrustyDesktop/OwnerRequestView.swift
       - Sources/TrustyDesktop/VoiceDelivery.swift
       - Sources/TrustyDesktop/ComposerStage.swift
@@ -95,6 +96,7 @@ targets:
       - Tests/TrustyDesktopTests/AttachmentMarkTests.swift
       - Tests/TrustyDesktopTests/OwnerRequestTests.swift
       - Tests/TrustyDesktopTests/OwnerRequestStoreTests.swift
+      - Tests/TrustyDesktopTests/OwnerShortcutTests.swift
     dependencies:
       - target: Trusty
     configFiles:
