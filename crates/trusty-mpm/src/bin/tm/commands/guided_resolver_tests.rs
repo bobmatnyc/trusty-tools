@@ -54,6 +54,7 @@ fn make_session(
         auto_resume_parked: None,
         kind: None,
         parent_session_id: None,
+        search_index_warning: None,
     }
 }
 

@@ -76,6 +76,8 @@ mod rule_gate_check;
 mod rule_gate_exact;
 mod services_integration;
 mod session_control_api;
+// #14185: `tm` prints why a started session's search index is not refreshed.
+mod session_index_warning_14185;
 mod session_lifecycle;
 mod session_manager_slots;
 mod sm_e2e_smoke;
