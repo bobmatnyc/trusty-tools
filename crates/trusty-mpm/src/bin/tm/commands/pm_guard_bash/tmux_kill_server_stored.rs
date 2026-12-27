@@ -95,7 +95,9 @@ pub(super) fn stored_kill(command: &str, env: &ServerEnv) -> Option<Miss> {
         let signal = signal_kill(text, env);
         // A group writes its body on a later line (`{ cat <<E … } > k.sh`), and
         // `eval "$x"` runs one kept in a variable. Refused before #14510 too.
+        // A body with a file of its own has the exact answer above.
         if let Some(why) = &signal
+            && targets(line).is_empty()
             && (run_as(targets(&live)).is_some() || run_as(variables(&live)).is_some())
         {
             return Some(Miss::fleet(why.clone()));
@@ -131,12 +133,63 @@ fn stored_bodies(command: &str) -> Vec<DataBody> {
 /// stores or sends it (`cat`, `tee`, `git`, `gh`, `tm`), and the program
 /// around its `$(…)` does too. `ssh` or `python3` may run it. The commands
 /// before it on the line (`cd x &&`) and after it are not asked.
+/// Test: `tmux_kill_server_reads_a_message_behind_a_scoped_title_as_data`
+/// (integration).
 fn stores_text(line: &str) -> bool {
+    let line = without_quoted_syntax(line);
     let at = line.find("<<").unwrap_or(line.len());
     let head = compound_segments(&line[..at]).pop().unwrap_or_default();
     let tail = line[at..].split("&&").next().unwrap_or("");
     let tail = tail.split(';').next().unwrap_or("");
     line_reads_as_data(&format!("{head}{tail}"))
+}
+
+/// `line` with each `(`, `)`, `;`, `&` and `|` that quotes make plain text
+/// replaced by `_`, so `"fix(scope): …"` opens no command (#14510).
+///
+/// What: a `$(…)` or backtick inside double quotes is code and stays as it
+/// is. A line whose quotes this pass cannot place (an ANSI-C `$'…'`, a quote
+/// still open at the end) is returned unchanged, so it reads as shell-run.
+fn without_quoted_syntax(line: &str) -> String {
+    if line.contains("$'") {
+        return line.to_string();
+    }
+    let mut out = String::with_capacity(line.len());
+    // The open quotes, and the substitutions and groups, innermost last.
+    let mut open: Vec<char> = Vec::new();
+    let mut chars = line.chars().peekable();
+    while let Some(c) = chars.next() {
+        let within = open.last().copied();
+        let mut kept = c;
+        match c {
+            '\'' if within == Some('\'') => drop(open.pop()),
+            '(' | ')' | ';' | '&' | '|' if matches!(within, Some('\'' | '"')) => kept = '_',
+            _ if within == Some('\'') => {}
+            '\\' => {
+                out.push(c);
+                match chars.next() {
+                    Some(next) => kept = next,
+                    None => break,
+                }
+            }
+            '$' if chars.peek() == Some(&'(') => {
+                out.push(c);
+                chars.next();
+                kept = '(';
+                open.push('(');
+            }
+            '"' | '`' if within == Some(c) => drop(open.pop()),
+            '\'' if within == Some('"') => {}
+            '"' | '\'' | '`' | '(' => open.push(c),
+            ')' if within == Some('(') => drop(open.pop()),
+            _ => {}
+        }
+        out.push(kept);
+    }
+    if matches!(open.last(), Some('\'' | '"')) {
+        return line.to_string();
+    }
+    out
 }
 
 /// `command` with the single-quoted message values of [`SENDERS`] blanked:
