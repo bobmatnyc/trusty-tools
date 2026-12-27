@@ -1856,6 +1856,13 @@ check9_changelog_assembled() {
 
   bash "${REPO_ROOT}/scripts/check-changelog-assembled.sh" "$PKG_NAME" "$VERSION" > "$log" 2>&1 || rc=$?
 
+  # #14506: nothing was compared, so this is not a pass.
+  if [ "$rc" -eq 0 ] && grep -q '^SKIP: ' "$log"; then
+    CHANGELOG_SKIPPED="$(sed -n 's/^SKIP: //p' "$log")"
+    echo "[SKIP] changelog-assembled: ${CHANGELOG_SKIPPED}" >&2
+    return 0
+  fi
+
   if [ "$rc" -eq 0 ]; then
     echo "[PASS] changelog-assembled: $(tail -1 "$log")" >&2
     return 0
@@ -1946,6 +1953,9 @@ preflight_ok_summary() {
     echo "  ADVISORY, not blocking: ${SEMVER_TYPES_ADVISORY}. See the semver-types line above." >&2
   else
     echo "preflight-publish: OK — ${PKG_NAME} ${VERSION} passed all 11 checks. Safe to publish." >&2
+  fi
+  if [ -n "${CHANGELOG_SKIPPED:-}" ]; then
+    echo "preflight-publish: NOTE — check 9 was skipped: ${CHANGELOG_SKIPPED}" >&2
   fi
   if [ -n "${GATE_NOT_VERIFIED:-}" ]; then
     # Same reasoning as the SEMVER_NOT_VERIFIED line above: "passed all 11 checks"

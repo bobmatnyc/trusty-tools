@@ -62,7 +62,8 @@
 #                        will actually ship.
 #   --repo <dir>         operate on a different repo root (self-test only).
 #
-# Exit codes: 0 = the assembler ran for this version — safe on this axis.
+# Exit codes: 0 = the assembler ran for this version — safe on this axis, or
+#   a `SKIP:` line: the crate is outside crates/ and keeps no changelog.
 #   1 = at least one finding (STRANDED-FRAGMENTS and/or NO-SECTION) — do NOT
 #   tag or publish. 2 = usage error.
 #
@@ -177,7 +178,7 @@ echo "check-changelog-assembled: crate=${CRATE_DIR} package=${PKG_NAME} version=
 # outside it with neither file has no changelog to assemble; one that has either
 # is checked like any other. A crate under crates/ is always checked.
 if crate_is_standalone "$CRATE_REL" && [ ! -e "${CRATE_PATH}/CHANGELOG.md" ] && [ ! -e "${CRATE_PATH}/changelog.d" ]; then
-  echo "check-changelog-assembled: OK — ${PKG_NAME} is outside crates/ and keeps no changelog; nothing to assemble." >&2
+  echo "SKIP: ${PKG_NAME} is outside crates/ and keeps no changelog; nothing to assemble." >&2
   exit 0
 fi
 

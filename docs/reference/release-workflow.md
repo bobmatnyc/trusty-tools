@@ -32,7 +32,7 @@ an exclude list that cannot be parsed stops the check.
 
 - SemVer (CHECK 5): a recorded skip, because the crate has no library target.
 - Changelog (CHECK 9): the crate keeps no `CHANGELOG.md` and no `changelog.d/`,
-  so there is nothing to assemble. If it gets either one, CHECK 9 applies in
+  so preflight prints `[SKIP]`. If it gets either one, CHECK 9 applies in
   full.
 - Package size (CHECK 10): packaged from the crate's own directory.
 

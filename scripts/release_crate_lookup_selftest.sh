@@ -171,6 +171,9 @@ expect "publish-ready passes for the worker" 0 "OK — ${CONVERT} 0.3.0 is safe 
 expect "parity passes for the worker" 0 "OK — ${CONVERT} 0.3.0 tag and publish commit agree" parity "$CONVERT"
 expect "preflight passes for the worker" 0 "OK — ${CONVERT} 0.3.0 passed all 11 checks" preflight "$CONVERT"
 expect "preflight SemVer line is a recorded skip" 0 "SKIP ${CONVERT}: no library target" preflight "$CONVERT"
+expect "preflight CHECK 9 is a skip, not a pass" 0 "[SKIP] changelog-assembled: ${CONVERT} is outside crates/ and keeps no changelog" preflight "$CONVERT"
+expect "preflight summary names the skip" 0 "NOTE — check 9 was skipped: ${CONVERT}" preflight "$CONVERT"
+expect "preflight CHECK 9 still passes for a crates/ crate" 0 "[PASS] changelog-assembled" preflight tga
 expect "publish-ready passes for a crate named unlike its directory" 0 "OK — trusty-git-analytics 1.4.2 is safe" ready tga
 expect "parity passes for the same crate by directory" 0 "OK — tga 1.4.2" parity trusty-git-analytics
 expect "preflight passes for the same crate" 0 "OK — tga 1.4.2 passed all 11 checks" preflight tga
