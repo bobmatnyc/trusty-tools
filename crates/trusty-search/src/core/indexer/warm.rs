@@ -105,7 +105,9 @@ mod tests {
     /// A corpus-backed indexer holding one file, plus its corpus handle.
     async fn indexer_with_corpus(dir: &std::path::Path) -> (RwLock<CodeIndexer>, Arc<CorpusStore>) {
         let corpus = Arc::new(CorpusStore::open(&dir.join("index.redb")).expect("open corpus"));
-        let mut indexer = CodeIndexer::new("warm-corpus", dir);
+        // #14194: the id names the word files, so each test has its own.
+        let id = crate::core::indexer::test_engines::id_in("warm-corpus", dir);
+        let mut indexer = CodeIndexer::new(id, dir);
         indexer.set_corpus_store(Arc::clone(&corpus));
         indexer
             .index_files_batch(&[("src/a.rs".into(), "fn warm_me() {}\n".into())])

@@ -526,9 +526,11 @@ fn unix_ago(age: u64) -> u64 {
 }
 
 /// #9230: two colocated clones of `REPO`. A's full-reindex stamp is two days
-/// old and B's one hour old. Returns the rows and a resident handle on A.
+/// old and B's one hour old. #14194: `names` are A's and B's ids, a test's own,
+/// because A's id names its word files. Returns the rows and a resident handle on A.
 fn clone_a_older_than_b(
     tmp: &Path,
+    names: [&str; 2],
 ) -> (
     Vec<PersistedIndex>,
     std::sync::Arc<crate::core::registry::IndexHandle>,
@@ -540,8 +542,8 @@ fn clone_a_older_than_b(
 
     let mut rows = Vec::new();
     for (id, dir, age) in [
-        ("clone-a", "a/repo", 2 * 86_400),
-        ("clone-b", "b/repo", 3_600),
+        (names[0], "a/repo", 2 * 86_400),
+        (names[1], "b/repo", 3_600),
     ] {
         let root = tmp.join(dir);
         std::fs::create_dir_all(root.join(".git")).expect(".git");
@@ -557,12 +559,12 @@ fn clone_a_older_than_b(
         });
     }
     let a_root = tmp.join("a/repo");
-    let mut indexer = CodeIndexer::new("clone-a", a_root.clone());
+    let mut indexer = CodeIndexer::new(names[0], a_root.clone());
     indexer.set_corpus_store(Arc::new(
         CorpusStore::open(&a_root.join(".trusty-search/index.redb")).expect("load A"),
     ));
     let handle = Arc::new(IndexHandle::bare(
-        IndexId::new("clone-a"),
+        IndexId::new(names[0]),
         Arc::new(tokio::sync::RwLock::new(indexer)),
         a_root,
     ));
@@ -574,10 +576,11 @@ async fn resolve_with_resident(
     rows: Vec<PersistedIndex>,
     a: std::sync::Arc<crate::core::registry::IndexHandle>,
 ) -> Resolution {
-    let candidates = gather_candidates(&rows, &[("clone-a".to_string(), a.root_path.clone())]);
+    let id = a.id.0.clone();
+    let candidates = gather_candidates(&rows, &[(id.clone(), a.root_path.clone())]);
     let disk = LiveDisk {
         names: WorktreeDirNames::default(),
-        resident: [("clone-a".to_string(), a)].into_iter().collect(),
+        resident: [(id, a)].into_iter().collect(),
         runtime: Some(tokio::runtime::Handle::current()),
     };
     tokio::task::spawn_blocking(move || {
@@ -596,7 +599,7 @@ async fn resolve_with_resident(
 #[serial_test::parallel]
 async fn an_incremental_write_after_the_others_full_reindex_resolves_to_it() {
     let tmp = tempfile::tempdir().expect("tempdir");
-    let (rows, a) = clone_a_older_than_b(tmp.path());
+    let (rows, a) = clone_a_older_than_b(tmp.path(), ["write-a", "write-b"]);
     a.indexer
         .read()
         .await
@@ -605,8 +608,8 @@ async fn an_incremental_write_after_the_others_full_reindex_resolves_to_it() {
         .expect("incremental write");
 
     let got = resolve_with_resident(rows, a).await;
-    assert_eq!(got.index.index_id, "clone-a", "{got:?}");
-    assert_eq!(ids(&got.duplicates), ["clone-b"]);
+    assert_eq!(got.index.index_id, "write-a", "{got:?}");
+    assert_eq!(ids(&got.duplicates), ["write-b"]);
 }
 
 /// Why: #9230 review — a boot-reconcile delta made only of deletions is a
@@ -620,7 +623,7 @@ async fn an_incremental_write_after_the_others_full_reindex_resolves_to_it() {
 #[serial_test::parallel]
 async fn a_delete_only_reconcile_after_the_others_full_reindex_resolves_to_it() {
     let tmp = tempfile::tempdir().expect("tempdir");
-    let (rows, a) = clone_a_older_than_b(tmp.path());
+    let (rows, a) = clone_a_older_than_b(tmp.path(), ["delete-a", "delete-b"]);
     {
         let idx = a.indexer.read().await;
         idx.index_file("src/gone.rs", "pub fn gone_9230() {}\n")
@@ -637,7 +640,7 @@ async fn a_delete_only_reconcile_after_the_others_full_reindex_resolves_to_it() 
     );
 
     let delta = vec!["src/gone.rs".to_string()];
-    assert!(crate::service::reconcile::apply_delta(&a, "clone-a", &delta, "sha-9230").await);
+    assert!(crate::service::reconcile::apply_delta(&a, "delete-a", &delta, "sha-9230").await);
     assert!(a
         .indexer
         .read()
@@ -647,8 +650,8 @@ async fn a_delete_only_reconcile_after_the_others_full_reindex_resolves_to_it() 
         .is_empty());
 
     let got = resolve_with_resident(rows, a).await;
-    assert_eq!(got.index.index_id, "clone-a", "{got:?}");
-    assert_eq!(ids(&got.duplicates), ["clone-b"]);
+    assert_eq!(got.index.index_id, "delete-a", "{got:?}");
+    assert_eq!(ids(&got.duplicates), ["delete-b"]);
 }
 
 /// Why: #9169 — a repo whose identity group holds only a worktree still has a

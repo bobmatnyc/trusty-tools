@@ -112,8 +112,13 @@ fn gated_indexer(redb: Option<&std::path::Path>) -> (CodeIndexer, Arc<GatedStore
         fail_removes: AtomicUsize::new(0),
     });
     let store: Arc<dyn VectorStore> = gated.clone();
-    let mut idx = CodeIndexer::new("test", TEST_ROOT)
-        .with_components(Arc::new(MockEmbedder::new(DIM)), store);
+    // #14194: the id names the word files, so each test has its own.
+    let id = redb.and_then(std::path::Path::parent).map_or_else(
+        || "deferred-8761".to_string(),
+        |dir| id_in("deferred-8761", dir),
+    );
+    let mut idx =
+        CodeIndexer::new(id, TEST_ROOT).with_components(Arc::new(MockEmbedder::new(DIM)), store);
     if let Some(path) = redb {
         idx.set_corpus_store(Arc::new(CorpusStore::open(path).expect("open corpus")));
     }
