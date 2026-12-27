@@ -1,7 +1,7 @@
 //! Which sources each ask tool can read or change (#13309).
 //!
 //! Why: [`super::source_calls`] says that no lookup ran in a source, which is
-//! false when a tool that reads the source succeeded; a tool name alone does
+//! false when a tool that reads the source was called; a tool name alone does
 //! not tell.
 //! What: [`Source`] and the table behind [`sources_of`].
 //! Test: `super::tests::source_calls_tests::every_registered_tool_is_assigned_on_purpose`.
@@ -20,10 +20,8 @@ pub(super) enum Source {
 }
 
 impl Source {
-    pub(super) const ALL: [Self; 5] = [Drive, Mail, Calendar, Slack, Document];
-
-    /// The line for this source; `outcome` is one of [`OUTCOMES`].
-    pub(super) fn line(self, outcome: &str) -> String {
+    /// The line that says that no call read this source.
+    pub(super) fn line(self) -> String {
         let label = match self {
             Drive => "Drive",
             Mail => "mail",
@@ -31,12 +29,9 @@ impl Source {
             Slack => "Slack",
             Document => "document",
         };
-        format!("No {label} lookup {outcome} in this turn.")
+        format!("No {label} lookup ran in this turn.")
     }
 }
-
-/// No call ran, or each one that ran failed.
-pub(super) const OUTCOMES: [&str; 2] = ["ran", "succeeded"];
 
 /// The sources each tool can read or change, by server ("" is built in).
 ///

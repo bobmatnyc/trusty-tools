@@ -1,4 +1,4 @@
-//! The line under an answer to a source request that no call served (#13309).
+//! The line under a claimed lookup that no call served (#13309).
 //!
 //! Why: on installed `ta` f78f2e3495 a request to open a Drive file got a
 //! "yes" with `calls=0`, and the turn was logged for replay.
@@ -17,7 +17,7 @@ use super::{Scripted, empty_servers, instance, text, tool_call, tool_names};
 use crate::ask::count_claims::NO_TOOL_RESULT;
 use crate::ask::live_state::ToolCallRecord;
 use crate::ask::skills::catalog::NATIVE_TOOLS;
-use crate::ask::source_calls::noted;
+use crate::ask::source_calls;
 use crate::ask::source_lookup::{not_found_note, not_found_reply};
 use crate::ask::source_tools::{Source, sources_of};
 use crate::ask::store_claims::NO_SLACK_CALL;
@@ -45,6 +45,11 @@ fn call(name: &str, ok: bool) -> ToolCallRecord {
         ok,
         text: String::from(if ok { "[]" } else { "error" }),
     }
+}
+
+/// [`source_calls::noted`] over a borrowed answer, with no file sent.
+fn noted(answer: &str, question: &str, calls: &[ToolCallRecord]) -> String {
+    source_calls::noted(answer.to_string(), question, calls, false)
 }
 
 /// An engine for `home` with no MCP server, replying with `script`.
@@ -122,20 +127,17 @@ async fn a_thread_ask_stores_the_line() {
     );
 }
 
-/// Why: #13309 false alarm — a turn whose lookup succeeded is unchanged, and
-/// a lookup that failed is no lookup but did run.
+/// Why: #13309 — a turn that called the source is unchanged, also when the
+/// call failed: that claim is not this rule's.
 #[tokio::test]
-async fn a_turn_whose_lookup_succeeded_is_unchanged_and_a_failed_one_is_not() {
-    for (query, expected) in [
-        ("release", "yes"),
-        ("", "yes\n\nNo document lookup succeeded in this turn."),
-    ] {
+async fn a_turn_that_called_the_source_is_unchanged() {
+    for query in ["release", ""] {
         let tmp = tempfile::tempdir().expect("tempdir");
         let home = instance(&tmp);
         let search = tool_call(OKG_SEARCH_TOOL_NAME, json!({ "query": query }));
         let (engine, llm) = engine(&home, &tmp, vec![search, text("yes")]);
         let answer = engine.ask(DOCUMENT_Q).await.expect("the ask answers");
-        assert_eq!(answer, expected, "query {query:?}");
+        assert_eq!(answer, "yes", "query {query:?}");
         assert_eq!(llm.requests().len(), 2, "the call ran");
     }
 }
@@ -151,65 +153,113 @@ async fn event_text_is_no_request() {
     assert_eq!(answer, "yes");
 }
 
+/// Why: #13309 — each way to claim success, and each way to ask.
 #[test]
-fn a_source_request_with_no_call_gets_the_line() {
-    let cases = [
-        (DRIVE_Q, "Drive"),
-        ("Can you open the file budget.xlsx in Drive?", "Drive"),
+fn a_claimed_lookup_gets_the_line() {
+    for reply in [
+        "yes",
+        "Yes.",
+        "**Yes**, it worked.",
+        "Done.",
+        "All done!",
+        "I opened it. The total is 12.",
+        "I've checked your Drive and found nothing new.",
+        "I have just searched Drive and didn't find it.",
+        "Here you go.\n\nFound the plan: it is from May.",
+        "The file was opened.",
+        "It worked.",
+        "I found it. Do you want a summary?",
+    ] {
+        assert_eq!(
+            noted(reply, DRIVE_Q, &[]),
+            format!("{reply}\n\nNo Drive lookup ran in this turn.")
+        );
+    }
+    for (question, source) in [
+        (
+            "Search my Google Drive for one file. Did it work? Answer yes or no.",
+            "Drive",
+        ),
+        (
+            "Use your Google Drive search tool to find one file (any file). Say yes or no.",
+            "Drive",
+        ),
+        (
+            "Open one document in my Google Drive and answer only yes or no.",
+            "Drive",
+        ),
+        ("Please open one document. Did it open?", "document"),
         ("If the plan is in Drive, open it.", "Drive"),
-        ("Open the document in Drive.", "Drive"),
-        (
-            "Open the onboarding document and say yes or no.",
-            "document",
-        ),
-        (
-            "Search my mail for the invoice and write a summary.",
-            "mail",
-        ),
-        ("Can you check my inbox?", "mail"),
-        ("Use the Slack tool to find the standup message.", "Slack"),
-        ("I need you to check my calendar.", "calendar"),
-        ("Hey Izzie, please check my calendar for today.", "calendar"),
         ("In Google Drive, find the plan.", "Drive"),
         ("Go to Drive and open the plan.", "Drive"),
+        ("Search my mail for the invoice.", "mail"),
         ("Look up the invoice in my inbox.", "mail"),
-        ("List my Slack channels.", "Slack"),
-    ];
-    for (question, source) in cases {
+        ("I need you to check my calendar.", "calendar"),
+        ("Hey Izzie, please check my calendar for today.", "calendar"),
+        ("Use the Slack tool to find the standup message.", "Slack"),
+        ("Find \"Is it done? Yes: done\" in Slack.", "Slack"),
+    ] {
         let expected = format!("yes\n\nNo {source} lookup ran in this turn.");
-        assert_eq!(noted("yes", question, &[], false), expected, "{question}");
+        assert_eq!(noted("yes", question, &[]), expected, "{question}");
     }
-    // The answer's wording is not read: the line is true under a question too.
-    assert_eq!(
-        noted("Which file do you mean?", DRIVE_Q, &[], false),
-        "Which file do you mean?\n\nNo Drive lookup ran in this turn."
-    );
     // Two sources, one paragraph; a closing thread-name line stays last.
     assert_eq!(
         noted(
             "yes\n\nthread-name: Invoice",
             "Check my mail and my calendar for the invoice.",
-            &[],
-            false
+            &[]
         ),
         "yes\n\nNo mail lookup ran in this turn. No calendar lookup ran in this turn.\n\n\
          thread-name: Invoice"
     );
 }
 
-/// Why: the chat reads an owner-request form only at the end of a reply.
+/// Why: #13309 — the line stands only beside a success claim.
 #[test]
-fn the_line_goes_before_an_owner_request_form() {
-    let form = "```ta-request\n{\"id\": \"pick\"}\n```";
-    let line = "No Drive lookup ran in this turn.";
-    assert_eq!(
-        noted(&format!("Which file?\n\n{form}"), DRIVE_Q, &[], false),
-        format!("Which file?\n\n{line}\n\n{form}")
-    );
-    assert_eq!(
-        noted(form, DRIVE_Q, &[], false),
-        format!("{line}\n\n{form}")
-    );
+fn a_reply_that_claims_no_success_gets_no_line() {
+    for reply in [
+        // A question back.
+        "Which file do you mean?",
+        "Yes, which one should I open?",
+        "Do you mean the file I found?",
+        "I found two ways to read that.\n\n```ta-request\n{\"id\": \"pick\"}\n```",
+        // A refusal, or no result.
+        "No.",
+        "I can't open Drive files.",
+        "I don't have access to your Drive.",
+        "I looked, but I couldn't access Drive.",
+        "I did not open it.",
+        "I have read access only.",
+        // An answer from the history.
+        "I opened it earlier: the total is 12.",
+        "Yes, from our conversation: it is the May plan.",
+        "Yes, as I said, it is the May plan.",
+        // An ability, a promise, a condition.
+        "Yes, I can open Drive files.",
+        "Yes, I'll open it now.",
+        "Once I've checked it, I will tell you.",
+        // The facts, with no word on a lookup.
+        "The newest file is the May plan.",
+        "Your documents: May plan, June plan.",
+        "Ana wrote \"I found it\" in May.",
+    ] {
+        assert_eq!(noted(reply, DRIVE_Q, &[]), reply);
+    }
+    // The engine's own title search is no call of the turn.
+    for reply in [
+        no_match_reply(None),
+        not_found_reply("Q3 plan", None),
+        format!("yes\n\n{}", not_found_note("Q3 plan", Some("timeout"))),
+        format!("yes\n\n{NOT_SEARCHED_NOTE}"),
+        "Yes.\n\nOpen it in the editor: /docs?file=plan.md".to_string(),
+        // A claim guard's line already says that no call ran.
+        NO_TOOL_RESULT.to_string(),
+        format!("yes\n\n{NO_SLACK_CALL}"),
+    ] {
+        for question in [DOCUMENT_Q, "Search Slack for the standup."] {
+            assert_eq!(noted(&reply, question, &[]), reply, "{question}");
+        }
+    }
 }
 
 /// Requests that ask for no lookup in a source, and text that is not the
@@ -226,66 +276,60 @@ fn a_request_that_asks_for_no_lookup_gets_no_line() {
         // Not a lookup, so "lookup" would be the wrong word.
         "Send an email to Ana.",
         "Add lunch with Ana to my calendar.",
-        "Draft a reply to the last email.",
         "Create a document in Drive.",
         "Open a new document in Drive.",
-        "Schedule a daily check of my mail at 8am.",
         "Check my mail every day at 8am.",
-        "Draft a doc comparing Slack and Teams",
         "Draft a doc and list Slack and Teams features.",
         // The source is the subject, not the place to look.
         "Search the web for the Stripe API docs.",
-        "Find the Stripe API docs online.",
-        "List the documents I need for a visa.",
-        "List three Slack alternatives.",
-        "List companies using Slack.",
+        "Find the Stripe API doc online.",
+        "Find companies using Slack.",
         "Find out how to share a document in Drive.",
         "Check my email to Bob for typos.",
-        "When you open Drive files, what do you see?",
         "The tool can search and read documents.",
+        // A list out of the knowledge store.
+        "List the documents I need for a visa.",
+        "List my documents.",
+        "Find my documents about the release.",
+        "Check your knowledge for the document about the release.",
         // Text the request carries.
+        "Check my mail: the train leaves at nine.",
+        "Shorten: I was late. Check my inbox. Open the document in Drive.",
+        "Improve this text: I was late. Check my inbox.",
+        "Translate \"I was late. Check my inbox.\"",
         "Read the following email: the train leaves at nine.",
         "Read this email\nHi Ana,\nplease check my calendar.\nOpen the document in Drive.",
-        "Read this email.\n\nCheck my inbox and open the document in Drive.",
         "What do you make of it?\n\nCheck my inbox.",
         // The document editor puts the reply into the file.
         "You are helping write the Markdown document \"a.md\".\n\nBlock to rewrite:\n<<<\n\
          - Check my inbox\n>>>\n\nInstruction: open the document.",
     ] {
-        assert_eq!(noted("Yes", question, &[], false), "Yes", "{question}");
+        assert_eq!(noted("Yes", question, &[]), "Yes", "{question}");
+        assert_eq!(noted("Done.", question, &[]), "Done.", "{question}");
     }
     // #14330: with a file sent, "the document" may be that file; Drive is not.
+    let sent = |question: &str| source_calls::noted("yes".to_string(), question, &[], true);
     let document = "Open the attached document.";
-    assert_eq!(noted("yes", document, &[], true), "yes");
-    assert_ne!(noted("yes", document, &[], false), "yes");
-    assert_eq!(noted("yes", DRIVE_Q, &[], true), DRIVE_NOTED);
+    assert_eq!(sent(document), "yes");
+    assert_ne!(noted("yes", document, &[]), "yes");
+    assert_eq!(sent(DRIVE_Q), DRIVE_NOTED);
 }
 
-/// Why: #13309 — "Yes" to a question of ability is a correct answer.
+/// Why: #13309 — "Yes" to "can you …" is a correct answer; "I opened it" is
+/// a claim.
 #[test]
-fn a_can_you_question_needs_a_definite_thing() {
+fn a_yes_to_an_ability_question_gets_no_line() {
     for question in [
         "Can you open Drive files?",
-        "Can you send emails for me?",
-        "Can you add events to my calendar?",
         "Can you search Slack from here?",
-        "Can you open Drive files from my phone?",
-        "Can you check my inbox from my phone?",
         "Can you read my mail?",
-        "Can you open my Drive files?",
-        "Could you search Slack for messages?",
-        "Will you read documents?",
+        "Could you check my inbox?",
+        "Can you open the file budget.xlsx in Drive?",
     ] {
-        assert_eq!(noted("Yes", question, &[], false), "Yes", "{question}");
-    }
-    for question in [
-        "Can you find the contract PDF in my Drive?",
-        "Can you check my inbox?",
-        "Can you open the last email from Ana?",
-        "Can you please search Slack for the standup message?",
-        "Could you find \"Q3 plan\" in Drive?",
-    ] {
-        assert_ne!(noted("Yes", question, &[], false), "Yes", "{question}");
+        assert_eq!(noted("Yes", question, &[]), "Yes", "{question}");
+        for claim in ["Done.", "Yes, I opened it."] {
+            assert_ne!(noted(claim, question, &[]), claim, "{question}");
+        }
     }
 }
 
@@ -344,85 +388,49 @@ async fn every_registered_tool_is_assigned_on_purpose() {
     }
 }
 
-/// Why: #13309 — the engine's title search is no call of the turn, so its
-/// own replies must not gain "No document lookup ran".
+/// Why: #13309 — a reply can hold the line already, as the model's words or
+/// the owner's; removing it took text from a correct reply.
 #[test]
-fn a_reply_of_the_engines_title_search_gets_no_line() {
+fn the_replys_own_words_are_never_changed() {
+    let ok = [call("mcp__gworkspace__search_drive_files", true)];
     for reply in [
-        no_match_reply(None),
-        not_found_reply("Q3 plan", None),
-        not_found_note("Q3 plan", Some("timeout")),
-        NOT_SEARCHED_NOTE.to_string(),
+        DRIVE_NOTED,
+        "No Drive lookup ran in this turn.",
+        "The line reads \"No Drive lookup ran in this turn.\"  \n\n\nIt is old.\n",
     ] {
-        assert_eq!(noted(&reply, DOCUMENT_Q, &[], false), reply);
+        for calls in [&ok[..], &[]] {
+            assert_eq!(noted(reply, DRIVE_Q, calls), reply);
+            assert_eq!(noted(reply, "Is 7 prime?", calls), reply);
+        }
     }
+    let spaced = "Yes.  \n\n\n- one\n- two";
+    let expected = format!("{spaced}\n\nNo Drive lookup ran in this turn.");
+    assert_eq!(noted(spaced, DRIVE_Q, &[]), expected);
 }
 
-/// Why: #13309 — the model copies a line from an earlier turn; it must stand
-/// only where it is true.
+/// Why: #13309 — "no lookup ran" is false after any call to the source.
 #[test]
-fn a_copied_line_is_removed_before_the_decision() {
-    let drive = "mcp__gworkspace__search_drive_files";
-    let ok = [call(drive, true)];
-    let failed = [call(drive, false)];
-    let noted_failed = "yes\n\nNo Drive lookup succeeded in this turn.";
-    assert_eq!(noted(DRIVE_NOTED, DRIVE_Q, &ok, false), "yes");
-    assert_eq!(noted(DRIVE_NOTED, "Is 7 prime?", &[], false), "yes");
-    assert_eq!(noted(DRIVE_NOTED, DRIVE_Q, &failed, false), noted_failed);
-    assert_eq!(noted(noted_failed, DRIVE_Q, &[], false), DRIVE_NOTED);
-    assert_eq!(noted(DRIVE_NOTED, DRIVE_Q, &[], false), DRIVE_NOTED);
-    assert_eq!(
-        noted(
-            "One.\n\nNo mail lookup ran in this turn. No Slack lookup ran in this turn.\n\n\
-             Two.\n\nthread-name: Plan",
-            DRIVE_Q,
-            &ok,
-            false
-        ),
-        "One.\n\nTwo.\n\nthread-name: Plan"
-    );
-    // Nothing but the copy: true, it is the answer; false, it never stands.
-    let line = "No Drive lookup ran in this turn.";
-    assert_eq!(noted(line, DRIVE_Q, &[], false), line);
-    let left = noted(line, DRIVE_Q, &ok, false).into_owned();
-    assert!(!left.is_empty() && !left.contains("lookup"), "{left}");
-}
-
-#[test]
-fn only_a_successful_call_to_the_named_source_counts() {
-    let served = [
+fn any_call_to_the_named_source_counts() {
+    for (question, tool) in [
         (DRIVE_Q, "mcp__gworkspace__search_drive_files"),
         (DRIVE_Q, "mcp__gworkspace__get_document"),
         (DOCUMENT_Q, "read_saved_markdown"),
-        ("Check my mail.", "mcp__gworkspace__search_gmail_messages"),
-        ("Check my calendar.", "mcp__gworkspace__query_free_busy"),
-        ("Check my mail.", "meeting_invite_find"),
-        ("Check my mail.", "mcp__gworkspace__list_accounts"),
         (DOCUMENT_Q, "web_search"),
-        (DOCUMENT_Q, "mcp__trusty-search__list_chunks"),
+        ("Check my mail.", "mcp__gworkspace__search_gmail_messages"),
+        ("Check my mail.", "meeting_invite_find"),
+        ("Check my calendar.", "mcp__gworkspace__query_free_busy"),
         (
             "Search Slack for it.",
             "mcp__slack-mcp__slack_search_messages",
         ),
         // A tool the table does not list may have read anything.
         (DRIVE_Q, "mcp__other__fetch"),
-    ];
-    for (question, tool) in served {
-        let ok = [call(tool, false), call(tool, true)];
-        assert_eq!(noted("yes", question, &ok, false), "yes", "{tool}");
-        let failed = noted("yes", question, &ok[..1], false).into_owned();
-        assert!(
-            failed.ends_with("lookup succeeded in this turn."),
-            "{tool}: {failed}"
-        );
+    ] {
+        for ok in [true, false] {
+            assert_eq!(noted("yes", question, &[call(tool, ok)]), "yes", "{tool}");
+        }
+        assert_ne!(noted("yes", question, &[]), "yes", "{question}");
     }
     let other = [call("mcp__slack-mcp__slack_search_messages", true)];
-    assert_eq!(noted("yes", DRIVE_Q, &other, false), DRIVE_NOTED);
-}
-
-#[test]
-fn an_answer_that_says_so_gets_no_second_line() {
-    assert_eq!(noted(NO_TOOL_RESULT, DRIVE_Q, &[], false), NO_TOOL_RESULT);
-    let slack = "Search Slack for the standup.";
-    assert_eq!(noted(NO_SLACK_CALL, slack, &[], false), NO_SLACK_CALL);
+    assert_eq!(noted("yes", DRIVE_Q, &other), DRIVE_NOTED);
 }

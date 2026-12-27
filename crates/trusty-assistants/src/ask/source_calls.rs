@@ -1,33 +1,28 @@
-//! The line under an answer to a lookup request that no call served (#13309).
+//! The line under a claimed lookup that no call served (#13309).
 //!
 //! Why: asked to open a file in Drive and answer yes or no, an assistant said
 //! "yes" with no tool call in the turn. The claim guards read the answer's
 //! words, and a bare "yes" holds none they look for.
-//! What: [`noted`] reads the owner's request ([`asked`]), not what the answer
-//! claims. When a sentence asks to look something up in a named source and no
-//! call that reads it ([`sources_of`]) succeeded, the answer stays and gets
-//! one line per source: no lookup ran, or none succeeded when a call ran and
-//! failed. The line is set before the turn is stored, so replay reads the
-//! same text as the owner.
+//! What: [`noted`] adds one line per source when the owner's request asks to
+//! look something up in it ([`asked`]), no call of the turn reads it
+//! ([`sources_of`]), and the answer claims that it was done
+//! ([`claims_success`]). Every other answer stays as it is. The line is set
+//! before the turn is stored, so replay reads the same text as the owner.
 //! Limits: a false line on a correct answer is worse than a missing one, so
-//! every doubt gives no line: only the first paragraph is read, only the
-//! [`ACTS`] verbs count, and a tool [`super::source_tools`] does not list may
-//! have read anything.
+//! every doubt gives no line. Not covered: a claim in other words, and a
+//! claim after a call that failed.
 //! Test: `super::tests::source_calls_tests` — the whole module.
 
-use std::borrow::Cow;
 use std::sync::LazyLock;
 
 use regex::Regex;
 
-use super::count_claims::NO_TOOL_RESULT;
 use super::live_state::{ToolCallRecord, Turn};
 use super::owner_turns::{AskOrigin, owner_question};
 use super::source_tools::Source::{self, Calendar, Document, Drive, Mail, Slack};
-use super::source_tools::{OUTCOMES, sources_of};
-use super::store_claims::NO_SLACK_CALL;
+use super::source_tools::sources_of;
 use super::threads::Origin;
-use super::writing::{NOT_SEARCHED_NOTE, with_note};
+use super::writing::with_note;
 use super::{AskEngine, AskKind};
 
 fn regex(pattern: &str) -> Regex {
@@ -35,7 +30,7 @@ fn regex(pattern: &str) -> Regex {
 }
 
 /// The verbs that ask for a lookup.
-const ACTS: &str = "find|search|open|read|check|look up|list";
+const ACTS: &str = "find|search|open|read|check|look up";
 
 /// Words before the request itself.
 const FILLER: &str =
@@ -60,7 +55,7 @@ static QUOTED: LazyLock<Regex> = LazyLock::new(|| regex(r#"["“][^"”]*["”]|
 /// The request carries its own text, so what follows is not the owner's.
 static PASTED: LazyLock<Regex> = LazyLock::new(|| {
     regex(
-        r"(?i)\b(?:this|these|following|quoted)\s+(?:\w+\s+){0,2}?(?:e-?mails?|mails?|slack|documents?|docs?|messages?|texts?|notes?|threads?|drafts?|paragraphs?|sentences?|lists?|logs?|code|files?)\b|\b(?:below|above|pasted|verbatim)\b|\b(?:this|these)\s*:?\s*$",
+        r"(?i)\b(?:this|these|following|quoted)\s+(?:\w+\s+){0,2}?(?:e-?mails?|mails?|slack|documents?|docs?|messages?|texts?|notes?|threads?|drafts?|paragraphs?|sentences?|lists?|logs?|code|files?)\b|\b(?:below|above|pasted|verbatim)\b|\b(?:this|these)\s*$",
     )
 });
 
@@ -72,86 +67,69 @@ static OTHER_WORK: LazyLock<Regex> = LazyLock::new(|| {
     )
 });
 
-/// A place that is no document store of the owner's.
-static WEB: LazyLock<Regex> = LazyLock::new(|| {
-    regex(r"(?i)\b(?:web|internet|online|websites?|sites?|urls?|https?|github|repo|code)\b")
-});
-
-/// Words of a question about ability in general.
-static GENERAL: LazyLock<Regex> = LazyLock::new(|| {
+/// A place that is no document store of the owner's, or what the assistant
+/// knows.
+static ELSEWHERE: LazyLock<Regex> = LazyLock::new(|| {
     regex(
-        r"(?i)\bfrom (?:here|there|(?:my|a|the|this|another) (?:i?phone|ipad|mobile|watch|tablet|mac|laptop|computer|browser|car|app|chat))\b|\b(?:like|such as|ever|in general)\b",
+        r"(?i)\b(?:web|internet|online|websites?|sites?|urls?|https?|github|repo|code|knowledge|know)\b",
     )
 });
 
-/// A quoted text or a file name.
-static EXACT: LazyLock<Regex> = LazyLock::new(|| regex(r"\bQUOTED\b|\w\.\w{2,4}\b"));
-
-/// What a phrase is to the verb.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Role {
-    /// What to look up, or where: "search Slack", "check for new mail".
-    Object,
-    /// Where: "in my Drive".
-    Place,
-    /// "for the invoice", after the object.
-    For,
-    Other,
-}
-
 /// The words between two prepositions, conjunctions or marks, in lower case.
 struct Phrase {
-    role: Role,
+    /// Whether it names what to look up, or where: "search Slack", "in my
+    /// Drive".
+    read: bool,
     /// Whether "and", "or" or a comma joins it to the phrase before.
     joined: bool,
     words: Vec<String>,
 }
 
-/// `text` cut into phrases; the first has the role `first`, which is
-/// [`Role::Other`] for the text before the verb.
-fn phrases(text: &str, first: Role) -> Vec<Phrase> {
-    let phrase = |role, joined| Phrase {
-        role,
+/// `text`, before or after the verb, cut into phrases. The verb's object
+/// comes first after it.
+fn phrases(text: &str, after_verb: bool) -> Vec<Phrase> {
+    let phrase = |read, joined| Phrase {
+        read,
         joined,
         words: Vec::new(),
     };
     let mut out = Vec::new();
-    let mut current = phrase(first, false);
+    let mut current = phrase(after_verb, false);
     let mut before = String::new();
     for raw in text.split_whitespace() {
         let word = raw
             .trim_matches(|c: char| !c.is_alphanumeric())
             .to_lowercase();
+        if raw.starts_with('(') {
+            out.push(std::mem::replace(&mut current, phrase(false, false)));
+        }
         let next = match word.as_str() {
-            "in" | "on" | "from" | "through" | "within" | "via" | "inside" => {
-                Some((Role::Place, false))
-            }
-            "use" | "try" | "call" if first == Role::Other => Some((Role::Place, false)),
-            "to" if before == "go" => Some((Role::Place, false)),
+            "in" | "on" | "from" | "through" | "within" | "via" | "inside" => Some((true, false)),
+            "use" | "try" | "call" if !after_verb => Some((true, false)),
+            "to" if before == "go" => Some((true, false)),
             // "search for X": X is the object.
-            "for" if current.role == Role::Object && current.words.is_empty() => {
+            "for" if current.read && current.words.is_empty() => {
                 before = word;
                 continue;
             }
-            "for" => Some((Role::For, false)),
-            "and" | "or" => Some((current.role, true)),
-            "of" | "to" | "about" | "with" | "by" | "at" | "as" | "like" | "between" | "if"
-            | "whether" | "that" | "which" | "who" | "when" | "where" | "what" | "named"
+            "and" | "or" => Some((current.read, true)),
+            "for" | "of" | "to" | "about" | "with" | "by" | "at" | "as" | "like" | "between"
+            | "if" | "whether" | "that" | "which" | "who" | "when" | "where" | "what" | "named"
             | "called" | "titled" | "than" | "without" | "regarding" | "into" | "using" => {
-                Some((Role::Other, false))
+                Some((false, false))
             }
             _ => None,
         };
-        if let Some((role, joined)) = next {
-            out.push(std::mem::replace(&mut current, phrase(role, joined)));
+        if let Some((read, joined)) = next {
+            out.push(std::mem::replace(&mut current, phrase(read, joined)));
         } else if !word.is_empty() {
             current.words.push(word.clone());
         }
         if raw.ends_with([',', ')']) {
-            let role = current.role;
-            out.push(std::mem::replace(&mut current, phrase(role, true)));
+            let read = current.read;
+            out.push(std::mem::replace(&mut current, phrase(read, true)));
         } else if raw.ends_with([';', ':']) {
-            out.push(std::mem::replace(&mut current, phrase(Role::Other, false)));
+            out.push(std::mem::replace(&mut current, phrase(false, false)));
         }
         before = word;
     }
@@ -174,7 +152,8 @@ fn source_at(words: &[String], at: usize) -> Option<Source> {
         | "inboxes" | "mailbox" | "mailboxes" => Some(Mail),
         "calendar" | "calendars" if before != "a" => Some(Calendar),
         "slack" if before != "a" => Some(Slack),
-        "document" | "documents" | "doc" | "docs" => Some(Document),
+        // "My documents" asks for a list, which the assistant may know.
+        "document" | "doc" => Some(Document),
         _ => None,
     }
 }
@@ -196,6 +175,7 @@ const FOLLOW: &[&str] = &[
     "last",
     "there",
     "quickly",
+    "once",
 ];
 
 /// The source `phrase` names: as its own noun or as the owner of an item
@@ -233,12 +213,13 @@ fn source_in(phrase: &Phrase) -> Option<Source> {
         "attachment",
         "attachments",
         "history",
+        "search",
         "tool",
     ];
     // Words that may stand alone before the source; after "the" or "my" any may.
     const PLAIN: &[&str] = &[
-        "a", "an", "all", "any", "some", "new", "newest", "latest", "last", "recent", "unread",
-        "google", "shared", "work", "personal",
+        "a", "an", "one", "all", "any", "some", "new", "newest", "latest", "last", "recent",
+        "unread", "google", "shared", "work", "personal",
     ];
     let words = &phrase.words;
     let definite = words.first().is_some_and(|w| is_definite(w));
@@ -249,7 +230,7 @@ fn source_in(phrase: &Phrase) -> Option<Source> {
             return None;
         }
         let mut next = at + 1;
-        if words.get(next).is_some_and(|w| ITEMS.contains(&w.as_str())) {
+        while words.get(next).is_some_and(|w| ITEMS.contains(&w.as_str())) {
             next += 1;
         }
         words
@@ -261,73 +242,33 @@ fn source_in(phrase: &Phrase) -> Option<Source> {
 
 /// Whether `word` opens a phrase that names one thing.
 fn is_definite(word: &str) -> bool {
-    ["the", "my", "our"].contains(&word)
+    ["the", "my", "our", "your"].contains(&word)
 }
 
-/// Whether "can you `verb` …" names a definite thing to look up. Anything
-/// else asks what the assistant is able to do.
-///
-/// What: a quoted text, a file name, or "the/my/our" before a singular noun.
-/// A whole source ("my inbox") is definite only after "check": "Can you read
-/// my mail?" asks about ability.
-fn definite(sentence: &str, verb: &str, phrases: &[Phrase]) -> bool {
-    if GENERAL.is_match(sentence) {
-        return false;
-    }
-    if EXACT.is_match(sentence) {
-        return true;
-    }
-    phrases
-        .iter()
-        .filter(|p| matches!(p.role, Role::Object | Role::For))
-        .any(|p| {
-            let mut words = p.words.as_slice();
-            while let Some((last, rest)) = words.split_last()
-                && FOLLOW.contains(&last.as_str())
-            {
-                words = rest;
-            }
-            let [first, .., head] = words else {
-                return false;
-            };
-            if !is_definite(first) || head.ends_with('s') {
-                return false;
-            }
-            let one = ["last", "latest", "newest", "first", "next"];
-            let message = ["email", "e-mail", "mail"].contains(&head.as_str())
-                && words.iter().any(|w| one.contains(&w.as_str()));
-            let whole = source_at(words, words.len() - 1).is_some_and(|s| s != Document);
-            !whole || message || verb == "check"
-        })
-}
-
-/// The sources `question` asks to look something up in, each once.
+/// The sources `question` asks to look something up in, each with whether it
+/// is asked as "can you …".
 ///
 /// What: the first paragraph, sentence by sentence, up to pasted text. The
 /// source must be the verb's object or the place to look.
-fn asked(question: &str) -> Vec<Source> {
-    let mut out: Vec<Source> = Vec::new();
+fn asked(question: &str) -> Vec<(Source, bool)> {
+    let mut out = Vec::new();
     let text = owner_question(question).trim_start();
     let first = PARAGRAPH_END.split(text).next().unwrap_or_default();
-    for sentence in SENTENCE_END.split(first) {
-        if PASTED.is_match(sentence) {
+    // Before the cut into sentences: a quoted text can hold a sentence end.
+    let first = QUOTED.replace_all(first, " QTEXT ");
+    for sentence in SENTENCE_END.split(&first) {
+        // What follows a colon can be a pasted text, in the same line too.
+        let colon = sentence.trim_end().ends_with(':') || sentence.contains(": ");
+        if colon || PASTED.is_match(sentence) {
             break;
         }
-        for source in asked_in(&QUOTED.replace_all(sentence, " QUOTED ")) {
-            if !out.contains(&source) {
-                out.push(source);
-            }
-        }
-        // A list or a pasted text follows.
-        if sentence.trim_end().ends_with(':') {
-            break;
-        }
+        out.extend(asked_in(sentence));
     }
     out
 }
 
 /// [`asked`] for one sentence.
-fn asked_in(sentence: &str) -> Vec<Source> {
+fn asked_in(sentence: &str) -> Vec<(Source, bool)> {
     let Some(start) = START.captures(sentence) else {
         return Vec::new();
     };
@@ -337,160 +278,138 @@ fn asked_in(sentence: &str) -> Vec<Source> {
     if OTHER_WORK.is_match(sentence) {
         return Vec::new();
     }
-    let after = phrases(&sentence[verb.end()..], Role::Object);
-    let act = verb.as_str().to_lowercase();
-    if start.name("ability").is_some() && !definite(sentence, &act, &after) {
-        return Vec::new();
-    }
-    let named: Vec<Source> = phrases(&sentence[..verb.start()], Role::Other)
+    let ability = start.name("ability").is_some();
+    let named: Vec<Source> = phrases(&sentence[..verb.start()], false)
         .iter()
-        .chain(&after)
-        .filter(|p| matches!(p.role, Role::Object | Role::Place))
+        .chain(&phrases(&sentence[verb.end()..], true))
+        .filter(|p| p.read)
         .filter_map(source_in)
         .collect();
     // "The document in Drive" is one lookup, in Drive.
-    if named.iter().any(|s| *s != Document) {
-        return named.into_iter().filter(|s| *s != Document).collect();
-    }
-    // "List the documents for a visa" asks for knowledge, not for a lookup.
-    if WEB.is_match(sentence) || act == "list" {
+    let store = named.iter().any(|s| *s != Document);
+    if !store && ELSEWHERE.is_match(sentence) {
         return Vec::new();
     }
     named
+        .into_iter()
+        .filter(|s| !store || *s != Document)
+        .map(|s| (s, ability))
+        .collect()
 }
 
-/// The line for `source` over `calls`; `None` when a call that serves it, or
-/// one [`sources_of`] does not know, succeeded.
+/// A reply that opens with "yes" or "done".
+static YES: LazyLock<Regex> =
+    LazyLock::new(|| regex(r"(?i)^\W*(?:(?P<yes>yes)|(?:all\s+)?done)\b"));
+
+/// What a "yes" can say in place of "I did it": a question back, an ability,
+/// or a promise.
+static NOT_DONE: LazyLock<Regex> = LazyLock::new(|| {
+    regex(
+        r"(?i)\?|\bI\s+(?:can|could|will|would)\b|\bI['’]ll\b|\b(?:tell|send|give) me\b|\blet me (?:check|find|look|open|read|search)\b|\bplease\b",
+    )
+});
+
+/// A statement that something was searched, opened, found, read or checked,
+/// or that it worked.
+static DID: LazyLock<Regex> = LazyLock::new(|| {
+    regex(
+        r"(?im)\bI(?:['’]ve|\s+have)?\s+(?:(?:just|now|also|successfully)\s+)*(?:searched|opened|found|read|checked|looked)\b|\b(?:it|search|lookup|file|document)\s+(?:worked|opened|succeeded|was\s+(?:searched|opened|found|read|checked))\b|^\W*(?:searched|opened|found|checked)\b",
+    )
+});
+
+/// A word before the statement that makes it no statement: "once I've
+/// checked".
+static CONDITION: LazyLock<Regex> = LazyLock::new(|| {
+    regex(r"(?i)\b(?:if|when|once|until|after|before|whether|unless|would|could|can|should|will)\b")
+});
+
+/// A reply that is no success claim, whatever else it says: a refusal, an
+/// answer from the history, one from the engine's own document search or the
+/// knowledge store, a question form for the owner, or one that already says
+/// that no call ran.
+static NO_CLAIM: LazyLock<Regex> = LazyLock::new(|| {
+    regex(concat!(
+        r"(?im)\b(?:can(?:['’]t|not)|unable|not able|no access|not connected|not available|unavailable|failed)\b",
+        r"|\b(?:couldn|didn|haven|don)['’]t (?:access|actually|be\b|been able|check|have|look|open|read|reach|run|search)",
+        r"|\b(?:could|did|have|do) not (?:access|actually|be\b|been able|check|have|look|open|read|reach|run|search)",
+        r"|\bread[- ](?:access|only|permissions?|rights)\b",
+        r"|\b(?:earlier|already|previous(?:ly)?|last time|yesterday|history|conversation|I remember|from memory)\b",
+        r"|\bas I (?:said|mentioned)\b|\byou (?:told|said|sent|pasted|gave|shared)\b",
+        r"|\bOKG\b|\bknowledge[- ](?:base|store)\b|/docs\?file=",
+        r"|^```ta-request|\bran (?:successfully )?in this turn\b",
+    ))
+});
+
+/// Whether `answer` claims that the lookup was done.
 ///
-/// What: "ran" would be false after a call that ran and failed, so that turn
-/// says that no lookup succeeded.
-fn line(source: Source, calls: &[ToolCallRecord]) -> Option<String> {
-    let mut outcome = OUTCOMES[0];
-    for call in calls {
-        if sources_of(&call.name).is_none_or(|sources| sources.contains(&source)) {
-            if call.ok {
-                return None;
-            }
-            outcome = OUTCOMES[1];
-        }
+/// What: it opens with "yes" or "done", or holds a [`DID`] statement. A
+/// "yes" to "can you …" (`ability`) answers what the assistant is able to do.
+/// In doubt it is no claim.
+/// Test: `super::tests::source_calls_tests::a_claimed_lookup_gets_the_line`,
+/// `super::tests::source_calls_tests::a_reply_that_claims_no_success_gets_no_line`.
+fn claims_success(answer: &str, ability: bool) -> bool {
+    if NO_CLAIM.is_match(answer) {
+        return false;
     }
-    Some(source.line(outcome))
-}
-
-/// Whether `answer` already accounts for `source`: a claim guard's line says
-/// that no call ran, or the engine's own title search, which is no call of
-/// the turn, wrote its result.
-fn said(answer: &str, source: Source) -> bool {
-    // The replies of `writing::settle`, `writing::read_titled` and
-    // `source_lookup::settle`.
-    const TITLE_SEARCH: [&str; 7] = [
-        "Several documents have the title",
-        "in my OKG",
-        "The document \"",
-        "/docs?file=",
-        "my knowledge base",
-        "my knowledge-base search",
-        NOT_SEARCHED_NOTE,
-    ];
-    answer.contains(NO_TOOL_RESULT)
-        || (source == Slack && answer.contains(NO_SLACK_CALL))
-        || (source == Document && TITLE_SEARCH.iter().any(|text| answer.contains(text)))
-}
-
-/// `answer` without the lines of this module, which the model can copy from
-/// an earlier turn; a line left empty goes with its blank line.
-fn without_copies(answer: &str) -> Cow<'_, str> {
-    let copies: Vec<String> = Source::ALL
-        .iter()
-        .flat_map(|source| OUTCOMES.map(|outcome| source.line(outcome)))
-        .collect();
-    if !copies.iter().any(|copy| answer.contains(copy.as_str())) {
-        return Cow::Borrowed(answer);
+    // A quoted text is not the assistant's statement.
+    let text = QUOTED.replace_all(answer, " QTEXT ");
+    let yes = YES
+        .captures(&text)
+        .is_some_and(|c| !(ability && c.name("yes").is_some()));
+    if yes && !NOT_DONE.is_match(&text) {
+        return true;
     }
-    let mut out: Vec<String> = Vec::new();
-    let mut removed = false;
-    for line in answer.lines() {
-        let mut kept = line.to_string();
-        for copy in &copies {
-            kept = kept.replace(copy.as_str(), "");
-        }
-        let blank = kept.trim().is_empty();
-        if blank && kept != line {
-            removed = true;
-            continue;
-        }
-        if blank && removed && out.last().is_none_or(|last| last.trim().is_empty()) {
-            continue;
-        }
-        removed &= blank;
-        out.push(if kept == line {
-            kept
-        } else {
-            kept.trim_end().to_string()
-        });
-    }
-    Cow::Owned(out.join("\n").trim_end().to_string())
-}
-
-/// The answer when the model's was only a copied line that is false here.
-const NO_ANSWER: &str = "I have no answer to show for this turn.";
-
-/// The start of the owner-request form, which the chat reads only when it
-/// ends the reply.
-static FORM: LazyLock<Regex> = LazyLock::new(|| regex(r"(?m)^```ta-request"));
-
-/// `answer` with `note` after its last paragraph, before an owner-request
-/// form or a closing thread-name line.
-fn placed(answer: &str, note: &str) -> String {
-    if answer.trim().is_empty() {
-        return note.to_string();
-    }
-    let Some(form) = FORM.find(answer) else {
-        return with_note(answer, note);
-    };
-    let (text, form) = answer.split_at(form.start());
-    match text.trim_end() {
-        "" => format!("{note}\n\n{form}"),
-        text => format!("{text}\n\n{note}\n\n{form}"),
-    }
+    let end = ['.', '?', '!', '\n'];
+    DID.find_iter(&text).any(|did| {
+        let before = &text[..did.start()];
+        let before = &before[before.rfind(end).map_or(0, |at| at + 1)..];
+        let after = &text[did.end()..];
+        let question = after
+            .find(end)
+            .is_some_and(|at| after[at..].starts_with('?'));
+        !question && !CONDITION.is_match(before)
+    })
 }
 
 /// `answer`, with one line for each source `question` asks to look something
-/// up in that no successful call of `calls` served.
+/// up in when the answer claims that it was done and no call read the source.
 ///
 /// Why: #13309 — the owner takes "yes" as the outcome of a lookup, and a
 /// later turn reads it back as a fact.
-/// What: see the module docs. Copied lines go first ([`without_copies`]), so
-/// a line stands only when it is true for this turn. With a file sent
-/// (`file`), a request for a document may mean that file (#14330), so it gets
-/// no line.
-/// Test: `super::tests::source_calls_tests::a_source_request_with_no_call_gets_the_line`,
+/// What: see the module docs. The answer's own words are never changed. A
+/// failed call is a call. A tool that [`sources_of`] does not know may have
+/// read the source. With a file sent (`file`), a request for a document may
+/// mean that file (#14330), so it gets no line.
+/// Test: `super::tests::source_calls_tests::a_claimed_lookup_gets_the_line`,
+/// `super::tests::source_calls_tests::a_reply_that_claims_no_success_gets_no_line`,
 /// `super::tests::source_calls_tests::a_request_that_asks_for_no_lookup_gets_no_line`,
-/// `super::tests::source_calls_tests::a_can_you_question_needs_a_definite_thing`,
-/// `super::tests::source_calls_tests::only_a_successful_call_to_the_named_source_counts`,
-/// `super::tests::source_calls_tests::a_copied_line_is_removed_before_the_decision`,
-/// `super::tests::source_calls_tests::the_line_goes_before_an_owner_request_form`,
-/// `super::tests::source_calls_tests::an_answer_that_says_so_gets_no_second_line`.
-pub(super) fn noted<'a>(
-    answer: &'a str,
+/// `super::tests::source_calls_tests::a_yes_to_an_ability_question_gets_no_line`,
+/// `super::tests::source_calls_tests::any_call_to_the_named_source_counts`,
+/// `super::tests::source_calls_tests::the_replys_own_words_are_never_changed`.
+pub(super) fn noted(
+    answer: String,
     question: &str,
     calls: &[ToolCallRecord],
     file: bool,
-) -> Cow<'a, str> {
-    let text = without_copies(answer);
-    let lines: Vec<String> = asked(question)
-        .into_iter()
-        .filter(|source| !(file && *source == Document) && !said(&text, *source))
-        .filter_map(|source| line(source, calls))
-        .collect();
-    if !lines.is_empty() {
-        tracing::warn!("ask: a lookup request had no successful call; line added");
-        return Cow::Owned(placed(&text, &lines.join(" ")));
+) -> String {
+    let mut lines: Vec<String> = Vec::new();
+    for (source, ability) in asked(question) {
+        let called = calls
+            .iter()
+            .any(|call| sources_of(&call.name).is_none_or(|read| read.contains(&source)));
+        if called || (file && source == Document) || !claims_success(&answer, ability) {
+            continue;
+        }
+        let line = source.line();
+        if !lines.contains(&line) {
+            lines.push(line);
+        }
     }
-    if text.trim().is_empty() && !answer.trim().is_empty() {
-        return Cow::Borrowed(NO_ANSWER);
+    if lines.is_empty() {
+        return answer;
     }
-    text
+    tracing::warn!("ask: a claimed lookup had no call; line added");
+    with_note(&answer, &lines.join(" "))
 }
 
 impl AskEngine {
@@ -513,6 +432,6 @@ impl AskEngine {
         if data || self.kind != AskKind::Ask {
             return answer;
         }
-        noted(&answer, question, &turn.calls, turn.file.is_some()).into_owned()
+        noted(answer, question, &turn.calls, turn.file.is_some())
     }
 }
