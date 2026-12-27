@@ -217,8 +217,10 @@ fn why_failed(log: &str) -> String {
 
 /// Close the attempt, and show a failure on the record and in the log.
 ///
-/// What: when only a step after the Architect's start failed, its record says
-/// so and stays `Active`.
+/// What: closing the attempt lets a rebind move the record again, so a session
+/// the launch left running is bound first and is never called failed. When
+/// only a step after the Architect's start failed, its record says so and
+/// stays `Active`.
 /// Test: `a_poller_that_stays_down_is_shown_beside_a_running_architect_14511`,
 /// `a_failed_architect_restart_keeps_the_conversation_14511`.
 async fn settle(mgr: &SessionManager, lost: &LostArchitect, outcome: Result<(), String>) {
@@ -229,6 +231,8 @@ async fn settle(mgr: &SessionManager, lost: &LostArchitect, outcome: Result<(), 
         info!(name = %lost.record.tmux_name, "the Architect runs again (#14511)");
         return;
     };
+    // The failed launch has already killed its session, unless that one runs.
+    mgr.rebind_stale_panes().await;
     let name = &lost.record.tmux_name;
     let log = mgr.data_dir().join(LOG_FILE);
     if let Some(why) = why.strip_prefix(PARTIAL_MARK) {

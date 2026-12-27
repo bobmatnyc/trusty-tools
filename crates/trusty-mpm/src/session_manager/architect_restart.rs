@@ -156,6 +156,24 @@ impl SessionManager {
             .map_err(|e| format!("{}: {e}", path.display()))
     }
 
+    /// Whether `record` is the Architect a restart attempt is still open for.
+    ///
+    /// Why: any `tm session ls` during the launch would rebind the record to
+    /// the launch's own tmux server. When that launch then fails and kills its
+    /// session, the failure finds no stopped record to be shown on, and the
+    /// launch's server reads as the next lost one, so the restart repeats.
+    /// What: true for the Architect's record on the server of an attempt that
+    /// is not settled. An unreadable attempt file is no open attempt.
+    /// Test: `the_automatic_rebind_waits_for_an_open_architect_restart_14511`,
+    /// `a_failed_architect_restart_is_not_repeated_after_a_daemon_restart_14511`.
+    pub(crate) fn architect_restart_open(&self, record: &SessionRecord) -> bool {
+        record.kind == SessionKind::Architect
+            && matches!(
+                self.restart_attempt(),
+                Ok(Some(a)) if !a.settled && record.tmux_server.as_deref() == Some(a.server.as_str())
+            )
+    }
+
     /// Show on the record that its automatic restart failed, and why.
     ///
     /// What: `Errored` with the note in `task`, as `mark_errored` writes it,
