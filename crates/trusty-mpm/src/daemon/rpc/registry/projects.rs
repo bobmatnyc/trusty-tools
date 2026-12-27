@@ -129,7 +129,8 @@ pub struct PathParams {
 /// `project_init_registry_write_failure_names_the_cause_10586`,
 /// `project_init_reports_the_kept_record_for_a_different_origin_10586`,
 /// `project_init_spellings_of_one_checkout_yield_one_record_11253`,
-/// `project_init_unresolvable_path_is_refused_11253`.
+/// `project_init_unresolvable_path_is_refused_11253`,
+/// `project_init_builds_the_first_index_once_14528`.
 pub async fn register_project_op(
     state: &Arc<DaemonState>,
     path: PathBuf,
@@ -154,6 +155,8 @@ pub async fn register_project_op(
     let inactive_reason = kept
         .as_ref()
         .and_then(crate::daemon::project_adoption::inactive_reason);
+    // #14528: the first registration builds the checkout's index, once.
+    let index = start_index(state, kept.as_ref(), &name, &path).await;
     let kept_existing = kept.map(|p| KeptRegistryRecord::redacted(&p.name, &p.repo_url));
     let info = state.register_project(path.clone());
     let report = crate::project::backfill_checkout(&store_dir, &name, &path, chrono::Utc::now());
@@ -168,12 +171,47 @@ pub async fn register_project_op(
             "#7588: `tm project init` adopted pre-existing worktrees too"
         );
     }
+    let wait = crate::daemon::search_project_ensure::REPORT_WAIT;
+    let search_index_error = crate::daemon::search_project_ensure::settled(index, wait).await;
     // #10586: a kept record rides on the 200, so init never reports a silent write.
     Ok(RegisterProjectResponse {
         info,
         kept_existing,
         inactive_reason,
+        search_index_error,
     })
+}
+
+/// Start the search index of the checkout `tm project init` registered
+/// (#14528).
+///
+/// What: a `kept` record means the project was registered before, so its index
+/// is only opened and reported; else the new row's first index is built. A row
+/// that cannot be read back is logged and asks for nothing.
+/// Test: `project_init_builds_the_first_index_once_14528`.
+async fn start_index(
+    state: &Arc<DaemonState>,
+    kept: Option<&Project>,
+    name: &str,
+    path: &Path,
+) -> Option<crate::daemon::search_project_ensure::RunningEnsure> {
+    let new = kept.is_none();
+    let row = match kept {
+        Some(row) => row.clone(),
+        None => match state.project_registry().await.get(name).await {
+            Ok(row) => row,
+            Err(e) => {
+                tracing::warn!(project = %name, "#14528: no search index was asked for: {e}");
+                return None;
+            }
+        },
+    };
+    crate::daemon::search_project_ensure::spawn_first_index(
+        state.framework_root(),
+        &row,
+        Some(path.to_path_buf()),
+        new,
+    )
 }
 
 /// The one spelling of a checkout path that registration keys on.

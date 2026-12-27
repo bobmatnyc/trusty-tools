@@ -85,6 +85,12 @@ pub struct RegisterProjectResponse {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub inactive_reason: Option<String>,
+    /// Why the project's search index is missing, not ready or not yet
+    /// confirmed, with the command that builds it (#14528). Absent (never
+    /// `null`) when it is ready, its first build is queued, or nothing was asked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub search_index_error: Option<String>,
 }
 
 /// The registry-B record `tm project init` kept rather than wrote (#10586).
@@ -205,9 +211,11 @@ mod tests {
             info: ProjectInfo::new("/work/demo"),
             kept_existing: None,
             inactive_reason: None,
+            search_index_error: None,
         };
         let v = serde_json::to_value(&resp).unwrap();
         assert_eq!(v["name"], "demo");
+        assert!(v.get("search_index_error").is_none(), "{v}");
         assert!(v.get("kept_existing").is_none(), "{v}");
         assert!(v.get("inactive_reason").is_none(), "{v}");
         let back: RegisterProjectResponse = serde_json::from_value(v).unwrap();
