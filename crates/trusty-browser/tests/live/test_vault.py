@@ -5,16 +5,20 @@ Keychain. What: breaks one property at a time and expects [`check_vault`] to nam
 each form it looks for. The binaries are stand-in files and no process is started.
 Run: python3 -m pytest -q crates/trusty-browser/tests/live/test_vault.py
 Test: `test_a_sound_vault_passes`, `test_an_unsafe_vault_is_refused`, `test_a_value_is_found_in_each_form`,
-`test_a_failed_assertion_hides_a_value`, `test_only_the_named_sites_are_listed`,
+`test_a_failed_assertion_hides_a_value`, `test_a_failed_assertion_hides_what_a_server_recorded`,
+`test_only_the_named_sites_are_listed`,
 `test_the_launcher_and_its_variables_are_the_ones_the_sources_name`.
 """
 
 import json
+import urllib.request
 
 import pytest
 
 from sandbox import BANNER, Refused, check
-from vault import EXTERNAL, LAUNCHER, PROJECT, SANDBOX_VARIABLES, Hidden, VaultSandbox, VaultStack, check_vault, holding
+from stack import Hidden, Site
+from test_page_headers_live import NAME, carried
+from vault import EXTERNAL, LAUNCHER, PROJECT, SANDBOX_VARIABLES, VaultSandbox, VaultStack, check_vault, holding
 
 
 @pytest.fixture
@@ -86,6 +90,24 @@ def test_a_failed_assertion_hides_a_value():
         assert "hidden" in str(failed.value) and "a user" not in str(failed.value)
     with pytest.raises(AssertionError) as failed:
         assert [[value], []] == [[], [value]]
+    assert "hidden" in str(failed.value) and "a user" not in str(failed.value)
+
+
+def test_a_failed_assertion_hides_what_a_server_recorded():
+    site = Site({"/": b"ready"}, "127.0.0.1")
+    try:
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        opener.open(urllib.request.Request(site.origin + "/", headers={NAME: "a user/7"}), timeout=10).close()
+        requests = site.wait("/")
+    finally:
+        site.close()
+    assert carried(requests) == [["a user/7"]]
+    for wrong in (lambda: carried(requests), lambda: requests, lambda: [r["headers"] for r in requests]):
+        with pytest.raises(AssertionError) as failed:
+            assert wrong() == [], requests
+        assert "hidden" in str(failed.value) and "a user" not in str(failed.value)
+    with pytest.raises(AssertionError) as failed:
+        assert not any(carried(requests))
     assert "hidden" in str(failed.value) and "a user" not in str(failed.value)
 
 

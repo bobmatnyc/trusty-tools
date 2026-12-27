@@ -120,8 +120,16 @@ def register_hosts(box):
 Reply = namedtuple("Reply", "status headers body", defaults=[b""])
 
 
+class Hidden(str):
+    """A text that a failed assertion or an error message does not show, since both print a `repr`."""
+
+    def __repr__(self):
+        return "<hidden>"
+
+
 class Site(socketserver.ThreadingTCPServer):
     """A loopback web server that serves `pages` ({path: HTML bytes or Reply}) and records each request it gets.
+    The recorded header values are [`Hidden`], since a failed assertion prints the requests it read.
     With `tls`, an ssl.SSLContext, it speaks https and may be named by any host under `.localhost`."""
 
     daemon_threads = True  # allow_reuse_address stays False: a port another service listens on is never shared.
@@ -162,7 +170,8 @@ class Handler(BaseHTTPRequestHandler):
     timeout = 10
 
     def answer(self):
-        self.server.requests.append({"method": self.command, "path": self.path, "headers": self.headers.items()})
+        headers = [(name, Hidden(value)) for name, value in self.headers.items()]
+        self.server.requests.append({"method": self.command, "path": self.path, "headers": headers})
         page = self.server.pages.get(self.path.partition("?")[0])
         if not isinstance(page, Reply):
             page = Reply(404 if page is None else 200, {"Content-Type": "text/html; charset=utf-8"}, page or b"")

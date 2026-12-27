@@ -8,6 +8,10 @@ on:
       - "crates/trusty-browser/tests/js/**"
       - "crates/trusty-browser/tests/live/**"
       - "scripts/sandbox_browser_daemon*.sh"
+      # What the live harness's offline checks also read.
+      - "scripts/lib/sandbox_sweep.sh"
+      - "scripts/sandbox_secrets_console.sh"
+      - "crates/trusty-secrets/src/server/client.rs"
       - ".github/workflows/trusty-browser.yml"
   push:
     branches: [main]
@@ -18,6 +22,10 @@ on:
       - "crates/trusty-browser/tests/js/**"
       - "crates/trusty-browser/tests/live/**"
       - "scripts/sandbox_browser_daemon*.sh"
+      # What the live harness's offline checks also read.
+      - "scripts/lib/sandbox_sweep.sh"
+      - "scripts/sandbox_secrets_console.sh"
+      - "crates/trusty-secrets/src/server/client.rs"
       - ".github/workflows/trusty-browser.yml"
 permissions:
   contents: read

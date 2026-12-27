@@ -60,13 +60,6 @@ ALARM = "async () => (await chrome.alarms.get('reconnect')).scheduledTime"  # ex
 HELD = "async () => Object.keys((await chrome.storage.local.get('header_tabs')).header_tabs ?? {}).map(Number)"
 
 
-class Hidden(str):
-    """A text that a failed assertion or an error message does not show, since both print a `repr`."""
-
-    def __repr__(self):
-        return "<hidden>"
-
-
 class VaultSandbox(Sandbox):
     """[`Sandbox`] whose home is the launcher's `<dir>/home`, so both binaries find the launcher's socket there."""
 

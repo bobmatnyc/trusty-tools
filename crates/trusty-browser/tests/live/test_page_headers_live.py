@@ -26,8 +26,8 @@ from pathlib import Path
 import pytest
 
 from sandbox import until
-from stack import LIVE_ONLY, Reply
-from vault import ALARM, HAS_LATE_SET, HELD, KEEP_NEXT_SET, LATE_SET, RULES, Hidden, VaultStack, holding
+from stack import LIVE_ONLY, Hidden, Reply
+from vault import ALARM, HAS_LATE_SET, HELD, KEEP_NEXT_SET, LATE_SET, RULES, VaultStack, holding
 
 pytestmark = LIVE_ONLY
 
@@ -39,6 +39,19 @@ FETCH = "url => fetch(url, {mode: 'no-cors', cache: 'no-store'}).then(() => null
 XHR = """url => new Promise((done, fail) => {
   const ask = new XMLHttpRequest(); ask.open('GET', url); ask.onload = () => done(null); ask.onerror = fail; ask.send();
 })"""
+# A dedicated worker of the page, and what it runs: one fetch after the other, then "" or the first error.
+ASK_WORKER = """urls => new Promise((done, fail) => {
+  const worker = new Worker('/worker.js');
+  worker.onerror = () => fail(new Error('the dedicated worker did not run'));
+  worker.onmessage = ({data}) => { worker.terminate(); done(data); };
+  worker.postMessage(urls);
+})"""
+WORKER = b"""onmessage = async ({data}) => {
+  try {
+    for (const url of data) await fetch(url, {mode: 'no-cors', cache: 'no-store'});
+    postMessage('');
+  } catch (error) { postMessage(String(error)); }
+};"""
 
 
 def html(body="ready"):
@@ -55,11 +68,16 @@ def pages(**more):
 
 def carried(requests):
     """The values of the header in each request; a request without it gives an empty list."""
-    return [[Hidden(value) for name, value in r["headers"] if name.lower() == NAME.lower()] for r in requests]
+    return [[value for name, value in r["headers"] if name.lower() == NAME.lower()] for r in requests]
 
 
-def set_headers(tab, site, reference=REFERENCE):
-    return tab.call("page_headers", origin=site.origin, headers=[{"name": NAME, "value_ref": reference}])
+def shown(requests):
+    """The names of the headers that hold the value, in any of the requests."""
+    return [name for r in requests for name, value in r["headers"] if VALUE in value]
+
+
+def set_headers(tab, site, reference=REFERENCE, name=NAME):
+    return tab.call("page_headers", origin=site.origin, headers=[{"name": name, "value_ref": reference}])
 
 
 def list_only(stack, site):
@@ -167,6 +185,21 @@ class TestOneConnection:
         assert in_force(tab, target)
         tab.close()
 
+    def test_a_dedicated_worker_carries_it_to_the_origin_only(self, stack, target, other):
+        """The worker's script and its fetches are requests of the tab; the ones to the other origin show that the
+        origin decides, also after a redirect."""
+        target.pages["/worker.js"] = target.pages["/app.js"]._replace(body=WORKER)
+        target.pages["/away"] = Reply(302, {"Location": other.origin + "/landed", "Cache-Control": "no-store"})
+        tab = start(stack, target)
+        asked = [target.origin + "/fetch", other.origin + "/fetch", target.origin + "/away", target.origin + "/xhr"]
+        assert tab.page.evaluate(ASK_WORKER, asked) == ""
+        parts = ("/worker.js", "/fetch", "/away", "/xhr")
+        assert {p: carried(target.wait(p)) for p in parts} == {p: [[VALUE]] for p in parts}
+        assert {p: carried(other.wait(p)) for p in ("/fetch", "/landed")} == {"/fetch": [[]], "/landed": [[]]}
+        assert not shown(other.requests)
+        assert in_force(tab, target)
+        tab.close()
+
     def test_a_foreign_frame_in_the_page_does_not(self, stack, target, other):
         target.pages["/outer"] = html(f"<iframe src='{other.origin}/framed'></iframe>")
         other.pages["/framed"] = html(f"<script>({FETCH})('{target.origin}/fetch')</script>")
@@ -241,6 +274,27 @@ class TestOneConnection:
         assert len(target.requests) >= 5 and not any(carried(target.requests))
         tab.close()
 
+    @pytest.mark.parametrize("name", ["Host", "Cookie", "Origin", "Referer"])
+    def test_a_name_the_browser_controls_is_refused(self, stack, target, name):
+        no_rules(stack)
+        tab = stack.open(target.origin + "/")
+        list_only(stack, target)  # the site and the key are fine, so the refusal is about the name
+        before = len(target.requests)
+        failed, reply = set_headers(tab, target, name=name)
+        assert failed, reply
+        assert (reply["error"], reply.get("field"), reply.get("reason")) == (
+            "InvalidRequest", "headers", "name_forbidden"), reply
+        assert stack.rules() == 0
+        assert {r["path"] for r in target.requests[before:]} <= {"/favicon.ico"}  # the call itself sent nothing
+        tab.page.goto(target.origin + "/page")
+        tab.page.evaluate(FETCH, "/fetch")
+        target.wait("/fetch")
+        assert not shown(target.requests)
+        failed, reply = set_headers(tab, target)  # the control: the same call with another name is accepted
+        assert not failed, reply
+        assert in_force(tab, target)
+        tab.close()
+
     def test_an_unlisted_origin_is_refused_and_gets_no_value(self, stack, target, other):
         tab = start(stack, target)  # lists `target` alone
 
@@ -275,9 +329,9 @@ class TestOneConnection:
         assert path.is_relative_to(stack.box.root), path
         assert holding([path], [VALUE]) == []
         entries = [json.loads(line) for line in path.read_text().splitlines()]
-        shown = [Hidden(value) for e in entries if e.get("url", "").endswith("/control")
+        values = [Hidden(value) for e in entries if e.get("url", "").endswith("/control")
                  for name, value in e["request_headers"].items() if name.lower() == NAME.lower()]
-        assert shown == ["[REDACTED]"], [e.get("url") for e in entries]
+        assert values == ["[REDACTED]"], [e.get("url") for e in entries]
         tab.close()
 
     def test_the_value_is_in_no_reply_log_or_file(self, stack, target):

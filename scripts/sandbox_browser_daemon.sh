@@ -9,9 +9,11 @@
 #   Refusals: a <dir> that is, holds or lies in the real home; a path that leaves <dir>; an existing broker socket or
 #   pidfile; a dot-env-local file at or above <home> (#9161); an install.toml in <home>, which could name other folders.
 #   Stop: TERM, 10 s, KILL, 5 s, by the pid in <dir>/broker.pid, never by name; the file goes only once the pid is
-#   gone. It stops on INT, TERM, HUP, any error, and when its caller dies. After a KILL of this script use --stop.
+#   gone. It stops on INT, TERM, HUP, any error, and when its caller dies. After a KILL of this script use --stop,
+#   which signals nothing and only removes the file when the recorded pid is already gone.
 #   --home is an existing folder in --dir (default <dir>/home). --dry-run prints ENV and argv and starts nothing.
-# Exit: 0 only when a running broker was asked to stop and its pid is gone; 1 on a refusal or failure; 2 on usage.
+# Exit: 0 when the broker's recorded pid is gone, after a stop or, with --stop, already before it, and after --dry-run;
+#   1 on a refusal or failure; 2 on usage.
 # Test: scripts/sandbox_browser_daemon_selftest.sh. Portability: bash 3.2 and 5.
 if [ -z "${BASH_VERSION:-}" ]; then exec bash "$0" "$@"; fi
 set -euo pipefail
