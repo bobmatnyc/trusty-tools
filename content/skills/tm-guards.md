@@ -166,8 +166,6 @@ rules on such a named kill and every other pm-guard rule stay off with the setti
   - A script that names the shared socket through a command substitution
     (`-S "/tmp/tmux-$(id -u)/default"`), or a variable it does not set to a
     plain path, is only logged.
-  - An `-a` of `kill-session` that comes after a target from an unquoted
-    substitution with a pipe or `;` in it is not seen.
   - A kill in a Python or other non-shell script is only logged.
   - A kill of a bare variable (`kill "$P"`) with no mention of tmux leaves no
     log line.
