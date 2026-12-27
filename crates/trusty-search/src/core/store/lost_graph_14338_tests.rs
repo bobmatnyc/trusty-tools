@@ -25,10 +25,10 @@ fn vector(i: usize) -> Vec<f32> {
         .collect()
 }
 
-/// `store` holds [`N`] vectors and its clean snapshot is at `path`.
+/// `store` holds [`N`] vectors, all under the path `c`, and its clean snapshot is at `path`.
 async fn saved_store(path: &Path) -> UsearchStore {
     let store = UsearchStore::new(DIM).expect("store");
-    let items: Vec<_> = (0..N).map(|i| (format!("c{i}"), vector(i))).collect();
+    let items: Vec<_> = (0..N).map(|i| (format!("c/{i}"), vector(i))).collect();
     store.upsert_batch(&items).await.expect("upsert");
     store.save(path).await.expect("save");
     store
@@ -102,7 +102,7 @@ async fn an_accepted_write_ends_the_refusal() {
     assert_queries_refused(&store).await;
 
     // With no id left the index is empty, not damaged.
-    let all: Vec<_> = (0..N).map(|i| format!("c{i}")).collect();
+    let all: Vec<_> = (0..N).map(|i| format!("c/{i}")).collect();
     store.remove_many(&all).await.expect("remove_many");
     let hits = store.search(&vector(3), 5).await.expect("search");
     assert!(hits.is_empty());
