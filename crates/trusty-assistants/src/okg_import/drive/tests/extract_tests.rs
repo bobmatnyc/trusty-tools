@@ -1,31 +1,21 @@
 //! Tests of the text of a document. Every text is invented. #14482
 
+use trusty_search::core::extract::ExtractError;
+
+use super::super::worker::{raw_text, reason};
 use super::*;
 
-/// A PDF of one page that shows `text`, or nothing.
-pub(crate) fn pdf(text: Option<&str>) -> Vec<u8> {
-    let show = text.map_or(String::new(), |t| {
-        format!("BT /F1 24 Tf 10 100 Td ({t}) Tj ET")
-    });
-    let objects = [
-        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
-        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
-        "<< /Type /Page /Parent 2 0 R /Resources << /Font << /F1 4 0 R >> >> \
-         /MediaBox [0 0 200 200] /Contents 5 0 R >>"
-            .to_string(),
-        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string(),
-        format!("<< /Length {} >>\nstream\n{show}\nendstream", show.len()),
-    ];
-    let mut out = String::from("%PDF-1.4\n");
-    let mut table = String::from("xref\n0 6\n0000000000 65535 f \n");
-    for (at, object) in objects.iter().enumerate() {
-        table += &format!("{:010} 00000 n \n", out.len());
-        out += &format!("{} 0 obj\n{object}\nendobj\n", at + 1);
+/// No reader at all: what is decoded here needs none.
+fn none() -> Reader {
+    Reader {
+        program: "/no/such/reader".into(),
+        args: Vec::new(),
+        limit: std::time::Duration::ZERO,
+        memory_mb: 0,
     }
-    let start = out.len();
-    out += &format!("{table}trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n{start}\n%%EOF");
-    out.into_bytes()
 }
+
+include!("pdf.rs");
 
 #[tokio::test]
 async fn a_text_file_is_decoded_or_refused() {
@@ -39,22 +29,23 @@ async fn a_text_file_is_decoded_or_refused() {
         (b"caf\xe9".to_vec(), Err(DAMAGED)),
         (b"a\0b".to_vec(), Err(DAMAGED)),
     ] {
-        let got = text_of(DocKind::Text, bytes.clone()).await;
-        assert_eq!(got.as_deref(), want.as_ref().map(|w| *w), "{bytes:?}");
+        let got = text_of(&none(), DocKind::Text, bytes.clone()).await;
+        let want = want.map(String::from).map_err(Bad::Held);
+        assert_eq!(got, want, "{bytes:?}");
     }
 }
 
 #[tokio::test]
 async fn a_long_text_is_cut_at_a_whole_character() {
     let short = "\u{e9}".repeat(MAX_TEXT / 2 - 1);
-    let got = text_of(DocKind::GoogleDoc, short.clone().into_bytes()).await;
+    let got = text_of(&none(), DocKind::GoogleDoc, short.clone().into_bytes()).await;
     assert_eq!(got, Ok(short));
     // One byte first, so the limit falls into a character.
     for long in [
         format!("a{}", "\u{e9}".repeat(MAX_TEXT)),
         "a line\n".repeat(MAX_TEXT),
     ] {
-        let got = text_of(DocKind::GoogleDoc, long.clone().into_bytes()).await;
+        let got = text_of(&none(), DocKind::GoogleDoc, long.clone().into_bytes()).await;
         let got = got.unwrap();
         let kept = got.strip_suffix(CUT).unwrap().trim_end();
         assert!(kept.len() <= MAX_TEXT && kept.len() > MAX_TEXT - 8);
@@ -62,36 +53,29 @@ async fn a_long_text_is_cut_at_a_whole_character() {
     }
 }
 
-#[tokio::test]
-async fn a_pdf_gives_its_text_or_a_reason() {
-    let got = text_of(DocKind::Pdf, pdf(Some("Boat plan"))).await;
-    assert!(got.unwrap().contains("Boat plan"));
-    assert_eq!(text_of(DocKind::Pdf, pdf(None)).await, Err(NO_TEXT));
-    let none = b"no pdf at all".to_vec();
-    assert_eq!(text_of(DocKind::Pdf, none).await, Err(DAMAGED));
+/// The raw text of `bytes` as the child process reads them.
+fn raw(ending: &str, bytes: &[u8]) -> Result<String, &'static str> {
+    let mut file = tempfile::Builder::new().suffix(ending).tempfile().unwrap();
+    file.write_all(bytes).unwrap();
+    raw_text(file.path())
 }
 
 #[tokio::test]
-async fn an_office_file_that_is_none_or_is_locked_gives_a_reason() {
-    for kind in [DocKind::Docx, DocKind::Xlsx, DocKind::Pptx] {
-        let got = text_of(kind, b"PK no archive".to_vec()).await;
-        assert_eq!(got, Err(DAMAGED), "{kind:?}");
-        let got = text_of(kind, OLD_OFFICE.to_vec()).await;
-        assert_eq!(got, Err(PASSWORD), "{kind:?}");
-    }
-}
-
-#[tokio::test]
-async fn a_hanging_or_crashing_reader_costs_one_file() {
-    let long = Duration::from_secs(60);
-    let got = apart(PathBuf::new(), Duration::from_millis(20), move |_| {
-        std::thread::sleep(long);
-        Ok(String::new())
-    });
-    assert_eq!(got.await, Err(TOO_LONG));
-    let got = apart(PathBuf::new(), long, |_| panic!("a line of the document"));
-    assert_eq!(got.await, Err(DAMAGED));
+async fn a_pdf_or_office_file_gives_its_text_or_a_reason() {
+    let got = raw(".pdf", &pdf(Some("Boat plan"))).unwrap();
+    assert!(got.contains("Boat plan"));
+    assert_eq!(ready(&raw(".pdf", &pdf(None)).unwrap()), Err(NO_TEXT));
+    assert_eq!(raw(".pdf", b"no pdf at all"), Err(DAMAGED));
     let locked = ExtractError::Pdf("the file is encrypted".into());
-    let got = apart(PathBuf::new(), long, move |_| Err(locked)).await;
-    assert_eq!(got, Err(PASSWORD));
+    assert_eq!(reason(&locked), PASSWORD);
+    for (kind, ending) in [
+        (DocKind::Docx, ".docx"),
+        (DocKind::Xlsx, ".xlsx"),
+        (DocKind::Pptx, ".pptx"),
+    ] {
+        assert_eq!(raw(ending, b"PK no archive"), Err(DAMAGED), "{ending}");
+        // A locked one is known without a reader.
+        let got = text_of(&none(), kind, OLD_OFFICE.to_vec()).await;
+        assert_eq!(got, Err(Bad::Held(PASSWORD)), "{kind:?}");
+    }
 }

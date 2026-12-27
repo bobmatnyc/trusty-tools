@@ -13,6 +13,9 @@
 //!   one list, puts the old text back byte for byte or takes a new entry
 //!   away, and only while the entry still is what the run wrote. The ledger
 //!   then says so, and a later import may write the document again.
+//! - Removal: [`DocumentImport::remove`] takes one entry away with the same
+//!   undo; [`DocumentImport::stands`] says whether there is one.
+//! - A file that broke its reader is on record by its version.
 //! - Restart: the undo line, the entry, then the ledger line. A document with
 //!   no ledger line is asked for again and finds its own entry.
 //!
@@ -20,11 +23,10 @@
 //! stay text.
 //! Test: `documents_tests.rs` beside this file.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, FixedOffset, Utc};
-use serde::{Deserialize, Serialize};
 use serde_yaml::Mapping;
 
 use super::apply::IMPORT_ACTOR;
@@ -32,26 +34,29 @@ use super::open::{Out, open_tree};
 use super::sent_mail::entry::{hex, slug, stamp, text};
 use super::sent_mail::{BY_HAND, NOT_PROVEN, REMOVED};
 use crate::OkfError;
-use crate::build::jsonl::read_journal;
 use crate::build::ledger::{ItemStatus, Ledger, LedgerRecord};
 use crate::build::registry::{SourceRegistry, SourceSpec};
 use crate::build::trust::{TRUST_KEY, TrustLabel};
 use crate::bundle::commit::LogMode;
-use crate::bundle::ops::{self, OpKind, OpPlan, failpoint};
-use crate::bundle::paths::{append_line, confined_file, read_rel};
+use crate::bundle::ops::failpoint;
+use crate::bundle::paths::read_rel;
 use crate::bundle::put::WriteKind;
 use crate::bundle::record::instant_string;
 use crate::format::concept::{Concept, parse_concept};
 use crate::format::fields::Actor;
-use crate::format::hash::{bytes_hash, content_hash};
+use crate::format::hash::bytes_hash;
 use crate::format::id::ConceptId;
 use crate::format::write::WriteMode;
-use crate::state::revisions::{self, REVISIONS_REL, RevisionLine};
+use crate::state::revisions::{self, RevisionLine};
+
+mod tried;
+mod undo;
+
+use undo::UndoLine;
+pub use undo::{Removal, Undone};
 
 /// The folder of the entries.
 const FOLDER: &str = "documents";
-/// The folder of the undo lists.
-const UNDO: &str = "_sources/undo";
 /// The run ID's first word.
 const RUN: &str = "documents";
 
@@ -85,28 +90,6 @@ pub enum State {
     Left(&'static str),
 }
 
-/// What an undo did.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Undone {
-    /// Entries the run had made; they are gone.
-    pub removed: usize,
-    /// Entries that have their text of before the run again.
-    pub restored: usize,
-    /// Entries that already were as before the run.
-    pub already: usize,
-    /// Entries that somebody or a later run changed since; left alone.
-    pub left: usize,
-}
-
-/// One line of an undo list: the entry before the write.
-#[derive(Serialize, Deserialize)]
-struct UndoLine {
-    id: String,
-    item: String,
-    /// The whole old file; `None` when there was none.
-    before: Option<String>,
-}
-
 /// One import of documents into one bundle. See the module doc.
 pub struct DocumentImport {
     root: PathBuf,
@@ -122,6 +105,10 @@ pub struct DocumentImport {
     /// Concept ID to file ID, for every entry; empty for a foreign one.
     taken: HashMap<String, String>,
     wrote: bool,
+    /// The version of each file whose content broke its reader, and why.
+    tried: HashMap<String, (String, String)>,
+    /// Told the name of the undo list, once, before the first change.
+    tell: Option<Box<dyn FnOnce(&str) + Send>>,
 }
 
 impl DocumentImport {
@@ -171,6 +158,7 @@ impl DocumentImport {
                 }
             }
         }
+        let tried = tried::read(&root, &store.id)?;
         Ok(DocumentImport {
             root,
             store,
@@ -181,6 +169,8 @@ impl DocumentImport {
             known,
             taken,
             wrote: false,
+            tried,
+            tell: None,
         })
     }
 
@@ -189,6 +179,15 @@ impl DocumentImport {
     pub fn run_name(&self) -> Option<&str> {
         let out = self.out.as_ref().filter(|_| self.wrote);
         out.map(|o| o.batch.run())
+    }
+
+    /// Have `tell` called with the name of this run's undo list, once: after
+    /// its first line is on the disk and before the first change of an entry.
+    ///
+    /// Why: a run that is killed must not take the name with it.
+    /// Test: `the_undo_name_is_told_before_the_first_change`.
+    pub fn on_first_write(&mut self, tell: impl FnOnce(&str) + Send + 'static) {
+        self.tell = Some(Box::new(tell));
     }
 
     /// What the tree holds for the version `version` of the file `file`: only
@@ -269,116 +268,6 @@ impl DocumentImport {
         Ok(())
     }
 
-    /// Take back what the run `run` wrote; see the module doc.
-    ///
-    /// What: `None` when the bundle has no undo list of that name. An undo
-    /// that was stopped goes on when it is asked for again.
-    ///
-    /// # Errors
-    /// `Parse` for a damaged list, before any change; any write failure.
-    /// Test: `an_undo_puts_every_byte_back`,
-    /// `an_undo_leaves_later_changes_alone`.
-    pub fn undo(&mut self, run: &str) -> Result<Option<Undone>, OkfError> {
-        let plain = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-';
-        if run.is_empty() || !run.bytes().all(plain) {
-            return Ok(None);
-        }
-        let list = confined_file(&self.root, &undo_rel(run))?;
-        if !list.exists() {
-            return Ok(None);
-        }
-        let list = read_journal::<UndoLine>(&list)?;
-        // A torn last line belongs to a write that never began.
-        if list.malformed > usize::from(list.needs_newline) {
-            return Err(OkfError::Parse {
-                path: undo_rel(run).into(),
-                line: None,
-                message: "a line of the undo list is damaged".into(),
-            });
-        }
-        let mut done = Undone::default();
-        let mut seen = HashSet::new();
-        // The first line of an entry holds its text of before the run.
-        for line in list.records {
-            if seen.insert(line.id.clone()) {
-                self.undo_one(run, line, &mut done)?;
-            }
-        }
-        Ok(Some(done))
-    }
-
-    fn undo_one(&mut self, run: &str, line: UndoLine, done: &mut Undone) -> Result<(), OkfError> {
-        let cid = ConceptId::parse(&line.id)?;
-        let disk = self.bytes(&line.id)?;
-        let before = line.before.map(String::into_bytes);
-        if disk == before {
-            done.already += 1;
-            return self.forget(&line.item);
-        }
-        let own = self.lines.get(&line.id).and_then(|all| {
-            let last = all.iter().rev().find(|l| l.run == run);
-            last.map(|l| l.bytes.clone())
-        });
-        let hash = disk.as_deref().map(bytes_hash);
-        if own.is_none() || own != hash {
-            done.left += 1;
-            return Ok(());
-        }
-        let Some(Out { bundle, batch }) = &mut self.out else {
-            return Ok(());
-        };
-        let file = cid.file_name();
-        bundle.check_recovery(std::slice::from_ref(&file))?;
-        let at = instant_string(&self.now);
-        let mut op = OpPlan::new(OpKind::Ingest, &at, IMPORT_ACTOR);
-        let what = match &before {
-            Some(old) => {
-                // The old bytes are on record again as an import's own.
-                let rev = RevisionLine {
-                    id: line.id.clone(),
-                    content: content_hash(&parse(&cid, old)?).as_str().to_string(),
-                    bytes: bytes_hash(old),
-                    op_kind: "ingest".into(),
-                    now: at.clone(),
-                    run: String::new(),
-                    op: None,
-                    step: None,
-                    proven: Some(true),
-                    origin: Some(revisions::ORIGIN_SOURCE.into()),
-                };
-                let value = serde_json::to_value(&rev).map_err(|e| bad_line(&e))?;
-                op.append(REVISIONS_REL, value);
-                done.restored += 1;
-                "**Undo** the text of before an import is back in"
-            }
-            None => {
-                done.removed += 1;
-                "**Undo** the entry an import had made is gone:"
-            }
-        };
-        op.file(&file, disk, before);
-        batch.record(bundle, &file, &format!("{what} `{file}`"), &self.now, hash)?;
-        let lock = bundle.write_lock()?;
-        ops::run(bundle, op)?;
-        drop(lock);
-        failpoint("document-undone")?;
-        self.forget(&line.item)
-    }
-
-    /// Say in the ledger that the item is no longer imported, so that a later
-    /// import takes it up again.
-    fn forget(&mut self, item: &str) -> Result<(), OkfError> {
-        let record = self.ledger.get(item).cloned();
-        match record.filter(|r| r.status == ItemStatus::Ingested) {
-            Some(record) if self.out.is_some() => self.ledger.append(LedgerRecord {
-                ingested_at: instant_string(&self.now),
-                status: ItemStatus::Tombstoned,
-                ..record
-            }),
-            _ => Ok(()),
-        }
-    }
-
     /// Put the store into the bundle's source list, once per run.
     fn register(&mut self) -> Result<(), OkfError> {
         if !self.wrote {
@@ -431,19 +320,16 @@ impl DocumentImport {
         before: Option<Vec<u8>>,
         next: Concept,
     ) -> Result<(), OkfError> {
-        let Some(Out { bundle, batch }) = &mut self.out else {
-            return Ok(());
-        };
-        let line = UndoLine {
+        self.note(UndoLine {
             id: id.as_str().to_string(),
             item: doc.file.clone(),
             // The bytes are proven to be an import's own, so they are text.
             before: before.map(|b| String::from_utf8_lossy(&b).into_owned()),
+            removed: false,
+        })?;
+        let Some(Out { bundle, batch }) = &mut self.out else {
+            return Ok(());
         };
-        let json = serde_json::to_string(&line).map_err(|e| bad_line(&e))?;
-        self.wrote = true;
-        append_line(&self.root, &undo_rel(batch.run()), &json)?;
-        failpoint("document-undo-line")?;
         bundle.put_inner(
             next,
             &Actor::parse(IMPORT_ACTOR),
@@ -475,18 +361,13 @@ impl DocumentImport {
     }
 }
 
-/// Where the undo list of the run `run` stands in the bundle.
-fn undo_rel(run: &str) -> String {
-    format!("{UNDO}/{run}.jsonl")
-}
-
 fn parse(id: &ConceptId, bytes: &[u8]) -> Result<Concept, OkfError> {
     Ok(parse_concept(id.clone(), &String::from_utf8_lossy(bytes))?.0)
 }
 
 fn bad_line(e: &serde_json::Error) -> OkfError {
     OkfError::Parse {
-        path: UNDO.into(),
+        path: FOLDER.into(),
         line: None,
         message: e.to_string(),
     }

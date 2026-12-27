@@ -188,3 +188,45 @@ async fn a_content_over_the_limit_is_not_kept() {
         assert!(!want.to_string().contains('@'));
     }
 }
+
+#[tokio::test]
+async fn a_file_that_changed_hands_is_no_own_item() {
+    let good = || row("file-000001", "text/csv");
+    let asked = async |row: Value| {
+        let server = MockServer::start().await;
+        let reply = ResponseTemplate::new(200).set_body_json(row);
+        serve(&server, "/files/file-000001", reply).await;
+        let got = reader(&server).item(ME, "file-000001").await;
+        let calls = server.received_requests().await.unwrap();
+        let query = calls[0].url.query().unwrap().to_string();
+        assert!(query.starts_with("fields=id") && !query.contains("alt="));
+        got
+    };
+    let mut moved = good();
+    moved["parents"] = json!(["folder-0002"]);
+    let got = asked(moved).await.unwrap().unwrap();
+    assert_eq!(got.parent.as_deref(), Some("folder-0002"));
+    for (key, value) in [
+        ("owners", json!([{"emailAddress": "bo@example.com"}])),
+        ("ownedByMe", json!(false)),
+        ("trashed", json!(true)),
+        ("driveId", json!("shared-drive-1")),
+    ] {
+        let mut other = good();
+        other[key] = value;
+        assert_eq!(asked(other.clone()).await, Ok(None), "{other}");
+    }
+    let mut shared = good();
+    shared.as_object_mut().unwrap().remove("owners");
+    shared.as_object_mut().unwrap().remove("ownedByMe");
+    assert_eq!(asked(shared).await, Ok(None));
+    let other = asked(row("file-000002", "text/csv")).await;
+    assert_eq!(other, Err(ReadError::BadReply));
+    let mut unknown = good();
+    unknown.as_object_mut().unwrap().remove("trashed");
+    assert_eq!(asked(unknown).await, Err(ReadError::BadReply));
+    let server = MockServer::start().await;
+    let odd = reader(&server).item(ME, "a/../b0000000").await;
+    assert_eq!(odd, Err(ReadError::BadReply));
+    assert!(server.received_requests().await.unwrap().is_empty());
+}

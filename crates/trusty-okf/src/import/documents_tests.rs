@@ -6,6 +6,7 @@ use std::rc::Rc;
 
 use chrono::TimeZone;
 
+use super::undo::{UNDO, undo_rel};
 use super::*;
 use crate::build::registry::{ConnectorParams, Locator};
 use crate::bundle::ops::fail;
@@ -391,3 +392,6 @@ fn an_undo_stopped_at_any_step_goes_on() {
         assert_eq!((did[0], did[3]), (State::Changed, State::New));
     });
 }
+
+#[path = "documents/removal_tests.rs"]
+mod removal_tests;

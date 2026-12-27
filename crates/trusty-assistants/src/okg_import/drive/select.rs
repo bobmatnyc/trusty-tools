@@ -36,14 +36,75 @@ pub(super) struct Found {
     pub out: Option<String>,
 }
 
+/// The own folders as one listing gave them.
+#[derive(Debug, Default)]
+pub(super) struct Places {
+    folders: HashMap<String, DriveItem>,
+    top: String,
+}
+
+impl Places {
+    /// Every own folder, read again; `before` must be later than now, since a
+    /// rename during the run gives a folder a new time.
+    ///
+    /// What: a folder that an incomplete answer does not name is unseen, and
+    /// the files in it are left out and counted.
+    /// Test: `a_folder_renamed_during_the_run_stops_it`.
+    pub(super) async fn again(
+        &self,
+        source: &dyn DriveSource,
+        me: &str,
+        before: DateTime<Utc>,
+    ) -> Result<Places, DriveError> {
+        let span = vec![(DateTime::UNIX_EPOCH, before)];
+        let (folders, _) = listing(source, me, Listing::Folders, span).await?;
+        let top = self.top.clone();
+        Ok(Places { folders, top })
+    }
+
+    /// The folder path of `item`, and whether it leads to the top.
+    pub(super) fn of(&self, item: &DriveItem) -> (String, bool) {
+        place(item, &self.folders, &self.top)
+    }
+
+    /// The whole path of the folder `id`, and whether it leads to the top;
+    /// `None` for a folder nobody has seen.
+    pub(super) fn path(&self, id: &str) -> Option<(String, bool)> {
+        if id == self.top {
+            return Some((String::new(), true));
+        }
+        let folder = self.folders.get(id)?;
+        let (above, sure) = self.of(folder);
+        let own = path_of([folder.name.as_str()].into_iter());
+        let path = match above.as_str() {
+            "" => own,
+            above => format!("{above} / {own}"),
+        };
+        Some((path, sure))
+    }
+
+    /// Mark the lines of `list` that a folder which leads to the top matches.
+    pub(super) fn mark(&self, list: &mut LeaveOut) {
+        list.unmark();
+        for id in self.folders.keys() {
+            if let Some((path, sure)) = self.path(id) {
+                // Only the mark on the list counts here.
+                let _ = list.judge(&path, sure);
+            }
+        }
+    }
+}
+
 /// Every own file of the window, sorted by time.
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Default)]
 pub(super) struct Selection {
     pub files: Vec<Found>,
     /// How many slices cannot be shown to be whole.
     pub incomplete: usize,
     /// The numbers of the list's lines that match no folder.
     pub unmatched: Vec<usize>,
+    /// The folders the files were judged by.
+    pub places: Places,
 }
 
 /// The start of the window: one year back, at the start of the day, and never
@@ -81,21 +142,12 @@ pub(super) async fn select(
     let (folders, open_folders) = listing(source, me, Listing::Folders, spans).await?;
 
     // A listed folder without a file in the window is still a known one.
-    for folder in folders.values() {
-        let (above, _) = place(folder, &folders, &top);
-        let own = path_of([folder.name.as_str()].into_iter());
-        let path = if above.is_empty() {
-            own
-        } else {
-            format!("{above} / {own}")
-        };
-        // Only the mark on the list counts here.
-        let _ = list.judge(&path);
-    }
+    let places = Places { folders, top };
+    places.mark(list);
     let mut found = Vec::new();
     for item in files.into_values() {
-        let (folder, sure) = place(&item, &folders, &top);
-        let out = list.judge(&folder);
+        let (folder, sure) = places.of(&item);
+        let out = list.judge(&folder, sure);
         let out = out.or_else(|| (!sure).then(|| UNSEEN.to_string()));
         found.push(Found { item, folder, out });
     }
@@ -104,6 +156,7 @@ pub(super) async fn select(
         files: found,
         incomplete: open_files + open_folders,
         unmatched: list.unmatched(),
+        places,
     })
 }
 

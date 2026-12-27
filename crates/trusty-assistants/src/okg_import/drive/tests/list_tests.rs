@@ -55,7 +55,7 @@ fn the_longest_listed_folder_gives_the_reason() {
     let text = "archive\tBox\nlegal\tBox  /  Cafe\u{301}\nscans\tBox / In\u{2215}Out\ntest\tNone\n";
     root.private("list.txt", text);
     let mut list = LeaveOut::read(&root.beside("list.txt")).unwrap();
-    let mut judge = |names: &[&str]| list.judge(&path_of(names.iter().copied()));
+    let mut judge = |names: &[&str]| list.judge(&path_of(names.iter().copied()), true);
     assert_eq!(judge(&[]), None);
     assert_eq!(judge(&["Boxes"]), None);
     assert_eq!(judge(&["Other", "Box"]), None);

@@ -18,7 +18,7 @@ async fn the_selection_follows_the_rule_of_the_metadata_run() {
     let text = DocKind::Text;
     fake.file("file-000021", "Plan", text, "folder-ring1", 9, "x");
     fake.file("file-000022", "Plan", text, TOP, 9, "x");
-    fake.item("file-000022").parent = None;
+    fake.edit("file-000022").parent = None;
     // Listed and unseen: the list gives the reason.
     fake.folder("folder-far-1", "Old", "folder-far-2");
     fake.folder("folder-far-2", "Box", "folder-gone1");
@@ -26,8 +26,8 @@ async fn the_selection_follows_the_rule_of_the_metadata_run() {
     fake.file("file-000024", "Early", text, TOP, 9, "x");
     fake.file("file-000025", "First", text, TOP, 9, "x");
     let start = window(now());
-    fake.item("file-000024").modified = start - chrono::Duration::milliseconds(1);
-    fake.item("file-000025").modified = start;
+    fake.edit("file-000024").modified = start - chrono::Duration::milliseconds(1);
+    fake.edit("file-000025").modified = start;
     let got = select(&fake, ME, &mut list(&root), now()).await.unwrap();
     let found: Vec<(&str, Option<&str>)> = got
         .files
@@ -99,4 +99,23 @@ async fn an_incomplete_slice_is_cut_and_then_counted() {
     let out = report.to_string();
     assert!(out.starts_with("okg import-drive: NOT COMPLETE\n"));
     assert!(out.contains("\nincomplete slices: "));
+}
+
+#[tokio::test]
+async fn an_unseen_folder_does_not_stand_for_a_renamed_one() {
+    let root = Root::new();
+    let mut fake = Fake::new();
+    // The listed folder has a new name; the same path ends in nowhere.
+    fake.edit("folder-old-1").name = "Older".into();
+    fake.folder("folder-far-1", "Old", "folder-far-2");
+    fake.folder("folder-far-2", "Box", "folder-gone1");
+    fake.file("file-000023", "Plan", DocKind::Text, "folder-far-1", 9, "x");
+    let got = select(&fake, ME, &mut list(&root), now()).await.unwrap();
+    let out = got.files.iter().find(|f| f.item.id == "file-000023");
+    assert_eq!(out.unwrap().out.as_deref(), Some("archive"));
+    assert_eq!(got.unmatched, vec![2]);
+    // So the files of the renamed folder do not come in.
+    let e = root.refused(&fake, &root.args()).await;
+    assert!(matches!(e, DriveError::Unmatched(1)));
+    assert_eq!(fake.calls("content"), 0);
 }

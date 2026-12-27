@@ -3,52 +3,61 @@
 //!
 //! Why: the owner wants an assistant to know their documents, minus the
 //! folders they listed, and to see the numbers before a byte is read.
-//! What: [`run`] takes the account and its address from the `[okg.import]`
+//! What: a dry run shows and writes a list ([`report`]); the owner accepts it,
+//! and the real run takes only what stands in it ([`accepted`]).
+//! [`run`] takes the account and its address from the `[okg.import]`
 //! table the mail import uses, reads the leave-out list, asks Google whose
 //! Drive the sign-in opens, lists the own files of the last twelve months
-//! ([`select`]), and hands the text of each new or changed one ([`extract`])
-//! to [`trusty_okf::import::documents`]. A dry run ends before the first
-//! download. A file that fails is counted and named in the private list, and
-//! the run goes on; a failed sign-in, a lasting rate limit or
-//! [`MOST_FAILURES`] failures in a row stop it.
+//! ([`select`]), asks again where each one lies right before it is opened
+//! ([`recheck`]), and hands the text of each new or changed one ([`read`],
+//! [`extract`], [`worker`]) to [`trusty_okf::import::documents`]. A dry run
+//! ends before the first download. A file that fails is counted and named in
+//! the private list, and the run goes on; a failed sign-in, a lasting rate
+//! limit or [`read::MOST_FAILURES`] failures in a row stop it.
 //! Nothing printed holds a name, an address or text: [`Report`] is numbers
-//! and [`DriveError`] is fixed words. The only calls to Google are the four
-//! of [`DriveSource`], all reads.
+//! and [`DriveError`] is fixed words. The only calls to Google are
+//! those of [`DriveSource`], all reads.
 //! Test: `super::drive::tests`.
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use async_trait::async_trait;
-use chrono::{DateTime, SecondsFormat, Utc};
+use chrono::{DateTime, Utc};
 use trusty_gworkspace::api::auth::TokenStorage;
 use trusty_gworkspace::api::client::BaseClient;
 use trusty_gworkspace::api::drive_reader::{
-    DocKind, DriveItem, DrivePage, DriveReader, Listing, MAX_CONTENT, ReadError, Wait,
+    DocKind, DriveItem, DrivePage, DriveReader, Listing, ReadError, Wait,
 };
 use trusty_okf::OkfError;
 use trusty_okf::build::registry::{ConnectorParams, Locator, SourceSpec};
-use trusty_okf::import::documents::{Document, DocumentImport, State, Undone};
+use trusty_okf::import::documents::{DocumentImport, Removal, Undone};
 
-use self::extract::{NO_TEXT, TOO_LARGE, TOO_LONG};
+use self::accepted::Accepted;
 use self::leave_out::{LeaveOut, ListError};
+use self::read::Reading;
+use self::recheck::Recheck;
 use self::report::{Report, Rows};
-use self::select::{Found, Selection};
-use super::{ImportMailError, MAILBOX_KEY, allowed, sha256};
+use self::worker::Reader;
+pub(crate) use self::worker::child_exit;
+use super::{ImportMailError, MAILBOX_KEY, allowed};
 use crate::assistants::home::OKG_DIR;
 
+mod accepted;
 mod extract;
 mod leave_out;
+mod read;
+mod recheck;
 mod report;
 mod select;
 #[cfg(test)]
 mod tests;
+mod worker;
 
 /// The name of the source in the tree.
 const STORE: &str = "drive";
-/// So many failures in a row are no longer the fault of single files.
-const MOST_FAILURES: usize = 10;
-/// The reason of a file that is gone when it is read.
-const GONE: &str = "deleted since it was listed";
+/// How long the folders of one listing are trusted.
+const FOLDERS_AGAIN: Duration = Duration::from_secs(120);
 
 /// `ta okg import-drive`'s arguments.
 #[derive(clap::Args, Debug, Clone)]
@@ -66,12 +75,30 @@ pub(crate) struct ImportDriveArgs {
     /// List and count only: no file is opened and nothing is written.
     #[arg(long)]
     pub dry_run: bool,
+    /// The list the owner accepted: the file that `--list-file` of a dry run
+    /// wrote, as it was written. Only the files in it are read.
+    #[arg(
+        long,
+        conflicts_with = "dry_run",
+        required_unless_present_any = ["dry_run", "undo", "remove_left_out"]
+    )]
+    pub accepted: Option<PathBuf>,
+    /// Open files again that broke their reader in an earlier run.
+    #[arg(long)]
+    pub try_again: bool,
     /// Write the list of files, with names, to this file (mode 600): a new
     /// one, or the list of an earlier run, which it replaces.
     #[arg(long)]
     pub list_file: Option<PathBuf>,
-    /// Take back what the run of this name wrote; no call to Google.
-    #[arg(long, conflicts_with_all = ["leave_out", "dry_run", "list_file"])]
+    /// Remove the entries whose files are left out now: exactly the rows
+    /// `left-out-entry-stands` of this list, which a dry run wrote with the
+    /// same leave-out list. `--undo` brings them back; no call to Google.
+    #[arg(long, conflicts_with_all = ["dry_run", "list_file", "accepted", "try_again"])]
+    pub remove_left_out: Option<PathBuf>,
+    /// Take back what the run of this name did; no call to Google.
+    #[arg(long, conflicts_with_all = [
+        "leave_out", "dry_run", "list_file", "accepted", "try_again", "remove_left_out"
+    ])]
     pub undo: Option<String>,
 }
 
@@ -86,6 +113,23 @@ pub(crate) enum DriveError {
     LeaveOut(#[from] ListError),
     #[error("the list file cannot be written; name a new file, or the list of an earlier run")]
     ListFile,
+    #[error(
+        "the accepted list is missing, open to others, not whole or changed, or was made for \
+         another assistant, account or leave-out list; make a new dry run with --list-file"
+    )]
+    Accepted,
+    #[error(
+        "{0} folders have another path than in the accepted list; nothing was opened. Make a new \
+         dry run"
+    )]
+    Moved(usize),
+    #[error(
+        "a listed folder has a new name or place since the run began; what was written stays. \
+         Make a new dry run"
+    )]
+    Changed,
+    #[error("the reader for PDF and Office files does not start; what was written stays")]
+    NoReader,
     #[error("the sign-in opens the Drive of another address than [okg.import] names")]
     WrongAccount,
     #[error(
@@ -112,12 +156,16 @@ impl DriveError {
             Self::Refused(e) => e.is_refusal(),
             Self::LeaveOut(_)
             | Self::ListFile
+            | Self::Accepted
+            | Self::Moved(_)
             | Self::WrongAccount
             | Self::Unmatched(_)
             | Self::NoSuchRun => true,
             Self::Tree(_)
             | Self::Google(_)
             | Self::SamePage
+            | Self::Changed
+            | Self::NoReader
             | Self::TooManyFailures
             | Self::NotComplete => false,
         }
@@ -149,6 +197,8 @@ pub(crate) trait DriveSource: Sync {
         before: DateTime<Utc>,
         page: Option<&str>,
     ) -> Result<DrivePage, ReadError>;
+    /// What one file is now; `None` when it is no own file any more.
+    async fn item(&self, me: &str, id: &str) -> Result<Option<DriveItem>, ReadError>;
     /// The content of one file.
     async fn content(&self, id: &str, kind: DocKind) -> Result<Vec<u8>, ReadError>;
 }
@@ -174,16 +224,36 @@ impl DriveSource for DriveReader {
         DriveReader::list(self, me, what, after, before, page).await
     }
 
+    async fn item(&self, me: &str, id: &str) -> Result<Option<DriveItem>, ReadError> {
+        DriveReader::item(self, me, id).await
+    }
+
     async fn content(&self, id: &str, kind: DocKind) -> Result<Vec<u8>, ReadError> {
         DriveReader::content(self, id, kind).await
     }
 }
 
+/// What a run needs besides its arguments; a test takes other values.
+pub(crate) struct Setup {
+    /// Reads PDF and Office files.
+    pub reader: Reader,
+    /// How long the folders of one listing are trusted.
+    pub folders_again: Duration,
+    /// Told the name of the undo list, before the first change.
+    pub tell: fn(&str),
+}
+
+/// Say the name of the undo list as soon as there is one: a run that is
+/// killed later must not take it with it.
+fn tell(name: &str) {
+    println!("to take this run back: --undo {name}");
+}
+
 /// Run `ta okg import-drive` against the real assistants root and Google.
 ///
 /// What: the sign-in store is the one under the user's home, and only the
-/// named account is used. The numbers are printed also after a stop, with the
-/// name of the undo list.
+/// named account is used. The name of the undo list is printed before the
+/// first change of an entry.
 /// Test: `tests::the_documents_become_entries`, `tests::an_undo_needs_no_google`.
 pub(crate) async fn run(args: &ImportDriveArgs) -> anyhow::Result<()> {
     let root = crate::assistants::assistants_root()?;
@@ -195,17 +265,28 @@ pub(crate) async fn run(args: &ImportDriveArgs) -> anyhow::Result<()> {
         );
         return Ok(());
     }
+    if let Some(list) = &args.remove_left_out {
+        let done = remove(&root, args, list, Utc::now(), tell)?;
+        println!(
+            "okg import-drive: removed\nentries: removed={} already_gone={} left_alone={}",
+            done.removed, done.gone, done.left
+        );
+        return Ok(());
+    }
     let store = dirs::home_dir()
         .ok_or_else(|| anyhow::anyhow!("no home directory"))?
         .join(".gworkspace-mcp/tokens.json");
     let client = BaseClient::with_storage(TokenStorage::with_path(store))?;
     let reader = DriveReader::new(client, &args.account, Wait::default());
-    let (report, stopped) = import(&root, args, &reader, Utc::now()).await?;
+    let setup = Setup {
+        reader: Reader::own()?,
+        folders_again: FOLDERS_AGAIN,
+        tell,
+    };
+    let (report, stopped) = import(&root, args, &reader, Utc::now(), &setup).await?;
     if let Some(e) = stopped {
         // A report that ends with "done" would be wrong here.
-        if let Some(name) = &report.undo {
-            println!("okg import-drive: stopped\nto take this run back: --undo {name}");
-        }
+        println!("okg import-drive: stopped");
         return Err(e.into());
     }
     println!("{report}");
@@ -229,20 +310,28 @@ fn store(account: &str, hash: &str, now: DateTime<Utc>) -> SourceSpec {
 
 /// Import the documents `source` gives into one assistant under `root`.
 ///
-/// What: every check that needs no Google runs first; then the owner of the
-/// Drive; then the listing; then, unless the run is dry, the files. The
-/// second value is why a run stopped after its first download began.
+/// What: every check that needs no Google runs first, the one of the accepted
+/// list among them; then the owner of the Drive; then the listing; then,
+/// unless the run is dry, the files. The second value is why a run stopped
+/// after its first download began.
 /// Test: `super::drive::tests`.
 pub(crate) async fn import(
     root: &Path,
     args: &ImportDriveArgs,
     source: &dyn DriveSource,
     now: DateTime<Utc>,
+    setup: &Setup,
 ) -> Result<(Report, Option<DriveError>), DriveError> {
     let checked = allowed(root, &args.instance, &args.account);
     let (home, settings, hash) = checked.map_err(DriveError::Refused)?;
     let list = args.leave_out.as_deref().ok_or(ListError::Unreadable)?;
     let mut list = LeaveOut::read(list)?;
+    let made_for = made_for(args, &hash, &list);
+    let accepted = match (&args.accepted, args.dry_run) {
+        (_, true) => None,
+        (Some(path), false) => Some(Accepted::read(path, &made_for)?),
+        (None, false) => return Err(DriveError::Accepted),
+    };
     let store = store(&settings.account, &hash, now);
     let open = |dry: bool| {
         let (store, at) = (store.clone(), now.fixed_offset());
@@ -250,7 +339,7 @@ pub(crate) async fn import(
     };
     // Refuses a link or an unreadable tree before any call to Google.
     drop(open(true)?);
-    let mut rows = Rows::open(args.list_file.as_deref())?;
+    let mut rows = Rows::open(args.list_file.as_deref(), args.dry_run)?;
     if source.address().await? != settings.mailbox {
         return Err(DriveError::WrongAccount);
     }
@@ -259,20 +348,113 @@ pub(crate) async fn import(
         // A listed folder with a new name would no longer be left out.
         return Err(DriveError::Unmatched(selection.unmatched.len()));
     }
+    let moved = accepted.as_ref().map_or(0, |a| a.moved(&selection.places));
+    if moved > 0 {
+        return Err(DriveError::Moved(moved));
+    }
     let mut run = open(args.dry_run)?;
+    run.on_first_write(setup.tell);
     let mut report = Report {
         dry_run: args.dry_run,
         files: selection.files.len(),
         incomplete: selection.incomplete,
-        unmatched: selection.unmatched.clone(),
+        unmatched: selection.unmatched,
+        seal: accepted.as_ref().map(|a| short(&a.seal)),
         ..Report::default()
     };
-    let read = read_all(source, &selection, &mut run, &mut report, &mut rows).await;
+    let check = match &accepted {
+        None => None,
+        Some(accepted) => Some(Recheck {
+            source,
+            me: &settings.mailbox,
+            list: &mut list,
+            accepted,
+            places: selection.places,
+            // A folder renamed during the run has a time after its start.
+            before: now + chrono::Duration::days(1),
+            seen: std::time::Instant::now(),
+            every: setup.folders_again,
+        }),
+    };
+    let mut reading = Reading {
+        run: &mut run,
+        report: &mut report,
+        rows: &mut rows,
+        check,
+        reader: &setup.reader,
+        try_again: args.try_again,
+    };
+    let read = reading.all(&selection.files).await;
     report.undo = run.run_name().map(String::from);
     // Also after a stop: the entries get their log, the owner the names.
-    let (finished, saved) = (run.finish(), rows.save());
-    let stopped = read.and(finished.map_err(DriveError::from)).and(saved);
+    let finished = run.finish().map_err(DriveError::from);
+    let whole = args.dry_run && read.is_ok() && finished.is_ok();
+    let saved = rows.save(whole.then_some(made_for.as_str())).map(|seal| {
+        if let Some(seal) = seal {
+            report.seal = Some(short(&seal));
+        }
+    });
+    let stopped = read.and(finished).and(saved);
     Ok((report, stopped.err()))
+}
+
+/// What a list is sealed for. #14482: an accepted list must not serve another
+/// assistant or account, nor outlive a change of the leave-out list.
+fn made_for(args: &ImportDriveArgs, hash: &str, list: &LeaveOut) -> String {
+    format!("{}\n{hash}\n{}", args.instance, list.hash)
+}
+
+/// The part of a seal that a report shows.
+fn short(seal: &str) -> String {
+    seal.chars().take(12).collect()
+}
+
+/// What `--remove-left-out` did.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Removed {
+    removed: usize,
+    gone: usize,
+    left: usize,
+}
+
+/// Remove the entries that the list at `path` marks as standing although
+/// their files are left out.
+///
+/// Test: `tests::removal_tests::exactly_the_marked_entries_go_and_come_back`.
+fn remove(
+    root: &Path,
+    args: &ImportDriveArgs,
+    path: &Path,
+    now: DateTime<Utc>,
+    tell: fn(&str),
+) -> Result<Removed, DriveError> {
+    let checked = allowed(root, &args.instance, &args.account);
+    let (home, settings, hash) = checked.map_err(DriveError::Refused)?;
+    let list = args.leave_out.as_deref().ok_or(ListError::Unreadable)?;
+    let list = LeaveOut::read(list)?;
+    let accepted = Accepted::read(path, &made_for(args, &hash, &list))?;
+    let mut done = Removed::default();
+    // A list without such a row must not make a tree or a lock file.
+    if accepted.standing().next().is_none() {
+        return Ok(done);
+    }
+    let store = store(&settings.account, &hash, now);
+    let at = now.fixed_offset();
+    let mut run = DocumentImport::open(home.path(), OKG_DIR, store, false, at)?;
+    run.on_first_write(tell);
+    let mut work = || -> Result<(), DriveError> {
+        for file in accepted.standing() {
+            *match run.remove(file)? {
+                Removal::Done => &mut done.removed,
+                Removal::NoEntry => &mut done.gone,
+                Removal::Left(_) => &mut done.left,
+            } += 1;
+        }
+        Ok(())
+    };
+    let worked = work();
+    run.finish()?;
+    worked.map(|()| done)
 }
 
 /// Take back the run `name` in one assistant under `root`.
@@ -296,152 +478,4 @@ fn undo(
     let done = run.undo(name);
     run.finish()?;
     done?.ok_or(DriveError::NoSuchRun)
-}
-
-/// Go through the selected files, oldest first.
-async fn read_all(
-    source: &dyn DriveSource,
-    selection: &Selection,
-    run: &mut DocumentImport,
-    report: &mut Report,
-    rows: &mut Rows,
-) -> Result<(), DriveError> {
-    let mut in_a_row = 0;
-    for found in &selection.files {
-        if let Some(reason) = &found.out {
-            *report.out.entry(reason.clone()).or_default() += 1;
-            rows.add("left-out", reason, found);
-            continue;
-        }
-        let item = &found.item;
-        // The reader gives a file no other form; a folder is none of them.
-        let Some(kind) = item.kind else {
-            continue;
-        };
-        let version = version(item);
-        let mut state = run.state(&item.id, &version)?;
-        if matches!(state, State::New | State::Changed) {
-            if let Some(why) = held(item, kind) {
-                hold(report, rows, why, found);
-                continue;
-            }
-            if !report.dry_run {
-                match fetch(source, item, kind).await {
-                    Ok(doc) => {
-                        in_a_row = 0;
-                        state = run.apply(&doc, &version)?;
-                    }
-                    Err(Miss::Held(why)) => {
-                        // Each of them leaves a thread behind.
-                        in_a_row = if why == TOO_LONG { in_a_row + 1 } else { 0 };
-                        hold(report, rows, why, found);
-                        enough(in_a_row)?;
-                        continue;
-                    }
-                    Err(Miss::Failed(e)) => {
-                        in_a_row += 1;
-                        report.failed += 1;
-                        rows.add("failed", &e.to_string(), found);
-                        enough(in_a_row)?;
-                        continue;
-                    }
-                    Err(Miss::Stop(e)) => {
-                        rows.add("failed", &e.to_string(), found);
-                        return Err(e.into());
-                    }
-                }
-            }
-        }
-        match state {
-            State::New | State::Changed => {
-                let new = state == State::New;
-                let count = if new {
-                    &mut report.new
-                } else {
-                    &mut report.changed
-                };
-                *count += 1;
-                *report.kinds.entry(kind).or_default() += 1;
-                rows.add(if new { "new" } else { "changed" }, "", found);
-            }
-            State::Present => {
-                report.present += 1;
-                rows.add("present", "", found);
-            }
-            State::Left(why) => {
-                *report.left.entry(why).or_default() += 1;
-                rows.add("left-alone", why, found);
-            }
-        }
-    }
-    Ok(())
-}
-
-/// The version of a file: its time, and its name because a rename alone may
-/// keep the time.
-fn version(item: &DriveItem) -> String {
-    let at = item.modified.to_rfc3339_opts(SecondsFormat::Millis, true);
-    format!("{at}/{}", &sha256(&item.name)[..8])
-}
-
-/// Why a file is known not to become an entry before it is opened.
-fn held(item: &DriveItem, kind: DocKind) -> Option<&'static str> {
-    // Drive's size of a Google document is not the size of its export.
-    match item.size.filter(|_| kind.export().is_none()) {
-        Some(0) => Some(NO_TEXT),
-        Some(n) if n > MAX_CONTENT as u64 => Some(TOO_LARGE),
-        _ => None,
-    }
-}
-
-fn hold(report: &mut Report, rows: &mut Rows, why: &'static str, found: &Found) {
-    *report.held.entry(why).or_default() += 1;
-    rows.add("held", why, found);
-}
-
-fn enough(in_a_row: usize) -> Result<(), DriveError> {
-    match in_a_row < MOST_FAILURES {
-        true => Ok(()),
-        false => Err(DriveError::TooManyFailures),
-    }
-}
-
-/// Why a file gave no document.
-enum Miss {
-    /// It cannot become an entry in this version.
-    Held(&'static str),
-    /// Google did not give it this time.
-    Failed(ReadError),
-    /// No further read makes sense.
-    Stop(ReadError),
-}
-
-/// Read one file and take its text out.
-///
-/// Test: `tests::a_failed_file_is_counted_and_the_run_goes_on`,
-/// `tests::a_lost_sign_in_or_a_row_of_failures_stops_the_run`.
-async fn fetch(
-    source: &dyn DriveSource,
-    item: &DriveItem,
-    kind: DocKind,
-) -> Result<Document, Miss> {
-    let bytes = source.content(&item.id, kind).await.map_err(|e| match e {
-        ReadError::Missing => Miss::Held(GONE),
-        ReadError::TooLarge => Miss::Held(TOO_LARGE),
-        // A server error on one export says nothing about the next one.
-        ReadError::Limited(500..=599) => Miss::Failed(e),
-        ReadError::SignIn | ReadError::Limited(_) => Miss::Stop(e),
-        ReadError::Refused | ReadError::Status(_) | ReadError::Network | ReadError::BadReply => {
-            Miss::Failed(e)
-        }
-    })?;
-    let text = extract::text_of(kind, bytes).await.map_err(Miss::Held)?;
-    Ok(Document {
-        file: item.id.clone(),
-        title: super::text::line(&item.name),
-        kind: kind.as_str(),
-        link: item.link.clone(),
-        modified: item.modified,
-        text,
-    })
 }

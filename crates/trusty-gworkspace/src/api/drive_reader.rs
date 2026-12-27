@@ -26,8 +26,8 @@ const PAGE: usize = 1000;
 pub const MAX_CONTENT: usize = 10 * 1024 * 1024;
 /// How long a server error on one content is waited out.
 const CONTENT_WAIT: Duration = Duration::from_secs(60);
-const FIELDS: &str = "nextPageToken,incompleteSearch,files(id,name,mimeType,modifiedTime,size,\
-                      parents,trashed,ownedByMe,owners(emailAddress),driveId,webViewLink)";
+const FIELDS: &str = "id,name,mimeType,modifiedTime,size,parents,trashed,ownedByMe,\
+                      owners(emailAddress),driveId,webViewLink";
 const DOCX: &str = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 const XLSX: &str = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 const PPTX: &str = "application/vnd.openxmlformats-officedocument.presentationml.presentation";
@@ -231,7 +231,7 @@ impl DriveReader {
         let mut url = format!(
             "{DRIVE_API_BASE}/files?q={}&fields={}&pageSize={PAGE}&corpora=user&spaces=drive",
             pct_encode(&query),
-            pct_encode(FIELDS)
+            pct_encode(&format!("nextPageToken,incompleteSearch,files({FIELDS})"))
         );
         if let Some(token) = page {
             url.push_str(&format!("&pageToken={}", pct_encode(token)));
@@ -251,6 +251,26 @@ impl DriveReader {
             next: raw.next.filter(|n| !n.is_empty()),
             incomplete: raw.incomplete,
         })
+    }
+
+    /// What the file `id` is now: its folder, name and time; `None` when it is
+    /// no longer an own file of `me` outside the bin and every shared drive.
+    ///
+    /// # Errors
+    /// [`ReadError`]; `BadReply` for an odd id or an answer about another file.
+    /// Test: `a_file_that_changed_hands_is_no_own_item`.
+    pub async fn item(&self, me: &str, id: &str) -> Result<Option<DriveItem>, ReadError> {
+        if !is_drive_id(id) {
+            return Err(ReadError::BadReply);
+        }
+        let fields = pct_encode(FIELDS);
+        let url = format!("{DRIVE_API_BASE}/files/{id}?fields={fields}");
+        let reply = self.reads.json(&url).await?;
+        let raw: RawFile = serde_json::from_value(reply).map_err(|_| ReadError::BadReply)?;
+        match raw.id == id {
+            true => Ok(item_of(raw, me)),
+            false => Err(ReadError::BadReply),
+        }
     }
 
     /// The content of one file: an export for a Google document, else its
@@ -305,7 +325,10 @@ struct RawFile {
     #[serde(default)]
     parents: Vec<String>,
     trashed: bool,
+    // A file of a shared drive has neither, and is then no own one.
+    #[serde(default)]
     owned_by_me: bool,
+    #[serde(default)]
     owners: Vec<RawOwner>,
     drive_id: Option<String>,
     web_view_link: Option<String>,
