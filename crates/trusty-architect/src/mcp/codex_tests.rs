@@ -200,6 +200,31 @@ fn send_records_no_thread_without_switch_thread_id_or_codex_sender() {
     assert_eq!(rig.text(THREADS), thread_row(&mid), "only the tracked send");
 }
 
+/// The sender takes every id in the thread list as a target, so a message with
+/// no thread is not listed. That is no error, and its reply is still
+/// delivered and recorded as read.
+#[test]
+fn a_message_without_a_thread_is_not_listed_and_its_reply_is_delivered() {
+    let rig = Rig::new(true);
+    let mut reads = String::new();
+    for (what, meta) in [
+        ("missing", None),
+        ("empty", Some(json!({"threadId": ""}))),
+        ("blank", Some(json!({"threadId": " \t\n"}))),
+    ] {
+        let (mid, err) = rig.send(&send_params(what, "codex", meta));
+        assert_eq!(err, "", "{what}: no thread is no error");
+        assert!(!rig.path(THREADS).exists(), "{what}");
+        rig.add_reply(&mid, "the answer");
+        let (text, is_error, err) = rig.call(&get_params(&mid));
+        assert!(!is_error && text.contains("the answer"), "{what}: {text}");
+        assert_eq!(err, "", "{what}");
+        reads.push_str(&ack_row(&mid, 1));
+        assert_eq!(rig.text(ACKS), reads, "{what}");
+    }
+    assert!(!rig.path(THREADS).exists());
+}
+
 /// A thread id that is no uuid is reported by message id, without its value.
 #[test]
 fn a_malformed_thread_id_is_reported_and_not_recorded() {
