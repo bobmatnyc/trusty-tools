@@ -130,7 +130,9 @@ sent), `unsaved_input` (the page asked before it was left; the dialog was
 closed and the page kept) or `unconfirmed` (Chrome did not show what the reload
 would send, or the page sent a form of its own meanwhile; both were stopped).
 One limit: if the user cancels Chrome's debugging bar before the reload's
-request is checked, Chrome lets it go, and a form can be sent again.
+request is checked, Chrome lets it go, and a form can be sent again. On a Chrome
+without the `Page.frameStartedNavigating` event every capture with `reload`
+answers `unconfirmed`, and a page reached by GET does reload before that answer.
 `DebuggerBusy` names its `holder` (`trusty-browser`, `extension-frame` for a
 page that carries another extension's frame, or `unknown`), Chrome's `cause`
 with any URL removed, and a `next` step. A leftover attachment of

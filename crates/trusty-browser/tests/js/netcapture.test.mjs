@@ -46,7 +46,7 @@ function traffic(fire) {
 // #13580 fix3: `reject(target, method)` makes Chrome's promise reject with its own text (which can carry a URL);
 //   `invalid(target, method)` throws synchronously, as Chrome's argument check does ("Error in invocation of ...").
 function worker({busy = false, failEnable = false, events = traffic, bodies = {}, hang = false, timeout = setTimeout,
-  reject = () => false, invalid = () => false, reload = null, slow = {}} = {}) {
+  reject = () => false, invalid = () => false, reload = null, slow = {}, lag = 0} = {}) {
   const calls = [];
   // #14546: how Chrome answers Page.reload. `reload.method` is the method that made the page. Chrome names the
   //   reload's loader id (Page.frameStartedNavigating), then its request in the top frame F1 waits for
@@ -54,7 +54,9 @@ function worker({busy = false, failEnable = false, events = traffic, bodies = {}
   //   Chrome shows just before. `served` lists what reached the server. Fetch.disable and a detach let every waiting
   //   request go, Page.stopLoading drops them and a reload still on its way. `reload.dialog` asks before the page is
   //   left. `left` is what was on at each detach, which also ends the hold and the bypass.
-  const net = {fetch:false, bypass:false, held:new Map(), served:[], dialog:false, left:[], due:null,
+  //   `lag` is how many ms each debugger call takes to reach Chrome. `network` is Network.enable, without which the
+  //   bypass has no effect; `sound` is whether both were on at each Page.reload. `attached` is the attachment.
+  const net = {fetch:false, bypass:false, held:new Map(), served:[], dialog:false, left:[], due:null, network:false, sound:[], attached:false,
     get waiting() { return this.held.size ? [...this.held.values()].map(r => r.request.method).join() : null; }};
   const serve = id => {
     const one = net.held.get(id);
@@ -88,6 +90,7 @@ function worker({busy = false, failEnable = false, events = traffic, bodies = {}
   const listeners = {event:new Set(), detach:new Set()};
   const fire = (...args) => { for (const fn of listeners.event) fn(...args); };
   const hook = set => ({addListener:fn => set.add(fn), removeListener:fn => set.delete(fn)});
+  const lagged = () => lag > 0 ? new Promise(done => setTimeout(done, lag)) : null;
   async function answer(target, method, params) {
     calls.push(["cdp", method, target.sessionId ?? null, params]);
     if (reject(target, method)) throw new Error(`Cannot access contents of url "https://secret.example.test/${CANARY}"`);
@@ -95,6 +98,10 @@ function worker({busy = false, failEnable = false, events = traffic, bodies = {}
     if (method === "Target.setAutoAttach" && !target.sessionId && params.autoAttach) {
       setTimeout(() => events(fire), 0);
     }
+    await lagged();
+    if (method === "Network.enable" && !target.sessionId) net.network = true;
+    if (method === "Network.disable" && !target.sessionId) net.network = net.bypass = false; // Chrome drops the bypass.
+    if (method === "Page.reload") net.sound.push(net.network && net.bypass);
     await slow[method]; // Chrome carries the command out and answers it late.
     if (method === "Page.getFrameTree") return {frameTree:{frame:{id:"F1"}}};
     if (method === "Network.setBypassServiceWorker") net.bypass = params.bypass;
@@ -115,11 +122,15 @@ function worker({busy = false, failEnable = false, events = traffic, bodies = {}
   const chrome = {
     tabs:{get:async id => ({id})},
     debugger:{
-      attach:async ({tabId}) => { calls.push(["attach", tabId]); if (busy) throw new Error("Cannot attach to this target"); },
+      attach:async ({tabId}) => { calls.push(["attach", tabId]); if (busy) throw new Error("Cannot attach to this target");
+        await lagged();
+        net.attached = true;
+      },
       detach:async ({tabId}) => {
         calls.push(["detach", tabId]);
+        await lagged();
         net.left.push([net.fetch, net.bypass]);
-        net.fetch = net.bypass = false;
+        net.fetch = net.bypass = net.network = net.attached = false;
         letGo();
       },
       // MV3: a Promise when no callback is passed, but an argument Chrome's schema refuses throws before any Promise.
@@ -874,4 +885,37 @@ test("a hold Chrome confirms too late is taken back", {timeout:30000}, async t =
   assert.deepEqual(w.net.served, [], "the late answer let the newer reload's form go");
   assert.equal(reply.cause, "form_result", JSON.stringify(reply));
   assert.deepEqual([w.net.fetch, w.net.bypass], [false, false]);
+});
+
+test("what starts while header rules end keeps Network, its bypass and its debugger", {timeout:30000}, async t => {
+  const wrong = [];
+  for (const emulated of [true, false]) {
+    for (const wait of [0, 2, 6, 10]) {
+      const name = `${wait} ms after the rules end, ${emulated ? "with" : "without"} emulation`;
+      const start = async () => {
+        const w = guarded(t, {events:() => {}, reload:{method:"GET", delay:20}, lag:4});
+        if (emulated) await emulate(w);
+        await w.ctx.TrustyEmulation.holdForHeaders(7);
+        assert.deepEqual([w.net.network, w.net.bypass], [true, true], name);
+        const gone = w.ctx.TrustyEmulation.releaseHeaders(7);
+        if (wait > 0) await new Promise(done => setTimeout(done, wait));
+        return {w, gone};
+      };
+      const {w, gone} = await start();
+      const reply = await w.capture({reload:true, window_ms:200});
+      await gone;
+      if (reply.ok) await drain(w, reply.result);
+      if (!reply.ok || w.net.sound.join() !== "true") wrong.push([name, "capture", reply.error ?? "ok", reply.reason ?? null, w.net.sound]);
+      // Nobody needs them any more: all is off, and only the emulation keeps its attachment.
+      const rest = [w.net.fetch, w.net.network, w.net.bypass, w.net.attached];
+      if (rest.join() !== [false, false, false, emulated].join()) wrong.push([name, "left after the capture", rest]);
+      // New rules of the tab in the same moment stand, with their bypass.
+      const again = await start();
+      await again.w.ctx.TrustyEmulation.holdForHeaders(7);
+      await again.gone;
+      const kept = [again.w.net.network, again.w.net.bypass, again.w.net.attached, again.w.ctx.TrustyEmulation.headers(7)];
+      if (kept.includes(false)) wrong.push([name, "new rules", kept]);
+    }
+  }
+  assert.deepEqual(plain(wrong), []);
 });

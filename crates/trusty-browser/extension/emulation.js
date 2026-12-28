@@ -16,7 +16,7 @@ globalThis.TrustyEmulation = (() => {
   //   debugger is already attached"); DevTools, another extension or a raw CDP client do not block it. Any
   //   other refusal names the page itself, such as a frame of another extension.
   // #12438: ATTACH_WAIT bounds Chrome's answer to an attach, so TURN_WAIT plus it stays under act's 5 s bound.
-  const turns = new Map(), TURN_WAIT = 2000, ATTACH_WAIT = 2000, BYPASS_WAIT = 1500, ALREADY = /already attached/i;
+  const turns = new Map(), TURN_WAIT = 2000, ATTACH_WAIT = 2000, BYPASS_WAIT = 1500, END_WAIT = 500, ALREADY = /already attached/i;
   const ours = "another Trusty Browser command on this tab is still running; retry after it returns";
   const DEFAULTS = {javascript:true, color_scheme:null, width:0, height:0};
   const side = v => Number.isInteger(v) && v >= 0 && v <= 10000;
@@ -89,22 +89,34 @@ globalThis.TrustyEmulation = (() => {
   }
   // Ends the headers' use. A running act or capture may share the attachment, so the detach waits for its turn, and
   //   so does the bypass: a capture's reload needs it until Chrome showed its request (#14546). A use that begins
-  //   meanwhile keeps both.
-  // Test: tests/js/netcapture.test.mjs `header rules that end during a reload leave the bypass on until it is judged`.
+  //   meanwhile keeps both. The cleanup takes a turn of its own, so a command or new rules that come during it start
+  //   after it, on a clean tab. END_WAIT bounds each of its two commands: together they end inside TURN_WAIT, and
+  //   Chrome runs them before those of the next user, also when it answers late.
+  // Test: tests/js/netcapture.test.mjs `header rules that end during a reload leave the bypass on until it is judged`,
+  //   `what starts while header rules end keeps Network, its bypass and its debugger`.
   async function releaseHeaders(tabId) {
     const entry = held.get(tabId);
     if (!entry?.headers) return;
     entry.headers = false;
     while (turns.has(tabId)) await turns.get(tabId);
-    if (held.get(tabId) !== entry || entry.headers) return;
-    await chrome.debugger.sendCommand({tabId}, "Network.setBypassServiceWorker", {bypass:false}).catch(() => {});
-    if (held.get(tabId) !== entry || entry.headers) return;
-    if (entry.emulating) {
-      await chrome.debugger.sendCommand({tabId}, "Network.disable", {}).catch(() => {});
-      return;
-    }
-    held.delete(tabId);
-    await chrome.debugger.detach({tabId}).catch(() => {});
+    const unused = () => held.get(tabId) === entry && !entry.headers;
+    if (!unused()) return;
+    const turn = await claim(tabId); // No await since the last check, so the turn is free and the attachment held.
+    const end = async (method, params) => {
+      let timer;
+      await Promise.race([chrome.debugger.sendCommand({tabId}, method, params).catch(() => {}),
+        new Promise(done => { timer = setTimeout(done, END_WAIT); })]);
+      clearTimeout(timer);
+    };
+    try {
+      await end("Network.setBypassServiceWorker", {bypass:false});
+      if (!unused()) return;
+      if (entry.emulating) await end("Network.disable", {});
+      else {
+        held.delete(tabId);
+        await chrome.debugger.detach({tabId}).catch(() => {});
+      }
+    } finally { await turn.release(false); }
   }
   // #12244: what a refused attach can say about its holder, with Chrome's text minus any URL. `stuck` is our
   //   own leftover that would not detach; otherwise "already attached" is our running command.
