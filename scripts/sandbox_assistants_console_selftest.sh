@@ -22,6 +22,8 @@
 #                   not OKG, bob-kb or README.md (AC1)
 #     history       the two seeded turns, oldest first; 403 without the page's
 #                   read header (#14320)
+#     memory        503 with kind unavailable and no list, as no memory daemon
+#                   runs; 403 without the page's read header (#14068)
 #     ask           a same-origin POST answers the echo model's text (AC2)
 #     history-after the asked turn is the newest in the history (AC2)
 #     unknown-id    turns and ask for an unlisted id are 404 naming `sandbox`
@@ -197,6 +199,16 @@ expect_eq "history oldest first" "$(json "$TMP_ROOT/turns0.json" '[t["question"]
 
 S="$(req turns-bare GET '/api/console/assistants/sandbox/turns')"
 expect_eq "history needs the read header or an Origin (#14320)" "$S" 403
+
+# #14068: the sandbox runs no trusty-memory, so the owner's read is a 503,
+# never an empty list; without the header it is a 403.
+for path in memory memory/7b0c1f2e-0000-4000-8000-000000000001; do
+  S="$(req memory GET "/api/console/assistants/sandbox/$path" -H 'X-TA-Console-Read: 1')"
+  expect_eq "$path without a memory daemon (#14068)" \
+    "$S:$(json "$TMP_ROOT/memory.json" '(j["kind"], "drawers" in j)')" "503:('unavailable', False)"
+  S="$(req memory-bare GET "/api/console/assistants/sandbox/$path")"
+  expect_eq "$path needs the read header or an Origin (#14068)" "$S" 403
+done
 
 S="$(req ask POST /api/console/assistants/sandbox/ask -H "Origin: $ORIGIN" -H 'Content-Type: application/json' \
   --data '{"question":"selftest question 11749"}')"
