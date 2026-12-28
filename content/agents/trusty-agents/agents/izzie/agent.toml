@@ -1,12 +1,12 @@
 # Izzie — personalization overlay over the base `assistant` agent (#3054).
 #
 # This is the REFERENCE EXAMPLE of the Eve §2.5.1 `extends` pattern: Izzie is
-# not a base agent, she is one user's (Masa's) personalization of the nameless
+# not a base agent, she is one user's (the owner's) personalization of the nameless
 # base `assistant`. The intent is that everything generic — the curated Google
 # Workspace tool surface, the productivity scopes, the generic gworkspace/memory
 # skills, and the base "helpful assistant" instructions — is INHERITED from
 # `assistant`, leaving only the personal deltas here (display name, warm/witty
-# Masa-bound persona, and the user-specific skills).
+# owner-bound persona, and the user-specific skills).
 #
 # #3055/#3106 landed the `extends` resolver: `AgentConfig::by_name("izzie")`
 # (this directory package shadows the flat `../izzie.toml`) now unions this
@@ -63,7 +63,7 @@ stop_sequences = ["\n##", "\n* * *"]
 # of the stores/tools/channels config triple: what Izzie KNOWS, as opposed to
 # how she ACTS (`[tools].allow`) or REACTS (`[[channels]]`).
 #
-# Exactly ONE store per agent (Bob, 2026-07-24). `index` is a trusty-search
+# Exactly ONE store per agent (2026-07-24). `index` is a trusty-search
 # index id, `palace` a trusty-memory palace; the harness resolves both against
 # the live daemons at boot and reports each as connected / not-connected with a
 # reason (`crate::stores::status`) — a missing index degrades the store, it
@@ -187,7 +187,7 @@ allow = [
 scopes = ["memory.read", "memory.write", "search.read", "google.*"]
 
 [system_prompt]
-# Personal skills only — these are Masa-specific and MERGE with the base's
+# Personal skills only — these are owner-specific and MERGE with the base's
 # generic gworkspace/memory skills under #3055. Each resolves to a
 # `.trusty-agents/skills/<name>.md` file.
 #   izzie-weather      — weather for the home city (Open-Meteo + NWS)

@@ -166,6 +166,16 @@ pub fn classify_review_event(event: &str, body: &[u8]) -> ReviewEventVerdict {
     })
 }
 
+/// A review that did not run because a finished one covers the commit (#14413).
+///
+/// Why: [`ReviewPipeline::review`] is public and returns `Result<()>`, so the
+/// outcome travels as an error type that [`ReviewProcessor`] downcasts. It never
+/// reads the message.
+/// Test: `drain_ignores_a_duplicate_of_a_finished_review`.
+#[derive(Debug, thiserror::Error)]
+#[error("a finished review already covers this commit")]
+struct FinishedDuplicate;
+
 /// The review one actionable delivery causes.
 ///
 /// Why: the seam a test needs. "A delivery whose pipeline fails is kept, not
@@ -308,7 +318,8 @@ pub(crate) fn hosted_review_options() -> ReviewOptions {
 ///
 /// # Errors
 ///
-/// The index resolution failure, or the [`retry_reason`] of the review.
+/// The index resolution failure, the [`retry_reason`] of the review, or
+/// [`FinishedDuplicate`] when the commit already has a finished review.
 ///
 /// Test: `drain_reviews_each_repo_against_its_own_index`,
 /// `drain_keeps_a_delivery_whose_index_cannot_be_resolved`.
@@ -361,6 +372,10 @@ where
         decide_action(config.dry_run, trigger, input.allow_posting, true) == FinalizeAction::Post;
 
     let result = run(config, input, deps).await;
+    // #14413: a retry cannot change this outcome.
+    if result.duplicate_of_finished {
+        return Err(FinishedDuplicate.into());
+    }
     if let Some(reason) = retry_reason(&result, posts) {
         anyhow::bail!(reason);
     }
@@ -381,11 +396,13 @@ where
 /// review that had been posted to quarantine.
 /// What: with `posts` (this run was meant to post):
 ///
-/// - a posted review is accepted, whatever its `error`;
+/// - a posted review is accepted, whatever its `error`, which includes a posted
+///   UNKNOWN whose claim could not be released (#14413);
 /// - an UNKNOWN verdict is retried only when it carries an `error`; without one
 ///   the model itself answered UNKNOWN;
 /// - a review that was meant to post and carries an `error` is retried, which
-///   covers a failed post and a duplicate skip;
+///   covers a failed post and a duplicate of an unfinished review (a duplicate
+///   of a finished one never gets here, #14413);
 /// - anything else is accepted.
 ///
 /// Test: `retry_reason_covers_every_outcome`,
@@ -435,7 +452,8 @@ impl DeliveryProcessor for ReviewProcessor {
     /// Test: `processor_ignores_a_non_review_request`,
     /// `processor_reports_an_undecodable_body_as_permanent`,
     /// `processor_reports_a_failed_pipeline_as_retryable`,
-    /// `processor_runs_the_pipeline_for_a_review_request`.
+    /// `processor_runs_the_pipeline_for_a_review_request`,
+    /// `drain_ignores_a_duplicate_of_a_finished_review`.
     async fn process(&self, delivery: &RelayDelivery) -> Result<Disposition, ProcessFailure> {
         let body = base64::engine::general_purpose::STANDARD
             .decode(&delivery.body_b64)
@@ -448,6 +466,10 @@ impl DeliveryProcessor for ReviewProcessor {
             ReviewEventVerdict::Malformed(reason) => Err(ProcessFailure::permanent(reason)),
             ReviewEventVerdict::Actionable(target) => match self.pipeline.review(&target).await {
                 Ok(()) => Ok(Disposition::Processed),
+                // #14413: the work this delivery asks for is already done.
+                Err(e) if e.is::<FinishedDuplicate>() => Ok(Disposition::Ignored {
+                    reason: format!("{}/{}#{}: {e}", target.owner, target.repo, target.pr),
+                }),
                 Err(e) => Err(ProcessFailure::retryable(format!(
                     "reviewing {}/{}#{} failed: {e:#}",
                     target.owner, target.repo, target.pr

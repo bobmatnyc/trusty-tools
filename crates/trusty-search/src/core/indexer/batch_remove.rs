@@ -244,6 +244,7 @@ impl CodeIndexer {
             .map(|(id, file)| (id.as_str(), file.as_str()))
             .collect();
         for (n, slice) in file_slices(&plan.rows, slice_ids).iter().enumerate() {
+            let _replacing = self.mark_replacing(&slice.ids); // #14411
             let removed = self
                 .delete_slice_rows(n, slice)
                 .await

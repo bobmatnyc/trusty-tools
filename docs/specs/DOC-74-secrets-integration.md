@@ -17,7 +17,7 @@ spec_refs:
 **Cross-ref:** Implementation progress — S1 and S2 have shipped in `trusty-secrets`; S8 is in progress under [#9070](https://github.com/bobmatnyc/trusty-tools/issues/9070) (its wire methods `secrets.grant`, `secrets.resolve` and `secrets.revoke` are slice 2); `tm secrets exec` tier 1 is [#9621](https://github.com/bobmatnyc/trusty-tools/issues/9621) (§10.5). §15.9 lists every slice. Section IDs stay `~draft` until each section is frozen (DOC-38 §4.4).
 **Spec ID:** `SPEC-SECRETS-01~draft` … `SPEC-SECRETS-15~draft` (DOC-74); `SPEC-SECRETS-15~draft` is §15.11, added 2026-10-24 (owner ruling D3b, [#10237](https://github.com/bobmatnyc/trusty-tools/issues/10237))
 **Subsystem:** `trusty-secrets` (new crate, §15.2) — backend trait, scopes, masking, lazy resolution, exec grants; `trusty-mpm` — the tm daemon and the `tm secrets` CLI group are clients of the trusty-secrets socket that serves the `secrets.*` methods (owner ruling 24, 2026-10-02), plus the `secrets_get_ref` / `secrets_list` MCP tools; `trusty-console` — the `secrets_uds` bridge and the `/tools/secrets/` page (§15.6); `trusty-common` — the shared CLI runner and UDS seams; `trusty-agents`, `trusty-code` — consumers that resolve a `secret://` reference. Amended 2026-10-01 (§15): the 2026-09-11 placement of the module in `trusty-common`, the `SessionStart` preload hook, and the `!tm secrets add` entry are superseded.
-**Owner:** Engineering (trusty-common) / Bob Matsuoka
+**Owner:** Engineering (trusty-common) / owner
 **Last-updated:** 2026-10-24
 **PRD:** [PRD-SECRETS-01](../prd/PRD-SECRETS-01-console-secrets.md) — the WHAT and WHY of the console secrets service. This document is the HOW.
 **DOC-N claim:** `DOC-74`, scan-before-claim per [DOC-38 §4.1](./spec-linked-documentation.md). Verified free: `docs/specs/README.md`'s own catalog note (line 97, "Next free `DOC-N` = `DOC-74`", recorded 2026-09-02 after `DOC-73` was claimed) is current — no file under `docs/specs/**` claims `DOC-74` by filename or self-label, and no currently open PR (#7511, #7507, #7506, #7396) is a spec.
@@ -295,6 +295,36 @@ its `<owner>/<repo>` from `git config --local trusty.secrets.repo` (#11346);
 only `.git/config` is read, the same file as the remote. With neither there
 is no owner to check an override against, so its scope is undetermined
 whatever either file says, and the error names the key.
+
+**Header sites (amendment 2026-12-24,
+[#14196](https://github.com/bobmatnyc/trusty-tools/issues/14196)).** The
+machine config lists, per project and key, the exact sites a key's value may
+be sent to as a request header:
+
+```yaml
+secrets:
+  header_sites:
+    acme/web:
+      PREVIEW_BYPASS: ["https://preview.example.com"]
+```
+
+- The list is read from the account's own
+  `~/.trusty-tools/trusty-common/config.yaml`, never from the file
+  `--machine-config` or `$HOME` names, and never from a tracked file. In a
+  sandbox (#9793) the sandbox home's file stands in.
+- Project names compare without case, as `remote_hosts` names do. Key names
+  and origins compare exactly. A key kept in the shared owner vault is listed
+  under each project that may send it.
+- An origin is `https://host[:port]`, or `http://` for `127.0.0.1` and
+  `localhost` only: lowercase, no default port, no trailing slash or dot, no
+  path. There is no wildcard. Any other spelling matches nothing.
+- A malformed section, project or key entry lists nothing. The rest of the
+  machine config still loads.
+- The file is read on each call, so an edit counts at the next grant or
+  resolve, with no server restart.
+
+§15.8 "Destination" is the check that uses the list. Known limit:
+any process of the same user can edit this file.
 
 ### 6.2 Backend-specific settings
 
@@ -1656,6 +1686,47 @@ same-uid process may call `secrets.grant`. While any grant is unexpired, the
    ([`peer_pid`](https://github.com/bobmatnyc/trusty-tools/blob/51d28c2562f66db27fb5fa91a1be2021cc230e72/crates/trusty-common/src/uds/peer.rs#L148-L161)).
 
 `secrets.resolve` has no console route (501) and no MCP tool.
+
+**Destination (amendment 2026-12-24,
+[#14196](https://github.com/bobmatnyc/trusty-tools/issues/14196)).** Both
+`secrets.grant` and `secrets.resolve` take an optional `destination`, one
+exact origin. It is for a caller that sends the value to a site as a request
+header (`trusty-browser`, #14102).
+
+1. A grant that names a destination is refused unless the account's
+   `secrets.header_sites` (§6.1) lists that origin for every key, under the
+   project the server resolved. One unlisted key refuses the whole request.
+   The grant pins the destination.
+2. A resolve must name the destination its grant pins. A grant for one site
+   opens for no other site and for no resolve that leaves the site out. A
+   grant made with no destination does not open for a resolve that names one.
+   Each mismatch is `grant_refused`.
+3. The resolve then checks the list again, as the file is at that moment.
+4. Header sites work only for a project that uses its default vaults and
+   backend. A grant or resolve that names a destination is refused when the
+   project's vaults are not the ones its identity gives (§15.3), when the
+   project file names a backend, or when the backend in force is not the
+   default one of the account's own machine config (§6.1). An override that
+   names the default vault changes nothing. The refusal is `site_not_listed`
+   and names no vault. Settings that cannot be read refuse with
+   `config_invalid`, as for every request. Both calls check it.
+
+An unlisted site is `site_not_listed` (-32091). The reply and the deny record
+name the key and the origin, never a value. All these checks run before a
+backend is opened. A `grant` or `resolve` audit record carries `destination`
+when the request names one.
+
+A request with no destination is unchanged, `tm secrets exec` included. A
+server older than the field refuses a request that carries it
+(`invalid_params`), so no value leaves. An older client never sends the field,
+and so cannot open a grant that pins a site.
+
+**The consumer's duty.** Any same-uid process may call `secrets.grant`, so an
+agent's process can make a grant with no destination. A program that puts the
+value into a header must therefore name its own validated site on every resolve
+(`GrantedClient::resolve_for`), and must treat every refusal as final. The
+server then refuses the grant with no destination. A program that calls plain
+`resolve` gets no check.
 
 **Agent deny (amendment 2026-10-28, #10386).** Owner ruling (Bob D69/Af9,
 D6a): *"Security model is exactly like .env.local. If it's in the scope

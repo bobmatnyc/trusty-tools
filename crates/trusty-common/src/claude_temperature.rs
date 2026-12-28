@@ -45,13 +45,14 @@ pub fn accepts_temperature(model: &str) -> bool {
 
 /// The model family `model` names, or `None` when the id hides it.
 ///
+/// Shared with the Claude price table (#13818).
 /// What: strips one routing prefix (`bedrock/`, `anthropic/`); reads the
 /// resource name out of a Bedrock `inference-profile` or `foundation-model`
 /// ARN (any other ARN is `None`); drops a `<region>.anthropic.` or
 /// `anthropic.` vendor head; then drops trailing `-YYYYMMDD` and `-v<N>[:<N>]`
 /// segments. `us.anthropic.claude-opus-5-5-20260901-v1:0` → `claude-opus-5-5`.
 /// Test: `only_the_claude_5_5_families_reject_temperature`.
-fn model_family(model: &str) -> Option<&str> {
+pub(crate) fn model_family(model: &str) -> Option<&str> {
     let model = ROUTING_PREFIXES
         .iter()
         .find_map(|prefix| model.strip_prefix(prefix))

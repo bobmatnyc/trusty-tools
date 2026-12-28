@@ -48,6 +48,8 @@ use std::sync::Arc;
 #[path = "approved_write.rs"]
 pub mod approved_write;
 // #13317: the Gmail draft and new Doc or folder tools; same reason.
+#[path = "gmail_archive.rs"]
+pub mod gmail_archive;
 #[path = "google_create.rs"]
 pub mod google_create;
 // #12797: the owner's read of a keyed handoff's state; same reason.
@@ -65,6 +67,7 @@ use self::google_create::{GMAIL_DRAFT_TOOL_NAME, register_google_creates};
 use self::handoff_status_tool::HandoffStatusTool;
 use super::about_me::{AboutMe, AboutTurn, is_read_class};
 use super::agenda_tool::register_agenda;
+use super::architect_messages;
 use super::archive_eligibility::facts_records::facts_for;
 use super::availability_tool::register_availability;
 use super::bound_account::forced_account;
@@ -524,6 +527,8 @@ pub(crate) fn build_registry_with(
         registry.register(Arc::new(ProposeHandoffTool::new(home.clone(), user_home)));
         // #12797: reads a keyed handoff's state; owner turns only, like the proposal.
         registry.register(Arc::new(HandoffStatusTool::new(home.clone())));
+        // #14492: only in a home that switched them on, on the owner's own ask.
+        architect_messages::register(&mut registry, home, turn.architect.as_ref());
     }
     // #12453: read-only trusty-websearch; adds Brave when a `brave` key resolves.
     // #12453 F2: unlisted in the class table, so `reads_only` cuts it.
@@ -562,7 +567,12 @@ pub(crate) fn build_registry_with(
         memory_write::register(&mut registry, home, own_for_writes, memory_tools);
     }
     // #13317: the other Google writes, only where the class table names them.
-    register_google_writes(&mut registry, home, &binding);
+    register_google_writes(
+        &mut registry,
+        home,
+        &binding,
+        AskOrigin::is_owner_channel(turn.origin),
+    );
     // #13321: every outside write runs by its `[write_classes]` row.
     if gate_writes {
         // #13772: provider-read facts where an account is bound, else Review.
@@ -602,6 +612,7 @@ pub(crate) fn build_registry_with(
 pub const DIGEST_CUT: &[&str] = &[
     SEND_EMAIL_TOOL_NAME,
     GMAIL_DRAFT_TOOL_NAME,
+    gmail_archive::NAME,
     PROPOSE_HANDOFF_TOOL_NAME,
 ];
 
@@ -641,6 +652,7 @@ fn register_google_writes(
     registry: &mut ToolRegistry,
     home: &AssistantHome,
     binding: &SharedBinding,
+    owner: bool,
 ) {
     if forced_account(&**binding, home.id().as_str(), GWORKSPACE_PROVIDER).is_err() {
         return;
@@ -648,6 +660,9 @@ fn register_google_writes(
     let Ok(classes) = WriteClasses::read(home) else {
         return;
     };
+    if owner && classes.explicitly_approved(gmail_archive::NAME) {
+        registry.register(Arc::new(gmail_archive::Archive::live(home)));
+    }
     register_google_creates(registry, home, &|name| classes.names_tool(name));
     if classes.names_tool(WORKSPACE_EDIT_TOOL_NAME) {
         register_workspace_edit_approved(registry, home);
@@ -695,6 +710,9 @@ pub(crate) fn scope_for(origin: Option<AskOrigin>) -> ToolScope {
         Some(AskOrigin::ChatOwner) => ToolScope::Full,
         // #12797: a finished handoff's turn carries the target's output.
         Some(AskOrigin::HandoffFinished) => ToolScope::ReadOnly,
+        // #12800: a check turn carries a stranger's text; in a thread it gets
+        // no registry at all (`super::check_turn`).
+        Some(AskOrigin::Check) => ToolScope::ReadOnly,
         Some(AskOrigin::Unknown) => ToolScope::ReadOnly,
     }
 }

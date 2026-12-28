@@ -37,7 +37,7 @@ const SURFACES: [ClientSurface; 8] = [
 ];
 
 /// Every origin a request can carry, none included.
-const ORIGINS: [Option<AskOrigin>; 8] = [
+const ORIGINS: [Option<AskOrigin>; 9] = [
     None,
     Some(AskOrigin::Cli),
     Some(AskOrigin::Mcp),
@@ -45,6 +45,7 @@ const ORIGINS: [Option<AskOrigin>; 8] = [
     Some(AskOrigin::Event),
     Some(AskOrigin::Chat),
     Some(AskOrigin::HandoffFinished),
+    Some(AskOrigin::Check),
     Some(AskOrigin::Unknown),
 ];
 
@@ -222,6 +223,7 @@ async fn origin_never_fills_the_client_surface_slot() {
             Some(AskOrigin::Chat) => "chat",
             Some(AskOrigin::ChatOwner) => "chat_owner",
             Some(AskOrigin::HandoffFinished) => "handoff_finished",
+            Some(AskOrigin::Check) => "check",
             Some(AskOrigin::Unknown) => "unknown",
         };
         assert_eq!(turn["origin"], expected, "{out}");

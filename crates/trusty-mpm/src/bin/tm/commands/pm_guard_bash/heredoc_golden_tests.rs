@@ -13,6 +13,9 @@
 //! #13057: 11 generated rows re-recorded. A `<<` inside a `"$( … )"` is now
 //! read as code, so the #9150 refusal of an ambiguous delimiter reaches it;
 //! each changed pm-guard verdict is a refusal, none an allow.
+//! #14108: the refusal of generated row 308 carries another reason. The rule
+//! that counts file changes now answers last, so the reason is the ambiguous
+//! delimiter and not the shell edit; the command is refused as before.
 //! Test: `heredoc_scan_matches_the_pre_9720_golden_table`,
 //! `an_open_quote_line_passes_only_after_every_operator_opened_a_body_8878`.
 

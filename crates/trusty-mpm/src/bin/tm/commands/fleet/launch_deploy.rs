@@ -43,6 +43,12 @@ pub(crate) const POLLER_SCRIPTS: &[&str] = &[
     "scripts/fleet_poll_watchdog.py",
     "scripts/fleet_poll_selfrefresh.py",
     "scripts/fleet_poll_deps.py",
+    // #14005: the daily ledger check and the modules it imports.
+    "scripts/il_check.py",
+    "scripts/dashboard_il.py",
+    "scripts/dashboard_docs.py",
+    "scripts/dashboard_fleet.py",
+    "scripts/dashboard_harness_base.py",
     "scripts/fleet_alert_dedupe.py",
     "scripts/input-state.py",
     "scripts/quiet-sessions.py",
@@ -64,6 +70,8 @@ pub(crate) const DASHBOARD_SCRIPTS: &[&str] = &[
     "scripts/dashboard_page.py",
     "scripts/dashboard_docs.py",
     "scripts/dashboard_il.py",
+    // #14005: dashboard_il.py imports it.
+    "scripts/il_check.py",
     "scripts/dashboard_media.py",
     "scripts/dashboard_viz.py",
     "scripts/dashboard_harness.py",

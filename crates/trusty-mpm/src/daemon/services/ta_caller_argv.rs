@@ -8,8 +8,8 @@
 //! the argv is written by whoever spawns the process. Nor does a passing
 //! argv show that `ta` wrote the request bytes: a connecting process can
 //! fork a child that keeps the socket fd, then exec `ta ask-daemon x` in
-//! its own pid. The proof's guarantee and the S1 channel binding it still
-//! needs are in the `ta_caller_proof` module doc. See #13316.
+//! its own pid. The proof's guarantee, and the accepted gap that no channel
+//! binding closes, are in the `ta_caller_proof` module doc. See #13316.
 //! What: [`ta_argv_ok`] over the kernel-read argv (macOS `KERN_PROCARGS2`,
 //! Linux `/proc/<pid>/cmdline`, both read by trusty-secrets'
 //! `OsProcessTable::argv`): exactly three arguments, `argv[1]` is

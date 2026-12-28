@@ -27,6 +27,7 @@ cat > "$contents/Info.plist" <<'PLIST'
 <key>CFBundleDisplayName</key><string>Trusty Native</string>
 <key>CFBundleName</key><string>Trusty Native</string>
 <key>CFBundlePackageType</key><string>APPL</string>
+<key>NSContactsUsageDescription</key><string>Sync contacts reads the names, email addresses, phone numbers, companies and job titles of one account into your assistant’s knowledge on this Mac. It runs only when you tap it.</string>
 <key>NSMicrophoneUsageDescription</key><string>Dictate messages and listen locally for Hey Trusty while wake-word standby is on.</string>
 <key>NSSpeechRecognitionUsageDescription</key><string>Transcribe your speech into an editable chat draft. Audio may be processed by Apple when on-device recognition is unavailable.</string>
 <key>CFBundleVersion</key><string>1</string>
@@ -43,7 +44,7 @@ NativeSession/build-icon.sh "$contents/Resources/TrustyRobot.icns"
 cp Artwork/TrustyAssistants.icns "$contents/Resources/"
 mkdir -p "$contents/Resources/Fonts"
 cp Sources/TrustyDesktop/Resources/Fonts/* "$contents/Resources/Fonts/"
-cp NativeSession/{gateway,marin_speech}.py "$contents/Resources/"
+cp NativeSession/{gateway,marin_speech,spoken_numbers,upstream_peer}.py "$contents/Resources/"
 cp .build/release/TrustyDesktop "$contents/MacOS/TrustyAssistants.next"
 mv "$contents/MacOS/TrustyAssistants.next" "$contents/MacOS/TrustyAssistants"
 codesign --force --sign "$signer" "$candidate"

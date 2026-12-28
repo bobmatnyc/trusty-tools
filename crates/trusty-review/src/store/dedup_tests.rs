@@ -50,6 +50,17 @@ fn temp_store() -> (DedupStore, tempfile::TempDir) {
     (store, dir)
 }
 
+/// Write `json` as the record for `key` through a separate redb handle.
+fn insert_raw(path: &Path, key: &str, json: &str) {
+    let db = Database::create(path).expect("second handle must be able to open the file");
+    let write = db.begin_write().unwrap();
+    {
+        let mut t = write.open_table(CLAIMS).unwrap();
+        t.insert(key, json).unwrap();
+    }
+    write.commit().unwrap();
+}
+
 #[test]
 fn open_creates_file() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -205,17 +216,9 @@ fn stale_in_progress_is_reclaimable() {
     let stale = ClaimRecord {
         state: ClaimState::InProgress,
         updated_at: now_secs().saturating_sub(DEDUP_STALE_SECS + 10),
+        unknown_posts: 0,
     };
-    let json = serde_json::to_string(&stale).unwrap();
-    {
-        let db = Database::create(&path).expect("second handle must be able to open the file");
-        let write = db.begin_write().unwrap();
-        {
-            let mut t = write.open_table(CLAIMS).unwrap();
-            t.insert(key.as_str(), json.as_str()).unwrap();
-        }
-        write.commit().unwrap();
-    }
+    insert_raw(&path, &key, &serde_json::to_string(&stale).unwrap());
 
     assert_eq!(
         store
@@ -224,6 +227,127 @@ fn stale_in_progress_is_reclaimable() {
         ClaimOutcome::Claimed,
         "a stale in-progress claim must be reclaimable"
     );
+}
+
+// ─── #14413: counting posted UNKNOWN results ─────────────────────────────────
+
+/// #14413: the claim can be taken again after each posted UNKNOWN below the
+/// limit and is completed at it. Each step opens the store afresh, as a
+/// restarted process does.
+#[test]
+fn posted_unknowns_complete_the_claim_at_the_limit_across_reopens() {
+    assert_eq!(MAX_UNKNOWN_POSTS, 3);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("dedup.redb");
+    let reopened = || DedupStore::open(&path).expect("open");
+    for post in 1..=MAX_UNKNOWN_POSTS {
+        let claim = reopened().claim_blocking("acme", "backend", 42, "sha");
+        assert_eq!(claim.unwrap(), ClaimOutcome::Claimed, "post {post}");
+        let count = reopened().record_unknown_post_blocking("acme", "backend", 42, "sha");
+        assert_eq!(count.unwrap(), post);
+    }
+    let claim = |sha| {
+        reopened()
+            .claim_blocking("acme", "backend", 42, sha)
+            .unwrap()
+    };
+    assert_eq!(claim("sha"), ClaimOutcome::Skipped);
+    assert_eq!(claim("next-sha"), ClaimOutcome::Claimed, "per commit");
+}
+
+/// #14413: a run that aborts between two posted UNKNOWNs releases its claim
+/// without resetting the count.
+#[test]
+fn an_aborted_run_keeps_the_unknown_post_count() {
+    let (store, _d) = temp_store();
+    let claim = || store.claim_blocking("acme", "backend", 42, "sha").unwrap();
+    let count = || store.record_unknown_post_blocking("acme", "backend", 42, "sha");
+    assert_eq!(claim(), ClaimOutcome::Claimed);
+    assert_eq!(count().unwrap(), 1);
+    assert_eq!(claim(), ClaimOutcome::Claimed);
+    store
+        .release_blocking("acme", "backend", 42, "sha")
+        .unwrap();
+    assert_eq!(claim(), ClaimOutcome::Claimed);
+    assert_eq!(count().unwrap(), 2);
+}
+
+/// #14413: a record written without the count loads, with a count of zero.
+#[test]
+fn an_old_format_claim_record_loads_with_a_zero_count() {
+    let (store, dir) = temp_store();
+    let path = dir.path().join("dedup.redb");
+    for (sha, state, updated_at, expected) in [
+        ("done", "completed", now_secs(), ClaimOutcome::Skipped),
+        (
+            "held",
+            "in_progress",
+            now_secs(),
+            ClaimOutcome::InProgressElsewhere,
+        ),
+        ("stale", "in_progress", 1, ClaimOutcome::Claimed),
+    ] {
+        let json = format!(r#"{{"state":"{state}","updated_at":{updated_at}}}"#);
+        insert_raw(&path, &DedupStore::key("acme", "backend", 42, sha), &json);
+        let claim = store.claim_blocking("acme", "backend", 42, sha);
+        assert_eq!(claim.unwrap(), expected, "{sha}");
+    }
+    let count = store.record_unknown_post_blocking("acme", "backend", 42, "stale");
+    assert_eq!(count.unwrap(), 1, "the old record counted zero");
+}
+
+/// #14413: a reader whose record has no count field, as in 0.44.2 and earlier,
+/// still reads a new record, and sees a released one as stale.
+#[test]
+fn a_reader_without_the_count_still_reads_a_new_record() {
+    #[derive(Deserialize)]
+    struct RecordWithoutCount {
+        state: ClaimState,
+        updated_at: u64,
+    }
+    let json = serde_json::to_string(&ClaimRecord::released(2)).unwrap();
+    let read: RecordWithoutCount = serde_json::from_str(&json).expect("the extra field is ignored");
+    assert_eq!(read.state, ClaimState::InProgress);
+    assert!(now_secs().saturating_sub(read.updated_at) > DEDUP_STALE_SECS);
+}
+
+/// #14413: of several runs racing for a released claim one wins, and the count
+/// it takes over is not lost.
+#[test]
+fn concurrent_claims_of_a_released_claim_have_one_winner() {
+    use std::sync::Barrier;
+
+    const THREADS: usize = 8;
+    let dir = lock_race_tempdir();
+    let path = dir.path().join("dedup.redb");
+    let store = DedupStore::open(&path).expect("open");
+    store.claim_blocking("acme", "backend", 42, "sha").unwrap();
+    let count = || store.record_unknown_post_blocking("acme", "backend", 42, "sha");
+    assert_eq!(count().unwrap(), 1);
+
+    let stores: Vec<DedupStore> = (0..THREADS)
+        .map(|_| DedupStore::open(&path).expect("open a handle before the race"))
+        .collect();
+    let barrier = Barrier::new(THREADS);
+    let outcomes: Vec<ClaimOutcome> = std::thread::scope(|scope| {
+        let racers: Vec<_> = stores
+            .iter()
+            .map(|racer| {
+                let barrier = &barrier;
+                scope.spawn(move || {
+                    barrier.wait();
+                    racer.claim_blocking("acme", "backend", 42, "sha")
+                })
+            })
+            .collect();
+        racers
+            .into_iter()
+            .map(|r| r.join().expect("no panic").expect("claim"))
+            .collect()
+    });
+    let won = |o: &&ClaimOutcome| **o == ClaimOutcome::Claimed;
+    assert_eq!(outcomes.iter().filter(won).count(), 1, "{outcomes:?}");
+    assert_eq!(count().unwrap(), 2);
 }
 
 // ─── #5064: exclusive-flock collision ────────────────────────────────────────

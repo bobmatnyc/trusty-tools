@@ -593,7 +593,9 @@ pub struct ManagedSessionSummary {
     /// the whole sentence, including how to clear it.
     /// What: `Some(<reason>)` when the daemon reports one — mirroring
     /// `daemon::managed_routes::SessionSummary::auto_resume_parked`, whose value
-    /// comes from `SessionRecord::auto_resume_park_reason`. `#[serde(default)]`
+    /// comes from `SessionRecord::auto_resume_park_reason`, or from
+    /// `ended_in_error_reason` for a `tcode` run that ended in error (#13833).
+    /// `#[serde(default)]`
     /// keeps an older daemon that omits the field deserializable; it reads as
     /// "not parked", which is what such a daemon means.
     /// Test: `format_state_column_appends_resume_parked_marker` in
@@ -612,6 +614,10 @@ pub struct ManagedSessionSummary {
     /// Test: `managed_summary_deserializes_with_and_without_parent`.
     #[serde(default)]
     pub parent_session_id: Option<String>,
+    /// #14185: why the session's search index is not refreshed yet. `None` when
+    /// it is, and from an older daemon.
+    #[serde(default)]
+    pub search_index_warning: Option<String>,
 }
 
 /// Wrapper for `GET /api/v1/sessions/managed` (the list endpoint).
@@ -812,6 +818,10 @@ pub struct ManagedSpawnResponse {
     /// Runtime backend hosting the session (`"claude-code"` | `"tcode"` | `"tcode-micro"`).
     #[serde(default)]
     pub runtime: String,
+    /// #14185: why the session's search index is not refreshed yet. `None` when
+    /// it is, and from an older daemon.
+    #[serde(default)]
+    pub search_index_warning: Option<String>,
 }
 
 /// Request body for `POST /api/v1/sessions/managed/adopt` (#1433).

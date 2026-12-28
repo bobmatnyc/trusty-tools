@@ -93,6 +93,35 @@ class ForwardTests(test_access_log.GatewayCase):
         self.post("/api/assistants/izzie/chat/turn", {"X-TA-Bedrock-Round": "1"})
         self.assertNotIn("X-TA-Bedrock-Round", Recording.seen[0][1])
 
+    def test_a_question_is_answered_or_dismissed_by_a_paired_signed_post(self) -> None:
+        # See #14331: the same checks as the other thread posts.
+        turn = "/api/assistants/izzie/threads/thr_0123456789abcdef/turns/turn_0123456789abcdef/request/"
+        body = b'{"id": "pick", "values": {"slot": "pm"}}'
+        handle = self.pair()
+        for path in (turn + "answer", turn + "dismiss"):
+            Recording.seen = []
+            self.assertEqual(self.call("POST", path, body, {})[0], 401, "no session")
+            self.assertEqual(self.call("POST", path, body, {"X-TA-Session": handle})[0], 401, "not signed")
+            self.assertEqual(self.signed("0" * 64, "POST", path, body)[0], 401, "no such session")
+            self.assertEqual(self.signed(handle, "GET", path, b"")[0], 404)
+            self.assertEqual(Recording.seen, [])
+            self.assertEqual(self.signed(handle, "POST", path, body)[0], 200)
+            self.assertEqual([(seen[0], seen[2]) for seen in Recording.seen], [(path, body)])
+
+    def test_paths_near_a_questions_answer_stay_refused(self) -> None:
+        turn = "/api/assistants/izzie/threads/thr_0123456789abcdef/turns/turn_0123456789abcdef/request/"
+        near = [turn + "answer/x", turn + "answer?x=1", turn + "reopen", turn, turn + "%61nswer", turn + "../name",
+                turn.replace("turn_0123456789abcdef", "") + "answer", turn.replace("turn_0123456789abcdef", "..") + "answer",
+                turn.replace("thr_0123456789abcdef", "") + "answer", turn.replace("thr_0123456789abcdef", "..") + "answer",
+                turn.replace("/request/", "%2Frequest%2F") + "answer", turn.replace("cdef/request", "cde/request") + "answer",
+                turn.replace("cdef/request", "CDEF/request") + "answer", turn.replace("izzie", "a%2Fb") + "answer",
+                turn.replace("/api/assistants/izzie", "/api") + "answer"]
+        handle = self.pair()
+        for path in near:
+            with self.subTest(path=path):
+                self.assertEqual(self.signed(handle, "POST", path, b"{}")[0], 404)
+        self.assertEqual(Recording.seen, [])
+
 
 if __name__ == "__main__":
     unittest.main()

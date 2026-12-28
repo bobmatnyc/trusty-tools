@@ -377,17 +377,18 @@ async fn import_one(socket: &Path, opts: &ImportOptions, path: &Path) -> FileRes
 
 /// Replace one drifted drawer, or report why the palace was left as it is.
 ///
-/// Why (#5044): the refresh path has three outcomes and they are not
-/// interchangeable — replaced, aborted with the stale drawer intact, and the
-/// window where the old drawer is gone and the new one was never written. Only
-/// the first may report success, and the third has to be loud enough that
-/// nobody deletes the source file after reading the report.
+/// Why (#5044): the refresh path's outcomes are not interchangeable —
+/// replaced, aborted with the stale drawer intact, forget outcome unknown
+/// (#14315), and the window where the old drawer is gone and the new one is not
+/// confirmed. Only the first may report success, and the last two have to be
+/// loud enough that nobody deletes the source file after reading the report.
 /// What: dry-runs report [`ImportStatus::WouldRefresh`] and touch nothing.
 /// Otherwise [`refresh::refresh_drawer`] does the forget-then-remember and
-/// either arm of [`refresh::RefreshError`] becomes a failed row carrying that
+/// any arm of [`refresh::RefreshError`] becomes a failed row carrying that
 /// error's own wording.
 /// Test: `refresh_replaces_a_drifted_drawer`,
 /// `refresh_aborts_with_the_stale_drawer_intact`,
+/// `refresh_reports_a_lost_forget_reply_as_unknown`,
 /// `refresh_reports_the_lost_replacement_loudly`.
 async fn refresh_one(
     socket: &Path,

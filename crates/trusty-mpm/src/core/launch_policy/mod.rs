@@ -58,6 +58,15 @@ pub struct OwnerInputs<'a> {
 pub enum Outcome {
     /// The cwd belongs to no owner.
     NoOwner,
+    /// #14431: git could not read the repository the cwd is in, so its owner is
+    /// not known. This is never [`Outcome::NoOwner`].
+    Unresolved {
+        /// Why git gave no answer.
+        reason: String,
+        /// Why a policy could be missed: a launch refuses. `None` when no owner
+        /// file exists: a launch goes ahead with a notice.
+        at_risk: Option<String>,
+    },
     /// The owner has no file: the layer is off. `retained` is a last-good
     /// record still on disk, reported but never used.
     NoFile {
@@ -103,7 +112,10 @@ impl OwnerResolution {
         match &self.outcome {
             Outcome::Loaded(chain) => Some(&chain.policy),
             Outcome::Fallback { last_good, .. } => Some(&last_good.policy),
-            Outcome::NoOwner | Outcome::NoFile { .. } | Outcome::Skipped { .. } => None,
+            Outcome::NoOwner
+            | Outcome::Unresolved { .. }
+            | Outcome::NoFile { .. }
+            | Outcome::Skipped { .. } => None,
         }
     }
 }
@@ -111,17 +123,24 @@ impl OwnerResolution {
 /// Resolve the owner layer for `inputs.cwd`. Read-only.
 ///
 /// Why: see the module doc.
-/// What: no owner → [`Outcome::NoOwner`]; absent file → [`Outcome::NoFile`];
+/// What: no owner → [`Outcome::NoOwner`]; an owner git could not tell →
+/// [`Outcome::Unresolved`]; absent file → [`Outcome::NoFile`];
 /// good chain → [`Outcome::Loaded`]; bad chain → [`Outcome::Fallback`] when a
 /// readable last-good exists, else [`Outcome::Skipped`]. Never fails.
 /// Test: every test in `mod_tests.rs`.
 pub fn resolve(inputs: &OwnerInputs<'_>) -> OwnerResolution {
-    let Some(owner) = owner::owner_for(inputs.cwd, inputs.repos_root) else {
-        return OwnerResolution {
-            owner: None,
-            file: None,
-            outcome: Outcome::NoOwner,
-        };
+    let ownerless = |outcome| OwnerResolution {
+        owner: None,
+        file: None,
+        outcome,
+    };
+    let owner = match owner::owner_for(inputs.cwd, inputs.repos_root) {
+        Ok(Some(owner)) => owner,
+        Ok(None) => return ownerless(Outcome::NoOwner),
+        Err(reason) => {
+            let at_risk = owner::policy_at_risk(inputs.repos_root);
+            return ownerless(Outcome::Unresolved { reason, at_risk });
+        }
     };
     let file = owner_file_path(inputs.repos_root, &owner);
     let outcome = match resolve_chain(inputs.repos_root, &owner) {
@@ -190,7 +209,10 @@ pub fn resolve_and_record(inputs: &OwnerInputs<'_>) -> OwnerResolution {
                 *retire_error = Some(error.to_string());
             }
         },
-        Outcome::NoOwner | Outcome::Fallback { .. } | Outcome::Skipped { .. } => {}
+        Outcome::NoOwner
+        | Outcome::Unresolved { .. }
+        | Outcome::Fallback { .. }
+        | Outcome::Skipped { .. } => {}
     }
     resolution
 }

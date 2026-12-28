@@ -428,6 +428,18 @@ impl ManagedTmuxDriver for RealTmuxDriver {
         crate::core::process::find_claude_pid_in_tmux(name, 1, std::time::Duration::ZERO).is_some()
     }
 
+    /// #13833: a process named `harness` in the pane's tree, on this server.
+    fn harness_ready(&self, name: &str, harness: &str) -> bool {
+        let pid = self
+            .driver
+            .pane_id(name)
+            .and_then(|pane| self.driver.pane_pid(&pane).ok());
+        pid.is_some_and(|pid| {
+            crate::core::process::harness_under_pane(pid, harness)
+                == crate::core::process::PaneClaude::Present
+        })
+    }
+
     /// #8942: the tri-state probe, pane process included.
     fn pane_claude(&self, name: &str) -> crate::core::process::PaneClaude {
         if self.driver.server().is_some() {

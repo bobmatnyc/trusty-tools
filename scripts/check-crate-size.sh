@@ -70,6 +70,17 @@ fail() { echo "[FAIL] crate-size: $*" >&2; exit 1; }
 if [ -z "$CRATE_FILE" ]; then
   # shellcheck source=lib/cargo_target_dir.sh
   . "${SCRIPT_DIR}/lib/cargo_target_dir.sh"
+  # shellcheck source=lib/crate_lookup.sh
+  . "${SCRIPT_DIR}/lib/crate_lookup.sh"
+  # #14506: a crate outside the root workspace is packaged from its own
+  # directory. A name the lookup does not know stays at the root, where cargo
+  # refuses it.
+  lookup_rc=0
+  found="$(crate_lookup "$REPO_ROOT" "$PKG")" || lookup_rc=$?
+  [ "$lookup_rc" -le 1 ] || fail "the directory of ${PKG} is undecided; the archive size is unknown."
+  if [ "$lookup_rc" -eq 0 ] && crate_is_standalone "${found%% *}"; then
+    REPO_ROOT="${REPO_ROOT}/${found%% *}"
+  fi
   # Ask cargo where it writes, before and after packaging: a stale archive in
   # the pre-package directory is removed, and the post-package answer is the
   # one measured, so a lease that moves cargo between the two calls is caught.

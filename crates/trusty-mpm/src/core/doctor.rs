@@ -95,9 +95,19 @@ pub struct DoctorCheck {
     pub status: CheckStatus,
     /// Human-readable description of what the probe found.
     pub message: String,
+    /// #10973: the message's figures as JSON, for `tm doctor --json` and the
+    /// doctor route; omitted when a check has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<serde_json::Value>,
 }
 
 impl DoctorCheck {
+    /// This check with its machine-readable figures (#10973).
+    pub fn with_data(mut self, data: serde_json::Value) -> Self {
+        self.data = Some(data);
+        self
+    }
+
     /// Build a check from its three fields.
     ///
     /// Why: the daemon's probes construct many checks; a constructor keeps each
@@ -110,6 +120,7 @@ impl DoctorCheck {
             name: name.into(),
             status,
             message: message.into(),
+            data: None,
         }
     }
 }

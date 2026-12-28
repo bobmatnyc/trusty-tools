@@ -8,7 +8,7 @@
 //! `index_single_file` calls (or indexes a single file directly).
 //! Test: `a_single_file_is_sent_as_file_put`.
 
-use crate::commands::daemon_rpc::call;
+use crate::commands::daemon_rpc::rpc_error;
 use anyhow::Result;
 use colored::Colorize;
 use trusty_search::service::daemon_client::DaemonClient;
@@ -18,14 +18,16 @@ use trusty_search::service::rpc::writes::METHOD_INDEX_FILE_PUT;
 ///
 /// Why: factored out of `main.rs` so `add_path` and other callers can reuse
 /// the single-file indexing path without duplicating the call.
-/// What: reads the file from disk, sends its content to the daemon, and
-/// returns an error when the daemon refuses or cannot be reached.
-/// Test: `a_single_file_is_sent_as_file_put`.
+/// What: reads the file from disk and sends its content to the daemon. `false`
+/// when the index config excludes the file (#14185); an error when the daemon
+/// refuses it for another reason or cannot be reached.
+/// Test: `a_single_file_is_sent_as_file_put`,
+/// `add_on_a_directory_skips_an_excluded_file_14185`.
 pub async fn index_single_file(
     client: &DaemonClient,
     index_id: &str,
     file: &std::path::Path,
-) -> Result<()> {
+) -> Result<bool> {
     let content = tokio::fs::read_to_string(file)
         .await
         .map_err(|e| anyhow::anyhow!("read {}: {e}", file.display()))?;
@@ -33,8 +35,17 @@ pub async fn index_single_file(
         "index_id": index_id,
         "body": { "path": file.display().to_string(), "content": content },
     });
-    call(client, METHOD_INDEX_FILE_PUT, params).await?;
-    Ok(())
+    match client.call(METHOD_INDEX_FILE_PUT, params).await {
+        Ok(_) => Ok(true),
+        Err(e)
+            if e.message()
+                .unwrap_or_default()
+                .starts_with("index_file_excluded") =>
+        {
+            Ok(false)
+        }
+        Err(e) => Err(rpc_error(e)),
+    }
 }
 
 /// Handle `trusty-search add <path>`: a single file goes to `index-file`;
@@ -45,11 +56,21 @@ pub async fn index_single_file(
 /// `index_single_file` calls rather than a full reindex pipeline.
 /// What: calls `index_single_file` for a file path; walks + indexes every
 /// source file under a directory path. The caller has already started the
-/// daemon; this resolves its socket.
-/// Test: covered indirectly by the `add` command integration tests.
+/// daemon; this resolves its socket. #14185: a directory with any refused file
+/// is an `Err`, after every file was tried; a file the index config excludes is
+/// skipped, not refused.
+/// Test: `add_on_a_directory_fails_when_a_file_is_refused_14185`,
+/// `add_on_a_directory_skips_an_excluded_file_14185`.
 pub async fn add_path(index_id: &str, path: &std::path::Path) -> Result<()> {
-    let client = DaemonClient::resolve()?;
+    add_path_on(&DaemonClient::resolve()?, index_id, path).await
+}
 
+/// [`add_path`] against an explicit client.
+pub(super) async fn add_path_on(
+    client: &DaemonClient,
+    index_id: &str,
+    path: &std::path::Path,
+) -> Result<()> {
     if path.is_dir() {
         let walk = crate::service::walker::walk_source_files(path);
         println!(
@@ -60,25 +81,32 @@ pub async fn add_path(index_id: &str, path: &std::path::Path) -> Result<()> {
             path.display()
         );
         let mut ok = 0usize;
+        let mut skipped = 0usize;
         let mut err = 0usize;
         for f in &walk.files {
-            match index_single_file(&client, index_id, f).await {
-                Ok(()) => ok += 1,
+            match index_single_file(client, index_id, f).await {
+                Ok(true) => ok += 1,
+                Ok(false) => skipped += 1,
                 Err(e) => {
                     eprintln!("  {} {}: {e}", "\u{26a0}".yellow(), f.display());
                     err += 1;
                 }
             }
         }
+        // #14185: a refused file is a failed command, not a count in a success line.
+        anyhow::ensure!(
+            err == 0,
+            "{err} of {} files were not indexed; see the errors above",
+            walk.files.len()
+        );
         println!(
-            "{} indexed {} files ({} errors)",
-            "\u{2713}".green(),
-            ok,
-            err
+            "{} indexed {ok} files, skipped {skipped} the index excludes",
+            "\u{2713}".green()
         );
         Ok(())
     } else {
-        index_single_file(&client, index_id, path).await?;
+        let indexed = index_single_file(client, index_id, path).await?;
+        anyhow::ensure!(indexed, "the index config excludes {}", path.display());
         println!("{} [{}] {}", "\u{2192}".cyan(), index_id, path.display());
         Ok(())
     }

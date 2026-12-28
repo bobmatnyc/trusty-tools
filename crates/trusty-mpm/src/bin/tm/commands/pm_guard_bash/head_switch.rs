@@ -59,7 +59,7 @@ use std::path::Path;
 use crate::commands::pm_guard_bash::io_islands::{has_uncommitted_changes, main_checkout_root};
 
 use super::main_checkout::git_verb_targets_with_tail;
-use super::{PathEnv, shell_groups, unresolved_target};
+use super::{PathEnv, body_reading, shell_groups, unresolved_target};
 use crate::commands::pm_guard_write_boundary::write_lands_in_a_scratchpad_clone;
 
 /// Deny an agent's HEAD-switching git command in a dirty main checkout.
@@ -80,12 +80,18 @@ pub(crate) fn evaluate_main_checkout_head_switch(
     if !caller_is_subagent {
         return None;
     }
-    evaluate_head_switch_in(
-        command,
-        cwd,
-        &PathEnv::from_process(),
-        has_uncommitted_changes,
-    )
+    let judge = || {
+        evaluate_head_switch_in(
+            command,
+            cwd,
+            &PathEnv::from_process(),
+            has_uncommitted_changes,
+        )
+    };
+    // #14108: refused as 2.0.0 reads it, or with its bodies read.
+    judge()
+        .or_else(|| body_reading::in_bodies(command, judge))
+        .or_else(|| body_reading::in_operands(command, judge))
 }
 
 /// The policy, with the environment and the dirty-tree probe injected.

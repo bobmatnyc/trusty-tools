@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 
 use super::conflicts::{Source, day_bounds};
 use super::gw_backend::BackendError;
-use crate::plan::{PlanFold, PlanState, next_run};
+use crate::plan::{Plan, PlanFold, PlanState, next_run};
 use crate::tasks::{Principal, TaskFold, TaskStatus};
 
 /// Most plan runs one plan contributes to one window.
@@ -274,7 +274,9 @@ fn parse_due(due: &str) -> Option<When> {
 pub fn plan_items(fold: &PlanFold, window: &Window) -> SourceRead {
     let mut partial = None;
     let mut items = Vec::new();
-    for plan in fold.live().filter(|p| p.state == PlanState::Active) {
+    // #12800: a check that runs every 15 minutes is no agenda entry.
+    let shown = |p: &&Plan| p.state == PlanState::Active && p.check.is_none();
+    for plan in fold.live().filter(shown) {
         let Some(stored) = plan.next_run else {
             continue;
         };

@@ -278,6 +278,51 @@ assert_eq "trusty-common-lanes runs the lanes script" "1" \
 # shellcheck disable=SC2016  # a literal `${{ }}` expression, matched as text
 assert_eq "trusty-common-lanes steps read the plan's trusty_common" "1" \
   "$(printf '%s\n' "$lanes_job" | grep -c 'SELECTED: \${{ needs\.affected-plan\.outputs\.trusty_common }}')"
+# #14240: a held plan (an unclassified path) starts no test leg and turns
+# `CI gate` red. The two decisions run here as ci.yml spells them.
+# run_block <job key> <step name> — the `run: |` text of one step.
+run_block() {
+  awk -v job="  $1:" -v name="      - name: $2" '
+    $0 == job { in_job = 1; next }
+    in_job && /^  [^ #]/ { exit }
+    in_job && $0 == name { step = 1; next }
+    step && /^      - / { exit }
+    step && /^        run: \|/ { run = 1; next }
+    run { print substr($0, 11) }' "$ci"
+}
+# lanes_decide <plan result> <trusty_common> — exit code and the `run` output.
+lanes_decide() {
+  local out rc
+  out="$(mktemp)"
+  PLAN_RESULT="$1" SELECTED="$2" GITHUB_OUTPUT="$out" \
+    bash -e -c "$(run_block trusty-common-lanes 'Decide whether trusty-common is affected')" >/dev/null 2>&1
+  rc=$?
+  echo "exit ${rc} $(cat "$out")"
+  rm -f "$out"
+}
+assert_eq "lanes: plan ok, not selected"           "exit 0 run=false" "$(lanes_decide success false)"
+assert_eq "lanes: plan ok, selected"               "exit 0 run=true"  "$(lanes_decide success true)"
+assert_eq "lanes: plan failed with no answer"      "exit 0 run=true"  "$(lanes_decide failure '')"
+assert_eq "lanes: plan failed after its answer"    "exit 0 run=true"  "$(lanes_decide failure false)"
+assert_eq "lanes: plan held -> red, nothing runs"  "exit 1 "          "$(lanes_decide failure held)"
+rollup() {
+  PLAN_RESULT="$1" PLAN_COUNT="$2" PLAN_REASON="$3" LEGS_RESULT="$4" \
+    bash -e -c "$(run_block affected 'Require the plan and every leg to have succeeded')" 2>&1
+}
+assert_eq "roll-up: plan held -> red, names the reason" "1 1" \
+  "$(out="$(rollup failure '' 'held: 1 unclassified path' skipped)"; echo "$? $(printf '%s\n' "$out" | grep -c 'held: 1 unclassified path')")"
+assert_eq "roll-up: plan of zero crates -> green" "0" "$(rollup success 0 none skipped >/dev/null; echo $?)"
+# shellcheck disable=SC2016  # a literal `${{ }}` expression, matched as text
+assert_eq "the legs start only after a green plan" "1" \
+  "$(grep -c "^    if: \${{ !cancelled() && needs\.affected-plan\.result == 'success' && needs\.affected-plan\.outputs\.count != '0' }}$" "$ci")"
+assert_eq "a held plan: CI gate is red" "1" "$(verdict affected=failure trusty-common-lanes=failure)"
+assert_eq "a held plan on a docs-only PR: CI gate is red" "1" \
+  "$(verdict affected=failure trusty-common-lanes=failure out:docs_only=true)"
+assert_eq "a red roll-up alone: CI gate is red" "1" "$(verdict_on pull_request affected=failure)"
+# The hold must be read before the selftests: their guard fails on the same
+# path, and a plan step skipped by it would answer nothing.
+assert_eq "the plan step runs before the crate-selection selftests" "Select affected crates" \
+  "$(sed -n '/^  affected-plan:$/,/^  affected-test:$/p' "$ci" | grep -oE '(Select affected crates|Crate-selection selftests)$' | head -n 1)"
 assert_eq "no single cargo test -p trusty-common step remains" "0" \
   "$(grep -vE '^[[:space:]]*#' "$ci" | grep -c 'cargo test -p trusty-common')"
 assert_eq "changelog-fragment row allows no skip" "1" \

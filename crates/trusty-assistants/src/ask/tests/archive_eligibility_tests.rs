@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use crate::ask::archive_eligibility::{
     Basis, Decision, MAIL_LABEL_TOOLS, MessageFacts, MessageFactsSource, NoCodeFacts, Preview,
-    Signal, archive_eligibility, is_archive_or_label, screen_proposal,
+    Signal, Transaction, archive_eligibility, is_archive_or_label, screen_proposal,
 };
 use crate::ask::tools::approved_write::is_gated_write;
 
@@ -20,6 +20,7 @@ fn promo() -> MessageFacts {
         important: Signal::No,
         preview: Preview::Complete,
         basis: vec![Basis::SenderHistory, Basis::MailHeaders],
+        transaction: Transaction::NotMentioned,
     }
 }
 

@@ -20,7 +20,10 @@
 #                   --mock-llm mode exit 1; an unknown argument 2
 #     list          GET /api/console/assistants names the seeded instance only:
 #                   not OKG, bob-kb or README.md (AC1)
-#     history       the two seeded turns, oldest first
+#     history       the two seeded turns, oldest first; 403 without the page's
+#                   read header (#14320)
+#     memory        503 with kind unavailable and no list, as no memory daemon
+#                   runs; 403 without the page's read header (#14068)
 #     ask           a same-origin POST answers the echo model's text (AC2)
 #     history-after the asked turn is the newest in the history (AC2)
 #     unknown-id    turns and ask for an unlisted id are 404 naming `sandbox`
@@ -189,22 +192,35 @@ S="$(req list GET /api/console/assistants)"
 expect_eq "list status" "$S" 200
 expect_eq "list names the seeded instance only (AC1)" "$(json "$TMP_ROOT/list.json" '[i["id"] for i in j["instances"]]')" "['sandbox']"
 
-S="$(req turns0 GET '/api/console/assistants/sandbox/turns?limit=20')"
+S="$(req turns0 GET '/api/console/assistants/sandbox/turns?limit=20' -H 'X-TA-Console-Read: 1')"
 expect_eq "history status" "$S" 200
 expect_eq "history oldest first" "$(json "$TMP_ROOT/turns0.json" '[t["question"] for t in j["turns"]]')" \
   "['seeded question one', 'seeded question two']"
+
+S="$(req turns-bare GET '/api/console/assistants/sandbox/turns')"
+expect_eq "history needs the read header or an Origin (#14320)" "$S" 403
+
+# #14068: the sandbox runs no trusty-memory, so the owner's read is a 503,
+# never an empty list; without the header it is a 403.
+for path in memory memory/7b0c1f2e-0000-4000-8000-000000000001; do
+  S="$(req memory GET "/api/console/assistants/sandbox/$path" -H 'X-TA-Console-Read: 1')"
+  expect_eq "$path without a memory daemon (#14068)" \
+    "$S:$(json "$TMP_ROOT/memory.json" '(j["kind"], "drawers" in j)')" "503:('unavailable', False)"
+  S="$(req memory-bare GET "/api/console/assistants/sandbox/$path")"
+  expect_eq "$path needs the read header or an Origin (#14068)" "$S" 403
+done
 
 S="$(req ask POST /api/console/assistants/sandbox/ask -H "Origin: $ORIGIN" -H 'Content-Type: application/json' \
   --data '{"question":"selftest question 11749"}')"
 expect_eq "ask status (AC2)" "$S" 200
 expect_eq "ask answer is the stub's (AC2)" "$(json "$TMP_ROOT/ask.json" 'j["answer"]')" "$ECHO_ANSWER"
 
-S="$(req turns1 GET '/api/console/assistants/sandbox/turns?limit=20')"
+S="$(req turns1 GET '/api/console/assistants/sandbox/turns?limit=20' -H 'X-TA-Console-Read: 1')"
 expect_eq "history-after status" "$S" 200
 expect_eq "history-after shows the ask (AC2)" "$(json "$TMP_ROOT/turns1.json" '(j["total"], j["turns"][-1]["question"], j["turns"][-1]["answer"])')" \
   "(3, 'selftest question 11749', '$ECHO_ANSWER')"
 
-S="$(req unknown GET '/api/console/assistants/nobody/turns')"
+S="$(req unknown GET '/api/console/assistants/nobody/turns' -H 'X-TA-Console-Read: 1')"
 expect_eq "unknown-id turns 404 (AC3)" "$S:$(json "$TMP_ROOT/unknown.json" 'j["available"]')" "404:['sandbox']"
 S="$(req unknown-ask POST /api/console/assistants/nobody/ask -H "Origin: $ORIGIN" -H 'Content-Type: application/json' \
   --data '{"question":"q"}')"

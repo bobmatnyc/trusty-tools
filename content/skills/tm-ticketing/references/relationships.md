@@ -60,7 +60,8 @@ A tracker is titled `[EPIC <epic#>] <outcome>` and each phase
 `[EPIC_<epic#> PHASE_<n>] <what>`, where `<epic#>` is the tracker's own number
 — file the tracker, read the number back, edit it into the title. Phases are
 native sub-issues (`--parent <epic#>`), each with a type label from the
-six-value set and the parent's milestone. The tracker body carries three marker
+six-value set and the parent's milestone (a `bug` phase never inherits a
+feature milestone). The tracker body carries three marker
 blocks — `phases` (regenerated wholesale from child state, never hand-patched),
 `deferred` (scope removed from the plan) and `followups` (findings surfaced
 during execution). The gate test, the four rules, the templates and the manual

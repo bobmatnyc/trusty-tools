@@ -11574,6 +11574,7 @@ dependencies = [
  "chrono-tz",
  "clap",
  "dirs 5.0.1",
+ "encoding_rs",
  "fastembed",
  "flate2",
  "fs4 1.1.0",
@@ -11613,6 +11614,7 @@ dependencies = [
  "trusty-okf",
  "trusty-search",
  "trusty-websearch",
+ "unicode-normalization",
  "unicode-width",
  "usearch",
  "uuid",
@@ -11643,6 +11645,7 @@ dependencies = [
  "trusty-common",
  "trusty-daemon-common",
  "trusty-mcp",
+ "trusty-secrets",
  "unicode-normalization",
 ]
 
@@ -11749,7 +11752,7 @@ dependencies = [
 
 [[package]]
 name = "trusty-common"
-version = "0.71.3"
+version = "0.71.6"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -12061,8 +12064,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "trusty-markdown"
+version = "0.6.0"
+dependencies = [
+ "clap",
+ "csv",
+ "csv-core",
+ "encoding_rs",
+ "libc",
+ "serde_json",
+ "tempfile",
+ "thiserror 1.0.69",
+ "tokio",
+ "trusty-mcp",
+ "trusty-summarizer",
+]
+
+[[package]]
 name = "trusty-mcp"
-version = "0.2.5"
+version = "0.2.7"
 dependencies = [
  "anyhow",
  "dirs 5.0.1",
@@ -12193,6 +12213,7 @@ dependencies = [
  "trusty-memory",
  "trusty-progress",
  "trusty-secrets",
+ "unicode-normalization",
  "unicode-width",
  "utoipa",
  "utoipa-swagger-ui",
@@ -12250,7 +12271,7 @@ dependencies = [
 
 [[package]]
 name = "trusty-review"
-version = "0.44.1"
+version = "0.44.2"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -12288,7 +12309,7 @@ dependencies = [
 
 [[package]]
 name = "trusty-search"
-version = "1.2.3"
+version = "1.2.4"
 dependencies = [
  "anyhow",
  "arc-swap",
@@ -12383,7 +12404,7 @@ dependencies = [
 
 [[package]]
 name = "trusty-secrets"
-version = "0.9.4"
+version = "0.9.5"
 dependencies = [
  "core-foundation 0.10.1",
  "dirs 5.0.1",
@@ -12422,7 +12443,7 @@ dependencies = [
 
 [[package]]
 name = "trusty-summarizer"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "clap",
  "fastembed",

@@ -107,6 +107,18 @@ impl RouteOutcome {
         self
     }
 
+    /// Add `search_index_warning` to a JSON body when there is a `warning`
+    /// (#14185). An older client ignores the field.
+    /// Test: `a_reactivate_answers_why_the_index_is_not_refreshed_14185`.
+    pub fn with_index_warning(mut self, warning: Option<String>) -> Self {
+        if let (RouteBody::Json(serde_json::Value::Object(body)), Some(warning)) =
+            (&mut self.body, warning)
+        {
+            body.insert("search_index_warning".into(), warning.into());
+        }
+        self
+    }
+
     /// True when the status is 2xx.
     pub fn is_success(&self) -> bool {
         (200..300).contains(&self.status)

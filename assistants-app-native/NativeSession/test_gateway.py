@@ -21,7 +21,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from http.server import ThreadingHTTPServer
 
 import gateway
-from gateway import (SIGN_IN_CAP, Gateway, administer_device, hold, local_console_port, sign_in_clocks,
+from gateway import (CONTACTS_LIMIT, SIGN_IN_CAP, Gateway, administer_device, hold, local_console_port, sign_in_clocks,
                      within_cap, workspace_target)
 
 Client = http.client.HTTPConnection
@@ -42,6 +42,9 @@ class SessionRequests(unittest.TestCase):
         stub = patch("gateway.http.client.HTTPConnection")
         self.upstream = stub.start()
         self.addCleanup(stub.stop)
+        peer = patch("upstream_peer.trusted", return_value=True)  # #14093: test_upstream_peer uses the real check
+        peer.start()
+        self.addCleanup(peer.stop)
         reply = self.upstream.return_value.getresponse.return_value
         reply.status = 200
         reply.getheader.return_value = "application/json"
@@ -188,7 +191,7 @@ class SessionRequests(unittest.TestCase):
                     sent = self.upstream.return_value.request.call_args
                     self.assertEqual(sent.args, (method, path))
                     self.assertEqual(sent.kwargs["body"], payload or None)
-                    self.assertEqual(sent.kwargs["headers"].get("Origin"), headers.get("Origin"))
+                    self.assertEqual(sent.kwargs["headers"].get("Origin"), "http://127.0.0.1:12345")
 
     def test_remote_grant_cannot_read_config_and_owner_writes_require_origin(self):
         path = "/api/console/assistants/settings/profile"
@@ -205,6 +208,55 @@ class SessionRequests(unittest.TestCase):
             self.assertEqual(self.request("PATCH", "/api/secrets/set", {}, payload), 404)
             self.assertEqual(self.request("POST", path, {}, payload), 404)
             self.upstream.assert_not_called()
+
+    def test_contacts_reach_only_the_local_console_from_the_owner_on_this_mac(self):
+        """#14462: a paired phone's grant, an unsigned call, another origin and other paths are refused."""
+        base = "/api/console/assistants/settings/contacts/"
+        body = b'{"contacts":[]}' + b" " * (CONTACTS_LIMIT - 15)
+        origin = "http://127.0.0.1:12345"
+
+        def call(path, content=body, method="POST", **more):
+            headers = dict(self.headers(method, path, content), **{"Origin": origin, **more})
+            return self.request(method, path, {k: v for k, v in headers.items() if v}, content)
+
+        with patch("gateway.local_console_port", return_value=12345):
+            for verb in ("state", "preview", "apply", "undo"):
+                self.assertEqual(call(base + verb, b"{}"), 404, "not the owner's own session")
+            self.server.owner_admin = True
+            self.assertEqual(self.request("POST", base + "preview", {"Origin": origin}, b"{}"), 401)
+            for other in (None, "https://example.test", "http://127.0.0.1:12346"):
+                self.assertEqual(call(base + "apply", b"{}", Origin=other), 403)
+            for tail in ("", "preview/", "delete", "apply/x", "../projects"):
+                self.assertEqual(call(base + tail, b"{}"), 404, tail)
+            for method in ("GET", "PUT", "PATCH"):
+                self.assertEqual(call(base + "preview", b"", method), 404, method)
+            self.upstream.assert_not_called()
+            for verb in ("state", "preview", "apply", "undo"):
+                self.upstream.return_value.getresponse.return_value.read1.side_effect = [b"{}", b""]
+                self.assertEqual(call(base + verb), 200, "8 MiB")
+                sent = self.upstream.return_value.request.call_args
+                self.assertEqual((sent.args, sent.kwargs["body"]), (("POST", base + verb), body))
+                self.assertEqual(sent.kwargs["headers"]["Origin"], origin)
+                self.assertNotIn("X-TA-Owner-Token", sent.kwargs["headers"])
+                self.assertEqual(self.upstream.call_args.args, ("127.0.0.1", 12345))
+
+    def test_a_too_large_list_of_contacts_is_refused_unread(self):
+        self.server.owner_admin = True
+        for tail, length in (("settings/contacts/preview", CONTACTS_LIMIT + 1), ("settings/projects", 65537)):
+            headers = {"Content-Length": str(length)}
+            self.assertEqual(self.request("POST", "/api/console/assistants/" + tail, headers), 413, tail)
+        self.upstream.assert_not_called()
+
+    def test_contacts_from_another_address_are_refused(self):
+        handler = Gateway.__new__(Gateway)
+        handler.command = "POST"
+        handler.path = "/api/console/assistants/settings/contacts/preview"
+        handler.client_address = ("192.0.2.100", 1111)
+        handler.server = self.server
+        self.server.owner_admin = True
+        with patch.object(handler, "send_error") as refused:
+            handler.forward()
+            refused.assert_called_once_with(404)
 
     def test_configuration_routes_exclude_remote_and_arbitrary_writes(self):
         for method, tail in [("GET", "settings/projects"), ("POST", "settings/projects"),
@@ -263,6 +315,45 @@ class SessionRequests(unittest.TestCase):
             self.upstream.return_value.getresponse.return_value.read1.side_effect = [b"{}", b""]
             self.assertEqual(self.request(method, path, {}, body), 401)
             self.assertEqual(self.request(method, path, self.headers(method, path, body), body), 200)
+
+    def test_a_question_is_answered_or_dismissed_by_a_signed_post_only(self):
+        # See #14331: the same signature, owner token and body cap as the other thread posts.
+        turn = "/api/assistants/izzie/threads/thr_0123456789abcdef/turns/turn_0123456789abcdef/request/"
+        with tempfile.TemporaryDirectory() as temp:
+            proof = Path(temp) / "test"
+            proof.write_text("a" * 40)
+            proof.chmod(0o600)
+            self.server.mac_owner_file = proof
+            # See #14459: a shortcut's result, at its largest, passes unchanged through the same rule.
+            result = '{"id":"run","values":{"result":"unknown","output":"%s"}}' % ("\U0001f9ea" * 4000)
+            for path, body in ((turn + "answer", b'{"id":"pick","values":{"slot":"pm"}}'), (turn + "answer", result.encode()), (turn + "dismiss", b'{"id":"pick"}')):
+                self.upstream.return_value.request.reset_mock()
+                self.upstream.return_value.getresponse.return_value.read1.side_effect = [b"{}", b""]
+                self.server.owner_admin = True
+                self.assertEqual(self.request("POST", path, {}, body), 401)
+                self.assertEqual(self.request("POST", path, self.headers("POST", path, body), b"{}"), 401, "changed body")
+                large = dict(self.headers("POST", path), **{"Content-Length": str(1024 * 1024 + 1)})
+                self.assertEqual(self.request("POST", path, large), 400)
+                self.assertEqual(self.request("GET", path, self.headers("GET", path)), 404)
+                self.upstream.return_value.request.assert_not_called()
+                self.assertEqual(self.request("POST", path, self.headers("POST", path, body), body), 200)
+                sent = self.upstream.return_value.request.call_args
+                self.assertEqual((sent.args, sent.kwargs["body"]), (("POST", path), body))
+                self.assertEqual(sent.kwargs["headers"].get("X-TA-Owner-Token"), "a" * 40)
+
+    def test_paths_near_a_questions_answer_stay_refused(self):
+        turn = "/api/assistants/izzie/threads/thr_0123456789abcdef/turns/turn_0123456789abcdef/request/"
+        near = [turn + "answer/x", turn + "answer?x=1", turn + "reopen", turn, turn + "%61nswer", turn + "../name",
+                turn.replace("turn_0123456789abcdef", "") + "answer", turn.replace("turn_0123456789abcdef", "..") + "answer",
+                turn.replace("thr_0123456789abcdef", "") + "answer", turn.replace("thr_0123456789abcdef", "..") + "answer",
+                turn.replace("/request/", "%2Frequest%2F") + "answer", turn.replace("cdef/request", "cde/request") + "answer",
+                turn.replace("cdef/request", "CDEF/request") + "answer", turn.replace("izzie", "a%2Fb") + "answer",
+                turn.replace("/api/assistants/izzie", "/api") + "answer"]
+        self.server.owner_admin = True
+        for path in near:
+            with self.subTest(path=path):
+                self.assertEqual(self.request("POST", path, self.headers("POST", path, b"{}"), b"{}"), 404)
+        self.upstream.assert_not_called()
 
     def test_cancel_is_signed_for_one_specific_turn(self):
         path = "/api/assistants/assistant/chat/cancel/turn_0123456789abcdef"
@@ -355,7 +446,8 @@ class SessionRequests(unittest.TestCase):
 
     def test_pairing_request_schema_rejects_unrecognized_options(self):
         for operation, body in [("status", b'{"cmd":"invite"}'), ("invite", b'{"origin":"https://wrong.invalid"}'),
-                                ("approve", b'{"id":"--help"}'), ("workspace", b'{}'),
+                                ("approve", b'{"id":"--help"}'), ("workspace", b'{}'), ("okg", b'{}'),
+                                ("okg", b'{"id":"' + b'1' * 64 + b'","assistant":"writer","enabled":1}'),
                                 ("workspace", b'{"id":"' + b'1' * 64 + b'","enabled":"false"}')]:
             with self.subTest(operation=operation), self.assertRaises(ValueError):
                 administer_device(operation, body)
