@@ -211,7 +211,8 @@ impl Peer {
     /// `BrowserDisconnected`, keeping (#12255) the worker's `UNFINISHED_FIELDS`
     /// tokens; (#12660) a wait that runs out keeps the connection and names
     /// reason `reply_timeout`, and a timeout names its `cause` and `next` step
-    /// (`refusal::with_timeout_next`); an unknown error name is `BrowserRefused`; a
+    /// (`refusal::with_timeout_next`); (#12983) the user's Cancel is `OutcomeUnknown`
+    /// for every op; an unknown error name is `BrowserRefused`; a
     /// known one keeps only `REFUSAL_FIELDS`, plus (#12777) the checked sizes of a
     /// `CaptureTooLarge` (`refusal::with_capture_sizes`) and (#11808) a well-formed
     /// `frame` on any worker refusal; a wrong email is `IdentityMismatch`, a
@@ -297,6 +298,8 @@ impl Peer {
                         refusal = refusal.with(*k, v.clone());
                     }
                 }
+                // #12983: the user's Cancel is an unknown outcome for a read too.
+                let refusal = crate::refusal::with_user_cancel(refusal, &observed);
                 // #12660: a timeout names its cause and what to do next.
                 crate::refusal::with_timeout_next(refusal)
             } else {

@@ -635,6 +635,7 @@ impl ActiveHeaders {
     /// `{ok, tab, origin, headers:[names]}`.
     /// Test: `a_set_is_sent_once_and_replies_without_the_value`,
     /// `a_failed_command_clears_the_tab`,
+    /// `a_cancelled_header_set_names_the_user` in `tests/parity_pages/headers.rs`,
     /// `a_set_with_no_answer_drops_the_connection`, `one_command_is_in_flight_at_a_time`,
     /// `a_session_that_ends_at_the_owner_check_leaves_no_headers`,
     /// `a_grant_that_ends_during_the_read_sends_nothing`.
@@ -652,7 +653,10 @@ impl ActiveHeaders {
                 // The tab may be another session's by now, and so its headers.
                 worker.live(owner)?;
                 self.end(|o| same_tab(o, owner));
-                self.send_clear(owner, worker).await?;
+                // #12983: the clear ran, but the user has the tab.
+                if let Some(cancelled) = self.send_clear(owner, worker).await? {
+                    return Err(cancelled);
+                }
                 return Ok(done(owner, Json::Null, Vec::new()));
             }
         };
@@ -696,7 +700,16 @@ impl ActiveHeaders {
         };
         self.end(|o| same_tab(o, owner));
         // A clear that fails has already dropped the connection.
-        let _ = self.send_clear(owner, worker).await;
+        let cleared = self.send_clear(owner, worker).await;
+        if refused.code == crate::refusal::TAB_CANCELLED {
+            let named = cleared.ok().flatten();
+            return Err(named.unwrap_or_else(|| {
+                refused
+                    .with("tab", owner.tab)
+                    .with("reason", crate::refusal::USER_CANCELLED)
+                    .with("next", crate::refusal::CANCEL_NEXT)
+            }));
+        }
         Err(refused)
     }
 
@@ -708,13 +721,25 @@ impl ActiveHeaders {
     /// Chrome confirmed that.
     /// Test: `a_refused_clear_drops_the_connection`,
     /// `a_tab_or_op_the_worker_does_not_have_counts_as_cleared`.
-    async fn send_clear(&self, to: &Owner, worker: &impl Worker) -> Result<(), Refusal> {
+    ///
+    /// `Some` is the refusal for an agent's own clear of a tab the user
+    /// cancelled (#12983); the clear is confirmed all the same.
+    async fn send_clear(
+        &self,
+        to: &Owner,
+        worker: &impl Worker,
+    ) -> Result<Option<Refusal>, Refusal> {
         let command = Command {
             to: to.clone(),
             args: args(to.tab, Json::Null, Vec::new()),
         };
+        let mut cancelled = None;
         let refused = match worker.send(command).await {
-            Ok(result) if confirms(&result, 0) => None,
+            Ok(result) if confirms(&result, 0) => {
+                cancelled = crate::refusal::cancelled_result(&result, to.tab)
+                    .map(|r| r.with("reason", crate::refusal::USER_CANCELLED));
+                None
+            }
             Ok(_) => Some(Refusal::new("BrowserRefused")),
             // A closed tab, or an extension without the op, holds no rule.
             Err(exc) if ["TabNotFound", "InvalidOperation"].contains(&exc.code.as_str()) => None,
@@ -722,7 +747,7 @@ impl ActiveHeaders {
         };
         let Some(refused) = refused else {
             self.tab_closed(&to.generation, to.tab);
-            return Ok(());
+            return Ok(cancelled);
         };
         worker.drop_connection(&to.generation);
         self.worker_gone(&to.generation);

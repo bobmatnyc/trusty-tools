@@ -150,20 +150,9 @@ final class ChatStore {
         closed = true
         atClose?()
     }
-    var drafts: [ThreadKey: String] {
-        get { draftBox.drafts }
-        set { draftBox.drafts = newValue }
-    }
-    var attachments: [ThreadKey: [DraftAttachment]] {
-        get { draftBox.attachments }
-        set { draftBox.attachments = newValue }
-    }
-
-    func addAttachments(_ files: [DraftAttachment], to key: ThreadKey) {
-        guard !files.isEmpty else { return }
-        errors[key] = draftBox.add(files, to: key)
-    }
-
+    /// #13125: the turn that still runs at the Mac, by the last read or a lost stream; see `follow`.
+    @ObservationIgnored var openTurns: [ThreadKey: String] = [:]
+    var rereads = 0
     private var activeTurns: [ThreadKey: String] = [:]
     private(set) var stopping: Set<ThreadKey> = []
     var phase: [ThreadKey: ReplyPhase] = [:]
@@ -314,11 +303,11 @@ final class ChatStore {
             let history = try await api.history(key)
             try Task.checkCancellation()
             guard historyGeneration[key] == generation, !busy.contains(key), selection == key else { return }
-            messages[key] = history.messages
+            let unopened = show(history, in: key)
             saveMessages(key)
-            errors[key] = nil
+            await takeBack(unopened, in: key)
         } catch {
-            if historyGeneration[key] == generation && !Task.isCancelled { errors[key] = error.localizedDescription }
+            if historyGeneration[key] == generation && !Task.isCancelled { errors[key] = unopenedError(in: key) ?? error.localizedDescription }
         }
     }
 
@@ -531,7 +520,11 @@ final class ChatStore {
                 }
                 completed = turn
             }
-        } catch { errors[key] = error.localizedDescription }
+        } catch {
+            errors[key] = error.localizedDescription
+            lost(error, in: key)
+            if posting == nil { await notStarted(error, in: key) }
+        }
 
         #if os(iOS)
         // #14217: a failed, cancelled or stopped turn never becomes `completedSpeechTurn`.
