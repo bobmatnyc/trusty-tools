@@ -468,3 +468,76 @@ test("a Cancel while a failed screenshot is being named sends no script", async 
   await settle();
   assert.deepEqual(scripts.slice(sent), []);
 });
+
+// #13580: the outcome of the worker's own capture; the command itself answers the Cancel before that.
+function captureEnd(f) {
+  const seen = {}, netcap = f.ctx.TrustyNetCapture, capture = netcap.capture;
+  netcap.capture = (...args) => {
+    const work = capture(...args);
+    work.then(() => { seen.done = "ok"; }, error => { seen.done = error.fields?.reason ?? error.message; });
+    return work;
+  };
+  return seen;
+}
+// The user hands the tab back; a click, which needs the debugger's turn, then runs without waiting for a timer.
+async function worksAgain(f, ask, why) {
+  await told(ask);
+  assert.equal((await ask("page_tab")).ok, true, why);
+  const click = await soon(ask("page_click", clicked));
+  assert.equal(click?.ok, true, `${why}: ${JSON.stringify(click)}`);
+  assert.equal(f.cdp.at(-1).method, "detach", why);
+}
+
+test("a capture cancelled before its reload never reloads the page and ends", async () => {
+  // Every way to the page, in order. A reload counts whichever way it is sent (#14546).
+  const start = async () => {
+    const all = await ready(), {f} = all, log = [];
+    const send = f.chrome.debugger.sendCommand, run = f.chrome.scripting.executeScript;
+    f.chrome.debugger.sendCommand = (target, method, params) => { log.push(method); return send(target, method, params); };
+    f.chrome.scripting.executeScript = props => { log.push(/reload/.test(props.func) ? "script reload" : "script"); return run(props); };
+    for (const name of ["reload", "update"]) {
+      const call = f.chrome.tabs[name];
+      f.chrome.tabs[name] = (...args) => { log.push("tabs." + name); return call(...args); };
+    }
+    return {...all, log, seen:captureEnd(f), pending:() => all.ask("page_capture_network", {...doc, ...CAPTURE, reload:true})};
+  };
+  const reloads = log => log.findIndex(m => /^(Page\.(reload|navigate)|Runtime\.|tabs\.|script reload)/.test(m));
+  // Without a Cancel the page is reloaded; every command before that is a moment to press Cancel in.
+  const plainRun = await start();
+  assert.equal(await soon(plainRun.pending()), null);
+  const at = reloads(plainRun.log), before = plainRun.log.slice(0, at).filter(m => m !== "script");
+  assert.ok(at >= 0 && before.length > 0, "the capture reloads nothing: " + plainRun.log);
+  for (const method of new Set(before)) {
+    const {f, ask, log, seen, pending} = await start(), tab = f.tabs.get(7);
+    tab.hang = method;
+    const answer = pending();
+    assert.equal(await soon(answer), null, method);
+    assert.equal(log.at(-1), method, "the capture does not wait there");
+    await press(f, 7);
+    assert.equal((await soon(answer)).reason, "user_cancelled", method);
+    tab.hang = null;
+    tab.release();
+    await settle();
+    await fireAll(f);
+    assert.equal(reloads(log), -1, `${method}: the page was reloaded: ${log}`);
+    assert.equal(seen.done, "capture_cancelled", method);
+    await worksAgain(f, ask, method);
+  }
+});
+
+test("a capture cancelled while it waits for its turn is refused and gives the turn back", async () => {
+  const {f, ask} = await ready(), seen = captureEnd(f);
+  // Another user of the tab's debugger holds the turn.
+  const turn = await f.ctx.TrustyEmulation.claim(7);
+  const pending = ask("page_capture_network", {...doc, ...CAPTURE});
+  assert.equal(await soon(pending), null);
+  assert.deepEqual([f.cdp.map(c => c.method), seen.done], [["attach"], undefined], "the capture did not wait");
+  await press(f, 7);
+  assert.equal((await soon(pending)).reason, "user_cancelled");
+  await turn.release(turn.own);
+  await settle();
+  // Refused at its turn: it recorded nothing and let go of the debugger, with no timer.
+  assert.equal(seen.done, "capture_cancelled");
+  assert.deepEqual(f.cdp.map(c => c.method), ["attach", "detach", "attach", "detach"]);
+  await worksAgain(f, ask, "after the refusal");
+});
