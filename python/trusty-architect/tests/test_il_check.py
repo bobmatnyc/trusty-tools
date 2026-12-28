@@ -246,6 +246,91 @@ def test_one_name_on_two_servers_with_one_unread_is_not_judged_and_not_ok(root, 
     assert (got["status"], got["error"], got["sessions"]) == ("ok", "", 2)
 
 
+@pytest.fixture
+def two_servers(monkeypatch):
+    """A tmux of two servers, the default and tm-ws-a. Each is (session list, programs, directories): the text it answers, None for a refusal."""
+    monkeypatch.delenv("TMUX_SOCKET")
+    monkeypatch.setattr(base.fleet_poll_io, "socket_dir", lambda: "/nonexistent")
+    monkeypatch.setattr(base.fleet_poll_io, "workspace_servers", lambda d, unread: ["tm-ws-a"])
+
+    def build(default, workspace):
+        def run(argv, **kw):
+            text = (workspace if "-L" in argv else default)[0 if "list-sessions" in argv else 2 if "path" in argv[-1] else 1]
+            return subprocess.CompletedProcess(argv, int(text is None), text or "", "permission denied" if text is None else "")
+        return run
+    return build
+
+
+SILENT = (None, None, None)
+READ = "tm-alpha\t11\t{alpha}\n"
+
+
+@pytest.mark.parametrize("default, workspace, sessions, named", [
+    # the session list is refused, the pane list still shows the session: without a directory it is named, whatever another server says
+    ((None, "tm-alpha\tclaude\n", "tm-alpha\t11\t\n"), ("", "", ""), 1, "tm-alpha"),
+    ((None, "tm-alpha\tclaude\n", "tm-alpha\t11\t\n"), SILENT, 1, "tm-alpha"),
+    (("tm-alpha\n", "tm-alpha\tclaude\n", READ), (None, "tm-alpha\tclaude\n", "tm-alpha\t11\t\n"), 1, "tm-alpha"),
+    (("tm-alpha\n", "tm-alpha\tclaude\n", "tm-alpha\t11\t\n"), (None, "tm-alpha\tclaude\n", READ), 1, "tm-alpha"),
+    ((None, None, None), (None, "tm-alpha\tclaude\n", None), 1, "tm-alpha"),
+    (("tm-alpha\n", "tm-alpha\tclaude\n", READ), (None, "tm-alpha\tclaude\n", None), 1, "tm-alpha"),
+    # with its directory it is judged, so it is not named
+    ((None, "tm-alpha\tclaude\n", READ), ("", "", ""), 1, ""),
+    # without the prefix: an agent program makes it a session, a shell or no program does not
+    ((None, "review\tclaude\nscratch\tzsh\ndead\t\n", "review\t11\t\nscratch\t11\t\ndead\t11\t\n"), ("", "", ""), 1, "review"),
+    # the program was not read: it may be an agent, so it is named; a session tm made needs no program
+    (("review\ntm-alpha\n", None, "review\t11\t{alpha}\n" + READ), ("", "", ""), 2, "review"),
+    (("review\n", "review_claude\n", "review\t11\t{alpha}\n"), ("scratch\n", "scratch\tzsh\n", "scratch\t11\t/x\n"), 1, "review"),
+    # the Architect's poller is no session to judge; a server that answers nothing shows no name
+    ((None, "tm-architect-poll\tbash\n", "tm-architect-poll\t11\t\n"), ("", "", ""), 0, ""),
+    (SILENT, SILENT, 0, ""),
+    (("tm-alpha\nscratch\n", "tm-alpha\tclaude\nscratch\tzsh\n", READ), SILENT, 1, "")])
+def test_each_session_an_answer_shows_and_that_was_not_read_is_named(root, tmp_path, two_servers, default, workspace, sessions, named):
+    """#14244: a server may refuse one question and answer another; what any answer shows counts."""
+    fill = [tuple(t and t.replace("{alpha}", str(tmp_path / "alpha")) for t in s) for s in (default, workspace)]
+    go(root, run=two_servers(*fill))
+    got = shown(root)
+    assert (got["status"], got["findings"], got["sessions"]) == ("unknown", [], sessions)
+    assert "a tmux server" in got["error"] and got["error"].partition("not judged: ")[2] == named
+
+
+@pytest.mark.parametrize("later, named", [("refuses", "review"), ("gone", "")])
+def test_a_server_that_is_lost_between_two_questions(root, tmp_path, monkeypatch, two_servers, later, named):
+    """#14244: tm-ws-a lists review, then refuses its socket (review may be an agent) or has ended (review ended with it)."""
+    run, asked = two_servers((None, "", ""), ("review\n", "", "")), []
+
+    def servers(directory, unread):
+        asked.append(1)
+        if len(asked) == 1:
+            return ["tm-ws-a"]
+        unread += ["tm-ws-a"] if later == "refuses" else []
+        return []
+    monkeypatch.setattr(base.fleet_poll_io, "workspace_servers", servers)
+    go(root, run=run)
+    got = shown(root)
+    assert (got["status"], got["error"].partition("not judged: ")[2]) == ("unknown", named)
+
+
+def test_plain_shells_on_servers_that_are_read_are_neither_named_nor_unknown(root, tmp_path, two_servers):
+    shells = ("scratch\ndead\n", "scratch\tzsh\ndead\t\n", "scratch\t11\t\ndead\t11\t\n")
+    go(root, run=two_servers(shells, ("tm-alpha\n", "tm-alpha\tclaude\n", f"tm-alpha\t11\t{tmp_path / 'alpha'}\n")))
+    got = shown(root)
+    assert (got["status"], got["error"], got["sessions"]) == ("ok", "", 1)
+
+
+def test_a_missing_ledger_beside_an_unread_session_of_the_same_name_keeps_the_finding(root, tmp_path, two_servers):
+    shutil.rmtree(tmp_path / "alpha" / ".trusty-mpm" / "dbatg" / "tm-alpha")
+    go(root, run=two_servers(("tm-alpha\n", "", f"tm-alpha\t11\t{tmp_path / 'alpha'}\n"), ("tm-alpha\n", "", "tm-alpha\t11\t\n")))
+    got = shown(root)
+    assert (got["status"], problems(root)) == ("unknown", [("ledgers", "tm-alpha")])
+    assert "no ledger" in got["findings"][0]["problem"] and got["error"].endswith("not judged: tm-alpha")
+
+
+def test_a_session_whose_age_no_server_gave_is_pending_without_a_ledger(root, tmp_path, two_servers):
+    go(root, run=two_servers((None, None, f"tm-new\t11\t{tmp_path / 'alpha'}\n"), ("", "", "")))
+    got = shown(root)
+    assert (got["status"], got["findings"], got["pending"]) == ("unknown", [], ["tm-new"])
+
+
 UUID = "0a1b2c3d-1111-4222-8333-0123456789ab"
 
 
