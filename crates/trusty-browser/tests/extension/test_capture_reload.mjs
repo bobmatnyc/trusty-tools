@@ -53,6 +53,13 @@ const SUBMIT = `async ({tab, id, path, frame = false}) => {
   throw new Error("the form's result never loaded");
 }`;
 
+// Marks the page as touched by the user, which Chrome's leave dialog and its Back both require.
+const TOUCH = `async tabId => {
+  await chrome.debugger.attach({tabId}, "1.3");
+  await chrome.debugger.sendCommand({tabId}, "Runtime.evaluate", {expression:"1", userGesture:true});
+  await chrome.debugger.detach({tabId});
+}`;
+
 // One capture with reload=true; then its entries, whether the debugger is on the tab, whether the page answers
 // within 3 s (an open dialog holds it) and whether it is still the same document.
 const CAPTURE = `async ({tab, until = "window"}) => {
@@ -125,6 +132,7 @@ const FORMS = {
   "a form result reached again by Back":async (run, url) => {
     const {tab} = await run(OPEN, url);
     await run(SUBMIT, {tab, id:"direct", path:"/done"});
+    await run(TOUCH, tab); // Chrome's Back skips a page the user never touched.
     await run(`async ({tab, url}) => {
       const at = async path => {
         for (let i = 0; i < 100; i++) {
@@ -211,11 +219,7 @@ test("a capture with reload=true closes the page's leave dialog and keeps the pa
   return withChromium(t, null, async ({run, url}) => {
     const {tab} = await run(OPEN, url + "unsaved");
     // Chrome asks only on a page the user has touched.
-    await run(`async tabId => {
-      await chrome.debugger.attach({tabId}, "1.3");
-      await chrome.debugger.sendCommand({tabId}, "Runtime.evaluate", {expression:"1", userGesture:true});
-      await chrome.debugger.detach({tabId});
-    }`, tab);
+    await run(TOUCH, tab);
     const from = requests.length, seen = await run(CAPTURE, {tab});
     t.diagnostic(JSON.stringify(seen));
     refused(seen, "unsaved_input");
