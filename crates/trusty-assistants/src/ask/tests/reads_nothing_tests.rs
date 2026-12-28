@@ -112,3 +112,44 @@ fn a_computation_is_no_source_for_a_reply_draft() {
     let fetched = call("search_gmail_messages", r#"{"id":"candidate"}"#);
     assert_eq!(ids(&[computed(), fetched]), ["candidate"]);
 }
+
+/// The computed minutes are stated numbers: quoting one needs no lookup. The
+/// match guard and every other number are as with no call.
+#[test]
+fn computed_minutes_back_the_same_number_and_nothing_else() {
+    // Candidate 15 minutes; bookings of 37 and 30 minutes, overlaps 12 and 0.
+    let report = measure(&json!({
+        "candidate": {"start": "2026-12-22T11:20:00Z", "end": "2026-12-22T11:35:00Z"},
+        "bookings": [
+            {"start": "2026-12-22T11:23:00Z", "end": "2026-12-22T12:00:00Z"},
+            {"start": "2026-12-22T10:00:00Z", "end": "2026-12-22T10:30:00Z"}]}))
+    .expect("measures")
+    .to_string();
+    let done = call(TIME_OVERLAP_TOOL_NAME, &report);
+    let mut failed = done.clone();
+    failed.ok = false;
+    for (calls, answer, replaced) in [
+        (
+            &done,
+            "I found 12 minutes of overlap with the 3:15-4:00 booking, so it does not fit.",
+            false,
+        ),
+        (&done, "Zero overlap found with the 2:00 booking.", false),
+        (&done, "I counted 15 minutes from 11:20 to 11:35.", false),
+        // Stated limit: a match claim is not about a number.
+        (&done, "The times do not match any booking.", true),
+        (
+            &done,
+            "The new time does not match up: 12 minutes collide with the 3:15 booking.",
+            true,
+        ),
+        (&done, "9 items remaining", true),
+        (&done, "3 emails matched your booking", true),
+        (&done, "I found 13 minutes of overlap.", true),
+        (&failed, "I found 12 minutes of overlap.", true),
+    ] {
+        let calls = std::slice::from_ref(calls);
+        let claims = count_claims::unbacked(answer, answer, "And?", "", calls);
+        assert_eq!(!claims.is_empty(), replaced, "{answer}");
+    }
+}

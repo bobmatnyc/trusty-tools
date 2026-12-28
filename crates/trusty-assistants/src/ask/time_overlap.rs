@@ -162,7 +162,7 @@ fn interval(
 /// `overlapping_bookings`, and `fits`: true when every overlap is 0. Both
 /// are null when no booking was given, since nothing was checked.
 /// Test: `row_a_the_moved_event_overlaps_the_later_booking_by_twelve_minutes`,
-/// `row_b_duration_is_fifteen_minutes`, `bad_arguments_are_refused_with_the_key_named`,
+/// `row_b_duration_is_fifteen_minutes`, `bad_arguments_are_refused_with_their_exact_message`,
 /// `no_bookings_checks_no_fit`.
 pub fn measure(args: &Value) -> Result<Value, String> {
     let top = object(args, &["candidate", "bookings", "time_zone"], "arguments")?;

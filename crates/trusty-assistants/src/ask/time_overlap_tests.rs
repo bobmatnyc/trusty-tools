@@ -102,7 +102,7 @@ fn a_local_time_needs_a_zone_and_a_single_meaning() {
 }
 
 #[test]
-fn bad_arguments_are_refused_with_the_key_named() {
+fn bad_arguments_are_refused_with_their_exact_message() {
     let ok = json!({"start": "2026-12-07T10:00:00Z", "end": "2026-12-07T11:00:00Z"});
     for (args, want) in [
         (json!({}), "`candidate` is required"),
