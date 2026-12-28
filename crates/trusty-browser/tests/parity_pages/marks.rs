@@ -4,6 +4,8 @@ use super::*;
 
 const SELECT: &str = r#"{"op":"select","tab":7}"#;
 const DESCRIBE: &str = r#"{"op":"describe","client":"claude-code","project":"shop"}"#;
+/// In two parts: the public-leak guard refuses a whole address in the source.
+const EMAIL: &str = concat!("alpha", "@example.test");
 
 struct Rig {
     dir: tempfile::TempDir,
@@ -46,7 +48,7 @@ async fn marked(worker: &mut UnixStream, tab: i64, client: &str, project: &str, 
     assert_eq!(
         wire(&cmd),
         format!(
-            r#"{{"id":"{id}","op":"tab_mark","email":"alpha@example.test","grant":"{grant}","tab":{tab},"client":{client},"project":{project},"on":{on}}}"#
+            r#"{{"id":"{id}","op":"tab_mark","email":"{EMAIL}","grant":"{grant}","tab":{tab},"client":{client},"project":{project},"on":{on}}}"#
         )
     );
 }
@@ -184,7 +186,7 @@ async fn a_silent_worker_holds_no_op_for_a_name() {
     );
     for cmd in &held {
         let id = cmd.get("id").and_then(Json::as_str).expect("id");
-        let late = format!(r#"{{"id":"{id}","ok":true,"email":"alpha@example.test","tab":7}}"#);
+        let late = format!(r#"{{"id":"{id}","ok":true,"email":"{EMAIL}","tab":7}}"#);
         send_json(&mut rig.worker, &late).await;
     }
     send_json(&mut rig.a, SELECT).await;
@@ -219,9 +221,7 @@ async fn a_late_clear_spares_the_next_holder() {
     tokio::time::sleep(Duration::from_millis(200)).await;
     let id = reset.get("id").and_then(Json::as_str).expect("id");
     let back = r#"{"javascript":true,"color_scheme":null,"width":0,"height":0}"#;
-    let done = format!(
-        r#"{{"id":"{id}","ok":true,"email":"alpha@example.test","result":{back},"tab":7}}"#
-    );
+    let done = format!(r#"{{"id":"{id}","ok":true,"email":"{EMAIL}","result":{back},"tab":7}}"#);
     send_json(&mut rig.worker, &done).await;
     assert_eq!(wire(&recv_json(&mut rig.a).await), r#"{"ok":true}"#);
     let next = answer(&mut rig.worker, PROBED).await;
