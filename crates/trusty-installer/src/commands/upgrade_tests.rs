@@ -9,8 +9,17 @@
 //! #4964 Phase 1 restart-plan and no-`upgrade_and_restart` guards.
 
 use super::upgrade_finish::{evict_result, restart_plan, upgrade_summary, RestartPlan};
+use super::upgrade_member::upgrade_via_cargo;
+use super::upgrade_verify::{placed_state_error, verify_applied};
 use super::*;
 use crate::commands::deployment_record::DeploymentAudit;
+#[cfg(unix)]
+use crate::download::{
+    test_fixture::{
+        dir_snapshot, fake_cargo_install, lagging_cargo_install, place_installer, InstallerFixture,
+    },
+    version_guard::DowngradeRefusal,
+};
 
 fn candidate() -> UpdateCandidate {
     UpdateCandidate {
@@ -1021,4 +1030,325 @@ async fn bare_upgrade_skips_an_absent_review_and_repairs_a_broken_one_13770() {
         review.is_install && review.installed.is_none(),
         "{review:?}"
     );
+}
+
+/// The running release candidate of the #14085 report.
+#[cfg(unix)]
+const RC: &str = "0.19.0-rc.3";
+
+/// The newest stable release when that candidate ran.
+#[cfg(unix)]
+const STABLE: &str = "0.18.0";
+
+/// The installer's upgrade candidate, as a probe that found `installed` lists it.
+#[cfg(unix)]
+fn installer_candidate(installed: Option<&str>, latest: &str) -> UpdateCandidate {
+    UpdateCandidate {
+        crate_name: "trusty-installer".to_owned(),
+        binary: "trusty-installer".to_owned(),
+        installed: installed.map(str::to_owned),
+        latest: latest.to_owned(),
+        daemon: false,
+        is_install: installed.is_none(),
+    }
+}
+
+/// Upgrade `c` in `dir` as the `running` installer, with a cargo step that
+/// would place `cargo_version`; returns the result and whether the step ran.
+#[cfg(unix)]
+async fn upgrade_installer(
+    fixture: &InstallerFixture,
+    dir: &std::path::Path,
+    running: &str,
+    c: &UpdateCandidate,
+    cargo_version: &str,
+) -> (anyhow::Result<UpgradeDetail>, bool) {
+    let ran = std::cell::Cell::new(false);
+    let result = upgrade_one_in(
+        c,
+        std::ffi::OsStr::new(""),
+        &mut Signer::default(),
+        &fixture.place(dir, running),
+        |_| fake_cargo_install(dir, cargo_version, &ran),
+    )
+    .await;
+    (result, ran.get())
+}
+
+/// Why: #14085 — `tctl upgrade` read the installed version from the
+/// `trusty-installer` on PATH, so a missing one became 0.0.0 and an older
+/// release was offered over the running rc at `tctl`.
+/// What: the rc only at `tctl`, the rc beside an older stable build, and a
+/// newer foreign `tctl`; with crates.io at 0.18.0 the installer is offered in
+/// none of them, while an absent trusty-mpm still is.
+/// Test: This is the test.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_older_release_is_not_offered_over_the_installer_at_tctl() {
+    let fixture = InstallerFixture::serve(Some(STABLE), Some(STABLE)).await;
+    let members: Vec<_> = crate::commands::stable_set::stable_set()
+        .into_iter()
+        .filter(|m| ["trusty-mpm", "trusty-installer"].contains(&m.crate_name.as_str()))
+        .collect();
+    for (at_installer, at_tctl) in [(None, RC), (Some("0.17.0"), RC), (None, "9.9.9")] {
+        let dir = tempfile::tempdir().unwrap();
+        place_installer(dir.path(), &["tctl"], at_tctl);
+        if let Some(version) = at_installer {
+            place_installer(dir.path(), &["trusty-installer"], version);
+        }
+        let out = crate::commands::update_engine::check_candidates_in(
+            &members,
+            &fixture.place(dir.path(), RC),
+            |_| None,
+            |_| async { Ok(Some(STABLE.to_owned())) },
+        )
+        .await;
+        let offered: Vec<&str> = out
+            .candidates
+            .iter()
+            .map(|c| c.crate_name.as_str())
+            .collect();
+        assert_eq!(offered, ["trusty-mpm"], "{at_installer:?} {at_tctl}");
+        assert!(out.failures.is_empty(), "{:?}", out.failures);
+    }
+}
+
+/// Why: #14085 — the write itself must hold the floor, whatever the listing
+/// said: PATH and the install directory can name different copies.
+/// What: a candidate listed as absent, over the rc only at `tctl`, the rc
+/// beside an older stable build, and a newer foreign `tctl`. Each upgrade is
+/// refused as `NewerInstalled`, runs no cargo step and changes no file.
+/// Test: This is the test.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_upgrade_never_replaces_a_newer_installer_at_tctl() {
+    let fixture = InstallerFixture::serve(Some(STABLE), Some(STABLE)).await;
+    for (at_installer, at_tctl) in [(None, RC), (Some(STABLE), RC), (None, "9.9.9")] {
+        let dir = tempfile::tempdir().unwrap();
+        place_installer(dir.path(), &["tctl"], at_tctl);
+        if let Some(version) = at_installer {
+            place_installer(dir.path(), &["trusty-installer"], version);
+        }
+        let before = dir_snapshot(&[dir.path()]);
+        let c = installer_candidate(None, STABLE);
+        let (result, ran) = upgrade_installer(&fixture, dir.path(), RC, &c, STABLE).await;
+        assert_eq!(dir_snapshot(&[dir.path()]), before, "{at_tctl} replaced");
+        assert!(!ran, "cargo install ran over {at_tctl}");
+        let e = result.err().expect("an older release must be refused");
+        assert!(
+            matches!(
+                e.downcast_ref::<DowngradeRefusal>(),
+                Some(DowngradeRefusal::NewerInstalled { installed, .. }) if installed == at_tctl
+            ),
+            "{e:#}"
+        );
+    }
+}
+
+/// Why: #14085 Fail-Open Check — an unreadable `tctl` may be the newer build,
+/// and an unreachable release list used to reach `cargo install` unguarded.
+/// What: an unreadable `tctl` is `UnreadableInstalled`; with both sources
+/// unreachable over the rc the error is `UnknownTarget`; an older crates.io
+/// release is `NewerInstalled`. No cargo step runs and no file changes.
+/// Test: This is the test.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_upgrade_that_cannot_prove_the_version_writes_nothing() {
+    type Expect = fn(&DowngradeRefusal) -> bool;
+    let cases: [(Option<&str>, Option<&str>, &str, Expect); 3] = [
+        (Some("0.20.0"), Some("0.20.0"), "2.0", |e| {
+            matches!(e, DowngradeRefusal::UnreadableInstalled { .. })
+        }),
+        (None, None, RC, |e| {
+            matches!(e, DowngradeRefusal::UnknownTarget { .. })
+        }),
+        (None, Some(STABLE), RC, |e| {
+            matches!(e, DowngradeRefusal::NewerInstalled { .. })
+        }),
+    ];
+    for (release, crates_io, at_tctl, expected) in cases {
+        let fixture = InstallerFixture::serve(release, crates_io).await;
+        let dir = tempfile::tempdir().unwrap();
+        place_installer(dir.path(), &["tctl"], at_tctl);
+        let before = dir_snapshot(&[dir.path()]);
+        let c = installer_candidate(None, "0.20.0");
+        let (result, ran) = upgrade_installer(&fixture, dir.path(), RC, &c, STABLE).await;
+        assert!(!ran, "{release:?} {crates_io:?}: cargo install ran");
+        assert_eq!(dir_snapshot(&[dir.path()]), before, "{at_tctl} replaced");
+        let e = result.err().expect("an unproven version must be refused");
+        assert!(
+            e.downcast_ref::<DowngradeRefusal>().is_some_and(expected),
+            "{release:?} {crates_io:?}: {e:#}"
+        );
+    }
+}
+
+/// Why: #14085 — the floor must not stop a real upgrade of the installer.
+/// What: 2.0.0 over a running 2.0.0-rc.3 at `tctl`, from the archive and, with
+/// GitHub unreachable, from the cargo step; both names then hold 2.0.0.
+/// Test: This is the test.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_final_release_still_upgrades_its_own_candidate_at_tctl() {
+    let rc = "2.0.0-rc.3";
+    for (release, by_cargo) in [(Some("2.0.0"), false), (None, true)] {
+        let fixture = InstallerFixture::serve(release, Some("2.0.0")).await;
+        let dir = tempfile::tempdir().unwrap();
+        place_installer(dir.path(), &["tctl"], rc);
+        let c = installer_candidate(Some(rc), "2.0.0");
+        let (result, ran) = upgrade_installer(&fixture, dir.path(), rc, &c, "2.0.0").await;
+        let detail = result.unwrap_or_else(|e| panic!("by_cargo={by_cargo}: {e:#}"));
+        assert_eq!((detail.applied.as_str(), ran), ("2.0.0", by_cargo));
+        for name in ["trusty-installer", "tctl"] {
+            let text = std::fs::read_to_string(dir.path().join(name)).unwrap();
+            assert!(text.contains("installer 2.0.0'"), "{name}: {text:?}");
+        }
+    }
+}
+
+/// Why: #14085 — a second run can place a newer build while this one downloads
+/// its archive.
+/// What: 2.0.0 is downloaded over 1.9.0 while 2.1.0 lands at `tctl`; the upgrade
+/// is refused as `NewerInstalled`, runs no cargo step, and replaces neither name.
+/// Test: This is the test.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_newer_build_placed_during_the_download_stays_and_fails_the_upgrade() {
+    let dir = tempfile::tempdir().unwrap();
+    place_installer(dir.path(), &["trusty-installer", "tctl"], "1.9.0");
+    let bin = dir.path().to_owned();
+    let second_run = move || place_installer(&bin, &["tctl"], "2.1.0");
+    let fixture = InstallerFixture::serve_during(Some("2.0.0"), Some("2.2.0"), second_run).await;
+    let c = installer_candidate(Some("1.9.0"), "2.0.0");
+    let (result, ran) = upgrade_installer(&fixture, dir.path(), "1.9.0", &c, "2.2.0").await;
+    for (name, want) in [("trusty-installer", "1.9.0"), ("tctl", "2.1.0")] {
+        let text = std::fs::read_to_string(dir.path().join(name)).unwrap();
+        assert!(text.contains(want), "{name} was replaced: {text:?}");
+    }
+    assert!(!ran, "cargo install ran");
+    let e = result.err().expect("the upgrade must not report success");
+    assert!(
+        matches!(
+            e.downcast_ref::<DowngradeRefusal>(),
+            Some(DowngradeRefusal::NewerInstalled { installed, .. }) if installed == "2.1.0"
+        ),
+        "{e:#}"
+    );
+}
+
+/// Why: #14085 — the guard approved crates.io's 2.0.0 and dropped it, so cargo
+/// resolved again; and with no listed version any build cargo placed passed.
+/// What: with GitHub unreachable the cargo step receives exactly 2.0.0; a step
+/// that places 1.9.0 instead fails the upgrade.
+/// Test: This is the test.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_upgrade_by_cargo_places_only_the_approved_version() {
+    let fixture = InstallerFixture::serve(None, Some("2.0.0")).await;
+    for (landed, want_ok) in [("2.0.0", true), ("1.9.0", false)] {
+        let dir = tempfile::tempdir().unwrap();
+        place_installer(dir.path(), &["tctl"], "2.0.0-rc.3");
+        let pin = std::cell::RefCell::new(None);
+        let result = upgrade_one_in(
+            &installer_candidate(None, "2.0.0"),
+            std::ffi::OsStr::new(""),
+            &mut Signer::default(),
+            &fixture.place(dir.path(), "2.0.0-rc.3"),
+            |approved| {
+                *pin.borrow_mut() = approved;
+                lagging_cargo_install(dir.path(), None, landed)
+            },
+        )
+        .await;
+        assert_eq!(pin.borrow().as_deref(), Some("2.0.0"), "the approved pin");
+        assert_eq!(result.is_ok(), want_ok, "{landed}: {:?}", result.err());
+    }
+}
+
+/// Why: #14085 — the floor must only remove an older release from the listing.
+/// With the rc only at `tctl`, `trusty-installer` reads as absent and its final
+/// release is offered; reading the rc instead hid it.
+/// What: with crates.io at 2.0.0 and 2.0.0-rc.3 running, the installer is
+/// offered as an install when the rc is only at `tctl`, and is not listed when
+/// the probe reads the rc at `trusty-installer`.
+/// Test: This is the test.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_final_release_is_offered_when_the_rc_is_only_at_tctl() {
+    let fixture = InstallerFixture::serve(None, None).await;
+    let members: Vec<_> = crate::commands::stable_set::stable_set()
+        .into_iter()
+        .filter(|m| m.crate_name == "trusty-installer")
+        .collect();
+    let rc = "2.0.0-rc.3";
+    let offer = installer_candidate(None, "2.0.0");
+    for (name, probed, want) in [
+        ("tctl", None, vec![offer]),
+        ("trusty-installer", Some(rc.to_owned()), vec![]),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        place_installer(dir.path(), &[name], rc);
+        let out = crate::commands::update_engine::check_candidates_in(
+            &members,
+            &fixture.place(dir.path(), rc),
+            |_| probed.clone(),
+            |_| async { Ok(Some("2.0.0".to_owned())) },
+        )
+        .await;
+        assert_eq!(out.candidates, want, "the rc is at {name}");
+        assert!(out.failures.is_empty(), "{:?}", out.failures);
+    }
+}
+
+/// Why: #14085 — with nothing at the destination, the running rc alone must
+/// stop an older release, and the user must read why it was not offered.
+/// What: an empty destination and crates.io at 0.18.0. The upgrade is refused
+/// as `RunningNewer` with nothing written, from either source; the listing
+/// drops the installer and prints, at the default log level, both versions and
+/// that nothing was written.
+/// Test: This is the test.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_older_release_into_an_empty_destination_is_refused_and_said() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = installer_candidate(None, STABLE);
+    for release in [Some(STABLE), None] {
+        let fixture = InstallerFixture::serve(release, Some(STABLE)).await;
+        let (result, ran) = upgrade_installer(&fixture, dir.path(), RC, &c, STABLE).await;
+        assert!(!ran, "{release:?}: cargo install ran");
+        assert!(dir_snapshot(&[dir.path()]).is_empty(), "{release:?}");
+        let e = result.err().expect("an older release must be refused");
+        assert!(
+            matches!(
+                e.downcast_ref::<DowngradeRefusal>(),
+                Some(DowngradeRefusal::RunningNewer { .. })
+            ),
+            "{release:?}: {e:#}"
+        );
+    }
+
+    let log = tempfile::NamedTempFile::new().unwrap();
+    let subscriber = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::WARN)
+        .with_writer(std::sync::Arc::new(log.reopen().unwrap()))
+        .finish();
+    let guard = tracing::subscriber::set_default(subscriber);
+    let fixture = InstallerFixture::serve(None, None).await;
+    let members: Vec<_> = crate::commands::stable_set::stable_set()
+        .into_iter()
+        .filter(|m| m.crate_name == "trusty-installer")
+        .collect();
+    let out = crate::commands::update_engine::check_candidates_in(
+        &members,
+        &fixture.place(dir.path(), RC),
+        |_| None,
+        |_| async { Ok(Some(STABLE.to_owned())) },
+    )
+    .await;
+    drop(guard);
+    assert!(out.candidates.is_empty(), "{:?}", out.candidates);
+    let shown = std::fs::read_to_string(log.path()).unwrap();
+    for want in [RC, STABLE, "nothing was written"] {
+        assert!(shown.contains(want), "{want:?} missing from {shown:?}");
+    }
 }

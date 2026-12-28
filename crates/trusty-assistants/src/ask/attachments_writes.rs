@@ -13,7 +13,8 @@
 //! - `save_markdown` into the conversation's own files;
 //! - a Google write whose class for the call is `free`: by default
 //!   `own_tasks` create, update and complete, `own_calendar` create and
-//!   update without guests, `gmail_draft` and `drive_create`.
+//!   update without guests, `gmail_draft` and `drive_create`;
+//! - #14492: a message to the Architect.
 //!
 //! A read, and a write that waits for the owner's own approval (a call with
 //! an `approval_id`, a proposal, a send), are unchanged.
@@ -27,6 +28,7 @@ use serde_json::Value;
 use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 
 use super::about_me::is_write_class;
+use super::architect_messages::MESSAGE_ARCHITECT_TOOL_NAME;
 use super::attachments_input::Attached;
 use super::memory_write::MEMORY_FORGET_TOOL_NAME;
 use super::save_markdown::{SAVE_MARKDOWN_TOOL_NAME, gated};
@@ -58,6 +60,10 @@ const READ_ACTIONS: &[&str] = &[
 /// an approval step.
 /// Test: `super::tests::attachments_writes_tests::each_write_without_an_approval_step_is_named`.
 fn runs_unapproved(home: &AssistantHome, tool: &str, args: &Value) -> bool {
+    // #14492: a file's content may not become a message to the Architect.
+    if tool == MESSAGE_ARCHITECT_TOOL_NAME {
+        return true;
+    }
     if !is_write_class(tool) {
         return false;
     }

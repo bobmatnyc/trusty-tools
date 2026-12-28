@@ -72,6 +72,8 @@ mod sandbox_home_13351;
 mod sandbox_tmux_9557;
 // `tm rules check`: a changed rule needs a signed approval.
 mod rule_gate_check;
+// The same command in a project that needs an exact approval of each change.
+mod rule_gate_exact;
 mod services_integration;
 mod session_control_api;
 // #14185: `tm` prints why a started session's search index is not refreshed.
@@ -181,7 +183,9 @@ mod tm_hook_pm_guard_stdin_7975;
 mod tm_hook_pm_guard_tmux_kill_server_10665;
 mod tm_hook_pm_guard_tmux_target_9001;
 mod tm_hook_pm_guard_trust_anchor_8878;
+// #14510: a shared tmux server kill, typed and in a script, guard on and off.
 mod tm_hook_pm_guard_unquoted_heredoc_expansion;
+mod tm_hook_tmux_kill_server_14510;
 // #13758: a PM or agent session's unreadable payload runs, logged.
 mod tm_hook_pm_guard_unreadable_allow_13758;
 mod tm_hook_work_budget;

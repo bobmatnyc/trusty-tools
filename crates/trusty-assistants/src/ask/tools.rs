@@ -67,6 +67,7 @@ use self::google_create::{GMAIL_DRAFT_TOOL_NAME, register_google_creates};
 use self::handoff_status_tool::HandoffStatusTool;
 use super::about_me::{AboutMe, AboutTurn, is_read_class};
 use super::agenda_tool::register_agenda;
+use super::architect_messages;
 use super::archive_eligibility::facts_records::facts_for;
 use super::availability_tool::register_availability;
 use super::bound_account::forced_account;
@@ -526,6 +527,8 @@ pub(crate) fn build_registry_with(
         registry.register(Arc::new(ProposeHandoffTool::new(home.clone(), user_home)));
         // #12797: reads a keyed handoff's state; owner turns only, like the proposal.
         registry.register(Arc::new(HandoffStatusTool::new(home.clone())));
+        // #14492: only in a home that switched them on, on the owner's own ask.
+        architect_messages::register(&mut registry, home, turn.architect.as_ref());
     }
     // #12453: read-only trusty-websearch; adds Brave when a `brave` key resolves.
     // #12453 F2: unlisted in the class table, so `reads_only` cuts it.

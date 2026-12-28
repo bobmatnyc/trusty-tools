@@ -63,6 +63,8 @@ pub mod doctor_launchd_process_type;
 pub mod doctor_launchd_addr_flag;
 // #12849: the trusty-console launchd job — missing, disabled or not loaded.
 pub mod doctor_console_launchd;
+// #13141: the assistants' plan runner job, without which no plan starts.
+mod doctor_plan_runner;
 // #8415: the observed priority of the RUNNING tmux server, which a plist fix
 // does not lift until the server restarts.
 mod doctor_tmux_priority;

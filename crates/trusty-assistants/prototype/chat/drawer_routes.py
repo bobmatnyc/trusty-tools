@@ -35,7 +35,7 @@ from typing import Any, Optional
 
 import design_assets
 import handoff_ledger
-from console_backend import BackendError, ConsoleBackend, ConsoleStatus
+from console_backend import ARCHITECT_ORIGIN, BackendError, ConsoleBackend, ConsoleStatus
 from workspace import WorkspaceError
 
 BRIEF_ID = r"brief_[0-9a-f]{16}"
@@ -50,6 +50,9 @@ PLAN_FIELDS = ("id", "title", "cadence", "tz", "state")  # #12865: next_run_loca
 MAX_PLANS = 200
 PLAN_BODY_KEYS = ("instruction", "rule", "title", "tz", "check", "origin_thread")  # #13112: the card's create body, never `monitor`
 ORIGIN_THREAD_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")  # #13112: as `ta plan add --origin-thread` checks it
+# #14492: the receipts `ta` adds under a reply whose message went, now or in an earlier turn
+# (`ask/architect_messages.rs` `SENT_MARK`, `EARLIER_MARK`)
+SENT_MARKS = ("Sent to the Architect (id ", "Nothing was sent now; this message already went earlier (id ")
 SCHEDULED_TURNS = 200  # #13112: the console's own cap on one turns read (`MAX_TURN_LIMIT`)
 OUTCOMES = ("pending", "dispatched", "failed", "outcome_unknown")  # the page shows any other as "status unavailable"
 
@@ -226,7 +229,8 @@ def plan_body(body: Any) -> dict[str, Any]:
     return {k: body[k] for k in PLAN_BODY_KEYS if k in body}
 
 
-def scheduled_turns(backend: Optional[ConsoleBackend], aid: str, tid: str) -> list[dict[str, Any]]:
+def scheduled_turns(backend: Optional[ConsoleBackend], aid: str, tid: str,
+                    asked_architect: bool = False) -> list[dict[str, Any]]:
     """The finished scheduled runs of the plans thread ``tid`` asked for (#13112), oldest first.
 
     Why: the owner asked to see a scheduled result in the thread whose card made
@@ -237,6 +241,8 @@ def scheduled_turns(backend: Optional[ConsoleBackend], aid: str, tid: str) -> li
     the turns with ``origin`` ``scheduled`` whose ``plan`` is one of them, as
     ``{at, answer, plan}``, plus ``check`` for a routine check (#12800). Any console failure is an empty list (fail closed, no
     error). Nothing is written to the thread store.
+    #14492: with ``asked_architect`` the answers of the Architect to this thread are in
+    the list too, as ``{at, answer, architect: true}``, by the console's ``thread_key``.
     Test: ``test_scheduled_thread.ScheduledTurnsTests``.
     """
     if backend is None:
@@ -244,11 +250,25 @@ def scheduled_turns(backend: Optional[ConsoleBackend], aid: str, tid: str) -> li
     try:
         plans = plans_state(backend, aid)
         mine = {p["id"] for p in plans.get("plans", []) if p.get("origin_thread") == tid}
-        turns = backend.turns(limit=SCHEDULED_TURNS, instance=aid) if mine else []
+        turns = backend.turns(limit=SCHEDULED_TURNS, instance=aid) if mine or asked_architect else []
     except (BackendError, OSError, ValueError):
         return []
-    return [{"at": t["at"], "answer": t["answer"], "plan": t["plan"], **({"check": t["check"]} if "check" in t else {})} for t in turns
-            if t.get("origin") == "scheduled" and t.get("plan") in mine]
+    out: list[dict[str, Any]] = []
+    for t in turns:
+        if t.get("origin") == "scheduled" and t.get("plan") in mine:
+            out.append({"at": t["at"], "answer": t["answer"], "plan": t["plan"],
+                        **({"check": t["check"]} if "check" in t else {})})
+        elif t.get("origin") == ARCHITECT_ORIGIN and t.get("thread_key") == tid:  # #14492
+            out.append({"at": t["at"], "answer": t["answer"], "architect": True})
+    return out
+
+
+def asked_architect(turns: list[dict[str, Any]]) -> bool:
+    """Whether a stored reply carries the receipt of a message to the Architect (#14492).
+
+    Why: without one the thread can have no answer, so its read costs no console call.
+    """
+    return any(mark in str(t.get("reply") or "") for t in turns for mark in SENT_MARKS)
 
 
 def serve_post(handler: Any, assistant: Any, path: str) -> bool:

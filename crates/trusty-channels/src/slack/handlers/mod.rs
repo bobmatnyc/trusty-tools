@@ -75,6 +75,8 @@ mod canvas;
 mod canvas_access;
 mod clean;
 mod conversations;
+// #12800: the fields a check needs, behind `serve --read-details`.
+mod details;
 mod files;
 mod lookup;
 mod messaging;

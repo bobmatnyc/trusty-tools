@@ -34,7 +34,9 @@
 //! readers.
 
 use super::super::super::split_shell_segments;
+use super::stored::live_text;
 use super::{ServerEnv, scratch_server};
+use crate::commands::hook_rewrite::is_env_assignment;
 
 /// Words after which the next word runs as a command.
 const HEADS: &[&str] = &[
@@ -56,7 +58,7 @@ const WRAPPERS: &[&str] = &[
 ];
 
 /// Shells whose `-c` operand is a command string.
-const SHELLS: &[&str] = &["sh", "bash", "zsh", "dash", "ksh"];
+pub(super) const SHELLS: &[&str] = &["sh", "bash", "zsh", "dash", "ksh"];
 
 /// How deep nested `$(…)` / `eval` / `-c` bodies are read.
 const MAX_DEPTH: usize = 4;
@@ -68,14 +70,19 @@ pub(super) const STOPS: &[&str] = &[
 
 /// Why `command` signals the fleet's tmux server, or `None`.
 pub(super) fn signal_kill(command: &str, env: &ServerEnv) -> Option<String> {
+    // #14510: a commit message or a stored document is data. The rest is read
+    // as written, its substitutions whole.
+    let (live, run_in_text) = live_text(command);
     let mut units = Vec::new();
-    collect_units(command, 0, &mut units);
+    collect_units(&live, 0, &mut units);
+    for body in run_in_text {
+        collect_units(&body, 1, &mut units);
+    }
     let substitutions_name_tmux = units[1..].iter().any(|u| unscratched_tmux(u, env));
     units.iter().find_map(|unit| {
         // #10702 r3: each `;`/`&&`/`||`/newline segment is judged alone.
         compound_segments(unit).iter().find_map(|text| {
-            judge_text(text, env, substitutions_name_tmux)
-                .or_else(|| xargs_kill(text, command, env))
+            judge_text(text, env, substitutions_name_tmux).or_else(|| xargs_kill(text, &live, env))
         })
     })
 }
@@ -139,6 +146,9 @@ pub(super) fn substitutions(text: &str) -> Vec<String> {
 fn judge_text(text: &str, env: &ServerEnv, substitutions_name_tmux: bool) -> Option<String> {
     let words = shell_words(text);
     (0..words.len()).find_map(|i| {
+        if plain_assignment(&words[i]) {
+            return None;
+        }
         let positioned = runs_kill(&words, i);
         // #10702 r4: an unlisted wrapper or leading redirect fails closed.
         let program =
@@ -251,7 +261,7 @@ pub(super) fn runs_kill(words: &[String], i: usize) -> Option<&'static str> {
 }
 
 /// Whether `words[i]` runs as a command rather than being an operand.
-fn command_position(words: &[String], i: usize) -> bool {
+pub(super) fn command_position(words: &[String], i: usize) -> bool {
     let mut j = i;
     while j > 0 {
         j -= 1;
@@ -275,7 +285,7 @@ fn command_position(words: &[String], i: usize) -> bool {
 }
 
 /// The operands after a kill word, one group per word or substitution.
-fn operand_groups(rest: &[String]) -> Vec<String> {
+pub(super) fn operand_groups(rest: &[String]) -> Vec<String> {
     let mut groups = Vec::new();
     let mut current: Vec<&str> = Vec::new();
     let mut level: i64 = 0;
@@ -309,23 +319,49 @@ fn unscratched_tmux(group: &str, env: &ServerEnv) -> bool {
         if !alternative.to_ascii_lowercase().contains("tmux") {
             return false;
         }
-        let words: Vec<String> = alternative
-            .split_whitespace()
-            .map(|w| w.trim_matches(|c| "'\"()`$;{}".contains(c)).to_string())
-            .collect();
-        let server: Vec<String> = words
-            .windows(2)
-            .filter(|w| w[0] == "-L" || w[0] == "-S")
-            .flat_map(|w| w.to_vec())
-            .collect();
+        let server = server_words(alternative);
         server.is_empty() || scratch_server(&server, env).is_err()
     })
+}
+
+/// The `-L`/`-S` options of the tmux command or process pattern in `text`,
+/// each as its flag and value.
+///
+/// What: #14510: read inside a quoted word (`"tmux -L x"`), with the value
+/// attached (`-Lx`), and past the `.*`, `^` and `$` of a pattern. Options in
+/// front of the word `tmux` belong to another program (`ps -L`).
+/// Test: `a_quoted_pattern_of_a_private_server_is_private` (integration),
+/// `a_scratch_or_unrelated_process_kill_is_allowed`.
+pub(super) fn server_words(text: &str) -> Vec<String> {
+    let text = text.replace(".*", " ");
+    let words: Vec<&str> = text
+        .split_whitespace()
+        .map(|w| w.trim_matches(|c| "'\"()`$;{}^".contains(c)))
+        .collect();
+    let from = words.iter().position(|w| base(w) == "tmux").unwrap_or(0);
+    let mut out = Vec::new();
+    let mut words = words[from.min(words.len())..].iter();
+    while let Some(word) = words.next() {
+        let Some(flag) = word.get(..2).filter(|f| *f == "-L" || *f == "-S") else {
+            continue;
+        };
+        let attached = Some(&word[2..]).filter(|value| !value.is_empty());
+        if let Some(value) = attached.or_else(|| words.next().copied()) {
+            out.extend([flag.to_string(), value.to_string()]);
+        }
+    }
+    out
 }
 
 /// Whether `group` is a shell variable such as `$p` or `${pid}`.
 fn is_variable(group: &str) -> bool {
     let g = group.trim_matches(|c| "\"';".contains(c));
     g.starts_with('$') && !g.starts_with("$(")
+}
+
+/// #14510: a `NAME=/bin/pkill` word, which runs nothing; `x=$(pkill …` does.
+pub(super) fn plain_assignment(word: &str) -> bool {
+    is_env_assignment(word) && !word.contains(['(', ')', '`'])
 }
 
 /// `pkill`, `killall` or `kill` when `word` runs one, past `(`, `{`, `` ` ``,
@@ -350,7 +386,7 @@ fn kill_word(word: &str) -> Option<&'static str> {
 }
 
 /// The refusal reason for `program`.
-fn refusal(program: &str) -> String {
+pub(super) fn refusal(program: &str) -> String {
     format!(
         "`{program}` signals a tmux server process, which kills the fleet's server \
          and every session on it"

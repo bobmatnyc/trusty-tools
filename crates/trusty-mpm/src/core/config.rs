@@ -343,7 +343,10 @@ impl Default for HooksConfig {
 /// `.claude/settings.json` is undone by the next launch, which rewrites it.
 /// What: one boolean, default `true`. `false` makes every project-hook writer
 /// omit the `<tm> hook --pm-guard` `PreToolUse` entry and strip one a prior
-/// launch wrote, leaving every other managed hook as it was. A missing key, a
+/// launch wrote, leaving every other managed hook as it was. #14510: `false`
+/// also makes `tm hook --egress-guard` refuse the kill of the shared tmux
+/// server and of all its other sessions (`kill-session -a`), the one pm-guard
+/// rule that stays. A missing key, a
 /// missing section and an unreadable or malformed file all mean `true`, so a
 /// broken config fails closed to guarded. A running Claude Code session keeps
 /// the hooks it loaded at startup; the change applies at its next launch.

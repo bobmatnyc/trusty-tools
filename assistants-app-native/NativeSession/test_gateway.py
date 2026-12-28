@@ -21,7 +21,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from http.server import ThreadingHTTPServer
 
 import gateway
-from gateway import (SIGN_IN_CAP, Gateway, administer_device, hold, local_console_port, sign_in_clocks,
+from gateway import (CONTACTS_LIMIT, SIGN_IN_CAP, Gateway, administer_device, hold, local_console_port, sign_in_clocks,
                      within_cap, workspace_target)
 
 Client = http.client.HTTPConnection
@@ -42,6 +42,9 @@ class SessionRequests(unittest.TestCase):
         stub = patch("gateway.http.client.HTTPConnection")
         self.upstream = stub.start()
         self.addCleanup(stub.stop)
+        peer = patch("upstream_peer.trusted", return_value=True)  # #14093: test_upstream_peer uses the real check
+        peer.start()
+        self.addCleanup(peer.stop)
         reply = self.upstream.return_value.getresponse.return_value
         reply.status = 200
         reply.getheader.return_value = "application/json"
@@ -206,6 +209,55 @@ class SessionRequests(unittest.TestCase):
             self.assertEqual(self.request("POST", path, {}, payload), 404)
             self.upstream.assert_not_called()
 
+    def test_contacts_reach_only_the_local_console_from_the_owner_on_this_mac(self):
+        """#14462: a paired phone's grant, an unsigned call, another origin and other paths are refused."""
+        base = "/api/console/assistants/settings/contacts/"
+        body = b'{"contacts":[]}' + b" " * (CONTACTS_LIMIT - 15)
+        origin = "http://127.0.0.1:12345"
+
+        def call(path, content=body, method="POST", **more):
+            headers = dict(self.headers(method, path, content), **{"Origin": origin, **more})
+            return self.request(method, path, {k: v for k, v in headers.items() if v}, content)
+
+        with patch("gateway.local_console_port", return_value=12345):
+            for verb in ("state", "preview", "apply", "undo"):
+                self.assertEqual(call(base + verb, b"{}"), 404, "not the owner's own session")
+            self.server.owner_admin = True
+            self.assertEqual(self.request("POST", base + "preview", {"Origin": origin}, b"{}"), 401)
+            for other in (None, "https://example.test", "http://127.0.0.1:12346"):
+                self.assertEqual(call(base + "apply", b"{}", Origin=other), 403)
+            for tail in ("", "preview/", "delete", "apply/x", "../projects"):
+                self.assertEqual(call(base + tail, b"{}"), 404, tail)
+            for method in ("GET", "PUT", "PATCH"):
+                self.assertEqual(call(base + "preview", b"", method), 404, method)
+            self.upstream.assert_not_called()
+            for verb in ("state", "preview", "apply", "undo"):
+                self.upstream.return_value.getresponse.return_value.read1.side_effect = [b"{}", b""]
+                self.assertEqual(call(base + verb), 200, "8 MiB")
+                sent = self.upstream.return_value.request.call_args
+                self.assertEqual((sent.args, sent.kwargs["body"]), (("POST", base + verb), body))
+                self.assertEqual(sent.kwargs["headers"]["Origin"], origin)
+                self.assertNotIn("X-TA-Owner-Token", sent.kwargs["headers"])
+                self.assertEqual(self.upstream.call_args.args, ("127.0.0.1", 12345))
+
+    def test_a_too_large_list_of_contacts_is_refused_unread(self):
+        self.server.owner_admin = True
+        for tail, length in (("settings/contacts/preview", CONTACTS_LIMIT + 1), ("settings/projects", 65537)):
+            headers = {"Content-Length": str(length)}
+            self.assertEqual(self.request("POST", "/api/console/assistants/" + tail, headers), 413, tail)
+        self.upstream.assert_not_called()
+
+    def test_contacts_from_another_address_are_refused(self):
+        handler = Gateway.__new__(Gateway)
+        handler.command = "POST"
+        handler.path = "/api/console/assistants/settings/contacts/preview"
+        handler.client_address = ("192.0.2.100", 1111)
+        handler.server = self.server
+        self.server.owner_admin = True
+        with patch.object(handler, "send_error") as refused:
+            handler.forward()
+            refused.assert_called_once_with(404)
+
     def test_configuration_routes_exclude_remote_and_arbitrary_writes(self):
         for method, tail in [("GET", "settings/projects"), ("POST", "settings/projects"),
                              ("PATCH", "settings/projects"), ("PATCH", "writer/hooks"), ("GET", "writer/hooks"), ("GET", "writer/memory"),
@@ -272,7 +324,9 @@ class SessionRequests(unittest.TestCase):
             proof.write_text("a" * 40)
             proof.chmod(0o600)
             self.server.mac_owner_file = proof
-            for path, body in ((turn + "answer", b'{"id":"pick","values":{"slot":"pm"}}'), (turn + "dismiss", b'{"id":"pick"}')):
+            # See #14459: a shortcut's result, at its largest, passes unchanged through the same rule.
+            result = '{"id":"run","values":{"result":"unknown","output":"%s"}}' % ("\U0001f9ea" * 4000)
+            for path, body in ((turn + "answer", b'{"id":"pick","values":{"slot":"pm"}}'), (turn + "answer", result.encode()), (turn + "dismiss", b'{"id":"pick"}')):
                 self.upstream.return_value.request.reset_mock()
                 self.upstream.return_value.getresponse.return_value.read1.side_effect = [b"{}", b""]
                 self.server.owner_admin = True

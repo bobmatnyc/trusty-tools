@@ -194,14 +194,27 @@ gate above is the only access control on the instance list.
 An ask also needs the console's own `Origin`, which the browser sends.
 
 Every configuration route (`{id}/project`, `{id}/search-indexes`,
-`{id}/skills`, `{id}/sign-ins`, `settings/profile`, `settings/projects`) and
-the histories (`{id}/turns`, `{id}/handoffs`) and the plan list (`{id}/plans`)
-also apply the owner rule, to reads as to writes. On the tailnet listener the
-request must come from the configured owner's login. On loopback it needs the
-console's own `Origin`; a console page's `GET`, on which the browser sends
-none, needs the header `X-TA-Console-Read: 1` instead. That header does not
-count behind `tailscale serve` or another proxy, nor for a write, so the page
-shows the histories on loopback and to the owner on the tailnet listener only.
+`{id}/skills`, `{id}/sign-ins`, `settings/profile`, `settings/projects`), the
+memory browser (`{id}/memory`, `{id}/memory/{drawer_id}`), the histories
+(`{id}/turns`, `{id}/handoffs`) and the plan list (`{id}/plans`) also apply the
+owner rule, to reads as to writes. On the tailnet listener the request must
+come from the configured owner's login. On loopback it needs the console's own
+`Origin`; a console page's `GET`, on which the browser sends none, needs the
+header `X-TA-Console-Read: 1` instead. That header does not count behind
+`tailscale serve` or another proxy, nor for a write, so the page shows the
+histories on loopback and to the owner on the tailnet listener only.
+
+The memory browser is read only and shows the assistant's own palace, at most
+200 drawers, without retired drawers and without the `prompts` room or any captured prompt:
+
+| Answer | Meaning |
+|---|---|
+| `200`, `state` `ok`, `truncated` or `empty` | all drawers; the first 200 of more; none saved |
+| `404` `palace_missing` | the palace does not exist yet; the first save creates it |
+| `404` `not_found` | no such drawer in this assistant's memory |
+| `409` `palace_refused` | the palace is the supervisor's or another assistant's, or that could not be checked |
+| `503` `unavailable` | trusty-memory did not answer in full |
+| `504` `timeout` | trusty-memory was too slow |
 
 The console never starts an assistant. When no ask daemon serves an
 instance, an ask answers `503` and the page shows the hint verbatim: run
@@ -221,6 +234,17 @@ scripts/sandbox_assistants_console_selftest.sh   # the same pair, checked with c
 `<target-dir>` is your `$CARGO_TARGET_DIR` (or `target/`). The script prints
 its sandbox directory; `--stop-daemon <dir>` stops only the assistant, so the
 page shows the `503` hint, and `--stop <dir>` or Ctrl-C stops both.
+
+### Contacts routes
+
+`POST /api/console/assistants/settings/contacts/{state,preview,apply,undo}` hands its
+JSON body, at most 8 MiB, to `ta okg import-contacts` on stdin and serves the
+counts it prints; the trusty-assistants README says what each does. `ta` picks
+the assistant from the assistants' own settings. These routes answer only a
+request made on this Mac with the console's own `Origin`: the tailnet listener,
+`tailscale serve` and any other proxy get `403`, the owner's login too. One
+request runs at a time (`429 busy`), for at most 240 s. A refusal is
+`{"error": <text>, "kind": <kind>}`. No contact reaches the log.
 
 ### Knowledge tree routes
 

@@ -102,8 +102,10 @@ struct Message: Codable, Identifiable {
     var unfinished: Bool? = nil
     /// #14331: the question the server stored on this reply.
     var request: OwnerRequest? = nil
+    /// #14492: whose text this is, when it belongs to no turn; see `SavedPost`.
+    var posted: String? = nil
     var submissionLabel: String? {
-        submittedAt.map { "Submitted " + $0.formatted(date: .abbreviated, time: .standard) }
+        posted != nil ? nil : submittedAt.map { "Submitted " + $0.formatted(date: .abbreviated, time: .standard) }
     }
 }
 
@@ -152,7 +154,6 @@ struct ChatAPI {
         let assistants: [String]
         let projects: [WorkspaceProject]?
     }
-    struct History: Decodable { let turns: [SavedTurn] }
     struct Receipt: Decodable {
         let turn_id: String
         let thread: ThreadItem
@@ -296,10 +297,31 @@ struct ChatAPI {
     }
 
     /// #14331: the web page's own routes. The server checks the values, writes the owner turn and marks the request.
-    func answer(_ key: ThreadKey, turn: String, request id: String, values: [String: OwnerRequest.Value]) async throws -> Receipt {
-        struct Answer: Encodable { let id: String; let values: [String: OwnerRequest.Value] }
-        return try await request(requestPath(key, turn) + ["answer"], data: JSONEncoder().encode(Answer(id: id, values: values)),
+    func answer(_ key: ThreadKey, turn: String, request id: String, values: [String: OwnerRequest.Value], token: String? = nil) async throws -> Receipt {
+        struct Answer: Encodable { let id: String; let values: [String: OwnerRequest.Value]; let token: String? }
+        return try await request(requestPath(key, turn) + ["answer"], data: JSONEncoder().encode(Answer(id: id, values: values, token: token)),
                                  type: "application/json")
+    }
+
+    struct Claim: Decodable { let token: String; let request: SavedRequest }
+
+    /// #14459: makes this device the only one that may run the shortcut. The same device gets the same token again.
+    func claim(_ key: ThreadKey, turn: String, request id: String, device: String) async throws -> Claim {
+        try await json(requestPath(key, turn) + ["claim"], body: ["id": id, "device": device])
+    }
+
+    /// Gives a claim back; only for a shortcut that was never opened.
+    func release(_ key: ThreadKey, turn: String, request id: String, token: String) async throws -> OwnerRequest? {
+        struct Body: Encodable { let id: String; let token: String; let started = false }
+        struct Released: Decodable { let request: SavedRequest }
+        let result: Released = try await request(requestPath(key, turn) + ["release"], data: JSONEncoder().encode(Body(id: id, token: token)),
+                                                 type: "application/json")
+        return result.request.value
+    }
+
+    /// Sends the stored result of a shortcut to the assistant again.
+    func resend(_ key: ThreadKey, turn: String, request id: String) async throws -> Receipt {
+        try await json(requestPath(key, turn) + ["resend"], body: ["id": id])
     }
 
     func dismiss(_ key: ThreadKey, turn: String, request id: String) async throws -> OwnerRequest? {

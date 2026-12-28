@@ -2922,6 +2922,14 @@ jobs:
       - name: Tag/publish parity self-test
         run: bash scripts/check-tag-publish-parity-selftest.sh
 
+      # #14506: the release checks on a crate outside crates/. The cases read
+      # real `cargo metadata --no-deps`; nothing is built or uploaded.
+      - name: Install Rust toolchain (1.94)
+        uses: dtolnay/rust-toolchain@1.94
+
+      - name: Release-check self-test for a crate outside crates/
+        run: bash scripts/release_crate_lookup_selftest.sh
+
   check5-decision:
     name: CHECK 5 decision self-test (0 compared must never print PASS)
     runs-on: ubuntu-latest

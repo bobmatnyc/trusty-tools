@@ -177,6 +177,22 @@ impl Repo {
         Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
     }
 
+    /// The first commit of the history of `commit`, along first parents.
+    ///
+    /// Why: a repository has no id of its own; this one survives a clone.
+    /// Test: `an_approval_for_another_repository_is_refused`.
+    pub fn first_commit(&self, commit: &str) -> Result<String, GateError> {
+        let args = ["rev-list", "--first-parent", "--max-parents=0", commit];
+        let out = self.read(&args, None)?;
+        let text = String::from_utf8_lossy(&out);
+        match text.lines().collect::<Vec<_>>()[..] {
+            [first] => Ok(first.to_owned()),
+            _ => Err(tool(format!(
+                "git shows no single first commit of {commit}"
+            ))),
+        }
+    }
+
     /// Whether `ancestor` is `commit` or one of its ancestors.
     pub fn is_ancestor(&self, ancestor: &str, commit: &str) -> Result<bool, GateError> {
         let args = ["merge-base", "--is-ancestor", ancestor, commit];
