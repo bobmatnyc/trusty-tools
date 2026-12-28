@@ -49,12 +49,13 @@ echo "Looking for a CI workflow run against ${SHA} (excluding run ${SELF_RUN_ID}
 # #9626: scoped to ci.yml; a repo-wide list missed the CI run on release SHAs.
 if ! raw="$(gh api --paginate \
   "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${SHA}&per_page=100" \
-  --jq '.workflow_runs[] | {id, name, event, status, conclusion}')"; then
+  --jq '.workflow_runs[] | {id, name, event, head_sha, status, conclusion}')"; then
   die "Could not list CI runs for ${SHA}; the gate cannot count, so it fails."
 fi
-# #11486: never count this workflow's own run.
-if ! runs="$(printf '%s' "${raw}" | jq -s --argjson self "${SELF_RUN_ID}" \
-  '[.[] | select(.name == "CI" and .id != $self and (.event | IN("push", "workflow_dispatch", "schedule")))]')"; then
+# #11486: never count this workflow's own run. #14243: nor a run of another
+# commit, should the answer hold one in spite of the head_sha query.
+if ! runs="$(printf '%s' "${raw}" | jq -s --argjson self "${SELF_RUN_ID}" --arg sha "${SHA}" \
+  '[.[] | select(.head_sha == $sha and .name == "CI" and .id != $self and (.event | IN("push", "workflow_dispatch", "schedule")))]')"; then
   die "Could not parse the CI run list for ${SHA}; the gate cannot count, so it fails."
 fi
 echo "CI runs for this SHA: ${runs}"

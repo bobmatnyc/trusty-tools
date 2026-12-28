@@ -34,7 +34,8 @@ while [ $# -gt 0 ]; do
   shift
 done
 case "${path}" in
-  */workflows/ci.yml/runs*) key="runs" ;;
+  # Only a query for the gated commit is answered (#14243).
+  */workflows/ci.yml/runs\?head_sha=abc\&*) key="runs" ;;
   */runs/*/jobs*) key="jobs-$(printf '%s' "${path}" | sed -E 's#.*/runs/([0-9]+)/jobs.*#\1#')" ;;
   *) echo "stub gh: unexpected path ${path}" >&2; exit 2 ;;
 esac
@@ -71,8 +72,8 @@ new_case() {
 }
 runs() { printf '{"workflow_runs":[%s]}\n' "$1" > "${FIX}/runs.json"; }
 jobs() { printf '{"jobs":[%s]}\n' "$2" > "${FIX}/jobs-$1.json"; }
-# run <id> <name> <status> <conclusion> [event JSON]
-run() { printf '{"id":%s,"name":"%s","status":"%s","conclusion":%s,"event":%s}' "$1" "$2" "$3" "$4" "${5:-\"workflow_dispatch\"}"; }
+# run <id> <name> <status> <conclusion> [event JSON] [head_sha]
+run() { printf '{"id":%s,"name":"%s","status":"%s","conclusion":%s,"event":%s,"head_sha":"%s"}' "$1" "$2" "$3" "$4" "${5:-\"workflow_dispatch\"}" "${6:-abc}"; }
 job() { printf '{"name":"%s","status":"%s","conclusion":%s}' "$1" "$2" "$3"; }
 REQ="Rust tests (pre-publish gate)"
 # The other required jobs, all green; cases override one of them by name.
@@ -258,6 +259,11 @@ new_case event-push
 runs "$(run 1 CI completed '"success"' '"push"')"
 jobs 1 "${ALL_GREEN}"
 run_case "push run with every shard counts" 0 "OK — 1 green"
+
+new_case other-commit
+runs "$(run 1 CI completed '"success"' '"workflow_dispatch"' def)"
+jobs 1 "${ALL_GREEN}"
+run_case "green run of another commit" 1 "No CI workflow run exists for abc"
 
 FIX="${WORK}/pending"
 run_case "pending: names the commit" 1 "CI for abc has not finished"

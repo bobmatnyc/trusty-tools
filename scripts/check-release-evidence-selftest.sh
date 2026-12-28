@@ -430,6 +430,8 @@ rule(len(at) == 1 and steps[at[0]].get("run", "").strip() == "./scripts/content_
      and not {"if", "continue-on-error"} & set(steps[at[0]]), "content.json package: the commit is not resolved exactly once")
 rule(at and all(i > at[0] for i, s in enumerate(steps) if "package_content" in commands(s) or "check_content" in commands(s)),
      "content.json package: content/ is read before the commit is resolved")
+rule(at and not any(re.search(r"\bgit\b|actions/checkout", commands(s)) for s in steps[at[0] + 1:]),
+     "content.json package: a later step can change content/")
 rule(all(s.get("with") == {"fetch-depth": 0} for s in steps if "checkout" in s.get("uses", "")), "content.json package: not a full checkout of main")
 rule([s.get("env", {}).get("SHA") for s in steps if "package_content.sh" in commands(s)] == ["${{ steps.commit.outputs.sha }}"]
      and any("commit: ${SHA}" in commands(s) for s in steps), "content.json package: the notes do not name the commit")
@@ -541,6 +543,7 @@ if [ "$FAILURES" -eq 0 ]; then
   mutate "package reports another commit" "output sha is not" "c['package']['outputs']['sha'] = '\${{ github.sha }}'"
   mutate "the commit check is optional" "not resolved exactly once" "[s for s in c['package']['steps'] if s.get('id') == 'commit'][0]['if'] = 'inputs.commit'"
   mutate "content is judged before the commit is resolved" "read before the commit" "c['package']['steps'].insert(1, {'run': 'python3 scripts/check_content.py tree'})"
+  mutate "main's content/ is put back before packaging" "a later step can change content/" "c['package']['steps'].insert(-2, {'run': 'git checkout HEAD -- content'})"
   mutate "the notes name main's tip" "notes do not name" "[s for s in c['package']['steps'] if 'release-notes' in s.get('run', '')][0]['env']['SHA'] = '\${{ github.sha }}'"
   mutate "the tag goes on main's tip" "tag is not put on" "c['release']['steps'][-1]['run'] = c['release']['steps'][-1]['run'].replace('\"\$SHA\"', '\"\$GITHUB_SHA\"')"
   mutate "the commit is pasted into a script" "pasted into a script" "c['package']['steps'].append({'run': 'echo \${{ inputs.commit }}'})"

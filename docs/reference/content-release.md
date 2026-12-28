@@ -24,6 +24,9 @@ gh run list --workflow ci.yml --event workflow_dispatch --limit 5 \
   --json databaseId,headSha,status,conclusion
 # 2. Name the commit that run tested: its headSha, all 40 characters.
 sha=<headSha of the green run>
+#    This must print nothing. If it prints a file, this workflow cannot release
+#    the commit: go back to step 1.
+git fetch origin && git diff --name-only "$sha" origin/main -- .github/workflows
 # 3. Dry run: package, run the selftest, upload a workflow artifact. No release.
 gh workflow run content-release.yml --ref main -f version=0.1.0 -f commit="$sha"
 # 4. Read the dry-run summary (commit, manifest, sha256), then cut for real.
@@ -49,11 +52,19 @@ An older commit therefore meets today's gates. If its content fails one of
 them, the release stops: name a newer commit. This also holds for a commit
 older than the gates themselves.
 
-GitHub does not let a workflow's own token create a release at a commit whose
-`.github/workflows/` files differ from `main`
+**Workflow files must equal `main`'s.** GitHub does not let a workflow's own
+token create a release at a commit whose `.github/workflows/` files differ from
+the default branch
 ([REST reference](https://docs.github.com/en/rest/releases/releases#create-a-release)).
-The run warns about this in the dry run too. The real cut then fails at its last
-step and publishes no release. Name a commit after the last workflow change.
+The real cut of such a commit fails at its last step and publishes no release.
+Step 2 above shows the check. If it prints a file, test and name a commit from
+after the last workflow change. The run itself, dry run included, only warns, and
+it compares with `main` as it was at dispatch: a workflow change merged later
+still makes the cut fail. Repeat the check just before the real cut.
+
+**After a release of an older commit,** `main` can hold newer content under the
+version just released. This lasts until the next content change, which the bump
+gate refuses without a new bundle version.
 
 The workflow refuses to run when:
 
