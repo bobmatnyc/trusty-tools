@@ -21,13 +21,15 @@ Trusty Voice sits in the menu bar. It has a small floating pane and no main wind
 2. Press Option-W and speak.
 3. Press Option-W again to stop.
 
-To cancel, press Esc. You can choose another shortcut in the pane.
+To cancel, press Esc. You can choose another shortcut in the pane. While you speak, the pane shows the sound as a wave.
 
 ### What Happens
 
 Your Mac turns the speech into text with Apple's speech recognition. Trusty Voice then puts the text in once, at the cursor or over your selection. After that, it puts back what was on your clipboard before.
 
 If you have moved to another place in the meantime, it does not insert the text. The pane offers Copy instead.
+
+The pane also has a list of your recent dictations. The list is kept in memory only and is gone when you quit the app.
 
 ### What It Never Does
 
@@ -59,6 +61,8 @@ These parts are built and in internal preview.
 - **Dictation.** Speak, and your words become text on the device.
 - **Meeting recording.** The recordings stay on the device.
 - **Talking with your assistant on your Mac.** You pair the device with your Mac first. Then you speak, and you hear the answer in an Apple voice. You can interrupt an answer, but how quickly it stops on an iPhone has not been measured.
+- **Transcripts with speaker labels.** The text shows which speaker said what. This needs iOS 26 or later. It has not been tested for quality with real voices.
+- **"Hey Trusty".** You say these words to start. This is off by default and works only while the app is open. It has not been tested in real rooms.
 
 ### Where Your Words Go
 
@@ -69,16 +73,12 @@ Your iPhone or iPad turns your speech into text itself, and the sound stays on t
 These parts are being built and tested. Some may reach the internal preview first.
 
 - **Corrections.** If you correct yourself, the correction replaces an answer that has not started yet.
-- **Transcripts with speaker labels.** The text shows which speaker said what. This needs iOS 26 or later. It has not been tested for quality with real voices.
-- **"Hey Trusty".** You say these words to start. This is off by default and works only while the app is open. It has not been tested in real rooms.
-- **History.** On the Mac, a list of your recent dictations. It is kept in memory only and is gone when you quit the app.
-- **Sound display.** On the Mac, a new display of the sound while you speak.
+- A choice of speech engines. Apple's stays the default.
 
 ## Planned
 
 These parts are not built.
 
-- A choice of speech engines. Apple's stays the default.
 - Names for the speakers in a transcript.
 - A filter for other people's voices.
 - Answers that you start to hear while the rest is still being written.
