@@ -90,6 +90,10 @@ pub mod proof;
 pub mod pyjson;
 pub mod refusal;
 pub mod registry;
+// #13580: the values of secret names, and the secret shapes, masked in free text.
+mod secret_edits;
+mod secret_names;
+mod secret_text;
 // #13767: `serve` rotates its own launchd stderr log.
 pub mod stderr_rotation;
 pub mod vault;

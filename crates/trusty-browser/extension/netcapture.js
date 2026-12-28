@@ -17,10 +17,11 @@
 //   batches, and an entry over one batch in `part` slices; the broker redacts each entry again before it writes.
 //   Top-level code touches no `chrome` API.
 //   #14102: the exact values of active extra request headers are masked first (header_masks.js), since a rule
-//   here can cut a value and nobody recognises the rest.
-// Test: tests/js/netcapture.test.mjs; #14102: tests/extension/test_header_masks.mjs.
+//   here can cut a value and nobody recognises the rest. secret_text.js holds the shapes masked in free text.
+// Test: tests/js/netcapture.test.mjs; #14102: tests/extension/test_header_masks.mjs; text: tests/js/secret_text.test.mjs.
 globalThis.TrustyNetCapture = (() => {
   const {watch, none} = globalThis.TrustyHeaderMasks;
+  const {unmasked, edit, changes, cover, joined, each, keyedSpans, pem, otherUrls, prefixed, cards, coded, opaque, longHex, common} = globalThis.TrustySecretText;
   const MASK = "[REDACTED]";
   // #13580 R5: a kept body is at most 2 MiB; raw text over SCAN_CAP is dropped unscanned (R2).
   const MAX_WINDOW = 60000, MAX_BODY = 2 * 1024 * 1024, MAX_ENTRIES = 2000, MAX_FILTER = 512;
@@ -149,36 +150,109 @@ globalThis.TrustyNetCapture = (() => {
   const tokenish = text => JWT_WHOLE.test(text) || (text.length >= 32 && /^[A-Za-z0-9_-]+$/.test(text) &&
     /[0-9]/.test(text) && /[A-Z]/.test(text) && /[a-z]/.test(text));
   const decode = t => t.replace(/\+/g, " ").replace(/%([0-9a-fA-F]{2})/g, (_, h) => String.fromCharCode(parseInt(h, 16)));
-  // `name=value` with the value masked when the decoded name is secret or the value token-shaped or holding a JWT.
-  function maskPair(pair) {
-    const eq = pair.indexOf("=");
-    if (eq < 0) return tokenish(decode(pair)) ? MASK : pair;
-    if (eq === pair.length - 1) return pair;
-    const name = pair.slice(0, eq), value = decode(pair.slice(eq + 1));
-    return masksText(decode(name), value) || tokenish(value) || JWT_ONE.test(value) ? `${name}=${MASK}` : pair;
+  // The finders below answer edits (secret_text.js). The masked part of `name=value` at `at`: the value when the decoded
+  //   name is secret or the value token-shaped or holding a JWT, or a bare token-shaped word; null when it is kept.
+  function pairEdit(pair, at) {
+    const eq = pair.indexOf("="), end = at + pair.length;
+    if (eq < 0) return tokenish(decode(pair)) ? [at, end] : null;
+    if (eq === pair.length - 1) return null;
+    const value = decode(pair.slice(eq + 1));
+    return masksText(decode(pair.slice(0, eq)), value) || tokenish(value) || JWT_ONE.test(value) ? [at + eq + 1, end] : null;
   }
   // Drops user info and the fragment; masks secret query and `;name=value` values and token-shaped path segments
-  //   and bare query words; keeps IDs, dates and slugs. `:path` (no scheme) is masked the same way.
-  function maskUrl(url) {
-    let text = String(url).split("#")[0];
-    text = text.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/?#]*@/i, "$1");
-    const at = text.indexOf("?");
-    const base = at < 0 ? text : text.slice(0, at);
-    const m = /^([a-z][a-z0-9+.-]*:\/\/[^/]*)([\s\S]*)$/i.exec(base);
-    const path = (m ? m[2] : base).split("/").map(seg => {
-      const [first, ...params] = seg.split(";");
-      return [tokenish(decode(first)) ? MASK : first, ...params.map(maskPair)].join(";");
-    }).join("/");
-    const masked = (m ? m[1] : "") + path;
-    return at < 0 ? masked : `${masked}?${text.slice(at + 1).split("&").map(maskPair).join("&")}`;
+  //   and bare query words; keeps IDs, dates and slugs. `:path` (no scheme) is masked the same way. `scheme` answers
+  //   where the host starts, or -1.
+  const urlParts = scheme => url => {
+    const edits = [], hash = url.indexOf("#"), end = hash < 0 ? url.length : hash;
+    const mark = url.slice(0, end).indexOf("?"), base = url.slice(0, mark < 0 ? end : mark), host = scheme(base);
+    let at = 0;
+    if (host >= 0) {
+      const slash = base.indexOf("/", host), user = base.lastIndexOf("@", slash < 0 ? base.length : slash - 1);
+      if (user >= host) edits.push([host, user + 1, ""]);
+      at = slash < 0 ? base.length : slash;
+    }
+    const pair = text => {
+      const found = pairEdit(text, at);
+      if (found) edits.push(found);
+      at += text.length + 1;
+    };
+    for (const segment of base.slice(at).split("/")) {
+      const [first, ...params] = segment.split(";");
+      if (tokenish(decode(first))) edits.push([at, at + first.length]);
+      at += first.length + 1;
+      params.forEach(pair);
+    }
+    if (mark >= 0) {
+      at = mark + 1;
+      url.slice(at, end).split("&").forEach(pair);
+    }
+    if (hash >= 0) edits.push([hash, url.length, ""]);
+    return edits;
+  };
+  const parts = urlParts(base => /^[a-z][a-z0-9+.-]*:\/\//i.exec(base)?.[0].length ?? -1);
+  // The same as the broker reads it (redact_url).
+  const brokerParts = urlParts(base => { const at = base.indexOf("://"); return at < 0 ? -1 : at + 3; });
+  const run = (state, finders) => finders.reduce(edit, state);
+  // Last, tokens with a provider's prefix and hex over 40 characters anywhere in it.
+  const URL_RULES = [parts, prefixed, longHex];
+  // A URL also loses what the rules before #13580's text patterns hide in the two layers together (see OLDER).
+  const maskUrl = url => { url = String(url); return cover(run(unmasked(url), URL_RULES), run(unmasked(url), [parts, brokerParts, common])).out; };
+  // Each URL that `re` finds in a text, by `rules`.
+  const urls = (re, rules) => text => [...text.matchAll(re)].flatMap(({0:url, index}) =>
+    changes(run(unmasked(url), rules), url.length).map(([from, to, instead]) => [index + from, index + to, instead]));
+  const jwts = each(JWT);
+  // One word after a credential scheme, `name=value` or a bracketed name. A value already masked is left alone, so
+  //   `password=[REDACTED]` gains no stray `]` (R8).
+  const credentials = text => [...text.matchAll(SCHEME)].map(m => [m.index + m[0].length - m[2].length, m.index + m[0].length]);
+  // The same with every blank but the first, as the rule wrote it before.
+  const schemes = text => [...text.matchAll(SCHEME)].map(m => [m.index + m[1].length + 1, m.index + m[0].length]);
+  const words = re => text => [...text.matchAll(re)].map(m => [m.index + m[0].length - m[3].length, m.index + m[0].length, m])
+    .filter(([from, , m]) => !text.startsWith(MASK, from) && masksText(decode(m[1]), m[3])).map(([from, to]) => [from, to]);
+  const keyed = words(KEYED), bracketed = words(BRACKETED);
+  // The values of secret names: those secret_text.js finds and those one-word rules, all in the same text, so that no
+  //   finder hides a name from another. JWTs too, so that a value that starts with one is read to its end.
+  const named = text => joined(text, [keyedSpans, jwts, credentials, keyed, bracketed].flatMap(find => find(text)));
+  // The rules of secret_text.js around this file's own. Names come before shapes, since a shape can mask a part of a
+  //   value and end it early.
+  const RULES = [pem, urls(URL_IN_TEXT, URL_RULES), named, otherUrls, prefixed, coded, opaque, cards];
+  // The value after a name and a separator, or after a credential scheme, as the broker's scrub_keyed reads one word.
+  const BROKER_NAME = /[\w.-]+/g, BROKER_BRACKETS = /(?:(?:\[|%5b)[\w.-]*(?:\]|%5d)){1,4}/iy, BROKER_END = /[&;,"'}\] \n\r\t]/g;
+  const BROKER_SEP = /["']?[\t\n\f\r ]*[:=][\t\n\f\r ]*["']?/y;
+  function brokerWords(text) {
+    const edits = [], after = (re, at) => { re.lastIndex = at; return re.test(text) ? re.lastIndex : -1; };
+    let hit;
+    BROKER_NAME.lastIndex = 0;
+    while ((hit = BROKER_NAME.exec(text))) {
+      let name = hit[0], end = BROKER_NAME.lastIndex;
+      const whole = after(BROKER_BRACKETS, end);
+      if (whole > end && after(BROKER_SEP, whole) >= 0) {
+        const full = decode(text.slice(hit.index, whole));
+        if (nameClass(full)) [name, end] = [full, whole];
+      }
+      BROKER_NAME.lastIndex = end;
+      const scheme = /^(?:bearer|basic)$/i.test(name), from = scheme ? (text[end] === " " ? end + 1 : -1) : after(BROKER_SEP, end);
+      if (from < 0 || !(scheme || nameClass(name))) continue;
+      if (text.startsWith(MASK, from)) { BROKER_NAME.lastIndex = from + MASK.length; continue; }
+      BROKER_END.lastIndex = from;
+      const to = BROKER_END.exec(text)?.index ?? text.length;
+      if (to > from && (scheme || masksText(name, text.slice(from, to)))) edits.push([from, to]);
+      BROKER_NAME.lastIndex = to;
+    }
+    return edits;
   }
-  // URLs masked, JWTs masked, then credential schemes and keyed secrets. #13580 R8: a value already masked (the
-  //   JWT pass ran first) is left alone, so `password=[REDACTED]` gains no stray `]`.
-  const maskKeyed = (all, key, sep, value, at, whole) =>
-    (whole.startsWith(MASK, at + key.length + sep.length) || !masksText(decode(key), value) ? all : `${key}${sep}${MASK}`);
-  const scrubText = text => String(text).replace(URL_IN_TEXT, u => maskUrl(u)).replace(JWT, MASK)
-    .replace(SCHEME, (_, scheme) => `${scheme} ${MASK}`)
-    .replace(KEYED, maskKeyed).replace(BRACKETED, maskKeyed);
+  // The rules of both layers before those patterns, in their order. They read the original text on their own, and
+  //   scrubText hides what they hide too, so no mask of RULES changes what they find. The broker only adds masks.
+  //   `BROKER` reads a URL to the characters Rust counts as white space.
+  const BROKER_URL = /\b(?:https?|wss?):\/\/[^\t-\r \x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000"'<>`\\]+/gi;
+  const BROKER = [urls(BROKER_URL, [brokerParts]), jwts, brokerWords, common];
+  const OLDER = [urls(URL_IN_TEXT, [parts]), jwts, schemes, keyed, bracketed, ...BROKER];
+  const scrub = text => cover(run(unmasked(text), RULES), run(unmasked(text), OLDER));
+  const scrubText = text => scrub(String(text)).out;
+  // What the broker's older rules answer; the shared table holds both layers to it.
+  const brokerText = text => run(unmasked(text), BROKER).out;
+  // A text that only the broker masked before, which read its first `max` characters.
+  const scrubField = (text, max = text.length) => cover(scrub(text), run(unmasked(text.slice(0, max)), BROKER)).out;
+  const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
   function maskHeaders(headers, masks = none) {
     if (!headers || typeof headers !== "object") return null;
     const out = {};
@@ -190,6 +264,20 @@ globalThis.TrustyNetCapture = (() => {
   }
   const tooDeep = (v, depth) => depth > MAX_DEPTH ||
     (v !== null && typeof v === "object" && Object.values(v).some(x => tooDeep(x, depth + 1)));
+  // Members of the objects in the JSON `text`, counted by the colons outside its strings.
+  function members(text) {
+    let n = 0;
+    for (let i = 0; i < text.length; i++) {
+      const c = text[i];
+      if (c === ":") n++;
+      else if (c === "\"") while (text[++i] !== "\"") if (text[i] === "\\") i++;
+    }
+    return n;
+  }
+  const membersOf = v => v === null || typeof v !== "object" ? 0
+    : Object.values(v).reduce((n, x) => n + membersOf(x), Array.isArray(v) ? 0 : Object.keys(v).length);
+  // Did parsing the valid JSON `text` to `parsed` drop a value? Of a repeated key only the last value is kept.
+  const lossy = (text, parsed) => members(text) !== membersOf(parsed);
   // #13580 R3, R4, R6: secret-named values, a pair's value beside a secret name, the second of a [name, value]
   //   array, and secrets inside JSON strings are masked; `st.hits` counts them. GraphQL variables are no exception.
   //   #14496: `card` when `value` is a card object, a list of them, or JSON text of either; an object with a security code
@@ -218,12 +306,13 @@ globalThis.TrustyNetCapture = (() => {
       let inner;
       try { inner = JSON.parse(value); } catch { inner = null; }
       if (inner !== null && typeof inner === "object" && !tooDeep(inner, 1)) {
-        const sub = {hits:0}, out = maskJson(inner, depth - 1, sub, card);
+        const sub = {hits:lossy(value, inner) ? 1 : 0}, out = maskJson(inner, depth - 1, sub, card);
         st.hits += sub.hits;
         return sub.hits > 0 ? JSON.stringify(out) : value;
       }
     }
-    const out = scrubText(value);
+    // A UUID alone is an ID (R6).
+    const out = UUID.test(value) ? value : scrubText(value);
     if (out !== value) st.hits += 1;
     return out;
   }
@@ -234,10 +323,10 @@ globalThis.TrustyNetCapture = (() => {
     return extra === undefined && tok(kind) && tok(sub) &&
       ((kind === "application" && sub === "json") || (sub.length > 5 && sub.endsWith("+json")));
   }
-  // #14102: `masks` hides the active header values first, in the parsed body. A value found only in the raw text
-  //   (a repeated key, which parsing drops) makes the parsed body replace the text.
+  // #14102: `masks` hides the active header values first, in the parsed body. The text is
+  //   kept as sent only when nothing was masked and parsing dropped nothing (a repeated key keeps its last value).
   // {body} redacted, or {skipped}: "not_json" (R1), "too_large" (R2 unscanned, or R5 after masking, never cut) or
-  //   "unparsed" (#13580 S10: a JSON body that does not parse within MAX_DEPTH). Unmasked, the text is kept as sent.
+  //   "unparsed" (#13580 S10: a JSON body that does not parse within MAX_DEPTH).
   function maskBody(text, mime, max = MAX_BODY, masks = none) {
     if (!jsonMime(mime)) return {skipped:"not_json"};
     text = String(text);
@@ -247,7 +336,7 @@ globalThis.TrustyNetCapture = (() => {
     let parsed;
     try { parsed = JSON.parse(inner); } catch { return {skipped:"unparsed"}; }
     if (tooDeep(parsed, 1)) return {skipped:"unparsed"};
-    const st = {hits:0};
+    const st = {hits:lossy(inner, parsed) ? 1 : 0};
     if (!masks.empty()) {
       parsed = masks.json(parsed, STRING_DEPTH, tooDeep, st);
       if (st.hits === 0 && masks.text(inner) !== inner) st.hits += 1;
@@ -288,9 +377,9 @@ globalThis.TrustyNetCapture = (() => {
   // One entry as the contract shapes it, from what the events recorded.
   // #14102: `masks` runs before maskUrl and maskHeaders, on every text the page or its server controls.
   function shaped(e, masks) {
-    const hide = v => typeof v === "string" ? masks.text(v) : null;
+    const mime = v => typeof v === "string" ? masks.text(v) : null, hide = v => typeof v === "string" ? scrubField(masks.text(v)) : null;
     return {target:e.target, method:e.method, url:maskUrl(masks.text(e.url)), resource_type:e.resource_type ?? null,
-      status:e.status ?? null, status_text:hide(e.status_text), mime_type:hide(e.mime_type),
+      status:e.status ?? null, status_text:hide(e.status_text), mime_type:mime(e.mime_type),
       request_headers:maskHeaders(e.request_headers, masks), response_headers:maskHeaders(e.response_headers, masks),
       request_body:e.request_body ?? null, response_body:e.response_body ?? null, body_skipped:e.body_skipped ?? null,
       body_truncated:Boolean(e.body_truncated), encoded_bytes:Number.isInteger(e.encoded_bytes) ? e.encoded_bytes : null,
@@ -557,7 +646,7 @@ globalThis.TrustyNetCapture = (() => {
         Object.assign(e, {encoded_bytes:p.encodedDataLength, duration:(p.timestamp - e.t0) * 1000, done:true});
         body(e, sid || undefined, p.requestId);
       } else if (method === "Network.loadingFailed") {
-        Object.assign(e, {failed:masks.text(p.errorText ?? "failed").slice(0, 128), duration:(p.timestamp - e.t0) * 1000,
+        Object.assign(e, {failed:scrubField(masks.text(p.errorText ?? "failed"), 128).slice(0, 128), duration:(p.timestamp - e.t0) * 1000,
           done:true});
       }
     }
@@ -679,7 +768,7 @@ globalThis.TrustyNetCapture = (() => {
     for (const [id, kept] of held) if (keep(kept)) { clearTimeout(kept.timer); held.delete(id); }
   }
   return {
-    spec, fetchSpec, capture, fetch, maskUrl, maskHeaders, maskBody, headerDenied, nameClass, jsonMime, scrubText,
+    spec, fetchSpec, capture, fetch, maskUrl, maskHeaders, maskBody, headerDenied, nameClass, jsonMime, scrubText, brokerText,
     exceptionClass, // #14034: pages.js names a read op's worker_exception class with it.
     // #13580: a capture, and any buffer it left, ends with its grant and with the native link (worker.js).
     async cancelGrant(grant) { drop(r => r.grant === grant); },

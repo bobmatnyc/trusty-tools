@@ -12,7 +12,8 @@ if (!globalThis.TrustyTiming && typeof importScripts === "function") importScrip
 // #14102: extra request headers (page_headers), and what a capture hides of them; both before netcapture.js.
 if (!globalThis.TrustyHeaderMasks && typeof importScripts === "function") importScripts("header_masks.js");
 if (!globalThis.TrustyHeaders && typeof importScripts === "function") importScripts("headers.js");
-// #13580: the network capture (page_capture_network), under its own guard.
+// #13580: the secret shapes masked in text, before netcapture.js; then the network capture (page_capture_network).
+if (!globalThis.TrustySecretText && typeof importScripts === "function") importScripts("secret_text.js");
 if (!globalThis.TrustyNetCapture && typeof importScripts === "function") importScripts("netcapture.js");
 // #14053: the rich-text range replacement (page_replace_text), under its own guard.
 if (!globalThis.TrustyPageText && typeof importScripts === "function") importScripts("pages_text.js");

@@ -18,6 +18,8 @@ const indicatorSource = await readFile(new URL("../../extension/indicator.js",im
 const timingSource = await readFile(new URL("../../extension/timing.js",import.meta.url),"utf8");
 // #13580: the network capture pages.js loads.
 const netcapSource = await readFile(new URL("../../extension/netcapture.js",import.meta.url),"utf8");
+// #13580: the secret shapes netcapture.js masks in text.
+const secretTextSource = await readFile(new URL("../../extension/secret_text.js",import.meta.url),"utf8");
 // #14102: the extra request headers and the capture masks pages.js loads.
 const masksSource = await readFile(new URL("../../extension/header_masks.js",import.meta.url),"utf8");
 const headersSource = await readFile(new URL("../../extension/headers.js",import.meta.url),"utf8");
@@ -33,7 +35,7 @@ const manifest = JSON.parse(await readFile(new URL("../../extension/manifest.jso
 // itself (#11355); #12983: indicator.js is the real one.
 const scripts = {"pages.js":pagesSource, "pages_read.js":readSource, "emulation.js":emulationSource,
   "pages_frames.js":framesSource, "codes.js":codesSource, "indicator.js":indicatorSource,
-  "panel_link.js":panelSource, "timing.js":timingSource, "netcapture.js":netcapSource,
+  "panel_link.js":panelSource, "timing.js":timingSource, "netcapture.js":netcapSource, "secret_text.js":secretTextSource,
   "cancel.js":cancelSource, "header_masks.js":masksSource, "headers.js":headersSource, "pages_text.js":textSource};
 const loader = (ctx, patch) => (...files) => { for (const file of files) vm.runInContext(patch(file, scripts[file]), ctx); };
 const id = "jabfhcolknbbdajilgpficniedhcfahc";
