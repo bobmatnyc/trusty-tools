@@ -238,8 +238,8 @@ async fn seed_past_remember(tmp: &tempfile::TempDir, home: &AssistantHome, socke
 }
 
 /// One owner `kind` ask of `home` asking `question`, whose model calls
-/// `memory_remember` once, against the daemon at `socket`. Returns the user messages the model was
-/// sent and the tool results, in call order.
+/// `memory_remember` once, against the daemon at `socket`. Returns the user
+/// messages the model was sent and the tool results, in call order.
 async fn remember_as(
     tmp: &tempfile::TempDir,
     home: &AssistantHome,

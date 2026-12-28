@@ -517,9 +517,9 @@ async fn a_yes_against_a_changed_payload_changes_nothing() {
 }
 
 /// The owner's terminal ask, [`remember_words`] of its one call, in a new
-/// thread file from `origin`, whose model
-/// makes one call of `tool` with `args`. Asserts that no question is stored or
-/// asked, and that the answer sends the owner to the chat.
+/// thread file from `origin`, whose model makes one call of `tool` with `args`.
+/// Asserts that no question is stored or asked, and that the answer sends the
+/// owner to the chat.
 async fn ask_in_thread_file(rig: &Rig, origin: Origin, tool: &str, args: Value) {
     let words = remember_words(&[(tool, args.clone())]);
     let llm = Arc::new(Scripted::new(vec![tool_call(tool, args), text("Okay.")]));

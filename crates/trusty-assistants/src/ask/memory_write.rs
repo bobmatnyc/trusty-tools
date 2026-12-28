@@ -377,9 +377,9 @@ impl ToolExecutor for OwnMemoryTool {
 
     /// Refuse off the engine's owner-channel turn or without an own palace;
     /// else run the operation held to the own palace. #13600: a save of text
-    /// the owner did not type is held ([`OwnMemoryTool::held_back`]). #13439: every error,
-    /// a forget's included, is a [`plain_error`] whose lead follows how far
-    /// the call got ([`Reached`]).
+    /// the owner did not type is held ([`OwnMemoryTool::held_back`]). #13439:
+    /// every error, a forget's included, is a [`plain_error`] whose lead
+    /// follows how far the call got ([`Reached`]).
     /// Test: `super::tests::memory_write_tests::a_turn_off_the_owner_channel_cannot_write_memory`,
     /// `super::tests::memory_write_tests::a_failed_or_refused_memory_write_leads_plainly_and_logs_the_details`.
     async fn execute(&self, args: Value) -> ToolResult {

@@ -64,9 +64,9 @@ pub(super) fn remember_words(calls: &[(&str, Value)]) -> String {
 }
 
 /// One ask of `home` from `origin` (in an event thread when `event`) whose
-/// message is [`remember_words`] and whose
-/// model makes each of `calls`, against the daemon at `socket`. Returns the
-/// tool names offered and the tool results, in call order.
+/// message is [`remember_words`] and whose model makes each of `calls`,
+/// against the daemon at `socket`. Returns the tool names offered and the tool
+/// results, in call order.
 async fn ask(
     tmp: &tempfile::TempDir,
     home: &AssistantHome,

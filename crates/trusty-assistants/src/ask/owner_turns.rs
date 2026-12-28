@@ -205,8 +205,8 @@ impl Drop for EndOnDrop {
 /// whether the turn still runs ([`AskTurn::is_live`]). `approved_run`
 /// (#12975) marks the run of an action the owner already approved
 /// ([`AskTurn::for_approved_run`]); such a turn never proposes. `said` (#13600)
-/// is the owner's current message, stored or not ([`AskTurn::said`]). The fields are
-/// private so no caller sets them by hand.
+/// is the owner's current message, stored or not ([`AskTurn::said`]). The
+/// fields are private so no caller sets them by hand.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AskTurn {
     thread_id: String,

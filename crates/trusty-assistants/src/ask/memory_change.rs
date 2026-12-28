@@ -500,8 +500,9 @@ async fn run(assistant: &str, own: &OwnPalace, change: &Change) -> String {
 /// Delete `rows`, in order, and say what happened.
 ///
 /// What: each row is read once more just before its delete, because a prompt
-/// can stay open for minutes. Stops at the first row that changed, that was not deleted, or whose
-/// removal has no audit record (#13235: the next one would have none either).
+/// can stay open for minutes. Stops at the first row that changed, that was
+/// not deleted, or whose removal has no audit record (#13235: the next one
+/// would have none either).
 /// The ids and raw reasons are logged only (#13439).
 /// Test: `super::tests::memory_forget_tests::an_approved_forget_that_stops_partway_says_some_was_forgotten`,
 /// `super::tests::memory_forget_tests::an_approved_forget_stops_at_a_removal_that_could_not_be_audited`,
