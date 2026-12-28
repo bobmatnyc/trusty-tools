@@ -1,20 +1,32 @@
 import CryptoKit
 import Foundation
 
-/// Why: the gateway session lapses within the hour and the Face ID window lasts up to 12 hours, so
-/// the phone renews its handle without a prompt, never past the window (#13125 B-1, A-3).
-/// What: one renewal per stale handle, shared by every request that saw its 401. It gets a challenge
-/// and posts a `ta-mobile-renew-v1` proof over the old handle to /mobile/renew. A 401 there means that
-/// the gateway does not know the handle (it restarted, or an earlier reply was lost), so it tries one
-/// `open` instead. Every proof signs through the window, so after the cap, the away time or a lock
-/// nothing is signed. False: the gateway or the window declined, or the reply is unreadable; the gate
-/// then locks. A busy or unreachable gateway throws: the request fails, and the window stays as it was.
-/// Test: `testUnauthorizedRenewsOnceAndRetriesWithNewHandle`, `testUnknownHandleOpensOnce`,
-/// `testUnreadableOrDeclinedRenewalLocks`, `testBusyGatewayFailsTheRequestAndExtendsNothing`,
-/// `testRenewalThatEndsAfterTheCapIsNotUsed`.
+/// Why: the gateway session ends after an hour and the Face ID window lasts up to 12 hours, so the phone
+/// renews its handle without a prompt, never past the window (#13125 B-1, A-3). The gateway renews only a
+/// live handle and keeps the sign-in time of the first one; an `open` starts its cap again. So the renewal
+/// must come before the handle expires.
+/// What: `keepFresh` runs before each request. From `renewAfter` on it gets a challenge and posts a
+/// `ta-mobile-renew-v1` proof over the old handle to /mobile/renew. A failure changes nothing, because the old
+/// handle is still good; the next try waits `pause`. `renew` is the fallback after a 401: a 401 to the renewal
+/// means that the gateway does not know the handle (it expired unused, the gateway restarted, or an earlier
+/// reply was lost), so it tries one `open`. Every proof signs through the window, so after the cap, the away
+/// time or a lock nothing is signed, and while the app is away nothing is renewed. `renew` returns false when
+/// the gateway or the window declined, or the reply is unreadable; the gate then locks. A busy or unreachable
+/// gateway throws: the request fails, and the window stays as it was.
+/// Test: `testHandleIsRenewedBeforeItExpires`, `testTwelveHoursOfUseNeedOneOpen`,
+/// `testRunningStreamGoesOnThroughARenewal`, `testBusyEarlyRenewalKeepsTheValidHandle`,
+/// `testUnusedHandleExpiresAndOpensInsideTheCapOnly`, `testNothingIsRenewedAfterTheKeyWasDropped`,
+/// `testNothingIsRenewedWhileAway`, `testUnknownHandleOpensOnce`, `testUnreadableOrDeclinedRenewalLocks`,
+/// `testBusyGatewayFailsTheRequestAndExtendsNothing`, `testRenewalThatEndsAfterTheCapIsNotUsed`.
 actor PhoneRenewal {
     static let renewDomain = "ta-mobile-renew-v1"
     static let openDomain = "ta-mobile-session-v1"
+    /// The gateway names no expiry in its reply. A handle lives 3600 s: `SESSION_LIFETIME` in
+    /// NativeSession/mobile_sessions.py. Forty minutes leave 20 to spare. The gateway keeps two rows for a
+    /// phone, so a stream runs on through one renewal and ends at the second: at least forty minutes later.
+    static let renewAfter: TimeInterval = 40 * 60
+    /// The wait after a failed early renewal.
+    static let pause: TimeInterval = 60
 
     private let key: PhoneSigningKey
     private let publicKey: String
@@ -23,23 +35,48 @@ actor PhoneRenewal {
     private let authority: SignInAuthority
     private weak var session: NativeSession?
     private var running: Task<Bool, any Error>?
+    private var early: Task<Void, Never>?
+    /// When the next early renewal may start, on the window's clock.
+    private var due: TimeInterval
 
+    /// `asked`: the window's `uptime` before the first handle was requested, so the handle is never older than it looks.
     init(key: PhoneSigningKey, publicKey: String, identity: String, origin: URL, authority: SignInAuthority,
-         session: NativeSession) {
+         session: NativeSession, asked: TimeInterval) {
         self.key = key
         self.publicKey = publicKey
         self.identity = identity
         self.origin = origin
         self.authority = authority
         self.session = session
+        due = asked + Self.renewAfter
+    }
+
+    func keepFresh() async {
+        if let early { return await early.value }
+        guard running == nil, let session, authority.uptime >= due, !authority.isAway, authority.check() == nil else { return }
+        // A task of its own: the caller that started it can be cancelled while others wait.
+        let task = Task { await self.refresh(session) }
+        early = task
+        await task.value
+    }
+
+    private func refresh(_ session: NativeSession) async {
+        defer { early = nil }
+        let old = session.challenge
+        let asked = authority.uptime
+        due = asked + Self.pause
+        guard let (code, reply) = try? await exchange(session.transport, "renew", lines: [Self.renewDomain, old], extra: ["session": old]),
+              code == 200 else { return }
+        _ = accept(reply, asked: asked, in: session)
     }
 
     func renew(failed: String) async throws -> Bool {
-        guard let session, authority.isOpen else { return false }
+        if let early { await early.value }
+        guard let session, authority.check() == nil else { return false }
         // Another request already renewed past this handle; the retry signs with the new one.
         if session.challenge != failed { return true }
+        guard !authority.isAway else { throw ChatError("Open Trusty to reach your Mac again.") }
         if let running { return try await running.value }
-        // A task of its own: the caller that started it can be cancelled while others wait.
         let task = Task { try await self.replace(failed, in: session) }
         running = task
         defer { running = nil }
@@ -48,17 +85,23 @@ actor PhoneRenewal {
 
     private func replace(_ old: String, in session: NativeSession) async throws -> Bool {
         do {
+            let asked = authority.uptime
             var (code, reply) = try await exchange(session.transport, "renew", lines: [Self.renewDomain, old], extra: ["session": old])
             if code == 401 {
                 (code, reply) = try await exchange(session.transport, "session", lines: [Self.openDomain], extra: [:])
             }
-            guard code == 200, let handle = reply["session"], Self.isHandle(handle), reply["identity"] == identity,
-                  authority.check() == nil else { return false } // The window can end while the reply is on its way.
-            session.adopt(handle)
-            return true
+            return code == 200 && accept(reply, asked: asked, in: session)
         } catch is SignInExpiry {
             return false
         }
+    }
+
+    private func accept(_ reply: [String: String], asked: TimeInterval, in session: NativeSession) -> Bool {
+        guard let handle = reply["session"], Self.isHandle(handle), reply["identity"] == identity,
+              authority.check() == nil else { return false } // The window can end while the reply is on its way.
+        session.adopt(handle)
+        due = asked + Self.renewAfter
+        return true
     }
 
     /// Challenge, then a proof over `lines + [challenge, key]` posted to `path`. Returns 200, 401 or 403.

@@ -87,8 +87,12 @@ final class SessionGate {
     /// The enrolled public key that `draftBox` and the conversation cache belong to.
     private var draftOwner: String?
     private let clock: SignInClock
+    private let record: SignInRecord
 
-    init(clock: SignInClock = .live) { self.clock = clock }
+    init(clock: SignInClock = .live, record: SignInRecord? = nil) {
+        self.clock = clock
+        self.record = record ?? SignInRecord(clock: clock)
+    }
 
     /// Why: a lock drops the store, but the same enrollment must find its unsent words again (#13703).
     /// What: starts a store on the held drafts. Another enrollment, or an unknown one, gets an empty box.
@@ -107,15 +111,17 @@ final class SessionGate {
         store = ChatStore(api: ChatAPI(session: session), cache: owner.map { ConversationCache(identity: $0) }, draftBox: draftBox)
     }
 
-    /// A timer calls it, so an idle window also locks; every signature checks on its own.
+    /// A timer calls it from the start on, so an idle window also locks; every signature checks on its own.
+    /// While locked, it deletes saved conversations whose sign-in is too old.
+    /// Test: `testMacDeletesSavedConversationsWhileLocked`.
     func checkExpiry() {
-        guard let authority = session?.authority, let reason = authority.check() else { return }
-        expire(reason, from: authority)
+        guard let authority = session?.authority else { return record.discardIfStale() }
+        if let reason = authority.check() { expire(reason, from: authority) }
     }
 
     private func expire(_ reason: SignInExpiry, from authority: SignInAuthority) {
         guard session?.authority === authority else { return }
-        if reason == .cap, let draftOwner { ConversationCache.discardTranscripts(identity: draftOwner) }
+        if reason.endsSaved { record.discard() }
         lock()
         error = reason.message
     }
@@ -142,6 +148,7 @@ final class SessionGate {
             }
             guard context === auth else { return }
             // #13125: the twelve-hour cap counts from this sign-in.
+            record.signedIn()
             let session = try NativeSession.open(context: auth, authority: SignInAuthority(clock: clock))
             guard context === auth else { session.close(); return }
             let enrollment = Bundle.main.url(forResource: "enrollment", withExtension: "json")

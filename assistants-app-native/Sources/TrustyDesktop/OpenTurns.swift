@@ -1,6 +1,7 @@
 import Foundation
 
-/// The reply stream broke off without a word from the server about the turn, which can still be running there.
+/// The reply stream broke off, or did not open, without a word from the server about the turn, which can still be running there.
+/// Test: `testLostStreamIsReadAgainAndAFailedTurnIsNot`, `testStreamThatDoesNotOpenIsReadAgain`.
 struct LostStream: LocalizedError {
     var errorDescription: String? { "The reply stream ended early. Reload the conversation to check its saved reply." }
 }

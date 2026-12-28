@@ -31,9 +31,11 @@ final class NativeSession: Sendable {
 
     func adopt(_ next: String) { handle.withLock { $0 = next } }
 
-    /// Lets a 401 renew this session once; `refuse` runs when the renewal is declined or its retry fails.
+    /// Each request renews a handle near its end, and a 401 renews once; `refuse` runs when that renewal is
+    /// declined or its retry fails.
     func enableRenewal(_ renewal: PhoneRenewal, refuse: @escaping @Sendable () -> Void) {
         transport.recover(with: .init(
+            fresh: { await renewal.keepFresh() },
             handle: { [weak self] in self?.challenge },
             resign: { [weak self] request in
                 guard let self else { throw SignInExpiry.locked }
@@ -59,7 +61,8 @@ final class NativeSession: Sendable {
     private let deviceUnlocked: @MainActor () -> Bool
     /// The window that the last Face ID opened; nil while locked (#13125).
     private(set) var authority: SignInAuthority?
-    private var cacheIdentity: String?
+    /// The time of the last Face ID; it outlives the window.
+    private let record: SignInRecord
     /// The app was in the background since the last check.
     private var away = false
 
@@ -68,6 +71,7 @@ final class NativeSession: Sendable {
          handshakeConfiguration: @escaping () -> URLSessionConfiguration = { .ephemeral }, clock: SignInClock = .live,
          deviceUnlocked: @escaping @MainActor () -> Bool = { UIApplication.shared.isProtectedDataAvailable }) {
         self.clock = clock
+        record = SignInRecord(clock: clock)
         self.deviceUnlocked = deviceUnlocked
         self.picture = picture
         self.loadPair = loadPair
@@ -129,7 +133,6 @@ final class NativeSession: Sendable {
                     let session = NativeSession(key: .simulator(key), base: URL(string: "http://127.0.0.1:\(grant.port)/api")!, challenge: grant.challenge,
                                                 authority: begin())
                     self.session = session
-                    cacheIdentity = grant.identity
                     store = ChatStore(api: ChatAPI(session: session), cache: grant.identity.map { ConversationCache(identity: $0) }, draftBox: draftBox)
                     store?.warmAfterUnlock()
                     return
@@ -242,11 +245,10 @@ final class NativeSession: Sendable {
                 else { throw ChatError("This device’s signing key no longer matches its pairing.") }
                 paired = record
                 unlockedKey = key
-                let account = record.origin.absoluteString + "/" + identity
-                cacheIdentity = account
-                localCache = ConversationCache(identity: account)
+                localCache = ConversationCache(identity: record.origin.absoluteString + "/" + identity)
             }
             status = "Connecting to your Mac…"
+            let asked = window.uptime // The gateway starts the handle's hour later than this.
             let (_, challengeReply) = try await post("challenge", at: record.origin, fields: ["key": record.publicKey])
             guard let challenge = challengeReply["challenge"], PhoneRenewal.isHandle(challenge) else { throw ChatError("Invalid challenge from the Mac.") }
             let proofText = [PhoneRenewal.openDomain, challenge, record.publicKey].joined(separator: "\n")
@@ -257,7 +259,7 @@ final class NativeSession: Sendable {
             let connected = NativeSession(key: key, base: record.origin.appending(path: "api"), challenge: sessionID, mobile: true,
                                           configuration: handshakeConfiguration(), authority: window)
             let renewal = PhoneRenewal(key: key, publicKey: record.publicKey, identity: identity, origin: record.origin,
-                                       authority: window, session: connected)
+                                       authority: window, session: connected, asked: asked)
             connected.enableRenewal(renewal) { [weak self] in
                 Task { @MainActor [weak self] in self?.expire(.refused, from: window) }
             }
@@ -276,9 +278,10 @@ final class NativeSession: Sendable {
         }
     }
 
-    /// Opens the Face ID window and sends its end to `expire`.
+    /// Opens the Face ID window, notes its time, and sends its end to `expire`.
     private func begin() -> SignInAuthority {
         authority?.end()
+        record.signedIn()
         let window = SignInAuthority(clock: clock)
         window.onExpiry { [weak self] reason in
             Task { @MainActor [weak self] in self?.expire(reason, from: window) }
@@ -321,21 +324,33 @@ final class NativeSession: Sendable {
         attemptedAutomaticUnlock = false
     }
 
-    /// A timer and the return to the app call it; every signature checks on its own.
+    /// Why: a reply can stream for longer than its handle lives while the owner only watches (#13125 B-1).
+    /// What: the timer of the view calls it. It checks the window; while the app is in front and a turn runs, a
+    /// handle near its end is renewed. With no running turn only the owner's own requests renew.
+    /// Test: `testRunningStreamGoesOnThroughARenewal`.
+    func tick() async {
+        checkExpiry()
+        guard !away, let store, !store.busy.isEmpty, let session else { return }
+        await session.transport.keepFresh()
+    }
+
+    /// The start, the timer and the return to the app call it; every signature checks on its own. With no window
+    /// it deletes saved conversations whose sign-in is too old.
+    /// Test: `testConversationsGoTwelveHoursAfterASignInThatAnEarlierLockEnded`.
     func checkExpiry() {
-        guard let authority else { return }
+        guard let authority else { return record.discardIfStale() }
         guard deviceUnlocked() else { return deviceLocked() }
         if let reason = authority.check() { expire(reason, from: authority) }
     }
 
     /// Why: a closed window must drop the key, not only hide the views (#13125 B-3.4).
-    /// What: locks the gate that the window belongs to. At the cap the saved conversations go too. The first
+    /// What: locks the gate that the window belongs to. At the cap, or with the clock set back, the saved conversations go too. The first
     /// reason of the window counts. The next activation asks for Face ID.
     /// Test: `testCapLocksAndDropsEverything`, `testCapDeletesTranscriptKeyAndKeepsTheOwnersWords`.
     private func expire(_ reported: SignInExpiry, from window: SignInAuthority) {
         guard authority === window else { return }
         let reason = window.check() ?? reported
-        if reason == .cap, let cacheIdentity { ConversationCache.discardTranscripts(identity: cacheIdentity) }
+        if reason.endsSaved { record.discard() }
         lock()
         attemptedAutomaticUnlock = false
         issue = reason.message
@@ -344,7 +359,6 @@ final class NativeSession: Sendable {
     func lock() {
         authority?.end()
         authority = nil
-        cacheIdentity = nil
         away = false
         attemptedAutomaticUnlock = true
         unlockedKey = nil

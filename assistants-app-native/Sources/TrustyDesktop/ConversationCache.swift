@@ -50,20 +50,24 @@ actor ConversationCache {
     private static func transcripts(_ account: String) -> String { account + "/transcripts" }
 
     /// Why: at the sign-in cap the saved conversations must become unreadable, not only hidden (#13125 B-3).
-    /// What: deletes this identity's transcript key and its files, so a cache made later cannot open them. Each step
-    /// runs also when the other fails. Drafts and the unsent message (#14459) are the owner's own words and stay.
-    /// Test: `testCapDeletesTranscriptKeyAndKeepsTheOwnersWords`.
-    static func discardTranscripts(identity: String, root: URL = .cachesDirectory) {
-        let name = account(identity)
-        let status = SecItemDelete(keyItem(transcripts(name)) as CFDictionary)
-        if status != errSecSuccess, status != errSecItemNotFound {
-            log.error("transcript key not deleted: \(status, privacy: .public)")
-        }
-        do { try FileManager.default.removeItem(at: folder(name, in: root)) }
-        catch let error as CocoaError where error.code == .fileNoSuchFile {}
-        catch {
-            let e = error as NSError
-            log.error("transcripts not deleted: \(e.domain, privacy: .public) \(e.code, privacy: .public)")
+    /// What: deletes the files of every identity under `root` and each one's transcript key, so a cache made later
+    /// cannot open them. Each step runs also when the other fails. Files of the build before #13125, which open with
+    /// the drafts key, are in the same folders. Drafts and the unsent message (#14459) are the owner's own words and stay.
+    /// Test: `testCapDeletesTranscriptKeyAndKeepsTheOwnersWords`, `testConversationsOfTheOlderBuildAreDeletedOnce`.
+    static func discardTranscripts(root: URL = .cachesDirectory) {
+        // No folder means that nothing is saved.
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder("", in: root).path)) ?? []
+        for name in names {
+            let status = SecItemDelete(keyItem(transcripts(name)) as CFDictionary)
+            if status != errSecSuccess, status != errSecItemNotFound {
+                log.error("transcript key not deleted: \(status, privacy: .public)")
+            }
+            do { try FileManager.default.removeItem(at: folder(name, in: root)) }
+            catch let error as CocoaError where error.code == .fileNoSuchFile {}
+            catch {
+                let e = error as NSError
+                log.error("transcripts not deleted: \(e.domain, privacy: .public) \(e.code, privacy: .public)")
+            }
         }
     }
 

@@ -14,7 +14,8 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
 /// What: registers each request under a lock. `invalidateAndCancel` refuses later requests, cancels
 /// the registered ones, and invalidates the `URLSession` only after the last of them has returned.
 ///
-/// On a phone session it also recovers from a 401 (#13125). A request signed with an older handle is
+/// On a phone session each request first lets `fresh` renew a handle that is about to expire (#13125).
+/// The transport also recovers from a 401. A request signed with an older handle is
 /// signed again before it goes out. A 401 asks for one renewal and sends the request once more; the
 /// gateway answers a 401 before it forwards anything, so no message is sent twice. A declined renewal
 /// or a second 401 calls `refuse`. An error during the renewal reaches the caller.
@@ -22,6 +23,8 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
 /// `testSecondUnauthorizedLocks`, `testRequestSignedBeforeRenewalIsSentWithCurrentHandle`.
 final class SessionTransport: Sendable {
     struct Recovery: Sendable {
+        /// Renews a handle near its end; whatever comes of it, the request goes on.
+        var fresh: @Sendable () async -> Void = {}
         let handle: @Sendable () -> String?
         let resign: @Sendable (URLRequest) throws -> URLRequest
         /// True when a newer handle than `failed` is in place; false when the gateway or the window declined.
@@ -42,6 +45,9 @@ final class SessionTransport: Sendable {
 
     func recover(with recovery: Recovery) { state.withLock { $0.recovery = recovery } }
 
+    /// For a running turn that sends no request of its own.
+    func keepFresh() async { await state.withLock { $0.recovery }?.fresh() }
+
     func data(for request: URLRequest) async throws -> (Data, URLResponse) {
         try await send(request) { request in try await self.run { try await $0.data(for: request) } }
     }
@@ -56,6 +62,7 @@ final class SessionTransport: Sendable {
         // A renewal's own requests carry no handle, so they never start another renewal.
         guard let recovery = state.withLock({ $0.recovery }),
               let signed = request.value(forHTTPHeaderField: "X-TA-Session") else { return try await load(request) }
+        await recovery.fresh()
         var current = request
         if signed != recovery.handle() { current = try recovery.resign(request) }
         let first = try await load(current)

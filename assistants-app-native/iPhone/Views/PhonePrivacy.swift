@@ -83,7 +83,7 @@ struct SessionGuard: ViewModifier {
             }
             .task {
                 while !Task.isCancelled {
-                    gate.checkExpiry()
+                    await gate.tick()
                     do { try await Task.sleep(for: .seconds(30)) } catch { return }
                 }
             }

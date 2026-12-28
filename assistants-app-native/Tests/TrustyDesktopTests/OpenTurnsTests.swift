@@ -7,6 +7,7 @@ import os
 private final class TurnMac: URLProtocol, @unchecked Sendable {
     struct State: Sendable {
         var stream = ""
+        var streamCode = 200
         /// The last one repeats.
         var states: [String] = []
         var posts = 0, streams = 0, reads = 0
@@ -31,7 +32,8 @@ private final class TurnMac: URLProtocol, @unchecked Sendable {
             let reply = turn == "done" ? "All done." : ""
             return ("application/json", #"{"turns":[{"turn_id":"v","text":"Hello","reply":"\#(reply)","state":"\#(turn)"}]}"#)
         }
-        client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1",
+        let code = path.hasSuffix("/stream/v") ? Self.state.withLock { $0.streamCode } : 200
+        client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: code, httpVersion: "HTTP/1.1",
                                                               headerFields: ["Content-Type": type])!, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: Data(text.utf8))
         client?.urlProtocolDidFinishLoading(self)
@@ -72,6 +74,21 @@ private final class TurnMac: URLProtocol, @unchecked Sendable {
         await failed.send(key)
         XCTAssertEqual(failed.errors[key], "No model")
         XCTAssertEqual(failed.reading.count, 0)
+    }
+
+    /// The Mac took the turn and could not open its stream.
+    func testStreamThatDoesNotOpenIsReadAgain() async throws {
+        for code in [502, 503] {
+            let store = open(states: ["open", "done"])
+            TurnMac.state.withLock { $0.streamCode = code }
+            store.messages[key] = []
+            store.drafts[key] = "Hello"
+            await store.send(key)
+            XCTAssertEqual(store.reading.count, 1, "HTTP \(code)")
+            await store.follow(key, pause: .milliseconds(5))
+            XCTAssertEqual(store.messages[key]?.last?.text, "All done.")
+            XCTAssertEqual(TurnMac.state.withLock { [$0.posts, $0.streams] }, [1, 1], "nothing is sent twice")
+        }
     }
 
     /// As after an unlock: a new store finds the turn that ran at the lock.

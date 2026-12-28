@@ -77,6 +77,7 @@ private final class SilentMac: URLProtocol, @unchecked Sendable {
         let saved = ConversationCache(identity: pair.origin.absoluteString + "/offline-test")
         let thread = ThreadKey(assistant: "offline-test", thread: "test-chat")
         let message = Message(id: "1", fromUser: false, text: "Saved on this iPad")
+        SignInRecord().signedIn() // #13125: saved after a sign-in less than twelve hours ago.
         await saved.save([message], thread: thread, version: 1)
         await gate.unlock()
         let cache = try XCTUnwrap(gate.localCache)

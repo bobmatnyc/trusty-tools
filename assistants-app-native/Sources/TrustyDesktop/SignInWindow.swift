@@ -22,6 +22,9 @@ struct SignInClock: Sendable {
 enum SignInExpiry: LocalizedError, Equatable, Sendable {
     case cap, away, clockBack, locked, refused
 
+    /// The saved conversations go too: they are twelve hours old, or their age is no longer known.
+    var endsSaved: Bool { self == .cap || self == .clockBack }
+
     var errorDescription: String? { message }
 
     var message: String {
@@ -88,6 +91,43 @@ struct SignInWindow: Equatable, Sendable {
     mutating func returned() { awaySince = nil }
 }
 
+/// Why: a lock or the end of the app drops the window, and the saved conversations must still go after
+/// twelve hours (#13125 A-2).
+/// What: keeps the time of the last Face ID or Mac sign-in in a file beside the saved conversations.
+/// While no window is open, `discardIfStale` deletes every saved conversation unless that time is
+/// readable, not in the future, and less than twelve hours old. Drafts and the unsent message stay.
+/// Test: `testSavedConversationsNeedAFreshSignIn`, `testConversationsGoTwelveHoursAfterASignInThatAnEarlierLockEnded`.
+struct SignInRecord: Sendable {
+    let root: URL
+    private let wall: @Sendable () -> Date
+    private var file: URL { root.appending(path: "TrustyConversationCache/signed-in") }
+
+    init(clock: SignInClock = .live, root: URL = .cachesDirectory) {
+        self.root = root
+        wall = clock.wall
+    }
+
+    /// Called after a successful sign-in only. Old conversations go first, because the new time would hide their age.
+    func signedIn() {
+        discardIfStale()
+        // A failed write leaves an older time or none, and both delete earlier.
+        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? Data(String(wall().timeIntervalSince1970).utf8).write(to: file, options: .atomic)
+    }
+
+    func discardIfStale() {
+        let stored = (try? Data(contentsOf: file)).flatMap { Double(String(decoding: $0, as: UTF8.self)) }
+        // A NaN fails both comparisons, so it deletes too.
+        if let stored {
+            let age = wall().timeIntervalSince1970 - stored
+            if age >= 0, age < SignInWindow.cap { return }
+        }
+        discard()
+    }
+
+    func discard() { ConversationCache.discardTranscripts(root: root) }
+}
+
 /// Why: the check must run inside the signing path so no caller can skip it (#13125 B-3.1).
 /// What: one signed-in window, shared by the gate and its session across threads. The first
 /// failed check ends the window for good and calls the expiry handler once; only a new Face ID
@@ -117,6 +157,9 @@ final class SignInAuthority: Sendable {
     private var now: SignInWindow.Reading { .init(continuous: clock.continuous(), wall: clock.wall()) }
 
     var isOpen: Bool { state.withLock { $0.ended == nil } }
+    var isAway: Bool { state.withLock { $0.window.awaySince != nil } }
+    /// The clock that counts sleep; only differences mean anything.
+    var uptime: TimeInterval { clock.continuous() }
 
     /// Nil while open, else the reason. On the first failure the window closes and the handler runs.
     @discardableResult

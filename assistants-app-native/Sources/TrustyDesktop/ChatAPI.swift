@@ -349,9 +349,13 @@ struct ChatAPI {
         var request = URLRequest(url: endpoint, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 300)
         request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
         request.setValue("1", forHTTPHeaderField: "X-TA-Progress")
-        let (bytes, response) = try await session.transport.bytes(for: session.signed(request))
+        let signed = try session.signed(request)
+        let bytes: URLSession.AsyncBytes, response: URLResponse
+        // #13125: the Mac has the turn, so a stream that does not open says nothing about it.
+        do { (bytes, response) = try await session.transport.bytes(for: signed) }
+        catch is ChatError { throw LostStream() } // The Mac was too busy to renew the session.
         guard let http = response as? HTTPURLResponse, http.statusCode == 200,
-              http.mimeType == "text/event-stream" else { throw ChatError("TA could not open the reply stream.") }
+              http.mimeType == "text/event-stream" else { throw LostStream() }
         await update("connected", Event(text: nil, error: nil, name: nil, state: nil))
         // TA emits one JSON data line per named event.
         var kind = ""
