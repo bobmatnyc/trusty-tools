@@ -438,3 +438,69 @@ fn a_repeated_add_from_one_thread_lists_one_plan() {
         "{listed}"
     );
 }
+
+/// A `plan add` with no thread link.
+const UNLINKED: &[&str] = &[
+    "add",
+    "--assistant",
+    "demo-a",
+    "--instruction",
+    "x",
+    "--hourly",
+    "--tz",
+    "UTC",
+    "--json",
+];
+
+fn listed(home: &TempDir) -> Option<usize> {
+    json(&ta(home, &["list", "--json"]))["plans"]
+        .as_array()
+        .map(Vec::len)
+}
+
+// See #13284: the same `plan add` twice without a thread lists one plan.
+#[test]
+fn a_repeated_add_without_a_thread_lists_one_plan() {
+    let home = home();
+    let first = json(&ta(&home, UNLINKED));
+    let second = json(&ta(&home, UNLINKED));
+    assert_eq!(second["id"], first["id"]);
+    assert_eq!(listed(&home), Some(1));
+}
+
+// See #13284: identical adds in separate processes at once make one plan.
+#[test]
+fn concurrent_identical_adds_make_one_plan() {
+    let home = home();
+    let children: Vec<_> = (0..8)
+        .map(|_| {
+            common::ta(&home)
+                .arg("plan")
+                .args(UNLINKED)
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .spawn()
+                .expect("spawn")
+        })
+        .collect();
+    let ids: std::collections::HashSet<String> = children
+        .into_iter()
+        .map(|child| json(&child.wait_with_output().expect("wait"))["id"].to_string())
+        .collect();
+    assert_eq!(ids.len(), 1, "{ids:?}");
+    assert_eq!(listed(&home), Some(1));
+}
+
+// See #13284: an unreadable store prints no plan.
+#[test]
+fn an_add_to_an_unreadable_store_prints_no_plan() {
+    let home = home();
+    let store = store_of(&home, "demo-a");
+    std::fs::create_dir_all(store.parent().expect("stores")).expect("stores");
+    std::fs::write(&store, "not json\nnot json\n").expect("write");
+    let out = ta(&home, UNLINKED);
+    assert!(!out.status.success(), "{:?}", out.status);
+    assert!(out.stdout.is_empty(), "{:?}", out.stdout);
+    let text = std::fs::read_to_string(&store).expect("read");
+    assert_eq!(text, "not json\nnot json\n");
+}

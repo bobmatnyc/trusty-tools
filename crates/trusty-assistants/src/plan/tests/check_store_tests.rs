@@ -180,7 +180,13 @@ async fn one_home_checks_one_account_only() {
     store.pause(&first.id, utc(CREATED)).await.expect("pause");
     let refused = store.add_check(new(), side(), utc(CREATED)).await;
     assert!(matches!(refused, Err(PlanError::Check(_))), "{refused:?}");
-    add_check(&store).await;
+    // #13284: an identical check would return the first.
+    let mut second = new();
+    second.instruction = "File the inbox".to_string();
+    store
+        .add_check(second, work_mail(), utc(CREATED))
+        .await
+        .expect("a second check");
     let both: Vec<String> = {
         let fold = store.fold().await.expect("fold");
         fold.live().map(|p| p.id.clone()).collect()

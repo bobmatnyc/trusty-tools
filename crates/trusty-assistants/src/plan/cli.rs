@@ -65,7 +65,7 @@ A --once plan more than 24 h overdue is marked missed and not run.\n\
 Resumed within 24 h of its time, a --once plan runs at the next tick, at the latest within 24 h of the resume; later than that it is missed.\n\
 --origin-thread records the chat thread that asked for the plan: 1 to 64 of\n\
 A-Z a-z 0-9 _ -. `plan list --json` shows it as origin_thread.\n\
-A repeat from the same thread returns the existing plan.\n\
+A repeat of a live plan returns that plan; the title is not compared.\n\
 --check email looks for new messages first and runs the instruction only when\n\
 there are some, in a turn that has no tools. --account is the one connector\n\
 profile it reads: the assistant's main account, or without one an account from\n\
