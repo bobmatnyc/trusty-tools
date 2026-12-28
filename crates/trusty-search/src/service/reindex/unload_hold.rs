@@ -15,7 +15,8 @@
 //! Under it only the per-index permit map and the index registry are read, and
 //! no caller takes a hold while it has a guard on either.
 //! Test: this module's `tests`; end to end in
-//! `service::server::embed_hold_14094_tests`.
+//! `service::server::embed_hold_14094_tests` and
+//! `service::server::load_repair_hold_14094_tests`.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -33,7 +34,8 @@ pub enum HoldReason {
     Reindex,
     /// An embed pass or catch-up: about to be queued, queued, paused, running.
     Embedding,
-    /// A restore between registering its index and queueing the owed pass.
+    /// A restore between registering its index and queueing the owed pass, and
+    /// the graph repair a load starts, from its spawn until it ends.
     Restore,
 }
 

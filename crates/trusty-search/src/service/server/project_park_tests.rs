@@ -97,6 +97,8 @@ async fn fixture_with_wt_id(wt_id: &str) -> Fixture {
     super::files::index_file_report(&state, wt_id, req)
         .await
         .expect("the write loads the worktree index");
+    // #14094: the load holds the index until its graph repair has ended.
+    super::test_support::load_settled(wt_id).await;
     let router = reads::register(RpcRouter::new(), &state);
     let router = queries::register(router, &state);
     let router = project_map::register(router, &state);

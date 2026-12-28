@@ -155,6 +155,7 @@ async fn cold_parked_index_accepts_a_delete_by_driving_the_load() {
             entry.root_path.clone(),
         ));
     }
+    super::test_support::load_settled(id).await; // #14094
     assert!(
         cold_park_index(
             &index_id,

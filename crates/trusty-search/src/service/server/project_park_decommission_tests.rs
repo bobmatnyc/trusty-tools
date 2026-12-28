@@ -173,6 +173,8 @@ async fn fixture(id: &'static str) -> Fixture {
     super::files::index_file_report(&state, id, req)
         .await
         .expect("the write loads the main checkout");
+    // #14094: each test names its own holder, so the load's must be gone.
+    super::test_support::load_settled(id).await;
     let handle = state.registry.get(&IndexId::new(id)).expect("resident");
     state.watcher_manager.spawn_for_index(&handle).await;
     let router = project_map::register(RpcRouter::new(), &state);

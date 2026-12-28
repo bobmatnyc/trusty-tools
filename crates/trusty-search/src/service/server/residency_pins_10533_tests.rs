@@ -736,6 +736,8 @@ async fn a_just_restored_non_member_is_not_parked_by_the_next_sweep() {
         resident(&state, RESTORED),
         "fixture: the restore registered"
     );
+    // #14094: a live load repair would keep it too, and hide a wrong answer.
+    crate::service::server::test_support::load_settled(RESTORED).await;
 
     run_residency_sweep_tick_at(&state, t0 + grace, NOW_UNIX, |_| {}).await;
     assert!(

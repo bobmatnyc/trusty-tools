@@ -26,10 +26,12 @@ use crate::core::{
         migrations::{legacy_snapshot_source, retire_snapshot, JsonCorpusToRedbMigration},
         CodeIndexer,
     },
+    registry::IndexId,
     store::{UsearchStore, VectorStore},
 };
 
 use crate::service::persistence::{self, PersistedIndex};
+use crate::service::reindex::{hold_index, HoldReason};
 use crate::service::storage_layout::StorageLayout;
 
 /// Open a `CorpusStore`, serialized per-path and panic-safe, retrying once on
@@ -189,7 +191,8 @@ pub async fn build_indexer_with_persisted_state(
 /// colocated path; `legacy_non_colocated_path_does_not_panic` covers the
 /// legacy path; `build_indexer_from_entry_flags_corpus_open_failed_when_storage_path_unresolvable`
 /// and `build_indexer_from_entry_does_not_flag_legitimately_empty_index_as_failed`
-/// cover the #2847 silent-empty-store regression.
+/// cover the #2847 silent-empty-store regression;
+/// `an_index_stays_resident_until_its_load_repair_ends` covers the #14094 hold.
 pub async fn build_indexer_from_entry(
     entry: &PersistedIndex,
     embedder: &Arc<dyn Embedder>,
@@ -307,13 +310,19 @@ pub async fn build_indexer_from_entry(
     // #9450: a pre-#9450 or churn-due snapshot is compacted once, in the
     // background. Not for a quarantined index, which writes nothing (#4226).
     if !indexer.corpus_open_failed {
-        heal_target.spawn_heal_on_load(index_id.clone(), indexer.reindex_staging_probe());
+        // #14094: held until that task ends. The hold lives in the probe, which
+        // the task owns and drops on every exit, a panic included.
+        let hold = hold_index(&IndexId::new(index_id), HoldReason::Restore);
+        let reindexing = indexer.reindex_staging_probe();
+        let probe = move || {
+            let _held = &hold;
+            reindexing()
+        };
+        heal_target.spawn_heal_on_load(index_id.clone(), Arc::new(probe));
         // #10664 D3b: a model or dimension mismatch blocks the vector lane and
         // queues the automatic rebuild; anything else WARNs or stays silent.
         if indexer.report_embedder_identity_at_load().await {
-            crate::service::auto_rebuild::enqueue(&crate::core::registry::IndexId::new(
-                &indexer.index_id,
-            ));
+            crate::service::auto_rebuild::enqueue(&IndexId::new(&indexer.index_id));
         }
     }
     restore_corpus_for_entry(&mut indexer, entry).await;
