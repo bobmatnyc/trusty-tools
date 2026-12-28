@@ -5,15 +5,17 @@
 //! cold, and the first query's traversal takes one random page fault per
 //! graph node: up to 34 s measured on a 208k-chunk index. A sequential read
 //! of the same file fills the page cache at disk speed instead.
-//! What: [`CodeIndexer::touch_and_prefault`] stamps the idle clock. When the
-//! index had been idle for [`HNSW_PREFAULT_IDLE_AFTER`] or longer and its
-//! store is a view, it reads the snapshot file once on the blocking pool,
-//! detached, while the query goes on to embed. [`PrefaultGate`] lets at
-//! most one read run per index. A failed read is logged and never fails the
-//! query.
+//! What: [`CodeIndexer::touch_and_prefault`] stamps the idle clock. On the
+//! first non-lexical search after a load, or when the index had been idle for
+//! [`HNSW_PREFAULT_IDLE_AFTER`] or longer, and its store is a view, it reads
+//! the snapshot file once on the blocking pool, detached, while the query goes
+//! on to embed. [`PrefaultGate`] lets at most one read run per index. A failed
+//! read is logged and never fails the query.
 //! Test: `gate_admits_one_prefault_at_a_time`,
-//! `read_sequential_reads_the_whole_file`, and
-//! `an_idle_view_store_prefaults_once_per_idle_query` in
+//! `read_sequential_reads_the_whole_file`,
+//! `an_idle_view_store_prefaults_once_per_idle_query`,
+//! `the_first_search_after_a_load_prefaults_exactly_once_10193`,
+//! `a_lexical_query_leaves_the_first_prefault_to_the_vector_query_10193` in
 //! `indexer::tests::cold_hnsw_10193`.
 
 use std::io::Read;
@@ -40,12 +42,16 @@ const PREFAULT_CHUNK_BYTES: usize = 1 << 20;
 /// Why: two idle queries arriving together, or a slow disk that outlasts the
 /// idle threshold, must not stack reads of the same file.
 /// What: `running` is claimed by [`Self::try_begin`] and released when the
-/// returned [`PrefaultTicket`] drops; `started` counts reads that began.
+/// returned [`PrefaultTicket`] drops; `started` counts reads that began;
+/// `first_done` is set by the first search that claims the gate.
 /// Test: `gate_admits_one_prefault_at_a_time`.
 #[derive(Debug, Default)]
 pub(crate) struct PrefaultGate {
     running: AtomicBool,
     started: AtomicU64,
+    /// #10193: `false` until a non-lexical search of this indexer claimed the
+    /// gate. A load builds a new indexer, so each load owes one read.
+    first_done: AtomicBool,
 }
 
 impl PrefaultGate {
@@ -55,6 +61,11 @@ impl PrefaultGate {
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
             .ok()
             .map(|_| PrefaultTicket(Arc::clone(self)))
+    }
+
+    /// `true` until a search claimed this indexer's first prefault (#10193).
+    fn first_owed(&self) -> bool {
+        !self.first_done.load(Ordering::Acquire)
     }
 
     /// How many prefault reads began on this index.
@@ -78,6 +89,11 @@ impl PrefaultTicket {
     /// Record that the read itself began.
     fn mark_started(&self) {
         self.0.started.fetch_add(1, Ordering::AcqRel);
+    }
+
+    /// Take the first-search prefault; `true` for one caller per indexer.
+    fn take_first(&self) -> bool {
+        !self.0.first_done.swap(true, Ordering::AcqRel)
     }
 }
 
@@ -108,26 +124,32 @@ pub(crate) fn read_sequential(path: &Path) -> std::io::Result<u64> {
 
 impl CodeIndexer {
     /// Stamp the idle clock for a query, and start a prefault when the index
-    /// was idle long enough (#10193).
+    /// was idle long enough or was just loaded (#10193).
     ///
     /// Why: see the module doc. The prefault has to start before the embed,
-    /// so the two overlap.
+    /// so the two overlap. A restore stamps the idle clock, so the idle time
+    /// says nothing about the pages of an index nobody has searched yet.
     /// What: swaps "now" into the idle clock and reads the previous stamp, so
     /// of two queries racing on one idle index only the first sees the idle
-    /// time. Below [`HNSW_PREFAULT_IDLE_AFTER`], for a lexical-pinned query,
-    /// on a deleted index, with the vector lane blocked or with no store, it
-    /// does nothing more.
+    /// time. For a lexical-pinned query, on a deleted index, with the vector
+    /// lane blocked or with no store, it does nothing more, and the first
+    /// prefault stays owed. Below [`HNSW_PREFAULT_IDLE_AFTER`] only the first
+    /// search that gets here goes on.
     /// Otherwise it claims [`PrefaultGate`] and spawns a task that asks the
     /// store for its view file (`None` for a heap graph: no read) and reads it
     /// on the blocking pool. The query never waits on that task.
-    /// Test: `an_idle_view_store_prefaults_once_per_idle_query`.
+    /// Test: `an_idle_view_store_prefaults_once_per_idle_query`,
+    /// `the_first_search_after_a_load_prefaults_exactly_once_10193`,
+    /// `a_lexical_query_leaves_the_first_prefault_to_the_vector_query_10193`.
     pub(crate) fn touch_and_prefault(&self, query: &SearchQuery) {
         let now_ms = u64::try_from(self.created_at.elapsed().as_millis()).unwrap_or(u64::MAX);
         let last = self.last_activity_ms.swap(now_ms, Ordering::Relaxed);
         let idle = Duration::from_millis(now_ms.saturating_sub(last));
         let lexical_only = matches!(query.stage, Some(SearchStage::Lexical));
         let skip = lexical_only || self.deleted || self.vector_gate.is_blocked();
-        if idle < HNSW_PREFAULT_IDLE_AFTER || skip {
+        let idle_due = idle >= HNSW_PREFAULT_IDLE_AFTER;
+        // #10193: the first search after a load reads ahead at any idle time.
+        if skip || !(idle_due || self.hnsw_prefault.first_owed()) {
             return;
         }
         let Some(store) = self.store.clone() else {
@@ -136,11 +158,18 @@ impl CodeIndexer {
         let Some(ticket) = self.hnsw_prefault.try_begin() else {
             return;
         };
+        // #10193: taken under the ticket, so an idle first search uses it up too.
+        let first_search = ticket.take_first();
+        if !(idle_due || first_search) {
+            return;
+        }
         let index_id = self.index_id.clone();
         tokio::spawn(async move {
             let Some(path) = store.view_snapshot_path().await else {
                 return;
             };
+            // #10193: a read after every load must not delay an unload.
+            drop(store);
             ticket.mark_started();
             let started = Instant::now();
             let read = tokio::task::spawn_blocking(move || {
@@ -153,8 +182,8 @@ impl CodeIndexer {
             let idle_ms = idle.as_millis();
             match read {
                 Ok(Ok(bytes)) => tracing::info!(
-                    index_id = %index_id, bytes, elapsed_ms, idle_ms,
-                    "hnsw prefault: read the idle view's snapshot ahead of the query (#10193)"
+                    index_id = %index_id, bytes, elapsed_ms, idle_ms, first_search,
+                    "hnsw prefault: read the view's snapshot ahead of the query (#10193)"
                 ),
                 Ok(Err(e)) => tracing::warn!(
                     index_id = %index_id, error = %e, elapsed_ms,

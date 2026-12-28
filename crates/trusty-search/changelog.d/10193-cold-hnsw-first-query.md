@@ -21,4 +21,7 @@ Fixed
   tui` and the web search page do not show partial replies yet; both show a
   partial reply as full. A query on a view index idle for 5 minutes or more
   also reads the snapshot file sequentially beside the query embed, so the
-  traversal does not page-fault node by node (Refs #10193).
+  traversal does not page-fault node by node. The first search after an index
+  is loaded, or loaded again after it was unloaded, reads ahead in the same
+  way, however recently it was loaded; a keyword-only search does not
+  (Refs #10193).

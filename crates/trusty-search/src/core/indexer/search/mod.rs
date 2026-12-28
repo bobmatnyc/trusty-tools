@@ -255,7 +255,7 @@ impl CodeIndexer {
         query: &SearchQuery,
         query_vector: Option<PrecomputedQueryVector<'_>>,
     ) -> Result<SearchOutcome> {
-        // #10193: an idle mmap view reads its snapshot ahead, beside the embed.
+        // #10193: an idle or just loaded mmap view reads its snapshot ahead, beside the embed.
         self.touch_and_prefault(query);
         // #8232: a handle that outlived DELETE must not answer from closed files.
         self.refuse_if_deleted()?;

@@ -303,7 +303,7 @@ pub struct CodeIndexer {
     /// #10194: query embeds that missed their deadline and still run.
     pub(super) query_embed_gate: Arc<search::embed_deadline::QueryEmbedGate>,
 
-    /// #10193: at most one idle-view snapshot prefault at a time.
+    /// #10193: one view snapshot prefault at a time; owes one after a load.
     pub(super) hnsw_prefault: Arc<hnsw_prefault::PrefaultGate>,
 
     /// Call graph derived from the chunk corpus.
