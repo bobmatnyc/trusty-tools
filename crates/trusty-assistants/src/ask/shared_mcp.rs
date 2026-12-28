@@ -6,17 +6,26 @@
 
 mod retry;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use trusty_code::mcp::McpToolSet;
 
 use super::tools::search_scope::{SEARCH_SERVER, pin_from_servers};
-use super::{AskEngine, AskError, McpSource, mcp_scope};
+use super::{AskEngine, AskError, mcp_scope};
 use crate::assistants::read_overrides;
 #[cfg(test)]
 pub(super) use retry::Backoff;
 pub(super) use retry::{McpRetryPolicy, McpSlot};
+
+/// Where the MCP server list comes from.
+#[derive(Debug, Clone)]
+pub(super) enum McpSource {
+    /// The operator's `servers.toml`; loads nothing under a test harness.
+    Live,
+    /// An explicit `servers.toml`, for tests.
+    At(PathBuf),
+}
 
 /// The MCP tool set one daemon starts once and every ask of it reuses.
 ///
