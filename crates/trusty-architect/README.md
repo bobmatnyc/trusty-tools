@@ -210,10 +210,11 @@ starts with `[SECONDARY USER `:
   malformed does not end them either.
 - An unmarked prompt that meets an unusable record may be a secondary user's.
   Live limits stay; with none, every tool is denied for that prompt, and stderr
-  says why. The record is removed, so the next owner prompt works normally. Only
-  a directory that is not empty stays, and must be removed by hand in a terminal.
+  says why. The record is removed, so the next owner prompt works normally. A
+  directory named `pending.json` stays: `cancel` removes an empty one; one that is
+  not empty must be removed by hand in a terminal.
 - The hook waits at most 1 s for the lock that `begin` and `cancel` take, and
-  Claude Code stops it after 5 s. If the lock stays held, the staged request's
+  the Architect's live settings stop the hook after 10 s. If the lock stays held, the staged request's
   prompt is blocked with every tool denied. An owner prompt never waits when
   nothing is staged or a good request is; over an unusable record it runs with
   the live limits, or with every tool denied.
@@ -246,6 +247,8 @@ cancelled request still gets no tools if it arrives late.
 sender submits that text without the marker after the cancel, it counts as the
 owner's message and runs with every tool. This stays so until every sender
 submits the line that `begin` prints ([#13886](https://github.com/bobmatnyc/trusty-tools/issues/13886), criterion 7).
+The same holds when a prompt removes an unusable record: a raw line sent later
+counts as the owner's too.
 
 **A sender must submit that line unchanged, and nothing when `begin` fails.** The
 marker identifies the message, so the line is still matched to its request, and is

@@ -44,8 +44,8 @@ use crate::pyjson_load::PyValue;
 use crate::pyval::{dumps, get, py_str, type_name};
 
 const CONTEXT_MINUTES: i64 = 15;
-/// How long the prompt hook waits for the directory lock: Claude Code stops
-/// the hook after 5 s (`hooks/settings_cut_tests.rs` has the live entry).
+/// How long the prompt hook waits for the directory lock: well below the 10 s
+/// after which the Architect's live settings stop the hook.
 const LOCK_WAIT: Duration = Duration::from_secs(1);
 const QUOTE_CHARS: usize = 800;
 const THREAD_CHARS: usize = 2000;
