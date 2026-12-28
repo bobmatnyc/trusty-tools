@@ -380,13 +380,29 @@ import os
         XCTAssertEqual(authCount, 1)
     }
 
-    /// The Mac has the turn, but is too busy to renew the session for its stream.
-    func testStreamThatFindsTheMacBusyIsLost() async throws {
+    /// The Mac has the turn, but is too busy to renew the session for its stream: once, then for good.
+    func testBusyRenewalOpensTheStreamAgain() async throws {
         let gate = try await connectedGate()
-        let api = ChatAPI(session: try XCTUnwrap(gate.session))
+        let api = ChatAPI(session: try XCTUnwrap(gate.session), streamPauses: [.milliseconds(5), .milliseconds(5)])
+        try await settle()
         let receipt = try acceptedTurn()
-        GatewayStub.state.withLock { $0.rows = [:]; $0.renewCode = 503 }
-        do { try await api.stream(receipt) { _, _ in }; XCTFail("must fail") } catch { XCTAssertTrue(error is LostStream) }
+        GatewayStub.state.withLock {
+            $0.rows = [:]
+            $0.renewCode = 503
+            $0.onRenew = { GatewayStub.state.withLock { $0.renewCode = 200 } }
+        }
+        let heard = Heard()
+        let stream = Task { try await api.stream(receipt) { _, event in heard.text += event.text ?? "" } }
+        for _ in 0..<200 where heard.text.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
+        GatewayStub.release()
+        try await stream.value
+        XCTAssertEqual(heard.text, "before after")
+        XCTAssertEqual(GatewayStub.state.withLock { $0.renewals.count }, 2)
+
+        GatewayStub.state.withLock { $0.rows = [:]; $0.renewCode = 503; $0.onRenew = nil }
+        do { try await api.stream(receipt) { _, _ in }; XCTFail("must fail") } catch { XCTAssertTrue(error is UnopenedStream) }
+        XCTAssertEqual(GatewayStub.state.withLock { $0.renewals.count }, 5, "three tries")
+        XCTAssertNotNil(gate.store)
     }
 
     @MainActor private final class Heard { var text = "" }

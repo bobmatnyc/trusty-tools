@@ -317,12 +317,11 @@ final class ChatStore {
             let history = try await api.history(key)
             try Task.checkCancellation()
             guard historyGeneration[key] == generation, !busy.contains(key), selection == key else { return }
-            messages[key] = history.messages
-            openTurns[key] = history.turns.last(where: { $0.state == "open" })?.turn_id
+            let unopened = show(history, in: key)
             saveMessages(key)
-            errors[key] = nil
+            await takeBack(unopened, in: key)
         } catch {
-            if historyGeneration[key] == generation && !Task.isCancelled { errors[key] = error.localizedDescription }
+            if historyGeneration[key] == generation && !Task.isCancelled { errors[key] = unopenedError(in: key) ?? error.localizedDescription }
         }
     }
 
@@ -533,7 +532,11 @@ final class ChatStore {
                 }
                 completed = turn
             }
-        } catch { errors[key] = error.localizedDescription; lost(error, in: key) }
+        } catch {
+            errors[key] = error.localizedDescription
+            lost(error, in: key)
+            if posting == nil { await notStarted(error, in: key) }
+        }
 
         #if os(iOS)
         // #14217: a failed, cancelled or stopped turn never becomes `completedSpeechTurn`.

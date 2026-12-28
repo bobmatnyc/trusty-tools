@@ -326,7 +326,8 @@ final class NativeSession: Sendable {
 
     /// Why: a reply can stream for longer than its handle lives while the owner only watches (#13125 B-1).
     /// What: the timer of the view calls it. It checks the window; while the app is in front and a turn runs, a
-    /// handle near its end is renewed. With no running turn only the owner's own requests renew.
+    /// handle near its end is renewed. With no running turn this timer renews nothing, but every request does, also
+    /// the 15-second poll of `monitorRequests` while a conversation is shown.
     /// Test: `testRunningStreamGoesOnThroughARenewal`.
     func tick() async {
         checkExpiry()

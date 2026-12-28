@@ -111,7 +111,8 @@ final class ShortcutMac: URLProtocol, @unchecked Sendable {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [ShortcutMac.self]
         let store = ChatStore(api: ChatAPI(session: NativeSession(key: .simulator(.init()), base: URL(string: "https://fixture.invalid/api")!,
-                                                                  challenge: "fixture", configuration: config)), cache: cache, draftBox: box)
+                                                                  challenge: "fixture", configuration: config), streamPauses: []),
+                              cache: cache, draftBox: box)
         store.loaded = true
         store.threads = [ThreadItem(id: "t", assistant: "sample", name: "Test", project: "Inbox", needs_user_input: nil, parent: nil)]
         store.selection = key
