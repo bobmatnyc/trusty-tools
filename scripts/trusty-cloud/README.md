@@ -212,31 +212,48 @@ reads it, so nothing counts as lost there. The driver never tests or applies `re
 ## Test a saved patch by hand
 
 After the run's deadline tc-run starts no test. The run directory has all that a test needs: `patch.diff`, and in `run.json`
-the commit (`sha`), where it is (`source_dir`: your repository, or the clone in the run directory) and the test command. This
-makes the tested tree in a new directory and checks it against the tree id that the run recorded:
+the commit (`sha`), where it is (`source_dir`: your repository, or the clone in the run directory) and the test command.
+
+The patch is the coder's work, so nothing of it may run on this Mac. This block writes no file of the patched tree here: it
+makes the tree only inside a new, bare git repository, with none of your git settings, so no filter, hook or attribute of the
+patch has an effect, and python does not look for modules in the current directory (`-I`). It then compares the tree with the
+tree id that the run recorded:
 
 ```
-export RUN=<run directory>
-field() { python3 -c 'import json, sys; d = json.load(open(sys.argv[1] + "/run.json"))
-for k in sys.argv[2].split("."): d = d[k]
-print(d)' "$RUN" "$1"; }
-DIR=$(mktemp -d) && git -C "$(field source_dir)" archive "$(field sha)" | tar -x -C "$DIR" && cd "$DIR" && git init -q &&
-  git add -A -f && { [ ! -s "$RUN/patch.diff" ] || git apply --index "$RUN/patch.diff"; } &&
-  [ "$(git write-tree)" = "$(field patch.tree)" ] && echo "the patched tree is in $DIR"
+RUN='<run directory>'
+BUNDLE=
+field() { python3 -I -c 'import json, shlex, sys
+value = json.load(open(sys.argv[1]))
+for key in sys.argv[2].split("."): value = value[key]
+print(shlex.quote(value) if sys.argv[3:] else value)' "$RUN/run.json" "$@"; }
+DIR=$(mktemp -d)
+OBJECTS=$(git -C "$(field source_dir)" rev-parse --path-format=absolute --git-path objects)
+bare_git() { env -i PATH="$PATH" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_DIR="$DIR/git" \
+  GIT_ALTERNATE_OBJECT_DIRECTORIES="$OBJECTS" GIT_AUTHOR_NAME=tc GIT_AUTHOR_EMAIL=tc@invalid \
+  GIT_COMMITTER_NAME=tc GIT_COMMITTER_EMAIL=tc@invalid git "$@"; }
+bare_git init -q --bare && bare_git read-tree "$(field sha)" &&
+  { [ ! -s "$RUN/patch.diff" ] || bare_git apply --cached "$RUN/patch.diff"; } &&
+  [ "$(bare_git write-tree)" = "$(field patch.tree)" ] &&
+  bare_git update-ref refs/heads/test "$(bare_git commit-tree -m test "$(field patch.tree)")" &&
+  bare_git bundle create -q "$DIR/test.bundle" test && BUNDLE="$DIR/test.bundle"
+[ -n "$BUNDLE" ] && echo "the recorded tree is in $BUNDLE" || echo "STOP: this is not the recorded tree"
 ```
 
-The test runs the coder's code, so run it in a container of the test image, here on the node, with limits. In that
-shell, with `evo` from 'Pinned node host key':
+The second block tests it in a container of the test image on the node, with limits. Use the same shell, with `evo` from
+'Pinned node host key'. Without a checked tree it asks the node for nothing:
 
 ```
-TEST=$(printf %q "$(field test)")
-git archive "$(git write-tree)" | evo "TC_TEST=$TEST docker --context rootless run -i --rm --cpus 2 \
-  --memory 4g -e TC_TEST $(field test_image) timeout -k 10 1800 \
-  sh -c 'cd \$(mktemp -d) && tar -x && git init -q && git add -A -f && sh -c \"\$TC_TEST\"'"
-echo "test exit $?"          # 124: ended after 30 min
+INNER='cd "$(mktemp -d)" && cat > test.bundle && git clone -q -b test test.bundle tree && cd tree && sh -c "$TC_TEST"'
+if [ -n "$BUNDLE" ]; then
+  evo "TC_TEST=$(field test quoted) docker --context rootless run -i --rm --cpus 2 --memory 4g -e TC_TEST \
+    $(field test_image quoted) timeout -k 10 1800 sh -c '$INNER'" < "$BUNDLE"
+  echo "test exit $?"
+else
+  echo "STOP: no test was run"
+fi
 ```
 
-tc-run does not record this result.
+An exit of 124 or 137 means that the test was ended after 30 min. tc-run does not record this result.
 
 ## Pinned node host key
 
@@ -426,7 +443,7 @@ python3 -I -m unittest discover -s scripts/trusty-cloud/signer/tests -v
 No docker, ssh or tcode build is needed; `timeout` (coreutils) is. `tests/test_stops.py` proves each stop control offline;
 `tests/test_stop_paths.py` a stop at every boot step, the kills and signals (through `tests/fake_evo.py`);
 `tests/test_recovery.py` a save that hangs at five kinds of stop, and the copies;
-`tests/test_test_limit.py` the test container's own limit;
+`tests/test_test_limit.py` the test container's own limit; `tests/test_manual_test.py` the manual test above;
 `tests/test_live_fixes.py` proves the fake-upstream refusals, the container deadline (`start.sh` with a
 stand-in `timeout`), the unproven-cleanup stop and `tc-run cleanup` (through `tests/fake_ssh.py`), and that
 no node argv, env, log or run file holds the credential.

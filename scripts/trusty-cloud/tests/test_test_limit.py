@@ -162,45 +162,6 @@ class TestLimitTest(CompletionCase):
         self.rd.save(state)
         self.assertIsNone(self.finalize(self.TOO_LATE, 0))
 
-    def test_the_manual_test_of_the_readme_works_from_the_run_directory(self):
-        """Its shell blocks as they are; `ssh` and `docker` only pass the command on to this host."""
-        (self.repo / "a.txt").write_text("a\n")
-        (self.repo / "ignored.log").write_text("tracked although ignored\n")
-        (self.repo / ".gitignore").write_text("*.log\n")
-        git("add", "-A", "-f", cwd=self.repo)
-        me = ("-c", "user.name=t", "-c", "user.email=t@invalid", "-c", "commit.gpgsign=false")
-        git(*me, "commit", "-qm", "a", cwd=self.repo)
-        text = (Path(nodes.__file__).parents[1] / "README.md").read_text()
-        part = text.split("## Test a saved patch by hand\n")[1].split("\n## ")[0].split("```\n")
-        evo = next(line for line in text.splitlines() if line.startswith("evo() {"))
-        tools = self.tmp / "tools"
-        tools.mkdir()
-        (tools / "ssh").write_text('#!/bin/sh\nfor last; do :; done\nexec sh -c "$last"\n')
-        (tools / "docker").write_text('#!/bin/sh\nwhile [ "$1" != test:1 ]; do shift; done\nshift\nexec "$@"\n')
-        for tool in tools.iterdir():
-            tool.chmod(0o755)
-        for patched in (True, False):
-            for want in (0, 3):
-                with self.subTest(patched=patched, want=want):
-                    self.launch(test=f"grep -q \"it's new\" a.txt; [ $? = {0 if patched else 1} ] && test -f ignored.log && exit {want}")
-                    state = self.agent.state
-                    ops.prepare_source(state, self.rd)
-                    if patched:
-                        (self.repo / "a.txt").write_text("a\nit's new\n")
-                    diff = subprocess.run(["git", "diff", "--binary", "HEAD"], cwd=self.repo, capture_output=True, check=True).stdout
-                    self.rd.patch.write_bytes(diff)
-                    git("add", "-A", cwd=self.repo)
-                    tree = subprocess.run(["git", "write-tree"], cwd=self.repo, capture_output=True, text=True, check=True)
-                    git("reset", "-q", "--hard", cwd=self.repo)
-                    state["patch"] = {"tree": tree.stdout.strip(), "bytes": len(diff)}
-                    self.rd.save(state)
-                    script = "\n".join((evo, part[1].replace("<run directory>", str(self.rd.path)), part[3]))
-                    done = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=60, cwd=self.tmp, env={
-                        **os.environ, "PATH": f"{tools}:{os.environ['PATH']}", "TMPDIR": str(self.tmp),
-                        "TC_KNOWN_HOSTS": "/dev/null", "TC_NODE_HOST": "node.example.invalid"})
-                    self.assertIn("the patched tree is in ", done.stdout, done.stderr)
-                    self.assertIn(f"test exit {want}\n", done.stdout, done.stderr)
-
     def test_the_whole_test_script_keeps_its_result_under_the_limit(self):
         """The words after the image, run on this host with real git: the exit code and the output are the test's own."""
         (self.repo / "a.txt").write_text("a\n")
