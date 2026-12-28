@@ -5,7 +5,7 @@ import Foundation
 
 /// The chat service's request routes for one stored shortcut on turn `r1`, by the contract of #14459.
 final class ShortcutMac: URLProtocol, @unchecked Sendable {
-    enum Mode { case normal, offline, old, oldAnswer, lostClaim, lostReceipt, unread, busy }
+    enum Mode { case normal, offline, old, oldAnswer, lostClaim, lostReceipt, unread, busy, stuckTurn }
     struct State {
         var mode = Mode.normal
         var status = "open", unread = false, answered = 0
@@ -96,6 +96,7 @@ final class ShortcutMac: URLProtocol, @unchecked Sendable {
             client?.urlProtocol(self, didFailWithError: URLError(.networkConnectionLost))
             return
         }
+        if path.hasSuffix("/chat/turn"), Self.state.withLockUnchecked({ $0.mode == .stuckTurn }) { return } // No answer comes.
         let type = path.contains("/chat/stream/") ? "text/event-stream" : "application/json"
         client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: code, httpVersion: "HTTP/1.1",
                                                               headerFields: ["Content-Type": type])!, cacheStoragePolicy: .notAllowed)

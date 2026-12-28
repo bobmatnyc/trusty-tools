@@ -21,6 +21,7 @@ use crate::ask::daemon::{
 };
 use crate::ask::{AskEngine, SharedMcp};
 use crate::assistants::{AssistantHome, AssistantInstanceId};
+use crate::operations::knowledge_pipeline::indexing::at_start;
 use crate::plan::agent::Unit;
 
 /// `ta runner`'s usage text.
@@ -136,6 +137,13 @@ async fn run_hosted() -> Result<i32, RunnerError> {
         &logs,
         &format!("runner: pid {pid} hosting {}", ids.join(", ")),
     );
+    // #13766: in its own task beside the serves; one instance's index at a time.
+    let homes = instances
+        .iter()
+        .filter_map(|i| Some((AssistantInstanceId::new(&i.id).ok()?, Arc::clone(&i.log))))
+        .map(|(id, log)| (AssistantHome::under(&root, id), log))
+        .collect();
+    at_start::spawn(homes);
     let shutdown = async move {
         tokio::select! {
             _ = term.recv() => {}

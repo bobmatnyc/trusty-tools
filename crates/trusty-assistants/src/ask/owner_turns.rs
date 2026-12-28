@@ -394,12 +394,35 @@ pub(crate) fn owner_question(text: &str) -> &str {
     text.strip_suffix(WINDOW_SHORTCUT_NOTE).unwrap_or(text)
 }
 
+/// The words of an owner turn that may answer a pending action: `turn`, a
+/// text from [`owner_turns`] or an [`owner_part`], without the notes the
+/// window appends.
+///
+/// Why: every ask the window sends ends with [`WINDOW_SHORTCUT_NOTE`],
+/// [`WINDOW_FORMAT_NOTE`] and the naming request, so a typed yes was no yes.
+/// What: strips one exact [`WINDOW_FORMAT_NOTE`] at the end and then, only
+/// after that one, one exact [`WINDOW_SHORTCUT_NOTE`] (a chat server from
+/// before it sends none). Any other text comes back whole. Stricter than
+/// [`owner_question`]: no second naming request and no shortcut note alone
+/// come off. [`owner_turns`] keeps the notes, because a stored proposal's
+/// position hashes those texts.
+/// Test: `super::tests::window_yes_tests::a_typed_yes_as_the_window_sends_it_grants`,
+/// `super::tests::window_yes_tests::a_note_lookalike_after_a_yes_grants_nothing`,
+/// `super::tests::window_decline_tests::a_typed_decline_as_the_window_sends_it_declines_that_item`.
+// #14561: `crate::handoff::decline_reply` reads a typed decline through it.
+pub(crate) fn answer_words(turn: &str) -> &str {
+    match turn.strip_suffix(WINDOW_FORMAT_NOTE) {
+        Some(text) => text.strip_suffix(WINDOW_SHORTCUT_NOTE).unwrap_or(text),
+        None => turn,
+    }
+}
+
 /// Whether `text` is the owner's yes to write action `id`.
 ///
 /// What: trimmed, one trailing `.` or `!` dropped, compared case-insensitively:
 /// exactly `yes`, or `yes` then whitespace then exactly `id`. Anything else,
 /// such as `yes but change the subject` or `yes <another id>`, is not a yes.
-/// [`owner_turns`] has already removed the window's naming request.
+/// The gate passes `answer_words` of the owner's turn.
 /// Test: `super::approval::tests::only_a_bare_yes_or_yes_with_the_id_is_a_yes`.
 pub fn is_yes(text: &str, id: &str) -> bool {
     let text = text.trim();

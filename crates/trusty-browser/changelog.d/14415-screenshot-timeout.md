@@ -1,0 +1,3 @@
+Fixed
+
+- A `page_screenshot` that gets no image in time now refuses `NotPainted`, with `reason` `timed_out` and a `next` step, and keeps the lease; it used to answer `BrowserDisconnected` while the browser was connected, and dropped the lease. The extension also bounds the whole operation at 7 s, so a slow page or debugger attach gets the same refusal before the broker stops waiting. A capture that Chrome refuses or answers without an image, and a page whose size it cannot read, refuse `NotPainted` with `reason` `capture_failed` in the same way, or `TabNotFound` when the tab is gone and `DocumentChanged` when the page moved on (Refs #14415).

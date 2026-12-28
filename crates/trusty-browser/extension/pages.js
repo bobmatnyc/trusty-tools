@@ -1459,7 +1459,10 @@ TrustyPages.commands = deps => {
     }
     const result = hit?.result, m = result?.metrics;
     if (result?.ok !== true || hit.documentId !== req.document || !m) throw unknown("view_unconfirmed", "view.reply");
-    const zoom = await chrome.tabs.getZoom(req.tab);
+    // #14415: named for a screenshot only, whose `unshot` tells a tab that is gone; a click answers as before.
+    const zoom = await chrome.tabs.getZoom(req.tab).catch(error => {
+      throw req.op === "page_screenshot" ? unknown("zoom_failed", "view.zoom") : error;
+    });
     const metrics = {css_width:m.css_width, css_height:m.css_height, device_pixel_ratio:m.device_pixel_ratio, zoom,
       scroll_x:m.scroll_x, scroll_y:m.scroll_y};
     if (!view(metrics)) throw unknown("view_malformed", "view.metrics");
@@ -1503,11 +1506,16 @@ TrustyPages.commands = deps => {
   //   over CAPTURE_BUDGET answers CaptureTooLarge, naming its size and the limit in base64 characters (#12777);
   //   it is never retaken smaller (#11211 AC4).
   //   Bounded at 6 s; always detaches, and once it returns no leftover capture reaches a later attachment.
+  //   A capture that outlasts that bound, or the whole op's SHOT_WAIT (`inTime`), refuses NotPainted (#14415).
+  //   A capture Chrome refuses, or answers without an image, is `noImage`, which `unshot` then names (#14415).
+  //   In a hidden tab an unanswered capture is asked for once more (`twice`, #14415).
   //   Uses the existing debugger permission only.
   // Test: tests/js/pages.test.mjs `the first png over the budget is refused CaptureTooLarge with no retake`,
   //   `a screenshot naming an element ref is refused and a moved document is refused`,
   //   `a screenshot whose attach fails on the same document answers DebuggerBusy`,
-  //   `a timed-out screenshot sends no capture after it returns`; `png_size_reads_the_ihdr`.
+  //   `a timed-out screenshot sends no capture after it returns`,
+  //   `a screenshot whose worker steps run long is refused before the broker stops waiting`,
+  //   the tests named at `twice`; `png_size_reads_the_ihdr`.
   async function capture(req) {
     const changed = now => refuse("DocumentChanged", {tab:req.tab, access:now.access, document:now.document});
     if (req.document === null) throw changed(await probe(req.tab));
@@ -1515,36 +1523,54 @@ TrustyPages.commands = deps => {
     if (!first.access || first.document !== req.document) throw changed(first);
     const debuggee = {tabId:req.tab};
     // #11294: as in act, a timed-out capture sends nothing after it returns.
-    let aborted = false;
+    let aborted = false, halt = () => {};
     const shotOf = params => {
       if (aborted) throw unknown("capture_after_return", "capture.raw");
       return chrome.debugger.sendCommand(debuggee, "Page.captureScreenshot", params);
     };
+    // #14415: an op `inTime` already answered attaches nothing.
+    const late = lates.get(req);
+    if (late.over) throw noFrame(req);
     // #11371: as in act, an emulated tab's attachment is shared and left attached.
     const {own, release} = await claimed(req);
     let timer;
-    const bound = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("capture")), 6000); });
+    // #14415: no image in time is a named refusal; a bare Error here read as a lost browser and dropped the lease.
+    const bound = new Promise((_, reject) => { timer = setTimeout(() => reject(noFrame(req)), 6000); });
     try {
-      return await Promise.race([bound, shoot()]);
+      return await Promise.race([late.ends, bound, shoot()]);
     } finally {
       aborted = true;
       clearTimeout(timer);
+      halt(); // #14415: ends `twice`, so the marks show again whatever Chrome still owes.
       await release(own);
     }
 
     async function shoot() {
       let metrics = await viewOf(req);
       if (own) metrics = await settledView(req, metrics); // #14448
+      // #14415: a page without a size, as in a minimized window, gives no picture; `unshot` names the refusal.
+      if (!(metrics.css_width > 0 && metrics.css_height > 0)) throw noImage(req);
       const region = {x:0, y:0, width:metrics.css_width, height:metrics.css_height};
       // #12983: the capture tries to show the page without the agent's marks; a failed conceal never refuses it.
       let shot;
       try {
+        // #14415: asked beside the conceal, so a visible tab waits no longer for it.
+        const unseen = !aborted && hidden(req.tab);
         await marks.conceal?.(req.tab, req.document, true);
-        shot = await shotOf({format:"png", captureBeyondViewport:false});
+        // #14415: Chrome's own refusal and an answer without an image are named; a throw in this worker is not.
+        const picture = async () => {
+          const got = await shotOf({format:"png", captureBeyondViewport:false}).catch(() => null);
+          if (typeof got?.data !== "string" || !got.data) throw noImage(req);
+          return got;
+        };
+        if (await unseen) {
+          const asked = twice(picture);
+          halt = asked.stop;
+          shot = await asked.answer;
+        } else shot = await picture();
       } finally {
         await marks.conceal?.(req.tab, req.document, false);
       }
-      if (typeof shot?.data !== "string") throw new Error("capture");
       // #11211 AC4: the first capture over the budget is refused; no downscale retry.
       if (shot.data.length > CAPTURE_BUDGET) {
         throw refuse("CaptureTooLarge", {tab:req.tab, captured_base64_chars:shot.data.length,
@@ -1552,6 +1578,30 @@ TrustyPages.commands = deps => {
       }
       return {document:req.document, data:shot.data, region, metrics};
     }
+  }
+
+  // Why: a screenshot changes nothing, so a step Chrome refused is no unknown outcome and no lost browser; both used
+  //   to reach the agent as BrowserDisconnected and cost the lease (#14415).
+  // What: rethrows `error` of a failed capture() under its real name. For a refused or empty capture, a view Chrome
+  //   would not give (`site` view...), or a document it could not reach, it looks at the tab again, after the debugger
+  //   turn ended: TabNotFound when the tab is gone, DocumentChanged when the document moved, else NotPainted
+  //   `capture_failed`. Every other refusal, and an unexpected exception, passes unchanged. `inTime` bounds it.
+  // Test: tests/js/pages.test.mjs `a capture without an image is NotPainted capture_failed, never a lost browser`,
+  //   `a failed screenshot names a tab that is gone and a document that changed`,
+  //   `an unexpected exception in a screenshot still answers worker_exception`.
+  const noImage = req => refuse("NotPainted", {tab:req.tab, reason:"capture_failed"});
+  const VIEW_SITES = ["view","view.reply","view.zoom","view.metrics"];
+  async function unshot(req, error) {
+    const {reason, site, access} = error?.fields ?? {};
+    const unreached = error?.message === "DocumentChanged" && access === false;
+    const failed = error?.message === "NotPainted" ? reason === "capture_failed"
+      : error?.message === "OutcomeUnknown" && VIEW_SITES.includes(site);
+    if (!(unreached || failed) || lates.get(req).over) throw error;
+    try { await chrome.tabs.get(req.tab); } catch { throw refuse("TabNotFound", {tab:req.tab}); }
+    if (unreached) throw error;
+    const now = await probe(req.tab);
+    if (now.access && now.document === req.document) throw noImage(req);
+    throw refuse("DocumentChanged", {tab:req.tab, access:now.access, document:now.document});
   }
 
   // #11211: the point of a coordinate action, refused StaleCapture when the viewport metrics (read after the
@@ -1565,6 +1615,36 @@ TrustyPages.commands = deps => {
     return {ok:true, x:req.x, y:req.y};
   };
 
+  // Why: a static page in a hidden tab draws no frame, and a capture alone there can wait forever for one; a second
+  //   request while the first still waits makes Chrome answer both (#14415). A capture that ends before the one
+  //   that matters does not help: it can use up the only frame.
+  // What: calls `send()` and, if it is unanswered after SECOND_SHOT ms, calls it once more. `answer` resolves with
+  //   the first success, whichever request gave it, and rejects when every request sent has failed, or at `stop()`,
+  //   after which nothing is sent. Later answers and errors are swallowed. A request answered in time costs nothing
+  //   extra. The caller bounds the wait and calls `stop` when it ends.
+  // Test: tests/js/pages.test.mjs `a hidden tab's unanswered screenshot is asked for once more`,
+  //   `a screenshot answered at once sends exactly one request`,
+  //   `a screenshot no request answers is refused and sends nothing more`,
+  //   `a failed request leaves the picture to the other one`,
+  //   `a hidden tab's read asks once more for an unanswered frame`; real Chromium in
+  //   tests/extension/test_hidden_screenshot.mjs and test_hidden_read.mjs.
+  const SECOND_SHOT = 300;
+  function twice(send) {
+    let stop;
+    const answer = new Promise((resolve, reject) => {
+      let open = 0, second;
+      const end = (settle, value) => { clearTimeout(second); settle(value); };
+      stop = () => end(reject, unknown("capture_after_return", "capture.raw"));
+      const ask = async () => {
+        open++;
+        try { end(resolve, await send()); } catch (error) { if (--open === 0) end(reject, error); }
+      };
+      second = setTimeout(ask, SECOND_SHOT);
+      ask();
+    });
+    return {answer, stop};
+  }
+
   // #12440: true when the tab's top document is hidden: a background tab, or a minimized or covered window.
   async function hidden(tabId) {
     try {
@@ -1575,9 +1655,9 @@ TrustyPages.commands = deps => {
 
   // Why: a hidden tab draws no frames, so a streamed page's Suspense swap (React's `$RC` reveal, which waits on
   //   a rendering frame) never runs and a read returns the loading fallback (#12440).
-  // What: takes the tab's debugger turn (TrustyEmulation.claim) and sends one CDP Page.captureScreenshot,
-  //   whose image it discards: Chrome draws a frame for it without activating the tab or focusing its window,
-  //   and the frame runs the page's animation-frame callbacks. A JPEG at quality 1 with no clip is the cheapest
+  // What: takes the tab's debugger turn (TrustyEmulation.claim) and sends one CDP Page.captureScreenshot
+  //   (once more if it stays unanswered: `twice`, #14415), whose image it discards: Chrome draws a frame for it
+  //   without activating the tab or focusing its window, and the frame runs the page's animation-frame callbacks. A JPEG at quality 1 with no clip is the cheapest
   //   form of the capture page_screenshot already takes (a clip would set a device-metrics override). Bounded at
   //   PAINT_WAIT, claim included; it never throws. Returns null after a frame, else why none was forced:
   //   "debugger_busy" (the attach was refused), "timed_out" or "capture_failed"; page_read then refuses
@@ -1586,11 +1666,13 @@ TrustyPages.commands = deps => {
   // Test: tests/js/pages.test.mjs `a read of a hidden tab forces one frame before it reads`,
   //   `a read of a visible tab never attaches the debugger`,
   //   `a read of a hidden tab that forces no frame refuses NotPainted and never reads`,
-  //   `a read whose frame capture hangs refuses NotPainted after the bound and detaches`; real Chromium in
-  //   tests/extension/test_streamed_read.mjs.
+  //   `a read whose frame capture hangs refuses NotPainted after the bound and detaches`,
+  //   `a hidden tab's read asks once more for an unanswered frame`,
+  //   `a read no frame request answers is refused and sends nothing more`; real Chromium in
+  //   tests/extension/test_streamed_read.mjs and test_hidden_read.mjs.
   const PAINT_WAIT = 2000;
   async function painted(tabId) {
-    let turn = null, ended = false, late = false, timer;
+    let turn = null, ended = false, late = false, timer, asked = null;
     const end = async () => {
       if (!turn || ended) return;
       ended = true;
@@ -1599,8 +1681,9 @@ TrustyPages.commands = deps => {
     const work = (async () => {
       try { turn = await TrustyEmulation.claim(tabId); } catch { return "debugger_busy"; }
       if (late) { await end(); return "timed_out"; }
-      await chrome.debugger.sendCommand({tabId}, "Page.captureScreenshot",
-        {format:"jpeg", quality:1, captureBeyondViewport:false});
+      asked = twice(async () => chrome.debugger.sendCommand({tabId}, "Page.captureScreenshot",
+        {format:"jpeg", quality:1, captureBeyondViewport:false}));
+      await asked.answer;
       return null;
     })().catch(() => "capture_failed");
     const bound = new Promise(done => {
@@ -1608,6 +1691,7 @@ TrustyPages.commands = deps => {
     });
     try { return await Promise.race([work, bound]); } finally {
       clearTimeout(timer);
+      asked?.stop(); // #14415: no second request once the wait has ended.
       await end();
     }
   }
@@ -1686,7 +1770,7 @@ TrustyPages.commands = deps => {
       // #12246: the focus the click left is checked as the last step before the text is sent.
       await send("Input.insertText", {text:req.text}, () => typable(req, point));
     }, atPoint(req)),
-    page_screenshot:req => capture(req),
+    page_screenshot:req => capture(req).catch(error => unshot(req, error)), // #14415
     // #11208: a new background tab; the broker leases it to the session that asked.
     // Test: tests/js/pages.test.mjs `a tab that fails after it is created is closed and answers OutcomeUnknown`.
     async page_open_tab(req, row) {
@@ -1819,6 +1903,23 @@ TrustyPages.commands = deps => {
     const result = await run[req.op](req, row);
     return {id:req.id, ok:true, email:req.email, result, ...("tab" in spec ? {tab:req.tab} : {})};
   }
+  // Why: the steps before and around a capture (header release, banner, debugger turn, attach) can add up to more
+  //   than the broker's 8 s PAGE_WAIT, which answers BrowserDisconnected `reply_timeout` (#14415).
+  // What: runs `command`; a page_screenshot not answered SHOT_WAIT after it arrived refuses NotPainted. `lates`
+  //   tells `capture`, which then sends no capture and ends its debugger turn. Every other op is unchanged.
+  // Test: tests/js/pages.test.mjs `a screenshot whose worker steps run long is refused before the broker stops waiting`.
+  const SHOT_WAIT = 7000, lates = new WeakMap();
+  const noFrame = req => refuse("NotPainted", {tab:req.tab, reason:"timed_out"});
+  async function inTime(req, live) {
+    if (req.op !== "page_screenshot") return command(req, live);
+    const late = {over:false};
+    let timer;
+    late.ends = new Promise((_, reject) => {
+      timer = setTimeout(() => { late.over = true; reject(noFrame(req)); }, SHOT_WAIT);
+    });
+    lates.set(req, late);
+    try { return await Promise.race([command(req, live), late.ends]); } finally { clearTimeout(timer); }
+  }
   // A refusal carries only the fields the contract lets accompany an error.
   // An unexpected exception never relays Chrome's text (it can carry a URL): a command that may have
   // changed the page answers OutcomeUnknown, any other BrowserDisconnected with reason `worker_exception`
@@ -1841,6 +1942,6 @@ TrustyPages.commands = deps => {
     const fields = Object.fromEntries(Object.entries(error.fields || {}).filter(([k]) => RELAYED.includes(k)));
     return {id:req.id, ok:false, error:error.message, ...fields};
   }
-  return {command, failure, probe, handles:op => Object.hasOwn(SPECS, op)};
+  return {command:inTime, failure, probe, handles:op => Object.hasOwn(SPECS, op)};
 };
 

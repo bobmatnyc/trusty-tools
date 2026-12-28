@@ -43,12 +43,13 @@ TMUX_GONE = ("no server running", "No such file or directory")   # tmux's stderr
 
 class TmuxSessions(set):
     """Live tmux session names; `partial` is True when some server could not be read, so a missing name may still be live (#13273).
-    `created` maps a name to its session's creation time, 0 when tmux gave none (#14005)."""
+    `created` maps a name to its session's creation time, 0 when tmux gave none (#14005). `servers` maps it to how many servers run it."""
     partial = False
 
     def __init__(self, names=()):
         super().__init__(names)
         self.created = {}
+        self.servers = {}   # #14244: one name on two servers is two sessions
 
 
 def ask_tmux(args, run):
@@ -98,18 +99,19 @@ def tmux_sessions(run=subprocess.run):
     texts = ask_tmux(["list-sessions", "-F", "#{session_created} #{session_name}"], run)
     if all(t is None for t in texts):
         return None
-    created = {}
+    created, servers = {}, {}
     for line in "\n".join(t or "" for t in texts).splitlines():
         at, name = re.match(r"(?:(\d{9,}) )?(.*)", line.strip()).groups()
         if name:   # one name on two servers: the newer session's time
             created[name] = max(created.get(name, 0), int(at or 0))
+            servers[name] = servers.get(name, 0) + 1
     out = TmuxSessions(n for n in created if is_agent_pane(n, ""))
     if len(out) < len(created):
         panes = ask_tmux(["list-panes", "-a", "-F", "#{session_name}\t#{pane_current_command}"], run)
         rows = [line.partition("\t") for t in panes for line in (t or "").splitlines()]
         out.update(n for n, _, cmd in rows if n in created and is_agent_pane(n, cmd))
         texts = texts + panes + [None for _, tab, _ in rows if not tab]
-    out.partial, out.created = None in texts, created
+    out.partial, out.created, out.servers = None in texts, created, servers
     return out
 
 
