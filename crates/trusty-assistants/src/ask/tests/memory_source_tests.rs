@@ -11,9 +11,7 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
 use trusty_code::mcp::McpToolSet;
-use trusty_common::presence_local::PresenceOutcome;
 
-use super::chat_owner_presence_tests::{FakeTouchId, install};
 use super::live_state_tests::as_window_sends;
 use super::memory_change_tests::{MAIL, Rig, mail};
 use super::memory_write_tests::say_yes;
@@ -22,8 +20,7 @@ use crate::ask::approval::{self, ApprovalCtx, pending_in_turn, propose, store_pa
 use crate::ask::live_state::ToolCallRecord;
 use crate::ask::memory_change::source::{fold, outside_quotes, typed_by_owner};
 use crate::ask::memory_change::{
-    CHANGE_KIND, CHANGED, FORGET_SKIPPED, NO_PRESENCE, NOT_STORED, SAVED, UNCONFIRMED,
-    UNREAD_APPROVAL, reworded,
+    CHANGE_KIND, CHANGED, FORGET_SKIPPED, NOT_STORED, SAVED, UNCONFIRMED, UNREAD_APPROVAL, reworded,
 };
 use crate::ask::memory_forget::{
     ANOTHER_WAITS, ASK_SAVE, FORGOTTEN, NOTHING_FORGOTTEN, SAVE_IN_THREAD_FILE, SAVES_TOO_BIG,
@@ -445,23 +442,6 @@ async fn a_service_down_or_a_changed_old_fact_saves_nothing() {
     rig.drawers.lock().expect("lock")[0].3 = "The locker is 57".into();
     assert_eq!(rig.yes().await, reworded(CHANGED, true, true));
     assert_eq!(rig.texts(), ["The locker is 57"]);
-}
-
-/// #13600: the verified console owner's yes to a save needs Touch ID too.
-#[tokio::test]
-async fn a_console_yes_without_touch_id_saves_nothing() {
-    let declined = PresenceOutcome::Declined("cancelled".into());
-    for (outcome, held) in [(declined, 0), (PresenceOutcome::Granted, 1)] {
-        let rig = Rig::holding(&[]).await;
-        let fake = Arc::new(FakeTouchId::new(outcome));
-        let _installed = install(rig.home.path(), &fake);
-        let owner = AskOrigin::ChatOwner;
-        rig.ask(owner, None, OTHER_ASK, &[save(ACCOUNT)]).await;
-        let (done, ran) = rig.ask(owner, None, "yes", &[]).await;
-        assert_eq!((ran, rig.texts().len()), (0, held), "{done}");
-        let refused = reworded(NO_PRESENCE, true, false);
-        assert_eq!(done == refused, held == 0, "{done}");
-    }
 }
 
 /// #13600: a mail that waits for its yes is not cancelled by a held save.

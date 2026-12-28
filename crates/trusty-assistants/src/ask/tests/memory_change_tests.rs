@@ -21,7 +21,7 @@ use super::memory_write_tests::{home, remember_words, rows, say_yes};
 use super::{Scripted, empty_servers, owner_turn, text, tool_call, unbound};
 use crate::ask::approval::{self, ApprovalCtx, pending_in_turn, propose, store_path};
 use crate::ask::live_state::ToolCallRecord;
-use crate::ask::memory_change::{CHANGE_KIND, CHANGED, NO_PRESENCE, UNREAD_APPROVAL};
+use crate::ask::memory_change::{CHANGE_KIND, CHANGED, UNREAD_APPROVAL};
 use crate::ask::memory_forget::{
     ANOTHER_WAITS, FORGOTTEN, NOT_ASKED, NOTHING_FORGOTTEN, TOO_LONG, settle,
 };
@@ -420,31 +420,32 @@ async fn a_memory_too_long_to_show_is_not_offered() {
     assert_eq!(rig.texts().len(), 1);
 }
 
-/// Why: #13600 — the verified console owner's yes needs Touch ID, and the
-/// engine has no way round it: declined, the fact stays and the reply says so;
-/// granted, the shown fact goes after one prompt.
+/// Why: #13600 — the verified console owner's typed yes is enough for a memory
+/// change: the shown fact goes with no prompt, also where one would be
+/// declined or is not available. A second yes is a normal message; a drawer
+/// with the same id and text is back by then, and stays.
 #[tokio::test]
-async fn a_console_yes_without_touch_id_changes_nothing() {
-    let declined = PresenceOutcome::Declined("cancelled".into());
-    for (outcome, reply, left) in [
-        (declined, NO_PRESENCE.to_string(), 1),
-        (
-            PresenceOutcome::Granted,
-            format!("{FORGOTTEN}\n- {GATE}"),
-            0,
-        ),
+async fn a_typed_console_yes_is_enough_and_works_once() {
+    for outcome in [
+        PresenceOutcome::Declined("cancelled".into()),
+        PresenceOutcome::Unavailable("no GUI session".into()),
     ] {
         let rig = Rig::holding(&[GATE]).await;
+        let row = rig.drawers.lock().expect("lock")[0].clone();
         let fake = Arc::new(FakeTouchId::new(outcome));
         let _installed = install(rig.home.path(), &fake);
         let owner = AskOrigin::ChatOwner;
         let calls = [("memory_forget", json!({ "drawer_id": mock_id(0) }))];
         rig.ask(owner, None, FORGET_ASK, &calls).await;
-        assert!(fake.asked().is_empty(), "a question shows no prompt");
+        assert_eq!(rig.texts(), [GATE], "a question deletes nothing");
         let (answer, ran) = rig.ask(owner, None, "yes", &[]).await;
-        assert_eq!((answer, ran), (reply, 0));
-        assert_eq!(rig.texts().len(), left);
-        assert_eq!(fake.asked().len(), 1);
+        assert_eq!((answer, ran), (format!("{FORGOTTEN}\n- {GATE}"), 0));
+        assert!(rig.texts().is_empty());
+
+        rig.drawers.lock().expect("lock").push(row);
+        assert_eq!(rig.ask(owner, None, "yes", &[]).await.1, 1);
+        assert_eq!(rig.texts(), [GATE]);
+        assert!(fake.asked().is_empty(), "{:?}", fake.asked());
     }
 }
 

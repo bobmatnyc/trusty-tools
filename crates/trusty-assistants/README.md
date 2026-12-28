@@ -130,7 +130,8 @@ The file is read on every call, so a change applies to the next one.
 In the owner's chat, verified by the console, a `yes <wa-id>` reply also
 approves a gated write: the assistant shows a Touch ID or password prompt at
 this Mac and runs the write once, only after the prompt is answered. A pending
-write action (`pa-` id) is still approved with `ta approve` only.
+write action (`pa-` id) is still approved with `ta approve` only. A change to
+the assistant's own memory needs no prompt: the owner's typed `yes` is enough.
 
 `own_tasks`, `own_calendar` and `workspace_edit` are classed per action, with a
 row for each action. A whole-tool row such as `own_calendar = "free"` refuses
