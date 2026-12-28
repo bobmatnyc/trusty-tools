@@ -84,7 +84,7 @@ impl IndexedFiles {
     }
 
     /// The files of this index that could not be read (#14513).
-    pub(crate) fn unreadable(&self) -> &crate::service::unreadable_files::UnreadableFiles {
+    pub(crate) fn unreadable(&self) -> &Arc<crate::service::unreadable_files::UnreadableFiles> {
         &self.unreadable
     }
 

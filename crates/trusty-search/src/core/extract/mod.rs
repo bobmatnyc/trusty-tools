@@ -264,9 +264,18 @@ pub enum ReadFailure {
     Transient(String),
     /// Any other failure; retrying the same bytes fails the same way.
     Permanent(String),
+    /// #14513: the file was read, but the index did not take it.
+    NotIndexed(String),
 }
 
 impl ReadFailure {
+    /// The error, for a log line.
+    pub(crate) fn message(&self) -> &str {
+        match self {
+            Self::Transient(err) | Self::Permanent(err) | Self::NotIndexed(err) => err,
+        }
+    }
+
     /// Classify a filesystem error; `message` is what the caller logs.
     ///
     /// Why (#14513): a permanent failure owes no rescan, so an error that can
@@ -293,9 +302,7 @@ impl ReadFailure {
 
 impl std::fmt::Display for ReadFailure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            ReadFailure::Transient(msg) | ReadFailure::Permanent(msg) => f.write_str(msg),
-        }
+        f.write_str(self.message())
     }
 }
 
@@ -696,6 +703,18 @@ mod tests {
             .expect_err("a stalled extraction must time out")
             .to_string();
         assert!(err.contains("timed out"), "{err}");
+    }
+
+    /// #14513: a file whose extraction panics is one that can never be read,
+    /// which owes no rescan, and the panic gives the read slot back.
+    #[tokio::test]
+    async fn an_extraction_that_panics_is_permanent_and_frees_its_slot() {
+        let slots = std::sync::Arc::new(tokio::sync::Semaphore::new(1));
+        let panics = || -> Result<Extracted, ExtractError> { panic!("bad font table") };
+        let limit = std::time::Duration::from_secs(5);
+        let result = run_extract_in_slots(&slots, panics, limit).await;
+        assert!(matches!(result, Err(ReadFailure::Permanent(_))));
+        assert_eq!(slots.available_permits(), 1);
     }
 
     #[tokio::test]

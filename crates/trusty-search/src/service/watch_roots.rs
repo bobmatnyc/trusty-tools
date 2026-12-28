@@ -188,7 +188,7 @@ pub fn key_for(table: &[WatchedRoot], abs: &Path) -> Option<String> {
 }
 
 /// The deepest root of `table` that holds `abs`.
-fn owner<'a>(table: &'a [WatchedRoot], abs: &Path) -> Option<&'a WatchedRoot> {
+pub(crate) fn owner<'a>(table: &'a [WatchedRoot], abs: &Path) -> Option<&'a WatchedRoot> {
     table
         .iter()
         .filter(|r| abs.starts_with(&r.canonical) || abs.starts_with(&r.raw))

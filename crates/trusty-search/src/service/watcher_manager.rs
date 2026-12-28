@@ -440,7 +440,8 @@ impl WatcherManager {
             })
     }
 
-    /// Files of `id` whose last read failed; 0 with no watch (#14513).
+    /// Files of `id` whose last read failed, and closed folders that hide a
+    /// stored file; 0 with no watch (#14513).
     ///
     /// Why: such a file is retried a bounded number of times, so status must
     /// go on naming it.

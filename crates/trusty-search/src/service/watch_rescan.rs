@@ -108,11 +108,12 @@ pub struct RescanStats {
     /// letting it disappear into a `debug` line.
     ///
     /// #14284: also a stored file whose deletion could not be proven — an
-    /// absent or empty root, an unreadable folder, a failed stat. It is kept.
+    /// absent or empty root, a closed folder, a failed stat. It is kept.
     pub files_unreadable: usize,
     /// #14513: those of `files_unreadable` that owe no further rescan: the
     /// failure cannot pass, or it did not pass in as many retries as it may
-    /// have. What the index held for such a file stays.
+    /// have, or permission on a folder is missing. The watch loop looks for the
+    /// recovery itself. What the index held for such a file stays.
     pub files_given_up: usize,
     /// Files the walk read and fingerprinted, whose content was byte-identical
     /// to what the index already holds, so nothing was re-parsed or committed
@@ -415,9 +416,8 @@ async fn reconcile_listed<P>(
     let mut delete_committed = false;
     // #14269: files the hash skip keeps, tracked below when they are not yet.
     let mut unchanged: Vec<PathBuf> = Vec::new();
-    // #14513: the files this pass could not read.
+    // #14513: the files of the index that could not be read.
     let unreadable = indexed_files.unreadable();
-    let mut unread: HashSet<PathBuf> = HashSet::new();
 
     // #6570: unchanged files are skipped by their stored content hash.
     let hashes = stored_hashes(index_id, indexer).await;
@@ -437,21 +437,17 @@ async fn reconcile_listed<P>(
         let mut reads = Vec::with_capacity(batch.len());
         for abs in batch {
             let key = crate::service::watch_roots::walked_key(roots, abs);
-            reads.push(async move {
-                let read = unreadable.read(index_id, &key, abs, office_cap).await;
-                read.map_err(|owes_retry| (key, owes_retry))
-            });
+            reads.push(async move { unreadable.read(index_id, &key, abs, office_cap).await });
         }
         let contents = futures::future::join_all(reads).await;
         for (abs, content) in batch.iter().zip(contents) {
             let content = match content {
                 Ok(content) => content,
-                Err((key, owes_retry)) => {
+                Err(owes_retry) => {
                     // Counted, not just logged — this file's contents are now
                     // unknown to the index.
                     stats.files_unreadable += 1;
                     stats.files_given_up += usize::from(!owes_retry);
-                    unread.insert(key);
                     continue;
                 }
             };
@@ -567,8 +563,9 @@ async fn reconcile_listed<P>(
     stats.files_removed = swept.deleted;
     stats.files_excluded += swept.excluded;
     stats.files_failed += swept.failed;
-    stats.files_unreadable += swept.unproven;
-    unreadable.finish_pass(&unread).await;
+    stats.files_unreadable += swept.unproven + swept.denied;
+    stats.files_given_up += swept.denied;
+    unreadable.keep_closed(&swept.closed);
 
     if stats.files_reindexed > 0 || stats.files_removed > 0 || stats.files_excluded > 0 {
         // One rebuild for the whole pass — `index_files_batch_with_hashes` and
@@ -705,7 +702,7 @@ async fn drop_file(
 }
 
 /// What [`sweep_deleted`] removed.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, PartialEq, Eq)]
 struct Swept {
     /// Stored files proven deleted.
     deleted: usize,
@@ -717,6 +714,10 @@ struct Swept {
     failed: usize,
     /// #14284: files kept because nothing proves them deleted or present.
     unproven: usize,
+    /// #14513: files kept because permission on a folder is missing.
+    denied: usize,
+    /// #14513: those folders, as listed in `unreadable_files`.
+    closed: HashSet<PathBuf>,
 }
 
 /// Raise the index generation before a pass removes a file it never tracked.
@@ -770,7 +771,8 @@ async fn stored_files(
 ///
 /// What: judges each of [`stored_files`] absent from `live` with
 /// [`for_key`]. `Deleted` is removed, and `Unproven` is kept and counted, so
-/// the pass is retried. A file still on disk is removed only when it is
+/// the pass is retried; `Denied` too, but its folder is listed and watched
+/// instead of a retry (#14513). A file still on disk is removed only when it is
 /// tracked, `policy` holds and [`crate::service::index_admission::admits`]
 /// answers `Excluded`; an `Included` or undetermined answer keeps it (#7396),
 /// and with no policy there is nothing to judge it against. An untracked file
@@ -814,6 +816,18 @@ async fn sweep_deleted(
             Presence::Unproven(reason) => {
                 swept.unproven += 1;
                 first_unproven.get_or_insert(reason);
+                continue;
+            }
+            Presence::Denied {
+                root,
+                folder,
+                reason,
+            } => {
+                swept.denied += 1;
+                if swept.closed.insert(folder.clone()) {
+                    let list = indexed_files.unreadable();
+                    list.closed(index_id, folder, root, abs, &reason);
+                }
                 continue;
             }
             // #8922: on disk but excluded by the current policy is a removal
