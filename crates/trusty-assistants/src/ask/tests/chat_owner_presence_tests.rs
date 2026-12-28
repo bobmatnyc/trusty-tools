@@ -441,7 +441,7 @@ fn every_failed_presence_outcome_refuses_and_consumes_nothing() {
 }
 
 /// A presence that fails the test when a grant uses it (#13600).
-struct NeverAsked;
+pub(super) struct NeverAsked;
 
 impl ActionPresence for NeverAsked {
     fn seal(&self, _: &str, id: &str, _: &str, _: Binding<'_>) -> Result<ApprovalProof, GateError> {

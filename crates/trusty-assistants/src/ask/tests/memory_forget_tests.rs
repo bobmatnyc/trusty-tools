@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use super::memory_read_tests::{
     assert_logged, assert_plain_error, with_error_flags, with_error_log,
 };
-use super::memory_write_tests::{home, rows, say_yes};
+use super::memory_write_tests::{home, remember_words, rows, say_yes};
 use super::{Scripted, empty_servers, text, tool_call};
 use crate::ask::live_state::ToolCallRecord;
 use crate::ask::memory_forget::{
@@ -109,7 +109,8 @@ async fn store(
         .iter()
         .map(|t| ("memory_remember", json!({ "text": t })))
         .collect();
-    ask(tmp, home, "remember these", socket, &calls).await;
+    // #13600: the owner's own words, so they are saved at once.
+    ask(tmp, home, &remember_words(&calls), socket, &calls).await;
     let rows = drawers.lock().expect("lock");
     texts
         .iter()
@@ -880,7 +881,8 @@ async fn an_approved_forget_that_stops_partway_says_some_was_forgotten() {
 
 /// Why: #13152 review — a correction's `replaces` deletes drawers too. On
 /// "Forget my test marker" a remember naming both markers in `replaces`
-/// stores the new fact, deletes neither marker, and asks which one.
+/// stores the new fact, which the owner typed (#13600), deletes neither
+/// marker, and asks which one.
 #[tokio::test]
 async fn a_replaces_of_two_drawers_deletes_nothing_and_asks() {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -893,7 +895,7 @@ async fn a_replaces_of_two_drawers_deletes_nothing_and_asks() {
     let (_, answer) = ask(
         &tmp,
         &a,
-        "Forget my test marker",
+        "Forget my test marker. Remember: Test marker cleared",
         daemon.socket(),
         &[(
             "memory_remember",
@@ -933,7 +935,7 @@ async fn a_queued_forget_plus_a_replaces_deletes_nothing_and_asks() {
     let (_, answer) = ask(
         &tmp,
         &a,
-        "Forget my test marker",
+        "Forget my test marker. Remember: Test marker cleared",
         daemon.socket(),
         &[
             ("memory_forget", json!({"drawer_id": ids[0]})),
@@ -985,7 +987,7 @@ async fn a_confirmed_correction_states_its_completion_once() {
     let (_, answer) = ask_saying(
         &tmp,
         &a,
-        "Correction: my test marker is now CEDAR-OTTER-1209-B. Please update it.",
+        "Correction: Test marker is CEDAR-OTTER-1209-B. Please update it.",
         daemon.socket(),
         &[(
             "memory_remember",

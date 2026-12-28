@@ -60,6 +60,8 @@ mod memory_read_tests;
 mod memory_write_tests;
 // #13600: a memory change waits for the owner's yes, and the engine runs it.
 mod memory_change_tests;
+// #13600: only the owner's typed words are saved without his yes.
+mod memory_source_tests;
 // #13152: a forget matching several drawers asks first.
 mod memory_forget_tests;
 // #14051: the write-only prompts room is never listed on the ask's reads.

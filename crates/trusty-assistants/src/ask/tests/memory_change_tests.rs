@@ -17,7 +17,7 @@ use trusty_code::mcp::McpToolSet;
 use trusty_common::presence_local::PresenceOutcome;
 
 use super::chat_owner_presence_tests::{FakeTouchId, install};
-use super::memory_write_tests::{home, rows, say_yes};
+use super::memory_write_tests::{home, remember_words, rows, say_yes};
 use super::{Scripted, empty_servers, owner_turn, text, tool_call, unbound};
 use crate::ask::approval::{self, ApprovalCtx, pending_in_turn, propose, store_path};
 use crate::ask::live_state::ToolCallRecord;
@@ -38,18 +38,18 @@ use crate::uds_mock::{self, RpcError};
 const GATE: &str = "The gate code is 7781";
 const LOCKER: &str = "The locker is 42";
 const FORGET_ASK: &str = "Tell me about my meeting room.";
-const MAIL: &str = "send_mail";
+pub(super) const MAIL: &str = "send_mail";
 
 /// A temp dir, `home-a` in it, and the slot mock holding `texts` in its palace.
-struct Rig {
-    tmp: tempfile::TempDir,
-    home: AssistantHome,
-    drawers: Drawers,
-    daemon: uds_mock::MockMemoryDaemon,
+pub(super) struct Rig {
+    pub(super) tmp: tempfile::TempDir,
+    pub(super) home: AssistantHome,
+    pub(super) drawers: Drawers,
+    pub(super) daemon: uds_mock::MockMemoryDaemon,
 }
 
 impl Rig {
-    async fn holding(texts: &[&str]) -> Self {
+    pub(super) async fn holding(texts: &[&str]) -> Self {
         let tmp = tempfile::tempdir().expect("tempdir");
         let home = home(&tmp, "home-a");
         let own = own_palace_of(&home).expect("own palace");
@@ -66,13 +66,13 @@ impl Rig {
     }
 
     /// The texts the daemon holds.
-    fn texts(&self) -> Vec<String> {
+    pub(super) fn texts(&self) -> Vec<String> {
         rows(&self.drawers).into_iter().map(|r| r.1).collect()
     }
 
     /// One ask of `question` from `origin` in window thread `key`, whose model
     /// makes `calls` and replies "Okay."; the answer and how often it ran.
-    async fn ask(
+    pub(super) async fn ask(
         &self,
         origin: AskOrigin,
         key: Option<&str>,
@@ -88,12 +88,12 @@ impl Rig {
         self.ask(AskOrigin::Cli, None, FORGET_ASK, &calls).await.0
     }
 
-    async fn yes(&self) -> String {
+    pub(super) async fn yes(&self) -> String {
         say_yes(&self.tmp, &self.home, self.daemon.socket()).await
     }
 
     /// The approval context of `turn`, for an action that is no memory change.
-    fn ctx(&self, turn: AskTurn) -> ApprovalCtx {
+    pub(super) fn ctx(&self, turn: AskTurn) -> ApprovalCtx {
         ApprovalCtx {
             home: self.home.path().to_path_buf(),
             instance: self.home.id().as_str().to_string(),
@@ -103,7 +103,7 @@ impl Rig {
     }
 
     /// The owner's plain terminal turn saying `words`.
-    fn turn(&self, words: &str) -> AskTurn {
+    pub(super) fn turn(&self, words: &str) -> AskTurn {
         let thread = plain_thread_id(self.home.id(), None);
         engine_turn(&thread, Some(words)).with_origin(Some(AskOrigin::Cli))
     }
@@ -135,7 +135,7 @@ async fn ask_at(
     (answer, llm.requests().len())
 }
 
-fn mail() -> Value {
+pub(super) fn mail() -> Value {
     json!({"to": "bob@example.com", "subject": "Lunch", "body": "Noon?"})
 }
 
@@ -209,7 +209,8 @@ async fn a_save_into_the_slot_of_a_true_fact_leaves_it_current() {
     rig.drawers.lock().expect("lock")[0].2 = Some("home:gate/code".into());
     let args = json!({"text": "The gate code is 0000", "fact_key": "home:gate/code"});
     let calls = [("memory_remember", args)];
-    rig.ask(AskOrigin::Cli, None, FORGET_ASK, &calls).await;
+    let words = remember_words(&calls);
+    rig.ask(AskOrigin::Cli, None, &words, &calls).await;
     assert_eq!(rig.texts(), [GATE, "The gate code is 0000"]);
 }
 
@@ -244,7 +245,7 @@ async fn no_label_of_the_model_reaches_the_daemon() {
         &rig,
         AskOrigin::Cli,
         None,
-        FORGET_ASK,
+        &remember_words(&calls),
         &calls,
     )
     .await;
@@ -304,7 +305,8 @@ async fn a_failed_save_keeps_the_old_fact_and_asks_nothing() {
     let args = json!({"text": "The locker is 57", "replaces": [mock_id(0)]});
     let calls = [("memory_remember", args)];
     let socket = daemon.socket();
-    let (answer, _) = ask_at(socket, &rig, AskOrigin::Cli, None, FORGET_ASK, &calls).await;
+    let words = remember_words(&calls);
+    let (answer, _) = ask_at(socket, &rig, AskOrigin::Cli, None, &words, &calls).await;
     assert_eq!(*forgets.lock().expect("lock"), 0, "{answer}");
     assert!(!answer.contains("Pending action "), "{answer}");
 }
@@ -515,10 +517,12 @@ async fn a_yes_against_a_changed_payload_changes_nothing() {
     assert_yes_not_used(&rig, &held).await;
 }
 
-/// The owner's terminal ask in a new thread file from `origin`, whose model
-/// makes one call of `tool` with `args`. Asserts that no question is stored or
-/// asked, and that the answer sends the owner to the chat.
+/// The owner's terminal ask, [`remember_words`] of its one call, in a new
+/// thread file from `origin`, whose model makes one call of `tool` with `args`.
+/// Asserts that no question is stored or asked, and that the answer sends the
+/// owner to the chat.
 async fn ask_in_thread_file(rig: &Rig, origin: Origin, tool: &str, args: Value) {
+    let words = remember_words(&[(tool, args.clone())]);
     let llm = Arc::new(Scripted::new(vec![tool_call(tool, args), text("Okay.")]));
     let engine = AskEngine::new(rig.home.clone(), llm.clone())
         .with_mcp_config(empty_servers(&rig.tmp))
@@ -529,7 +533,7 @@ async fn ask_in_thread_file(rig: &Rig, origin: Origin, tool: &str, args: Value) 
         .with_origin(Some(AskOrigin::Cli));
     let socket = rig.daemon.socket().to_path_buf();
     let answer = TEST_SOCKET
-        .scope(socket, engine.ask(FORGET_ASK))
+        .scope(socket, engine.ask(&words))
         .await
         .expect("the ask answers");
     assert_eq!(llm.requests().len(), 2, "the tool was called: {answer}");

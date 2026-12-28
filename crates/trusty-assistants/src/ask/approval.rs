@@ -19,8 +19,8 @@
 //! Display rule: a display line that starts with `| ` is a line of the value
 //! of the nearest field line above it; every other line is a field line.
 //! Escape rule: a control (other than LF, tab and the CR of a CRLF), bidi or
-//! zero-width character is shown as `\u{HEX}`, a line break among them then
-//! ending the line; a value's own backslash before `u{` is shown as `\u{5c}`,
+//! zero-width character, or any other that renders as nothing (#13600), is
+//! shown as `\u{HEX}`, a line break among them then ending the line; a value's own backslash before `u{` is shown as `\u{5c}`,
 //! so every `\u{` outside a quoted key is an escape.
 //!
 //! Caller pattern (with `crate::ask::bound_account::forced_account`):
@@ -61,6 +61,7 @@ use crate::handoff::proof::ApprovalProof;
 // #12453: the display rule lives beside this file (SLOC cap).
 #[path = "approval_display.rs"]
 mod display;
+pub(crate) use display::escaped;
 pub use display::pending_block;
 use display::render;
 
