@@ -39,11 +39,14 @@ impl Fixture {
             .expect("index batch");
         let registry = IndexRegistry::new();
         let index_id = IndexId::new(id);
-        registry.register(IndexHandle::bare(
+        let mut handle = IndexHandle::bare(
             index_id.clone(),
             Arc::new(tokio::sync::RwLock::new(indexer)),
             tmp.path().to_path_buf(),
-        ));
+        );
+        // #5917: no watcher, whose start rescan drops the row (no file on disk).
+        handle.serve_only = true;
+        registry.register(handle);
         let state = Arc::new(SearchAppState::new(registry));
         let handle = state.registry.get(&index_id).expect("registered");
         handle.stages.write().await.lexical.status = StageStatus::Ready;

@@ -66,11 +66,13 @@ impl Fixture {
 
         let registry = IndexRegistry::new();
         let index_id = IndexId::new(id);
-        let handle = IndexHandle::bare(
+        let mut handle = IndexHandle::bare(
             index_id.clone(),
             Arc::new(tokio::sync::RwLock::new(indexer)),
             tmp.path().to_path_buf(),
         );
+        // #5917: no watcher, whose start rescan records the read fault itself.
+        handle.serve_only = true;
         let stages = Arc::clone(&handle.stages);
         registry.register(handle);
         {
