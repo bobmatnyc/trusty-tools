@@ -10,8 +10,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use chrono::{DateTime, Utc};
 use chrono_tz::Tz;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use super::check_slack_tests::{FakeSlack, Refuse};
 use super::run_tests::FakeWatch;
@@ -65,6 +66,8 @@ struct Rig {
     /// How often a Slack connection was opened.
     opened: AtomicUsize,
     mail_calls: AtomicUsize,
+    /// When the one mail was received.
+    mailed_at: DateTime<Utc>,
     end: Mutex<End>,
     posts: Mutex<Vec<(String, ThreadRef)>>,
 }
@@ -84,6 +87,7 @@ impl Rig {
             slack,
             opened: AtomicUsize::new(0),
             mail_calls: AtomicUsize::new(0),
+            mailed_at: utc("2027-01-01T00:05:00Z"),
             end: Mutex::new(End::Done),
             posts: Mutex::default(),
         };
@@ -110,7 +114,8 @@ impl Rig {
     }
 
     async fn slack_check(&self) -> Plan {
-        self.add(0, CheckSpec::slack(Vec::new()).expect("spec")).await
+        self.add(0, CheckSpec::slack(Vec::new()).expect("spec"))
+            .await
     }
 
     fn ends(&self, end: End) {
@@ -159,7 +164,7 @@ impl MailSource for Rig {
     async fn get(&self, _account: &str, id: &str) -> Result<MailItem, BackendError> {
         Ok(MailItem {
             id: id.to_string(),
-            received_at: utc("2027-01-01T00:05:00Z"),
+            received_at: self.mailed_at,
             from: "Ann Sender <ann@example.com>".to_string(),
             subject: "Lunch".to_string(),
             snippet: "first words".to_string(),
@@ -332,7 +337,11 @@ async fn a_partial_look_is_reported_as_one() {
     rig.tick(SLOT1).await;
     let posts = rig.posts();
     assert_eq!(posts.len(), 1);
-    assert!(posts[0].0.contains("This report is not complete: 2 channel(s)"));
+    assert!(
+        posts[0]
+            .0
+            .contains("This report is not complete: 2 channel(s)")
+    );
     let start = Some(slack_ts(utc(CREATED)));
     assert_eq!(rig.ts(&check.id, "C3").await, start);
 
@@ -384,13 +393,13 @@ async fn a_home_that_may_not_check_slack_is_refused_with_no_call() {
     let broken = "token = \"SENTINEL\nbroken";
     for (mine, theirs, why) in [
         (without_table.as_str(), PLAIN, "may not check Slack"),
-        (&off, PLAIN, "may not check Slack"),
-        (&server_off, PLAIN, "no Slack connection"),
-        (&other_server, PLAIN, "no Slack connection"),
-        (HOLDER, &second, "only one assistant may"),
+        (off.as_str(), PLAIN, "may not check Slack"),
+        (server_off.as_str(), PLAIN, "no Slack connection"),
+        (other_server.as_str(), PLAIN, "no Slack connection"),
+        (HOLDER, second.as_str(), "only one assistant may"),
         (HOLDER, broken, "assistant `demo-b` could not be read"),
         (broken, PLAIN, "assistant `demo-a` could not be read"),
-        (&bad_scope, PLAIN, "[slack_read] table"),
+        (bad_scope.as_str(), PLAIN, "[slack_read] table"),
     ] {
         let (rig, slack) = rig(&["C1"]).await;
         let check = rig.slack_check().await;
@@ -508,7 +517,10 @@ async fn a_hanging_slack_ends_at_the_look_limit_and_holds_nobody_up() {
     let began = tokio::time::Instant::now();
     let report = rig.tick(SLOT1).await;
     let took = began.elapsed();
-    assert!(took <= SLACK_LOOK_LIMIT + Duration::from_secs(1), "{took:?}");
+    assert!(
+        took <= SLACK_LOOK_LIMIT + Duration::from_secs(1),
+        "{took:?}"
+    );
     let of = |id: &str| {
         let run = report.runs.iter().find(|r| r.id == id);
         run.map(|r| r.state)
@@ -529,13 +541,23 @@ async fn a_hanging_slack_ends_at_the_look_limit_and_holds_nobody_up() {
 /// of the same pass that had already settled.
 #[tokio::test]
 async fn a_stop_during_a_look_keeps_the_line_of_a_settled_check() {
-    let rig = Rig::new(None);
+    let mut rig = Rig::new(None);
     // `run_loop` reads the wall clock, so both checks are due by it.
+    rig.mailed_at = Utc::now();
     let created = chrono::Utc::now() - chrono::TimeDelta::minutes(20);
     let mail = CheckSpec::email("work", Vec::new()).expect("spec");
     let slack = CheckSpec::slack(Vec::new()).expect("spec");
     let mut ids = Vec::new();
-    for (home, spec) in [(0, slack), (1, CheckSpec { account: "other".to_string(), ..mail })] {
+    for (home, spec) in [
+        (0, slack),
+        (
+            1,
+            CheckSpec {
+                account: "other".to_string(),
+                ..mail
+            },
+        ),
+    ] {
         let mut new = plan(DEFAULT_CHECK_RULE, Tz::UTC);
         new.assistant = rig.homes[home].id().to_string();
         let added = rig.store(home).add_check(new, spec, created).await;

@@ -146,7 +146,7 @@ fn the_flags_make_and_edit_a_slack_check() {
         let refused = check_from(&flags(bad));
         assert!(matches!(refused, Err(PlanError::Usage(_))), "{bad:?}");
     }
-    for (value, want) in [("C1A,C2B", &["C1A", "C2B"][..]), ("", &[])] {
+    for (value, want) in [("C1A,C2B", &["C1A", "C2B"][..]), ("", &[][..])] {
         let words = flags(&["abc", "--exclude", value]);
         let (id, change) = edit_from(&words).expect("edit");
         let exclude = Some(argv(want));
@@ -245,7 +245,10 @@ async fn a_partial_look_is_never_nothing_new() {
     let state = after.check_state.as_ref().expect("state");
     assert_eq!(state.last_result, Some(CheckResult::Partial));
     let line = check_words(&after);
-    assert!(line.contains(gap) && !line.contains("nothing new"), "{line}");
+    assert!(
+        line.contains(gap) && !line.contains("nothing new"),
+        "{line}"
+    );
     let view = serde_json::to_value(state).expect("view");
     assert_eq!(view["last_result"], "partial");
     assert_eq!(view["slack"]["channels"]["C1"]["name"], "name-C1");

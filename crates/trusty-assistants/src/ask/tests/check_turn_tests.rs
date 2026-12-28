@@ -115,7 +115,10 @@ async fn a_slack_check_names_what_its_blocks_hold() {
         system.expect("system").to_string()
     };
     let slack = rules(&requests[0]);
-    assert!(slack.contains("only the channel name, author id"), "{slack}");
+    assert!(
+        slack.contains("only the channel name, author id"),
+        "{slack}"
+    );
     assert!(!slack.contains("sender, subject"), "{slack}");
 
     let other = tempfile::tempdir().expect("tempdir");

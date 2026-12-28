@@ -105,7 +105,7 @@ pub enum Fault {
 
 impl fmt::Display for Fault {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
+        let words = match self {
             Self::RateLimited => "Slack's rate limit",
             Self::MissingScope => "the Slack connection lacks a scope",
             Self::SignIn => "Slack refused the sign-in of this connection",
@@ -115,7 +115,8 @@ impl fmt::Display for Fault {
                  24 hours"
             }
             Self::Unexpected => "Slack gave no usable answer",
-        })
+        };
+        f.write_str(words)
     }
 }
 

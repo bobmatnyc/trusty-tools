@@ -58,9 +58,7 @@ impl PlanStore {
         let fold = self
             .apply_many(|fold| {
                 let plan = fold.get(id).ok_or_else(|| unknown(id))?;
-                Ok(edit_record(plan, change, now)?
-                    .into_iter()
-                    .collect())
+                Ok(edit_record(plan, change, now)?.into_iter().collect())
             })
             .await?;
         found(&fold, id)

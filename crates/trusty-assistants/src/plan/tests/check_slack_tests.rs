@@ -340,14 +340,35 @@ async fn own_and_service_messages_are_dropped() {
     let parent = "1700000000.000100";
     for (minute, message) in [
         (1, json!({ "user": "U7", "text": "own user" })),
-        (2, json!({ "bot_id": "B7", "subtype": "bot_message", "text": "own bot" })),
-        (3, json!({ "user": "U1", "subtype": "channel_join", "text": "joined" })),
-        (4, json!({ "user": "U1", "subtype": "channel_topic", "text": "topic" })),
-        (5, json!({ "user": "U1", "thread_ts": parent, "text": "reply" })),
-        (6, json!({ "bot_id": "B9", "subtype": "bot_message", "text": "other bot" })),
-        (7, json!({ "user": "U1", "thread_ts": parent, "subtype": "thread_broadcast",
-                    "text": "sent to all" })),
-        (8, json!({ "user": "U1", "subtype": "something_new", "text": "new kind" })),
+        (
+            2,
+            json!({ "bot_id": "B7", "subtype": "bot_message", "text": "own bot" }),
+        ),
+        (
+            3,
+            json!({ "user": "U1", "subtype": "channel_join", "text": "joined" }),
+        ),
+        (
+            4,
+            json!({ "user": "U1", "subtype": "channel_topic", "text": "topic" }),
+        ),
+        (
+            5,
+            json!({ "user": "U1", "thread_ts": parent, "text": "reply" }),
+        ),
+        (
+            6,
+            json!({ "bot_id": "B9", "subtype": "bot_message", "text": "other bot" }),
+        ),
+        (
+            7,
+            json!({ "user": "U1", "thread_ts": parent, "subtype": "thread_broadcast",
+                    "text": "sent to all" }),
+        ),
+        (
+            8,
+            json!({ "user": "U1", "subtype": "something_new", "text": "new kind" }),
+        ),
         (9, json!({ "user": "U7", "text": "own again" })),
     ] {
         slack.posts("C1", &format!("2027-01-01T00:0{minute}:00Z"), message);
@@ -412,7 +433,11 @@ async fn only_reads_reach_slack_and_no_direct_message_does() {
     assert_eq!(texts(&done(&slack, &mut held, SLOT1).await), ["C1"]);
     let mut calls = slack.world().calls.clone();
     calls.sort();
-    let want = ["auth.test", "conversations.history C1", "conversations.list"];
+    let want = [
+        "auth.test",
+        "conversations.history C1",
+        "conversations.list",
+    ];
     assert_eq!(calls, want);
     assert_eq!(held.slack.expect("mark").channels.len(), 1);
 }
@@ -422,11 +447,27 @@ async fn only_reads_reach_slack_and_no_direct_message_does() {
 #[tokio::test]
 async fn a_missing_scope_fails_the_look() {
     for (method, refuse, why) in [
-        ("conversations.list", Refuse::Slug("missing_scope"), "groups:read"),
+        (
+            "conversations.list",
+            Refuse::Slug("missing_scope"),
+            "groups:read",
+        ),
         ("conversations.list", Refuse::Http429, "rate limit"),
-        ("conversations.list", Refuse::Slug("rate_limited"), "rate limit"),
-        ("auth.test", Refuse::Slug("fatal_error"), "Slack error fatal_error"),
-        ("conversations.history", Refuse::Slug("invalid_auth"), "sign-in"),
+        (
+            "conversations.list",
+            Refuse::Slug("rate_limited"),
+            "rate limit",
+        ),
+        (
+            "auth.test",
+            Refuse::Slug("fatal_error"),
+            "Slack error fatal_error",
+        ),
+        (
+            "conversations.history",
+            Refuse::Slug("invalid_auth"),
+            "sign-in",
+        ),
         ("conversations.history", Refuse::Http429, "rate limit"),
     ] {
         let slack = FakeSlack::start().await;
@@ -515,7 +556,15 @@ async fn a_resumed_look_goes_back_one_day_at_most() {
     let all = SlackReadScope::Unrestricted;
     let resumed = Some(utc("2027-01-04T00:00:00Z"));
     let now = utc("2027-01-04T00:15:00Z");
-    let found = look(&slack.source(), &all, &spec(&[]), &new_state(), resumed, now).await;
+    let found = look(
+        &slack.source(),
+        &all,
+        &spec(&[]),
+        &new_state(),
+        resumed,
+        now,
+    )
+    .await;
     assert_eq!(texts(&found.expect("look")), ["last night"]);
 }
 
@@ -572,13 +621,22 @@ fn a_failed_call_is_named_without_its_text() {
     let slack = |slug: &str| Fault::Slack(slug.to_string());
     for (text, want) in [
         ("JSON-RPC error -32029: anything", Fault::RateLimited),
-        ("JSON-RPC error -32603: Slack API error: ratelimited", Fault::RateLimited),
-        ("JSON-RPC error -32603: Slack API error: missing_scope", Fault::MissingScope),
+        (
+            "JSON-RPC error -32603: Slack API error: ratelimited",
+            Fault::RateLimited,
+        ),
+        (
+            "JSON-RPC error -32603: Slack API error: missing_scope",
+            Fault::MissingScope,
+        ),
         (
             "JSON-RPC error -32603: Slack API error: channel_not_found (as @sample)",
             slack("channel_not_found"),
         ),
-        ("JSON-RPC error -32603: Slack API error: SECRET", Fault::Unexpected),
+        (
+            "JSON-RPC error -32603: Slack API error: SECRET",
+            Fault::Unexpected,
+        ),
         ("MCP request timed out SECRET", Fault::Unexpected),
     ] {
         let got = answer_of(Err(text.to_string())).expect_err(text);

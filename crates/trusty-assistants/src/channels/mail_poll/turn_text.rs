@@ -147,8 +147,7 @@ pub(crate) fn clean_of(raw: &str, max: usize, marker: &str) -> String {
 fn find_marker(text: &str, marker: &str) -> Option<usize> {
     // ASCII lower-casing keeps every byte offset, so an offset found in the
     // lowered copy is a char boundary in `text`.
-    text.to_ascii_lowercase()
-        .find(&marker.to_ascii_lowercase())
+    text.to_ascii_lowercase().find(&marker.to_ascii_lowercase())
 }
 
 #[cfg(test)]
