@@ -368,13 +368,15 @@ impl PlanStore {
     ///
     /// Why: a repeated create (a double click, a retried POST or command) must
     /// not make a second plan (#13284).
-    /// What: refuses a rule with no slot after `now` (a past `once`). Returns
-    /// the active or paused plan with the same assistant, origin thread (or
-    /// none), instruction, rule, zone, monitor flag and check, and writes
-    /// nothing. The title is not compared. A deleted, complete or missed plan
-    /// does not block; a recurring plan that has fired is still active and
-    /// does. Plans already stored twice are left as they are. Otherwise mints
-    /// a 12-hex id unused in this store and appends one `created` record. The
+    /// What: refuses a rule with no slot after `now` (a past `once`). A plan
+    /// equals the create when assistant, origin thread (or none), title,
+    /// instruction, rule, zone, monitor flag and check are the same. An equal
+    /// active plan is returned and nothing is written. When only a paused one
+    /// is equal, the create is refused with [`PlanError::PausedDuplicate`];
+    /// that plan stays paused. A deleted, complete or missed plan does not
+    /// block; a recurring plan that has fired is still active and is returned.
+    /// Plans already stored twice are left as they are. Otherwise mints a
+    /// 12-hex id unused in this store and appends one `created` record. The
     /// check and the append run under one lock.
     /// Test: `super::tests::store_tests::a_restart_reads_the_same_fold`,
     /// `super::tests::store_tests::a_past_once_is_refused`,
@@ -383,7 +385,10 @@ impl PlanStore {
     /// `super::tests::store_tests::a_repeated_unlinked_add_returns_the_first_plan`,
     /// `super::tests::store_tests::concurrent_unlinked_adds_make_one_plan`,
     /// `super::tests::store_tests::a_different_create_makes_its_own_plan`,
-    /// `super::tests::store_tests::only_an_active_or_paused_plan_answers_a_repeat`,
+    /// `super::tests::store_tests::only_an_active_plan_answers_a_repeat`,
+    /// `super::tests::store_tests::a_repeat_of_a_paused_plan_is_refused_with_its_id`,
+    /// `super::tests::store_tests::an_active_plan_answers_before_a_paused_one`,
+    /// `super::tests::store_tests::a_create_with_another_title_makes_its_own_plan`,
     /// `super::tests::store_tests::stored_duplicates_load_and_are_left_alone`,
     /// `super::tests::store_tests::an_add_to_an_unreadable_store_is_an_error`,
     /// `super::tests::store_tests::a_repeat_waits_for_a_locked_store`,
@@ -430,19 +435,27 @@ impl PlanStore {
         let mut minted = String::new();
         let fold = self
             .apply(|fold| {
-                // #13284: a live equal plan is the answer, thread link or not.
-                if let Some(same) = fold.live().find(|p| {
-                    matches!(p.state, PlanState::Active | PlanState::Paused)
-                        && p.origin_thread == new.origin_thread
-                        && p.assistant == new.assistant
-                        && p.instruction == new.instruction
-                        && p.rule == new.rule
-                        && p.tz == new.tz.name()
-                        && p.monitor == new.monitor
-                        && p.check == check
-                }) {
-                    minted = same.id.clone();
+                // #13284: every field of the request is compared.
+                let equal: Vec<&Plan> = fold
+                    .live()
+                    .filter(|p| {
+                        p.origin_thread == new.origin_thread
+                            && p.assistant == new.assistant
+                            && p.title == new.title
+                            && p.instruction == new.instruction
+                            && p.rule == new.rule
+                            && p.tz == new.tz.name()
+                            && p.monitor == new.monitor
+                            && p.check == check
+                    })
+                    .collect();
+                if let Some(active) = equal.iter().find(|p| p.state == PlanState::Active) {
+                    minted = active.id.clone();
                     return Ok(None);
+                }
+                // #13284: a paused plan never fires, so it is no answer.
+                if let Some(paused) = equal.iter().find(|p| p.state == PlanState::Paused) {
+                    return Err(PlanError::PausedDuplicate(paused.id.clone()));
                 }
                 // #12800: all checks of one home read one account.
                 if let Some(check) = &check

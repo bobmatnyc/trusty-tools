@@ -14,7 +14,7 @@ use crate::handoff::ledger::LockedJsonl;
 use crate::plan::PlanError;
 use crate::plan::check::CheckSpec;
 use crate::plan::rule::{Rule, parse_clock};
-use crate::plan::store::{NewPlan, PlanFold, PlanRecord, PlanState, PlanStore};
+use crate::plan::store::{NewPlan, Plan, PlanFold, PlanRecord, PlanState, PlanStore};
 use crate::plan::tick::tick_store;
 
 fn store() -> (tempfile::TempDir, PlanStore) {
@@ -433,6 +433,10 @@ async fn a_different_create_makes_its_own_plan() {
             monitor: true,
             ..linked("brief")
         },
+        NewPlan {
+            title: "another title".to_string(),
+            ..base()
+        },
         other_thread,
     ];
     let mut ids = HashSet::new();
@@ -448,14 +452,6 @@ async fn a_different_create_makes_its_own_plan() {
         assert!(ids.contains(&again.id), "{again:?}");
         assert_eq!(again.origin_thread, thread);
     }
-    // The title is not part of the rule, with or without a thread.
-    let retitled = NewPlan {
-        title: "another title".to_string(),
-        ..base()
-    };
-    let same = store.add(retitled, now()).await.expect("retitled");
-    assert_eq!(same.title, "brief");
-
     // A check is its own plan, and so is another selection.
     let spec = |labels: &[&str]| {
         let labels = labels.iter().map(|l| (*l).to_string()).collect();
@@ -470,9 +466,97 @@ async fn a_different_create_makes_its_own_plan() {
     assert_eq!(lines(&store), variants.len() + 2);
 }
 
-// See #13284: only an active or paused plan answers a repeated create.
+// See #13284: the title is part of the text that fires, with or without a thread.
 #[tokio::test]
-async fn only_an_active_or_paused_plan_answers_a_repeat() {
+async fn a_create_with_another_title_makes_its_own_plan() {
+    let (_dir, store) = store();
+    for base in [daily("brief", "09:00"), linked("brief")] {
+        let retitled = NewPlan {
+            title: "another title".to_string(),
+            ..base.clone()
+        };
+        let first = store.add(base.clone(), now()).await.expect("add");
+        let second = store.add(retitled.clone(), now()).await.expect("retitled");
+        assert_ne!(second.id, first.id);
+        assert_eq!(second.title, "another title");
+        for (new, want) in [(base, &first), (retitled, &second)] {
+            let again = store.add(new, now()).await.expect("again");
+            assert_eq!(again.id, want.id);
+        }
+    }
+    assert_eq!(lines(&store), 4);
+}
+
+/// The refusal of a create whose only equal plan, `id`, is paused.
+fn assert_paused_refusal(result: Result<Plan, PlanError>, id: &str) {
+    let refused = result.expect_err("a paused plan is no answer");
+    assert!(refused.is_refusal(), "{refused:?}");
+    let why = refused.to_string();
+    assert!(why.contains(id) && why.contains("is paused"), "{why}");
+}
+
+// See #13284: a paused plan never fires, so a create must not report it.
+#[tokio::test]
+async fn a_repeat_of_a_paused_plan_is_refused_with_its_id() {
+    for base in [daily("brief", "09:00"), linked("brief")] {
+        let (_dir, store) = store();
+        let first = store.add(base.clone(), now()).await.expect("add");
+        store.pause(&first.id, now()).await.expect("pause");
+        assert_paused_refusal(store.add(base.clone(), now()).await, &first.id);
+        assert_eq!(lines(&store), 2, "created and paused only");
+        let fold = store.fold().await.expect("fold");
+        assert_eq!(fold.live().count(), 1);
+        let state = fold.get(&first.id).map(|p| p.state);
+        assert_eq!(state, Some(PlanState::Paused), "not resumed");
+
+        // Once resumed it answers again.
+        store.resume(&first.id, now()).await.expect("resume");
+        let again = store.add(base, now()).await.expect("resumed");
+        assert_eq!(again.id, first.id);
+    }
+    let (_dir, store) = store();
+    let spec = || CheckSpec::email("work", Vec::new()).expect("spec");
+    let first = store
+        .add_check(daily("brief", "09:00"), spec(), now())
+        .await;
+    let first = first.expect("add");
+    store.pause(&first.id, now()).await.expect("pause");
+    let again = store
+        .add_check(daily("brief", "09:00"), spec(), now())
+        .await;
+    assert_paused_refusal(again, &first.id);
+}
+
+// See #13284: stored duplicates, the lower id paused: the active one answers.
+#[tokio::test]
+async fn an_active_plan_answers_before_a_paused_one() {
+    let thread = r#""tz":"UTC","origin_thread":"thr_0123456789abcdef","#;
+    for link in [None, Some("thr_0123456789abcdef".to_string())] {
+        let (_dir, store) = store();
+        let created = match link {
+            Some(_) => OLD_CREATED.replace(r#""tz":"UTC","#, thread),
+            None => OLD_CREATED.to_string(),
+        };
+        let twin = created.replace("a1b2c3d4e5f6", "f6e5d4c3b2a1");
+        std::fs::create_dir_all(store.path().parent().expect("parent")).expect("mkdir");
+        std::fs::write(store.path(), format!("{created}\n{twin}\n")).expect("write");
+        store.pause("a1b2c3d4e5f6", now()).await.expect("pause");
+        let new = NewPlan {
+            title: "t".to_string(),
+            instruction: "i".to_string(),
+            rule: Rule::Hourly,
+            origin_thread: link,
+            ..daily("t", "09:00")
+        };
+        let same = store.add(new, now()).await.expect("add");
+        assert_eq!(same.id, "f6e5d4c3b2a1");
+        assert_eq!(lines(&store), 3);
+    }
+}
+
+// See #13284: only an active plan answers a repeated create.
+#[tokio::test]
+async fn only_an_active_plan_answers_a_repeat() {
     let due = utc("2027-01-02T09:00:00Z");
     let once = || NewPlan {
         rule: Rule::Once {
@@ -492,7 +576,7 @@ async fn only_an_active_or_paused_plan_answers_a_repeat() {
     assert_eq!(again.expect("fired").id, first.id);
     recurring.pause(&first.id, slot).await.expect("pause");
     let again = recurring.add(daily("brief", "09:00"), slot).await;
-    assert_eq!(again.expect("paused").id, first.id);
+    assert_paused_refusal(again, &first.id);
     recurring.delete(&first.id, slot).await.expect("delete");
     let again = recurring.add(daily("brief", "09:00"), slot).await;
     assert_ne!(again.expect("deleted").id, first.id);
