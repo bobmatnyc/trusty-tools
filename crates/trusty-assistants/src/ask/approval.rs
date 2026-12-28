@@ -74,6 +74,10 @@ pub(crate) use answer::answered_by;
 #[path = "approval_presence.rs"]
 pub(crate) mod presence;
 
+// The facts the presence dialog shows live beside this file (SLOC cap).
+#[path = "approval_prompt.rs"]
+pub(crate) mod prompt;
+
 /// File name of the write-approval store inside the home's `stores/` dir.
 pub const WRITE_APPROVALS_FILE: &str = "write_approvals.jsonl";
 
@@ -195,8 +199,9 @@ enum WriteRecord {
         owner_turns: usize,
         /// SHA-256 of the last of those turns; `None` when there were none.
         anchor_sha256: Option<String>,
-        /// #13600: the payload itself, for a kind the engine carries out; an
-        /// older reader ignores it, and its lines have none.
+        /// #13600: the payload itself, for a kind the engine carries out and
+        /// for the facts the presence dialog shows; an older reader ignores
+        /// it, and its lines have none.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         payload: Option<Value>,
     },
@@ -387,9 +392,9 @@ pub fn propose(
 /// nothing; he approves the memories' text. #13600: the engine runs a yes
 /// without the model, so it needs the payload back.
 /// What: the binding is unchanged: the hash, and so [`permission`], cover
-/// `payload` alone. With `shown` the stored display is [`render`] of it under
-/// the same display and escape rules, and the line also stores `payload` for
-/// [`answered_by`]. #13600: such a proposal never cancels an action of another
+/// `payload` alone, and the line stores it for [`answered_by`] and the
+/// presence dialog. With `shown` the stored display is [`render`] of it under
+/// the same display and escape rules. #13600: such a proposal never cancels an action of another
 /// kind proposed in the same turn ([`ApprovalError::AnotherWaits`]).
 /// Test: `crate::ask::tests::memory_forget_tests::approving_the_shown_memories_deletes_exactly_those`,
 /// `crate::ask::tests::memory_change_tests::a_mail_waiting_in_the_same_turn_is_not_cancelled`.
@@ -470,7 +475,7 @@ pub(crate) fn propose_shown(
         display: display.clone(),
         owner_turns: count,
         anchor_sha256: anchor,
-        payload: shown.map(|_| payload.clone()),
+        payload: Some(payload.clone()),
     })
     .map_err(|e| store(e.to_string()))?;
     // #12453 control 5: audited once the proposal is durable.

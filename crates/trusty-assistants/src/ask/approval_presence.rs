@@ -5,8 +5,8 @@
 //! can send that request. An answer at this Mac's Touch ID or password
 //! prompt is what proves the owner approved this one action.
 //! What: [`seal`] runs `PresenceGate::seal` for one pending action, without
-//! the store lock, with the stored display as the prompt, and binds the
-//! proof to the action: audience [`ACTION_AUDIENCE`], key the `wa-` id,
+//! the store lock, with the action and its stored facts as the prompt
+//! ([`super::prompt`]), and binds the proof to the action: audience [`ACTION_AUDIENCE`], key the `wa-` id,
 //! assistant the instance, sender `architect::sender`, kind the action kind
 //! and a body hash over [`ActionFacts::text`]. [`confirm`] runs under the
 //! store lock again: `proof::verify` must pass against the stored proposal
@@ -26,6 +26,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use super::prompt::stored_line;
 use super::{ApprovalCtx, Entry, Refused};
 use crate::ask::memory_change::CHANGE_KIND;
 use crate::ask::tools::approved_write::ACTION_AUDIENCE;
@@ -153,11 +154,14 @@ fn sender(ctx: &ApprovalCtx) -> Result<String, String> {
 ///
 /// Why: #12975 — an owner chat yes to a kind that is [`needed`] grants only
 /// with the owner at the Mac.
-/// What: runs without the store lock. Shows the stored display as the
-/// prompt and seals the binding of `entry`'s [`ActionFacts::text`]. Every
+/// What: runs without the store lock. Shows the action and its facts
+/// ([`stored_line`]) from the stored payload, and refuses before the prompt
+/// when they cannot be read or do not match the stored hash; then seals the
+/// binding of `entry`'s [`ActionFacts::text`]. Every
 /// gate failure (SSH, no account, declined or timed out, unavailable, a
 /// missing key, a nonce or seal failure) is [`Refused::Presence`].
 /// Test: `crate::ask::tests::chat_owner_presence_tests::a_declined_presence_sends_nothing_and_consumes_nothing`,
+/// `crate::ask::tests::chat_owner_presence_tests::the_prompt_text_comes_from_the_stored_action`,
 /// `crate::ask::tests::chat_owner_presence_tests::every_failed_presence_outcome_refuses_and_consumes_nothing`.
 pub(super) fn seal(ctx: &ApprovalCtx, id: &str, entry: &Entry) -> Result<ApprovalProof, Refused> {
     let refused = |reason: String| Refused::Presence {
@@ -165,10 +169,12 @@ pub(super) fn seal(ctx: &ApprovalCtx, id: &str, entry: &Entry) -> Result<Approva
         reason,
     };
     let who = sender(ctx).map_err(refused)?;
+    let shown = stored_line(&entry.kind, entry.payload.as_ref(), &entry.payload_sha256);
+    let shown = shown.map_err(refused)?;
     let text = ActionFacts::of(id, entry).text();
     let bound = binding(&who, &entry.kind, &text);
     presence_for(&ctx.home)
-        .seal(&ctx.instance, id, &entry.display, bound)
+        .seal(&ctx.instance, id, &shown, bound)
         .map_err(|e| refused(e.to_string()))
 }
 

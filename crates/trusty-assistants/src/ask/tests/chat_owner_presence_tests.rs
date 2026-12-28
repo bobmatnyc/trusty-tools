@@ -46,7 +46,7 @@ use crate::handoff::proof::{
 };
 
 const MAIL: &str = "send_mail";
-const DRAFT_ASK: &str = "Email bob about lunch";
+const DRAFT_ASK: &str = "Email foo about lunch";
 const ACCOUNT: &str = "ada@example.com";
 /// The key of the owner thread file the tests write.
 const KEY: &str = "k1";
@@ -168,7 +168,7 @@ pub(crate) fn install(home: &Path, fake: &Arc<FakeTouchId>) -> Installed {
 }
 
 fn mail() -> Value {
-    json!({"to": "bob@example.com", "subject": "Lunch", "body": "Noon?"})
+    json!({"to": "foo@example.com", "subject": "Lunch", "body": "Noon?"})
 }
 
 /// The approval context of `home` for `turn`.
@@ -263,7 +263,7 @@ fn mail_tool(home: &AssistantHome) -> (SendEmailTool, Arc<Recording>) {
 }
 
 fn draft_args() -> Value {
-    json!({"to": ["bob@example.com"], "subject": "Lunch", "body": "Noon works."})
+    json!({"to": ["foo@example.com"], "subject": "Lunch", "body": "Noon works."})
 }
 
 /// One `send_email` call in an owner chat turn of `home` whose message is
@@ -317,6 +317,67 @@ async fn a_chat_owner_yes_with_touch_id_approves_once() {
     assert_eq!(asked.len(), 1, "{asked:?}");
     assert!(asked[0].contains(&id), "{asked:?}");
     assert_eq!(consumed(&home).len(), 1);
+}
+
+/// The prompt for a mail names the action, the recipient and the subject.
+#[tokio::test]
+async fn the_prompt_names_the_recipients_and_the_subject() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = instance(&tmp);
+    let fake = FakeTouchId::granted();
+    let _installed = install(home.path(), &fake);
+    let (tool, _sender) = mail_tool(&home);
+    let id = propose_mail(&tool, &home).await;
+    let out = call(&tool, &home, "yes", with_id(&id)).await;
+    assert_eq!(out.expect("sent")["status"], "sent");
+    let line = r#"Send a mail to foo@example.com; subject "Lunch"; text of 11 characters"#;
+    let want = format!("approve request `{id}`: {line}");
+    assert_eq!(fake.asked(), [want]);
+}
+
+/// Draft [`mail`] in a fresh home, change its stored line with `edit`, then
+/// say yes: the id, the answer and every prompt.
+fn yes_after_edit(
+    edit: impl FnOnce(&mut Value),
+) -> (
+    String,
+    Result<crate::ask::approval::Approved, Refused>,
+    Vec<String>,
+) {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = instance(&tmp);
+    let fake = FakeTouchId::granted();
+    let _installed = install(home.path(), &fake);
+    let id = drafted(&home);
+    let path = store_path(home.path());
+    let raw = std::fs::read_to_string(&path).expect("store");
+    let mut line: Value = serde_json::from_str(raw.trim_end()).expect("one line");
+    edit(&mut line);
+    std::fs::write(&path, format!("{line}\n")).expect("changed");
+    let result = permission(&chat_owner(&home, "yes"), MAIL, &id, &mail());
+    (id, result, fake.asked())
+}
+
+/// The prompt text is read from the stored payload the proof binds: a changed
+/// display does not reach it, and a stored payload that is missing or does
+/// not match its hash is refused before any prompt, whatever the yes carries.
+#[test]
+fn the_prompt_text_comes_from_the_stored_action() {
+    let (_, result, asked) = yes_after_edit(|line| line["display"] = json!("action: other"));
+    assert!(result.is_ok(), "{result:?}");
+    assert!(asked[0].contains("foo@example.com"), "{asked:?}");
+    assert!(!asked[0].contains("other"), "{asked:?}");
+
+    let (id, result, asked) =
+        yes_after_edit(|line| line["payload"]["to"] = json!("eve@example.com"));
+    assert!(presence_refused(&result, &id, "do not match"), "{result:?}");
+    assert!(asked.is_empty(), "{asked:?}");
+
+    let (id, result, asked) = yes_after_edit(|line| {
+        line.as_object_mut().expect("a line").remove("payload");
+    });
+    assert!(presence_refused(&result, &id, "no facts"), "{result:?}");
+    assert!(asked.is_empty(), "{asked:?}");
 }
 
 // #12975: 2b criterion 6, a declined prompt sends nothing.
@@ -504,12 +565,14 @@ fn every_kind_but_a_memory_change_needs_presence() {
         let declined = PresenceOutcome::Declined("cancelled".into());
         let fake = Arc::new(FakeTouchId::new(declined));
         let _installed = install(home.path(), &fake);
-        let id = drafted_as(&home, None, kind, &change());
+        // A mail needs a mail's facts, or it is refused before the prompt.
+        let payload = if kind == MAIL { mail() } else { change() };
+        let id = drafted_as(&home, None, kind, &payload);
         let yes = chat_owner(&home, "yes");
-        let renamed = permission(&yes, CHANGE_KIND, &id, &change());
+        let renamed = permission(&yes, CHANGE_KIND, &id, &payload);
         assert_eq!(renamed, Err(Refused::KindMismatch { id: id.clone() }));
         assert!(fake.asked().is_empty(), "{kind}");
-        let result = permission(&yes, kind, &id, &change());
+        let result = permission(&yes, kind, &id, &payload);
         assert!(
             presence_refused(&result, &id, "declined"),
             "{kind}: {result:?}"

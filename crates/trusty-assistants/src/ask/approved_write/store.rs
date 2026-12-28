@@ -26,7 +26,7 @@ use super::classes::{WriteClass, class_now_for};
 use super::google::is_google_write;
 use super::is_gated_write;
 use super::runner::{ActionRunner, recheck};
-use crate::ask::approval::payload_hash;
+use crate::ask::approval::{payload_hash, prompt::prompt_line};
 use crate::ask::archive_eligibility::FactsCheck;
 use crate::ask::bound_account::run_as_approved;
 use crate::ask::owner_turns::AskTurn;
@@ -387,14 +387,16 @@ pub fn propose_blocking(
     })
 }
 
-/// The one line shown on stderr and in the presence dialog.
-/// Test: `crate::ask::tests::gmail_archive_tests::the_proposal_and_touch_id_text_show_each_sender_and_subject`.
-fn request_line(action: &StoredAction) -> String {
+/// The one line shown on stderr and in the presence dialog: the action and
+/// the facts of its stored arguments, or [`GateError::Facts`].
+/// Test: `crate::ask::tests::gmail_archive_tests::the_proposal_and_touch_id_text_show_each_sender_and_subject`,
+/// `crate::ask::tests::approved_write_tests::approve_runs_the_stored_arguments_once_after_presence`.
+fn request_line(action: &StoredAction) -> Result<String, GateError> {
     // #13772: an archive names each message by its code-read sender and subject.
     if action.tool == gmail_archive::NAME {
-        return gmail_archive::request_line(action);
+        return Ok(gmail_archive::request_line(action));
     }
-    format!("{} {}", action.tool, action.args)
+    prompt_line(&action.tool, &action.args).map_err(GateError::Facts)
 }
 
 /// The text the proof seals: the tool and the hash of the exact arguments.
@@ -601,8 +603,8 @@ pub async fn approve_action_step(
         urgent: false,
         text: &text,
     };
-    let proof = gate
-        .seal(home.id().as_str(), id, &request_line(&approved), binding)
+    let proof = request_line(&approved)
+        .and_then(|line| gate.seal(home.id().as_str(), id, &line, binding))
         .map_err(|source| ActionError::NotApproved {
             id: id.to_string(),
             source,
