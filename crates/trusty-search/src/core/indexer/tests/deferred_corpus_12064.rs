@@ -117,3 +117,18 @@ async fn a_failed_row_load_fails_the_wave_12064() {
     );
     assert!(!has_vector(&idx, "a").await && !has_vector(&idx, "c").await);
 }
+
+/// #14545: a corpus taken out by an unload is not one without the owed rows.
+/// Test: this test.
+#[tokio::test]
+#[serial_test::serial]
+async fn a_corpus_taken_out_after_the_plan_fails_the_wave_14545() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut idx, _corpus) = unmapped_row_indexer(dir.path()).await;
+    let mut pass = idx.plan_deferred_pass().await.expect("plan");
+
+    drop(idx.take_corpus_store());
+    let group = idx.plan_deferred_group(&mut pass, usize::MAX).await;
+
+    assert!(group.is_err(), "#14545: the owed row was skipped");
+}
