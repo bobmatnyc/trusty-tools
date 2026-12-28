@@ -1,0 +1,6 @@
+Security
+- A prompt with the secondary-user marker takes a staged request only when its user, channel and request id are all the request's. Before, the id alone was enough, so one user's prompt could run under another user's grants. A marked prompt no longer takes a request because its text equals the staged text, and a `begin` whose line cannot be printed takes back only its own request (#13886).
+- `secondary-guard begin` refuses a user or a channel that does not match `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`. Each refusal names the bad field. A prompt that meets a staged record with such a name gets no tools, and the record is removed (#13886).
+- New command `secondary-guard cancel` removes the staged request, or a `pending.json` that nothing can use. It exits 0 when it removed one, 3 when nothing is staged and 1 when the removal failed. A turn that is running keeps its limits. The cancelled request's text, sent without the marker, counts as the owner's (#13886).
+- The next prompt removes a `pending.json` that is valid JSON but no object, as it does any malformed record; the limits stay until the owner prompt after it (#13886).
+- A PM session's write tools cannot write `pending.json` in the users directory (#13886).

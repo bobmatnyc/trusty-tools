@@ -11,10 +11,11 @@
 //! (its stderr is kept). The users directory is `SECONDARY_USERS_DIR`, else `<checkout>/local/users`; the
 //! clock is `SECONDARY_GUARD_NOW` when set.
 //! Departures (#12286): with no users directory (no variable, no checkout)
-//! `pre-tool` denies and `begin`, `reply-check` and `sweep` exit 1, where the
+//! `pre-tool` denies and every other command but `prompt` exits 1, where the
 //! script always had its own checkout; `reply-check` needs the checkout for
 //! the owner profile and exits 1 without it; an uncaught exception prints
-//! the traceback's last line only.
+//! the traceback's last line only. `cancel` (#13886) is the port's own command
+//! (`super::cancel`).
 //! Test: `secondary_cli_matches_python_goldens` (tests/secondary_parity.rs),
 //! `pre_tool_denies_on_timeout`, `missing_users_dir_messages_name_the_setting`.
 
@@ -29,7 +30,7 @@ use super::prompt::prompt;
 use super::pyerr::PyErr;
 use super::reply::{reply_check, sweep};
 use super::time::{Stamp, parse_ts};
-use super::{fsio, sender, session};
+use super::{cancel, fsio, sender, session};
 use crate::argparse::{Args, HELP, Opt};
 use crate::argparse_sub::{self, Cli, Cmd, Sub};
 use crate::pyjson_load::{PyValue, loads};
@@ -77,14 +78,21 @@ const fn val(long: &'static str) -> Opt {
     }
 }
 
-const NAMES: [&str; 5] = ["pre-tool", "prompt", "reply-check", "begin", "sweep"];
+const NAMES: [&str; 6] = [
+    "pre-tool",
+    "prompt",
+    "reply-check",
+    "begin",
+    "sweep",
+    "cancel",
+];
 const TOP_USAGE: &str =
-    "usage: secondary-guard.py [-h] {pre-tool,prompt,reply-check,begin,sweep} ...\n";
+    "usage: secondary-guard.py [-h] {pre-tool,prompt,reply-check,begin,sweep,cancel} ...\n";
 const TOP_HELP: &str =
-    "usage: secondary-guard.py [-h] {pre-tool,prompt,reply-check,begin,sweep} ...
+    "usage: secondary-guard.py [-h] {pre-tool,prompt,reply-check,begin,sweep,cancel} ...
 
 positional arguments:
-  {pre-tool,prompt,reply-check,begin,sweep}
+  {pre-tool,prompt,reply-check,begin,sweep,cancel}
 
 options:
   -h, --help            show this help message and exit
@@ -147,7 +155,7 @@ const fn sub(
     }
 }
 
-const SUBS: [Sub; 5] = [
+const SUBS: [Sub; 6] = [
     sub("pre-tool", &[HELP, val("--role")], PRE_USAGE, PRE_HELP),
     sub("prompt", &[HELP], PROMPT_USAGE, PROMPT_HELP),
     sub(
@@ -170,6 +178,7 @@ const SUBS: [Sub; 5] = [
         BEGIN_HELP,
     ),
     sub("sweep", &[HELP], SWEEP_USAGE, SWEEP_HELP),
+    cancel::SUB,
 ];
 
 const CLI: Cli = Cli {
@@ -315,6 +324,7 @@ pub fn run_within(
                 Err(e) => traceback(&e),
             }
         }
+        5 => cancel::run(&d),
         _ => match now(opts).and_then(|t| sweep(&d, t)) {
             Ok((a, t)) => outcome(
                 format!("{{\"audit_removed\": {a}, \"thread_removed\": {t}}}\n"),

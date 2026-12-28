@@ -12,7 +12,7 @@
 //! test for a prompt that carries the marker itself (#13886). A trace that is
 //! malformed or unreadable counts: the sender is then not the owner.
 //! Test: `tests/secondary_not_owner.rs`, `tests/secondary_staged_match.rs`,
-//! `tests/secondary_marked_limits.rs`.
+//! `tests/secondary_marked_limits.rs`, `tests/secondary_match_cancel.rs`.
 
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -116,10 +116,10 @@ pub(crate) fn staged_here(
 /// Both prompt hooks ask here, so they agree on whose prompt it is.
 /// What: `false` only when the request in `pending` is for another prompt: a
 /// complete record as `begin` writes it, and a prompt that is neither its
-/// text (whitespace runs read as one space) nor marked with its id. Anything
-/// unreadable, malformed or missing is `true`. A request has no age limit: it
-/// holds back nothing but its own prompt. A prompt with another marker is
-/// `false` here; its readers see the marker ([`marked`]).
+/// text (whitespace runs read as one space) nor marked with its [`Marker`].
+/// Anything unreadable, malformed or missing is `true`. A request has no age
+/// limit: it holds back nothing but its own prompt. A prompt with another
+/// marker is `false` here; its readers see the marker ([`marked`]).
 /// Test: `an_owner_prompt_before_the_staged_one_is_the_owners`,
 /// `the_staged_prompt_is_guarded_whatever_came_first`,
 /// `two_users_markers_in_one_prompt_take_no_request`,
@@ -129,22 +129,40 @@ pub(crate) fn staged_for(pending: &Path, prompt: Option<&str>) -> bool {
     takes(pending, prompt).unwrap_or(true)
 }
 
-/// [`staged_for`] with what cannot be determined kept apart: `None` when there
-/// is no prompt text or no complete record.
+/// [`takes_record`] for the record in `pending`; `None` also when it is unreadable.
 pub(crate) fn takes(pending: &Path, prompt: Option<&str>) -> Option<bool> {
-    let (id, text) = request_in(pending)?;
-    // #13879: another secondary user's marker takes no request but its own.
-    prompt.map(|p| marker_id(p) == Some(id.as_str()) || text == collapse_space(p))
+    takes_record(&record_in(pending)?, prompt)
+}
+
+/// Why: #13886: by id alone, one user's prompt took another user's request.
+/// What: whether `prompt` takes the request in `record`: a [`marked`] prompt
+/// only when its marker is the request's, any other when its whole text is the
+/// staged one. `None` when there is no prompt text or no complete record.
+/// Test: `a_marker_takes_a_request_only_with_its_user_and_channel`,
+/// `a_marked_prompt_equal_to_another_users_text_takes_nothing`.
+pub(crate) fn takes_record(record: &PyValue, prompt: Option<&str>) -> Option<bool> {
+    let (marker, text) = request_of(record)?;
+    prompt.map(|p| {
+        if marked(p) {
+            marker_of(p) == Some(marker)
+        } else {
+            text == collapse_space(p)
+        }
+    })
 }
 
 /// Whether the request in `pending` is the one `line` is marked with; `None`
 /// when `pending` holds no complete record.
+/// Test: `a_lost_line_does_not_unstage_another_users_request`.
 pub(crate) fn marks_request(pending: &Path, line: &str) -> Option<bool> {
-    request_in(pending).map(|(id, _)| marker_id(line) == Some(id.as_str()))
+    let record = record_in(pending)?;
+    let (marker, _) = request_of(&record)?;
+    Some(marker_of(line) == Some(marker))
 }
 
-fn request_in(pending: &Path) -> Option<(String, String)> {
-    request_of(&loads(&read_text(pending).ok()?).ok()?)
+/// The JSON value in `pending`; `None` when it cannot be read or parsed.
+pub(crate) fn record_in(pending: &Path) -> Option<PyValue> {
+    loads(&read_text(pending).ok()?).ok()
 }
 
 /// `s` as one line that arrives as sent: control and invisible format
@@ -157,46 +175,79 @@ pub(crate) fn one_line(s: &str) -> String {
 /// Why: #13879: only its marker tells an altered message from the owner's, so
 /// `begin` prints the prompt with the marker in it.
 /// What: the marker of request `id`, then `text`, which [`one_line`] made.
-/// `None` when the marker would not give `id` back: it is not one clean line,
-/// or `id` is not printable ASCII, which no normalisation changes.
+/// `None` when the marker would not give all three fields back, or `id` is not
+/// printable ASCII, which no normalisation changes.
 /// Test: `the_line_begin_prints_is_never_the_owners`,
 /// `a_request_id_the_marker_cannot_carry_is_refused`.
 pub(crate) fn prompt_line(user: &str, channel: &str, id: &str, text: &str) -> Option<String> {
     let marker = format!("{SECONDARY_USER}{user} via {channel} req {id}]");
-    let whole = one_line(&marker) == marker
-        && id.bytes().all(|b| b.is_ascii_graphic())
-        && marker_id(&marker) == Some(id);
+    let whole = id.bytes().all(|b| b.is_ascii_graphic())
+        && Marker::parse(&marker) == Some(Marker { user, channel, id });
     whole.then(|| format!("{marker} {text}"))
 }
 
-/// The id in a prompt's marker, `[SECONDARY USER <name> via <channel> req <id>]`
-/// at the start of a line; `None` without one.
-// #13886: also `None` when two markers differ, so that one user's text never
-// runs under another user's request.
-fn marker_id(prompt: &str) -> Option<&str> {
-    let mut ids = splitlines(prompt).into_iter().filter_map(|line| {
-        let rest = lstrip(line).strip_prefix(SECONDARY_USER)?;
-        Some(
-            rest.split_once(']')
-                .and_then(|(marker, _)| marker.rsplit_once(" req "))
-                .map(|(_, id)| id)
-                .filter(|id| !id.is_empty()),
-        )
-    });
-    let first = ids.next()??;
-    ids.all(|id| id == Some(first)).then_some(first)
+/// The rule of [`is_handle`], as `begin` names it in a refusal.
+pub(crate) const HANDLE_RULE: &str = "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$";
+
+/// Why: #13886: a name with ` req `, ` via ` or `]` gives a marker that names
+/// someone else, and one with `/` a path outside the user's directory.
+/// What: whether `s` matches [`HANDLE_RULE`], the rule for a user name in the
+/// bundled `technical_level.py`; a channel follows it too.
+/// Test: `begin_refuses_a_name_the_marker_cannot_carry`,
+/// `begin_accepts_every_name_the_rule_allows`.
+pub(crate) fn is_handle(s: &str) -> bool {
+    let word = |b: u8| b.is_ascii_alphanumeric();
+    s.len() <= 64
+        && s.bytes().next().is_some_and(word)
+        && s.bytes().all(|b| word(b) || b"._-".contains(&b))
 }
 
-/// The id and collapsed text of a record as `begin` writes it; `None` for any other.
-fn request_of(doc: &PyValue) -> Option<(String, String)> {
+/// The three fields of a marker, `[SECONDARY USER <user> via <channel> req <id>]`,
+/// which together name one request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Marker<'a> {
+    pub(crate) user: &'a str,
+    pub(crate) channel: &'a str,
+    pub(crate) id: &'a str,
+}
+
+impl<'a> Marker<'a> {
+    /// The marker `line` starts with, after whitespace; `None` when a field is
+    /// missing or its name is not an [`is_handle`].
+    fn parse(line: &'a str) -> Option<Self> {
+        let rest = lstrip(line).strip_prefix(SECONDARY_USER)?;
+        let (inner, _) = rest.split_once(']')?;
+        let (user, rest) = inner.split_once(" via ")?;
+        let (channel, id) = rest.split_once(" req ")?;
+        let whole = is_handle(user) && is_handle(channel) && !id.is_empty();
+        whole.then_some(Self { user, channel, id })
+    }
+}
+
+/// The marker at the start of a line of `prompt`; `None` without one.
+// #13886: also `None` when two markers differ, or one has a field missing, so
+// that one user's text never runs under another user's request.
+fn marker_of(prompt: &str) -> Option<Marker<'_>> {
+    let mut found = splitlines(prompt)
+        .into_iter()
+        .filter(|line| starts_marker(line))
+        .map(Marker::parse);
+    let first = found.next()??;
+    found.all(|m| m == Some(first)).then_some(first)
+}
+
+/// The marker and collapsed text of a record as `begin` writes it; `None` for any other.
+pub(crate) fn request_of(doc: &PyValue) -> Option<(Marker<'_>, String)> {
     let field = |k: &str| match get(doc, k) {
         Some(PyValue::Str(v)) => Some(v.as_str()),
         _ => None,
     };
-    let id = field("request_id")?.to_owned();
-    for k in ["user", "channel", "space"] {
-        field(k)?;
-    }
+    let marker = Marker {
+        user: field("user")?,
+        channel: field("channel")?,
+        id: field("request_id")?,
+    };
+    field("space")?;
     let received = field("received")?;
     let shape = "dddd-dd-ddTdd:dd:ddZ";
     let stamp = received.len() == shape.len()
@@ -205,16 +256,20 @@ fn request_of(doc: &PyValue) -> Option<(String, String)> {
             _ => b == s,
         });
     let text = collapse_space(field("text")?);
-    (stamp && !text.is_empty()).then_some((id, text))
+    let names = is_handle(marker.user) && is_handle(marker.channel);
+    (stamp && names && !text.is_empty()).then_some((marker, text))
+}
+
+/// Whether `line` starts, after whitespace, with [`SECONDARY_USER`].
+fn starts_marker(line: &str) -> bool {
+    lstrip(line).starts_with(SECONDARY_USER)
 }
 
 /// Whether a line of `text` starts, after whitespace, with the secondary
 /// user's marker.
 // #13886: any line; a prompt can carry other text before the message.
 pub(crate) fn marked(text: &str) -> bool {
-    splitlines(text)
-        .into_iter()
-        .any(|l| lstrip(l).starts_with(SECONDARY_USER))
+    splitlines(text).into_iter().any(starts_marker)
 }
 
 /// Whether the raw bytes of a hook input hold the marker anywhere: the test
