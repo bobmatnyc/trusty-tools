@@ -159,9 +159,18 @@ struct PrivateServer {
 
 impl PrivateServer {
     /// A socket named for `tag` in this process's private tmux directory.
+    ///
+    /// Why: the directory is shared with every other test in this process, and
+    /// production scans it for `tm-ws-*` servers. One that is dying fails a
+    /// scan closed, and so failed another test's reclaim gate (#14511).
+    /// What: the name lacks that prefix, so no scan finds the server. A record
+    /// that stores the socket still reaches it: a route needs the directory,
+    /// not the prefix.
     fn socket_for(tag: &str) -> PathBuf {
         let dir = crate::core::tmux_server::ambient_socket_dir();
-        let socket = dir.join(format!("tm-ws-14511-{tag}"));
+        let name = format!("tm-test-14511-{tag}");
+        assert!(!name.starts_with(crate::core::tmux_server::WORKSPACE_SERVER_PREFIX));
+        let socket = dir.join(name);
         Self::assert_private(&socket);
         use std::os::unix::fs::DirBuilderExt as _;
         std::fs::DirBuilder::new()
