@@ -19,7 +19,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "node"))
 import supervisor  # noqa: E402
 
 SPEC: supervisor.Spec = {"command": ["/opt/bin/agent"], "env": {"A": "1"}, "url_variable": "URL", "agent_exe": "",
-                         "wall_s": 5, "silence_s": 5, "keep_s": 1, "cpus": 1, "mem": "1G"}
+                         "wall_s": 5, "silence_s": 5, "keep_s": 1, "cpus": 1, "mem": "1G",
+                         "box_limit": 1 << 30, "patch_limit": 1 << 20, "disk_free": 0}
 
 
 class SandboxTest(unittest.TestCase):
@@ -90,42 +91,44 @@ class LookTest(FolderCase):
         self.assertRaises(supervisor.CannotTell, self.look)
 
 
-class PatchTest(FolderCase):
-    def test_a_hostile_tree_runs_nothing_and_its_files_are_still_saved_and_removed(self) -> None:
-        self.d.mkdir()
-        (self.top / "src").mkdir()
-        (self.top / "src/a.txt").write_text("old\n")
-        subprocess.run(["tar", "-cf", str(self.d / "base.tar"), "-C", str(self.top / "src"), "."], check=True)
-        supervisor.set_up(self.d)
-        (self.d / "out").mkdir()
-        work, trap = self.d / "box/work", self.top / "ran"
-        (work / "a.txt").write_text("new\n")
-        (work / "shut").mkdir()
-        (work / "shut/b.txt").write_text("b\n")
-        os.symlink("/etc/passwd", work / "link")
-        (work / ".gitattributes").write_text("* filter=x diff=x\n")
-        with open(work / ".git/config", "a", encoding="utf-8") as f:
-            f.write(f'[core]\n\tfsmonitor = touch {trap}\n[filter "x"]\n\tclean = touch {trap}\n'
-                    f'[diff "x"]\n\tcommand = touch {trap}\n\ttextconv = touch {trap}\n')
-        (work / "shut/b.txt").chmod(0)
-        (work / "shut").chmod(0)
-        supervisor.save_patch(self.d)
-        patch = (self.d / "out/patch.diff").read_text()
-        for text in ("+new", "b/shut/b.txt", "new file mode 120000"):
-            self.assertIn(text, patch)
-        self.assertFalse(trap.exists(), "a command of the agent's own git settings ran outside the sandbox")
-        (work / "shut").chmod(0)
-        supervisor.delete(self.d)
-        self.assertFalse(self.d.exists())
+class StartTest(FolderCase):
+    def test_the_scope_has_the_limits_and_does_not_log_the_task(self) -> None:
+        spec: supervisor.Spec = {**SPEC, "command": ["/opt/bin/agent", "the secret plan"]}
+        with mock.patch.object(supervisor, "program", str), mock.patch.object(subprocess, "Popen") as popen, \
+                open(os.devnull, "wb") as log:
+            supervisor.start_agent(self.d, spec, log)
+        argv = popen.call_args.args[0]
+        options = argv[:argv.index("/usr/bin/env")]
+        self.assertIn("--description=agent-run agent-run-r1", options)
+        for limit in ("MemoryMax=1G", "MemorySwapMax=0", "CPUQuota=100%", "RuntimeMaxSec=65"):
+            self.assertIn(limit, options)
 
+    def test_the_agent_gets_its_start_only_when_it_was_seen_in_the_scope(self) -> None:
+        proc = subprocess.Popen(["cat"], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        try:
+            with mock.patch.object(supervisor, "SCOPE_WAIT_S", 0.2):
+                self.assertRaises(RuntimeError, supervisor.release, self.d, proc)
+            group = self.top / f"cgroup/{self.d.name}.scope"
+            group.mkdir()
+            (group / "cgroup.procs").write_text(f"{proc.pid}\n")
+            supervisor.release(self.d, proc)
+            assert proc.stdout
+            self.assertEqual(proc.stdout.read(), b"go\n")
+        finally:
+            proc.kill()
+            proc.communicate()
+
+
+class PatchTest(FolderCase):
     def test_a_work_folder_that_became_a_link_is_not_followed(self) -> None:
+        self.d.mkdir()
         host = self.top / "host"
         host.mkdir()
         (host / "secret").write_text("private")
         (host / "secret").chmod(0)
-        (self.d / "box").mkdir(parents=True)
-        (self.d / "git").mkdir()
-        (self.d / "out").mkdir()
+        (self.d / "spec.json").write_text(json.dumps(SPEC))
+        for name in ("box", "git", "out"):
+            (self.d / name).mkdir()
         os.symlink(host, self.d / "box/work")
         supervisor.finish(self.d, "exited", "", 0, 1.0)
         node = json.loads((self.d / "out/node.json").read_text())

@@ -31,6 +31,9 @@ def main():
         used = {k: used[k] + answer["usage"][k] for k in used}
         if "command" not in answer:
             break
+        if answer["command"] == "RAW":              # a log that is made to break its reader
+            print("[" * 200000 + '\n{"type": "result", "is_error": false, "usage": {}, "total_cost_usd": 1e999}')
+            return 0
         done = subprocess.run(["/bin/bash", "-c", answer["command"]], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                               stderr=subprocess.STDOUT)
         history.append(done.stdout.decode(errors="replace"))

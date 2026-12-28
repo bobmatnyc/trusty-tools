@@ -50,10 +50,12 @@ def accept(listener: socket.socket, path: str) -> None:
 
 def main(argv: list[str]) -> int:
     path, variable, *command = argv
+    if sys.stdin.readline() != "go\n":          # the supervisor says so once it has seen this process in the scope
+        return 1
     listener = socket.create_server(("127.0.0.1", 0))
     threading.Thread(target=accept, args=(listener, path), daemon=True).start()
     env = {**os.environ, variable: f"http://127.0.0.1:{listener.getsockname()[1]}"}
-    code = subprocess.run(command, env=env, check=False).returncode
+    code = subprocess.run(command, env=env, stdin=subprocess.DEVNULL, check=False).returncode
     return code if code >= 0 else 128 - code
 
 

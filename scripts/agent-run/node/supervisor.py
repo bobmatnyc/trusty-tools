@@ -1,38 +1,42 @@
 """The node's side of one agent run: start it, end it, keep its work, remove it (#14589).
 
 Why: the time limit, a stop and a lost connection must end the agent on the node, without the caller's machine.
-What: one stdlib file. `run DIR` is started from the run folder: it makes the checkout, starts the agent in bwrap in
-its own systemd scope, and reads heartbeats and `stop` on stdin. When the agent ends, or the time limit, a stop, end
-of file or silence on stdin comes, it kills the whole scope, writes `out/` (patch.diff, agent.log, and node.json last)
-and leaves a waiting process that removes the folder after `keep_s` if nobody fetched it. The other verbs come over
-ssh as `python3 -I - VERB DIR`: `fetch` prints one JSON line and then a tar of `out/`; `remove` kills what is left
-and deletes the folder; `look` reports what is still there. A look that cannot see is an error, never "nothing".
-Test: `tests.test_supervisor`, `tests.test_flow`.
+What: `run DIR` makes the checkout, starts the agent in bwrap in its own systemd scope, and reads heartbeats and `stop`
+on stdin. When the agent ends, or a limit, a stop, end of file or silence on stdin comes, it kills the whole scope and
+writes `out/` (patch.diff, agent.log, and node.json last). A second process, the janitor, lives from the start: it does
+the same if the supervisor dies, and removes the folder `keep_s` after the end if nobody fetched it. The other verbs
+come over ssh: `fetch` prints one JSON line and then a tar of `out/`; `remove` kills what is left and deletes the
+folder; `look` reports what is still there. A look that cannot see is an error, never "nothing".
+The caller joins this file and `tree.py` into one program (`agent_run/direct.py`, `node_program`).
+Test: `tests.test_supervisor`, `tests.test_hostile`, `tests.test_flow`.
 """
 
 from __future__ import annotations
 
+import contextlib
 import fcntl
-import hashlib
 import json
 import os
 import re
 import select
 import shutil
 import signal
-import stat
 import subprocess
 import sys
 import time
 from pathlib import Path
 from typing import IO, NoReturn, TypedDict
 
+import tree
+
 CGROUPS = Path(os.environ.get("AGENT_RUN_CGROUP_ROOT", "/sys/fs/cgroup"))      # the tests name a stand-in
 NET_UNIX = Path(os.environ.get("AGENT_RUN_NET_UNIX", "/proc/net/unix"))
 FOLDER = re.compile(r"/var/tmp/agent-run-r[0-9]{8}-[0-9]{6}-[0-9a-f]{8}")
 OUT_FILES = ("patch.diff", "agent.log", "node.json")
 LOG_LIMIT = 64 * 1024 * 1024
+RESERVE = 1024 * 1024         # kept free inside the run folder, so that the end can always be written
 KILL_WAIT_S = 20.0
+SCOPE_WAIT_S = 15.0
 SETUP_WAIT_S = 300.0
 ETC = {
     "passwd": "agent:x:{uid}:{gid}:agent:/box/home:/bin/bash\n",
@@ -55,6 +59,9 @@ class Spec(TypedDict):
     keep_s: float
     cpus: float
     mem: str
+    box_limit: int          # bytes that the agent's folder may take
+    patch_limit: int
+    disk_free: int          # the run ends when the node's disk has less than this
 
 
 class CannotTell(Exception):
@@ -69,8 +76,11 @@ def unit_dirs(d: Path) -> list[Path]:
     """Every control group of the run's scope, children included."""
     if not (CGROUPS / "cgroup.controllers").is_file():
         raise CannotTell(f"{CGROUPS} is not a cgroup v2 tree")
+    def failed(exc: OSError) -> None:
+        if not isinstance(exc, FileNotFoundError):          # a group that ended while we looked is gone
+            raise CannotTell(f"a control group cannot be read: {type(exc).__name__}") from exc
     name = unit_name(d)
-    return [Path(p) for p, _, _ in os.walk(CGROUPS) if name in Path(p).parts]
+    return [Path(p) for p, _, _ in os.walk(CGROUPS, onerror=failed) if name in Path(p).parts]
 
 
 def unit_pids(d: Path) -> list[int]:
@@ -101,54 +111,25 @@ def kill_unit(d: Path) -> bool:
     return False
 
 
-def open_up(top: Path) -> None:
-    """Make a tree readable and removable again; links are not followed."""
-    for path, dirs, files in os.walk(top, topdown=True):
-        for name in dirs + files:
-            p = os.path.join(path, name)
-            mode = os.lstat(p).st_mode
-            if stat.S_ISDIR(mode):
-                os.chmod(p, stat.S_IMODE(mode) | 0o700)
-            elif stat.S_ISREG(mode) and not mode & 0o400:
-                os.chmod(p, stat.S_IMODE(mode) | 0o600)
-
-
-def git(*args: str, out: IO[bytes] | int = subprocess.DEVNULL) -> None:
-    """git with no setting but its own; stderr ends in the exception's text."""
-    env = {"PATH": os.environ["PATH"], "HOME": "/nonexistent", "GIT_CONFIG_GLOBAL": "/dev/null",
-           "GIT_CONFIG_NOSYSTEM": "1", "GIT_ATTR_NOSYSTEM": "1", "LC_ALL": "C"}
-    done = subprocess.run(["git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", *args], env=env,
-                          stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.PIPE, timeout=SETUP_WAIT_S)
-    if done.returncode:
-        raise RuntimeError(f"git failed: {done.stderr.decode(errors='replace').strip()[-300:]}")
-
-
 def set_up(d: Path) -> None:
-    """The checkout with one base commit; `git/` is a copy of its repository that the agent never sees."""
+    """The checkout, a repository in it for the agent, and one of our own in `git/` that the agent never sees."""
     for name in ("box/work", "box/home", "box/tmp", "etc"):
         (d / name).mkdir(parents=True)
     for name, text in ETC.items():
         (d / "etc" / name).write_text(text.format(uid=os.getuid(), gid=os.getgid()))
-    work = str(d / "box/work")
-    subprocess.run(["tar", "-xf", str(d / "base.tar"), "-C", work], check=True, timeout=SETUP_WAIT_S)
-    git("init", "-q", "-b", "main", work)
-    git("-C", work, "add", "-A", "-f")
-    git("-C", work, "-c", "user.name=agent-run", "-c", "user.email=agent-run@invalid", "-c", "commit.gpgsign=false",
-        "commit", "-q", "--allow-empty", "--no-verify", "-m", "base")
-    shutil.copytree(d / "box/work/.git", d / "git", symlinks=True)
+    work = d / "box/work"
+    subprocess.run(["tar", "-xf", str(d / "base.tar"), "-C", str(work)], check=True, timeout=SETUP_WAIT_S)
+    tree.make_base(d / "git", work)
+    for args in (["init", "-q", "-b", "main"], ["add", "-A", "-f"],
+                 ["-c", "user.name=agent-run", "-c", "user.email=agent-run@invalid", "-c", "commit.gpgsign=false",
+                  "commit", "-q", "--allow-empty", "--no-verify", "-m", "base"]):
+        subprocess.run(["git", *args], cwd=work, env=tree.git_env(), check=True, timeout=SETUP_WAIT_S,
+                       stdin=subprocess.DEVNULL, capture_output=True)      # the pinned files only; no agent yet
 
 
-def save_patch(d: Path) -> None:
-    """The tree against the base commit, untracked files too, with our own repository and settings."""
-    if (d / "box/work").is_symlink() or not (d / "box/work").is_dir():
-        raise RuntimeError("the agent replaced its work folder by a link or removed it")
-    open_up(d / "box/work")
-    ours = ("--git-dir", str(d / "git"), "--work-tree", str(d / "box/work"))
-    git(*ours, "add", "-A")
-    with open(d / "out/patch.part", "wb") as f:
-        git(*ours, "diff", "--cached", "--binary", "--no-ext-diff", "--no-textconv", "--ignore-submodules=all",
-            "HEAD", out=f)
-    os.replace(d / "out/patch.part", d / "out/patch.diff")
+def read_spec(d: Path) -> Spec:
+    spec: Spec = json.loads((d / "spec.json").read_text())
+    return spec
 
 
 def sandbox(d: Path, spec: Spec, bwrap: str) -> list[str]:
@@ -179,12 +160,54 @@ def start_agent(d: Path, spec: Spec, log: IO[bytes]) -> subprocess.Popen[bytes]:
     """bwrap in its own scope. systemd ends the scope by itself if this process is gone (RuntimeMaxSec)."""
     limits = {"MemoryMax": spec["mem"], "MemorySwapMax": "0", "CPUQuota": f"{spec['cpus'] * 100:g}%",
               "TasksMax": "2048", "RuntimeMaxSec": f"{spec['wall_s'] + 60:g}"}
-    argv = [program("systemd-run"), "--user", "--scope", "--quiet", "--collect", f"--unit={unit_name(d)}"]
+    argv = [program("systemd-run"), "--user", "--scope", "--quiet", "--collect", f"--unit={unit_name(d)}",
+            f"--description=agent-run {d.name}"]        # else systemd logs the command, task text included
     for name, value in limits.items():
         argv += ["-p", f"{name}={value}"]
     argv += ["/usr/bin/env", "-i", "PATH=/usr/bin:/bin", *sandbox(d, spec, program("bwrap"))]
-    return subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, cwd="/")
+    return subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=log, stderr=subprocess.STDOUT, cwd="/")
 
+
+def release(d: Path, proc: subprocess.Popen[bytes]) -> None:
+    """Let the agent begin only after its process was seen in the scope: `clean` rests on that scope later."""
+    assert proc.stdin
+    limit = time.monotonic() + SCOPE_WAIT_S
+    while proc.pid not in unit_pids(d):
+        if proc.poll() is not None or time.monotonic() >= limit:
+            raise RuntimeError("the agent's scope was not seen, so the agent was not started")
+        time.sleep(0.05)
+    proc.stdin.write(b"go\n")
+    proc.stdin.close()
+
+
+class Meter:
+    """How much the box takes, measured by `du` beside the run; a slow `du` runs less often."""
+
+    def __init__(self, d: Path, spec: Spec) -> None:
+        self.d, self.spec = d, spec
+        self.proc: subprocess.Popen[bytes] | None = None
+        self.begin = self.next = 0.0
+
+    def over(self, now: float) -> bool:
+        disk = os.statvfs(self.d)
+        if disk.f_bavail * disk.f_frsize < self.spec["disk_free"]:
+            return True
+        if self.proc is None:
+            if now >= self.next:
+                self.begin = now
+                self.proc = subprocess.Popen(["du", "-sk", str(self.d / "box")], stdin=subprocess.DEVNULL,
+                                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            return False
+        if self.proc.poll() is None:
+            return False
+        words = self.proc.communicate()[0].split(maxsplit=1)
+        self.proc, self.next = None, now + max(0.5, 5 * (now - self.begin))
+        return bool(words) and int(words[0]) * 1024 > self.spec["box_limit"]
+
+    def close(self) -> None:
+        if self.proc:
+            self.proc.kill()
+            self.proc.communicate()
 
 def say(event: str) -> None:
     try:
@@ -193,8 +216,8 @@ def say(event: str) -> None:
         pass                                    # the caller is gone; stdin tells us so
 
 
-def watch(proc: subprocess.Popen[bytes], spec: Spec, log: Path) -> str:
-    """Wait for the first of: the agent's end, the time limit, a stop, a lost caller, a log that is too long."""
+def watch(proc: subprocess.Popen[bytes], spec: Spec, log: Path, meter: Meter) -> str:
+    """Wait for the first of: the agent's end, the time limit, a stop, a lost caller, too much data."""
     end = time.monotonic() + spec["wall_s"]
     heard = time.monotonic()
     while proc.poll() is None:
@@ -205,6 +228,8 @@ def watch(proc: subprocess.Popen[bytes], spec: Spec, log: Path) -> str:
             return "unreachable"
         if log.stat().st_size > LOG_LIMIT:
             return "log_limit"
+        if meter.over(now):
+            return "size_limit"
         if select.select([0], [], [], 0.1)[0]:
             data = os.read(0, 4096)
             if not data:
@@ -217,23 +242,38 @@ def watch(proc: subprocess.Popen[bytes], spec: Spec, log: Path) -> str:
 
 def finish(d: Path, reason: str, detail: str, exit_code: int | None, agent_s: float | None) -> None:
     """Kill first, then save, then say so: node.json is written last and names the hash of the patch."""
+    out, notes = d / "out", [detail]
+    saved: tree.Saved | None = None
     try:
         gone = kill_unit(d)
     except CannotTell as exc:
-        gone, detail = False, f"{detail} {exc}".strip()
-    patch: str | None = None
+        gone = False
+        notes.append(str(exc))
     if not gone:
-        detail = f"{detail} the agent may still run, so its tree was not read".strip()
+        notes.append("the agent may still run, so its tree was not read")
     elif (d / "git").is_dir():
+        spec = read_spec(d)
         try:
-            save_patch(d)
-            patch = hashlib.sha256((d / "out/patch.diff").read_bytes()).hexdigest()
-        except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
-            detail = f"{detail} the patch was not saved: {exc}".strip()
-    node = {"reason": reason, "detail": detail, "exit_code": exit_code, "agent_s": agent_s, "killed": gone,
-            "patch_sha256": patch}
-    (d / "out/node.part").write_text(json.dumps(node))
-    os.replace(d / "out/node.part", d / "out/node.json")
+            saved = tree.save(d / "git", d / "box/work", out / "patch.diff", spec["patch_limit"], spec["box_limit"])
+        except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
+            notes.append(f"the patch was not saved: {exc}")
+    node = {"reason": reason, "detail": " ".join(n for n in notes if n)[:2000], "exit_code": exit_code,
+            "agent_s": agent_s, "killed": gone, "patch_sha256": saved and saved.sha256,
+            "missing": saved.missing[:50] if saved else [], "missing_count": len(saved.missing) if saved else 0,
+            "ignored": saved.ignored[:50] if saved else [], "ignored_count": len(saved.ignored) if saved else 0}
+    (out / "reserve").unlink(missing_ok=True)
+    try:
+        write_end(out, node)
+    except OSError:                             # a full disk: free what is saved already or cannot be saved
+        if not gone:
+            raise
+        shutil.rmtree(d / "git", ignore_errors=True)
+        write_end(out, node)
+
+
+def write_end(out: Path, node: dict[str, object]) -> None:
+    (out / "node.part").write_text(json.dumps(node))
+    os.replace(out / "node.part", out / "node.json")
 
 
 def lock(d: Path) -> IO[str] | None:
@@ -254,50 +294,73 @@ def run(d: Path) -> int:
     if held is None or (d / "out").exists():
         return 1                                # another process has settled this run already
     (d / "out").mkdir()
-    spec: Spec = json.loads((d / "spec.json").read_text())
+    spec = read_spec(d)
+    if os.fork() == 0:
+        held.close()                            # the lock stays with the supervisor, and ends with it
+        janitor(d, spec["keep_s"])
     reason, detail, code, agent_s = "setup_error", "", None, None
-    log = d / "out/agent.log"
+    log, meter = d / "out/agent.log", Meter(d, spec)
     try:
+        (d / "out/reserve").write_bytes(os.urandom(RESERVE))
         with open(log, "wb") as f:
             set_up(d)
-            begin = time.monotonic()
             proc = start_agent(d, spec, f)
             try:
+                release(d, proc)
+                begin = time.monotonic()
                 say("started")
-                reason = watch(proc, spec, log)
+                reason = watch(proc, spec, log, meter)
                 agent_s = round(time.monotonic() - begin, 3)
             finally:
+                meter.close()
                 proc.kill()                     # before kill_unit: a scope that is still being made
                 proc.wait()
             if reason == "exited":
                 code = proc.returncode if proc.returncode >= 0 else 128 - proc.returncode
-    except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
+    except (OSError, RuntimeError, subprocess.SubprocessError, CannotTell) as exc:
         detail = str(exc)
     finish(d, reason, detail, code, agent_s)
     say("done")
-    if os.fork() == 0:
-        wait_for_fetch(d, spec["keep_s"])
     return 0
 
 
-def wait_for_fetch(d: Path, keep_s: float) -> NoReturn:
-    """Keep the saved work for `keep_s`, then remove it; end at once when the folder is gone."""
+def salvage(d: Path) -> bool:
+    """End and save a run whose supervisor is gone. False: a supervisor still has it."""
+    held = lock(d)
+    if held is None:
+        return False
+    with held:
+        if not (d / "out/node.json").is_file():
+            (d / "out").mkdir(exist_ok=True)
+            (d / "out/agent.log").touch()
+            reason = "unreachable" if (d / "git").is_dir() else "setup_error"
+            finish(d, reason, "the supervisor on the node was gone", None, None)
+    return True
+
+
+def janitor(d: Path, keep_s: float) -> NoReturn:
+    """Outlive the supervisor: save its run if it dies, and remove the folder `keep_s` after the end."""
     os.setsid()
     null = os.open(os.devnull, os.O_RDWR)
     for fd in (0, 1, 2):
         os.dup2(null, fd)
-    limit = time.monotonic() + keep_s
-    while d.exists() and time.monotonic() < limit:
-        time.sleep(0.3)
-    delete(d)
-    os._exit(0)
-
-
-def delete(d: Path) -> None:
-    if d.is_dir() and not d.is_symlink():
-        d.chmod(0o700)
-        open_up(d)
-        shutil.rmtree(d, ignore_errors=True)
+    ended: float | None = None
+    try:
+        while d.exists():
+            time.sleep(0.3)
+            if ended is None:
+                try:
+                    if (d / "out/node.json").is_file() or salvage(d):
+                        ended = time.monotonic()
+                except (OSError, ValueError, CannotTell):
+                    ended = time.monotonic()    # it cannot be saved now; `fetch` tries again until it is removed
+            elif time.monotonic() - ended >= keep_s:
+                with contextlib.suppress(CannotTell):
+                    kill_unit(d)
+                tree.delete(d)
+                break
+    finally:
+        os._exit(0)
 
 
 def fetch(d: Path) -> int:
@@ -305,15 +368,8 @@ def fetch(d: Path) -> int:
     state = "done"
     if not d.is_dir():
         state = "absent"
-    elif not (d / "out/node.json").is_file():
-        held = lock(d)
-        if held is None:
-            state = "running"
-        elif not (d / "out/node.json").is_file():
-            (d / "out").mkdir(exist_ok=True)
-            (d / "out/agent.log").touch()
-            reason = "unreachable" if (d / "git").is_dir() else "setup_error"
-            finish(d, reason, "the supervisor on the node was gone", None, None)
+    elif not (d / "out/node.json").is_file() and not salvage(d):
+        state = "running"
     print(json.dumps({"state": state}), flush=True)
     if state == "done":
         names = [n for n in OUT_FILES if (d / "out" / n).is_file()]
@@ -324,7 +380,7 @@ def fetch(d: Path) -> int:
 def look(d: Path) -> int:
     """One JSON object: what of the run is still on the node. Any error ends without that object."""
     left: list[str] = []
-    if os.path.lexists(d):
+    if tree.leftovers(d):
         left.append("folder")
     if unit_pids(d):
         left.append("agent processes")
@@ -354,9 +410,7 @@ def main(argv: list[str]) -> int:
     if verb == "fetch":
         return fetch(d)
     if verb == "remove":
-        gone = kill_unit(d)
-        delete(d)
-        return 0 if gone else 1
+        return 0 if kill_unit(d) and tree.delete(d) else 1
     if verb == "look":
         return look(d)
     print(f"unknown verb {verb}", file=sys.stderr)

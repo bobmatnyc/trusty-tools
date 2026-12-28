@@ -50,6 +50,7 @@ class NodeCase(unittest.TestCase):
         self.sha = self.git("rev-parse", "HEAD").strip()
         (self.repo / "uncommitted.txt").write_text("not part of the commit\n")
         (self.tmp / "task.txt").write_text("Do the task.\n")
+        self.limits: list[str] = []
         self.nap = f"{random.randint(7000, 7999)}.{random.randint(1000, 9999)}"
 
     def git(self, *args: str) -> str:
@@ -70,7 +71,7 @@ class NodeCase(unittest.TestCase):
     def start(self, socket: Path, *more: str) -> str:
         done = self.tool("start", "--place", "evo", "--repo", str(self.repo), "--sha", self.sha, "--task-file",
                          str(self.tmp / "task.txt"), "--agent-file", str(HERE / "fake_claude.py"),
-                         "--model-socket", str(socket), "--mem", "1G", "--cpus", "1", *more)
+                         "--model-socket", str(socket), "--mem", "1G", "--cpus", "1", *self.limits, *more)
         self.assertEqual(done.returncode, 0, done.stderr)
         run_id = done.stdout.strip()
         self.addCleanup(self.end, run_id)
@@ -84,7 +85,9 @@ class NodeCase(unittest.TestCase):
         if not REAL:
             for victim in self.pids(run_id) + self.pids(f"sleep {self.nap}"):
                 self.signal(victim, signal.SIGKILL)
-            shutil.rmtree(f"/var/tmp/agent-run-{run_id}", ignore_errors=True)
+            for old in Path("/var/tmp").glob(f"agent-run-{run_id}*"):
+                subprocess.run(["chmod", "-R", "u+rwx", str(old)], capture_output=True)
+                subprocess.run(["rm", "-rf", str(old)], capture_output=True)
 
     @staticmethod
     def signal(pid: int, number: int) -> None:
@@ -125,10 +128,12 @@ class NodeCase(unittest.TestCase):
         return bool(self.on_node(f"ps -A -o args= | grep -Fx 'sleep {self.nap}'").strip())
 
     def busy(self) -> str:
-        """Saves a file, starts a child in its own session, and then never ends."""
-        # the parent waits, so that the stand-in's 30 ms look at the process tree cannot miss it; a kernel never does
-        child = (f"import subprocess, time; subprocess.Popen(['sleep', '{self.nap}'], start_new_session=True); "
-                 "time.sleep(1)")
+        """Saves a file, starts a child in its own session by a double fork, and then never ends."""
+        # Here the parents wait a second: the stand-in looks at the process tree every 30 ms and would miss the child.
+        wait = "0" if REAL else "1"
+        child = ("import os, time; pid = os.fork(); pid and (time.sleep(WAIT), os._exit(0)); os.setsid(); pid = os.fork(); "
+                 "pid and (time.sleep(WAIT), os._exit(0)); os.execvp('sleep', ['sleep', 'NAP'])")
+        child = child.replace("WAIT", wait).replace("NAP", self.nap)
         return f'echo kept > kept.txt; python3 -c "{child}"; sleep 600'
 
     def result(self, run_id: str, wait_s: float = 120) -> tuple[int, dict]:
@@ -142,5 +147,5 @@ class NodeCase(unittest.TestCase):
 
     def assert_nothing_left(self, run_id: str) -> None:
         self.assertFalse(self.napping(), "the child in its own session is still alive")
-        self.assertEqual(self.on_node(f"ls -d /var/tmp/agent-run-{run_id}"), "")
+        self.assertEqual(self.on_node(f"ls -d /var/tmp/agent-run-{run_id}*"), "")
         self.until(lambda: not self.pids(run_id), 5)
