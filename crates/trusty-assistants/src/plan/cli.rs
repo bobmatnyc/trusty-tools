@@ -79,7 +79,11 @@ an assistant read the same account. --select names labels, INBOX when absent.\n\
 connection has joined, never in direct or group messages; replies in threads\n\
 are not read. --exclude names channels to leave out; an empty value takes all\n\
 exclusions back. Only the one assistant whose config.toml has [slack_check]\n\
-enabled = true and lists slack-mcp may have it.\n\
+enabled = true and lists slack-mcp may have it. A new channel counts from the\n\
+first look that reads the complete channel list and records it; older messages\n\
+are not reported. If that look stops or fails before the record, or a channel is\n\
+excluded and taken back while a check runs, messages up to the next look can be\n\
+missed.\n\
 The rule may be left out: every 15 minutes; 5 minutes is the shortest. Messages\n\
 from before the plan was added, mailing lists and promotions are not reported.\n\
 A failed check is tried again at the next run. `plan edit` changes the rule, the labels or the exclusions\n\
