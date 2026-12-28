@@ -7,9 +7,10 @@
 #   seen first as a published version without evidence.
 # What: part 1 runs the script in a real git checkout with a local origin and a
 #   stub `gh` that serves canned API bodies: green, absent, red, pending, for
-#   another commit, API error, bad JSON, missing gh, cap hit, dry run and every
-#   tag state. Part 2 parses both workflows and asserts that no building or
-#   publishing job can run unless the evidence job succeeded. Part 3 breaks each
+#   another commit, API error, bad JSON, missing gh, cap hit, dry run, every tag
+#   state, and every way a run's gate definition is trusted or not. Part 2 parses both workflows and asserts that no building or
+#   publishing job can run unless the evidence job succeeded, and that
+#   pre-publish.yml runs nothing from its own ref but its own text. Part 3 breaks each
 #   wiring rule in a copy and requires part 2 to go red.
 # Usage: bash scripts/check-release-evidence-selftest.sh [--workflows <dir>]
 #   --workflows judges another checkout's workflows, which shows part 2 failing
@@ -52,6 +53,10 @@ git -C "$R" tag demo-v0.9.0 "$OTHER"
 git -C "$R" tag -a -m x demo-v0.9.1 "$OTHER"
 git -C "$R" push -q origin --tags
 
+# Commits only the API knows: main's tip, and one on a branch.
+MAIN_SHA="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+SIDE_SHA="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+
 mkdir -p "${WORK}/bin"
 cat > "${WORK}/bin/gh" <<'STUB'
 #!/usr/bin/env bash
@@ -61,6 +66,9 @@ case "$path" in
   actions/workflows/pre-publish.yml/runs\?head_sha=*) key=by-sha ;;
   actions/workflows/pre-publish.yml/runs\?*) key=recent ;;
   actions/runs/*/jobs*) key="${path#actions/runs/}"; key="jobs-${key%%/*}" ;;
+  contents/.github/workflows/pre-publish.yml\?ref=*) key="blob-${path#*ref=}" ;;
+  git/ref/heads/main) key=main ;;
+  compare/*...*) key="${path#compare/}"; key="base-${key%%...*}" ;;
   check-runs/*/annotations) key="${path#check-runs/}"; key="ann-${key%%/*}" ;;
   *) key=unknown ;;
 esac
@@ -68,15 +76,28 @@ cat "${FIX}/${key}" 2>/dev/null || exit 1
 STUB
 chmod +x "${WORK}/bin/gh"
 
-# run <id> <status> <conclusion JSON> — one run row, dated after any commit.
-run() { printf '{"id":%s,"created_at":"2999-01-01T00:00:00Z","status":"%s","conclusion":%s,"html_url":"https://gh/run/%s"}' "$1" "$2" "$3" "$1"; }
+# run <id> <status> <conclusion JSON> [head-sha] — one run row, dated after any
+# commit. EVENT, BRANCH and REPO (JSON) override the fields of a normal dispatch.
+run() {
+  printf '{"id":%s,"created_at":"2999-01-01T00:00:00Z","status":"%s","conclusion":%s,"html_url":"https://gh/run/%s","event":%s,"head_branch":"%s","head_sha":"%s","head_repository":%s}' \
+    "$1" "$2" "$3" "$1" "${EVENT:-\"workflow_dispatch\"}" "${BRANCH:-main}" "${4:-$HEAD_SHA}" "${REPO:-$HERE}"
+}
+HERE='{"full_name":"bobmatnyc/trusty-tools"}'
+# blob <commit> <digit> — pre-publish.yml at that commit; equal digits, equal file.
+blob() { printf '{"sha":"%040d"}' "$2" > "${FIX}/blob-$1"; }
+# base <commit> <merge-base> — the merge base of that commit and main.
+base() { printf '{"merge_base_commit":{"sha":"%s"}}' "$2" > "${FIX}/base-$1"; }
 list() { printf '{"workflow_runs":[%s]}' "$2" > "${FIX}/$1"; }
 # gated <run-id> <sha> — that run's own report of the commit it gated.
 gated() {
   printf '{"jobs":[{"id":%s1,"name":"Resolve target commit","conclusion":"success","run_attempt":1}]}' "$1" > "${FIX}/jobs-$1"
   printf '[{"title":"Pre-publish gate target","message":"Verified commit %s"}]' "$2" > "${FIX}/ann-${1}1"
 }
-new_case() { FIX="${WORK}/fix-$1"; mkdir -p "$FIX"; list by-sha ""; list recent ""; }
+new_case() {
+  FIX="${WORK}/fix-$1"; mkdir -p "$FIX"; list by-sha ""; list recent ""
+  blob "$HEAD_SHA" 1
+  printf '{"object":{"sha":"%s"}}' "$MAIN_SHA" > "${FIX}/main"
+}
 
 # expect <label> <exit> <text>... — every text must be in the output.
 expect() {
@@ -146,6 +167,68 @@ for tool in bash env dirname git awk python3 grep; do ln -s "$(command -v "$tool
 USE_PATH="${WORK}/nogh" expect "gh is missing" 1 "'gh' CLI is not installed" "$STOP"
 unset PREFLIGHT_GATE_UNVERIFIED
 
+# side <id> [status] [conclusion] — a run from SIDE_SHA that says it gated HEAD,
+# listed in the recent window as a `-f sha=` dispatch is.
+side() { run "$1" "${2:-completed}" "${3-\"success\"}" "$SIDE_SHA"; }
+IGNORED="run https://gh/run/1 is ignored as evidence"
+NEVER="NO 'Pre-publish gate' run gated ${HEAD_SHA}"
+
+echo "check-release-evidence.sh: a run that counts"
+new_case trust-main
+list recent "$(side 1)"; gated 1 "$HEAD_SHA"; blob "$SIDE_SHA" 2; base "$SIDE_SHA" "$SIDE_SHA"
+expect "dispatch from main, which has a newer pre-publish.yml" 0 "has green pre-publish evidence"
+new_case trust-tip
+list recent "$(run 1 completed '"success"' "$MAIN_SHA")"; gated 1 "$HEAD_SHA"; blob "$MAIN_SHA" 1
+expect "dispatch from main with the same pre-publish.yml" 0 "has green pre-publish evidence"
+new_case trust-tag
+list by-sha "$(EVENT='"push"' BRANCH=demo-v1.0.0 run 1 completed '"success"')"; gated 1 "$HEAD_SHA"
+expect "the run a tag push started" 0 "has green pre-publish evidence"
+new_case trust-branch
+list recent "$(BRANCH=release/demo-1.0.0 side 1)"; gated 1 "$HEAD_SHA"; blob "$SIDE_SHA" 1; base "$SIDE_SHA" "$OTHER"
+expect "release branch with the same pre-publish.yml" 0 "has green pre-publish evidence"
+
+echo "check-release-evidence.sh: a run that does not count"
+new_case altered
+list recent "$(BRANCH=evil side 1)"; gated 1 "$HEAD_SHA"; blob "$SIDE_SHA" 2; base "$SIDE_SHA" "$OTHER"
+expect "altered pre-publish.yml on a branch" 1 "$IGNORED" "its commit ${SIDE_SHA} is not on main" "$NEVER" "$STOP"
+list recent "$(BRANCH=main side 1)"
+expect "head_branch main, commit not on main" 1 "$IGNORED" "is not on main" "$NEVER" "$STOP"
+list recent "$(BRANCH=evil side 1),$(run 2 completed '"success"')"; gated 2 "$HEAD_SHA"
+expect "an untrusted run does not hide a trusted green one" 0 "$IGNORED" "has green pre-publish evidence"
+list recent "$(BRANCH=evil side 1 completed '"failure"'),$(run 2 completed '"success"')"
+expect "an untrusted red run does not block a trusted green one" 0 "$IGNORED" "has green pre-publish evidence"
+list recent "$(run 2 completed '"failure"'),$(BRANCH=evil side 1)"
+expect "an untrusted green run does not hide a trusted red one" 1 "$IGNORED" "completed/failure" "$STOP"
+new_case pr
+list by-sha "$(EVENT='"pull_request"' run 1 completed '"success"')"; gated 1 "$HEAD_SHA"
+expect "pull_request run" 1 "$IGNORED" "its event is pull_request" "$NEVER" "$STOP"
+new_case other-repo
+list by-sha "$(REPO='{"full_name":"evil/trusty-tools"}' run 1 completed '"success"')"; gated 1 "$HEAD_SHA"
+expect "run from another repository" 1 "$IGNORED" "its head repository is evil/trusty-tools" "$NEVER" "$STOP"
+
+echo "check-release-evidence.sh: trust cannot be read"
+UNKNOWN="run https://gh/run/1 cannot be trusted or ruled out"
+new_case t-blob
+list recent "$(side 1)"; gated 1 "$HEAD_SHA"; base "$SIDE_SHA" "$SIDE_SHA"
+expect "the run's workflow file is unreadable" 1 "$UNKNOWN" "could not be read back" "$STOP"
+blob "$SIDE_SHA" 1; rm "${FIX}/blob-${HEAD_SHA}"
+expect "the gated commit's workflow file is unreadable" 1 "$UNKNOWN" "could not be read back" "$STOP"
+blob "$HEAD_SHA" 1; echo '{"message":"ok"}' > "${FIX}/blob-${SIDE_SHA}"
+expect "a workflow file answer without a sha" 1 "$UNKNOWN" "could not be read back" "$STOP"
+new_case t-ancestry
+list recent "$(side 1)"; gated 1 "$HEAD_SHA"; blob "$SIDE_SHA" 2
+expect "ancestry is unreadable" 1 "$UNKNOWN" "is on main cannot be read" "$STOP"
+base "$SIDE_SHA" "$SIDE_SHA"; echo '<html>' > "${FIX}/main"
+expect "main is unreadable" 1 "$UNKNOWN" "is on main cannot be read" "$STOP"
+new_case t-fields
+gated 1 "$HEAD_SHA"
+for field in event head_sha head_repository; do
+  list by-sha "$(run 1 completed '"success"' | python3 -c 'import json, sys; r = json.load(sys.stdin); del r[sys.argv[1]]; print(json.dumps(r))' "$field")"
+  expect "${field} is missing" 1 "$UNKNOWN" "is missing" "$STOP"
+done
+list by-sha "$(REPO=null run 1 completed '"success"')"
+expect "head_repository is null" 1 "$UNKNOWN" "is missing" "$STOP"
+
 echo "check-release-evidence.sh: dry run"
 new_case dry
 DRY=true TAG=demo-v9.9.9 expect "a dry run needs no tag and no evidence" 0 "nothing is published"
@@ -154,7 +237,7 @@ DRY=yes expect "an unknown dry_run is a real release" 1 "$STOP"
 
 # --- part 2: the wiring ------------------------------------------------------
 cat > "${WORK}/wiring.py" <<'PY'
-"""Judge release.json and content.json in argv[1]; print one line per broken rule."""
+"""Judge release.json, content.json and prepublish.json in argv[1]; print one line per broken rule."""
 import json, pathlib, re, sys
 
 root = pathlib.Path(sys.argv[1])
@@ -244,6 +327,18 @@ rule("if" not in jobs["package"] and "continue-on-error" not in jobs["package"],
 for cmd in ("check_content.py tree", "check_content.py leaks"):
     hits = [s for s in jobs["package"]["steps"] if cmd in s.get("run", "")]
     rule(hits and all("if" not in s and "continue-on-error" not in s for s in hits), f"content.json package: no unconditional {cmd}")
+
+# gate_run_trust compares pre-publish.yml alone, so that file must be all a run
+# takes from its own ref.
+for j, job in json.loads((root / "prepublish.json").read_text())["jobs"].items():
+    rule("uses" not in job, f"prepublish.json {j}: calls a reusable workflow")
+    for s in job.get("steps", []):
+        uses = s.get("uses", "")
+        rule(not uses.startswith("."), f"prepublish.json {j}: uses a local action")
+        if uses.startswith("actions/checkout@"):
+            rule(j == "resolve-sha" or s.get("with", {}).get("ref") == "${{ needs.resolve-sha.outputs.sha }}",
+                 f"prepublish.json {j}: does not check out the gated commit")
+        rule(j != "resolve-sha" or not re.search(r"scripts/|\./", commands(s)), "prepublish.json resolve-sha: runs a file from its own ref")
 print("\n".join(errors))
 sys.exit(1 if errors else 0)
 PY
@@ -252,7 +347,8 @@ PY
 to_json() {
   mkdir -p "$2"
   ruby -ryaml -rjson -e 'puts JSON.generate(YAML.load(File.read(ARGV[0])))' "$1/release.yml" > "$2/release.json" \
-    && ruby -ryaml -rjson -e 'puts JSON.generate(YAML.load(File.read(ARGV[0])))' "$1/content-release.yml" > "$2/content.json"
+    && ruby -ryaml -rjson -e 'puts JSON.generate(YAML.load(File.read(ARGV[0])))' "$1/content-release.yml" > "$2/content.json" \
+    && ruby -ryaml -rjson -e 'puts JSON.generate(YAML.load(File.read(ARGV[0])))' "$1/pre-publish.yml" > "$2/prepublish.json"
 }
 
 echo "workflow wiring"
@@ -265,18 +361,18 @@ else
 fi
 
 # --- part 3: each rule must be able to fail ----------------------------------
-# mutate <label> <expected text> <python statement over r and c>
+# mutate <label> <expected text> <python statement over r, c and p>
 mutate() {
   local out rc=0
   python3 - "${WORK}/wf" "${WORK}/mut" "$3" <<'PY' || { bad "$1: the mutation did not apply" ""; return; }
 import json, os, sys
 src, dst, code = sys.argv[1:4]
-r, c = (json.load(open(f"{src}/{n}.json")) for n in ("release", "content"))
-before = json.dumps([r, c])
-exec(code, {"r": r["jobs"], "c": c["jobs"]})
-assert json.dumps([r, c]) != before
+r, c, p = (json.load(open(f"{src}/{n}.json")) for n in ("release", "content", "prepublish"))
+before = json.dumps([r, c, p])
+exec(code, {"r": r["jobs"], "c": c["jobs"], "p": p["jobs"]})
+assert json.dumps([r, c, p]) != before
 os.makedirs(dst, exist_ok=True)
-for n, d in (("release", r), ("content", c)):
+for n, d in (("release", r), ("content", c), ("prepublish", p)):
     json.dump(d, open(f"{dst}/{n}.json", "w"))
 PY
   out="$(python3 "${WORK}/wiring.py" "${WORK}/mut" 2>&1)" || rc=$?
@@ -305,6 +401,10 @@ if [ "$FAILURES" -eq 0 ]; then
   mutate "content evidence reads another commit" "SHA is not" "c['evidence']['steps'][-1]['env']['SHA'] = 'x'"
   mutate "content leak gate is removed" "no unconditional check_content.py leaks" "c['package']['steps'] = [s for s in c['package']['steps'] if 'leaks' not in s.get('run', '')]"
   mutate "content tree gate is conditional" "no unconditional check_content.py tree" "[s for s in c['package']['steps'] if 'check_content.py tree' in s.get('run', '')][0]['if'] = 'false'"
+  mutate "a gate checks out the run's own ref" "audit: does not check out the gated commit" "p['audit']['steps'][0].pop('with')"
+  mutate "a gate uses a local action" "audit: uses a local action" "p['audit']['steps'].append({'uses': './.github/actions/x'})"
+  mutate "a gate calls a reusable workflow" "audit: calls a reusable workflow" "p['audit']['uses'] = './.github/workflows/x.yml'"
+  mutate "resolve-sha runs a script from its own ref" "resolve-sha: runs a file" "p['resolve-sha']['steps'].append({'run': 'bash scripts/x.sh'})"
 fi
 
 echo

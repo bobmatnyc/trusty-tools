@@ -568,7 +568,7 @@ gh_stub() {
 runs_body() {
   local id sep="" out='{"total_count":'"$#"',"workflow_runs":['
   for id in "$@"; do
-    out="${out}${sep}{\"id\":${id},\"created_at\":\"2026-10-10T09:00:00Z\",\"status\":\"completed\",\"conclusion\":\"${RUN_CONCL:-success}\",\"html_url\":\"https://gh/run/${id}\"}"
+    out="${out}${sep}{\"id\":${id},\"created_at\":\"2026-10-10T09:00:00Z\",\"status\":\"completed\",\"conclusion\":\"${RUN_CONCL:-success}\",\"html_url\":\"https://gh/run/${id}\",\"event\":\"workflow_dispatch\",\"head_branch\":\"main\",\"head_sha\":\"${HEAD_SHA}\",\"head_repository\":{\"full_name\":\"bobmatnyc/trusty-tools\"}}"
     sep=","
   done
   printf '%s]}' "$out"
@@ -598,7 +598,7 @@ run_check8() {
     PKG_NAME="trusty-selftest"
     eval "$(grep -E '^GATE_[A-Z_]+=' "$UNDER_TEST")"
     for f in gate_unverified gate_decide gate_api gate_pick_job gate_annotation_sha \
-      gate_attempt_target gate_run_target gate_list_runs prepublish_evidence check8_prepublish_gate; do
+      gate_attempt_target gate_run_target gate_list_runs gate_sha_at gate_run_trust gate_row prepublish_evidence check8_prepublish_gate; do
       eval "$(extract_fn "$f")"
     done
     gh() { gh_stub "$@"; }
@@ -622,6 +622,8 @@ fx_reset
 window=()
 for i in $(seq 9000 9044); do window+=("$i"); attributed "$i" "$OTHER_SHA"; done
 attributed 8000 "$HEAD_SHA"
+# #14243: the run's own pre-publish.yml, which is the one at HEAD.
+fx "contents/.github/workflows/pre-publish.yml?ref=${HEAD_SHA}" "{\"sha\":\"${OTHER_SHA}\"}"
 fx "${LIST_PATH}?per_page=100&page=1" "$(runs_body "${window[@]}" 8000)"
 fx "${LIST_PATH}?per_page=100" "$(runs_body "${window[@]}" 8000)"   # pre-#9626 path
 fx "${LIST_PATH}?head_sha=${HEAD_SHA}&per_page=100&page=1" "$(runs_body 8000)"

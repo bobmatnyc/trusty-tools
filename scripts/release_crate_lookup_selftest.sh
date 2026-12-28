@@ -55,7 +55,8 @@ cat > "${WORK}/bin/gh" <<'STUB'
 # preflight CHECK 8 (#14243: no bypass): one green pre-publish run gated HEAD.
 case "$*" in
   *" user "*) echo bobmatnyc ;;
-  *"/pre-publish.yml/runs?"*) echo '{"workflow_runs":[{"id":7,"created_at":"2026-01-01T00:00:00Z","status":"completed","conclusion":"success","html_url":"https://gh/run/7"}]}' ;;
+  *"/pre-publish.yml/runs?"*) printf '{"workflow_runs":[{"id":7,"created_at":"2026-01-01T00:00:00Z","status":"completed","conclusion":"success","html_url":"https://gh/run/7","event":"workflow_dispatch","head_branch":"main","head_sha":"%s","head_repository":{"full_name":"bobmatnyc/trusty-tools"}}]}' "$(git rev-parse HEAD)" ;;
+  *"/contents/.github/workflows/pre-publish.yml?"*) echo '{"sha":"ea48707508dc233b7fb3a43816ba29dcafde8607"}' ;;
   *"/actions/runs/7/jobs?"*) echo '{"jobs":[{"id":71,"name":"Resolve target commit","conclusion":"success","run_attempt":1}]}' ;;
   *"/check-runs/71/annotations"*) printf '[{"title":"Pre-publish gate target","message":"Verified commit %s"}]' "$(git rev-parse HEAD)" ;;
   *) exit 1 ;;

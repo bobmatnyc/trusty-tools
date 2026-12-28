@@ -258,6 +258,11 @@ The SMALL/LARGE classification above is the current release gate.
    | `content-release.yml`, job `package` | `check_content.py tree` or `check_content.py leaks` fails for that commit |
    | `scripts/preflight-publish.sh`, CHECK 8 | no green pre-publish run gated `HEAD` |
 
+   A pre-publish run counts only if a push or a dispatch in this repository
+   started it, and its own `pre-publish.yml` is the one at the gated commit or its
+   commit is on `main`; any other run is ignored and named in the log. A green run
+   still counts when another run for the same commit is red.
+
    Absent, red, pending and unreadable evidence, and evidence for another
    commit, all stop. Read the failed job, get the run green at that commit, then
    rerun the job. To republish a tag by hand, dispatch `release.yml` with

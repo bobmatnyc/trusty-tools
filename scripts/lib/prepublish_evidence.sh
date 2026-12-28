@@ -5,7 +5,8 @@
 #
 # Why: a publish on a laptop and a publish from release.yml need the same
 #   answer, so the decision lives once (#14243).
-# What: prepublish_evidence <sha> returns 0 for a green run that gated <sha>.
+# What: prepublish_evidence <sha> returns 0 for a green run that gated <sha> and
+#   whose gate definition is trusted (gate_run_trust).
 #   Absent, red, pending, for another commit and unreadable all return 1.
 #   Callers: preflight-publish.sh CHECK 8, check-release-evidence.sh.
 # Test: scripts/preflight-check8-selftest.sh,
@@ -313,7 +314,7 @@ gate_decide() {
   fi
 
   if [ "$unreadable" -ge 1 ]; then
-    gate_unverified "${unreadable} 'Pre-publish gate' run(s) resolved a target commit that could not be read back, so whether any of them gated ${head} is unknown"
+    gate_unverified "${unreadable} 'Pre-publish gate' run(s) had a target commit or a gate definition that could not be read back, so whether any of them gated ${head} is unknown"
     return $?
   fi
 
@@ -337,8 +338,10 @@ gate_decide() {
 
 # ---------------------------------------------------------------------------
 # gate_list_runs <query-prefix> [<max-pages>] — the pre-publish.yml runs
-# matching the query, one "<id>|<created>|<status>|<conclusion>|<url>" line
-# each, newest first. <query-prefix> is empty or ends in `&`.
+# matching the query, one
+# "<id>|<created>|<status>|<conclusion>|<url>|<event>|<head_sha>|<head repo>"
+# line each, newest first. <query-prefix> is empty or ends in `&`. A missing
+# field is empty, and gate_run_trust stops on it.
 #
 # Reads up to <max-pages> pages (default GATE_LIST_PAGE_CAP), stopping at the
 # first short page (#9626). A failed or unparseable page exits nonzero, and so
@@ -357,7 +360,8 @@ try:
 except Exception:
     sys.exit(3)
 for r in runs:
-    print("|".join([str(r["id"]), r.get("created_at") or "", r.get("status") or "", r.get("conclusion") or "", r.get("html_url") or ""]))
+    print("|".join([str(r["id"]), r.get("created_at") or "", r.get("status") or "", r.get("conclusion") or "", r.get("html_url") or "",
+        r.get("event") or "", r.get("head_sha") or "", (r.get("head_repository") or {}).get("full_name") or ""]))
 ' 2>/dev/null)" || return 1
     [ -z "$rows" ] || printf '%s\n' "$rows"
     n="$(printf '%s' "$rows" | grep -c '|' || true)"
@@ -369,12 +373,101 @@ for r in runs:
 }
 
 # ---------------------------------------------------------------------------
+# gate_sha_at <path> <key>... — read one API path and print the 40-hex SHA at
+# the nested key. Nonzero when the read fails or no such SHA is there.
+# ---------------------------------------------------------------------------
+gate_sha_at() {
+  local body
+  body="$(gate_api "$1")" || return 1
+  shift
+  printf '%s' "$body" | python3 -c '
+import json, re, sys
+try:
+    value = json.load(sys.stdin)
+    for key in sys.argv[1:]:
+        value = value[key]
+    assert re.fullmatch("[0-9a-f]{40}", value)
+except Exception:
+    sys.exit(3)
+print(value)
+' "$@" 2>/dev/null
+}
+
+# ---------------------------------------------------------------------------
+# gate_run_trust <gated-sha> <event> <head-sha> <head-repo> — may this run count?
+#
+# Why: a branch can stub the gates in its own pre-publish.yml and gate a release
+#   commit through the `sha` input; that run is green and proves nothing (#14243).
+# What: prints TRUSTED, "UNTRUSTED|<reason>" or "UNREADABLE|<reason>". The event
+#   must be push or workflow_dispatch and the head repository this one. GitHub
+#   runs the workflow file of <head-sha>, so that file must be the same blob as
+#   at the gated commit, or <head-sha> must be on main's history. Main is read
+#   as refs/heads/main: a tag can carry the name `main` too.
+#   The file is the whole definition: every job but resolve-sha checks out the
+#   gated commit, and none uses a local action or a reusable workflow.
+#   check-release-evidence-selftest.sh holds that.
+# Test: scripts/check-release-evidence-selftest.sh.
+# ---------------------------------------------------------------------------
+GATE_WORKFLOW_PATH=".github/workflows/pre-publish.yml"
+gate_run_trust() {
+  local gated="$1" event="$2" head="$3" repo="$4" ran want main base
+  if [ -z "$event" ] || [ -z "$repo" ] || ! [[ "$head" =~ ^[0-9a-f]{40}$ ]]; then
+    printf 'UNREADABLE|its event, head commit or head repository is missing\n'; return 0
+  fi
+  case "$event" in
+    push|workflow_dispatch) ;;
+    *) printf 'UNTRUSTED|its event is %s, not push or workflow_dispatch\n' "$event"; return 0 ;;
+  esac
+  if [ "$repo" != "$GATE_REPO" ]; then
+    printf 'UNTRUSTED|its head repository is %s, not %s\n' "$repo" "$GATE_REPO"; return 0
+  fi
+
+  if ! ran="$(gate_sha_at "contents/${GATE_WORKFLOW_PATH}?ref=${head}" sha)" \
+    || ! want="$(gate_sha_at "contents/${GATE_WORKFLOW_PATH}?ref=${gated}" sha)"; then
+    printf 'UNREADABLE|%s cannot be read at %s and %s\n' "$GATE_WORKFLOW_PATH" "$head" "$gated"; return 0
+  fi
+  if [ "$ran" = "$want" ]; then printf 'TRUSTED\n'; return 0; fi
+
+  if ! main="$(gate_sha_at "git/ref/heads/main" object sha)" \
+    || ! base="$(gate_sha_at "compare/${head}...${main}?per_page=1" merge_base_commit sha)"; then
+    printf 'UNREADABLE|whether %s is on main cannot be read\n' "$head"; return 0
+  fi
+  if [ "$base" = "$head" ]; then printf 'TRUSTED\n'; return 0; fi
+  printf 'UNTRUSTED|its commit %s is not on main, and its %s differs from the one at the gated commit\n' \
+    "$head" "$GATE_WORKFLOW_PATH"
+}
+
+# ---------------------------------------------------------------------------
+# gate_row <gated-sha> <id> <status> <conclusion> <url> <event> <head-sha> <repo>
+# — this run's gate_decide row. Trust is asked only of a run that says it gated
+# this commit. An untrusted run becomes NOGATE, so it neither passes nor blocks;
+# a note on stderr names it and the reason.
+# ---------------------------------------------------------------------------
+gate_row() {
+  local sha="$1" target trust
+  target="$(gate_run_target "$2")"
+  if [ "$target" = "$sha" ]; then
+    trust="$(gate_run_trust "$sha" "$6" "$7" "$8")"
+    case "$trust" in
+      TRUSTED) ;;
+      UNTRUSTED\|*)
+        target=NOGATE
+        echo "[NOTE] prepublish-gate: run ${5:-$2} is ignored as evidence: ${trust#*|}." >&2 ;;
+      *)
+        target=UNREADABLE
+        echo "[NOTE] prepublish-gate: run ${5:-$2} cannot be trusted or ruled out: ${trust#*|}." >&2 ;;
+    esac
+  fi
+  printf '%s|%s|%s|%s\n' "$target" "$3" "$4" "$5"
+}
+
+# ---------------------------------------------------------------------------
 # prepublish_evidence <40-hex-sha> — 0 when a green pre-publish run gated that
 # commit; 1, with a [FAIL] line on stderr, in every other case (#14243).
 # ---------------------------------------------------------------------------
 prepublish_evidence() {
   local sha="$1" runs="" prio="" cutoff head_date table="" capped=0 examined=0 rc=0
-  local run_id created status concl url target
+  local run_id created status concl url event head_sha repo row
 
   if ! command -v gh >/dev/null 2>&1; then
     gate_unverified "the 'gh' CLI is not installed, so the gate's status could not be read"
@@ -401,11 +494,11 @@ prepublish_evidence() {
     return $?
   fi
 
-  while IFS='|' read -r run_id created status concl url; do
+  while IFS='|' read -r run_id created status concl url event head_sha repo; do
     [ -n "$run_id" ] || continue
-    target="$(gate_run_target "$run_id")"
-    table="${table}${target}|${status}|${concl}|${url}"$'\n'
-    if [ "$target" = "$sha" ] && [ "$status" = "completed" ] && [ "$concl" = "success" ]; then
+    row="$(gate_row "$sha" "$run_id" "$status" "$concl" "$url" "$event" "$head_sha" "$repo")"
+    table="${table}${row}"$'\n'
+    if [ "$row" = "${sha}|completed|success|${url}" ]; then
       gate_decide "$sha" 0 <<< "$table"
       return $?
     fi
@@ -421,19 +514,19 @@ d = datetime.datetime.fromisoformat(sys.argv[1].replace("Z", "+00:00"))
 print((d - datetime.timedelta(days=int(sys.argv[2]))).strftime("%Y-%m-%dT%H:%M:%SZ"))
 ' "$head_date" "$GATE_SCAN_DAYS" 2>/dev/null || echo "")"
 
-  while IFS='|' read -r run_id created status concl url; do
+  while IFS='|' read -r run_id created status concl url event head_sha repo; do
     [ -n "$run_id" ] || continue
     if [ -n "$cutoff" ] && [[ "$created" < "$cutoff" ]]; then continue; fi
     # Already attributed in the head_sha pass above.
     case $'\n'"$prio" in *$'\n'"${run_id}|"*) continue ;; esac
     if [ "$examined" -ge "$GATE_SCAN_CAP" ]; then capped=1; break; fi
     examined=$((examined + 1))
-    target="$(gate_run_target "$run_id")"
-    table="${table}${target}|${status}|${concl}|${url}"$'\n'
+    row="$(gate_row "$sha" "$run_id" "$status" "$concl" "$url" "$event" "$head_sha" "$repo")"
+    table="${table}${row}"$'\n'
     # Newest-first from the API, so the run just dispatched is normally the
     # first one opened. Stop there rather than paying two API calls per run for
     # a verdict that cannot change.
-    if [ "$target" = "$sha" ] && [ "$status" = "completed" ] && [ "$concl" = "success" ]; then
+    if [ "$row" = "${sha}|completed|success|${url}" ]; then
       break
     fi
   done <<< "$runs"
