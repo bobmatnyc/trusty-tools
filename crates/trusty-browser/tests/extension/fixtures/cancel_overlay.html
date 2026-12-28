@@ -111,7 +111,10 @@
   // so many ms the page takes the marks back at each frame and copies again, whatever else happens to them.
   const COLORS = {brown:[183, 65, 14], white:[255, 255, 255]};
   window.copy = async ({within, text, standing = 0}) => {
-    const canvas = document.createElement("canvas"), pen = canvas.getContext("2d");
+    // At its second getImageData Chrome moves a canvas from the GPU to the CPU for good, and the edges of "Cancel" differ
+    // between the two. A copy that needed a second try was then another picture, whatever the names, so each canvas is
+    // told where to stay: one that copies once on the GPU, where there is one, a standing one on the CPU.
+    const canvas = document.createElement("canvas"), pen = canvas.getContext("2d", {willReadFrequently:standing > 0});
     if (typeof pen.drawElementImage !== "function") return {api:false};
     const moved = within ? document.getElementById(within) : document.documentElement.lastElementChild;
     const host = (within ? moved : document.documentElement).lastElementChild; // The extension takes it back within 250 ms.
