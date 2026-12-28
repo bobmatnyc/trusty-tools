@@ -15,7 +15,7 @@ use std::sync::Arc;
 
 use axum::http::StatusCode;
 
-use crate::service::server::SearchAppState;
+use crate::service::server::{corpus_read_failure_from, residency_miss_response, SearchAppState};
 use trusty_common::{ChatEvent, ChatMessage as CommonChatMessage};
 
 /// Inbound payload for `search.chat`.
@@ -84,11 +84,14 @@ pub struct ChatMessage {
 /// provider is configured at all; `502` when the provider failed or the stream
 /// reported an error; `500` when the collector task could not be joined. The
 /// status becomes the JSON-RPC code. A search that fails is NOT an error — the
-/// question is answered without grounding context.
+/// question is answered without grounding context. #14545: an index that is
+/// parked, or whose corpus cannot be read, is an error: its `503` is returned.
 ///
 /// Test: `an_empty_message_is_refused_identically_on_both_transports`,
 /// `chat_without_a_provider_is_refused_identically_on_both_transports`,
-/// `the_question_alias_decodes_on_both_transports`.
+/// `the_question_alias_decodes_on_both_transports`,
+/// `chat_on_an_unloaded_handle_never_answers_without_sources`,
+/// `chat_on_a_parked_index_never_answers_without_sources`.
 pub(crate) async fn chat_report(
     state: &Arc<SearchAppState>,
     req: ChatRequest,
@@ -138,7 +141,9 @@ pub(crate) async fn chat_report(
     let (context_snippet, sources) =
         match search_for_context(state.as_ref(), &req.index_id, &req.message, top_k).await {
             Ok(pair) => pair,
-            Err(e) => {
+            // #14545: an unloaded index is refused, not answered from nothing.
+            Err(NoContext::Refused(refusal)) => return Err(refusal),
+            Err(NoContext::Failed(e)) => {
                 tracing::warn!("chat: search for context failed: {e}");
                 (String::new(), Vec::new())
             }
@@ -233,6 +238,14 @@ pub(crate) async fn chat_report(
     }))
 }
 
+/// Why [`search_for_context`] has no context to give.
+enum NoContext {
+    /// The index is parked, or its corpus cannot be read (#14545).
+    Refused((StatusCode, serde_json::Value)),
+    /// Anything else, an unknown index included; the chat goes on without.
+    Failed(String),
+}
+
 /// Run a hybrid search and format the results as both an LLM-ready context
 /// string and a JSON-serializable list of source chunks.
 ///
@@ -240,20 +253,24 @@ pub(crate) async fn chat_report(
 /// *and* the structured chunks so callers (MCP, CLI) can cite sources.
 /// What: Performs a `top_k` search on `index_id` with `query`, returns
 /// `(context_string, sources_json_array)`.
-/// Test: With an unknown index_id, returns Err. With a valid index, the
+/// Test: `chat_on_an_unloaded_handle_never_answers_without_sources`. With an
+/// unknown index_id, returns Err. With a valid index, the
 /// returned context contains `[File: ...]` markers and `sources.len() <= top_k`.
 async fn search_for_context(
     state: &SearchAppState,
     index_id: &str,
     query: &str,
     top_k: usize,
-) -> Result<(String, Vec<serde_json::Value>), String> {
+) -> Result<(String, Vec<serde_json::Value>), NoContext> {
     use crate::core::{indexer::SearchQuery, registry::IndexId};
     let id = IndexId::new(index_id.to_string());
-    let handle = state
-        .registry
-        .get(&id)
-        .ok_or_else(|| "index not found".to_string())?;
+    let handle = state.registry.get(&id).ok_or_else(|| {
+        // #14545: a parked index exists; only an unknown one has no context.
+        match residency_miss_response(&state.cold_store, &id) {
+            (StatusCode::NOT_FOUND, _) => NoContext::Failed("index not found".to_string()),
+            (status, body) => NoContext::Refused((status, body.0)),
+        }
+    })?;
     let q = SearchQuery {
         text: query.to_string(),
         top_k,
@@ -273,7 +290,13 @@ async fn search_for_context(
         lexical_limit: None,
     };
     let indexer = handle.indexer.read().await;
-    let results = indexer.search(&q).await.map_err(|e| e.to_string())?;
+    let results = indexer
+        .search(&q)
+        .await
+        .map_err(|e| match corpus_read_failure_from(&e) {
+            Some((status, body)) => NoContext::Refused((status, body.0)),
+            None => NoContext::Failed(e.to_string()),
+        })?;
     let mut out = String::new();
     let mut sources: Vec<serde_json::Value> = Vec::with_capacity(results.len());
     for (i, r) in results.iter().enumerate() {

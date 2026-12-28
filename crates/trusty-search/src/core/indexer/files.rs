@@ -125,6 +125,8 @@ impl CodeIndexer {
     /// `enumerate_chunks_waits_out_a_rehydrate_that_outlasts_one_budget`,
     /// `grep_over_an_unreadable_corpus_returns_503_naming_the_index`.
     pub(super) async fn ensure_corpus_view_is_current(&self) -> Result<()> {
+        // #14545: with the corpus taken out, no wait makes the map current.
+        self.refuse_if_corpus_unloaded()?;
         let mut corpus_view_is_current = false;
         for _ in 0..crate::core::indexer::search::lanes::REHYDRATE_RACE_RETRIES {
             self.ensure_chunks_loaded().await;
@@ -359,6 +361,7 @@ impl CodeIndexer {
         // the resume point correctly. This is a different (but equally stable)
         // total order from `enumerate_chunks`'s (file, start_line) ordering —
         // the cursor path only requires internal consistency.
+        self.refuse_if_corpus_unloaded()?; // #14545: detached is not empty
         self.ensure_chunks_loaded().await;
         let chunks = self.chunks.read().await;
         let total = chunks.len();

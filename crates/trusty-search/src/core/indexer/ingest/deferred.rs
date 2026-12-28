@@ -364,6 +364,9 @@ impl CodeIndexer {
     pub(crate) async fn wait_for_corpus_view(&self, ceiling: Duration) -> Result<()> {
         let waited = tokio::time::timeout(ceiling, async {
             loop {
+                // #14545: a detached corpus ends the wait below at once, every
+                // time, so without this the loop never yields.
+                self.refuse_if_corpus_unloaded()?;
                 self.ensure_chunks_loaded().await;
                 if let Some(fault) = self.corpus_read_fault.error(&self.index_id) {
                     return Err(anyhow::Error::new(fault));
