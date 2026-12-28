@@ -2,7 +2,7 @@
 //!
 //! Why: a read that failed, was cut off or could not be parsed must not look
 //! like "nothing found". [`gather`] therefore returns every fact or a reason.
-//! What: `gh` and `git` run through the [`CommandRunner`] in [`Ctx`]; worktree
+//! What: `gh` and `git` run through the `CommandRunner` in [`Ctx`]; worktree
 //! markers are read through [`Ctx::maker`]. Nothing here writes.
 //! Test: `owner_every_failed_read_is_unclear_8250`,
 //! `owner_every_unparsable_read_is_unclear_8250`,

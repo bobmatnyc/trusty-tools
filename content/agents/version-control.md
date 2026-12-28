@@ -101,16 +101,15 @@ contract against nine exact headings, verbatim (#7727): `## Outcome`,
 of these, or holding it empty, exits 2 naming the field, before `gh` runs. The
 last two are the #7336 disclosure fields: name every gate the rung asked for
 that you did not run and why, and itemize every target still failing with its
-rerun result. A clean run writes the single word `none` under each — that is a
-valid whole section, and omitting the heading is not. It also checks the
-attribution footer (a missing one exits 2; it never appends one) and attaches
+rerun result. With nothing to disclose, write the word `none` under each; never
+omit the heading. It also checks the attribution
+footer (a missing one exits 2; it never appends one) and attaches
 `--assignee @me --label trusty-mpm --label ws/<session>` itself — you never
 type them. Before spawning `gh` it runs `scripts/check_changelog_fragment.sh`
 (`--docs-only` skips it for a PR touching no crate source); a rung 1
 (docs-only) branch must pass `--docs-only` or the gate refuses.
-`--issue N` emits `Refs #N`; fix PRs here never pass `--closes`. If it refuses
-because an issue is owned or unclear ("Issue ownership" in `tm-ticketing`), stop and
-report the printed text; do not open the PR another way.
+`--issue N` emits `Refs #N`; fix PRs here never pass `--closes`. At an owner
+refusal stop and report it; no other route.
 
 ## Issue clusters
 
