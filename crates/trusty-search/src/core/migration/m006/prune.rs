@@ -7,8 +7,8 @@
 //! the runner then keeps schema 5 and the plan marker.
 //! What: [`apply_plan`] stamps the durable graph-dirty mark, then per batch
 //! deletes each unchanged file's stale ids under that file's write lock, sweeps
-//! the batch's ids out of the vector store, and finally compacts and saves the
-//! snapshot and rebuilds the symbol graph.
+//! the batch's ids out of the vector store, and finally saves the snapshot and
+//! rebuilds the symbol graph. It never rebuilds the vector graph.
 //! Test: `m006_drops_the_stale_parent_and_keeps_the_windows`,
 //! `a_failed_redb_delete_keeps_schema_5_and_the_marker`,
 //! `a_failed_vector_drop_keeps_schema_5_and_the_marker`,
@@ -17,10 +17,12 @@
 //! `an_unreadable_file_is_kept_and_counted`.
 
 use std::path::Path;
+use std::time::Instant;
 
 use anyhow::{Context, Result};
 
 use super::plan::M006Plan;
+use super::timing::DeleteTimes;
 use super::{M006Report, BATCH_SIZE};
 use crate::core::indexer::CodeIndexer;
 use crate::core::registry::IndexHandle;
@@ -44,7 +46,8 @@ pub(super) static TEST_FAIL_M006_SAVE: std::sync::Mutex<Vec<String>> =
 /// write lock (#8959) across the re-read and the delete, so an `index_file`
 /// of that file cannot interleave. One indexer read guard spans the deletes,
 /// never nested: a queued writer on tokio's fair lock would block a second
-/// read. Polls the #3049 cancel flag per batch.
+/// read. Polls the #3049 cancel flag per batch. Logs the [`DeleteTimes`] line
+/// when it ends without an `Err`.
 /// Test: `a_file_edited_since_the_plan_loses_its_duplicate_at_the_next_reindex`,
 /// `a_file_edited_after_the_proof_by_content_is_kept`,
 /// `an_unreadable_file_is_kept_and_counted`.
@@ -53,6 +56,9 @@ pub(super) async fn apply_plan(
     plan: &M006Plan,
     report: &mut M006Report,
 ) -> Result<()> {
+    // #12402: where the delete phase's time goes.
+    let started = Instant::now();
+    let mut times = DeleteTimes::default();
     let cancel = crate::service::reindex::index_cancel_flag(&index.id);
     // Resolved before the guard below: the resolver reads the indexer too.
     let hnsw_path = super::super::m005::resolve_hnsw_path(index)
@@ -75,6 +81,7 @@ pub(super) async fn apply_plan(
                     .context("M006: could not mark the symbol graph stale")?,
             )
         };
+        let rows_started = Instant::now();
         for (n, batch) in plan.files.chunks(BATCH_SIZE).enumerate() {
             if cancel.load(std::sync::atomic::Ordering::Acquire) {
                 return Err(super::cancelled(index, "delete"));
@@ -123,37 +130,44 @@ pub(super) async fn apply_plan(
                 "M006: deleting superseded rows"
             );
         }
+        times.rows = rows_started.elapsed();
     }
-    finish_stores(index, &indexer, &hnsw_path, report).await
+    finish_stores(&indexer, &hnsw_path, report, &mut times).await?;
+    tracing::info!("{}", times.line(&index.id.to_string(), started.elapsed()));
+    Ok(())
 }
 
 /// Persist the vector removals and rebuild the symbol graph (#12402).
 ///
-/// What: compacts the graph (best effort, as M005 does, #9450) and saves the
-/// snapshot on every pass that had a plan, not only one that dropped a
-/// vector this run: a retry after a failed save drops nothing new, yet the
-/// snapshot on disk still holds the vectors the failed run removed in
+/// What: saves the snapshot on every pass that had a plan, not only one that
+/// dropped a vector this run: a retry after a failed save drops nothing new,
+/// yet the snapshot on disk still holds the vectors the failed run removed in
 /// memory. A failed save is an `Err`, so the marker stays and the stamp
-/// stays 5. The symbol graph is then rebuilt from the corpus; a failed
-/// rebuild leaves the durable dirty mark, which the load heal and the
-/// rebuild ticker act on.
-/// Test: `a_failed_snapshot_save_is_saved_by_the_retry_before_schema_6`.
+/// stays 5. For a store in view mode the save writes nothing: each removal is
+/// already durable in the tombstone file (#10303). The vector graph is not
+/// rebuilt, unlike in M005: the removals count as churn, and the store
+/// compacts itself once that is due (#9450). The symbol graph is then rebuilt
+/// from the corpus; a failed rebuild leaves the durable dirty mark, which the
+/// load heal and the rebuild ticker act on.
+/// Test: `a_failed_snapshot_save_is_saved_by_the_retry_before_schema_6`,
+/// `m006_drops_vectors_without_a_whole_graph_rebuild`,
+/// `m006_on_a_view_mode_store_keeps_its_removals_across_a_reopen`.
 async fn finish_stores(
-    index: &IndexHandle,
     indexer: &CodeIndexer,
     hnsw_path: &Path,
     report: &M006Report,
+    times: &mut DeleteTimes,
 ) -> Result<()> {
+    let save_started = Instant::now();
     // #12402: save whenever the pass had a plan; `vectors_dropped` counts
     // only this run, and a retry after a failed save drops nothing.
+    // #12402: no `compact_vector_store` here. It re-links the whole vector
+    // graph (238 s of a 649 s pass at 380k rows) and no removal depends on it.
     if report.rows_planned > 0 {
-        if let Err(e) = indexer.compact_vector_store().await {
-            tracing::warn!(index_id = %index.id, "M006: graph compaction failed ({e:#})");
-        }
         #[cfg(test)]
         if TEST_FAIL_M006_SAVE
             .lock()
-            .is_ok_and(|f| f.contains(&index.id.to_string()))
+            .is_ok_and(|f| f.contains(&indexer.index_id))
         {
             anyhow::bail!("injected M006 snapshot save failure (#12402 test seam)");
         }
@@ -162,8 +176,11 @@ async fn finish_stores(
             .await
             .context("M006: could not save the HNSW snapshot after the vector drop")?;
     }
+    times.save = save_started.elapsed();
+    let graph_started = Instant::now();
     if !indexer.skip_kg {
         let _ = indexer.rebuild_symbol_graph_now().await;
     }
+    times.symbol_graph = graph_started.elapsed();
     Ok(())
 }
