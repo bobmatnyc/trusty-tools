@@ -29,6 +29,8 @@ pub(super) struct Comment {
     pub(super) login: Option<String>,
     /// Raw text.
     pub(super) body: String,
+    /// Web address, when GitHub gives one.
+    pub(super) url: Option<String>,
 }
 
 /// Who made a piece of work, as far as it can be proven.
@@ -99,6 +101,8 @@ struct RawIssue {
 struct RawComment {
     user: Option<User>,
     body: String,
+    #[serde(default)]
+    html_url: Option<String>,
 }
 
 /// Run one command, or say which read failed.
@@ -181,6 +185,7 @@ fn comments(ctx: &Ctx, at: &str, expected: usize) -> Result<Vec<Comment>, String
         .map(|c| Comment {
             login: c.user.map(|u| u.login),
             body: c.body,
+            url: c.html_url,
         })
         .collect();
     // More than expected is a comment posted between the two reads.
@@ -191,6 +196,15 @@ fn comments(ctx: &Ctx, at: &str, expected: usize) -> Result<Vec<Comment>, String
         ));
     }
     Ok(comments)
+}
+
+/// Whether `line` is a comment of its own on the issue, read from GitHub.
+///
+/// Why: a post that reports an error may still have arrived (#8250 B3).
+/// Test: `claim_that_arrived_despite_an_error_goes_on_8250`.
+pub(super) fn has_comment(ctx: &Ctx, issue: u64, line: &str) -> Result<bool, String> {
+    let at = format!("repos/{{owner}}/{{repo}}/issues/{issue}");
+    Ok(comments(ctx, &at, 0)?.iter().any(|c| c.body.trim() == line))
 }
 
 /// Accept only a plain `owner/repo`.

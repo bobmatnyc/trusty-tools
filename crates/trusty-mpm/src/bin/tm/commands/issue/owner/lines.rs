@@ -7,6 +7,11 @@
 //! non-blank line, because the rule asks for it as its own comment.
 //! Test: `owner_lines_*` in `tests.rs`.
 
+/// Starts the text of a claim that records a confirmation (#8250 B5).
+///
+/// Why: "confirmed" in ordinary words must not replace a holder.
+pub(super) const CONFIRMED: &str = "confirmed by ";
+
 /// A session as a fixed line names it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Who {
@@ -20,7 +25,12 @@ pub(super) struct Who {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Line {
     /// `Claimed by session …`
-    Claimed(Who),
+    Claimed {
+        /// The session that claims.
+        who: Who,
+        /// The text after the date starts with [`CONFIRMED`] and a name.
+        confirmed: bool,
+    },
     /// `Withdrawn by session …`
     Withdrawn(Who),
     /// `Handed off by session … to session …`
@@ -66,7 +76,12 @@ pub(super) fn scan(body: &str) -> Scan {
 }
 
 /// Whether `line` could be meant as an ownership line.
-fn resembles(line: &str) -> bool {
+///
+/// What: a line that starts with claimed, withdrawn or handed off, or one that
+/// says `claimed by session` anywhere. Old claims have no session name, for
+/// example `Claimed, 2026-12-26: work has started.`
+/// Test: `owner_an_old_claim_shape_is_unclear_8250`.
+pub(super) fn resembles(line: &str) -> bool {
     let plain: String = line
         .chars()
         .filter(|c| !matches!(c, '*' | '_' | '`' | '~') && !super::is_hidden(*c))
@@ -76,9 +91,12 @@ fn resembles(line: &str) -> bool {
         .collect::<Vec<_>>()
         .join(" ");
     let start = plain.trim_start_matches(|c: char| !c.is_alphabetic());
-    ["claimed by", "withdrawn by", "handed off by"]
-        .iter()
-        .any(|verb| start.starts_with(verb) || plain.contains(&format!("{verb} session")))
+    ["claimed", "withdrawn", "handed off"].iter().any(|verb| {
+        let starts = start
+            .strip_prefix(verb)
+            .is_some_and(|rest| !rest.starts_with(char::is_alphanumeric));
+        starts || plain.contains(&format!("{verb} by session"))
+    })
 }
 
 /// Parse one line against the fixed grammar.
@@ -86,8 +104,12 @@ fn parse(line: &str) -> Option<Line> {
     if let Some(rest) = line.strip_prefix("Claimed by session ") {
         let (who, rest) = who(rest)?;
         let rest = date(rest)?;
-        let ends = rest.is_empty() || rest == "." || rest.starts_with(" — ");
-        return ends.then_some(Line::Claimed(who));
+        let doing = rest.strip_prefix(" — ");
+        let ends = matches!(rest, "" | ".") || doing.is_some();
+        let confirmed = doing
+            .and_then(|text| text.strip_prefix(CONFIRMED))
+            .is_some_and(|by| !by.trim().is_empty());
+        return ends.then_some(Line::Claimed { who, confirmed });
     }
     if let Some(rest) = line.strip_prefix("Withdrawn by session ") {
         let (who, rest) = who(rest)?;

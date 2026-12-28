@@ -170,6 +170,9 @@ struct FakePreflight {
     owners: Vec<(u64, Result<crate::commands::issue::owner::Finding, String>)>,
     /// #8250: every issue and repo asked about, in order.
     owner_asked: std::cell::RefCell<Vec<(u64, Option<String>)>>,
+    /// #8250: the checkout's branch; its number is the PR's issue when the
+    /// body links none.
+    branch: Option<String>,
 }
 
 impl FakePreflight {
@@ -190,6 +193,7 @@ impl FakePreflight {
             freshness_modes: std::cell::RefCell::new(Vec::new()),
             owners: Vec::new(),
             owner_asked: std::cell::RefCell::new(Vec::new()),
+            branch: Some("fix/7274-a-thing".to_string()),
         }
     }
 
@@ -932,6 +936,7 @@ fn open_head_drives_the_preflight_diff_revision() {
     let (_d, path) = scratch_body(&full_body());
     let mut args = open_args(&path.to_string_lossy());
     args.head = Some("chore/sessions-abc".to_string());
+    args.title = "feat(x): a thing (#7274)".to_string(); // #8250: names its issue
     // #7282 round 5: `--head` only reaches `gh` alongside `--docs-only`.
     args.docs_only = true;
     let gh = FakeGh::new()
@@ -1042,6 +1047,7 @@ fn pr_7747_a_head_that_is_the_checkout_opens_a_source_pr() {
     let (_d, path) = scratch_body(&full_body());
     let mut args = open_args(&path.to_string_lossy());
     args.head = Some("fix/b10-pr-open".to_string());
+    args.title = "feat(x): a thing (#7274)".to_string(); // #8250: names its issue
     // No --docs-only: this is a source PR.
     let gh = FakeGh::new()
         .on("pr create", "https://github.com/o/r/pull/4242\n")

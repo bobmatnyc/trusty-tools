@@ -168,6 +168,8 @@ pub(crate) struct Finding {
     pub(crate) work: Vec<String>,
     /// PRs and commits that only mention it.
     pub(crate) mentions: Vec<String>,
+    /// What the calling session can do about an unclear answer.
+    pub(crate) next: Option<String>,
 }
 
 impl Finding {
@@ -193,6 +195,7 @@ impl Finding {
             "closed": self.closed,
             "work": self.work,
             "mentions": self.mentions,
+            "next": self.next,
             "caution": CAUTION,
         })
     }
@@ -210,6 +213,9 @@ impl Finding {
         }
         for item in &self.mentions {
             out.push_str(&format!("\n  only mentions the issue: {item}"));
+        }
+        if let Some(next) = &self.next {
+            out.push_str(&format!("\n  next: {next}"));
         }
         out.push_str(&format!("\n  note: {CAUTION}"));
         out
@@ -250,6 +256,7 @@ pub(crate) fn check(ctx: &Ctx, issue: u64, repo: Option<&str>) -> Finding {
             closed: false,
             work: Vec::new(),
             mentions: Vec::new(),
+            next: None,
         },
     }
 }
@@ -290,6 +297,9 @@ fn decide(me: &Me, issue: u64, facts: &Facts) -> Finding {
     } else {
         unheld(me, facts)
     };
+    let next = (answer == Answer::Unclear && !facts.pull_request)
+        .then(|| next_step(me, issue, facts, &ledger, i_hold))
+        .flatten();
     Finding {
         issue,
         answer,
@@ -300,7 +310,61 @@ fn decide(me: &Me, issue: u64, facts: &Facts) -> Finding {
         closed: facts.closed,
         work: facts.work.iter().map(|w| w.what.clone()).collect(),
         mentions: facts.mentions.clone(),
+        next,
     }
+}
+
+/// What makes an unclear answer clear, when the calling session can do it.
+///
+/// Why: a session whose own claim has an old shape is refused, so the refusal
+/// must name the exact line and its place (#8250). It never helps with an issue
+/// that another login or session holds.
+/// Test: `owner_a_refusal_names_the_line_that_settles_it_8250`.
+fn next_step(me: &Me, issue: u64, facts: &Facts, ledger: &Ledger, i_hold: bool) -> Option<String> {
+    let id = me.id.as_deref()?;
+    let name = me.name.as_deref().map(clean);
+    let name = name.as_deref().unwrap_or("<session name>");
+    if let Some(at) = ledger.near {
+        let line = claim::line(name, id, "<what is in flight>");
+        let url = facts.comments[at].url.as_deref().map(clean);
+        let place = url.map(|u| format!(" ({u})")).unwrap_or_default();
+        return Some(format!(
+            "if comment {} of #{issue}{place} is your session's own claim, replace its whole \
+             text with this line, then run the command again; if not, report it:\n{line}",
+            at + 1
+        ));
+    }
+    if ledger.doubt.is_some() {
+        return None;
+    }
+    let same_checkout = "run the command in the worktree that holds that work";
+    let stray = facts.work.iter().any(|w| w.by == Maker::Unknown);
+    let confirmable = match &ledger.holder {
+        None => true,
+        Some(h) => {
+            !i_hold
+                && h.id != me.id
+                && me.name.as_ref() == Some(&h.name)
+                && h.login.as_deref().is_some_and(|l| same(l, &facts.login))
+        }
+    };
+    if !confirmable {
+        return (i_hold && stray).then(|| same_checkout.to_string());
+    }
+    let line = claim::line(
+        name,
+        id,
+        &format!("{}<who>: <what is in flight>", lines::CONFIRMED),
+    );
+    let then = if stray {
+        same_checkout
+    } else {
+        "run the command again"
+    };
+    Some(format!(
+        "if the person or session that gave you the task confirms that this work is yours, post \
+         this line as a new comment on #{issue}, then {then}:\n{line}"
+    ))
 }
 
 /// Line 1 of the rule: a claim or handoff names the owner.

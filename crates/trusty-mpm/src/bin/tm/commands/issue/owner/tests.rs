@@ -18,6 +18,8 @@ use crate::commands::ticket::system::{Issue, TicketSystem};
 const N: u64 = 4321;
 const MY_ID: &str = "aaaaaaaa-0000-4000-8000-000000000001";
 const MY_CLAIM: &str = "Claimed by session tm-alpha (id aaaaaaaa), 2026-12-28 — a fix.";
+const MY_CONFIRMED: &str =
+    "Claimed by session tm-alpha (id aaaaaaaa), 2026-12-28 — confirmed by the owner: a fix.";
 const BETA_CLAIM: &str = "Claimed by session tm-beta (id bbbbbbbb), 2026-12-28 — a fix.";
 const HERE: &str = "/work/main";
 
@@ -57,6 +59,11 @@ struct World {
     late: Cell<bool>,
     /// A comment another session posts just before this one's first comment.
     race: RefCell<Option<(&'static str, &'static str)>>,
+    title: &'static str,
+    /// The state label after a transition, instead of `labels`.
+    moved: RefCell<Option<String>>,
+    /// Steps that report an error; see [`World::fails`].
+    broken: Vec<&'static str>,
     /// Comments and label changes the claim step made.
     writes: RefCell<Vec<String>>,
     calls: RefCell<Vec<String>>,
@@ -81,6 +88,9 @@ impl World {
             overrides: vec![],
             late: Cell::new(false),
             race: RefCell::default(),
+            title: "a thing",
+            moved: RefCell::default(),
+            broken: vec![],
             writes: RefCell::default(),
             calls: RefCell::default(),
         }
@@ -97,6 +107,19 @@ impl World {
         self.trees.push((path, sha(head), Some(branch)));
         self.local_refs.push((branch, sha(head)));
         self
+    }
+
+    /// An error when `step` is broken. A `-late` step fails after it took effect.
+    fn fails(&self, step: &str) -> anyhow::Result<()> {
+        anyhow::ensure!(!self.broken.iter().any(|b| *b == step), "{step} is broken");
+        Ok(())
+    }
+
+    fn label_names(&self) -> Vec<String> {
+        match &*self.moved.borrow() {
+            Some(label) => vec![label.clone()],
+            None => self.labels.iter().map(|l| (*l).to_string()).collect(),
+        }
     }
 
     fn check_as(&self, me: &Me) -> Finding {
@@ -124,6 +147,15 @@ impl World {
 
     /// `tm issue transition <N> <to>`.
     fn transition(&self, to: &str) -> anyhow::Result<()> {
+        self.transition_with(to, "the parser fix")
+    }
+
+    /// `tm issue transition <N> status:in-progress --note <note>`.
+    fn start_with(&self, note: &str) -> anyhow::Result<()> {
+        self.transition_with(START, note)
+    }
+
+    fn transition_with(&self, to: &str, note: &str) -> anyhow::Result<()> {
         let me = me();
         let ctx = Ctx {
             runner: self,
@@ -131,8 +163,7 @@ impl World {
             me: &me,
         };
         let epic = GhEpicBackend::new(NoCalls);
-        let note = Some("the parser fix");
-        claim::transition(self, &epic, &ctx, &model(), N, to, note).map(|_| ())
+        claim::transition(self, &epic, &ctx, &model(), N, to, Some(note)).map(|_| ())
     }
 
     fn reply(&self, call: &str) -> String {
@@ -162,7 +193,7 @@ impl World {
         }
         if call.contains(&format!("/issues/{N}")) {
             let labels: Vec<_> = self
-                .labels
+                .label_names()
                 .iter()
                 .map(|l| serde_json::json!({ "name": l }))
                 .collect();
@@ -259,16 +290,24 @@ impl TicketSystem for World {
         "world"
     }
     fn validate(&self, issue: u64) -> anyhow::Result<Issue> {
+        if !self.writes.borrow().is_empty() {
+            self.fails("state read")?;
+        }
         Ok(Issue {
             number: issue,
-            title: "a thing".to_string(),
+            title: self.title.to_string(),
             body: String::new(),
-            labels: self.labels.iter().map(|l| (*l).to_string()).collect(),
+            labels: self.label_names(),
             assignees: vec![],
             open: true,
         })
     }
     fn comment(&self, _issue: u64, body: &str) -> anyhow::Result<()> {
+        let step = ["Claimed", "Withdrawn", "tm issue transition"]
+            .into_iter()
+            .find(|s| body.starts_with(s))
+            .expect("a known comment");
+        self.fails(step)?;
         if let Some((login, other)) = self.race.borrow_mut().take() {
             let other = (login.to_string(), other.to_string());
             self.comments.borrow_mut().push(other);
@@ -276,24 +315,25 @@ impl TicketSystem for World {
         let mine = ("alice".to_string(), body.to_string());
         self.comments.borrow_mut().push(mine);
         self.writes.borrow_mut().push(body.to_string());
-        Ok(())
+        self.fails(&format!("{step}-late"))
     }
     fn add_label(&self, _issue: u64, label: &str) -> anyhow::Result<()> {
+        self.fails("label")?;
+        self.moved.replace(Some(label.to_string()));
         self.writes.borrow_mut().push(format!("label {label}"));
-        Ok(())
+        self.fails("label-late")
     }
-    fn swap_labels(&self, _issue: u64, add: &str, _remove: &str) -> anyhow::Result<()> {
-        self.writes.borrow_mut().push(format!("label {add}"));
-        Ok(())
+    fn swap_labels(&self, issue: u64, add: &str, _remove: &str) -> anyhow::Result<()> {
+        self.add_label(issue, add)
     }
 }
 
-/// The epic backend must not be reached for an ordinary title.
+/// The epic backend: an ordinary title must not reach it, a phase fails on it.
 struct NoCalls;
 
 impl CommandRunner for NoCalls {
     fn run(&self, program: &str, args: &[&str]) -> anyhow::Result<CommandOutput> {
-        panic!("unexpected call: {program} {args:?}")
+        anyhow::bail!("unexpected call: {program} {args:?}")
     }
 }
 
@@ -374,8 +414,9 @@ fn owner_two_sessions_on_one_login_are_told_apart_by_id_8250() {
         "Claimed by session tm-alpha, 2026-12-28.",
     ] {
         assert_eq!(World::new().says("alice", claim).answer(), Answer::Unclear);
-        let confirmed = format!("{MY_CLAIM} Confirmed by the session that gave the task.");
-        let world = World::new().says("alice", claim).says("alice", &confirmed);
+        let world = World::new()
+            .says("alice", claim)
+            .says("alice", MY_CONFIRMED);
         assert_eq!(world.answer(), Answer::Mine);
         let world = World::new().says("alice", claim).says("alice", MY_CLAIM);
         assert_eq!(world.answer(), Answer::Unclear, "nobody confirmed it");
@@ -443,7 +484,7 @@ fn owner_handoff_moves_the_issue_8250() {
 fn owner_a_handoff_that_is_not_the_owners_changes_nothing_8250() {
     let to_me = "to session tm-alpha (id aaaaaaaa), 2026-12-28.";
     for (login, from) in [
-        ("gamma-login", "tm-beta (id bbbbbbbb)"),
+        ("gamma-login", "tm-beta (id cccccccc)"),
         ("beta-login", "tm-beta (id cccccccc)"),
         ("beta-login", "tm-beta"),
     ] {
@@ -452,6 +493,106 @@ fn owner_a_handoff_that_is_not_the_owners_changes_nothing_8250() {
             .says(login, &format!("Handed off by session {from} {to_me}"));
         assert_eq!(world.answer(), Answer::Owned, "{login} {from}");
     }
+}
+
+/// REGRESSION (#8250 D1): the short id is public. Any login that typed it could
+/// withdraw after a handoff, and the answer was free.
+#[test]
+fn owner_after_a_handoff_another_login_makes_it_unclear_8250() {
+    let handoff = "Handed off by session tm-beta (id bbbbbbbb) to session tm-alpha \
+                   (id aaaaaaaa), 2026-12-28.";
+    let ends = "Withdrawn by session tm-alpha (id aaaaaaaa), 2026-12-28.";
+    let onward = "Handed off by session tm-alpha (id aaaaaaaa) to session tm-gamma \
+                  (id cccccccc), 2026-12-28.";
+    let handed = || {
+        World::new()
+            .says("beta-login", BETA_CLAIM)
+            .says("beta-login", handoff)
+    };
+    for line in [ends, onward, MY_CLAIM] {
+        let world = handed().says("gamma-login", line);
+        assert_eq!(world.answer(), Answer::Unclear, "{line}");
+        let world = world.says("gamma-login", ends);
+        assert_eq!(world.answer(), Answer::Unclear, "{line}, then withdrawn");
+    }
+    assert_eq!(handed().says("beta-login", ends).answer(), Answer::Free);
+    // The same for a plain claim.
+    let gone = "Withdrawn by session tm-beta (id bbbbbbbb), 2026-12-28.";
+    let world = World::new().says("beta-login", BETA_CLAIM);
+    assert_eq!(world.says("gamma-login", gone).answer(), Answer::Unclear);
+}
+
+/// REGRESSION (#8250 B5): the word in any note replaced the holder.
+#[test]
+fn owner_only_the_fixed_phrase_confirms_a_claim_8250() {
+    let old = "Claimed by session tm-alpha (id cccccccc), 2026-12-28.";
+    for (text, want) in [
+        ("the bug is confirmed.", Answer::Unclear),
+        ("Confirmed by the owner: a fix.", Answer::Unclear),
+        ("a fix, confirmed by the owner.", Answer::Unclear),
+        ("confirmed by ", Answer::Unclear),
+        ("confirmed by the owner: a fix.", Answer::Mine),
+    ] {
+        let claim = format!("Claimed by session tm-alpha (id aaaaaaaa), 2026-12-28 — {text}");
+        let world = World::new().says("alice", old).says("alice", &claim);
+        assert_eq!(world.answer(), want, "{text}");
+    }
+}
+
+/// REGRESSION (#8250 B1): these seven shapes are on real issues. They were
+/// skipped, so the answer could be free.
+#[test]
+fn owner_an_old_claim_shape_is_unclear_8250() {
+    for claim in [
+        "Claimed, 2026-12-28: work starting now. Branch: `feat/4321-parser-rules`.",
+        "Claimed, 2026-12-27: work on the parser fix starts now.",
+        "Claimed 2026-12-27 — fix in flight (workstream `ws/tm-beta`).",
+        "Claimed, 2026-12-26: work on the fix has started.",
+        "Claimed, 2026-12-26: work has started, on one branch with [#4322](https://x.test/4322).",
+        "Claimed, 2026-12-26: work has started, on one branch with #4320.",
+        "Claimed 2026-12-26: the fix is on a branch that is not pushed. As reported: 1 passed.",
+    ] {
+        let found = World::new().says("alice", claim).check();
+        assert_eq!(found.answer, Answer::Unclear, "{claim}");
+        assert!(found.next.is_some(), "{claim}");
+    }
+    for claim in [
+        "Withdrawn, 2026-12-28.",
+        "- handed off to tm-beta",
+        "**CLAIMED**",
+    ] {
+        assert_eq!(World::new().says("alice", claim).answer(), Answer::Unclear);
+    }
+}
+
+/// The printed line, put where the text says, makes the same command go on.
+#[test]
+fn owner_a_refusal_names_the_line_that_settles_it_8250() {
+    let refused = |world: &World| -> (String, String) {
+        let error = world.transition(START).expect_err("refused").to_string();
+        let line = error.lines().find(|l| l.starts_with("Claimed by session "));
+        (line.expect("a claim line").to_string(), error)
+    };
+    // An old shape: its own comment gets the line as its new text.
+    let old = "Claimed, 2026-12-26: work on the fix has started.";
+    let world = World::new().says("alice", "hello").says("alice", old);
+    let (line, error) = refused(&world);
+    assert!(error.contains("comment 2 of #4321"), "{error}");
+    world.comments.borrow_mut()[1].1 = line;
+    world.transition(START).expect("goes on");
+    // My name without my id, and work in progress without a claim: a new comment.
+    let no_id = World::new().says("alice", "Claimed by session tm-alpha, 2026-12-28.");
+    let mut in_progress = World::new();
+    in_progress.labels = vec!["status:in-progress"];
+    for world in [no_id, in_progress] {
+        let (line, error) = refused(&world);
+        assert!(error.contains("a new comment on #4321"), "{error}");
+        let world = world.says("alice", &line);
+        world.transition(START).expect("goes on");
+    }
+    // Another session's issue: no line to take it over with.
+    let world = World::new().says("alice", BETA_CLAIM);
+    assert_eq!(world.check().next, None);
 }
 
 #[test]
@@ -743,11 +884,16 @@ fn owner_lines_parse_the_three_fixed_forms_8250() {
         id: id.map(str::to_string),
     };
     let beta = who("tm-beta", Some("bbbbbbbb"));
+    let claimed = |who: Who, confirmed: bool| Line::Claimed { who, confirmed };
     for (body, want) in [
-        (BETA_CLAIM, Line::Claimed(beta.clone())),
+        (BETA_CLAIM, claimed(beta.clone(), false)),
         (
             "\nClaimed by session tm-beta, 2026-12-28.\n\nMore text.",
-            Line::Claimed(who("tm-beta", None)),
+            claimed(who("tm-beta", None), false),
+        ),
+        (
+            MY_CONFIRMED,
+            claimed(who("tm-alpha", Some("aaaaaaaa")), true),
         ),
         (
             "Withdrawn by session tm-beta (id BBBBBBBB), 2026-12-28.",
@@ -917,54 +1063,5 @@ fn claim_of_a_held_issue_posts_no_second_claim_8250() {
     assert_eq!(world.writes.borrow()[0], "label status:in-progress");
 }
 
-/// REGRESSION (#8250): red without the second read. The other session's claim
-/// is first in the list, also when it has this session's name.
-#[test]
-fn claim_of_two_the_later_withdraws_8250() {
-    let twin = "Claimed by session tm-alpha (id bbbbbbbb), 2026-12-28.";
-    for other in [BETA_CLAIM, twin] {
-        let world = World::new();
-        world.race.replace(Some(("beta-login", other)));
-        world.transition(START).expect_err("the later claim stops");
-        let writes = world.writes.borrow();
-        assert_eq!(writes.len(), 2, "{writes:?}");
-        assert!(writes[1].starts_with("Withdrawn by session tm-alpha (id aaaaaaaa), "));
-        let mut winner = me();
-        winner.id = Some("bbbbbbbb".to_string());
-        let owner = world.check_as(&winner).owner.expect("one owner");
-        assert_eq!(owner.id.as_deref(), Some("bbbbbbbb"));
-    }
-}
-
-#[test]
-fn claim_stops_when_the_second_read_fails_8250() {
-    let mut world = World::new();
-    world.late.set(true);
-    world.overrides = vec![("/comments", output(false, ""))];
-    world.transition(START).expect_err("not confirmed");
-    let writes = world.writes.borrow();
-    assert_eq!(
-        writes.len(),
-        1,
-        "no state change, no withdrawal: {writes:?}"
-    );
-}
-
-#[test]
-fn claim_posts_nothing_for_an_edge_the_model_refuses_8250() {
-    let mut world = World::new();
-    world.labels = vec!["status:merged"];
-    world.transition(START).expect_err("no such edge");
-    assert!(world.writes.borrow().is_empty());
-}
-
-#[test]
-fn claim_step_leaves_other_targets_alone_8250() {
-    let mut world = World::new().says("beta-login", BETA_CLAIM);
-    world.labels = vec!["status:in-progress"];
-    world
-        .transition("status:coded")
-        .expect("not the claim step");
-    assert_eq!(world.writes.borrow()[0], "label status:coded");
-    assert!(world.calls.borrow().is_empty(), "no ownership read");
-}
+#[path = "claim_tests.rs"]
+mod claim_step;

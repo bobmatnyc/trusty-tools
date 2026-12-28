@@ -246,7 +246,7 @@ pub(crate) fn changelog_gate_at(
 /// branch — the exact confusion #7282 was.
 /// What: trims, and drops the empty result.
 /// Test: `open_head_is_ignored_when_blank`.
-fn head_branch(args: &PrOpenArgs) -> Option<&str> {
+pub(super) fn head_branch(args: &PrOpenArgs) -> Option<&str> {
     args.head
         .as_deref()
         .map(str::trim)
