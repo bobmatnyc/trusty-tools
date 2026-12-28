@@ -89,14 +89,54 @@ fn the_deepest_page_converts_and_the_next_level_is_refused() {
     }
 }
 
+/// A table, its row and its cell are three levels, so the text in the 341st
+/// table is at level 1,023 and in the 342nd at 1,026. There the converter
+/// loses the `b` and `p` elements; bare text in that cell still came out,
+/// from a second copy that it makes for the table around it.
+///
 /// Plain only, where the deepest table was measured: what Markdown makes of
-/// 342 nested tables is not this test's subject.
+/// 341 nested tables is not this test's subject.
 #[test]
 fn nested_tables_are_refused_past_their_own_depth() {
     let c = converter(OutputKind::Plain);
-    let page = |n| nested("<table><tr><td>", "</td></tr></table>", n);
-    assert!(convert(&c, "html", &page(342)).unwrap().contains("DEEP"));
-    assert_refused(convert(&c, "html", &page(343)), "343 tables");
+    let page = |n| {
+        nested("<table><tr><td>", "</td></tr></table>", n)
+            .replace("DEEP", "<b>BOLD</b><p>PARA</p>DEEP")
+    };
+    let text = convert(&c, "html", &page(341)).unwrap();
+    assert!(text.contains("**BOLD** PARA DEEP"), "{:.90?}", text);
+    assert_refused(convert(&c, "html", &page(342)), "342 tables");
+}
+
+/// 342 tables are far from 1,024 of anything the author counts, so the
+/// message says what a level is.
+#[test]
+fn the_refusal_says_that_each_element_is_a_level() {
+    let page = nested("<table><tr><td>", "</td></tr></table>", 400);
+    let error = convert(&converter(OutputKind::Plain), "html", &page).unwrap_err();
+    let message = error.to_string();
+    assert!(message.contains("each element is a level"), "{message}");
+}
+
+/// The converter stops 64 levels into a drawing when it writes the drawing
+/// out as an image, and reports that with the same field name. It is not the
+/// page's limit, and no text is lost.
+#[test]
+fn a_deep_drawing_in_a_shallow_page_is_not_the_page_limit() {
+    let page = format!(
+        "<p>TOP</p><p><svg viewBox=\"0 0 9 9\">{}<path d=\"M0 0h9\"/>{}</svg></p><p>END</p>",
+        "<g>".repeat(70),
+        "</g>".repeat(70)
+    );
+    for output in OUTPUTS {
+        let text = convert(&converter(output), "html", &page)
+            .unwrap_or_else(|e| panic!("{output:?}: {e}"));
+        let text = text.trim_end();
+        assert!(text.starts_with("TOP") && text.ends_with("END"), "{text}");
+        if output == OutputKind::Plain {
+            assert_eq!(text, "TOP\n\nEND");
+        }
+    }
 }
 
 #[test]
@@ -144,7 +184,8 @@ fn very_deep_pages_are_refused_and_the_next_page_converts() {
             assert_refused(convert(&c, "html", &page), open);
             let next = convert(&c, "html", "<h1>H</h1><p>b <em>c</em></p>").unwrap();
             let want = match output {
-                OutputKind::Plain => "H\n\nb c",
+                // As the worker writes this page with no deep page before it.
+                OutputKind::Plain => "  H\n  b c",
                 OutputKind::Markdown => "# H\n\nb *c*",
             };
             assert_eq!(next.trim_end(), want, "{output:?} after {open}");
@@ -178,5 +219,186 @@ fn a_mail_is_refused_for_a_deep_attachment_and_not_for_a_deep_body() {
         assert_refused(convert(&c, "eml", &mail(&page(1022), true)), "attached");
         let text = convert(&c, "eml", &mail(&page(1500), false)).unwrap();
         assert!(text.contains("DEEP"), "{output:?}: {text}");
+    }
+}
+
+/// CRC-32 as ZIP uses it.
+fn crc32(data: &[u8]) -> u32 {
+    !data.iter().fold(!0u32, |crc, byte| {
+        (0..8).fold(crc ^ u32::from(*byte), |c, _| {
+            (c >> 1) ^ (0xEDB8_8320 & (c & 1).wrapping_neg())
+        })
+    })
+}
+
+/// A ZIP of `files` (name, content), stored without compression.
+fn zip(files: &[(&str, &str)]) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    let mut directory: Vec<u8> = Vec::new();
+    for (name, content) in files {
+        let offset = u32::try_from(out.len()).unwrap();
+        let size = u32::try_from(content.len()).unwrap().to_le_bytes();
+        // Version 10, no flags, stored, 1980-01-01 00:00.
+        let mut fields: Vec<u8> = vec![10, 0, 0, 0, 0, 0, 0, 0, 0x21, 0];
+        fields.extend(crc32(content.as_bytes()).to_le_bytes());
+        fields.extend(size);
+        fields.extend(size);
+        fields.extend(u16::try_from(name.len()).unwrap().to_le_bytes());
+        fields.extend([0, 0]);
+        out.extend(b"PK\x03\x04");
+        out.extend(&fields);
+        out.extend(name.as_bytes());
+        out.extend(content.as_bytes());
+        directory.extend(b"PK\x01\x02\x0A\x00");
+        directory.extend(&fields);
+        directory.extend([0; 10]);
+        directory.extend(offset.to_le_bytes());
+        directory.extend(name.as_bytes());
+    }
+    let count = u16::try_from(files.len()).unwrap().to_le_bytes();
+    let start = u32::try_from(out.len()).unwrap();
+    out.extend(&directory);
+    out.extend(b"PK\x05\x06\x00\x00\x00\x00");
+    out.extend(count);
+    out.extend(count);
+    out.extend(u32::try_from(directory.len()).unwrap().to_le_bytes());
+    out.extend(start.to_le_bytes());
+    out.extend([0, 0]);
+    out
+}
+
+/// Base64 in lines of 76 characters.
+fn base64(data: &[u8]) -> String {
+    const CODE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for (i, group) in data.chunks(3).enumerate() {
+        if i > 0 && i % 19 == 0 {
+            out.push_str("\r\n");
+        }
+        let byte = |at: usize| u32::from(group.get(at).copied().unwrap_or(0));
+        let bits = (byte(0) << 16) | (byte(1) << 8) | byte(2);
+        for at in 0..4 {
+            if at > group.len() {
+                out.push('=');
+            } else {
+                let index = (bits >> (18 - 6 * at)) & 63;
+                out.push(char::from(CODE[index as usize]));
+            }
+        }
+    }
+    out
+}
+
+/// A mail with an EPUB of one chapter attached.
+fn mail_with_book(chapter: &str) -> String {
+    let book = zip(&[
+        ("mimetype", "application/epub+zip"),
+        (
+            "META-INF/container.xml",
+            r#"<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0"><rootfiles><rootfile full-path="p.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"#,
+        ),
+        (
+            "p.opf",
+            r#"<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="i"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="i">b</dc:identifier><dc:title>Book</dc:title><dc:language>en</dc:language></metadata><manifest><item id="c" href="c.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="c"/></spine></package>"#,
+        ),
+        ("c.xhtml", chapter),
+    ]);
+    format!(
+        "Subject: s\r\nMIME-Version: 1.0\r\n\
+         Content-Type: multipart/mixed; boundary=\"b\"\r\n\r\n\
+         --b\r\nContent-Type: text/plain\r\n\r\nPLAIN\r\n\
+         --b\r\nContent-Type: application/epub+zip; name=\"a.epub\"\r\n\
+         Content-Transfer-Encoding: base64\r\n\
+         Content-Disposition: attachment; filename=\"a.epub\"\r\n\r\n{}\r\n--b--\r\n",
+        base64(&book)
+    )
+}
+
+/// An attached EPUB goes through the converter in Markdown only.
+///
+/// Xberg keeps the plain text of a chapter with more than 1,024 open
+/// elements, but gives one with exactly 1,024 to the converter, which cuts
+/// it. Its count also stops at the first XML error, here the `br`, so a
+/// chapter behind one is not kept as plain text either.
+#[test]
+fn a_mail_is_refused_for_a_book_that_the_converter_cuts() {
+    let chapter = |top: &str, n: usize| {
+        format!(
+            "<html xmlns=\"http://www.w3.org/1999/xhtml\"><body><p>{top}</p>{}DEEP{}</body></html>",
+            "<div>".repeat(n),
+            "</div>".repeat(n)
+        )
+    };
+    let plain = converter(OutputKind::Plain);
+    let markdown = converter(OutputKind::Markdown);
+    // `html` and `body` are two of the open elements.
+    for (c, top, n) in [
+        (&plain, "TOP", 1021),
+        (&plain, "TOP", 1022),
+        (&plain, "TOP<br>", 1600),
+        (&markdown, "TOP", 1021),
+        (&markdown, "TOP", 1023),
+    ] {
+        let text = convert(c, "eml", &mail_with_book(&chapter(top, n)))
+            .unwrap_or_else(|e| panic!("{top} {n}: {e}"));
+        assert!(
+            text.contains("PLAIN") && text.contains("DEEP"),
+            "{top} {n}: {text}"
+        );
+    }
+    for (top, n) in [("TOP", 1022), ("TOP<br>", 1600)] {
+        assert_refused(
+            convert(&markdown, "eml", &mail_with_book(&chapter(top, n))),
+            &format!("{top} {n}"),
+        );
+    }
+}
+
+/// A PDF whose page has the text `TOP`, `n` `div` tags, and `DEEP`.
+fn pdf_with_tags(n: usize) -> String {
+    let tags = "<div>".repeat(25);
+    let mut stream = String::from("BT /F1 12 Tf 72 720 Td 14 TL (TOP) Tj T*\n");
+    for _ in 0..n / 25 {
+        stream += &format!("({tags}) Tj T*\n");
+    }
+    stream += &format!("({}) Tj T* (DEEP) Tj T* ET", &tags[..5 * (n % 25)]);
+    let objects = [
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] \
+         /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>"
+            .to_string(),
+        format!(
+            "<< /Length {} >>\nstream\n{stream}\nendstream",
+            stream.len()
+        ),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string(),
+    ];
+    let (mut pdf, mut table) = (String::from("%PDF-1.4\n"), String::new());
+    for (i, body) in objects.iter().enumerate() {
+        table += &format!("{:010} 00000 n \n", pdf.len());
+        pdf += &format!("{} 0 obj\n{body}\nendobj\n", i + 1);
+    }
+    let start = pdf.len();
+    pdf + "xref\n0 6\n0000000000 65535 f \n"
+        + &table
+        + &format!("trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n{start}\n%%EOF\n")
+}
+
+/// Xberg gives PDF text that looks like HTML to the converter.
+#[test]
+fn a_pdf_is_refused_when_its_html_like_text_is_cut() {
+    let plain = converter(OutputKind::Plain);
+    let text = convert(&plain, "pdf", &pdf_with_tags(1023)).unwrap();
+    assert_eq!(text.trim_end(), "TOP\n\nDEEP");
+    assert_refused(convert(&plain, "pdf", &pdf_with_tags(1024)), "plain");
+    // Markdown can take its text from elsewhere: refused or complete.
+    match convert(
+        &converter(OutputKind::Markdown),
+        "pdf",
+        &pdf_with_tags(1024),
+    ) {
+        Ok(text) => assert!(text.contains("DEEP"), "cut: {:.60?}", text),
+        refused => assert_refused(refused, "markdown"),
     }
 }
