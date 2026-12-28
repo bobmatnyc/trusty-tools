@@ -3,7 +3,7 @@
 //! Why: every write the guard makes is its audit trail or its live state; a
 //! failed write must surface as the exception the script raises, never pass
 //! as success.
-//! What: [`read_text`] (`Path.read_text()`), [`write_text`], [`unlink`],
+//! What: [`read_text`] (`Path.read_text()`), [`write_text`], [`replace_text`], [`unlink`],
 //! [`append_row`] (`_append`: `flock`, one `json.dumps(row, sort_keys=True)`
 //! line, `fsync`), [`with_dir_lock`] and [`rewrite`] (`_prune`'s locked read,
 //! truncate and write). Errors are [`PyErr`]s naming the path.
@@ -15,7 +15,7 @@
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::os::fd::AsRawFd;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use super::pyerr::PyErr;
 use crate::pyjson_load::PyValue;
@@ -43,6 +43,27 @@ pub(crate) fn read_text(path: &Path) -> Result<String, PyErr> {
 /// `path.write_text(text)` (no fsync, as the script).
 pub(crate) fn write_text(path: &Path, text: &str) -> Result<(), PyErr> {
     std::fs::write(path, text).map_err(os(path))
+}
+
+/// Why: a reader, or a crash, must never meet half a file, and a failed write
+/// must leave what was there.
+/// What: writes `<path>.tmp`, then renames it over `path`; a failure removes
+/// the temp file.
+/// Test: `begin_leaves_no_pending_when_unwritable`,
+/// `a_marked_prompt_whose_limits_cannot_be_written_is_blocked`.
+///
+/// # Errors
+/// The `OSError` of the write or the rename.
+pub(crate) fn replace_text(path: &Path, text: &str) -> Result<(), PyErr> {
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".tmp");
+    let tmp = PathBuf::from(tmp);
+    let put = write_text(&tmp, text).and_then(|()| std::fs::rename(&tmp, path).map_err(os(&tmp)));
+    if put.is_err() {
+        // The write's error is the one to report.
+        let _ = std::fs::remove_file(&tmp);
+    }
+    put
 }
 
 /// `path.unlink(missing_ok=missing_ok)`.

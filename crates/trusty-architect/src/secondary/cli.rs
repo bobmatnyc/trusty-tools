@@ -7,8 +7,8 @@
 //! follows the wrapper: with no `current.json` it allows at once (Dc6),
 //! else it runs the guard under `SECONDARY_GUARD_TIMEOUT` seconds (default
 //! 4) and turns a nonzero exit, a panic or a timeout into the SU-20 deny.
-//! Every other command follows the `.py` (its stderr is kept). The users
-//! directory is `SECONDARY_USERS_DIR`, else `<checkout>/local/users`; the
+//! `prompt` is in `super::prompt`. Every other command follows the `.py`
+//! (its stderr is kept). The users directory is `SECONDARY_USERS_DIR`, else `<checkout>/local/users`; the
 //! clock is `SECONDARY_GUARD_NOW` when set.
 //! Departures (#12286): with no users directory (no variable, no checkout)
 //! `pre-tool` denies and `begin`, `reply-check` and `sweep` exit 1, where the
@@ -24,7 +24,8 @@ use std::time::Duration;
 
 use super::audit::audit;
 use super::decide::{Decision, Guard, Role, call_text, decide};
-use super::intake::{Inbound, begin, on_prompt};
+use super::intake::{Inbound, begin};
+use super::prompt::prompt;
 use super::pyerr::PyErr;
 use super::reply::{reply_check, sweep};
 use super::time::{Stamp, parse_ts};
@@ -40,7 +41,7 @@ const PROG: &str = "secondary-guard.py";
 pub const WRAPPER_DENY: &str = "{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"secondary-guard: SU-20 guard failed or timed out, denied\"}}\n";
 /// #12286: what a missing users directory lacks, named in the pre-tool deny
 /// reason and the held-reply message so the user knows what to set.
-const NO_USERS_DIR: &str = "no users directory (set SECONDARY_USERS_DIR)";
+pub(super) const NO_USERS_DIR: &str = "no users directory (set SECONDARY_USERS_DIR)";
 
 /// What the caller supplies besides argv and stdin.
 #[derive(Debug, Clone, Default)]
@@ -203,12 +204,12 @@ fn value(a: &Args, i: usize) -> String {
 }
 
 /// `users_dir()`: `None` when neither the variable nor a checkout names one.
-fn users_dir(opts: &Options) -> Option<PathBuf> {
+pub(super) fn users_dir(opts: &Options) -> Option<PathBuf> {
     sender::users_dir(opts.env("SECONDARY_USERS_DIR"), opts.checkout.as_deref())
 }
 
 /// `_now()`.
-fn now(opts: &Options) -> Result<Stamp, PyErr> {
+pub(super) fn now(opts: &Options) -> Result<Stamp, PyErr> {
     opts.env("SECONDARY_GUARD_NOW")
         .map_or_else(|| Ok(Stamp::now_utc()), parse_ts)
 }
@@ -346,31 +347,6 @@ fn reply(d: &Path, user: &str, stdin: ReadStdin<'_>, opts: &Options) -> Outcome 
         Ok(why) if why.is_empty() => outcome(String::new(), String::new(), 0),
         Ok(why) => outcome(String::new(), format!("{}\n", why.join("; ")), 1),
         Err(e) => traceback(&e),
-    }
-}
-
-fn prompt(stdin: ReadStdin<'_>, opts: &Options) -> Outcome {
-    // #13879: unreadable stdin is no prompt text; a prompt hook never blocks.
-    let text = stdin().ok().and_then(|b| sender::prompt_of(&b));
-    let Some(d) = users_dir(opts) else {
-        return outcome(
-            String::new(),
-            no_checkout("secondary-guard prompt", "").stderr,
-            0,
-        );
-    };
-    match now(opts).and_then(|t| on_prompt(&d, text.as_deref(), t)) {
-        Ok(ctx) if ctx.is_empty() => outcome(String::new(), String::new(), 0),
-        Ok(ctx) => outcome(
-            hook_json("UserPromptSubmit", "additionalContext", &ctx),
-            String::new(),
-            0,
-        ),
-        Err(e) => outcome(
-            String::new(),
-            format!("secondary-guard prompt: {}\n", e.repr),
-            0,
-        ),
     }
 }
 
