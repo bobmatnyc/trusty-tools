@@ -126,11 +126,13 @@ pub(crate) async fn typeahead_report(
     let indexer = handle.indexer.read().await;
     let started = std::time::Instant::now();
     // #10193: the outcome, not the bare rows, so a missed vector lane shows.
-    let outcome = indexer.search_with_outcome(&query).await.map_err(|e| {
+    // One pass, as `search` does: the reply has no `index_changing` (#14411).
+    let outcome = indexer.search_once(&query, None).await.map_err(|e| {
         tracing::warn!(index_id = %id, err = %e, "typeahead search error");
         (
             StatusCode::INTERNAL_SERVER_ERROR,
-            serde_json::json!({ "error": "internal search error" }),
+            // #14338: the cause names what the caller can do.
+            serde_json::json!({ "error": "internal search error", "message": format!("{e:#}") }),
         )
     })?;
     drop(indexer);

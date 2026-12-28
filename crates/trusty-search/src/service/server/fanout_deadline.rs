@@ -231,8 +231,9 @@ pub(super) enum SkipReason {
 pub(super) enum LaneOutcome {
     /// The index answered within the deadline, with its BM25 truncation
     /// report (#12809; `None` when the durable count was unreadable) and
-    /// whether it answered without its vector lane (#10193).
-    Searched(IndexId, Vec<CodeChunk>, Option<Bm25Truncation>, bool),
+    /// whether the answer may miss files being replaced (#14411), then
+    /// whether it lacks its vector lane (#10193).
+    Searched(IndexId, Vec<CodeChunk>, Option<Bm25Truncation>, bool, bool),
     /// The index contributed nothing, for `SkipReason`.
     Skipped(IndexId, SkipReason),
     /// The index left the registry between listing and searching.
@@ -271,11 +272,13 @@ pub(super) async fn search_one_index(
         match indexer.search_with_query_vector(&query, pre).await {
             // #12809: the fan-out reports what the BM25 cap kept out.
             // #10193: and an index whose vector lane missed or failed.
-            Ok(outcome) => {
-                let vector_degraded = outcome.vector_lane_error.is_some();
-                let bm25 = indexer.bm25_truncation().await;
-                LaneOutcome::Searched(id.clone(), outcome.results, bm25, vector_degraded)
-            }
+            Ok(found) => LaneOutcome::Searched(
+                id.clone(),
+                found.results,
+                indexer.bm25_truncation().await,
+                found.dropped.index_changing,
+                found.vector_lane_error.is_some(),
+            ),
             Err(e) if e.downcast_ref::<CorpusReadUnavailable>().is_some() => {
                 tracing::warn!(index_id = %id, "global search: corpus unreadable ({e:#}) (#5917)");
                 LaneOutcome::Skipped(id.clone(), SkipReason::CorpusReadFailed)
@@ -317,6 +320,8 @@ pub(super) struct SkipTally {
     pub(super) bm25_truncated_ids: Vec<String>,
     /// #12809: chunks the BM25 cap kept out, summed over searched indexes.
     pub(super) bm25_docs_dropped: u64,
+    /// #14411: some searched index was still replacing files at the limit.
+    pub(super) index_changing: bool,
     /// #10193: sorted ids of searched indexes that answered without their
     /// vector lane (a missed lane deadline or a failed embed).
     pub(super) vector_degraded_ids: Vec<String>,
@@ -333,7 +338,8 @@ pub(super) fn split_outcomes(
     let mut tally = SkipTally::default();
     for outcome in outcomes {
         match outcome {
-            LaneOutcome::Searched(id, results, bm25, vector_degraded) => {
+            LaneOutcome::Searched(id, results, bm25, changing, vector_degraded) => {
+                tally.index_changing |= changing;
                 if let Some(b) = bm25.filter(|b| b.truncated) {
                     tally.bm25_truncated_ids.push(id.0.clone());
                     tally.bm25_docs_dropped += b.docs_dropped;

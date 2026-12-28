@@ -30,7 +30,7 @@ const done = { turn_id: "turn1", state: mode === "open" ? "open" : "done", text:
 const saved = { ...THREAD, turns: [done] };
 const url = "/api/assistants/uat/threads/" + THREAD.id, otherUrl = "/api/assistants/uat/threads/" + OTHER.id;
 let data = JSON.stringify([["selected", { aid: "uat", tid: THREAD.id }], ["assistants", [{ id: "uat", name: "Keeper" }]],
-  [url, saved], ["/api/threads", { threads: [THREAD, OTHER] }]]);
+  [url, saved], ["/api/threads?assistant=" + THREAD.assistant, { threads: [THREAD, OTHER] }]]);
 global.sessionStorage = { getItem: () => data, setItem: (_, value) => { data = value; } };
 let afterPaint = null, releaseOther = null;
 global.requestAnimationFrame = (fn) => { afterPaint = fn; };
@@ -77,7 +77,7 @@ global.fetch = async (path, opts) => {
     releaseFresh(); await tick();
     if (!posts()) { submit(); await tick(); }
     const es = sources[sources.length - 1];
-    fire(es, "chunk", { text: "Fresh reply" }); fire(es, "done", {}); await tick(); await tick();
+    await fire(es, "chunk", { text: "Fresh reply" }); await fire(es, "done", {}); await tick(); await tick();
     Object.assign(out.early, { text: byId.events.textContent, stored: stored().turns.map((t) => t.reply) });
     console.log(JSON.stringify(out)); return;
   }

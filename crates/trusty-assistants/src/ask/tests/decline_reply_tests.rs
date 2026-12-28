@@ -17,7 +17,7 @@ use crate::handoff::Target;
 use crate::handoff::approvals::{Approvals, Proposal, propose};
 
 /// Propose an Architect handoff under `key`; it needs no project dir.
-async fn proposed(home: &AssistantHome, key: &str) {
+pub(super) async fn proposed(home: &AssistantHome, key: &str) {
     propose(
         home,
         None,
@@ -30,7 +30,7 @@ async fn proposed(home: &AssistantHome, key: &str) {
 }
 
 /// The proposal `key` as a freshly opened store reads it.
-async fn stored(home: &AssistantHome, key: &str) -> Proposal {
+pub(super) async fn stored(home: &AssistantHome, key: &str) -> Proposal {
     Approvals::open(&Approvals::path_for(home))
         .await
         .expect("approvals")
@@ -40,7 +40,7 @@ async fn stored(home: &AssistantHome, key: &str) -> Proposal {
 }
 
 /// Ask `question` from `origin` with `llm`.
-async fn ask_from(
+pub(super) async fn ask_from(
     home: &AssistantHome,
     tmp: &tempfile::TempDir,
     llm: Arc<Scripted>,

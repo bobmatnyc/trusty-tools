@@ -589,15 +589,20 @@ fn a_pane_listing_run_is_classified() {
 /// each `${` rescanned to its end, so the integration test at depth 100000
 /// ran for about nine minutes. At this depth the rescan takes about a minute
 /// in a debug build and the linear read well under a second.
+///
+/// #14108: ` =pm:` is a word that starts with `=`, so the command may have
+/// another plain form. The reader of plain forms stops at 64 levels, and what
+/// it cannot read is refused; `-t=pm:` names the same target without that word.
 #[test]
 fn a_deeply_nested_expansion_is_read_in_linear_time() {
     let depth = 50_000;
     let nested = format!("{}T{}", "${a".repeat(depth), "}".repeat(depth));
-    let closed = format!("echo {nested}; tmux kill-session -t =pm:");
-    let unclosed = format!("echo {}; tmux kill-session -t =pm:", "${a".repeat(depth));
+    let closed = format!("echo {nested}; tmux kill-session -t=pm:");
+    let too_deep = format!("echo {nested}; tmux kill-session -t =pm:");
+    let unclosed = format!("echo {}; tmux kill-session -t=pm:", "${a".repeat(depth));
     let started = std::time::Instant::now();
     assert_eq!(
-        misjudged(&fake(), &[&unclosed], &[&closed]),
+        misjudged(&fake(), &[&unclosed, &too_deep], &[&closed]),
         Vec::<String>::new()
     );
     let elapsed = started.elapsed();

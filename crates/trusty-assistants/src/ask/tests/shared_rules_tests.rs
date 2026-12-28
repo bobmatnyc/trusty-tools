@@ -29,6 +29,19 @@ const LOCAL_HEADING: &str = "## Local assistant instructions";
 /// The file's first line; the number is the version of the rules.
 const VERSION_LINE: &str = r"\A## Shared instruction following \(version [1-9][0-9]*\)\n";
 
+/// The rule about open decisions (#14091, #14097), with its line wraps as spaces.
+const OPEN_DECISION_RULE: &str = "A decision that nobody has answered stays open. In a reply, a \
+     draft or a tool input, never state, imply or promise an approval, sign-off or decision that \
+     the evidence does not show. When the request depends on an open decision, still write the \
+     draft you were asked for, name the decision and, if known, who must give it, and ask for it \
+     once, in one request. State an approval only with its source, and only for the action, \
+     recipient and terms it covers. If it was given, state it plainly and do not ask for it \
+     again; a confirmation that a tool requires is separate and still needed. Offer a choice \
+     that belongs to the owner; do not make it. Do not turn an internal deadline or plan into a \
+     promise to someone else unless the owner says so. A hold, an availability or a request for \
+     options is not a booking or a purchase, and gives no permission to make one; say what is \
+     held and, if the source says so, until when.";
+
 /// A local limit stricter than the shared rules.
 const LOCAL_LIMIT: &str = "Local rule: ask before sending.";
 
@@ -229,6 +242,29 @@ async fn the_rules_change_no_tool_set() {
         assert!(system.starts_with(&rules), "{origin:?} {kind}: {system}");
         assert_eq!(offered, tool_names(&without), "{origin:?} {kind}");
         assert_eq!(offered, sorted(&expected), "{origin:?} {kind}");
+    }
+}
+
+/// #14091, #14097: a plain ask, an owner thread, an event thread and a check
+/// turn each receive the open-decision rule once, with the pinned tool set of
+/// that turn. This proves delivery of the text, not what a real model writes.
+#[tokio::test]
+async fn every_path_gets_the_open_decision_rule_once_and_no_other_tool() {
+    let full: Vec<&str> = [UNGRANTED, GRANTED_EXTRA, MEMORY_WRITE_TOOLS].concat();
+    for (origin, thread, expected) in [
+        (AskOrigin::Cli, None, full.clone()),
+        (AskOrigin::Cli, Some(Origin::Owner), full),
+        (AskOrigin::Event, Some(Origin::Event), READS.to_vec()),
+        (AskOrigin::Check, Some(Origin::Event), Vec::new()),
+    ] {
+        let case = format!("{origin:?} {thread:?}");
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let home = instance(&tmp);
+        grant_all(&home);
+        let (system, offered) = received(&tmp, &home, Some(origin), thread, AskKind::Ask).await;
+        let count = unwrapped(&system).matches(OPEN_DECISION_RULE).count();
+        assert_eq!(count, 1, "{case}: {system}");
+        assert_eq!(offered, sorted(&expected), "{case}");
     }
 }
 

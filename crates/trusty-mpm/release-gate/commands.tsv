@@ -167,6 +167,8 @@ il config remove	SAFE	$H	il config remove gate-s --dir $H	-	0	removed: gate-s	af
 il config diff	SAFE	$H	il config diff --dir $H	-	0	preset: built in	reads only; compares with the preset (#11002)
 il config update	SAFE	$H	il config update --dir $H	-	0	unchanged: schema_version	the file is current after remove (#11002)
 il config reset	SAFE	$H	il config reset --force --dir $H	-	0	reset:	restores the preset in $H/local/il-schedule.json
+rules approval-text	SAFE	$H	rules approval-text --project gate --candidate HEAD	-	2	ERROR: 	pinned 2: $H is no repository with a pin; read-only
+rules check	SAFE	$H	rules check --project gate --policy $H/none --candidate HEAD	-	2	policy folder	pinned 2: this HOME has no policy folder; writes nothing
 paths show	SAFE	$H	paths show	-	0	projects_root	prints the resolved paths; writes nothing (#11821)
 paths set	SKIP	-	-	-	-	-	owner-only: refused inside a Claude Code session and while tm sessions are live (#11821)
 env set	SKIP	-	-	-	-	-	value comes from the login Keychain; needs the Architect binding and a pm-guard grant
@@ -235,6 +237,7 @@ issue injection-report	SAFE	$H	issue injection-report --since 1d	-	0	Not covered
 pr open	SKIP	-	-	-	-	-	opens a pull request
 pr merge	SKIP	-	-	-	-	-	squash-merges a PR
 pr queue-check	NETWORK	$H	pr queue-check N --repo O/R	-	0	-	excluded (rule 4: only content update runs). 3 calls with an explicit PR (pr view, branch, required_status_checks); without PR: 1 list + 3 per open PR
+pr batch-build	SKIP	-	-	-	-	-	creates a branch from a live batch selection
 pr cleanup	SKIP	-	-	-	-	-	deletes branches and worktrees
 pr watch add	NETWORK	$H	pr watch add N --repo O/R --owner S	-	0	-	#11673: pr view plus the two required-check reads, then a local table write
 pr watch ls	NETWORK	$H	pr watch ls	-	0	tm pr watch	#11673: reads only the local table, but loads tm pr's gh identity first; not verified in the sandbox lane
@@ -275,6 +278,7 @@ config keys unset	SKIP	-	-	-	-	-	may touch the OS keyring
 wait --for check	NETWORK	$H	wait --for check --pr N --repo O/R --timeout 20	-	0	-	excluded (rule 4: only content update runs). gh pr checks per poll; 1 to 3 calls; exit 75 means pending
 session <verb>	SANDBOX	$H	session list	-	0	-	HIDDEN top-level alias of `sessions`, prints a deprecation notice once; one parity smoke
 internal-spawn-disclaimed	SKIP	-	-	-	-	-	HIDDEN: posix_spawn of argv[0] with TCC disclaimed, runs any program
+__run-finished	SAFE	$H	__run-finished 1	-	0	-	HIDDEN (#13833): any status but 0, 3, 5 and 6 writes nothing; those four write the record named by TM_MANAGED_SESSION_ID
 sessions managed-stop	SANDBOX	$H	sessions managed-stop nosuch	-	1	managed session nosuch not found	HIDDEN deprecated alias of stop; negative case
 sessions runtime-stop	SANDBOX	$H	sessions runtime-stop nosuch	-	1	managed session nosuch not found	HIDDEN deprecated alias of stop
 sessions managed-resume	SANDBOX	$H	sessions managed-resume nosuch	-	1	managed session nosuch not found	HIDDEN deprecated alias of resume

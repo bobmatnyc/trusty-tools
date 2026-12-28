@@ -769,6 +769,67 @@ async fn a_single_file_is_sent_as_file_put() {
     assert!(err.contains("unknown index"), "{err}");
 }
 
+/// Why: #14185 — `add` on a directory printed each refusal and exited 0.
+/// What: one of two files is refused, and the command fails after sending
+/// both; with nothing refused it succeeds.
+/// Test: this test.
+#[tokio::test]
+#[serial_test::parallel]
+async fn add_on_a_directory_fails_when_a_file_is_refused_14185() {
+    let dir = tempfile::Builder::new()
+        .prefix("ts-14185-add-")
+        .tempdir()
+        .expect("scratch dir");
+    std::fs::write(dir.path().join("a.rs"), "fn a() {}").expect("a.rs");
+    std::fs::write(dir.path().join("b.rs"), "fn b() {}").expect("b.rs");
+    let sent = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let seen = std::sync::Arc::clone(&sent);
+    let refusing = mock_daemon(move |_, params| {
+        seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        match params["body"]["content"].as_str() {
+            Some("fn a() {}") => Err(RpcError::new(CODE_CONFLICT, "index_loading")),
+            _ => Ok(json!({ "indexed": true })),
+        }
+    })
+    .await;
+    let err = super::file_ops::add_path_on(&refusing.client, "idx", dir.path())
+        .await
+        .expect_err("a refused file fails the command")
+        .to_string();
+    assert!(err.contains("1 of 2 files were not indexed"), "{err}");
+    assert_eq!(sent.load(std::sync::atomic::Ordering::SeqCst), 2);
+
+    let accepting = mock_daemon(|_, _| Ok(json!({ "indexed": true }))).await;
+    super::file_ops::add_path_on(&accepting.client, "idx", dir.path())
+        .await
+        .expect("nothing refused");
+}
+
+/// Why: #14185 — the daemon refuses a file the index config excludes, which is
+/// that config at work and not a failed command.
+/// Test: this test.
+#[tokio::test]
+#[serial_test::parallel]
+async fn add_on_a_directory_skips_an_excluded_file_14185() {
+    let dir = tempfile::Builder::new()
+        .prefix("ts-14185-excluded-")
+        .tempdir()
+        .expect("scratch dir");
+    std::fs::write(dir.path().join("a.rs"), "fn a() {}").expect("a.rs");
+    std::fs::write(dir.path().join("b.rs"), "fn b() {}").expect("b.rs");
+    let excluding = mock_daemon(|_, params| match params["body"]["content"].as_str() {
+        Some("fn a() {}") => Err(RpcError::new(
+            CODE_CONFLICT,
+            "index_file_excluded: the index's walker excludes this path",
+        )),
+        _ => Ok(json!({ "indexed": true })),
+    })
+    .await;
+    super::file_ops::add_path_on(&excluding.client, "idx", dir.path())
+        .await
+        .expect("an excluded file is skipped");
+}
+
 /// #12936: a YAML `extra_extensions` list reaches `search.index.create`, and
 /// an index config without one sends no such field.
 #[tokio::test]

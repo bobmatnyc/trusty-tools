@@ -78,6 +78,7 @@ impl VectorStore for UsearchStore {
         // The in-memory graph now differs from the on-disk snapshot (issue
         // #2164) — the idle-demote sweep must skip this store until the next
         // `save()` flushes it.
+        self.compact.note_growth(); // #14095
         self.mark_dirty();
         Ok(())
     }
@@ -97,15 +98,16 @@ impl VectorStore for UsearchStore {
         // #12108: lap each sub-step so a cold query says where its time went.
         let mut split = VectorSplit::default();
         let started = Instant::now();
-        // #10193: a usearch slot, taken before any lock and held to the end of
+        // #10193, #14095: a usearch slot, taken before any lock and held to the end of
         // the traversal even when the caller gives up.
-        let slot = Arc::clone(&self.search_slots).acquire_owned().await?;
+        let slot = self.slots.query().await?;
         // #10303: read before the graph lock (lock order).
         let tombstoned = self.has_tombstones().await;
         // #10193: owned guards, so the traversal can run on the blocking pool.
         let index = Arc::clone(&self.index).read_owned().await;
         // #8232: checked under the read lock the close's reset waits on.
         self.refuse_if_closed("search")?;
+        self.refuse_if_graph_lost(&index).await?; // #14338
         split.on_view = self.is_view.load(Ordering::Acquire);
         // #10303: a tombstoned key is unmapped; keep it from taking a slot.
         let live_keys = if tombstoned {
@@ -206,13 +208,14 @@ impl VectorStore for UsearchStore {
         // #12108: the same split as `search`; the key map is read once, so
         // its lock wait counts as graph lock wait.
         let started = Instant::now();
-        // #10193: the same slot rule as `search`; both share the one limit.
-        let slot = Arc::clone(&self.search_slots).acquire_owned().await?;
+        // #10193, #14095: the same slot rule as `search`; both share the one limit.
+        let slot = self.slots.query().await?;
         // #10193: owned guards and owned filter data, so the traversal and the
         // key mapping run on the blocking pool; see `search` for what happens
         // to the guards when the caller gives up.
         let index = Arc::clone(&self.index).read_owned().await;
         self.refuse_if_closed("search")?;
+        self.refuse_if_graph_lost(&index).await?; // #14338
         let key_to_id = Arc::clone(&self.key_to_id).read_owned().await;
         let on_view = self.is_view.load(Ordering::Acquire);
         let lock_wait = started.elapsed();
@@ -333,6 +336,12 @@ impl VectorStore for UsearchStore {
 
     async fn save_to(&self, path: &Path) -> Result<()> {
         self.save(path).await
+    }
+
+    // #14269: a refused save must not vouch for the vectors.
+    async fn save_to_checked(&self, path: &Path) -> Result<bool> {
+        self.save_with_publisher(path, super::snapshot_publish::publish_snapshot)
+            .await
     }
 
     /// Rewrite the in-memory `id_to_key` / `key_to_id` maps under one write-lock
@@ -496,6 +505,8 @@ impl VectorStore for UsearchStore {
         // Promote view → mutable on first write. No-op when already mutable.
         // Done before any other work so we never half-commit against a view.
         self.ensure_mutable().await?;
+        // #14095: usearch cannot change a live graph's connectivity.
+        self.widen_open_build().await;
         // Phase 1: validate dims up front so we don't half-commit on a bad batch.
         for (_, v) in &items {
             if v.len() != self.dim {
@@ -564,9 +575,7 @@ impl VectorStore for UsearchStore {
             if new_cap > max_elem {
                 new_cap = max_elem;
             }
-            // #10193: keep the slot count.
-            super::hnsw_tuning::reserve_with_slots(&index, new_cap)
-                .map_err(|e| anyhow!("usearch reserve grow failed: {e}"))?;
+            super::search_slots::reserve(&index, new_cap)?;
         }
         for &key in &existing {
             index
@@ -602,6 +611,7 @@ impl VectorStore for UsearchStore {
         // `save()` flush (issue #2164). Set while still holding the write
         // lock so a racing `try_demote_to_view` re-check under the same lock
         // always observes it.
+        self.compact.note_growth(); // #14095
         self.mark_dirty();
         // Drop the HNSW write lock before touching the id maps so we don't
         // hold two write locks at once.

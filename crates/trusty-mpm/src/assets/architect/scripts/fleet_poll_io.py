@@ -8,6 +8,7 @@ functions use from the poller (settings, sibling functions) is read through `P`,
 bind(), so rebinding `fleet-poll.tmux` or `fleet-poll.LOG` still steers them, as before the split.
 Test: tests/test_fleet_poll.py, tests/test_fleet_poll_workspace_servers.py (through fleet-poll.py)
 """
+import errno
 import fcntl
 import json
 import os
@@ -67,7 +68,8 @@ def log(msg, dry_run=False):
 def tmux(*args, server=None):
     # #8928: `server` names a workspace's private server (`tmux -L <server>`).
     where = ["-L", server] if server else (["-S", P.SOCKET] if P.SOCKET else [])
-    cmd = ["tmux", *where, *args]
+    # #14005: -u, or tmux prints `_` for every tab when the locale is not UTF-8.
+    cmd = ["tmux", "-u", *where, *args]
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
     except (OSError, subprocess.TimeoutExpired) as e:
@@ -83,8 +85,12 @@ def socket_dir():
     return os.path.join(base, f"tmux-{os.getuid()}")
 
 
-def workspace_servers(directory=None):
-    """#8928: live workspace servers (`tm-ws-*` sockets that answer), sorted."""
+GONE_ERRNOS = (errno.ECONNREFUSED, errno.ENOENT, errno.ENOTSOCK)   # #13273: no server behind the name; any other error is an unread server
+
+
+def workspace_servers(directory=None, unread=None):
+    """#8928: live workspace servers (`tm-ws-*` sockets that answer), sorted.
+    #13273: `unread`, when a list, gets each name whose connect failed for a reason other than GONE_ERRNOS."""
     directory = directory or P.socket_dir()
     try:
         names = os.listdir(directory)
@@ -97,8 +103,9 @@ def workspace_servers(directory=None):
         try:
             s.connect(os.path.join(directory, name))
             live.append(name)
-        except OSError:
-            pass  # not a socket, or a server that exited
+        except OSError as e:   # GONE_ERRNOS: not a socket, or a server that exited
+            if unread is not None and e.errno not in GONE_ERRNOS:
+                unread.append(name)
         finally:
             s.close()
     return live
@@ -124,9 +131,12 @@ def is_architect_pane(p):
 
 
 def _rows(out, server):
+    """The panes of one server's answer. #14005: a row without a tab is an answer that could not be read, never an empty server."""
     panes = []
     for line in out.splitlines():
         parts = line.split("\t")
+        if len(parts) == 1:
+            raise P.TmuxError(f"list-panes: a row without a tab: {line[:80]!r}")
         if len(parts) == 4:
             pane = dict(zip(("session", "pane", "cmd", "active"), parts))
             if server:

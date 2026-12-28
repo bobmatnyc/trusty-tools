@@ -4,14 +4,17 @@ import CryptoKit
 
 final class NativeSession: Sendable {
     let base: URL
-    let transport: URLSession
+    let transport: SessionTransport
     let signer: P256.Signing.PrivateKey
     let challenge: String
+    /// The sign-in window that every request signature checks (#13125).
+    let authority: SignInAuthority
     private let process: Process
     private let input: FileHandle
 
     init(port: Int, signer: P256.Signing.PrivateKey, challenge: String, process: Process, input: FileHandle,
-         configuration: URLSessionConfiguration = .ephemeral) {
+         configuration: URLSessionConfiguration = .ephemeral, authority: SignInAuthority = SignInAuthority()) {
+        self.authority = authority
         self.base = URL(string: "http://127.0.0.1:\(port)/api")!
         self.signer = signer
         self.challenge = challenge
@@ -20,16 +23,17 @@ final class NativeSession: Sendable {
         configuration.httpShouldSetCookies = false
         configuration.urlCredentialStorage = nil
         configuration.connectionProxyDictionary = [:]
-        self.transport = URLSession(configuration: configuration, delegate: NoRedirect(), delegateQueue: nil)
+        self.transport = SessionTransport(configuration: configuration)
     }
 
     func close() {
+        authority.end()
         transport.invalidateAndCancel()
         try? input.close()
         if process.isRunning { process.terminate() }
     }
 
-    static func open(context: LAContext) throws -> NativeSession {
+    static func open(context: LAContext, authority: SignInAuthority) throws -> NativeSession {
         guard let resources = Bundle.main.resourceURL else { throw ChatError("Missing app resources.") }
         let folder = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
                                                 appropriateFor: nil, create: false)
@@ -62,7 +66,7 @@ final class NativeSession: Sendable {
             try toGateway.fileHandleForWriting.write(contentsOf: data)
             guard let port = Int(try line()), (1...65535).contains(port) else { throw ChatError("Invalid session port.") }
             return NativeSession(port: port, signer: signer, challenge: challenge,
-                                 process: process, input: toGateway.fileHandleForWriting)
+                                 process: process, input: toGateway.fileHandleForWriting, authority: authority)
         } catch {
             try? toGateway.fileHandleForWriting.close()
             if process.isRunning { process.terminate() }
@@ -77,7 +81,50 @@ final class SessionGate {
     var busy = false
     var error: String?
     private var context: LAContext?
-    private var session: NativeSession?
+    private(set) var session: NativeSession?
+    /// #13703: unsent words and files outlive a lock. Memory only.
+    private(set) var draftBox = DraftBox()
+    /// The enrolled public key that `draftBox` and the conversation cache belong to.
+    private var draftOwner: String?
+    private let clock: SignInClock
+    private let record: SignInRecord
+
+    init(clock: SignInClock = .live, record: SignInRecord? = nil) {
+        self.clock = clock
+        self.record = record ?? SignInRecord(clock: clock)
+    }
+
+    /// Why: a lock drops the store, but the same enrollment must find its unsent words again (#13703).
+    /// What: starts a store on the held drafts. Another enrollment, or an unknown one, gets an empty box.
+    /// The gate locks when the session's sign-in window ends (#13125).
+    /// Test: `testLockKeepsUnsentWordsAndFilesForTheSameEnrollmentOnly`, `testMacSessionGateLocksAtCap`.
+    func start(_ session: NativeSession, owner: String?) {
+        if owner == nil || draftOwner != owner {
+            draftBox = DraftBox()
+            draftOwner = owner
+        }
+        self.session = session
+        let authority = session.authority
+        authority.onExpiry { [weak self] reason in
+            Task { @MainActor [weak self] in self?.expire(reason, from: authority) }
+        }
+        store = ChatStore(api: ChatAPI(session: session), cache: owner.map { ConversationCache(identity: $0) }, draftBox: draftBox)
+    }
+
+    /// A timer calls it from the start on, so an idle window also locks; every signature checks on its own.
+    /// While locked, it deletes saved conversations whose sign-in is too old.
+    /// Test: `testMacDeletesSavedConversationsWhileLocked`.
+    func checkExpiry() {
+        guard let authority = session?.authority else { return record.discardIfStale() }
+        if let reason = authority.check() { expire(reason, from: authority) }
+    }
+
+    private func expire(_ reason: SignInExpiry, from authority: SignInAuthority) {
+        guard session?.authority === authority else { return }
+        if reason.endsSaved { record.discard() }
+        lock()
+        error = reason.message
+    }
 
     func unlock() async {
         guard !busy, store == nil else { return }
@@ -100,13 +147,14 @@ final class SessionGate {
                 throw ChatError("Authentication did not unlock this session.")
             }
             guard context === auth else { return }
-            let session = try NativeSession.open(context: auth)
+            // #13125: the twelve-hour cap counts from this sign-in.
+            record.signedIn()
+            let session = try NativeSession.open(context: auth, authority: SignInAuthority(clock: clock))
             guard context === auth else { session.close(); return }
-            self.session = session
             let enrollment = Bundle.main.url(forResource: "enrollment", withExtension: "json")
                 .flatMap { try? Data(contentsOf: $0) }
                 .flatMap { try? JSONDecoder().decode([String: String].self, from: $0) }
-            store = ChatStore(api: ChatAPI(session: session), cache: enrollment?["publicKey"].map { ConversationCache(identity: $0) })
+            start(session, owner: enrollment?["publicKey"])
         } catch {
             if context === auth { self.error = error.localizedDescription }
         }
@@ -117,6 +165,7 @@ final class SessionGate {
         context = nil
         session?.close()
         session = nil
+        store?.close()
         store = nil
         busy = false
         error = nil
@@ -131,11 +180,13 @@ struct SessionView: View {
     private var relaunchBlocker: String? {
         if editingCanvas { return "Close the canvas editor before relaunching." }
         if gate.busy { return "Finish unlocking before relaunching." }
-        if let store = gate.store {
-            if store.creating || !store.busy.isEmpty { return "Wait for active requests to finish before relaunching." }
-            if store.drafts.values.contains(where: { !$0.isEmpty }) || store.attachments.values.contains(where: { !$0.isEmpty }) {
-                return "Send or clear your drafts before relaunching."
-            }
+        if let store = gate.store, store.creating || !store.busy.isEmpty {
+            return "Wait for active requests to finish before relaunching."
+        }
+        // #13703: drafts held behind a lock are also lost by a relaunch.
+        if gate.draftBox.importing || gate.draftBox.drafts.values.contains(where: { !$0.isEmpty })
+            || gate.draftBox.attachments.values.contains(where: { !$0.isEmpty }) {
+            return "Send or clear your drafts before relaunching."
         }
         return nil
     }
@@ -180,6 +231,7 @@ struct SessionView: View {
         .task {
             while !Task.isCancelled {
                 update.check()
+                gate.checkExpiry()
                 do { try await Task.sleep(for: .seconds(3)) } catch { return }
             }
         }

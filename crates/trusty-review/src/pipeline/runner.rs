@@ -69,7 +69,7 @@ use crate::{
     },
     store::DedupStore,
 };
-use truncation::is_truncated;
+pub(super) use truncation::is_truncated; // #14133: shared with the map stage
 #[cfg(test)]
 use truncation::{
     DEFAULT_TRUNCATION_TOKEN_RATIO, TRUNCATION_TOKEN_RATIO_ENV, truncation_token_ratio,

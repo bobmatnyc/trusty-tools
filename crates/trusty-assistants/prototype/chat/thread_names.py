@@ -41,25 +41,30 @@ _LINE_RE = re.compile(r"^\s*(?:(?:[-+]\s+|>\s*))*" + _MARKS + r"thread-name" + _
 _LEAD = " \t->+*_`"  # characters a name line may open with
 
 
-def ask_text(question: str) -> str:
-    """The question the console gets: the owner's text, the request-format note, then the naming request.
+def ask_text(question: str, shortcuts: bool = True, forms: bool = True) -> str:
+    """The question the console gets: the owner's text, the shortcut and request-format notes, then the naming request.
 
     Why: every chat ask goes through here, so one place fixes the order; the
     naming request stays last because the name line ends the reply, after any
     ``ta-request`` fence (#12453 Part F).
-    What: ``question + owner_requests.FORMAT_NOTE + NAME_REQUEST``; nothing of
-    either addition is stored or shown (``strip_request``).
+    What: ``question + SHORTCUT_NOTE + FORMAT_NOTE + NAME_REQUEST``; nothing of
+    any addition is stored or shown (``strip_request``). #14459: a digest
+    (``shortcuts`` false) and a slash command, which the engine answers without
+    a model, carry no shortcut note; a shortcut's result (``forms`` false) carries neither note. #12850: the ask
+    engine takes them off by exact text (``owner_question`` in
+    ``src/ask/owner_turns.rs``); change the wording or the order there too.
     Test: ``test_request_note.NoteSendTests``.
     """
-    return question + owner_requests.FORMAT_NOTE + NAME_REQUEST  # #12453: the request note rides on every ask
+    note = owner_requests.SHORTCUT_NOTE if shortcuts and not question.lstrip().startswith("/") else ""
+    return question + note + (owner_requests.FORMAT_NOTE if forms else "") + NAME_REQUEST  # #12453, #14459
 
 
 def strip_request(question: str) -> str:
     """The owner's text of a logged question, without the naming request or the request note."""
     if question.endswith(NAME_REQUEST):
         question = question[: -len(NAME_REQUEST)]
-    note = owner_requests.FORMAT_NOTE  # #12453: a question logged before Part F carries no note
-    return question[: -len(note)] if question.endswith(note) else question
+    # #12453, #14459: a question logged before a note existed carries none
+    return question.removesuffix(owner_requests.FORMAT_NOTE).removesuffix(owner_requests.SHORTCUT_NOTE)
 
 
 def clean_name(raw: str) -> Optional[str]:

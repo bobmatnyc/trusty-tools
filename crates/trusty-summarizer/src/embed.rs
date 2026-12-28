@@ -14,9 +14,15 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, OnceLock};
+#[cfg(feature = "embed")]
+use std::sync::OnceLock;
+use std::sync::{Arc, Mutex};
+#[cfg(feature = "embed")]
 use std::time::Instant;
 
+// #13964: the fastembed half of this module is behind the `embed` feature;
+// the `Embedder` trait, the classifier over it and the vector helpers are not.
+#[cfg(feature = "embed")]
 use fastembed::{EmbeddingModel, TextEmbedding, TextInitOptions};
 
 use crate::backend::{ClassifierBackend, ClassifyResponse, Usage};
@@ -51,6 +57,7 @@ pub struct ModelSpec {
     pub cache_dir: PathBuf,
 }
 
+#[cfg(feature = "embed")]
 impl ModelSpec {
     /// Reads `model` and `cache_dir` from `options`, ignoring other keys.
     /// Default model [`DEFAULT_MODEL`]; default cache `$FASTEMBED_CACHE_DIR`,
@@ -79,6 +86,7 @@ impl ModelSpec {
     }
 }
 
+#[cfg(feature = "embed")]
 fn default_cache_dir() -> Result<PathBuf> {
     if let Some(d) = std::env::var_os("FASTEMBED_CACHE_DIR") {
         return Ok(PathBuf::from(d));
@@ -88,6 +96,7 @@ fn default_cache_dir() -> Result<PathBuf> {
         .ok_or_else(|| Error::Config("no model cache directory: set cache_dir or HOME".into()))
 }
 
+#[cfg(feature = "embed")]
 fn parse_model(name: &str) -> std::result::Result<EmbeddingModel, String> {
     match name {
         "all-MiniLM-L6-v2" => Ok(EmbeddingModel::AllMiniLML6V2),
@@ -108,11 +117,13 @@ fn parse_model(name: &str) -> std::result::Result<EmbeddingModel, String> {
 /// `TextEmbedding::embed` needs `&mut`, so calls serialize on a mutex.
 /// Test: live check in the README (loads a real model); the shared-instance
 /// rule is `shared_embedder_is_one_per_spec`.
+#[cfg(feature = "embed")]
 pub struct LocalEmbedder {
     spec: ModelSpec,
     model: OnceLock<std::result::Result<Mutex<TextEmbedding>, String>>,
 }
 
+#[cfg(feature = "embed")]
 impl std::fmt::Debug for LocalEmbedder {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("LocalEmbedder")
@@ -122,6 +133,7 @@ impl std::fmt::Debug for LocalEmbedder {
     }
 }
 
+#[cfg(feature = "embed")]
 impl LocalEmbedder {
     /// The process-wide embedder for `spec`; never loads the model itself.
     pub fn shared(spec: ModelSpec) -> Arc<LocalEmbedder> {
@@ -163,6 +175,7 @@ impl LocalEmbedder {
     }
 }
 
+#[cfg(feature = "embed")]
 impl Embedder for LocalEmbedder {
     fn name(&self) -> &str {
         &self.spec.name
@@ -297,6 +310,7 @@ impl EmbeddingClassifier {
 
     /// Builds from `[backends.<name>]`: `model`, `cache_dir` (see
     /// [`ModelSpec::from_options`]), `chunk_chars` and `max_chunks`.
+    #[cfg(feature = "embed")]
     pub fn from_options(name: &str, options: &toml::Table) -> Result<Self> {
         let context = format!("backends.{name}");
         let spec = ModelSpec::from_options(&context, options)?;

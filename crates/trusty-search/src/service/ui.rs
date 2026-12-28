@@ -279,8 +279,9 @@ pub(crate) async fn search_for_context(
     };
     let indexer = handle.indexer.read().await;
     // #10193: the outcome, so a missed vector lane reaches the context.
+    // One pass, as `search` does: the context has no `index_changing` (#14411).
     let outcome = indexer
-        .search_with_outcome(&q)
+        .search_once(&q, None)
         .await
         .map_err(|e| e.to_string())?;
     let results = outcome.results;

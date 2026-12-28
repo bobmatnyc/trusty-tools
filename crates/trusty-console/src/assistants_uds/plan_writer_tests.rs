@@ -25,8 +25,8 @@ use crate::tailnet_peer::{
     AdmittedBy, PeerIdentity, PeerResolver, TailnetPeerGate, WhoisError, serve_tailnet,
 };
 
-const OWNER: &str = "owner@example.com";
-const OTHER: &str = "other@example.com";
+pub(super) const OWNER: &str = "owner@example.com";
+pub(super) const OTHER: &str = "other@example.com";
 const HOST_IP: IpAddr = IpAddr::V4(Ipv4Addr::new(100, 64, 0, 1));
 const PLANS: &str = "/api/console/assistants/izzie/plans";
 const PLAN_ID: &str = "a1b2c3d4e5f6";
@@ -43,6 +43,7 @@ fn fake_ta() -> &'static Path {
              d=\"$TA_ASSISTANTS_DIR/.fake-ta\"\n\
              n=$(ls \"$d/calls\" | wc -l | tr -d ' ')\n\
              printf '%s\\0' \"$@\" > \"$d/calls/$n\"\n\
+             if [ -f \"$d/respond.sh\" ]; then . \"$d/respond.sh\"; exit; fi\n\
              case \"$2\" in\n list) printf '%s' \"$(cat \"$d/list.json\")\" ;;\n \
              *) printf '%s' \"$(cat \"$d/one.json\")\" ;;\nesac\n",
         )
@@ -54,13 +55,13 @@ fn fake_ta() -> &'static Path {
 }
 
 /// One case: an assistants root holding `izzie` with one plan.
-struct Case {
+pub(super) struct Case {
     _dir: tempfile::TempDir,
-    root: PathBuf,
+    pub(super) root: PathBuf,
 }
 
 impl Case {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let dir = tempfile::tempdir().expect("tempdir");
         let root = dir.path().join("assistants");
         std::fs::create_dir_all(root.join("izzie")).expect("mkdir");
@@ -82,7 +83,7 @@ impl Case {
     }
 
     /// The state, with `owner` as the configured owner login and token file.
-    fn state(&self, owner: Option<&str>) -> AppState {
+    pub(super) fn state(&self, owner: Option<&str>) -> AppState {
         self.base().with_owner_settings(OwnerSettings {
             ask: owner.map(|login| OwnerConfig {
                 login: login.to_owned(),
@@ -102,7 +103,7 @@ impl Case {
     }
 
     /// The verb (`list`, `add`, `pause`, …) of every `ta` call, in order.
-    fn verbs(&self) -> Vec<String> {
+    pub(super) fn verbs(&self) -> Vec<String> {
         let dir = self.root.join(".fake-ta/calls");
         let mut calls: Vec<(usize, String)> = std::fs::read_dir(&dir)
             .expect("read calls")
@@ -128,7 +129,7 @@ impl Case {
 }
 
 /// Answers the host and every peer as one untagged `login`, or fails.
-struct Whois(Option<&'static str>);
+pub(super) struct Whois(pub(super) Option<&'static str>);
 
 impl PeerResolver for Whois {
     fn whois(&self, _ip: IpAddr) -> BoxFuture<'_, Result<PeerIdentity, WhoisError>> {
@@ -146,7 +147,7 @@ impl PeerResolver for Whois {
 }
 
 /// Serve `state` through the production tailnet gate with `whois`; the base URL.
-async fn spawn_tailnet(state: AppState, whois: Whois) -> String {
+pub(super) async fn spawn_tailnet(state: AppState, whois: Whois) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let addr: SocketAddr = listener.local_addr().expect("addr");
     let gate = Arc::new(TailnetPeerGate::new(Arc::new(whois), HOST_IP));
@@ -159,13 +160,18 @@ async fn spawn_tailnet(state: AppState, whois: Whois) -> String {
     format!("http://{addr}")
 }
 
-/// The four plan writes: method, path, body.
-fn writes() -> [(&'static str, String, Option<String>); 4] {
+/// The five plan writes: method, path, body.
+fn writes() -> [(&'static str, String, Option<String>); 5] {
     let create = json!({"instruction": "x", "tz": "UTC", "rule": {"kind": "hourly"}});
     [
         ("POST", PLANS.to_owned(), Some(create.to_string())),
         ("POST", format!("{PLANS}/{PLAN_ID}/pause"), None),
         ("POST", format!("{PLANS}/{PLAN_ID}/resume"), None),
+        (
+            "POST",
+            format!("{PLANS}/{PLAN_ID}/edit"),
+            Some(json!({"selection": ["INBOX"]}).to_string()),
+        ),
         ("DELETE", format!("{PLANS}/{PLAN_ID}"), None),
     ]
 }
@@ -200,7 +206,7 @@ async fn the_tailnet_owner_creates_updates_and_deletes_without_an_origin() {
             );
         }
         let verbs = case.verbs();
-        for verb in ["add", "pause", "resume", "delete"] {
+        for verb in ["add", "pause", "resume", "edit", "delete"] {
             assert!(verbs.iter().any(|v| v == verb), "no `{verb}` in {verbs:?}");
         }
     }
@@ -227,7 +233,7 @@ async fn the_owner_login_alone_admits_tailnet_plan_writes() {
 
 /// Criterion 2: another login, or no configured owner, is `403` on every
 /// write even with the listener's own `Origin`, and `ta` writes nothing.
-/// Reads are unchanged (criterion 4).
+/// #12800: the plan list takes the same owner rule.
 #[tokio::test]
 async fn another_tailnet_login_is_403_and_writes_nothing() {
     for (login, owner) in [(OTHER, Some(OWNER)), (OWNER, None)] {
@@ -238,7 +244,7 @@ async fn another_tailnet_login_is_403_and_writes_nothing() {
             assert_eq!(status, 403, "{method} {path} as {login}, owner {owner:?}");
         }
         assert!(!case.wrote(), "a refused write ran ta: {:?}", case.verbs());
-        assert_eq!(send(&base, "GET", PLANS, None, false).await, 200);
+        assert_eq!(send(&base, "GET", PLANS, None, true).await, 403);
     }
 }
 

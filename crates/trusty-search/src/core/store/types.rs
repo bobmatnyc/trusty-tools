@@ -63,6 +63,11 @@ pub(super) struct StoreKeyMap {
     /// load — see `usearch_compact::GRAPH_HEAL_EPOCH`.
     #[serde(default)]
     pub(super) heal_epoch: u32,
+    /// #14095: this graph's full build is not finished; with `heal_epoch` 0
+    /// its in-place repair is due. Absent reads as false. A release without
+    /// this field ignores it and rebuilds the graph once on `heal_epoch` 0.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) build_open: bool,
     /// #9450: the graph file `heal_epoch` describes. A mismatch on load means
     /// the binary was not published with this sidecar, so the marker is void
     /// — see `usearch_compact::verified_heal_epoch`.
@@ -156,6 +161,8 @@ pub type ReindexProbe = std::sync::Arc<dyn Fn() -> bool + Send + Sync>;
 pub enum CompactMode {
     Always,
     IfDue,
+    /// #14095: a full build is complete; repair the graph if it is due.
+    BuildEnd,
 }
 
 /// What one graph compaction did (issue #9450).
@@ -173,6 +180,8 @@ pub struct CompactReport {
     pub vectors_after: usize,
     pub churn_cleared: u64,
     pub missing: usize,
+    /// Keys that still miss their own query (#14095); 0 = healed.
+    pub stranded: usize,
     pub elapsed_ms: u64,
 }
 
@@ -321,6 +330,15 @@ pub trait VectorStore: Send + Sync {
     /// Test: covered by `UsearchStore::test_save_load_roundtrip`.
     async fn save_to(&self, _path: &Path) -> Result<()> {
         Ok(())
+    }
+
+    /// [`Self::save_to`] that reports whether the snapshot was written (#14269).
+    ///
+    /// Why: `save_to` answers `Ok` when a data-loss guard refuses the write.
+    /// What: `Ok(true)` when the file holds this store, `Ok(false)` on a refusal.
+    /// Test: `a_refused_snapshot_save_stores_no_hash`.
+    async fn save_to_checked(&self, path: &Path) -> Result<bool> {
+        self.save_to(path).await.map(|()| true)
     }
 
     /// Rewrite the in-memory chunk-ID → u64 key mapping from absolute to

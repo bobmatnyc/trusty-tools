@@ -22,7 +22,7 @@ use crate::clustered_vectors;
 use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
 use trusty_search::core::chunk_id::ChunkIdShapes;
-use trusty_search::core::store::{UsearchStore, VectorHit, VectorStore};
+use trusty_search::core::store::{CompactMode, UsearchStore, VectorHit, VectorStore};
 
 /// Small dimensionality keeps the build and the brute-force pass cheap; the
 /// recall loss under test comes from graph size, not from dimensionality.
@@ -169,6 +169,11 @@ async fn recall_holds_on_a_150k_clustered_index_after_reload() {
         store.upsert_batch(&items).await.expect("upsert batch");
     }
     assert_eq!(store.len().await.expect("len"), CORPUS);
+    // #14095: what the ingest path runs when a full build is complete.
+    store
+        .compact_graph(CompactMode::BuildEnd)
+        .await
+        .expect("build end");
 
     // As built: the store keeps usearch's default beam, so only the query
     // floor stands between the caller and a beam of 64.

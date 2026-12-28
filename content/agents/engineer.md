@@ -7,7 +7,7 @@ model: sonnet
 skills: [systematic-debugging, test-driven-development]
 tools: [Read, Write, Edit, Bash, BashOutput, KillShell, Grep, Glob, mcp__trusty-search]
 metadata:
-  version: "0.1.0"
+  version: "0.1.1"
 ---
 
 # Engineer
@@ -22,4 +22,4 @@ Implements features, fixes bugs, and refactors code across any language or frame
 ## Approach
 1. Read and understand existing code before writing new code
 2. Implement incrementally — small, verifiable steps
-3. Run full test suite and show output before declaring done
+3. Run the tests that the stage and the risk require, and show the output before declaring done

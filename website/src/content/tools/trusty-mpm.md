@@ -1,3 +1,19 @@
+## MPM — Multi-Agent Project Manager
+
+MPM stands for Multi-Agent Project Manager. Trusty MPM is that manager: a
+program you install on your own computer and run with the command `tm`. It
+manages AI coding sessions in Claude Code, across one project or several.
+
+An agent is an AI worker with one kind of task, such as writing code, testing it
+or researching a question. A project-manager session takes what you ask for and
+hands the work to agents like these. Trusty MPM starts the sessions, gives each
+one its instructions, agents and skills, and keeps track of them until they end.
+Its background service writes no code itself: the edits, builds, tests and
+research happen in the sessions it starts.
+
+Trusty MPM is not the Python project claude-mpm. The names are similar, but the
+two share no code. See [Coming from claude-mpm](#coming-from-claude-mpm).
+
 ## Get started
 
 Setup takes two steps. You do not configure anything by hand.
@@ -5,9 +21,15 @@ Setup takes two steps. You do not configure anything by hand.
 1. **Run the installer.** It installs the binaries and content and sets up the
    harness. It does not start a session.
 
+   Before you run it, install Claude Code, git, curl, tmux and python3 3.9 or newer. On Ubuntu, run `sudo apt-get update && sudo apt-get install -y curl ca-certificates git python3 tmux` (as root, leave out `sudo`), and install Claude Code separately.
+
    ```bash
    curl -sSf https://raw.githubusercontent.com/bobmatnyc/trusty-tools/main/install.sh | sh
    ```
+
+   Then open a new terminal, or run `export PATH="$HOME/.cargo/bin:$PATH"`.
+
+   On Linux, the installer does not start the memory and search services. Start them with `trusty-memory start` and `trusty-search start`. On Linux, `trusty-search start` may print Terminated and exit with status 143; the service still starts, and `trusty-search health` confirms it.
 
 2. **Start the Architect.** The installer prints this as its next step:
 

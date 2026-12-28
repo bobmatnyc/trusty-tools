@@ -1,0 +1,2 @@
+Fixed
+- `tm hook --pm-guard` no longer refuses three commands that read no credential: a `python3` here-document that edits text about an API delete and holds an escaped quote, a note a single `printf` or `echo` writes to a file and that mentions a secret file name, and a Python script with a splat such as `*a`. The refusals beside them are unchanged ([#12361](https://github.com/bobmatnyc/trusty-tools/issues/12361))

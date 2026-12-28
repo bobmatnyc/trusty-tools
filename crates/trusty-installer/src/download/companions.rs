@@ -2,7 +2,9 @@
 //!
 //! Why: trusty-summarizer converts PDF and Office files only through
 //! `trusty-summarizer-convert`. The archive refuses a partial set, but the
-//! cargo fallback builds the CLI alone (the converter is `publish = false`),
+//! cargo fallback builds the CLI alone (the converter is its own crate,
+//! `trusty-summarizer-convert`, which `cargo install trusty-summarizer` does
+//! not build),
 //! and the health gate probed only the CLI, so a CLI-only install reported
 //! success.
 //! What: [`REQUIRED_COMPANIONS`] names each such member and the probe its CLI

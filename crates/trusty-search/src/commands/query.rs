@@ -55,13 +55,35 @@ fn classify_target(explicit_index: &Option<String>, indexes: &str) -> QueryTarge
     QueryTarget::SingleIndex(indexes.to_string())
 }
 
+/// Print one warning line when the reply says files are being re-indexed.
+///
+/// Why: such a reply can miss a file, and the text looked like a whole answer
+/// (#14411).
+/// What: reads `meta.dropped.index_changing` (one index) and the top-level
+/// `index_changing` (several); a missing mark, as from an older daemon, prints
+/// nothing. Standard output, after the results: it qualifies them, so it stays
+/// with them in a pipe or a file, and a long list does not scroll it away.
+/// Test: `a_changing_index_is_named_after_the_results_of_one_index`,
+/// `a_changing_index_is_named_after_the_results_of_several_indexes`,
+/// `without_the_mark_the_text_output_is_as_before`.
+pub(crate) fn print_changing_note(body: &serde_json::Value) {
+    let one_index = &body["meta"]["dropped"]["index_changing"];
+    if [one_index, &body["index_changing"]].contains(&&serde_json::Value::Bool(true)) {
+        println!(
+            "{} Files are being re-indexed, so results may be incomplete. Repeat the search.",
+            "⚠".yellow()
+        );
+    }
+}
+
 /// Render the human-readable result list for a `query` or `search` response.
 ///
 /// Why: both single-index and multi-index responses share the same `results`
 /// array shape; a single renderer avoids drift between the two display paths.
 /// What: prints the intent/latency header and per-result file:start-end with
 /// a 7-line compact snippet. `target_label` is the display name shown in the
-/// header (index id for single, "multi-index" for fan-out).
+/// header (index id for single, "multi-index" for fan-out). Ends with
+/// [`print_changing_note`].
 /// Test: run `trusty-search query "fn authenticate"` and observe formatted output.
 fn render_text(query: &str, target_label: &str, body_json: &serde_json::Value, full: bool) {
     let empty: Vec<serde_json::Value> = Vec::new();
@@ -136,6 +158,7 @@ fn render_text(query: &str, target_label: &str, body_json: &serde_json::Value, f
             println!("    {}", "...".dimmed());
         }
     }
+    print_changing_note(body_json); // #14411
 }
 
 /// The line telling the reader this reply is partial, or `None` for a full one.

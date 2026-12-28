@@ -21,7 +21,7 @@
 //! `src/gh_session_track/tests.rs`.
 
 pub mod cli;
-mod gh;
+pub(crate) mod gh; // #14154: the merge-to-check job reads through it
 mod plan;
 mod render;
 pub mod write;

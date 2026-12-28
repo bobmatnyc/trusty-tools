@@ -382,7 +382,7 @@ const SHALLOW_REVIEW_MIN_TOKEN_FLOOR: u32 = 50;
 /// Detect a suspiciously "shallow" clean review (#1877).
 ///
 /// Why: `pricerator#637` returned A+/0-findings in 2.6s for $0.011 on a
-/// 300+-line PR — a REAL LLM call (not the dedup instant-approve short-circuit,
+/// 300+-line PR — a REAL LLM call (not the dedup duplicate-skip short-circuit,
 /// and not one of the fail-CLOSED paths for LLM/transport error or truncated
 /// output, which are correct as-is) that nonetheless looks too cheap/fast to
 /// have substantively reviewed a diff that size. Silently treating it as a

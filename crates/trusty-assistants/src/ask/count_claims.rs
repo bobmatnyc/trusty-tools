@@ -6,7 +6,7 @@
 //! turn. The Slack guard in [`super::store_claims`] reads Slack wording only,
 //! so all three reached the owner and were logged for replay.
 //! What: [`unbacked`] is true when no successful call that reads (any call
-//! that is not [`is_acting_class`]) ran in the turn and the reply's own words
+//! that is not [`is_acting_class`] and not [`reads_nothing`], #13773) ran in the turn and the reply's own words
 //! assert a looked-up match or count:
 //! - a match ([`MATCH`]): "matched", "mismatch", "do|does|did not match", or
 //!   "all|both|none|each|every … match(es) the|your|its|their|with|up|in|on";
@@ -19,7 +19,8 @@
 //!
 //! Not a claim: a time, date, decimal, money, percentage or ordinal (blanked
 //! first, [`NOT_COUNTS`]); a number the question states, or the turn's
-//! saved-state block states ([`state_numbers`]); a number followed
+//! saved-state block states ([`state_numbers`]), or a `time_overlap` call of
+//! the turn computed as minutes ([`computed_minutes`], #13773); a number followed
 //! by a unit of time or measure ([`UNIT`]); a sentence that hedges
 //! ([`HEDGE`]); any claim when the question carries its own data
 //! ([`owner_data`]: arithmetic, a line break, or three or more commas). The
@@ -32,14 +33,18 @@
 //! Test: `super::tests::unbacked_claim_cases_tests` — the whole module.
 
 use std::collections::HashSet;
+use std::ops::Range;
 use std::sync::LazyLock;
 
 use regex::Regex;
+use serde_json::Value;
 
 use super::about_me::is_acting_class;
 use super::live_state::ToolCallRecord;
 use super::owner_turns;
+use super::source_tools::reads_nothing;
 use super::store_claims::sentences;
+use super::time_overlap::TIME_OVERLAP_TOOL_NAME;
 
 /// The whole answer in place of one stating a match or count no tool result
 /// in the turn backs (#13309). It holds no number and no match claim, so a
@@ -158,21 +163,26 @@ static ARITHMETIC: LazyLock<Regex> =
 /// `super::tests::unbacked_claim_cases_tests::a_hedged_sentence_is_not_a_claim`,
 /// `super::tests::unbacked_claim_cases_tests::a_count_the_state_block_states_passes_with_no_call`,
 /// `super::tests::unbacked_claim_cases_tests::a_window_ask_match_or_count_with_no_call_is_replaced`.
+/// #14330: gives the byte range of each such claim; empty when there is none.
 pub(crate) fn unbacked(
     own: &str,
     kept: &str,
     question: &str,
     state: &str,
     calls: &[ToolCallRecord],
-) -> bool {
+) -> Vec<Range<usize>> {
     // #13309: a successful read backs the reply, as a Slack call backs a Slack claim.
-    if calls.iter().any(|c| c.ok && !is_acting_class(&c.name)) {
-        return false;
+    // #13773: a computation reads nothing.
+    if calls
+        .iter()
+        .any(|c| c.ok && !is_acting_class(&c.name) && !reads_nothing(&c.name))
+    {
+        return Vec::new();
     }
     // #13309: the window's format note and naming request are not the owner's data.
     let question = blank_not_counts(owner_turns::owner_question(question));
     if owner_data(&question) {
-        return false;
+        return Vec::new();
     }
     let mut stated: HashSet<u64> = NUMBER
         .find_iter(&question)
@@ -180,13 +190,20 @@ pub(crate) fn unbacked(
         .collect();
     // #13309: a count the state block gave the model this turn is stated, not looked up.
     stated.extend(state_numbers(state));
+    // #13773: a minute value the turn computed is stated, not looked up.
+    stated.extend(computed_minutes(calls));
     let text = blank_not_counts(own);
     // #13309: fail closed — a sentence that cannot be read is a claim.
-    let claimed = sentences(&text).any(|range| {
-        text.get(range)
-            .is_none_or(|s| !HEDGE.is_match(s) && (MATCH.is_match(s) || counts(s, &stated)))
-    });
-    claimed || bare_count(&blank_not_counts(kept), &question, &stated)
+    let mut claims: Vec<Range<usize>> = sentences(&text)
+        .filter(|range| {
+            text.get(range.clone())
+                .is_none_or(|s| !HEDGE.is_match(s) && (MATCH.is_match(s) || counts(s, &stated)))
+        })
+        .collect();
+    if bare_count(&blank_not_counts(kept), &question, &stated) {
+        claims.push(0..kept.len());
+    }
+    claims
 }
 
 /// The counts the saved-state block `state` states: each section's item
@@ -221,6 +238,34 @@ fn state_numbers(state: &str) -> HashSet<u64> {
         }
     }
     out
+}
+
+/// The minutes the turn's `time_overlap` calls computed.
+///
+/// Why: #13773 — the call reads nothing, yet the reply must be able to quote
+/// the minutes it returned.
+/// What: every `duration_minutes` and `overlap_minutes` of the candidate and
+/// the bookings in a successful call's result. A failed call, an unreadable
+/// result or another tool adds nothing. The number alone is compared: the
+/// reply's words and unit are not read.
+/// Test: `super::tests::reads_nothing_tests::computed_minutes_back_the_same_number_and_nothing_else`.
+fn computed_minutes(calls: &[ToolCallRecord]) -> HashSet<u64> {
+    calls
+        .iter()
+        .filter(|c| c.ok && c.name == TIME_OVERLAP_TOOL_NAME)
+        .filter_map(|c| serde_json::from_str::<Value>(&c.text).ok())
+        .flat_map(|report| {
+            let bookings = report["bookings"].as_array().cloned().unwrap_or_default();
+            std::iter::once(report["candidate"].clone()).chain(bookings)
+        })
+        .flat_map(|i| {
+            [
+                i["duration_minutes"].as_u64(),
+                i["overlap_minutes"].as_u64(),
+            ]
+        })
+        .flatten()
+        .collect()
 }
 
 /// Whether sentence `s` holds a count claim whose number the question did

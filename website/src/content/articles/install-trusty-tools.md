@@ -18,12 +18,10 @@ You need:
 - A Mac with Apple Silicon. Intel Macs are not supported by the installer.
 - `curl`, to fetch the installer.
 - Claude Code (`claude`), `git` and `tmux` on your `PATH`. The installer checks for each one and prints a hint for any it cannot find.
-- `cargo` and `uv` on your `PATH`.
+- `python3` 3.9 or newer on your `PATH`. Run `brew install python3`. The installer stops before it installs anything if it cannot find one.
 - `rtk`, which `tm compress` uses. Run `brew install rtk`. Without it, the installer prints a warning and carries on, and `tm` uses a slower built-in compressor.
 - Network access to GitHub and crates.io.
 - Your normal user account. Run the installer as yourself, not as root. As root, it skips the project `.mcp.json` change and the search-index and memory setup.
-
-[CONFIRM: what `cargo` and `uv` are needed for. A Linux check of installer 0.17.5 did not call either one, and it skipped a component that had no prebuilt binary rather than building it with `cargo`.]
 
 [CONFIRM: `brew install rtk` was not checked on macOS.]
 

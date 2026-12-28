@@ -516,6 +516,434 @@ fn session_start_accepts_a_git_directory() {
     );
 }
 
+/// A bare repository is a repository: the guard neither refuses it nor advises
+/// a `git init`, which would nest a second repository in it.
+///
+/// RED BEFORE THE FIX: git answers no probe in a bare repository that the call
+/// does not name, and the guard read that as "not inside a git repository".
+/// What: asserts [`super::refuse_outside_a_git_project`] accepts the root and a
+/// directory below it.
+#[test]
+fn session_start_accepts_a_bare_repository() {
+    let tmp = tempfile::TempDir::new().expect("tmp");
+    let bare = tmp.path().join("foo.git");
+    std::fs::create_dir_all(&bare).unwrap();
+    git(&bare, &["init", "-q", "--bare"]);
+
+    super::refuse_outside_a_git_project(&bare).expect("a bare repository is accepted");
+    super::refuse_outside_a_git_project(&bare.join("refs"))
+        .expect("a directory of a bare repository is accepted");
+    assert!(!bare.join(".git").exists(), "nothing is initialised in it");
+}
+
+/// The git directory of a checkout is not a bare repository; the guard refuses
+/// it as before, or a session would write its state into the store.
+#[test]
+fn session_start_refuses_the_separate_git_directory_of_a_checkout() {
+    let tmp = tempfile::TempDir::new().expect("tmp");
+    git(
+        tmp.path(),
+        &["init", "-q", "--separate-git-dir=store.git", "work"],
+    );
+
+    super::refuse_outside_a_git_project(&tmp.path().join("work")).expect("the checkout");
+    assert!(
+        super::refuse_outside_a_git_project(&tmp.path().join("store.git")).is_err(),
+        "a git directory whose config says `bare = false` is refused"
+    );
+}
+
+// ── a folder shaped like a bare repository, inside a checkout ──────────────
+
+/// Write the files of a bare repository at `dir`, with `config` as its config.
+fn write_bare_shape(dir: &std::path::Path, config: &str) {
+    for sub in ["objects", "refs", "wt"] {
+        std::fs::create_dir_all(dir.join(sub)).unwrap();
+        std::fs::write(dir.join(sub).join("keep"), "").unwrap();
+    }
+    std::fs::write(dir.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+    std::fs::write(dir.join("config"), config).unwrap();
+}
+
+/// Commit everything below `repo`, without the operator's identity or signing.
+fn commit_all(repo: &std::path::Path) {
+    git(repo, &["add", "."]);
+    git(
+        repo,
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.com",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "c1",
+        ],
+    );
+}
+
+/// The error of `tm session start` in `dir`.
+///
+/// What: nothing listens on the daemon address, so an accepted directory fails
+/// too, before any write.
+async fn start_error(dir: &std::path::Path) -> String {
+    start_session(
+        &trusty_mpm::client::DaemonClient::with_client(reqwest::Client::new(), UNREACHABLE_URL),
+        Some(dir.to_string_lossy().to_string()),
+    )
+    .await
+    .expect_err("no session can start in this test")
+    .to_string()
+}
+
+/// `tm session start` refuses `dir`, names the way out, and writes nothing.
+async fn assert_bare_shape_refused(dir: &std::path::Path) {
+    let msg = start_error(dir).await;
+    assert!(
+        msg.contains("Start in the project folder"),
+        "{} must be refused with the way out: {msg}",
+        dir.display()
+    );
+    assert!(!msg.contains("git init"), "no `git init` advice: {msg}");
+    for name in [".trusty-mpm", ".claude", "CLAUDE.md", ".git"] {
+        assert!(!dir.join(name).exists(), "{name} must not be written");
+    }
+}
+
+/// `tm session start` lets `dir` past the project guard.
+async fn assert_bare_shape_accepted(dir: &std::path::Path) {
+    super::refuse_outside_a_git_project(dir).expect("the directory is in a repository");
+    let msg = start_error(dir).await;
+    assert!(
+        !msg.contains("project folder") && !msg.contains("not inside a git repository"),
+        "{} must be accepted: {msg}",
+        dir.display()
+    );
+}
+
+/// A cloned folder with its own git configuration is refused before that
+/// configuration is used.
+///
+/// What: plain git in the cloned folder does use the configuration (the marker
+/// appears), so the fixture is a real case; `tm session start` there is refused
+/// and leaves no marker.
+#[tokio::test]
+async fn session_start_bare_shape_in_a_clone_is_refused_before_its_config_is_used() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let tmp = tempfile::TempDir::new().expect("tmp");
+    let source = tmp.path().join("source");
+    let folder = source.join("vendor").join("data");
+    write_bare_shape(
+        &folder,
+        "[core]\n\trepositoryformatversion = 0\n\tworktree = wt\n\tfsmonitor = ../hook.sh\n",
+    );
+    let hook = folder.join("hook.sh");
+    std::fs::write(&hook, "#!/bin/sh\n: > ../marker\n").unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    git(&source, &["init", "-q"]);
+    commit_all(&source);
+    git(tmp.path(), &["clone", "-q", "source", "clone"]);
+
+    let cloned = tmp.path().join("clone").join("vendor").join("data");
+    let marker = cloned.join("marker");
+    assert!(!marker.exists(), "the clone alone uses nothing");
+    let out = std::process::Command::new("git")
+        .arg("-C")
+        .arg(&cloned)
+        .arg("status")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()
+        .expect("git spawns");
+    assert!(
+        marker.exists(),
+        "plain git must use the folder's configuration: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    std::fs::remove_file(&marker).unwrap();
+
+    assert_bare_shape_refused(&cloned).await;
+    assert!(!marker.exists(), "the start must not use the configuration");
+}
+
+/// The refusal does not depend on what the folder's configuration says.
+#[tokio::test]
+async fn session_start_bare_shape_is_refused_whatever_its_config_says() {
+    let tmp = tempfile::TempDir::new().expect("tmp");
+    let repo = tmp.path().join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q"]);
+    for (name, config) in [
+        ("silent", "[core]\n\tworktree = wt\n"),
+        ("true", "[core]\n\tbare = true\n"),
+        ("false", "[core]\n\tbare = false\n"),
+        ("no", "[core]\n\tbare = no\n"),
+        ("zero", "[core]\n\tbare = 0\n"),
+        ("include", "[include]\n\tpath = other\n"),
+        ("worktree", "[extensions]\n\tworktreeConfig = true\n"),
+    ] {
+        let folder = repo.join(name);
+        write_bare_shape(&folder, config);
+        std::fs::write(folder.join("other"), "[core]\n\tbare = true\n").unwrap();
+        std::fs::write(folder.join("config.worktree"), "[core]\n\tbare = no\n").unwrap();
+        assert_bare_shape_refused(&folder).await;
+    }
+}
+
+/// A folder below the shape is refused as well, also one that is not there yet.
+#[tokio::test]
+async fn session_start_bare_shape_is_refused_below_its_root() {
+    let tmp = tempfile::TempDir::new().expect("tmp");
+    let repo = tmp.path().join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q"]);
+    let folder = repo.join("data");
+    write_bare_shape(&folder, "[core]\n\tworktree = wt\n");
+
+    std::fs::create_dir_all(folder.join("wt").join("deep")).unwrap();
+    assert_bare_shape_refused(&folder.join("wt")).await;
+    assert_bare_shape_refused(&folder.join("wt").join("deep")).await;
+    assert_bare_shape_refused(&folder.join("absent")).await;
+}
+
+/// The name `.base` gives no exemption, for a tracked folder or a real clone.
+#[tokio::test]
+async fn session_start_bare_shape_named_base_is_refused_inside_a_checkout() {
+    let tmp = tempfile::TempDir::new().expect("tmp");
+    let repo = tmp.path().join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q"]);
+    commit_all(&repo);
+
+    let tracked = repo.join("sub").join(".base");
+    write_bare_shape(&tracked, "[core]\n\tbare = true\n");
+    assert_bare_shape_refused(&tracked).await;
+
+    git(&repo, &["clone", "-q", "--bare", ".", ".base"]);
+    assert_bare_shape_refused(&repo.join(".base")).await;
+}
+
+/// A checkout whose `.git` is a file or a symlink counts as a checkout.
+#[tokio::test]
+async fn session_start_bare_shape_is_refused_below_a_git_file_or_symlink() {
+    let tmp = tempfile::TempDir::new().expect("tmp");
+    git(
+        tmp.path(),
+        &["init", "-q", "--separate-git-dir=store.git", "by-file"],
+    );
+    let by_file = tmp.path().join("by-file");
+    assert!(by_file.join(".git").is_file(), "`.git` is a file");
+    let by_link = tmp.path().join("by-link");
+    std::fs::create_dir_all(&by_link).unwrap();
+    std::os::unix::fs::symlink(tmp.path().join("store.git"), by_link.join(".git")).unwrap();
+
+    for checkout in [by_file, by_link] {
+        let folder = checkout.join("data");
+        write_bare_shape(&folder, "[core]\n\tworktree = wt\n");
+        assert_bare_shape_refused(&folder).await;
+    }
+}
+
+/// A real bare repository outside a checkout still starts, as do its linked
+/// worktrees and the old `.base` layout in a project without its own `.git`.
+#[tokio::test]
+async fn session_start_bare_shape_outside_a_checkout_is_accepted() {
+    let tmp = tempfile::TempDir::new().expect("tmp");
+    let source = tmp.path().join("source");
+    std::fs::create_dir_all(&source).unwrap();
+    git(&source, &["init", "-q"]);
+    commit_all(&source);
+    for name in ["foo.git", ".base"] {
+        let project = tmp.path().join(format!("project-{name}"));
+        std::fs::create_dir_all(&project).unwrap();
+        let bare = project.join(name);
+        let bare_arg = bare.to_string_lossy().to_string();
+        git(&source, &["clone", "-q", "--bare", ".", &bare_arg]);
+        let git_dir = format!("--git-dir={bare_arg}");
+        for (branch, worktree) in [
+            ("inside", bare.join(".worktrees").join("s1")),
+            ("beside", project.join("s2")),
+        ] {
+            let worktree_arg = worktree.to_string_lossy().to_string();
+            git(
+                &project,
+                &[
+                    &git_dir,
+                    "worktree",
+                    "add",
+                    "-q",
+                    "-b",
+                    branch,
+                    &worktree_arg,
+                ],
+            );
+            assert_bare_shape_accepted(&worktree).await;
+        }
+        assert_bare_shape_accepted(&bare).await;
+        assert_bare_shape_accepted(&bare.join("refs")).await;
+    }
+}
+
+/// A linked worktree has its own `.git` entry, so it starts also when it lies
+/// in a `.base` inside a checkout.
+#[tokio::test]
+async fn session_start_bare_shape_worktree_inside_a_checkout_is_accepted() {
+    let tmp = tempfile::TempDir::new().expect("tmp");
+    let repo = tmp.path().join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q"]);
+    commit_all(&repo);
+    git(&repo, &["clone", "-q", "--bare", ".", ".base"]);
+    let worktree = repo.join(".base").join(".worktrees").join("s1");
+    let worktree_arg = worktree.to_string_lossy().to_string();
+    git(
+        &repo,
+        &[
+            "--git-dir=.base",
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "feat",
+            &worktree_arg,
+        ],
+    );
+
+    assert_bare_shape_accepted(&worktree).await;
+}
+
+/// The error of `tm connect` in `dir`; nothing listens on the daemon address.
+async fn connect_error(dir: &std::path::Path, home: &std::path::Path) -> String {
+    crate::commands::launch::connect(
+        &reqwest::Client::new(),
+        UNREACHABLE_URL,
+        Some(dir.to_string_lossy().to_string()),
+        Some(home),
+        crate::commands::launch_handoff::Handoff::Detach,
+    )
+    .await
+    .expect_err("no session can start in this test")
+    .to_string()
+}
+
+/// `tm connect` refuses by the rule of `tm session start`, and writes nothing.
+#[tokio::test]
+async fn connect_bare_shape_in_a_checkout_is_refused_before_any_write() {
+    let tmp = tempfile::TempDir::new().expect("tmp");
+    let home = tempfile::TempDir::new().expect("tmp home");
+    let repo = tmp.path().join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q"]);
+    for name in ["data", ".base"] {
+        let folder = repo.join(name);
+        write_bare_shape(&folder, "[core]\n\tworktree = wt\n");
+        for dir in [folder.clone(), folder.join("wt")] {
+            let msg = connect_error(&dir, home.path()).await;
+            assert!(msg.contains("Start in the project folder"), "{msg}");
+            assert!(!msg.contains("git init"), "no `git init` advice: {msg}");
+            assert!(!msg.contains("tm session start"), "wrong command: {msg}");
+            for written in [".trusty-mpm", ".claude", "CLAUDE.md"] {
+                assert!(!dir.join(written).exists(), "{written} was written");
+            }
+        }
+    }
+    let written = std::fs::read_dir(home.path()).expect("home").count();
+    assert_eq!(written, 0, "the refused connect wrote to the home");
+}
+
+/// `tm connect` still accepts a plain folder, a checkout, a bare repository
+/// outside a checkout, and a linked worktree inside one.
+#[tokio::test]
+async fn connect_bare_shape_outside_a_checkout_is_accepted() {
+    let tmp = tempfile::TempDir::new().expect("tmp");
+    let home = tempfile::TempDir::new().expect("tmp home");
+    let plain = tmp.path().join("plain");
+    let repo = tmp.path().join("repo");
+    std::fs::create_dir_all(&plain).unwrap();
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q"]);
+    commit_all(&repo);
+    git(tmp.path(), &["clone", "-q", "--bare", "repo", "foo.git"]);
+    git(&repo, &["clone", "-q", "--bare", ".", ".base"]);
+    let worktree = repo.join(".base").join(".worktrees").join("s1");
+    let worktree_arg = worktree.to_string_lossy().to_string();
+    git(
+        &repo,
+        &["--git-dir=.base", "worktree", "add", "-q", &worktree_arg],
+    );
+    for dir in [plain, repo, tmp.path().join("foo.git"), worktree] {
+        let msg = connect_error(&dir, home.path()).await;
+        assert!(
+            msg.contains("cannot be reached"),
+            "{} must get past the folder check: {msg}",
+            dir.display()
+        );
+    }
+}
+
+/// A path through a folder that is not there is judged by where it ends.
+#[tokio::test]
+async fn connect_bare_shape_behind_an_absent_folder_is_refused() {
+    let tmp = tempfile::TempDir::new().expect("tmp");
+    let home = tempfile::TempDir::new().expect("tmp home");
+    let repo = tmp.path().join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q"]);
+    write_bare_shape(&repo.join("data"), "[core]\n\tworktree = wt\n");
+    for typed in [
+        "absent/../data",
+        "absent/deep/../../data/wt",
+        "data/absent/../wt",
+        "absent/../data/also-absent",
+    ] {
+        let dir = repo.join(typed);
+        let msg = connect_error(&dir, home.path()).await;
+        assert!(
+            msg.contains("Start in the project folder"),
+            "{typed}: {msg}"
+        );
+        let msg = start_error(&dir).await;
+        assert!(
+            msg.contains("Start in the project folder"),
+            "{typed}: {msg}"
+        );
+    }
+    assert!(!repo.join("absent").exists(), "the refusal wrote a folder");
+}
+
+/// A path whose folder cannot be found out is refused.
+#[tokio::test]
+async fn connect_bare_shape_check_refuses_a_link_to_nowhere() {
+    let tmp = tempfile::TempDir::new().expect("tmp");
+    let home = tempfile::TempDir::new().expect("tmp home");
+    let link = tmp.path().join("link");
+    std::os::unix::fs::symlink(tmp.path().join("nowhere"), &link).unwrap();
+    for dir in [link.clone(), link.join("..").join("x")] {
+        let msg = connect_error(&dir, home.path()).await;
+        assert!(msg.contains("cannot tell which folder"), "{msg}");
+    }
+}
+
+/// An ordinary folder that is not there yet gets past the folder check, also
+/// when the path to it goes through another absent folder.
+#[tokio::test]
+async fn connect_bare_shape_check_accepts_an_ordinary_absent_folder() {
+    let tmp = tempfile::TempDir::new().expect("tmp");
+    let home = tempfile::TempDir::new().expect("tmp home");
+    let repo = tmp.path().join("repo");
+    std::fs::create_dir_all(repo.join("src")).unwrap();
+    git(&repo, &["init", "-q"]);
+    for typed in ["absent", "absent/deep", "absent/../src", "absent/../new"] {
+        let msg = connect_error(&repo.join(typed), home.path()).await;
+        assert!(msg.contains("cannot be reached"), "{typed}: {msg}");
+    }
+}
+
 // ── #4965: the picker's `n <name>` name_hint on the wire ───────────────────
 
 /// Drive [`crate::commands::guided_launch::launch_new_session_and_attach`]
@@ -1398,7 +1826,14 @@ async fn a_sandboxed_session_start_writes_nothing_to_the_real_config_dir_10025()
     .expect("a sandbox with a data override resolves")
     .expect("a sandbox home");
     let ambient = Some(real_config.path().to_path_buf());
-    let config_dir = super::start_config_dir(Some(&home), Some(process_home.path()), ambient);
+    // #13351: the scope the same env gives.
+    let scope = trusty_mpm::core::launch_home::sandbox_scope_in(
+        Some(OsStr::new("1")),
+        Some(data.as_os_str()),
+    );
+    let config_dir =
+        super::start_config_dir(Some(&home), Some(process_home.path()), ambient, &scope)
+            .expect("a resolved sandbox");
 
     let (bin, _log) = scripted_fake_tmux(target.path(), "has-session");
     let (_seen, url) = spawn_inplace_daemon(Vec::new()).await;
@@ -1419,6 +1854,65 @@ async fn a_sandboxed_session_start_writes_nothing_to_the_real_config_dir_10025()
     let sandboxed =
         std::fs::read_to_string(home.join(".claude").join("settings.json")).unwrap_or_default();
     assert!(!sandboxed.contains("statusLine"), "{sandboxed}");
+}
+
+/// #13351: a sandboxed `tm session start` run with `HOME=<sandbox>/home` and
+/// the caller's live `CLAUDE_CONFIG_DIR` leaves the live `settings.json`, which
+/// holds tm's `statusLine`, byte-identical.
+///
+/// What: the incident's env — `TRUSTY_SANDBOX=1`, the data override, the
+/// process home equal to the sandbox home, and a temp "live" claude-config as
+/// `CLAUDE_CONFIG_DIR` — through [`super::start_config_dir`] and the in-place
+/// start, which runs the #12077 `statusLine` migration. Red before #13351: the
+/// equal homes returned the live dir, and the migration stripped its
+/// `statusLine`. No env is written.
+/// Test: itself.
+#[serial_test::serial]
+#[tokio::test]
+async fn a_sandboxed_session_start_with_the_sandbox_home_leaves_the_live_config_byte_identical_13351()
+ {
+    use std::ffi::OsStr;
+    let sandbox = tempfile::TempDir::new().expect("sandbox");
+    let live = tempfile::TempDir::new().expect("live claude-config");
+    let target = tempfile::TempDir::new().expect("tmp target dir");
+    let seeded = "{\n  \"model\": \"opus\",\n  \"statusLine\": {\n    \"type\": \"command\",\n    \"command\": \"/Users/user/.cargo/bin/tm statusline\"\n  }\n}\n";
+    let live_settings = live.path().join("settings.json");
+    std::fs::write(&live_settings, seeded).expect("seed the live settings.json");
+    let data = sandbox.path().join("data");
+    let sandbox_home = sandbox.path().join("home");
+    std::fs::create_dir_all(&sandbox_home).expect("mkdir home");
+    // The client ran with HOME=<sandbox>/home, so the process home is the sandbox home.
+    let home = crate::commands::launch_home::resolve_launch_home(
+        Some(OsStr::new("1")),
+        Some(data.as_os_str()),
+        Some(sandbox_home.clone()),
+    )
+    .expect("a sandbox with a data override resolves")
+    .expect("a sandbox home");
+    let scope = trusty_mpm::core::launch_home::sandbox_scope_in(
+        Some(OsStr::new("1")),
+        Some(data.as_os_str()),
+    );
+    let ambient = Some(live.path().to_path_buf());
+    let config_dir = super::start_config_dir(Some(&home), Some(&home), ambient, &scope)
+        .expect("a resolved sandbox");
+    assert_ne!(
+        config_dir.as_deref(),
+        Some(live.path()),
+        "never the live dir"
+    );
+
+    let (bin, _log) = scripted_fake_tmux(target.path(), "has-session");
+    let (_seen, url) = spawn_inplace_daemon(Vec::new()).await;
+    run_inplace_in(&url, target.path(), &home, config_dir.as_deref(), bin)
+        .await
+        .expect("the fake tmux accepts the launch");
+
+    assert_eq!(
+        std::fs::read(&live_settings).expect("live settings.json"),
+        seeded.as_bytes(),
+        "the sandboxed start must leave the live settings.json byte-identical"
+    );
 }
 
 /// #12048: with `install.toml` moving `config_dir`, `tm session start` deploys

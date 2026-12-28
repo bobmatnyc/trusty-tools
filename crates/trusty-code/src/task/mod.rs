@@ -27,6 +27,10 @@
 
 pub mod executor;
 mod micro;
+// #14138: a micro coder delegated by a normal-mode PM.
+mod micro_delegate;
+#[cfg(test)]
+mod micro_delegate_tests;
 mod micro_root;
 #[cfg(test)]
 mod micro_tests;

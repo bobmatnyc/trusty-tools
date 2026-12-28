@@ -24,8 +24,11 @@ use crate::ask::live_state::{BUILTIN_SERVER, ToolCallRecord};
 use crate::ask::okg_index::seam::{self, Backend};
 use crate::ask::okg_index::{NOT_SEARCHED, OkgIndex, TOP_K};
 use crate::ask::okg_search::{OKG_SEARCH_TOOL_NAME, OkgSearchTool};
+use crate::ask::read_saved::{READ_SAVED_MARKDOWN_TOOL_NAME, ReadSavedMarkdownTool};
+use crate::ask::turn_scope::Reader;
 use crate::ask::writing::{self, NOT_SEARCHED_NOTE};
 use crate::assistants::{AssistantHome, AssistantInstanceId};
+use crate::attachments::AttachmentStore;
 use crate::uds_mock::RpcError;
 
 /// A document the index holds.
@@ -93,14 +96,23 @@ async fn before_model(home: &AssistantHome, question: &str) -> (Option<String>, 
     let okg = home.okg_dir();
     seam::reset(&okg);
     let mut transcript = Transcript::default();
-    let titled = writing::read_titled(
+    let read = writing::read_titled(
         question,
         home,
         &registry(home),
         &mut transcript,
         Duration::from_secs(5),
+        Reader {
+            can_answer: true,
+            owner: true,
+        },
     )
     .await;
+    let titled = match read {
+        writing::TitleRead::Searched(title) => Some(title),
+        writing::TitleRead::None => None,
+        writing::TitleRead::Tied(which) => panic!("a tie: {which}"),
+    };
     (titled, seam::counts(&okg))
 }
 
@@ -113,7 +125,7 @@ async fn after_model(
 ) -> (String, seam::Counts) {
     let okg = home.okg_dir();
     seam::reset(&okg);
-    let out = writing::settle(answer, question, calls, home).await;
+    let out = writing::settle(answer, question, calls, home, true).await;
     (out, seam::counts(&okg))
 }
 
@@ -281,6 +293,187 @@ async fn a_hit_from_another_folder_is_dropped() {
     let a_id = OkgIndex::for_home(&a).index_id().to_string();
     let calls = calls.lock().unwrap();
     assert!(calls.iter().all(|c| c.ends_with(&a_id)), "{calls:?}");
+}
+
+/// #13415: the wider phrasing stays inside `a`'s own OKG: a draft with the
+/// asked title in `b`'s folder is never named, even when the index leaks it.
+#[tokio::test]
+async fn a_saved_draft_lookup_never_names_another_assistants_document() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (a, b, _) = two_homes(&tmp);
+    std::fs::write(b.okg_dir().join("notes/secret.md"), LANTERN).unwrap();
+    let (answer, calls) = leaky_daemon(&a, &b);
+    seam::bind(&a.okg_dir(), Backend::Custom(answer));
+
+    let question = "find my saved draft titled \"Noon Lantern\"";
+    let (titled, _) = before_model(&a, question).await;
+    assert_eq!(titled, None);
+    let (out, _) = after_model(&a, question, "I cannot open that.", &[]).await;
+    assert!(
+        out.contains("The title \"Noon Lantern\" was not found"),
+        "{out}"
+    );
+    assert!(!out.contains("secret.md"), "{out}");
+    assert!(!out.contains("/docs?file="), "{out}");
+    let a_id = OkgIndex::for_home(&a).index_id().to_string();
+    let calls = calls.lock().unwrap();
+    assert!(calls.iter().all(|c| c.ends_with(&a_id)), "{calls:?}");
+}
+
+/// #13415: a request to write a document keeps the model's answer; no
+/// not-found reply takes its place.
+#[tokio::test]
+async fn a_request_to_write_a_new_article_keeps_the_model_answer() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = indexed_home(&tmp);
+    let reply = "An opening line: the orchard went dark before the bells rang.";
+    for question in [
+        "Help me write my new article titled \"Dusk Orchard\".",
+        "Help me write my saved article titled \"Dusk Orchard\".",
+        "Give me ideas for my next article titled \"Dusk Orchard\".",
+    ] {
+        let (out, _) = after_model(&home, question, reply, &[]).await;
+        assert!(out.contains(reply), "{question}: {out}");
+        assert!(!out.contains("was not found"), "{question}: {out}");
+    }
+}
+
+/// #13415: a question about a document outside the OKG keeps the model's
+/// answer, which other tools can have found.
+#[tokio::test]
+async fn a_document_outside_the_okg_keeps_the_model_answer() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = indexed_home(&tmp);
+    let reply = "It sets the travel budget at 4,000 for the quarter.";
+    for question in [
+        "What does the Google doc titled \"Q3 Budget\" say?",
+        "What does the attached file named \"report.md\" say?",
+        "What does our shared document titled \"Q3 Budget\" say?",
+        "What does my latest article titled \"Q3 Budget\" say?",
+        "What does the Guardian article titled \"Q3 Budget\" say?",
+    ] {
+        let (out, _) = after_model(&home, question, reply, &[]).await;
+        assert!(out.contains(reply), "{question}: {out}");
+        assert!(!out.contains("was not found"), "{question}: {out}");
+    }
+}
+
+/// The file session [`saved_read`] reads from.
+const FILES: &str = "thr_00000000000000b3";
+
+/// A home with two saved files outside its OKG.
+fn home_with_saved_files(tmp: &tempfile::TempDir) -> AssistantHome {
+    let home = indexed_home(tmp);
+    let store = AttachmentStore::for_home(&home);
+    for (title, content) in [
+        ("noon-lantern-article", "# The Keeper\n\nThe lamp is lit.\n"),
+        ("dusk-orchard", "# Dusk Orchard\n\nThe ladders stood.\n"),
+    ] {
+        store.save_markdown(FILES, Some(title), content).unwrap();
+    }
+    home
+}
+
+/// What the real `read_saved_markdown` records for `args`.
+async fn saved_read(home: &AssistantHome, args: Value) -> ToolCallRecord {
+    let result = ReadSavedMarkdownTool::new(home, FILES).execute(args).await;
+    ToolCallRecord {
+        name: READ_SAVED_MARKDOWN_TOOL_NAME.into(),
+        server: BUILTIN_SERVER.into(),
+        ok: matches!(result, ToolResult::Success { .. }),
+        text: result.content().to_string(),
+    }
+}
+
+/// #13415: an answer from a saved file outside the OKG, read this turn, is
+/// kept: asked for by file name or by heading, with `saved` and without.
+#[tokio::test]
+async fn an_answer_from_a_saved_file_read_this_turn_is_kept() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = home_with_saved_files(&tmp);
+    let read = saved_read(&home, json!({ "name": "noon-lantern-article.md" })).await;
+    assert!(read.ok, "{}", read.text);
+    let reply = "It says that the lamp is lit.";
+    for question in [
+        "What does the saved file named \"noon-lantern-article.md\" say?",
+        "What does the file named \"noon-lantern-article.md\" say?",
+        "What does my saved article titled \"The Keeper\" say?",
+    ] {
+        let (out, _) = after_model(&home, question, reply, std::slice::from_ref(&read)).await;
+        assert_eq!(out, reply, "{question}");
+    }
+}
+
+/// #14319: the words after a `by title:` title can be read as part of it; an
+/// answer from the saved file the title alone names is kept all the same.
+#[tokio::test]
+async fn a_saved_file_read_for_a_cut_title_keeps_the_answer() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = home_with_saved_files(&tmp);
+    let read = saved_read(&home, json!({ "name": "dusk-orchard.md" })).await;
+    assert!(read.ok, "{}", read.text);
+    let reply = "It says that the lamp is lit.";
+    let question = "Open my draft by title: Orchard. Thanks";
+    let (out, _) = after_model(&home, question, reply, std::slice::from_ref(&read)).await;
+    assert_eq!(out, reply);
+}
+
+/// #14319: the same with the words in quotes.
+#[tokio::test]
+async fn a_saved_file_read_for_a_quoted_cut_title_keeps_the_answer() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = home_with_saved_files(&tmp);
+    let read = saved_read(&home, json!({ "name": "dusk-orchard.md" })).await;
+    assert!(read.ok, "{}", read.text);
+    let reply = "It says that the lamp is lit.";
+    let question = "Open my draft by title: \"Orchard. Thanks\"";
+    let (out, _) = after_model(&home, question, reply, std::slice::from_ref(&read)).await;
+    assert_eq!(out, reply);
+}
+
+/// #13415: with no read of the asked file this turn, the not-found reply
+/// still replaces an invented answer: no call, an unknown name (a success
+/// that lists the names), a refused path, a failed read, another file.
+#[tokio::test]
+async fn a_failed_or_other_saved_file_read_keeps_no_answer() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = home_with_saved_files(&tmp);
+    let unknown = saved_read(&home, json!({ "name": "noon-lantern.md" })).await;
+    assert!(
+        unknown.ok && unknown.text.contains("noon-lantern-article.md"),
+        "{}",
+        unknown.text
+    );
+    let path = saved_read(&home, json!({ "name": "../noon-lantern-article.md" })).await;
+    assert!(!path.ok, "{}", path.text);
+    let other = saved_read(&home, json!({ "name": "dusk-orchard.md" })).await;
+    assert!(other.ok, "{}", other.text);
+    let mut failed = saved_read(&home, json!({ "name": "noon-lantern-article.md" })).await;
+    failed.ok = false;
+    let invented = "It says that the harbor froze.";
+    for calls in [vec![], vec![unknown], vec![path], vec![other], vec![failed]] {
+        for question in [
+            "What does the saved file named \"noon-lantern-article.md\" say?",
+            "What does the file named \"noon-lantern-article.md\" say?",
+        ] {
+            let (out, _) = after_model(&home, question, invented, &calls).await;
+            assert!(!out.contains(invented), "{question} {calls:?}: {out}");
+            assert!(out.contains("was not found in my OKG"), "{calls:?}: {out}");
+        }
+    }
+}
+
+/// #13415: a revise request keeps the model's answer with a modifier word
+/// too; the wider phrasing does not turn it into a lookup.
+#[tokio::test]
+async fn a_revise_request_for_a_saved_draft_is_no_lookup() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = indexed_home(&tmp);
+    let question = "Revise my saved draft titled \"Dusk Orchard\" to be shorter.";
+    let revision = "The orchard went dark, and the ladders stood empty.";
+    let (out, _) = after_model(&home, question, revision, &[]).await;
+    assert!(out.contains(revision), "{out}");
+    assert!(!out.contains("was not found"), "{out}");
 }
 
 /// #13620 cross-assistant: an index registered under `a`'s id but rooted at
@@ -528,7 +721,7 @@ async fn a_reply_with_no_results_list_is_a_search_failure() {
         let answer: seam::Answer =
             Arc::new(move |method: &str, _: &Value| -> Result<Value, String> {
                 Ok(if method == "search.index.status" {
-                    json!({ "root_path": &root, "status": "ready" })
+                    json!({ "root_path": &root, "status": "ready", "chunk_count": 2 })
                 } else {
                     reply.clone()
                 })
@@ -583,4 +776,181 @@ async fn a_search_that_times_out_is_refused_with_the_note() {
     assert!(!out.contains("was not found"), "{out}");
     assert_eq!((counts.stats, counts.head_reads), (0, 0), "{counts:?}");
     drop(daemon);
+}
+
+/// A daemon whose index of `okg` holds `chunks` chunks (`None`: it gives no
+/// count) and answers every search with zero hits; `parked` refuses the
+/// status until a search loads the index. Returns the methods called.
+async fn hitless_daemon(
+    okg: &Path,
+    chunks: Option<u64>,
+    parked: bool,
+) -> (crate::uds_mock::MockMemoryDaemon, Arc<Mutex<Vec<String>>>) {
+    let loaded = Arc::new(AtomicBool::new(!parked));
+    let calls: Arc<Mutex<Vec<String>>> = Arc::default();
+    let (seen, root) = (calls.clone(), okg.to_path_buf());
+    let daemon = crate::uds_mock::spawn(move |method, _| {
+        seen.lock().unwrap().push(method.to_string());
+        let reply = match method {
+            "search.query" => {
+                loaded.store(true, Ordering::SeqCst);
+                Ok(json!({ "results": [] }))
+            }
+            _ if !loaded.load(Ordering::SeqCst) => Err(RpcError::new(-32002, "index_not_resident")),
+            "search.index.status" => {
+                Ok(json!({ "root_path": root, "status": "ready", "chunk_count": chunks }))
+            }
+            "search.index.config.get" => Ok(json!({ "extensions": ["md"] })),
+            other => Err(RpcError::new(-32601, format!("no method {other}"))),
+        };
+        Box::pin(async move { reply })
+    })
+    .await;
+    seam::bind(okg, Backend::Socket(daemon.socket().to_path_buf()));
+    (daemon, calls)
+}
+
+/// The text of one `okg_search` for a word no document holds, and whether it
+/// is an error.
+async fn hitless_search(okg: &Path) -> (String, bool) {
+    let result = OkgSearchTool::new(okg)
+        .execute(json!({ "query": "zeppelin" }))
+        .await;
+    (result.content().to_string(), result.is_error())
+}
+
+/// `text` says that the index of `okg` is empty and how to rebuild it, never
+/// "no matches", and names no local path.
+fn assert_says_empty(text: &str, okg: &Path) {
+    assert!(
+        !text.contains("no matches"),
+        "an empty index must never read as no matches: {text}"
+    );
+    assert!(
+        text.contains("documents could not be searched: the document index is empty"),
+        "the result must say that the index is empty: {text}"
+    );
+    let id = OkgIndex::new(okg).index_id().to_string();
+    assert!(
+        text.contains(&format!("run `trusty-search reindex --index {id}`")),
+        "the result must name the rebuild command: {text}"
+    );
+    assert!(
+        !text.contains(&okg.display().to_string()),
+        "the result must name no local path: {text}"
+    );
+}
+
+/// #13766 criterion 3: a loaded index with 0 chunks over a folder with
+/// documents is an error naming the state and the command; nothing asks for a
+/// reindex.
+#[tokio::test]
+async fn an_empty_index_over_documents_is_never_no_matches() {
+    let tmp = tempfile::tempdir().unwrap();
+    let okg = indexed_home(&tmp).okg_dir();
+    let (_daemon, calls) = hitless_daemon(&okg, Some(0), false).await;
+    let (text, failed) = hitless_search(&okg).await;
+    assert_says_empty(&text, &okg);
+    assert!(failed, "an empty index must be an error result: {text}");
+    let calls = calls.lock().unwrap();
+    assert!(
+        !calls.iter().any(|m| m.contains("reindex")),
+        "a search must start no reindex: {calls:?}"
+    );
+}
+
+/// #13766 criterion 3: a parked index gives no count until the search loaded
+/// it; the count is read then.
+#[tokio::test]
+async fn a_parked_index_that_loads_empty_is_never_no_matches() {
+    let tmp = tempfile::tempdir().unwrap();
+    let okg = indexed_home(&tmp).okg_dir();
+    let (_daemon, calls) = hitless_daemon(&okg, Some(0), true).await;
+    let (text, _) = hitless_search(&okg).await;
+    assert_says_empty(&text, &okg);
+    let calls = calls.lock().unwrap();
+    let queries = calls.iter().filter(|m| *m == "search.query").count();
+    assert_eq!(queries, 1, "the one search loads the index: {calls:?}");
+}
+
+/// Guards what must stay: an index with chunks and no match has no match.
+#[tokio::test]
+async fn an_index_with_chunks_and_no_match_still_says_no_matches() {
+    let tmp = tempfile::tempdir().unwrap();
+    let okg = indexed_home(&tmp).okg_dir();
+    for parked in [false, true] {
+        let (_daemon, _) = hitless_daemon(&okg, Some(5), parked).await;
+        let (text, failed) = hitless_search(&okg).await;
+        assert!(
+            !failed && text.starts_with("no matches"),
+            "an index with chunks must say no matches (parked: {parked}): {text}"
+        );
+    }
+}
+
+/// Guards what must stay: 0 chunks over a folder with no document is no fault.
+#[tokio::test]
+async fn an_empty_index_over_an_empty_folder_is_no_fault() {
+    let tmp = tempfile::tempdir().unwrap();
+    let okg = instance(&tmp).okg_dir();
+    std::fs::create_dir_all(&okg).unwrap();
+    let (_daemon, _) = hitless_daemon(&okg, Some(0), false).await;
+    let (text, failed) = hitless_search(&okg).await;
+    assert!(
+        !failed && text.starts_with("no matches"),
+        "an empty folder must not be reported as a fault: {text}"
+    );
+}
+
+/// #13766: with no count the state is unknown, neither healthy nor empty.
+#[tokio::test]
+async fn an_unreadable_count_is_unknown_not_no_matches() {
+    let tmp = tempfile::tempdir().unwrap();
+    let okg = indexed_home(&tmp).okg_dir();
+    for parked in [false, true] {
+        let (_daemon, _) = hitless_daemon(&okg, None, parked).await;
+        let (text, failed) = hitless_search(&okg).await;
+        assert!(
+            failed && text.contains("the state of the document index is unknown"),
+            "an unread count must read as unknown (parked: {parked}): {text}"
+        );
+        assert!(
+            !text.contains("no matches") && !text.contains("is empty"),
+            "an unread count must not read as healthy or empty: {text}"
+        );
+    }
+}
+
+/// #13766: the reply every surface shows carries the text, whatever the model
+/// wrote, once; an ask that needed no document stays as it is.
+#[tokio::test]
+async fn the_reply_tells_the_owner_the_index_is_empty_once() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = indexed_home(&tmp);
+    let okg = home.okg_dir();
+    let (_daemon, _) = hitless_daemon(&okg, Some(0), false).await;
+    let (text, _) = hitless_search(&okg).await;
+    let calls = [ToolCallRecord {
+        ok: false,
+        ..searched(&text)
+    }];
+    let count = |reply: &str| reply.matches("trusty-search reindex --index").count();
+
+    let (reply, _) = after_model(&home, ORDINARY, "I found nothing.", &calls).await;
+    assert_says_empty(&reply, &okg);
+    assert_eq!(
+        count(&reply),
+        1,
+        "the reply must name the command once: {reply}"
+    );
+    let (reply, _) = after_model(&home, LOOKUP, "I could not open it.", &[]).await;
+    assert_says_empty(&reply, &okg);
+    let (reply, _) = after_model(&home, ORDINARY, &text, &calls).await;
+    assert_eq!(
+        count(&reply),
+        1,
+        "a reply that already holds the text gets no second one: {reply}"
+    );
+    let (reply, _) = after_model(&home, ORDINARY, "OK", &[]).await;
+    assert_eq!(reply, "OK", "an ask that needed no document is unchanged");
 }

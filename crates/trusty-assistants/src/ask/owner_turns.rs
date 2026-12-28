@@ -25,6 +25,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde::{Deserialize, Deserializer, Serialize};
 
+use super::error::AskError;
 use super::threads::{Origin, THREADS_DIR};
 use super::turn_log::TurnLog;
 use crate::assistants::AssistantInstanceId;
@@ -52,6 +53,18 @@ pub const WINDOW_FORMAT_NOTE: &str = concat!(
     "bool), required; choices (1-20) for choice only. At most one per reply. It is the ",
     "last thing in the reply; only the thread-name line may follow. Your turn ends there; the answer comes ",
     "as your next question.)",
+);
+
+/// The shortcut note the window appends before [`WINDOW_FORMAT_NOTE`]. A copy
+/// of `SHORTCUT_NOTE` in `prototype/chat/owner_requests.py`; it is not the
+/// owner's text (#14459).
+/// Test: `super::tests::unbacked_claim_cases_tests::the_window_format_note_matches_the_python_source`.
+pub const WINDOW_SHORTCUT_NOTE: &str = concat!(
+    "\n\n(Apple shortcuts, not part of the question: only when the owner asks for one of their shortcuts by name, ",
+    "end your reply with the ta-request block described next, with the key shortcut in place of fields: ",
+    r#"{"id": "run-timer", "question": "Start it?", "shortcut": {"name": "Tea timer", "text": "green"}}. "#,
+    "text is handed to it: at most 4000 characters, may be empty. The owner sees both and decides; the result ",
+    "comes as data, not as the owner's words.)",
 );
 
 /// Longest window-thread key accepted.
@@ -100,6 +113,10 @@ pub enum AskOrigin {
     // text is the target's output, so the turn reads only.
     /// The plan runner reporting a finished handoff: not the owner.
     HandoffFinished,
+    // #12800: posted by the plan runner for a plan with a check.
+    /// A routine check reporting new items: not the owner. In a thread it runs
+    /// with no tool (`super::check_turn`); anywhere else it reads only.
+    Check,
     /// Any value this build does not know: not the owner.
     #[serde(other)]
     Unknown,
@@ -332,6 +349,21 @@ pub fn valid_thread_key(key: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
+/// Refuse a window-thread key that is malformed or sent with a thread.
+/// Test: `super::approval::tests::a_window_thread_key_is_validated`.
+pub(super) fn check_thread_key(key: Option<&str>, threaded: bool) -> Result<(), AskError> {
+    match key {
+        None => Ok(()),
+        Some(_) if threaded => Err(AskError::InvalidThreadKey(
+            "a thread ask takes no window-thread key".into(),
+        )),
+        Some(k) if valid_thread_key(k) => Ok(()),
+        Some(_) => Err(AskError::InvalidThreadKey(format!(
+            "it must be 1 to {MAX_THREAD_KEY_LEN} ASCII letters, digits, `_` or `-`"
+        ))),
+    }
+}
+
 /// The plain-ask thread of `instance`: `ask_thread_id(instance)`, or that
 /// plus `:<key>` for a window-thread key.
 /// Test: `super::approval::tests::a_yes_carrying_another_window_key_grants_nothing`.
@@ -349,13 +381,40 @@ pub(crate) fn owner_part(text: &str) -> &str {
     text.strip_suffix(WINDOW_NAME_REQUEST).unwrap_or(text)
 }
 
-/// `text` without the naming request and then the request-format note, as
-/// `strip_request` in `prototype/chat/thread_names.py` strips a window ask.
+/// `text` without the naming request, the request-format note and the
+/// shortcut note, as `strip_request` in `prototype/chat/thread_names.py`
+/// strips a window ask. #14459: each note may be absent, so the ask of a chat
+/// server from before the shortcut note is stripped too.
 /// #13309: the claim guard reads only the owner's own words.
+/// #12850: so does the choice of an engine task read.
 /// Test: `super::tests::unbacked_claim_cases_tests::a_window_ask_match_or_count_with_no_call_is_replaced`.
 pub(crate) fn owner_question(text: &str) -> &str {
     let text = owner_part(text);
-    text.strip_suffix(WINDOW_FORMAT_NOTE).unwrap_or(text)
+    let text = text.strip_suffix(WINDOW_FORMAT_NOTE).unwrap_or(text);
+    text.strip_suffix(WINDOW_SHORTCUT_NOTE).unwrap_or(text)
+}
+
+/// The words of an owner turn that may answer a pending action: `turn`, a
+/// text from [`owner_turns`] or an [`owner_part`], without the notes the
+/// window appends.
+///
+/// Why: every ask the window sends ends with [`WINDOW_SHORTCUT_NOTE`],
+/// [`WINDOW_FORMAT_NOTE`] and the naming request, so a typed yes was no yes.
+/// What: strips one exact [`WINDOW_FORMAT_NOTE`] at the end and then, only
+/// after that one, one exact [`WINDOW_SHORTCUT_NOTE`] (a chat server from
+/// before it sends none). Any other text comes back whole. Stricter than
+/// [`owner_question`]: no second naming request and no shortcut note alone
+/// come off. [`owner_turns`] keeps the notes, because a stored proposal's
+/// position hashes those texts.
+/// Test: `super::tests::window_yes_tests::a_typed_yes_as_the_window_sends_it_grants`,
+/// `super::tests::window_yes_tests::a_note_lookalike_after_a_yes_grants_nothing`,
+/// `super::tests::window_decline_tests::a_typed_decline_as_the_window_sends_it_declines_that_item`.
+// #14561: `crate::handoff::decline_reply` reads a typed decline through it.
+pub(crate) fn answer_words(turn: &str) -> &str {
+    match turn.strip_suffix(WINDOW_FORMAT_NOTE) {
+        Some(text) => text.strip_suffix(WINDOW_SHORTCUT_NOTE).unwrap_or(text),
+        None => turn,
+    }
 }
 
 /// Whether `text` is the owner's yes to write action `id`.
@@ -363,7 +422,7 @@ pub(crate) fn owner_question(text: &str) -> &str {
 /// What: trimmed, one trailing `.` or `!` dropped, compared case-insensitively:
 /// exactly `yes`, or `yes` then whitespace then exactly `id`. Anything else,
 /// such as `yes but change the subject` or `yes <another id>`, is not a yes.
-/// [`owner_turns`] has already removed the window's naming request.
+/// The gate passes `answer_words` of the owner's turn.
 /// Test: `super::approval::tests::only_a_bare_yes_or_yes_with_the_id_is_a_yes`.
 pub fn is_yes(text: &str, id: &str) -> bool {
     let text = text.trim();

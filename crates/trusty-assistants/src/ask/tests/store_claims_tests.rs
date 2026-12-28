@@ -112,6 +112,11 @@ async fn the_prompt_names_the_turns_write_tools_from_its_registry() {
         "a read is no write: {line}"
     );
     assert!(line.contains("returned success in this turn"), "{line}");
+    assert!(
+        line.contains("A pending approval is a proposal only"),
+        "{line}"
+    );
+    assert!(line.contains("Respect explicit restrictions"), "{line}");
 
     let (_, event) = ask(Some(AskOrigin::Event), true, None, &[], "ok").await;
     let line = write_line(&event);
@@ -1155,4 +1160,14 @@ fn an_acknowledgement_after_a_failed_send_or_only_a_read_gets_the_not_saved_line
     for read in [recall(), CONFLICTS_TOOL_NAME.to_string()] {
         assert_eq!(checked("Done.", &[succeeded(&read)]), want, "{read}");
     }
+}
+
+#[test]
+fn pending_write_is_not_a_completed_action() {
+    let mut call = succeeded("gmail_draft");
+    call.text = r#"{"status":"pending_approval"}"#.to_string();
+    assert_eq!(
+        checked_for("Done.", "Save a draft.", &[call]),
+        "I'm waiting for your approval before making that change."
+    );
 }

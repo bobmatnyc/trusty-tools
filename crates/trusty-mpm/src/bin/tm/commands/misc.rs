@@ -169,7 +169,7 @@ pub(crate) fn daemon_event_line(e: &trusty_common::control_bus::HarnessEvent) ->
 /// as a non-interactive CI gate (`tm validate --path <dir> || exit 1`).
 /// Both run standalone against the local filesystem (#6336).
 /// What: resolves `path` (default: the current directory) to a
-/// `FrameworkPaths` via `FrameworkPaths::for_managed_workspace`, runs the
+/// `FrameworkPaths` via `workspace_paths_in` (#13351: sandbox-aware), runs the
 /// validator, and — when `repair` is set and gaps were found — re-runs
 /// [`trusty_mpm::core::deploy_validate::validate_and_repair`] (which itself
 /// calls `prepare_session_with_repo_url`, the same pipeline `spawn_managed`
@@ -186,7 +186,7 @@ pub(crate) fn daemon_event_line(e: &trusty_common::control_bus::HarnessEvent) ->
 /// its SLOC cap; any other variant is an `Err`.
 pub(crate) async fn validate(cmd: crate::cli::Command) -> anyhow::Result<()> {
     use trusty_mpm::core::deploy_validate::{validate_and_repair, validate_workspace};
-    use trusty_mpm::core::paths::FrameworkPaths;
+    use trusty_mpm::core::{deploy_validate as dv, launch_home::sandbox_scope};
 
     let crate::cli::Command::Validate {
         path,
@@ -201,7 +201,8 @@ pub(crate) async fn validate(cmd: crate::cli::Command) -> anyhow::Result<()> {
         Some(p) => p,
         None => std::env::current_dir()?,
     };
-    let fw = FrameworkPaths::for_managed_workspace(&workspace);
+    // #13351: in a sandbox, the sandbox home's layout; an unknown sandbox dir refuses.
+    let fw = dv::workspace_paths_in(&workspace, &sandbox_scope()).map_err(anyhow::Error::msg)?;
 
     println!("tm validate: {}", workspace.display());
 

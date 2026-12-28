@@ -22,7 +22,7 @@ ADR-0065; the prospective `control_bus` home in #3157 was superseded
 home, retired once its producers push to the bus (§3.4, §4.1); `trusty-mpm`,
 `trusty-code`, `trusty-agents`, `trusty-analyze` — the four event sources and
 their adapters.
-**Owner:** Bob Matsuoka
+**Owner:** owner
 **Last-updated:** 2026-09-06
 **DOC-N claim:** `DOC-73`, scan-before-claim per DOC-38 §4.1.
 `docs/specs/README.md`'s catalog note names `DOC-72` as the next free number;

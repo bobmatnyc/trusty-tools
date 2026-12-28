@@ -44,7 +44,8 @@
 //! `a_transport_helper_push_is_denied`.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
+
+use trusty_common::git::command_in;
 
 use super::floor_d4::{D4_REMEDY, program_positions};
 use crate::commands::pm_guard_text_clock::outside;
@@ -64,7 +65,8 @@ const FALLBACK_DEFAULTS: &[&str] = &["main", "master"];
 /// a variable or `~` in `-C` is joined unexpanded, so the probe fails).
 const PUSH_ADVICE: &str = "Push to a configured remote such as `origin`, from the repository \
      or with `git -C` and a literal absolute path: the guard never follows a `cd`, and does \
-     not expand a variable or `~` in `-C`.";
+     not expand a variable or `~` in `-C`. The guard does not read a bare repository: from \
+     one, run the push in a normal checkout or a linked worktree instead.";
 
 /// The repository facts the rule needs, injectable for tests.
 pub(crate) trait GitProbe {
@@ -80,12 +82,17 @@ pub(crate) trait GitProbe {
 }
 
 /// The live repository, read with `git`.
+///
+/// What: a bare repository that git finds only by its directory is unreadable.
+/// [`GitProbe::config`] can still answer there from the user's own settings,
+/// but `has_remote` is `None`, so every push denies.
+/// Test: `a_push_in_a_bare_directory_is_denied`.
 pub(crate) struct LiveGit;
 
 impl LiveGit {
     fn read(dir: &Path, args: &[&str]) -> Option<String> {
         // #13887: a process read, off the text clock.
-        let out = outside(|| Command::new("git").arg("-C").arg(dir).args(args).output()).ok()?;
+        let out = outside(|| command_in(dir).args(args).output()).ok()?;
         let text = String::from_utf8(out.stdout).ok()?;
         let text = text.trim();
         (out.status.success() && !text.is_empty()).then(|| text.to_string())
@@ -106,14 +113,7 @@ impl GitProbe for LiveGit {
 
     fn has_remote(&self, dir: &Path, name: &str) -> Option<bool> {
         // #13887: a process read, off the text clock.
-        let out = outside(|| {
-            Command::new("git")
-                .arg("-C")
-                .arg(dir)
-                .arg("remote")
-                .output()
-        })
-        .ok()?;
+        let out = outside(|| command_in(dir).arg("remote").output()).ok()?;
         let text = String::from_utf8(out.stdout).ok()?;
         out.status
             .success()
@@ -122,14 +122,7 @@ impl GitProbe for LiveGit {
 
     fn config(&self, dir: &Path, key: &str) -> Option<Vec<String>> {
         // #13887: a process read, off the text clock.
-        let out = outside(|| {
-            Command::new("git")
-                .arg("-C")
-                .arg(dir)
-                .args(["config", "--get-all", key])
-                .output()
-        })
-        .ok()?;
+        let out = outside(|| command_in(dir).args(["config", "--get-all", key]).output()).ok()?;
         // git-config(1): exit 1 is "the key is not set"; any other failure
         // is unreadable, which the caller treats as unknown.
         match out.status.code() {

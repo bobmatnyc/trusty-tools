@@ -4,9 +4,12 @@
 
 use super::*;
 use crate::commands::palace_reclaim::tests::{backdate, drawer, seed_palace};
+use crate::commands::palace_reclaim_drawers::removal_audit_lost;
 use crate::commands::palace_reclaim_trash::{MANIFEST_FILE, TrashManifest, purge_trash};
 use crate::engine::palace::Drawer;
+use crate::engine::retrieval::chunk_split::{part_id, split_of_tag};
 use chrono::NaiveDate;
+use trusty_common::uds::server::RpcError;
 
 const DATE: &str = "2026-10-04";
 
@@ -20,6 +23,14 @@ struct Scene {
 }
 
 fn scene(fixture_count: usize) -> Scene {
+    let fixtures = (0..fixture_count)
+        .map(|_| drawer("User: say hi\n\nAssistant: hello", &["turn"]))
+        .collect();
+    scene_with(fixtures, Vec::new())
+}
+
+/// [`scene`] with chosen fixture drawers, and `others` beside them in `busy`.
+fn scene_with(fixtures: Vec<Drawer>, others: Vec<Drawer>) -> Scene {
     let tmp = tempfile::tempdir().expect("tempdir");
     let root = tmp.path().join("palaces");
     let home = tmp.path().join("home");
@@ -31,10 +42,8 @@ fn scene(fixture_count: usize) -> Scene {
     std::fs::write(empty.join("index.usearch.redb.v2-incompatible"), b"0123").expect("w");
     backdate(&empty, now, 40);
 
-    let fixtures: Vec<Drawer> = (0..fixture_count)
-        .map(|_| drawer("User: say hi\n\nAssistant: hello", &["turn"]))
-        .collect();
     let mut drawers = fixtures.clone();
+    drawers.extend(others);
     drawers.push(drawer("User: a real question\n\nAssistant: ok", &["turn"]));
     let busy = seed_palace(&root, "busy", &drawers);
     std::fs::write(busy.join("kg.redb.pre-compact.bak"), b"backup").expect("w");
@@ -80,6 +89,81 @@ fn run(
     (report, calls)
 }
 
+/// The list row for one drawer of `busy`, as an older dry run wrote it.
+fn drawer_item(s: &Scene, d: &Drawer) -> ReclaimItem {
+    ReclaimItem {
+        class: ReclaimClass::FixtureDrawer,
+        palace: Some("busy".into()),
+        path: s.root.join("busy/kg.redb"),
+        bytes: d.content().len() as u64,
+        mtime_unix: Some(d.created_at.timestamp()),
+        drawer_id: Some(d.id.to_string()),
+        reason: "trusty-code e2e fixture turn".into(),
+    }
+}
+
+/// Run [`remove_drawers`] on the scene's fixture drawers.
+///
+/// Why (#14285): the scan lists no drawer, so the removal step is driven
+/// directly instead of through [`apply`].
+fn remove_fixtures(s: &Scene, remover: &mut dyn FnMut(&str, &str) -> Result<()>) -> ApplyReport {
+    let trash_dir = prepare_trash_dir(&s.root, DATE).expect("trash dir");
+    let items: Vec<ReclaimItem> = s.fixtures.iter().map(|d| drawer_item(s, d)).collect();
+    let matched: Vec<&ReclaimItem> = items.iter().collect();
+    let mut entries: Vec<TrashEntry> = matched
+        .iter()
+        .map(|i| pending_entry(i, &s.root, &trash_dir))
+        .collect();
+    remove_drawers(&s.root, &matched, &mut entries, remover);
+    ApplyReport {
+        root: s.root.clone(),
+        trash_dir,
+        entries,
+        ..Default::default()
+    }
+}
+
+/// The production route without the socket: the real `memory.drawer_delete`
+/// handler, its error on the wire type.
+fn handler_remover(state: &crate::AppState) -> impl FnMut(&str, &str) -> Result<()> {
+    let rt = tokio::runtime::Handle::current();
+    move |palace: &str, id: &str| -> Result<()> {
+        let params = serde_json::from_value(serde_json::json!({
+            "palace_id": palace, "drawer_id": id,
+        }))?;
+        tokio::task::block_in_place(|| {
+            rt.block_on(crate::transport::methods::palaces::delete_drawer(
+                state, params,
+            ))
+        })
+        .map(|_| ())
+        .map_err(|e| anyhow::Error::new(RpcError::from(e)).context("memory.drawer_delete failed"))
+    }
+}
+
+/// Where the export of `id` belongs.
+fn export_of(s: &Scene, id: uuid::Uuid) -> PathBuf {
+    trash(s).join(format!("busy/kg.redb.drawers/{id}.json"))
+}
+
+/// The one entry of a one-fixture run, with its detail.
+fn only_entry(r: &ApplyReport) -> (EntryStatus, String) {
+    assert_eq!(r.entries.len(), 1, "{}", r.render_text());
+    let e = &r.entries[0];
+    (e.status, e.detail.clone().unwrap_or_default())
+}
+
+/// Both reports of a kept export: the manifest detail starts with `state`,
+/// names the export, and is in the printed text.
+fn assert_says(r: &ApplyReport, state: &str, export: &Path) {
+    let (_, detail) = only_entry(r);
+    assert!(detail.starts_with(state), "want {state:?}: {detail}");
+    let export = export.display().to_string();
+    assert!(detail.contains(&export), "names no export: {detail}");
+    let text = r.render_text();
+    assert!(text.contains(&detail), "not printed: {text}");
+}
+
 fn status_of(r: &ApplyReport, path: &Path) -> Vec<EntryStatus> {
     r.entries
         .iter()
@@ -99,7 +183,7 @@ fn trash(s: &Scene) -> PathBuf {
 /// Test: itself.
 #[test]
 fn apply_moves_the_reviewed_items_and_writes_the_manifest() {
-    let s = scene(1);
+    let s = scene(0);
     let list = review(&s);
     let (report, calls) = run(&s, &list, |_| Ok(()));
     let report = report.expect("apply");
@@ -131,10 +215,7 @@ fn apply_moves_the_reviewed_items_and_writes_the_manifest() {
         s.root.join("busy/kg.redb").is_file(),
         "a listed palace's store stays"
     );
-    assert_eq!(
-        calls,
-        vec![("busy".to_string(), s.fixtures[0].id.to_string())]
-    );
+    assert!(calls.is_empty(), "no drawer is removed: {calls:?}");
 
     let manifest: TrashManifest =
         serde_json::from_slice(&std::fs::read(t.join(MANIFEST_FILE)).expect("manifest"))
@@ -355,29 +436,27 @@ fn apply_continues_past_a_rename_failure_and_deletes_nothing() {
     assert_eq!(report.not_applied(), 1, "{}", report.render_text());
 }
 
-/// Why (#9140 ruling f0): fixture drawers are exported to the trash before
-/// the daemon removes them; a removal that fails leaves no export behind.
+/// Why (#9140 ruling f0): a drawer is exported to the trash before the daemon
+/// removes it. #14285: an error leaves the export where it is.
 /// Test: itself.
 #[test]
 fn apply_routes_fixture_drawers_through_the_remover_and_exports_them() {
     let s = scene(2);
-    let list = review(&s);
     let refused = s.fixtures[1].id.to_string();
-    let refused2 = refused.clone();
-    let (report, calls) = run(&s, &list, move |id| {
-        if id == refused2 {
-            Err(anyhow!("daemon refused"))
-        } else {
-            Ok(())
+    let mut calls = 0;
+    let mut remover = |_: &str, id: &str| -> Result<()> {
+        calls += 1;
+        if id == refused {
+            bail!("connection lost");
         }
-    });
-    let report = report.expect("apply");
-    assert_eq!(calls.len(), 2);
-    let exports = trash(&s).join("busy/kg.redb.drawers");
-    let kept = exports.join(format!("{}.json", s.fixtures[0].id));
-    let body = std::fs::read_to_string(&kept).expect("export written");
-    assert!(body.contains("say hi"), "{body}");
-    assert!(!exports.join(format!("{refused}.json")).exists());
+        Ok(())
+    };
+    let report = remove_fixtures(&s, &mut remover);
+    assert_eq!(calls, 2);
+    for f in &s.fixtures {
+        let body = std::fs::read_to_string(export_of(&s, f.id)).expect("export stays");
+        assert!(body.contains("say hi"), "{body}");
+    }
     let failed: Vec<_> = report
         .entries
         .iter()
@@ -385,6 +464,24 @@ fn apply_routes_fixture_drawers_through_the_remover_and_exports_them() {
         .filter_map(|e| e.drawer_id.clone())
         .collect();
     assert_eq!(failed, vec![refused]);
+}
+
+/// Why (#14285): a saved list from an older version names turns by their
+/// prompt, and one of them can be a user's own turn.
+/// What: a list holding such a row is applied. The remover is not called, the
+/// drawer stays, and the row is reported as not acted on.
+/// Test: itself.
+#[test]
+fn an_older_reviewed_list_does_not_remove_a_turn() {
+    let s = scene(1);
+    let mut list = review(&s);
+    list.items = vec![drawer_item(&s, &s.fixtures[0])];
+    let (report, calls) = run(&s, &list, |_| Ok(()));
+    let report = report.expect("apply");
+    assert!(calls.is_empty(), "a turn was removed: {calls:?}");
+    assert!(report.entries.is_empty(), "{}", report.render_text());
+    assert_eq!(report.unmatched.len(), 1, "{}", report.render_text());
+    assert_eq!(report.not_applied(), 1);
 }
 
 /// A dated trash dir under `base` with an optional manifest.
@@ -482,30 +579,9 @@ async fn reclaim_apply_removal_is_journaled_via_daemon_forget() {
     use crate::engine::maintenance_log::read_journal;
     crate::engine::retrieval::seed_shared_embedder_with_mock();
     let s = scene(2);
-    let list = review(&s);
     let state = crate::AppState::new(s.root.clone());
     state.set_ready();
-    let rt = tokio::runtime::Handle::current();
-    let mut remover = |palace: &str, id: &str| -> Result<()> {
-        let params = serde_json::from_value(serde_json::json!({
-            "palace_id": palace, "drawer_id": id,
-        }))?;
-        tokio::task::block_in_place(|| {
-            rt.block_on(crate::transport::methods::palaces::delete_drawer(
-                &state, params,
-            ))
-        })
-        .map(|_| ())
-        .map_err(|e| anyhow!("{e:?}"))
-    };
-    let mut env = ApplyEnv {
-        home: Some(&s.home),
-        now_unix: s.now,
-        date: DATE.into(),
-        reviewed_path: PathBuf::from("reviewed.json"),
-        remove_drawer: &mut remover,
-    };
-    let report = apply(&s.root, &list, &mut env).expect("apply");
+    let report = remove_fixtures(&s, &mut handler_remover(&state));
     assert_eq!(report.not_applied(), 0, "{}", report.render_text());
 
     let records = read_journal(&s.root.join("busy")).expect("journal").records;
@@ -523,75 +599,322 @@ async fn reclaim_apply_removal_is_journaled_via_daemon_forget() {
     }
 }
 
-/// Why (#13235): a removal whose audit record was lost reached reclaim as a
-/// generic error, so reclaim deleted the drawer's export as if nothing had
-/// been removed. The drawer was gone and so was its only copy.
-/// What: blocks the `busy` palace's journal with a directory, then runs the
-/// reviewed apply through the real `memory.drawer_delete` handler, its error
-/// mapped to the wire `RpcError` a daemon client receives. The fixture's
-/// export must stay, and its entry must read removed with a note naming the
-/// lost record.
-/// Test: itself. At 6273890686 the handler answers `-32603`, so reclaim
-/// deletes the export and marks the entry `Failed`.
+/// Why (#14232): a journal that refuses the record stops the removal, so the
+/// drawer is still in the palace and reclaim must not report it removed.
+/// #14285: the export stays on any error, and a later run can use it.
+/// What: blocks the `busy` palace's journal with a directory, then removes
+/// through the real `memory.drawer_delete` handler. The drawer stays and its
+/// entry says so. With the journal repaired, a second run removes it.
+/// Test: itself.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn reclaim_keeps_the_export_when_the_removal_audit_record_is_lost() {
+async fn reclaim_with_a_blocked_journal_removes_nothing() {
     use crate::engine::maintenance_log::journal_path;
     crate::engine::retrieval::seed_shared_embedder_with_mock();
     let s = scene(1);
-    let list = review(&s);
-    std::fs::create_dir_all(journal_path(&s.root.join("busy"))).expect("block the journal");
+    let blocked = journal_path(&s.root.join("busy"));
+    std::fs::create_dir_all(&blocked).expect("block the journal");
     let state = crate::AppState::new(s.root.clone());
     state.set_ready();
+    let mut remover = handler_remover(&state);
+    let report = remove_fixtures(&s, &mut remover);
+
+    let fixture = s.fixtures[0].id;
+    let export = export_of(&s, fixture);
+    let busy = crate::engine::palace::PalaceId::new("busy");
+    let handle = state.registry.open_palace(&state.data_root, &busy);
+    let handle = handle.expect("open busy");
+    let present = || handle.drawers.read().iter().any(|d| d.id == fixture);
+    assert!(present(), "the drawer must stay: {}", report.render_text());
+    let (status, detail) = only_entry(&report);
+    assert_eq!(status, EntryStatus::Failed, "{detail}");
+    assert!(detail.contains("nothing was removed"), "{detail}");
+    assert!(export.is_file(), "the export stays: {detail}");
+    assert_says(&report, "still there:", &export);
+
+    std::fs::remove_dir(&blocked).expect("repair the journal");
+    let report = remove_fixtures(&s, &mut remover);
+    let (status, detail) = only_entry(&report);
+    assert_eq!(status, EntryStatus::DrawerRemoved, "{detail}");
+    assert!(!present(), "the second run removes it");
+    assert!(export.is_file());
+}
+
+/// Why (#14285): an error can arrive after the removal. The export is then the
+/// only copy, and reclaim deleted it and called the drawer left in place.
+/// What: blocks the palace's L1 snapshot file, so the real handler removes the
+/// drawer and then fails on the snapshot save. The export must stay, and the
+/// entry must say the drawer is removed.
+/// Test: itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_error_after_the_removal_keeps_the_export_and_says_removed() {
+    crate::engine::retrieval::seed_shared_embedder_with_mock();
+    let s = scene(1);
+    let state = crate::AppState::new(s.root.clone());
+    state.set_ready();
+    let busy = crate::engine::palace::PalaceId::new("busy");
+    let handle = state.registry.open_palace(&state.data_root, &busy);
+    let handle = handle.expect("open busy");
+    let snapshot = s.root.join("busy/l1_cache.json");
+    let _ = std::fs::remove_file(&snapshot);
+    std::fs::create_dir_all(snapshot.join("occupied")).expect("block the snapshot");
+
+    let report = remove_fixtures(&s, &mut handler_remover(&state));
+
+    let fixture = s.fixtures[0].id;
+    let (status, detail) = only_entry(&report);
+    assert!(
+        handle.drawers.read().iter().all(|d| d.id != fixture),
+        "the scene must remove the drawer: {detail}"
+    );
+    assert!(
+        detail.contains("L1 snapshot"),
+        "the scene's error: {detail}"
+    );
+    let export = export_of(&s, fixture);
+    assert!(export.is_file(), "the only copy is gone: {detail}");
+    assert_eq!(status, EntryStatus::Failed, "the error stays an error");
+    assert_says(&report, "removed:", &export);
+}
+
+/// Why (#14285): the daemon can finish a removal after the client gave up, so
+/// a drawer that still reads as present after a timeout can be gone later.
+/// What: a fake daemon that does not answer, called through the real
+/// `client::call_at` with a short budget. The export must stay and the entry
+/// must say the outcome is unknown.
+/// Test: itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_client_timeout_keeps_the_export_and_says_unknown() {
+    use trusty_common::uds::server::{RpcRouter, RpcServeOptions, serve_until};
+    let s = scene(1);
+    let router = RpcRouter::new().typed::<serde_json::Value, serde_json::Value, _, _>(
+        "memory.drawer_delete",
+        |_| async {
+            tokio::time::sleep(Duration::from_secs(60)).await;
+            Ok(serde_json::json!({ "deleted": true }))
+        },
+    );
+    let dir = tempfile::tempdir().expect("tempdir");
+    let socket = dir.path().join("fake-memory.sock");
+    let listener = trusty_common::uds::bind_hardened(&socket).expect("bind");
+    let server = tokio::spawn(async move {
+        let options = RpcServeOptions::default();
+        serve_until(
+            &listener,
+            std::sync::Arc::new(router),
+            options,
+            std::future::pending::<()>(),
+        )
+        .await;
+    });
     let rt = tokio::runtime::Handle::current();
     let mut remover = |palace: &str, id: &str| -> Result<()> {
-        let params = serde_json::from_value(serde_json::json!({
-            "palace_id": palace, "drawer_id": id,
-        }))?;
+        let params = serde_json::json!({ "palace_id": palace, "drawer_id": id });
+        let budget = Duration::from_secs(2);
         tokio::task::block_in_place(|| {
-            rt.block_on(crate::transport::methods::palaces::delete_drawer(
-                &state, params,
+            rt.block_on(crate::client::call_at(
+                &socket,
+                "memory.drawer_delete",
+                params,
+                budget,
             ))
         })
         .map(|_| ())
-        .map_err(|e| {
-            anyhow::Error::new(trusty_common::uds::server::RpcError::from(e))
-                .context("memory.drawer_delete failed")
-        })
     };
-    let mut env = ApplyEnv {
-        home: Some(&s.home),
-        now_unix: s.now,
-        date: DATE.into(),
-        reviewed_path: PathBuf::from("reviewed.json"),
-        remove_drawer: &mut remover,
-    };
-    let report = apply(&s.root, &list, &mut env).expect("apply");
+    let report = remove_fixtures(&s, &mut remover);
+    server.abort();
 
-    let fixture = s.fixtures[0].id.to_string();
-    let export = trash(&s)
-        .join("busy/kg.redb.drawers")
-        .join(format!("{fixture}.json"));
-    assert!(
-        export.is_file(),
-        "the drawer is gone, so its export must stay: {}",
-        report.render_text()
-    );
-    let entry = report
-        .entries
+    let (status, detail) = only_entry(&report);
+    let export = export_of(&s, s.fixtures[0].id);
+    assert!(export.is_file(), "the outcome is not known: {detail}");
+    assert_eq!(status, EntryStatus::Failed, "{detail}");
+    assert_says(&report, "unknown:", &export);
+}
+
+/// Why (#14285): a removal that never reached the daemon cannot finish later,
+/// so its drawer is still there and "unknown" would be wrong.
+/// What: the two errors raised before the request is sent.
+/// Test: itself.
+#[test]
+fn a_removal_that_was_not_sent_says_still_there() {
+    use trusty_common::memory_rpc::MemoryProtocolError;
+    for not_serving in [true, false] {
+        let s = scene(1);
+        let mut remover = |_: &str, _: &str| -> Result<()> {
+            if not_serving {
+                return Err(NotSent.into());
+            }
+            Err(MemoryProtocolError::HandshakeFailed {
+                socket: PathBuf::from("fake.sock"),
+                cause: "timed out".into(),
+            }
+            .into())
+        };
+        let report = remove_fixtures(&s, &mut remover);
+        let export = export_of(&s, s.fixtures[0].id);
+        assert!(export.is_file());
+        assert_eq!(only_entry(&report).0, EntryStatus::Failed);
+        assert_says(&report, "still there:", &export);
+    }
+}
+
+/// Parts 2..=`n` of a split headed by `head`, with the tags the split writes.
+fn split_tails(head: &mut Drawer, n: usize) -> Vec<Drawer> {
+    let of = split_of_tag(head.id);
+    head.tags.push(of.clone());
+    head.tags.push(format!("split-part:1/{n}"));
+    (2..=n)
+        .map(|k| {
+            let mut d = drawer(&format!("text of part {k}"), &["turn"]);
+            d.id = part_id(head.id, k);
+            d.tags.push(of.clone());
+            d.tags.push(format!("split-part:{k}/{n}"));
+            d
+        })
+        .collect()
+}
+
+/// Every export file's text, joined.
+fn exported_text(s: &Scene) -> String {
+    std::fs::read_dir(trash(s).join("busy/kg.redb.drawers"))
+        .map(|rd| {
+            rd.flatten()
+                .filter_map(|e| std::fs::read_to_string(e.path()).ok())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Why (#14285): the daemon removes every part of a split with its head, and
+/// reclaim exported the head alone, so the other parts' text was lost.
+/// What: at the moment the removal is asked for, the exports must already hold
+/// the text of all three parts.
+/// Test: itself.
+#[test]
+fn a_split_head_exports_every_part_before_the_removal() {
+    let mut head = drawer("User: say hi\n\nAssistant: head text", &["turn"]);
+    let tails = split_tails(&mut head, 3);
+    let s = scene_with(vec![head], tails.clone());
+    let mut at_removal = Vec::new();
+    let mut remover = |_: &str, _: &str| -> Result<()> {
+        at_removal.push(exported_text(&s));
+        Ok(())
+    };
+    let report = remove_fixtures(&s, &mut remover);
+    assert_eq!(at_removal.len(), 1, "{}", report.render_text());
+    assert!(at_removal[0].contains("head text"), "{}", at_removal[0]);
+    for tail in &tails {
+        let text = tail.content();
+        assert!(at_removal[0].contains(text), "{text:?} was not exported");
+    }
+    assert_eq!(only_entry(&report).0, EntryStatus::DrawerRemoved);
+}
+
+/// Put a drawer row that does not decode into the store of the palace at `dir`.
+fn add_undecodable_row(dir: &Path, id: uuid::Uuid) {
+    use crate::engine::store::kg_store::DRAWERS;
+    let db = redb::Database::create(dir.join("kg.redb")).expect("open store");
+    let wtx = db.begin_write().expect("begin");
+    {
+        let mut table = wtx.open_table(DRAWERS).expect("drawers");
+        table
+            .insert(id.into_bytes().as_slice(), [0xFFu8; 4].as_slice())
+            .expect("bad row");
+    }
+    wtx.commit().expect("commit");
+}
+
+/// Why (#14294): a drawer row that does not decode is still a memory, so its
+/// palace is not empty and must not go to the trash.
+/// What: an idle palace whose only row does not decode, and a palace that has
+/// such a row beside good ones. The dry run lists both as unreadable and
+/// neither as empty. An apply whose reviewed list names the first as empty,
+/// at its current size and mtime, leaves it in place.
+/// Test: itself.
+#[test]
+fn a_palace_with_undecodable_rows_is_unreadable_and_never_moved() {
+    let s = scene(0);
+    let dir = s.root.join("old-empty");
+    add_undecodable_row(&dir, uuid::Uuid::new_v4());
+    add_undecodable_row(&s.root.join("busy"), uuid::Uuid::new_v4());
+    let dry = scan(&s.root, s.now).expect("scan");
+    let listed_empty = dry
+        .items
         .iter()
-        .find(|e| e.drawer_id.as_deref() == Some(fixture.as_str()))
-        .expect("the fixture has an entry");
+        .any(|i| i.class == ReclaimClass::EmptyPalace);
+
+    let mut list = review(&s);
+    list.items = vec![ReclaimItem {
+        class: ReclaimClass::EmptyPalace,
+        palace: Some("old-empty".into()),
+        path: dir.clone(),
+        bytes: tree_bytes(&dir),
+        mtime_unix: mtime_unix(&dir),
+        drawer_id: None,
+        reason: "0 drawers".into(),
+    }];
+    let (report, _) = run(&s, &list, |_| Ok(()));
+    let report = report.expect("apply");
+    let moved = !dir.join("kg.redb").is_file();
+
     assert_eq!(
-        entry.status,
-        EntryStatus::DrawerRemoved,
-        "{}",
+        (listed_empty, moved),
+        (false, false),
+        "(listed as empty, moved to trash)\n{}{}",
+        dry.render_text(),
         report.render_text()
     );
-    let detail = entry.detail.as_deref().unwrap_or_default();
-    assert!(
-        detail.contains("audit record"),
-        "the entry must say the record was lost: {detail}"
-    );
+    let unreadable: Vec<&str> = dry.unreadable.iter().map(|(p, _)| p.as_str()).collect();
+    assert_eq!(unreadable, ["busy", "old-empty"], "{}", dry.render_text());
+    assert_eq!(report.not_applied(), 1, "{}", report.render_text());
+}
+
+/// Why (#14285): a part that cannot be read cannot be exported, so removing
+/// the head would lose it.
+/// What: part 3 is absent in one scene and an undecodable row in the other.
+/// Neither may ask for a removal.
+/// Test: itself.
+#[test]
+fn a_split_with_an_unreadable_part_removes_nothing() {
+    for corrupt in [false, true] {
+        let mut head = drawer("User: say hi\n\nAssistant: head text", &["turn"]);
+        let mut tails = split_tails(&mut head, 3);
+        let lost = tails.pop().expect("part 3");
+        let s = scene_with(vec![head], tails);
+        if corrupt {
+            add_undecodable_row(&s.root.join("busy"), lost.id);
+        }
+        let mut calls = 0;
+        let mut remover = |_: &str, _: &str| -> Result<()> {
+            calls += 1;
+            Ok(())
+        };
+        let report = remove_fixtures(&s, &mut remover);
+        let (status, detail) = only_entry(&report);
+        assert_eq!(calls, 0, "corrupt={corrupt}: a removal was sent: {detail}");
+        assert_eq!(status, EntryStatus::Failed, "corrupt={corrupt}: {detail}");
+        assert!(detail.contains("nothing was removed"), "{detail}");
+    }
+}
+
+/// Why (#13235): a daemon that answers `-32008` has removed the drawer, so its
+/// export is the only copy. #14232: this daemon no longer answers it.
+/// What: the remover answers the wire error -32008. The fixture's export must
+/// stay, and its entry must read removed with a note naming the lost record.
+/// Test: itself.
+#[test]
+fn reclaim_keeps_the_export_when_the_removal_audit_record_is_lost() {
+    let s = scene(1);
+    let lost = "drawer removed; audit record lost";
+    let mut remover = |_: &str, _: &str| -> Result<()> {
+        Err(RpcError::new(crate::transport::CODE_UNAUDITED_REMOVAL, lost).into())
+    };
+    let report = remove_fixtures(&s, &mut remover);
+    let export = export_of(&s, s.fixtures[0].id);
+    assert!(export.is_file(), "the only copy: {}", report.render_text());
+    let (status, detail) = only_entry(&report);
+    assert_eq!(status, EntryStatus::DrawerRemoved, "{detail}");
+    assert!(detail.contains("audit record"), "{detail}");
+    assert_says(&report, "removed:", &export);
 }
 
 /// Why (#13235): the test above builds the wire `RpcError` itself, so it never

@@ -14,7 +14,7 @@
 use std::sync::{mpsc, Arc};
 use std::time::Duration;
 
-use super::hnsw_tuning::SEARCH_SLOTS;
+use super::search_slots::query_slots;
 use super::types::{VectorHit, VectorStore};
 use super::usearch_store::UsearchStore;
 use crate::core::chunk_id::ChunkIdShapes;
@@ -126,7 +126,7 @@ fn search_filtered_traversal_leaves_the_async_worker() {
 /// Why: a deadline frees the request while its traversal runs on. New queries
 /// then started traversals past usearch's slot count, which throws with its
 /// slot mutex locked and blocks every later search on that index.
-/// What: abandons `SEARCH_SLOTS` searches on a held pool, both kinds in turn,
+/// What: abandons [`query_slots`] searches on a held pool, both kinds in turn,
 /// then starts one more of each kind. Each traversal owns one graph guard, and
 /// a guard owns one `Arc` of the lock, so the count shows the traversals. No
 /// traversal starts before the count is checked, so a failure cannot hang.
@@ -141,6 +141,7 @@ fn abandoned_traversals_never_exceed_the_search_slots() {
         .expect("runtime");
     runtime.block_on(async {
         let store = small_store().await;
+        let limit = query_slots();
         let graph_guards = || Arc::strong_count(&store.index) - 1;
         let key_map_guards = || Arc::strong_count(&store.key_to_id) - 1;
         let (release, held) = mpsc::channel::<()>();
@@ -148,12 +149,12 @@ fn abandoned_traversals_never_exceed_the_search_slots() {
             let _ = held.recv();
         });
 
-        for i in 0..SEARCH_SLOTS {
+        for i in 0..limit {
             let lane = [Lane::Search, Lane::SearchFiltered][i % 2];
             let outcome = tokio::time::timeout(CALLER_DEADLINE, lane.top_hit(&store)).await;
             assert!(outcome.is_err(), "no blocking thread was free: {outcome:?}");
         }
-        assert_eq!(graph_guards(), SEARCH_SLOTS, "every slot is taken");
+        assert_eq!(graph_guards(), limit, "every slot is taken");
         let key_maps = key_map_guards();
 
         let mut plain = std::pin::pin!(Lane::Search.top_hit(&store));
@@ -172,7 +173,7 @@ fn abandoned_traversals_never_exceed_the_search_slots() {
         }
         assert_eq!(
             graph_guards(),
-            SEARCH_SLOTS,
+            limit,
             "a search past the slot limit started a traversal or holds the graph lock"
         );
         assert_eq!(
@@ -189,7 +190,7 @@ fn abandoned_traversals_never_exceed_the_search_slots() {
             let hits = filtered.await.expect("waiting filtered search");
             assert_eq!(hits[0].chunk_id, "repoB/mid");
             // One leaked slot per search would leave none for the last of these.
-            for _ in 0..=SEARCH_SLOTS {
+            for _ in 0..=limit {
                 Lane::Search.top_hit(&store).await.expect("search");
                 Lane::SearchFiltered.top_hit(&store).await.expect("search");
             }

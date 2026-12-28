@@ -57,14 +57,17 @@ impl SessionManager {
     /// to [`Self::create_with_resolved_name`] for the actual tmux-create +
     /// persist steps. The `ephemeral` flag (#1508) tags test/throwaway
     /// sessions so the bulk-teardown and age-based reap paths may
-    /// decommission them automatically; real callers pass `false`. The
+    /// decommission them automatically; real callers pass `false`, and a
+    /// `tcode-micro` record is ephemeral whatever they pass (#13775). The
     /// `owned` flag (#1511) must be `true` ONLY when the SM provisioned the
     /// workspace via git clone; local-path spawn, adopt, and reconcile all
     /// pass `false` (safe default — never delete).
     /// Test: `spawn_session_tmux_cwd_is_workspace` in session_manager/tests.rs;
     /// `handler_spawn_creates_tmux_at_workspace_cwd` in session_manager_mvp.rs;
     /// `manager_create_persists_runtime` in session_manager/tests.rs;
-    /// `manager_create_persists_ephemeral_flag` in session_manager/tests.rs.
+    /// `manager_create_persists_ephemeral_flag` in session_manager/tests.rs;
+    /// `a_micro_record_is_ephemeral_by_default`,
+    /// `an_on_main_micro_record_is_reaped_beside_an_active_pm_on_a_dirty_checkout` (#13775).
     #[allow(clippy::too_many_arguments)]
     pub async fn create_with_id(
         &self,
@@ -378,7 +381,9 @@ impl SessionManager {
             blocked_prompt: None,
             correlation,
             runtime,
-            ephemeral,
+            // #13775: a micro run is one-shot, so its record is always
+            // ephemeral and the 24 h reap tears it down; `false` cannot opt out.
+            ephemeral: ephemeral || runtime == crate::runtime::RuntimeKind::TcodeMicro,
             // Ownership is set atomically at creation: `true` ONLY when the SM
             // provisioned the workspace via git clone; local-path spawn (#1502),
             // adopt (#1433), and reconcile all pass `false` (safe default —

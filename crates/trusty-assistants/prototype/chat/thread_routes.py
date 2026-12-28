@@ -59,6 +59,7 @@ import urllib.parse
 from http import HTTPStatus
 from typing import Any, Optional
 
+import architect_chat
 import drawer_routes
 import pending_action
 import project_registry
@@ -67,6 +68,7 @@ from threads import UNSORTED, ThreadError, check_project, root_project
 
 DELETE_RE = re.compile(r"^/api/threads/(thr_[0-9a-f]{16})/delete$")
 NAME_RE = re.compile(r"^/api/threads/(thr_[0-9a-f]{16})/name$")
+FEEDBACK_RE = re.compile(r"^/api/threads/([A-Za-z0-9_]{1,64})/feedback$")
 PROJECT_RE = re.compile(r"^/api/threads/([A-Za-z0-9_]{1,64})/project$")
 THREAD_PATH_RE = re.compile(r"^/api/threads/([^/]{1,80})$")
 CANCEL_RE = re.compile(r"^/api/chat/cancel/([A-Za-z0-9_-]{1,64})$")
@@ -113,7 +115,7 @@ def root_name(server: Any, root_id: Optional[str]) -> Optional[str]:
 
 
 def start_turn(server: Any, assistant: Any, body: dict[str, Any], text: str, atts: list[dict[str, Any]],
-               answers: Optional[tuple[str, str, dict[str, Any]]] = None) -> dict[str, Any]:
+               answers: Optional[tuple] = None) -> dict[str, Any]:
     """Bind a new turn to its thread, making the thread when the page names none.
 
     Why: every turn lands in one persisted thread (#12617).
@@ -127,6 +129,7 @@ def start_turn(server: Any, assistant: Any, body: dict[str, Any], text: str, att
     ``test_threads.SaveFailureTests.test_a_refused_root_makes_no_thread_and_no_turn``,
     ``test_threads.SaveFailureTests.test_a_failed_write_answers_500_and_keeps_memory_unchanged``.
     """
+    architect_chat.check_indirect(assistant.id, body.get("kind"))  # #14124: before anything changes
     tid = body.get("thread_id")
     if tid:
         assistant.threads.summary(tid)  # 404 for an unknown thread
@@ -182,7 +185,9 @@ def serve_get(handler: Any, assistant: Any, path: str) -> bool:
         handler._json(e.status, {"error": str(e)})
         return True
     # See #13112: the scheduled runs of the plans this thread's card made; shown, never stored.
-    scheduled = drawer_routes.scheduled_turns(handler.server.backend, assistant.id, item["id"])
+    # #14492: and the Architect's answers to a message this thread sent.
+    asked = drawer_routes.asked_architect(item["turns"])
+    scheduled = drawer_routes.scheduled_turns(handler.server.backend, assistant.id, item["id"], asked)
     handler._json(HTTPStatus.OK, {**item, "scheduled": scheduled})
     return True
 
@@ -212,6 +217,7 @@ def open_thread(assistant: Any, tid: str) -> dict[str, Any]:
     """
     item = assistant.threads.get(tid)
     for t in item["turns"]:
+        t.pop("reply_key", None)
         hide_names(t)  # #12453: a stored name line never reaches the page
         if t.get("reply"):
             assistant.new_turn(t["text"], t["attachments"], t["turn_id"], t["reply"], t.get("viz"), thread_id=item["id"])
@@ -246,7 +252,6 @@ def cancel_turn(server: Any, assistant: Any, turn_id: str) -> dict[str, Any]:
         return {"turn_id": turn_id, "state": "interrupted"}
     if server.backend is not None:  # #13070: the loopback or the owner backend, whichever runs it
         if assistant.kind_of(turn_id) == "architect-direct":
-            import architect_chat
             architect_chat.cancel(turn_id)
         else:
             server.owner_route.cancel(turn_id)
@@ -271,6 +276,14 @@ def serve_post(handler: Any, assistant: Any, path: str) -> bool:
         default = _defaults(handler.server).get(assistant.id)
         handler._json(HTTPStatus.OK, assistant.threads.create(default, parent, origin, body.get("from_turn"),
                                                               body.get("from_part") or "reply"))  # #12616
+        return True
+    feedback = FEEDBACK_RE.fullmatch(path)
+    if feedback:
+        body = handler._read_json()
+        if not isinstance(body, dict) or set(body) != {"turn_id", "feedback"}:
+            raise ThreadError(400, "Expected a reply and rating")
+        receipt = assistant.threads.rate(feedback.group(1), body["turn_id"], body["feedback"])
+        handler._json(HTTPStatus.OK, receipt)
         return True
     deletion = DELETE_RE.match(path)
     if deletion:  # #12453: retire a thread

@@ -179,9 +179,10 @@ pub(crate) fn lines(body: &Value) -> Option<Vec<String>> {
 /// other search verbs.
 /// What: resolves the index (`-i` wins, else the cwd project), starts the
 /// daemon if needed, runs the verb, and prints `--json` as the method result
-/// or one line per hit. Any failure is `Err`, which `main()` turns into exit
-/// code 1.
-/// Test: `a_not_ready_lane_sends_no_query`.
+/// or one line per hit, then the #14411 warning when the reply is marked. Any
+/// failure is `Err`, which `main()` turns into exit code 1.
+/// Test: `a_not_ready_lane_sends_no_query`,
+/// `a_changing_index_is_named_after_the_results_of_each_lane_verb`.
 pub async fn handle(verb: LaneVerb, explicit: &Option<String>, json_out: bool) -> Result<()> {
     let (index, warned) = super::index_resolve::resolve_index(explicit)?;
     super::index_resolve::print_index_header(&index, warned);
@@ -189,8 +190,13 @@ pub async fn handle(verb: LaneVerb, explicit: &Option<String>, json_out: bool) -
     let body = run(&client, &verb, &index).await?;
     match (json_out, lines(&body)) {
         (true, _) => println!("{body}"),
-        (false, Some(l)) if l.is_empty() => println!("(no matches)"),
-        (false, Some(l)) => l.iter().for_each(|l| println!("{l}")),
+        (false, Some(l)) => {
+            if l.is_empty() {
+                println!("(no matches)");
+            }
+            l.iter().for_each(|l| println!("{l}"));
+            super::query::print_changing_note(&body); // #14411
+        }
         (false, None) => println!(
             "{}",
             serde_json::to_string_pretty(&body).unwrap_or_else(|_| body.to_string())

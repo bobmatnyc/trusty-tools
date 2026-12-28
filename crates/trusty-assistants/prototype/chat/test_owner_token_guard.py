@@ -112,8 +112,10 @@ class TurnRouteTests(GuardCase):
         loose = Path(self.tmp.name) / "loose-token"
         loose.write_text(TOKEN + "\n")
         os.chmod(loose, 0o644)  # group/other bits: read_token refuses it
+        link = Path(self.tmp.name) / "linked-token"  # #14092: a symlink to the valid file is refused
+        link.symlink_to(self.token_file)
         for case, path in {"no token file configured": None, "file absent": Path(self.tmp.name) / "absent",
-                           "group-readable file": loose}.items():
+                           "group-readable file": loose, "symlink to the valid file": link}.items():
             with self.subTest(case):
                 self.srv.owner_route = owner_route.OwnerRoute(path)
                 status, d = self.post(self.path, {"text": "hi"}, tokens=(TOKEN,))

@@ -51,9 +51,20 @@ recorded from: `source` (an Architect freeze, checked by
 
 The `il-cron` and `il-archive` goldens stay at the freeze: the port keeps
 the freeze's behaviour where the bundled copy removed it, and each other
-difference is a departure below. Goldens outside the sweep that carry no
-source record: `build/cancel/cases.json`, `chat/goldens.json`,
-`dashboard/*`, `instructions/goldens.json`, `transcript/goldens.json`.
+difference is a departure below. A golden that carries no source record has a
+row in `tests/fixtures/sources.json`: its Python commit, or `unknown`.
+
+### Parity gate
+
+Some parity tests run a real Python and skip without it. With
+`ARCHITECT_PARITY_GATE=1` a skip fails and names what is missing, and each test
+prints `PARITY GATE <test> <writer>: <n> cases compared`; zero fails. A Python
+that exits with a code the test does not expect fails with its code and stderr. The gate
+uses made-up ledgers only. It needs `python3`, `ARCHITECT_SCRIPTS` (a
+`scripts/` directory with `datg.py` and `ilio.py`) for `il_parity`, and
+`TRUSTY_ARCHITECT_DATG_PY` (a `datg.py` with the act-gap rule) for
+`ledger_fresh`. `dashboard_two_writers` and `ledger_factory_store` use the
+bundled scripts unless `ARCHITECT_SCRIPTS` is set.
 
 ## What it provides
 
@@ -622,6 +633,11 @@ trusty-architect-mcp ack <id> [<id> ...] --note NOTE
   body in `inbox/mcp-messages.jsonl`), `architect_status` (the IL digest and
   the dashboard summary, capped at 8 KB) and `architect_get_reply` (rows of
   `inbox/mcp-replies.jsonl`, polled every 2 s up to `wait_seconds`, max 120).
+- Codex records (#14516): while `inbox/codex-push.on` exists, a send from a
+  `codex*` sender whose call carries `_meta.threadId` adds `{id, thread}` to
+  `inbox/codex-threads.jsonl`. Each `architect_get_reply` that delivered
+  replies adds `{id, replies}` to `inbox/codex-acks.jsonl`. A failed record is
+  one stderr line. The server never queues anything into a Codex thread.
 - The checkout is `ARCHITECT_PROJECT_DIR`, else the nearest `ARCHITECT.md` at
   or above the working directory; the inbox is `ARCHITECT_INBOX_DIR`, else
   `SUPERVISOR_INBOX_DIR`, else `<checkout>/inbox`. `DATG_CMD` and
@@ -636,7 +652,8 @@ trusty-architect-mcp ack <id> [<id> ...] --note NOTE
 - `reply` writes a second reply to the same id as a follow-up; the same
   text again (stripped) writes nothing and exits 0, unless `--force` (#13503).
 - Parity: `tests/replay_architect_mcp.rs` replays 53 recordings of the frozen
-  script (`tests/fixtures/replay/architect_mcp`), JSON-RPC sessions included.
+  script (`tests/fixtures/replay/architect_mcp`), JSON-RPC sessions included;
+  the reply-read rows in `serve-get-reply` are the port's own (#14516).
 - Departures: a run that ends in a Python traceback (an unhashable tool name
   or kind, a non-object `params` on `tools/call`, a `wait_seconds` past the
   float range, stdin that is not UTF-8, a broken stdout) prints the
@@ -967,6 +984,54 @@ their own errors: only their stderr file shows those.
 Each shadow record in `inbox/shadow-wakes.jsonl` carries `band_load15`
 (`<load15>/<cores>`, one decimal as the band display prints it) when its
 cycle raised a `band` row, so a later window can prove band rows.
+
+## Merge-to-check job (`merge_check`, `trusty-architect-sched merge-check`)
+
+A daily builtin job (#14154). It gives every open `status:merged` issue one
+ledger task, `verify <owner>/<repo>#N`, that stays until the issue's check is
+proven. It reads GitHub and never writes to it.
+
+One key in `local/meta/registry.json` turns it on:
+
+```json
+"merge_check": {"mode": "on"}
+```
+
+| Key | Values |
+|---|---|
+| `mode` | `off` (default), `report` (print what a run would add, close and alert; write nothing), `on` |
+| `repos` | `<owner>/<repo>` slugs; empty means the `repos` of `local/architect.json` |
+
+`trusty-architect-sched merge-check --root <architect>` runs it by hand in the
+configured mode. Run `report` first: the first run lists the whole backlog.
+
+- **Tasks.** The key is the issue reference in the title. The job looks for it
+  in `state.json`, `parked.json` and every archive file before it adds a task.
+  A task goes to the session of the issue's `ws/` label, else the Architect.
+- **Closing.** The job closes a task when the issue is closed as completed and
+  the closing comments prove each acceptance criterion. End the comment with
+  one row per criterion: `- AC<N>: pass, <references>`. The row may also start
+  with the criterion's whole text, or follow a `>` quote of it. After the pass
+  word (`pass`, `passed`, `met` or `verified`) only references may stand:
+  `#12`, `PR 12`, `run 991`, a commit or an `https` link. Put limits and other
+  prose before the rows. Any other text in or after the rows keeps
+  the task, listed as "closed without evidence". A later comment with any other
+  text withdraws the passes of earlier comments, so it must carry every row.
+- **Criteria.** The issue body needs one flat `Acceptance criteria` list of
+  items with four words or more. A list that may go on in another form (a
+  subheading, a table, prose, a nested list) goes to a person.
+- **Reopening.** An issue reopened after its task closed gets a live task
+  again under the same key. Evidence from before the reopening does not count.
+  A task that a person closed under an open issue is named once, not added.
+- **Alert.** At most one list alert a day, kind `meta_miss`, fingerprint
+  `merge-check`. It names new issues, tasks open 7 days (30 with a named
+  blocker) and issues closed without evidence. The whole list is in
+  `local/meta/merge-check-list.md`. A blocker is named in the task field
+  `blocker` or `waiting_on`, or as `blocked by <what>` in its notes.
+- **Failure.** A failed or partial read changes nothing for that repository.
+  Any failure exits 1 and raises one `merge-check-failed` alert a day. The next
+  daily run tries again.
+- **Requests.** At most 165 a run; an unchanged backlog of 180 issues costs 3.
 
 ## License
 

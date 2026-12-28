@@ -198,6 +198,13 @@ impl ToolExecutor for ApprovedWriteTool {
             None
         };
         let class = class_now_for(&self.home, &self.name, &args);
+        if self.name == super::gmail_archive::NAME
+            && (class != WriteClass::Approve || !super::gmail_archive::valid(&args))
+        {
+            return ToolResult::err(
+                "Archive requires approval and 1 to 25 distinct Gmail message IDs only.",
+            );
+        }
         // #13772: an archive or label call failing the eligibility rule is
         // neither run nor proposed; it answers keep or review with reasons.
         let mut check = None;
@@ -261,6 +268,15 @@ impl ApprovedWriteTool {
             self.home.id(),
             action.id
         );
+        // #13772: the senders and subjects come from the recorded check, read
+        // by code from each message; the model's own text names none of them.
+        if self.name == super::gmail_archive::NAME {
+            return ToolResult::ok(json!({
+                "status":"pending_approval", "id": action.id, "tool": self.name,
+                "approve": approve, "messages": super::gmail_archive::proposal_messages(&action),
+                "note":"Manual review required. Nothing archived. Show the owner each message's sender and subject exactly as listed in `messages`; the Touch ID prompt and the review list the same. Do not claim the messages are safe to archive. Approval applies only to this exact selection."
+            }).to_string());
+        }
         ToolResult::ok(
             json!({
                 "status": "pending_approval",

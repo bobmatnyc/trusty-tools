@@ -249,6 +249,8 @@ cd "$REPO_ROOT"
 # See scripts/lib/build_accel.sh.
 # shellcheck source=lib/build_accel.sh
 . "${REPO_ROOT}/scripts/lib/build_accel.sh"
+# shellcheck source=lib/crate_lookup.sh
+. "${REPO_ROOT}/scripts/lib/crate_lookup.sh"
 
 BASE="${SEMVER_GATE_BASE:-origin/main}"
 EXPLICIT_CRATES=""
@@ -661,6 +663,12 @@ elif mode == "features":
     else:
         raise SystemExit(2)
 
+elif mode == "merge":
+    with open(sys.argv[3]) as fh:
+        meta["packages"] += json.load(fh)["packages"]
+    with open(meta_path, "w") as fh:
+        json.dump(meta, fh)
+
 else:
     raise SystemExit(2)
 PY
@@ -700,10 +708,25 @@ dir_to_crate() {
 #
 # Why: the release-time caller has a git tag, and a tag prefix is whichever of
 # the two the tagger used — `tga-v1.4.2` and `trusty-git-analytics-v1.4.2` are
-# both accepted tags for the same crate (#1128). Accepting both here mirrors
-# preflight-publish.sh's resolver so this workspace keeps ONE lookup convention.
+# both accepted tags for the same crate (#1128).
+#
+# #14506: a crate outside the root workspace is found by crate_lookup, and its
+# own metadata joins META_FILE. Without a library target it is a recorded skip
+# below; with one, `cargo semver-checks --package` at the root cannot find it,
+# which is NO VERDICT.
 resolve_crate() {
-  local want="$1" name
+  local want="$1" name found rc=0
+  found="$(crate_lookup "$REPO_ROOT" "$want")" || rc=$?
+  if [[ "$rc" -eq 2 ]]; then
+    return "$EXIT_NO_VERDICT"
+  fi
+  if [[ "$rc" -eq 0 ]] && crate_is_standalone "${found%% *}"; then
+    if ! cargo metadata --no-deps --format-version 1 --manifest-path "${found%% *}/Cargo.toml" \
+      > "${SCRATCH}/standalone.json" || ! python3 "$PY_HELPER" merge "$META_FILE" "${SCRATCH}/standalone.json"; then
+      echo "FAIL: TOOL ERROR — could not read the cargo metadata of ${found%% *}." >&2
+      return "$EXIT_NO_VERDICT"
+    fi
+  fi
   if [[ "$(python3 "$PY_HELPER" exists "$META_FILE" "$want")" == "yes" ]]; then
     echo "$want"
     return 0

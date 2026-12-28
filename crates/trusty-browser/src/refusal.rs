@@ -75,7 +75,8 @@ pub const MUTATING: &[&str] = &[
     "close_orphans",
 ];
 
-/// The only worker refusal fields relayed to the agent, in relay order.
+/// The only worker refusal fields relayed to the agent, in relay order;
+/// [`with_capture_sizes`] adds two to a `CaptureTooLarge`.
 // #12244: `holder`, `cause` and `next` name who refused the debugger and the next step.
 // #12438: `stage` names the click step a refusal was reached at.
 // #12446: `fallback` says why the script click did not run after a refused attach.
@@ -84,6 +85,29 @@ pub const REFUSAL_FIELDS: &[&str] = &[
     "tab", "origin", "access", "document", "typed", "accepted", "entered", "holder", "cause",
     "next", "stage", "fallback", "matches", "before", "after",
 ];
+
+/// The sizes a `CaptureTooLarge` refusal names, in relay order: the captured
+/// image and the limit, both in base64 characters (`pages.js` `CAPTURE_BUDGET`).
+pub const CAPTURE_SIZE_FIELDS: &[&str] = &["captured_base64_chars", "limit_base64_chars"];
+
+/// Add the worker's [`CAPTURE_SIZE_FIELDS`] to a `CaptureTooLarge` refusal.
+///
+/// Why: a bare `CaptureTooLarge` told the agent neither the size nor the limit (#12777).
+/// What: copies each field that is a positive integer from `observed`, the
+/// worker's reply; any other value, or any other refusal, adds nothing.
+/// Test: `a_capture_too_large_refusal_tells_the_agent_the_size_and_the_limit`
+/// in `tests/parity_pages.rs`.
+pub fn with_capture_sizes(mut refusal: Refusal, observed: &Json) -> Refusal {
+    if refusal.code != "CaptureTooLarge" {
+        return refusal;
+    }
+    for key in CAPTURE_SIZE_FIELDS {
+        if let Some(size @ Json::Int(1..)) = observed.get(key) {
+            refusal = refusal.with(*key, size.clone());
+        }
+    }
+    refusal
+}
 
 /// The `next` step of a tab without access, the same text as `pages.js` `ACCESS_NEXT`.
 ///
@@ -140,12 +164,15 @@ pub fn with_url_policy(refusal: Refusal) -> Refusal {
 /// The `next` step when the extension predates an op the broker sends.
 pub const RELOAD_NEXT: &str = "The loaded Trusty Browser extension is older than this operation and changed nothing. Reload the extension in chrome://extensions, then browser_select the tab and try again";
 
-/// Add `next` = [`RELOAD_NEXT`] to an `InvalidOperation` answer to `page_replace_text`.
+/// Add `next` = [`RELOAD_NEXT`] to an `InvalidOperation` answer to
+/// `page_replace_text` or `page_headers`, which an older extension lacks.
 ///
 /// Why: an extension without the op answers a bare `InvalidOperation`, which names no remedy (#14053).
-/// Test: `page_replace_text_on_an_older_extension_names_the_reload` in `tests/parity_pages.rs`.
+/// Test: `page_replace_text_on_an_older_extension_names_the_reload`,
+/// `a_worker_refusal_of_a_set_reaches_the_agent` in `tests/parity_pages.rs`.
 pub fn with_reload_next(op: &str, refusal: Refusal) -> Refusal {
-    if op == "page_replace_text" && refusal.code == "InvalidOperation" {
+    let newer = matches!(op, "page_replace_text" | crate::headers::OP);
+    if newer && refusal.code == "InvalidOperation" {
         refusal.with("next", RELOAD_NEXT)
     } else {
         refusal
@@ -324,10 +351,19 @@ pub const PAGE_ERRORS: &[&str] = &[
     "LinkInRange",
     "EmbeddedContent",
     "TextDamaged",
+    // #14102: page_headers: Chrome lacks the feature, or refused the change.
+    "HeadersUnsupported",
+    "HeadersFailed",
+    // #14340: page_type refused a value for a date, time, color or range field; `cause` says why.
+    "InvalidValue",
     // #13486: a document page_timing's observer cannot read.
     crate::pages_timing::OBSERVE_UNSUPPORTED,
     // #13580: a capture whose file could not be written; no file is left.
     crate::pages_netcap::CAPTURE_WRITE_FAILED,
+    // #14546: a capture's reload would send a form again, or could not be checked; `cause` says which.
+    "ReloadRefused",
+    // #12440: a hidden tab's read that could not force a frame.
+    crate::pages_frames::NOT_PAINTED,
 ];
 
 /// Broker refusal: a tab's emulation reset failed and is being retried; `select`

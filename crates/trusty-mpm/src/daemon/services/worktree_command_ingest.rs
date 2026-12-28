@@ -13,7 +13,7 @@
 //! ledger work on a detached task under S2a's write lock.
 //!
 //! Failure contract: the hook verdict never depends on this module. Every
-//! failure — a call the parser cannot resolve, an unreadable registry, a git
+//! failure — a call the parser cannot read, an unreadable registry, a git
 //! that gives no answer, a ledger read or write error — is (1) logged at
 //! `warn` with its cause, (2) recorded in S2a's `worktrees.ingest-failure.json`
 //! sidecar, which the `worktree_registry` doctor row reports as `Warn`, and
@@ -21,8 +21,9 @@
 //! (persisted in the record, so it survives a daemon restart): no later
 //! success, S2a's included, clears it. There is no retry here; `tm worktrees`'
 //! backfill records a missed tree and, once it ran cleanly, clears the record.
-//! #12664: an unresolvable `git worktree remove` path made no tree, so it is
-//! recorded plain, not sticky, and the next clean record clears it.
+//! #12664, #13740: a `git worktree add` or `remove` whose path only the shell
+//! knows (`"$VAR/x"`) is skipped, not failed: it is logged and recorded plain,
+//! not sticky, and the next clean record clears it.
 //! Nothing here deletes, moves, locks or unlocks a worktree.
 //! Test: `daemon::services::worktree_command_ingest::tests`.
 
@@ -92,7 +93,7 @@ pub fn spawn_for_bash(
     let cwd = payload.get("cwd").and_then(Value::as_str).map(Path::new);
     let received = SystemTime::now();
     let parsed = parse_worktree_command(command, cwd);
-    if parsed.ops.is_empty() && parsed.errors.is_empty() && parsed.unresolved_removals.is_empty() {
+    if parsed.ops.is_empty() && parsed.errors.is_empty() && parsed.unresolved.is_empty() {
         return None;
     }
     let tracker = state.worktree_ingest();
@@ -150,9 +151,9 @@ fn ingest(
         let what = format!("a Bash `git worktree` call: {error}");
         report.errors.push(fail(ledger, &what));
     }
-    // #12664: recorded, but not sticky — it made no tree, so a later clean
-    // record clears it rather than only a `tm worktrees` backfill.
-    for error in &parsed.unresolved_removals {
+    // #12664, #13740: a path only the shell knows is recorded, but not sticky —
+    // the recorder did not fail, so a later clean record clears it.
+    for error in &parsed.unresolved {
         let what = format!("a Bash `git worktree` call: {error}");
         report.errors.push(fail_plain(ledger, &what));
     }
@@ -223,10 +224,13 @@ fn fail(ledger: &WorktreeLedger, what: &str) -> String {
     message
 }
 
-/// Log one failure at `warn` and record it, not sticky, in the sidecar (#12664).
+/// Log one failure at `warn` and record it, not sticky, in the sidecar (#12664, #13740).
 fn fail_plain(ledger: &WorktreeLedger, what: &str) -> String {
     let message = format!("hook ingest could not record {what}");
-    tracing::warn!("worktree ledger: {message} — the next reconcile records the removal (#12664)");
+    tracing::warn!(
+        "worktree ledger: {message} — skipped; `tm worktrees` records what was missed \
+         (#12664, #13740)"
+    );
     if let Err(e) = record_ingest_failure(ledger, &message) {
         tracing::warn!("worktree ledger: could not record the ingest failure either: {e} (#12664)");
     }

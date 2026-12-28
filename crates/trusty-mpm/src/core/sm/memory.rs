@@ -29,8 +29,8 @@ use std::sync::Arc;
 use trusty_memory::engine::palace::{Palace, PalaceId, RoomType};
 use trusty_memory::engine::registry::PalaceRegistry;
 use trusty_memory::engine::retrieval::{
-    PalaceHandle, RecallResult, RememberOptions, recall_deep_with_default_embedder,
-    recall_with_default_embedder,
+    CheckedRecall, PalaceHandle, RecallRequest, RememberOptions, exact_lookup_configured,
+    recall_with_report,
 };
 use trusty_memory::engine::store::{OpenIntent, PalaceStore};
 
@@ -111,6 +111,8 @@ pub struct SmMemory {
     palace_id: PalaceId,
     /// Number of recall hits to return (from [`SmMemoryConfig::recall_top_k`]).
     recall_top_k: usize,
+    /// Exact lookup of numbers and names, as this process is configured (#14232).
+    exact_lookup: bool,
 }
 
 impl SmMemory {
@@ -167,6 +169,7 @@ impl SmMemory {
             data_root,
             palace_id,
             recall_top_k,
+            exact_lookup: exact_lookup_configured(),
         };
         // Eagerly materialise the palace so the first recall/remember cannot race
         // creation and so idempotency is observable immediately after `open`.
@@ -266,18 +269,14 @@ impl SmMemory {
     /// Why: feeds the SM's working context with its most relevant durable
     /// knowledge (§8 / the future §7.5 step-3 injection). Scoped to the SM
     /// palace only, so recall can never surface another namespace's facts.
-    /// What: ensures the palace, then runs memory-core's
-    /// `recall_with_default_embedder` against the bound handle with the
-    /// configured `recall_top_k`. Returns the ranked [`RecallResult`]s.
-    /// Test: `remember_then_recall_round_trips`, `recall_is_scoped_to_sm_palace`.
-    pub async fn recall(&self, query: &str) -> SmMemoryResult<Vec<RecallResult>> {
-        let handle = self.ensure_palace()?;
-        recall_with_default_embedder(&handle, query, self.recall_top_k)
-            .await
-            .map_err(|source| SmMemoryError::Operation {
-                op: "recall",
-                source: source.into(),
-            })
+    /// What: ensures the palace, then runs the engine's `recall_with_report`
+    /// with the configured `recall_top_k`. #14232: the answer also says what the
+    /// search for numbers and names checked; `text_search` is `None` with exact
+    /// lookup off, and the hits are then those of the plain recall.
+    /// Test: `remember_then_recall_round_trips`, `recall_is_scoped_to_sm_palace`,
+    /// `recall_reports_the_exact_lookup_only_with_the_switch_on`.
+    pub async fn recall(&self, query: &str) -> SmMemoryResult<CheckedRecall> {
+        self.checked_recall("recall", query, false).await
     }
 
     /// Deep recall of the top-k SM memories (L0+L1+L3 path).
@@ -285,17 +284,38 @@ impl SmMemory {
     /// Why: when the SM explicitly wants a heavier, full-corpus search (not the
     /// metadata-filtered L2), this exposes the engine's deep path — still scoped
     /// strictly to the SM palace.
-    /// What: ensures the palace, then delegates to
-    /// `recall_deep_with_default_embedder` with the configured `recall_top_k`.
+    /// What: as [`Self::recall`], over the deep vector layer.
     /// Test: `recall_deep_round_trips`.
-    pub async fn recall_deep(&self, query: &str) -> SmMemoryResult<Vec<RecallResult>> {
+    pub async fn recall_deep(&self, query: &str) -> SmMemoryResult<CheckedRecall> {
+        self.checked_recall("recall_deep", query, true).await
+    }
+
+    /// The one engine call behind both recalls (#14232).
+    async fn checked_recall(
+        &self,
+        op: &'static str,
+        query: &str,
+        deep: bool,
+    ) -> SmMemoryResult<CheckedRecall> {
         let handle = self.ensure_palace()?;
-        recall_deep_with_default_embedder(&handle, query, self.recall_top_k)
+        let mut request = RecallRequest::new(query, self.recall_top_k);
+        request.deep = deep;
+        request.exact = Some(self.exact_lookup);
+        recall_with_report(&handle, &request)
             .await
             .map_err(|source| SmMemoryError::Operation {
-                op: "recall_deep",
+                op,
                 source: source.into(),
             })
+    }
+
+    /// Whether this process looks up exact numbers and names (#14232).
+    ///
+    /// Why: a recall that failed before it reached the palace must still know
+    /// whether to say so.
+    /// Test: `a_failed_recall_is_one_line_only_with_the_switch_on`.
+    pub fn exact_lookup(&self) -> bool {
+        self.exact_lookup
     }
 
     /// Remember a piece of prose (goal / outcome / decision) into the SM palace.

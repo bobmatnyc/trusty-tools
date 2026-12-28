@@ -86,9 +86,23 @@ pub struct OpportunityRow {
     /// names only, no arguments or paths; additive, omitted when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub command_shape: Option<String>,
+    /// #10973: the subagent the hook event named, or [`MAIN_AGENT`] for a call
+    /// on the main thread; additive, absent when the event named none and on
+    /// every row written before the field existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
 }
 
+/// [`OpportunityRow::agent`] of a tool call made on the main thread (#10973).
+pub const MAIN_AGENT: &str = "main";
+
 impl OpportunityRow {
+    /// This row with the #10973 subagent name set.
+    pub fn with_agent(mut self, agent: Option<String>) -> Self {
+        self.agent = agent;
+        self
+    }
+
     /// This row with its [`SkipReason`] set.
     pub fn with_skip_reason(mut self, skip_reason: SkipReason) -> Self {
         self.skip_reason = skip_reason;
@@ -123,6 +137,7 @@ impl OpportunityRow {
             would_compress_bytes,
             skip_reason: SkipReason::Unknown,
             command_shape: None,
+            agent: None,
         }
     }
 }

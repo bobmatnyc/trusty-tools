@@ -18,15 +18,22 @@ use super::memory_read_tests::{
 };
 use super::memory_write_tests::{home, rows};
 use super::{Scripted, empty_servers, text, tool_call};
-use crate::ask::memory_forget::{FORGOTTEN, NOT_CONFIRMED, NOT_FORGOTTEN, NOT_FOUND, UNREADABLE};
+use crate::ask::live_state::ToolCallRecord;
+use crate::ask::memory_forget::{
+    FORGOTTEN, NOT_CONFIRMED, NOT_FORGOTTEN, NOT_FOUND, NOTHING_FORGOTTEN, UNREADABLE, settle,
+};
 use crate::ask::memory_read::own_palace_of;
 use crate::ask::memory_write::TEST_SOCKET;
+use crate::ask::owner_turns::AskTurn;
 use crate::ask::tool_fence::fenced_body;
 use crate::ask::{AskEngine, AskOrigin};
 use crate::assistants::AssistantHome;
+use crate::assistants::memory_policy::MemoryPolicy;
 use crate::tools::assistant_memory::args::HIDE_RETIRED_SINCE;
 use crate::tools::assistant_memory::m47_tests::{
-    Drawers, Lists, failing_forget_daemon, listing_daemon, slot_daemon, unaudited_daemon,
+    Drawers, Lists, StopOnPanic, drawer_of, failing_forget_daemon, listed, listing_daemon,
+    on_socket, palace_dir, policy, run_bound, sandbox, slot_daemon, start_sandbox, stop_sandbox,
+    unaudited_daemon,
 };
 
 /// The current marker and an older one, as in the live report.
@@ -191,6 +198,36 @@ async fn two_forgets_in_one_turn_delete_nothing_and_list_both() {
     assert_plain(notice);
     assert!(!notice.contains(FORGOTTEN), "{answer}");
     assert!(answer.contains("Pending action "), "{answer}");
+}
+
+/// Why: #14335 — the turn's end resolves the palace again, so a forget queued
+/// before another home was bound to the palace must remove nothing.
+#[tokio::test]
+async fn a_queued_forget_in_a_palace_bound_to_another_home_removes_nothing() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    for id in ["home-a", "home-b"] {
+        let config = "[memory]\npalace = \"shared\"\n";
+        std::fs::write(home(&tmp, id).config_path(), config).expect("config");
+    }
+    let row = ("shared".into(), "d1".into(), None, CURRENT.into());
+    let drawers: Drawers = Arc::new(Mutex::new(vec![row]));
+    let daemon = slot_daemon(drawers.clone()).await;
+    let queued = ToolCallRecord {
+        name: "memory_forget".into(),
+        server: "ta".into(),
+        ok: true,
+        text: json!({"status": "pending", "drawer_ids": ["d1"]}).to_string(),
+    };
+
+    let (a, turn) = (home(&tmp, "home-a"), AskTurn::current_or(String::new()));
+    let settling = settle(REPLY.into(), &a, &turn, std::slice::from_ref(&queued));
+    let answer = TEST_SOCKET
+        .scope(daemon.socket().to_path_buf(), settling)
+        .await;
+
+    assert!(answer.contains(NOTHING_FORGOTTEN), "{answer}");
+    assert!(!answer.contains(CURRENT), "{answer}");
+    assert_eq!(rows(&drawers), vec![("shared".into(), CURRENT.into())]);
 }
 
 /// Why: #13152 — a forget that names one drawer deletes it, as before, and
@@ -635,6 +672,79 @@ async fn a_forget_the_daemon_could_not_audit_is_neither_done_nor_failed() {
     assert!(answer.ends_with(NOT_CONFIRMED), "{answer}");
     assert_eq!(answer, format!("{CLAIMED}\n\n{NOT_CONFIRMED}"));
     assert!(!answer.contains(ids[0].as_str()), "{answer}");
+}
+
+/// Why: #14232 — trusty-memory removes nothing when it cannot write the
+/// deletion record. The owner must then read that the memory is still there:
+/// no line may claim or suggest a removal.
+/// What: a real sandbox daemon whose palace journal is blocked by a directory;
+/// one owner-channel ask forgets one memory through [`AskEngine`], and a second
+/// one does so under a model that claims it is done. Each reply ends with the
+/// line that it is still in memory, and the memory is still listed with its
+/// text. A direct forget shows the daemon's own answer, so the line is known
+/// to come from the refused record and not from another failure. The replies
+/// are printed, so a run with `--show-output` shows them.
+/// Test: itself.
+#[tokio::test]
+#[ignore = "needs a trusty-memory binary, looked up in order: TA_M47_TRUSTY_MEMORY_BIN, \
+            $CARGO_TARGET_DIR/debug/trusty-memory (else the workspace target/debug), then PATH \
+            outside shims dirs; run cargo test -p trusty-assistants --lib -- --ignored \
+            a_refused_forget_tells_the_owner_it_is_still_in_memory_on_the_real_daemon; the test \
+            starts and stops the daemon only via scripts/sandbox_memory_daemon.sh"]
+async fn a_refused_forget_tells_the_owner_it_is_still_in_memory_on_the_real_daemon() {
+    const FACT: &str = "The owner's passport renewal is due in early spring";
+    const STILL_THERE: &str =
+        "Something went wrong, so I couldn't forget that. It is still in my memory.";
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let a = home(&tmp, "izzie");
+    let own = MemoryPolicy {
+        namespace: own_palace_of(&a).expect("own palace"),
+        ..policy("izzie")
+    };
+    let (launcher, dir) = sandbox("r2w-");
+    // An ask that fails panics before `stop_sandbox`.
+    let _guard = StopOnPanic(&launcher, dir.path());
+    let socket = dir.path().join("data/trusty-memory/trusty-memory.sock");
+
+    let daemon = start_sandbox(&launcher, dir.path()).await;
+    let saved = on_socket(&socket, &own, "memory_remember", json!({ "text": FACT })).await;
+    let id = drawer_of(&saved);
+    let palace = palace_dir(dir.path(), &own.namespace);
+    let palace_found = palace.join("palace.json").is_file();
+    let blocked = std::fs::create_dir_all(palace.join("maintenance_deletions.jsonl"));
+    let question = "Forget when my passport renewal is due";
+    let calls = [("memory_forget", json!({ "drawer_id": id }))];
+    let (_, reply) = ask(&tmp, &a, question, &socket, &calls).await;
+    let (_, after_claim) = ask_saying(&tmp, &a, question, &socket, &calls, CLAIMED).await;
+    let direct = run_bound(&socket, &own, "memory_forget", json!({ "drawer_id": id })).await;
+    let list = on_socket(&socket, &own, "memory_list", json!({})).await;
+    stop_sandbox(&launcher, dir.path(), daemon).await;
+
+    println!("OWNER READS: {reply}");
+    println!("OWNER READS, model claimed done: {after_claim}");
+    println!("DAEMON ANSWER: {}", direct.content());
+    println!("LISTED AFTERWARDS: {:?}", listed(&list));
+
+    assert!(!id.is_empty(), "the save named no drawer: {saved:?}");
+    assert!(palace_found, "no palace at {}", palace.display());
+    assert!(blocked.is_ok(), "could not block the journal: {blocked:?}");
+    let answer = direct.content();
+    assert!(
+        direct.is_error() && answer.contains("nothing was removed") && answer.contains("(-32603)"),
+        "not the refused-record answer: {answer}"
+    );
+    assert_eq!(reply, format!("{REPLY}\n\n{STILL_THERE}"));
+    assert_eq!(after_claim, format!("{CLAIMED}\n\n{STILL_THERE}"));
+    for wrong in [FORGOTTEN, NOT_CONFIRMED, NOT_FOUND] {
+        assert!(!reply.contains(wrong), "{reply}");
+        assert!(!after_claim.contains(wrong), "{after_claim}");
+    }
+    assert_plain(&reply);
+    assert!(!reply.contains(&id), "{reply}");
+    assert!(
+        listed(&list).iter().any(|r| r.0 == id && r.2 == FACT),
+        "the memory is not listed with its text: {list:?}"
+    );
 }
 
 /// Why: #13235 — on the owner's yes to forget several drawers, a removal

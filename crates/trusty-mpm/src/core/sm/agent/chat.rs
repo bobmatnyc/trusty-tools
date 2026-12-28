@@ -141,8 +141,8 @@ impl SessionManagerAgent {
         let system_prompt = resolve_sm_prompt_default()?;
 
         // (4) Memory recall (SM-4) — §7.5 step 3. Skipped gracefully when the
-        // feature is off, no palace is wired, or recall errors (degrade, never
-        // fail the turn on a recall miss).
+        // feature is off or no palace is wired. A recall error never fails the
+        // turn; see `recall_block` for when it is said (#14232).
         let recall = self.recall_block(runtime, message).await;
 
         // (5) Assemble the §7.5 working prompt: ONE system message (prompt +
@@ -185,53 +185,6 @@ impl SessionManagerAgent {
             conv_id,
             cost_usd: response.cost_usd,
         })
-    }
-
-    /// Resolve the §7.5 step-3 memory-recall block for `message`, or `None`.
-    ///
-    /// Why: recall enriches the working prompt with the SM palace's most
-    /// relevant durable knowledge (§8.3), but it is best-effort: a missing
-    /// palace, the feature being off, or a recall error must degrade to "no
-    /// recall" rather than failing the chat turn.
-    /// What: under `sm-memory`, when a palace handle is present, runs
-    /// [`SmMemory::recall`](crate::core::sm::memory::SmMemory::recall) and joins
-    /// the hit contents into a single block; returns `None` on no-hits/error or
-    /// when memory is unavailable. Without the feature, always `None`.
-    /// Test: `chat_tests.rs::chat_includes_recall_when_memory_present` (feature),
-    /// `chat_works_without_memory_feature` (no feature).
-    #[cfg(feature = "sm-memory")]
-    async fn recall_block(&self, runtime: &super::AgentRuntime, message: &str) -> Option<String> {
-        let memory = runtime.memory.as_ref()?;
-        match memory.recall(message).await {
-            Ok(hits) if !hits.is_empty() => {
-                let joined = hits
-                    .iter()
-                    // #7466: `Drawer::content` is a private field behind the
-                    // `content()` accessor (#5902 keeps the digest in agreement).
-                    .map(|h| h.drawer.content().trim())
-                    .filter(|c| !c.is_empty())
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                (!joined.trim().is_empty()).then_some(joined)
-            }
-            Ok(_) => None,
-            Err(e) => {
-                tracing::debug!("sm chat: memory recall failed, continuing without it: {e}");
-                None
-            }
-        }
-    }
-
-    /// No-memory build: recall is always absent.
-    ///
-    /// Why: without the `sm-memory` feature the heavy memory-core dependency is
-    /// not compiled in, so the chat turn composes prompt + context + provider
-    /// with no recall — and must still work.
-    /// What: always returns `None`.
-    /// Test: `chat_tests.rs::chat_works_without_memory_feature`.
-    #[cfg(not(feature = "sm-memory"))]
-    async fn recall_block(&self, _runtime: &super::AgentRuntime, _message: &str) -> Option<String> {
-        None
     }
 
     /// Record the completed `(message, reply)` round into the context engine.

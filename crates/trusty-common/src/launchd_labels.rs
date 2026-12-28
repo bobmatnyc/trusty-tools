@@ -348,6 +348,21 @@ pub fn sub_label(base: &str, sub_unit: &str) -> String {
     format!("{base}.{sub_unit}")
 }
 
+/// The launchd `ProcessType` a job must declare, or `None` for no key.
+///
+/// Why (#14449): a job without the key runs in launchd's standard class, where
+/// macOS throttles its disk reads, and every child inherits that. A person
+/// waits for what the console and its `ta` children read: one small first read
+/// took 9.9 ms instead of 0.15 ms, and one page of 1,100 files 17.6 s.
+/// What: `Interactive` for [`CONSOLE`], `None` for every other label, so no
+/// other job's plist text changes and none is reloaded for it.
+/// Test: `only_the_console_is_interactive_14449`,
+/// `launchd::tests::render_plist_console_is_interactive_14449` (macOS).
+#[must_use]
+pub fn process_type_for_label(label: &str) -> Option<&'static str> {
+    (label == CONSOLE).then_some("Interactive")
+}
+
 /// Look up a service by its canonical label.
 ///
 /// What: returns the [`SERVICES`] or [`RETIRED_SERVICES`] entry whose `label`

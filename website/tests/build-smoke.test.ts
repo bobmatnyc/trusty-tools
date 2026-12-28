@@ -4,7 +4,8 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { installCommand, TOOLS } from '../src/lib/tools';
-import { RELEASED_FLAGSHIPS, SITE_URL } from '../src/lib/site';
+import { FLAGSHIPS, MPM_DEFINITION_HREF, RELEASED_FLAGSHIPS, SITE_URL } from '../src/lib/site';
+import { describeDownload } from '../src/lib/analytics/downloads';
 import { AUDIENCES } from '../src/lib/install/audiences';
 import { DELIVERY_ORDER } from '../src/lib/articles/articles';
 import { parseArticleMeta, splitFrontMatter } from '../src/lib/articles/frontmatter';
@@ -271,7 +272,8 @@ describe('production build', () => {
 
 	it('renders the What’s new strip on every RELEASED landing-page card, with real items', () => {
 		const text = visibleText(landingPage);
-		for (const tool of RELEASED_FLAGSHIPS) {
+		// trusty-analyze is released but not carded (`highlighted: false`).
+		for (const tool of RELEASED_FLAGSHIPS.filter((f) => f.highlighted)) {
 			const { version, phrase } = newestRelease(tool.name);
 			expect(landingPage, `${tool.name} card has no All-changes link`).toContain(
 				`href="/whats-new#${tool.name}"`
@@ -334,8 +336,8 @@ describe('production build', () => {
 	// suite reads a tool page's body.
 	// What: for each `TOOLS` entry, re-derives what that page must contain from
 	// the same record the page renders from, and pins it to the route's own
-	// artifact — the `<h1>` must name THAT crate, and the unit stamp, tagline,
-	// lede, install command, and docs link must all be present.
+	// artifact — the `<h1>` must name THAT crate, and the tagline, lede, install
+	// command (none for an unreleased tool), and docs link must all be present.
 	it('renders each flagship page from its own tool record, not a shell', () => {
 		for (const tool of TOOLS) {
 			const file = `tools/${tool.slug}.html`;
@@ -345,8 +347,17 @@ describe('production build', () => {
 			expect(heading, `${file} has no <h1>`).not.toBeNull();
 			expect(heading?.[1], `${file} <h1>`).toContain(tool.name);
 
-			for (const copy of [tool.unit, tool.tagline, tool.lede, installCommand(tool)]) {
+			const command = installCommand(tool);
+			for (const copy of [tool.tagline, tool.lede, ...(command ? [command] : [])]) {
 				expect(html, `${file} is missing ${JSON.stringify(copy)}`).toContain(copy);
+			}
+			// An unreleased tool offers no Install button and no command block.
+			if (command === null) {
+				expect(html, `${file} has an Install button`).not.toContain('href="#install"');
+				const start = html.indexOf('id="install"');
+				expect(start, `${file} has no Install section`).toBeGreaterThan(-1);
+				const section = html.slice(start, html.indexOf('</section>', start));
+				expect(section, `${file} has an install command block`).not.toContain('<pre');
 			}
 			if (tool.docsPath) {
 				expect(html, `${file} does not link ${tool.docsPath}`).toContain(`href="${tool.docsPath}"`);
@@ -374,7 +385,9 @@ describe('production build', () => {
 			'trusty-memory': 'A place to put what was learned',
 			'trusty-mpm': 'One binary, one daemon, many sessions',
 			'trusty-analyze': 'A sidecar, on purpose',
-			'trusty-review': 'Context first, opinion second'
+			'trusty-review': 'Context first, opinion second',
+			'trusty-code': 'One harness per project',
+			'trusty-assistants': 'Not yet released'
 		};
 		for (const [slug, heading] of Object.entries(opening)) {
 			const file = `tools/${slug}.html`;
@@ -405,6 +418,23 @@ describe('production build', () => {
 		const docs = path.join(STATIC, 'docs/tools/trusty-mpm/statusline-savings.html');
 		expect(existsSync(docs), 'the same source has no /docs page').toBe(true);
 		expect(visibleText(readFileSync(docs, 'utf8'))).toContain(heading);
+	});
+
+	// The built pages, not the sources: one definition, linked once per page.
+	it('links the MPM definition once from the home, migration and install pages', () => {
+		const id = MPM_DEFINITION_HREF.split('#')[1];
+		const tool = readFileSync(path.join(STATIC, 'tools/trusty-mpm.html'), 'utf8');
+		expect(tool).toMatch(
+			new RegExp(`<h2[^>]*id="${id}"[^>]*>MPM — Multi-Agent Project Manager</h2>`)
+		);
+		for (const name of ['index.html', MIGRATION_PAGE, INSTALL_PAGE]) {
+			// Rendered tags only: the home page data also serializes article HTML.
+			const html = readFileSync(path.join(STATIC, name), 'utf8').replace(
+				/<script[\s\S]*?<\/script>/g,
+				''
+			);
+			expect(html.split(`href="${MPM_DEFINITION_HREF}"`), name).toHaveLength(2);
+		}
 	});
 
 	/**
@@ -566,8 +596,34 @@ describe('production build', () => {
 		const bundle = clientBundle();
 		expect(bundle).toContain('/_vercel/insights/script.js');
 		// Vite 8's minifier writes string literals as template literals, hence the backtick.
-		expect(bundle).toMatch(/\{\s*mode:\s*["'`]production["'`]\s*\}/);
-		expect(bundle).not.toMatch(/\{\s*mode:\s*["'`]development["'`]\s*\}/);
+		expect(bundle).toMatch(/\{\s*mode:\s*["'`]production["'`]\s*,/);
+		expect(bundle).not.toMatch(/\{\s*mode:\s*["'`]development["'`]\s*,/);
+	});
+
+	/**
+	 * Why: a new download link that `describeDownload` does not accept goes
+	 * uncounted without an error.
+	 * What: every link in the built pages that names an archive, a `/downloads/`
+	 * path or a release asset must be eligible. The Architect plugin is the one
+	 * known today, which also proves the scan finds links in rendered markdown.
+	 */
+	it('counts every file download the site links', () => {
+		const looksLikeFile =
+			/\/downloads\/|\/releases\/(?:latest\/)?download\/|\.(?:zip|t?gz|xz|dmg|pkg|deb|rpm|exe|msi|whl)(?:[?#]|$)/i;
+		const pages = readdirSync(STATIC, { recursive: true, encoding: 'utf8' }).filter((name) =>
+			name.endsWith('.html')
+		);
+		const files = new Set<string>();
+		for (const name of pages) {
+			const html = readFileSync(path.join(STATIC, name), 'utf8');
+			for (const [, href] of html.matchAll(/<a\b[^>]*\bhref="([^"]+)"/g)) {
+				if (looksLikeFile.test(href)) files.add(href);
+			}
+		}
+		expect([...files]).toContain('/downloads/architect-communication-0.1.0.zip');
+		for (const href of files) {
+			expect(describeDownload(href, SITE_URL), `${href} is not counted`).not.toBeNull();
+		}
 	});
 
 	it('renders real documentation, with rewritten links and no blob/main', () => {
@@ -662,10 +718,30 @@ describe('production build', () => {
 
 	it('renders real landing-page content, not a shell', () => {
 		expect(landingPage).toContain('trusty-search');
-		expect(landingPage).toContain('Five flagship tools');
+		expect(landingPage).toContain('Six flagship tools');
 		expect(landingPage).toContain('brew tap bobmatnyc/trusty');
-		for (const tool of TOOLS) {
+		for (const tool of FLAGSHIPS) {
 			expect(landingPage, tool.slug).toContain(`/tools/${tool.slug}`);
+		}
+	});
+
+	// Six cards, no UNIT numbering, and trusty-analyze off the cards while its
+	// own page stays.
+	it('cards the six highlighted tools with no UNIT stamp', () => {
+		expect(FLAGSHIPS).toHaveLength(6);
+		expect(landingPage).not.toMatch(/UNIT \d/);
+		expect(landingPage, 'trusty-analyze still carded').not.toContain(
+			'href="/tools/trusty-analyze"'
+		);
+		expect(existsSync(path.join(STATIC, 'tools/trusty-analyze.html'))).toBe(true);
+		expect(visibleText(landingPage)).toContain('Not yet released');
+		// The intro names the same count as the heading.
+		expect(visibleText(landingPage)).toContain('six flagship tools for');
+		// The lead card's screenshot carried scrambled sample text with no caption.
+		// Rendered tags only: the page data also serializes each article's HTML.
+		expect(landingPage).not.toMatch(/<img\b[^>]*S3-goals-directed\.png/);
+		for (const name of toolPages()) {
+			expect(readFileSync(path.join(STATIC, name), 'utf8'), name).not.toMatch(/UNIT \d/);
 		}
 	});
 
