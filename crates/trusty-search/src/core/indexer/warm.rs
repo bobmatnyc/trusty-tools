@@ -37,20 +37,22 @@ const WARM_MAX_ATTEMPTS: u32 = 3;
 /// `RwLock` is write-preferring, so a guard held for a 30 s scan would queue a
 /// reindex's write behind it and every search on that index behind the writer.
 /// What: `Ok(())` once nothing is evicted — immediately for a resident index or
-/// one with no durable corpus. Otherwise joins or starts the one detached
-/// rehydrate and waits for it. A scan that failed leaves the corpus evicted with
+/// one that never had a durable corpus; an unloaded one is an `Err` (#14545).
+/// Otherwise joins or starts the one detached rehydrate and waits for it. A scan that failed leaves the corpus evicted with
 /// the read fault recorded, and that fault is the `Err`. A commit skipped by a
 /// racing eviction is retried up to [`WARM_MAX_ATTEMPTS`] times. The caller owns
 /// any overall deadline; dropping this future never cancels the detached scan.
 /// Test: `warm_corpus_rehydrates_an_evicted_index`,
-/// `warm_corpus_reports_an_unreadable_corpus_as_an_error`.
+/// `warm_corpus_reports_an_unreadable_corpus_as_an_error`,
+/// `a_warm_of_an_unloaded_handle_is_an_error`.
 pub(crate) async fn warm_corpus(indexer: &RwLock<CodeIndexer>) -> Result<(), String> {
     for _ in 0..WARM_MAX_ATTEMPTS {
         let (notify, gate) = {
             let guard = indexer.read().await;
             match guard.begin_corpus_rehydrate() {
                 Some(notify) => (notify, std::sync::Arc::clone(&guard.rehydrate_inflight)),
-                None => return Ok(()),
+                // #14545: evicted with no corpus to refill from is not warm.
+                None => return guard.refuse_if_corpus_unloaded().map_err(|e| e.to_string()),
             }
         };
         while gate.lock().unwrap_or_else(|e| e.into_inner()).is_some() {

@@ -175,7 +175,8 @@ fn default_similar_top_k() -> usize {
 /// index answers [`vector_lane_blocked`] before any embed or HNSW read.
 /// Test: `search_similar_over_the_socket_matches_the_http_body`,
 /// `an_unknown_index_reports_not_found_on_every_query_method`,
-/// `search_similar_refuses_a_vector_blocked_index`.
+/// `search_similar_refuses_a_vector_blocked_index`,
+/// `similar_on_an_unloaded_handle_never_answers_no_seed_chunk`.
 pub(crate) async fn search_similar_report(
     state: &Arc<SearchAppState>,
     id: &str,
@@ -187,10 +188,11 @@ pub(crate) async fn search_similar_report(
     }
 
     let index_id = IndexId::new(id.to_string());
-    let handle = state
-        .registry
-        .get(&index_id)
-        .ok_or_else(|| refuse(StatusCode::NOT_FOUND, &format!("unknown index: {id}")))?;
+    // #14545: a parked index is a retryable 503, not an unknown one.
+    let handle = state.registry.get(&index_id).ok_or_else(|| {
+        let (status, body) = super::degraded::residency_miss_response(&state.cold_store, &index_id);
+        (status, body.0)
+    })?;
     let started = std::time::Instant::now();
     let indexer = handle.indexer.read().await;
     // #10664: a blocked index's HNSW holds another embedder's vectors; refuse
@@ -201,6 +203,14 @@ pub(crate) async fn search_similar_report(
             &indexer.vector_gate,
             "search_similar",
         ));
+    }
+    // #14545: with the corpus taken out, the seed lookup would answer 404.
+    if let Some((status, body)) = indexer
+        .refuse_if_corpus_unloaded()
+        .err()
+        .and_then(|e| super::degraded::corpus_read_failure_from(&e))
+    {
+        return Err((status, body.0));
     }
     let chunk_id = indexer
         .find_chunk_id(&req.file, req.function.as_deref())

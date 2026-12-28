@@ -32,6 +32,7 @@ impl CodeIndexer {
     /// Test: `a_corpus_row_missing_from_the_chunk_map_gets_a_vector_12064`.
     pub(super) async fn deferred_candidate_ids(&self) -> Result<Vec<String>> {
         let Some(corpus) = self.corpus.clone() else {
+            self.refuse_if_corpus_unloaded()?; // #14545: detached is not empty
             self.ensure_chunks_loaded().await;
             return Ok(self.chunks.read().await.keys().cloned().collect());
         };

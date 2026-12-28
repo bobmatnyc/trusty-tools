@@ -90,6 +90,11 @@ pub(crate) fn lines(verb: &SearchVerb, body: &Value) -> Option<Vec<String>> {
             if body.get("truncated").and_then(Value::as_bool) == Some(true) {
                 out.push(format!("(truncated at {} matches)", rows.len()));
             }
+            // #14545: a parked index was not read; "no match" is not the answer.
+            let unread = n(body, "cold_indexes_skipped");
+            if unread > 0 {
+                out.push(format!("({unread} unloaded index(es) not searched)"));
+            }
             Some(out)
         }
         SearchVerb::Typeahead { .. } => {
