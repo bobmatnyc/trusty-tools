@@ -14,8 +14,9 @@ use super::*;
 /// Why: #13814 — the rule protects other sessions only if every agent gets it.
 /// What: in the bytes a deploy writes for each agent, exactly one bullet holds
 /// the wrong example, and that bullet limits a cleanup to recorded paths,
-/// forbids the three pattern forms, names the three shared temp roots and
-/// gives the right example.
+/// excepts a role's own documented cleanup from that limit only, forbids the
+/// three pattern forms, names the three shared temp roots and gives the right
+/// example.
 /// Test: this test.
 #[test]
 fn every_composed_agent_states_the_cleanup_rule_13814() {
@@ -31,8 +32,10 @@ fn every_composed_agent_states_the_cleanup_rule_13814() {
         assert_eq!(rules.len(), 1, "{stem}: cleanup rules (#13814): {rules:?}");
         let rule = one_line(rules[0]);
         for part in [
-            "only paths this run created and recorded by full name",
-            "never by pattern",
+            // The exception sits between the limit and the pattern ban, so it
+            // does not reach the ban.
+            "only paths this run created and recorded by full name \
+             (except a role's own documented cleanup), never by pattern",
             "`rm` glob",
             "`find -delete`",
             "name prefix",
