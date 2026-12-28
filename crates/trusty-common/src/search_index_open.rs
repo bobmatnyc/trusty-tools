@@ -48,6 +48,9 @@ pub enum ProjectIndexState {
     /// A daemon older than the open call lists no index at this root; it may be
     /// missing or parked.
     NotListed,
+    /// A daemon older than the open call has the index at this root, but not in
+    /// memory; it loads at the first search.
+    NotLoaded,
     /// Parked for a reason a session start does not undo, and left parked; the
     /// text is the daemon's park reason.
     Parked(String),
@@ -93,8 +96,8 @@ impl ProjectIndexReport {
         Self::new(root, index_id, ProjectIndexState::Unavailable(why))
     }
 
-    /// The text to show when the index is not ready; `None` when it is, or when
-    /// nothing was asked.
+    /// The text to show when the index is not ready; `None` when it is, when it
+    /// loads by itself at the first search, or when nothing was asked.
     ///
     /// What: names the root or index, the state with its reason, and the
     /// explicit command that builds or refreshes it. It promises no repair.
@@ -108,7 +111,9 @@ impl ProjectIndexReport {
             None => format!("the search index of {root}"),
         };
         Some(match &self.state {
-            ProjectIndexState::Ready | ProjectIndexState::SkippedUnderTest => return None,
+            ProjectIndexState::Ready
+            | ProjectIndexState::NotLoaded
+            | ProjectIndexState::SkippedUnderTest => return None,
             ProjectIndexState::NotIndexed => {
                 format!("{root} has no search index; {fix} to build it")
             }
@@ -241,8 +246,10 @@ async fn refused(socket: &Path, root: &Path, error: &anyhow::Error) -> ProjectIn
 /// What: finds the id by root in `search.indexes.list`, then reads
 /// `search.index.status`. A failed read is `Unavailable`. The same list names
 /// the parked indexes with their reason, so a park an operator asked for is
-/// `Parked` here too; a decommission park stays `NotListed`.
+/// `Parked` here too; a decommission park stays `NotListed`. An index that is
+/// only unloaded is `NotLoaded` with its id, and its status is not asked.
 /// Test: `an_older_daemon_is_only_read`,
+/// `an_older_daemon_names_the_unloaded_index_of_this_root_14528`,
 /// `an_older_daemon_reports_an_operator_park`.
 async fn read_older_daemon(socket: &Path, root: &Path) -> ProjectIndexReport {
     let params = serde_json::json!({ "details": true });
@@ -254,6 +261,10 @@ async fn read_older_daemon(socket: &Path, root: &Path) -> ProjectIndexReport {
         }
     };
     let Some(id) = index_id_serving_root(&list, root) else {
+        if let Some(id) = unloaded_index_at(&list, root) {
+            tracing::info!("search index {id} is registered and loads at the first search");
+            return ProjectIndexReport::new(root, Some(id), ProjectIndexState::NotLoaded);
+        }
         if let Some((id, reason)) = kept_park_at(&list, root) {
             return ProjectIndexReport::new(root, Some(id), ProjectIndexState::Parked(reason));
         }
@@ -265,6 +276,29 @@ async fn read_older_daemon(socket: &Path, root: &Path) -> ProjectIndexReport {
         Err(e) => ProjectIndexState::Unavailable(format!("its status could not be read ({e:#})")),
     };
     ProjectIndexReport::new(root, Some(id), state)
+}
+
+/// The id of the index at `root` that is registered but not loaded, from a
+/// `search.indexes.list` body (#14528).
+///
+/// Why: such an index is missing from `indexes`, so it read as no index at all.
+/// What: it is the `parked` row `{id, root_path, root_state}` at `root` itself.
+/// A park adds `parked` and `reason`, so a row with either key is not one.
+/// Fail-Open Check: a row with a missing or malformed field, or whose root the
+/// daemon does not call `present`, is not one either.
+/// Test: `an_older_daemon_names_the_unloaded_index_of_this_root_14528`.
+#[must_use]
+pub fn unloaded_index_at(list: &Value, root: &Path) -> Option<String> {
+    let rows = list.get("parked").and_then(Value::as_array)?;
+    rows.iter().find_map(|row| {
+        let text = |key: &str| row.get(key).and_then(Value::as_str);
+        let id = text("id").filter(|id| !id.is_empty())?;
+        let unloaded = row.get("parked").is_none()
+            && row.get("reason").is_none()
+            && text("root_state") == Some("present")
+            && crate::identifies_same_path(Path::new(text("root_path")?), root);
+        unloaded.then(|| id.to_string())
+    })
 }
 
 /// The id and reason of a park at `root` that a session start leaves alone, from

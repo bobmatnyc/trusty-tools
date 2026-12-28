@@ -39,8 +39,9 @@ pub(super) struct LaunchIndex {
 /// [`open_session_index`], keeping why the index is not ready (#14185).
 ///
 /// What: a directory with no project ([`session_index_root`]) sends nothing.
-/// Any other start sends one open; every state but a ready index is the
-/// `problem`, and nothing is sent to repair it (#14528).
+/// Any other start sends one open; every state but a ready index, or one that
+/// loads at the first search, is the `problem`, and nothing is sent to repair
+/// it (#14528).
 /// Test: `a_session_start_only_opens_its_own_index`,
 /// `a_directory_with_no_project_sends_nothing`,
 /// `concurrent_session_starts_send_only_opens`,

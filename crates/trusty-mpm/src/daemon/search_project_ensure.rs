@@ -166,13 +166,15 @@ pub(crate) async fn ensure_call(
 ///
 /// Why: see the module doc.
 /// What: only a registration that wrote the project's first row creates.
-/// `NotListed` (a daemon that predates the open call) counts as missing. An open
+/// `NotListed` (a daemon that predates the open call) counts as missing;
+/// `NotLoaded` does not, so an index that is only unloaded is left alone. An open
 /// with no usable answer creates nothing. A parked index is unparked through the
 /// same ensure when a user registers the project, and only reported when a
 /// session start does.
 /// Test: `a_first_registration_builds_once_and_a_repeat_builds_nothing_14528`,
 /// `concurrent_first_registrations_build_once_14528`,
 /// `a_registered_project_without_an_index_is_reported_not_built_14528`,
+/// `a_first_registration_leaves_an_unloaded_index_alone_14528`,
 /// `only_a_users_registration_ends_an_operator_park_14528`.
 pub(crate) async fn first_index(
     socket: &Path,

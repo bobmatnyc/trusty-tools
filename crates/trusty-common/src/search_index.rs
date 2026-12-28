@@ -99,7 +99,10 @@ mod confirm;
 // #14528: the load-only half; a sibling file for the same 500-SLOC reason.
 #[path = "search_index_open.rs"]
 mod open;
-pub use open::{ProjectIndexReport, ProjectIndexState, open_project_index, open_project_index_at};
+pub use open::{
+    ProjectIndexReport, ProjectIndexState, open_project_index, open_project_index_at,
+    unloaded_index_at,
+};
 
 /// Overall budget for the find-or-create call (#7237).
 ///
