@@ -7,10 +7,12 @@
 //! What: [`UnreadableFiles`], one list per index, carried by
 //! [`crate::service::IndexedFiles`]. It decides whether a failed read owes a
 //! rescan: one that can never succeed on the same bytes owes none, and one that
-//! may pass owes at most [`PASSING_RETRIES`]. It logs a file once per change of
-//! that state. Every [`PROBE_EVERY`] a watch loop stats the files of the first
-//! kind and handles a changed one as a save, so a change no watcher event
-//! reports is found without a walk. In memory only; each watch start clears it.
+//! may pass owes at most [`PASSING_RETRIES`]. It also lists the closed folders
+//! that hide a stored file. It logs each once per change of state. Every
+//! [`PROBE_EVERY`] a watch loop looks at the list instead of the tree (see
+//! [`UnreadableFiles::probe`]), so each file is indexed once it can be read,
+//! with no watcher event and in every root. In memory only; each watch start
+//! clears it.
 //! Test: `crate::service::watch_rescan::watch_rescan_tests::watch_rescan_14513_tests`,
 //! and `mod tests` below.
 
@@ -21,12 +23,14 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
 use tokio::sync::mpsc::UnboundedReceiver;
+use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
 use crate::core::bounded_io::{marked, read_limit, read_slots, run_with_slot};
 use crate::core::extract::{read_content_classified, ReadFailure, READ_TIMEOUT};
-use crate::core::registry::IndexId;
-use crate::service::watch_roots::WatchedRoot;
+use crate::core::registry::{IndexId, IndexRegistry};
+use crate::service::deletion_proof::{presence, Presence};
+use crate::service::watch_roots::{owner, WatchedRoot};
 use crate::service::watcher::WatchEvent;
 
 /// Most rescans one file's failures that may pass can ask for in a row.
@@ -35,58 +39,68 @@ use crate::service::watcher::WatchEvent;
 /// about 15 minutes, which outlasts a busy file or a short network fault.
 pub(crate) const PASSING_RETRIES: u32 = 8;
 
-/// How often a watch loop looks for a change no event reported.
+/// Failed reads closer together than this count as one.
 ///
-/// Why: the longest wait between two rescan retries before #14513, so such a
-/// change is found as soon as it was then.
+/// Why: an index with many roots gets one rescan per root at its start. No
+/// retry fires sooner, so each retry counts.
+const COUNT_EVERY: Duration = Duration::from_secs(5);
+
+/// How often a watch loop looks at the listed files.
+///
+/// Why: the longest wait between two rescan retries before #14513, so a file
+/// comes back as soon as it did then.
 pub(crate) const PROBE_EVERY: Duration = Duration::from_secs(300);
 
 /// What a stat says about a file: `(ctime, ctime_nsec, inode, length)`. A
 /// permission change moves the ctime; one on a parent folder changes the error.
 type Stamp = Result<(i64, i64, u64, u64), ErrorKind>;
 
-/// One file whose last read failed.
+/// An event for a watch loop. A file found by a probe comes with its root,
+/// which need not be the one the loop watches.
+type Next = (WatchEvent, Option<WatchedRoot>);
+
+/// One file whose last read failed, or one closed folder.
 struct Entry {
+    /// The file; for a folder, a stored file that it hides.
     abs: PathBuf,
+    /// Set for a folder: the index root it is in.
+    closed_in: Option<PathBuf>,
     /// The last failure may pass; see [`ReadFailure::Transient`].
     passing: bool,
-    /// Failures that may pass, in a row.
+    /// Failures of reads by a rescan or a probe that may pass.
     failures: u32,
+    /// When a failure was last counted.
+    counted: Option<Instant>,
     /// Alive while a read this list started is still running.
     reading: Weak<()>,
-    /// The last probe's answer.
+    /// The last look's answer.
     stamp: Option<Stamp>,
-    /// A probe saw another stamp, and no watch loop has taken it yet.
-    changed: bool,
 }
 
 impl Entry {
+    fn new(abs: PathBuf, closed_in: Option<PathBuf>) -> Self {
+        Self {
+            abs,
+            closed_in,
+            passing: false,
+            failures: 0,
+            counted: None,
+            reading: Weak::new(),
+            stamp: None,
+        }
+    }
+
     fn owes_retry(&self) -> bool {
         self.passing && self.failures <= PASSING_RETRIES
     }
 }
 
-/// See the module doc. Keyed by corpus path.
+/// See the module doc. Keyed by corpus path; a folder by its absolute path.
 #[derive(Default)]
 pub(crate) struct UnreadableFiles {
     files: Mutex<HashMap<PathBuf, Entry>>,
-    /// Alive while a probe's stats run, so a stalled one is not joined by more.
-    probe: Mutex<Weak<()>>,
-}
-
-/// When a watch loop probes next, and the changed files it still has to handle.
-pub(crate) struct ProbeClock {
-    due: Instant,
-    changed: Vec<PathBuf>,
-}
-
-impl ProbeClock {
-    pub(crate) fn new() -> Self {
-        Self {
-            due: Instant::now() + PROBE_EVERY,
-            changed: Vec::new(),
-        }
-    }
+    /// Alive while a look's stats run, so a stalled one is not joined by more.
+    looking: Mutex<Weak<()>>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -110,8 +124,14 @@ fn stamp(path: &Path) -> Stamp {
     Ok((since.unwrap_or_default(), 0, 0, meta.len()))
 }
 
+/// What a look found for one entry.
+enum Look {
+    File(Stamp),
+    FolderOpen(bool),
+}
+
 impl UnreadableFiles {
-    /// Files whose last read failed, for `watcher.files_unreadable`.
+    /// Listed files and folders, for `watcher.files_unreadable`.
     pub(crate) fn count(&self) -> usize {
         lock(&self.files).len()
     }
@@ -121,7 +141,8 @@ impl UnreadableFiles {
         lock(&self.files).clear();
     }
 
-    /// Read a file for a rescan. `Err` is whether its failure owes a retry.
+    /// Read a file for a rescan or a probe. `Err` is whether its failure owes a
+    /// rescan.
     ///
     /// What: when the read this list started before is still running, the file
     /// is not read again and that counts as one more failure. So a read that
@@ -152,10 +173,12 @@ impl UnreadableFiles {
         }
     }
 
-    /// Record one failed read; answers whether it owes a retry.
+    /// Record a failed read of a rescan or a probe; answers whether it owes a
+    /// rescan.
     ///
     /// What: `reading` replaces the entry's marker of a running read.
-    /// Test: `an_unreadable_file_is_named_once_in_the_log`.
+    /// Test: `an_unreadable_file_is_named_once_in_the_log`,
+    /// `rescans_in_quick_succession_do_not_use_up_the_retries`.
     pub(crate) fn failed(
         &self,
         index_id: &IndexId,
@@ -164,38 +187,89 @@ impl UnreadableFiles {
         failure: &ReadFailure,
         reading: Option<Weak<()>>,
     ) -> bool {
-        let (passing, err) = match failure {
-            ReadFailure::Transient(err) => (true, err),
-            ReadFailure::Permanent(err) => (false, err),
-        };
+        self.record(index_id, key, abs, failure, |entry| {
+            let now = Instant::now();
+            let due = entry
+                .counted
+                .is_none_or(|at| now.duration_since(at) >= COUNT_EVERY);
+            if entry.passing && due {
+                entry.failures = entry.failures.saturating_add(1);
+                entry.counted = Some(now);
+            }
+            if let Some(reading) = reading {
+                entry.reading = reading;
+            }
+        })
+    }
+
+    /// Record a failed read of a live save; answers whether it owes a rescan.
+    ///
+    /// Why: a save uses up no retry, so many saves at once leave the file its
+    /// retries. Each rescan they cause does, so they cannot repeat it for good.
+    /// Test: `repeated_saves_of_a_busy_file_cause_a_bounded_number_of_rescans`.
+    pub(crate) fn failed_save(
+        &self,
+        index_id: &IndexId,
+        key: &Path,
+        abs: &Path,
+        failure: &ReadFailure,
+    ) -> bool {
+        self.record(index_id, key, abs, failure, |_| {})
+    }
+
+    /// Update or add the entry of `key`, and log a change of its state.
+    fn record(
+        &self,
+        index_id: &IndexId,
+        key: &Path,
+        abs: &Path,
+        failure: &ReadFailure,
+        update: impl FnOnce(&mut Entry),
+    ) -> bool {
+        let passing = !matches!(failure, ReadFailure::Permanent(_));
         let mut files = lock(&self.files);
         let before = files.get(key).map(Entry::owes_retry);
-        let entry = files.entry(key.to_path_buf()).or_insert_with(|| Entry {
-            abs: abs.to_path_buf(),
-            passing,
-            failures: 0,
-            reading: Weak::new(),
-            stamp: None,
-            changed: false,
-        });
+        let entry = files
+            .entry(key.to_path_buf())
+            .or_insert_with(|| Entry::new(abs.to_path_buf(), None));
         entry.passing = passing;
-        entry.failures = entry.failures.saturating_add(u32::from(passing));
-        if let Some(reading) = reading {
-            entry.reading = reading;
-        }
+        update(entry);
         let owes = entry.owes_retry();
         drop(files);
         if before != Some(owes) {
-            let next = match (owes, passing) {
-                (true, _) => "it will be retried",
-                (false, true) => {
-                    "no more retries; it is read again by the next rescan, save or watch start"
-                }
-                (false, false) => "no retry; it is read again when it changes",
+            let next = if owes {
+                "it will be retried"
+            } else {
+                "no more rescans for it; it is indexed once it can be read"
             };
-            tracing::warn!(index_id = %index_id, path = %abs.display(), %err, next, "file cannot be read; the index keeps what it held for it (#14513)");
+            let err = failure.message();
+            tracing::warn!(index_id = %index_id, path = %abs.display(), err, next, "file cannot be read; the index keeps what it held for it (#14513)");
         }
         owes
+    }
+
+    /// List `folder` of index root `root`: permission on it is missing, and it
+    /// hides `file`, which the index stores.
+    ///
+    /// Test: `a_closed_folder_ends_the_retries_and_is_picked_up_once_it_opens`.
+    pub(crate) fn closed(
+        &self,
+        index_id: &IndexId,
+        folder: PathBuf,
+        root: PathBuf,
+        file: PathBuf,
+        reason: &str,
+    ) {
+        let entry = Entry::new(file, Some(root));
+        let known = lock(&self.files).insert(folder.clone(), entry).is_some();
+        if !known {
+            tracing::warn!(index_id = %index_id, folder = %folder.display(), reason, "folder cannot be read; its stored files are kept until it opens (#14513)");
+        }
+    }
+
+    /// End a rescan that found exactly the folders of `closed` closed.
+    pub(crate) fn keep_closed(&self, closed: &HashSet<PathBuf>) {
+        lock(&self.files).retain(|key, entry| entry.closed_in.is_none() || closed.contains(key));
     }
 
     /// Take a file off the list: it was read, or it is gone.
@@ -206,95 +280,208 @@ impl UnreadableFiles {
         }
     }
 
-    /// End a rescan in which exactly the files of `failed` could not be read.
+    /// Find what can be read again, without a walk.
     ///
-    /// What: drops the files that pass did not list, then probes, so the next
-    /// probe has a stamp to compare with.
-    pub(crate) async fn finish_pass(&self, failed: &HashSet<PathBuf>) {
-        lock(&self.files).retain(|key, _| failed.contains(key));
-        self.probe().await;
+    /// What: reads each file whose failure cannot pass, when a stat differs
+    /// from the last look's; a new entry has none, so a change before its first
+    /// look counts too. Then reads the files whose failure may pass, the
+    /// longest untried first, until one fails: a stalled volume costs one read,
+    /// and a healthy one brings all of them back. A file that was read is
+    /// answered as a save under its root in the live root table, or `table`
+    /// with no handle. A folder that opened is answered as one rescan.
+    /// Test: `a_probe_gives_out_a_changed_file_once`,
+    /// `files_given_up_on_a_stalled_volume_come_back_by_themselves`,
+    /// `a_file_of_a_root_without_a_watch_comes_back_after_a_chmod`.
+    pub(crate) async fn probe(
+        &self,
+        index_id: &IndexId,
+        registry: Option<&IndexRegistry>,
+        table: &[WatchedRoot],
+    ) -> Vec<Next> {
+        let handle = registry.and_then(|registry| registry.get(index_id));
+        let cap = handle.as_ref().map_or_else(
+            || crate::service::size_caps::FileSizeCaps::default().office,
+            |handle| handle.size_caps.office,
+        );
+        let (changed, opened) = self.look().await;
+        let mut back = Vec::new();
+        for (key, abs) in changed {
+            if self.read(index_id, &key, &abs, cap).await.is_ok() {
+                back.push(abs);
+            }
+        }
+        let mut tried = HashSet::new();
+        while let Some((key, abs)) = self.longest_untried(&tried) {
+            if self.read(index_id, &key, &abs, cap).await.is_err() {
+                break;
+            }
+            tried.insert(key);
+            back.push(abs);
+        }
+        let mut found: Vec<Next> = Vec::new();
+        if opened {
+            found.push((WatchEvent::Rescan, None));
+        }
+        if back.is_empty() {
+            return found;
+        }
+        let live = handle.map(|h| WatchedRoot::table(&h.root_path, &h.additional_roots));
+        let table = live.as_deref().unwrap_or(table);
+        found.extend(back.into_iter().filter_map(|abs| {
+            let root = owner(table, &abs)?.clone();
+            Some((WatchEvent::Modified(abs), Some(root)))
+        }));
+        found
     }
 
-    /// Stat the files that owe no retry until they change, and mark those that
-    /// did. A file that is gone leaves the list.
+    /// The file whose failure may pass that was tried the longest ago, but for
+    /// those of `tried` and those whose read still runs.
+    fn longest_untried(&self, tried: &HashSet<PathBuf>) -> Option<(PathBuf, PathBuf)> {
+        lock(&self.files)
+            .iter()
+            .filter(|(key, entry)| entry.passing && !tried.contains(*key))
+            .filter(|(_, entry)| entry.reading.strong_count() == 0)
+            .min_by_key(|(_, entry)| entry.counted)
+            .map(|(key, entry)| (key.clone(), entry.abs.clone()))
+    }
+
+    /// Stat the files whose failure cannot pass, and the closed folders.
     ///
-    /// What: all stats share one read slot and one limit. A probe whose
-    /// predecessor still runs does nothing.
-    async fn probe(&self) {
-        let paths: Vec<(PathBuf, PathBuf)> = lock(&self.files)
+    /// What: the `(key, path)` of each file that changed, and whether a folder
+    /// opened. Takes a file that is gone, and an open folder, off the list. All
+    /// stats share one read slot and one limit; a look whose predecessor still
+    /// runs finds nothing.
+    async fn look(&self) -> (Vec<(PathBuf, PathBuf)>, bool) {
+        let nothing = (Vec::new(), false);
+        let entries: Vec<(PathBuf, PathBuf, Option<PathBuf>)> = lock(&self.files)
             .iter()
             .filter(|(_, entry)| !entry.passing)
-            .map(|(key, entry)| (key.clone(), entry.abs.clone()))
+            .map(|(key, entry)| (key.clone(), entry.abs.clone(), entry.closed_in.clone()))
             .collect();
-        if paths.is_empty() {
-            return;
+        if entries.is_empty() {
+            return nothing;
         }
         let mark = Arc::new(());
         {
-            let mut running = lock(&self.probe);
-            if running.strong_count() > 0 {
-                return;
+            let mut looking = lock(&self.looking);
+            if looking.strong_count() > 0 {
+                return nothing;
             }
-            *running = Arc::downgrade(&mark);
+            *looking = Arc::downgrade(&mark);
         }
-        let stat_all = move || {
-            paths
-                .into_iter()
-                .map(|(key, abs)| (key, stamp(&abs)))
-                .collect::<Vec<_>>()
+        let look_all = move || {
+            let look = |(key, abs, closed_in): (PathBuf, PathBuf, Option<PathBuf>)| {
+                let look = match closed_in {
+                    None => Look::File(stamp(&abs)),
+                    Some(root) => {
+                        let closed = matches!(presence(&root, &abs), Presence::Denied { .. });
+                        Look::FolderOpen(!closed)
+                    }
+                };
+                (key, look)
+            };
+            entries.into_iter().map(look).collect::<Vec<_>>()
         };
         let limit = read_limit(READ_TIMEOUT);
-        let Ok(stamps) = marked(mark, run_with_slot(&read_slots(), stat_all, limit)).await else {
-            return;
+        let Ok(looks) = marked(mark, run_with_slot(&read_slots(), look_all, limit)).await else {
+            return nothing;
         };
+        let (mut changed, mut opened) = nothing;
         let mut files = lock(&self.files);
-        for (key, now) in stamps {
-            if now == Err(ErrorKind::NotFound) {
-                files.remove(&key);
-            } else if let Some(entry) = files.get_mut(&key) {
-                entry.changed |= entry.stamp.is_some_and(|before| before != now);
-                entry.stamp = Some(now);
+        for (key, look) in looks {
+            match look {
+                Look::File(Err(ErrorKind::NotFound)) => {
+                    files.remove(&key);
+                }
+                Look::File(now) => {
+                    let Some(entry) = files.get_mut(&key) else {
+                        continue;
+                    };
+                    if entry.stamp != Some(now) {
+                        entry.stamp = Some(now);
+                        changed.push((key, entry.abs.clone()));
+                    }
+                }
+                Look::FolderOpen(open) => {
+                    if open && files.remove(&key).is_some() {
+                        opened = true;
+                    }
+                }
             }
+        }
+        (changed, opened)
+    }
+}
+
+/// One watch loop's event source: its watcher's channel, and every
+/// [`PROBE_EVERY`] what [`UnreadableFiles::probe`] finds.
+pub(crate) struct ProbeClock {
+    list: Arc<UnreadableFiles>,
+    index_id: IndexId,
+    registry: Option<IndexRegistry>,
+    table: Vec<WatchedRoot>,
+    due: Instant,
+    /// The probe that runs now. A task, so a stalled read delays no event.
+    running: Option<JoinHandle<Vec<Next>>>,
+    ready: Vec<Next>,
+}
+
+/// The result of the running probe; never returns with none.
+async fn ended(running: &mut Option<JoinHandle<Vec<Next>>>) -> Vec<Next> {
+    match running {
+        Some(task) => task.await.unwrap_or_default(),
+        None => std::future::pending().await,
+    }
+}
+
+impl ProbeClock {
+    pub(crate) fn new(
+        list: &Arc<UnreadableFiles>,
+        index_id: &IndexId,
+        registry: Option<&IndexRegistry>,
+        table: &[WatchedRoot],
+    ) -> Self {
+        Self {
+            list: Arc::clone(list),
+            index_id: index_id.clone(),
+            registry: registry.cloned(),
+            table: table.to_vec(),
+            due: Instant::now() + PROBE_EVERY,
+            running: None,
+            ready: Vec::new(),
         }
     }
 
-    /// The changed files that `root`'s watch loop handles, each given out once.
-    fn take_changed(&self, root: &WatchedRoot) -> Vec<PathBuf> {
-        let mut files = lock(&self.files);
-        files
-            .iter_mut()
-            .filter(|(_, entry)| entry.changed)
-            .filter(|(key, entry)| Path::new(&root.corpus_path(&entry.abs)) == key.as_path())
-            .map(|(_, entry)| {
-                entry.changed = false;
-                entry.abs.clone()
-            })
-            .collect()
-    }
-
-    /// The watch loop's next event: a file a probe found changed, else what the
-    /// watcher sends. `None` when the channel has closed.
+    /// The loop's next event; `None` when the channel has closed.
     ///
     /// Why: chmod of a file directly in a root sends no event on macOS, where
     /// that level is polled by mtime; chmod of a parent folder names only the
     /// folder, on every host.
     /// Test: `a_chmod_without_an_event_is_found_by_the_probe`.
     pub(crate) async fn next_event(
-        &self,
+        &mut self,
         rx: &mut UnboundedReceiver<WatchEvent>,
-        root: &WatchedRoot,
-        clock: &mut ProbeClock,
-    ) -> Option<WatchEvent> {
+    ) -> Option<Next> {
         loop {
-            if let Some(path) = clock.changed.pop() {
-                return Some(WatchEvent::Modified(path));
+            if let Some(next) = self.ready.pop() {
+                return Some(next);
             }
-            if let Ok(event) = tokio::time::timeout_at(clock.due, rx.recv()).await {
-                return event;
+            let idle = self.running.is_none();
+            tokio::select! {
+                event = rx.recv() => return event.map(|event| (event, None)),
+                found = ended(&mut self.running) => {
+                    self.running = None;
+                    self.ready = found;
+                    self.due = Instant::now() + PROBE_EVERY;
+                }
+                () = tokio::time::sleep_until(self.due), if idle => {
+                    let (list, id) = (Arc::clone(&self.list), self.index_id.clone());
+                    let (registry, table) = (self.registry.clone(), self.table.clone());
+                    self.running = Some(tokio::spawn(async move {
+                        list.probe(&id, registry.as_ref(), &table).await
+                    }));
+                }
             }
-            self.probe().await;
-            clock.changed = self.take_changed(root);
-            clock.due = Instant::now() + PROBE_EVERY;
         }
     }
 }
@@ -303,43 +490,42 @@ impl UnreadableFiles {
 mod tests {
     use super::*;
 
-    /// Why: each probe of a file that changes but stays unreadable must cost
-    /// one read, and a file that did not change none.
-    /// What: also a file that is gone leaves the list, and a timed-out file is
-    /// not probed.
+    /// Why: a probe must cost one read per change, not one per look.
+    /// What: a file that still cannot be read is not given out. One that can is
+    /// given out once, with its root; one that is gone leaves the list.
     /// Test: this test.
     #[tokio::test]
     async fn a_probe_gives_out_a_changed_file_once() {
         let dir = tempfile::tempdir().expect("tempdir");
         let root = std::fs::canonicalize(dir.path()).expect("canonicalize");
         let (id, watched) = (IndexId::new("u14513"), WatchedRoot::new(&root, None));
+        let table = std::slice::from_ref(&watched);
         let list = UnreadableFiles::default();
-        let permanent = ReadFailure::Permanent("bad".to_string());
-        let passing = ReadFailure::Transient("slow".to_string());
-        for (name, failure) in [
-            ("bad.rs", &permanent),
-            ("gone.rs", &permanent),
-            ("slow.rs", &passing),
-        ] {
-            std::fs::write(root.join(name), "x").expect("write");
-            list.failed(&id, Path::new(name), &root.join(name), failure, None);
+        let failure = ReadFailure::Permanent("not UTF-8".to_string());
+        for name in ["bad.rs", "gone.rs"] {
+            std::fs::write(root.join(name), [0xF0, 0xFF]).expect("write");
+            list.failed(&id, Path::new(name), &root.join(name), &failure, None);
         }
-        list.probe().await;
-        assert!(list.take_changed(&watched).is_empty(), "nothing changed");
+        let found = list.probe(&id, None, table).await;
+        assert!(found.is_empty(), "both unreadable: {found:?}");
+        assert_eq!(list.count(), 2);
+        let (again, _) = list.look().await;
+        assert!(again.is_empty(), "nothing changed since: {again:?}");
 
-        std::fs::write(root.join("bad.rs"), "longer").expect("write");
-        std::fs::write(root.join("slow.rs"), "longer").expect("write");
+        std::fs::write(root.join("bad.rs"), "fn a() {}").expect("write");
         std::fs::remove_file(root.join("gone.rs")).expect("remove");
-        list.probe().await;
-        assert_eq!(list.take_changed(&watched), [root.join("bad.rs")]);
-        assert_eq!(list.count(), 2, "the deleted file leaves the list");
-        list.probe().await;
-        assert!(list.take_changed(&watched).is_empty(), "given out twice");
+        let found = list.probe(&id, None, table).await;
+        let want = WatchEvent::Modified(root.join("bad.rs"));
+        assert_eq!(found, [(want, Some(watched.clone()))]);
+        assert_eq!(list.count(), 0, "one was read, one is gone");
+        let found = list.probe(&id, None, table).await;
+        assert!(found.is_empty(), "given out twice: {found:?}");
     }
 
     /// Why: a permission change can come with no watcher event at all.
-    /// What: the loop's own wait, on a paused clock and an idle channel. Skipped
-    /// for a user who bypasses permissions (root).
+    /// What: the loop's own wait, on a paused clock and an idle channel; the
+    /// change comes before the first look. Skipped for a user who bypasses
+    /// permissions (root).
     /// Test: this test.
     #[cfg(unix)]
     #[tokio::test(start_paused = true)]
@@ -363,18 +549,16 @@ mod tests {
                 eprintln!("skipped: this user bypasses file permissions");
                 return;
             }
-            let list = UnreadableFiles::default();
-            let key = Path::new(name);
-            let read = list.read(&id, key, &file, 1024).await;
+            let list = Arc::new(UnreadableFiles::default());
+            let read = list.read(&id, Path::new(name), &file, 1024).await;
             assert_eq!(read, Err(false), "{name}: no retry is owed");
-            list.finish_pass(&HashSet::from([key.to_path_buf()])).await;
 
             set(&closed, mode);
             let (_tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-            let mut clock = ProbeClock::new();
-            let event = list.next_event(&mut rx, &watched, &mut clock);
-            let event = tokio::time::timeout(PROBE_EVERY * 2, event).await;
-            assert_eq!(event, Ok(Some(WatchEvent::Modified(file))), "{name}");
+            let mut clock = ProbeClock::new(&list, &id, None, std::slice::from_ref(&watched));
+            let next = tokio::time::timeout(PROBE_EVERY * 2, clock.next_event(&mut rx)).await;
+            let want = (WatchEvent::Modified(file), Some(watched.clone()));
+            assert_eq!(next, Ok(Some(want)), "{name}");
         }
     }
 }

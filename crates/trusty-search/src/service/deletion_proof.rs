@@ -29,6 +29,13 @@ pub(crate) enum Presence {
     Outside,
     /// The filesystem gave no proof; ask again later. Holds the reason.
     Unproven(String),
+    /// No proof, because permission on a folder is missing (#14513). Asking
+    /// again helps only once `folder`, the nearest one that exists, opens.
+    Denied {
+        root: PathBuf,
+        folder: PathBuf,
+        reason: String,
+    },
 }
 
 /// The absolute path of corpus key `key`, and its presence.
@@ -74,14 +81,14 @@ pub(crate) fn for_event(watched: &WatchedRoot, path: &Path) -> Presence {
 /// still lists an entry. The root is read on both sides of the walk, so a
 /// volume that goes or comes in between is not taken for a deletion. An empty
 /// root may be a bare mount point; [`NOT_CONTENT`] entries do not count. Every
-/// other failure is `Unproven`. Listing matters on macOS, where a privacy
+/// other failure is `Unproven`, or `Denied` for a missing permission. Listing matters on macOS, where a privacy
 /// denial refuses the listing only.
 /// Test: `an_absent_root_removes_nothing_and_is_retried`,
-/// `an_unreadable_parent_folder_removes_nothing_and_is_retried`,
+/// `an_unreadable_parent_folder_removes_nothing_and_ends_the_retries`,
 /// `a_stat_error_other_than_not_found_removes_nothing_and_is_retried`,
 /// `a_folder_replaced_by_a_file_proves_its_files_deleted`,
 /// `an_offline_delete_of_a_folder_is_swept_and_raises_the_generation`.
-fn presence(root: &Path, abs: &Path) -> Presence {
+pub(crate) fn presence(root: &Path, abs: &Path) -> Presence {
     let climbs = abs.components().any(|c| c == Component::ParentDir);
     if climbs || abs == root || !abs.starts_with(root) {
         return Presence::Outside;
@@ -101,7 +108,27 @@ fn presence(root: &Path, abs: &Path) -> Presence {
             root_has_entries(root)?;
             Ok(Presence::Deleted)
         });
-    judged.unwrap_or_else(|err| Presence::Unproven(err.to_string()))
+    judged.unwrap_or_else(|err| match err.kind() {
+        io::ErrorKind::PermissionDenied => Presence::Denied {
+            root: root.to_path_buf(),
+            folder: closed_folder(root, abs).to_path_buf(),
+            reason: err.to_string(),
+        },
+        _ => Presence::Unproven(err.to_string()),
+    })
+}
+
+/// The folder whose permission hides `abs`: `root` when it cannot be listed,
+/// else the nearest one above `abs` that a stat finds (#14513).
+fn closed_folder<'a>(root: &'a Path, abs: &'a Path) -> &'a Path {
+    if listable(root).is_err() {
+        return root;
+    }
+    abs.ancestors()
+        .skip(1)
+        .take_while(|path| path.starts_with(root))
+        .find(|path| std::fs::symlink_metadata(path).is_ok())
+        .unwrap_or(root)
 }
 
 /// The deepest of `abs` and its parents, up to `root`, that exists.

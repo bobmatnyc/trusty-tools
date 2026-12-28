@@ -226,10 +226,14 @@ pub(crate) fn spawn_watch_loop_for_root(
         // Consecutive failed reconciles, driving the retry backoff. Reset to 0
         // by the first pass that actually succeeds.
         let mut rescan_failures: u32 = 0;
-        // #14513: also hands out the unreadable files that changed unreported.
-        let unreadable = indexed_files.unreadable();
-        let mut probe = crate::service::unreadable_files::ProbeClock::new();
-        while let Some(event) = unreadable.next_event(&mut rx, &watched, &mut probe).await {
+        // #14513: also hands out the files that became readable unreported.
+        let mut probe = crate::service::unreadable_files::ProbeClock::new(
+            indexed_files.unreadable(),
+            &index_id,
+            registry.as_ref(),
+            &table,
+        );
+        while let Some((event, owner)) = probe.next_event(&mut rx).await {
             match event {
                 // `Flag::Rescan`: the OS dropped an unknown batch of events and
                 // nothing will redeliver them, so the changed paths can only be
@@ -324,13 +328,15 @@ pub(crate) fn spawn_watch_loop_for_root(
                     // #6524: record before applying — the feed reports what the
                     // watcher SAW, so a change whose apply then fails still
                     // shows up rather than vanishing with the error.
-                    record_file_event(&file_events, FileEventKind::Modified, &watched, &path).await;
+                    // #14513: a probed file can be under another root.
+                    let watched = owner.as_ref().unwrap_or(&watched);
+                    record_file_event(&file_events, FileEventKind::Modified, watched, &path).await;
                     if let Some(registry) = &registry {
                         crate::service::index_admission::apply_modified(
                             registry,
                             &index_id,
                             &path,
-                            &watched,
+                            watched,
                             &indexer,
                             &indexed_files,
                             // #7396: an admission the filesystem could not
@@ -346,7 +352,7 @@ pub(crate) fn spawn_watch_loop_for_root(
                         if let Some(err) = handle_modified_in_root(
                             &path,
                             &index_id,
-                            &watched,
+                            watched,
                             &indexer,
                             &indexed_files,
                             crate::service::size_caps::FileSizeCaps::default(),
@@ -356,7 +362,7 @@ pub(crate) fn spawn_watch_loop_for_root(
                             crate::service::index_admission::settle_read_failure(
                                 &index_id,
                                 &path,
-                                &watched,
+                                watched,
                                 &indexed_files,
                                 err,
                                 Some(&rescan_gate),
@@ -689,7 +695,7 @@ pub async fn handle_modified_in_root(
         }
         // #14411: without a retry the old rows answer until the next save.
         return (!err.is::<crate::core::indexer::ChunkCapRefusal>())
-            .then(|| crate::core::extract::ReadFailure::Transient(format!("{err:#}")));
+            .then(|| crate::core::extract::ReadFailure::NotIndexed(format!("{err:#}")));
     }
     drop(idx);
 

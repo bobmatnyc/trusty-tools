@@ -77,7 +77,7 @@ impl Walked {
         let unseen = |why: &str| Stored::Unseen(format!("{}: {why}", path.display()));
         let verdict = match found {
             Presence::Deleted => Stored::Removable,
-            Presence::Unproven(why) => unseen(&why),
+            Presence::Unproven(why) | Presence::Denied { reason: why, .. } => unseen(&why),
             Presence::OnDisk | Presence::Outside => match (path.metadata(), path.canonicalize()) {
                 (Err(e), _) if found == Presence::Outside && e.kind() == ErrorKind::NotFound => {
                     Stored::Removable
