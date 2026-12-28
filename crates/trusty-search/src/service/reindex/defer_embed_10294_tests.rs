@@ -613,3 +613,39 @@ async fn a_finished_pass_compacts_a_churned_graph() {
     );
     assert_eq!(store.len().await.expect("len"), 144, "no vector lost");
 }
+
+/// #14095: a finished pass ends the full build, so the snapshot it writes says
+/// the graph is repaired, with no quiet period and no later persist.
+/// Test: this IS the test.
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::parallel]
+async fn a_finished_pass_repairs_the_graph_and_saves_it() {
+    if !isolate(
+        "service::reindex::defer_embed::tests_10294::a_finished_pass_repairs_the_graph_and_saves_it",
+    ) {
+        return;
+    }
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let store = Arc::new(UsearchStore::new(DIM).expect("usearch"));
+    let embedder = Arc::new(ParkingEmbedder {
+        park_at: usize::MAX,
+        park: Mutex::new(None),
+        calls: AtomicUsize::new(0),
+        answered: Arc::new(Mutex::new(Vec::new())),
+    });
+    let dyn_store: Arc<dyn VectorStore> = store.clone();
+    let handle = handle_with("build-14095", tmp.path(), embedder, dyn_store, 4).await;
+    tokio::time::timeout(
+        Duration::from_secs(30),
+        run_embed_catch_up(Arc::clone(&handle), Arc::new(ReindexProgress::new())),
+    )
+    .await
+    .expect("the pass must finish");
+    let path = StorageLayout::default()
+        .file("build-14095", tmp.path(), HNSW_FILE)
+        .expect("path");
+    let json = std::fs::read(path.with_extension("keys.json")).expect("sidecar");
+    let sidecar: serde_json::Value = serde_json::from_slice(&json).expect("json");
+    assert_eq!(sidecar["heal_epoch"], 1, "the saved graph is repaired");
+    assert!(sidecar.get("build_open").is_none(), "the build is closed");
+}
