@@ -19,7 +19,10 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
 /// signed again before it goes out. A 401 asks for one renewal and sends the request once more; the
 /// gateway answers a 401 before it forwards anything, so no message is sent twice. A declined renewal
 /// or a second 401 calls `refuse`. An error during the renewal reaches the caller.
-/// Test: `testALockEndsARunningRequestAndRefusesLaterOnes`, `testUnauthorizedIsRetriedOnceAndNeverMore`,
+///
+/// While the iPhone is locked, `pause` ends every request and open stream and refuses new ones; `resume` allows them again.
+/// Test: `testALockEndsARunningRequestAndRefusesLaterOnes`, `testNothingIsSignedOrSentWhileTheDeviceIsLocked`,
+/// `testUnauthorizedIsRetriedOnceAndNeverMore`,
 /// `testSecondUnauthorizedLocks`, `testRequestSignedBeforeRenewalIsSentWithCurrentHandle`.
 final class SessionTransport: Sendable {
     struct Recovery: Sendable {
@@ -33,7 +36,10 @@ final class SessionTransport: Sendable {
     }
     private struct State {
         var closed = false
+        var paused = false
         var running: [UUID: @Sendable () -> Void] = [:]
+        /// Streams whose headers arrived; they are no longer in `running`.
+        var streams: [URLSessionTask] = []
         var recovery: Recovery?
     }
     private let session: URLSession
@@ -52,10 +58,36 @@ final class SessionTransport: Sendable {
         try await send(request) { request in try await self.run { try await $0.data(for: request) } }
     }
 
-    /// Returns at the response headers. Invalidation ends the open stream.
+    /// Returns at the response headers. Invalidation or a pause ends the open stream.
     func bytes(for request: URLRequest) async throws -> (URLSession.AsyncBytes, URLResponse) {
-        try await send(request) { request in try await self.run { try await $0.bytes(for: request) } }
+        try await send(request) { request in
+            let answer: (URLSession.AsyncBytes, URLResponse) = try await self.run { try await $0.bytes(for: request) }
+            self.opened(answer.0.task)
+            return answer
+        }
     }
+
+    private func opened(_ stream: URLSessionTask) {
+        let late = state.withLock { state -> Bool in
+            state.streams.removeAll { $0.state != .running }
+            if !state.paused { state.streams.append(stream) }
+            return state.paused
+        }
+        if late { stream.cancel() }
+    }
+
+    func pause() {
+        let (running, streams) = state.withLock { state -> ([@Sendable () -> Void], [URLSessionTask]) in
+            let ended = (Array(state.running.values), state.streams)
+            state.paused = true
+            state.streams = []
+            return ended
+        }
+        for cancel in running { cancel() }
+        for stream in streams { stream.cancel() }
+    }
+
+    func resume() { state.withLock { $0.paused = false } }
 
     private func send<T: Sendable>(_ request: URLRequest,
                                    _ load: @Sendable (URLRequest) async throws -> (T, URLResponse)) async throws -> (T, URLResponse) {
@@ -89,7 +121,7 @@ final class SessionTransport: Sendable {
     private func run<T: Sendable>(_ start: @escaping @Sendable (URLSession) async throws -> T) async throws -> T {
         let id = UUID()
         let task: Task<T, any Error> = try state.withLock { state in
-            guard !state.closed else { throw URLError(.cancelled) }
+            guard !state.closed, !state.paused else { throw URLError(.cancelled) }
             let task = Task<T, any Error> {
                 defer { self.finished(id) }
                 if Task.isCancelled { throw URLError(.cancelled) }

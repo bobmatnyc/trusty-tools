@@ -133,6 +133,25 @@ final class SignInWindowTests: XCTestCase {
         XCTAssertEqual(authority.check(), .away)
     }
 
+    /// A lock alone sets the stamp, a lock after a move to the background keeps the first one.
+    func testADeviceLockSignsNothingAndKeepsTheFirstStamp() throws {
+        for background in [false, true] {
+            let time = FakeSignInClock()
+            let authority = SignInAuthority(clock: time.clock)
+            if background { authority.enteredBackground() } else { authority.deviceLocked() }
+            time.advance(100)
+            authority.deviceLocked()
+            XCTAssertThrowsError(try authority.signing { XCTFail("signed") }) { XCTAssertFalse($0 is SignInExpiry) }
+            XCTAssertTrue(authority.isOpen)
+            time.advance(SignInWindow.away - 101)
+            XCTAssertNil(authority.becameActive())
+            XCTAssertNoThrow(try authority.signing {})
+            authority.deviceLocked()
+            time.advance(SignInWindow.away)
+            XCTAssertEqual(authority.becameActive(), .away)
+        }
+    }
+
     func testSigningRefusedAndHandlerCalledOnceAfterCap() throws {
         let time = FakeSignInClock()
         let authority = SignInAuthority(clock: time.clock)

@@ -83,7 +83,7 @@ struct SignInWindow: Equatable, Sendable {
         return nil
     }
 
-    /// Stamps the start of an away period; a second background keeps the first stamp.
+    /// Stamps the start of an away period; a second background or device lock keeps the first stamp.
     mutating func leave(_ now: Reading) {
         if awaySince == nil { awaySince = now }
     }
@@ -138,6 +138,8 @@ final class SignInAuthority: Sendable {
         var window: SignInWindow
         /// Why the window ended; nil while it is open. The first reason stays.
         var ended: SignInExpiry?
+        /// The iPhone is locked; the window stays open and signs nothing (#13125).
+        var locked = false
     }
     private let clock: SignInClock
     private let state: OSAllocatedUnfairLock<State>
@@ -179,10 +181,16 @@ final class SignInAuthority: Sendable {
         return reason
     }
 
-    /// Throws the expiry instead of letting a signature happen.
+    /// Throws the expiry instead of letting a signature happen. A locked device refuses too, and keeps the window.
     func signing<T>(_ body: () throws -> T) throws -> T {
         if let reason = check() { throw reason }
+        try requireUnlocked()
         return try body()
+    }
+
+    /// No `SignInExpiry`: the window is still open, so the refusal must not end the session.
+    func requireUnlocked() throws {
+        if state.withLock({ $0.locked }) { throw ChatError("Unlock this device to continue.") }
     }
 
     func enteredBackground() {
@@ -190,10 +198,24 @@ final class SignInAuthority: Sendable {
         state.withLock { $0.window.leave(reading) }
     }
 
-    /// Checks the away time first; a quick return keeps the window and clears the away stamp.
+    /// Stamps the away time as a move to the background does, and refuses every signature until `becameActive`.
+    /// Only the iPhone app calls it.
+    /// Test: `testADeviceLockSignsNothingAndKeepsTheFirstStamp`.
+    func deviceLocked() {
+        let reading = now
+        state.withLock {
+            $0.window.leave(reading)
+            $0.locked = true
+        }
+    }
+
+    /// Checks the away time first; a quick return keeps the window and clears the away stamp and the device lock.
     func becameActive() -> SignInExpiry? {
         if let reason = check() { return reason }
-        state.withLock { $0.window.returned() }
+        state.withLock {
+            $0.window.returned()
+            $0.locked = false
+        }
         return nil
     }
 

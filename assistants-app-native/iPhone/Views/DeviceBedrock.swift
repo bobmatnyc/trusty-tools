@@ -51,6 +51,7 @@ extension ChatAPI {
               let expiry = receipt.expires_at, let deadline = try? Date(expiry, strategy: .iso8601),
               deadline > Date() else { throw ChatError("The Bedrock request has expired or names an unexpected model.") }
         try Task.checkCancellation()
+        try session.authority.requireUnlocked() // #13125: this request does not go through the session's transport.
         let request = try first.request()
         let start = ContinuousClock.now
         await update("inference", Event(text: nil, error: nil, name: nil, state: "running"))

@@ -26,7 +26,8 @@ struct WorkspaceMedia<Filters: View>: View {
     @State private var issue: String?
     @State private var loading = false
     @State private var retry = 0
-    @State private var previewURL: URL?
+    /// The open preview's own copy of the file. Test: `testADeviceLockDeletesTheOpenPreviewFile`.
+    @State var previewURL: URL? = nil
     @State private var viewed: WorkspaceFile?
     @State private var previewing: WorkspaceFile?
     @State private var failedPreview: (file: WorkspaceFile, message: String)?
@@ -122,6 +123,15 @@ struct WorkspaceMedia<Filters: View>: View {
         .onDisappear {
             if let previewURL { try? FileManager.default.removeItem(at: previewURL.deletingLastPathComponent()) }
         }
+        #if os(iOS)
+        // #13125: this view outlives a device lock, the file does not. Deleted here, because no view update may follow.
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataWillBecomeUnavailableNotification)) { _ in
+            if let open = previewURL { try? FileManager.default.removeItem(at: open.deletingLastPathComponent()) }
+            previewURL = nil
+            viewed = nil
+            previewing = nil
+        }
+        #endif
     }
 
     private var mediaList: some View {
@@ -247,6 +257,7 @@ struct WorkspaceMedia<Filters: View>: View {
                 try data.write(to: url, options: .atomic)
             }.value
             try Task.checkCancellation()
+            try api.session.authority.requireUnlocked() // #13125: a lock during the write; the file goes below.
             viewed = file
             previewURL = url
         } catch {
