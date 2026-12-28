@@ -635,3 +635,34 @@ fn display_sized_notification_window_at_a_normal_layer_still_refuses() {
 fn overlay_with_an_unreadable_owner_still_refuses_the_drag() {
     refused_at_once(widget_overlay(4545, 21), REFUSAL);
 }
+
+/// #13511: with the display list unreadable no window is the overlay, so a
+/// drag under it is refused and never reaches the driver.
+#[test]
+fn overlay_with_an_unreadable_display_list_still_refuses_the_drag() {
+    let mut rig = banner_rig(Duration::from_millis(40), Duration::from_millis(5));
+    *rig.host.displays.lock().expect("displays") = Err("no display list".into());
+    rig.windows
+        .set(Ok(vec![widget_overlay(NC, 21), granted_on_screen()]));
+    let reply = drag(&mut rig, "d1");
+    assert_eq!(reply["code"], NOTIFICATION, "{reply}");
+    assert!(rig.host.reads.load(Ordering::SeqCst) >= 1);
+    assert!(driver_calls(&rig, "drag").is_empty());
+}
+
+/// #13511: the overlay admits no point outside the granted window; neither
+/// end of a drag may leave its frame.
+#[test]
+fn drag_outside_the_frame_under_the_overlay_is_refused() {
+    let mut rig = banner_rig(Duration::from_millis(40), Duration::from_millis(5));
+    studio_display(&rig);
+    rig.windows
+        .set(Ok(vec![widget_overlay(NC, 21), granted_on_screen()]));
+    for (rid, from_x, to_x) in [("d1", 5, 420), ("d2", 420, 5)] {
+        let args = json!({"pid": pid(), "window_id": WINDOW, "from_x": from_x, "from_y": 6,
+            "to_x": to_x, "to_y": 60});
+        let reply = rig.call(DRAG_TOOL, rid, args);
+        assert_eq!(reply["code"], "coordinates_out_of_bounds", "{reply}");
+    }
+    assert!(driver_calls(&rig, "drag").is_empty());
+}

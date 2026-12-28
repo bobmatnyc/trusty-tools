@@ -6,6 +6,7 @@
 mod common;
 
 use std::sync::atomic::Ordering;
+use std::time::Duration;
 
 use common::rig::{Rig, WINDOW, pid};
 use serde_json::{Map, Value, json};
@@ -13,7 +14,9 @@ use trusty_computer::host::Display;
 use trusty_computer::mcp::routed_tool;
 use trusty_computer::pointer::{CLICK_AT_TOOL, GRANT_FLAG, SCROLL_AT_TOOL, needs_on_top};
 use trusty_computer::policy::{Scope, Verdict, check_call, rule};
-use trusty_computer::window_order::{NOTIFICATION_CENTER, REFUSAL, UNAVAILABLE, WindowRecord};
+use trusty_computer::window_order::{
+    NOTIFICATION, NOTIFICATION_CENTER, NotificationWait, REFUSAL, UNAVAILABLE, WindowRecord,
+};
 
 fn scope() -> Scope {
     Scope {
@@ -349,14 +352,9 @@ fn covered_element_scroll_is_refused_before_the_driver() {
     assert_eq!(driver_calls(&rig, "scroll").len(), 1);
 }
 
-/// #13511: the element scroll gate skips the full-display Notification
-/// Center overlay as the drag gate does; the scroll reaches the driver.
-#[test]
-fn full_display_notification_overlay_admits_the_element_scroll() {
-    let mut rig = Rig::new();
-    rig.snap("s1");
-    rig.windows.set_executable(4343, NOTIFICATION_CENTER);
-    *rig.host.displays.lock().expect("displays") = Ok(vec![Display {
+/// The Studio display of the release gate, 3440 x 1440 points (#13511).
+fn studio() -> Display {
+    Display {
         id: 1,
         main: true,
         x: 0.0,
@@ -365,8 +363,12 @@ fn full_display_notification_overlay_admits_the_element_scroll() {
         height: 1440.0,
         pixel_width: 3440,
         pixel_height: 1440,
-    }]);
-    let overlay = WindowRecord {
+    }
+}
+
+/// The display-sized Notification Center overlay of pid 4343 at layer 21 (#13511).
+fn overlay() -> WindowRecord {
+    WindowRecord {
         window_id: 19,
         pid: 4343,
         layer: 21,
@@ -374,11 +376,64 @@ fn full_display_notification_overlay_admits_the_element_scroll() {
         y: 0.0,
         width: 3440.0,
         height: 1440.0,
-    };
-    rig.windows.set(Ok(vec![overlay, granted_on_screen()]));
+    }
+}
+
+/// `rig` with the overlay in front of the granted window and `displays` read.
+fn under_overlay(rig: &Rig, displays: Result<Vec<Display>, String>) {
+    rig.windows.set_executable(4343, NOTIFICATION_CENTER);
+    rig.broker.set_notification_wait(NotificationWait {
+        total: Duration::from_millis(40),
+        poll: Duration::from_millis(5),
+    });
+    *rig.host.displays.lock().expect("displays") = displays;
+    rig.windows.set(Ok(vec![overlay(), granted_on_screen()]));
+}
+
+fn scroll_element(rig: &mut Rig, rid: &str) -> Value {
     let args = json!({"pid": pid(), "window_id": WINDOW, "element_token": "tok-field",
         "direction": "down"});
-    let reply = rig.call("scroll", "o1", args);
+    rig.call("scroll", rid, args)
+}
+
+/// #13511: the element scroll gate skips the full-display Notification
+/// Center overlay as the drag gate does; the scroll reaches the driver.
+#[test]
+fn full_display_notification_overlay_admits_the_element_scroll() {
+    let mut rig = Rig::new();
+    rig.snap("s1");
+    under_overlay(&rig, Ok(vec![studio()]));
+    let reply = scroll_element(&mut rig, "o1");
     assert_eq!(reply["ok"], true, "{reply}");
     assert_eq!(driver_calls(&rig, "scroll").len(), 1);
+}
+
+/// #13511: a coordinate scroll under the overlay alone reaches the driver;
+/// a point outside the granted window is still refused.
+#[test]
+fn full_display_notification_overlay_admits_the_coordinate_scroll() {
+    let mut rig = pointer_rig(None);
+    under_overlay(&rig, Ok(vec![studio()]));
+    let reply = scroll_at(&mut rig, "o1", 420.0);
+    assert_eq!(reply["code"], "coordinates_out_of_bounds", "{reply}");
+    assert!(driver_calls(&rig, "scroll").is_empty());
+    let reply = scroll_at(&mut rig, "o2", 30.0);
+    assert_eq!(reply["ok"], true, "{reply}");
+    assert_eq!(driver_calls(&rig, "scroll").len(), 1);
+}
+
+/// #13511: with the display list unreadable the overlay covers both scrolls.
+#[test]
+fn overlay_with_an_unreadable_display_list_refuses_both_scrolls() {
+    let mut rig = Rig::new();
+    rig.snap("s1");
+    under_overlay(&rig, Err("no display list".into()));
+    let reply = scroll_element(&mut rig, "o1");
+    assert_eq!(reply["code"], NOTIFICATION, "{reply}");
+    assert!(driver_calls(&rig, "scroll").is_empty());
+    let mut rig = pointer_rig(None);
+    under_overlay(&rig, Err("no display list".into()));
+    let reply = scroll_at(&mut rig, "o2", 30.0);
+    assert_eq!(reply["code"], NOTIFICATION, "{reply}");
+    assert!(driver_calls(&rig, "scroll").is_empty());
 }
