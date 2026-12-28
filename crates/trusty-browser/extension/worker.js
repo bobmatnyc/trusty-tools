@@ -1,7 +1,7 @@
 importScripts("indicator.js", "pages.js", "codes.js", "panel_link.js");
 // #14102: header rules outlive the worker that set them, so each start removes them first; connect waits for it.
 void TrustyHeaders.ready().catch(() => {});
-chrome.tabs?.onRemoved?.addListener(tab => { TrustyCancel.closed(tab); void TrustyHeaders.closed(tab); });
+chrome.tabs?.onRemoved?.addListener(tab => { TrustyCancel.closed(tab); TrustyControlIndicator.forget(tab); void TrustyHeaders.closed(tab); });
 const origin = "chrome-extension://" + chrome.runtime.id;
 let connection = null;
 let connecting = false;

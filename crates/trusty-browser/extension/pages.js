@@ -41,8 +41,8 @@ globalThis.TrustyPages = (() => {
     const el = globalThis.__trustyBrowserRefs?.resolve?.(ref);
     if (!el) return {error:"StaleElement"};
     const atPoint = (root, x, y) => { // #12983: the element there without our own marks (indicator_content.js).
-      const hit = root?.elementFromPoint?.(x, y), own = globalThis.trustyOverlay?.host;
-      return hit && hit === own ? root.elementsFromPoint(x, y).find(e => e !== own) ?? null : hit;
+      const own = globalThis.trustyOverlay;
+      return typeof own?.at === "function" ? own.at(root, x, y) : root?.elementFromPoint?.(x, y);
     };
     el.scrollIntoView({block:"center", inline:"center", behavior:"instant"});
     const box = el.getBoundingClientRect();
@@ -72,8 +72,8 @@ globalThis.TrustyPages = (() => {
   // Test: tests/extension/test_debugger_uat.py `test_another_extensions_frame_refuses_then_the_script_click_lands`.
   function pageScriptClick({x, y}) {
     const atPoint = (root, x, y) => { // #12983: the element there without our own marks (indicator_content.js).
-      const hit = root?.elementFromPoint?.(x, y), own = globalThis.trustyOverlay?.host;
-      return hit && hit === own ? root.elementsFromPoint(x, y).find(e => e !== own) ?? null : hit;
+      const own = globalThis.trustyOverlay;
+      return typeof own?.at === "function" ? own.at(root, x, y) : root?.elementFromPoint?.(x, y);
     };
     let hit = atPoint(document, x, y);
     for (let depth = 0; hit && depth < 32; depth++) {
@@ -145,8 +145,8 @@ globalThis.TrustyPages = (() => {
       // #12246: the click point's element, followed down the same chain; a focus that lags the click (into an
       //   out-of-process child) or moved after it does not contain that element, and refuses.
       const atPoint = (root, x, y) => { // #12983: the element there without our own marks (indicator_content.js).
-        const hit = root?.elementFromPoint?.(x, y), own = globalThis.trustyOverlay?.host;
-        return hit && hit === own ? root.elementsFromPoint(x, y).find(e => e !== own) ?? null : hit;
+        const own = globalThis.trustyOverlay;
+        return typeof own?.at === "function" ? own.at(root, x, y) : root?.elementFromPoint?.(x, y);
       };
       let x = point?.x, y = point?.y;
       let hit = Number.isFinite(x) && Number.isFinite(y) ? atPoint(document, x, y) : null;
@@ -859,15 +859,18 @@ TrustyPages.commands = deps => {
   const ends = new Set();
   // Why: a grant can end, or the native link be lost, while a command waits for its tab, its headers or its banner;
   //   what those stop finds nothing of the command yet.
-  // What: throws what an ended grant or a lost link answers. `served` calls it with no await before the op starts.
+  // What: `fallen` names what an ended grant or a lost link answers; `stands` throws it. `served` calls `stands` with
+  //   no await before the op starts.
   // Test: tests/js/prepared_stop.test.mjs.
+  const fallen = (req, live) => !live() ? "BrowserDisconnected" : ends.has(req.grant) ? "UnknownGrant" : null;
   const stands = (req, live) => {
-    if (!live()) throw refuse("BrowserDisconnected");
-    if (ends.has(req.grant)) throw refuse("UnknownGrant");
+    const error = fallen(req, live);
+    if (error) throw refuse(error);
   };
   const headers = globalThis.TrustyHeaders; // #14102: absent in some unit tests.
   // #14053: one line of text; a control character in the replacement would press a key or split the block.
   const line = v => typeof v === "string" && v.length <= 8192 && !/\p{Cc}/u.test(v);
+  const name = v => v === null || (typeof v === "string" && v.length > 0 && v.length <= 128); // #12983
   const SPECS = {
     page_tabs:{}, page_tab:{tab}, page_click:{tab, document:doc, ref:actRef, dialog},
     page_drag:{tab, document:doc, ref, target:ref},
@@ -902,6 +905,8 @@ TrustyPages.commands = deps => {
     page_click_at:{tab, document:doc, x:coord, y:coord, metrics:view, dialog},
     page_type_at:{tab, document:doc, x:coord, y:coord, metrics:view, dialog,
       text:v => typeof v === "string" && v.length <= 8192},
+    // #12983: whose work the tab's banner names; `on` false: its lease ended.
+    tab_mark:{tab, client:name, project:name, on:bool},
     grant_end:{reason:v => REASONS.includes(v), last:v => typeof v === "boolean"},
     ...(netcap ? {page_capture_network:{tab, document:doc, ...netcap.spec}, page_capture_fetch:{tab, ...netcap.fetchSpec}}
       : {}), // #13580: settings as data only.
@@ -1952,12 +1957,17 @@ TrustyPages.commands = deps => {
     if (Object.keys(req).length !== keys.length || !keys.every(k => Object.hasOwn(req, k)) ||
         typeof req.email !== "string" || typeof req.grant !== "string" || !req.grant ||
         !Object.entries(spec).every(([k, ok]) => ok(req[k]))) throw refuse("InvalidRequest");
-    if (!("tab" in spec)) return served(req, spec, live);
+    if (!("tab" in spec) || req.op === "tab_mark") return served(req, spec, live);
     const stop = cancels.start(req.tab);
     stops.set(req, stop);
     try {
       return await (req.op === "page_headers" ? headered(req, live, stop) : Promise.race([served(req, spec, live), stop.over]));
-    } finally { stop.end(); }
+    } finally {
+      stop.end();
+      // #12983: a banner it drew after the end took the others goes, unless another command in the tab needs its
+      //   button; then the last command that no longer stands takes it.
+      if (fallen(req, live) && !cancels.busy(req.tab)) marks.clear?.(req.tab, req.grant).catch(() => {});
+    }
   }
   // #14102: takes its tab's queue before any wait, needs no row for a clear, and draws nothing into the page.
   async function headered(req, live, stop) {
@@ -1991,6 +2001,11 @@ TrustyPages.commands = deps => {
     if (!row) throw refuse("UnknownGrant");
     if ("tab" in spec) {
       if (row.scope === "tab" && req.tab !== row.tab) throw refuse("OutOfScope", {tab:req.tab});
+      if (req.op === "tab_mark") { // #12983: touches no page state, so a cancelled or held tab takes it too.
+        stands(req, live); // A mark of a lost link says nothing of who works here now.
+        marks.named?.(req.tab, req.on ? req : null);
+        return {id:req.id, ok:true, email:req.email, result:true, tab:req.tab};
+      }
       try { await chrome.tabs.get(req.tab); } catch { throw refuse("TabNotFound", {tab:req.tab}); }
       cancels.admit(req); // #12983: a tab the user cancelled.
       if (req.op === "page_tab") await cancels.settled(req.tab);
@@ -2001,11 +2016,11 @@ TrustyPages.commands = deps => {
       if (!UNMARKED.includes(req.op)) await marks.working?.(req.tab, req.grant, {extra});
       stopOf(req).check(); // #12983: the user can press Cancel as soon as the banner shows.
     }
-    try { stands(req, live); } catch (error) {
-      if ("tab" in spec) marks.clear?.(req.tab, req.grant).catch(() => {}); // Drawn after the end took the others.
-      throw error;
+    stands(req, live);
+    if (req.op === "page_tab") {
+      cancels.selected(req.tab, stopOf(req));
+      marks.forget?.(req.tab); // #12983: the broker names the new holder next, when it knows it.
     }
-    if (req.op === "page_tab") cancels.selected(req.tab, stopOf(req));
     const result = await run[req.op](req, row);
     return {id:req.id, ok:true, email:req.email, result, ...("tab" in spec ? {tab:req.tab} : {})};
   }

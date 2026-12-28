@@ -208,7 +208,7 @@ async function codeFixture({session:seed = {}, held = false, tabs:layout, live =
         t.past.push(t.origin); return go(tab, t, t.ahead.pop()); },
       reload:async (tab, props) => { const t = tabs.get(tab); if (!t) throw new Error("No tab"); t.reloads = [...(t.reloads || []), props];
         return go(tab, t, t.origin); },
-      onUpdated:{addListener(l){listeners.add(l);}, removeListener(l){listeners.delete(l);}},
+      onRemoved:event(), onUpdated:{addListener(l){listeners.add(l);}, removeListener(l){listeners.delete(l);}},
       // #12983: only the document the content script was injected into answers; `marks` records what it got.
       sendMessage:async (tab, message, {documentId} = {}) => {
         const t = tabs.get(tab);

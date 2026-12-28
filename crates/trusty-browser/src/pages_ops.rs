@@ -258,7 +258,11 @@ pub async fn run(
         let Some(Json::Int(tab)) = request.get("tab").cloned() else {
             return Err(Refusal::new("InvalidRequest").into());
         };
-        return crate::pages_select::select(core, session, grant, tab).await;
+        let ran = crate::pages_select::select(core, session, grant, tab).await?;
+        if let Ok(peer) = peer_of(core, grant) {
+            crate::marks::show(core, session, &peer, tab); // #12983
+        }
+        return Ok(ran);
     }
     if MUTATING.contains(&op) {
         let rid = request_string(request, "request_id")?;
@@ -282,6 +286,7 @@ pub async fn run(
         "release" => {
             core.lock().drop_claim(&claim.token);
             crate::emulation::reconcile(core).await; // #11371: reset on release.
+            crate::marks::released(core, session, &claim.peer, tab); // #12983
             return Ok((Json::object([("ok", Json::Bool(true))]), Some(tab), None));
         }
         "switch" => return switch(core, grant, &claim).await,

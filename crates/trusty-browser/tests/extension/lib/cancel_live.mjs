@@ -123,6 +123,27 @@ export async function cancelled(t, {run, press}, {ask, tab, url, delay = 1500, w
   assert.equal(await run(COUNT, tab) - count, 1, `${what}: Cancels of one press`);
   return at;
 }
+// The line of the banner, as the user sees it: how many of its pixels are white, the last column that has one, and the
+//   picture. In a shot, since a page and this extension alike are refused the canvas of the names.
+const LINE_BOX = `async tab => (await chrome.scripting.executeScript({target:{tabId:tab}, func:() => {
+  const {x, y, width, height} = chrome.dom.openOrClosedShadowRoot(trustyOverlay.host).querySelector("canvas").getBoundingClientRect();
+  return {x, y, width, height};
+}}))[0].result`;
+const WHITE = `async png => {
+  const image = await createImageBitmap(new Blob([Uint8Array.from(atob(png), c => c.charCodeAt(0))]));
+  const pen = new OffscreenCanvas(image.width, image.height).getContext("2d");
+  pen.drawImage(image, 0, 0);
+  const {data} = pen.getImageData(0, 0, image.width, image.height);
+  let pixels = 0, last = -1;
+  for (let i = 0; i < data.length; i += 4) {
+    if (data[i] > 200 && data[i + 1] > 170 && data[i + 2] > 150) { pixels++; last = Math.max(last, (i / 4) % image.width); }
+  }
+  return {pixels, last, width:image.width};
+}`;
+export async function line({run, shoot}, tab, url) {
+  const box = await run(LINE_BOX, tab), png = await shoot(url, box);
+  return {png, box, ...await run(WHITE, png)};
+}
 // The tab is refused, the first browser_select too; the second one gives it back.
 export async function handBack(run, tab) {
   for (const op of ["page_reload", "page_tab"]) assert.equal((await run(ASK, {op, tab})).error, "UserCancelled", op);

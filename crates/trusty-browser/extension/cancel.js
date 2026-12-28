@@ -122,6 +122,8 @@ globalThis.TrustyCancel = (() => {
   const noted = (tab, result) => cancelled.has(tab) ? {...result, user_cancelled:NEXT} : result;
   return {start, admit, noted, refusal, cancel, aim, settled,
     blocked:tab => cancelled.has(tab),
+    // Whether a command is under way in `tab`, whatever its grant or link.
+    busy:tab => running.has(tab),
     // page_tab, which the broker sends only for browser_select, is about to run; a Cancel during it stays.
     selected(tab, run) { if (SELECT_ENDS_CANCEL && !run.stopped) cancelled.delete(tab); },
     closed(tab) { cancelled.delete(tab); aims.delete(tab); },

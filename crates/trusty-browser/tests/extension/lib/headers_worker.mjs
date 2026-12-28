@@ -140,7 +140,7 @@ export async function worker({rules = [], userAgent = "Mozilla/5.0 Chrome/148.0.
     Date:class extends Date { static now() { return time.now(); } },
     setTimeout:time.setTimeout, clearTimeout:time.clearTimeout});
   ctx.importScripts = (...files) => {
-    for (const f of files) vm.runInContext(f === "indicator.js" ? "globalThis.TrustyControlIndicator = {clearAll(){}};"
+    for (const f of files) vm.runInContext(f === "indicator.js" ? "globalThis.TrustyControlIndicator = {clearAll(){}, forget(){}};"
       : patch(f, sources[f]), ctx);
   };
   vm.runInContext(patch("worker.js", sources["worker.js"]), ctx);

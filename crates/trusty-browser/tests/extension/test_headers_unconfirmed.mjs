@@ -89,6 +89,7 @@ test("every page op on an unconfirmed tab is refused", async () => {
   for (const [op, spec] of specs) {
     const fields = Object.fromEntries(Object.keys(spec).map(k => [k, null]));
     if (op === "page_headers") continue; // A set and a clear have their own test below.
+    if (op === "tab_mark") continue; // #12983: names the banner or takes it away; it sends nothing for the page.
     refused(await w.send(op, {...fields, tab:7}, B), op);
   }
 });
