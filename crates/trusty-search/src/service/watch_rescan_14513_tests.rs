@@ -588,3 +588,104 @@ async fn a_save_that_fails_during_a_rescan_stays_listed() {
     assert!(pass.is_ok(), "{pass:?}");
     assert_eq!(list.count(), 1, "the failed save was forgotten");
 }
+
+/// Hard links of one FIFO with no writer, listed as unreadable: each read of
+/// one blocks and holds a slot until [`Stuck::release`].
+#[cfg(unix)]
+struct Stuck {
+    fx: Fx,
+    fifo: std::path::PathBuf,
+    slots: Arc<Semaphore>,
+}
+
+#[cfg(unix)]
+impl Stuck {
+    const SLOTS: usize = 4;
+
+    async fn new(names: &[&str], failure: &ReadFailure) -> Self {
+        use std::os::unix::ffi::OsStrExt;
+        let fx = Fx::new().await;
+        let fifo = fx.root.with_file_name("fifo");
+        let c_path = std::ffi::CString::new(fifo.as_os_str().as_bytes()).expect("no NUL");
+        // SAFETY: NUL-terminated path in a private temp dir; creates the node.
+        let rc = unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) };
+        assert_eq!(rc, 0, "mkfifo: {}", std::io::Error::last_os_error());
+        for name in names {
+            let abs = fx.root.join(name);
+            std::fs::hard_link(&fifo, &abs).expect("link the FIFO");
+            let list = fx.tracker.unreadable();
+            list.failed(&fx.id, Path::new(name), &abs, failure, None);
+        }
+        let slots = Arc::new(Semaphore::new(Self::SLOTS));
+        Self { fx, fifo, slots }
+    }
+
+    /// Run `probes` probes at once; answers the slots taken so far.
+    async fn probe(&self, probes: usize) -> usize {
+        let roots = [WatchedRoot::from_pair(&self.fx.root, &self.fx.root)];
+        let list = self.fx.tracker.unreadable();
+        let all = (0..probes).map(|_| list.probe(&self.fx.id, None, &roots));
+        let all = futures::future::join_all(all);
+        let slots = Arc::clone(&self.slots);
+        with_test_read_bounds(slots, Duration::from_millis(100), all).await;
+        Self::SLOTS - self.slots.available_permits()
+    }
+
+    /// Let every blocked reader go; `false` when one stays.
+    async fn release(&self) -> bool {
+        use std::os::unix::fs::OpenOptionsExt;
+        crate::core::corpus::test_support::real_wait_until(Duration::from_secs(5), || {
+            let writer = std::fs::OpenOptions::new()
+                .write(true)
+                .custom_flags(libc::O_NONBLOCK)
+                .open(&self.fifo);
+            drop(writer);
+            std::future::ready(self.slots.available_permits() == Self::SLOTS)
+        })
+        .await
+    }
+}
+
+/// Why: each root's loop probes, so an index with many roots read one stuck
+/// file once per root and filled the 32 slots. Red before the fix: two slots.
+/// Test: this test.
+#[cfg(unix)]
+#[tokio::test]
+#[serial_test::parallel]
+async fn two_probes_at_once_take_one_slot_for_a_stuck_file() {
+    let stalled = ReadFailure::Transient("timed out".to_string());
+    let stuck = Stuck::new(&["stuck.rs"], &stalled).await;
+    let at_once = stuck.probe(2).await;
+    let later = stuck.probe(1).await;
+    let released = stuck.release().await;
+    let again = stuck.probe(1).await;
+    let count = stuck.fx.tracker.unreadable().count();
+    let released = released && stuck.release().await;
+    assert_eq!(at_once, 1, "read slots taken by two probes at once");
+    assert_eq!(later, 1, "read slots after a third probe");
+    assert_eq!(
+        (again, count),
+        (1, 1),
+        "a probe after the end of the others"
+    );
+    assert!(released, "assertion: a reader is still blocked");
+}
+
+/// Why: a stalled volume must cost a probe one read, also for files whose
+/// failure could not pass before. Red before the fix: two slots.
+/// What: two changed files that hang; the second one's change is not lost, so
+/// the next probe reads it.
+/// Test: this test.
+#[cfg(unix)]
+#[tokio::test]
+#[serial_test::parallel]
+async fn a_probe_stops_at_the_first_changed_file_that_hangs() {
+    let denied = ReadFailure::Permanent("permission denied".to_string());
+    let stuck = Stuck::new(&["one.rs", "two.rs"], &denied).await;
+    let first = stuck.probe(1).await;
+    let second = stuck.probe(1).await;
+    let released = stuck.release().await;
+    assert_eq!(first, 1, "read slots taken by the first probe");
+    assert_eq!(second, 2, "the second changed file was not read later");
+    assert!(released, "assertion: a reader is still blocked");
+}
