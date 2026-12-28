@@ -89,12 +89,14 @@ fn numbered_options(rows: &[String]) -> Option<(usize, usize)> {
 }
 
 /// The first and last option row of the lowest menu without numbers: a `❯` row
-/// and its neighbours, whose text starts in the same column.
+/// and its neighbours, whose text starts in the same column. A selected row of
+/// the agent list is no option.
 fn plain_options(rows: &[String]) -> Option<(usize, usize)> {
     let marked = rows.iter().rposition(|r| {
-        r.trim_start()
-            .strip_prefix('❯')
-            .is_some_and(|t| !t.trim().is_empty())
+        !is_agent_row(r)
+            && r.trim_start()
+                .strip_prefix('❯')
+                .is_some_and(|t| !t.trim().is_empty())
     })?;
     let column = text_column(&rows[marked]);
     let option = |r: &&String| !r.is_empty() && text_column(r) == column;
@@ -135,7 +137,8 @@ enum Footer {
     /// Nothing.
     Empty,
     /// One indented row that is no key hint. No capture shows every footer, so
-    /// one such row is accepted under a dialog that starts with a rule.
+    /// one such row is accepted under a dialog that starts with a rule, when a
+    /// blank row parts it from the options.
     Unknown,
 }
 
@@ -145,16 +148,24 @@ impl Footer {
     /// count.
     fn of(rows: &[String], last: usize) -> Option<Self> {
         let column = text_column(&rows[last]);
-        let foot: Vec<&str> = rows[last + 1..]
+        let under = &rows[last + 1..];
+        let described = under
             .iter()
-            .skip_while(|r| !r.trim().is_empty() && text_column(r) > column)
+            .take_while(|r| !r.trim().is_empty() && text_column(r) > column)
+            .count();
+        let under = &under[described..];
+        let parted = under.first().is_some_and(|r| r.trim().is_empty());
+        let foot: Vec<&str> = under
+            .iter()
             .map(String::as_str)
             .filter(|r| !r.trim().is_empty() && !is_agent_row(r))
             .collect();
         let Some(hint) = foot.iter().position(|r| is_key_hint(r)) else {
             return match foot[..] {
                 [] => Some(Self::Empty),
-                [row] if row.starts_with(' ') && !is_quote_mark(row) => Some(Self::Unknown),
+                [row] if parted && row.starts_with(' ') && !is_quote_mark(row) => {
+                    Some(Self::Unknown)
+                }
                 _ => None,
             };
         };
@@ -174,9 +185,11 @@ fn is_quote_mark(row: &str) -> bool {
         || row.ends_with(['$', '%', '#'])
 }
 
-/// A row of the agent list, which stays under a dialog: `  ⏺ main`, `  ◯ …`.
-fn is_agent_row(row: &str) -> bool {
-    row.starts_with(' ') && row.trim_start().starts_with(['◯', '⏺', '●'])
+/// A row of the agent list, which stays under a dialog: `  ⏺ main`, `  ◯ …`,
+/// or `❯ ⏺ main` when someone has selected it.
+pub(super) fn is_agent_row(row: &str) -> bool {
+    let text = row.trim_start_matches([' ', '❯']);
+    text.len() < row.len() && text.starts_with(['◯', '⏺', '●'])
 }
 
 /// Whether `text` names a key: `Esc`, `↑/↓`, `ctrl-g`, `shift+tab`.
@@ -268,7 +281,7 @@ pub(super) fn open_yes_no(rows: &[String]) -> Option<usize> {
 /// Screen element: a menu marker, a menu key hint, or a row that asks.
 pub(super) fn may_ask(rows: &[String]) -> bool {
     open_yes_no(rows).is_some()
-        || filled(rows).any(|r| {
+        || filled(rows).filter(|r| !is_agent_row(r)).any(|r| {
             r.trim_start().starts_with('❯')
                 || r.ends_with('?')
                 || MENU_HINTS.iter().any(|h| r.contains(h))

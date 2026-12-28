@@ -254,6 +254,7 @@ const ALLOWED: &[&str] = &[
     "super::config::SupervisorConfig",
     "super::prompt::clean_question",
     "super::prompt::clean_rows",
+    "super::prompt::is_agent_row",
     "super::prompt::may_ask",
     "super::prompt::open_menu",
     "super::prompt::open_yes_no",

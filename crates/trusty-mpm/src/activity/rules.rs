@@ -10,7 +10,7 @@
 //! Test: `rules_tests.rs`.
 
 use super::cache::ActivityState;
-use super::prompt::{clean_question, clean_rows, may_ask, open_menu, open_yes_no};
+use super::prompt::{clean_question, clean_rows, is_agent_row, may_ask, open_menu, open_yes_no};
 use super::screen::{Frame, Program, filled, lines_of, opens_block};
 
 /// What the rules read on one screen.
@@ -136,7 +136,7 @@ fn is_working(frame: &Frame<'_>) -> bool {
 /// counter (`◯ engineer  Reading…  2m 47s · ↓ 215.2k tokens`).
 fn has_running_agent(below: &[String]) -> bool {
     filled(below)
-        .any(|r| r.trim_start().starts_with('◯') && r.contains(" · ↓ ") && r.contains("tokens"))
+        .any(|r| is_agent_row(r) && r.contains('◯') && r.contains(" · ↓ ") && r.contains("tokens"))
 }
 
 // ── Errored ──────────────────────────────────────────────────────────────────
