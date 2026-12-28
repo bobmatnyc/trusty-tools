@@ -3,7 +3,7 @@ name: tm-ticketing
 description: The single authority on issues — whether one should exist, deduplication disposition, title/body style, labels, milestones, lifecycle comments, attribution, and the project-root TICKETING.md that overrides these defaults
 user-invocable: true
 metadata:
-  version: "2.4.0"
+  version: "2.5.0"
 category: pm-workflow
 tags: [tickets, issues, promotion-gate, deduplication, labels, pm-required]
 effort: medium
@@ -120,6 +120,111 @@ markdown link, never a bare number, in every artifact you author.
 - Commits: `[d027ef1](https://github.com/<owner>/<repo>/commit/d027ef1)`. A bare
   short SHA is acceptable only inside a table of many.
 - Tickets in another tracker: link to that tracker's issue URL.
+
+## Issue ownership
+
+🔴 **Never start, resume, claim or push work on an issue that another person or
+session owns.** This section is the one statement of the rule. Other files
+point here.
+
+**When.** Check before you dispatch, claim, start or resume. Check again
+directly before each push and before you open a PR. Check every issue the work
+names.
+
+**Who runs it.** The PM has `ticketing` run the issue read. An agent that starts
+or pushes work runs all of it itself: reading an issue changes nothing, so every
+role may do it.
+
+**What to check.** Replace `N` with the issue number.
+
+```bash
+gh issue view N --json state,assignees,comments
+gh pr list --state open --search "N" --limit 100 --json number,title,headRefName,author
+git ls-remote --heads origin '*N*'
+git branch --list '*N*'
+git worktree list
+```
+
+Skip hits where `N` is only part of a longer number. For a local branch, `git log
+--oneline origin/<default-branch>..<branch>` shows work that is not pushed. A
+command that fails, or output you cannot read, makes the answer "unclear". Empty
+output with exit code 0 is an answer. On another tracker, read its assignee and
+comments in the same way.
+
+**Your id.** The short id is the first 8 characters of the session id:
+
+```bash
+echo "${TM_MANAGED_SESSION_ID:-$CLAUDE_CODE_SESSION_ID}" | cut -c1-8
+```
+
+A dispatched agent works for the session that dispatched it and uses that
+session's id. With no id, do not claim; report it.
+
+**Who owns the issue.** Another owner is a different GitHub login, or a
+different session on the same login. A shared login does not prove that the work
+is yours: the claim text decides. A session name does not prove it either, because
+names repeat across machines and change: the short id decides. Take the first
+line that applies:
+
+1. The newest valid claim, handoff or owner ruling in the comments names the
+   owner. A claim is valid only if the issue was free when it was posted, and
+   until it is withdrawn or stale. An assignee who is neither this owner
+   nor the owner before it makes the answer "unclear".
+2. No valid claim, and the assignee is another login: that person owns it.
+3. No valid claim, but an open PR, a branch with unmerged work, a worktree or an
+   in-progress state exists for the issue: "unclear". Work that your dispatch
+   lists as its own, or that a withdrawn or stale claim left, does not count.
+4. None of these: the issue is free, also when it is assigned to your own login.
+   A `ws/<session>` label is not a claim.
+
+If line 1 names your session, but the issue has an open PR, a branch or a worktree
+that neither your session nor a previous owner made, the answer is also
+"unclear".
+
+A claim without an id stays valid. If it has your session name, the answer is
+"unclear" until the person or session that gave the task confirms that it is
+yours.
+
+**Result.**
+
+- **Free:** claim it, then start. **Mine:** go on.
+- **Owned by another, or unclear:** start nothing and push nothing. Keep existing
+  work committed locally. Report what you found to the person or session that
+  gave you the task. Never take over silently, unassign or relabel.
+
+**Claim line.** Post it as its own comment:
+
+`Claimed by session <name> (id <short id>), <YYYY-MM-DD> — <what is in flight>.`
+
+Then read the comments again. If two sessions claimed at the same time, the
+earliest claim that is still valid wins, in the order of the comment list. The
+later session posts one comment, `Withdrawn by session <name> (id <short id>),
+<YYYY-MM-DD>.`, and stops. An owner who gives an issue up posts the same line.
+
+**Handoff line.** Only the current owner writes it:
+
+`Handed off to session <name> (id <short id>), <YYYY-MM-DD>.`
+
+It moves the issue, with the previous owner's branches, PRs and worktrees for it,
+to the named session only. That session needs no new claim. A handoff posted from
+a login other than the current owner's is not valid. A ruling of the repository
+owner, recorded on the issue, moves ownership in the same way. A review or
+comment that was asked for is allowed and moves nothing.
+
+**Stale claim.** A claim is stale only when both are true: the named session is
+gone, AND nothing that refers to the issue (branch push, PR, comment) has moved
+since the claim. A session on a machine you cannot see is not proven gone. In
+doubt, leave the claim and report it. A claim that replaces a stale one names it
+and says how both were checked.
+
+**Dispatch.** A brief for issue work gives the session name, the short id, and
+each branch and worktree that the session already made for the issue. Otherwise
+the agent reads them as another owner's.
+
+**What this cannot prove.** On a shared login nobody can prove who wrote a
+comment: the name and the id are only what the writer typed. Local branches and
+worktrees on another machine are not visible. PR search can miss a PR that was
+just opened.
 
 ## Every issue: acceptance criteria
 

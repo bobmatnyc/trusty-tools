@@ -134,29 +134,14 @@ directory removes the dependency-graph cost, not the workspace-crate cost.
 
 ## 3. A pre-claim check must read LOCAL worktrees, not only the remote
 
-`git ls-remote` and `gh pr list` see pushed branches and open PRs. They do not
-see a local worktree holding unpushed commits. On 2026-09-17 that gap produced
-a full duplicate implementation of #8233.
+`git ls-remote` and `gh pr list` do not see a local worktree holding unpushed
+commits. The check that covers both, and what to do with its result, is the
+"Issue ownership" section of
+[`content/skills/tm-ticketing.md`](../../content/skills/tm-ticketing.md#issue-ownership).
 
-Before claiming an issue or dispatching work on it, add the local half:
-
-```bash
-git worktree list
-git branch --list
-git log --oneline origin/main..<branch>
-```
-
-`git worktree list` names every tree and its branch; `origin/main..<branch>`
-shows commits that exist nowhere but this machine. A branch with commits and no
-remote counterpart is an in-flight claim, and the tree holding it is the tree
-that must finish it — see
-[worktree-discipline.md](worktree-discipline.md) for reading another tree's
-state without cross-tree git, and `tm session adopt-worktree` for taking over a
-dead owner's tree.
-
-The structural fix — making the check mechanical rather than a remembered step
-— is tracked in
-[#8250](https://github.com/bobmatnyc/trusty-tools/issues/8250).
+To read another tree's state without cross-tree git, see
+[worktree-discipline.md](worktree-discipline.md). To take over a dead owner's
+tree, once the issue is yours, use `tm session adopt-worktree`.
 
 ## 4. Deployed subagents start without CLAUDE.md (#7684)
 

@@ -71,7 +71,8 @@ agent cannot be followed directly — `tm hook --pm-guard` refuses cross-tree
 git from a differently-pinned worktree. Reach for `tm session
 adopt-worktree <tree> --as <session>` FIRST, before hand-porting files or
 rebuilding the branch from scratch: it is the documented verb for exactly
-this case (#6497, live-verified 2026-09-02). The refusal text to search on:
+this case (#6497, live-verified 2026-09-02). Check first that your session owns
+the issue: `tm-ticketing`, "Issue ownership". The refusal text to search on:
 `already used by worktree at .../<agent-dir>`, or a guard denial naming a
 tree pinned to a different, gone session. `tm session adopt-worktree` is
 distinct from `git worktree remove` (#5791, cleanup of an already-merged
@@ -92,12 +93,12 @@ still has to let the dispatched agent land in the guard refusal and run
 
 ## Cross-Workstream Coordination (memory claim drawers, DOC-53)
 
-Memory is awareness only — never a lock, never a message channel. git/GitHub
-branch/PR/label state is the authoritative claim; the event bus (#3168 BUS-7) is
+Memory is awareness only — never a lock, never a message channel. Who owns an
+issue is decided by `tm-ticketing`, "Issue ownership"; the event bus (#3168 BUS-7) is
 the real-time channel. Before dispatching multi-agent work on an area:
 
 1. `tm memory list --tag ws-claim`, then verify any hit against live git state —
-   a claim whose branch/PR is gone is void.
+   a claim drawer whose branch/PR is gone is void.
 2. Write a claim drawer when dispatching: title `WS-CLAIM <workstream>: <area>`,
    tags `ws-claim`, `ws:<name>`, `area:<slug>`; body = scope, branch, PR/issue
    refs, expected-land condition.

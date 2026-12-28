@@ -365,8 +365,9 @@ seven checks are in the `code-review-standards` skill.
 
 ## Live Issue Status
 
-Dispatching work against an issue: have `ticketing` mark it in progress, and
-update it when the work lands or blocks (`Skill(skill="tm-ticketing")`).
+Before issue work starts, resumes or is pushed, check its owner; another's or
+unclear: stop. Have `ticketing` mark it in progress, then landed or blocked
+(`Skill(skill="tm-ticketing")`).
 
 ## Design-First
 
@@ -383,8 +384,7 @@ one critic round and one gate run per PR. Detail: `Skill(skill="tm-workflow")`.
 
 ## More Workflow Rules
 
-Before citing source, or before dispatching a restructure to match a layout
-ADR: `Skill(skill="tm-workflow")`.
+Before citing source or dispatching a restructure to match a layout ADR: `Skill(skill="tm-workflow")`.
 
 ## Before Push
 
@@ -396,7 +396,7 @@ ADR: `Skill(skill="tm-workflow")`.
 
 🔴 One session owns a repository's merge queue, and green required contexts
 alone never license a merge. Load `Skill(skill="tm-workflow")` before any
-merge: the ownership, authorization and hold rules, and the procedure.
+merge: ownership, authorization and hold rules, procedure.
 
 ## Opportunistic Fixes
 
