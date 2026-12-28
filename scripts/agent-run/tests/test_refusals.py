@@ -5,10 +5,12 @@ from __future__ import annotations
 import json
 import os
 import socket
+import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
-from agent_run.agents import claude_bash, figures
+from agent_run.agents import Figures, claude_bash, figures
 from agent_run.backend import BackendError
 from agent_run.direct import DirectNode, ssh_env
 
@@ -64,19 +66,34 @@ class SshTest(unittest.TestCase):
         self.assertEqual(argv[-2:], ["--", "node.example.invalid"])
 
 
+def read(log: bytes) -> Figures:
+    with tempfile.NamedTemporaryFile() as f:
+        f.write(log)
+        f.flush()
+        return figures(Path(f.name))
+
+
 class FiguresTest(unittest.TestCase):
+    def test_a_hostile_log_gives_unknown_and_the_last_good_report_still_counts(self) -> None:
+        good = b'{"type": "result", "is_error": false, "usage": {"input_tokens": 5, "output_tokens": 1}}\n'
+        for bad in (b"[" * 200000 + b'"result"', b'{"type":"result"' + b" " * (5 << 20) + b"}", b'"result" \xff\x00'):
+            self.assertEqual(read(good + bad + b"\n").tokens["input"], 5)
+        for cost in (b"1e999", b"NaN", b"-1", b"9" * 400, b"[]"):
+            got = read(b'{"type":"result","is_error":false,"total_cost_usd":' + cost + b"}")
+            self.assertEqual(got.cost_usd, "unknown", cost)
+
     def test_a_figure_that_was_not_measured_is_unknown_and_never_0(self) -> None:
         def line(**item: object) -> bytes:
             return json.dumps({"type": "result", "is_error": False, **item}).encode()
         for log in (b"", b"no json\n[1]\n", line(), line(usage={"input_tokens": 0, "output_tokens": 0},
                                                          total_cost_usd=0),
                     line(usage={"input_tokens": "9", "output_tokens": True}, total_cost_usd=-1)):
-            got = figures(log)
+            got = read(log)
             self.assertEqual((set(got.tokens.values()), got.cost_usd), ({"unknown"}, "unknown"), log)
-        got = figures(line(usage={"input_tokens": 5, "output_tokens": 1, "cache_read_input_tokens": 0},
+        got = read(line(usage={"input_tokens": 5, "output_tokens": 1, "cache_read_input_tokens": 0},
                            total_cost_usd=0.5))
         self.assertEqual((got.tokens["input"], got.tokens["cache_read"], got.cost_usd), (5, 0, 0.5))
-        self.assertTrue(figures(b"").is_error)
+        self.assertTrue(read(b"").is_error)
 
     def test_the_agent_has_only_bash_and_no_credential_name(self) -> None:
         agent = claude_bash("t", "m")

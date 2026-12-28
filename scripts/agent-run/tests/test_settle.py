@@ -7,34 +7,45 @@ import json
 import os
 import subprocess
 import tempfile
+import time
 import unittest
+from pathlib import Path
+from typing import IO
 from unittest import mock
 
-from agent_run import settle
+from agent_run import keeper, settle
 from agent_run.backend import BackendError, Fetched
 from agent_run.rundir import RunDir, new_run_id
+
+
+Files = dict[str, bytes]
 
 
 class Scripted:
     """`looks`: one answer per look, the last one repeats; an exception is raised."""
 
-    def __init__(self, looks: list[list[str] | BackendError], got: Fetched | None = None) -> None:
+    def __init__(self, looks: list[list[str] | BackendError], got: Files | str | None = None) -> None:
         self.looks, self.got, self.calls = looks, got, list[str]()
 
     def check(self) -> None:
         pass
 
-    def prepare(self, run_id: str, bundle: bytes) -> None:
+    def prepare(self, run_id: str, bundle: IO[bytes]) -> None:
         pass
 
     def run(self, run_id: str, model_socket: str) -> subprocess.Popen[bytes]:
         raise NotImplementedError
 
-    def fetch(self, run_id: str) -> Fetched:
+    def fetch(self, run_id: str, into: Path, limit: int) -> Fetched:
         self.calls.append("fetch")
         if self.got is None:
             raise BackendError("away")
-        return self.got
+        if self.got == "running" or self.got == "absent":
+            return Fetched("running" if self.got == "running" else "absent", {})
+        assert isinstance(self.got, dict)
+        for name, data in self.got.items():
+            (into / name).write_bytes(data)
+        return Fetched("done", {name: into / name for name in self.got})
 
     def remove(self, run_id: str) -> None:
         self.calls.append("remove")
@@ -47,11 +58,12 @@ class Scripted:
         return answer
 
 
-def work(patch: bytes = b"diff", **node: object) -> Fetched:
+def work(patch: bytes = b"diff", **node: object) -> Files:
     record = {"reason": "exited", "detail": "", "exit_code": 0, "agent_s": 1.0, "killed": True,
-              "patch_sha256": hashlib.sha256(b"diff").hexdigest(), **node}
+              "patch_sha256": hashlib.sha256(b"diff").hexdigest(), "missing": [], "missing_count": 0, "ignored": [],
+              "ignored_count": 0, **node}
     log = json.dumps({"type": "result", "is_error": False}).encode()
-    return Fetched("done", {"node.json": json.dumps(record).encode(), "agent.log": log, "patch.diff": patch})
+    return {"node.json": json.dumps(record).encode(), "agent.log": log, "patch.diff": patch}
 
 
 class SettleTest(unittest.TestCase):
@@ -64,6 +76,18 @@ class SettleTest(unittest.TestCase):
         self.rd = RunDir(new_run_id())
         self.rd.path.mkdir()
         self.rd.write_json("state.json", {**self.rd.state(), "launched": True})
+        self.rd.write_json("run.json", {"patch_limit": 1 << 20, "keep_s": 3600.0, "silence_s": 5.0})
+        fd = self.rd.lock()
+        assert fd is not None
+        self.fd = fd
+        self.addCleanup(self.closed, fd)
+
+    @staticmethod
+    def closed(fd: int) -> None:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
 
     def test_clean_needs_a_look_that_saw_nothing(self) -> None:
         for look, want in (([], "clean"), (["folder"], "left"), (BackendError("no answer"), "not proven")):
@@ -76,7 +100,7 @@ class SettleTest(unittest.TestCase):
         self.assertEqual((out["status"], out["cleanup"]["result"], backend.calls.count("fetch")), ("ok", "clean", 1))
 
     def test_nothing_is_deleted_before_the_work_is_here(self) -> None:
-        for got in (None, work(patch=b"cut"), Fetched("running", {}), Fetched("done", {})):
+        for got in (None, work(patch=b"cut"), "running", {}):
             backend = Scripted([[]], got)
             out = settle.settle(backend, self.rd, 0)
             self.assertEqual((out["status"], out["work"]), ("unreachable", "not collected"))
@@ -88,6 +112,50 @@ class SettleTest(unittest.TestCase):
         (self.rd.path / "result.json").unlink()
         self.assertEqual(settle.settle(Scripted([["agent processes"]], work(killed=False)), self.rd, 0)["status"],
                          "kill_failed")
+
+    def test_work_that_is_partly_there_is_named(self) -> None:
+        out = settle.settle(Scripted([[]], work(missing=["x: y"], missing_count=1, ignored_count=1)), self.rd, 0)
+        self.assertEqual((out["work"], out["missing"]), ("partial", ["x: y"]))
+
+    def test_a_finished_record_counts_even_if_the_keeper_died_before_it_noted_the_start(self) -> None:
+        self.rd.write_json("state.json", {**self.rd.state(), "launched": False})
+        out = settle.settle(Scripted([[]], work()), self.rd, 0)
+        self.assertEqual((out["status"], out["work"]), ("ok", "saved"))
+
+    def test_work_that_is_not_collected_names_the_time_of_its_deletion(self) -> None:
+        now = time.time()
+        out = settle.settle(Scripted([[]]), self.rd, 0)
+        self.assertIn(out["kept_until"], out["detail"])
+        stamp = time.strftime("%Y-%m-%dT%H:%M", time.gmtime(now + 3600 - settle.CUT_S))
+        self.assertTrue(out["kept_until"].startswith(stamp), out["kept_until"])
+
+    def collect(self, backend: Scripted, naps: list[float]) -> None:
+        """The keeper's loop with a clock that moves only while it sleeps."""
+        clock = [time.time()]
+
+        def nap(seconds: float) -> None:
+            naps.append(seconds)
+            clock[0] += seconds
+            if len(naps) == 100:
+                backend.got = work()
+        real = mock.Mock(sleep=nap, time=lambda: clock[0])
+        with mock.patch.object(keeper, "time", real), mock.patch.object(settle, "SETTLE_S", 0), \
+                mock.patch.object(settle, "wait_fetch", lambda b, rd, w, into: b.fetch("r", into, 0)):
+            keeper.collect(backend, self.rd, self.fd)
+
+    def test_the_keeper_asks_again_until_the_link_is_back(self) -> None:
+        naps: list[float] = []
+        self.collect(Scripted([[]]), naps)      # 100 naps of 30 s: the link was away for 50 minutes
+        out = settle.read_result(self.rd)
+        assert out
+        self.assertEqual((out["work"], out["cleanup"]["result"], len(naps)), ("saved", "clean", 100))
+
+    def test_the_keeper_gives_up_only_after_the_node_has_deleted_the_work(self) -> None:
+        self.rd.write_json("run.json", {**self.rd.run(), "keep_s": 600.0})
+        naps: list[float] = []
+        self.collect(Scripted([[]]), naps)
+        self.assertGreaterEqual(sum(naps), 600)
+        self.assertLess(len(naps), 30)
 
 
 if __name__ == "__main__":

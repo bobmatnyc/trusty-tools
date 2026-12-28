@@ -2,7 +2,7 @@
 
 Why: the PM calls these through Bash, each in a new process.
 What: `start` checks its input, starts the keeper and prints the run id. The others read the run folder, and settle the
-run themselves when its keeper is gone. Exit codes: 0 ok and clean, 1 the run ended in another way, 2 refused,
+run themselves when its keeper is gone. Exit codes: 0 ok, all work here and clean, 1 another end, 2 refused,
 3 still running, 4 ok but the cleanup is not proven.
 Test: `tests.test_refusals`, `tests.test_flow`.
 """
@@ -32,6 +32,9 @@ PASSED_ON = ("TC_NODE_HOST", "TC_KNOWN_HOSTS", "AGENT_RUNS_DIR", "AGENT_RUN_SSH"
 TASK_LIMIT = 100_000        # Linux takes 128 KiB in one argument
 
 
+UNITS = {"M": 1024 ** 2, "G": 1024 ** 3}
+
+
 class Refused(Exception):
     """The input is not usable; nothing was started."""
 
@@ -56,6 +59,10 @@ def memory(text: str) -> str:
     return text
 
 
+def size(text: str) -> int:
+    return int(memory(text)[:-1]) * UNITS[text[-1]]
+
+
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="agent-run", description="Run one agent on a node.")
     sub = p.add_subparsers(dest="verb", required=True)
@@ -72,9 +79,12 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("--model-socket", required=True, help="unix socket here through which the model is reached")
     s.add_argument("--wall-s", type=seconds, default=3600.0, help="the agent's time limit")
     s.add_argument("--silence-s", type=seconds, default=30.0, help="the node ends the agent after this silence")
-    s.add_argument("--keep-s", type=seconds, default=3600.0, help="how long the node keeps work nobody fetched")
+    s.add_argument("--keep-s", type=seconds, default=86400.0, help="how long the node keeps work nobody fetched")
     s.add_argument("--cpus", type=cpus, default=4.0)
     s.add_argument("--mem", type=memory, default="8G")
+    s.add_argument("--box-limit", type=size, default="20G", help="most data in the agent's folder on the node")
+    s.add_argument("--patch-limit", type=size, default="64M", help="most data in the patch, and in one new file")
+    s.add_argument("--disk-free", type=size, default="5G", help="the run ends when the node's disk has less than this")
     for verb in ("status", "stop", "result"):
         sub.add_parser(verb).add_argument("run_id")
     k = sub.add_parser("_keep")
@@ -116,7 +126,8 @@ def checked(a: argparse.Namespace, run_id: str) -> tuple[Run, str]:
     return {"run_id": run_id, "place": a.place, "agent": a.agent, "model": a.model, "repo": repo, "sha": a.sha,
             "model_socket": socket, "agent_exe": a.agent_exe,
             "agent_file": os.path.realpath(a.agent_file) if a.agent_file else "", "wall_s": a.wall_s,
-            "silence_s": a.silence_s, "keep_s": a.keep_s, "cpus": a.cpus, "mem": a.mem}, task
+            "silence_s": a.silence_s, "keep_s": a.keep_s, "cpus": a.cpus, "mem": a.mem,
+            "box_limit": a.box_limit, "patch_limit": a.patch_limit, "disk_free": a.disk_free}, task
 
 
 def start(a: argparse.Namespace) -> int:
@@ -167,8 +178,8 @@ def result(rd: RunDir, wait_s: float) -> int:
     run = rd.run()
     out = settle(BACKENDS[run["place"]](), rd, run["silence_s"] + SETTLE_S)
     os.close(fd)
-    print(json.dumps(out, indent=2))
-    if out["status"] != "ok":
+    print(json.dumps(out, indent=2, allow_nan=False))
+    if out["status"] != "ok" or out["work"] not in ("saved", "saved_except_ignored"):
         return 1
     return 0 if out["cleanup"]["result"] == "clean" else 4
 
@@ -189,7 +200,7 @@ def main() -> int:
             raise Refused("no such run")
         if a.verb == "_keep":
             os.set_inheritable(a.lock_fd, False)
-            keep(BACKENDS[rd.run()["place"]](), rd)
+            keep(BACKENDS[rd.run()["place"]](), rd, a.lock_fd)
             return 0
         return {"status": status, "stop": stop, "result": lambda r: result(r, 0.0)}[a.verb](rd)
     except (Refused, BackendError, ValueError) as exc:

@@ -35,6 +35,9 @@ class Run(TypedDict):
     keep_s: float
     cpus: float
     mem: str
+    box_limit: int
+    patch_limit: int
+    disk_free: int
 
 
 class State(TypedDict):
@@ -68,7 +71,7 @@ class RunDir:
         return self.path / name
 
     def write_json(self, name: str, value: object) -> None:
-        self.write(name, (json.dumps(value, indent=2, sort_keys=True) + "\n").encode())
+        self.write(name, (json.dumps(value, indent=2, sort_keys=True, allow_nan=False) + "\n").encode())
 
     def run(self) -> Run:
         run: Run = json.loads((self.path / "run.json").read_bytes())
@@ -80,6 +83,13 @@ class RunDir:
             return state
         except FileNotFoundError:
             return {"phase": "setup", "launched": False, "setup_s": None, "ssh_pid": None, "error": ""}
+
+    def beat(self) -> None:
+        """Note, as the lock's time stamp, that the node was in reach just now."""
+        os.utime(self.path / "lock")
+
+    def last_beat(self) -> float:
+        return (self.path / "lock").stat().st_mtime
 
     def lock(self) -> int | None:
         """An fd that holds the run's lock; None while a keeper or another verb has it."""

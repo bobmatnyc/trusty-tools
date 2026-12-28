@@ -8,10 +8,10 @@ Test: `tests.test_flow`.
 
 from __future__ import annotations
 
-import io
 import json
 import os
 import queue
+import shutil
 import subprocess
 import tarfile
 import tempfile
@@ -22,15 +22,17 @@ from typing import IO
 
 from .agents import AGENTS
 from .backend import Backend, BackendError
+from .direct import node_program
 from .rundir import Run, RunDir, State
-from .settle import SETTLE_S, settle
+from .settle import CUT_S, SETTLE_S, kept_until, settle
 
 NODE = Path(__file__).resolve().parent.parent / "node"
 BEAT_S = 1.0
+RETRY_S = 30.0              # between two tries to reach a node that is away
 SLACK_S = 900.0             # setup, kill and patch on the node, on top of the agent's own limit
 
 
-def checkout_tar(repo: str, sha: str) -> bytes:
+def checkout_tar(repo: str, sha: str, out: Path) -> None:
     """The files of the commit, as git checks them out, with no repository, no ignore rule and no uncommitted file."""
     with tempfile.TemporaryDirectory(prefix="agent-run-") as tmp:
         env = {**os.environ, "GIT_INDEX_FILE": f"{tmp}/index"}
@@ -39,27 +41,31 @@ def checkout_tar(repo: str, sha: str) -> bytes:
         subprocess.run([*git, "read-tree", sha], env=env, check=True, capture_output=True)
         subprocess.run([*git, "checkout-index", "-a", f"--prefix={tmp}/tree/"], env=env, check=True,
                        capture_output=True)
-        return subprocess.run(["tar", "--no-xattrs", "-cf", "-", "-C", f"{tmp}/tree", "."], check=True, capture_output=True,
-                              env={**os.environ, "COPYFILE_DISABLE": "1"}).stdout
+        subprocess.run(["tar", "--no-xattrs", "-cf", str(out), "-C", f"{tmp}/tree", "."], check=True,
+                       capture_output=True, env={**os.environ, "COPYFILE_DISABLE": "1"})
 
 
-def bundle(run: Run, task: str) -> bytes:
-    """Everything the node needs, as one tar."""
+def bundle(run: Run, task: str, tmp: Path) -> Path:
+    """Everything the node needs, as one tar in `tmp`."""
     agent = AGENTS[run["agent"]](task, run["model"])
     spec = {"command": agent.command, "env": agent.env, "url_variable": agent.url_variable,
             "agent_exe": run["agent_exe"], "wall_s": run["wall_s"], "silence_s": run["silence_s"],
-            "keep_s": run["keep_s"], "cpus": run["cpus"], "mem": run["mem"]}
-    files = {"spec.json": json.dumps(spec).encode(), "base.tar": checkout_tar(run["repo"], run["sha"]),
-             "supervisor.py": (NODE / "supervisor.py").read_bytes(), "bridge.py": (NODE / "bridge.py").read_bytes()}
+            "keep_s": run["keep_s"], "cpus": run["cpus"], "mem": run["mem"],
+            "box_limit": run["box_limit"], "patch_limit": run["patch_limit"], "disk_free": run["disk_free"]}
+    (tmp / "spec.json").write_text(json.dumps(spec))
+    checkout_tar(run["repo"], run["sha"], tmp / "base.tar")
+    (tmp / "supervisor.py").write_bytes(node_program())
+    shutil.copyfile(NODE / "bridge.py", tmp / "bridge.py")
     if run["agent_file"]:
-        files["agent"] = Path(run["agent_file"]).read_bytes()
-    out = io.BytesIO()
-    with tarfile.open(fileobj=out, mode="w") as tar:
-        for name, data in files.items():
-            info = tarfile.TarInfo(name)
-            info.size, info.mode = len(data), 0o700 if name == "agent" else 0o600
-            tar.addfile(info, io.BytesIO(data))
-    return out.getvalue()
+        shutil.copyfile(run["agent_file"], tmp / "agent")
+    with tarfile.open(tmp / "bundle.tar", mode="w") as tar:
+        for name in ("spec.json", "base.tar", "supervisor.py", "bridge.py", "agent"):
+            if (tmp / name).is_file():
+                info = tarfile.TarInfo(name)        # no owner and no time of this machine
+                info.size, info.mode = (tmp / name).stat().st_size, 0o700 if name == "agent" else 0o600
+                with open(tmp / name, "rb") as f:
+                    tar.addfile(info, f)
+    return tmp / "bundle.tar"
 
 
 def read_events(stream: IO[bytes], events: queue.Queue[str]) -> None:
@@ -82,6 +88,7 @@ def hold(rd: RunDir, state: State, proc: subprocess.Popen[bytes], begin: float, 
         try:
             proc.stdin.write(b"stop\n" if (rd.path / "stop").exists() else b".\n")
             proc.stdin.flush()
+            rd.beat()
         except OSError:
             break
         try:
@@ -109,15 +116,19 @@ def end_link(proc: subprocess.Popen[bytes]) -> None:
         proc.wait()
 
 
-def keep(backend: Backend, rd: RunDir) -> None:
+def keep(backend: Backend, rd: RunDir, lock_fd: int) -> None:
     """One run from the setup to `result.json`. The caller has passed on the run's lock."""
     begin = time.monotonic()
     run, state = rd.run(), rd.state()
     try:
         rd.write_json("state.json", state)
-        backend.prepare(rd.run_id, bundle(run, (rd.path / "task.txt").read_text(encoding="utf-8")))
+        with tempfile.TemporaryDirectory(dir=rd.path, prefix="bundle-") as tmp:
+            with open(bundle(run, (rd.path / "task.txt").read_text(encoding="utf-8"), Path(tmp)), "rb") as f:
+                backend.prepare(rd.run_id, f)
+        state["launched"] = True                # before the start: a run is never taken for one that did not start
+        rd.write_json("state.json", state)
         proc = backend.run(rd.run_id, run["model_socket"])
-        state["launched"], state["ssh_pid"] = True, proc.pid
+        state["ssh_pid"] = proc.pid
         rd.write_json("state.json", state)
         try:
             hold(rd, state, proc, begin, run["wall_s"] + SLACK_S)
@@ -129,4 +140,20 @@ def keep(backend: Backend, rd: RunDir) -> None:
         state["error"] = f"{type(exc).__name__} on the caller's machine"
     state["phase"] = "ending"
     rd.write_json("state.json", state)
-    settle(backend, rd, run["silence_s"] + SETTLE_S)
+    collect(backend, rd, lock_fd)
+
+
+def collect(backend: Backend, rd: RunDir, lock_fd: int) -> None:
+    """Settle the run; while the node is away, ask again until it has deleted the work. Between two tries the lock is
+    free, so that `result` can ask too. The wall clock counts: a sleeping machine stops the other one."""
+    window_s = rd.run()["silence_s"] + SETTLE_S
+    held: int | None = lock_fd
+    while True:
+        if held is not None:
+            limit = kept_until(rd) + CUT_S + window_s
+            if settle(backend, rd, window_s)["work"] != "not collected" or time.time() > limit:
+                return
+            os.close(held)
+            window_s = 0.0
+        time.sleep(RETRY_S)
+        held = rd.lock()

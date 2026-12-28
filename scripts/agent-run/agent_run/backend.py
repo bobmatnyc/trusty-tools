@@ -7,7 +7,8 @@ from __future__ import annotations
 
 import subprocess
 from dataclasses import dataclass
-from typing import Literal, Protocol
+from pathlib import Path
+from typing import IO, Literal, Protocol
 
 
 class BackendError(Exception):
@@ -16,25 +17,25 @@ class BackendError(Exception):
 
 @dataclass(frozen=True)
 class Fetched:
-    """`absent`: no folder there. `running`: ask again. `done`: `files` holds the saved work by name."""
+    """`absent`: no folder there. `running`: ask again. `done`: `files` names the saved work, stored here."""
 
     state: Literal["absent", "running", "done"]
-    files: dict[str, bytes]
+    files: dict[str, Path]
 
 
 class Backend(Protocol):
     def check(self) -> None:
         """Raise `BackendError` if the place is not configured. Opens no connection."""
 
-    def prepare(self, run_id: str, bundle: bytes) -> None:
+    def prepare(self, run_id: str, bundle: IO[bytes]) -> None:
         """Make the run folder there from a tar."""
 
     def run(self, run_id: str, model_socket: str) -> subprocess.Popen[bytes]:
         """Start the agent. stdin: any byte is a heartbeat, the word `stop` stops, end of file ends the run.
         stdout: JSON lines `{"event": "started"}` and `{"event": "done"}`. The model link lives as long as this."""
 
-    def fetch(self, run_id: str) -> Fetched:
-        """The saved work."""
+    def fetch(self, run_id: str, into: Path, limit: int) -> Fetched:
+        """Store the saved work in the folder `into`; more than `limit` bytes is an error."""
 
     def remove(self, run_id: str) -> None:
         """End and delete whatever is left of the run."""
