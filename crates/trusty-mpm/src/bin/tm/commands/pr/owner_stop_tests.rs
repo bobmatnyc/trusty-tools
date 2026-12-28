@@ -6,6 +6,7 @@ use crate::commands::issue::owner::{Answer, Finding};
 use crate::commands::pr::metadata::{LinkedIssue, branch_issues, implemented_issues};
 use crate::commands::pr::owner_stop::IssueOwner;
 use crate::commands::pr::{EXIT_CHECK_FAILED, EXIT_OK};
+use trusty_mpm::core::session_pause_pr::SESSIONS_PREFIX;
 
 /// The metadata payload `tm pr open` inherits from the linked issue.
 const ISSUE_JSON: &str = r#"{"number":4321,"title":"a thing",
@@ -230,7 +231,8 @@ fn pr_open_without_any_issue_is_refused_8250() {
 /// `core::session_pause_pr` opens its PR this way, and no issue exists for it.
 #[test]
 fn pr_open_of_a_session_snapshot_needs_no_issue_8250() {
-    let snapshot = ".trusty-mpm/sessions/s1/pause.md";
+    let snapshot = format!("{SESSIONS_PREFIX}s1/pause.md");
+    let snapshot = snapshot.as_str();
     let head = Some("chore/sessions-s1-20261228-101500");
     let title = "chore(sessions): pause snapshot for s1 2026-12-28 10:15Z";
     let opens = |paths: &[&str]| {

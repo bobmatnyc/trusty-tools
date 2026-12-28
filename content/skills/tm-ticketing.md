@@ -145,7 +145,7 @@ tm issue owner N          # exit code: free 0, mine 10, owned 11, unclear 12; --
 closing keyword, anywhere outside a code block. A body that links none is checked by
 the numbers in the title (`#N`) and the head branch (`fix/N-slug`). It opens nothing
 when an issue is owned or unclear, or when no issue is named; only a PR whose files
-are all under `.trusty-mpm/sessions/` needs none. No push runs the check: do it
+are all `tm` session snapshots needs none. No push runs the check: do it
 before each push yourself.
 
 Any other exit code is not an answer: the answer is "unclear". The command counts
