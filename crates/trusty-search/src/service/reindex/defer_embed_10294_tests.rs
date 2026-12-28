@@ -17,7 +17,7 @@ use crate::core::corpus::CorpusStore;
 use crate::core::embed::Embedder;
 use crate::core::indexer::{CodeIndexer, ParsedBatch};
 use crate::core::registry::{IndexHandle, IndexId, StageStatus};
-use crate::core::store::{UsearchStore, VectorHit, VectorStore};
+use crate::core::store::{CompactMode, CompactReport, UsearchStore, VectorHit, VectorStore};
 use crate::service::reindex::ReindexProgress;
 use crate::service::storage_layout::{StorageLayout, HNSW_FILE};
 use std::path::Path;
@@ -134,6 +134,10 @@ impl VectorStore for FailingSaveStore {
             return self.inner.save_to(path).await;
         }
         anyhow::bail!(SAVE_FAILURE_TEXT)
+    }
+    // #14094: the trait default repairs nothing.
+    async fn compact_graph(&self, mode: CompactMode) -> anyhow::Result<Option<CompactReport>> {
+        self.inner.compact_graph(mode).await
     }
 }
 

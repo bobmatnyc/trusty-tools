@@ -269,3 +269,88 @@ async fn a_refused_final_save_fails_the_pass_and_keeps_the_marker() {
     assert!(path.is_file(), "the resumed pass wrote the snapshot");
     assert!(!marker_kept(id), "saved, so nothing is owed");
 }
+
+/// A pass that embeds nothing but repairs the graph (#14095) owes a save.
+///
+/// Why: the repair is only in memory when the save fails. `embed_unsaved` was
+/// set by a commit alone, so this pass left it clear, and the next resume
+/// settled `Ready` and cleared the marker with nothing on disk.
+/// What: the store holds every vector and an open build, and every save fails.
+/// A resume must queue the save again and keep the marker; once saves work,
+/// the next one writes the repaired graph and settles `Ready`.
+/// Test: this IS the test.
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::parallel]
+async fn a_resume_never_settles_a_repaired_graph_that_was_not_saved() {
+    if !isolate(
+        "service::reindex::defer_embed::tests_10294::refused_save_14094::\
+         a_resume_never_settles_a_repaired_graph_that_was_not_saved",
+    ) {
+        return;
+    }
+    let id = "unsaved-repair-14094";
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let embedder = Arc::new(ParkingEmbedder {
+        park_at: usize::MAX,
+        park: Mutex::new(None),
+        calls: AtomicUsize::new(0),
+        answered: Arc::default(),
+    });
+    let healed = Arc::new(AtomicBool::new(false));
+    let store = Arc::new(FailingSaveStore {
+        inner: UsearchStore::new(DIM).expect("usearch"),
+        saves: Arc::default(),
+        healed: Arc::clone(&healed),
+    });
+    let dyn_embedder: Arc<dyn Embedder> = embedder.clone();
+    let dyn_store: Arc<dyn VectorStore> = store.clone();
+    let handle = handle_with(id, tmp.path(), dyn_embedder, dyn_store, N).await;
+    let vectors: Vec<(String, Vec<f32>)> = (0..N)
+        .map(|n| (chunk(n).id, (0..DIM).map(|d| (n + d + 1) as f32).collect()))
+        .collect();
+    store.upsert_batch(&vectors).await.expect("seed vectors");
+    assert_eq!(
+        store.inner.graph_heal_epoch(),
+        0,
+        "premise: a repair is due"
+    );
+
+    run_embed_catch_up(Arc::clone(&handle), Arc::new(ReindexProgress::new())).await;
+    wait_for_stage(&handle, StageStatus::Failed).await;
+    assert_eq!(
+        embedder.calls.load(Ordering::SeqCst),
+        0,
+        "premise: the pass had nothing to embed"
+    );
+    assert_eq!(
+        store.inner.graph_heal_epoch(),
+        1,
+        "premise: the pass repaired the graph"
+    );
+
+    let resumed = resume_semantic(&handle, false).await.expect("resume");
+    let kept = marker_kept(id);
+    assert_eq!(
+        resumed.action,
+        ResumeAction::Queued,
+        "the repaired graph is not saved, so a resume must not settle it \
+         (marker kept: {kept}): {resumed:?}"
+    );
+    wait_for_stage(&handle, StageStatus::Failed).await;
+    assert!(marker_kept(id), "still unsaved, so still owed");
+
+    healed.store(true, Ordering::SeqCst);
+    let resumed = resume_semantic(&handle, false).await.expect("resume");
+    assert_eq!(resumed.action, ResumeAction::Queued, "{resumed:?}");
+    wait_for_stage(&handle, StageStatus::Ready).await;
+    assert!(!marker_kept(id), "saved, so nothing is owed");
+    let path = StorageLayout::default()
+        .file(id, tmp.path(), HNSW_FILE)
+        .expect("hnsw path");
+    let on_disk = UsearchStore::load_from(&path)
+        .await
+        .expect("load snapshot")
+        .expect("the resumed pass wrote the snapshot");
+    assert_eq!(on_disk.len().await.expect("len"), N);
+    assert_eq!(on_disk.graph_heal_epoch(), 1, "the repair is on disk");
+}
