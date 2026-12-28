@@ -10,7 +10,10 @@
 //! Test: `rules_tests.rs`.
 
 use super::cache::ActivityState;
-use super::prompt::{clean_question, clean_rows, is_agent_row, may_ask, open_menu, open_yes_no};
+use super::prompt::{
+    clean_question, clean_rows, is_counted_agent, may_ask, open_menu, open_yes_no,
+    without_agent_list,
+};
 use super::screen::{Frame, Program, filled, lines_of, opens_block};
 
 /// What the rules read on one screen.
@@ -54,7 +57,14 @@ pub fn classify_screen(capture: &str) -> Option<ScreenVerdict> {
     filled(&lines).next()?;
     let frame = Frame::of(&lines);
     let live = frame.as_ref().map_or(lines.as_slice(), |f| f.below);
+    let rest = without_agent_list(live);
+    let live = rest.as_deref().unwrap_or(live);
     if let Some(menu) = open_menu(live) {
+        // Under an open box, circles can also be an agent list that shows no
+        // counter.
+        if frame.is_some() && menu.is_circled() {
+            return Some(ActivityState::Unknown.into());
+        }
         // Any open menu waits for a person, one under an error or a
         // usage-limit message too.
         return Some(ScreenVerdict::blocked(menu.question()));
@@ -65,7 +75,7 @@ pub fn classify_screen(capture: &str) -> Option<ScreenVerdict> {
     let Some(frame) = frame else {
         return Some(ActivityState::Unknown.into());
     };
-    if may_ask(frame.below) {
+    if may_ask(live) {
         return Some(ActivityState::Unknown.into());
     }
     Some(match frame.program {
@@ -135,8 +145,7 @@ fn is_working(frame: &Frame<'_>) -> bool {
 /// Screen element: a `◯` row of the agent list under the box, with its token
 /// counter (`◯ engineer  Reading…  2m 47s · ↓ 215.2k tokens`).
 fn has_running_agent(below: &[String]) -> bool {
-    filled(below)
-        .any(|r| is_agent_row(r) && r.contains('◯') && r.contains(" · ↓ ") && r.contains("tokens"))
+    filled(below).any(|r| is_counted_agent(r) && r.contains('◯'))
 }
 
 // ── Errored ──────────────────────────────────────────────────────────────────

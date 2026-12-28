@@ -89,20 +89,23 @@ fn numbered_options(rows: &[String]) -> Option<(usize, usize)> {
 }
 
 /// The first and last option row of the lowest menu without numbers: a `❯` row
-/// and its neighbours, whose text starts in the same column. A selected row of
-/// the agent list is no option.
+/// and its neighbours, whose text starts in the same column. A row that starts
+/// further right belongs to the option above it.
 fn plain_options(rows: &[String]) -> Option<(usize, usize)> {
     let marked = rows.iter().rposition(|r| {
-        !is_agent_row(r)
-            && r.trim_start()
-                .strip_prefix('❯')
-                .is_some_and(|t| !t.trim().is_empty())
+        r.trim_start()
+            .strip_prefix('❯')
+            .is_some_and(|t| !t.trim().is_empty())
     })?;
     let column = text_column(&rows[marked]);
-    let option = |r: &&String| !r.is_empty() && text_column(r) == column;
-    let up = rows[..marked].iter().rev().take_while(option).count();
-    let down = rows[marked + 1..].iter().take_while(option).count();
-    (up + down > 0).then_some((marked - up, marked + down))
+    let near = |i: &usize| !rows[*i].is_empty() && text_column(&rows[*i]) >= column;
+    let option = |i: &usize| text_column(&rows[*i]) == column;
+    let up = (0..marked).rev().take_while(near).filter(option).last();
+    let down = (marked + 1..rows.len())
+        .take_while(near)
+        .filter(option)
+        .last();
+    (up.is_some() || down.is_some()).then_some((up.unwrap_or(marked), down.unwrap_or(marked)))
 }
 
 /// The menu that waits for an answer at the bottom of `rows`.
@@ -110,8 +113,9 @@ fn plain_options(rows: &[String]) -> Option<(usize, usize)> {
 /// Screen element: a `❯` marker on one of at least two options, and under them
 /// only what [`Footer::of`] accepts. More output, a shell prompt or an input
 /// box under the options means that they are quoted text. Options without
-/// numbers also need a key hint, or a `?` above an indented marker: a `❯` in
-/// column 0 also starts what the user sent.
+/// numbers also need a key hint, or a `?` above them with an indented marker or
+/// circles: a `❯` in column 0 also starts what the user sent. `rows` come
+/// without the agent list ([`without_agent_list`]).
 pub(super) fn open_menu(rows: &[String]) -> Option<Menu<'_>> {
     if let Some((first, last)) = numbered_options(rows) {
         let menu = Menu { rows, first };
@@ -122,7 +126,10 @@ pub(super) fn open_menu(rows: &[String]) -> Option<Menu<'_>> {
     }
     let (first, last) = plain_options(rows)?;
     let menu = Menu { rows, first };
-    let asks = || rows[first].starts_with(' ') && menu.above().iter().any(|r| r.contains('?'));
+    let asks = || {
+        (rows[first].starts_with(' ') || menu.is_circled())
+            && menu.above().iter().any(|r| r.contains('?'))
+    };
     match Footer::of(rows, last)? {
         Footer::KeyHints => Some(menu),
         Footer::Empty => asks().then_some(menu),
@@ -144,8 +151,7 @@ enum Footer {
 
 impl Footer {
     /// The footer under the option at `last`, or `None` when other output
-    /// stands there. The last option's description and the agent list do not
-    /// count.
+    /// stands there. The last option's description does not count.
     fn of(rows: &[String], last: usize) -> Option<Self> {
         let column = text_column(&rows[last]);
         let under = &rows[last + 1..];
@@ -158,7 +164,7 @@ impl Footer {
         let foot: Vec<&str> = under
             .iter()
             .map(String::as_str)
-            .filter(|r| !r.trim().is_empty() && !is_agent_row(r))
+            .filter(|r| !r.trim().is_empty())
             .collect();
         let Some(hint) = foot.iter().position(|r| is_key_hint(r)) else {
             return match foot[..] {
@@ -185,11 +191,47 @@ fn is_quote_mark(row: &str) -> bool {
         || row.ends_with(['$', '%', '#'])
 }
 
-/// A row of the agent list, which stays under a dialog: `  ⏺ main`, `  ◯ …`,
-/// or `❯ ⏺ main` when someone has selected it.
-pub(super) fn is_agent_row(row: &str) -> bool {
+/// The text of a row that starts with a circle, after an indent or a marker.
+fn circled(row: &str) -> Option<&str> {
     let text = row.trim_start_matches([' ', '❯']);
-    text.len() < row.len() && text.starts_with(['◯', '⏺', '●'])
+    (text.len() < row.len() && text.starts_with(['◯', '○', '◉', '⏺', '●'])).then_some(text)
+}
+
+/// A row of the agent list that shows its token counter: `◯ engineer  Reading…
+/// 2m 47s · ↓ 215.2k tokens`, with a `❯` before it when it is selected.
+pub(super) fn is_counted_agent(row: &str) -> bool {
+    circled(row).is_some_and(|t| t.contains(" · ↓ ") && t.contains("tokens"))
+}
+
+/// `rows` without the agent list, which stands under the input box or under a
+/// dialog and asks nothing. `None` when no list is there.
+///
+/// Why: a question with choices to tick also shows rows with circles, and must
+/// not be taken for the list.
+/// What: the list is a run of circle rows with a token counter in it, or one
+/// that stands alone, holds the `⏺ main` row and has no `❯`. A selected row
+/// without a counter anywhere can be either, so it is left in.
+/// Test: `a_selected_row_of_the_agent_list_is_not_a_menu`,
+/// `a_question_with_circles_to_tick_is_blocked`.
+pub(super) fn without_agent_list(rows: &[String]) -> Option<Vec<String>> {
+    let mut end = rows.len();
+    while let Some(last) = rows[..end].iter().rposition(|r| circled(r).is_some()) {
+        let first = rows[..last]
+            .iter()
+            .rposition(|r| circled(r).is_none())
+            .map_or(0, |i| i + 1);
+        let run = &rows[first..=last];
+        let blank = |i: usize| rows.get(i).is_none_or(|r| r.trim().is_empty());
+        let main_list = run.iter().any(|r| matches!(r.trim(), "⏺ main" | "● main"))
+            && !run.iter().any(|r| r.contains('❯'))
+            && (first == 0 || blank(first - 1))
+            && blank(last + 1);
+        if main_list || run.iter().any(|r| is_counted_agent(r)) {
+            return Some([&rows[..first], &rows[last + 1..]].concat());
+        }
+        end = first;
+    }
+    None
 }
 
 /// Whether `text` names a key: `Esc`, `↑/↓`, `ctrl-g`, `shift+tab`.
@@ -219,6 +261,11 @@ fn is_cut_hint(row: &str) -> bool {
 }
 
 impl Menu<'_> {
+    /// Whether the options start with circles, as the agent list does.
+    pub fn is_circled(&self) -> bool {
+        circled(&self.rows[self.first]).is_some()
+    }
+
     /// The rows of the dialog above its options. It starts at a rule or at the
     /// transcript block above it.
     fn above(&self) -> &[String] {
@@ -281,7 +328,7 @@ pub(super) fn open_yes_no(rows: &[String]) -> Option<usize> {
 /// Screen element: a menu marker, a menu key hint, or a row that asks.
 pub(super) fn may_ask(rows: &[String]) -> bool {
     open_yes_no(rows).is_some()
-        || filled(rows).filter(|r| !is_agent_row(r)).any(|r| {
+        || filled(rows).any(|r| {
             r.trim_start().starts_with('❯')
                 || r.ends_with('?')
                 || MENU_HINTS.iter().any(|h| r.contains(h))
