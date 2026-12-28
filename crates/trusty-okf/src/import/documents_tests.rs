@@ -165,6 +165,21 @@ fn a_second_run_over_the_same_documents_writes_nothing() {
     assert_eq!(place.files(), before);
 }
 
+/// Why: #14537: only the mail import may show an entry again.
+#[test]
+fn a_hidden_document_stays_as_it_is() {
+    let place = Place::new();
+    place.run(&docs(), 1).unwrap();
+    let id = id_of("boat-plan", "file-000001");
+    let marked = "---\nsource_status: deleted\n";
+    let text = place.text(&id).replacen("---\n", marked, 1);
+    std::fs::write(place.path(&id), &text).unwrap();
+    let (did, _) = place.run(&later(), 2).unwrap();
+    assert_eq!(did[0], State::Left(BY_HAND));
+    assert_eq!(place.text(&id), text);
+    assert_eq!(place.entries().len(), 4);
+}
+
 #[test]
 fn a_dry_run_of_documents_writes_nothing() {
     let place = Place::new();

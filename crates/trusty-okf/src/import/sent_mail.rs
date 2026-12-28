@@ -24,8 +24,10 @@
 //!   mark `name_status: unknown`, by the rules of [`names`]. #14461
 //! - A recipient who is no person by the rule of [`skip`] gets no entry and
 //!   no link; an entry they already have stays as it is. #14521
+//! - A hidden mail stays hidden and counts for nobody; a hidden person can
+//!   come back, by the rule in `sent_mail/hidden.rs`. #14537
 //!
-//! [`Counts`] hold numbers only.
+//! [`Counts`] hold numbers, and the IDs of the people who came back.
 //! Test: `sent_mail_tests.rs` beside this file.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -55,6 +57,7 @@ use crate::format::write::WriteMode;
 use crate::state::revisions;
 
 pub(super) mod entry;
+mod hidden;
 pub mod names;
 pub mod skip;
 mod takeover;
@@ -107,6 +110,9 @@ pub struct Counts {
     pub people: Tally,
     /// The links from a mail to a person, over the mails not left alone.
     pub relations: usize,
+    /// Among the changed people: the entry IDs of those who were hidden and
+    /// are not any more. An ID holds a name: for the owner's report, no log.
+    pub shown: BTreeSet<String>,
 }
 
 /// What the write of one entry did.
@@ -137,7 +143,12 @@ pub struct SentMailImport {
     people: HashMap<String, String>,
     /// Address hash to concept ID, for a person whose file names no address.
     by_hash: HashMap<String, String>,
-    /// Mail ID to its day and the people it links to.
+    /// The mail IDs that only a hidden entry holds.
+    hidden_mails: HashSet<String>,
+    /// Concept ID of each hidden person, and why a new mail does not bring
+    /// them back; `None` when it does.
+    hidden_people: HashMap<String, Option<&'static str>>,
+    /// Mail ID to its day and the people it links to; no hidden mails.
     links: BTreeMap<String, (String, BTreeSet<String>)>,
     /// Per concept ID: the bytes with which an earlier import's file was
     /// taken over.
@@ -200,6 +211,8 @@ impl SentMailImport {
             mails: HashMap::new(),
             people: HashMap::new(),
             by_hash: HashMap::new(),
+            hidden_mails: HashSet::new(),
+            hidden_people: HashMap::new(),
             links: BTreeMap::new(),
             adopted,
             settled: HashSet::new(),
@@ -209,15 +222,17 @@ impl SentMailImport {
             seen: BTreeMap::new(),
             skipped: BTreeMap::new(),
         };
-        run.index(&tree);
+        let named = run.index(&tree);
         run.adopt(takeover)?;
         run.register()?;
         run.settle()?;
+        run.recount(&named, &tree)?;
         Ok(run)
     }
 
-    /// Learn the mails, people and links the tree holds.
-    fn index(&mut self, tree: &Tree) {
+    /// Learn the mails, people and links the tree holds; returns whom the
+    /// hidden mails name.
+    fn index(&mut self, tree: &Tree) -> BTreeSet<String> {
         // An unreadable file still holds its ID, so nothing is put over it.
         for id in &tree.unread {
             self.index_id(id, None);
@@ -248,6 +263,7 @@ impl SentMailImport {
         for (address, id) in quoted {
             self.people.entry(address).or_insert(id);
         }
+        self.index_hidden(tree)
     }
 
     fn index_id(&mut self, id: &str, item: Option<&str>) {
@@ -280,8 +296,13 @@ impl SentMailImport {
     /// # Errors
     /// A read failure in the bundle.
     /// Test: `an_unchanged_second_run_writes_nothing`,
-    /// `an_entry_changed_or_removed_by_hand_is_left_alone`.
+    /// `an_entry_changed_or_removed_by_hand_is_left_alone`,
+    /// `a_hidden_mail_stays_hidden_and_names_nobody`.
     pub fn wants(&mut self, id: &str) -> Result<bool, OkfError> {
+        if self.hidden_mails.contains(id) {
+            self.leave_out(hidden::MAIL);
+            return Ok(false);
+        }
         let current = self.ledger.is_current(id, id) || self.settled.contains(id);
         let known = match self.mails.get(id) {
             Some(cid) => self.bytes(&ConceptId::parse(cid)?)?.map(|b| (cid, b)),
@@ -334,7 +355,9 @@ impl SentMailImport {
             self.people.insert(address.to_string(), id);
         }
         for (m, to) in mails.iter().zip(&people) {
-            let to = to.iter().filter_map(|(_, a)| self.people.get(a)).cloned();
+            let to = to.iter().filter_map(|(_, a)| self.people.get(a));
+            // #14537: a link to somebody who stays hidden would lead nowhere.
+            let to = to.filter(|id| self.stays_hidden(id).is_none()).cloned();
             let entry = (day_of(&stamp(m.at)), to.collect());
             // A mail that is in the tree stays, so its own links count.
             self.links.entry(m.id.clone()).or_insert(entry);
@@ -437,7 +460,11 @@ impl SentMailImport {
 
     /// Create or update one person; the ledger line unless they are left.
     ///
-    /// Test: `july_entries_are_taken_over_in_place`.
+    /// What: #14537: one write takes the hidden mark off and sets the count,
+    /// so a failure leaves the old file or the new one.
+    /// Test: `july_entries_are_taken_over_in_place`,
+    /// `a_hidden_person_comes_back_with_a_new_mail_under_one_id`,
+    /// `a_stop_while_a_person_comes_back_leaves_no_dead_link`.
     fn write_person(
         &mut self,
         address: &str,
@@ -449,7 +476,8 @@ impl SentMailImport {
         };
         let item = person_item(address);
         let cid = ConceptId::parse(&id)?;
-        let old = match self.load(&cid, &item)? {
+        let (found, back) = self.find(&cid, &item)?;
+        let old = match found {
             Ok(old) => old,
             Err(why) => {
                 self.seen.insert(id, Change::Left(why));
@@ -458,16 +486,31 @@ impl SentMailImport {
         };
         let none = Sent::default();
         let s = sent.get(&id).unwrap_or(&none);
+        // #14537: a mail in the tree keeps its links, so it can name somebody
+        // today whom no entry links to: no count of 0, no empty day.
+        if s.count == 0 {
+            let left = Change::Left(hidden::NO_MAIL);
+            self.seen.entry(id).or_insert(left);
+            return Ok(None);
+        }
         let mut next = entry::start(old.as_ref(), &cid, "Person");
         if old.is_none() {
             self.provenance(&mut next, &item);
         }
         next.set("source_timestamp", text(&s.last));
         entry::person(&mut next, address, who, s);
+        if back {
+            hidden::show(&mut next);
+        }
         let change = self.save(&cid, next, old.as_ref())?;
-        // A person met in an earlier slice stays what they were then.
+        if back {
+            self.hidden_people.remove(&id);
+            self.counts.shown.insert(id.clone());
+        }
+        // A person met in an earlier slice stays what they were then; one
+        // the recount left is written after all. #14537
         let first = self.seen.entry(id.clone()).or_insert(change);
-        if *first == Change::Same {
+        if matches!(*first, Change::Same | Change::Left(_)) {
             *first = change;
         }
         Ok(Some(self.record(item, PERSON, id, None)))

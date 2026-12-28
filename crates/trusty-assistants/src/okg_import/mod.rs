@@ -176,7 +176,10 @@ impl SentMailSource for SentMailReader {
     }
 }
 
-/// What one run did, as `ta` prints it: counts only.
+/// What one run did, as `ta` prints it to the owner: counts, and the entry id
+/// of each hidden person a new mail brought back. An id holds a name, so no
+/// log may take this text. #14537
+/// Test: `tests::a_hidden_mail_is_not_read_and_a_person_who_comes_back_is_reported`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Report {
     pub dry_run: bool,
@@ -205,10 +208,20 @@ impl fmt::Display for Report {
             mails,
             people,
             relations,
+            shown,
         } = &self.counts;
         writeln!(f, "mails: listed={} {}", self.listed, line(mails))?;
         writeln!(f, "people: {}", line(people))?;
         write!(f, "relations: {relations}")?;
+        // #14537: nobody comes back without a word. The ids hold names.
+        let what = if self.dry_run {
+            "would come back"
+        } else {
+            "came back"
+        };
+        for id in shown {
+            write!(f, "\n{what}: {id}")?;
+        }
         for (what, tally) in [("mails", mails), ("people", people)] {
             for (reason, n) in &tally.left {
                 write!(f, "\nleft out: {n} {what}, {reason}")?;
