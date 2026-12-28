@@ -8,7 +8,8 @@
 //! runs the same case through `secondary::cli::run` and must match. A
 //! Python traceback is compared by its last line, which is all the port
 //! prints. The owner's name is the golden's `owner` (the generator scrubbed
-//! the scripts' hard-coded name to it).
+//! the scripts' hard-coded name to it). [`DEPARTURES`] lists the case whose
+//! stdout the port changes on purpose.
 
 mod golden_source;
 
@@ -85,13 +86,22 @@ fn snapshot(w: &Path, dir: &Path, out: &mut BTreeMap<String, String>) {
 // Exit code, stdout and the changed set stay exact.
 const PREFIX_ONLY: &[(&str, &str)] = &[("prompt-current-dir", "secondary-guard prompt: ")];
 
+/// `(case, stdout)` the port answers on purpose; stderr, exit code and files
+/// stay exact. #13879: `begin` prints the prompt to submit; the script printed
+/// nothing.
+const DEPARTURES: [(&str, &str); 1] = [(
+    "begin-ok",
+    "[SECONDARY USER zz-test via gchat req r9] Hi \u{e9} there\n",
+)];
+
 fn last_line(s: &str) -> &str {
     s.trim_end_matches('\n').rsplit('\n').next().unwrap_or("")
 }
 
 /// Why: the port must keep the Python guard's answers on every recorded case.
 /// What: replays each golden case and compares stdout, stderr, the exit code
-/// and the changed files; a `PREFIX_ONLY` case compares stderr by its prefix.
+/// and the changed files; a `PREFIX_ONLY` case compares stderr by its prefix,
+/// a `DEPARTURES` case takes its stdout from there.
 /// Test: this test.
 #[test]
 fn secondary_cli_matches_python_goldens() {
@@ -99,6 +109,7 @@ fn secondary_cli_matches_python_goldens() {
     let owner = g["owner"].as_str().unwrap().to_owned();
     let mut failures = Vec::new();
     let mut seen_prefix_only = Vec::new();
+    let mut departures = Vec::new();
     for case in g["cases"].as_array().unwrap() {
         let name = case["name"].as_str().unwrap();
         let tmp = tempfile::tempdir().unwrap();
@@ -144,10 +155,14 @@ fn secondary_cli_matches_python_goldens() {
             .into_bytes();
         let mut stdin = || Ok(input.clone());
         let out = run(&argv, &mut stdin, &opts);
-        let (want_out, want_err) = (
+        let (mut want_out, want_err) = (
             case["stdout"].as_str().unwrap(),
             case["stderr"].as_str().unwrap(),
         );
+        if let Some(d) = DEPARTURES.iter().find(|d| d.0 == name) {
+            departures.push(*d);
+            want_out = d.1;
+        }
         let got_out = out.stdout.replace(&ws, "<W>");
         let got_err = out.stderr.replace(&ws, "<W>");
         let prefix_only = PREFIX_ONLY
@@ -198,6 +213,7 @@ fn secondary_cli_matches_python_goldens() {
     }
     let expected: Vec<String> = PREFIX_ONLY.iter().map(|(n, _)| (*n).to_owned()).collect();
     assert_eq!(seen_prefix_only, expected, "a prefix-only case is missing");
+    assert_eq!(departures, DEPARTURES, "every departure case ran");
     assert!(
         failures.is_empty(),
         "{} case(s) differ:\n{}",
