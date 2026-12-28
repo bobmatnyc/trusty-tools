@@ -605,8 +605,16 @@ converter's own report, so the count is the parser's:
 - The HTML body of an EML file is read by another parser without this limit
   and is not refused.
 - An EPUB attached to an EML file is checked in Markdown output; plain output
-  does not use the converter for it. A chapter with more than 1,024 open
-  elements is kept as plain text by Xberg and not refused.
+  does not use the converter for it. Xberg keeps a chapter with more than
+  1,024 open elements as plain text, and it is not refused, unless an XML
+  error comes before that depth: then the converter gets it, and it is.
+- Known limit: a page is refused in plain output although nothing would be
+  missing when its only text at level 1,024 is in a table cell, as in 341
+  nested tables around a `<b>`. The converter reads tables twice, and its
+  report does not say that only the walk for Markdown was cut.
+- Known limit: a PST file attached to an EML file still loses text without an
+  error when a message in it has only an HTML body, nested past the limit.
+  The converter's report does not differ from the one for an EML body.
 - PDF text that contains HTML tags goes through the converter and is checked.
 - An EML or PDF file is refused for deep HTML in any file inside it, also in
   one whose text the output does not have.

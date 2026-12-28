@@ -13,10 +13,12 @@
 //! that it writes out as markup only in part; they also name the element, in
 //! a `tag` field, and do not count.
 //!
-//! One conversion's text never reaches the output: the plain text of a
-//! mail's HTML body, which Xberg then reads with another parser that has no
-//! such limit. It is the only plain conversion outside an `extract_html`
-//! span, which Xberg opens for each HTML page or attachment. So an event
+//! Xberg opens an `extract_html` span for each HTML page or attachment. The
+//! only plain conversion outside one is of a mail's HTML body. For an EML or
+//! MSG file its text is not used: Xberg reads the body again with another
+//! parser that has no such limit. For a PST file attached to an EML file it
+//! is used, when a message has only an HTML body, and the converter's report
+//! is the same, so there a deep body is still cut without an error. An event
 //! counts inside such a span, and in every conversion that is not known to
 //! be plain: Markdown pages, EPUB chapters and PDF text that holds tags. The
 //! converter's own span carries the output format.

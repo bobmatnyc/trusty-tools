@@ -89,23 +89,31 @@ fn the_deepest_page_converts_and_the_next_level_is_refused() {
     }
 }
 
-/// A table, its row and its cell are three levels, so the text in the 341st
-/// table is at level 1,023 and in the 342nd at 1,026. There the converter
-/// loses the `b` and `p` elements; bare text in that cell still came out,
-/// from a second copy that it makes for the table around it.
+/// The converter reads a table twice: once for the Markdown text and once
+/// for the grid that plain output is made of. A cell's content is three
+/// levels below its table in the first walk and two in the second, and both
+/// walks set the same report. In the 341st table bare text is at level 1,023
+/// of the first walk, and text in a `b` or `p` at 1,024, where it is cut. The
+/// grid still has it, so plain output would be complete, but the report does
+/// not say so and the page is refused: a known limit. At 342 tables the grid
+/// is cut too.
 ///
-/// Plain only, where the deepest table was measured: what Markdown makes of
-/// 341 nested tables is not this test's subject.
+/// The grid of each table holds the text of all tables inside it, so `n`
+/// tables give the innermost text `n` times. Plain only, where this was
+/// measured.
 #[test]
 fn nested_tables_are_refused_past_their_own_depth() {
     let c = converter(OutputKind::Plain);
-    let page = |n| {
-        nested("<table><tr><td>", "</td></tr></table>", n)
-            .replace("DEEP", "<b>BOLD</b><p>PARA</p>DEEP")
-    };
-    let text = convert(&c, "html", &page(341)).unwrap();
-    assert!(text.contains("**BOLD** PARA DEEP"), "{:.90?}", text);
-    assert_refused(convert(&c, "html", &page(342)), "342 tables");
+    let bare = |n| nested("<table><tr><td>", "</td></tr></table>", n);
+    let marked = |n| bare(n).replace("DEEP", "<b>BOLD</b><p>PARA</p>DEEP");
+    let text = convert(&c, "html", &bare(341)).unwrap();
+    assert!(text.starts_with("TOP"), "{:.60?}", text);
+    assert_eq!(text.matches("DEEP").count(), 341);
+    let text = convert(&c, "html", &marked(340)).unwrap();
+    assert!(text.starts_with("TOP"), "{:.60?}", text);
+    assert_eq!(text.matches("**BOLD** PARA DEEP").count(), 340);
+    assert_refused(convert(&c, "html", &marked(341)), "341 marked tables");
+    assert_refused(convert(&c, "html", &bare(342)), "342 tables");
 }
 
 /// 342 tables are far from 1,024 of anything the author counts, so the
