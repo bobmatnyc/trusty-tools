@@ -71,8 +71,8 @@ These parts are being built and tested. Some may reach the internal preview firs
 - **Corrections.** If you correct yourself, the correction replaces an answer that has not started yet.
 - **Transcripts with speaker labels.** The text shows which speaker said what. This needs iOS 26 or later. It has not been tested for quality with real voices.
 - **"Hey Trusty".** You say these words to start. This is off by default and works only while the app is open. It has not been tested in real rooms.
-- **History.** A list of your past dictations.
-- **Sound display.** A new display of the sound while you speak.
+- **History.** On the Mac, a list of your recent dictations. It is kept in memory only and is gone when you quit the app.
+- **Sound display.** On the Mac, a new display of the sound while you speak.
 
 ## Planned
 
