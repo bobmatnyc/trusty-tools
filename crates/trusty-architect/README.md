@@ -208,6 +208,19 @@ starts with `[SECONDARY USER `:
   starts in `hooks/machine_sent.rs`. A voice relay (`[... via Codex]`) and a
   dashboard chat post are the owner's. A prompt sent while the staged record is
   malformed does not end them either.
+- An unmarked prompt that meets an unusable record may be a secondary user's.
+  Live limits stay; with none, every tool is denied for that prompt, and stderr
+  says why. The record is removed, so the next owner prompt works normally. Only
+  a directory that is not empty stays, and must be removed by hand in a terminal.
+- The hook waits at most 1 s for the lock that `begin` and `cancel` take, and
+  Claude Code stops it after 5 s. If the lock stays held, the staged request's
+  prompt is blocked with every tool denied. An owner prompt never waits when
+  nothing is staged or a good request is; over an unusable record it runs with
+  the live limits, or with every tool denied.
+
+In a PM session the write tools cannot change `registry.json`, `current.json` or
+`pending.json` in the users directory. **This does not cover `Bash`:** a shell
+command can still write or remove these files.
 
 The limits need the hook to run: a hook process that dies before its first write
 leaves the turn as the turn before it was.

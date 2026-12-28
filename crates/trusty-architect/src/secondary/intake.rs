@@ -20,16 +20,20 @@
 //! [`sender::staged_for`] keeps the request from a later turn. The script let
 //! any prompt end the live request; here only the owner's does. The script left
 //! a `pending.json` that is JSON but no object in place with a `TypeError`;
-//! here it goes, as any malformed one. `begin` refuses a user or channel that
-//! is no plain name.
+//! here it goes, as any malformed one. A prompt that meets an unusable record
+//! with no limits live gets no tools; the script let it run. `begin` refuses a
+//! user or channel that is no plain name.
 //! Test: the `begin-*` and `prompt-*` goldens; `begin_leaves_no_pending_when_unwritable`;
 //! `tests/secondary_staged_match.rs`, `tests/secondary_marked_limits.rs`,
 //! `tests/secondary_match_cancel.rs`.
 
 use std::path::Path;
+use std::time::Duration;
 
 use super::audit::{redact_head, sorted};
-use super::fsio::{append_row, exists, os, replace_text, unlink, with_dir_lock};
+use super::fsio::{
+    append_row, exists, os, replace_text, unlink, with_dir_lock, with_dir_lock_within,
+};
 use super::pyerr::PyErr;
 use super::registry::load_registry;
 use super::sender;
@@ -40,6 +44,9 @@ use crate::pyjson_load::PyValue;
 use crate::pyval::{dumps, get, py_str, type_name};
 
 const CONTEXT_MINUTES: i64 = 15;
+/// How long the prompt hook waits for the directory lock: Claude Code stops
+/// the hook after 5 s (`hooks/settings_cut_tests.rs` has the live entry).
+const LOCK_WAIT: Duration = Duration::from_secs(1);
 const QUOTE_CHARS: usize = 800;
 const THREAD_CHARS: usize = 2000;
 /// `current.json` for a marked prompt with no request (#13886): it names no
@@ -168,22 +175,13 @@ fn staged(p: &PyValue) -> Option<[PyValue; 5]> {
     ])
 }
 
-/// What a prompt did with the staged record.
-enum Claim {
-    /// Took the request: its id, user, channel and text. Its limits are written.
-    Taken([PyValue; 4]),
-    /// Marked, but not for the request: every tool is denied.
-    Unmatched,
-    /// Not for this prompt; a request stays staged.
-    NotStaged,
-    /// The record was unusable and is removed; the sender is not known.
-    Unusable,
-}
-
-/// Why: #13886: `cancel` can remove the record at any time; between the match
-/// and the promotion that would leave a marked turn without limits.
-/// What: matches `prompt` with one read of the record and writes the limits
-/// before the record goes. The caller holds the directory lock.
+/// Why: #13886: `cancel` can remove the record at any time, so the match, the
+/// promotion and the removal are one step.
+/// What: matches `prompt` with one read of the record. For the request it
+/// writes its user's limits, removes the record and answers the id, user,
+/// channel and text. `None` when `prompt` takes nothing; a record that says
+/// nothing certain is then removed, another prompt's stays. The caller holds
+/// the directory lock and has written the limits of a prompt that takes nothing.
 /// Test: `a_request_cancelled_while_its_prompt_arrives_gives_no_tools`,
 /// `an_owner_prompt_clears_every_unusable_record`,
 /// `a_staged_user_that_is_a_path_writes_nothing_outside`.
@@ -191,27 +189,22 @@ enum Claim {
 /// # Errors
 /// `GuardError` for a name that is no [`sender::is_handle`], with every tool
 /// denied; the `OSError` of a write or an unlink.
-fn claim(d: &Path, prompt: Option<&str>, now: Stamp) -> Result<Claim, PyErr> {
+fn claim(d: &Path, prompt: Option<&str>, now: Stamp) -> Result<Option<[PyValue; 4]>, PyErr> {
     let (pending, current) = (d.join("pending.json"), d.join("current.json"));
     let record = sender::record_in(&pending);
     let takes = record
         .as_ref()
         .and_then(|r| sender::takes_record(r, prompt));
-    if takes != Some(true) && prompt.is_some_and(sender::marked) {
-        // #13886: no request to take: every tool is denied.
-        replace_text(&current, NO_REQUEST)?;
-        if takes.is_none() {
-            unlink(&pending, true)?;
-        }
-        return Ok(Claim::Unmatched);
-    }
     // #13879: a request for another prompt stays staged.
     if takes == Some(false) {
-        return Ok(Claim::NotStaged);
+        return Ok(None);
     }
-    let Some([rid, user, channel, space, text]) = record.as_ref().and_then(staged) else {
+    // A marked prompt takes only a request that is certainly its own.
+    let own = takes == Some(true) || !prompt.is_some_and(sender::marked);
+    let fields = record.as_ref().filter(|_| own).and_then(staged);
+    let Some([rid, user, channel, space, text]) = fields else {
         unlink(&pending, true)?;
-        return Ok(Claim::Unusable);
+        return Ok(None);
     };
     // #13886: the user names a directory, so a record from before `begin`'s
     // rule gets no grants. A name that is no string keeps the script's error.
@@ -232,50 +225,80 @@ fn claim(d: &Path, prompt: Option<&str>, now: Stamp) -> Result<Claim, PyErr> {
             s(&now.plus_minutes(CONTEXT_MINUTES).iso()),
         ),
     ]);
-    // #13886: the limits first, then the request is used up.
+    // #13886: its limits first, then the request is used up.
     replace_text(&current, &dumps(&ctx, None, true))?;
     unlink(&pending, false)?;
-    Ok(Claim::Taken([rid, user, channel, text]))
+    Ok(Some([rid, user, channel, text]))
 }
 
 /// `on_prompt(d, prompt, now)`: the context to inject, or `""`. `prompt` is
 /// `None` when the hook input holds none.
 ///
 /// Why: the only path by which a secondary message reaches the model (module doc).
-/// What: as the module doc says, step for step. The limits are the first write
-/// for a prompt that is marked or takes a request, so a crash or an error
-/// after it leaves them in place (#13886).
+/// What: as the module doc says, step for step.
+/// - A marked prompt: the limits that deny every tool are the first write,
+///   before any wait; only a promotion replaces them.
+/// - An unmarked prompt that is certainly not the staged one, or with nothing
+///   staged, takes no lock; the owner's ends the live limits.
+/// - Any other prompt is the request's raw text, or its sender is not certain.
+///   Live limits stay for the second kind, unless its record is promoted;
+///   otherwise every tool is denied before the wait.
+///
+/// The wait for the lock ends after [`LOCK_WAIT`] with an error, and the limits
+/// stay as they then are (#13886).
+///
 /// Test: the `prompt-*` goldens,
 /// `a_marked_prompt_with_no_request_denies_every_tool`,
 /// `only_an_owner_prompt_clears_the_limits`,
-/// `a_malformed_record_keeps_the_limits_of_a_marked_prompt`.
+/// `a_malformed_record_keeps_the_limits_of_a_marked_prompt`,
+/// `a_held_lock_never_gives_a_prompt_more_tools`,
+/// `an_unmarked_prompt_over_an_unusable_record_gets_no_tools`.
 ///
 /// # Errors
 /// Whatever the script lets escape: a failed unlink, write or append, or a
-/// `TypeError` on a malformed staged message; also a failed lock. The limits
-/// may then be missing, so the caller blocks a guarded prompt.
+/// `TypeError` on a malformed staged message; also a lock that fails or stays
+/// held, and a `GuardError` when a prompt was denied every tool because its
+/// sender is not certain. The caller blocks a guarded prompt, and one whose
+/// limits are missing.
 pub(crate) fn on_prompt(d: &Path, prompt: Option<&str>, now: Stamp) -> Result<String, PyErr> {
-    let current = d.join("current.json");
-    let claimed = if exists(&d.join("pending.json")) {
-        with_dir_lock(d, || claim(d, prompt, now))?
-    } else if prompt.is_some_and(sender::marked) {
+    let (pending, current) = (d.join("pending.json"), d.join("current.json"));
+    let marked = prompt.is_some_and(sender::marked);
+    if marked {
+        // #13886: before any wait; a hook stopped later leaves these.
         replace_text(&current, NO_REQUEST)?;
-        Claim::Unmatched
+    }
+    // `begin` renames a whole file into place, so this read needs no lock.
+    let takes = if exists(&pending) {
+        sender::takes(&pending, prompt)
     } else {
-        Claim::NotStaged
+        Some(false)
     };
-    let [rid, user, channel, text] = match claimed {
-        Claim::Taken(fields) => fields,
-        Claim::Unmatched => return Ok(sender::UNMATCHED_LINE.to_owned()),
-        // #13886: the sender is unknown, so the limits stay.
-        Claim::Unusable => return Ok(String::new()),
-        Claim::NotStaged => {
-            // #13886: only the owner ends a secondary context, not a program.
-            if prompt.is_some_and(ends_limits) {
-                unlink(&current, true)?;
-            }
-            return Ok(String::new());
+    if takes == Some(false) {
+        if marked {
+            return Ok(sender::UNMATCHED_LINE.to_owned());
         }
+        // #13886: only the owner ends a secondary context, not a program.
+        if prompt.is_some_and(ends_limits) {
+            unlink(&current, true)?;
+        }
+        return Ok(String::new());
+    }
+    let denied = !marked && (takes == Some(true) || !exists(&current));
+    if denied {
+        replace_text(&current, NO_REQUEST)?;
+    }
+    let claimed = with_dir_lock_within(d, LOCK_WAIT, || claim(d, prompt, now))?;
+    let Some([rid, user, channel, text]) = claimed else {
+        if marked {
+            return Ok(sender::UNMATCHED_LINE.to_owned());
+        }
+        if denied {
+            return Err(guard_error(
+                "the staged request was unusable or has gone, so the sender of this prompt is not certain: every tool is denied for it; the next owner prompt works normally",
+            ));
+        }
+        // #13886: the sender is unknown, so the live limits stay.
+        return Ok(String::new());
     };
     let PyValue::Str(user) = user else {
         let t = type_name(&user);

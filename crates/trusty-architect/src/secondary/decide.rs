@@ -251,17 +251,24 @@ const ARCHITECT_ONLY_FILES: [(&str, &str); 3] = [
 
 /// Why: the `pm` rules of `_decide_pm` after its session check.
 /// What: SU-8 for a write tool on a file in [`ARCHITECT_ONLY_FILES`] (by
-/// its `local/users/` suffix or its path in the users directory), SU-21,
+/// its `local/users/` suffix or its path in the users directory; the path is
+/// `file_path`, or NotebookEdit's `notebook_path`), SU-21,
 /// then SU-3 and the registry's SU-20; else inactive.
 /// Test: the `pm-*` goldens,
 /// `a_pm_session_cannot_forge_a_live_request`,
 /// `a_pm_session_cannot_write_the_staged_request` (tests/hooks_guard.rs).
 fn pm_rules(tool: &str, inp: &PyValue, g: &Guard<'_>) -> Result<Decision, PyErr> {
     if WRITE_TOOLS.contains(&tool) {
-        let fp = get(inp, "file_path").map_or_else(String::new, py_str);
+        // #13886: NotebookEdit names its file `notebook_path`.
+        let paths: Vec<String> = ["file_path", "notebook_path"]
+            .into_iter()
+            .filter_map(|k| get(inp, k))
+            .map(py_str)
+            .collect();
         for (file, label) in ARCHITECT_ONLY_FILES {
             let exact = g.dir.join(file).to_string_lossy().into_owned();
-            if fp.ends_with(&format!("local/users/{file}")) || fp == exact {
+            let suffix = format!("local/users/{file}");
+            if paths.iter().any(|p| p.ends_with(&suffix) || *p == exact) {
                 let why = format!(
                     "{label} writes are {}-only; only tm-architect may edit it",
                     g.owner
