@@ -16,6 +16,11 @@ const PAGES = {
   "/child":`<p>Parent</p><iframe name="inner" src="/blank"></iframe>` + form("inner", "/inner-done", 'target="inner"'),
   "/load":`<p>Load</p><script>fetch("/data")</script>`,
   "/unsaved":`<p>Unsaved</p><script>addEventListener("beforeunload", e => { e.preventDefault(); e.returnValue = "x"; });</script>`,
+  "/again":`<p>Again</p><script>if (!sessionStorage.n || performance.getEntriesByType("navigation")[0].type === "reload") {
+    sessionStorage.n = 1; location.replace(location.href); }</script>`,
+  // Sends its form only when it is reloaded, so the page to capture is this one.
+  "/relay-armed":form("relay", "/relayed") + `<script>
+    if (performance.getEntriesByType("navigation")[0].type === "reload") document.getElementById("relay").submit();</script>`,
   "/sw/":`<p>Worker</p>` + form("send", "/sw/done") + `<script>
     navigator.serviceWorker.register("/sw/sw.js").then(() => navigator.serviceWorker.ready)
       .then(() => { document.title = "ready"; });</script>`,
@@ -30,6 +35,7 @@ function site() {
     req.resume();
     const send = (status, type, body, more = {}) => { res.writeHead(status, {"Content-Type":type, ...more}); res.end(body); };
     if (pathname === "/see-other") return send(303, "text/plain", "", {Location:"/after"});
+    if (pathname === "/moved") return send(302, "text/plain", "", {Location:"/after"});
     if (pathname === "/keep-method") return send(307, "text/plain", "", {Location:"/done"});
     if (pathname === "/data") return send(200, "application/json", `{"rows":[1]}`);
     if (pathname === "/sw/sw.js") {
@@ -224,5 +230,65 @@ test("a capture with reload=true closes the page's leave dialog and keeps the pa
     t.diagnostic(JSON.stringify(seen));
     refused(seen, "unsaved_input");
     assert.equal(requests.slice(from).filter(r => r === "GET /unsaved").length, 0, "the page was loaded again");
+  }, {serve});
+});
+
+// The command is sent, then this extension detaches the tab in the same step, before Chrome can show the request.
+test("a detach of our own right after the reload never sends a submitted form again", {timeout:120000}, t => {
+  const {serve, posts} = site();
+  return withChromium(t, null, async ({run, url}) => {
+    const {tab} = await run(OPEN, url);
+    await run(SUBMIT, {tab, id:"direct", path:"/done"});
+    await run(`async tab => {
+      const send = chrome.debugger.sendCommand;
+      globalThis.__left = 0;
+      chrome.debugger.sendCommand = function (target, method, ...rest) {
+        const reply = send.call(this, target, method, ...rest);
+        if (method === "Page.reload") { __left += 1; void chrome.debugger.detach({tabId:tab}).catch(() => {}); }
+        return reply;
+      };
+    }`, tab);
+    const seen = await run(CAPTURE, {tab});
+    t.diagnostic(JSON.stringify(seen));
+    assert.equal(await run("async () => __left"), 1, "the tab was not detached during the reload");
+    assert.deepEqual(posts(), ["POST /done"], "the reload sent the form again");
+    assert.equal(seen.reply.reason, "debugger_lost", JSON.stringify(seen.reply));
+    assert.equal(seen.same, true, "the page changed");
+    settled(seen);
+  }, {serve});
+});
+
+test("a capture with reload=true loads a page that changed its own address or sends a form as it loads", {timeout:120000}, t => {
+  const {serve, seen:requests, posts} = site();
+  return withChromium(t, null, async ({run, url}) => {
+    // A form result that gave itself another address reloads that address with a GET.
+    const {tab} = await run(OPEN, url);
+    await run(SUBMIT, {tab, id:"direct", path:"/done"});
+    await run(`async tab => { await chrome.scripting.executeScript({target:{tabId:tab},
+      func:() => { history.pushState(null, "", "/pushed"); }}); await new Promise(done => setTimeout(done, 500)); }`, tab);
+    const pushed = await run(CAPTURE, {tab});
+    t.diagnostic(JSON.stringify(pushed));
+    assert.equal(pushed.reply.ok, true, JSON.stringify(pushed.reply));
+    assert.deepEqual(pushed.entries[0], ["GET", "/pushed", "Document", 200], JSON.stringify(pushed.entries));
+    assert.deepEqual(posts(), ["POST /done"]);
+    settled(pushed);
+    // A GET redirect, and a page that goes to its own address once.
+    for (const path of ["/moved", "/again"]) {
+      const opened = await run(OPEN, url + path.slice(1));
+      const got = await run(CAPTURE, {tab:opened.tab});
+      t.diagnostic(JSON.stringify(got));
+      assert.equal(got.reply.ok, true, JSON.stringify(got.reply));
+      assert.deepEqual(got.entries[0].slice(0, 3), ["GET", path === "/moved" ? "/after" : path, "Document"]);
+      settled(got);
+    }
+    // A page that sends a form by itself while it loads, as a sign-in relay does, still does so.
+    const relay = await run(OPEN, url + "relay"), from = requests.length;
+    await run(`async ({tab, url}) => { await chrome.tabs.update(tab, {url:url + "relay-armed"});
+      await new Promise(done => setTimeout(done, 1500)); }`, {tab:relay.tab, url});
+    const sent = await run(CAPTURE, {tab:relay.tab});
+    t.diagnostic(JSON.stringify([sent, requests.slice(from)]));
+    assert.equal(sent.reply.ok, true, JSON.stringify(sent.reply));
+    assert.equal(requests.slice(from).filter(r => r === "POST /relayed").length, 1, "the page's own form was held back");
+    settled(sent);
   }, {serve});
 });

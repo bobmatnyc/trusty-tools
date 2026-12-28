@@ -87,14 +87,17 @@ globalThis.TrustyEmulation = (() => {
     } finally { clearTimeout(timer); }
     if (!held.get(tabId)?.headers) throw busyNow(); // Chrome detached meanwhile.
   }
-  // Ends the headers' use. A running act or capture may share the attachment, so the detach waits for its turn;
-  //   a use that begins meanwhile keeps it.
+  // Ends the headers' use. A running act or capture may share the attachment, so the detach waits for its turn, and
+  //   so does the bypass: a capture's reload needs it until Chrome showed its request (#14546). A use that begins
+  //   meanwhile keeps both.
+  // Test: tests/js/netcapture.test.mjs `header rules that end during a reload leave the bypass on until it is judged`.
   async function releaseHeaders(tabId) {
     const entry = held.get(tabId);
     if (!entry?.headers) return;
     entry.headers = false;
-    await chrome.debugger.sendCommand({tabId}, "Network.setBypassServiceWorker", {bypass:false}).catch(() => {});
     while (turns.has(tabId)) await turns.get(tabId);
+    if (held.get(tabId) !== entry || entry.headers) return;
+    await chrome.debugger.sendCommand({tabId}, "Network.setBypassServiceWorker", {bypass:false}).catch(() => {});
     if (held.get(tabId) !== entry || entry.headers) return;
     if (entry.emulating) {
       await chrome.debugger.sendCommand({tabId}, "Network.disable", {}).catch(() => {});
