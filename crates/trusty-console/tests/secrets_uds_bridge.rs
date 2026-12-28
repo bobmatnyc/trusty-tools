@@ -8,6 +8,10 @@
 //! and a manifest read of the console's `trusty-secrets` entry.
 //! Test: this file IS the test.
 
+// #14582: own HOME and PATH, set before any test runs.
+#[path = "support/isolation.rs"]
+mod isolation;
+
 use std::path::Path;
 
 fn manifest_dir() -> &'static Path {

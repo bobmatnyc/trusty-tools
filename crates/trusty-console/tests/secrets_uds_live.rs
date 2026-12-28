@@ -17,8 +17,8 @@
 //! - `client`: this binary, making the HTTP calls a page would.
 //!
 //! The server is the `trusty-secrets` binary built beside this test binary,
-//! else the one `bin_resolve` finds; its `HOME` and machine config are under
-//! one temp root, with the `file` backend. The console reads a tm registry
+//! never an installed one; its `HOME` and machine config are under one temp
+//! root, with the `file` backend. The console reads a tm registry
 //! under the same root that lists the checkout (#9067 PR B1). Run once with the audit on (the
 //! control: records appear) and once with `secrets.audit: false` (none
 //! appear). Values are never printed. It runs only on a build without a
@@ -29,6 +29,10 @@
 //! Test: itself (`#[ignore]`; `--include-ignored`).
 
 #![cfg(unix)]
+
+// #14582: own HOME and PATH, set before any test runs.
+#[path = "support/isolation.rs"]
+mod isolation;
 
 use std::io::{Read as _, Write as _};
 use std::net::{SocketAddr, TcpStream};
@@ -60,13 +64,13 @@ const UNLISTED_KEY: &str = "UNLISTED_KEY";
 const VALUE: &str = "live-9066-value-Hx7Pq2";
 const CSRF: &str = "x-trusty-secrets-csrf";
 
-/// The real server binary: a workspace build beside this test, else installed.
+/// The real server binary: a workspace build beside this test.
+// #14582: an installed `trusty-secrets` is never started.
 fn server_binary() -> PathBuf {
     let sibling = Path::new(env!("CARGO_BIN_EXE_trusty-console")).with_file_name("trusty-secrets");
     let found = sibling
         .to_str()
-        .and_then(trusty_common::bin_resolve::resolve_binary)
-        .or_else(|| trusty_common::bin_resolve::resolve_binary("trusty-secrets"));
+        .and_then(trusty_common::bin_resolve::resolve_binary);
     found.expect(
         "no trusty-secrets binary: build it with `cargo build -p trusty-secrets --features server`",
     )

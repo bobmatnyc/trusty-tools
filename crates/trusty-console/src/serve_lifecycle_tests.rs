@@ -17,6 +17,10 @@
 #[path = "installed_programs_tests.rs"]
 mod installed_programs_tests;
 
+// #14582: own HOME and PATH, set before any test runs.
+#[path = "../tests/support/isolation.rs"]
+mod isolation;
+
 use std::collections::HashSet;
 use std::net::SocketAddr;
 use std::sync::Arc;

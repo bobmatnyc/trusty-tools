@@ -144,6 +144,8 @@ architect-dashboard = ["dep:trusty-architect"]
 
 [dev-dependencies]
 tempfile       = { workspace = true }
+# #14582: sets the tests' own HOME and PATH before `main`.
+ctor           = { workspace = true }
 # #9076: tests build `HarnessEvent`s, whose `at` is a chrono timestamp.
 # Already in the graph through trusty-common, so this compiles nothing new.
 chrono         = { workspace = true }

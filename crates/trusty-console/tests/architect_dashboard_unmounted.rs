@@ -9,6 +9,10 @@
 //! it as the feature-off case, an `architect-dashboard` build as the
 //! no-config case.
 
+// #14582: own HOME and PATH, set before any test runs.
+#[path = "support/isolation.rs"]
+mod isolation;
+
 use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
