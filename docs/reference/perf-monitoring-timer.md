@@ -28,7 +28,7 @@
 One tick every 15 minutes (`StartInterval 900`, `RunAtLoad false`). Every routine runs in the foreground of the tick, under one lock.
 
 - **R1**, every tick: `perf_proc_mem_sample.py` reads `launchctl list`, `ps`, swap, memory pressure and `vm_stat`, and appends one row. Read-only. Limit 300 s.
-- **R2**, once a day in the 03:00-06:59 local window: `scripts/perf_sampler.sh --tool memory`, then `--tool search`. It calls only allowlisted read methods on the daemon sockets. Limit 1200 s per tool. A sampler exit 30 (host load too high) is a busy skip, retried on the next tick in the window.
+- **R2**, once a day in the 03:00-06:59 local window: `scripts/perf_sampler.sh --tool memory`, then `--tool search`. It calls only allowlisted read methods on the daemon sockets. Limit 1200 s per tool. A sampler stopped by host load, before the first sample (exit 30) or during the run (exit 31, partial data), is retried on the next tick in the window, each tool on its own and each attempt in its own directory. An exit 31 writes `warn` "stopped early ... will be retried". If the window closes without a complete run, one final status gives the attempts and the last stop reason: `warn` when partial data exists, `skipped` when there is no sample, `failed` when the last attempt left no result.
 - **R2b**, once a day in the same window after R2, behind the busy gate: `scripts/drift_test_mem_search.py --lanes search` against `testdata/drift/mem-search/baseline.json`. Read-only. Limit 900 s.
 - **R3**, 14 days after its last start, behind the busy gate: `scripts/drift_test_mem_search.py --dream`. It writes and then deletes `drift-*-test-*` palaces on the live trusty-memory daemon. Limit 3600 s. With no start stamp, R3 is due at the first idle tick.
 
