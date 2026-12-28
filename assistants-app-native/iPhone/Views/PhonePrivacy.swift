@@ -34,14 +34,26 @@ private struct PrivacyMark: View {
 
 /// Why: iOS tells an app that the device locks about ten seconds after the lock, and suspends it before that (#13125).
 /// What: asks for the time that iOS allows after a move to the background, so the notice arrives. It also lets
-/// a running reply go on for that time.
+/// a running reply go on for that time. A device lock ends it, and none starts before the return to the app.
+/// Test: `testALockedDeviceStartsNoBackgroundTask`.
 @MainActor final class BackgroundTime {
     private var id = UIBackgroundTaskIdentifier.invalid
+    private var locked = false
     /// For tests.
     var running: Bool { id != .invalid }
 
+    func deviceLocked() {
+        locked = true
+        end()
+    }
+
+    func becameActive() {
+        locked = false
+        end()
+    }
+
     func begin() {
-        guard id == .invalid else { return }
+        guard id == .invalid, !locked else { return }
         id = UIApplication.shared.beginBackgroundTask(withName: "device-lock") { [weak self] in
             MainActor.assumeIsolated { self?.end() }
         }
@@ -78,11 +90,11 @@ struct SessionGuard: ViewModifier {
             .onReceive(notice(UIApplication.protectedDataWillBecomeUnavailableNotification)) { _ in
                 cover.show()
                 gate.deviceLocked()
-                time.end()
+                time.deviceLocked()
             }
             .onReceive(notice(UIApplication.willEnterForegroundNotification)) { _ in gate.checkExpiry() }
             .onReceive(notice(UIApplication.didBecomeActiveNotification)) { _ in
-                time.end()
+                time.becameActive()
                 gate.becameActive()
                 cover.hide()
             }

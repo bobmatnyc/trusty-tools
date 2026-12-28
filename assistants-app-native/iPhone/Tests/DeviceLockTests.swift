@@ -258,6 +258,25 @@ import os
         }
     }
 
+    /// The lock notice comes first here; the cover test has the other order. After the return a move to the background
+    /// gets its task again.
+    func testALockedDeviceStartsNoBackgroundTask() async throws {
+        defer { post(Self.returnNotice) }
+        let gate = try await connectedGate()
+        let cover = PrivacyCover(), background = BackgroundTime()
+        try await mount(Color.clear.modifier(SessionGuard(gate: gate, cover: cover, time: background)))
+        post(Self.lockNotice)
+        try await wait("the lock is handled") { cover.window != nil }
+        post(UIApplication.didEnterBackgroundNotification)
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertFalse(background.running)
+        XCTAssertNotNil(gate.store)
+        post(Self.returnNotice)
+        try await wait("the return is handled") { cover.window == nil }
+        post(UIApplication.didEnterBackgroundNotification)
+        try await wait("the background task runs") { background.running }
+    }
+
     func testMicrophoneAndSpeechDoNotRestartAfterADeviceLock() async throws {
         defer { post(Self.returnNotice) }
         let store = SettingsMac.store(), key = ThreadKey(assistant: "sample", thread: "one")
