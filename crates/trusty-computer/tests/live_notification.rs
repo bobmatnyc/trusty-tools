@@ -223,7 +223,7 @@ impl Session {
     }
 
     /// The window-local capture point of the desktop point `p`.
-    fn local(&self, w: &WindowRecord, p: Point) -> Point {
+    fn window_point(&self, w: &WindowRecord, p: Point) -> Point {
         ((p.0 - w.x) * self.scale, (p.1 - w.y) * self.scale)
     }
 
@@ -283,7 +283,7 @@ fn step_f(s: &mut Session, other: &WindowRecord, other_log: &Path) -> Verdict {
 /// `d`: the drag ends on a point the banner took a moment ago.
 fn step_d(s: &mut Session, w: &WindowRecord, target: Point) -> Verdict {
     let before = s.inputs();
-    let to = s.local(w, target);
+    let to = s.window_point(w, target);
     let reply = s.drag("d1", w, to);
     let trail = s.trail("d1");
     let waits = trail.refused.iter().filter(|c| *c == NOTIFICATION).count();
@@ -334,7 +334,7 @@ fn step_d(s: &mut Session, w: &WindowRecord, target: Point) -> Verdict {
 /// `e`: the drag ends on the open panel.
 fn step_e(s: &mut Session, w: &WindowRecord, target: Point) -> Verdict {
     let before = s.inputs();
-    let to = s.local(w, target);
+    let to = s.window_point(w, target);
     let reply = s.drag("e1", w, to);
     let clean = untouched(s, "e1", &before);
     let still = notification_at(target);
