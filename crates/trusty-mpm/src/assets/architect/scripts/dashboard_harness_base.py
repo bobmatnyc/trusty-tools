@@ -43,13 +43,15 @@ TMUX_GONE = ("no server running", "No such file or directory")   # tmux's stderr
 
 class TmuxSessions(set):
     """Live tmux session names; `partial` is True when some server could not be read, so a missing name may still be live (#13273).
-    `created` maps a name to its session's creation time, 0 when tmux gave none (#14005). `servers` maps it to the servers that list it, as ask_tmux names them."""
+    `created` maps a name to its session's creation time, 0 when tmux gave none (#14005). `servers` maps it to the servers that list it, as ask_tmux names them.
+    `programs` is {server: pane_rows of its programs}, {} when they were not asked: it also holds names no session list gave (#14244)."""
     partial = False
 
     def __init__(self, names=()):
         super().__init__(names)
         self.created = {}
         self.servers = {}   # #14244: one name on two servers is two sessions
+        self.programs = {}
 
 
 def ask_tmux(args, run, asked=None):
@@ -112,7 +114,7 @@ def tmux_sessions(run=subprocess.run):
     texts = ask_tmux(["list-sessions", "-F", "#{session_created} #{session_name}"], run, asked)
     if all(t is None for t in texts):
         return None
-    created, servers = {}, {}
+    created, servers, programs = {}, {}, {}
     for server, line in ((w, line) for w, t in zip(asked, texts) for line in (t or "").splitlines()):
         at, name = re.match(r"(?:(\d{9,}) )?(.*)", line.strip()).groups()
         if name:   # one name on two servers: the newer session's time
@@ -120,11 +122,13 @@ def tmux_sessions(run=subprocess.run):
             servers.setdefault(name, set()).add(server)
     out = TmuxSessions(n for n in created if is_agent_pane(n, ""))
     if len(out) < len(created):
-        panes = ask_tmux(["list-panes", "-a", "-F", "#{session_name}\t#{pane_current_command}"], run)
+        where = []
+        panes = ask_tmux(["list-panes", "-a", "-F", "#{session_name}\t#{pane_current_command}"], run, where)
+        programs = {w: pane_rows(t) for w, t in zip(where, panes)}
         rows = [line.partition("\t") for t in panes for line in (t or "").splitlines()]
         out.update(n for n, _, cmd in rows if n in created and is_agent_pane(n, cmd))
         texts = texts + panes + [None for _, tab, _ in rows if not tab]
-    out.partial, out.created, out.servers = None in texts, created, servers
+    out.partial, out.created, out.servers, out.programs = None in texts, created, servers, programs
     return out
 
 

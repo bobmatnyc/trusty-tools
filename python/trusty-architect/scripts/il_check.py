@@ -91,10 +91,11 @@ def due(path, now):
 def live_sessions(now, run=None):
     """({name: {"young": bool, "cwds": [directory per tmux server, None where it was not read]}}, whether every tmux server and every session's directory was read), by
     dashboard_fleet's rules: every live agent session (is_agent_pane), the Architect's included and its poller's not.
-    When a server could not be read, a session that only a pane list shows counts too, and a name whose program was not read is listed
-    without a directory (#14244). A server that answers nothing shows no name: only the second value says so.
+    When an answer could not be read, a session that only a pane list shows counts too, and a name whose program was not read is listed
+    without a directory (#14244). The programs may be asked twice: an agent program in either answer makes the name an agent's, and a
+    plain shell in one answer is enough when the other was not read. A server that answers nothing shows no name: only the second value says so.
     Test: test_a_directory_answer_that_cannot_be_read_is_unknown, test_one_name_on_two_servers_with_one_unread_is_not_judged_and_not_ok,
-    test_each_session_an_answer_shows_and_that_was_not_read_is_named"""
+    test_each_session_an_answer_shows_and_that_was_not_read_is_named, test_a_session_only_the_first_program_answer_shows_is_named"""
     import dashboard_fleet
     from dashboard_harness_base import is_agent_pane
     kw = {"run": run} if run else {}
@@ -102,19 +103,24 @@ def live_sessions(now, run=None):
     fleet = dashboard_fleet.fleet_status((), (), tmux, None, now)["sessions"]
     names = {n for n, s in fleet.items() if s["alive"] and not s.get("helper")}
     whole = tmux is not None and not tmux.partial
-    shown, programs, unread, unsure = {}, {}, set(), set()
+    shown, unsure = {}, set()
     servers, placed = dashboard_fleet.server_cwds(shown=shown, **kw) if names or not whole else ([], True)
     cwds = dict(zip(shown, servers))
     on = {n: set(ws) for n, ws in tmux.servers.items()} if tmux is not None else {}   # {name: the servers an answer shows it on}
-    if not whole:
-        programs, unread = _programs(kw.get("run", subprocess.run), {w for ws in on.values() for w in ws} | set(shown))
-    for w, rows in [*shown.items(), *programs.items()]:
-        for n in rows:
-            on.setdefault(n, set()).add(w)
-    if not whole:   # #14244: a name without `tm-` is an agent's only by its program; where that was not read it may be one
+
+    def show(answers):
+        for w, rows in answers:
+            for n in rows:
+                on.setdefault(n, set()).add(w)
+    show(shown.items())
+    if not (whole and placed):   # #14244: a name without `tm-` is an agent's only by its program; where that was not read it may be one
+        first = tmux.programs if tmux is not None else {}
+        again, unread = _programs(kw.get("run", subprocess.run), {w for ws in on.values() for w in ws} | set(shown) | set(first))
+        programs = [*first.items(), *again.items()]
+        show(programs)
         others = on.keys() - names - {dashboard_fleet.POLLER}
-        names |= {n for n in others if is_agent_pane(n, "") or any(is_agent_pane(n, c) for p in programs.values() for c in p.get(n, ()))}
-        unsure = {n for n in others - names if any(w in unread and n not in programs.get(w, ()) for w in on[n])}
+        names |= {n for n in others if is_agent_pane(n, "") or any(is_agent_pane(n, c) for _, p in programs for c in p.get(n, ()))}
+        unsure = {n for n in others - names if any(w in unread and not any(n in p for v, p in programs if v == w) for w in on[n])}
     created = tmux.created if tmux is not None else {}   # a name no session list gave has no known age: a missing ledger is pending
     live = {n: {"young": now - created.get(n, now) < GRACE_S,
                 "cwds": [cwds.get(w, {}).get(n) for w in sorted(on[n])] if n in names else [None]} for n in sorted(names | unsure)}
