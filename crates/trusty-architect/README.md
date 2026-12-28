@@ -668,7 +668,7 @@ No network listener.
 
 ```text
 trusty-architect-mcp serve                      # JSON-RPC 2.0, one object per line, on stdio
-trusty-architect-mcp reply <id> <text> [--force]
+trusty-architect-mcp reply <id> <text> [--force] [--done <task id>]
 trusty-architect-mcp show <id>
 trusty-architect-mcp list [--unread] [--kind KIND] [--older-than MIN]
 trusty-architect-mcp ack <id> [<id> ...] --note NOTE
@@ -683,6 +683,21 @@ trusty-architect-mcp ack <id> [<id> ...] --note NOTE
   `inbox/codex-threads.jsonl`. Each `architect_get_reply` that delivered
   replies adds `{id, replies}` to `inbox/codex-acks.jsonl`. A failed record is
   one stderr line. The server never queues anything into a Codex thread.
+- Codex wake (#14516): `reply --done <task id>` stores the reply, then runs
+  `codex queue` once (20 s bound; `CODEX_PUSH_CMD` replaces the default
+  `/opt/homebrew/bin/codex`) with a fixed line that carries ids only, into the
+  thread recorded for the message. It needs `inbox/codex-push.on` and a
+  recorded thread; otherwise the `codex wake:` output line says why nothing
+  was sent. The claim is saved in `inbox/codex-outbox.json`, under
+  `inbox/codex-push.lock`, before the command runs. One task wakes one thread
+  once, whatever message id or process asks and however late. Only a command
+  that could not be started allows one more attempt; a non-zero exit, a timeout
+  or a crash after the claim allows none, so a wake can be lost but not
+  doubled. If a crash came before the claim, the same command again sends it. A
+  malformed outbox refuses the wake. The exit code reports the reply, not the
+  wake.
+- Task ids are `zz-T0x@0101` or `T93`, matched exactly. A ledger id without its
+  stamp is refused before anything is written, because ledger ids are reused.
 - The checkout is `ARCHITECT_PROJECT_DIR`, else the nearest `ARCHITECT.md` at
   or above the working directory; the inbox is `ARCHITECT_INBOX_DIR`, else
   `SUPERVISOR_INBOX_DIR`, else `<checkout>/inbox`. `DATG_CMD` and
@@ -698,7 +713,8 @@ trusty-architect-mcp ack <id> [<id> ...] --note NOTE
   text again (stripped) writes nothing and exits 0, unless `--force` (#13503).
 - Parity: `tests/replay_architect_mcp.rs` replays 53 recordings of the frozen
   script (`tests/fixtures/replay/architect_mcp`), JSON-RPC sessions included;
-  the reply-read rows in `serve-get-reply` are the port's own (#14516).
+  the reply-read rows in `serve-get-reply` and `--done` in the `reply` usage
+  are the port's own (#14516).
 - Departures: a run that ends in a Python traceback (an unhashable tool name
   or kind, a non-object `params` on `tools/call`, a `wait_seconds` past the
   float range, stdin that is not UTF-8, a broken stdout) prints the

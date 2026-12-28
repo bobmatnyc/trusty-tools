@@ -1,9 +1,9 @@
 //! The two Codex records of the message server (#14516).
 //!
-//! Why: a sender outside this repository wakes the Codex thread that asked
-//! once its reply is written, and stops once the reply was read. It needs to
-//! know which thread asked and how many replies were read; only this server
-//! sees both. The server itself never queues anything into a thread.
+//! Why: `reply --done` wakes the Codex thread that asked ([`super::wake`]), so
+//! it needs to know which thread that was; only this server sees it, and only
+//! it sees that a reply was read. The server itself never queues anything
+//! into a thread, and no wake depends on a read reply.
 //! What: [`record_thread`] appends `{id, thread}` to `codex-threads.jsonl`;
 //! [`record_ack`] appends `{id, replies}` to `codex-acks.jsonl`. Neither
 //! returns an error, so neither can refuse a message or lose a reply: a
@@ -41,8 +41,8 @@ fn is_blank(v: &PyValue) -> bool {
     !truthy(v) || matches!(v, PyValue::Str(s) if strip(s).is_empty())
 }
 
-/// Whether `s` is a lowercase uuid, the only shape the sender accepts.
-fn is_thread_id(s: &str) -> bool {
+/// Whether `s` is a lowercase uuid, the only shape a wake accepts.
+pub(super) fn is_thread_id(s: &str) -> bool {
     s.len() == 36
         && s.bytes().enumerate().all(|(i, b)| match i {
             8 | 13 | 18 | 23 => b == b'-',
@@ -93,7 +93,7 @@ pub fn record_thread(
     }
 }
 
-/// Why: without it the sender keeps announcing a reply that was already read.
+/// Why: the only record that the thread fetched its replies; it causes no wake and stops none.
 /// What: appends `{id, replies}`; a failed write is reported on `err`.
 /// Test: `get_reply_records_how_many_replies_it_returned`,
 /// `a_failed_ack_write_keeps_the_reply_and_is_reported`,

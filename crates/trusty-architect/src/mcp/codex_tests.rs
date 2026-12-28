@@ -361,3 +361,57 @@ fn a_reply_that_never_reached_the_client_is_not_recorded_as_read() {
     rig.call(&get_params(NO_ID));
     assert_eq!(rig.text(ACKS), ack_row(NO_ID, 1));
 }
+
+/// Criterion 4: a wake whose lock another writer keeps queues nothing, says
+/// so and stays owed. In a unit test the wait is 200 ms, not a minute.
+#[test]
+fn a_lock_not_taken_in_time_queues_nothing_and_keeps_the_reply() {
+    let rig = Rig::new(true);
+    let (mid, _) = rig.send(&send_params("which branch?", "codex", thread_meta()));
+    let calls = rig.dir.path().join("calls");
+    let stub = rig.dir.path().join("queue.sh");
+    std::fs::write(&stub, format!("echo call >> '{}'\n", calls.display())).unwrap();
+    let queue = format!("/bin/sh '{}'", stub.display());
+    let clock = FakeClock::new(NOW);
+    let d = Deps {
+        env: &|k| (k == "CODEX_PUSH_CMD").then(|| queue.clone()),
+        checkout: Some(rig.dir.path().to_path_buf()),
+        status: Vec::new(),
+        clock: &clock,
+        nonce: &|| Ok("00000001".to_owned()),
+        verifier: None,
+    };
+    let args = [
+        "reply",
+        &mid,
+        "Use main for this PR",
+        "--done",
+        "zz-T0x@0101",
+    ]
+    .map(str::to_owned);
+    let reply = || {
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let code = run(&args, &mut Cursor::new(Vec::new()), &mut out, &mut err, &d);
+        assert_eq!((code, String::from_utf8(err).unwrap().as_str()), (0, ""));
+        String::from_utf8(out).unwrap()
+    };
+    let file = std::fs::File::create(rig.path("codex-push.lock")).unwrap();
+    let mut lock = fd_lock::RwLock::new(file);
+    let held = lock.write().unwrap();
+    let said = reply();
+    assert!(
+        said.starts_with(&format!(
+            "replied and acked {mid}\ncodex wake: not sent: codex-push.lock: "
+        )) && said.contains("held by another writer")
+            && said.ends_with("; run this again\n"),
+        "{said}"
+    );
+    assert!(
+        rig.text("mcp-replies.jsonl")
+            .contains("Use main for this PR")
+    );
+    assert!(!calls.exists() && !rig.path("codex-outbox.json").exists());
+    drop(held);
+    assert!(reply().ends_with("codex wake: queued for zz-T0x@0101\n"));
+    assert_eq!(lines(&calls), 1);
+}
