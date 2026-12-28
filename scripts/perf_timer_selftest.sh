@@ -424,6 +424,7 @@ done
 echo "\$t" >>"$bb/ran"
 mkdir -p "\$o" && echo run >>"\$o/samples.ndjson"
 [ -f "$bb/break-\$t" ] && { rm -f "$bb/perf/timer-state/r2-try-\$t"; mkdir "$bb/perf/timer-state/r2-try-\$t"; }
+[ -f "$bb/kill-\$t" ] && kill -KILL "\$(sed -n 's/^pid=//p' "$bb/perf/timer-state/tick.lock/owner")"
 rc=0
 [ -f "$bb/rc-\$t" ] && rc="\$(cat "$bb/rc-\$t")"
 exit "\$rc"
@@ -551,6 +552,29 @@ SAMPEOF
 	r2r_run 06 2033-05-18
 	r2r_run 07 2033-05-18
 	check "r2 partial close: reported on the install day too" last_rec memory "window closed without a complete run"
+
+	# #10210: the stub writes a sample, then kills the dispatcher mid-run.
+	r2r_setup killedbusy
+	touch "$bb/kill-memory"
+	r2r_run 03 2033-05-18
+	rm -f "$bb/kill-memory"
+	echo 30 >"$bb/rc-memory"
+	r2r_run 04 2033-05-18
+	r2r_run 07 2033-05-18
+	check "r2 killed then 30: the killed attempt left samples" dirs_n memory 2
+	check "r2 killed then 30: failed, result unknown" \
+		last_rec memory "--verdict failed .*attempts: 2, with partial data: 0, result unknown (possibly partial data): 1; last stop reason: sampler stop"
+	check "r2 killed then 30: not skipped, no false no-sample claim" rec_count "sampler-memory .*\(skipped\|no sample\)" 0
+
+	r2r_setup killedlast
+	echo 30 >"$bb/rc-memory"
+	r2r_run 03 2033-05-18
+	touch "$bb/kill-memory"
+	r2r_run 04 2033-05-18
+	r2r_run 07 2033-05-18
+	check "r2 killed last: failed, result unknown" \
+		last_rec memory "--verdict failed .*result unknown (possibly partial data): 1; last stop reason: no result recorded for attempt 2"
+	check "r2 killed last: claims neither no sample nor busy" rec_count "sampler-memory .*\(no sample\|busy\)" 0
 
 	r2r_setup donefail
 	mkdir -p "$bb/perf/timer-state/r2-done-memory"

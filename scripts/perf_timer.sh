@@ -37,12 +37,14 @@
 #         "stopped early ... will be retried".
 #       Each tool is tracked on its own: timer-state/r2-done-<tool> holds the
 #       day it was done; r2-try-<tool> holds today's attempts, how many left
-#       partial data, and the last stop reason. r2-day is stamped once both
+#       partial data, how many were busy skips, and the last stop reason. r2-day is stamped once both
 #       tools are done (or on missing binaries or worktree).
 #       The first tick after the window writes one final sampler-<tool> status
-#       per tool not done, once (timer-state/r2-missed-<tool>): `warn` with
-#       partial data, `skipped` with no sample, `failed` when the last attempt
-#       left no result; each with the attempts and last stop reason. With no
+#       per tool not done, once (timer-state/r2-missed-<tool>): `failed` when
+#       the last attempt left no result (killed), or when one did and no
+#       partial data is recorded; else `warn` with partial data, `skipped` when
+#       every attempt was rc=30; each with the attempts and last stop reason,
+#       and the number of attempts with an unknown result. With no
 #       attempt it is `skipped` "no tick in window", only on a day after
 #       timer-state/r2-since (first tick seen, so the install day is not a
 #       false miss). A night asleep past midnight is not reported (same gap
@@ -170,6 +172,9 @@
 # 8400 s), or
 # the dir has no owner file after 2 minutes. There is no unbounded wait.
 # While R3 runs (up to an hour) every other tick is skipped, so R1 has a gap.
+# R2 retries cause gaps too (#10210): in the worst case R2 takes about 200
+# minutes a day (about 40 without retries), and R1 falls to about one row in
+# 55 minutes inside the window.
 #
 # Log files: the dispatcher redirects its own output with `>>` (O_APPEND) to
 # timer.log and truncates it in place. launchd's StandardOut/ErrorPath point

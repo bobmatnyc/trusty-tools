@@ -39,14 +39,15 @@ r2_due() {
 
 # Day record of one tool, timer-state/r2-try-<tool>, one value per line:
 # 1 local day, 2 attempts, 3 attempts stopped early (partial data),
-# 4 open|done, 5 last stop reason.
+# 4 open|done, 5 last stop reason, 6 busy skips (rc=30). Attempts in neither
+# 3 nor 6 were killed or not recorded, so they may have left partial data.
 r2_try() { # $1 tool, $2 line; prints nothing unless the record is today's
 	[ "$(sed -n 1p "$STATE/r2-try-$1" 2>/dev/null)" = "$(local_day)" ] || return 0
 	sed -n "${2}p" "$STATE/r2-try-$1"
 }
-r2_try_save() { # $1 tool, $2..$5 lines 2-5; fails unless it reads back
+r2_try_save() { # $1 tool, $2..$6 lines 2-6; fails unless it reads back
 	local f="$STATE/r2-try-$1" want
-	want="$(printf '%s\n' "$(local_day)" "$2" "$3" "$4" "$5")"
+	want="$(printf '%s\n' "$(local_day)" "$2" "$3" "$4" "$5" "$6")"
 	printf '%s\n' "$want" >"$f.tmp" && mv -f "$f.tmp" "$f" && [ "$(cat "$f" 2>/dev/null)" = "$want" ]
 }
 r2_done() { # $1 tool; the record's `done` covers a failed r2-done write
@@ -54,14 +55,16 @@ r2_done() { # $1 tool; the record's `done` covers a failed r2-done write
 }
 
 sampler_verdict() { # $1 tool
-	local try_n try_p why
+	local try_n try_p try_b why
 	tool="$1"
 	try_n="$(r2_try "$tool" 2)"
 	try_n=$((${try_n:-0} + 1))
 	try_p="$(r2_try "$tool" 3)"
 	try_p="${try_p:-0}"
+	try_b="$(r2_try "$tool" 6)"
+	try_b="${try_b:-0}"
 	# #10210: recorded before the run, so attempts that cannot be counted do not run.
-	if ! r2_try_save "$tool" "$try_n" "$try_p" open "no result recorded for attempt $try_n"; then
+	if ! r2_try_save "$tool" "$try_n" "$try_p" open "no result recorded for attempt $try_n" "$try_b"; then
 		log error "R2 $tool not run: timer-state/r2-try-$tool write failed"
 		local_day >"$STATE/r2-done-$tool" # if this fails too, the next tick reports again
 		write_status "sampler-$tool" failed "not run: timer-state/r2-try-$tool write failed" timer-r2
@@ -80,14 +83,14 @@ sampler_verdict() { # $1 tool
 	s_rc=$? # not rc: write_status sets that global, and the log below needs this one
 	if [ "$s_rc" = 30 ]; then # busy skip: no status, not done; retried next tick
 		why="sampler stop L1 > 8; load(L1/L5/L15)=$(loadavg)"
-		r2_try_save "$tool" "$try_n" "$try_p" open "$why" || log error "R2 $tool: r2-try write failed after rc=30"
+		r2_try_save "$tool" "$try_n" "$try_p" open "$why" "$((try_b + 1))" || log error "R2 $tool: r2-try write failed after rc=30"
 		log info "R2 $tool busy skip (rc=30): $why; retry next tick in window"
 		return 0
 	fi
 	if [ "$s_rc" = 31 ]; then # #10210: partial data is not a run; retried next tick
 		why="host load rose above L1 8 during the run; load(L1/L5/L15)=$(loadavg); partial data in timer-$stamp"
 		log info "R2 $tool stopped early (rc=31), attempt $try_n: $why; retry next tick in window"
-		if r2_try_save "$tool" "$try_n" "$((try_p + 1))" open "$why"; then
+		if r2_try_save "$tool" "$try_n" "$((try_p + 1))" open "$why" "$try_b"; then
 			write_status "sampler-$tool" warn "stopped early on $(local_day), attempt $try_n; will be retried on the next tick until $R2_LAST_HOUR:59; $why" timer-r2
 		else
 			log error "R2 $tool: r2-try write failed after rc=31"
@@ -98,7 +101,7 @@ sampler_verdict() { # $1 tool
 	d="$(local_day)"
 	if ! { printf '%s\n' "$d" >"$STATE/r2-done-$tool" && [ "$(cat "$STATE/r2-done-$tool" 2>/dev/null)" = "$d" ]; }; then
 		log error "R2 $tool: r2-done stamp write failed; marking r2-try-$tool done instead"
-		r2_try_save "$tool" "$try_n" "$try_p" "done" "rc=$s_rc" ||
+		r2_try_save "$tool" "$try_n" "$try_p" "done" "rc=$s_rc" "$try_b" ||
 			log error "R2 $tool: r2-try write failed too; the next tick may run it again"
 	fi
 	case "$s_rc" in
@@ -142,11 +145,12 @@ run_r2() {
 }
 
 # After today's window, once per tool: a tool not done today gets one final
-# status. `warn` = partial data only, `skipped` = no sample at all, `failed` =
-# the last attempt left no result. A day with no attempt follows the rule of
+# status. `failed` = the last attempt left no result, or no partial data is
+# recorded but some attempt left no result; `warn` = partial data; `skipped` =
+# every attempt was a busy skip (rc=30), so there is no sample. A day with no attempt follows the rule of
 # r2b_window_check, with its own r2-since file.
 r2_window_check() {
-	local tries partial last final why
+	local tries partial busy unknown last final why
 	today="$(local_day)"
 	[ -s "$STATE/r2-since" ] || echo "$today" >"$STATE/r2-since"
 	[ $((10#$(local_hour))) -gt "$R2_LAST_HOUR" ] || return 0
@@ -156,15 +160,20 @@ r2_window_check() {
 		tries="$(r2_try "$t" 2)"
 		partial="$(r2_try "$t" 3)"
 		last="$(r2_try "$t" 5)"
+		busy="$(r2_try "$t" 6)"
+		unknown=$((${tries:-0} - ${partial:-0} - ${busy:-0})) # #10210: killed mid-run
 		[ -n "$tries" ] || [[ "$today" > "$(cat "$STATE/r2-since")" ]] || continue
 		final=skipped
 		if [ -z "$tries" ]; then
 			why="window closed without a run on $today; no tick in window"
-		elif [ "$partial" -gt 0 ]; then # #10210
+		elif [ "$((partial + unknown))" -gt 0 ]; then # #10210
 			final=warn
-			why="window closed without a complete run on $today; attempts: $tries, with partial data: $partial; last stop reason: $last"
-		else
+			[ "$partial" -gt 0 ] || final=failed
 			case "$last" in "no result recorded"*) final=failed ;; esac
+			why="window closed without a complete run on $today; attempts: $tries, with partial data: $partial"
+			[ "$unknown" = 0 ] || why="$why, result unknown (possibly partial data): $unknown"
+			why="$why; last stop reason: $last"
+		else
 			why="window closed without a run on $today; attempts: $tries, no sample recorded; last busy reason: $last"
 		fi
 		# Unstamped, this repeats every tick: `failed` keeps skipped_streak at 0.
