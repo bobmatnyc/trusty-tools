@@ -16,15 +16,22 @@ actor ConversationCache {
     private let folder: URL
     private let draftFolder: URL
     private let account: String
+    nonisolated let unsentFile: URL
     private var key: SymmetricKey?
     private var versions: [String: UInt64] = [:]
     // #13218: read() and save() swallow errors; this makes them visible.
     private static let log = Logger(subsystem: LocalIdentifiers.service("conversation-cache"), category: "ConversationCache")
 
-    init(identity: String, root: URL = .cachesDirectory, key: SymmetricKey? = nil, draftRoot: URL = .applicationSupportDirectory) {
+    typealias KeychainRead = @Sendable (CFDictionary, UnsafeMutablePointer<CFTypeRef?>?) -> OSStatus
+    private let readKeychain: KeychainRead
+
+    init(identity: String, root: URL = .cachesDirectory, key: SymmetricKey? = nil, draftRoot: URL = .applicationSupportDirectory,
+         readKeychain: @escaping KeychainRead = { SecItemCopyMatching($0, $1) }) {
+        self.readKeychain = readKeychain
         account = Self.digest("TA-local:47617/" + identity)
         folder = root.appending(path: "TrustyConversationCache/v1/" + account)
         draftFolder = draftRoot.appending(path: "Trusty Workspace Drafts/v1").appending(path: account)
+        unsentFile = Self.unsentFile(in: draftRoot)
         self.key = key
     }
 
@@ -38,7 +45,7 @@ actor ConversationCache {
                                   kSecAttrService as String: LocalIdentifiers.service("conversation-cache"),
                                   kSecAttrAccount as String: account]
         var result: CFTypeRef?
-        let status = SecItemCopyMatching(item.merging([kSecReturnData as String: true]) { $1 } as CFDictionary, &result)
+        let status = readKeychain(item.merging([kSecReturnData as String: true]) { $1 } as CFDictionary, &result)
         let material: SymmetricKey
         if status == errSecSuccess, let data = result as? Data {
             material = SymmetricKey(data: data)
@@ -85,6 +92,48 @@ actor ConversationCache {
             catch let error as CocoaError where error.code == .fileNoSuchFile { }
         }
         versions[key] = revision
+    }
+
+    /// The one message that waits on the device while a shortcut runs (#14459).
+    struct Unsent: Codable, Equatable { let key: ThreadKey; let text: String }
+
+    /// The file was read and the key was there, but the content does not open. Any other error can pass.
+    struct BadUnsent: Error {}
+
+    /// One place for every account, so it can be emptied without knowing whose text it holds.
+    static func unsentFile(in root: URL = .applicationSupportDirectory) -> URL { root.appending(path: "Trusty Unsent Message/v1") }
+
+    static func removeUnsent(at place: URL = ConversationCache.unsentFile()) throws {
+        do { try FileManager.default.removeItem(at: place) }
+        catch let error as CocoaError where error.code == .fileNoSuchFile {}
+    }
+
+    func keepUnsent(_ unsent: Unsent) throws {
+        // The account is part of the seal, so no other account opens it.
+        let sealed = try AES.GCM.seal(JSONEncoder().encode(unsent), using: encryptionKey(), authenticating: Data(account.utf8))
+        guard let bytes = sealed.combined else { throw CocoaError(.fileWriteUnknown) }
+        // The folder leaves the backup before the file is there.
+        var folder = unsentFile.deletingLastPathComponent(), values = URLResourceValues()
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        values.isExcludedFromBackup = true
+        try folder.setResourceValues(values)
+        #if os(iOS)
+        try bytes.write(to: unsentFile, options: [.atomic, .completeFileProtection])
+        #else
+        try bytes.write(to: unsentFile, options: .atomic)
+        #endif
+    }
+
+    /// nil when there is none. Throws `BadUnsent` only when no later try can help.
+    func readUnsent() throws -> Unsent? {
+        let bytes: Data
+        do { bytes = try Data(contentsOf: unsentFile) }
+        catch let error as CocoaError where error.code == .fileReadNoSuchFile { return nil }
+        let secret = try encryptionKey()
+        do {
+            let plain = try AES.GCM.open(AES.GCM.SealedBox(combined: bytes), using: secret, authenticating: Data(account.utf8))
+            return try JSONDecoder().decode(Unsent.self, from: plain)
+        } catch { throw BadUnsent() }
     }
 
     private func file(_ thread: ThreadKey?) -> String {

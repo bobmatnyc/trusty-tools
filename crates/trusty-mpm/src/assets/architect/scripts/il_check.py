@@ -4,7 +4,7 @@ Why: the Intent Ledger is the authoritative store and the dashboard only reflect
 damaged, or a check that no longer runs, must show on the dashboard and never read as fine.
 What: fleet-poll.py calls step() after every cycle. On the first call of a UTC day it runs CHECKS and writes the outcome to
 local/il-check.json, atomically: {schema, at, result, error, sessions, pending, findings, findings_total}. result is ok, failed (a
-finding, or the check itself raised) or unknown (a tmux server or a session's directory could not be read). A result that is not ok, or that left a session
+finding, or the check itself raised) or unknown (a tmux server or a session's directory could not be read; `error` names each such session as not judged). A result that is not ok, or that left a session
 younger than GRACE_S without a ledger (`pending`), is run again after RETRY_S on the same day. The day is read back from that file,
 so a restarted poller neither repeats nor skips it. dashboard_il.aggregate() serves read() as `daily_check` in GET /api/il, whose
 status is that result, or missed (older than LATE_S), never (no file), or failed for a file that cannot be used.
@@ -13,6 +13,7 @@ Test: tests/test_il_check.py, tests/test_dashboard_il.py
 """
 import json
 import os
+import subprocess
 import sys
 import time
 from datetime import datetime, timezone
@@ -88,17 +89,57 @@ def due(path, now):
 
 
 def live_sessions(now, run=None):
-    """({name: {"young": bool, "cwds": [directory per tmux server]}}, whether every tmux server and every session's directory was read), by
+    """({name: {"young": bool, "cwds": [directory per tmux server, None where it was not read]}}, whether every tmux server and every session's directory was read), by
     dashboard_fleet's rules: every live agent session (is_agent_pane), the Architect's included and its poller's not.
-    Test: test_a_directory_answer_that_cannot_be_read_is_unknown"""
+    When an answer could not be read, a session that only a pane list shows counts too, and a name whose program was not read is listed
+    without a directory (#14244). The programs may be asked twice: an agent program in either answer makes the name an agent's, and a
+    plain shell in one answer is enough when the other was not read. A server that answers nothing shows no name: only the second value says so.
+    Test: test_a_directory_answer_that_cannot_be_read_is_unknown, test_one_name_on_two_servers_with_one_unread_is_not_judged_and_not_ok,
+    test_each_session_an_answer_shows_and_that_was_not_read_is_named, test_a_session_only_the_first_program_answer_shows_is_named"""
     import dashboard_fleet
+    from dashboard_harness_base import is_agent_pane
     kw = {"run": run} if run else {}
     tmux = dashboard_fleet.tmux_sessions(**kw)
     fleet = dashboard_fleet.fleet_status((), (), tmux, None, now)["sessions"]
-    names = sorted(n for n, s in fleet.items() if s["alive"] and not s.get("helper"))
-    servers, placed = dashboard_fleet.server_cwds(**kw) if names else ([], True)
-    live = {n: {"young": now - tmux.created.get(n, 0) < GRACE_S, "cwds": [c[n] for c in servers if n in c]} for n in names}
-    return live, tmux is not None and not tmux.partial and placed and all(i["cwds"] for i in live.values())
+    names = {n for n, s in fleet.items() if s["alive"] and not s.get("helper")}
+    whole = tmux is not None and not tmux.partial
+    shown, unsure = {}, set()
+    servers, placed = dashboard_fleet.server_cwds(shown=shown, **kw) if names or not whole else ([], True)
+    cwds = dict(zip(shown, servers))
+    on = {n: set(ws) for n, ws in tmux.servers.items()} if tmux is not None else {}   # {name: the servers an answer shows it on}
+
+    def show(answers):
+        for w, rows in answers:
+            for n in rows:
+                on.setdefault(n, set()).add(w)
+    show(shown.items())
+    if not (whole and placed):   # #14244: a name without `tm-` is an agent's only by its program; where that was not read it may be one
+        first = tmux.programs if tmux is not None else {}
+        again, unread = _programs(kw.get("run", subprocess.run), {w for ws in on.values() for w in ws} | set(shown) | set(first))
+        programs = [*first.items(), *again.items()]
+        show(programs)
+        others = on.keys() - names - {dashboard_fleet.POLLER}
+        names |= {n for n in others if is_agent_pane(n, "") or any(is_agent_pane(n, c) for _, p in programs for c in p.get(n, ()))}
+        unsure = {n for n in others - names if any(w in unread and not any(n in p for v, p in programs if v == w) for w in on[n])}
+    created = tmux.created if tmux is not None else {}   # a name no session list gave has no known age: a missing ledger is pending
+    live = {n: {"young": now - created.get(n, now) < GRACE_S,
+                "cwds": [cwds.get(w, {}).get(n) for w in sorted(on[n])] if n in names else [None]} for n in sorted(names | unsure)}
+    return live, whole and placed and not unjudged(live)
+
+
+def _programs(run, known):
+    """({server: {session: [program of each pane]}}, the servers whose programs were not all read), `known` servers that could not be asked
+    included. A server that is gone since is read and empty (#14244)."""
+    from dashboard_harness_base import ask_tmux, pane_rows
+    asked = []
+    texts = ask_tmux(["list-panes", "-a", "-F", "#{session_name}\t#{pane_current_command}"], run, asked)
+    unread = {w for w, t in zip(asked, texts) if t is None or any("\t" not in line for line in t.splitlines())}
+    return {w: pane_rows(t) for w, t in zip(asked, texts)}, unread | (known - set(asked) if len(texts) > len(asked) else set())
+
+
+def unjudged(live):
+    """The names in live_sessions()'s dict with a session whose directory was not read (#14244)."""
+    return [n for n, i in live.items() if None in i["cwds"]]
 
 
 def _home(cwd, roots):
@@ -134,8 +175,8 @@ def check_ledgers(live, view):
     """A finding for each live session without a ledger (`missing`), and for each of its ledgers that has an `error`. A session whose
     directory was not read is not judged: by name alone it could get another project's ledger, or none; its run is `unknown`."""
     out = []
-    for name, info in ((n, i) for n, i in live.items() if i.get("cwds")):
-        for _, rows in session_ledgers(name, info["cwds"], view):
+    for name, cwds in ((n, [c for c in i["cwds"] if c]) for n, i in live.items()):
+        for _, rows in session_ledgers(name, cwds, view) if cwds else ():
             if not rows:
                 out.append({"session": name, "problem": "no ledger found in its project, or in any project the dashboard knows", "missing": True})
             out += [{"session": name, "problem": r["error"], "missing": r["error"] == "state.json missing"} for r in rows if r["error"]]
@@ -211,7 +252,9 @@ def run_checks(root, now, run=None):
     findings = [{k: v for k, v in f.items() if k != "missing"} for f in findings if not (f.get("missing") and f["session"] in pending)]
     # An unread server may hold sessions nobody looked at, and a session without its directory is not judged: such a run is never ok.
     result = "unknown" if not all_read else "failed" if findings else "ok"
-    return _doc(now, result, "" if all_read else "a tmux server or a session's directory could not be read", len(live), findings, pending)
+    unread = unjudged(live)
+    error = "" if all_read else "a tmux server or a session's directory could not be read" + ("; not judged: " + ", ".join(unread) if unread else "")
+    return _doc(now, result, error, len(live), findings, pending)
 
 
 def _doc(now, result, error, sessions, findings, pending=()):

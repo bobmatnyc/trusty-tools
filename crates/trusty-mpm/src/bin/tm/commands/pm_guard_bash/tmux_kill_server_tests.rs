@@ -403,12 +403,14 @@ fn a_socket_variable_is_read_from_its_one_assignment() {
 }
 
 /// #10665 r3 (df-D77): a kill word that no judged tmux command accounts for
-/// — a script written and run in the same command, an interpreter, a remote
-/// shell, an alias. Ruling Dac: log-only (#10706).
+/// — an interpreter, a remote shell, an alias. Ruling Dac: log-only (#10706).
+/// #14510: a script written and run in the same command is refused.
 #[test]
 fn a_kill_word_no_tmux_hit_accounts_for_is_log_only() {
+    assert!(refused(
+        "cat > /tmp/k.sh <<'EOF'\nexport TMUX_TMPDIR=/tmp/s\ntmux kill-server\nEOF\nbash /tmp/k.sh"
+    ));
     for command in [
-        "cat > /tmp/k.sh <<'EOF'\nexport TMUX_TMPDIR=/tmp/s\ntmux kill-server\nEOF\nbash /tmp/k.sh",
         "tee /tmp/x.sh <<< 'tmux kill-server' && sh /tmp/x.sh",
         "awk 'BEGIN{system(\"tmux kill-server\")}'",
         "tclsh <<< 'exec tmux kill-server'",
@@ -630,7 +632,7 @@ fn sandbox_daemon_script_allowed_by_repo_and_content() {
         "bash scripts/sandbox_search_daemon.sh --help",
     ] {
         assert_eq!(
-            evaluate_script_body_tmux_kill(command, &repo, &fleet_env()),
+            evaluate_script_body_tmux_kill(command, &repo, &fleet_env(), Kills::All),
             None,
             "{command}"
         );
@@ -650,7 +652,7 @@ fn sandbox_daemon_script_allowed_by_repo_and_content() {
     };
     let ours = fixture("git@github.com:bobmatnyc/trusty-tools.git");
     assert_eq!(
-        evaluate_script_body_tmux_kill(command, ours.path(), &fleet_env()),
+        evaluate_script_body_tmux_kill(command, ours.path(), &fleet_env(), Kills::All),
         None,
         "a committed sandbox script in a trusty-tools checkout"
     );
@@ -660,12 +662,12 @@ fn sandbox_daemon_script_allowed_by_repo_and_content() {
     )
     .expect("edit");
     assert!(
-        evaluate_script_body_tmux_kill(command, ours.path(), &fleet_env()).is_some(),
+        evaluate_script_body_tmux_kill(command, ours.path(), &fleet_env(), Kills::All).is_some(),
         "an edited sandbox script is judged"
     );
     let theirs = fixture("https://github.com/someone/trusty-tools-fork.git");
     assert!(
-        evaluate_script_body_tmux_kill(command, theirs.path(), &fleet_env()).is_some(),
+        evaluate_script_body_tmux_kill(command, theirs.path(), &fleet_env(), Kills::All).is_some(),
         "a sandbox script in another repo is judged"
     );
 }
@@ -714,7 +716,7 @@ fn a_sandbox_script_beside_a_repository_not_named_git_is_judged() {
     );
     let command = "bash scripts/sandbox_fixture.sh";
     assert!(
-        evaluate_script_body_tmux_kill(command, &dir, &fleet_env()).is_some(),
+        evaluate_script_body_tmux_kill(command, &dir, &fleet_env(), Kills::All).is_some(),
         "the script is judged"
     );
 }
@@ -820,15 +822,15 @@ fn safe_reader_programs_allowed() {
 }
 
 /// #10706 C1: whether the script-body rule records `body`, run as
-/// `bash <script>` (ruling Dac: that rule is log-only, so `Some` is its
-/// strongest verdict).
+/// `bash <script>`: refused or logged. #14510: which of the two is
+/// `a_script_kill_is_shown_only_for_the_shared_server_14510`'s subject.
 fn script_body_flagged(body: &str) -> bool {
     use crate::commands::pm_guard_secret_script::tmux_kill::evaluate_script_body_tmux_kill;
     let dir = tempfile::tempdir().expect("tempdir");
     let script = dir.path().join("c1.sh");
     std::fs::write(&script, body).expect("write script");
     let command = format!("bash {}", script.display());
-    evaluate_script_body_tmux_kill(&command, dir.path(), &fleet_env()).is_some()
+    evaluate_script_body_tmux_kill(&command, dir.path(), &fleet_env(), Kills::All).is_some()
 }
 
 /// #10706 C1: a here-document whose operator line ends in a pipe feeds the
@@ -1143,5 +1145,84 @@ fn an_unlisted_wrapper_or_leading_redirect_fails_closed() {
         "watch pkill foo",
     ] {
         assert!(!refused(command), "{command:?} should be allowed");
+    }
+}
+
+/// #14510: a script body refuses only for a kill shown to be of the shared
+/// server, read by its commands or, where the parser cannot, by its text.
+#[test]
+fn a_script_kill_is_shown_only_for_the_shared_server_14510() {
+    use super::script::{TmuxEnv, commands_from_text, shown_kill};
+    let shown = |body: &str| {
+        let commands = commands_from_text(body);
+        shown_kill(body, &commands, TmuxEnv::default(), &fleet_env()).is_some()
+    };
+    for body in [
+        "tmux kill-server",
+        // #14510: every other session at once.
+        "tmux kill-session -a",
+        "tmux kill-session -t \"$S\" -a",
+        "tidy() {\n    TMUX_TMPDIR=$B/tmux tmux kill-server 2>/dev/null\n}\ntrap tidy EXIT",
+        "trap 'tmux kill-server' EXIT",
+        "env -u TMUX tmux kill-server",
+        "env -u TMUX TMUX_TMPDIR=/tmp tmux kill-server",
+        "TMUX_TMPDIR=$B env -i tmux kill-server",
+        "export TMUX_TMPDIR=\"$B\"\ntmux kill-server",
+        "tmux -S /tmp/tmux-501/default kill-server",
+        "pkill -9 -x tmux",
+        "killall tmux",
+        "kill $(pgrep -x tmux)",
+        "p=$(tmux display -p '#{pid}')\nkill \"$p\"",
+        "ps ax | grep tmux | awk '{print $1}' | xargs kill",
+    ] {
+        assert!(shown(body), "{body}");
+    }
+    for body in [
+        // One session.
+        "tmux kill-session",
+        "tmux kill-session -t tm-x",
+        "tmux -L mine kill-session -a",
+        "tmux -S \"$B/s\" kill-session -a",
+        // A private or an unknown server.
+        "tmux -S \"$B/s\" kill-server",
+        "tmux -L mine kill-server",
+        "TMUX_TMPDIR=$B tmux -L default kill-server",
+        "env -u TMUX TMUX_TMPDIR=$B tmux kill-server",
+        "env -i TMUX_TMPDIR=$B tmux kill-server",
+        "trap 'env -u TMUX TMUX_TMPDIR=$B tmux kill-server; rm -rf $B' EXIT",
+        "unset TMUX\nexport TMUX_TMPDIR=$B\ntmux kill-server",
+        "function tmux {\n command tmux -S $S \"$@\"\n}\ntmux kill-server",
+        // A pid or a pattern that may be a private server's.
+        "kill $TMUX_PID",
+        "kill -0 $(pgrep -x tmux)",
+        "pkill -P $$ tmux",
+        "pkill -f \"$B/tmux\"",
+        "pkill -f 'tmux -L mine'",
+        "kill $(tmux -S \"$S\" display -p '#{pid}')",
+        "ps ax | grep -v tmux | awk '{print $1}' | xargs kill",
+        // Text.
+        "cat <<'EOF'\nkill tmux: tmux kill-server\nEOF",
+        "echo 'tmux kill-server'",
+        "git commit -m 'tmux kill-server'",
+    ] {
+        assert!(!shown(body), "{body}");
+    }
+}
+
+/// #14510: a substitution that does not close is log-only behind
+/// `kill-session -a`, as it is behind `kill-server`.
+#[test]
+fn an_unclosed_substitution_is_log_only_for_both_kills_14510() {
+    for command in [
+        "tmux kill-server $(tmux ls -F '#S' | head -1",
+        "tmux kill-session -a -t $(tmux ls -F '#S' | head -1",
+    ] {
+        assert!(
+            matches!(
+                evaluate_kills(command, &fleet_env(), Kills::ServerOnly),
+                Some(KillVerdict::LogOnly(_))
+            ),
+            "{command}"
+        );
     }
 }

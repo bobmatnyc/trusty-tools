@@ -33,6 +33,15 @@ NativeSession/build-app.sh
 `build-app.sh` exits with an error when `TRUSTY_MAC_SIGN_IDENTITY` is unset.
 `Trusty.xcodeproj`, `Config/Local.xcconfig` and build output are gitignored.
 
+**Sync contacts** in the settings of the macOS app reads one account of Apple
+Contacts: iCloud, or On My Mac without one (`ContactAccount.chosen`). macOS asks
+at the first read and ties the answer to the bundle ID and the signing identity,
+so a build signed with another identity asks again. `build-app.sh` writes the
+needed `NSContactsUsageDescription`. It signs without the hardened runtime; with
+`--options runtime` the app also needs the entitlement
+`com.apple.security.personal-information.addressbook`. The iPhone and iPad app
+has none of this.
+
 Swift package tests: `swift test` in this directory.
 
 iPhone tests (`TrustyMobileTests`) run on a simulator, ad-hoc signed. An

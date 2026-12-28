@@ -14,19 +14,24 @@
    * Every model and console string renders as text, never as HTML. A turns or
    * ask answer for an instance no longer selected is dropped. #12866: a view
    * menu switches the pane between Ask and Scheduled Tasks (`Plans.svelte`),
-   * which acts on the selected instance. #13112: a date separator opens each
+   * which acts on the selected instance; #14068 adds Memory
+   * (`Memory.svelte`). #13112: a date separator opens each
    * local day and each turn shows its local time of day (`lib/day.js`): when
    * it was asked, with the answer time in the tooltip labelled "answered".
    * A finished scheduled run (`origin: "scheduled"`) carries the text label
    * "Sent by scheduled task". #12800: a run of a routine check carries
    * `check: { title, failed }`; its label names the check and says when it
-   * failed, and its question, which only repeats the name, is left out. Slice 4: an owner turn whose answer carries
+   * failed, and its question, which only repeats the name, is left out. #14492:
+   * an answer of the Architect (`origin: "architect"`) says whose text it is;
+   * its question, a fixed line of the console, is left out too. Slice 4: an owner turn whose answer carries
    * one ```schedule block shows a confirm card under it (`ScheduleCard`);
    * a scheduled or plan-thread turn never does (`scheduleAllowed`). #13175:
    * the printed answer drops every ```schedule fence (`stripSchedule`).
-   * Test: `src/App.test.js`, `src/Plans.test.js`.
+   * Test: `src/App.test.js`, `src/Plans.test.js`,
+   * `src/Memory.test.js`.
    */
   import { onMount } from 'svelte';
+  import Memory from './Memory.svelte';
   import Plans from './Plans.svelte';
   import ScheduleCard from './ScheduleCard.svelte';
   import { createApi, errorLines } from './lib/api.js';
@@ -36,6 +41,7 @@
   const VIEWS = [
     ['ask', 'Ask'],
     ['plans', 'Scheduled Tasks'],
+    ['memory', 'Memory'],
   ];
 
   /** Turns asked for per instance; the console caps it at 200. */
@@ -143,6 +149,9 @@
   // #12800: which check a turn is of; null on every other turn.
   const checkOf = (turn) => (turn.origin === 'scheduled' && turn.check && typeof turn.check === 'object' ? turn.check : null);
 
+  // #14492: the text is the Architect's own; no one asked the assistant for it here.
+  const fromArchitect = (turn) => turn.origin === 'architect';
+
   const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 </script>
 
@@ -195,6 +204,8 @@
     <main class="pane">
       {#if view === 'plans'}
         <Plans {api} instance={selected} />
+      {:else if view === 'memory'}
+        <Memory {api} instance={selected} />
       {:else if selected}
         <section class="card" aria-label="History">
           <div class="card-header">
@@ -239,8 +250,10 @@
                         <p class="turn-origin text-xs text-muted" class:failed={check.failed === true} data-testid="turn-check">{check.failed === true ? 'Routine check failed' : 'Routine check'} · {check.title}</p>
                       {:else if turn.origin === 'scheduled'}
                         <p class="turn-origin text-xs text-muted" data-testid="turn-origin">Sent by scheduled task</p>
+                      {:else if fromArchitect(turn)}
+                        <p class="turn-origin text-xs text-muted" data-testid="turn-origin">Answer from the Architect</p>
                       {/if}
-                      {#if !check}<div class="turn-q"><span class="who text-mono">Q</span><p class="text" data-testid="turn-question">{turn.question}</p></div>{/if}
+                      {#if !check && !fromArchitect(turn)}<div class="turn-q"><span class="who text-mono">Q</span><p class="text" data-testid="turn-question">{turn.question}</p></div>{/if}
                       <div class="turn-a"><span class="who text-mono">A</span><p class="text" data-testid="turn-answer">{stripSchedule(turn.answer)}</p></div>
                       {#if schedule}<ScheduleCard {api} instance={history.id} {schedule} />{/if}
                     </li>

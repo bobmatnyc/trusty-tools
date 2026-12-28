@@ -449,6 +449,49 @@ mod tests {
         }
     }
 
+    /// #14268: after `install`, `--version` selects the crate version, so the
+    /// command compiles; the hook leases it and `tm build-lease` accepts it.
+    #[test]
+    fn an_install_version_flag_is_leased_14268() {
+        for input in [
+            "cargo install x --version 1.2.3 --locked -j 8",
+            "cargo install --version 1.2.3 x",
+            "cargo install x --version=1.2.3",
+            "cargo install --version=1.2.3 x",
+            "cargo install x --vers 1.2.3",
+            "cargo install --vers 1.2.3 x",
+            "cargo install x --vers=1.2.3",
+            "cargo install --vers=1.2.3 x",
+            "cargo +1.94 install x --version 1.2.3",
+            "cargo --color never install x --version 1.2.3",
+        ] {
+            assert_eq!(
+                rw(input),
+                LeaseRewrite::Rewrite(format!("tm build-lease -- {input}")),
+                "{input}"
+            );
+            let argv = shlex::split(input).expect("argv");
+            assert!(is_heavy_build(&argv, &heavy()), "{input}");
+        }
+    }
+
+    /// #14268: the forms beside the version selector still take no lease.
+    #[test]
+    fn an_install_that_prints_or_errors_is_not_leased_14268() {
+        for input in [
+            "cargo --version",
+            "cargo --version install x",
+            "cargo install --help",
+            "cargo install x --version 1.2.3 --help",
+            "cargo install --list",
+            "cargo install -V",
+        ] {
+            assert_eq!(rw(input), LeaseRewrite::None, "{input}");
+            let argv = shlex::split(input).expect("argv");
+            assert!(!is_heavy_build(&argv, &heavy()), "{input}");
+        }
+    }
+
     /// Critic round 1 (CRITICAL): a commit message is data, not a command.
     #[test]
     fn a_quoted_heredoc_body_is_never_rewritten() {

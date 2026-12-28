@@ -242,6 +242,17 @@ describe('day separators', () => {
     expect(rows[1].querySelector('[data-testid="turn-origin"]')).toBeNull();
   });
 
+  // #14492: an answer of the Architect is not the assistant's answer to a question of the owner.
+  test('an answer of the Architect is labelled, shows no question and gives no card', async () => {
+    const reply = { at: '2026-11-20T10:00:00Z', question: 'Message arch-1 to the Architect', answer: scheduleAnswer(DAILY_BLOCK, '**Merge** it.'), origin: 'architect', thread_key: 'thr_a' };
+    const ordinary = { at: '2026-11-20T10:05:00Z', question: 'q', answer: 'a' };
+    await open({ turns: ({ id }) => [200, turnsBody(id, { turns: [reply, ordinary] })] });
+    expect(texts('turn-origin')).toEqual(['Answer from the Architect']);
+    expect(texts('turn-question')).toEqual(['q']);
+    expect(texts('turn-answer')).toEqual(['**Merge** it.', 'a']);
+    expect(all('schedule-card')).toHaveLength(0);
+  });
+
   // #12800: a check's result names the check; a failure reads as one; neither ever proposes a plan.
   test('a routine check shows its name and result, a failed one says so, and neither gives a card', async () => {
     const run = (failed, answer) => ({ at: '2026-11-20T10:00:00Z', question: 'Routine check "New post"', answer, origin: 'scheduled', plan: 'c1', check: { title: 'New post', failed } });
