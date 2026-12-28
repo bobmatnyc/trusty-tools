@@ -2738,6 +2738,36 @@ async fn page_capture_network_leaves_no_file_when_the_result_line_fails() {
     broker.close().await;
 }
 
+/// #14546: a reload the worker refused reaches the agent with its `cause` and
+/// `next`, leaves no file and keeps the lease.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_refused_capture_reload_names_its_cause_and_keeps_the_lease() {
+    let dir = state_dir();
+    let state = dir.path();
+    let broker = Broker::start(options(state, Arc::new(At(5000.0)))).expect("start");
+    let mut conns = replay(state, Some("select-reply")).await;
+    let mut a = conns.remove("a").expect("a");
+    let mut worker = conns.remove("worker").expect("worker");
+    let out = state.join("form.jsonl");
+    send_json(&mut a, &net_request(&out, r#","reload":true"#)).await;
+    let fields = r#","tab":7,"cause":"form_result","next":"capture without reload""#;
+    refuse_next(&mut worker, "ReloadRefused", fields).await;
+    assert_eq!(
+        wire(&recv_json(&mut a).await),
+        format!(r#"{{"ok":false,"error":"ReloadRefused"{fields}}}"#)
+    );
+    assert!(!out.exists(), "a refused capture left a file");
+    send_json(
+        &mut a,
+        &format!(r#"{{"op":"page_read","lease":"{A_LEASE}","include_text":true}}"#),
+    )
+    .await;
+    answer(&mut worker, READ7).await;
+    let ok = recv_json(&mut a).await;
+    assert_eq!(ok.get("ok"), Some(&Json::Bool(true)), "{}", wire(&ok));
+    broker.close().await;
+}
+
 /// #13580: a worker refusal (a busy debugger) or a malformed batch leaves no
 /// file, and an existing file is never overwritten; `include_bodies` without
 /// `url_filter` is refused before anything reaches the worker.
