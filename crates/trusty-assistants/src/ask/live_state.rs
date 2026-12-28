@@ -169,7 +169,7 @@ pub fn tool_call_log_line(name: &str, server: &str, ok: bool, account: Option<&s
 /// and the name-and-outcome line cannot. What: only tools whose arguments
 /// and results hold no message body, title or secret: `time_overlap` takes
 /// times alone, refuses any other key before it runs, and its errors echo
-/// neither a typed value nor a non-identifier key.
+/// neither a typed value nor an unknown key.
 pub const DETAIL_LOGGED_TOOLS: &[&str] = &[TIME_OVERLAP_TOOL_NAME];
 
 /// The detail line for a [`DETAIL_LOGGED_TOOLS`] call, else `None`. The

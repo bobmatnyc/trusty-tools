@@ -90,6 +90,7 @@ use super::live_state::{ToolCallRecord, fenced};
 use super::okg_docs::{self, normalize};
 use super::okg_index::{self, OkgIndex};
 use super::okg_search::OKG_SEARCH_TOOL_NAME;
+use super::source_tools::reads_nothing;
 use super::turn_log::TurnRecord;
 use crate::assistants::AssistantHome;
 
@@ -413,7 +414,11 @@ pub fn check<'a>(
     user: &[&str],
     calls: &[ToolCallRecord],
 ) -> Cow<'a, str> {
-    let ok: Vec<&ToolCallRecord> = calls.iter().filter(|c| c.ok).collect();
+    // #13773: a call that reads nothing is no source.
+    let ok: Vec<&ToolCallRecord> = calls
+        .iter()
+        .filter(|c| c.ok && !reads_nothing(&c.name))
+        .collect();
     // #14330: an attached file is no tool: it backs a label naming the file or
     // its content. One naming a live source is the file's only as a file name.
     let (files, ok_calls): (Vec<&ToolCallRecord>, Vec<&ToolCallRecord>) =

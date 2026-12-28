@@ -3,10 +3,27 @@
 //! Why: [`super::source_calls`] says that no lookup ran in a source, which is
 //! false when a tool that reads the source was called; a tool name alone does
 //! not tell.
-//! What: [`Source`] and the table behind [`sources_of`].
+//! What: [`Source`] and the table behind [`sources_of`]; #13773:
+//! [`reads_nothing`] for the answer guards.
 //! Test: `super::tests::source_calls_tests::every_registered_tool_is_assigned_on_purpose`.
 
 use Source::{Calendar, Document, Drive, Mail, Slack};
+
+use super::time_overlap::TIME_OVERLAP_TOOL_NAME;
+
+/// The tools that read nothing: they compute from their arguments alone. An
+/// empty source list in [`TOOLS`] does not say this; a task read has one too.
+const READS_NOTHING: &[&str] = &[TIME_OVERLAP_TOOL_NAME];
+
+/// Whether a successful call of `name` is no read.
+///
+/// Why: #13773 — the answer guards take any successful call as evidence that
+/// something was looked up, so a computation backed unsupported claims.
+/// What: true for [`READS_NOTHING`]; a guard then counts the call as no call.
+/// Test: `super::tests::reads_nothing_tests` — one test per guard.
+pub(super) fn reads_nothing(name: &str) -> bool {
+    READS_NOTHING.contains(&name)
+}
 
 /// A source a request can name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

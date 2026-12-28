@@ -10,8 +10,8 @@
 //! an endpoint share 0 minutes. Bad input fails with a tool error: an
 //! unknown key, an unparseable time, an end not after its start, seconds in
 //! a time, a local time with no zone, or a local time a clock change makes
-//! ambiguous or nonexistent. Errors name an expected key, or an unknown key
-//! only when it is an identifier; never the typed value or free text.
+//! ambiguous or nonexistent. Errors name the place and the expected keys,
+//! never an unknown key or a typed value.
 //! Test: `crate::ask::time_overlap::tests` — the whole module.
 
 use std::sync::Arc;
@@ -118,27 +118,16 @@ fn object<'a>(
     let map = value
         .as_object()
         .ok_or(format!("`{where_}` must be an object"))?;
-    if let Some(key) = map.keys().find(|k| !allowed.contains(&k.as_str())) {
-        // #13773: the key is echoed only when it is an identifier; free text
-        // never reaches the error, so never the detail log line.
-        return Err(if is_identifier(key) {
-            format!("`{where_}` has an unknown key `{key}`")
-        } else {
-            format!("`{where_}` has an unknown key")
-        });
+    if map.keys().any(|k| !allowed.contains(&k.as_str())) {
+        // #13773: the unknown key is the model's text; it is never named, so
+        // never reaches the detail log line.
+        let expected: Vec<String> = allowed.iter().map(|k| format!("`{k}`")).collect();
+        return Err(format!(
+            "`{where_}` has an unknown key; allowed: {}",
+            expected.join(", ")
+        ));
     }
     Ok(map)
-}
-
-/// Whether `key` matches `^[A-Za-z_][A-Za-z0-9_]{0,31}$`.
-/// Test: `a_free_text_key_is_never_echoed`.
-fn is_identifier(key: &str) -> bool {
-    let mut chars = key.chars();
-    chars
-        .next()
-        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
-        && key.len() <= 32
-        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
 /// One `{start, end}` object: the typed strings and the interval.
@@ -170,8 +159,8 @@ fn interval(
 /// What: `{candidate: {start, end}, bookings?: [{start, end}], time_zone?}`
 /// in; out the typed times, `duration_minutes` of each interval,
 /// `overlap_minutes` of the candidate against each booking (in input order),
-/// `overlapping_bookings` and `fits`: true when every overlap is 0, and
-/// null when no booking was given, since nothing was checked.
+/// `overlapping_bookings`, and `fits`: true when every overlap is 0. Both
+/// are null when no booking was given, since nothing was checked.
 /// Test: `row_a_the_moved_event_overlaps_the_later_booking_by_twelve_minutes`,
 /// `row_b_duration_is_fifteen_minutes`, `bad_arguments_are_refused_with_the_key_named`,
 /// `no_bookings_checks_no_fit`.
@@ -210,9 +199,10 @@ pub fn measure(args: &Value) -> Result<Value, String> {
         .iter()
         .filter(|b| b["overlap_minutes"].as_i64().is_some_and(|m| m > 0))
         .count();
-    // #13773: with no bookings nothing was checked, so `fits` is null, never true.
-    let (fits, note) = if bookings.is_empty() {
+    // #13773: with no bookings nothing was checked: no count and no fit.
+    let (counted, fits, note) = if bookings.is_empty() {
         (
+            Value::Null,
             Value::Null,
             "computed in code: quote these minutes; the fit was not checked because no \
              bookings were given; a fit against the calendar is the `calendar_availability` \
@@ -220,6 +210,7 @@ pub fn measure(args: &Value) -> Result<Value, String> {
         )
     } else {
         (
+            json!(overlapping),
             json!(overlapping == 0),
             "computed in code: quote these minutes; `fits` covers only the bookings given; \
              intervals that only touch at an endpoint share 0 minutes",
@@ -229,7 +220,7 @@ pub fn measure(args: &Value) -> Result<Value, String> {
         "candidate": {"start": c_start, "end": c_end,
                       "duration_minutes": cand.duration_minutes()},
         "bookings": bookings,
-        "overlapping_bookings": overlapping,
+        "overlapping_bookings": counted,
         "fits": fits,
         "note": note,
     }))
@@ -262,9 +253,9 @@ impl ToolExecutor for TimeOverlapTool {
                                 'does it fit' answer instead of working minutes out by hand; \
                                 pass the times as given, and the whole moved interval, not only \
                                 its start. Intervals that only touch at an endpoint overlap by \
-                                0 minutes. `fits` covers only the bookings passed in, and is \
-                                null when none are given; whether a time is free on the \
-                                calendar is the `calendar_availability` tool's answer. Reads \
+                                0 minutes. `fits` covers only the bookings passed in; it and \
+                                `overlapping_bookings` are null when none are given; whether \
+                                a time is free on the calendar is the `calendar_availability` tool's answer. Reads \
                                 no calendar; computes only.",
                 "parameters": {
                     "type": "object",

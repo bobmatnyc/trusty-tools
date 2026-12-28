@@ -108,12 +108,12 @@ fn bad_arguments_are_refused_with_the_key_named() {
         (json!({}), "`candidate` is required"),
         (
             json!({"candidate": ok, "note": "lunch with a friend"}),
-            "`arguments` has an unknown key `note`",
+            "`arguments` has an unknown key; allowed: `candidate`, `bookings`, `time_zone`",
         ),
         (
             json!({"candidate": {"start": "2026-12-07T10:00:00Z", "end": "2026-12-07T11:00:00Z",
                               "title": "private"}}),
-            "`candidate` has an unknown key `title`",
+            "`candidate` has an unknown key; allowed: `start`, `end`",
         ),
         (
             json!({"candidate": {"start": "2026-12-07T10:00:00Z"}}),
@@ -221,6 +221,8 @@ fn no_bookings_checks_no_fit() {
     ] {
         let report = measure(&args).expect("measures");
         assert_eq!(report["fits"], Value::Null, "{args}");
+        // No booking was checked, so no count of overlaps is stated.
+        assert_eq!(report["overlapping_bookings"], Value::Null, "{args}");
         let note = report["note"].as_str().expect("a note");
         assert!(
             note.contains("not checked because no bookings were given"),
@@ -238,42 +240,40 @@ fn no_bookings_checks_no_fit() {
     assert!(about.contains("calendar_availability"), "{about}");
 }
 
-/// #13773 fix round: a model-chosen key that is free text never reaches the
-/// error, so never the refused call's detail log line; an identifier does.
+/// #13773 fix round: an unknown key, free text or one word, never reaches the
+/// error, so never the refused call's detail log line.
 #[tokio::test]
 async fn a_free_text_key_is_never_echoed() {
     let ok = json!({"start": "2026-12-07T10:00:00Z", "end": "2026-12-07T11:00:00Z"});
-    let long = "x".repeat(33);
-    let mut long_key = json!({"candidate": ok});
-    long_key[long.as_str()] = json!(1);
-    for (args, want) in [
-        (
-            json!({"candidate": ok, "Saffron ledger memo": 1}),
-            "`arguments` has an unknown key",
-        ),
-        (
-            json!({"candidate": {"start": "2026-12-07T10:00:00Z", "end": "2026-12-07T11:00:00Z",
-                                 "Saffron ledger memo": "x"}}),
-            "`candidate` has an unknown key",
-        ),
-        (
-            json!({"candidate": ok, "a_b": 1}),
-            "`arguments` has an unknown key `a_b`",
-        ),
-        (long_key, "`arguments` has an unknown key"),
-    ] {
-        let result = TimeOverlapTool.execute(args).await;
-        assert!(result.is_error(), "{result:?}");
-        assert_eq!(result.content(), format!("time_overlap: {want}"));
-        let line = crate::ask::live_state::tool_call_detail_line(
-            TIME_OVERLAP_TOOL_NAME,
-            &json!({}),
-            false,
-            result.content(),
-        )
-        .expect("a detail line");
-        assert!(!line.contains("Saffron ledger memo"), "{line}");
-        assert!(!line.contains(&long), "{line}");
+    let top = "`arguments` has an unknown key; allowed: `candidate`, `bookings`, `time_zone`";
+    for key in ["Saffron ledger memo", "Saffron"] {
+        let mut inner = ok.clone();
+        inner[key] = json!("x");
+        let mut outer = json!({"candidate": ok});
+        outer[key] = json!(1);
+        for (args, want) in [
+            (outer, top),
+            (
+                json!({"candidate": inner}),
+                "`candidate` has an unknown key; allowed: `start`, `end`",
+            ),
+            (
+                json!({"candidate": ok, "bookings": [inner]}),
+                "`bookings[0]` has an unknown key; allowed: `start`, `end`",
+            ),
+        ] {
+            let result = TimeOverlapTool.execute(args).await;
+            assert!(result.is_error(), "{result:?}");
+            assert_eq!(result.content(), format!("time_overlap: {want}"));
+            let line = crate::ask::live_state::tool_call_detail_line(
+                TIME_OVERLAP_TOOL_NAME,
+                &json!({}),
+                false,
+                result.content(),
+            )
+            .expect("a detail line");
+            assert!(!line.contains("Saffron"), "{line}");
+        }
     }
 }
 

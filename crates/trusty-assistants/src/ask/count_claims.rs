@@ -6,7 +6,7 @@
 //! turn. The Slack guard in [`super::store_claims`] reads Slack wording only,
 //! so all three reached the owner and were logged for replay.
 //! What: [`unbacked`] is true when no successful call that reads (any call
-//! that is not [`is_acting_class`]) ran in the turn and the reply's own words
+//! that is not [`is_acting_class`] and not [`reads_nothing`], #13773) ran in the turn and the reply's own words
 //! assert a looked-up match or count:
 //! - a match ([`MATCH`]): "matched", "mismatch", "do|does|did not match", or
 //!   "all|both|none|each|every … match(es) the|your|its|their|with|up|in|on";
@@ -40,6 +40,7 @@ use regex::Regex;
 use super::about_me::is_acting_class;
 use super::live_state::ToolCallRecord;
 use super::owner_turns;
+use super::source_tools::reads_nothing;
 use super::store_claims::sentences;
 
 /// The whole answer in place of one stating a match or count no tool result
@@ -168,7 +169,11 @@ pub(crate) fn unbacked(
     calls: &[ToolCallRecord],
 ) -> Vec<Range<usize>> {
     // #13309: a successful read backs the reply, as a Slack call backs a Slack claim.
-    if calls.iter().any(|c| c.ok && !is_acting_class(&c.name)) {
+    // #13773: a computation reads nothing.
+    if calls
+        .iter()
+        .any(|c| c.ok && !is_acting_class(&c.name) && !reads_nothing(&c.name))
+    {
         return Vec::new();
     }
     // #13309: the window's format note and naming request are not the owner's data.
