@@ -208,13 +208,13 @@ impl Session {
     }
 
     /// A window-local capture point from points right of the left edge and up from the bottom one.
-    fn from_bottom(&self, w: &WindowRecord, x: f64, up: f64) -> Point {
+    fn above_bottom(&self, w: &WindowRecord, x: f64, up: f64) -> Point {
         (x * self.scale, (w.height - up) * self.scale)
     }
 
     /// A drag from the fixture's drag pad to the window-local `to`.
     fn drag(&mut self, rid: &str, w: &WindowRecord, to: Point) -> Value {
-        let from = self.from_bottom(w, 30.0, 30.0);
+        let from = self.above_bottom(w, 30.0, 30.0);
         self.call(
             rid,
             DRAG_TOOL,
@@ -266,7 +266,7 @@ fn untouched(s: &Session, rid: &str, before: &[String]) -> Result<(), String> {
 fn step_f(s: &mut Session, other: &WindowRecord, other_log: &Path) -> Verdict {
     let w = listed(s.wid).expect("granted window");
     let (before, theirs) = (s.inputs(), inputs(other_log));
-    let to = s.from_bottom(&w, 120.0, 40.0);
+    let to = s.above_bottom(&w, 120.0, 40.0);
     let reply = s.drag("f1", &w, to);
     let clean = untouched(s, "f1", &before);
     let detail = format!(
@@ -367,10 +367,10 @@ fn beside(s: &mut Session, w: &WindowRecord, rid: &str, kind: &str) -> Verdict {
         seen
     });
     let reply = if kind == "drag " {
-        let to = s.from_bottom(w, 120.0, 40.0);
+        let to = s.above_bottom(w, 120.0, 40.0);
         s.drag(rid, w, to)
     } else {
-        let at = s.from_bottom(w, 80.0, 60.0);
+        let at = s.above_bottom(w, 80.0, 60.0);
         let args = json!({"x": at.0, "y": at.1, "direction": "down", "by": "line", "amount": 2});
         s.call(rid, SCROLL_AT_TOOL, args)
     };
