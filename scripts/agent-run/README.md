@@ -6,7 +6,8 @@ Linux with cgroup v2, a systemd user session, `bwrap`, `git`, `tar` and `python3
 ```
 agent-run start --place evo --repo PATH --sha SHA --task-file F --model-socket SOCK
                 (--agent-exe NODE_PATH | --agent-file LOCAL_PATH) [--agent claude-bash] [--model ID]
-                [--wall-s 3600] [--cpus 4] [--mem 8G] [--silence-s 30] [--keep-s 3600]     # prints the run id
+                [--wall-s 3600] [--cpus 4] [--mem 8G] [--silence-s 30] [--keep-s 86400]
+                [--box-limit 20G] [--patch-limit 64M] [--disk-free 5G]                     # prints the run id
 agent-run status RUN_ID     # what is known here, one JSON line
 agent-run stop RUN_ID       # stops the agent, waits, prints the result
 agent-run result RUN_ID     # prints the result; fetches and cleans up itself when the first process is gone
@@ -18,23 +19,27 @@ socket `SOCK`; whoever serves it holds the credential and sets the cost limit. `
 
 ## Result
 
-`run_id`, `status`, `detail`, `exit_code`, `work`, `patch`, `log`, `wall_s` (`setup`, `agent`), `tokens` (`input`,
+`run_id`, `status`, `detail`, `exit_code`, `work`, `missing`, `ignored` (at most 50 names each, with `missing_count` and
+`ignored_count`), `kept_until`, `patch`, `log`, `wall_s` (`setup`, `agent`), `tokens` (`input`,
 `output`, `cache_read`, `cache_write`), `cost_usd`, `cleanup` (`result`, `left`, `detail`). A value that was not measured
 is `"unknown"`, never 0. Tokens and cost are the agent's own report, not a bill.
 
 - `status`: `running`, `ok`, `agent_error`, `timeout`, `cancelled`, `unreachable` (the link was lost), `setup_error`,
-  `lost` (the work is gone), `kill_failed`.
-- `work`: `saved`, `lost`, `none` (the agent never started), `not collected` (call `result` again).
+  `size_limit` (box, log or free disk), `lost` (the work is gone), `kill_failed`.
+- `work`: `saved`, `saved_except_ignored` (`ignored` names files that the repository ignores), `partial` (`missing` names
+  what a patch cannot hold: fifos, names git refuses, too large files, the `.git` of a nested repository), `lost`, `none` (the agent never started), `not collected` (call `result` again).
 - `cleanup.result`: `clean` only after a look at the node that saw nothing; `left`; `not proven` when the look failed.
-- Exit code: 0 ok and clean, 1 another end, 2 refused, 3 still running, 4 ok but not proven clean.
+- Exit code: 0 ok, nothing missing and clean, 1 another end, 2 refused, 3 still running, 4 ok but not proven clean.
 
-After a lost link the node ends the agent, keeps the patch and log for `--keep-s`, then deletes them. Files that the
-repository ignores are not in the patch.
+After a lost link the node ends the agent and keeps patch and log for `--keep-s`; the caller's side asks again until then.
+The limits are looked at about every second or slower on a big tree, so a fast writer can pass them for a moment.
+The log is the agent's own word: it can change it, and with it the tokens and the cost.
 
 ## Tests
 
-`cd scripts/agent-run && python3 -m unittest discover -s tests -t .` uses a stand-in node. The same flow on the real node,
-with the fake model and the fake agent: `AGENT_RUN_TEST_REAL=1 TC_NODE_HOST=<host> python3 -m unittest tests.test_flow`.
+`cd scripts/agent-run && python3 -m unittest discover -s tests -t .` uses a stand-in node. The same tests on the real node,
+with the fake model and the fake agent, and those that need it: `AGENT_RUN_TEST_REAL=1 TC_NODE_HOST=<host> python3 -m
+unittest -v tests.test_real_node tests.test_flow tests.test_hostile`.
 
 Not proven until that run: the bwrap blocks (home, keys, other repositories, network), the real control group kill, the
 CPU and memory limits, `ssh -R` to the node. Not proven at all yet: Claude Code itself in this sandbox, a real model.
