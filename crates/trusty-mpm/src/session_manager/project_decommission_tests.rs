@@ -451,10 +451,9 @@ async fn decommission_project_unknown_name_errors() {
 #[tokio::test]
 async fn decommission_then_spawn_unparks_the_index() {
     use crate::session_manager::index_restore::tests::{Parked, stateful_search};
-    use crate::session_manager::index_restore::{
-        IndexRestore, METHOD_OPEN, RestoreState, restore_for_session,
-    };
+    use crate::session_manager::index_restore::{IndexRestore, RestoreState, restore_for_session};
     use crate::session_manager::index_shutdown::tests::{healthy_memory, rig};
+    use trusty_common::search_rpc::METHOD_PROJECT_OPEN as METHOD_OPEN;
     let (dir, _reg, _fake, mgr, registry) = fixture().await;
     seed_bound(
         &mgr,

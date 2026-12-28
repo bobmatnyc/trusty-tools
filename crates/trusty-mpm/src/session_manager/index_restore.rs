@@ -31,8 +31,6 @@ use crate::project::{ProjectRegistry, resolve_session_project};
 
 /// Read the project map (pins and parked rows).
 pub(crate) const METHOD_MAP: &str = "search.project.map";
-/// Clear one index's park and load it; queues no reindex (#14528).
-pub(crate) const METHOD_OPEN: &str = search_rpc::METHOD_PROJECT_OPEN;
 /// The park reason decommission writes; the only one this module undoes.
 pub(crate) const REASON_DECOMMISSIONED: &str = "decommissioned";
 

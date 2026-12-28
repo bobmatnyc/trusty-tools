@@ -1467,9 +1467,10 @@ async fn a_spawn_answers_why_the_index_is_not_refreshed_14185() {
 #[serial_test::serial]
 async fn a_spawn_answers_the_problem_of_its_own_index_14528() {
     use crate::daemon::rpc::managed::outcome::RouteBody;
-    use crate::session_manager::index_restore::{METHOD_MAP, METHOD_OPEN};
+    use crate::session_manager::index_restore::METHOD_MAP;
     use crate::session_manager::index_shutdown::tests::{healthy_memory, rig};
     use crate::uds_mock::RpcError;
+    use trusty_common::search_rpc::METHOD_PROJECT_OPEN as METHOD_OPEN;
     let _claude = crate::test_support::fake_claude_on_path(); // #7862
     for (code, error, want) in [
         (-32004, "project_not_indexed", "has no search index"),

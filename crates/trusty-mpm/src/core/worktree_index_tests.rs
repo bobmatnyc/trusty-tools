@@ -162,7 +162,7 @@ fn asked(calls: &Calls, method: &str) -> usize {
 #[test]
 #[serial_test::serial]
 fn a_session_worktree_gets_one_first_build_14528() {
-    use crate::core::disk_usage_guard::DiskGate;
+    use crate::core::disk_usage_guard::{DiskGate, MeasuredMount};
     use crate::core::worktree_ledger::{Origin, WorktreeLedger};
     use crate::daemon::managed_routes::inproject::create_session_worktree_recorded;
     let _env = crate::core::trusty_tools_config::env_test_lock();
@@ -173,11 +173,17 @@ fn a_session_worktree_gets_one_first_build_14528() {
     let dir = tempfile::tempdir().expect("socket dir");
     let (calls, _daemon, _guards) = fake_search(dir.path(), false);
 
+    // An empty disk: a pinned `None` is the refused, unmeasurable case.
+    let disk = DiskGate::Pinned(Some(MeasuredMount {
+        mount_point: "/fixture-mount".to_string(),
+        usage_pct: 0.0,
+        bytes: None,
+    }));
     let made = create_session_worktree_recorded(
         &fx.base,
         "tm-first-build-01",
         &crate::session_manager::ManagedSessionId::new(),
-        &DiskGate::Pinned(None),
+        &disk,
         &WorktreeLedger::under_home(dir.path()),
         Origin::TmDaemon,
     )

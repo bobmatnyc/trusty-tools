@@ -405,7 +405,8 @@ async fn index_id_matches_between_registration_publication_and_trusty_code() {
     register(reg.path(), "widget", dir.to_str().unwrap()).await;
     let opts = IndexOptions::default().with_allow_sensitive_path(true);
 
-    let registered = crate::core::session_launch::registered_project_for(&dir, reg.path());
+    let registered =
+        crate::core::session_launch::search_index::registered_project_for(&dir, reg.path());
     assert!(registered.is_some(), "the root is a registry project");
     let tm = ensure_project_indexed_reporting_as(&dir, registered.as_ref(), opts)
         .index_id
@@ -436,7 +437,8 @@ async fn legacy_record_reregistered_keeps_launch_residency_and_doctor_in_agreeme
     let basename = "cto";
 
     let agree = |label: &str| {
-        let registered = crate::core::session_launch::registered_project_for(&dir, reg.path());
+        let registered =
+            crate::core::session_launch::search_index::registered_project_for(&dir, reg.path());
         let launch = ensure_project_indexed_reporting_as(&dir, registered.as_ref(), opts)
             .index_id
             .expect("an id");
