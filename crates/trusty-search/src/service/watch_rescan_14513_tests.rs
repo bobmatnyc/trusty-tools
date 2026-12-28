@@ -15,7 +15,8 @@ use std::time::Duration;
 use tokio::sync::Semaphore;
 
 use crate::core::bounded_io::with_test_read_bounds;
-use crate::service::watch_loop::handle_modified;
+use crate::core::extract::ReadFailure;
+use crate::service::watch_loop::{handle_modified, spawn_watch_loop_for_root};
 
 /// More passes than any bound under test, so an endless retry is seen as one.
 const ENDLESS: usize = 40;
@@ -276,4 +277,314 @@ async fn an_unreadable_file_is_named_once_in_the_log() {
     let text = String::from_utf8_lossy(&bytes);
     let named = text.lines().filter(|l| l.contains("bad.rs")).count();
     assert_eq!(named, 1, "lines that name the file:\n{text}");
+}
+
+/// Two roots of one index: `fx.root`, which a real watch loop serves, and
+/// `other`, which has no watch, as a refused network root has none. So nothing
+/// but the loop's own timer can find a change under `other`.
+struct Two {
+    fx: Fx,
+    other: std::path::PathBuf,
+    table: Vec<WatchedRoot>,
+    feed: crate::core::file_events::SharedFileEventFeed,
+}
+
+impl Two {
+    async fn new() -> Self {
+        let fx = Fx::new().await;
+        let other = fx.root.with_file_name("other");
+        std::fs::create_dir(&other).expect("mkdir");
+        fx.write("a.rs", A);
+        std::fs::write(other.join("start.rs"), A).expect("write");
+        Self {
+            table: WatchedRoot::table(&fx.root, std::slice::from_ref(&other)),
+            fx,
+            other,
+            feed: Arc::new(crate::core::file_events::FileEventFeed::new()),
+        }
+    }
+
+    async fn pass(&self) -> RescanStats {
+        let (fx, table) = (&self.fx, &self.table);
+        reconcile_with_policy(&fx.id, table, &fx.indexer, &fx.tracker, None)
+            .await
+            .expect("pass")
+    }
+
+    /// The text redb holds for `name` under `other`.
+    fn text(&self, name: &str) -> String {
+        let key = self.table[1].corpus_path(&self.other.join(name));
+        self.fx.durable_text(&key)
+    }
+
+    /// Start the loop of `fx.root` and wait for the end of its start rescan.
+    async fn watch(&self) -> crate::service::watch_loop::WatcherTask {
+        std::fs::write(self.other.join("start.rs"), A_EDITED).expect("write");
+        let fx = &self.fx;
+        let task = crate::service::watch_test_support::start_until_ready("watch loop", || {
+            spawn_watch_loop_for_root(
+                self.table[0].clone(),
+                self.table.clone(),
+                fx.id.clone(),
+                Arc::clone(&fx.indexer),
+                fx.tracker.clone(),
+                Arc::clone(&self.feed),
+                None,
+            )
+        });
+        let permits = crate::service::reindex::index_semaphore(&fx.id);
+        let done =
+            crate::core::corpus::test_support::real_wait_until(Duration::from_secs(30), || {
+                let done = self.text("start.rs").contains("{ 2 }");
+                std::future::ready(done && permits.available_permits() > 0)
+            })
+            .await;
+        assert!(done, "the start rescan did not end");
+        task
+    }
+
+    /// Let up to 20 minutes pass on a paused clock until `cond` holds.
+    async fn within_20_minutes(&self, cond: impl Fn() -> bool) -> bool {
+        tokio::time::pause();
+        let mut held = cond();
+        for _ in 0..120 {
+            if held {
+                break;
+            }
+            tokio::time::sleep(Duration::from_secs(10)).await;
+            held = cond();
+        }
+        tokio::time::resume();
+        held
+    }
+
+    async fn rescans(&self) -> usize {
+        let (rows, _live) = self.feed.subscribe_with_replay().await;
+        let kind = crate::core::file_events::FileEventKind::Rescan;
+        rows.iter().filter(|row| row.kind == kind).count()
+    }
+}
+
+/// Why: a volume can stall for longer than the retries last. Its files must
+/// come back by themselves. Red before the fix: nothing looks at them again.
+/// What: three files given up as passing, and readable since.
+/// Test: this test.
+#[tokio::test]
+#[serial_test::parallel]
+async fn files_given_up_on_a_stalled_volume_come_back_by_themselves() {
+    let two = Two::new().await;
+    two.pass().await;
+    let _task = two.watch().await;
+    let names = ["s0.rs", "s1.rs", "s2.rs"];
+    let stalled = ReadFailure::Transient("timed out".to_string());
+    tokio::time::pause();
+    for _ in 0..9 {
+        for name in names {
+            let abs = two.other.join(name);
+            let key = std::path::PathBuf::from(two.table[1].corpus_path(&abs));
+            let list = two.fx.tracker.unreadable();
+            list.failed(&two.fx.id, &key, &abs, &stalled, None);
+        }
+        tokio::time::sleep(Duration::from_secs(6)).await;
+    }
+    tokio::time::resume();
+    for name in names {
+        std::fs::write(two.other.join(name), A).expect("write");
+    }
+    let all = || names.iter().all(|name| two.text(name).contains("alpha"));
+    assert!(
+        two.within_20_minutes(all).await,
+        "assertion: a file stayed given up"
+    );
+    assert_eq!(two.fx.tracker.unreadable().count(), 0, "still listed");
+}
+
+/// Why: a file can become readable between its failed read and the first look
+/// at it, which then sees nothing change. Red before the fix.
+/// What: a listed file that is readable and never changes, so no event names it.
+/// Test: this test.
+#[tokio::test]
+#[serial_test::parallel]
+async fn a_file_readable_before_the_first_look_is_read_again() {
+    let two = Two::new().await;
+    two.pass().await;
+    let _task = two.watch().await;
+    let list = two.fx.tracker.unreadable();
+    assert_eq!(list.count(), 0, "precondition");
+    let denied = ReadFailure::Permanent("permission denied".to_string());
+    let (key, abs) = (Path::new("a.rs"), two.fx.root.join("a.rs"));
+    list.failed(&two.fx.id, key, &abs, &denied, None);
+    let gone = two.within_20_minutes(|| list.count() == 0).await;
+    assert!(gone, "assertion: the file was not read again");
+}
+
+/// Why: one loop's rescans cover every root, also one with no watch. Such a
+/// root's file must come back too. Red before the fix: no loop takes it.
+/// What: skipped for a user who bypasses permissions (root).
+/// Test: this test.
+#[cfg(unix)]
+#[tokio::test]
+#[serial_test::parallel]
+async fn a_file_of_a_root_without_a_watch_comes_back_after_a_chmod() {
+    use std::os::unix::fs::PermissionsExt;
+    let two = Two::new().await;
+    let path = two.other.join("locked.rs");
+    std::fs::write(&path, B).expect("write");
+    let set = |mode: u32| {
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).expect("chmod");
+    };
+    set(0o000);
+    if std::fs::read(&path).is_ok() {
+        eprintln!("skipped: this user bypasses file permissions");
+        return;
+    }
+    two.pass().await;
+    let _task = two.watch().await;
+    assert_eq!(two.fx.tracker.unreadable().count(), 1, "listed");
+    set(0o644);
+    let back = || two.text("locked.rs").contains("beta");
+    assert!(
+        two.within_20_minutes(back).await,
+        "assertion: the file stayed away"
+    );
+}
+
+/// Why: a stored file in a folder without permission repeated the rescan of
+/// the whole tree every five minutes for good. Red before the fix.
+/// What: the loop runs no rescan while the folder is closed, and one after it
+/// opens; that one applies the delete and finds the new file. Skipped for a
+/// user who bypasses permissions (root).
+/// Test: this test.
+#[cfg(unix)]
+#[tokio::test]
+#[serial_test::parallel]
+async fn a_closed_folder_ends_the_retries_and_is_picked_up_once_it_opens() {
+    use std::os::unix::fs::PermissionsExt;
+    let two = Two::new().await;
+    let dir = two.other.join("src");
+    std::fs::create_dir(&dir).expect("mkdir");
+    std::fs::write(dir.join("x.rs"), A).expect("write");
+    two.pass().await;
+    std::fs::remove_file(dir.join("x.rs")).expect("delete");
+    std::fs::write(dir.join("y.rs"), B).expect("write");
+    let set = |mode: u32| {
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(mode)).expect("chmod");
+    };
+    set(0o000);
+    if std::fs::read_dir(&dir).is_ok() {
+        eprintln!("skipped: this user bypasses directory permissions");
+        return;
+    }
+    let task = two.watch().await;
+    let before = two.rescans().await;
+    two.within_20_minutes(|| false).await;
+    let more = two.rescans().await - before;
+    let kept = two.text("src/x.rs");
+    set(0o755);
+    let back = || two.text("src/y.rs").contains("beta") && two.text("src/x.rs").is_empty();
+    let opened = two.within_20_minutes(back).await;
+    drop(task);
+    assert!(
+        more <= 1,
+        "assertion: {more} rescans while the folder was closed"
+    );
+    assert!(
+        kept.contains("alpha"),
+        "assertion: the stored file must stay"
+    );
+    assert!(opened, "assertion: the folder was not picked up");
+}
+
+/// Why: each save of a file that cannot be read for now asked for a rescan of
+/// the whole tree, for as long as the saves went on. Red before the fix.
+/// What: a save every five minutes, and the loop's own steps for each rescan.
+/// Test: this test.
+#[tokio::test]
+#[serial_test::parallel]
+async fn repeated_saves_of_a_busy_file_cause_a_bounded_number_of_rescans() {
+    let fx = Fx::new().await;
+    fx.write("a.rs", A);
+    let path = fx.root.join("a.rs");
+    let registry = crate::core::registry::IndexRegistry::new();
+    registry.register(crate::core::registry::IndexHandle::bare(
+        fx.id.clone(),
+        Arc::clone(&fx.indexer),
+        fx.root.clone(),
+    ));
+    let watched = WatchedRoot::from_pair(&fx.root, &fx.root);
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<WatchEvent>();
+    let gate = RescanGate::new(tx);
+    let mut passes = 0;
+    let mut failures = 0;
+    tokio::time::pause();
+    with_no_read_slot(async {
+        for _ in 0..ENDLESS {
+            crate::service::index_admission::apply_modified(
+                &registry,
+                &fx.id,
+                &path,
+                &watched,
+                &fx.indexer,
+                &fx.tracker,
+                Some(&gate),
+            )
+            .await;
+            tokio::time::sleep(Duration::from_secs(301)).await;
+            while rx.try_recv().is_ok() {
+                gate.disarm();
+                let pass = fx.rescan().await.expect("pass");
+                passes += 1;
+                failures = match rescan_follow_up(Ok(&pass), failures) {
+                    RescanFollowUp::InSync => 0,
+                    RescanFollowUp::Retry { attempt } => {
+                        gate.arm_retry(attempt);
+                        attempt
+                    }
+                };
+            }
+        }
+    })
+    .await;
+    assert_eq!(passes, 9, "rescans for {ENDLESS} saves");
+}
+
+/// Why: each root's start asks for a rescan of every root, so an index with
+/// many roots used up a file's retries within seconds. Red before the fix.
+/// Test: this test.
+#[tokio::test]
+#[serial_test::parallel]
+async fn rescans_in_quick_succession_do_not_use_up_the_retries() {
+    let fx = Fx::new().await;
+    fx.write("a.rs", A);
+    tokio::time::pause();
+    let mut last = RescanStats::default();
+    for _ in 0..20 {
+        last = with_no_read_slot(fx.rescan()).await.expect("pass");
+    }
+    assert_eq!(
+        rescan_follow_up(Ok(&last), 0),
+        RescanFollowUp::Retry { attempt: 1 },
+        "{last:?}"
+    );
+}
+
+/// Why: another loop's save can fail while a rescan runs, and the end of that
+/// rescan must not forget it. Red before the fix.
+/// Test: this test.
+#[tokio::test]
+#[serial_test::parallel]
+async fn a_save_that_fails_during_a_rescan_stays_listed() {
+    let fx = Fx::new().await;
+    fx.write("a.rs", A);
+    let roots = [WatchedRoot::from_pair(&fx.root, &fx.root)];
+    let list = fx.tracker.unreadable();
+    let failure = ReadFailure::Permanent("permission denied".to_string());
+    let save = || {
+        let (key, abs) = (Path::new("late.rs"), fx.root.join("late.rs"));
+        list.failed(&fx.id, key, &abs, &failure, None);
+        Ok(())
+    };
+    let pass = reconcile_listed(&fx.id, &roots, &fx.indexer, &fx.tracker, None, save).await;
+    assert!(pass.is_ok(), "{pass:?}");
+    assert_eq!(list.count(), 1, "the failed save was forgotten");
 }
