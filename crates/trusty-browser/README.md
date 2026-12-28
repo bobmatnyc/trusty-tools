@@ -114,6 +114,13 @@ include `OutOfScope`, `TabNotFound`, `PermissionNeeded`, `DocumentChanged`,
 within 2 s, so its page may still show a loading fallback. It names a
 `reason` (`timed_out`, `debugger_busy` or `capture_failed`) and a `next`
 step: read again, or bring the tab to the front with `browser_switch`.
+A `page_screenshot` that gets no image within 6 s of its debugger attach, or
+7 s in all, answers `NotPainted` with `reason` `timed_out` and its own `next`
+step; one that Chrome refuses or answers without an image has `reason`
+`capture_failed`. If the tab closed meanwhile it answers `TabNotFound`, and if the
+page moved on, `DocumentChanged`. A `NotPainted` keeps the lease. A static page in a hidden tab
+draws no frame, so both ask Chrome there a second time after 0.3 s without an
+answer; the tab stays in the background and the page is not changed.
 `InvalidUrl` names its `policy` (`https_or_loopback_http`: https on any host,
 http only on 127.0.0.1 or localhost) and a `next` step that allows the origin.
 `DebuggerBusy` names its `holder` (`trusty-browser`, `extension-frame` for a
