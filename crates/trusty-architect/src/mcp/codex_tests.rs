@@ -381,7 +381,14 @@ fn a_lock_not_taken_in_time_queues_nothing_and_keeps_the_reply() {
         nonce: &|| Ok("00000001".to_owned()),
         verifier: None,
     };
-    let args = ["reply", &mid, "Use main for this.", "--done", "zz-T0x@0101"].map(str::to_owned);
+    let args = [
+        "reply",
+        &mid,
+        "Use main for this PR",
+        "--done",
+        "zz-T0x@0101",
+    ]
+    .map(str::to_owned);
     let reply = || {
         let (mut out, mut err) = (Vec::new(), Vec::new());
         let code = run(&args, &mut Cursor::new(Vec::new()), &mut out, &mut err, &d);
@@ -399,7 +406,10 @@ fn a_lock_not_taken_in_time_queues_nothing_and_keeps_the_reply() {
             && said.ends_with("; run this again\n"),
         "{said}"
     );
-    assert!(rig.text("mcp-replies.jsonl").contains("Use main for this."));
+    assert!(
+        rig.text("mcp-replies.jsonl")
+            .contains("Use main for this PR")
+    );
     assert!(!calls.exists() && !rig.path("codex-outbox.json").exists());
     drop(held);
     assert!(reply().ends_with("codex wake: queued for zz-T0x@0101\n"));
