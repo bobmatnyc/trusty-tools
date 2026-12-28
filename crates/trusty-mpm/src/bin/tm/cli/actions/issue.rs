@@ -19,7 +19,7 @@ use clap::Subcommand;
 /// model), `Standard` (print the effective ticketing standard, #6918),
 /// `SeedConfig` (write the default lifecycle YAML plus the `agents.ticketing`
 /// block, #7067), `Repair` (resolve a multi-state issue), `Audit` (verify a
-/// filed issue against the standard, #7097).
+/// filed issue against the standard, #7097), `Owner` (who owns it, #8250).
 /// Test: `cli_parses_issue_*` in `tests.rs`.
 #[derive(Debug, Subcommand)]
 pub(crate) enum IssueCmd {
@@ -38,6 +38,10 @@ pub(crate) enum IssueCmd {
         only: Vec<String>,
     },
     /// Move an issue to `<to-state>`, validating the edge against the model.
+    ///
+    /// An in-progress target first checks who owns the issue (#8250). A free
+    /// issue is claimed with a comment that carries the first line of `--note`;
+    /// an issue that is owned or unclear is refused and nothing changes.
     Transition {
         /// Issue number (e.g. `1232`).
         issue: u64,
@@ -114,6 +118,18 @@ pub(crate) enum IssueCmd {
         /// Ignore the 10-minute cache: fetch now and rewrite it.
         #[arg(long)]
         refresh: bool,
+    },
+    /// Say who owns an issue: free, mine, owned or unclear (read-only, #8250).
+    ///
+    /// Exit code: 0 free, 10 mine, 11 owned, 12 unclear. The rule is the "Issue
+    /// ownership" section of the `tm-ticketing` skill. A shared GitHub login
+    /// does not prove who wrote a comment.
+    Owner {
+        /// Issue number.
+        issue: u64,
+        /// Print JSON.
+        #[arg(long)]
+        json: bool,
     },
     /// Print the prompt-injection scan's positives, grouped by issue and rule.
     ///

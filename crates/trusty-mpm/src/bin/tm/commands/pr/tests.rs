@@ -166,6 +166,10 @@ struct FakePreflight {
     base_freshness: trusty_mpm::core::base_ref_freshness::BaseFreshness,
     /// #7748 round 2: every write permission the probe was asked with.
     freshness_modes: std::cell::RefCell<Vec<trusty_mpm::core::base_ref_freshness::RefreshMode>>,
+    /// #8250: scripted ownership answers; an unscripted issue is the caller's.
+    owners: Vec<(u64, Result<crate::commands::issue::owner::Finding, String>)>,
+    /// #8250: every issue and repo asked about, in order.
+    owner_asked: std::cell::RefCell<Vec<(u64, Option<String>)>>,
 }
 
 impl FakePreflight {
@@ -184,6 +188,8 @@ impl FakePreflight {
                 sha: "aaa111".to_string(),
             },
             freshness_modes: std::cell::RefCell::new(Vec::new()),
+            owners: Vec::new(),
+            owner_asked: std::cell::RefCell::new(Vec::new()),
         }
     }
 
@@ -3751,3 +3757,7 @@ mod merge_critic;
 // Dr4: queue-check's rung label and pinned code-critic verdict gate.
 #[path = "queue_check_critic_tests.rs"]
 mod queue_check_critic;
+
+// #8250: `tm pr open` stops on an issue another session owns.
+#[path = "owner_stop_tests.rs"]
+mod owner_stop;

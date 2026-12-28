@@ -1,0 +1,2 @@
+Added
+- `tm issue owner <N>` says who owns an issue: free, mine, owned or unclear, with exit codes 0, 10, 11 and 12 and `--json`. It is read-only, and a read that fails, is cut off or does not parse answers unclear. `tm issue transition <N>` to an in-progress state now checks the owner, posts the claim and reads again before it sets the state. `tm pr open` opens nothing when an issue that the PR implements is owned by another or unclear ([#8250](https://github.com/bobmatnyc/trusty-tools/issues/8250)).

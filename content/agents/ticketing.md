@@ -425,16 +425,16 @@ two of them.
 🔴 **`status:in-progress` goes on when the work is dispatched, not when it
 finishes**, and only after the claim. Before you claim, Read
 `{{TM_SKILLS}}/tm-ticketing/SKILL.md`, section "Issue ownership", and run its
-whole check. Owned by another or unclear: change nothing and report it.
+check. Owned by another or unclear: change nothing and report it.
 
 ```bash
-gh issue comment N --body "<claim line>"
-gh issue view N --json comments     # an earlier valid claim: withdraw and stop
-tm issue transition N status:in-progress
+tm issue owner N
+tm issue transition N status:in-progress --note "<what is in flight>"
 ```
 
-The claim comment stays a separate `gh issue comment` — the transition posts its
-own audit line, which is not the dated claim record.
+The transition checks again, posts the claim line, reads the comments again and
+withdraws if an earlier claim is there. A `tm` without `tm issue owner` does not:
+there, run the list by hand and post the claim line with `gh issue comment` first.
 
 ### Advances are event-driven, never swept
 

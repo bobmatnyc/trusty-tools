@@ -1,0 +1,2 @@
+Changed
+- The "Issue ownership" rule of `tm-ticketing` names `tm issue owner N` as the check and keeps the hand-run list for a `tm` without it. The list now also finds commits on detached worktrees, counts a merged branch that has newer commits, and skips PRs and commits that only mention the issue. The `ticketing` agent claims through `tm issue transition N status:in-progress` ([#8250](https://github.com/bobmatnyc/trusty-tools/issues/8250)).

@@ -42,6 +42,8 @@ pub(crate) mod metadata;
 pub(crate) mod metadata_apply;
 pub(crate) mod missing_label;
 pub(crate) mod open;
+// #8250: `tm pr open` stops on an issue another session owns.
+pub(crate) mod owner_stop;
 // #9571: the `[EPIC_N PHASE_M]` tag on a phase PR's title.
 pub(crate) mod phase_title;
 pub(crate) mod queue_check;

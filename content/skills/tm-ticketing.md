@@ -135,7 +135,20 @@ work implements or closes, not every issue it mentions.
 starts or pushes work runs the whole check itself. Reading an issue changes
 nothing, so every role may do it.
 
-**What to check.** Replace `N` with the issue number.
+**What to check.** Run the command. It is read-only and applies this section:
+
+```bash
+tm issue owner N          # exit code: free 0, mine 10, owned 11, unclear 12; --json
+```
+
+Any other exit code is not an answer: the answer is "unclear". The command counts
+a branch or worktree as yours only if a `tm` marker names your session, or if you
+claimed the issue and run the command in that worktree. It does not read owner
+rulings, and it cannot tell that a claim is stale or that an assignee changed.
+Check those yourself.
+
+If your `tm` has no such command, run the whole list by hand. Replace `N` with
+the issue number.
 
 ```bash
 gh issue view N --json state,assignees,comments
@@ -143,15 +156,19 @@ gh pr list --state open --search "N" --limit 100 --json number,title,headRefName
 git ls-remote --heads origin '*N*'
 git branch --list '*N*'
 git worktree list
-git log --branches --not --remotes --oneline --grep '#N'
+git log --all --not --remotes --oneline --grep '#N'
 ```
 
 The last command finds commits that name the issue and are on no remote,
-whatever the branch is called; `git branch --contains <sha>` names the branch.
-Skip hits where `N` is only part of a longer number, and branches and worktrees
-whose PR is merged (`gh pr list --state merged --head <branch>`). A command that
-fails, or output you cannot read, makes the answer "unclear". Empty output with
-exit code 0 is an answer. On another tracker, read its assignee and comments in
+whatever the branch is called, also on a detached worktree;
+`git branch --contains <sha>` names the branch. Skip hits where `N` is only part
+of a longer number, and PRs and commits that only mention the issue: one that is
+work for it has `#N` in its title or a `Refs` or closing line for it. Skip
+branches and worktrees whose PR is merged
+(`gh pr list --state merged --head <branch> --json headRefOid`), unless the branch
+has newer commits than the merged head. A command that fails, or output you
+cannot read, makes the answer "unclear". Empty output with exit code 0 is an
+answer. On another tracker, read its assignee and comments in
 the same way.
 
 **Your id.** The short id is the first 8 characters of the session id:
@@ -210,7 +227,12 @@ claim has ended.
 
 `Claimed by session <name> (id <short id>), <YYYY-MM-DD> — <what is in flight>.`
 
-Then read the comments again, before you set the in-progress state. If two
+`tm issue transition N status:in-progress --note "<what is in flight>"` does the
+claim step on an issue without one: it checks, posts this line, reads again and
+only then sets the state. It changes nothing when the answer is owned or unclear.
+A `tm` without `tm issue owner` does none of this; do the step by hand.
+
+By hand, read the comments again before you set the in-progress state. If two
 sessions claimed at the same time, the earlier claim in the comment list is the
 valid one. The later session withdraws, leaves the state alone and stops.
 

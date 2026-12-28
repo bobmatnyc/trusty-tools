@@ -329,6 +329,89 @@ pub(crate) fn first_linked_issue(body: &str) -> Option<u64> {
     None
 }
 
+/// One issue a body says its change implements or closes (#8250).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LinkedIssue {
+    /// The `owner/repo` qualifier, when the reference carries one.
+    pub(crate) repo: Option<String>,
+    /// The issue number.
+    pub(crate) number: u64,
+}
+
+/// Every issue `body` links as its own work, in order, without repeats (#8250).
+///
+/// Why: an ownership check covers the issues a change implements, not every
+/// issue it mentions, and [`first_linked_issue`] reads only the first.
+/// What: outside code fences, the references that directly follow `Refs` at a
+/// line start, or a closing keyword anywhere (GitHub honours it anywhere).
+/// Accepts `#N`, `owner/repo#N`, a Markdown link and an issue URL.
+/// Test: `implemented_issues_reads_link_lines_only_8250`.
+pub(crate) fn implemented_issues(body: &str) -> Vec<LinkedIssue> {
+    let mut found: Vec<LinkedIssue> = Vec::new();
+    let mut fenced = false;
+    for line in body.lines().map(str::trim) {
+        if line.starts_with("```") {
+            fenced = !fenced;
+            continue;
+        }
+        if fenced {
+            continue;
+        }
+        let mut linking = false;
+        let words = line
+            .split(|c: char| c.is_whitespace() || c == ',')
+            .filter(|w| !w.is_empty());
+        for (at, word) in words.enumerate() {
+            if linking {
+                if let Some(issue) = issue_reference(word) {
+                    if !found.contains(&issue) {
+                        found.push(issue);
+                    }
+                    continue;
+                }
+                if word == "and" || word == "&" {
+                    continue;
+                }
+            }
+            let keyword = word.trim_matches(|c: char| !c.is_ascii_alphanumeric());
+            linking = is_link_keyword(keyword)
+                && (at == 0 || !keyword.eq_ignore_ascii_case(REFS_KEYWORD));
+        }
+    }
+    found
+}
+
+/// The issue `word` refers to, if it is one reference (#8250).
+///
+/// Test: `implemented_issues_reads_link_lines_only_8250`.
+fn issue_reference(word: &str) -> Option<LinkedIssue> {
+    let word = word.trim_start_matches(['(', '[']);
+    let number = |text: &str| -> Option<u64> {
+        let end = text
+            .find(|c: char| !c.is_ascii_digit())
+            .unwrap_or(text.len());
+        let after = text[end..].chars().next();
+        if after.is_some_and(char::is_alphanumeric) {
+            return None;
+        }
+        text[..end].parse().ok()
+    };
+    if let Some((repo, rest)) = word.split_once('#')
+        && let Some(n) = number(rest)
+        && !repo.contains(':')
+    {
+        let repo = repo.contains('/').then(|| repo.to_string());
+        return Some(LinkedIssue { repo, number: n });
+    }
+    let (before, rest) = word.split_once("/issues/")?;
+    let mut parts = before.rsplitn(3, '/');
+    let (name, owner) = (parts.next()?, parts.next()?);
+    Some(LinkedIssue {
+        repo: Some(format!("{owner}/{name}")),
+        number: number(rest)?,
+    })
+}
+
 /// The `--json` fields a linked PULL REQUEST is read with (#7786).
 ///
 /// Why: `issue_audit::AUDIT_JSON_FIELDS` cannot be reused for a PR —

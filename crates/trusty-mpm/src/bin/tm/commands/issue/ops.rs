@@ -12,7 +12,7 @@
 use trusty_mpm::core::trusty_tools_config::ResolvedTicketing;
 
 use crate::commands::ticket::labels::{AssigneeTarget, RepoLabel};
-use crate::commands::ticket::system::TicketSystem;
+use crate::commands::ticket::system::{Issue, TicketSystem};
 
 use super::config::StateModel;
 use super::state::{CurrentState, StateMachine};
@@ -240,33 +240,31 @@ pub(crate) fn seed_labels<S: TicketSystem>(
     Ok(report)
 }
 
-/// `tm issue transition <issue#> <to-state>` — validated, atomic state change.
+/// A transition that passed every check and has changed nothing yet (#8250).
+#[derive(Debug)]
+pub(crate) struct CheckedTransition {
+    /// The issue as read.
+    issue: Issue,
+    /// Resolved source state, or `None` for the creation edge.
+    from: Option<String>,
+    /// The issue is already in the target state (#8003).
+    no_op: bool,
+}
+
+/// Run every check of [`transition`] and change nothing (#8250).
 ///
-/// Why: the core verb. It must reject illegal edges BEFORE any `gh` mutation
-/// (visibility + safety), perform the swap in one call, apply the per-state
-/// assignee rule, and post an audit comment so the change is reconstructable.
-/// What: resolves `<to>` to a known state; fetches the issue; resolves the
-/// current state from its labels and open/closed flag (erroring clearly on
-/// multiple); returns a [`TransitionReport::no_op`] when the issue is already
-/// in `<to>` (#8003); checks the `from → to` edge; refuses an edge whose
-/// `requires_note` is set when no `--note` was given; performs the single-call
-/// swap (`swap_labels`), or a plain add/remove when one end is label-less;
-/// applies the assignee rule via `set_assignee` (no-op for the factory
-/// `unchanged` rules); posts an audit comment with any `note`; and closes the
-/// issue when the target state IS GitHub's closed state. Returns a
-/// [`TransitionReport`].
-/// Test: `ops_transition_happy_path`, `ops_transition_rejects_invalid_terminal`,
-/// `ops_transition_rejects_zero_state`, `ops_transition_rejects_multi_state`,
-/// `ops_transition_same_state_is_a_reported_no_op`,
-/// `ops_transition_same_state_makes_no_gh_mutation`,
-/// plus `project_*` in `project_model_tests.rs`.
-pub(crate) fn transition<S: TicketSystem>(
+/// Why: the claim step posts a comment before the transition, so an edge the
+/// model refuses must be refused before that comment exists.
+/// What: steps 1 to 4 of [`transition`], which calls this first.
+/// Test: `claim_posts_nothing_for_an_edge_the_model_refuses_8250`, and every
+/// `ops_transition_rejects_*` test through [`transition`].
+pub(crate) fn check_transition<S: TicketSystem>(
     sys: &S,
     model: &StateModel,
     issue: u64,
     to: &str,
     note: Option<&str>,
-) -> anyhow::Result<TransitionReport> {
+) -> anyhow::Result<CheckedTransition> {
     let sm = StateMachine::new(model);
 
     // 1. Target must be a known state.
@@ -296,11 +294,9 @@ pub(crate) fn transition<S: TicketSystem>(
     // "nothing to do" into "invalid transition", and leaving it to step 5 would
     // have swapped a label for itself.
     if from.as_deref() == Some(to) {
-        return Ok(TransitionReport {
-            title: issue_obj.title,
+        return Ok(CheckedTransition {
+            issue: issue_obj,
             from,
-            to: to.to_string(),
-            assignee_changed: false,
             no_op: true,
         });
     }
@@ -318,14 +314,65 @@ pub(crate) fn transition<S: TicketSystem>(
     // 4. The edge requires evidence and none was given → refuse before any
     //    mutation (trusty-tools closes an issue only with live-verification
     //    evidence in the comment).
-    let note = note.filter(|n| !n.trim().is_empty());
-    if sm.requires_note(from.as_deref(), to) && note.is_none() {
+    if sm.requires_note(from.as_deref(), to) && note.is_none_or(|n| n.trim().is_empty()) {
         let from_disp = from.as_deref().unwrap_or("null");
         anyhow::bail!(
             "transition {from_disp} → {to} requires evidence; \
              re-run with `--note \"<what proves it>\"`"
         );
     }
+
+    Ok(CheckedTransition {
+        issue: issue_obj,
+        from,
+        no_op: false,
+    })
+}
+
+/// `tm issue transition <issue#> <to-state>` — validated, atomic state change.
+///
+/// Why: the core verb. It must reject illegal edges BEFORE any `gh` mutation
+/// (visibility + safety), perform the swap in one call, apply the per-state
+/// assignee rule, and post an audit comment so the change is reconstructable.
+/// What: resolves `<to>` to a known state; fetches the issue; resolves the
+/// current state from its labels and open/closed flag (erroring clearly on
+/// multiple); returns a [`TransitionReport::no_op`] when the issue is already
+/// in `<to>` (#8003); checks the `from → to` edge; refuses an edge whose
+/// `requires_note` is set when no `--note` was given; performs the single-call
+/// swap (`swap_labels`), or a plain add/remove when one end is label-less;
+/// applies the assignee rule via `set_assignee` (no-op for the factory
+/// `unchanged` rules); posts an audit comment with any `note`; and closes the
+/// issue when the target state IS GitHub's closed state. Returns a
+/// [`TransitionReport`].
+/// Test: `ops_transition_happy_path`, `ops_transition_rejects_invalid_terminal`,
+/// `ops_transition_rejects_zero_state`, `ops_transition_rejects_multi_state`,
+/// `ops_transition_same_state_is_a_reported_no_op`,
+/// `ops_transition_same_state_makes_no_gh_mutation`,
+/// plus `project_*` in `project_model_tests.rs`.
+pub(crate) fn transition<S: TicketSystem>(
+    sys: &S,
+    model: &StateModel,
+    issue: u64,
+    to: &str,
+    note: Option<&str>,
+) -> anyhow::Result<TransitionReport> {
+    let sm = StateMachine::new(model);
+    // 1-4. Every refusal comes before the first mutation.
+    let CheckedTransition {
+        issue: issue_obj,
+        from,
+        no_op,
+    } = check_transition(sys, model, issue, to, note)?;
+    if no_op {
+        return Ok(TransitionReport {
+            title: issue_obj.title,
+            from,
+            to: to.to_string(),
+            assignee_changed: false,
+            no_op: true,
+        });
+    }
+    let note = note.filter(|n| !n.trim().is_empty());
 
     // 5. The label mutation, always ONE call when both ends are labelled, so an
     //    issue can never be observed carrying two state labels.
