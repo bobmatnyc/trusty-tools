@@ -93,6 +93,7 @@ globalThis.TrustyCancel = (() => {
     for (const run of [...(running.get(tab) ?? [])]) run.stop();
     // #13580: a running capture, and what a finished one still holds for the broker.
     attempt(() => globalThis.TrustyNetCapture?.cancelTab(tab)).catch(() => {});
+    attempt(() => globalThis.TrustyConsoleRead?.cancelTab(tab)).catch(() => {}); // #11213
     // #14102: a removal Chrome does not confirm keeps the tab refused by headers.js `free`, so nothing waits here.
     attempt(() => globalThis.TrustyHeaders?.cancelled(tab)).catch(() => {});
     owe(tab, attempt(() => globalThis.TrustyEmulation?.reset(tab)));

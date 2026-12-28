@@ -11,9 +11,9 @@ const dir = new URL("../../extension/", import.meta.url);
 // #13486: timing.js holds page_timing, which pages.js wires in.
 const names = ["pages_read.js", "emulation.js", "pages.js", "worker.js", "codes.js", "pages_frames.js", "panel_link.js",
   "timing.js", "netcapture.js", "pages_text.js", "header_masks.js", "headers.js",
-  "cancel.js", "secret_text.js"]; // #13580, #14053, #14102
+  "cancel.js", "secret_text.js", "console_text.js", "console_read.js", "reload_gate.js"]; // #13580, #14053, #14102, #11213
 const [readJs, emulationJs, pagesJs, workerJs, codesJs, framesJs, panelJs, timingJs, netcapJs, textJs, masksJs, headersJs,
-  cancelJs, secretTextJs] =
+  cancelJs, secretTextJs, consoleTextJs, consoleReadJs, reloadGateJs] =
   await Promise.all(names.map(f => readFile(new URL(f, dir), "utf8")));
 const email = "qa@example.org";
 const DARK = {javascript:false, color_scheme:"dark", width:1440, height:900};
@@ -417,6 +417,7 @@ async function worker({attached = [], slow = false} = {}) {
     "pages_frames.js":framesJs, "panel_link.js":panelJs, "timing.js":timingJs, // #13300, #13486
     "netcapture.js":netcapJs, "secret_text.js":secretTextJs, // #13580
     "header_masks.js":masksJs, "headers.js":headersJs, "cancel.js":cancelJs, // #14102, #12983
+    "console_text.js":consoleTextJs, "console_read.js":consoleReadJs, "reload_gate.js":reloadGateJs, // #11213
     "pages_text.js":textJs, "indicator.js":""};
   const ctx = vm.createContext({chrome, crypto:webcrypto, TextEncoder, URL,
     TrustyControlIndicator:{clear(){}, clearAll(){}, grants:async () => {}}, setTimeout:() => 0, clearTimeout(){}});
