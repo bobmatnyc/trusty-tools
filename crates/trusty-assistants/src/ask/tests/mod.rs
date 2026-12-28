@@ -152,6 +152,8 @@ mod turn_log_tests;
 mod source_calls_tests;
 // #13309: the 2026-12-21 false-match and restated-count cases.
 mod unbacked_claim_cases_tests;
+// #14561: a typed decline with the chat window's notes, and its lookalikes.
+mod window_decline_tests;
 // #14560: a typed yes with the chat window's notes, and its lookalikes.
 mod window_yes_tests;
 // #12453: the read-only web search, HTTP stubbed on loopback.

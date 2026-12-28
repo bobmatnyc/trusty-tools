@@ -395,7 +395,8 @@ pub(crate) fn owner_question(text: &str) -> &str {
 }
 
 /// The words of an owner turn that may answer a pending action: `turn`, a
-/// text from [`owner_turns`], without the notes the window appends.
+/// text from [`owner_turns`] or an [`owner_part`], without the notes the
+/// window appends.
 ///
 /// Why: every ask the window sends ends with [`WINDOW_SHORTCUT_NOTE`],
 /// [`WINDOW_FORMAT_NOTE`] and the naming request, so a typed yes was no yes.
@@ -406,8 +407,10 @@ pub(crate) fn owner_question(text: &str) -> &str {
 /// come off. [`owner_turns`] keeps the notes, because a stored proposal's
 /// position hashes those texts.
 /// Test: `super::tests::window_yes_tests::a_typed_yes_as_the_window_sends_it_grants`,
-/// `super::tests::window_yes_tests::a_note_lookalike_after_a_yes_grants_nothing`.
-pub(super) fn answer_words(turn: &str) -> &str {
+/// `super::tests::window_yes_tests::a_note_lookalike_after_a_yes_grants_nothing`,
+/// `super::tests::window_decline_tests::a_typed_decline_as_the_window_sends_it_declines_that_item`.
+// #14561: `crate::handoff::decline_reply` reads a typed decline through it.
+pub(crate) fn answer_words(turn: &str) -> &str {
     match turn.strip_suffix(WINDOW_FORMAT_NOTE) {
         Some(text) => text.strip_suffix(WINDOW_SHORTCUT_NOTE).unwrap_or(text),
         None => turn,
