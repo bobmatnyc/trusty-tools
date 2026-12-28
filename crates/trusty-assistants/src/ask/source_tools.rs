@@ -74,8 +74,8 @@ const TOOLS: &[(&str, &[&str], &[Source])] = &[
     ),
     (
         "",
-        // Tasks, handoffs, messages to the Architect (#14492), trains and the
-        // engine's own state.
+        // Tasks, handoffs, messages to the Architect (#14492), trains, the
+        // engine's own state and typed-time arithmetic (#13773: reads no source).
         &[
             "about_me",
             "architect_requests",
@@ -90,6 +90,7 @@ const TOOLS: &[(&str, &[&str], &[Source])] = &[
             "propose_handoff",
             "service_directory",
             "task_lists",
+            "time_overlap",
         ],
         &[],
     ),
