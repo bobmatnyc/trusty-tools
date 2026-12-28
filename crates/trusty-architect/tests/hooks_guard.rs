@@ -690,3 +690,38 @@ fn a_pm_session_cannot_forge_a_live_request() {
     }
     assert!(!exact.exists(), "the hook created current.json");
 }
+
+/// Why: a session that can write `pending.json` can forge a request with any
+/// user's grants, or drop one that waits.
+/// What: Write, Edit, MultiEdit and NotebookEdit on the users directory's
+/// `pending.json`, by its full path and by a `local/users/pending.json` suffix,
+/// are each denied with the SU-8 staged-request reason. NotebookEdit names its
+/// file `notebook_path`.
+/// Test: this test.
+// See #13886
+#[test]
+fn a_pm_session_cannot_write_the_staged_request() {
+    let (_idle, w) = world(false);
+    let exact = w.join("local/users/pending.json");
+    let paths = [
+        exact.to_string_lossy().into_owned(),
+        "/elsewhere/local/users/pending.json".to_owned(),
+    ];
+    for (tool, key) in [
+        ("Write", "file_path"),
+        ("Edit", "file_path"),
+        ("MultiEdit", "file_path"),
+        ("NotebookEdit", "notebook_path"),
+    ] {
+        for path in &paths {
+            let call = pre_tool_call(tool, &json!({key: path, "content": "{}"}));
+            let out = bin(HOOKS, &[], &call, &w, &[]);
+            let shown = text(&out.stdout);
+            assert!(
+                shown.contains("SU-8 staged request writes are"),
+                "{tool} {path}: {shown}"
+            );
+            assert_eq!(decision(&out).0, "deny", "{tool} {path}: {shown}");
+        }
+    }
+}

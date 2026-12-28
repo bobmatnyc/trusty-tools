@@ -18,24 +18,35 @@
 //! Departures (#13886): the script removed `pending.json` first, so a crash
 //! left the turn without limits; here `current.json` is written first, and
 //! [`sender::staged_for`] keeps the request from a later turn. The script let
-//! any prompt end the live request; here only the owner's does.
+//! any prompt end the live request; here only the owner's does. The script left
+//! a `pending.json` that is JSON but no object in place with a `TypeError`;
+//! here it goes, as any malformed one. A prompt that meets an unusable record
+//! with no limits live gets no tools; the script let it run. `begin` refuses a
+//! user or channel that is no plain name.
 //! Test: the `begin-*` and `prompt-*` goldens; `begin_leaves_no_pending_when_unwritable`;
-//! `tests/secondary_staged_match.rs`, `tests/secondary_marked_limits.rs`.
+//! `tests/secondary_staged_match.rs`, `tests/secondary_marked_limits.rs`,
+//! `tests/secondary_match_cancel.rs`.
 
 use std::path::Path;
+use std::time::Duration;
 
 use super::audit::{redact_head, sorted};
-use super::fsio::{append_row, exists, os, read_text, replace_text, unlink, with_dir_lock};
+use super::fsio::{
+    append_row, exists, os, replace_text, unlink, with_dir_lock, with_dir_lock_within,
+};
 use super::pyerr::PyErr;
 use super::registry::load_registry;
 use super::sender;
 use super::text::neutralise;
 use super::time::Stamp;
 use crate::hooks::machine_sent::ends_limits;
-use crate::pyjson_load::{PyValue, loads};
+use crate::pyjson_load::PyValue;
 use crate::pyval::{dumps, get, py_str, type_name};
 
 const CONTEXT_MINUTES: i64 = 15;
+/// How long the prompt hook waits for the directory lock: well below the 10 s
+/// after which the Architect's live settings stop the hook.
+const LOCK_WAIT: Duration = Duration::from_secs(1);
 const QUOTE_CHARS: usize = 800;
 const THREAD_CHARS: usize = 2000;
 /// `current.json` for a marked prompt with no request (#13886): it names no
@@ -67,14 +78,25 @@ pub(crate) struct Inbound<'a> {
 ///
 /// Test: `the_line_begin_prints_is_never_the_owners`, the `begin-*` goldens,
 /// `one_of_many_concurrent_begins_stages_its_request`,
-/// `a_second_request_does_not_displace_a_staged_one`, `a_blank_request_is_refused`.
+/// `a_second_request_does_not_displace_a_staged_one`, `a_blank_request_is_refused`,
+/// `begin_refuses_a_name_the_marker_cannot_carry`.
 ///
 /// # Errors
-/// `GuardError` for a text with nothing visible in it, a request id the marker
+/// `GuardError` for a user or channel that is no [`sender::is_handle`], a text
+/// with nothing visible in it, a request id the marker
 /// cannot carry, an unusable registry, an unknown or
 /// suspended user or a space that is not one of the user's channels, or while another request is
 /// staged; the `OSError` of the write.
 pub(crate) fn begin(d: &Path, m: &Inbound<'_>, now: Stamp) -> Result<String, PyErr> {
+    // #13886: first, so that the refusal names the field, not the registry.
+    for (field, name) in [("--user", m.user), ("--channel", m.channel)] {
+        if !sender::is_handle(name) {
+            return Err(guard_error(&format!(
+                "cannot stage request: bad {field}: it must match {}",
+                sender::HANDLE_RULE
+            )));
+        }
+    }
     let users = load_registry(d, true)
         .map_err(|e| guard_error(&format!("cannot stage request: {}", e.repr)))?;
     let Some(u) = users.iter().find(|u| u.name == m.user) else {
@@ -96,7 +118,7 @@ pub(crate) fn begin(d: &Path, m: &Inbound<'_>, now: Stamp) -> Result<String, PyE
     // #13879: made before anything is staged, so a refusal leaves nothing behind.
     let Some(line) = sender::prompt_line(m.user, m.channel, m.request_id, &text) else {
         return Err(guard_error(
-            "cannot stage request: the marker cannot carry this user, channel or request id",
+            "cannot stage request: bad --request-id: the marker cannot carry it",
         ));
     };
     let doc = PyValue::Dict(vec![
@@ -113,7 +135,7 @@ pub(crate) fn begin(d: &Path, m: &Inbound<'_>, now: Stamp) -> Result<String, PyE
         // Replacing a request that waits would pass its prompt as the owner's.
         if exists(&dest) {
             return Err(guard_error(
-                "cannot stage request: a request is already staged; its prompt must arrive, or remove pending.json",
+                "cannot stage request: a request is already staged; its prompt must arrive, or run `trusty-architect-secondary-guard cancel`",
             ));
         }
         replace_text(&dest, &dumps(&doc, None, true))
@@ -125,7 +147,8 @@ pub(crate) fn begin(d: &Path, m: &Inbound<'_>, now: Stamp) -> Result<String, PyE
 /// wait for, and would refuse every later `begin`.
 /// What: removes `pending.json` when it holds the request `line` is marked
 /// with; one that is gone or another's is left as it is.
-/// Test: `a_line_that_cannot_be_written_takes_its_request_back`.
+/// Test: `a_line_that_cannot_be_written_takes_its_request_back`,
+/// `a_lost_line_does_not_unstage_another_users_request`.
 ///
 /// # Errors
 /// `GuardError` for a record that cannot be read, which stays; the `OSError`
@@ -140,78 +163,57 @@ pub(crate) fn unstage(d: &Path, line: &str) -> Result<(), PyErr> {
     })
 }
 
-/// The five staged fields, or `None` when the file is unusable in a way the
-/// script catches (`OSError`, `ValueError`, `KeyError`).
-fn staged(pending: &Path) -> Result<Option<[PyValue; 5]>, PyErr> {
-    let Ok(text) = read_text(pending) else {
-        return Ok(None);
-    };
-    let Ok(p) = loads(&text) else {
-        return Ok(None);
-    };
-    if !matches!(p, PyValue::Dict(_)) {
-        // `p[k]` on a non-dict is a TypeError the script does not catch.
-        return Err(PyErr::not_subscriptable(type_name(&p)));
-    }
-    let field = |k: &str| get(&p, k).cloned();
-    match (
-        field("request_id"),
-        field("user"),
-        field("channel"),
-        field("space"),
-        field("text"),
-    ) {
-        (Some(a), Some(b), Some(c), Some(d), Some(e)) => Ok(Some([a, b, c, d, e])),
-        _ => Ok(None),
-    }
+/// The five staged fields; `None` when one is missing or the record is no object.
+fn staged(p: &PyValue) -> Option<[PyValue; 5]> {
+    let field = |k: &str| get(p, k).cloned();
+    Some([
+        field("request_id")?,
+        field("user")?,
+        field("channel")?,
+        field("space")?,
+        field("text")?,
+    ])
 }
 
-/// `on_prompt(d, prompt, now)`: the context to inject, or `""`. `prompt` is
-/// `None` when the hook input holds none.
-///
-/// Why: the only path by which a secondary message reaches the model (module doc).
-/// What: as the module doc says, step for step. The limits are the first write
-/// for a prompt that is marked or takes a request, so a crash or an error
-/// after it leaves them in place (#13886).
-/// Test: the `prompt-*` goldens,
-/// `a_marked_prompt_with_no_request_denies_every_tool`,
-/// `only_an_owner_prompt_clears_the_limits`,
-/// `a_malformed_record_keeps_the_limits_of_a_marked_prompt`.
+/// Why: #13886: `cancel` can remove the record at any time, so the match, the
+/// promotion and the removal are one step.
+/// What: matches `prompt` with one read of the record. For the request it
+/// writes its user's limits, removes the record and answers the id, user,
+/// channel and text. `None` when `prompt` takes nothing; a record that says
+/// nothing certain is then removed, another prompt's stays. The caller holds
+/// the directory lock and has written the limits of a prompt that takes nothing.
+/// Test: `a_request_cancelled_while_its_prompt_arrives_gives_no_tools`,
+/// `an_owner_prompt_clears_every_unusable_record`,
+/// `a_staged_user_that_is_a_path_writes_nothing_outside`.
 ///
 /// # Errors
-/// Whatever the script lets escape: a failed unlink, write or append, or a
-/// `TypeError` on a malformed staged message. The limits may then be missing,
-/// so the caller blocks a guarded prompt.
-pub(crate) fn on_prompt(d: &Path, prompt: Option<&str>, now: Stamp) -> Result<String, PyErr> {
+/// `GuardError` for a name that is no [`sender::is_handle`], with every tool
+/// denied; the `OSError` of a write or an unlink.
+fn claim(d: &Path, prompt: Option<&str>, now: Stamp) -> Result<Option<[PyValue; 4]>, PyErr> {
     let (pending, current) = (d.join("pending.json"), d.join("current.json"));
-    if prompt.is_some_and(sender::marked) {
-        let takes = sender::takes(&pending, prompt);
-        if takes != Some(true) {
-            // #13886: no request to take: every tool is denied.
-            replace_text(&current, NO_REQUEST)?;
-            if takes.is_none() {
-                // Malformed or absent; one `begin` stages meanwhile must stay.
-                with_dir_lock(d, || match sender::takes(&pending, prompt) {
-                    None => unlink(&pending, true),
-                    Some(_) => Ok(()),
-                })?;
-            }
-            return Ok(sender::UNMATCHED_LINE.to_owned());
-        }
-    }
+    let record = sender::record_in(&pending);
+    let takes = record
+        .as_ref()
+        .and_then(|r| sender::takes_record(r, prompt));
     // #13879: a request for another prompt stays staged.
-    if !exists(&pending) || !sender::staged_for(&pending, prompt) {
-        // #13886: only the owner ends a secondary context, not a program.
-        if prompt.is_some_and(ends_limits) {
-            unlink(&current, true)?;
-        }
-        return Ok(String::new());
+    if takes == Some(false) {
+        return Ok(None);
     }
-    let Some([rid, user, channel, space, text]) = staged(&pending)? else {
-        // #13886: the sender is unknown, so the limits stay.
+    // A marked prompt takes only a request that is certainly its own.
+    let own = takes == Some(true) || !prompt.is_some_and(sender::marked);
+    let fields = record.as_ref().filter(|_| own).and_then(staged);
+    let Some([rid, user, channel, space, text]) = fields else {
         unlink(&pending, true)?;
-        return Ok(String::new());
+        return Ok(None);
     };
+    // #13886: the user names a directory, so a record from before `begin`'s
+    // rule gets no grants. A name that is no string keeps the script's error.
+    let bad = |v: &PyValue| matches!(v, PyValue::Str(n) if !sender::is_handle(n));
+    if bad(&user) || bad(&channel) {
+        replace_text(&current, NO_REQUEST)?;
+        unlink(&pending, true)?;
+        return Err(guard_error("the staged user or channel is no plain name"));
+    }
     let ctx = PyValue::Dict(vec![
         ("request_id".into(), rid.clone()),
         ("user".into(), user.clone()),
@@ -223,9 +225,81 @@ pub(crate) fn on_prompt(d: &Path, prompt: Option<&str>, now: Stamp) -> Result<St
             s(&now.plus_minutes(CONTEXT_MINUTES).iso()),
         ),
     ]);
-    // #13886: the limits first, then the request is used up.
+    // #13886: its limits first, then the request is used up.
     replace_text(&current, &dumps(&ctx, None, true))?;
     unlink(&pending, false)?;
+    Ok(Some([rid, user, channel, text]))
+}
+
+/// `on_prompt(d, prompt, now)`: the context to inject, or `""`. `prompt` is
+/// `None` when the hook input holds none.
+///
+/// Why: the only path by which a secondary message reaches the model (module doc).
+/// What: as the module doc says, step for step.
+/// - A marked prompt: the limits that deny every tool are the first write,
+///   before any wait; only a promotion replaces them.
+/// - An unmarked prompt that is certainly not the staged one, or with nothing
+///   staged, takes no lock; the owner's ends the live limits.
+/// - Any other prompt is the request's raw text, or its sender is not certain.
+///   Live limits stay for the second kind, unless its record is promoted;
+///   otherwise every tool is denied before the wait.
+///
+/// The wait for the lock ends after [`LOCK_WAIT`] with an error, and the limits
+/// stay as they then are (#13886).
+///
+/// Test: the `prompt-*` goldens,
+/// `a_marked_prompt_with_no_request_denies_every_tool`,
+/// `only_an_owner_prompt_clears_the_limits`,
+/// `a_malformed_record_keeps_the_limits_of_a_marked_prompt`,
+/// `a_held_lock_never_gives_a_prompt_more_tools`,
+/// `an_unmarked_prompt_over_an_unusable_record_gets_no_tools`.
+///
+/// # Errors
+/// Whatever the script lets escape: a failed unlink, write or append, or a
+/// `TypeError` on a malformed staged message; also a lock that fails or stays
+/// held, and a `GuardError` when a prompt was denied every tool because its
+/// sender is not certain. The caller blocks a guarded prompt, and one whose
+/// limits are missing.
+pub(crate) fn on_prompt(d: &Path, prompt: Option<&str>, now: Stamp) -> Result<String, PyErr> {
+    let (pending, current) = (d.join("pending.json"), d.join("current.json"));
+    let marked = prompt.is_some_and(sender::marked);
+    if marked {
+        // #13886: before any wait; a hook stopped later leaves these.
+        replace_text(&current, NO_REQUEST)?;
+    }
+    // `begin` renames a whole file into place, so this read needs no lock.
+    let takes = if exists(&pending) {
+        sender::takes(&pending, prompt)
+    } else {
+        Some(false)
+    };
+    if takes == Some(false) {
+        if marked {
+            return Ok(sender::UNMATCHED_LINE.to_owned());
+        }
+        // #13886: only the owner ends a secondary context, not a program.
+        if prompt.is_some_and(ends_limits) {
+            unlink(&current, true)?;
+        }
+        return Ok(String::new());
+    }
+    let denied = !marked && (takes == Some(true) || !exists(&current));
+    if denied {
+        replace_text(&current, NO_REQUEST)?;
+    }
+    let claimed = with_dir_lock_within(d, LOCK_WAIT, || claim(d, prompt, now))?;
+    let Some([rid, user, channel, text]) = claimed else {
+        if marked {
+            return Ok(sender::UNMATCHED_LINE.to_owned());
+        }
+        if denied {
+            return Err(guard_error(
+                "the staged request was unusable or has gone, so the sender of this prompt is not certain: every tool is denied for it; the next owner prompt works normally",
+            ));
+        }
+        // #13886: the sender is unknown, so the live limits stay.
+        return Ok(String::new());
+    };
     let PyValue::Str(user) = user else {
         let t = type_name(&user);
         return Err(PyErr::type_error(&format!(

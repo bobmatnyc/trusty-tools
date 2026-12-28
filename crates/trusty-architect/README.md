@@ -184,6 +184,7 @@ SECONDARY_USERS_DIR=<checkout>/local/users trusty-architect-secondary-guard pre-
 trusty-architect-secondary-guard prompt                      # UserPromptSubmit hook
 echo "$REPLY" | trusty-architect-secondary-guard reply-check --user NAME
 trusty-architect-secondary-guard begin --user NAME --channel KIND --space ID --request-id ID --text TEXT
+trusty-architect-secondary-guard cancel                      # drop the staged request
 ```
 
 `pre-tool` allows at once when `current.json` is absent, and otherwise denies
@@ -207,6 +208,20 @@ starts with `[SECONDARY USER `:
   starts in `hooks/machine_sent.rs`. A voice relay (`[... via Codex]`) and a
   dashboard chat post are the owner's. A prompt sent while the staged record is
   malformed does not end them either.
+- An unmarked prompt that meets an unusable record may be a secondary user's.
+  Live limits stay; with none, every tool is denied for that prompt, and stderr
+  says why. The record is removed, so the next owner prompt works normally. A
+  directory named `pending.json` stays: `cancel` removes an empty one; one that is
+  not empty must be removed by hand in a terminal.
+- The hook waits at most 1 s for the lock that `begin` and `cancel` take, and
+  the Architect's live settings stop the hook after 10 s. If the lock stays held, the staged request's
+  prompt is blocked with every tool denied. An owner prompt never waits when
+  nothing is staged or a good request is; over an unusable record it runs with
+  the live limits, or with every tool denied.
+
+In a PM session the write tools cannot change `registry.json`, `current.json` or
+`pending.json` in the users directory. **This does not cover `Bash`:** a shell
+command can still write or remove these files.
 
 The limits need the hook to run: a hook process that dies before its first write
 leaves the turn as the turn before it was.
@@ -215,18 +230,34 @@ leaves the turn as the turn before it was.
 it, as one line: the marker `[SECONDARY USER <name> via <channel> req <id>]`, then
 the text with each whitespace run as one space and control and invisible format
 characters removed. It exits 1, with nothing staged and nothing to submit, for a
-text that is then empty, a request id that is not printable ASCII without spaces
+user or channel that does not match `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`, a text
+that is then empty, a request id that is not printable ASCII without spaces
 or `]`, while another request is staged, and when the line cannot be printed. If
-stderr then says that the request may still be staged, remove `pending.json`.
+stderr then says that the request may still be staged, run `cancel`.
 The Python script's `begin` printed nothing.
+
+`cancel` removes `pending.json`: a request whose prompt never came, a record that
+nothing can use, or an empty directory in its place. Exit 0 says what was
+removed; exit 3 means that nothing is staged; exit 1 means that it could not be
+removed, as for a directory that is not empty. `begin` then works again. A turn
+that is already running keeps its limits. The line that `begin` printed for the
+cancelled request still gets no tools if it arrives late.
+
+**Limit of `cancel`:** the guard does not remember the cancelled text. If a
+sender submits that text without the marker after the cancel, it counts as the
+owner's message and runs with every tool. This stays so until every sender
+submits the line that `begin` prints ([#13886](https://github.com/bobmatnyc/trusty-tools/issues/13886), criterion 7).
+The same holds when a prompt removes an unusable record: a raw line sent later
+counts as the owner's too.
 
 **A sender must submit that line unchanged, and nothing when `begin` fails.** The
 marker identifies the message, so the line is still matched to its request, and is
 never the owner's, when the text after the marker is cut short, re-wrapped or
 Unicode-normalised on the way. The request waits, with no age limit, for a prompt
-with its marker at the start of a line, or whose whole text is the staged text. A
-prompt whose marker has another id, or none, or that has two different markers,
-leaves the request staged and is not the owner's.
+with its marker at the start of a line, or that has no marker and whose whole
+text is the staged text. A prompt whose marker has another user, channel or id,
+or lacks one, or that has two different markers, leaves the request staged and is
+not the owner's.
 
 The guard cannot recognise a sender that ignores the line: a message submitted
 without the marker, or with its first characters cut off, is known only by a text
@@ -234,7 +265,8 @@ equal to the staged one apart from whitespace. With any other change it cannot b
 told from an owner prompt.
 `tests/secondary_parity.rs` replays the Python goldens;
 `tests/secondary_fail_closed.rs` covers each write failing;
-`tests/secondary_marked_limits.rs` covers the limits of a marked prompt.
+`tests/secondary_marked_limits.rs` covers the limits of a marked prompt;
+`tests/secondary_match_cancel.rs` covers the request match and `cancel`.
 
 ## Project lifecycle (`lifecycle`, `trusty-architect-project-lifecycle`)
 
