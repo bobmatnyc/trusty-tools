@@ -245,6 +245,7 @@ mod tests {
             source_id: None,
             task: Some("do the thing".to_string()),
             cwd: None,
+            conversation_lost: None,
             claude_session_id: None,
             deliverable_id: None,
             pane_id: None,

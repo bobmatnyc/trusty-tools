@@ -478,6 +478,15 @@ pub struct SessionRecord {
     #[serde(default)]
     pub claude_session_id: Option<String>,
 
+    /// #14511: whether that conversation ended, and why the last relaunch did
+    /// not resume it. An older record loads unmarked.
+    /// Test: `a_record_without_conversation_marks_still_loads_14511`.
+    #[serde(
+        default,
+        skip_serializing_if = "super::conversation::ConversationMarks::is_unmarked"
+    )]
+    pub conversation: super::conversation::ConversationMarks,
+
     /// Path to the scrollback snapshot captured just before the session was stopped.
     ///
     /// Why (#1816): the idle auto-stop feature captures the pane's scrollback

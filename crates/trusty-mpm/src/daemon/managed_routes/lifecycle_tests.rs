@@ -141,6 +141,7 @@ fn stub_record(
         runtime: Default::default(),
         ephemeral: false, workspace_owned: false,
         source_id: source_id.map(str::to_owned),
+        conversation: Default::default(),
         claude_session_id: None, scrollback_path: None,
         last_cwd: None, deliverable_id: None,
         pane_id: None, injection_status: Default::default(),

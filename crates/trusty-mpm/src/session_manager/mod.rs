@@ -70,6 +70,8 @@ pub mod record;
 pub mod relaunch;
 pub mod rename;
 pub mod session_archive;
+// #14511: the ended and lost marks on a record's conversation.
+pub mod conversation;
 // #9238: a record follows its own pane through a `tmux rename-session`.
 pub mod rename_follow;
 pub mod residency_state;
