@@ -142,13 +142,18 @@ tm issue owner N          # exit code: free 0, mine 10, owned 11, unclear 12; --
 ```
 
 `tm pr open` runs the same check for every issue the PR body links with `Refs` or a
-closing keyword, and opens nothing when one is owned or unclear. No push runs it:
-check before each push yourself.
+closing keyword, anywhere outside a code block. A body that links none is checked by
+the numbers in the title (`#N`) and the head branch (`fix/N-slug`). It opens nothing
+when an issue is owned or unclear, or when no issue is named; only a PR whose files
+are all under `.trusty-mpm/sessions/` needs none. No push runs the check: do it
+before each push yourself.
 
 Any other exit code is not an answer: the answer is "unclear". The command counts
 a branch or worktree as yours only if a `tm` marker names your session, or if you
-claimed the issue and run the command in that worktree. It does not read owner
-rulings, and it cannot tell that a claim is stale or that an assignee changed.
+claimed the issue and run the command in that worktree. A comment line that starts
+with "claimed", "withdrawn" or "handed off" and does not have the fixed form below
+makes the answer "unclear"; the refusal prints the line that settles it, and where
+to put it. The command does not read owner rulings, and it cannot tell that a claim is stale or that an assignee changed.
 Check those yourself.
 
 If your `tm` has no such command, run the whole list by hand. Replace `N` with
@@ -222,7 +227,11 @@ is stale. It does not come back.
 unclear cases by confirming that the work is their own: an in-progress state with
 no claim, and a claim or handoff with your session name but no id or an earlier
 id. The latter is then yours, not another owner's. Record the confirmation as a
-new claim that says who confirmed it, before the work goes on. No confirmation
+new claim, as its own comment, before the work goes on:
+
+`Claimed by session <name> (id <short id>), <YYYY-MM-DD> — confirmed by <who>: <what is in flight>.`
+
+Only this wording confirms; the word "confirmed" elsewhere does not. No confirmation
 covers an issue that another login is assigned to, has claimed or has an open PR
 for, or that a comment gives to a session with another name, unless that session's
 claim has ended.
@@ -234,7 +243,10 @@ claim has ended.
 `tm issue transition N status:in-progress --note "<what is in flight>"` does the
 claim step on an issue without one: it checks, posts this line, reads again and
 only then sets the state. It changes nothing when the answer is owned or unclear.
-A `tm` without `tm issue owner` does none of this; do the step by hand.
+If the second read or the state change fails, it withdraws the claim it posted, exits
+1 and says what is on the issue. If only a later step fails, the state and the claim
+stay. A note with a line that reads as an ownership line or a confirmation is
+refused. A `tm` without `tm issue owner` does none of this; do the step by hand.
 
 By hand, read the comments again before you set the in-progress state. If two
 sessions claimed at the same time, the earlier claim in the comment list is the
@@ -254,11 +266,11 @@ repository owner, recorded on the issue, moves ownership in the same way. A
 review or comment that was asked for is allowed and moves nothing.
 
 A handoff or withdrawal is valid only if the session that gives the issue up is
-the current owner: it has the short id from the owner's claim, and the comment
-comes from the login that posted that claim. If the claim has no id, the session
-name must match instead. An owner by handoff or ruling has no claim of its own,
-so there the short id alone decides. Any other handoff or withdrawal changes
-nothing.
+the current owner: it has the short id from the owner's claim, handoff or ruling. If
+the claim has no id, the session name must match instead. A withdrawal or handoff in
+the owner's name from another login than the one that posted the claim or the handoff
+makes the answer "unclear", never "free", because the id is public. Any other handoff
+or withdrawal changes nothing.
 
 **Stale claim.** A claim is stale only when both are true: the named session is
 gone, AND nothing that refers to the issue (branch push, PR, comment) has moved

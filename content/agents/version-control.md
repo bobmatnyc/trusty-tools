@@ -7,7 +7,7 @@ extends: base-ops
 skills: [git-workflow]
 tools: [Read, Write, Edit, Bash, BashOutput, KillShell, Grep, Glob, Skill, mcp__trusty-review]
 metadata:
-  version: "0.2.1"
+  version: "0.2.2"
 ---
 
 # Version Control Agent
@@ -108,7 +108,9 @@ attribution footer (a missing one exits 2; it never appends one) and attaches
 type them. Before spawning `gh` it runs `scripts/check_changelog_fragment.sh`
 (`--docs-only` skips it for a PR touching no crate source); a rung 1
 (docs-only) branch must pass `--docs-only` or the gate refuses.
-`--issue N` emits `Refs #N`; fix PRs here never pass `--closes`.
+`--issue N` emits `Refs #N`; fix PRs here never pass `--closes`. If it refuses
+because an issue is owned or unclear ("Issue ownership" in `tm-ticketing`), stop and
+report the printed text; do not open the PR another way.
 
 ## Issue clusters
 

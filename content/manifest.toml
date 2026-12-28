@@ -260,7 +260,7 @@ version = "0.1.1"
 
 [[member]]
 path = "agents/version-control.md"
-version = "0.2.1"
+version = "0.2.2"
 
 [[member]]
 path = "agents/web-qa.md"
