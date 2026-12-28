@@ -22,3 +22,5 @@ Fixed
   - a search over all indexes counts an index that unloads during the search in
     `cold_indexes_skipped`, and a grep over all indexes now reports that count
   - an index deleted while its unload waits stays deleted
+  - a forced reindex that starts during an unload is refused, to be sent again. It
+    no longer empties or shortens the index when the unload is rolled back
