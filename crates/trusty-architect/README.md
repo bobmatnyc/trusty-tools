@@ -270,6 +270,36 @@ told from an owner prompt.
 `tests/secondary_marked_limits.rs` covers the limits of a marked prompt;
 `tests/secondary_match_cancel.rs` covers the request match and `cancel`.
 
+### Separate runs: records and `sender_id`
+
+A secondary user's request can run in its own Claude Code process. **Nothing
+starts such a run yet, and no live setting uses its hooks**
+([#13886](https://github.com/bobmatnyc/trusty-tools/issues/13886)).
+
+`sender_id` is an optional field of a user in `registry.json`: the Google Chat
+sender, `users/` and then 1 to 64 letters, digits, `_` or `-`. A request gets a
+record only when exactly one entry has the message's id, no other entry has the
+same name, the user is active and not in `burst.json`, and one channel of the
+entry has both the kind and the id of the message's channel. A missing or malformed `sender_id`
+matches no message; the registry stays valid, and the old commands ignore the field.
+
+`secondary::run::create` makes `<users>/runs/<request id>/`:
+
+| Name | Content |
+|---|---|
+| `run.json` | The record: request, user, sender, channel, session, run folder, files with SHA-256, times and state |
+| `files/` | The files the run may read, at most 1 MiB each |
+| `guard.jsonl` | One row per call, start and loaded instruction file |
+
+- Folders are 0700, files 0600. A request id is used once. A record lasts at most 10 minutes.
+- `create` also makes the run folder. It must lie outside the users directory.
+- `secondary::run::advance` is the only change of state: `received` to `checking`
+  or `refused`; `checking` to `running` or `held`; `running` to `sent`, `held`,
+  `timeout` or `cancelled`. A closed record stays closed.
+- A request and a refused sender leave a row in `audit.jsonl`, without text. A
+  refused sender gets no record.
+- Records are not removed yet. `<users>/runs/` must be git-ignored.
+
 ## Project lifecycle (`lifecycle`, `trusty-architect-project-lifecycle`)
 
 The port of `project_lifecycle.py`, `project_lifecycle_ports.py` and
