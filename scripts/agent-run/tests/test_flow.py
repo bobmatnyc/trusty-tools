@@ -109,8 +109,20 @@ class FlowTest(NodeCase):
         self.until(lambda: not self.napping(), 40)
         node = json.loads(self.wait_node_json(run_id))
         self.assertEqual((node["reason"], node["killed"]), ("timeout", True))
+        self.assertLess(node["agent_s"], 9)
         self.signal(keepers[0], signal.SIGCONT)
         self.assertEqual(self.result(run_id)[1]["status"], "timeout")
+        self.assert_nothing_left(run_id)
+
+    def test_a_connection_that_stays_open_but_silent_ends_the_agent(self) -> None:
+        run_id = self.start(self.model(self.busy()), "--silence-s", "5")
+        self.until(self.napping, 60)
+        keeper = self.pids(f"_keep {run_id}")[0]
+        self.signal(keeper, signal.SIGSTOP)
+        self.until(lambda: not self.napping(), 15)
+        self.signal(keeper, signal.SIGCONT)
+        code, out = self.result(run_id)
+        self.assertEqual((code, out["status"], out["work"]), (1, "unreachable", "saved"), out)
         self.assert_nothing_left(run_id)
 
     def wait_node_json(self, run_id: str) -> str:
