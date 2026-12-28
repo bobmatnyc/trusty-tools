@@ -8,6 +8,7 @@ Test: this file.
 """
 # #14479: the manual test path.
 
+import json
 import shutil
 import subprocess
 import unittest
@@ -62,9 +63,10 @@ class ManualTest(CompletionCase):
         state["patch"] = {"tree": out[1].decode().strip(), "bytes": len(out[0])}
         self.rd.save(state)
 
-    def paste(self, shell, *runs):
-        """Both blocks, one after the other, for each run directory, in one shell."""
-        text = "\n".join([self.evo_line, *(block.replace("<run directory>", str(run)) for run in runs for block in self.blocks)])
+    def paste(self, shell, *runs, between=":"):
+        """Both blocks, one after the other, for each run directory, in one shell; `between` runs before the last block."""
+        text = [self.evo_line, *(block.replace("<run directory>", str(run)) for run in runs for block in self.blocks)]
+        text = "\n".join([*text[:-1], between, text[-1]])
         return subprocess.run([*shell, "-c", text], capture_output=True, text=True, timeout=60, cwd=self.tmp, env=self.host_env)
 
     def test_it_tests_the_patched_tree_and_gives_the_tests_exit_code(self):
@@ -125,6 +127,32 @@ class ManualTest(CompletionCase):
                         self.assertEqual(done.stdout.count("test exit"), len(first), done.stdout + done.stderr)
                         self.assertEqual(len(self.asked.read_text()) if self.asked.exists() else 0, len(first), "the node was asked")
                         self.assertIn("STOP", done.stdout)
+
+    def test_without_a_test_command_or_an_image_no_test_runs_and_the_block_says_why(self):
+        """Missing, null, empty or no text in run.json, and a run.json that cannot be read any more after the first block."""
+        self.run_with("true", **{"a.txt": "new\n"})
+        good, state, bad = self.rd.path, self.rd.load(), self.tmp / "bad"
+        shutil.copytree(good, bad, ignore=shutil.ignore_patterns("*.sock"))
+        record = bad / "run.json"
+        whole = {key: value for key, value in state.items() if key not in ("test", "test_image")}
+        cases = [(key, {**whole, "test": "true", "test_image": "test:1", key: value}, ":")
+                 for key in ("test", "test_image") for value in (None, "", " \n", 7, ["true"])]
+        cases += [("test", {**whole, "test_image": "test:1"}, ":"), ("test_image", {**whole, "test": "true"}, ":")]
+        cases += [("test", state, f"{change} {record}") for change in ("rm -f", "chmod 000", "echo '{' >", ": >", "echo null >")]
+        for shell in SHELLS:
+            for key, content, between in cases:
+                for first in ((), (good,)):
+                    value = content.get(key, "missing")
+                    with self.subTest(shell=shell[0], key=key, value=value, between=between, after_a_good_one=bool(first)):
+                        self.asked.unlink(missing_ok=True)
+                        record.unlink(missing_ok=True)
+                        record.write_text(json.dumps(content))
+                        done = self.paste(shell, *first, bad, between=between)
+                        self.assertEqual(done.stdout.count("the recorded tree is in"), len(first) + 1, done.stderr)
+                        self.assertEqual(done.stdout.count("test exit"), len(first), done.stdout + done.stderr)
+                        self.assertEqual(len(self.asked.read_text()) if self.asked.exists() else 0, len(first), "the node was asked")
+                        self.assertIn("STOP: no test was run: run.json gave no test command or no image", done.stdout)
+                        self.assertRegex(done.stderr, rf"(^|\n)(cannot read )?{key} in {record}")
 
 
 if __name__ == "__main__":

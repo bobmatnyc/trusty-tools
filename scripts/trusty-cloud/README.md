@@ -211,20 +211,24 @@ reads it, so nothing counts as lost there. The driver never tests or applies `re
 
 ## Test a saved patch by hand
 
-After the run's deadline tc-run starts no test. The run directory has all that a test needs: `patch.diff`, and in `run.json`
-the commit (`sha`), where it is (`source_dir`: your repository, or the clone in the run directory) and the test command.
+After the run's deadline tc-run starts no test on the node. The run directory has `patch.diff`, and `run.json` names the rest:
+the commit (`sha`), where it is (`source_dir`: your repository, or the clone in the run directory), the test command (`test`)
+and the image (`test_image`; a `--node local` run may have none).
 
 The patch is the coder's work, so nothing of it may run on this Mac. This block writes no file of the patched tree here: it
 makes the tree only inside a new, bare git repository, with none of your git settings, so no filter, hook or attribute of the
-patch has an effect, and python does not look for modules in the current directory (`-I`). It then compares the tree with the
+patch has an effect on this Mac, and python does not look for modules in the current directory (`-I`). It then compares the tree with the
 tree id that the run recorded:
 
 ```
 RUN='<run directory>'
 BUNDLE=
 field() { python3 -I -c 'import json, shlex, sys
-value = json.load(open(sys.argv[1]))
-for key in sys.argv[2].split("."): value = value[key]
+try:
+    value = json.load(open(sys.argv[1]))
+    for key in sys.argv[2].split("."): value = value[key]
+except Exception as error: sys.exit(f"cannot read {sys.argv[2]} in {sys.argv[1]}: {repr(error)}")
+if type(value) is not str or value.strip() == "": sys.exit(f"{sys.argv[2]} in {sys.argv[1]} is empty or no text")
 print(shlex.quote(value) if sys.argv[3:] else value)' "$RUN/run.json" "$@"; }
 DIR=$(mktemp -d)
 OBJECTS=$(git -C "$(field source_dir)" rev-parse --path-format=absolute --git-path objects)
@@ -236,24 +240,27 @@ bare_git init -q --bare && bare_git read-tree "$(field sha)" &&
   [ "$(bare_git write-tree)" = "$(field patch.tree)" ] &&
   bare_git update-ref refs/heads/test "$(bare_git commit-tree -m test "$(field patch.tree)")" &&
   bare_git bundle create -q "$DIR/test.bundle" test && BUNDLE="$DIR/test.bundle"
-[ -n "$BUNDLE" ] && echo "the recorded tree is in $BUNDLE" || echo "STOP: this is not the recorded tree"
+[ -n "$BUNDLE" ] && echo "the recorded tree is in $BUNDLE" || echo "STOP: the recorded tree was not made"
 ```
 
 The second block tests it in a container of the test image on the node, with limits. Use the same shell, with `evo` from
-'Pinned node host key'. Without a checked tree it asks the node for nothing:
+'Pinned node host key'. Without a checked tree, a test command or an image it asks the node for nothing:
 
 ```
 INNER='cd "$(mktemp -d)" && cat > test.bundle && git clone -q -b test test.bundle tree && cd tree && sh -c "$TC_TEST"'
-if [ -n "$BUNDLE" ]; then
-  evo "TC_TEST=$(field test quoted) docker --context rootless run -i --rm --cpus 2 --memory 4g -e TC_TEST \
-    $(field test_image quoted) timeout -k 10 1800 sh -c '$INNER'" < "$BUNDLE"
+if [ -z "$BUNDLE" ]; then
+  echo "STOP: no test was run: there is no checked tree"
+elif TEST=$(field test quoted) && IMAGE=$(field test_image quoted); then
+  evo "TC_TEST=$TEST docker --context rootless run -i --rm --cpus 2 --memory 4g -e TC_TEST \
+    $IMAGE timeout -k 10 1800 sh -c '$INNER'" < "$BUNDLE"
   echo "test exit $?"
 else
-  echo "STOP: no test was run"
+  echo "STOP: no test was run: run.json gave no test command or no image, see the line above"
 fi
 ```
 
-An exit of 124 or 137 means that the test was ended after 30 min. tc-run does not record this result.
+An exit of 124, or of 137 after 30 min, means that the time limit ended the test. An earlier 137 means that it was killed, for
+example at the 4 GB memory limit. tc-run does not record this result.
 
 ## Pinned node host key
 
