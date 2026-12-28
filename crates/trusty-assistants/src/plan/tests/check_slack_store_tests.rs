@@ -230,6 +230,51 @@ async fn a_failed_turn_keeps_the_start_of_a_new_channel() {
     assert_eq!(held["C2"].ts, Some(slack_ts(slot2)), "not past the message");
 }
 
+/// #12800: a slot is claimed again while its turn may still end; the second
+/// look lists C2, and also C1, which was excluded and taken back meanwhile.
+/// The first look's batch stays, and both keep their start whether that batch
+/// is adopted or the slot fails.
+#[tokio::test]
+async fn a_stored_batch_keeps_the_start_of_a_channel_listed_after_it() {
+    for done in [true, false] {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let (store, check) = slack_check(&dir).await;
+        let (slot1, slot2) = (utc(SLOT1), utc(SLOT2));
+        let id = check.id.as_str();
+        let first = note(0, Some(mark(&["C0", "C1"], CREATED)), None);
+        let posted = note(1, Some(mark(&["C0", "C1"], SLOT1)), None);
+        let records = vec![
+            fired(id, slot1, None),
+            settled(id, slot1, Some(first)),
+            fired(id, slot2, Some(posted)),
+        ];
+        write(&store, records).await;
+        for ids in [&["C1"][..], &[]] {
+            let edit = PlanEdit {
+                exclude: Some(argv(ids)),
+                ..PlanEdit::default()
+            };
+            store.change(id, edit, slot2).await.expect("edit");
+        }
+        let listed = note(0, Some(mark(&["C1", "C2"], SLOT2)), None);
+        let records = vec![fired(id, slot2, None), fired(id, slot2, Some(listed))];
+        let again = write(&store, records).await;
+        let batch = again.check_state.expect("state").batch.expect("a batch");
+        assert_eq!(batch.items, 1, "the posted one, not the listing");
+
+        let record = settled(id, slot2, done.then_some(batch));
+        let ended = write(&store, vec![record]).await;
+        assert_eq!(channels(&ended), ["C0", "C1", "C2"]);
+        let held = ended.check_state.expect("state").slack.expect("mark");
+        let start = |id: &str| held.channels[id].ts.clone();
+        for id in ["C1", "C2"] {
+            assert_eq!(start(id), Some(slack_ts(slot2)), "{id}, done: {done}");
+        }
+        let c0 = if done { SLOT1 } else { CREATED };
+        assert_eq!(start("C0"), Some(slack_ts(utc(c0))));
+    }
+}
+
 /// A look with a gap and no message is `partial`, never `nothing_new`, and
 /// the list says so; a map that did not change is not needed in the record.
 #[tokio::test]

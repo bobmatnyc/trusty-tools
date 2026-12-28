@@ -9,7 +9,8 @@
 //! 1. refuses a stopped assistant, an unknown source and an account the home
 //!    may not check ([`super::check_account`]), before any mail call;
 //! 2. looks ([`super::check_mail::look`]) within [`LOOK_LIMIT`]; a Slack
-//!    check has its own home rule, look and limit (`super::check_slack_tick`);
+//!    check has its own home rule, look and limit (`super::check_slack_tick`),
+//!    and records the start of each newly listed channel before it reads one;
 //! 3. nothing new, or only list and promotional mail: settles the slot `done`; no thread, no post;
 //! 4. new items: writes a second `fired` record holding the batch, posts one
 //!    turn, and settles.
@@ -383,9 +384,7 @@ impl Pass<'_> {
             (Stored::Unfinished(text), Some(note)) => (text, note.clone()),
             (Stored::Nothing, _) => {
                 let found = match spec.source {
-                    CheckSource::Slack => {
-                        check_slack_tick::look_at(self.home, self.ports, plan, slot, now).await
-                    }
+                    CheckSource::Slack => self.look_at_slack(plan, slot, now, claim).await,
                     _ => self.look_at_mail(plan, spec, slot, now).await,
                 };
                 let (text, note) = match found {
@@ -443,8 +442,42 @@ impl Pass<'_> {
         }
     }
 
-    /// Record what is about to be posted; false when the plan was paused,
-    /// deleted or claimed by another tick since the look began.
+    /// The turn text of the new Slack messages and what to record once it is
+    /// reported.
+    ///
+    /// Why: a channel is read from the look that first lists it. A failure
+    /// after the list, or a runner that dies before the batch is recorded,
+    /// must not move that start to the next look (#12800).
+    /// What: the starts are recorded before any message is read. When they
+    /// cannot be, the look fails with that reason and reads nothing.
+    /// Test: `super::tests::check_slack_tick_tests::a_look_that_fails_after_the_list_loses_no_message_of_a_new_channel`,
+    /// `super::tests::check_slack_tick_tests::a_start_that_cannot_be_recorded_fails_the_check_in_sight`.
+    async fn look_at_slack(
+        &self,
+        plan: &Plan,
+        slot: DateTime<Utc>,
+        now: DateTime<Utc>,
+        claim: &mut Option<DateTime<Utc>>,
+    ) -> Result<(String, CheckNote), String> {
+        let look = check_slack_tick::open(self.home, self.ports, plan, now).await?;
+        if let Some(note) = look.first_listed(plan) {
+            match self.record_batch(plan, slot, &note, now, *claim).await {
+                Ok(true) => *claim = Some(now),
+                // Not this runner's slot any more, so this is never recorded.
+                Ok(false) => return Err(NOT_SETTLED.to_string()),
+                Err(e) => {
+                    return Err(format!(
+                        "the start of a newly listed channel could not be recorded: {e}"
+                    ));
+                }
+            }
+        }
+        look.read(plan, slot, now).await
+    }
+
+    /// Record what is about to be posted, or the channels a Slack look has
+    /// just listed; false when the plan was deleted or claimed by another tick
+    /// since the look began, and for a post also when it was paused.
     ///
     /// Why: after a crash between the post and its `settled` record, this
     /// batch is the only record of what the finished turn reported.
@@ -459,8 +492,9 @@ impl Pass<'_> {
         let mut wanted = false;
         self.store
             .apply_many(|fold| {
-                let Some(fresh) =
-                    held(fold, &plan.id, slot, claim).filter(|p| p.state == PlanState::Active)
+                // #12800: a pause is no reason to lose the start of a channel.
+                let Some(fresh) = held(fold, &plan.id, slot, claim)
+                    .filter(|p| p.state == PlanState::Active || note.is_listing())
                 else {
                     return Ok(Vec::new());
                 };

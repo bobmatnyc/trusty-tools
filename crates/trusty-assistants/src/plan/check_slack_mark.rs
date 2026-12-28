@@ -55,15 +55,22 @@ pub struct SlackMark {
 }
 
 impl SlackMark {
+    /// Whether this map says where channel `id` starts.
+    pub(super) fn has_start(&self, id: &str) -> bool {
+        self.channels.get(id).is_some_and(|mark| mark.ts.is_some())
+    }
+
     /// Take from `looked`, the map of a look at `at` that has not reported
-    /// yet, the channels this map does not have.
+    /// yet, the channels this map has no start of.
     ///
     /// Why: a channel is read from the moment it is first listed. Without this
     /// a turn that fails, or that no runner sees end, would move that moment
     /// to the next look, and what was written in between would be lost.
     /// What: the start is the look's own time at the latest, so a message that
-    /// look carried and did not deliver still comes.
+    /// look carried and did not deliver still comes. An entry without a time (a
+    /// channel that was excluded) takes it too; one with a time is not touched.
     /// Test: `super::tests::check_slack_store_tests::a_failed_turn_keeps_the_start_of_a_new_channel`,
+    /// `super::tests::check_slack_tick_tests::a_channel_taken_back_keeps_its_start_when_the_turn_fails`,
     /// `super::tests::check_slack_tick_tests::a_runner_that_died_in_the_turn_loses_no_message_of_a_new_channel`.
     pub(super) fn add_first_listed(&mut self, looked: SlackMark, at: DateTime<Utc>) {
         let latest = slack_ts(at);
@@ -71,7 +78,9 @@ impl SlackMark {
             if mark.ts.as_deref().and_then(ts_key) > ts_key(&latest) {
                 mark.ts = Some(latest.clone());
             }
-            self.channels.entry(id).or_insert(mark);
+            if !self.has_start(&id) {
+                self.channels.insert(id, mark);
+            }
         }
     }
 }

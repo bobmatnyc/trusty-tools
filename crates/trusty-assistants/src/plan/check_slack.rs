@@ -21,8 +21,9 @@
 //! read no channel at all fails.
 //!
 //! Where a channel starts: every joined channel of the first look at the
-//! plan's creation; one that is first listed later at that moment. After a
-//! resume, messages older than [`RESUME_LOOKBACK`] before it are left out.
+//! plan's creation; one that is first listed later at that moment, which the
+//! runner records before it reads any message (`Listed::first_listed`). After
+//! a resume, messages older than [`RESUME_LOOKBACK`] before it are left out.
 //! Test: `super::tests::check_slack_tests`, `super::tests::check_slack_tick_tests`.
 
 use std::collections::BTreeMap;
@@ -243,9 +244,21 @@ struct Listing {
     channels: BTreeMap<String, (String, Option<bool>)>,
 }
 
-/// Look for messages that are new since `held`, at `now`.
+/// A look that has the complete channel list and has read no message yet.
+pub(super) struct Listed {
+    listing: Listing,
+    mark: SlackMark,
+    /// Channels Slack does not say the membership of.
+    unknown: usize,
+    /// When the reading ends.
+    until: Instant,
+}
+
+/// Look for messages that are new since `held`, at `now`, in one step.
 ///
-/// What: see the module doc. `Err` is a reason that quotes nothing.
+/// What: `list`, then `Listed::read`; see the module doc. It records
+/// nothing in between, so the runner calls the two steps itself. `Err` is a
+/// reason that quotes nothing.
 /// Test: `super::tests::check_slack_tests` — the whole module.
 pub async fn look(
     source: &dyn SlackSource,
@@ -255,91 +268,155 @@ pub async fn look(
     resumed_at: Option<DateTime<Utc>>,
     now: DateTime<Utc>,
 ) -> Result<SlackLook, String> {
+    let listed = list(source, scope, spec, held, resumed_at, now).await?;
+    listed.read(source, held, now).await
+}
+
+/// The first step of a look: the channel list and where each channel starts.
+pub(super) async fn list(
+    source: &dyn SlackSource,
+    scope: &SlackReadScope,
+    spec: &CheckSpec,
+    held: &CheckState,
+    resumed_at: Option<DateTime<Utc>>,
+    now: DateTime<Utc>,
+) -> Result<Listed, String> {
     let until = Instant::now() + READ_TIME;
     let listing = list_all(source).await?;
     let (channels, unknown) = marks(&listing, scope, spec, held, resumed_at, now);
-    let mut mark = SlackMark {
+    let mark = SlackMark {
         channels,
         next: None,
     };
-    let mut order: Vec<String> = (mark.channels.iter())
-        .filter(|(_, m)| m.state == ChannelState::Joined)
-        .map(|(id, _)| id.clone())
-        .collect();
-    if let Some(next) = held.slack.as_ref().and_then(|m| m.next.as_ref()) {
-        let at = order.iter().position(|id| id >= next).unwrap_or(0);
-        order.rotate_left(at);
-    }
+    Ok(Listed {
+        listing,
+        mark,
+        unknown,
+        until,
+    })
+}
 
-    let mut items: Vec<SlackItem> = Vec::new();
-    let mut read = 0;
-    let mut failed: BTreeMap<String, usize> = BTreeMap::new();
-    // Why the look stopped early, and how many channels it left unread.
-    let mut stopped: Option<(String, usize)> = None;
-    for (n, id) in order.iter().enumerate() {
-        let following = &order[(n + 1) % order.len()];
-        let Some(channel) = mark.channels.get_mut(id) else {
-            continue;
-        };
-        let oldest = channel.ts.clone().unwrap_or_else(|| slack_ts(now));
-        let reading = async {
-            sleep(source.pace()).await;
-            read_channel(source, id, &oldest).await
-        };
-        let messages = match timeout_at(until, reading).await {
-            Ok(Ok(messages)) => messages,
-            Ok(Err(Fault::SignIn)) => return Err(Fault::SignIn.to_string()),
-            Ok(Err(Fault::RateLimited)) => {
-                mark.next = Some(id.clone());
-                stopped = Some((Fault::RateLimited.to_string(), order.len() - n));
-                break;
-            }
-            Ok(Err(fault)) => {
-                *failed.entry(fault.to_string()).or_default() += 1;
-                continue;
-            }
-            Err(_) => {
-                // Not this one again: a channel that hangs must not hold the
-                // others back at every slot.
-                mark.next = Some(following.clone());
-                stopped = Some(("the time limit".to_string(), order.len() - n));
-                break;
-            }
-        };
-        read += 1;
-        let mut waits = false;
-        for message in messages {
-            if counts(&message, &listing) {
-                if items.len() == MAX_ITEMS {
-                    // The position stays before the first message not carried.
-                    waits = true;
-                    break;
-                }
-                items.push(item_of(&message, id, &channel.name));
-            }
-            channel.ts = Some(text_of(&message, "ts"));
-        }
-        let rest = order.len() - n - 1;
-        if items.len() == MAX_ITEMS && (waits || rest > 0) {
-            mark.next = Some(following.clone());
-            stopped = Some(("one report is full".to_string(), rest + usize::from(waits)));
-            break;
-        }
-    }
-    let gap = gap_of(&failed, stopped.as_ref(), unknown, order.is_empty());
-    if read == 0 && !order.is_empty() {
-        return Err(gap.unwrap_or_else(|| Fault::Unexpected.to_string()));
-    }
-    Ok(SlackLook {
-        note: CheckNote {
-            items: u32::try_from(items.len()).unwrap_or(u32::MAX),
+impl Listed {
+    /// The channels this look gives a start that `held` does not record;
+    /// `None` when there are none.
+    ///
+    /// Why: whatever fails from here on, their start must stay (#12800).
+    /// What: the map of the batch in flight counts too, because it replaces
+    /// the held one if its turn turns out to be done. Before the first map
+    /// every channel starts at the plan's creation, so nothing is needed.
+    /// Test: `super::tests::check_slack_tick_tests::a_look_that_fails_after_the_list_loses_no_message_of_a_new_channel`.
+    pub(super) fn first_listed(&self, held: &CheckState) -> Option<CheckNote> {
+        let batch = held.batch.as_ref().and_then(|note| note.slack.as_ref());
+        let maps = [held.slack.as_ref(), batch];
+        let new = |id: &str| maps.iter().flatten().any(|map| !map.has_start(id));
+        let channels: BTreeMap<String, ChannelMark> = (self.mark.channels.iter())
+            .filter(|(id, mark)| mark.ts.is_some() && new(id.as_str()))
+            .map(|(id, mark)| (id.clone(), mark.clone()))
+            .collect();
+        (!channels.is_empty()).then(|| CheckNote {
+            items: 0,
             left_out: 0,
             position: held.position.clone(),
-            slack: (held.slack.as_ref() != Some(&mark)).then_some(mark),
-            gap,
-        },
-        items,
-    })
+            slack: Some(SlackMark {
+                channels,
+                next: None,
+            }),
+            gap: None,
+        })
+    }
+
+    /// The second step of a look: the messages of every listed channel.
+    pub(super) async fn read(
+        self,
+        source: &dyn SlackSource,
+        held: &CheckState,
+        now: DateTime<Utc>,
+    ) -> Result<SlackLook, String> {
+        let Self {
+            listing,
+            mut mark,
+            unknown,
+            until,
+        } = self;
+        let mut order: Vec<String> = (mark.channels.iter())
+            .filter(|(_, m)| m.state == ChannelState::Joined)
+            .map(|(id, _)| id.clone())
+            .collect();
+        if let Some(next) = held.slack.as_ref().and_then(|m| m.next.as_ref()) {
+            let at = order.iter().position(|id| id >= next).unwrap_or(0);
+            order.rotate_left(at);
+        }
+
+        let mut items: Vec<SlackItem> = Vec::new();
+        let mut read = 0;
+        let mut failed: BTreeMap<String, usize> = BTreeMap::new();
+        // Why the look stopped early, and how many channels it left unread.
+        let mut stopped: Option<(String, usize)> = None;
+        for (n, id) in order.iter().enumerate() {
+            let following = &order[(n + 1) % order.len()];
+            let Some(channel) = mark.channels.get_mut(id) else {
+                continue;
+            };
+            let oldest = channel.ts.clone().unwrap_or_else(|| slack_ts(now));
+            let reading = async {
+                sleep(source.pace()).await;
+                read_channel(source, id, &oldest).await
+            };
+            let messages = match timeout_at(until, reading).await {
+                Ok(Ok(messages)) => messages,
+                Ok(Err(Fault::SignIn)) => return Err(Fault::SignIn.to_string()),
+                Ok(Err(Fault::RateLimited)) => {
+                    mark.next = Some(id.clone());
+                    stopped = Some((Fault::RateLimited.to_string(), order.len() - n));
+                    break;
+                }
+                Ok(Err(fault)) => {
+                    *failed.entry(fault.to_string()).or_default() += 1;
+                    continue;
+                }
+                Err(_) => {
+                    // Not this one again: a channel that hangs must not hold the
+                    // others back at every slot.
+                    mark.next = Some(following.clone());
+                    stopped = Some(("the time limit".to_string(), order.len() - n));
+                    break;
+                }
+            };
+            read += 1;
+            let mut waits = false;
+            for message in messages {
+                if counts(&message, &listing) {
+                    if items.len() == MAX_ITEMS {
+                        // The position stays before the first message not carried.
+                        waits = true;
+                        break;
+                    }
+                    items.push(item_of(&message, id, &channel.name));
+                }
+                channel.ts = Some(text_of(&message, "ts"));
+            }
+            let rest = order.len() - n - 1;
+            if items.len() == MAX_ITEMS && (waits || rest > 0) {
+                mark.next = Some(following.clone());
+                stopped = Some(("one report is full".to_string(), rest + usize::from(waits)));
+                break;
+            }
+        }
+        let gap = gap_of(&failed, stopped.as_ref(), unknown, order.is_empty());
+        if read == 0 && !order.is_empty() {
+            return Err(gap.unwrap_or_else(|| Fault::Unexpected.to_string()));
+        }
+        Ok(SlackLook {
+            note: CheckNote {
+                items: u32::try_from(items.len()).unwrap_or(u32::MAX),
+                left_out: 0,
+                position: held.position.clone(),
+                slack: (held.slack.as_ref() != Some(&mark)).then_some(mark),
+                gap,
+            },
+            items,
+        })
+    }
 }
 
 /// The channel map of a look before any message is read, and how many

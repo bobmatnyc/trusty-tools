@@ -193,6 +193,18 @@ pub struct CheckNote {
     pub gap: Option<String>,
 }
 
+impl CheckNote {
+    /// Whether this note, in a `fired` record, holds the channels a Slack look
+    /// has just listed and not what is about to be posted (#12800).
+    ///
+    /// Why: no new field or record kind, so every build that knows checks
+    /// still reads the store. A batch that is posted has at least one item.
+    /// Test: `super::tests::check_slack_store_tests::a_stored_batch_keeps_the_start_of_a_channel_listed_after_it`.
+    pub(super) fn is_listing(&self) -> bool {
+        self.items == 0 && self.slack.is_some()
+    }
+}
+
 fn is_zero(n: &u32) -> bool {
     *n == 0
 }
@@ -272,15 +284,26 @@ impl CheckState {
     /// What: a record with a `batch` is written at the time of its look, so the
     /// channels that look listed first start there now. Its `settled` record
     /// can come much later, from another runner, and a second look of the slot
-    /// can come before it (#12800).
-    /// Test: `super::tests::check_slack_tick_tests::a_runner_that_died_in_the_turn_loses_no_message_of_a_new_channel`.
+    /// can come before it (#12800). A listing ([`CheckNote::is_listing`]) gives
+    /// those starts before any message is read. It keeps the batch in flight,
+    /// and adds them to it, because that batch's map may still be adopted.
+    /// A record without a batch is a new claim: a runner that looked before an
+    /// exclusion has lost the slot, so nothing is left to drop.
+    /// Test: `super::tests::check_slack_tick_tests::a_runner_that_died_in_the_turn_loses_no_message_of_a_new_channel`,
+    /// `super::tests::check_slack_tick_tests::a_look_that_fails_after_the_list_loses_no_message_of_a_new_channel`,
+    /// `super::tests::check_slack_store_tests::a_stored_batch_keeps_the_start_of_a_channel_listed_after_it`.
     pub(super) fn claim(&mut self, at: DateTime<Utc>, again: bool, batch: Option<&CheckNote>) {
-        let looked = batch.and_then(|note| note.slack.clone());
-        if let (Some(held), Some(looked)) = (&mut self.slack, looked) {
-            held.add_first_listed(looked, at);
+        if batch.is_none() {
+            self.dropped.clear();
         }
-        let held = self.batch.take().filter(|_| again);
-        self.batch = batch.cloned().or(held);
+        let mut held = self.batch.take().filter(|_| again);
+        if let Some(looked) = batch.and_then(|note| note.slack.as_ref()) {
+            let stored = held.as_mut().and_then(|note| note.slack.as_mut());
+            for map in [self.slack.as_mut(), stored].into_iter().flatten() {
+                map.add_first_listed(looked.clone(), at);
+            }
+        }
+        self.batch = batch.filter(|note| !note.is_listing()).cloned().or(held);
     }
 
     /// Take a `settled` record: the position moves only on `done`.
@@ -324,11 +347,12 @@ impl CheckState {
         }
     }
 
-    /// Drop the position of channel `id`, so that it starts anew when it is
-    /// read again.
+    /// Drop the position of channel `id`, also from the batch in flight, so
+    /// that it starts anew when it is read again.
     fn forget_channel(&mut self, id: &str) {
-        if let Some(held) = &mut self.slack {
-            held.channels.remove(id);
+        let stored = self.batch.as_mut().and_then(|note| note.slack.as_mut());
+        for map in [self.slack.as_mut(), stored].into_iter().flatten() {
+            map.channels.remove(id);
         }
     }
 }

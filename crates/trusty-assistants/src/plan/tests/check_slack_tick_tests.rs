@@ -5,7 +5,7 @@
 //! Every id, name and text is invented.
 //! Test: this file IS the test.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -14,7 +14,7 @@ use chrono::{DateTime, Utc};
 use chrono_tz::Tz;
 use serde_json::Value;
 
-use super::check_slack_tests::{FakeSlack, Refuse};
+use super::check_slack_tests::{FakeSlack, Refuse, Stub};
 use super::run_tests::FakeWatch;
 use super::tick_tests::{daily, plan};
 use super::utc;
@@ -24,11 +24,11 @@ use crate::ask::tests::{Scripted, empty_servers, text};
 use crate::ask::threads::{Begin, OpenTurns};
 use crate::ask::{AskEngine, AskOrigin, Origin, ThreadRef, ThreadStore};
 use crate::assistants::AssistantHome;
-use crate::plan::check::{CheckResult, CheckSpec, CheckState, DEFAULT_CHECK_RULE};
+use crate::plan::check::{CheckResult, CheckSpec, CheckState, DEFAULT_CHECK_RULE, PlanEdit};
 use crate::plan::check_cli::account_allowed;
 use crate::plan::check_mail::{MailItem, MailPage, MailSource};
 use crate::plan::check_slack::{Fault, SLACK_LOOK_LIMIT, SlackSource};
-use crate::plan::check_slack_mark::slack_ts;
+use crate::plan::check_slack_mark::{slack_ts, ts_key};
 use crate::plan::check_tick::{CheckPorts, tick_all};
 use crate::plan::run::run_loop;
 use crate::plan::store::{PlanStore, RunState};
@@ -68,6 +68,10 @@ struct Rig {
     slack: Option<FakeSlack>,
     /// How often a Slack connection was opened.
     opened: AtomicUsize,
+    /// Slack answers the channel list and then nothing more.
+    lists_only: AtomicBool,
+    /// The plan store of the first home breaks when a look begins.
+    breaks_store: AtomicBool,
     mail_calls: AtomicUsize,
     /// When the one mail was received.
     mailed_at: DateTime<Utc>,
@@ -89,6 +93,8 @@ impl Rig {
             homes,
             slack,
             opened: AtomicUsize::new(0),
+            lists_only: AtomicBool::new(false),
+            breaks_store: AtomicBool::new(false),
             mail_calls: AtomicUsize::new(0),
             mailed_at: utc("2027-01-01T00:05:00Z"),
             end: Mutex::new(End::Done),
@@ -195,6 +201,29 @@ impl SlackSource for Silent {
     }
 }
 
+/// A Slack that answers the channel list only.
+struct ListsOnly(Stub);
+
+#[async_trait]
+impl SlackSource for ListsOnly {
+    async fn list(&self, cursor: Option<&str>) -> Result<Value, Fault> {
+        self.0.list(cursor).await
+    }
+
+    async fn history(
+        &self,
+        _channel: &str,
+        _oldest: &str,
+        _cursor: Option<&str>,
+    ) -> Result<Value, Fault> {
+        std::future::pending().await
+    }
+
+    fn pace(&self) -> Duration {
+        Duration::ZERO
+    }
+}
+
 #[async_trait]
 impl CheckPorts for Rig {
     fn mail(&self) -> &dyn MailSource {
@@ -207,7 +236,15 @@ impl CheckPorts for Rig {
 
     async fn slack(&self, _home: &AssistantHome) -> Result<Box<dyn SlackSource>, String> {
         self.opened.fetch_add(1, Ordering::SeqCst);
+        if self.breaks_store.load(Ordering::SeqCst) {
+            let store = self.store(0);
+            std::fs::remove_file(store.path()).expect("the store file");
+            std::fs::create_dir(store.path()).expect("a directory in its place");
+        }
         Ok(match &self.slack {
+            Some(slack) if self.lists_only.load(Ordering::SeqCst) => {
+                Box::new(ListsOnly(slack.source()))
+            }
             Some(slack) => Box::new(slack.source()),
             None => Box::new(Silent),
         })
@@ -435,6 +472,124 @@ async fn a_runner_that_died_in_the_turn_loses_no_message_of_a_new_channel() {
             assert_eq!(rig.ts(&check.id, "C2").await, moved);
         }
     }
+}
+
+/// Whether `ts` is the start of the look at [`SLOT2`]: a slow machine may
+/// begin it some seconds later, but before the message at 00:30:20.
+fn within_the_look(ts: &Option<String>) -> bool {
+    let at = ts.as_deref().and_then(ts_key);
+    at >= ts_key(&slack_ts(utc(SLOT2))) && at < ts_key(&slack_ts(utc("2027-01-01T00:30:20Z")))
+}
+
+/// #12800: a channel that was excluded and taken back starts at the look that
+/// lists it again, also when that look's turn fails. A channel with a time
+/// keeps it.
+#[tokio::test]
+async fn a_channel_taken_back_keeps_its_start_when_the_turn_fails() {
+    let (rig, slack) = rig(&["C1", "C2"]).await;
+    let check = rig.slack_check().await;
+    let exclude = |ids: &[&str]| PlanEdit {
+        exclude: Some(ids.iter().map(|id| id.to_string()).collect()),
+        ..PlanEdit::default()
+    };
+    let store = rig.store(0);
+    let edited = store.change(&check.id, exclude(&["C2"]), utc(CREATED));
+    edited.await.expect("exclude");
+    rig.tick(SLOT1).await;
+    assert_eq!(rig.ts(&check.id, "C2").await, None, "excluded");
+    slack.says("C2", "2027-01-01T00:20:00Z", "while left out");
+    let edited = store.change(&check.id, exclude(&[]), utc("2027-01-01T00:25:00Z"));
+    edited.await.expect("take back");
+
+    slack.says("C1", "2027-01-01T00:20:00Z", "in the other");
+    slack.says("C2", "2027-01-01T00:30:20Z", "while it looked");
+    rig.ends(End::Failed);
+    let report = rig.tick(SLOT2).await;
+    assert_eq!(report.runs[0].state, RunState::Failed);
+    let held = rig.ts(&check.id, "C2").await;
+    assert!(within_the_look(&held), "{held:?}");
+    let c1 = Some(slack_ts(utc(CREATED)));
+    assert_eq!(rig.ts(&check.id, "C1").await, c1);
+
+    rig.ends(End::Done);
+    rig.tick(SLOT3).await;
+    let posts = rig.posts();
+    assert_eq!(posts.len(), 2);
+    for text in ["in the other", "while it looked"] {
+        assert_eq!(posts[1].0.matches(text).count(), 1, "{}", posts[1].0);
+    }
+    assert!(!posts[1].0.contains("while left out"), "{}", posts[1].0);
+    rig.tick("2027-01-01T01:00:00Z").await;
+    assert_eq!(rig.posts().len(), 2, "not reported again");
+}
+
+/// #12800: a look lists C2 for the first time, and then every history call is
+/// refused, or the runner dies before it has read anything. C2 keeps the start
+/// of that look, so its message comes with the next one, once.
+#[tokio::test]
+async fn a_look_that_fails_after_the_list_loses_no_message_of_a_new_channel() {
+    let limited = Some(Refuse::Http429);
+    let refused = Some(Refuse::Slug("invalid_auth"));
+    for (refuse, back) in [
+        (limited, SLOT3),
+        (refused, SLOT3),
+        // The runner died: the same slot again, or the next one.
+        (None, "2027-01-01T00:41:00Z"),
+        (None, SLOT3),
+    ] {
+        let (rig, slack) = rig(&["C1"]).await;
+        let check = rig.slack_check().await;
+        rig.tick(SLOT1).await;
+        slack.joined(&["C2"]);
+        slack.says("C2", "2027-01-01T00:20:00Z", "before it was listed");
+        slack.says("C2", "2027-01-01T00:30:20Z", "while it looked");
+        if let Some(refuse) = refuse {
+            let method = "conversations.history".to_string();
+            slack.world().refuse.insert(method, refuse);
+            let report = rig.tick(SLOT2).await;
+            assert_eq!(report.runs[0].state, RunState::Failed);
+        } else {
+            rig.lists_only.store(true, Ordering::SeqCst);
+            let died = tokio::time::timeout(Duration::from_secs(2), rig.tick(SLOT2)).await;
+            assert!(died.is_err(), "the runner was dropped during the look");
+        }
+        assert!(rig.posts().is_empty());
+        let case = format!("{refuse:?}, back at {back}");
+        let held = rig.ts(&check.id, "C2").await;
+        assert!(within_the_look(&held), "{held:?}, {case}");
+        let c1 = Some(slack_ts(utc(CREATED)));
+        assert_eq!(rig.ts(&check.id, "C1").await, c1, "{case}");
+
+        slack.world().refuse.clear();
+        rig.lists_only.store(false, Ordering::SeqCst);
+        let report = rig.tick(back).await;
+        assert_eq!(report.runs[0].state, RunState::Done, "{case}");
+        let posts = rig.posts();
+        assert_eq!(posts.len(), 1, "{case}");
+        assert!(posts[0].0.contains("text: \"while it looked\""), "{case}");
+        assert!(!posts[0].0.contains("before it was listed"), "{case}");
+        rig.tick("2027-01-01T01:00:00Z").await;
+        assert_eq!(rig.posts().len(), 1, "not reported again: {case}");
+    }
+}
+
+/// Error arm (#12800): when the start of a new channel cannot be recorded, the
+/// tick reports the store, reads no channel and posts nothing.
+#[tokio::test]
+async fn a_start_that_cannot_be_recorded_fails_the_check_in_sight() {
+    let (rig, slack) = rig(&["C1"]).await;
+    rig.slack_check().await;
+    rig.tick(SLOT1).await;
+    slack.joined(&["C2"]);
+    slack.says("C1", "2027-01-01T00:20:00Z", "hello");
+    slack.read();
+    rig.breaks_store.store(true, Ordering::SeqCst);
+    let report = tick_all(&rig.homes, &rig, &rig, utc(SLOT2)).await;
+    assert_eq!(report.errors.len(), 1, "{:?}", report.errors);
+    let said = &report.errors[0];
+    assert!(said.starts_with("demo-a: plan store:"), "{said}");
+    assert!(slack.read().is_empty(), "no channel was read");
+    assert!(rig.posts().is_empty());
 }
 
 /// Error arm: the runner dies after the turn was done and before its record.
