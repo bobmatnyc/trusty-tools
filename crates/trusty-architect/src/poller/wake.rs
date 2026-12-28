@@ -47,9 +47,13 @@ use crate::tmux::{PaneId, Tmux};
 pub const BOX_CHANGED: &str =
     "failed: text not confirmed in the input box; box changed, nothing erased";
 const NOT_CONFIRMED: &str = "failed: text not confirmed in the input box";
+const NOT_TAKEN: &str = "failed: still in the box after Enter; not delivered";
 /// The prototype's waits: after typing, after Enter, after BSpace.
 const AFTER_TYPING: Duration = Duration::from_millis(500);
 const AFTER_ENTER: Duration = Duration::from_secs(1);
+/// #14264: how many reads, [`AFTER_ENTER`] apart, the pointer may stay in the
+/// box. A busy pane can take the Enter late, and a false `failed` wakes twice.
+const READS_AFTER_ENTER: usize = 10;
 const AFTER_ERASE: Duration = Duration::from_millis(300);
 
 /// What one wake needs: tmux, a clock, the `alerts.jsonl` path the pointer
@@ -79,12 +83,14 @@ impl<T: Tmux + ?Sized, C: Clock + ?Sized> Waker<'_, T, C> {
     /// "need you" form when `logged` is set), waits, re-reads the box, and
     /// either re-checks the owner and presses Enter (`sent to %N`), or, when
     /// the box ends with the pointer, re-checks the owner and erases it
-    /// (`failed: ...`), or sends nothing more ([`BOX_CHANGED`]). #9167: once
-    /// Enter is sent, the pointer is recorded through `messages`; only then,
-    /// so a skipped, unconfirmed or erased pointer is never recorded.
+    /// (`failed: ...`), or sends nothing more ([`BOX_CHANGED`]). #14264: a
+    /// pointer still in the box after Enter is `failed`, so it stays pending.
+    /// #9167: once it has left the box, the pointer is recorded through
+    /// `messages`; only then, so one that was not delivered is never recorded.
     /// Test: `wake_refuses_table`, `wake_enter_only_when_box_equals_message`,
     /// `wake_rechecks_owner_before_every_send`, `wake_matches_python_goldens`,
-    /// `a_submitted_wake_is_recorded_once_with_the_typed_text_9167`.
+    /// `a_submitted_wake_is_recorded_once_with_the_typed_text_9167`,
+    /// `a_wake_left_in_the_box_after_enter_stays_pending_14264`.
     ///
     /// # Errors
     /// [`WakeError::NotOwner`] when the pane's live session is not
@@ -143,17 +149,17 @@ impl<T: Tmux + ?Sized, C: Clock + ?Sized> Waker<'_, T, C> {
         match typed.confirm(&box_full_text(&after)) {
             Confirmation::Confirmed(confirmed) => {
                 confirmed.submit(self.tmux, verify_owner(self.tmux, target, owner)?)?;
-                // #9167: the pointer is delivered; record it, never undo it.
-                let note = self.record(owner, target, &msg);
-                self.clock.sleep(AFTER_ENTER);
-                let (_, left) = classify_input(&capture(self.tmux, target)?);
                 let head: String = msg.chars().take(40).collect();
-                let still = if left.contains(&head) {
-                    " (still in box after Enter)"
-                } else {
-                    ""
-                };
-                Ok(format!("sent to {target}{still}{note}"))
+                for _ in 0..READS_AFTER_ENTER {
+                    self.clock.sleep(AFTER_ENTER);
+                    let (_, left) = classify_input(&capture(self.tmux, target)?);
+                    if !left.contains(&head) {
+                        // #9167: the pointer is delivered; record it, never undo it.
+                        let note = self.record(owner, target, &msg);
+                        return Ok(format!("sent to {target}{note}"));
+                    }
+                }
+                Ok(NOT_TAKEN.to_owned())
             }
             // #9171 A3b Q1 / A3 rule 4: not ours to erase, so send nothing.
             Confirmation::Mismatch(m) if !m.ours_at_end() => Ok(BOX_CHANGED.to_owned()),

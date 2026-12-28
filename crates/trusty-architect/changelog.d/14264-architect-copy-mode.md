@@ -1,2 +1,2 @@
 Fixed
-- The poller's wake, the `/usage` probe and Remote Control sends take the receiving pane out of copy mode in the same tmux call, so a scrolled-up session gets the whole message and no tmux prompt opens ([#14264](https://github.com/bobmatnyc/trusty-tools/issues/14264)).
+- The poller's wake, the `/usage` probe and Remote Control sends take the receiving pane out of copy mode in the same tmux call, so a scrolled-up session gets the whole message and no tmux prompt opens. A wake or Remote Control command still in the box after Enter is reported as not delivered, and the wake stays pending. Text that ends in `;` keeps it ([#14264](https://github.com/bobmatnyc/trusty-tools/issues/14264)).

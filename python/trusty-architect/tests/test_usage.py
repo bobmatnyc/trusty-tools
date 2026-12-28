@@ -235,8 +235,12 @@ import json, sys
 SF = __STATE__
 st = json.load(open(SF)); a = sys.argv[1:]
 if a[:1] == ["-S"]: a = a[2:]
-if a[0] == "copy-mode" and ";" in a:   # #14264: leaves copy mode, then sends
-    a = a[a.index(";") + 1:]
+# #14264: the pane is always scrolled up, so keys sent without leaving copy mode first are lost. As in tmux, an
+# argument's last ";" ends the command, and "\;" is a typed one.
+if a[0] == "copy-mode" and ";" in a:
+    a = [x[:-2] + ";" if x.endswith("\\;") else x.removesuffix(";") for x in a[a.index(";") + 1:]]
+elif a[0] == "send-keys":
+    sys.exit(0)
 R = "-" * 20
 if a[0] == "capture-pane":
     body = ["  Current session", "  9% used", "  Resets 4:50pm (America/New_York)", "  Current week (all models)",

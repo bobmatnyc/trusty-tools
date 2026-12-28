@@ -1,5 +1,6 @@
 //! tmux access behind a trait, and the exact pane ids it targets.
 
+use std::borrow::Cow;
 use std::fmt;
 use std::path::PathBuf;
 use std::process::Command;
@@ -208,17 +209,25 @@ pub(crate) fn send_keys<T: Tmux + ?Sized>(
 /// reader can scroll again.
 /// What: `send-keys -t T …` becomes `copy-mode -q -t T ; send-keys -t T …`;
 /// every other argv is unchanged. `copy-mode -q` does nothing outside a mode.
+/// tmux also ends the command at an argument's last `;` and drops it, so a
+/// text that ends in one gets `\;`, which tmux types as `;`.
 /// It runs where the process is spawned, so callers, fakes and
 /// [`Tmux::run`]'s refusal still see `send-keys` as the first word.
 /// Test: `only_send_keys_leaves_copy_mode_first`,
 /// `system_tmux_leaves_copy_mode_in_the_same_call`.
-pub(crate) fn leave_copy_mode_first<'a>(args: &[&'a str]) -> Vec<&'a str> {
-    let mut argv = match args {
-        ["send-keys", "-t", target, ..] => vec!["copy-mode", "-q", "-t", *target, ";"],
-        _ => Vec::new(),
+pub(crate) fn leave_copy_mode_first<'a>(args: &[&'a str]) -> Vec<Cow<'a, str>> {
+    let plain = args.iter().map(|a| Cow::Borrowed(*a));
+    let ["send-keys", "-t", target, ..] = args else {
+        return plain.collect();
     };
-    argv.extend_from_slice(args);
-    argv
+    ["copy-mode", "-q", "-t", *target, ";"]
+        .map(Cow::Borrowed)
+        .into_iter()
+        .chain(plain.map(|a| match a.strip_suffix(';') {
+            Some(text) => Cow::Owned(format!("{text}\\;")),
+            None => a,
+        }))
+        .collect()
 }
 
 /// How long one tmux call may run: the prototype's `timeout=10`.
@@ -302,6 +311,7 @@ impl Tmux for SystemTmux {
         tracing::debug!(verb, "running tmux");
         // #14264: here and not in `send_keys`, so `run` still refuses the verb.
         let argv = leave_copy_mode_first(args);
+        let argv: Vec<&str> = argv.iter().map(AsRef::as_ref).collect();
         let done = run_bounded(self.command(&argv), self.timeout).map_err(|f| match f {
             RunFailure::Spawn(source) => TmuxError::Spawn {
                 verb: verb.clone(),
@@ -432,6 +442,11 @@ mod tests {
             leave_copy_mode_first(&["send-keys", "-t", "%3", "-l", "--", "go"]).join(" "),
             "copy-mode -q -t %3 ; send-keys -t %3 -l -- go"
         );
+        // tmux ends the command at an argument's last ";" and types "\\;" as ";".
+        for (text, arg) in [("stop;", "stop\\;"), ("a\\;", "a\\\\;"), (";;", ";\\;")] {
+            let argv = leave_copy_mode_first(&["send-keys", "-t", "%3", "-l", "--", text]);
+            assert_eq!(argv.last().map(|a| a.to_string()).as_deref(), Some(arg));
+        }
         for args in [&["capture-pane", "-t", "%3"][..], &["list-panes"], &[]] {
             assert_eq!(leave_copy_mode_first(args), args);
         }

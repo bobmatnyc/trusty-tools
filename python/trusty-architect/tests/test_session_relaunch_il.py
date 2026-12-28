@@ -2,6 +2,7 @@
 import json
 import os
 import re
+import shutil
 import stat
 import subprocess
 
@@ -20,8 +21,12 @@ st = json.load(open(SF))
 a = sys.argv[1:]
 if a[:1] == ["-S"]:
     a = a[2:]
-if a[0] == "copy-mode" and ";" in a:   # #14264: leaves copy mode, then sends
-    a = a[a.index(";") + 1:]
+# #14264: the pane is always scrolled up, so keys sent without leaving copy mode first are lost. As in tmux, an
+# argument's last ";" ends the command, and "\;" is a typed one.
+if a[0] == "copy-mode" and ";" in a:
+    a = [x[:-2] + ";" if x.endswith("\\;") else x.removesuffix(";") for x in a[a.index(";") + 1:]]
+elif a[0] == "send-keys":
+    sys.exit(0)
 if a[0] == "display":
     print(st["cmd"])
 elif a[0] == "capture-pane":
@@ -197,3 +202,14 @@ def test_no_flag_ignores_per_session_ledgers_and_brief_has_no_session_arg(tmp_pa
     assert r.returncode == 0, r.stdout + r.stderr + log
     body = sent_text(st)
     assert f"datg.py --project {tmp_path / 'proj'} digest" in body and "--session" not in body
+
+
+def test_a_piece_that_ends_in_a_semicolon_loses_nothing_14264(tmp_path):
+    scripts = tmp_path / "arch" / "scripts"
+    shutil.copytree(SCRIPTS, scripts, ignore=shutil.ignore_patterns("__pycache__"))
+    resume = "ab; " * 200 + "end;"   # every 300-character piece is cut just after a ";"
+    (scripts / "relaunch_brief.py").write_text(f"import sys\nif sys.argv[1] == 'render': print({resume!r})\n")
+    r, st, log = run(tmp_path, ["--il", "IL"], script=str(scripts / "session-relaunch.sh"))
+    assert r.returncode == 0, r.stdout + r.stderr + log
+    assert sent_text(st) == resume
+    assert sum(piece.endswith(";") for piece in st["typed"]) >= 3

@@ -83,6 +83,20 @@ def test_a_wake_left_in_the_box_after_enter_is_not_reported_as_sent_14264(arch, 
     assert typed[-1][-1] == "Enter" and result == "failed: still in the box after Enter; not delivered"
 
 
+def test_a_wake_taken_late_is_reported_as_sent_14264(arch, monkeypatch):
+    typed, reads = [], []
+
+    def capture(pane):   # the box empties on the fifth read after Enter
+        reads.extend(["r"] if typed and typed[-1][-1] == "Enter" else [])
+        text = "" if len(reads) >= 5 else "".join(a[-1] for a in typed if "-l" in a)
+        return EMPTY_BOX.replace("❯ ", "❯ " + text)
+
+    monkeypatch.setattr(fp, "tmux", lambda *a, **k: typed.append(a) or f"{fp.ARCHITECT}\n")
+    monkeypatch.setattr(fp, "capture", capture)
+    monkeypatch.setattr(fp.time, "sleep", lambda s: None)
+    assert fp.wake(1, PANES, dry_run=False) == "sent to %1" and len(reads) == 5
+
+
 def test_an_unreadable_self_clear_lock_counts_as_held(arch):
     pidfile = arch / "inbox" / "self-clear.pid"
     pidfile.write_text("not a pid\n")

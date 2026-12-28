@@ -33,7 +33,7 @@ case "$b" in "typed | $cmd"|"typed | $cmd  "*) ;; *) skip "echo mismatch: $b" ;;
 keys Enter || skip "Enter failed; not delivered"
 for _ in 1 2 3; do
   sleep "${EFFORT_ECHO_SLEEP:-1}"
-  case "$(box)" in "$b"|missing*|"") left=1 ;; *) left=0; break ;; esac
+  case "$(box)" in "typed | $cmd"*|missing*|"") left=1 ;; *) left=0; break ;; esac
 done
 [ "$left" = 0 ] || skip "text not taken after Enter; not delivered"
 python3 "$HERE/effort-governor.py" --commit "$s" "$level" || skip "commit failed"

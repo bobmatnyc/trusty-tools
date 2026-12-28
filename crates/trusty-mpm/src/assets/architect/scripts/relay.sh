@@ -276,8 +276,9 @@ fi
 send="$mark$rest"
 
 # #14264: in copy mode (scrolled up) send-keys runs the text as commands, each opening a tmux prompt, so every
-# send leaves the mode in the same tmux call.
-if ! "${T[@]}" copy-mode -q -t "=$s:" \; send-keys -t "=$s:" -l "$send"; then
+# send leaves the mode in the same tmux call. tmux drops an argument's last ";" (it ends the command); "\;" types it.
+keys="$send"; case "$keys" in *\;) keys="${keys%;}\\;" ;; esac
+if ! "${T[@]}" copy-mode -q -t "=$s:" \; send-keys -t "=$s:" -l "$keys"; then
   echo "$s FAILED send-keys; nothing submitted"
   exit 1
 fi

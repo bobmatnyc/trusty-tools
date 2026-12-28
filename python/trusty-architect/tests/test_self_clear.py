@@ -206,7 +206,7 @@ if "display-message" in a:
 elif "capture-pane" in a:
     rule = "\\u2500" * 40
     print("done\\n" + rule + "\\n\\u276f " + typed + "\\n" + rule + "\\n  footer")
-elif "send-keys" in a:
+elif "send-keys" in a and "copy-mode" in a:   # #14264: a scrolled-up pane loses any other send
     if "-l" in a:
         open({state!r}, "w").write(a[a.index("-l") + 1])
     elif "Enter" in a:

@@ -100,21 +100,27 @@ st = json.load(open(SF))
 a = sys.argv[1:]
 if a[:1] == ["-S"]:
     a = a[2:]
-if a[0] == "copy-mode" and ";" in a:   # #14264: leaves copy mode, then sends
-    a = a[a.index(";") + 1:]
+# #14264: the pane is always scrolled up, so keys sent without leaving copy mode first are lost. As in tmux, an
+# argument's last ";" ends the command, and "\;" is a typed one.
+if a[0] == "copy-mode" and ";" in a:
+    a = [x[:-2] + ";" if x.endswith("\\;") else x.removesuffix(";") for x in a[a.index(";") + 1:]]
+elif a[0] == "send-keys":
+    sys.exit(0)
 if a[0] == "capture-pane":
-    print("\n".join(st["lines"] + ["-" * 20, "❯ " + st["input"], "-" * 20]))
+    print("\n".join(st["lines"] + ["-" * 20, "❯ " + st["input"] + st.get("menu", ""), "-" * 20]))
 elif a[0] == "send-keys":
     k = a[3:]
     if k[0] == "-l":
         st["input"] += k[1]
-    elif k[0] == "Enter" and not st.get("deaf"):
+    elif k[0] == "Enter" and st["deaf"]:   # #14264: Enter is lost, and a late menu column appears
+        st["menu"] = st["deaf"]
+    elif k[0] == "Enter":
         st["sent"].append(st["input"]); st["input"] = ""
 json.dump(st, open(SF, "w"))
 '''
 
 
-def send(tmp_path, lines=(), box="", level="low", deaf=False):
+def send(tmp_path, lines=(), box="", level="low", deaf=""):
     b = tmp_path / "bin"
     b.mkdir()
     sf = tmp_path / "t.json"
@@ -148,8 +154,9 @@ def test_send_skips_when_busy_or_draft(tmp_path, lines, box, why):
     assert st["sent"] == [] and not es.exists()
 
 
-def test_send_does_not_commit_when_the_text_stays_in_the_box_14264(tmp_path):
-    r, st, es = send(tmp_path, deaf=True)
+@pytest.mark.parametrize("late", [" ", "    Set effort level"])
+def test_send_does_not_commit_when_the_text_stays_in_the_box_14264(tmp_path, late):
+    r, st, es = send(tmp_path, deaf=late)
     assert r.returncode == 1 and "not delivered" in r.stdout and "SENT" not in r.stdout
     assert st["input"] == "/effort low" and not es.exists()
 

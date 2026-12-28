@@ -26,9 +26,12 @@ _rc_tmux() { tmux ${TMUX_SOCKET:+-S "$TMUX_SOCKET"} "$@"; }
 # Any other form is refused before tmux runs, so no target can prefix-match another session.
 _rc_tx() {
   [[ $t =~ ^%[0-9]+$ || $t =~ ^=.+:$ ]] || { echo "rc-lib.sh: target '$t' is not a %N pane id or =session:" >&2; return 64; }
-  local verb=$1; shift
+  local verb=$1; shift; local last=${!#}
   # #14264: copy mode runs typed keys as commands and opens prompts, so keys leave it in the same tmux call.
-  if [ "$verb" = send-keys ]; then _rc_tmux copy-mode -q -t "$t" \; send-keys -t "$t" "$@"
+  # tmux drops the last character of an argument that ends in a semicolon, unless a backslash is before it.
+  if [ "$verb" = send-keys ]; then
+    case "$last" in *\;) set -- "${@:1:$#-1}" "${last%;}\\;" ;; esac
+    _rc_tmux copy-mode -q -t "$t" \; send-keys -t "$t" "$@"
   else _rc_tmux "$verb" -t "$t" "$@"; fi
 }
 _rc_cap() { _rc_tx capture-pane -p -J -S -200; }
@@ -58,13 +61,14 @@ _rc_box_is_ours() {
   [ -z "$rem" ]
 }
 
-# Press Enter on $1 and check that the box changed. send-keys exits 0 even into a dead pane (#14264).
+# Press Enter and check that the box no longer starts with the typed text $2 (default $1, the name for the log).
+# send-keys exits 0 even into a dead pane, and a menu column can follow text that is still there (#14264).
 _rc_submit() {
-  local i was; was=$(_rc_box)
+  local i typed="typed | ${2:-$1}"
   _rc_tx send-keys Enter || { log "NOT-DELIVERED: $1 (tmux refused Enter)"; return 1; }
   for i in 1 2 3; do
     sleep "${RC_ECHO_SLEEP:-1}"
-    case "$(_rc_box)" in "$was") ;; missing*|"") log "NOT-DELIVERED: $1 (pane not readable after Enter)"; return 1 ;; *) return 0 ;; esac
+    case "$(_rc_box)" in "$typed"*) ;; missing*|"") log "NOT-DELIVERED: $1 (pane not readable after Enter)"; return 1 ;; *) return 0 ;; esac
   done
   log "NOT-DELIVERED: $1 (still in the box after Enter)"
   return 1

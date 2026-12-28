@@ -17,8 +17,12 @@ st = json.load(open(SF))
 a = sys.argv[1:]
 if a[:1] == ["-S"]:
     a = a[2:]
-if a[0] == "copy-mode" and ";" in a:   # #14264: leaves copy mode, then sends
-    a = a[a.index(";") + 1:]
+# #14264: the pane is always scrolled up, so keys sent without leaving copy mode first are lost. As in tmux, an
+# argument's last ";" ends the command, and "\;" is a typed one.
+if a[0] == "copy-mode" and ";" in a:
+    a = [x[:-2] + ";" if x.endswith("\\;") else x.removesuffix(";") for x in a[a.index(";") + 1:]]
+elif a[0] == "send-keys":
+    sys.exit(0)
 cmd = a[0]
 R = "-" * 20
 def save(): json.dump(st, open(SF, "w"))
@@ -50,8 +54,8 @@ elif cmd == "send-keys":
         st["mode"] = "prompt"; st["esc"] = True
     elif keys[0] == "Enter":
         st["enters"] = st.get("enters", 0) + 1
-        if st.get("deaf"):   # #14264: tmux exits 0 and the pane takes nothing
-            pass
+        if st.get("deaf"):   # #14264: tmux exits 0 and the pane takes nothing; a late menu column may appear
+            st["menu"] = st.get("late_menu", "")
         elif st["mode"] == "dialog":
             if st["sel"] == 0:
                 st["active"] = False; st["msg"] = "Remote Control disconnected."
@@ -115,9 +119,10 @@ def test_send_cmd_accepts_slash_menu_description(tmp_path):
     assert st["enters"] == 1
 
 
-def test_send_cmd_fails_when_the_text_stays_in_the_box_after_enter_14264(tmp_path):
+@pytest.mark.parametrize("late", ["", "    Rename the current conversation"])
+def test_send_cmd_fails_when_the_text_stays_in_the_box_after_enter_14264(tmp_path, late):
     call = 'log() { echo "$1"; }; rc_send_cmd "/tm-session-resume"'
-    out, st = _run(tmp_path, active=False, call=call, deaf=True)
+    out, st = _run(tmp_path, active=False, call=call, deaf=True, late_menu=late)
     assert "NOT-DELIVERED: /tm-session-resume" in out and "rc=1" in out
     assert st["enters"] == 1
 

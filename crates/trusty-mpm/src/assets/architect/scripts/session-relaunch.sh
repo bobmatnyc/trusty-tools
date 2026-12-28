@@ -145,7 +145,7 @@ send_long() {
   for i in $(seq 1 "$RC_ECHO_TRIES"); do
     sleep "$RC_ECHO_SLEEP"
     box=$(_rc_box); box=${box#"typed | "}
-    if [ ${#box} -ge 40 ] && [ "${line#"$box"}" != "$line" ]; then _rc_submit "IL resume"; return; fi
+    if [ ${#box} -ge 40 ] && [ "${line#"$box"}" != "$line" ]; then _rc_submit "IL resume" "${box:0:40}"; return; fi
   done
   box=$(_rc_box); box=${box#"typed | "}
   log "NOT-ECHOED: IL resume (input: $box)"

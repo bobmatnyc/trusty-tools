@@ -223,6 +223,31 @@ def test_the_poller_wakes_a_scrolled_up_architect_and_opens_no_prompt(server, tm
     assert out.strip() == f"sent to {server.panes[ARCHITECT]}", out
 
 
+SEND = """
+import importlib.util, sys
+sys.path.insert(0, sys.argv[1])
+spec = importlib.util.spec_from_file_location("fp", sys.argv[1] + "/fleet-poll.py")
+fp = importlib.util.module_from_spec(spec); spec.loader.exec_module(fp)
+fp.self_clear_running = lambda root: False
+for keys in (["-l", sys.argv[3]], ["Enter"]):
+    fp.send_to_architect(sys.argv[2], *keys)
+"""
+
+
+@pytest.mark.parametrize("end", [";", "\\;", ";;"], ids=["semicolon", "escaped", "double"])
+@pytest.mark.parametrize("sender", ["relay", "rc-lib", "poller"])
+def test_a_final_semicolon_arrives_and_no_text_runs_as_a_tmux_command(server, tmp_path, sender, end):
+    text = f"[Ada Architect 13:18Z] stop ; kill-session -t =tm-scrolled: ; then stop{end}"
+    env = dict(server.inside(PM), ARCHITECT_INBOX_DIR=str(tmp_path / "inbox"),
+               TRUSTY_MPM_CONFIG_DIR=str(tmp_path / "cfg"))
+    argv = {"relay": ["bash", os.path.join(SCRIPTS, "relay.sh"), ARCHITECT, text],
+            "rc-lib": ["bash", "-c", f't="={ARCHITECT}:"; log() {{ echo "$1"; }}; . "$1"; rc_send_cmd "$2"', "sh",
+                       os.path.join(SCRIPTS, "rc-lib.sh"), text],
+            "poller": [sys.executable, "-c", SEND, SCRIPTS, server.panes[ARCHITECT], text]}[sender]
+    check(server, ARCHITECT, text, run(server, argv, env))
+    assert server.tmux("list-sessions", "-F", "#{session_name}").split() == [ARCHITECT, PM]
+
+
 def test_a_pane_that_is_not_scrolled_gets_the_same_text(server, tmp_path):
     env = dict(server.inside(PM), ARCHITECT_INBOX_DIR=str(tmp_path / "inbox"),
                TRUSTY_MPM_CONFIG_DIR=str(tmp_path / "cfg"))

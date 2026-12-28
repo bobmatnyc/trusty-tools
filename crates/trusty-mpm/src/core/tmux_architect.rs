@@ -5,7 +5,8 @@
 //! it opens tmux prompts and the message is lost. The scope is the Architect
 //! only; tm's sends to other sessions keep their argv.
 //! What: [`argv`] is [`tmux_argv`] with `copy-mode -q -t T ;` in front of a
-//! `send-keys` to [`DEFAULT_ARCHITECT_SESSION`], in one tmux call. An
+//! `send-keys` to [`DEFAULT_ARCHITECT_SESSION`], in one tmux call. A
+//! text that ends in `;` gets `\;`, or tmux would drop it. An
 //! Architect with another recorded session name is not covered.
 //! Test: `only_a_send_to_the_architect_leaves_copy_mode_first`.
 
@@ -21,7 +22,11 @@ pub(crate) fn argv(cmd: &TmuxCommand) -> Vec<String> {
             let mut argv: Vec<String> = ["copy-mode", "-q", "-t", &to, ";"]
                 .map(str::to_owned)
                 .to_vec();
-            argv.extend(send);
+            // tmux drops an argument's last `;` (it ends the command); `\;` types it.
+            argv.extend(send.into_iter().map(|a| match a.strip_suffix(';') {
+                Some(text) => format!("{text}\\;"),
+                None => a,
+            }));
             argv
         }
         _ => send,
@@ -48,6 +53,15 @@ mod tests {
             argv(&send(TmuxTarget::session("tm-architect"))).join(" "),
             "copy-mode -q -t =tm-architect: ; send-keys -t =tm-architect: Enter"
         );
+        // tmux ends the command at an argument's last ";" and types "\\;" as ";".
+        for (text, arg) in [("stop;", "stop\\;"), ("a\\;", "a\\\\;"), (";;", ";\\;")] {
+            let typed = argv(&TmuxCommand::SendKeys {
+                target: TmuxTarget::pane("tm-architect", "%3"),
+                keys: text.to_owned(),
+                literal: true,
+            });
+            assert_eq!(typed.last().map(String::as_str), Some(arg));
+        }
         let other = send(TmuxTarget::pane("tm-architect-poll", "%4"));
         assert_eq!(argv(&other), tmux_argv(&other));
     }

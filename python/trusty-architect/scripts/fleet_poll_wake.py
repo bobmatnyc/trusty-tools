@@ -192,10 +192,13 @@ def wake(n, panes, dry_run, defer_turn=False):
                 if empty else
                 "failed: text not confirmed in the input box; cleanup left box non-empty")
     P.send_to_architect(target, "Enter")
-    time.sleep(1)
-    left = P.input_state.classify(P.capture(target))[1]
-    # #14264: text still in the box was not delivered; the "failed" phrase keeps the wake pending.
-    return "failed: still in the box after Enter; not delivered" if msg[:40] in left else f"sent to {target}"
+    # #14264: text still in the box was not delivered; the "failed" phrase keeps the wake pending. A busy pane can
+    # take the Enter late, and a false "failed" wakes the Architect twice, so read for up to 10 s.
+    for _ in range(10):
+        time.sleep(1)
+        if msg[:40] not in P.input_state.classify(P.capture(target))[1]:
+            return f"sent to {target}"
+    return "failed: still in the box after Enter; not delivered"
 
 
 def dispatch_wake(state, panes, new_count, dry_run, answer_count=0):

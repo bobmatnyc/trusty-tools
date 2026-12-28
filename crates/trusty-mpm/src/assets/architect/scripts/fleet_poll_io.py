@@ -168,6 +168,8 @@ def send_to_architect(pane, *keys):
     if owner != P.ARCHITECT:
         raise P.TmuxError(f"refusing to send to {pane} (session {owner!r})")
     # #14264: in copy mode send-keys runs the text as commands and opens prompts; leave the mode in the same tmux call.
+    # tmux drops an argument's last ";" (it ends the command); "\\;" types it.
+    keys = [k[:-1] + "\\;" if k.endswith(";") else k for k in keys]
     P.tmux("copy-mode", "-q", "-t", pane, ";", "send-keys", "-t", pane, *keys)
 
 
