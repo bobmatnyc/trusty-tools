@@ -254,10 +254,10 @@ async fn a_decommission_park_then_unpark_reloads_the_index_and_restarts_its_watc
     let id = IndexId::new(fx.id);
     // #12754: the unpark's one watcher start can overrun WATCHER_START_BOUND
     // under load (#9466), and only another unpark retries it through the code
-    // under test. So park and unpark again, but only after a recorded failed
-    // start: an unpark that never starts a watch fails at once.
+    // under test. So park and unpark again, but only after a start recorded as
+    // timed out. Any other failure, or no start at all, fails at once.
     let deadline = Instant::now() + WAIT_BUDGET;
-    let mut start_failed = false;
+    let mut start_timed_out = false;
     let unparked = loop {
         fx.wait_for_reindex_idle().await;
         let parked = fx
@@ -284,11 +284,21 @@ async fn a_decommission_park_then_unpark_reloads_the_index_and_restarts_its_watc
             break unparked;
         }
         let states = fx.state.watcher_manager.root_watch_states(&id).await;
-        start_failed |= states.iter().any(|r| r.state == "failed");
+        let failures: Vec<&str> = states
+            .iter()
+            .filter(|r| r.state == "failed")
+            .map(|r| r.reason.as_deref().unwrap_or("no reason recorded"))
+            .collect();
+        // The text `watcher_start::start_bounded` returns past its bound.
         assert!(
-            start_failed && Instant::now() < deadline,
+            failures.iter().all(|r| r.contains("did not finish within")),
+            "the unpark's watcher start failed, and not on the start time limit: {failures:?}"
+        );
+        start_timed_out |= !failures.is_empty();
+        assert!(
+            start_timed_out && Instant::now() < deadline,
             "the unpark restarted the watcher: `is_watching` did not hold \
-             (budget {WAIT_BUDGET:?}, a start was recorded failed: {start_failed}); \
+             (budget {WAIT_BUDGET:?}, a start was recorded timed out: {start_timed_out}); \
              last root watch states: {states:?}; last unpark answer: {unparked}"
         );
         tokio::time::sleep(WAIT_POLL).await;

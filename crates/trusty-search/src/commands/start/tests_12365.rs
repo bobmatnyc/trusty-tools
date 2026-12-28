@@ -23,9 +23,9 @@ use trusty_common::embedder::MockEmbedder;
 /// The boot env both tests run under, as guards that restore it on drop.
 ///
 /// Why (#12754): the bare `set_var` here left `TRUSTY_DISABLE_WATCHER=1` set
-/// for the rest of this test binary's run, so every later `spawn_for_index` in
-/// it was a no-op. The park/decommission tests run in the library's test
-/// binary, so this leak did not reach them.
+/// behind in this test binary, so every later `spawn_for_index` in it was a
+/// no-op until another test removed the variable. The park/decommission tests
+/// run in the library's test binary, so this leak did not reach them.
 /// What: `.0` holds `TRUSTY_DATA_DIR` and `TRUSTY_DISABLE_WATCHER` for the whole
 /// test; `.1` holds the two warm-boot knobs, dropped once the boot is done.
 fn boot_env(data: &Path) -> ([EnvGuard; 2], [EnvGuard; 2]) {
