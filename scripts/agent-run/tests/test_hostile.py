@@ -193,16 +193,17 @@ class TreeTest(unittest.TestCase):
         for i in range(400):                    # many short paths, and folders with one file far down
             deep = d / f"box/work/{i:03}" / "/".join("abcdefgh")
             deep.mkdir(parents=True)
-            (deep / f"f{i}").touch()               # else git stores equal folders once
-            (d / f"box/work/{i:03}/g").touch()
+            (deep / f"f{i}").write_text(f"{i:04}")   # each its own object
+            (d / f"box/work/{i:03}/g").write_text(f"g{i:03}")
+            os.symlink(f"l{i:03}", d / f"box/work/{i:03}/gitmod~1")     # refused: git writes its name to its messages
         entries = tree.walk(d / "box/work", [])
         with mock.patch.object(tree, "write_patch", return_value="") as last, \
                 mock.patch.object(shutil, "rmtree", lambda *_, **__: None):
             tree.save(d / "git", d / "box/work", d / "out/patch.diff", tree.Budget(1 << 20, 0))
         self.assertTrue(last.called)
         used = sum(p.stat().st_size for p in (d / "save").rglob("*") if p.is_file())
-        self.assertGreater(used, 200_000)
-        self.assertLess(used, tree.lists_size(entries))
+        self.assertGreater(used, 100_000)
+        self.assertLess(used, tree.lists_size(entries) - tree.BLOCK)
         self.assertLess(tree.lists_size(entries) - tree.BLOCK, 3 * used, "the plan is far too high")
 
     def test_the_most_a_save_can_write_is_the_number_in_the_readme(self) -> None:

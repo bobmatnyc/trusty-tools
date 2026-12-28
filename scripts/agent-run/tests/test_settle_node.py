@@ -13,6 +13,7 @@ import os
 import subprocess
 import sys
 import tarfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -23,6 +24,15 @@ from . import test_hostile
 from .base import REAL
 from .test_hostile import supervisor, tree
 
+# A link with one of these names cannot be in git. Python cannot name them all; git decides.
+BAD_LINKS = [".gitmodules", ".GITMODULES", ".GitModules", ".gitmodules ", ".gitmodules.", ".GITMODULES . .",
+             ".gitmodules:stream", ".gitmodules::$DATA", ".gitmodules .:x", "gitmod~1", "GITMOD~4", "gitmod~2 .", "gitmod~3:x",
+             "gi7eba~1", "GI7EBA~9", "gi7eb~10", "GI7E~100", "gi7e~100", "gi7~1000", "gi~10000", "g~100000", "~1000000",
+             "~1000000 .", "gi7eb~10:x", "x\\.gitmodules", "x\\gitmod~1", "x\\~1000000",
+             ".git\u200cmodules", "\ufeff.gitmodules", ".GIT\u202eMODULES", ".gitmodules\u206a"]
+GOOD_LINKS = [".gitattributes", ".GitAttributes", ".gitattributes.", ".gitattributes:s", "gitatt~1", "gi7d29~1",
+              ".gitignore", ".GITIGNORE ", "gitign~1", "gi250a~1", ".mailmap", ".mailmap .", "mailma~1", "maba30~1",
+              ".gitmodulesx", "gitmodules", "gitmod~5", "gitmod~0", "gi7eba", "foo~1", "a~1", "~", "~1", "gitmod~1\\y", "x\\y", ":x", "z"]
 REAL_WRITE_END = getattr(supervisor, "write_end")
 
 
@@ -134,41 +144,71 @@ class BrokenFolderTest(unittest.TestCase):
         self.assertFalse(d.exists())
 
     def test_every_link_name_that_git_refuses_is_named_and_the_rest_is_kept(self) -> None:
-        bad = ["gi7eb~10", "gi7e~100", "~1000000", "gi7eba~9", "GI7EBA~1", "gitmod~1", "GITMOD~4 .", "gitmod~2:x",
-               ".gitmodules", ".GITMODULES . ", ".gitmodules::$DATA", ".git\u200cmodules", "x\\gitmod~1"]
-        good = ["foo~1", "a~1", "gitmod~5", "gi7eba", "gitmodules", ".gitmodulesx", ".gitignore", ".mailmap", "~", "z"]
         d = self.folder(self.top)
-        for i, name in enumerate(bad + good):
-            (d / f"box/work/d{i:02}").mkdir()
-            os.symlink("a.txt", d / f"box/work/d{i:02}" / name)
-        (d / "box/work/.gitmodules:x").mkdir()              # refused for a link below it, although the name is the folder's
+        for i, name in enumerate(BAD_LINKS + GOOD_LINKS):
+            (d / f"box/work/d{i:03}").mkdir()
+            os.symlink("a.txt", d / f"box/work/d{i:03}" / name)
+        (d / "box/work/.gitmodules:x").mkdir()              # the folder's name, refused for a link below it
         os.symlink("a.txt", d / "box/work/.gitmodules:x/link")
         (d / "box/work/good.txt").write_text("kept\n")
         node = self.end(d)
         self.assertIsNotNone(node["patch_sha256"], node)
         patch = (d / "out/patch.diff").read_text()
         self.assertIn("+kept", patch)
-        named = {m.split("/")[0] for m in node["missing"]}
-        self.assertEqual(named - {".gitmodules:x"}, {f"d{i:02}" for i in range(len(bad))}, node["missing"])
-        for i, name in enumerate(good, len(bad)):
-            self.assertIn(f"d{i:02}/", patch, name)
+        self.assertEqual(node["missing_count"], len(BAD_LINKS) + 1)
+        for i, name in enumerate(BAD_LINKS + GOOD_LINKS):
+            self.assertEqual(f"d{i:03}/" in patch, name in GOOD_LINKS, name)
+        self.assertNotIn(".gitmodules:x", patch)
 
-    def test_very_many_refused_links_are_named_in_bounded_time(self) -> None:
+    def test_each_refused_link_name_alone_is_named(self) -> None:
         d = self.folder(self.top)
-        for i in range(300):
-            (d / f"box/work/d{i:03}").mkdir()
-            os.symlink("a.txt", d / f"box/work/d{i:03}/gitmod~1")
         (d / "box/work/good.txt").write_text("kept\n")
-        real, calls = tree.git, [0]
+        for name in BAD_LINKS:
+            with self.subTest(name=name):
+                os.symlink("a.txt", d / "box/work" / name)
+                node = self.end(d)
+                (d / "box/work" / name).unlink()
+                self.assertIsNotNone(node["patch_sha256"], node)
+                self.assertIn("+kept", (d / "out/patch.diff").read_text())
+                self.assertEqual(node["missing"], [f"{name}: git refuses this name"])
 
-        def git(*args: object, **kwargs: object) -> bytes:
-            calls[0] += 1
-            return real(*args, **kwargs)
-        with mock.patch.object(tree, "git", git):
+    def test_the_patch_with_links_applies_and_gives_the_same_tree(self) -> None:
+        d = self.folder(self.top)
+        for i, name in enumerate(GOOD_LINKS + ["gitmod~1"]):
+            (d / f"box/work/d{i:03}").mkdir()
+            os.symlink(f"to-{i}", d / f"box/work/d{i:03}" / name)
+        (d / "box/work/a.txt").rename(d / "box/work/moved.txt")
+        (d / "box/work/run.sh").write_bytes(b"#!/bin/sh\r\n\0")
+        (d / "box/work/run.sh").chmod(0o755)
+        self.end(d)
+        away = self.top / "apply"
+        away.mkdir()
+        (away / "a.txt").write_text("old\n")
+        subprocess.run(["git", "init", "-q"], cwd=away, check=True)
+        subprocess.run(["git", "apply", str(d / "out/patch.diff")], cwd=away, check=True, capture_output=True)
+        for i, name in enumerate(GOOD_LINKS):
+            self.assertEqual(os.readlink(away / f"d{i:03}" / name), f"to-{i}")
+        self.assertEqual((away / "moved.txt").read_text(), "old\n")
+        self.assertFalse((away / "a.txt").exists())
+        self.assertEqual((away / "run.sh").read_bytes(), b"#!/bin/sh\r\n\0")
+        self.assertTrue(os.access(away / "run.sh", os.X_OK))
+
+    def test_ten_thousand_links_are_saved_or_named_in_bounded_time(self) -> None:
+        """Every second one is refused; the number of git processes does not grow with the links."""
+        d = self.folder(self.top)
+        for i in range(10_000):
+            (d / f"box/work/d{i:05}").mkdir()
+            os.symlink("a.txt", d / f"box/work/d{i:05}" / ("gitmod~1" if i % 2 else "fine"))
+        (d / "box/work/good.txt").write_text("kept\n")
+        begin = time.monotonic()
+        with mock.patch.object(tree.subprocess, "Popen", wraps=subprocess.Popen) as started:
             node = self.end(d)
-        self.assertEqual(node["missing_count"], 300, node["detail"])
-        self.assertIn("+kept", (d / "out/patch.diff").read_text())
-        self.assertLess(calls[0], 1200)
+        self.assertLess(time.monotonic() - begin, 60)
+        self.assertLess(started.call_count, 20)
+        self.assertEqual(node["missing_count"], 5000, node["detail"])
+        patch = (d / "out/patch.diff").read_text()
+        self.assertIn("+kept", patch)
+        self.assertEqual(patch.count("new file mode 120000"), 5000)
 
     def test_git_is_stopped_when_the_disk_falls_below_the_limit_while_it_works(self) -> None:
         """The check fails only after the last byte went to git, as when another program fills the disk then."""
