@@ -110,6 +110,8 @@ pub(crate) mod deletion_proof;
 // #14284: the one rescan retry an index has outstanding, split from watch_rescan.
 pub(crate) mod rescan_retry;
 pub mod watch_rescan;
+// #14513: the files a rescan could not read, and when to read them again.
+pub(crate) mod unreadable_files;
 // #7434: per-root watch identity and state for a multi-root index.
 pub mod watch_roots;
 // #13721: what the watcher hands the OS, and the consumer's skip test.

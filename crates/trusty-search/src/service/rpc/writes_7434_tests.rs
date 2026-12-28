@@ -245,6 +245,8 @@ async fn status_lists_every_root_and_its_watch() {
     .await;
     assert_eq!(roots_of(&over_socket), roots_of(&body), "both transports");
     assert!(body["watcher"]["roots"].is_array(), "{body}");
+    // #14513: the count of files the watch could not read.
+    assert_eq!(body["watcher"]["files_unreadable"], 0, "{body}");
 }
 
 /// Why (#9236 × #7434): an absolute path under an ADDITIONAL root answered
