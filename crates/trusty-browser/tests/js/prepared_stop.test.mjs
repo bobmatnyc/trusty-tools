@@ -79,6 +79,62 @@ for (const [op, fields] of Object.entries(OPS)) {
   }
 }
 
+// Fires the reconnect timer and shakes hands on a new port, so that `valid` of the old one stays false.
+async function relink(f) {
+  const connect = f.chrome.runtime.connectNative;
+  f.chrome.runtime.connectNative = name => { const port = connect(name); return name === "com.trusty.browser" ? {...port} : port; };
+  f.native.onDisconnect.fire();
+  await settle();
+  const [key, timer] = [...f.timers].find(([, t]) => t.ms >= 200 && t.ms <= 1000);
+  f.timers.delete(key);
+  timer.fn();
+  await settle();
+  await settle();
+  await f.handshake();
+}
+
+// #12983: the user must keep the Cancel button of a command that runs.
+test("a command refused after a quick reconnect leaves the banner of a newer command in its tab", async () => {
+  for (const [where, holdAt] of Object.entries(WAITS)) {
+    const {f, grant, acts} = await ready(), wait = holdAt(f);
+    void f.command("page_reload", {grant, tab:7}).catch(() => {});
+    await settle();
+    assert.ok(wait.reached, `${where}: not reached`);
+    await relink(f);
+    void f.command("page_capture_network", {grant, tab:7, ...CAPTURE, reload:false}).catch(() => {});
+    await settle();
+    await settle();
+    assert.deepEqual([acts()[0], shown(f)], [1, true], `${where}: the newer command does not run`);
+    wait.open();
+    await settle();
+    await settle();
+    assert.equal(acts()[2], 0, `${where}: the old command started`);
+    assert.equal(shown(f), true, `${where}: the newer command has no Cancel button`);
+  }
+});
+
+test("the last of several refused commands takes the banner away", async () => {
+  for (const how of ["the grant's end", "a quick reconnect"]) {
+    const {f, grant} = await ready(), waits = [], run = f.chrome.scripting.executeScript;
+    f.chrome.scripting.executeScript = async props => {
+      if (props.files && waits.length < 2) await new Promise(done => { waits.push(done); });
+      return run(props);
+    };
+    for (let i = 0; i < 2; i++) void f.command("page_reload", {grant, tab:7}).catch(() => {});
+    await settle();
+    assert.equal(waits.length, 2, how);
+    await (how === "the grant's end" ? end(f, grant) : relink(f));
+    waits[0]();
+    await settle();
+    await settle();
+    assert.equal(shown(f), true, `${how}: the first refusal took the banner`);
+    waits[1]();
+    await settle();
+    await settle();
+    assert.equal(shown(f), false, `${how}: the banner stayed`);
+  }
+});
+
 // #12983: the broker's name for the tab's holder is no command, but it must not outlive its link either.
 test("a tab_mark whose link is lost while it waits neither names nor clears the tab's banner", async () => {
   for (const on of [true, false]) {

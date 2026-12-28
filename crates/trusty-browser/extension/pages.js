@@ -859,11 +859,13 @@ TrustyPages.commands = deps => {
   const ends = new Set();
   // Why: a grant can end, or the native link be lost, while a command waits for its tab, its headers or its banner;
   //   what those stop finds nothing of the command yet.
-  // What: throws what an ended grant or a lost link answers. `served` calls it with no await before the op starts.
+  // What: `fallen` names what an ended grant or a lost link answers; `stands` throws it. `served` calls `stands` with
+  //   no await before the op starts.
   // Test: tests/js/prepared_stop.test.mjs.
+  const fallen = (req, live) => !live() ? "BrowserDisconnected" : ends.has(req.grant) ? "UnknownGrant" : null;
   const stands = (req, live) => {
-    if (!live()) throw refuse("BrowserDisconnected");
-    if (ends.has(req.grant)) throw refuse("UnknownGrant");
+    const error = fallen(req, live);
+    if (error) throw refuse(error);
   };
   const headers = globalThis.TrustyHeaders; // #14102: absent in some unit tests.
   // #14053: one line of text; a control character in the replacement would press a key or split the block.
@@ -1960,7 +1962,12 @@ TrustyPages.commands = deps => {
     stops.set(req, stop);
     try {
       return await (req.op === "page_headers" ? headered(req, live, stop) : Promise.race([served(req, spec, live), stop.over]));
-    } finally { stop.end(); }
+    } finally {
+      stop.end();
+      // #12983: a banner it drew after the end took the others goes, unless another command in the tab needs its
+      //   button; then the last command that no longer stands takes it.
+      if (fallen(req, live) && !cancels.busy(req.tab)) marks.clear?.(req.tab, req.grant).catch(() => {});
+    }
   }
   // #14102: takes its tab's queue before any wait, needs no row for a clear, and draws nothing into the page.
   async function headered(req, live, stop) {
@@ -2009,10 +2016,7 @@ TrustyPages.commands = deps => {
       if (!UNMARKED.includes(req.op)) await marks.working?.(req.tab, req.grant, {extra});
       stopOf(req).check(); // #12983: the user can press Cancel as soon as the banner shows.
     }
-    try { stands(req, live); } catch (error) {
-      if ("tab" in spec) marks.clear?.(req.tab, req.grant).catch(() => {}); // Drawn after the end took the others.
-      throw error;
-    }
+    stands(req, live);
     if (req.op === "page_tab") {
       cancels.selected(req.tab, stopOf(req));
       marks.forget?.(req.tab); // #12983: the broker names the new holder next, when it knows it.
