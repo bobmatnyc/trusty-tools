@@ -41,7 +41,7 @@ xberg = { version = "=1.3.10", default-features = false, features = ["pdf", "off
 tokio = { version = "1.53.2", default-features = false, features = ["rt"] }
 # #14378: the HTML converter reports text it dropped only as an event here;
 # Xberg already links this crate.
-tracing = "0.1"
+tracing-core = "0.1"
 
 [features]
 # #13966: the trusty-summarizer CLI's own default backends (fastembed with

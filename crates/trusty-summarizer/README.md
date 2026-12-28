@@ -552,7 +552,7 @@ Per-file failures and their record `kind`:
 | `worker_output_too_large` | The answer exceeded `convert.max_output_bytes`; the worker is killed |
 | `worker_memory_limit` | The document needs more memory than `convert.memory_limit_mb`; the message names the limit, and nothing of the document is returned |
 | `worker_protocol` | A garbled answer, a worker of another version or build (the message names both builds), or a worker that does not serve the output asked for |
-| `depth_limit` | HTML, or an HTML attachment of an EML file, nested deeper than the converter reads (1,024 levels); the message names the limit, and nothing of the document is returned; the worker stays in use |
+| `depth_limit` | HTML, also in an attachment of an EML file or as PDF text, nested deeper than the converter reads (1,024 levels); the message names the limit, and nothing of the document is returned; the worker stays in use |
 | `conversion_failed` | The worker reported a parse error; the worker stays in use |
 | `no_text_extracted` | The document converted to empty text, as a scanned PDF does |
 | `empty_summary` | The summary mode produced an empty summary, as an extractive mode does on text with no prose sentences; nothing is cached |
@@ -595,14 +595,24 @@ converter's own report, so the count is the parser's:
 
 - `html`, `body` and the text itself are levels when the page has them. A
   plain page in `html` and `body` holds text inside at most 1,021 nested
-  `div`s, or half as many nested lists, since `ul` and `li` are a level each.
+  `div`s. Each element is a level, so nested lists (`ul`, `li`) use two
+  levels each and nested tables (`table`, `tr`, `td`) three: a page of 342
+  tables inside each other is over the limit.
 - Elements without an end tag, tags that close by themselves, comments,
   scripts, styles and attributes add no levels; an unclosed `font` or `div`
   does.
 - A page over the limit is refused even when only empty elements lie below it.
 - The HTML body of an EML file is read by another parser without this limit
-  and is not refused. A drawing in an `svg` element is not text and is not
-  checked.
+  and is not refused.
+- An EPUB attached to an EML file is checked in Markdown output; plain output
+  does not use the converter for it. A chapter with more than 1,024 open
+  elements is kept as plain text by Xberg and not refused.
+- PDF text that contains HTML tags goes through the converter and is checked.
+- An EML or PDF file is refused for deep HTML in any file inside it, also in
+  one whose text the output does not have.
+- A drawing (`svg`) or formula (`math`) deeper than 64 levels inside a page
+  under the limit is not refused. In Markdown, markup that the converter
+  writes out for it can end at that depth.
 - The limit is fixed in the converter; no setting changes it.
 
 On macOS, Linux and other Unix systems a worker also exits by itself within

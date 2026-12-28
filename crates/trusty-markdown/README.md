@@ -37,8 +37,8 @@ An HTML page converts to its body only: title, meta, canonical and base tags
 add nothing to the output, and a page with no body text fails with
 `no_text_extracted`. A page nested deeper than the 1,024 levels the converter
 reads fails with `depth_limit`, and the message names the limit: the
-converter would drop the text below it (#14378). `html`, `body` and the text
-itself count as levels. Code blocks keep every line, and `<br>` is a Markdown
+converter would drop the text below it (#14378). Each element is a level, and so
+is the text itself, so nested tables use three levels each. Code blocks keep every line, and `<br>` is a Markdown
 hard line break (two spaces).
 
 The format comes from `--format`, else the file extension, else (for stdin

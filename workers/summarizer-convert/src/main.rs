@@ -107,8 +107,6 @@ fn html_markdown(bytes: &[u8]) -> Result<String, XbergError> {
     };
     // Xberg's own default: drop navigation and other page chrome.
     options.preprocessing.enabled = true;
-    // #14378: Xberg opens this span itself, but not for a direct call.
-    let _page = depth::page();
     convert_html_to_markdown(
         &String::from_utf8_lossy(bytes),
         Some(options),
@@ -117,11 +115,13 @@ fn html_markdown(bytes: &[u8]) -> Result<String, XbergError> {
 }
 
 /// Why (#14378): a page nested past the converter's limit comes back as a
-/// success without its deep text, so no answer for a format that can hold
-/// HTML is given before the converter's own report is read.
+/// success without its deep text, so no answer for a format whose text can
+/// come from HTML is given before the converter's own report is read.
 /// What: [`convert_document`], with its answer, an empty one or an error
 /// included, replaced by a `depth_limit` error when the limit was reached. A
 /// build that cannot report it refuses these formats with `depth_unknown`.
+/// A `docx` or `pptx` is never refused: Xberg converts HTML only in files
+/// embedded there, and their text is not in the answer.
 /// Test: `tests/depth.rs`
 fn convert(
     rt: &tokio::runtime::Runtime,
@@ -134,7 +134,8 @@ fn convert(
         kind: kind.into(),
         message,
     };
-    let holds_html = matches!(req.format.as_str(), "html" | "htm" | "eml");
+    // #14378: Xberg also gives PDF text that contains tags to the converter.
+    let holds_html = matches!(req.format.as_str(), "html" | "htm" | "eml" | "pdf");
     if holds_html && !depth::signal_works(rt, cfg) {
         return fail(
             "depth_unknown",
@@ -143,8 +144,8 @@ fn convert(
     }
     let response = convert_document(rt, cfg, req, bytes);
     match depth::reached() {
-        Some(limit) => fail(DEPTH_LIMIT, depth::refusal(limit)),
-        None => response,
+        Some(limit) if holds_html => fail(DEPTH_LIMIT, depth::refusal(limit)),
+        _ => response,
     }
 }
 

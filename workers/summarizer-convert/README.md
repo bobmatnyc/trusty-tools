@@ -82,11 +82,12 @@ exits without reading stdin.
 
 HTML nested deeper than the 1,024 levels the converter reads gets an error
 answer of kind `depth_limit` that names the limit, for plain text and
-Markdown, and for an HTML attachment of an EML file
+Markdown. This includes HTML and EPUB attachments of an EML file and PDF text
+that contains tags
 ([#14378](https://github.com/bobmatnyc/trusty-tools/issues/14378)). Without
 it the converter drops the deep text silently. The report comes from the
 converter's own `tracing` event; a build whose converter does not send it
-answers every HTML and EML document with an error of kind `depth_unknown`.
+answers every HTML, EML and PDF document with an error of kind `depth_unknown`.
 
 Markdown from HTML calls Xberg's `convert_html_to_markdown` instead of its
 `extract`, because in 1.3.10 `extract` turns head metadata and some
