@@ -120,13 +120,19 @@ fn quoted(raw: &str, max: usize) -> String {
 /// Test: `event_text_strips_hidden_format_and_is_bounded`,
 /// `a_mail_field_cannot_close_the_data_block_or_forge_a_header`.
 pub(crate) fn clean(raw: &str, max: usize) -> String {
+    clean_of(raw, max, DATA_MARKER)
+}
+
+/// [`clean`] for a data block whose marker word is `marker` (#12800).
+/// Test: `crate::channels::slack_turn_text::tests::a_slack_field_cannot_close_the_data_block`.
+pub(crate) fn clean_of(raw: &str, max: usize, marker: &str) -> String {
     let mut text: String = raw
         .chars()
         .filter(|c| !is_hidden_format(*c))
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect();
-    while let Some(at) = find_marker(&text) {
-        text.replace_range(at..at + DATA_MARKER.len(), "");
+    while let Some(at) = find_marker(&text, marker) {
+        text.replace_range(at..at + marker.len(), "");
     }
     let text = text.trim();
     if text.chars().count() <= max {
@@ -137,12 +143,12 @@ pub(crate) fn clean(raw: &str, max: usize) -> String {
     cut
 }
 
-/// The byte offset of the first [`DATA_MARKER`] in `text`, any ASCII case.
-fn find_marker(text: &str) -> Option<usize> {
+/// The byte offset of the first `marker` in `text`, any ASCII case.
+fn find_marker(text: &str, marker: &str) -> Option<usize> {
     // ASCII lower-casing keeps every byte offset, so an offset found in the
     // lowered copy is a char boundary in `text`.
     text.to_ascii_lowercase()
-        .find(&DATA_MARKER.to_ascii_lowercase())
+        .find(&marker.to_ascii_lowercase())
 }
 
 #[cfg(test)]

@@ -13,7 +13,8 @@
 //! its macOS launchd agent; #13293: [`watch`] wakes the runner on a store
 //! change. #12837: [`catchup`] decides what a late tick
 //! runs. #12800: a plan may carry a check ([`check`]): [`check_tick`] looks
-//! for new mail ([`check_mail`]) and starts a turn only when there is some.
+//! for new mail ([`check_mail`]) or Slack messages ([`check_slack`]) and
+//! starts a turn only when there is something new.
 //! Test: `tests` — the whole module; `tests/plan_cli.rs` drives
 //! the built binary.
 
@@ -28,6 +29,11 @@ pub mod check;
 pub(crate) mod check_account;
 mod check_cli;
 pub mod check_mail;
+pub mod check_slack;
+pub(crate) mod check_slack_home;
+mod check_slack_live;
+pub mod check_slack_mark;
+mod check_slack_tick;
 pub mod check_tick;
 pub mod cli;
 pub(crate) mod cli_run;

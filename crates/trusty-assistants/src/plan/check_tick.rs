@@ -8,7 +8,8 @@
 //! [`super::tick`] does, then for each claim:
 //! 1. refuses a stopped assistant, an unknown source and an account the home
 //!    may not check ([`super::check_account`]), before any mail call;
-//! 2. looks ([`super::check_mail::look`]) within [`LOOK_LIMIT`];
+//! 2. looks ([`super::check_mail::look`]) within [`LOOK_LIMIT`]; a Slack
+//!    check has its own home rule, look and limit (`super::check_slack_tick`);
 //! 3. nothing new, or only list and promotional mail: settles the slot `done`; no thread, no post;
 //! 4. new items: writes a second `fired` record holding the batch, posts one
 //!    turn, and settles.
@@ -19,9 +20,10 @@
 //! [`RETRY_AFTER`]: a turn the daemon finished is settled from the recorded
 //! batch and not posted again; an unfinished one is posted again with its
 //! stored text under its key.
-//! Test: `super::tests::check_tick_tests`.
+//! Test: `super::tests::check_tick_tests`, `super::tests::check_slack_tick_tests`.
 
 use std::collections::BTreeSet;
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -31,10 +33,12 @@ use super::PlanError;
 use super::catchup::{Decision, decide};
 use super::check::{CheckNote, CheckSource, CheckSpec};
 use super::check_mail::{MailItem, MailSource, look, start_of};
+use super::check_slack::SlackSource;
 use super::store::{
     ONE_ACCOUNT, PLAN_RECORD_VERSION, Plan, PlanFold, PlanRecord, PlanState, PlanStore, RunState,
 };
 use super::tick::{CANCELLED, NOT_SETTLED, RETRY_AFTER, RunOutcome, slot_key, slot_local};
+use super::{check_slack_home, check_slack_tick};
 use crate::ask::daemon::AskDaemonError;
 use crate::ask::threads::{TurnState, thread_id};
 use crate::ask::{Origin, ThreadRef, ThreadStore};
@@ -64,6 +68,12 @@ pub trait CheckPorts: Send + Sync {
 
     /// Whether `home` may read `account` now, or why not.
     fn account_ok(&self, home: &AssistantHome, account: &str) -> Result<(), String>;
+
+    /// `home`'s Slack connection for one look, or why there is none. The
+    /// caller has checked that the home may have one.
+    async fn slack(&self, _home: &AssistantHome) -> Result<Box<dyn SlackSource>, String> {
+        Err(UNKNOWN_SOURCE.to_string())
+    }
 
     /// Post `text` as one check turn; the reply, or a reason that holds no
     /// text of the turn.
@@ -108,7 +118,7 @@ struct Pass<'a> {
     ports: &'a dyn CheckPorts,
     store: PlanStore,
     threads: ThreadStore,
-    /// The checks of this home read more than one account; none may look.
+    /// The mail checks of this home read more than one account; none may look.
     mixed: bool,
     look_limit: Duration,
     post_limit: Duration,
@@ -116,16 +126,19 @@ struct Pass<'a> {
 
 /// Run every due check of `home` at `now`, one after the other.
 ///
-/// What: see the module doc. The runs returned are the posted and the failed
-/// ones; a look that found nothing is in the store only.
-/// Test: `super::tests::check_tick_tests` — the whole module.
+/// What: see the module doc. The runs added to `runs` are the posted and the
+/// failed ones; a look that found nothing is in the store only. No await
+/// stands between the `settled` record of a run and its push, so a caller that
+/// drops this future still has every settled run (#14492).
+/// Test: `super::tests::check_tick_tests` — the whole module;
+/// `super::tests::check_slack_tick_tests::a_stop_during_a_look_keeps_the_line_of_a_settled_check`.
 pub(crate) async fn check_home(
     home: &AssistantHome,
     ports: &dyn CheckPorts,
     now: DateTime<Utc>,
-    look_limit: Duration,
-    post_limit: Duration,
-) -> Result<Vec<RunOutcome>, PlanError> {
+    (look_limit, post_limit): (Duration, Duration),
+    runs: &Mutex<Vec<RunOutcome>>,
+) -> Result<(), PlanError> {
     let since = tokio::time::Instant::now();
     let mut pass = Pass {
         home,
@@ -138,7 +151,7 @@ pub(crate) async fn check_home(
     };
     let known = pass.store.fold().await?;
     if !known.live().any(|p| p.check.is_some()) {
-        return Ok(Vec::new());
+        return Ok(());
     }
     let mut claimed = Vec::new();
     let fold = pass
@@ -149,15 +162,16 @@ pub(crate) async fn check_home(
             Ok(records)
         })
         .await?;
-    let accounts: BTreeSet<&str> = fold.check_accounts().collect();
+    let accounts: BTreeSet<&str> = fold.mail_accounts().collect();
     pass.mixed = accounts.len() > 1;
-    let mut runs = Vec::new();
     for (id, slot) in claimed {
         if let Some(plan) = fold.get(&id) {
-            runs.extend(pass.run_slot(plan, slot, later(now, since)).await?);
+            let run = pass.run_slot(plan, slot, later(now, since)).await?;
+            let mut runs = runs.lock().unwrap_or_else(PoisonError::into_inner);
+            runs.extend(run);
         }
     }
-    Ok(runs)
+    Ok(())
 }
 
 /// The check slots to run at `now`, and the records that take them.
@@ -301,41 +315,38 @@ impl Pass<'_> {
         if let Some(why) = crate::lifecycle::refusal(self.home) {
             return failed(&why);
         }
-        if spec.source != CheckSource::Email {
-            return failed(UNKNOWN_SOURCE);
-        }
-        if self.mixed {
-            return failed(ONE_ACCOUNT);
-        }
         // Read again on every run: the owner may have changed the settings.
-        if let Err(why) = self.ports.account_ok(self.home, &spec.account) {
+        let may = match spec.source {
+            CheckSource::Email if self.mixed => Err(ONE_ACCOUNT.to_string()),
+            CheckSource::Email => self.ports.account_ok(self.home, &spec.account),
+            CheckSource::Slack => check_slack_home::allowed(self.home),
+            CheckSource::Unknown => Err(UNKNOWN_SOURCE.to_string()),
+        };
+        if let Err(why) = may {
             return failed(&why);
         }
         let (text, note) = match (stored, &state.batch) {
             // The key keeps its first text, so a second look would not match.
             (Stored::Unfinished(text), Some(note)) => (text, note.clone()),
             (Stored::Nothing, _) => {
-                let from = start_of(&state.position, plan.resumed_at);
-                let looking = look(self.ports.mail(), spec, &from, now);
-                let found = match tokio::time::timeout(self.look_limit, looking).await {
-                    Ok(Ok(found)) => found,
-                    Ok(Err(why)) => return failed(&why),
-                    Err(_) => {
-                        let secs = self.look_limit.as_secs_f32();
-                        return failed(&format!("the mail service gave no answer in {secs} s"));
+                let found = match spec.source {
+                    CheckSource::Slack => {
+                        check_slack_tick::look_at(self.home, self.ports, plan, slot, now).await
                     }
+                    _ => self.look_at_mail(plan, spec, slot, now).await,
                 };
-                if found.items.is_empty() {
-                    return Ok(End::Done(found.note));
+                let (text, note) = match found {
+                    Ok(found) => found,
+                    Err(why) => return failed(&why),
+                };
+                if note.items == 0 {
+                    return Ok(End::Done(note));
                 }
-                if !self
-                    .record_batch(plan, slot, &found.note, now, *claim)
-                    .await?
-                {
+                if !self.record_batch(plan, slot, &note, now, *claim).await? {
                     return Ok(End::Cancelled);
                 }
                 *claim = Some(now);
-                (turn_text(plan, spec, slot, &found.items), found.note)
+                (text, note)
             }
             _ => return failed(NO_BATCH),
         };
@@ -353,6 +364,29 @@ impl Pass<'_> {
         match self.threads.is_answered(thread, &text) {
             Ok(true) => Ok(End::Done(note)),
             _ => failed(&why),
+        }
+    }
+
+    /// The turn text of the new mail and what to record once it is reported.
+    async fn look_at_mail(
+        &self,
+        plan: &Plan,
+        spec: &CheckSpec,
+        slot: DateTime<Utc>,
+        now: DateTime<Utc>,
+    ) -> Result<(String, CheckNote), String> {
+        let state = plan.check_state.as_ref().ok_or(UNKNOWN_SOURCE)?;
+        let from = start_of(&state.position, plan.resumed_at);
+        let looking = look(self.ports.mail(), spec, &from, now);
+        match tokio::time::timeout(self.look_limit, looking).await {
+            Ok(found) => {
+                let found = found?;
+                Ok((turn_text(plan, spec, slot, &found.items), found.note))
+            }
+            Err(_) => Err(format!(
+                "the mail service gave no answer in {} s",
+                self.look_limit.as_secs_f32()
+            )),
         }
     }
 

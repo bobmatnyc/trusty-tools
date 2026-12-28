@@ -53,6 +53,8 @@ pub mod resolve;
 // `agent.toml` once the assistant's channels file covers it.
 pub(crate) mod retire;
 mod slack;
+// #12800: the data blocks of a Slack check's turn.
+pub(crate) mod slack_turn_text;
 pub(crate) mod status;
 // #8037: the credential-free provider that makes send/read/inbound testable
 // end to end. Admitted only when `stub::ENABLE_ENV` is set; see its module doc.

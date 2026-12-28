@@ -320,6 +320,8 @@ async fn an_edit_keeps_the_id_and_the_position() {
             items: 0,
             left_out: 3,
             position: position.clone(),
+            slack: None,
+            gap: None,
         };
         let id = check.id.clone();
         store
@@ -440,6 +442,8 @@ async fn the_position_moves_only_when_a_slot_is_done() {
             after: slot1,
             seen: vec!["m1".to_string(), "m2".to_string()],
         },
+        slack: None,
+        gap: None,
     };
     let apply = async |records: Vec<PlanRecord>| {
         store.apply_many(|_| Ok(records)).await.expect("records");

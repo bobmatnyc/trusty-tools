@@ -15,6 +15,10 @@ mod catchup_tests;
 // and its tick.
 mod check_cli_tests;
 mod check_mail_tests;
+// #12800: the Slack check: its look, its record and its tick.
+mod check_slack_store_tests;
+mod check_slack_tests;
+mod check_slack_tick_tests;
 mod check_store_tests;
 mod check_tick_tests;
 mod cli_tests;

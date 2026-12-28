@@ -45,8 +45,9 @@ impl AskEngine {
             threads::Begin::Answered(reply) => return Ok((reply, Vec::new(), Vec::new())),
             threads::Begin::Run(open) => open,
         };
-        let system = format!("{}\n{}", check_prompt(instructions), profile_time_line());
         let text = open.text().to_string();
+        let prompt = check_prompt(instructions, &text);
+        let system = format!("{prompt}\n{}", profile_time_line());
         let usage = threads::thread_id(thread.origin, &thread.key);
         let run = self.check_reply(&system, &text, usage, limits, cancel, clock);
         match run.await {

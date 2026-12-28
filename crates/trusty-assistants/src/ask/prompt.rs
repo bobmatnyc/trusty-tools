@@ -24,6 +24,7 @@ use super::{
     SAVE_MARKDOWN_TOOL_NAME, SEND_EMAIL_TOOL_NAME, WEB_SEARCH_TOOL_NAME, save_markdown, skills,
 };
 use crate::assistants::{AssistantHome, own_index_id};
+use crate::channels::slack_turn_text::SLACK_OPENING;
 
 /// The instruction-following rules every assistant gets (#12453 M66).
 ///
@@ -231,13 +232,23 @@ pub fn turn_prompt_for(
 /// tool passages of [`prompt_offering`], and not [`SCHEDULE_BLOCK`], may be in
 /// its prompt.
 /// What: the shared rules and the home's instructions, then [`CHECK_RULES`].
-/// Test: `super::tests::check_turn_tests::a_check_turn_offers_no_tool_and_runs_no_engine_read`.
-pub(super) fn check_prompt(instructions: &str) -> String {
+/// The turn text of a Slack check opens with [`SLACK_OPENING`], which code
+/// writes; its rules name what a Slack block holds instead of a mail's fields.
+/// Test: `super::tests::check_turn_tests::a_check_turn_offers_no_tool_and_runs_no_engine_read`,
+/// `super::tests::check_turn_tests::a_slack_check_names_what_its_blocks_hold`.
+pub(super) fn check_prompt(instructions: &str, text: &str) -> String {
+    let rules = match text.starts_with(SLACK_OPENING) {
+        true => CHECK_RULES.replace(MAIL_FIELDS, "channel name, author id and first words"),
+        false => CHECK_RULES.to_string(),
+    };
     format!(
-        "{SHARED_RULES}\n## Local assistant instructions\n\n{}\n\n---\n{CHECK_RULES}",
+        "{SHARED_RULES}\n## Local assistant instructions\n\n{}\n\n---\n{rules}",
         instructions.trim_end()
     )
 }
+
+/// The words of [`CHECK_RULES`] that name the fields of a mail block.
+const MAIL_FIELDS: &str = "sender, subject and first words";
 
 /// What a check turn may and may not do (#12800).
 const CHECK_RULES: &str = "This turn is a routine check that the owner set up. Its first part \

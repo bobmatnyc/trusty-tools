@@ -16,6 +16,7 @@
 
 use std::future::Future;
 use std::path::Path;
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
@@ -118,7 +119,8 @@ fn fault_report(why: &str) -> TickReport {
 /// it had done by then, so a run settled before the stop keeps its line.
 /// #12800: the ordinary plans are reported before the
 /// checks start, so a stop during a look loses no line of a settled run; the
-/// checks give a second report only when they have something to say.
+/// checks give a second report, also when a stop cuts them, only when they
+/// have something to say.
 /// Test: `super::tests::run_tests::run_picks_up_a_plan_added_by_another_writer`,
 /// `super::tests::run_tests::only_the_safety_check_runs_without_a_change_or_a_due_plan`,
 /// `super::tests::run_tests::a_watcher_error_runs_one_pass_and_rearms_at_the_safety_check`,
@@ -127,7 +129,8 @@ fn fault_report(why: &str) -> TickReport {
 /// `super::tests::run_tests::shutdown_during_a_post_returns_at_once`,
 /// `super::tests::run_tests::a_stop_during_the_handoff_notices_keeps_the_line_of_a_settled_plan`,
 /// `super::tests::run_tests::a_stop_during_a_later_post_keeps_the_line_of_a_settled_plan`,
-/// `super::tests::check_tick_tests::a_stop_during_a_look_keeps_the_line_of_a_settled_plan`.
+/// `super::tests::check_tick_tests::a_stop_during_a_look_keeps_the_line_of_a_settled_plan`,
+/// `super::tests::check_slack_tick_tests::a_stop_during_a_look_keeps_the_line_of_a_settled_check`.
 pub async fn run_loop<W, S, R>(
     root: &Path,
     poster: &dyn Poster,
@@ -165,12 +168,23 @@ pub async fn run_loop<W, S, R>(
         // #12800: before the checks, which wait on a store and a mailbox.
         report(&pass);
         let Some(readable) = readable else { return };
-        let checks = tokio::select! {
-            () = &mut shutdown => return,
-            checks = tick_checks(&readable, poster, Utc::now()) => checks,
+        // #14492: `settled` outlives the dropped checks, as `pass` does.
+        let settled = Mutex::new(Vec::new());
+        let errors = tokio::select! {
+            () = &mut shutdown => None,
+            errors = tick_checks(&readable, poster, Utc::now(), &settled) => Some(errors),
+        };
+        let stopped = errors.is_none();
+        let checks = TickReport {
+            runs: settled.into_inner().unwrap_or_else(PoisonError::into_inner),
+            errors: errors.unwrap_or_default(),
+            ..TickReport::default()
         };
         if !(checks.runs.is_empty() && checks.errors.is_empty()) {
             report(&checks);
+        }
+        if stopped {
+            return;
         }
         let due = earliest(root)
             .await

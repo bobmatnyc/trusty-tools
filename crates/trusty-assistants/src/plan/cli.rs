@@ -37,7 +37,9 @@ pub const PLAN_USAGE: &str = concat!(
     env!("TA_BIN_NAME"),
     " plan add … --check email --account <profile> [--select <label,…>] [<rule>]\n  ",
     env!("TA_BIN_NAME"),
-    " plan edit <plan_id> [<rule>] [--select <label,…>] [--json]\n  ",
+    " plan add … --check slack [--exclude <channel id,…>] [<rule>]\n  ",
+    env!("TA_BIN_NAME"),
+    " plan edit <plan_id> [<rule>] [--select <label,…>] [--exclude <id,…>] [--json]\n  ",
     env!("TA_BIN_NAME"),
     " plan list [--assistant <id>] [--json]\n  ",
     env!("TA_BIN_NAME"),
@@ -69,11 +71,16 @@ A repeat from the same thread returns the existing plan.\n\
 --check email looks for new messages first and runs the instruction only when\n\
 there are some, in a turn that has no tools. --account is the one connector\n\
 profile it reads: the assistant's main account, or without one an account from\n\
-its config.toml list that is no other assistant's main account. All checks of\n\
+its config.toml list that is no other assistant's main account. All mail checks of\n\
 an assistant read the same account. --select names labels, INBOX when absent.\n\
+--check slack looks for new top-level messages in every channel its Slack\n\
+connection has joined, never in direct or group messages; replies in threads\n\
+are not read. --exclude names channels to leave out; an empty value takes all\n\
+exclusions back. Only the one assistant whose config.toml has [slack_check]\n\
+enabled = true and lists slack-mcp may have it.\n\
 The rule may be left out: every 15 minutes; 5 minutes is the shortest. Messages\n\
 from before the plan was added, mailing lists and promotions are not reported.\n\
-A failed check is tried again at the next run. `plan edit` changes the rule or the labels\n\
+A failed check is tried again at the next run. `plan edit` changes the rule, the labels or the exclusions\n\
 and keeps the id; a plan with a new rule runs next at that rule's first time from now.\n\
 A refused request (bad rule, zone or flag, unknown assistant or plan) exits 2.\n\
 A due plan posts one thread turn (origin task, key plan_<id>@<slot>) to its\n\
@@ -101,6 +108,7 @@ const ONE_VALUE: &[&str] = &[
     "--check",
     "--account",
     "--select",
+    "--exclude",
 ];
 
 /// Flags that take two values.
