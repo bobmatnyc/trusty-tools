@@ -541,3 +541,44 @@ test("a capture cancelled while it waits for its turn is refused and gives the t
   assert.deepEqual(f.cdp.map(c => c.method), ["attach", "detach", "attach", "detach"]);
   await worksAgain(f, ask, "after the refusal");
 });
+
+// #14546: the reset's wait, the stop of the load and the detach come one after the other before the turn is free.
+test("a command that comes as a grant ends during a reload gets its turn", async () => {
+  for (const headers of [false, true]) {
+    const {f, grant, ask} = await ready(), other = seedRow(f, "g-other"), why = `headers: ${headers}`;
+    f.clock.manual = true;
+    // Chrome refuses a second attach, and answers no command from the reload until the tab is detached.
+    const {attach, detach, sendCommand} = f.chrome.debugger;
+    let attached = false, dead = false;
+    f.chrome.debugger.attach = async t => {
+      if (attached) throw new Error("Another debugger is already attached to the tab with id: 7.");
+      attached = true;
+      return attach(t);
+    };
+    f.chrome.debugger.detach = async t => { attached = dead = false; return detach(t); };
+    f.chrome.debugger.sendCommand = (t, method, params) => {
+      dead ||= method === "Page.reload";
+      const answer = sendCommand(t, method, params);
+      return dead ? forever() : answer;
+    };
+    assert.equal((await ask("page_emulate", EMULATE)).ok, true, why);
+    if (headers) await f.ctx.TrustyEmulation.holdForHeaders(7);
+    void ask("page_capture_network", {...doc, ...CAPTURE, reload:true});
+    await settle();
+    assert.equal(dead, true, why + ": no reload was sent");
+    const from = f.clock.now;
+    void f.command("grant_end", {grant, reason:"revoked", last:false});
+    if (headers) void f.ctx.TrustyEmulation.releaseHeaders(7);
+    let reply = null;
+    void f.command("page_click", {grant:other, tab:7, ...clicked}).then(r => { reply = r; });
+    // One timer at a time, each at its moment; `command` waits one settle after the answer.
+    for (await settle(), await settle(); !reply && f.clock.now - from < 10000; await settle(), await settle()) {
+      const [key, next] = [...f.timers].reduce((a, b) => b[1].at < a[1].at ? b : a);
+      f.timers.delete(key);
+      f.clock.now = Math.max(f.clock.now, next.at);
+      next.fn();
+    }
+    assert.equal(reply?.ok, true, `${why}: ${JSON.stringify(reply)}`);
+    assert.ok(f.clock.now - from < 2000, `${why}: ${f.clock.now - from} ms`);
+  }
+});

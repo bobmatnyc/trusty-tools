@@ -7,7 +7,8 @@
 //   evaluates `fn(arg)` in the worker, and `openPage(file, width, height)` for an extension page (#13420).
 //   `press(url, {x, y})` is the user's mouse on the tab at `url`, sent past the extension's own debugger (#12983).
 //   `restartWorker()` stops the worker, wakes it and hands back the new one's `run` (#14102). `prelude` is source
-//   that runs first in every worker of the copy; `hosts` replaces the granted hosts. The
+//   that runs first in every worker of the copy; `hosts` replaces the granted hosts; `serve(req, res)` answers
+//   every request in place of the fixture page (#14546). The
 //   browser, server and copy are removed afterwards.
 // Test: `a background tab's read returns the streamed content, not the fallback`,
 //   `a trusted click lands on a link and a button in a background tab`,
@@ -136,7 +137,7 @@ export async function paintedRead(run, script, arg) {
 
 // `limit` is how long the browser and its helpers may take to exit, in ms, before the test fails (#14416).
 export async function withChromium(t, fixture, body,
-  {prelude = "", hosts = ["http://127.0.0.1/*"], limit = 10000} = {}) {
+  {prelude = "", hosts = ["http://127.0.0.1/*"], limit = 10000, serve = null} = {}) {
   const binary = chromium();
   assert.ok(binary, "no Chromium: run `python -m playwright install chromium` or set TRUSTY_CHROMIUM");
   const work = mkdtempSync(join(tmpdir(), "trusty-browser-chromium-"));
@@ -147,8 +148,8 @@ export async function withChromium(t, fixture, body,
   writeFileSync(join(extension, "manifest.json"), JSON.stringify(manifest));
   const worker = join(extension, "worker.js");
   if (prelude) writeFileSync(worker, prelude + "\n" + readFileSync(worker, "utf8"));
-  const page = readFileSync(fixture);
-  const server = createServer((_, res) => { res.writeHead(200, {"Content-Type":"text/html; charset=utf-8"}); res.end(page); });
+  const page = serve ? null : readFileSync(fixture);
+  const server = createServer(serve ?? ((_, res) => { res.writeHead(200, {"Content-Type":"text/html; charset=utf-8"}); res.end(page); }));
   await new Promise(done => server.listen(0, "127.0.0.1", done));
   const args = ["--headless=new", "--remote-debugging-pipe", `--user-data-dir=${join(work, "profile")}`,
     "--no-first-run", "--no-default-browser-check",

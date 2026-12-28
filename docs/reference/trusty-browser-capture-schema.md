@@ -167,7 +167,7 @@ A failed request has no response body and no `body_skipped` mark.
 | File size | 20 MiB (20971520 bytes) | The next entry that would pass the cap, and all after it, are not written. `truncated` is true. |
 | Body | 2 MiB per body | Dropped whole. `body_truncated` is true. |
 
-`reload` defaults to false. A page that loads on user action needs repeated calls.
+`reload` defaults to false. It loses unsaved input, and a form result page answers `ReloadRefused` and is not reloaded (#14546). A page that loads on user action needs repeated calls.
 
 ### Summary reply
 

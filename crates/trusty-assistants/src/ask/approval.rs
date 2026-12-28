@@ -53,7 +53,7 @@ use sha2::{Digest, Sha256};
 use thiserror::Error;
 
 pub use super::owner_turns::AskTurn;
-use super::owner_turns::{AskOrigin, is_yes, owner_turns};
+use super::owner_turns::{AskOrigin, answer_words, is_yes, owner_turns};
 use crate::assistants::home::STORES_DIR;
 use crate::handoff::ledger::{JsonlRecord, LockedJsonl, now};
 use crate::handoff::proof::ApprovalProof;
@@ -595,6 +595,7 @@ pub fn pending_block(action: &PendingAction) -> String {
 /// `tests::a_turn_not_from_the_engine_can_neither_propose_nor_grant`,
 /// `tests::a_turn_off_the_owner_channel_can_neither_propose_nor_grant`,
 /// `tests::a_typed_yes_from_the_window_grants`,
+/// `crate::ask::tests::window_yes_tests::a_typed_yes_as_the_window_sends_it_grants`,
 /// `tests::a_yes_carrying_another_window_key_grants_nothing`,
 /// `crate::ask::tests::chat_owner_presence_tests::a_chat_owner_yes_with_touch_id_approves_once`,
 /// `crate::ask::tests::chat_owner_presence_tests::a_yes_during_the_prompt_is_refused_after_the_relock`.
@@ -689,7 +690,10 @@ fn grantable(
     }
     match turns.get(entry.owner_turns) {
         None => return Err(Refused::NotApproved { id }),
-        Some(first) if !is_yes(first, &id) => return Err(Refused::Interrupted { id }),
+        // #14560: the window's notes after the typed words are not the owner's.
+        Some(first) if !is_yes(answer_words(first), &id) => {
+            return Err(Refused::Interrupted { id });
+        }
         // See #12453: a yes grants only while it is the latest owner turn.
         Some(_) if turns.len() != entry.owner_turns + 1 => {
             return Err(Refused::Interrupted { id });

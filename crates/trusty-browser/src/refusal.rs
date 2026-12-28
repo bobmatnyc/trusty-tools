@@ -430,6 +430,8 @@ pub const PAGE_ERRORS: &[&str] = &[
     crate::pages_timing::OBSERVE_UNSUPPORTED,
     // #13580: a capture whose file could not be written; no file is left.
     crate::pages_netcap::CAPTURE_WRITE_FAILED,
+    // #14546: a capture's reload would send a form again, or could not be checked; `cause` says which.
+    "ReloadRefused",
     // #12440: a hidden tab's read that could not force a frame.
     crate::pages_frames::NOT_PAINTED,
 ];

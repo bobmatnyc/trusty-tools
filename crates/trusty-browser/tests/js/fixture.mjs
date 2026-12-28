@@ -254,12 +254,14 @@ async function codeFixture({session:seed = {}, held = false, tabs:layout, live =
       sendCommand:async ({tabId}, method, params) => {
         cdp.push({tab:tabId, method, params});
         const t = tabs.get(tabId);
-        if (t.hang === method) return new Promise(done => { const before = t.release; t.release = () => { before?.(); done({}); }; });
+        // #14546: the top frame, which a capture asks for before it reloads.
+        const answer = method === "Page.getFrameTree" ? {frameTree:{frame:{id:"F1"}}} : {};
+        if (t.hang === method) return new Promise(done => { const before = t.release; t.release = () => { before?.(); done(answer); }; });
         if (t.dialogFails && method === "Page.handleJavaScriptDialog") throw new Error("No dialog is showing");
         if (t.dialog && method === "Input.dispatchMouseEvent" && params.type === "mousePressed")
           await chrome.debugger.onEvent.fire({tabId}, "Page.javascriptDialogOpening", t.dialog);
         if (t.moveAt && params?.type === t.moveAt) Object.assign(t, t.move);
-        return {};
+        return answer;
       }},
   };
   const ctx = vm.createContext({chrome, crypto:webcrypto, TextEncoder, URL, console:{error:(...a) => logs.push(a.join(" "))},
