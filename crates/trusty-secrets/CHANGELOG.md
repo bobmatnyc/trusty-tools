@@ -6,6 +6,17 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [0.9.5] — 2026-12-28
+
+### Added
+
+- A grant and a resolve can name the site a value is for, and the server checks it before it reads the key. `ExecGrantRequest` and `ResolveRequest` take an optional `destination` (`for_destination`), a new validated `SiteOrigin`; `GrantedClient::resolve_for` sends it. The account's own machine config lists the exact sites per project and key under `secrets.header_sites`. A site that is not listed, or a missing, unreadable or malformed list, is refused with the new kind `site_not_listed` (-32091) before any backend is opened; the reply and the audit record (new optional field `destination`) name the key and the site. A grant made for one site opens only for a resolve that names the same site, and a grant made for none does not open for a resolve that names one. The list is read on each call. Header sites work only for a project that uses its default vaults and backend; any other project is refused with `site_not_listed`. Requests that name no site, `tm secrets exec` included, are unchanged on the wire. A server older than this release refuses the new field ([#14196](https://github.com/bobmatnyc/trusty-tools/issues/14196)).
+
+### Changed
+
+- A project directory must belong to an ordinary git checkout: the nearest directory at or above it with a `.git` entry is its checkout, and git must agree. Any other directory is refused with `project_unresolved`. Clones, subdirectories, linked worktrees, submodules and `trusty.secrets.repo` work as before.
+- The `origin` remote that names a project is read from the checkout's own git settings: `.git/config`, a file it includes, and a worktree's `config.worktree`. A checkout without one uses its `trusty.secrets.repo`, as documented. Only git's "not set" answer means that a setting is absent; any other failed read is `project_unresolved`. Reading the origin needs git 2.26 or later.
+
 ## [0.9.4] — 2026-11-30
 
 ### Added
