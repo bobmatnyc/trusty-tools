@@ -197,6 +197,8 @@ pub(crate) fn spawn_watch_loop_for_root(
     // #14284: made only once the watch runs, because a dropped gate hands a
     // retry to the index's other loops. Events sent so far wait in `rx`.
     let rescan_gate = crate::service::watch_rescan::RescanGate::for_index(tx, &indexed_files);
+    // #14513: a start reads every file anew, those given up before included.
+    indexed_files.unreadable().clear();
 
     // Canonicalize the root exactly as the reindex walker does (issue #402).
     // `std::fs::canonicalize` resolves symlinks so that the macOS `/var` →
@@ -224,7 +226,10 @@ pub(crate) fn spawn_watch_loop_for_root(
         // Consecutive failed reconciles, driving the retry backoff. Reset to 0
         // by the first pass that actually succeeds.
         let mut rescan_failures: u32 = 0;
-        while let Some(event) = rx.recv().await {
+        // #14513: also hands out the unreadable files that changed unreported.
+        let unreadable = indexed_files.unreadable();
+        let mut probe = crate::service::unreadable_files::ProbeClock::new();
+        while let Some(event) = unreadable.next_event(&mut rx, &watched, &mut probe).await {
             match event {
                 // `Flag::Rescan`: the OS dropped an unknown batch of events and
                 // nothing will redeliver them, so the changed paths can only be
@@ -281,6 +286,8 @@ pub(crate) fn spawn_watch_loop_for_root(
                                 files_unchanged = stats.files_unchanged,
                                 chunks_indexed = stats.chunks_indexed,
                                 files_removed = stats.files_removed,
+                                // #14513: named once each when they failed.
+                                files_unreadable = stats.files_unreadable,
                                 "reconciled watched tree after a dropped-event rescan",
                             );
                         }
@@ -349,6 +356,8 @@ pub(crate) fn spawn_watch_loop_for_root(
                             crate::service::index_admission::settle_read_failure(
                                 &index_id,
                                 &path,
+                                &watched,
+                                &indexed_files,
                                 err,
                                 Some(&rescan_gate),
                             );

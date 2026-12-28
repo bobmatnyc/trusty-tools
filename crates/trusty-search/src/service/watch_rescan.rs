@@ -55,13 +55,12 @@ use std::time::Duration;
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::RwLock;
 
-use crate::core::extract::read_content_with_cap;
 use crate::core::indexer::PendingHashes;
 use crate::core::registry::IndexId;
 use crate::core::CodeIndexer;
 use crate::service::deletion_proof::{for_key, Presence};
 use crate::service::indexed_files::IndexedFiles;
-pub(crate) use crate::service::rescan_retry::RescanGate;
+pub(crate) use crate::service::rescan_retry::{rescan_follow_up, RescanFollowUp, RescanGate};
 use crate::service::walker::walk_source_files;
 // #7434: the reconcile keys and resolves through the index's root table.
 use crate::service::watch_roots::WatchedRoot;
@@ -77,9 +76,11 @@ const RECONCILE_BATCH: usize = 256;
 /// First retry delay after a failed reconcile; doubles per consecutive failure.
 const RETRY_BASE: Duration = Duration::from_secs(5);
 
-/// Ceiling on the retry backoff. The reconcile is retried forever rather than
-/// abandoned — giving up would leave the daemon believing an index is in sync
-/// when it is not, which is the failure this whole module exists to prevent.
+/// Ceiling on the retry backoff. A failed reconcile is retried forever rather
+/// than abandoned — giving up would leave the daemon believing an index is in
+/// sync when it is not, which is the failure this whole module exists to
+/// prevent. #14513: files that cannot be read are the exception; they are
+/// named, counted and read again when they change (`unreadable_files`).
 const RETRY_MAX: Duration = Duration::from_secs(300);
 
 /// What a reconcile pass changed. Reported by the watch loop.
@@ -109,6 +110,10 @@ pub struct RescanStats {
     /// #14284: also a stored file whose deletion could not be proven — an
     /// absent or empty root, an unreadable folder, a failed stat. It is kept.
     pub files_unreadable: usize,
+    /// #14513: those of `files_unreadable` that owe no further rescan: the
+    /// failure cannot pass, or it did not pass in as many retries as it may
+    /// have. What the index held for such a file stays.
+    pub files_given_up: usize,
     /// Files the walk read and fingerprinted, whose content was byte-identical
     /// to what the index already holds, so nothing was re-parsed or committed
     /// for them (#6570).
@@ -130,9 +135,10 @@ pub struct RescanStats {
 }
 
 impl RescanStats {
-    /// Whether this pass left any file's state unknown or unremoved.
+    /// Whether this pass owes no further rescan: no file is left unremoved,
+    /// and none unknown but those given up (#14513).
     pub fn is_complete(&self) -> bool {
-        self.files_unreadable == 0 && self.files_failed == 0
+        self.files_unreadable <= self.files_given_up && self.files_failed == 0
     }
 }
 
@@ -211,9 +217,9 @@ pub enum RescanError {
 /// batch and its content hashes with `index_files_batch_with_hashes`,
 /// and records the ids in `indexed_files` so a later `Removed` event can still
 /// find them. Then removes every stored file proven deleted (#14284), and
-/// rebuilds the symbol graph once. Unreadable individual files are skipped at
-/// `debug`, matching `watch_loop::handle_modified`; a batch commit failure
-/// aborts the pass with [`RescanError`], and a refused per-file removal is
+/// rebuilds the symbol graph once. An unreadable file is skipped, keeps what the
+/// index held for it, and is listed in `unreadable_files`, which decides whether
+/// it owes a retry (#14513). A batch commit failure aborts the pass with [`RescanError`], and a refused per-file removal is
 /// counted in [`RescanStats::files_failed`] (#9230).
 ///
 /// #13721: this function is not gated on `refuse_incremental_write`. A
@@ -232,6 +238,7 @@ pub enum RescanError {
 /// #13896 by
 /// `a_failed_redb_batch_write_fails_the_rescan_and_the_next_one_indexes_the_file`;
 /// #14269 by `a_restart_after_a_rescan_reindexes_no_unchanged_file`;
+/// #14513 by `a_file_that_can_never_be_read_ends_the_retries`;
 /// #14284 by `an_offline_delete_leaves_nothing_after_one_restart_or_two`.
 pub async fn reconcile_after_rescan(
     index_id: &IndexId,
@@ -408,6 +415,9 @@ async fn reconcile_listed<P>(
     let mut delete_committed = false;
     // #14269: files the hash skip keeps, tracked below when they are not yet.
     let mut unchanged: Vec<PathBuf> = Vec::new();
+    // #14513: the files this pass could not read.
+    let unreadable = indexed_files.unreadable();
+    let mut unread: HashSet<PathBuf> = HashSet::new();
 
     // #6570: unchanged files are skipped by their stored content hash.
     let hashes = stored_hashes(index_id, indexer).await;
@@ -424,18 +434,24 @@ async fn reconcile_listed<P>(
 
         // #14284: read together, as the reindex does, so stalled files share
         // one read limit. `bounded_io::READ_SLOTS` caps the reads at once.
-        let reads = batch
-            .iter()
-            .map(|abs| read_content_with_cap(abs, office_cap));
+        let mut reads = Vec::with_capacity(batch.len());
+        for abs in batch {
+            let key = crate::service::watch_roots::walked_key(roots, abs);
+            reads.push(async move {
+                let read = unreadable.read(index_id, &key, abs, office_cap).await;
+                read.map_err(|owes_retry| (key, owes_retry))
+            });
+        }
         let contents = futures::future::join_all(reads).await;
         for (abs, content) in batch.iter().zip(contents) {
             let content = match content {
                 Ok(content) => content,
-                Err(err) => {
-                    // Counted into `files_unreadable`, not just logged — this
-                    // file's contents are now unknown to the index.
+                Err((key, owes_retry)) => {
+                    // Counted, not just logged — this file's contents are now
+                    // unknown to the index.
                     stats.files_unreadable += 1;
-                    tracing::debug!(%err, ?abs, "rescan reconcile: skip unreadable file");
+                    stats.files_given_up += usize::from(!owes_retry);
+                    unread.insert(key);
                     continue;
                 }
             };
@@ -552,6 +568,7 @@ async fn reconcile_listed<P>(
     stats.files_excluded += swept.excluded;
     stats.files_failed += swept.failed;
     stats.files_unreadable += swept.unproven;
+    unreadable.finish_pass(&unread).await;
 
     if stats.files_reindexed > 0 || stats.files_removed > 0 || stats.files_excluded > 0 {
         // One rebuild for the whole pass — `index_files_batch_with_hashes` and
@@ -837,53 +854,6 @@ async fn sweep_deleted(
         tracing::warn!(index_id = %index_id, files = swept.unproven, %reason, "rescan: files not on disk are kept, because nothing proves them deleted; will retry (#14284)");
     }
     swept
-}
-
-/// What the watch loop owes after a reconcile pass finishes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum RescanFollowUp {
-    /// Every walked file is reconciled. Clear the consecutive-failure count.
-    InSync,
-    /// The tree is still not in sync. Schedule a retry as this attempt number.
-    Retry {
-        /// 1-based consecutive-failure count, which drives [`retry_backoff`].
-        attempt: u32,
-    },
-}
-
-/// Map a finished reconcile pass to the watch loop's next step.
-///
-/// Why: a pass falls short in two ways — it returns [`RescanError`], or it
-/// returns `Ok` having skipped files it could not read — and the loop answered
-/// them differently. The partial case reset the failure count and scheduled
-/// nothing, so a transiently unreadable file was reindexed only if some later
-/// event happened to touch it. That is the same silent staleness a dropped
-/// `Flag::Rescan` produces, reached through this module's own error handling
-/// instead of through the lost events, so it gets the same answer: re-arm.
-///
-/// What: returns [`RescanFollowUp::InSync`] only for an `Ok` whose
-/// [`RescanStats::is_complete`] holds; every other outcome is a retry at
-/// `consecutive_failures + 1`. Keeping the decision here rather than in the
-/// loop's match arms is what makes it one decision instead of three.
-///
-/// A permanently unreadable file therefore re-walks the tree every
-/// [`RETRY_MAX`] forever. That is the cost this module already accepts for a
-/// failed pass, and for the same reason: the alternative is a daemon that
-/// believes an index is in sync when it is not.
-///
-/// Test: `rescan_follow_up_clears_the_counter_only_when_the_tree_is_in_sync`,
-/// `rescan_partial_pass_schedules_a_retry_that_fires`.
-pub(crate) fn rescan_follow_up(
-    outcome: Result<&RescanStats, &RescanError>,
-    consecutive_failures: u32,
-) -> RescanFollowUp {
-    if matches!(outcome, Ok(stats) if stats.is_complete()) {
-        RescanFollowUp::InSync
-    } else {
-        RescanFollowUp::Retry {
-            attempt: consecutive_failures.saturating_add(1),
-        }
-    }
 }
 
 /// Re-arm a failed reconcile by pushing another [`WatchEvent::Rescan`] onto the

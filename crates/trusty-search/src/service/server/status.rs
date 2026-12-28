@@ -525,6 +525,12 @@ pub(crate) async fn index_status_report(
     let (budget_skipped, budget_reason) = crate::service::watch_budget::skipped(&index_id);
     body["watcher"]["budget_skipped_total"] = budget_skipped.into();
     body["watcher"]["budget_skip_reason"] = budget_reason.into();
+    // #14513: files the watcher or its rescan could not read; each is logged.
+    body["watcher"]["files_unreadable"] = state
+        .watcher_manager
+        .unreadable_files(&index_id)
+        .await
+        .into();
     body["degraded_reason"] = degraded_reason.into();
     body["embed_window"] = serde_json::json!({
         "window": embed_window.window(),

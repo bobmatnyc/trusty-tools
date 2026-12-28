@@ -524,18 +524,21 @@ pub(crate) fn defer_to_rescan(
 /// slot held) can succeed later, so dropping it loses the edit; a read that
 /// can never succeed (bad encoding, a corrupt document, no permission) must
 /// not arm a rescan on every save.
-/// What: `Transient` defers to a rescan; `Permanent` warns and skips the edit.
+/// What: `Transient` defers to a rescan; `Permanent` skips the edit and lists
+/// the file as unreadable, which logs it once per change of state (#14513).
 /// Test: `edit_whose_read_times_out_is_deferred_to_rescan_not_dropped`,
 /// `non_utf8_save_does_not_arm_a_rescan`.
 pub(crate) fn settle_read_failure(
     index_id: &crate::core::registry::IndexId,
     path: &Path,
+    watched: &crate::service::watch_roots::WatchedRoot,
+    indexed_files: &crate::service::IndexedFiles,
     failure: crate::core::extract::ReadFailure,
     rescan: Option<&RescanGate>,
 ) {
     use crate::core::extract::ReadFailure;
     match failure {
-        ReadFailure::Transient(err) => {
+        ReadFailure::Transient(ref err) => {
             defer_to_rescan(
                 index_id,
                 path,
@@ -543,8 +546,10 @@ pub(crate) fn settle_read_failure(
                 rescan,
             );
         }
-        ReadFailure::Permanent(err) => {
-            tracing::warn!(index_id = %index_id, %err, ?path, "skip unreadable file");
+        ReadFailure::Permanent(_) => {
+            let key = watched.corpus_path(path);
+            let unreadable = indexed_files.unreadable();
+            unreadable.failed(index_id, Path::new(&key), path, &failure, None);
         }
     }
 }
@@ -586,7 +591,7 @@ pub(crate) async fn apply_modified(
             )
             .await
             {
-                settle_read_failure(index_id, path, err, rescan);
+                settle_read_failure(index_id, path, watched, indexed_files, err, rescan);
             }
         }
         Admission::Excluded => {
