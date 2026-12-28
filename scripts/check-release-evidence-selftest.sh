@@ -262,6 +262,7 @@ git -C "$G" checkout -q -b merged "$OLD_SHA"; tree "both" inside-pr
 INSIDE_SHA="$(git -C "$G" rev-parse HEAD)"
 tree "both" pr-final
 git -C "$G" checkout -q main; git -C "$G" merge -q --no-ff -m merge merged
+mkdir -p "${G}/.github/workflows"; echo x > "${G}/.github/workflows/x.yml"
 tree "both new" strong
 TIP_SHA="$(git -C "$G" rev-parse HEAD)"
 
@@ -300,7 +301,10 @@ TIP_FILES="strong,both strong,new strong"
 picks "no commit named: main's tip, tree untouched" "" "$TIP_SHA" "$TIP_FILES"
 REF=refs/heads/x picks "no commit named, dry run on a branch: as before" "" "$TIP_SHA" "$TIP_FILES"
 picks "an older commit: its content/, main's scripts/" "$OLD_SHA" "$OLD_SHA" "strong,both weak,gone weak"
+case "$OUT" in *"::warning::.github/workflows differs between ${OLD_SHA}"*) ok "warns: the older commit has other workflow files" ;;
+  *) bad "no warning about other workflow files" "$OUT" ;; esac
 picks "main's tip named" "$TIP_SHA" "$TIP_SHA" "$TIP_FILES"
+case "$OUT" in *"::warning::"*) bad "main's tip gets a warning" "$OUT" ;; *) ok "main's tip gets no warning" ;; esac
 FULL="must be a full 40-character lowercase sha"
 refuses "a short sha" "${OLD_SHA:0:12}" "$FULL"
 refuses "41 characters" "${OLD_SHA}0" "$FULL"

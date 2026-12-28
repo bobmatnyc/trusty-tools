@@ -49,6 +49,12 @@ An older commit therefore meets today's gates. If its content fails one of
 them, the release stops: name a newer commit. This also holds for a commit
 older than the gates themselves.
 
+GitHub does not let a workflow's own token create a release at a commit whose
+`.github/workflows/` files differ from `main`
+([REST reference](https://docs.github.com/en/rest/releases/releases#create-a-release)).
+The run warns about this in the dry run too. The real cut then fails at its last
+step and publishes no release. Name a commit after the last workflow change.
+
 The workflow refuses to run when:
 
 - the version is not SemVer `X.Y.Z[-pre]` (no leading `v`), checked against

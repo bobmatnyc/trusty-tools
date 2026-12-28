@@ -11,7 +11,7 @@
 #   main's tip (first-parent history, so a commit from inside a merged PR, with
 #   its own ci.yml, does not count). Then replaces content/, and only content/,
 #   with that commit's tree. scripts/ stays main's, so main's gates and packager
-#   judge that content. Writes `sha=<commit>` to GITHUB_OUTPUT last.
+#   judge that content. Warns when workflow files differ, see below. Writes `sha=<commit>` to GITHUB_OUTPUT last.
 # Test: scripts/check-release-evidence-selftest.sh
 #
 # Usage: COMMIT=<sha or empty> GITHUB_SHA=.. GITHUB_REF=.. GITHUB_OUTPUT=.. \
@@ -58,5 +58,9 @@ git rm -rq -- content || die "cannot clear content/ for commit ${COMMIT}"
 git checkout -q "$COMMIT" -- content || die "commit ${COMMIT} has no content/ tree"
 git diff --quiet "$COMMIT" -- content || die "content/ does not equal the tree of commit ${COMMIT}"
 
+# GitHub refuses GITHUB_TOKEN a release at a commit whose workflow files differ
+# from the default branch, so say it here: a dry run never reaches that call.
+git diff --quiet "$COMMIT" HEAD -- .github/workflows \
+  || echo "::warning::.github/workflows differs between ${COMMIT} and ${GITHUB_SHA}: GitHub can refuse to create the release at that commit"
 echo "Releasing content/ of ${COMMIT}; gates and packager are those of ${GITHUB_SHA}"
 echo "sha=${COMMIT}" >> "$GITHUB_OUTPUT"
