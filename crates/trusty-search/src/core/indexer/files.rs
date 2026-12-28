@@ -70,6 +70,22 @@ impl PrefixScope {
     }
 }
 
+/// The earliest chunk of a file whose path ends with `file_suffix`, and of
+/// `function` when one is given.
+///
+/// Test: `similar_during_a_slow_refill_is_retryable`.
+pub(super) fn earliest_chunk<'a>(
+    chunks: &'a std::collections::HashMap<String, RawChunk>,
+    file_suffix: &str,
+    function: Option<&str>,
+) -> Option<&'a RawChunk> {
+    chunks
+        .values()
+        .filter(|c| c.file.ends_with(file_suffix))
+        .filter(|c| function.is_none_or(|f| c.function_name.as_deref() == Some(f)))
+        .min_by_key(|c| c.start_line)
+}
+
 impl CodeIndexer {
     /// Find a chunk whose `file` ends with `file_suffix` and (optionally) whose
     /// `function_name` equals `function`. When `function` is `None`, returns
@@ -78,19 +94,7 @@ impl CodeIndexer {
     pub async fn find_chunk_id(&self, file_suffix: &str, function: Option<&str>) -> Option<String> {
         self.ensure_chunks_loaded().await;
         let chunks = self.chunks.read().await;
-        let matching: Vec<&RawChunk> = chunks
-            .values()
-            .filter(|c| c.file.ends_with(file_suffix))
-            .filter(|c| match function {
-                Some(f) => c.function_name.as_deref() == Some(f),
-                None => true,
-            })
-            .collect();
-        // Pick the earliest chunk in the file for stability.
-        matching
-            .into_iter()
-            .min_by_key(|c| c.start_line)
-            .map(|c| c.id.clone())
+        earliest_chunk(&chunks, file_suffix, function).map(|c| c.id.clone())
     }
 
     /// Snapshot every chunk in the corpus as a `CodeChunk`. Used by the
@@ -445,7 +449,8 @@ impl CodeIndexer {
 
     /// Run an HNSW-only similarity search against a precomputed embedding,
     /// excluding `exclude_id` (typically the seed chunk). Returns up to
-    /// `top_k` `CodeChunk`s with `match_reason = "vector"`.
+    /// `top_k` `CodeChunk`s with `match_reason = "vector"`. #14545: an error, not
+    /// fewer rows, when the chunk map is not the whole corpus.
     pub async fn similar_by_embedding(
         &self,
         embedding: &[f32],
@@ -454,8 +459,7 @@ impl CodeIndexer {
     ) -> Result<Vec<CodeChunk>> {
         let want = top_k.saturating_add(1).max(top_k);
         let hits = self.vector_search(embedding, want).await?;
-        self.ensure_chunks_loaded().await;
-        let chunks = self.chunks.read().await;
+        let chunks = self.whole_chunk_map().await?;
         let mut out = Vec::with_capacity(top_k);
         for (id, score) in hits {
             if Some(id.as_str()) == exclude_id {

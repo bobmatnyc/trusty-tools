@@ -114,7 +114,21 @@ impl CodeIndexer {
     /// Test: `every_search_stage_refuses_an_unloaded_handle`,
     /// `a_search_that_overlaps_an_unload_never_answers_empty`.
     pub(crate) fn refuse_if_corpus_unloaded(&self) -> anyhow::Result<()> {
-        if self.corpus_is_detached() && self.corpus_evicted() {
+        if self.corpus_evicted() {
+            return self.refuse_read_if_detached();
+        }
+        Ok(())
+    }
+
+    /// `Err` when a read needs the corpus itself and it is taken out (#14545).
+    ///
+    /// Why: some facts are only in the corpus, such as a stored content hash
+    /// and a row the maps lack. Full maps do not answer for them.
+    /// What: [`CorpusReadUnavailable`] while the corpus is detached.
+    /// Test: `file_status_with_full_maps_and_no_corpus_is_refused`,
+    /// `a_corpus_taken_out_after_the_plan_fails_the_wave_14545`.
+    pub(crate) fn refuse_read_if_detached(&self) -> anyhow::Result<()> {
+        if self.corpus_is_detached() {
             return Err(anyhow::Error::new(CorpusReadUnavailable {
                 index_id: self.index_id.clone(),
                 detail: "the index is being unloaded or its corpus is being replaced; \
