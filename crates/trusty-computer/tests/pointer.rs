@@ -581,8 +581,9 @@ fn refused_at_once(cover: WindowRecord, want: &str) {
 }
 
 /// #13511 (a): the full-display Notification Center overlay at layer 21 is
-/// no cover; the drag on the granted window reaches the driver on the first
-/// read, with no notification wait.
+/// no cover; when macOS names the granted window along the path (the rig's
+/// default answer), the drag reaches the driver on the first read, with no
+/// notification wait.
 #[test]
 fn full_display_notification_overlay_admits_the_drag() {
     let mut rig = banner_rig(Duration::from_millis(40), Duration::from_millis(5));

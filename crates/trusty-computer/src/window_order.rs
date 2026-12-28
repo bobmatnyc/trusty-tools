@@ -22,8 +22,10 @@
 //! ([`is_notification`]) [`NOTIFICATION`], so the broker can wait for a
 //! banner to clear ([`NotificationWait`]); such a cover still refuses.
 //! #13511: a display-sized Notification Center window above layer 0
-//! ([`is_display_overlay`]) is not a cover; [`order_report`] records
-//! the window order for a menu the driver could not front.
+//! ([`is_display_overlay`]) is not a cover here, and does not admit the
+//! input: [`crate::hit_test::check`] runs next and refuses where that window
+//! takes the mouse event. [`order_report`] records the window order for a
+//! menu the driver could not front.
 //! Test: `tests/window_order.rs`; live: `tests/live_pointer.rs`.
 
 use std::time::Duration;
@@ -122,7 +124,8 @@ impl WindowLister for SystemWindowLister {
 /// name or bundle id the app declares. A failed lookup is `false`, so the
 /// window is an ordinary cover. For a window that covers, the answer picks the
 /// refusal code and whether the broker waits; [`is_display_overlay`] also
-/// uses it to decide that a display-sized window does not cover (#13511).
+/// uses it to leave a display-sized window out of the window-order gate, and
+/// [`crate::hit_test::check`] to name the window that takes the event (#13511).
 /// Test: `notification_needs_the_system_executable_and_a_raised_layer`.
 pub fn is_notification(lister: &dyn WindowLister, w: &WindowRecord) -> bool {
     w.layer > 0
@@ -185,7 +188,8 @@ fn contains_display(w: &WindowRecord, d: &Display) -> bool {
 /// How much of its frame a window in front of the granted one covers (#13511).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Extent {
-    /// The Notification Center overlay ([`is_display_overlay`]).
+    /// The Notification Center overlay ([`is_display_overlay`]); whether it takes
+    /// the mouse event is for [`crate::hit_test::check`] to say.
     Nothing,
     /// The Dock's own window: the [`DOCK_BAND`] edge bands.
     DockEdges,

@@ -214,7 +214,7 @@ stops the daemon and exits the broker.
 | `computer_click` | Click an element by token in the background; `confirmed` by read-back. |
 | `computer_double_click` | As click, double. |
 | `computer_right_click` | As click, secondary button. |
-| `computer_scroll` | Scroll an element by token, or at a window-local `x`, `y` when the grant names `coordinate_input` (broker tool `scroll_at`). `direction` is `up`, `down`, `left` or `right`; `by` is `line` (wheel notches) or `page`; `amount` 1 to 25. Anything else is refused `bad_scroll`. A coordinate scroll is refused unless the point lies inside the window's frame read just before and the granted window is on top at the point and macOS names it as the window that takes a mouse-down there (the drag's gate and codes). An element scroll is refused with the same codes unless no window in front of the granted window overlaps its frame and macOS names the granted window at points on a grid over it. Counted. |
+| `computer_scroll` | Scroll an element by token, or at a window-local `x`, `y` when the grant names `coordinate_input` (broker tool `scroll_at`). `direction` is `up`, `down`, `left` or `right`; `by` is `line` (wheel notches) or `page`; `amount` 1 to 25. Anything else is refused `bad_scroll`. A coordinate scroll is refused unless the point lies inside the window's frame read just before and the granted window is on top at the point and macOS names it as the window that takes a mouse-down there (the drag's gate and codes). An element scroll is refused with the same codes unless no window in front of the granted window overlaps its frame (a display-sized Notification Center window is left to the next check) and macOS names the granted window at points on a grid over it. Counted. |
 | `computer_type` | Insert up to 2000 characters into an element by token. |
 | `computer_set_value` | Set an AX value on an element by token. |
 | `computer_key` | One key to the granted app; quit, close, hide and switch chords refused. |
@@ -222,7 +222,7 @@ stops the daemon and exits the broker.
 | `computer_launch` | Launch the granted bundle id in the background. |
 | `computer_invoke_menu` | Invoke a menu item by its label path (2 to 16 labels, a menu and an item, each up to 200 characters), when the grant names `invoke_menu`. The path must be one `computer_read` listed; the Apple and app menus and the denied labels are never listed. Activates the target app. |
 | `computer_click_at` | Left click at a window-local point (top-left origin), when the grant names `coordinate_input`. Refused unless the point lies inside the window's frame, read just before the click. |
-| `computer_drag` | Left-button drag between two window-local points, when the grant names `coordinate_input`. Both points must lie inside the window's frame. Refused `drag_blocked_window_not_on_top` unless the granted window is on screen, nothing is in front of it on the drag path, and macOS names it as the window that takes a mouse-down at points along the path; activates the target app and restores the prior app. See "Known gaps" for notifications. |
+| `computer_drag` | Left-button drag between two window-local points, when the grant names `coordinate_input`. Both points must lie inside the window's frame. Refused `drag_blocked_window_not_on_top` unless the granted window is on screen, nothing is in front of it on the drag path (a display-sized Notification Center window is left to the next check), and macOS names it as the window that takes a mouse-down at points along the path; activates the target app and restores the prior app. See "Known gaps" for notifications. |
 | `computer_focus` | Bring the granted window to the front, when the grant names `window_management`. Refused unless the window is the granted one and the daemon lists it under the granted pid. Takes the foreground from the user's current app. |
 | `computer_move_window` | Move the granted window's top-left corner to x, y in desktop points (-16384 to 16384), size kept; same grant flag and refusals as `computer_focus`. |
 | `computer_resize_window` | Resize the granted window to width x height desktop points (1 to 16384), origin kept; same grant flag and refusals as `computer_focus`. |
@@ -310,9 +310,10 @@ is omitted. A repeated id is answered from the journal and not run again.
   screen input, so the broker refuses it while any window covers the drag
   path. When the cover is a macOS notification, the broker re-checks for up to
   8 s and sends the drag once the banner clears. An alert-style notification
-  stays until dismissed; the drag is then refused
-  `drag_blocked_by_notification`, and an operator must dismiss the
-  notification. The agent cannot: the notification belongs to another process.
+  and an open Notification Center panel stay until dismissed; the drag is then
+  refused `drag_blocked_by_notification`, and an operator must dismiss the
+  notification or close the panel. The agent cannot: both belong to another
+  process.
 - **Cua Driver telemetry is on by default.** The broker starts every daemon
   and every `cua-driver` client with `CUA_DRIVER_RS_TELEMETRY_ENABLED=false`,
   `CUA_TELEMETRY_ENABLED=false` and `CUA_DRIVER_RS_UPDATE_CHECK=false`. A

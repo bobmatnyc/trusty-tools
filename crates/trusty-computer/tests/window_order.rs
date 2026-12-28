@@ -2,7 +2,7 @@
 //! capture pixels to desktop points, the covering test against every window
 //! in front of the granted one, and the fail-closed refusals; the naming of a
 //! cover made only of system notifications (#11813); the display-sized
-//! Notification Center overlay that is no cover, and the window order a
+//! Notification Center overlay that is no cover in this gate, and the window order a
 //! refused menu call records (#13511).
 
 use std::collections::HashMap;

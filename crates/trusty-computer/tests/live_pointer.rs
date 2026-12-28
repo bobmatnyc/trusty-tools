@@ -14,7 +14,8 @@
 //! place) covers the granted window, and lands on the drag pad after the
 //! daemon brings the granted window to the front (#11756, the broker's
 //! [`window_order::on_top`] on the real window server list; #13511: the
-//! display-sized Notification Center overlay skipped as the broker skips it);
+//! display-sized Notification Center overlay skipped as the broker skips it, then the
+//! broker's mouse-event check);
 //! a point past the frame is refused before the daemon; after the
 //! window moves, the same window coordinate still presses the button; after
 //! the window shrinks, a point inside the old frame is refused
