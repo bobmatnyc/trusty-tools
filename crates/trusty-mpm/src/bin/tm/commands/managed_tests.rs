@@ -1612,6 +1612,29 @@ fn ls_row_says_why_a_conversation_was_not_resumed_14511() {
     );
 }
 
+/// #14511: the Architect's row ends with the whole reason its restart failed,
+/// which the TASK column cuts off. Another session's row is unchanged.
+/// Test: this test.
+#[test]
+fn ls_row_says_why_the_architects_restart_failed_14511() {
+    let note = "[error: its poller is down: the script failed (exit status: 7)]";
+    let row = |kind: &str| {
+        let s: trusty_mpm::client::ManagedSessionSummary =
+            serde_json::from_value(serde_json::json!({
+                "id": "a", "name": "tm-architect", "state": "active", "kind": kind,
+                "task": format!("the Architect (tm fleet init) {note}"),
+            }))
+            .expect("summary");
+        format_ls_row(&s, false, 14, None)
+    };
+    let architect =
+        serde_json::to_value(trusty_mpm::session_manager::SessionKind::Architect).expect("kind");
+    let architect = row(architect.as_str().expect("a string"));
+    assert!(architect.ends_with(note), "{architect}");
+    let ordinary = row("ordinary");
+    assert!(!ordinary.contains("exit status"), "{ordinary}");
+}
+
 /// Why: `NO_COLOR`, a pipe, and every scripted reader must see exactly the
 /// bytes the table produced before color existed.
 /// What: asserts the plain row carries no escape at all, and that stripping the
