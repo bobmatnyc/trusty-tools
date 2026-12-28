@@ -695,7 +695,8 @@ fn a_pm_session_cannot_forge_a_live_request() {
 /// user's grants, or drop one that waits.
 /// What: Write, Edit, MultiEdit and NotebookEdit on the users directory's
 /// `pending.json`, by its full path and by a `local/users/pending.json` suffix,
-/// are each denied with the SU-8 staged-request reason.
+/// are each denied with the SU-8 staged-request reason. NotebookEdit names its
+/// file `notebook_path`.
 /// Test: this test.
 // See #13886
 #[test]
@@ -706,9 +707,14 @@ fn a_pm_session_cannot_write_the_staged_request() {
         exact.to_string_lossy().into_owned(),
         "/elsewhere/local/users/pending.json".to_owned(),
     ];
-    for tool in ["Write", "Edit", "MultiEdit", "NotebookEdit"] {
+    for (tool, key) in [
+        ("Write", "file_path"),
+        ("Edit", "file_path"),
+        ("MultiEdit", "file_path"),
+        ("NotebookEdit", "notebook_path"),
+    ] {
         for path in &paths {
-            let call = pre_tool_call(tool, &json!({"file_path": path, "content": "{}"}));
+            let call = pre_tool_call(tool, &json!({key: path, "content": "{}"}));
             let out = bin(HOOKS, &[], &call, &w, &[]);
             let shown = text(&out.stdout);
             assert!(

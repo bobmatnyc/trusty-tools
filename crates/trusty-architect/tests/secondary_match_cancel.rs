@@ -14,8 +14,8 @@ use std::io::Write;
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
-use std::time::Duration;
+use std::process::{Child, Command, Output, Stdio};
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use trusty_architect::secondary::cli::{Options, run};
@@ -503,7 +503,8 @@ fn cancel_waits_for_the_directory_lock() {
 /// Why: a cancel between the prompt hook's match and its promotion would leave
 /// the marked turn without limits.
 /// What: the hook does nothing while the lock is held; a request removed in
-/// that time, as `cancel` does, gives its marked prompt no tools.
+/// that time, as `cancel` does, gives its marked prompt no tools. On a slow
+/// host the hook may stop waiting first; its prompt is then blocked.
 /// Test: this test.
 #[test]
 fn a_request_cancelled_while_its_prompt_arrives_gives_no_tools() {
@@ -520,6 +521,164 @@ fn a_request_cancelled_while_its_prompt_arrives_gives_no_tools() {
     drop(held);
     let out = child.wait_with_output().expect("wait");
     let said = String::from_utf8_lossy(&out.stdout);
-    assert!(said.contains("GUARDED TURN: "), "{said}");
+    assert!(said.contains("GUARDED TURN: ") || blocked(&said), "{said}");
     assert!(all_denied(&d), "the cancelled request has tools");
+}
+
+fn blocked(stdout: &str) -> bool {
+    stdout.contains(r#""decision": "block""#)
+}
+
+/// The output of `child` when it ends by itself within 4 s of its start, with
+/// the half second [`started`] took; else it is killed. Claude Code stops the
+/// hook after 5 s.
+fn ended(mut child: Child) -> Option<Output> {
+    let from = Instant::now();
+    while from.elapsed() < Duration::from_millis(3500) {
+        if child.try_wait().expect("try_wait").is_some() {
+            return child.wait_with_output().ok();
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    child.kill().expect("kill");
+    child.wait().expect("wait");
+    None
+}
+
+/// Why: the prompt hook waited for the directory lock before it wrote any
+/// limits, and without an end; stopped on its timeout, it left a marked turn
+/// with every tool.
+/// What: while the lock stays held, the request's own marker, another marker
+/// and the request's raw text each end in time and are blocked or guarded, with
+/// every tool denied. An owner prompt ends in time too: beside another's
+/// request it is normal, and over an unusable record it leaves live limits byte
+/// for byte, or has every tool denied when none are live.
+/// Test: this test.
+#[test]
+fn a_held_lock_never_gives_a_prompt_more_tools() {
+    let own = format!("{MARKER} {TEXT}");
+    let own: &str = &own;
+    let good = record("zz", "g", "r1", TEXT);
+    let good: &str = &good;
+    let mut wrong = Vec::new();
+    for (staged, live, text, denied) in [
+        (good, None, own, true),
+        (good, None, "[SECONDARY USER ana via g req r9] hi", true),
+        (good, None, TEXT, true),
+        (good, Some(LIVE), OWNER, false),
+        ("{", Some(LIVE), OWNER, false),
+        ("{", None, OWNER, true),
+    ] {
+        let (_t, d) = world(&["zz"]);
+        std::fs::write(d.join("pending.json"), staged).expect("pending");
+        if let Some(limits) = live {
+            std::fs::write(d.join("current.json"), limits).expect("current");
+        }
+        let held = lock(&d);
+        let input = json!({"prompt": text}).to_string();
+        let out = ended(started(&d, "prompt", &input));
+        let name = format!("{text:?} over {staged}, live {}", live.is_some());
+        let Some(out) = out else {
+            wrong.push(format!("{name}: still waits"));
+            continue;
+        };
+        let said = String::from_utf8_lossy(&out.stdout);
+        if text != OWNER && !blocked(&said) && !said.contains("GUARDED TURN: ") {
+            wrong.push(format!("{name}: ran unguarded: {said}"));
+        }
+        if text == OWNER && blocked(&said) {
+            wrong.push(format!("{name}: the owner is blocked"));
+        }
+        if all_denied(&d) != denied {
+            wrong.push(format!("{name}: want every tool denied {denied}"));
+        }
+        let left = read(&d, "current.json");
+        if text == OWNER && staged == "{" && live.is_some() && left.as_deref() != live {
+            wrong.push(format!("{name}: live limits changed: {left:?}"));
+        }
+        if text == OWNER && staged == good && left.is_some() {
+            wrong.push(format!("{name}: the owner is limited"));
+        }
+        if read(&d, "pending.json").as_deref() != Some(staged) {
+            wrong.push(format!("{name}: changed the record without the lock"));
+        }
+        drop(held);
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Why: a prompt that meets an unusable record may be a secondary user's, and
+/// ran with every tool when no limits were live.
+/// What: with no `current.json`, an owner prompt over each unusable record has
+/// every tool denied, removes the record and says on stderr what happens next;
+/// the next owner prompt has its tools.
+/// Test: this test.
+#[test]
+fn an_unmarked_prompt_over_an_unusable_record_gets_no_tools() {
+    let mut wrong = Vec::new();
+    for bytes in UNUSABLE {
+        let (_t, d) = world(&["zz"]);
+        std::fs::write(d.join("pending.json"), bytes).expect("pending");
+        let shown = String::from_utf8_lossy(bytes);
+        let out = prompt(&d, OWNER);
+        assert_eq!((out.stdout.as_str(), out.code), ("", 0), "{shown:?}");
+        assert!(!d.join("pending.json").exists(), "{shown:?} stays");
+        if !all_denied(&d) || !out.stderr.contains("the next owner prompt") {
+            wrong.push(format!("{shown:?}: has tools; stderr {:?}", out.stderr));
+            continue;
+        }
+        let next = prompt(&d, OWNER);
+        assert_eq!((next.stdout.as_str(), next.stderr.as_str()), ("", ""));
+        assert_eq!(read(&d, "current.json"), None, "{shown:?}: still limited");
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Why: when the limits of such a prompt cannot be written, it must not run.
+/// What: `current.json.tmp` is a directory, so the write fails: an owner prompt
+/// over an unusable record is blocked, stderr names the error and the record
+/// stays.
+/// Test: this test.
+#[test]
+fn an_uncertain_prompt_whose_limits_cannot_be_written_is_blocked() {
+    let (_t, d) = world(&["zz"]);
+    std::fs::write(d.join("pending.json"), "{").expect("pending");
+    std::fs::create_dir(d.join("current.json.tmp")).expect("dir");
+    let out = prompt(&d, OWNER);
+    assert!(blocked(&out.stdout), "ran: {:?}", out.stdout);
+    assert!(out.stderr.contains("IsADirectoryError"), "{}", out.stderr);
+    assert_eq!(read(&d, "pending.json").as_deref(), Some("{"));
+}
+
+/// Why: a marked prompt must not run when its record cannot be removed.
+/// What: `pending.json` is a directory that is not empty: the prompt is
+/// blocked, every tool is denied and the directory stays.
+/// Test: this test.
+#[test]
+fn a_marked_prompt_whose_record_cannot_be_removed_is_blocked() {
+    let (_t, d) = world(&["zz"]);
+    std::fs::create_dir(d.join("pending.json")).expect("dir");
+    std::fs::write(d.join("pending.json/keep"), "x").expect("keep");
+    let out = prompt(&d, &format!("{MARKER} {TEXT}"));
+    assert!(blocked(&out.stdout), "ran: {:?}", out.stdout);
+    assert!(all_denied(&d), "the prompt has tools");
+    assert_eq!(read(&d, "pending.json/keep").as_deref(), Some("x"));
+}
+
+/// Why: a lock that fails must not let a marked prompt run.
+/// What: the users directory can be written but not opened, so the lock is an
+/// error: the request's marked prompt is blocked and the request stays.
+/// Test: this test.
+#[test]
+fn a_marked_prompt_whose_lock_fails_is_blocked() {
+    let (_t, d) = world(&["zz"]);
+    let staged = record("zz", "g", "r1", TEXT);
+    std::fs::write(d.join("pending.json"), &staged).expect("pending");
+    let mode = |m| std::fs::set_permissions(&d, std::fs::Permissions::from_mode(m));
+    mode(0o333).expect("chmod");
+    let out = prompt(&d, &format!("{MARKER} {TEXT}"));
+    mode(0o755).expect("chmod");
+    assert!(blocked(&out.stdout), "ran: {:?}", out.stdout);
+    assert!(out.stderr.contains("PermissionError"), "{}", out.stderr);
+    assert_eq!(read(&d, "pending.json"), Some(staged));
 }
