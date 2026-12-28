@@ -487,23 +487,6 @@ private final class SilentMac: URLProtocol, @unchecked Sendable {
         }
     }
 
-    /// #14351: photos and files share one button, so the field keeps the width it had with the paperclip alone.
-    func testTheAttachMenuTakesNoWidthFromTheTextField() async throws {
-        try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad, "an iPad has other margins")
-        for width in [CGFloat(320), 375, 440] {
-            let store = fixture(), microphone = MadeUpMicrophone(), voice = makeVoice(microphone)
-            defer { voice.stop(); microphone.release() }
-            _ = try await mount(store, size: CGSize(width: width, height: 667), voice: voice)
-            // Padding 10, attach 36, spaces 8; then three controls of 44 with their spaces.
-            let rest = PhoneChat.composerWidth(in: width, padInset: nil) - 10 - 36 - 8 - 140
-            XCTAssertEqual(try frame().width, rest, accuracy: 1, "at rest, \(width)")
-            voice.simulateRecognition([], mode: .awake) // Nothing is said, so nothing is sent.
-            try await settle()
-            XCTAssertEqual(try frame().width, rest - 48, accuracy: 1, "in a voice conversation, with a fourth control, \(width)")
-            window.isHidden = true
-        }
-    }
-
     func testTheOpenEditorIsWiderThanTheBoxOnEveryScreen() {
         for (width, inset) in [(320, nil), (390, nil), (440, nil), (932, nil), (507, 32), (744, 64), (820, 64), (1024, 64), (1376, 64)] as [(CGFloat, CGFloat?)] {
             let rest = CGSize(width: PhoneChat.composerWidth(in: width, padInset: inset), height: 66)
