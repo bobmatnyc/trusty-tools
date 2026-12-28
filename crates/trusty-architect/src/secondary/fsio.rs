@@ -4,7 +4,7 @@
 //! failed write must surface as the exception the script raises, never pass
 //! as success.
 //! What: [`read_text`] (`Path.read_text()`), [`write_text`], [`replace_text`], [`unlink`],
-//! [`append_row`] (`_append`: `flock`, one `json.dumps(row, sort_keys=True)`
+//! [`append_existing_within`], [`append_row`] (`_append`: `flock`, one `json.dumps(row, sort_keys=True)`
 //! line, `fsync`), [`with_dir_lock`], [`with_dir_lock_within`] and [`rewrite`] (`_prune`'s locked read,
 //! truncate and write). Errors are [`PyErr`]s naming the path.
 //! Departure (#12286, rule 2): [`append_row`] ends a torn last line with a
@@ -15,6 +15,7 @@
 use std::fs::{File, OpenOptions};
 use std::io::{ErrorKind, Read, Seek, SeekFrom, Write};
 use std::os::fd::AsRawFd;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -152,7 +153,11 @@ impl Drop for Locked {
     }
 }
 
-fn fsync(file: &File, path: &Path) -> Result<(), PyErr> {
+/// How a row reaches the disk: [`fsync`], or a test's fault.
+pub(crate) type SyncFn = fn(&File, &Path) -> Result<(), PyErr>;
+
+/// `os.fsync(file)`.
+pub(crate) fn fsync(file: &File, path: &Path) -> Result<(), PyErr> {
     // `os.fsync` is fsync(2); Rust's `sync_all` is F_FULLFSYNC on macOS.
     // SAFETY: the fd belongs to `file`, open for this call.
     if unsafe { libc::fsync(file.as_raw_fd()) } != 0 {
@@ -173,6 +178,45 @@ pub(crate) fn append_row(path: &Path, row: &PyValue) -> Result<(), PyErr> {
         .open(path)
         .map_err(os(path))?;
     let lock = Locked::new(&file, path)?;
+    put_line(&mut file, path, row, fsync)?;
+    drop(lock);
+    Ok(())
+}
+
+/// Why: #13886: the per-run row is the last step of a call, and a call that is
+/// already denied must not get one.
+/// What: [`append_row`] on a file that exists and is no symlink, waiting at
+/// most `wait` for its lock. `go` is asked under the lock, just before the
+/// write; `false` writes nothing.
+/// Test: `a_missing_or_linked_run_log_denies`, `a_time_out_denies_and_leaves_no_allow_row`.
+///
+/// # Errors
+/// As [`append_row`]; also a `TimeoutError` when the lock is still held or
+/// `go` answers `false`.
+pub(crate) fn append_existing_within(
+    path: &Path,
+    row: &PyValue,
+    wait: Duration,
+    sync: SyncFn,
+    go: impl FnOnce() -> bool,
+) -> Result<(), PyErr> {
+    let mut file = OpenOptions::new()
+        .read(true)
+        .append(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+        .map_err(os(path))?;
+    let lock = Locked::within(&file, path, wait)?;
+    if !go() {
+        return Err(PyErr::msg("TimeoutError", "the time limit has passed"));
+    }
+    put_line(&mut file, path, row, sync)?;
+    drop(lock);
+    Ok(())
+}
+
+/// Writes `row` as one line at the end of the locked `file`, and syncs it.
+fn put_line(file: &mut File, path: &Path, row: &PyValue, sync: SyncFn) -> Result<(), PyErr> {
     let mut line = crate::pyval::dumps(row, None, true);
     line.push('\n');
     // #12286: a torn last line gets its newline first (module doc).
@@ -186,9 +230,7 @@ pub(crate) fn append_row(path: &Path, row: &PyValue) -> Result<(), PyErr> {
         }
     }
     file.write_all(line.as_bytes()).map_err(os(path))?;
-    fsync(&file, path)?;
-    drop(lock);
-    Ok(())
+    sync(file, path)
 }
 
 /// `_prune`'s body: under an exclusive lock, read the text, let `keep`

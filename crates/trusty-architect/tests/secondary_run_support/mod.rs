@@ -11,8 +11,10 @@ use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::time::Duration;
 
 use serde_json::{Value, json};
+use trusty_architect::secondary::run::answer;
 
 pub const GUARD: &str = env!("CARGO_BIN_EXE_trusty-architect-secondary-guard");
 pub const FACTS: &str = "room Heron-7\n";
@@ -207,6 +209,28 @@ impl World {
             out: String::from_utf8(out.stdout).unwrap(),
             err: String::from_utf8(out.stderr).unwrap(),
         }
+    }
+
+    /// The library's answer, with more time than the program has.
+    pub fn ask(&self, verb: &str, id: &str, input: &str) -> Ran {
+        let users = self.users.to_str().unwrap();
+        let args = [verb, "--users", users, "--request", id].map(str::to_owned);
+        let input = input.as_bytes().to_vec();
+        let out = answer(&args, move || input, Duration::from_secs(120)).unwrap();
+        Ran {
+            code: Some(out.code),
+            out: out.stdout,
+            err: out.stderr,
+        }
+    }
+
+    pub fn tool(&self, id: &str, call: &Value) -> Ran {
+        self.ask("run-tool", id, &call.to_string())
+    }
+
+    /// `Read` of the run's own file.
+    pub fn read(&self, id: &str) -> Ran {
+        self.tool(id, &read_call(&self.facts(id)))
     }
 
     pub fn guard_rows(&self, id: &str) -> Vec<Value> {

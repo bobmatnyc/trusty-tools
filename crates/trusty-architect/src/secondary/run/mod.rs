@@ -4,15 +4,22 @@
 //! the Architect's session. That process may read the files its record names
 //! and nothing else, and no fault may give it more (SPEC SU-19, SU-20, SU-22).
 //! What: [`create`] and [`advance`] keep the record,
-//! `<users>/runs/<request id>/run.json`.
+//! `<users>/runs/<request id>/run.json`. [`main`] is the program of its two
+//! hooks, `run-tool` and `run-start`, and [`answer`] what they answer.
 //! Nothing here starts a process or sends a message.
-//! Test: `tests/secondary_run_record.rs`.
+//! Test: `tests/secondary_run_record.rs`, `tests/secondary_run_tool.rs`,
+//! `tests/secondary_run_start.rs`, `tests/secondary_run_binary.rs`.
 
+mod hook;
+mod live;
 mod record;
+mod start;
+mod tool;
 
 use std::path::Path;
 use std::time::Duration;
 
+pub use hook::{DENY, answer, main};
 pub use record::{FileRef, MAX_FILE, NewRun, Record, RunError, State, advance, create};
 
 use super::fsio::with_dir_lock_within;

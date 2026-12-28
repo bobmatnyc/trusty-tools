@@ -300,6 +300,39 @@ matches no message; the registry stays valid, and the old commands ignore the fi
   refused sender gets no record.
 - Records are not removed yet. `<users>/runs/` must be git-ignored.
 
+### Separate runs: the two hooks
+
+```text
+trusty-architect-secondary-guard run-tool --users DIR --request ID    # PreToolUse hook
+trusty-architect-secondary-guard run-start --users DIR --request ID   # SessionStart and InstructionsLoaded hook
+```
+
+`run-tool` allows only `Read` of a file named in the record, by its exact path in
+the run folder, while its content still has the recorded hash. The record must be
+`running`, unexpired and of the same session; the registry must be enabled, and
+the user still the sender's and not suspended. Anything else is denied: a fault, a
+panic, a lock that stays held, and the limit of 4 s, which includes reading the
+input. There is no "inactive", and it never reads `current.json`,
+the environment or the checkout.
+
+- Every denial prints the same text. The reason is only in the rows, as an SU
+  rule and an internal code. No row holds a path, a command or a text.
+- Five denials in 10 minutes suspend the user, counted over all runs. Calls in
+  state `checking`, the self-test, are always denied and never count.
+- `guard.jsonl` is written last. **An allow row alone is no proof that a call went
+  on.** If its sync to disk fails, the call is denied, and a deny row with the same
+  `tool_use_id` and the code `unsynced` follows if it can still be written. A reader
+  must compare the rows with Claude Code's own hook events.
+- Another process of the same macOS user can still change records and rows, or swap a
+  file between the check and Claude Code's own read.
+
+`run-start` fills the empty run folder with read-only copies and writes one start
+row. On any fault it removes its copies, writes no row and exits 1. If the sync of
+the start row to disk fails, that row stays, and a second `start` row with the code
+`unsynced` follows if it can still be written. So a run started only if there is
+exactly one `start` row and the exit code was 0. For a loaded instruction file it
+writes one row without the path.
+
 ## Project lifecycle (`lifecycle`, `trusty-architect-project-lifecycle`)
 
 The port of `project_lifecycle.py`, `project_lifecycle_ports.py` and
