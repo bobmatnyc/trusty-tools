@@ -264,8 +264,10 @@ pub(crate) fn walk_seam(path: &std::path::Path) {
 /// Bring `rel` to `bytes` (`None` removes it).
 ///
 /// #10746: a removal is the source path of a move whose post-image already
-/// lives at the target, or a file the operation itself created and a roll
-/// back reverses; never a concept's only copy.
+/// lives at the target, a file the operation itself created and a roll back
+/// reverses, or (#14482) an entry an import run created and its undo takes
+/// back while its bytes are still the run's own; never a concept's only copy
+/// otherwise.
 pub(crate) fn put_file(b: &Bundle, rel: &str, bytes: Option<&[u8]>) -> Result<(), OkfError> {
     let path = confined_file(b.root(), rel)?;
     io_seam(rel)?;

@@ -74,15 +74,18 @@ const TOOLS: &[(&str, &[&str], &[Source])] = &[
     ),
     (
         "",
-        // Tasks, handoffs, trains and the engine's own state.
+        // Tasks, handoffs, messages to the Architect (#14492), trains and the
+        // engine's own state.
         &[
             "about_me",
+            "architect_requests",
             "get_train_alerts",
             "get_train_schedule",
             "granola_sync_status",
             "handoff_status",
             "memory_forget",
             "memory_remember",
+            "message_architect",
             "own_tasks",
             "propose_handoff",
             "service_directory",

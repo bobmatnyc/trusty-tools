@@ -469,6 +469,47 @@ fn write_plans(root: &Path, id: &str, lines: &[Value]) {
     std::fs::write(stores.join("plans.jsonl"), text).expect("write");
 }
 
+/// #14492: an answer of the Architect is served as it is recorded, with the
+/// key of the chat that asked; no other line of the request file is served.
+#[tokio::test]
+async fn turns_serves_an_answer_of_the_architect_with_its_chat() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    instance(dir.path(), "izzie");
+    write_log(dir.path(), "izzie", &format!("{}\n", turn(1)));
+    let line = |kind: &str, thread: &str, text: &str| {
+        json!({"kind": kind, "v": 1, "at": "2026-11-23T00:01:00+00:00", "key": "k", "thread": thread,
+               "id": "arch-1", "ts": "t", "text": text})
+    };
+    let lines = [
+        line("intent", "ta-ask:izzie:thr_a", "Task: new\nx"),
+        line("answer", "ta-ask:izzie:thr_a", "Yes.\n**Merge** it."),
+        line("answer", "ta-ask:izzie", "asked outside a chat"),
+    ];
+    let mut text: String = lines.iter().map(|l| format!("{l}\n")).collect();
+    text.push_str("not json\n");
+    let path = dir.path().join("izzie/stores/architect-requests.jsonl");
+    std::fs::write(path, text).expect("write");
+
+    let (status, body) = get(dir.path(), "/api/console/assistants/izzie/turns").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        (body["total"].clone(), body["skipped"].clone()),
+        (json!(3), json!(1))
+    );
+    let question = "Message arch-1 to the Architect";
+    let at = "2026-11-23T00:01:00+00:00";
+    assert_eq!(
+        body["turns"],
+        json!([
+            {"at": "2026-11-23T00:00:01Z", "question": "q1", "answer": "a1"},
+            {"at": at, "question": question, "answer": "Yes.\n**Merge** it.",
+             "origin": "architect", "thread_key": "thr_a"},
+            {"at": at, "question": question, "answer": "asked outside a chat",
+             "origin": "architect"},
+        ])
+    );
+}
+
 /// #12800: the result of a routine check is served with the check's name; the
 /// messages its turn carried are not. Every other event thread stays out,
 /// also one whose key looks like a plan's.

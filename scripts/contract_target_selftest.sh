@@ -65,7 +65,8 @@ fixture_crate() {
   printf '[package]\nname = "%s"\nversion = "%s"\n\n[dependencies]\nversion = "0.0.0"\n' \
     "$1" "$2" >"${FIX}/crates/$1/Cargo.toml"
 }
-mkdir -p "${FIX}/scripts" "${FIX}/tmp"
+mkdir -p "${FIX}/scripts/lib" "${FIX}/tmp"
+cp "${REPO_ROOT}/scripts/lib/crate_lookup.sh" "${FIX}/scripts/lib/"
 fixture_crate trusty-common 9.9.9
 fixture_crate fixture-no-contracts 1.8.0
 printf '{}\n' >"${FIX}/crates/trusty-common/contracts.json"

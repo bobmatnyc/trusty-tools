@@ -321,7 +321,11 @@ fn stdio_server_refuses_a_missing_root() {
 #[test]
 fn the_memory_limit_reaches_the_servers_worker_and_names_itself() {
     let dir = tempfile::tempdir().unwrap();
-    for (name, body) in [("over.html", "limit"), ("next.html", "setting")] {
+    for (name, body) in [
+        ("over.html", "limit"),
+        ("deep.html", "deep"),
+        ("next.html", "setting"),
+    ] {
         write(dir.path(), name, body.as_bytes());
     }
     let mut child = Command::new(BIN)
@@ -350,6 +354,13 @@ fn the_memory_limit_reaches_the_servers_worker_and_names_itself() {
     assert_eq!(is_error, true, "{text}");
     assert!(
         text.starts_with("worker_memory_limit: ") && text.contains("limit of 7 MB"),
+        "{text}"
+    );
+    // #14378: HTML past the depth limit is a tool error that names it.
+    let (text, is_error) = call("deep.html");
+    assert_eq!(is_error, true, "{text}");
+    assert!(
+        text.starts_with("depth_limit: ") && text.contains("1024 levels"),
         "{text}"
     );
     let (text, is_error) = call("next.html");

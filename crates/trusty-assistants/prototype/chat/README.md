@@ -174,7 +174,9 @@ Five actions sit inside the same chat screen:
   <run time>", or "Routine check · <name> · <run time>" for a routine check,
   "Routine check failed" when it failed (#12800). Nothing is written to the thread store. A console error shows
   no scheduled runs and no error. A plan made before the link, or anywhere
-  else, shows nowhere new.
+  else, shows nowhere new. An answer of the Architect to a message this thread
+  sent (#14492, `origin: "architect"`) shows in the same way, labelled "Answer from
+  the Architect"; it is never a turn, so the assistant does not get it as one.
 - **Turn activity.** While a turn is in flight the tools row shows its state,
   each set by one step of the real request: `waiting` (turn posted, no reply
   bytes), `working` (stream open, or a tool step whose content stays hidden),

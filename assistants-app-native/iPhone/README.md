@@ -11,13 +11,25 @@ The paired device can reconnect over cellular or Wi-Fi while the Mac is awake, o
 
 ### Photos and files
 
-A chosen, pasted or dropped image is made smaller on the device, saved as a JPEG or PNG, and sent without its location, time and camera data. HEIC is converted. The original file is not changed. The message box shows progress and Send waits; only the X, or deleting the conversation, cancels an item. Otherwise it finishes in its own conversation, also after a lock or in another conversation. If iOS ends the app in the background, unsent text and files are lost. An image that cannot be read, is over 50 MB or is over 64 megapixels is not attached, and a message says why. Of an animation only the first picture is sent, and the message box says so. Other files are sent as they are, up to 5 MB.
+A chosen, pasted or dropped image is made smaller on the device, saved as a JPEG or PNG, and sent without its location, time and camera data. HEIC is converted. The original file is not changed. The message box shows progress and Send waits; only the X, or deleting the conversation, cancels an item. Otherwise it finishes in its own conversation, also after a lock or in another conversation. If iOS ends the app in the background, unsent text and files are lost; for the text during a shortcut see **Shortcuts**. An image that cannot be read, is over 50 MB or is over 64 megapixels is not attached, and a message says why. Of an animation only the first picture is sent, and the message box says so. Other files are sent as they are, up to 5 MB.
 
 A file needs no name. The message box and the sent message show a preview or the kind of file, never its name; VoiceOver reads the name, or the kind, such as “Image attachment”.
 
 ### Questions from an assistant
 
 A question in a reply shows as a form in that reply: fill it in and tap **Send answer**, or tap **Dismiss** to close it for good. It works as on the Mac and the web page. The answer goes to the assistant as your next message. A dismissal sends no message. If another device was first, a message says so. An answer never approves a write action. A question that cannot be read shows one line that says so.
+
+### Shortcuts
+
+An assistant can offer one of your Apple shortcuts by name. First add the name in the settings, **Shortcuts**, exactly as it stands in the Shortcuts app; each device has its own list, and the assistant does not see it. The offer shows the name and the whole text that is handed over. Characters that a font does not draw show as their number, such as ⟨U+202E⟩. Nothing runs before you tap **Run shortcut**.
+
+The tap first claims the offer on the Mac, so only one device runs it. With no connection nothing runs. Before Shortcuts opens, the device notes that this offer has started; from then on it never runs again there, and the card can only send a result. Then Shortcuts opens and comes back with the result, which goes to the assistant by itself as data from the device. If you come back and no answer follows within ten seconds, the card says so and sends nothing: **Keep waiting** waits on, **Send as unknown** tells the assistant that no answer came. A late answer still counts until something is sent. An output of more than 4,000 characters is not cut silently: the card offers to send the first part. If the assistant did not read a result, **Send result again** sends the stored one; the shortcut does not run a second time.
+
+Another app that registers the same `trustypair` scheme could catch the answer; a scheme of our own cannot prevent that. The random code in the way back keeps a forged answer out.
+
+The settings show the time, name and result of the last 20 runs, never a text or an output, and can delete them. The list, the runs and an open run are in one protected file that is in no backup. If iOS ends the app during a run, the result still comes back, but an output that was not sent by then is lost, and the card says so.
+
+Unsent text in the message box stays in memory (`DraftBox`). Only while a shortcut runs, the text of that conversation also waits on the device, encrypted and in no backup; it is back in the message box on return, also after iOS ended the app, and the copy is deleted. If you send or change the text during the run, the copy is deleted at once. If the copy cannot be read for the moment, it stays and the app tries again. Attached files are not kept. If the text cannot be saved, the card says so before Shortcuts opens, and you decide whether to run anyway.
 
 ### Voice in the chat composer
 
@@ -38,6 +50,8 @@ From the project directory, run the following after building the enrolled Mac ap
 The installer registers the mobile gateway as a per-user LaunchAgent. Tailscale Funnel on port 8443 forwards to the mobile gateway on loopback port 47620. The regular TA chat backend stays on its existing route. To disable public mobile access, run `tailscale funnel --https=8443 off` on the Mac. The enrollment database lives under `~/Library/Application Support/Trusty Mobile Gateway`.
 
 The gateway adds the owner token from `owner-token` in that folder to each signed phone write it forwards to the chat service. Without a usable token file (owned by you, mode 0600, not a symlink) it answers 503 and forwards nothing.
+
+Before it sends the token, the gateway asks macOS which process holds the other end of that connection. It must be a process of your account that runs `trusty-assistants/prototype/chat/server.py` by its absolute path. Otherwise the answer is 503, the access log says `owner_upstream`, and stderr names the reason. The Mac app makes the same check and forwards the request without the token. This stops another account that takes the port. It does not stop a program that runs as you.
 
 A paired device can read three settings in its signed session. It cannot change them; changes are made on the Mac.
 
