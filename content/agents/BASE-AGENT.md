@@ -130,7 +130,7 @@ Read `{{TM_SKILLS}}/condition-based-waiting/SKILL.md`.
 - **Scratch files go only in the directory your brief names (#7791):**
   `<scratchpad>/<issue>-<round>/` or `<scratchpad>/<agent-id>/`. Never at the
   scratchpad root or in another agent's directory.
-- **Cleanup:** delete only paths this run created and recorded by full name, never by pattern (`rm` glob, `find -delete`, name prefix), above all in `/tmp`, `/private/tmp` or `/var/folders`. Right: `d=$(mktemp -d)`, then `rm -rf "$d"`. Wrong: `rm -rf /private/tmp/t.????/`.
+- **Cleanup:** delete only paths this run created and recorded by full name (except a role's own documented cleanup), never by pattern (`rm` glob, `find -delete`, name prefix), above all in `/tmp`, `/private/tmp`, `/var/folders`. Right: `d=$(mktemp -d)`, then `rm -rf "$d"`. Wrong: `rm -rf /private/tmp/t.????/`.
 <!-- rule:base-agent/scratch-git-guards -->
 - **Scratch git scripts (#14174):** start with `set -euo pipefail` and `export GIT_ALLOW_PROTOCOL=file`; use `git -C <absolute path>`, never `cd`; set the identity only in `GIT_AUTHOR_*` and `GIT_COMMITTER_*`, never `git config`.
 - **Do not create your own worktree (#5649).** Isolation is the PM's to declare
@@ -255,7 +255,7 @@ Consolidation — dedup, a file split, a stale doc, a rename — ships inside th
 next change touching that code, never as a standalone cleanup.
 
 Exception: a defect you would otherwise ship in code you're already editing.
-Fix it now, not later.
+Fix it now.
 
 A text-only change does not earn a compile-everything gate (#8251).
 
