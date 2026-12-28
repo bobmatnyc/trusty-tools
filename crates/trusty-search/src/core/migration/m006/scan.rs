@@ -23,10 +23,12 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
+use std::time::Instant;
 
 use anyhow::{Context, Result};
 
 use super::plan::{rows_digest, M006Plan, PlanFile};
+use super::timing::PlanTimes;
 use super::{M006Report, BATCH_SIZE};
 use crate::core::chunk_id::{self, ChunkIdShape};
 use crate::core::chunker::RawChunk;
@@ -173,7 +175,8 @@ pub(super) async fn resolve_pipelines(index: &IndexHandle, switch: bool) -> Resu
 /// cannot be chunked is kept. Every candidate that keeps a row it may not need
 /// is listed and its hash forgotten before this returns, so before the plan is
 /// stored: a stop in between re-plans and states the list anew. A failed store
-/// read or write is an `Err`. Polls the #3049 cancel flag at each batch.
+/// read or write is an `Err`. Polls the #3049 cancel flag at each batch. Logs
+/// the [`PlanTimes`] line of the batch loop when the loop ends.
 /// Test: `m006_drops_the_stale_parent_and_keeps_the_windows`,
 /// `m006_drops_an_old_line_span_after_a_shift`,
 /// `m006_drops_a_stale_row_when_another_current_chunk_is_unstored`,
@@ -200,22 +203,31 @@ pub(super) async fn build_plan(
     };
     let mut plan = M006Plan::default();
     let mut unproven: Vec<String> = Vec::new();
+    // #12402: where the planning loop's time goes.
+    let mut times = PlanTimes::default();
     if candidates.is_empty() {
+        tracing::info!(
+            "{}",
+            times.line(&index.id.to_string(), 0, Default::default())
+        );
         return Ok((plan, report));
     }
     let pipelines = resolve_pipelines(index, switch).await?;
     let cancel = crate::service::reindex::index_cancel_flag(&index.id);
     let roots = index.indexer.read().await.chunk_roots();
     let candidates: Vec<(String, Vec<String>)> = candidates.into_iter().collect();
+    let started = Instant::now();
     for (n, batch) in candidates.chunks(BATCH_SIZE).enumerate() {
         if cancel.load(std::sync::atomic::Ordering::Acquire) {
             return Err(super::cancelled(index, "plan"));
         }
+        let step = Instant::now();
         let reads = futures::future::join_all(batch.iter().map(|(file, _)| {
             let abs = roots.resolve_absolute(file);
             async move { super::read_source(index, &abs).await }
         }))
         .await;
+        times.read += step.elapsed();
         let indexer = index.indexer.read().await;
         let mut texts: Vec<(String, String)> = Vec::with_capacity(batch.len());
         // Each readable file's content hash, and whether it is the recorded one.
@@ -228,17 +240,24 @@ pub(super) async fn build_plan(
                 unproven.push(file.clone());
                 continue;
             };
+            let step = Instant::now();
             let hash = hash_content(&text);
-            let by_hash = indexer.recorded_hash(file).await?.as_ref() == Some(&hash);
+            times.hash += step.elapsed();
+            let step = Instant::now();
+            let recorded = indexer.recorded_hash(file).await?;
+            times.stored_hash += step.elapsed();
+            let by_hash = recorded.as_ref() == Some(&hash);
             if !by_hash {
                 wanted.extend(stored.iter().cloned());
             }
             hashes.insert(file, (hash, by_hash));
             texts.push((file.clone(), text));
         }
-        let outputs = current_outputs(&indexer, texts, pipelines).await?;
+        let outputs = current_outputs(&indexer, texts, pipelines, &mut times).await?;
         drop(indexer);
+        let step = Instant::now();
         let rows = stored_texts(corpus, wanted).await?;
+        times.stored_rows += step.elapsed();
         for (file, stored) in batch {
             let Some((hash, by_hash)) = hashes.remove(file) else {
                 continue;
@@ -269,6 +288,10 @@ pub(super) async fn build_plan(
             tracing::info!(index_id = %index.id, files_done = (n + 1) * BATCH_SIZE, files = candidates.len(), planned = plan.stale_count(), "M006: planning");
         }
     }
+    tracing::info!(
+        "{}",
+        times.line(&index.id.to_string(), candidates.len(), started.elapsed())
+    );
     index
         .indexer
         .read()
@@ -292,16 +315,19 @@ pub(super) async fn build_plan(
 /// for `windowed`, `split_for_embed` over the same chunks. Every input file
 /// gets an entry, so a file that parses to nothing has empty sets, except one
 /// the chunker fails on, which has none. A split that reports no window after
-/// [`resolve_pipelines`] found one is an `Err`.
+/// [`resolve_pipelines`] found one is an `Err`. Adds the parse and split time
+/// to `times`.
 async fn current_outputs(
     indexer: &CodeIndexer,
     files: Vec<(String, String)>,
     pipelines: Pipelines,
+    times: &mut PlanTimes,
 ) -> Result<HashMap<String, Vec<FreshChunks>>> {
     let mut out: HashMap<String, Vec<FreshChunks>> = files
         .iter()
         .map(|(path, _)| (path.clone(), Vec::new()))
         .collect();
+    let step = Instant::now();
     let chunks = match parse(indexer, files.clone()).await {
         Ok(chunks) => chunks,
         // One failing file fails its whole batch: find it, keep the rest.
@@ -320,13 +346,16 @@ async fn current_outputs(
             chunks
         }
     };
+    times.parse += step.elapsed();
     if pipelines.unsplit {
         push_chunks(&mut out, &chunks);
     }
     if pipelines.windowed {
         // An empty input never splits and reports no headers either.
         let any = !chunks.is_empty();
+        let step = Instant::now();
         let (split, headers) = indexer.split_for_embed(chunks).await?;
+        times.split += step.elapsed();
         if any && headers.is_none() {
             anyhow::bail!("M006: the embedder window became unknown during the pass");
         }

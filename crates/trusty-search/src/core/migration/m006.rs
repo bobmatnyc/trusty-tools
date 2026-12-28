@@ -60,6 +60,7 @@ use super::Migration;
 pub(crate) mod plan;
 mod prune;
 mod scan;
+mod timing;
 
 #[cfg(test)]
 mod tests;

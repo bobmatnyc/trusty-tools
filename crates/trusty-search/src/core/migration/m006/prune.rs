@@ -17,10 +17,12 @@
 //! `an_unreadable_file_is_kept_and_counted`.
 
 use std::path::Path;
+use std::time::Instant;
 
 use anyhow::{Context, Result};
 
 use super::plan::M006Plan;
+use super::timing::DeleteTimes;
 use super::{M006Report, BATCH_SIZE};
 use crate::core::indexer::CodeIndexer;
 use crate::core::registry::IndexHandle;
@@ -44,7 +46,8 @@ pub(super) static TEST_FAIL_M006_SAVE: std::sync::Mutex<Vec<String>> =
 /// write lock (#8959) across the re-read and the delete, so an `index_file`
 /// of that file cannot interleave. One indexer read guard spans the deletes,
 /// never nested: a queued writer on tokio's fair lock would block a second
-/// read. Polls the #3049 cancel flag per batch.
+/// read. Polls the #3049 cancel flag per batch. Logs the [`DeleteTimes`] line
+/// when it ends without an `Err`.
 /// Test: `a_file_edited_since_the_plan_loses_its_duplicate_at_the_next_reindex`,
 /// `a_file_edited_after_the_proof_by_content_is_kept`,
 /// `an_unreadable_file_is_kept_and_counted`.
@@ -53,6 +56,9 @@ pub(super) async fn apply_plan(
     plan: &M006Plan,
     report: &mut M006Report,
 ) -> Result<()> {
+    // #12402: where the delete phase's time goes.
+    let started = Instant::now();
+    let mut times = DeleteTimes::default();
     let cancel = crate::service::reindex::index_cancel_flag(&index.id);
     // Resolved before the guard below: the resolver reads the indexer too.
     let hnsw_path = super::super::m005::resolve_hnsw_path(index)
@@ -75,6 +81,7 @@ pub(super) async fn apply_plan(
                     .context("M006: could not mark the symbol graph stale")?,
             )
         };
+        let rows_started = Instant::now();
         for (n, batch) in plan.files.chunks(BATCH_SIZE).enumerate() {
             if cancel.load(std::sync::atomic::Ordering::Acquire) {
                 return Err(super::cancelled(index, "delete"));
@@ -123,8 +130,11 @@ pub(super) async fn apply_plan(
                 "M006: deleting superseded rows"
             );
         }
+        times.rows = rows_started.elapsed();
     }
-    finish_stores(&indexer, &hnsw_path, report).await
+    finish_stores(&indexer, &hnsw_path, report, &mut times).await?;
+    tracing::info!("{}", times.line(&index.id.to_string(), started.elapsed()));
+    Ok(())
 }
 
 /// Persist the vector removals and rebuild the symbol graph (#12402).
@@ -142,7 +152,13 @@ pub(super) async fn apply_plan(
 /// Test: `a_failed_snapshot_save_is_saved_by_the_retry_before_schema_6`,
 /// `m006_drops_vectors_without_a_whole_graph_rebuild`,
 /// `m006_on_a_view_mode_store_keeps_its_removals_across_a_reopen`.
-async fn finish_stores(indexer: &CodeIndexer, hnsw_path: &Path, report: &M006Report) -> Result<()> {
+async fn finish_stores(
+    indexer: &CodeIndexer,
+    hnsw_path: &Path,
+    report: &M006Report,
+    times: &mut DeleteTimes,
+) -> Result<()> {
+    let save_started = Instant::now();
     // #12402: save whenever the pass had a plan; `vectors_dropped` counts
     // only this run, and a retry after a failed save drops nothing.
     // #12402: no `compact_vector_store` here. It re-links the whole vector
@@ -160,8 +176,11 @@ async fn finish_stores(indexer: &CodeIndexer, hnsw_path: &Path, report: &M006Rep
             .await
             .context("M006: could not save the HNSW snapshot after the vector drop")?;
     }
+    times.save = save_started.elapsed();
+    let graph_started = Instant::now();
     if !indexer.skip_kg {
         let _ = indexer.rebuild_symbol_graph_now().await;
     }
+    times.symbol_graph = graph_started.elapsed();
     Ok(())
 }
