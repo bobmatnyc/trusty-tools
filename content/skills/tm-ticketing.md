@@ -244,7 +244,8 @@ claim has ended.
 claim step on an issue without one: it checks, posts this line, reads again and
 only then sets the state. It changes nothing when the answer is owned or unclear.
 If the second read or the state change fails, it withdraws the claim it posted, exits
-1 and says what is on the issue. If only a later step fails, the state and the claim
+1 and says what is on the issue. It posts no withdrawal when another claim of the
+session is on the issue, because a withdrawal ends that one too. If only a later step fails, the state and the claim
 stay. A note with a line that reads as an ownership line or a confirmation is
 refused. A `tm` without `tm issue owner` does none of this; do the step by hand.
 

@@ -42,7 +42,10 @@ fn claim_is_withdrawn_when_the_second_read_fails_8250() {
         world.late.set(true);
         world.overrides = vec![(read, output(false, ""))];
         let error = world.transition(START).expect_err("not confirmed");
-        assert!(error.to_string().contains("claim is withdrawn"), "{error}");
+        // Unreadable comments cannot confirm the withdrawal (#8250 W1).
+        let confirmed = error.to_string().contains("claim is withdrawn");
+        assert_eq!(confirmed, read != "/comments", "{error}");
+        assert_ne!(confirmed, error.to_string().contains("may still be there"));
         let writes = world.writes.borrow();
         assert_eq!(writes.len(), 2, "no state change: {writes:?}");
         assert!(writes[1].starts_with(WITHDRAWN), "{writes:?}");
@@ -108,6 +111,46 @@ fn claim_withdrawal_that_fails_prints_the_line_8250() {
     // One that arrived in spite of its error is a withdrawal.
     let (error, _) = broken(&["label", "Withdrawn-late"]);
     assert!(error.contains("claim is withdrawn"), "{error}");
+}
+
+/// REGRESSION (#8250 W1): the equal withdrawal line of an earlier run the same
+/// day made a failed withdrawal read as "withdrawn".
+#[test]
+fn claim_an_older_equal_withdrawal_does_not_count_8250() {
+    let earlier_run = || {
+        let mut world = World::new();
+        world.broken = vec!["label"];
+        world.transition(START).expect_err("claimed and withdrawn");
+        assert_eq!(world.writes.borrow().len(), 2);
+        world
+    };
+    let mut world = earlier_run();
+    world.broken = vec!["label", "Withdrawn"];
+    let error = world.transition(START).expect_err("refused").to_string();
+    assert!(!error.contains("claim is withdrawn"), "{error}");
+    assert!(error.contains("claim is still there"), "{error}");
+    assert!(error.lines().any(|l| l.starts_with(WITHDRAWN)), "{error}");
+    // The equal claim line does not stand for a claim that never arrived.
+    let mut world = earlier_run();
+    world.broken = vec!["Claimed"];
+    let error = world.transition(START).expect_err("refused").to_string();
+    assert!(error.contains("nothing was changed"), "{error}");
+    assert_eq!(world.writes.borrow().len(), 2, "nothing more is posted");
+}
+
+/// REGRESSION (#8250 W2): the withdrawal of one run ended the claim that
+/// another run of the session had posted before it.
+#[test]
+fn claim_keeps_an_earlier_claim_of_the_session_8250() {
+    for steps in [vec!["label"], vec!["label", "Claimed-late"]] {
+        let mut world = World::new();
+        world.race.replace(Some(("alice", MY_CLAIM)));
+        world.broken = steps;
+        let error = world.transition(START).expect_err("refused").to_string();
+        assert!(error.contains("posts no withdrawal"), "{error}");
+        assert_eq!(world.writes.borrow().len(), 1, "only the claim is posted");
+        assert_eq!(world.answer(), Answer::Mine, "the earlier claim stays");
+    }
 }
 
 #[test]

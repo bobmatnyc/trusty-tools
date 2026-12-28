@@ -15,13 +15,19 @@ use crate::commands::issue::ops;
 use crate::commands::issue::state::{CurrentState, StateMachine};
 use crate::commands::ticket::system::TicketSystem;
 
+use super::ledger::{self, Ledger};
 use super::lines::{CONFIRMED, Line, Scan, Who, resembles, scan};
-use super::{Answer, Ctx, check, clean, is_in_progress, reads};
+use super::reads::{self, Comment};
+use super::{Answer, Ctx, check, clean, is_in_progress};
 
 /// A claim that this run posted.
 struct Posted {
     /// `session <name> (id <id>)`.
     session: String,
+    /// The short id.
+    id: String,
+    /// The claim line.
+    line: String,
     /// The line that ends it.
     withdrawal: String,
 }
@@ -132,18 +138,103 @@ fn end_state<S: TicketSystem>(
     }
 }
 
+/// Every comment of the issue, read now.
+fn comments(ctx: &Ctx, issue: u64) -> Result<Vec<Comment>, String> {
+    let path = format!("repos/{{owner}}/{{repo}}/issues/{issue}/comments?per_page=100");
+    let text = reads::read(ctx, "gh", &["api", "--paginate", &path], "the comments")?;
+    let pages = serde_json::Deserializer::from_str(&text)
+        .into_iter::<Vec<serde_json::Value>>()
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|_| "the comments could not be parsed".to_string())?;
+    pages
+        .iter()
+        .flatten()
+        .map(|c| {
+            Some(Comment {
+                login: c["user"]["login"].as_str().map(str::to_string),
+                body: c["body"].as_str()?.to_string(),
+                url: None,
+            })
+        })
+        .collect::<Option<Vec<_>>>()
+        .ok_or_else(|| "the comments could not be parsed".to_string())
+}
+
+/// Index of the newest comment that is this run's claim line.
+fn newest(all: &[Comment], claim: &Posted) -> Option<usize> {
+    all.iter().rposition(|c| c.body.trim() == claim.line)
+}
+
+/// [`newest`], unless a later withdrawal or handoff of this session ended it.
+///
+/// Why: an equal claim and withdrawal of an earlier run the same day must not
+/// stand for the lines of this run (#8250 W1).
+fn standing(all: &[Comment], claim: &Posted) -> Option<usize> {
+    let at = newest(all, claim)?;
+    let ends = |c: &Comment| match scan(&c.body) {
+        Scan::Fixed(Line::Withdrawn(who) | Line::HandedOff { from: who, .. }) => {
+            who.id.as_deref() == Some(claim.id.as_str())
+        }
+        _ => false,
+    };
+    (!all[at + 1..].iter().any(ends)).then_some(at)
+}
+
+/// Whether `ledger` names this session as the holder.
+fn holds(ledger: &Ledger, claim: &Posted) -> bool {
+    let id = ledger.holder.as_ref().and_then(|h| h.id.as_deref());
+    ledger.doubt.is_none() && id == Some(claim.id.as_str())
+}
+
 /// Post the withdrawal of this run's claim, and say how that ended.
 ///
-/// Test: `claim_withdrawal_that_fails_prints_the_line_8250`.
+/// Why: a withdrawal ends the claim of the whole session, not of one run, and
+/// a post that reports success or an error proves neither (#8250 W1, W2).
+/// What: posts nothing when the session also holds the issue without this run's
+/// claim. Otherwise it posts, and says "withdrawn" only when a fresh read shows
+/// that this run's claim is ended and the session does not hold the issue.
+/// Test: `claim_an_older_equal_withdrawal_does_not_count_8250`,
+/// `claim_keeps_an_earlier_claim_of_the_session_8250`,
+/// `claim_withdrawal_that_fails_prints_the_line_8250`.
 fn withdraw<S: TicketSystem>(sys: &S, ctx: &Ctx, issue: u64, claim: &Posted) -> String {
-    let line = &claim.withdrawal;
-    match sys.comment(issue, line) {
-        Err(e) if !matches!(reads::has_comment(ctx, issue, line), Ok(true)) => format!(
-            "the withdrawal failed ({e:#}), so this run's claim is still there. Post this line \
-             as a new comment on #{issue}:\n{line}"
-        ),
-        _ => "this run's claim is withdrawn".to_string(),
+    let mut seen = None;
+    if let Ok(all) = comments(ctx, issue) {
+        seen = standing(&all, claim);
+        if holds(&ledger::read(&all[..seen.unwrap_or(all.len())]), claim) {
+            return "this run posts no withdrawal, because another claim of this session is on \
+                    the issue; that claim stays"
+                .to_string();
+        }
     }
+    let line = &claim.withdrawal;
+    let posted = sys.comment(issue, line);
+    let after = comments(ctx, issue);
+    let ended = after.as_ref().is_ok_and(|all| {
+        let now = ledger::read(all);
+        let at = newest(all, claim);
+        now.doubt.is_none()
+            && !holds(&now, claim)
+            && at.is_some()
+            && at >= seen
+            && standing(all, claim).is_none()
+    });
+    if ended && (posted.is_ok() || seen.is_some()) {
+        return "this run's claim is withdrawn".to_string();
+    }
+    let there = after.is_ok_and(|all| standing(&all, claim).is_some());
+    let state = match posted {
+        Err(e) if there => {
+            format!("the withdrawal failed ({e:#}), so this run's claim is still there")
+        }
+        Err(e) => format!("the withdrawal failed ({e:#}), so this run's claim may still be there"),
+        Ok(()) => "the withdrawal is posted, but a read after it does not confirm it, so this \
+                   run's claim may still be there"
+            .to_string(),
+    };
+    format!(
+        "{state}. If no such line follows the claim, post this line as a new comment on \
+         #{issue}:\n{line}"
+    )
 }
 
 /// Hold `issue` before its state changes, or refuse.
@@ -197,12 +288,15 @@ fn before_start<S: TicketSystem>(
     );
     let claim = Posted {
         session: format!("session {name} (id {id})"),
+        id: id.clone(),
+        line: line.clone(),
         withdrawal: format!("Withdrawn by session {name} (id {id}), {}.", today()),
     };
     if let Err(e) = sys.comment(issue, &line) {
         match reads::has_comment(ctx, issue, &line) {
-            Ok(true) => {}
-            Ok(false) => anyhow::bail!(
+            // An equal line that is already ended is from an earlier run.
+            Ok(true) if !comments(ctx, issue).is_ok_and(|c| standing(&c, &claim).is_none()) => {}
+            Ok(_) => anyhow::bail!(
                 "nothing was changed: the claim could not be posted and is not on #{issue}: {e:#}"
             ),
             Err(why) => anyhow::bail!(
