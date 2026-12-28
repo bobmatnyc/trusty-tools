@@ -310,11 +310,14 @@ impl Scan<'_> {
     /// A branch with commits its merged PR lacks is live work again.
     /// Test: `owner_a_merged_branch_with_newer_commits_counts_8250`.
     fn is_merged(&mut self, name: &str, tip: &str) -> Result<bool, String> {
-        if !self.merged.contains_key(name) {
-            let heads = merged_heads(self.ctx, self.repo, name)?;
-            self.merged.insert(name.to_string(), heads);
-        }
-        let heads = &self.merged[name];
+        let heads = match self.merged.get(name) {
+            Some(heads) => heads.clone(),
+            None => {
+                let heads = merged_heads(self.ctx, self.repo, name)?;
+                self.merged.insert(name.to_string(), heads.clone());
+                heads
+            }
+        };
         if heads.iter().any(|h| h == tip) {
             return Ok(true);
         }
