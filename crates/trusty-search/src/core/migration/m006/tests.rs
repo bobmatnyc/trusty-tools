@@ -757,6 +757,114 @@ async fn a_failed_snapshot_save_is_saved_by_the_retry_before_schema_6() {
     }
 }
 
+/// The stored text of `id`, read before the pass deletes its row.
+fn text_of(fx: &Fx, id: &str) -> String {
+    fx.corpus
+        .load_all_chunks()
+        .expect("load")
+        .into_iter()
+        .find(|c| c.id == id)
+        .expect("stored row")
+        .content
+}
+
+/// The snapshot on disk, opened as the next daemon start opens it, holds
+/// exactly `windows`: `parent` is neither mapped nor a search answer, even to
+/// a query with the vector `parent_text` was seeded with.
+async fn assert_reopen_lost_only(
+    fx: &Fx,
+    parent: &str,
+    parent_text: &str,
+    windows: &HashSet<String>,
+) {
+    let path = crate::core::migration::m005::resolve_hnsw_path(&fx.handle)
+        .await
+        .expect("snapshot path");
+    let reopened = UsearchStore::load_from(&path)
+        .await
+        .expect("load snapshot")
+        .expect("a snapshot is on disk");
+    assert!(!reopened.contains(parent).await, "{parent} came back");
+    assert_eq!(reopened.len().await.expect("len"), windows.len());
+    for w in windows {
+        assert!(reopened.contains(w).await, "the snapshot lost window {w}");
+    }
+    let hits = reopened
+        .search(&seed_vector(parent_text), windows.len() + 1)
+        .await
+        .expect("search");
+    let found: HashSet<String> = hits.into_iter().map(|h| h.chunk_id).collect();
+    assert!(!found.is_empty(), "the reopened store answers nothing");
+    assert!(found.is_subset(windows), "a removed vector still answers");
+}
+
+/// M006 drops its vectors without a whole-graph rebuild: the churn the drop
+/// adds is still counted afterwards, and only a rebuild clears it. The drop
+/// still reaches the snapshot on disk.
+#[tokio::test]
+#[serial_test::parallel]
+async fn m006_drops_vectors_without_a_whole_graph_rebuild() {
+    let (fx, parent, windows) = parent_beside_windows("no-rebuild").await;
+    let text = text_of(&fx, &parent);
+    let churn = fx.store.churn_since_compact();
+
+    let report = M006DropSupersededChunks
+        .run_with_switch(&fx.handle, true)
+        .await
+        .expect("M006");
+
+    assert_eq!(report.vectors_dropped, 1);
+    assert!(!fx.store.contains(&parent).await);
+    assert_reopen_lost_only(&fx, &parent, &text, &windows).await;
+    assert_eq!(
+        fx.store.churn_since_compact(),
+        churn + 1,
+        "M006 rebuilt the whole vector graph"
+    );
+}
+
+/// The store a daemon start loads is an mmap view, whose snapshot save is a
+/// no-op: the removals persist through the tombstone file alone. They survive
+/// a reopen, and the pass neither rebuilds nor copies the graph to the heap.
+#[tokio::test]
+#[serial_test::parallel]
+async fn m006_on_a_view_mode_store_keeps_its_removals_across_a_reopen() {
+    let (mut fx, parent, windows) = parent_beside_windows("view").await;
+    let text = text_of(&fx, &parent);
+    let path = crate::core::migration::m005::resolve_hnsw_path(&fx.handle)
+        .await
+        .expect("snapshot path");
+    fx.store.save(&path).await.expect("save the seeded store");
+    let view = UsearchStore::load_from(&path)
+        .await
+        .expect("load snapshot")
+        .expect("the seeded store was saved");
+    fx.store = Arc::new(view);
+    fx.handle
+        .indexer
+        .write()
+        .await
+        .set_store(Arc::clone(&fx.store) as Arc<dyn VectorStore>);
+    assert!(fx.store.in_view_mode(), "precondition: a view-mode store");
+    assert!(fx.store.contains(&parent).await, "precondition: held");
+
+    run_migrations(&fx.handle, &MigrationRegistry::new())
+        .await
+        .expect("chain");
+
+    assert_eq!(
+        fx.handle.read_schema_version().await.expect("version"),
+        CURRENT_SCHEMA_VERSION
+    );
+    assert!(!fx.store.contains(&parent).await);
+    assert_reopen_lost_only(&fx, &parent, &text, &windows).await;
+    assert!(
+        fx.store.in_view_mode(),
+        "M006 replaced the view with a rebuilt graph"
+    );
+    assert_eq!(fx.store.promotions(), 0, "the graph was copied to the heap");
+}
+
 /// AC4: a pass stopped after the first file's redb delete resumes and
 /// finishes both files.
 #[tokio::test]
