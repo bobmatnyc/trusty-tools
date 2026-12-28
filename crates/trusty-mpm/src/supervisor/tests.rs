@@ -50,6 +50,8 @@ struct FakeTmux {
     /// #8393: pane text `capture` returns instead of the default, so a test
     /// can change the pane between sweeps and defeat the verdict cache.
     pane: Mutex<Option<String>>,
+    /// #14600: while true, every capture fails.
+    capture_fails: Mutex<bool>,
 }
 
 impl FakeTmux {
@@ -59,7 +61,13 @@ impl FakeTmux {
             create_calls: Mutex::new(0),
             kill_calls: Mutex::new(0),
             pane: Mutex::new(None),
+            capture_fails: Mutex::new(false),
         })
+    }
+
+    /// #14600: make every later `capture` fail, or work again.
+    fn fail_capture(&self, fails: bool) {
+        *self.capture_fails.lock().expect("lock") = fails;
     }
 
     /// #8393: make the next `capture` return `text`.
@@ -89,6 +97,9 @@ impl ManagedTmuxDriver for FakeTmux {
     }
 
     fn capture(&self, _name: &str, _lines: usize) -> Result<String, ManagedError> {
+        if *self.capture_fails.lock().expect("lock") {
+            return Err(ManagedError::TmuxUnavailable("capture refused".into()));
+        }
         if let Some(text) = self.pane.lock().expect("lock").clone() {
             return Ok(text);
         }
@@ -2283,3 +2294,7 @@ async fn a_sweep_never_reruns_a_finished_tcode_run() {
     assert_eq!(after.state, ManagedSessionState::Stopped);
     assert_eq!(after.stop_cause, Some(StopCause::Completed));
 }
+
+// #14600: the rule-based sweep: no model, the flag table, the stored question.
+#[path = "rule_sweep_tests.rs"]
+mod rule_sweep_tests;
