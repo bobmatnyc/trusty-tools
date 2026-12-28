@@ -5,7 +5,7 @@
 //   data), so this file buffers it and hands it over under the 1 MiB frame.
 // What: `capture` checks the lease's document, takes the tab's debugger turn (TrustyEmulation.claim, which refuses
 //   DebuggerBusy rather than hang), enables Network on the tab and, through Target.setAutoAttach {flatten:true}, on
-//   every child iframe and worker session, optionally reloads, and records until `until` (idle, the top load, or
+//   every child iframe and worker session, optionally reloads (#14546: never a form result), and records until `until` (idle, the top load, or
 //   the window). Every entry is redacted here first, by the rules src/pages_netcap_names.rs and
 //   src/pages_netcap_scan.rs mirror: denied headers masked; URLs keep IDs, dates and slugs and lose secret-named
 //   query and path-parameter values, JWTs and opaque tokens; only JSON bodies are kept (others are "not_json"),
@@ -34,6 +34,16 @@ globalThis.TrustyNetCapture = (() => {
   const PART = 150000, MAX_PART = 12 * 1024 * 1024;
   // `until:"idle"` ends after this long with no request in flight; body reads get at most BODY_WAIT after the end.
   const IDLE_MS = 1000, BODY_WAIT = 3000, STEP = 100;
+  // #14546: how long Chrome may take to arm the check of a reload, and then to show the reload's request.
+  const GATE_WAIT = 5000;
+  // The `next` of each ReloadRefused `cause`. Each refusal keeps the page, except that `unconfirmed` cannot tell.
+  const RELOAD_NEXT = {
+    form_result:"This page is the result of a submitted form, and a reload would send the form again. Nothing was sent. " +
+      "Capture with reload=false, or open the page's address with page_navigate and capture that page",
+    unsaved_input:"The page asks before it is left, often because of unsaved input. Its dialog was closed and the page " +
+      "kept. Ask the user first, or capture with reload=false",
+    unconfirmed:"Chrome did not show in time whether the reload would send a form again, so it was stopped. Read the page " +
+      "with page_read, then capture with reload=false or open its address with page_navigate"};
   // A finished capture the broker never fetched is dropped after KEEP_MS.
   const KEEP_MS = 120000;
   const UNTIL = ["idle", "navigation", "window"];
@@ -324,6 +334,63 @@ globalThis.TrustyNetCapture = (() => {
         return chrome.debugger.sendCommand(sessionId ? {tabId, sessionId} : {tabId}, method, params);
       } catch (error) { return Promise.reject(error); }
     };
+    // Why: the debugger's Page.reload sends a form again without asking (#14546; DOC-97 4.3), and only the reload's
+    //   own request shows whether it would.
+    // What: `arm` makes Chrome hold document requests, and bypasses the service worker, which would otherwise send
+    //   the request out of sight. `gated` judges the first request of the top frame after the reload: a GET goes
+    //   on; anything else, or a capture stopped by then, is aborted, which keeps the page. A beforeunload dialog is
+    //   dismissed. `judged` waits for that and throws ReloadRefused; without an answer it stops the load. `ungate`
+    //   ends the holding, which lets a held request go, so it runs only after a judgement or a stopped load.
+    // Test: tests/js/netcapture.test.mjs `a reload of a form result is refused and sends nothing`,
+    //   `a reload whose request cannot be checked is refused as unconfirmed`,
+    //   `a capture stopped while its reload is on the way sends no request`; real Chromium in
+    //   tests/extension/test_capture_reload.mjs.
+    const gate = {on:false, sent:false, frame:null, verdict:null, answer:null, error:null};
+    const unsafe = cause => refuse("ReloadRefused", {tab:tabId, cause, next:RELOAD_NEXT[cause]});
+    async function arm() {
+      gate.on = true;
+      const armed = (async () => {
+        gate.frame = (await cdp("Page.getFrameTree"))?.frameTree?.frame?.id;
+        await cdp("Network.setBypassServiceWorker", {bypass:true});
+        await cdp("Fetch.enable", {patterns:[{urlPattern:"*", resourceType:"Document", requestStage:"Request"}]});
+        return typeof gate.frame === "string";
+      })().catch(() => false);
+      if (await within(armed, GATE_WAIT) !== true) throw unsafe("unconfirmed");
+    }
+    function gated(sid, method, p) {
+      if (method === "Page.javascriptDialogOpening" && p.type === "beforeunload" && gate.sent && !gate.verdict) {
+        gate.verdict = "unsaved_input";
+        gate.answer = cdp("Page.handleJavaScriptDialog", {accept:false}, sid).catch(() => {});
+      } else if (method === "Fetch.requestPaused") {
+        const own = gate.sent && p.frameId === gate.frame;
+        if (own) gate.verdict ??= p.request?.method === "GET" && !run.stopped ? "get" : "form_result";
+        const {requestId} = p;
+        gate.answer = (own && gate.verdict !== "get" ? cdp("Fetch.failRequest", {requestId, errorReason:"Aborted"}, sid)
+          : cdp("Fetch.continueRequest", {requestId}, sid)).catch(() => {});
+      }
+    }
+    async function ungate() {
+      gate.on = false;
+      await within(cdp("Fetch.disable").catch(() => {}), 1000);
+      // Active header rules (#14102) keep their own bypass.
+      if (!deps.headers(tabId)) await within(cdp("Network.setBypassServiceWorker", {bypass:false}).catch(() => {}), 1000);
+    }
+    async function judged() {
+      const end = Date.now() + GATE_WAIT;
+      while (!gate.verdict && !gate.error && !state.detached && !run.lost && Date.now() < end) {
+        await new Promise(done => setTimeout(done, STEP));
+      }
+      if (state.detached || run.lost) return;
+      if (gate.error && !gate.verdict) throw gate.error;
+      if (!gate.verdict) {
+        gate.verdict = "unconfirmed";
+        gate.answer = cdp("Page.stopLoading").catch(() => {});
+      }
+      await within(gate.answer, 1000);
+      if (run.stopped) return;
+      if (gate.verdict !== "get") throw unsafe(gate.verdict);
+      await ungate();
+    }
     const filtered = url => req.url_filter !== null && !url.split(/[?#]/)[0].includes(req.url_filter);
     const since = t => (state.base === null ? 0 : (t - state.base) * 1000);
     // #14034: a filtered or over-cap request is stored as null; only a recorded entry can be in flight.
@@ -364,7 +431,9 @@ globalThis.TrustyNetCapture = (() => {
       byKey.set(key, e);
     }
     function onEvent(source, method, p = {}) {
-      if (source.tabId !== tabId || run.stopped) return;
+      if (source.tabId !== tabId) return;
+      if (gate.on) gated(source.sessionId, method, p); // #14546: a stopped capture still aborts its reload.
+      if (run.stopped) return;
       const sid = source.sessionId ?? "";
       if (method === "Target.attachedToTarget") {
         const kind = TARGETS[p.targetInfo?.type];
@@ -420,7 +489,9 @@ globalThis.TrustyNetCapture = (() => {
       if (req.reload || req.until === "navigation") { at("page_enable"); await cdp("Page.enable", {}); state.page = true; }
       at("auto_attach");
       await cdp("Target.setAutoAttach", {autoAttach:true, waitForDebuggerOnStart:false, flatten:true});
-      if (req.reload) { at("reload"); state.loaded = false; await cdp("Page.reload", {ignoreCache:false}); }
+      if (req.reload) { at("arm"); await arm(); }
+      if (req.reload) { at("reload"); state.loaded = false; gate.sent = true; void cdp("Page.reload", {ignoreCache:false}).catch(e => { gate.error = e; }); }
+      if (gate.sent) await judged(); // #14546: not the command's reply, which a dialog can hold.
       at("record");
       for (;;) {
         const now = Date.now();
@@ -449,6 +520,7 @@ globalThis.TrustyNetCapture = (() => {
             await quiet(cdp("Network.disable", {}, sessionId));
             await quiet(cdp("Target.detachFromTarget", {sessionId}));
           }));
+          if (gate.on) await ungate(); // #14546
           await quiet(cdp("Target.setAutoAttach", {autoAttach:false, waitForDebuggerOnStart:false, flatten:true}));
           // #14102: active header rules keep Network on, and their service-worker bypass with it.
           if (!deps.headers(tabId)) await quiet(cdp("Network.disable", {}));
