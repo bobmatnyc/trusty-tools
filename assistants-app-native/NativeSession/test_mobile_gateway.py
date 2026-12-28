@@ -93,6 +93,10 @@ class GatewayHarness(unittest.TestCase):
         self.owner_file = Path(folder.name) / "owner-token"
         self.owner_file.write_text(OWNER_TOKEN + "\n")
         self.owner_file.chmod(0o600)
+        # #14093: this fake upstream runs in the test process; test_upstream_peer uses the real check.
+        peer = patch("upstream_peer.trusted", return_value=True)
+        peer.start()
+        self.addCleanup(peer.stop)
         self.backend = ThreadingHTTPServer(("127.0.0.1", 0), Upstream)
         self.backend.release = threading.Event()
         self.serve(self.backend)

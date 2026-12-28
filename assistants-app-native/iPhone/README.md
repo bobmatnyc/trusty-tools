@@ -51,6 +51,8 @@ The installer registers the mobile gateway as a per-user LaunchAgent. Tailscale 
 
 The gateway adds the owner token from `owner-token` in that folder to each signed phone write it forwards to the chat service. Without a usable token file (owned by you, mode 0600, not a symlink) it answers 503 and forwards nothing.
 
+Before it sends the token, the gateway asks macOS which process holds the other end of that connection. It must be a process of your account that runs `trusty-assistants/prototype/chat/server.py` by its absolute path. Otherwise the answer is 503, the access log says `owner_upstream`, and stderr names the reason. The Mac app makes the same check and forwards the request without the token. This stops another account that takes the port. It does not stop a program that runs as you.
+
 A paired device can read three settings in its signed session. It cannot change them; changes are made on the Mac.
 
 | Request | Fields in the answer |

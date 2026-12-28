@@ -21,6 +21,7 @@ sys.dont_write_bytecode = True
 # The app starts this script in isolated Python mode.
 sys.path.append(str(Path(__file__).resolve().parent))
 import marin_speech
+import upstream_peer
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes
@@ -284,6 +285,15 @@ class Gateway(BaseHTTPRequestHandler):
     def workspace_allowed(self):
         return not getattr(self.server, "phone_grant", None)
 
+    def verified(self, upstream):
+        """Connect ``upstream``; whether ta-chat holds the other end (#14093).
+
+        ``auto_open`` is off, so the request goes out on the checked connection or not at all.
+        """
+        upstream.connect()
+        upstream.auto_open = 0
+        return upstream_peer.trusted(upstream.sock)
+
     def forward(self):
         if self.command == "GET" and self.path == "/pairing" and getattr(self.server, "phone_grant", None):
             data = json.dumps(self.server.phone_grant).encode()
@@ -436,11 +446,14 @@ class Gateway(BaseHTTPRequestHandler):
                 if token is None:
                     self.log_fail = "owner_token"
                     return self.send_error(503, "Owner token unavailable")
+                if not self.verified(upstream):
+                    self.log_fail = "owner_upstream"
+                    return self.send_error(503, "Owner token unavailable")
                 headers[OWNER_TOKEN_HEADER] = token
             elif ((method == "POST" or stream) and not config and port == 47617
                     and getattr(self.server, "owner_admin", False) and loopback):
                 token = owner_token(getattr(self.server, "mac_owner_file", None))
-                if token is not None:
+                if token is not None and self.verified(upstream):
                     headers[OWNER_TOKEN_HEADER] = token
             upstream.request(method, path, body=body or None, headers=headers)
             reply = upstream.getresponse()
