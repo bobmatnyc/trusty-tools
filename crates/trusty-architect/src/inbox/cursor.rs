@@ -241,9 +241,11 @@ impl Inbox {
     }
 
     fn split_stranded(&self, todo: &[String], msgs: &[Message]) -> Vec<String> {
-        let replied = self.replied_ids();
+        // #14597: sets, not a search of the messages and the replies per id.
+        let mcp: HashSet<&String> = msgs.iter().filter(|m| m.is_mcp()).map(|m| &m.id).collect();
+        let replied: HashSet<String> = self.replied_ids().into_iter().collect();
         todo.iter()
-            .filter(|i| msgs.iter().any(|m| &m.id == *i && m.is_mcp()) && !replied.contains(i))
+            .filter(|i| mcp.contains(i) && !replied.contains(*i))
             .cloned()
             .collect()
     }
@@ -311,7 +313,10 @@ impl Inbox {
 
     /// Why: `ack_through(mid, outcome)`; a sweep up to one message never strands an outside agent.
     /// What: acks every unacked message up to `mid`; unreplied MCP ones go to `skipped` unless `no_reply_needed`.
-    /// Test: the `ack-through-*` golden cases.
+    /// Test: the `ack-through-*` golden cases,
+    /// `ack_through_time_grows_linearly_with_few_open`,
+    /// `ack_through_time_grows_linearly_with_most_open`,
+    /// `ack_through_keeps_ids_skips_errors_and_written_rows`.
     ///
     /// # Errors
     /// [`AckError`] for an unknown id; an I/O error while appending.
@@ -327,7 +332,8 @@ impl Inbox {
         let Some(end) = msgs.iter().position(|m| m.id == mid) else {
             return Ok(Err(AckError(format!("unknown message id: {mid}"))));
         };
-        let done = self.acked_ids();
+        // #14597: a set, not a search of the ack list per message.
+        let done: HashSet<String> = self.acked_ids().into_iter().collect();
         let mut todo: Vec<String> = msgs[..=end]
             .iter()
             .map(|m| m.id.clone())
