@@ -29,7 +29,7 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 
-from tc_run import cli, gate, nodes  # noqa: E402
+from tc_run import cli, gate, nodes, stops  # noqa: E402
 from tc_run.agent import Agent  # noqa: E402
 from tc_run.rundir import RunDir  # noqa: E402
 from tests import test_flow  # noqa: E402
@@ -58,8 +58,108 @@ SECRETS = {
     "secret-assignment, secret": '"client_' + 'secret": "hunter2"',
     "secret-assignment, password": "pass" + "word: hunter2",
 }
+HUNTER = "hunter2"
+LONG = "a1B2" * 12
+SECRETS |= {            # the gaps of the first list (review of #14197)
+    "secret-assignment, next line": "api_" + "key:\n  " + HUNTER,
+    "secret-assignment, no-break space": "pass" + "word:\u00a0" + HUNTER,
+    "secret-assignment, wide space": "pass" + "word\u3000=\u2003" + HUNTER,
+    "secret-assignment, many blanks": "api_" + "key" + " " * 40 + "=" + " " * 40 + HUNTER,
+    "secret-assignment, fullwidth colon": "pass" + "word\uff1a" + HUNTER,
+    "secret-assignment, fullwidth word": "\uff50\uff41ss" + "word: " + HUNTER,
+    "secret-assignment, tokens": "tok" + "ens: " + HUNTER,
+    "secret-assignment, secrets": "sec" + "rets = " + HUNTER,
+    "secret-assignment, pwd": "PW" + "D=" + HUNTER,
+    "secret-assignment, a variable pwd": "$pw" + "d = " + HUNTER,
+    "secret-assignment, passphrase": "pass" + "phrase: " + HUNTER,
+    "secret-assignment, credential": "cred" + "ential: " + HUNTER,
+    "secret-assignment, credentials": "cred" + "entials: " + HUNTER,
+    "authorization, bearer": "Author" + "ization: Bearer " + HUNTER,
+    "authorization, basic": "-H 'author" + "ization:  basic " + HUNTER + "'",
+    "url-signature, sig": "https://host.invalid/x?se=1&s" + "ig=" + HUNTER,
+    "url-signature, Signature": "https://host.invalid/x?Sig" + "nature=" + HUNTER,
+    "url-signature, vendor": "https://host.invalid/x?a=1&X-Amz-Sig" + "nature=" + HUNTER,
+    "secret-option, password": "tool --pass" + "word " + HUNTER,
+    "secret-option, long": "tool --api-" + "key '" + HUNTER + "'",
+    "secret-option, curl": "curl -u " + "someone:" + HUNTER + " https://host.invalid",
+    "secret-option, curl with more": "curl -sS" + "u 'someone:" + HUNTER + "'",
+    "secret-option, curl in backticks": "run `-" + "u someone:" + HUNTER + "`",
+    "secret-option, user": "curl --us" + "er=someone:" + HUNTER,
+    "secret-name-and-value, yaml": "- name: DB_PASS" + "WORD\n  value: " + HUNTER,
+    "secret-name-and-value, reversed": "- value: " + HUNTER + "\n  name: DB_PASS" + "WORD",
+    "secret-name-and-value, json": '{"name": "API_' + 'KEY", "value": "' + HUNTER + '"}',
+    "gitlab-token": "gl" + "pat-" + LONG[:20],
+    "package-token, npm": "npm" + "_" + LONG[:36],
+    "package-token, pypi": "pypi" + "-AgEIcHlwaS5vcmc" + LONG,
+    "package-token, hugging face": "h" + "f_" + LONG[:34],
+    "service-key, stripe": "sk" + "_live_" + LONG[:24],
+    "service-key, stripe restricted": "rk" + "_live_" + LONG[:24],
+    "service-key, sendgrid": "S" + "G." + LONG[:22] + "." + LONG[:43],
+    "service-key, telegram": "123456789" + ":AA" + LONG[:33],
+    "slack-token, app": "xa" + "pp-1-" + LONG,
+    "slack-webhook": "https://hooks.sl" + "ack.com/services/" + "T0/B0/" + LONG,
+    "google-key, access": "ya" + "29." + LONG,
+    "google-key, client secret": "GOC" + "SPX-" + LONG[:28],
+    "bedrock-key": "AB" + "SK" + LONG,
+    "private-key, age": "AGE-SEC" + "RET-KEY-1" + "Q7" * 29,
+    "json-web-token": "ey" + "JhbGciOiJIUzI1NiJ9" + ".ey" + "JzdWIiOiIxMjM0NTY3ODkwIn0." + LONG,
+    "url-sign-in, no colon": "https://" + LONG + "@" + "host.invalid/x",
+    "url-sign-in, long": "https://o:" + "a" * 600 + "@" + "host.invalid/x",
+    "url-sign-in, after git": "ssh://git@" + HUNTER + "@" + "host.invalid/x",
+    "url-sign-in, no scheme": "git@" + HUNTER + "@" + "host.invalid:x",
+}
 PATHS = {"users": "/Users/" + "somebody/notes", "home": "/home/" + "somebody/notes", "agent2": "/home/" + "agent2/x",
-         "tilde": "see ~" + "/notes", "windows": "C:" + "\\Users\\" + "somebody", "windows, slash": "c:" + "/Users/" + "somebody"}
+         "tilde": "see ~" + "/notes", "windows": "C:" + "\\Users\\" + "somebody", "windows, slash": "c:" + "/Users/" + "somebody",
+         "$HOME": "$HO" + "ME/notes", "${HOME}": "${HO" + "ME}/notes", "quoted $HOME": '"$HO' + 'ME"/notes', "profile": "%USER" + "PROFILE%\\notes",
+         "root": "/ro" + "ot/notes", "var root": "/var/ro" + "ot", "users, lower": "/users/" + "somebody", "users, upper": "/USERS/" + "somebody",
+         "users, two": "/Users//" + "somebody", "home, two": "/home//" + "somebody", "agent, up": "/home/agent/../" + "somebody",
+         "agent, up later": "see `/home/agent/a/b/../../../" + "somebody`", "agent, two up": "/home//agent//../" + "somebody"}
+HIDDEN = {"zero width space": "\u200b", "zero width joiner": "\u200d", "word joiner": "\u2060", "byte order mark": "\ufeff", "soft hyphen": "\u00ad",
+          "bidi override": "\u202e", "bidi isolate": "\u2066", "arabic mark": "\u061c", "tag": "\U000e0041", "line separator": "\u2028",
+          "paragraph separator": "\u2029", "lone return": "\r", "grapheme joiner": "\u034f", "hangul filler": "\u3164"}
+ORDINARY = """# Instructions for this repository
+
+Work in `/work`. The home is `/home/agent`; tools are in /home/agent/bin. See ../docs and /etc/hosts.
+Clone over ssh://git""" "@" """example.invalid/team/repo.git, or git""" "@" """example.invalid:team/repo.git.
+
+## Rules
+
+1. Keep each change small. One commit has one purpose; its subject says why.
+2. Use at most 100 tokens for a summary, and be brief.
+3. Read the key point first. A keyword is no secret, a password never goes into a file.
+4. Take the risk-averse-and-well-known-way. About ~5/10 of the files need no change.
+5. Names are in `snake_case`; constants in UPPER_CASE. \u26a0\ufe0f Do not rename a public one.
+
+| Command | What it does |
+|---|---|
+| `make test` | all tests; `make test T=tests/test_a.py` runs one file |
+| `-u 1000:1000` | the user and group of a container |
+| `docker run -u 1000:1000 -v "$PWD":/work img` | the container |
+| `sort -u names.txt` | each name once |
+| `git log --author=me --since=2.weeks` | recent work |
+
+## Style
+
+- Dates: 2026-12-28T07:00:00Z. Ratios: 3:1. Ports: 8080:80. Versions: 1.2.3-rc.1.
+- "Quotes" and \u201ccurly quotes\u201d are both fine; so are \u2013 and \u2014, \u00e9, \u4f60\u597d and \U0001f600.
+- Links: https://example.invalid/a@b, https://example.invalid/q?design=1&page=2#part, http://localhost:8080/.
+- YAML:
+
+```yaml
+jobs:
+  - name: build
+    value: 3
+    runs-on: ubuntu-latest
+```
+
+```python
+def area(width: int, height: int) -> int:
+    return width * height
+```
+
+Email the team at team""" "@" """example.invalid when a check fails twice.
+""" + "".join(f"- Step {n}: check part {n} of the change, then say what you could not check.\n" for n in range(1, 61))
+
 
 
 def write_template(folder, settings="", instructions=None, **extra):
@@ -105,11 +205,18 @@ class TemplateCase(NodeCase):
         self.budget("3.00")
 
     def budget(self, usd):
-        line = {"event": "start", "upstream_fake": True, **({} if usd is None else {"budget_usd": usd})}
-        (self.tmp / "signer.jsonl").write_text(json.dumps(line) + "\n")
+        (self.tmp / "signer.jsonl").write_text(self.start_line(usd))
+
+    @staticmethod
+    def start_line(usd, pid=None):
+        """The `start` line of a signer whose process lives (this one's when no pid is given)."""
+        line = {"event": "start", "upstream_fake": True, "pid": pid or os.getpid(), "time": "2026-12-28T00:00:00.000+00:00",
+                **({} if usd is None else {"budget_usd": usd})}
+        return json.dumps(line) + "\n"
 
     def template(self, settings="", instructions=None, **extra):
         shutil.rmtree(self.folder, True)
+        shutil.rmtree(self.runs, True)          # of a case before, so that each is judged alone
         return write_template(self.folder, settings, instructions, **extra)
 
     def state(self, *extra, node="local"):
@@ -146,7 +253,7 @@ class RefusalTest(TemplateCase):
                     self.template(**({"settings": commented} if name == "template.toml" else
                                      {"instructions": f"Work well.\n\n{secret}\n"}))
                     shown = [part for part in re.split(r"[\s\"]", secret) if len(part) > 5]
-                    self.assert_refused(*shown, "hunter2", why=f"{name}: rule {case.split(',')[0]} in line ")
+                    self.assert_refused(*shown, HUNTER, why=f"{name}: rule {case.split(',')[0]} in line ")
 
     def test_every_rule_of_the_image_scan_is_a_rule_here(self):
         from tc_run import template
@@ -162,8 +269,24 @@ class RefusalTest(TemplateCase):
                     self.template(**({"settings": f"# {path}\n"} if name == "template.toml" else {"instructions": path}))
                     self.assert_refused(path, "somebody", why=f"{name}: rule private-path in line 1")
 
+    def test_a_character_that_is_not_shown_is_refused_in_either_file(self):
+        for case, char in HIDDEN.items():
+            for name in ("template.toml", "CLAUDE.md"):
+                with self.subTest(case=case, file=name):
+                    text = f"# one\n# pass{char}word\n"
+                    folder = self.template(instructions="x\n")
+                    (folder / name).write_bytes(text.encode())
+                    self.assert_refused(char, why=f"{name}: a (control|hidden) character in line 2")
+
+    def test_ordinary_instructions_of_a_hundred_lines_pass(self):
+        self.assertGreater(len(ORDINARY.splitlines()), 90)
+        for text in (ORDINARY, ORDINARY.replace("\n", "\r\n"), (DEFAULT / "CLAUDE.md").read_text()):
+            folder = self.template((DEFAULT / "template.toml").read_text(), "")
+            (folder / "CLAUDE.md").write_bytes(text.encode())
+            self.assertEqual(self.state("--template", str(folder))["template"]["files"]["CLAUDE.md"], sha(text.encode()))
+
     def test_ordinary_text_and_the_nodes_own_home_are_no_hit(self):
-        self.template(instructions="Work in /work. The home is /home/agent, its files are in /home/agent/x.\nUse at most 100 tokens: "
+        self.template(instructions="Work in /work. The home is /home/agent, its files are in /home/agent/x.\nUse at most 100 tokens, "
                       "be brief.\nThe key point\nis: see https://example.invalid/a@b and git clone ssh://git" "@example.invalid/r.\n"
                       "Take the risk-averse-and-well-known-way. About ~5/10.\n")
         self.assertEqual(self.state("--template", str(self.folder))["template"]["name"], "mine")
@@ -236,13 +359,22 @@ class RefusalTest(TemplateCase):
                     self.assert_refused(secret, why=f"{name}.* {why}")
 
     def test_a_large_file_of_near_misses_is_read_fast(self):
-        near = ("key" * 10900, "://" + "a" * 32000, "-----BEGIN " + "A" * 32000, "key" + " " * 32000, "~" + "a" * 32000, "sk-" * 10900)
-        for text in near:
-            self.template(instructions=text)
-            began = time.monotonic()
-            with contextlib.suppress(ValueError):
-                self.state("--template", str(self.folder))
-            self.assertLess(time.monotonic() - began, 5, text[:12])
+        parts = ("key", "://", "~", "sk-", "git@", "://git@", "-u ", "-u", "-u`", "-u a", "--", "--a-", "--pass", "name: ", "name:", "value:", "value:\n", "name: a", "-", "- ",
+                 "#", "=", ":", "*", "\n", " ", "\u00a0", "/", ".", "a", "eyJ", "/home/", "/home/agent/", "/users/", "authorization:", "?", "&x-a", '"', "$HOME", "0", "\ufdfa", "\u0301")
+        heads = ("", "key", "://", "git@", "-u", "--", "--pass", "name:", "value:", "name: a", "authorization:", "/home/agent/", "?", "eyJ")
+        texts = [head + part * (32700 // len(part.encode())) for part in parts for head in heads]
+        texts += ["-----BEGIN " + "A" * 32000, "://" + "a" * 32000 + " ", "/home/agent/" + "a/" * 16000 + ".", "key:" + "*" * 16000 + " " * 16000 + "*"]
+        from tc_run import template
+        slowest = 0.0
+        for text in texts:
+            text = text.encode()[:32768].decode("utf-8", "ignore")
+            began = time.process_time()
+            template.problem(text)
+            took = time.process_time() - began
+            slowest = max(slowest, took)
+            self.assertLess(took, 1, ascii(text[:24]))
+        if os.environ.get("TC_SHOW_TIMES"):
+            print(f"{len(texts)} worst cases of 32 KiB; slowest {slowest:.3f} s", file=sys.stderr)
 
     def test_a_folder_name_that_breaks_a_rule_is_refused(self):
         for name in (SECRETS["github-token"], "two\nlines"):
@@ -513,6 +645,82 @@ class DeliveryTest(TemplateCase):
             nodes.Node({"run_id": "r1"}, RunDir(self.tmp)).home_env()
 
 
+class SignerSwapTest(TemplateCase):
+    """The budget is a hard cap: the run ends when the signer that `start` checked is not the one that signs."""
+
+    launch = DeliveryTest.launch
+
+    def process(self):
+        proc = subprocess.Popen(["sleep", "600"])
+        self.addCleanup(proc.wait)
+        self.addCleanup(proc.kill)
+        return proc
+
+    def begin(self, *before):
+        """A checked signer with a live process, its log and a run that is made, not started."""
+        self.log, self.first = self.tmp / "signer.jsonl", self.process()
+        self.log.write_text("".join(before) + self.start_line("1.50", self.first.pid))
+        self.launch(settings='image = "node:tpl"\nbudget_usd = 1.5\n')
+
+    def swap(self, line, gone=True, replace=False):
+        if replace:
+            self.log.write_text(line)
+        else:
+            with self.log.open("a") as log:
+                log.write(line)
+        if gone:
+            self.first.kill()
+            self.first.wait()
+
+    def assert_ended(self, new_log=False):
+        self.assertTrue(wait_until(lambda: self.agent.state.get("stop")), "the run went on")
+        self.thread.join(WAIT_S)
+        self.assertFalse(self.thread.is_alive())
+        state = self.rd.load()
+        self.assertEqual((state["stop"]["by"], state["cleanup"]["result"]), ("signer", "clean"))
+        self.assertRegex(state["stop"]["reason"], "^the signer that start checked is not in its log" if new_log else "^another signer started")
+        self.assert_nothing_left()
+
+    def test_another_signer_before_the_agent_starts_ends_the_run(self):
+        other = self.process().pid
+        for case, pid, usd, new_log in (("more", other, "3.00", False), ("equal", other, "1.50", False), ("in a new log", other, "1.50", True),
+                                        ("in a new log, same pid", None, "3.00", True)):
+            with self.subTest(case=case):
+                self.begin()
+                self.swap(self.start_line(usd, pid or self.first.pid), gone=pid is not None, replace=new_log)
+                self.thread.start()
+                self.assert_ended(new_log)
+
+    def test_another_signer_during_the_run_ends_it(self):
+        other = self.process().pid
+        for case, pid, usd in (("more", other, "3.00"), ("equal", other, "1.50"), ("none", other, None), ("same pid", None, "3.00")):
+            with self.subTest(case=case):
+                self.begin()
+                self.thread.start()
+                self.assertTrue(wait_until(lambda: self.agent.state.get("boot_done")))
+                self.assertIsNone(self.agent.state.get("stop"))
+                self.swap(self.start_line(usd, pid or self.first.pid), gone=pid is not None)
+                self.assert_ended()
+
+    def test_an_older_signer_in_the_same_log_does_not_end_the_run(self):
+        self.begin(self.start_line("9.00", self.process().pid))
+        self.thread.start()
+        self.assertTrue(wait_until(lambda: self.agent.state.get("boot_done")))
+        time.sleep(1.5)
+        self.assertIsNone(self.agent.state.get("stop"))
+
+    def test_without_a_template_another_start_line_changes_nothing(self):
+        self.log = self.tmp / "signer.jsonl"
+        watch = stops.SignerWatch(str(self.log), lambda r: None, None, expect_fake=True)
+        self.log.write_text(self.start_line("1.50"))
+        self.assertIsNone(watch.check())
+        with self.log.open("a") as log:
+            log.write(self.start_line("3.00", self.process().pid) + self.start_line(None))
+        self.assertIsNone(watch.check())
+        self.budget("3.00")
+        self.assertNotIn("signer_checked", self.state(node="evo"))
+
+
 class ImportTest(unittest.TestCase):
     def test_every_module_can_be_the_first_one_imported(self):
         """`agent` was not, when `template` imported a module that needs `ops`."""
@@ -620,7 +828,8 @@ class ReadmeTest(unittest.TestCase):
 
     def test_the_limits_are_in_the_text(self):
         section = " ".join(README.split("## Session templates\n")[1].split("\n## ")[0].split())
-        for text in ("reach the PM only", "does not prove that no secret is there", "hard cap"):
+        for text in ("reach the PM only", "does not prove that no secret is there", "hard cap", "This list is partial",
+                     "other forms pass"):
             self.assertIn(text, section)
 
 
@@ -630,22 +839,51 @@ class RealTcodeTest(LocalCase):
 
     That tcode must be built from a commit in this checkout's history that has mock mode `echo-edit` (`guard.check_build`
     refuses another), and the host must be able to run its micro coder's sandbox. It uses the scripted mock: no model, no
-    credential and no network.
+    credential and no network. tcode runs no task without a content bundle in its home. The node image has one
+    (`container/Dockerfile`); here the same script packs this checkout's, and it goes into the mock run's own home.
+    A failure keeps the run directory and names it. From `scripts/trusty-cloud`:
+    `python3 -I -m unittest discover -s tests -t . -p test_template.py -k RealTcodeTest -v`
     """
 
+    INSTALL = ('case "$HOME" in /tmp/tc-mock-home-*) ;; *) echo "not the home of a mock run" >&2; exit 1;; esac; '
+               'mkdir -p "$HOME/.trusty-mpm/content" && cp "$1"/content-* "$HOME/.trusty-mpm/content/" && shift && exec "$@"')
+
+    def bundle(self):
+        root, out = HERE.parents[2], self.tmp / "bundle"
+        version = tomllib.loads((root / "content" / "manifest.toml").read_text())["bundle"]["version"]
+        subprocess.run([str(root / "scripts" / "package_content.sh"), "--version", version, "--out-dir", str(out)], check=True, capture_output=True)
+        digest = sha((out / f"content-v{version}.tar.gz").read_bytes())
+        (out / "content-lock.toml").write_text(f'tag = "content-v{version}"\nsha256 = "{digest}"\n')
+        return out
+
+    @contextlib.contextmanager
+    def kept_on_failure(self):
+        try:
+            yield
+        except BaseException as exc:
+            kept = tempfile.mkdtemp(prefix="tc-real-tcode-", dir="/tmp")
+            shutil.copytree(self.tmp / "runs", kept, dirs_exist_ok=True,
+                            ignore=lambda folder, names: [n for n in names if (Path(folder) / n).is_socket()])
+            exc.add_note(f"the run directory is kept in {kept}")
+            raise
+
     def test_the_pm_gets_the_instructions_and_the_micro_coder_does_not(self):
-        self.env["TC_RUN_LOCAL_SERVE"] = json.dumps([os.environ["TC_REAL_TCODE"], "serve", "--stdio"])
+        self.env["TC_RUN_LOCAL_SERVE"] = json.dumps(["/bin/sh", "-c", self.INSTALL, "install", str(self.bundle()),
+                                                     os.environ["TC_REAL_TCODE"], "serve", "--stdio"])
         mine = write_template(self.tmp / "mine", "", f"Remember {MARK}.\n")
-        proc = self.tc("start", "--node", "local", "--repo", str(self.repo), "--sha", "HEAD", "--task", "edit", "--test", "true",
-                       "--mock-mode", "echo-edit", "--template", str(mine))
-        self.run_id = proc.stdout.strip().splitlines()[-1]
-        self.end()
-        calls = [json.loads(line) for line in (self.run_dir() / "mock-requests.jsonl").read_text().splitlines()]
-        has = {agent: [MARK in json.dumps(c) for c in calls if c["agent"] == agent] for agent in ("pm", "coder")}
-        self.assertTrue(has["pm"] and has["coder"], [c["agent"] for c in calls])
-        self.assertTrue(all(has["pm"]), has)
-        self.assertFalse(any(has["coder"]), has)
-        self.home_unchanged()
+        with self.kept_on_failure():
+            proc = self.tc("start", "--node", "local", "--repo", str(self.repo), "--sha", "HEAD", "--task", "edit", "--test", "true",
+                           "--mock-mode", "echo-edit", "--template", str(mine))
+            self.run_id = proc.stdout.strip().splitlines()[-1]
+            self.wait_for(lambda: self.status()["run.work_status"] != "running", "the task's end")
+            self.assertEqual(self.status()["run.work_status"], "done", (self.run_dir() / "events.jsonl").read_text())
+            self.tc("finalize", self.run_id)
+            calls = [json.loads(line) for line in (self.run_dir() / "mock-requests.jsonl").read_text().splitlines()]
+            has = {agent: [MARK in json.dumps(c) for c in calls if c["agent"] == agent] for agent in ("pm", "coder")}
+            self.assertTrue(has["pm"] and has["coder"], [c["agent"] for c in calls])
+            self.assertTrue(all(has["pm"]), has)
+            self.assertFalse(any(has["coder"]), has)
+            self.home_unchanged()
 
 
 if __name__ == "__main__":

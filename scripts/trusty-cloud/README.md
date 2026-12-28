@@ -235,16 +235,20 @@ looked up, and no template is used without the option.
   `$TC_IMAGE`, and that over the built-in value. The limits of the flags hold for the template too.
 - The budget is a hard cap with `--template`, whether the template, a flag or the built-in value set it: `start` refuses, before
   the run starts, when the `start` line in the signer's log allows more or names no budget. Start the signer with a `--budget`
-  at or below it. A mock run has no signer and spends nothing. Without `--template`, `--budget-usd` is only recorded.
+  at or below it. The run ends as at any other end of its signer when another `start` line comes into that log, or when the
+  agent does not find the checked one there: a new signer starts with nothing spent, even with the same budget. `run.json`
+  `signer_checked` names the checked one. A mock run has no signer and spends nothing. Without `--template`, `--budget-usd` is
+  only recorded.
 - `CLAUDE.md` goes to `$HOME/.claude/CLAUDE.md` on the node, outside `/work`, so it is in no patch and no tested tree. It is sent
   after the checkout and before the first task, over stdin, and read back. When it does not arrive whole, or a file of that
   name is there already, the start fails and the containers are removed.
-- The instructions reach the PM only: tcode puts that file into the PM's prompt at every task, and it does not put it into the micro
-  coder's. The PM may repeat parts of it when it delegates, and the coder's shell can read the file. `RealTcodeTest` in
+- The instructions reach the PM only: tcode puts that file into the PM's prompt at every task, and it does not put it into the
+  micro coder's. The PM may repeat parts of it when it delegates, and the coder's shell can read the file. `RealTcodeTest` in
   `tests/test_template.py` checks both prompts with a real tcode; it is skipped unless `TC_REAL_TCODE` names one.
 - The repository's own instruction files come later in that prompt. tcode leaves the template's file out when a
-  `claudeMdExcludes` pattern of the repository matches its path, and cuts or drops it when the repository's `CLAUDE.md` files are
-  so large that all of them pass 128 KiB. The start does not fail for either; only the second is named, in a `log` event of the run.
+  `claudeMdExcludes` pattern of the repository matches its path, and cuts or drops it when the repository's `CLAUDE.md` files
+  are so large that all of them pass 128 KiB. The start does not fail for either; only the second is named, in a `log` event of
+  the run.
 - `run.json` `template` has the folder's name (not its path), the SHA-256 of each file, one hash over both, what set each option,
   and who gets the instructions. `<run-dir>/template/` keeps the bytes that were checked, and the node gets that copy, so a later
   edit of the template changes neither. The one hash is what `shasum -a 256 CLAUDE.md template.toml | shasum -a 256` prints
@@ -256,16 +260,30 @@ looked up, and no template is used without the option.
 
 - the folder holds anything but the two files (`.DS_Store` is ignored and never copied). A folder with `agents/` is refused, as
   agents are not supported yet;
-- a file is a link or no regular file, is no UTF-8 text, has control characters, or is too large (`template.toml` 4 KiB,
-  `CLAUDE.md` 32 KiB);
+- a file is a link or no regular file, is no UTF-8 text, or is too large (`template.toml` 4 KiB, `CLAUDE.md` 32 KiB);
+- a file has a control character, a carriage return without a line feed, or a character that is not shown: zero-width,
+  bidirectional and other format characters, and the Unicode line and paragraph separators. An emoji joined from several has one
+  too;
 - `template.toml` is not valid, or has another key, a table or a wrong type;
-- a file matches a pattern for a key or token (AWS, private key, GitHub, Slack, Anthropic, `sk-`, Google), a sign-in in a URL, or
-  a value after `key`, `token`, `secret` or `password` and `:` or `=`. This also refuses harmless text of that form: reword it;
-- a file names a private path: your home folder, `/Users/<name>`, `/home/<name>` other than `/home/agent`, `~/`, or `C:\Users\`.
+- a file has the known form of a key or token: AWS, Bedrock, Anthropic, `sk-`, GitHub, GitLab, Slack (also a webhook URL),
+  Google (API key, access token, client secret), npm, PyPI, Hugging Face, Stripe live, SendGrid, Telegram, a JSON Web Token, a
+  private key or an age key;
+- a file has a value beside a secret's label. The labels are `key`, `token`, `secret`, `password`, `passwd`, `pwd`, `passphrase`
+  and `credential`, also as the end of a longer word, and each with an `s`. The value may follow `:` or `=`, on that line or the
+  next one that is not empty; an option such as `--password`; or stand in the `value:` next to a `name:` that has the label;
+- a file has a sign-in: text before `@` in the host part of a URL (`ssh://git@host` is allowed), `Authorization: Bearer` or
+  `Basic` with a value, `sig=` or `signature=` in a URL, or a name and password after `-u` or `--user` (two numbers, as in
+  `docker run -u 1000:1000`, are allowed);
+- a file names a private path, in any case of its letters: your home folder, `/Users/<name>`, `/home/<name>` other than
+  `/home/agent`, a path from `/home/agent` with `..` in it, `/root/`, `/var/root`, `~/`, `$HOME/`, `%USERPROFILE%` or
+  `C:\Users\`.
 
-The refusal names the file, the rule and the line, never the text. A pattern check does not prove that no secret is there: an
-unlabelled random string passes. Treat a template as given to the model and readable on the node, and put no secret in it. The
-check covers the template only, not the repository or the task.
+These patterns also refuse harmless text of the same form, such as `Key: use tabs`: reword it.
+
+The refusal names the file, the rule and the line, never the text. This list is partial, and other forms pass: an unlabelled
+random string, a label with more words before the value (`API_KEY_PROD=`, "the password is"), a key of a service that is not named
+above. The check does not prove that no secret is there. Treat a template as given to the model and readable on the node, and put
+no secret in it. The check covers the template only, not the repository or the task.
 
 ## Copies of the change
 

@@ -22,6 +22,7 @@ import re
 import stat
 import subprocess
 import tomllib
+import unicodedata
 from typing import Any
 
 from .nodes import NODE_CMD_TIMEOUT_S, Node, NodeError
@@ -37,22 +38,46 @@ KEYS = {"model_id", "deadline_min", "budget_usd", "pm_max_turns", "image"}      
 TEXTS = {"model_id": re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}"),
          "image": re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}(?:@sha256:[0-9a-f]{64})?")}
 WHOLE = {"pm_max_turns"}
-CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
+# A character nobody sees could split a word of a rule: format characters, separators and the other blanks without a width.
+HIDDEN = re.compile("[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2028\u2029\u3164\uffa0]")
+CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]|\r(?!\n)")
+VARIATION = re.compile("[\ufe00-\ufe0f\U000e0100-\U000e01ef]")      # they only pick the look of the character before
 SHOWN_NAME = re.compile(r"[A-Za-z0-9._-]{1,40}")
-# Those of container/scan_image.py, or stricter, with no exception for examples, and more.
+# `"$PWD":/work` is the shell's own variable in a mount, not a password.
+LABEL = r"(?:key|token|secret|password|passwd|pwd(?!(?<=\$pwd)[\"']?:/)|passphrase|credential)"
+# A name and its value in two fields, as in a YAML or JSON list of variables. `(?=...)` looks for the label once.
+NAMED = rf"name[\"']?\s*:\s*[\"']?(?=[\w.-]*{LABEL})"
+# Those of container/scan_image.py, or stricter, with no exception for examples, and more. Every pattern takes a time that
+# grows with the text, not with its square: no unbounded repeat may start again inside what it has already read.
 RULES = [
     ("aws-access-key-id", re.compile(r"(?:AKIA|ASIA)[0-9A-Z]{16}")),
     ("aws-secret-key", re.compile(r"(?i)aws_secret_access_key[\"'\s=:]{1,20}[A-Za-z0-9/+]{40}")),
-    ("private-key", re.compile(r"-----BEGIN [A-Z0-9 ]{0,40}PRIVATE" r" KEY")),
+    ("private-key", re.compile(r"-----BEGIN [A-Z0-9 ]{0,40}PRIVATE" r" KEY|(?i:AGE-SECRET" r"-KEY-1)[0-9A-Za-z]{10}")),
     ("github-token", re.compile(r"gh[pousr]_[A-Za-z0-9]{36}")),
     ("github-pat", re.compile(r"github_pat_[A-Za-z0-9_]{22}")),
-    ("slack-token", re.compile(r"xox[a-z]-[0-9A-Za-z-]{10}")),
+    ("gitlab-token", re.compile(r"gl(?:pat|oas|dt|rt|rtr|cbt|ptt|ft|imt|agent|soat|ffct)-[0-9A-Za-z_-]{16}")),
+    ("slack-token", re.compile(r"(?:xox[a-z]|xapp)-[0-9A-Za-z-]{10}")),
+    ("slack-webhook", re.compile(r"(?i)hooks\.sl" r"ack\.com/[a-z]+/[^\s/]")),
     ("anthropic-key", re.compile(r"sk-ant-[A-Za-z0-9_-]{20}")),
     ("sk-key", re.compile(r"(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{16}")),
-    ("google-key", re.compile(r"AIza[0-9A-Za-z_-]{35}")),
-    ("url-sign-in", re.compile(r"://(?!git@)[^\s/@]{1,512}@")),
-    ("secret-assignment", re.compile(r"(?i)(?:key|token|secret|password|passwd)[\"'`*]{0,4}[ \t]{0,20}[:=][=>]?[*]{0,2}[ \t]{0,20}[^\s*]")),
-    ("private-path", re.compile(r"/Users/[^/\s]|/home/(?!agent(?![\w.-]))[^/\s]|~(?:[A-Za-z_][\w.-]{0,63})?/|(?i:[a-z]:[\\/]{1,4}Users[\\/])")),
+    ("google-key", re.compile(r"AIza[0-9A-Za-z_-]{35}|ya29\.[0-9A-Za-z_-]{10}|GOCSPX-[0-9A-Za-z_-]{10}")),
+    ("bedrock-key", re.compile(r"ABSK[A-Za-z0-9+/=]{20}|bedrock-api-key-[A-Za-z0-9+/=]{10}")),
+    ("package-token", re.compile(r"npm_[A-Za-z0-9]{30}|pypi-AgE[A-Za-z0-9_-]{10}|hf_[A-Za-z0-9]{30}")),
+    ("service-key", re.compile(r"[sr]k_live_[0-9A-Za-z]{10}|SG\.[0-9A-Za-z_-]{22}\.[0-9A-Za-z_-]{10}|[0-9]{8}:AA[0-9A-Za-z_-]{30}")),
+    ("json-web-token", re.compile(r"(?<=[0-9A-Za-z_-]{10})\.eyJ[0-9A-Za-z_-]{10}|eyJ(?:hbGciOi|0eXAiOi|raWQiOi)")),
+    # `git@host` alone is no sign-in; one more `@` before the path is.
+    ("url-sign-in", re.compile(r"://(?!git@[^\s/@]*(?![^\s/]))[^\s/]*@|git@[^\s/@]+@")),
+    ("url-signature", re.compile(r"(?i)[?&;](?:x-[a-z]{1,8}-)?sig(?:nature)?=[^\s&]")),
+    ("authorization", re.compile(r"(?i)authorization[\"'`*]*\s*[:=][\"'`*\s]*(?:bearer|basic)\s+\S")),
+    ("secret-assignment", re.compile(rf"(?i){LABEL}s?[\"'`*]*\s*[:=][=>]?\**\s*[^\s*]")),
+    ("secret-name-and-value", re.compile(rf"(?im){NAMED}[\w.-]++[\"']?[\s,#]*[\"']?value[\"']?\s*:\s*\S"
+                                         rf"|^[ \t#-]*[\"']?value[\"']?\s*:[^\n]*\n[ \t#-]*[\"']?{NAMED}")),
+    ("secret-option", re.compile(rf"(?i)(?<![\w-])--(?:[\w-]*[_-])?{LABEL}\s+(?!-)\S"
+                                 r"|(?<![\w-])(?:-[a-z]{0,8}u|--(?:proxy-)?user)[\s=]*+[\"']?(?![0-9]+:[0-9]+(?![^\s\"'`,)]))[^\s:\"'`]{0,256}:[^\s:]")),
+    ("private-path", re.compile(r"(?i)/users/+[^/\s]|/home/+(?!agent(?![\w.-]))[^/\s]|/var/root(?![\w-])|(?<![\w.})-])/root/"
+                                r"|(?<!\S)(?>\S*?/home/+agent/)(?:\S*/)?\.\.(?![\w.-])"
+                                r"|~(?:[a-z_][\w.-]{0,63})?/|\$(?:HOME|\{HOME\})[\"']?/|%(?:USERPROFILE|HOMEPATH)%|\$env:(?:USERPROFILE|HOME)"
+                                r"|[a-z]:[\\/]{1,4}Users[\\/]")),
 ]
 # `-C`: a file that is there already is never replaced. The read-back proves that all of it arrived.
 DELIVER_SCRIPT = ('set -euC; umask 077; mkdir -p "$HOME/.claude"; cat > "$HOME/.claude/CLAUDE.md"; '
@@ -96,14 +121,29 @@ def _homes() -> list[str]:
     return sorted(h for h in found | {os.path.realpath(h) for h in found} if len(h) > 1 and h.startswith("/"))
 
 
+def _plain(text: str) -> str:
+    """`text` as the rules read it: a fullwidth letter or colon is the usual one. The lines stay the same."""
+    if text.isascii():
+        return text
+    # One character at a time, as the order of many marks on one letter takes long.
+    return "".join(unicodedata.normalize("NFKC", char) for char in VARIATION.sub("", text))
+
+
 def problem(text: str) -> str | None:
     """The rule that `text` breaks and its line, never the text; else `None`."""
+    def line(end: int) -> str:
+        return f"in line {text.count(chr(10), 0, end) + 1}"
+
     if found := CONTROL.search(text):
-        return f"a control character in line {text.count(chr(10), 0, found.start()) + 1}"
-    homes = [("private-path", re.compile(re.escape(home) + r"(?![\w.-])", re.IGNORECASE)) for home in _homes()]
+        return f"a control character {line(found.start())}"
+    for at, char in enumerate(text):
+        if unicodedata.category(char) == "Cf" or HIDDEN.match(char):
+            return f"a hidden character {line(at)}"
+    text = _plain(text)
+    homes = [("private-path", re.compile(re.escape(_plain(home)) + r"(?![\w.-])", re.IGNORECASE)) for home in _homes()]
     for name, rule in [*RULES, *homes]:
         if found := rule.search(text):
-            return f"rule {name} in line {text.count(chr(10), 0, found.start()) + 1}"
+            return f"rule {name} {line(found.start())}"
     return None
 
 

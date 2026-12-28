@@ -39,7 +39,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from . import completion, ctl, guard, metrics, ops, records, recovery, template
+from . import completion, ctl, guard, metrics, ops, records, recovery, stops, template
 from .args import DEFAULT_SIGNER_PORT, MAX_DEADLINE_MIN, parser as _parser, resolve
 from .nodes import EvoNode, LINK_MODELS, NodeError, check_evo_start, make_node
 from .rundir import RunDir, new_run_id, now_iso, pid_alive, runs_root
@@ -123,7 +123,7 @@ def new_state(args: argparse.Namespace, run_id: str, chosen: template.Template |
         "records": {"format": records.FORMAT, "state": "open"},     # #14192: only the agent's last save says complete
     }
     if chosen:
-        state["template"] = chosen.record(sources)
+        state.update(template=chosen.record(sources), signer_checked=stops.signer_id(signer) if signer else None)
     node = make_node(state, RunDir(Path("/nonexistent")))  # AwsNode raises here
     state.update(node_provider=node.provider, node_instance_type=node.instance_type, node_region=node.region)
     return state
