@@ -11,7 +11,9 @@
 //! #14194: each test runs on both word engines.
 //! Test: `cargo test -p trusty-search --lib -- refused_write_13905`.
 
-use super::batch_remove_10110::{indexer, map_ids_under, prefix, row_ids_under, FlakyStore};
+use super::batch_remove_10110::{
+    map_ids_under, prefix, row_ids_under, with_stores, FlakyStore, ROOT,
+};
 use super::*;
 use crate::core::lexical::{LexicalLane, WordEngine, WordFilter};
 
@@ -22,17 +24,23 @@ const TEXT: &str = "fn refused_q13905() -> u8 { 1 }\n";
 /// The function moved, so its chunk id changes and the old row is deleted.
 const MOVED: &str = "\n\n\nfn refused_q13905() -> u8 { 2 }\n";
 
-/// [`indexer`] on `engine`, with the word files beside `redb` (#14194).
+/// An indexer on `engine` whatever `TRUSTY_LEXICAL_ENGINE` says, with the word
+/// files beside `redb` and ready (#14194).
 async fn on_engine(
     engine: WordEngine,
     id: &str,
     redb: &std::path::Path,
 ) -> (CodeIndexer, Arc<FlakyStore>) {
-    let (mut idx, vectors) = indexer(id, redb);
-    if engine == WordEngine::Tantivy {
-        let lane = LexicalLane::new(id, redb.with_file_name("lexical"));
-        idx = idx.with_lexical_lane(lane);
-        let lane = idx.lexical_lane().expect("just set");
+    let idx = CodeIndexer::new(id, ROOT);
+    let idx = match engine {
+        WordEngine::Memory => idx.with_memory_words(),
+        WordEngine::Tantivy => {
+            idx.with_lexical_lane(LexicalLane::new(id, redb.with_file_name("lexical")))
+        }
+    };
+    let (idx, vectors) = with_stores(idx, redb);
+    assert_eq!(idx.word_engine(), engine, "precondition: word engine");
+    if let Some(lane) = idx.lexical_lane() {
         lane.settled().await.expect("the word index is built");
     }
     (idx, vectors)
@@ -45,7 +53,7 @@ async fn word_ids(idx: &CodeIndexer) -> Vec<String> {
             let wait = std::time::Duration::from_secs(5);
             let filter = WordFilter::default();
             let answer = lane.search("refused_q13905", filter, 10, wait).await;
-            let answer = answer.expect("the word index answers");
+            let answer = answer.unwrap_or_else(|| panic!("no word index: {:?}", lane.status()));
             assert!(!answer.stale, "the word index kept the stale mark");
             answer.hits
         }

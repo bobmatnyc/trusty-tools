@@ -20,7 +20,7 @@ use crate::core::store::VectorHit;
 use crate::core::symbol_graph::SymbolMatch;
 
 const DIM: usize = 8;
-const ROOT: &str = "/tmp/batch-remove-10110";
+pub(super) const ROOT: &str = "/tmp/batch-remove-10110";
 
 /// Two files under `vendor/acme`, a sibling directory that shares the
 /// prefix's text, and one unrelated file.
@@ -84,14 +84,22 @@ impl VectorStore for FlakyStore {
 
 /// A corpus-backed indexer with vectors, under a test-unique id.
 pub(super) fn indexer(id: &str, redb: &std::path::Path) -> (CodeIndexer, Arc<FlakyStore>) {
+    with_stores(CodeIndexer::new(id, ROOT), redb)
+}
+
+/// [`indexer`] over `idx`, whose word engine must be named before the corpus
+/// is attached (#14194).
+pub(super) fn with_stores(
+    idx: CodeIndexer,
+    redb: &std::path::Path,
+) -> (CodeIndexer, Arc<FlakyStore>) {
     let flaky = Arc::new(FlakyStore {
         inner: UsearchStore::new(DIM).expect("usearch new"),
         fail_removes: AtomicBool::new(false),
         fail_upserts: AtomicBool::new(false),
     });
     let store: Arc<dyn VectorStore> = flaky.clone();
-    let mut idx =
-        CodeIndexer::new(id, ROOT).with_components(Arc::new(MockEmbedder::new(DIM)), store);
+    let mut idx = idx.with_components(Arc::new(MockEmbedder::new(DIM)), store);
     idx.set_corpus_store(Arc::new(CorpusStore::open(redb).expect("open corpus")));
     (idx, flaky)
 }
