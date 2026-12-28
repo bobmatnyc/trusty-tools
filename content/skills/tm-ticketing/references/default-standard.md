@@ -31,7 +31,7 @@ each one as an explicit value so a user edits it rather than discovering it.
 | Setting | Default |
 |---|---|
 | `comment_on` | Claim at dispatch, `status:coded`, `status:merged`, `status:tested`, close, blocked. A review verdict posts a comment only when it changes the issue's state |
-| Claim comment carries | the claiming session name and the date |
+| Claim comment carries | the claim line in `tm-ticketing`, "Issue ownership" |
 | `status:coded` comment carries | the PR link |
 | `status:merged` comment carries | the squash SHA |
 | `status:tested` comment carries | what was run against the installed artifact and what it printed |

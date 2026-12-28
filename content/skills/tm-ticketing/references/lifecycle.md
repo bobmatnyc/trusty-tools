@@ -28,11 +28,8 @@ agent runs every one of these; the PM never runs `gh issue` or `tm issue`
 itself.
 
 **Claim at dispatch.** `status:in-progress` goes on when the work is dispatched,
-with a dated comment naming the claiming session ("Claimed by session `<name>`,
-`<date>` — fix in flight"). Another session takes a claimed issue only when the
-claim is provably stale: the named session is gone AND nothing referencing the
-issue — branch push, PR, comment — has moved since the claim. Either alone is
-not enough. When in doubt, leave it.
+after the claim is posted and the comments are read again. The check, the lines
+to post and stale claims: `tm-ticketing`, "Issue ownership".
 
 **Filing a NEW issue is not itself a dispatch.** Apply `status:in-progress`
 only when the dispatch brief explicitly says a dispatch is starting on this
@@ -48,7 +45,7 @@ the label pass then and there:
 | Merge CONFIRMED (`gh pr view <n> --json state` reports `MERGED`) | `tm issue transition N status:merged` |
 | Live verification evidence in hand | `tm issue transition N status:tested` |
 | Live verification FAILED and a follow-up fix PR is open | `tm issue transition N status:coded` |
-| Claim released — session gone, nothing moved | `tm issue transition N open` |
+| Claim withdrawn or stale, and nobody else holds the issue | `tm issue transition N open` |
 
 A confirmed merge with no label pass is an incomplete step, not a tidy-up for
 later (learned 2026-08-31: auto-merge lands PRs unattended, so nothing is

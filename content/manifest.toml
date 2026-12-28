@@ -16,7 +16,7 @@ schema_major = 1
 
 [[member]]
 path = "agents/BASE-AGENT.md"
-version = "0.9.0"
+version = "0.10.0"
 
 [[member]]
 path = "agents/BASE-ENGINEER.md"
@@ -168,7 +168,7 @@ version = "0.1.0"
 
 [[member]]
 path = "agents/ticketing.md"
-version = "0.3.0"
+version = "0.4.0"
 
 [[member]]
 path = "agents/trusty-agents/agents/assistant/persona.md"
@@ -260,7 +260,7 @@ version = "0.1.1"
 
 [[member]]
 path = "agents/version-control.md"
-version = "0.2.0"
+version = "0.2.1"
 
 [[member]]
 path = "agents/web-qa.md"
@@ -628,7 +628,7 @@ version = "1.2.0"
 
 [[member]]
 path = "skills/tm-delegation-patterns.md"
-version = "1.3.2"
+version = "1.4.0"
 
 [[member]]
 path = "skills/tm-doctor.md"
@@ -656,7 +656,7 @@ version = "1.1.0"
 
 [[member]]
 path = "skills/tm-issues-prune.md"
-version = "1.3.0"
+version = "1.3.1"
 
 [[member]]
 path = "skills/tm-memory-import.md"
@@ -700,7 +700,7 @@ version = "1.0.0"
 
 [[member]]
 path = "skills/tm-ticketing.md"
-version = "2.4.0"
+version = "2.5.0"
 
 [[member]]
 path = "skills/tm-tool-usage-guide.md"

@@ -6,7 +6,7 @@ model: sonnet
 extends: base-agent
 tools: [Read, Bash, BashOutput, KillShell, Grep, Glob]
 metadata:
-  version: "0.3.0"
+  version: "0.4.0"
 ---
 
 # Ticketing Agent
@@ -423,21 +423,18 @@ two of them.
 ### Claim at dispatch
 
 🔴 **`status:in-progress` goes on when the work is dispatched, not when it
-finishes**, together with a dated comment naming the claiming session:
+finishes**, and only after the claim. Before you claim, Read
+`{{TM_SKILLS}}/tm-ticketing/SKILL.md`, section "Issue ownership", and run its
+whole check. Owned by another or unclear: change nothing and report it.
 
 ```bash
+gh issue comment N --body "<claim line>"
+gh issue view N --json comments     # an earlier valid claim: withdraw and stop
 tm issue transition N status:in-progress
-gh issue comment N --body "Claimed by session <name>, <YYYY-MM-DD> — fix in flight."
 ```
 
 The claim comment stays a separate `gh issue comment` — the transition posts its
 own audit line, which is not the dated claim record.
-
-🔴 **Another session takes a claimed issue only when the claim is provably
-stale**, which means BOTH: the named session is gone, AND nothing referencing
-the issue — a branch push, a PR, a comment — has moved since the claim. One of
-the two is not enough. When in doubt, leave it and report the conflict; two
-sessions fixing one issue costs more than one issue sitting still.
 
 ### Advances are event-driven, never swept
 
@@ -451,7 +448,7 @@ event owes the label pass immediately.** Nothing sweeps for stale labels later.
 | Live verification evidence in hand | `tm issue transition N status:tested` |
 | Live verification FAILED and a follow-up fix PR is open | `tm issue transition N status:coded` |
 | Closing, with that evidence | `tm issue transition N closed --note "<evidence>"` |
-| Claim released — the session is gone and nothing moved | `tm issue transition N open` |
+| Claim ended and no other valid claim or handoff remains ("Issue ownership") | `tm issue transition N open` |
 
 ### The close bar
 
