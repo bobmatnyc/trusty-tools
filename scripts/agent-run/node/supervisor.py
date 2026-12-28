@@ -23,6 +23,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tarfile
 import time
 from pathlib import Path
 from typing import IO, NoReturn, TypedDict
@@ -32,8 +33,8 @@ import tree
 CGROUPS = Path(os.environ.get("AGENT_RUN_CGROUP_ROOT", "/sys/fs/cgroup"))      # the tests name a stand-in
 NET_UNIX = Path(os.environ.get("AGENT_RUN_NET_UNIX", "/proc/net/unix"))
 FOLDER = re.compile(r"/var/tmp/agent-run-r[0-9]{8}-[0-9]{6}-[0-9a-f]{8}")
-OUT_FILES = ("patch.diff", "agent.log", "node.json")
 LOG_LIMIT = 64 * 1024 * 1024
+RECORD_LIMIT = 1024 * 1024    # node.json: 100 names and a detail, all of limited length
 RESERVE = 1024 * 1024         # kept free inside the run folder, so that the end can always be written
 KILL_WAIT_S = 20.0
 SCOPE_WAIT_S = 15.0
@@ -249,12 +250,15 @@ def finish(d: Path, reason: str, detail: str, exit_code: int | None, agent_s: fl
     except CannotTell as exc:
         gone = False
         notes.append(str(exc))
+    if cut := cut_log(out / "agent.log") if gone else 0:
+        notes.append(f"the log was cut: its first {cut} bytes are gone")
     if not gone:
         notes.append("the agent may still run, so its tree was not read")
     elif (d / "git").is_dir():
         spec = read_spec(d)
         try:
-            saved = tree.save(d / "git", d / "box/work", out / "patch.diff", spec["patch_limit"], spec["box_limit"])
+            saved = tree.save(d / "git", d / "box/work", out / "patch.diff",
+                              tree.Budget(spec["patch_limit"], spec["disk_free"]))
         except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
             notes.append(f"the patch was not saved: {exc}")
     node = {"reason": reason, "detail": " ".join(n for n in notes if n)[:2000], "exit_code": exit_code,
@@ -269,6 +273,31 @@ def finish(d: Path, reason: str, detail: str, exit_code: int | None, agent_s: fl
             raise
         shutil.rmtree(d / "git", ignore_errors=True)
         write_end(out, node)
+
+
+def cut_log(log: Path) -> int:
+    """Keep the end of a log that is over LOG_LIMIT, in place: it needs no more disk. Returns the bytes that went."""
+    log.touch()
+    size = log.stat().st_size
+    if size <= LOG_LIMIT:
+        return 0
+    note = 100
+    with open(log, "r+b") as f:
+        f.seek(size - LOG_LIMIT + note)
+        f.readline(1 << 20)                     # begin with a whole line
+        read = gone = f.tell()
+        write = note
+        while True:
+            f.seek(read)
+            if not (data := f.read(1 << 20)):
+                break
+            f.seek(write)
+            write += f.write(data)
+            read += len(data)
+        f.truncate(write)
+        f.seek(0)
+        f.write((b"[agent-run: the first %d bytes were cut]" % gone).ljust(note - 1) + b"\n")
+    return gone
 
 
 def write_end(out: Path, node: dict[str, object]) -> None:
@@ -317,6 +346,8 @@ def run(d: Path) -> int:
                 proc.wait()
             if reason == "exited":
                 code = proc.returncode if proc.returncode >= 0 else 128 - proc.returncode
+                if log.stat().st_size > LOG_LIMIT:
+                    reason = "log_limit"        # it was too fast for `watch`
     except (OSError, RuntimeError, subprocess.SubprocessError, CannotTell) as exc:
         detail = str(exc)
     finish(d, reason, detail, code, agent_s)
@@ -372,9 +403,21 @@ def fetch(d: Path) -> int:
         state = "running"
     print(json.dumps({"state": state}), flush=True)
     if state == "done":
-        names = [n for n in OUT_FILES if (d / "out" / n).is_file()]
-        return subprocess.run(["tar", "-cf", "-", "-C", str(d / "out"), *names], check=False).returncode
+        send(d / "out", read_spec(d)["patch_limit"])
     return 0
+
+
+def send(out: Path, patch_limit: int) -> None:
+    """The saved work as a tar on stdout. Each part has a limit, so the whole always fits what the caller takes
+    (`OVERHEAD` in agent_run/settle.py), also when a file still grows. Of a longer file its end is sent."""
+    with tarfile.open(fileobj=sys.stdout.buffer, mode="w|") as tar:
+        for name, limit in (("patch.diff", patch_limit), ("agent.log", LOG_LIMIT), ("node.json", RECORD_LIMIT)):
+            with contextlib.suppress(FileNotFoundError), open(out / name, "rb") as f:
+                size = os.fstat(f.fileno()).st_size
+                info = tarfile.TarInfo(name)
+                info.size = min(size, limit)
+                f.seek(size - info.size)
+                tar.addfile(info, f)
 
 
 def look(d: Path) -> int:

@@ -76,6 +76,7 @@ class RealNodeTest(NodeCase):
 
     def test_systemd_ends_a_scope_by_itself(self) -> None:
         unit = f"agent-run-test-{self.nap.replace('.', '-')}.scope"
+        self.addCleanup(self.on_node, f"systemctl --user kill -s KILL {unit}; systemctl --user stop {unit}")
         self.on_node(f"nohup systemd-run --user --scope --quiet --collect --unit={unit} -p RuntimeMaxSec=3 "
                      f"setsid sleep {self.nap} >/dev/null 2>&1 </dev/null &")
         self.until(self.napping, 3)

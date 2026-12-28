@@ -4,8 +4,8 @@ Why: the agent wrote the tree, its git settings included, so git must never look
 What: this file reads the tree itself and streams the files into a repository of our own with `git fast-import`; git
 sees names and bytes only. Ignore rules are judged in an empty folder that holds copies of the `.gitignore` files.
 What cannot be in a patch is named, never dropped in silence. Links are never followed. Call it only when no process
-of the agent is left.
-Test: `tests.test_tree`.
+of the agent is left. All that a save writes lies in `save/` (removed at its end) and in the patch; `Budget` limits it.
+Test: `tests.test_hostile.TreeTest`.
 """
 
 from __future__ import annotations
@@ -15,12 +15,18 @@ import os
 import shutil
 import stat
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
-from typing import IO, NamedTuple
+from typing import NamedTuple
 
 BLOCK = 1 << 20
 MAX_PATH = 900              # bytes; longer ones break on the caller's side (macOS allows 1024 for the whole path)
-MAX_ENTRIES = 500_000
+MAX_ENTRIES = 500_000       # files, links and folders
+MAX_NAMES = 64 << 20        # bytes of all their paths together
+IGNORE_LIMIT = 16 << 20     # disk space for the copies of `.gitignore` files
+TREE_FACTOR = 4             # changed files may have this many times the bytes of the patch limit
+PER_ENTRY = 160             # bytes per path in git's folder lists, pack index and index, beside the name (twice)
+DISK_BLOCK = 4096
 GIT_WAIT_S = 600.0
 # Characters that HFS+ ignores in names; git refuses a `.git` that hides behind them.
 HIDDEN = dict.fromkeys([*range(0x200C, 0x2010), *range(0x202A, 0x202F), *range(0x206A, 0x2070), 0xFEFF])
@@ -30,6 +36,20 @@ class Entry(NamedTuple):
     path: str               # below the work folder
     mode: int
     size: int
+
+
+class Budget(NamedTuple):
+    """What a save may write: TREE_FACTOR + 1 patch limits (changed files, patch) and at most 256 MiB for the rest:
+    IGNORE_LIMIT + 2 * MAX_NAMES + PER_ENTRY * MAX_ENTRIES + 1 MiB."""
+
+    patch_limit: int
+    disk_free: int
+
+    def check(self, where: Path, planned: int = 0) -> None:
+        """Raise if the disk would have less than `disk_free` after `planned` bytes more."""
+        disk = os.statvfs(where)
+        if disk.f_bavail * disk.f_frsize - planned < self.disk_free:
+            raise RuntimeError(f"saving may take {planned} bytes, and the node's disk must keep {self.disk_free} free")
 
 
 class Saved(NamedTuple):
@@ -43,10 +63,10 @@ def git_env() -> dict[str, str]:
             "GIT_CONFIG_NOSYSTEM": "1", "GIT_ATTR_NOSYSTEM": "1", "LC_ALL": "C"}
 
 
-def git(repo: Path, *args: str, stdin: IO[bytes] | None = None, good: tuple[int, ...] = (0,)) -> bytes:
+def git(repo: Path, *args: str, stdin: bytes = b"", good: tuple[int, ...] = (0,)) -> bytes:
     """git on our own repository `repo`, from a folder that the agent cannot write."""
-    done = subprocess.run(["git", f"--git-dir={repo}", *args], env=git_env(), cwd=repo,
-                          stdin=stdin or subprocess.DEVNULL, capture_output=True, timeout=GIT_WAIT_S)
+    done = subprocess.run(["git", f"--git-dir={repo}", *args], env=git_env(), cwd=repo, input=stdin,
+                          capture_output=True, timeout=GIT_WAIT_S)
     if done.returncode not in good:
         raise RuntimeError(f"git failed: {done.stderr.decode(errors='replace').strip()[-300:]}")
     return done.stdout
@@ -57,12 +77,15 @@ def shown(path: str) -> str:
     return os.fsencode(path).decode("utf-8", "backslashreplace")[-300:]
 
 
-def refused(name: str) -> bool:
-    """A name that git takes for its own folder on some system; one of them would make the whole patch unusable."""
+def refused(name: str, link: bool) -> bool:
+    """A name that git takes for its own folder, or as a link for its own file, on some system; one of them would make
+    the whole patch unusable."""
     for part in name.translate(HIDDEN).lower().split("\\"):
         if part.startswith("git~") and part[4:].strip(" .").isdigit():
             return True
         if part.startswith(".git") and (not part[4:].strip(" .") or part[4:].strip(" .").startswith(":")):
+            return True
+        if link and part.startswith((".gitmodules", "gitmod~", "gi7eba~")):
             return True
     return False
 
@@ -75,10 +98,17 @@ def walk(top: Path, missing: list[str]) -> list[Entry]:
     os.chmod(top, 0o700)
     found: list[Entry] = []
     todo = [""]
+    count = size = 0
     while todo:
         folder = todo.pop()
         with os.scandir(top / folder) as items:
-            names = sorted(i.name for i in items)
+            names = []
+            for item in items:
+                names.append(item.name)
+                count, size = count + 1, size + len(os.fsencode(folder)) + len(os.fsencode(item.name)) + 1
+                if count > MAX_ENTRIES or size > MAX_NAMES:
+                    raise RuntimeError(f"the tree has more than {MAX_ENTRIES} entries or too long names")
+        names.sort()
         for name in names:
             path = f"{folder}/{name}" if folder else name
             if path == ".git":
@@ -87,7 +117,7 @@ def walk(top: Path, missing: list[str]) -> list[Entry]:
             mode = os.lstat(full).st_mode if len(os.fsencode(path)) <= MAX_PATH else 0
             if not mode:
                 missing.append(f"{shown(path)}: the path is too long")
-            elif refused(name) or name.lower() == ".gitmodules" and stat.S_ISLNK(mode):
+            elif refused(name, stat.S_ISLNK(mode)):
                 missing.append(f"{shown(path)}: git refuses this name")
             elif stat.S_ISDIR(mode):
                 os.chmod(full, 0o700)
@@ -98,29 +128,38 @@ def walk(top: Path, missing: list[str]) -> list[Entry]:
                 found.append(Entry(path, mode, os.lstat(full).st_size))
             else:
                 missing.append(f"{shown(path)}: not a file, a folder or a link")
-        if len(found) + len(todo) > MAX_ENTRIES:
-            raise RuntimeError(f"the tree has more than {MAX_ENTRIES} entries")
     return found
 
 
-def ignored_paths(repo: Path, top: Path, entries: list[Entry], base: dict[str, int]) -> set[str]:
-    """Which of the new paths the `.gitignore` files of the tree ignore. git sees copies of these files only."""
-    scratch = repo.parent / f"ignore-{os.getpid()}"
-    shutil.rmtree(scratch, ignore_errors=True)
-    scratch.mkdir(mode=0o700)
-    try:
-        for e in entries:
-            if e.path.rsplit("/", 1)[-1] == ".gitignore" and stat.S_ISREG(e.mode) and e.size <= BLOCK:
-                (scratch / e.path).parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(top / e.path, scratch / e.path, follow_symlinks=False)
-        with open(repo / f"names-{os.getpid()}", "w+b") as names:
-            names.writelines(os.fsencode(e.path) + b"\0" for e in entries if e.path not in base)
-            names.seek(0)
-            out = git(repo, f"--work-tree={scratch}", "-C", str(scratch), "check-ignore", "--no-index", "-z", "--stdin",
-                      stdin=names, good=(0, 1))
-        return {os.fsdecode(p) for p in out.split(b"\0") if p}
-    finally:
-        shutil.rmtree(scratch, ignore_errors=True)
+def rules_to_copy(entries: list[Entry], missing: list[str]) -> tuple[list[str], int]:
+    """The `.gitignore` files that are judged, and the disk space of their copies with the folders above them."""
+    chosen: list[str] = []
+    folders, used = {""}, 0
+    for e in sorted(entries, key=lambda e: (e.path.count("/"), e.path)):
+        if e.path.rsplit("/", 1)[-1] != ".gitignore" or not stat.S_ISREG(e.mode):
+            continue
+        parts = e.path.split("/")[:-1]
+        new = {"/".join(parts[:i + 1]) for i in range(len(parts))} - folders
+        cost = (len(new) + e.size // DISK_BLOCK + 1) * DISK_BLOCK
+        if e.size > BLOCK or used + cost > IGNORE_LIMIT:
+            missing.append(f"{shown(e.path)}: its ignore rules were not applied")
+            continue
+        folders |= new
+        used += cost
+        chosen.append(e.path)
+    return chosen, used
+
+
+def ignored_paths(save_dir: Path, top: Path, rules: list[str], new: list[str]) -> set[str]:
+    """Which of the new paths the `.gitignore` files `rules` ignore. git sees copies of these files only."""
+    scratch = save_dir / "ignore"
+    scratch.mkdir()
+    for path in rules:
+        (scratch / path).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(top / path, scratch / path, follow_symlinks=False)
+    out = git(save_dir / "git", f"--work-tree={scratch}", "-C", str(scratch), "check-ignore", "--no-index", "-z", "--stdin",
+              stdin=b"".join(b"./" + os.fsencode(p) + b"\0" for p in new), good=(0, 1))     # a leading `:` is magic
+    return {os.fsdecode(p[2:]) for p in out.split(b"\0") if p}
 
 
 def quoted(path: str) -> bytes:
@@ -128,17 +167,31 @@ def quoted(path: str) -> bytes:
     return b'"' + b"".join(bytes([c]) if c in safe else b"\\%03o" % c for c in os.fsencode(path)) + b'"'
 
 
-def store(repo: Path, top: Path, entries: list[Entry], ref: str) -> None:
-    """Write the entries as one commit `ref`, byte for byte: no filter, no line-end change."""
+def blob_id(path: Path, size: int) -> str:
+    """git's id of the file's bytes."""
+    digest = hashlib.sha1(b"blob %d\0" % size, usedforsecurity=False)
+    with open(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), "rb") as f:
+        while data := f.read(BLOCK):
+            digest.update(data)
+    return digest.hexdigest()
+
+
+def store(repo: Path, top: Path, entries: list[Entry], ref: str, same: dict[str, str],
+          check: Callable[[], None]) -> None:
+    """Write the entries as one commit `ref`, byte for byte: no filter, no line-end change. `same`: the ids of files
+    that the repository has already; they are not written again. `check` may stop it before each block."""
     with open(repo / f"import-{os.getpid()}.err", "w+b") as err:
-        proc = subprocess.Popen(["git", f"--git-dir={repo}", "fast-import", "--quiet", "--force"], env=git_env(),
-                                cwd=repo, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=err)
+        proc = subprocess.Popen(["git", f"--git-dir={repo}", "-c", "fastimport.unpackLimit=0", "fast-import",
+                                 "--quiet", "--force"], env=git_env(), cwd=repo, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=err)
         assert proc.stdin
         out = proc.stdin
         try:
             out.write(b"commit %s\ncommitter agent-run <agent-run@invalid> 0 +0000\ndata 0\n" % ref.encode())
             for e in entries:
                 kind = b"120000" if stat.S_ISLNK(e.mode) else b"100755" if e.mode & 0o100 else b"100644"
+                if e.path in same:
+                    out.write(b"M %s %s %s\n" % (kind, same[e.path].encode(), quoted(e.path)))
+                    continue
                 out.write(b"M %s inline %s\n" % (kind, quoted(e.path)))
                 if stat.S_ISLNK(e.mode):
                     text = os.fsencode(os.readlink(top / e.path))
@@ -148,6 +201,7 @@ def store(repo: Path, top: Path, entries: list[Entry], ref: str) -> None:
                 left = e.size
                 with open(os.open(top / e.path, os.O_RDONLY | os.O_NOFOLLOW), "rb") as f:
                     while left:
+                        check()
                         data = f.read(min(BLOCK, left))
                         if not data:
                             raise RuntimeError(f"{shown(e.path)} became shorter while it was read")
@@ -167,46 +221,89 @@ def store(repo: Path, top: Path, entries: list[Entry], ref: str) -> None:
             raise RuntimeError(f"git failed: {err.read(4096).decode(errors='replace').strip()[:300]}")
 
 
+def make_repo(repo: Path) -> None:
+    subprocess.run(["git", "init", "-q", "--bare", "--template=", "-b", "unused", str(repo)], env=git_env(),
+                   check=True, timeout=GIT_WAIT_S, capture_output=True)
+
+
 def make_base(repo: Path, top: Path) -> None:
     """Our own repository with the checkout as it is before the agent starts."""
-    subprocess.run(["git", "init", "-q", "--bare", "-b", "unused", str(repo)], env=git_env(), check=True,
-                   timeout=GIT_WAIT_S, capture_output=True)
-    store(repo, top, walk(top, []), "refs/heads/base")
+    make_repo(repo)
+    store(repo, top, walk(top, []), "refs/heads/base", {}, lambda: None)
 
 
-def base_sizes(repo: Path) -> dict[str, int]:
+def base_files(repo: Path) -> dict[str, tuple[int, str]]:
+    """Size and id of each file of the base."""
     rows = (r.split(b"\t", 1) for r in git(repo, "ls-tree", "-r", "-l", "-z", "refs/heads/base").split(b"\0") if r)
-    return {os.fsdecode(path): int(head.split()[3]) for head, path in rows}
+    return {os.fsdecode(path): (int(head.split()[3]), head.split()[2].decode()) for head, path in rows}
 
 
-def save(repo: Path, top: Path, out: Path, patch_limit: int, tree_limit: int) -> Saved:
-    """Write `out`: the tree against the base. Raises, and leaves no `out`, when there is no complete patch file."""
+def save(repo: Path, top: Path, out: Path, budget: Budget) -> Saved:
+    """Write `out`: the tree against the base in `repo`, which stays as it is. Raises, and leaves no `out`, when there
+    is no complete patch file. A save that was cut left `save/`; it is removed first, so two never add up."""
+    save_dir = repo.parent / "save"
+    shutil.rmtree(save_dir, ignore_errors=True)
+    out.with_name(out.name + ".part").unlink(missing_ok=True)
+    try:
+        return save_in(save_dir, repo, top, out, budget)
+    finally:
+        shutil.rmtree(save_dir, ignore_errors=True)
+
+
+def lists_size(entries: list[Entry]) -> int:
+    """The most that git's folder lists, pack index and index take for these paths and the folders above them."""
+    nodes: set[str] = set()
+    for e in entries:
+        path = e.path
+        while path and path not in nodes:
+            nodes.add(path)
+            path = path.rpartition("/")[0]
+    return 2 * sum(len(os.fsencode(p)) for p in nodes) + PER_ENTRY * len(nodes) + BLOCK
+
+
+def save_in(save_dir: Path, base_repo: Path, top: Path, out: Path, budget: Budget) -> Saved:
     missing: list[str] = []
-    entries, base = walk(top, missing), base_sizes(repo)
-    left_out = ignored_paths(repo, top, entries, base)
+    entries, base = walk(top, missing), base_files(base_repo)
+    rules, copies = rules_to_copy(entries, missing)
+    fixed = copies + lists_size(entries)
+    budget.check(base_repo, fixed)
+    save_dir.mkdir(mode=0o700)
+    repo = save_dir / "git"
+    make_repo(repo)
+    (repo / "objects/info").mkdir(exist_ok=True)
+    (repo / "objects/info/alternates").write_text(f"{base_repo}/objects\n")
+    left_out = ignored_paths(save_dir, top, rules, [e.path for e in entries if e.path not in base])
     keep: list[Entry] = []
-    total = 0
+    same: dict[str, str] = {}
+    changed = 0
     for e in entries:
         if e.path in left_out:
             continue
-        if e.size > max(patch_limit, base.get(e.path, 0)):
+        size, known = base.get(e.path, (0, ""))
+        if stat.S_ISREG(e.mode) and known and e.size == size and blob_id(top / e.path, size) == known:
+            same[e.path] = known
+        elif e.size > max(budget.patch_limit, size):
             missing.append(f"{shown(e.path)}: {e.size} bytes, more than a patch may have")
             continue
-        total += max(0, e.size - base.get(e.path, 0))
-        if total > tree_limit:
-            raise RuntimeError(f"the changed files have more than {tree_limit} bytes")
+        else:
+            changed += e.size
+            if changed > TREE_FACTOR * budget.patch_limit:
+                raise RuntimeError(f"the changed files have more than {TREE_FACTOR * budget.patch_limit} bytes")
         keep.append(e)
-    ref = f"refs/heads/now-{os.getpid()}"
-    store(repo, top, keep, ref)
-    git(repo, "read-tree", f"--index-output={repo}/index-{os.getpid()}", ref)    # refuses a name that no checkout takes
-    return Saved(write_patch(repo, ref, out, patch_limit), missing, sorted(shown(p) for p in left_out))
+    budget.check(base_repo, fixed + changed + budget.patch_limit)
+    now = "refs/heads/now"
+    store(repo, top, keep, now, same, lambda: budget.check(base_repo))
+    git(repo, "read-tree", f"--index-output={save_dir}/index", now)    # refuses a name that no checkout takes
+    old = git(base_repo, "rev-parse", "refs/heads/base").decode().strip()
+    return Saved(write_patch(repo, old, now, out, budget), missing, sorted(shown(p) for p in left_out))
 
 
-def write_patch(repo: Path, ref: str, out: Path, limit: int) -> str:
+def write_patch(repo: Path, old: str, new: str, out: Path, budget: Budget) -> str:
+    limit = budget.patch_limit
     part = out.with_name(out.name + ".part")
     digest, size = hashlib.sha256(), 0
     proc = subprocess.Popen(["git", f"--git-dir={repo}", "diff", "--binary", "--no-ext-diff", "--no-textconv",
-                             "refs/heads/base", ref], env=git_env(), cwd=repo, stdin=subprocess.DEVNULL,
+                             old, new], env=git_env(), cwd=repo, stdin=subprocess.DEVNULL,
                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     assert proc.stdout
     try:
@@ -215,6 +312,7 @@ def write_patch(repo: Path, ref: str, out: Path, limit: int) -> str:
                 size += len(data)
                 if size > limit:
                     raise RuntimeError(f"the patch has more than {limit} bytes")
+                budget.check(out.parent)
                 digest.update(data)
                 f.write(data)
         if proc.wait(timeout=GIT_WAIT_S):

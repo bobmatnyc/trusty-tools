@@ -34,6 +34,10 @@ def main():
         if answer["command"] == "RAW":              # a log that is made to break its reader
             print("[" * 200000 + '\n{"type": "result", "is_error": false, "usage": {}, "total_cost_usd": 1e999}')
             return 0
+        if answer["command"] == "BURST":            # far more output than any limit, as fast as it can
+            os.write(1, b"x" * (180 << 20) + b"\n")       # one call: the kill does not come in between
+            say(type="result", is_error=False, usage={"input_tokens": 7, "output_tokens": 1}, total_cost_usd=0.5)
+            return 0
         done = subprocess.run(["/bin/bash", "-c", answer["command"]], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                               stderr=subprocess.STDOUT)
         history.append(done.stdout.decode(errors="replace"))

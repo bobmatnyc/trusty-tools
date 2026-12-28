@@ -27,12 +27,16 @@ is `"unknown"`, never 0. Tokens and cost are the agent's own report, not a bill.
 - `status`: `running`, `ok`, `agent_error`, `timeout`, `cancelled`, `unreachable` (the link was lost), `setup_error`,
   `size_limit` (box, log or free disk), `lost` (the work is gone), `kill_failed`.
 - `work`: `saved`, `saved_except_ignored` (`ignored` names files that the repository ignores), `partial` (`missing` names
-  what a patch cannot hold: fifos, names git refuses, too large files, the `.git` of a nested repository), `lost`, `none` (the agent never started), `not collected` (call `result` again).
+  what a patch cannot hold: fifos, names git refuses, too large files, the `.git` of a nested repository, ignore
+  rules over 16 MiB), `lost`, `none` (the agent never started), `not collected` (call `result` again).
 - `cleanup.result`: `clean` only after a look at the node that saw nothing; `left`; `not proven` when the look failed.
 - Exit code: 0 ok, nothing missing and clean, 1 another end, 2 refused, 3 still running, 4 ok but not proven clean.
 
 After a lost link the node ends the agent and keeps patch and log for `--keep-s`; the caller's side asks again until then.
 The limits are looked at about every second or slower on a big tree, so a fast writer can pass them for a moment.
+After the end the node writes at most 5 times `--patch-limit` and 256 MiB (576 MiB by default) to save the work. It does not
+start or go on when less than `--disk-free` would stay free; then the work is `lost` and `detail` says why. Of a log over
+64 MiB the end is kept, and its first line says so.
 The log is the agent's own word: it can change it, and with it the tokens and the cost.
 
 ## Tests

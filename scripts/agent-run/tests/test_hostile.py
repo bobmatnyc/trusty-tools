@@ -14,9 +14,14 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
+from collections.abc import Iterator
 from pathlib import Path
 from unittest import mock
+
+from agent_run import settle
 
 from .base import REAL, NodeCase
 
@@ -24,10 +29,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "node"))
 
 import supervisor  # noqa: E402
 
-try:
-    from tree import delete
-except ImportError:                 # the first version had it in one file; so these tests can be shown to fail there
-    delete = supervisor.delete
+import tree  # noqa: E402
+from tree import delete  # noqa: E402
 
 TRAP = r"""
 mkdir demo && cd demo && git init -q . && echo one > f && git add f &&
@@ -55,6 +58,22 @@ class TreeTest(unittest.TestCase):
     def away(path: Path) -> None:
         subprocess.run(["chmod", "-R", "u+rwx", str(path)], capture_output=True)
         subprocess.run(["rm", "-rf", str(path)], capture_output=True)
+
+    @contextlib.contextmanager
+    def volume(self) -> Iterator[Path]:
+        """A disk of 60 MB of our own."""
+        top = Path(tempfile.mkdtemp(dir=self.top))
+        image, volume = top / "small.dmg", top / "volume"
+        volume.mkdir()
+        subprocess.run(["hdiutil", "create", "-size", "60m", "-fs", "APFS", "-volname", "agent-run-t", str(image)],
+                       check=True, capture_output=True)
+        subprocess.run(["hdiutil", "attach", "-nobrowse", "-mountpoint", str(volume), str(image)], check=True,
+                       capture_output=True)
+        try:
+            yield volume
+        finally:
+            subprocess.run(["hdiutil", "detach", "-force", str(volume)], check=True, capture_output=True)
+            image.unlink()
 
     def folder(self, parent: Path) -> Path:
         d = parent / "agent-run-r1"
@@ -96,6 +115,129 @@ class TreeTest(unittest.TestCase):
         self.assertIn("+kept", (d / "out/patch.diff").read_text())
         self.assertEqual([m.split(":")[0] for m in node["missing"]], ["a.txt", "git~1"])
 
+    def test_no_name_loses_the_whole_patch(self) -> None:
+        d = self.folder(self.top)
+        work = d / "box/work"
+        for name in (":(bad)x", ":!x", ":^y", "good.txt"):
+            (work / name).write_text("kept\n")
+        links = [".gitmodules", ".gitmodules ", ".GitModules", "gitmod~1", "GI7EBA~1", "gi7eba~1", "x\\.gitmodules"]
+        (work / "sub").mkdir()
+        for i, name in enumerate(links):
+            (work / "sub" / f"d{i}").mkdir()
+            os.symlink("a.txt", work / "sub" / f"d{i}" / name)
+        node = self.end(d)
+        self.assertIsNotNone(node["patch_sha256"], node)
+        patch = (d / "out/patch.diff").read_text()
+        for name in ("b/:(bad)x", "b/:!x", "b/:^y", "b/good.txt"):
+            self.assertIn(name, patch)
+        self.assertEqual([m.rsplit(": ", 1)[0] for m in node["missing"]],
+                         [f"sub/d{i}/{n}" for i, n in reversed(list(enumerate(links)))])
+
+    def least_free(self, volume: Path, d: Path) -> tuple[dict, int]:
+        """End the run while another thread notes the least free space of the volume."""
+        least, stop = [1 << 60], threading.Event()
+
+        def note() -> None:
+            while not stop.is_set():
+                s = os.statvfs(volume)
+                least[0] = min(least[0], s.f_bavail * s.f_frsize)
+                time.sleep(0.001)
+        thread = threading.Thread(target=note)
+        thread.start()
+        try:
+            return self.end(d), least[0]
+        finally:
+            stop.set()
+            thread.join()
+
+    @unittest.skipUnless(sys.platform == "darwin", "makes a small disk image with hdiutil")
+    def test_the_save_step_stays_above_the_free_disk_limit(self) -> None:
+        keep_free = 30 << 20
+        for kind in ("ignore files", "sparse files", "many bytes"):
+            with self.subTest(kind), self.volume() as volume:
+                d = self.folder(volume)
+                spec = json.loads((d / "spec.json").read_text())
+                (d / "spec.json").write_text(json.dumps({**spec, "patch_limit": 2 << 20, "disk_free": keep_free}))
+                for i in range(100 if kind == "ignore files" else 20):
+                    sub = d / f"box/work/s{i}"
+                    sub.mkdir()
+                    with open(sub / (".gitignore" if kind == "ignore files" else "data"), "wb") as f:
+                        if kind == "many bytes":
+                            f.write(os.urandom(1 << 20))
+                        f.truncate(1 << 20)
+                node, least = self.least_free(volume, d)
+                self.assertGreater(least, keep_free - (1 << 20), node["detail"])
+                self.assertIn("the patch was not saved: ", node["detail"])
+                self.assertFalse((d / "save").exists())
+                delete(d)
+                self.assertFalse(d.exists())
+
+    def test_a_save_stops_when_the_disk_falls_below_the_limit_and_leaves_nothing(self) -> None:
+        d = self.folder(self.top)
+        (d / "box/work/data").write_bytes(os.urandom(5 << 20))
+        real, calls = tree.Budget.check, [0]
+
+        def check(budget: tree.Budget, where: Path, planned: int = 0) -> None:
+            calls[0] += 1
+            real(budget._replace(disk_free=1 << 60) if calls[0] == 5 else budget, where, planned)
+        with mock.patch.object(tree.Budget, "check", check):
+            node = self.end(d)
+        self.assertEqual(calls[0], 5, "the save went on")
+        self.assertIsNone(node["patch_sha256"])
+        self.assertIn("must keep", node["detail"])
+        self.assertEqual(sorted(os.listdir(d / "out")), ["agent.log", "node.json"])
+        self.assertFalse((d / "save").exists())
+
+    def test_the_lists_of_git_take_no_more_than_was_planned(self) -> None:
+        d = self.folder(self.top)
+        for i in range(400):                    # many short paths, and folders with one file far down
+            deep = d / f"box/work/{i:03}" / "/".join("abcdefgh")
+            deep.mkdir(parents=True)
+            (deep / f"f{i}").touch()               # else git stores equal folders once
+            (d / f"box/work/{i:03}/g").touch()
+        entries = tree.walk(d / "box/work", [])
+        with mock.patch.object(tree, "write_patch", return_value="") as last, \
+                mock.patch.object(shutil, "rmtree", lambda *_, **__: None):
+            tree.save(d / "git", d / "box/work", d / "out/patch.diff", tree.Budget(1 << 20, 0))
+        self.assertTrue(last.called)
+        used = sum(p.stat().st_size for p in (d / "save").rglob("*") if p.is_file())
+        self.assertGreater(used, 200_000)
+        self.assertLess(used, tree.lists_size(entries))
+        self.assertLess(tree.lists_size(entries) - tree.BLOCK, 3 * used, "the plan is far too high")
+
+    def test_the_most_a_save_can_write_is_the_number_in_the_readme(self) -> None:
+        rest = tree.IGNORE_LIMIT + 2 * tree.MAX_NAMES + tree.PER_ENTRY * tree.MAX_ENTRIES + tree.BLOCK
+        self.assertLessEqual(rest, 256 << 20)
+        self.assertEqual((tree.TREE_FACTOR + 1) * 64 + 256, 576)
+        self.assertIn("576 MiB", (Path(__file__).parent.parent / "README.md").read_text())
+
+    def test_too_many_ignore_rules_are_not_applied_and_named(self) -> None:
+        d = self.folder(self.top)
+        for i in range(20):
+            (d / f"box/work/s{i:02}").mkdir()
+            with open(d / f"box/work/s{i:02}/.gitignore", "wb") as f:
+                f.write(b"*.log\n")
+                f.truncate(1 << 20)
+            (d / f"box/work/s{i:02}/x.log").write_text("x\n")
+        node = self.end(d)
+        self.assertIsNotNone(node["patch_sha256"], node)
+        self.assertGreater(node["missing_count"], 0)
+        self.assertIn("ignore rules were not applied", node["missing"][0])
+        self.assertEqual(node["missing_count"] + node["ignored_count"], 20)
+
+    def test_the_answer_of_the_node_fits_the_limit_of_the_caller(self) -> None:
+        """Whatever lies in out/, also a log that still grows, `fetch` sends no more than the caller takes."""
+        d = self.folder(self.top)
+        with mock.patch.object(supervisor, "LOG_LIMIT", 1 << 20):
+            for name, size in (("agent.log", 9 << 20), ("patch.diff", 30 << 20), ("node.json", 5 << 20)):
+                with open(d / "out" / name, "wb") as f:
+                    f.write(os.urandom(size))
+            code = (f"import sys; sys.path.insert(0, {str(Path(supervisor.__file__).parent)!r}); import supervisor; "
+                    f"supervisor.LOG_LIMIT = 1 << 20; from pathlib import Path; supervisor.fetch(Path({str(d)!r}))")
+            sent = len(subprocess.run([sys.executable, "-c", code], capture_output=True, check=True).stdout)
+        self.assertLess(sent, (10 << 20) + (1 << 20) + settle.RECORD + (1 << 20))
+        self.assertLessEqual(supervisor.LOG_LIMIT + settle.RECORD + (1 << 20), settle.OVERHEAD)
+
     def test_a_tree_of_any_depth_is_removed(self) -> None:
         d = self.folder(self.top)
         subprocess.run([sys.executable, "-c", "import os\nfor _ in range(400):\n os.mkdir('d' * 20); os.chdir('d' * 20)"
@@ -125,13 +267,7 @@ class TreeTest(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform == "darwin", "makes a small disk image with hdiutil")
     def test_on_a_full_disk_the_end_is_still_written_and_the_folder_goes(self) -> None:
-        image, volume = self.top / "small.dmg", self.top / "volume"
-        volume.mkdir()
-        subprocess.run(["hdiutil", "create", "-size", "60m", "-fs", "HFS+", "-volname", "agent-run-t", str(image)],
-                       check=True, capture_output=True)
-        subprocess.run(["hdiutil", "attach", "-nobrowse", "-mountpoint", str(volume), str(image)], check=True,
-                       capture_output=True)
-        try:
+        with self.volume() as volume:
             d = self.folder(volume)
             (d / "out/reserve").write_bytes(os.urandom(1 << 20))
             with contextlib.suppress(OSError), open(d / "box/work/big", "wb", buffering=0) as f:
@@ -142,8 +278,6 @@ class TreeTest(unittest.TestCase):
             self.assertIn("not saved", node["detail"])
             delete(d)
             self.assertFalse(d.exists())
-        finally:
-            subprocess.run(["hdiutil", "detach", "-force", str(volume)], check=True, capture_output=True)
 
 
 class RunTest(NodeCase):
@@ -185,6 +319,17 @@ class RunTest(NodeCase):
         code, out = self.result(run_id)
         self.assertEqual((code, out["status"], out["cost_usd"], out["work"]), (0, "ok", "unknown", "saved"), out)
         self.assertNotIn("Infinity", self.tool("result", run_id).stdout)
+        self.assert_nothing_left(run_id)
+
+    def test_a_burst_of_output_is_cut_and_the_work_arrives(self) -> None:
+        run_id = self.start(self.model("echo kept > kept.txt", "BURST"))
+        code, out = self.result(run_id)
+        self.assertEqual((code, out["status"], out["work"]), (1, "size_limit", "saved"), out)
+        self.assertIn("+kept", Path(out["patch"]).read_text())
+        self.assertIn("log was cut", out["detail"])
+        self.assertLessEqual(Path(out["log"]).stat().st_size, supervisor.LOG_LIMIT)
+        with open(out["log"], "rb") as f:
+            self.assertIn(b"bytes were cut", f.readline(200))
         self.assert_nothing_left(run_id)
 
     def test_too_much_data_ends_the_run_and_the_small_files_are_kept(self) -> None:

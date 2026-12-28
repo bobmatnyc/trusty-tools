@@ -71,7 +71,7 @@ class NodeCase(unittest.TestCase):
     def start(self, socket: Path, *more: str) -> str:
         done = self.tool("start", "--place", "evo", "--repo", str(self.repo), "--sha", self.sha, "--task-file",
                          str(self.tmp / "task.txt"), "--agent-file", str(HERE / "fake_claude.py"),
-                         "--model-socket", str(socket), "--mem", "1G", "--cpus", "1", *self.limits, *more)
+                         "--model-socket", str(socket), "--mem", "1G", "--cpus", "1", "--keep-s", "600", *self.limits, *more)
         self.assertEqual(done.returncode, 0, done.stderr)
         run_id = done.stdout.strip()
         self.addCleanup(self.end, run_id)
