@@ -18,28 +18,49 @@ the version you are about to cut and rolls the pending fragments into
 `content/CONTENT-CHANGELOG.md` (see "Versioning and changelog" below).
 
 ```bash
-# 1. Dry run: package, run the selftest, upload a workflow artifact. No release.
-gh workflow run content-release.yml --ref main -f version=0.1.0
-# 2. Get a green full CI run on the commit you will cut, and wait for it.
+# 1. Start a full CI run on main's tip and wait until it is green. Merges may go on.
 gh workflow run ci.yml --ref main
-# 3. Read the dry-run summary (manifest + sha256), then cut for real. main must
-#    still be at the commit that run tested.
-gh workflow run content-release.yml --ref main -f version=0.1.0 -f dry_run=false
+gh run list --workflow ci.yml --event workflow_dispatch --limit 5 \
+  --json databaseId,headSha,status,conclusion
+# 2. Name the commit that run tested: its headSha, all 40 characters.
+sha=<headSha of the green run>
+# 3. Dry run: package, run the selftest, upload a workflow artifact. No release.
+gh workflow run content-release.yml --ref main -f version=0.1.0 -f commit="$sha"
+# 4. Read the dry-run summary (commit, manifest, sha256), then cut for real.
+gh workflow run content-release.yml --ref main -f version=0.1.0 -f commit="$sha" -f dry_run=false
 ```
 
 A real cut needs a finished, green, full `ci.yml` run, workspace shards
 included, at its exact commit (#14243). The workflow checks this and does not
-wait. If `main` moved after the CI run, the new tip needs its own run.
+wait. Only push, dispatch and nightly runs count. A green nightly run is
+evidence for the commit it ran on, so that commit needs no new run.
+
+**Naming a commit.** `commit` takes a full 40-character sha that was once the
+tip of `main`. Without it, the workflow releases the tip of `main` at dispatch
+time, which then needs its own green run. `--ref` is always `main`.
+
+| Taken from the released commit | Taken from `main`, always |
+|---|---|
+| `content/`, with the version in its manifest | the workflow, `scripts/`, the leak patterns, the packager |
+| the CI run the `evidence` job looks up | the evidence script |
+| the release tag and the commit in the notes | |
+
+An older commit therefore meets today's gates. If its content fails one of
+them, the release stops: name a newer commit. This also holds for a commit
+older than the gates themselves.
 
 The workflow refuses to run when:
 
 - the version is not SemVer `X.Y.Z[-pre]` (no leading `v`), checked against
   the whole string, so a value holding a newline or carriage return fails;
+- `commit` is not a full lowercase 40-character sha, was never the tip of
+  `main`, or is named in a run on another ref, dry runs included (#14243);
 - the tag already exists, because a published content release is immutable;
 - `content/manifest.toml` declares another version, or fails
   `python3 scripts/check_content.py tree` (#8388);
 - `python3 scripts/check_content.py leaks` fails (#14243);
-- a real cut has no such CI run, or its result cannot be read (#14243);
+- a real cut has no such CI run for the released commit, or the run is red,
+  unfinished or cannot be read (#14243); there is no override;
 - a real cut (`dry_run=false`) was dispatched against any ref but `main`;
 - the packager selftest fails.
 
@@ -47,7 +68,7 @@ The `release` job is the only one with `contents: write`. It re-verifies the
 sha256, then checks the tag once more: only a 404 from
 `gh api repos/<repo>/git/ref/tags/<tag>` lets it continue, and any other
 status stops the job. It then runs `gh release create`, which creates the tag
-at the packaged commit. The release is created with `--latest=false`, so it
+at the released commit. The release is created with `--latest=false`, so it
 never replaces a crate release as the repository's "Latest". A pre-release
 version (`X.Y.Z-pre`) is published with `--prerelease`.
 

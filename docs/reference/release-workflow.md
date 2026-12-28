@@ -254,8 +254,8 @@ The SMALL/LARGE classification above is the current release gate.
    | Where | Stops when |
    |---|---|
    | `release.yml`, job `release-evidence`: tag push, or dispatch with `dry_run` off | no green pre-publish run gated the exact commit being built; the tag is not on origin; or the tag points to another commit |
-   | `content-release.yml`, job `evidence`: `dry_run` off | the exact commit has no finished, green, full `ci.yml` run, shards included |
-   | `content-release.yml`, job `package` | `check_content.py tree` or `check_content.py leaks` fails for that commit |
+   | `content-release.yml`, job `evidence`: `dry_run` off | the released commit (`commit`, or main's tip) has no finished, green, full `ci.yml` run, shards included |
+   | `content-release.yml`, job `package` | the named `commit` is not a full sha that was once main's tip; or `check_content.py tree` or `leaks` from `main` fails on that commit's `content/` |
    | `scripts/preflight-publish.sh`, CHECK 8 | no green pre-publish run gated `HEAD` |
 
    A pre-publish run counts only if a push or a dispatch in this repository

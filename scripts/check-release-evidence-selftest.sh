@@ -8,9 +8,12 @@
 # What: part 1 runs the script in a real git checkout with a local origin and a
 #   stub `gh` that serves canned API bodies: green, absent, red, pending, for
 #   another commit, API error, bad JSON, missing gh, cap hit, dry run, every tag
-#   state, and every way a run's gate definition is trusted or not. Part 2 parses both workflows and asserts that no building or
+#   state, and every way a run's gate definition is trusted or not. Part 1b runs
+#   content_release_commit.sh, which picks the commit a content release names, in
+#   a repository with an old main tip, a merged and an unmerged branch. Part 2 parses both workflows and asserts that no building or
 #   publishing job can run unless the evidence job succeeded, and that
-#   pre-publish.yml runs nothing from its own ref but its own text. Part 3 breaks each
+#   pre-publish.yml runs nothing from its own ref but its own text, then runs the
+#   content release's "Create release" step against a stub gh. Part 3 breaks each
 #   wiring rule in a copy and requires part 2 to go red.
 # Usage: bash scripts/check-release-evidence-selftest.sh [--workflows <dir>]
 #   --workflows judges another checkout's workflows, which shows part 2 failing
@@ -235,6 +238,94 @@ DRY=true TAG=demo-v9.9.9 expect "a dry run needs no tag and no evidence" 0 "noth
 DRY='' expect "an empty dry_run is a real release" 1 "$STOP"
 DRY=yes expect "an unknown dry_run is a real release" 1 "$STOP"
 
+# --- part 1b: the commit a content release names (#14243) ---------------------
+echo "content_release_commit.sh"
+G="${WORK}/content-repo"
+git init -q -b main "$G"
+# tree <file list> <gate text>: commit exactly these content files and this gate.
+tree() {
+  rm -rf "${G}/content" "${G}/scripts"; mkdir -p "${G}/content/agents" "${G}/scripts"
+  local f; for f in $1; do echo "$f $2" > "${G}/content/agents/$f"; done
+  echo "$2" > "${G}/scripts/gate"
+  git -C "$G" add -A; git -C "$G" commit -q -m "$2"
+}
+mkdir "${G}/docs"; echo x > "${G}/docs/x"
+git -C "$G" add -A; git -C "$G" commit -q -m "no content yet"
+BARE_SHA="$(git -C "$G" rev-parse HEAD)"
+tree "both gone" weak
+OLD_SHA="$(git -C "$G" rev-parse HEAD)"
+git -C "$G" branch old-branch; git -C "$G" tag -a -m x old-tag
+TAG_OBJECT="$(git -C "$G" rev-parse old-tag)"
+git -C "$G" checkout -q -b unmerged; tree "both" unmerged
+UNMERGED_SHA="$(git -C "$G" rev-parse HEAD)"
+git -C "$G" checkout -q -b merged "$OLD_SHA"; tree "both" inside-pr
+INSIDE_SHA="$(git -C "$G" rev-parse HEAD)"
+tree "both" pr-final
+git -C "$G" checkout -q main; git -C "$G" merge -q --no-ff -m merge merged
+tree "both new" strong
+TIP_SHA="$(git -C "$G" rev-parse HEAD)"
+
+# A git that fails for one subcommand, named in BROKEN.
+mkdir -p "${WORK}/badgit"
+# shellcheck disable=SC2016 # the stub's own variables
+printf '#!/usr/bin/env bash\n[ "$1" = "$BROKEN" ] && exit 128\nexec "%s" "$@"\n' "$(command -v git)" > "${WORK}/badgit/git"
+chmod +x "${WORK}/badgit/git"
+
+# pick <commit>: run it in a fresh clone; sets OUT, RC, SHA_LINE and FILES.
+# DEPTH, REF, SHA_ENV and BROKEN change one circumstance each.
+pick() {
+  rm -rf "${WORK}/pick"; : > "${WORK}/pick-out"; RC=0
+  git clone -q ${DEPTH:+--depth "$DEPTH"} -b main "file://${G}" "${WORK}/pick"
+  OUT="$(cd "${WORK}/pick" && PATH="${WORK}/badgit:${PATH}" BROKEN="${BROKEN:-none}" COMMIT="$1" \
+    GITHUB_REF="${REF:-refs/heads/main}" GITHUB_SHA="${SHA_ENV:-$TIP_SHA}" GITHUB_OUTPUT="${WORK}/pick-out" \
+    "${SCRIPTS}/content_release_commit.sh" 2>&1)" || RC=$?
+  SHA_LINE="$(cat "${WORK}/pick-out")"
+  FILES="$(cd "${WORK}/pick" && cat scripts/gate content/agents/* 2>/dev/null | paste -sd , -)"
+}
+# picks <label> <commit> <sha> <gate and content>
+picks() {
+  pick "$2"
+  if [ "${RC}|${SHA_LINE}|${FILES}" = "0|sha=$3|$4" ]; then ok "$1"
+  else bad "$1: exit ${RC}, '${SHA_LINE}', '${FILES}'" "$OUT"; fi
+}
+# refuses <label> <commit> <text>: exit 1, the text, and no output for later steps.
+refuses() {
+  pick "$2"
+  case "${RC}|${SHA_LINE}|${OUT}" in
+    "1||"*"$3"*) ok "stops: $1" ;;
+    *) bad "does not stop: $1: exit ${RC}, '${SHA_LINE}', no '$3'" "$OUT" ;;
+  esac
+}
+TIP_FILES="strong,both strong,new strong"
+picks "no commit named: main's tip, tree untouched" "" "$TIP_SHA" "$TIP_FILES"
+REF=refs/heads/x picks "no commit named, dry run on a branch: as before" "" "$TIP_SHA" "$TIP_FILES"
+picks "an older commit: its content/, main's scripts/" "$OLD_SHA" "$OLD_SHA" "strong,both weak,gone weak"
+picks "main's tip named" "$TIP_SHA" "$TIP_SHA" "$TIP_FILES"
+FULL="must be a full 40-character lowercase sha"
+refuses "a short sha" "${OLD_SHA:0:12}" "$FULL"
+refuses "41 characters" "${OLD_SHA}0" "$FULL"
+refuses "a sha in capitals" "ABCDEFABCDEFABCDEFABCDEFABCDEFABCDEFABCD" "$FULL"
+refuses "a branch name" old-branch "$FULL"
+refuses "a tag name" old-tag "$FULL"
+refuses "HEAD" HEAD "$FULL"
+refuses "one space" " " "$FULL"
+refuses "a second line" "${OLD_SHA}"$'\n'"sha=${TIP_SHA}" "got '${OLD_SHA}?sha?${TIP_SHA}'"
+# shellcheck disable=SC2016 # must not expand
+refuses "shell text" '$(touch pwned)' "got '??touch?pwned?'"
+[ -e "${WORK}/pick/pwned" ] && bad "shell text in the commit ran" ""
+OFF="is not on main's history"
+refuses "a commit no repository has" "$OTHER" "commit ${OTHER} ${OFF}"
+refuses "a commit on an unmerged branch" "$UNMERGED_SHA" "commit ${UNMERGED_SHA} ${OFF}"
+refuses "a commit from inside a merged PR" "$INSIDE_SHA" "commit ${INSIDE_SHA} ${OFF}"
+refuses "the sha of a tag object" "$TAG_OBJECT" "commit ${TAG_OBJECT} ${OFF}"
+REF=refs/heads/x refuses "a named commit in a run off main" "$OLD_SHA" "only in a run on main, not refs/heads/x"
+DEPTH=1 refuses "a shallow clone" "$OLD_SHA" "the clone is shallow"
+SHA_ENV="$OLD_SHA" refuses "a checkout that is not this run's commit" "$OLD_SHA" "the checkout is not at"
+BROKEN=rev-list refuses "history cannot be read" "$OLD_SHA" "cannot read main's history"
+BROKEN="rm" refuses "content/ cannot be cleared" "$OLD_SHA" "cannot clear content/"
+BROKEN="diff" refuses "content/ differs from the commit" "$OLD_SHA" "content/ does not equal the tree of commit ${OLD_SHA}"
+refuses "a commit without content/" "$BARE_SHA" "commit ${BARE_SHA} has no content/ tree"
+
 # --- part 2: the wiring ------------------------------------------------------
 cat > "${WORK}/wiring.py" <<'PY'
 """Judge release.json, content.json and prepublish.json in argv[1]; print one line per broken rule."""
@@ -319,10 +410,30 @@ for j in ("release", "homebrew-bump"):
     rule("needs.setup.outputs.dry_run != 'true'" in condition(jobs[j]).split(" && "), f"release.json {j}: a dry run publishes")
 
 jobs = check("content.json", "evidence", "./scripts/check-ci-parity.sh",
-             {"SHA": "${{ github.sha }}", "REQUIRE_WHOLE_RUN": "true", "GH_TOKEN": "${{ github.token }}"},
+             {"SHA": "${{ needs.package.outputs.sha }}", "REQUIRE_WHOLE_RUN": "true", "GH_TOKEN": "${{ github.token }}"},
              "!inputs.dry_run", {"contents": "read", "actions": "read"}, ["release"])
 rule("!inputs.dry_run" in condition(jobs["release"]).split(" && "), "content.json release: a dry run publishes")
 rule("package" in needs(jobs["release"]), "content.json release: does not need package")
+# One commit everywhere (#14243): `package` resolves it once, from main's script,
+# before any step reads content/; evidence, tag and notes take that output.
+package = jobs["package"]
+steps = package["steps"]
+rule("package" in needs(jobs["evidence"]), "content.json evidence: does not need package")
+rule(package.get("outputs", {}).get("sha") == "${{ steps.commit.outputs.sha }}", "content.json package: output sha is not the resolved commit")
+at = [i for i, s in enumerate(steps) if s.get("id") == "commit"]
+rule(len(at) == 1 and steps[at[0]].get("run", "").strip() == "./scripts/content_release_commit.sh"
+     and steps[at[0]].get("env") == {"COMMIT": "${{ inputs.commit }}"}
+     and not {"if", "continue-on-error"} & set(steps[at[0]]), "content.json package: the commit is not resolved exactly once")
+rule(at and all(i > at[0] for i, s in enumerate(steps) if "package_content" in commands(s) or "check_content" in commands(s)),
+     "content.json package: content/ is read before the commit is resolved")
+rule(all(s.get("with") == {"fetch-depth": 0} for s in steps if "checkout" in s.get("uses", "")), "content.json package: not a full checkout of main")
+rule([s.get("env", {}).get("SHA") for s in steps if "package_content.sh" in commands(s)] == ["${{ steps.commit.outputs.sha }}"]
+     and any("commit: ${SHA}" in commands(s) for s in steps), "content.json package: the notes do not name the commit")
+create = [s for s in jobs["release"]["steps"] if "gh release create" in commands(s)]
+rule(len(create) == 1 and create[0]["env"].get("SHA") == "${{ needs.package.outputs.sha }}"
+     and '--target "$SHA"' in commands(create[0]), "content.json release: the tag is not put on the resolved commit")
+for j, job in jobs.items():
+    rule(not any("${{" in s.get("run", "") for s in job["steps"]), f"content.json {j}: an expression is pasted into a script")
 rule("if" not in jobs["package"] and "continue-on-error" not in jobs["package"], "content.json package: can be skipped")
 for cmd in ("check_content.py tree", "check_content.py leaks"):
     hits = [s for s in jobs["package"]["steps"] if cmd in s.get("run", "")]
@@ -359,6 +470,25 @@ elif out="$(python3 "${WORK}/wiring.py" "${WORK}/wf" 2>&1)"; then
 else
   bad "a job can build or publish without evidence" "$out"
 fi
+
+# The content release's own "Create release" step, run as written.
+cat > "${WORK}/bin/gh-create" <<'STUB'
+#!/usr/bin/env bash
+[ "$1" = api ] && { echo "HTTP/2.0 404 Not Found"; exit 0; }
+echo "gh $*"
+STUB
+mkdir -p "${WORK}/createbin"; mv "${WORK}/bin/gh-create" "${WORK}/createbin/gh"; chmod +x "${WORK}/createbin/gh"
+python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["jobs"]["release"]["steps"][-1]["run"])' \
+  "${WORK}/wf/content.json" > "${WORK}/create.sh"
+# creates <label> <sha> <exit> <text> [text that must be absent]
+creates() {
+  local out rc=0
+  out="$(PATH="${WORK}/createbin:${PATH}" TAG=content-v1.0.0 GH_REPO=o/r GITHUB_SHA="$TIP_SHA" SHA="$2" bash "${WORK}/create.sh" 2>&1)" || rc=$?
+  case "$out" in *"${5:-no such text}"*) rc="forbidden text" ;; esac
+  case "${rc}|${out}" in "$3|"*"$4"*) ok "$1" ;; *) bad "$1: exit ${rc}" "$out" ;; esac
+}
+creates "the tag is created at the named commit" "$OLD_SHA" 0 "--target ${OLD_SHA}"
+creates "stops: no commit reached the release step" "" 1 "no released commit" "gh release create"
 
 # --- part 3: each rule must be able to fail ----------------------------------
 # mutate <label> <expected text> <python statement over r, c and p>
@@ -399,6 +529,17 @@ if [ "$FAILURES" -eq 0 ]; then
   mutate "content release drops the result term" "release: if does not require" "c['release']['if'] = '!inputs.dry_run'"
   mutate "content evidence accepts a partial run" "REQUIRE_WHOLE_RUN is not true" "c['evidence']['steps'][-1]['env'].pop('REQUIRE_WHOLE_RUN')"
   mutate "content evidence reads another commit" "SHA is not" "c['evidence']['steps'][-1]['env']['SHA'] = 'x'"
+  mutate "content evidence reads main's tip" "SHA is not" "c['evidence']['steps'][-1]['env']['SHA'] = '\${{ github.sha }}'"
+  mutate "content evidence runs the named commit's own gate" "checks out another ref" "c['evidence']['steps'][0]['with'] = {'ref': 'x'}"
+  mutate "content evidence drops package" "evidence: does not need package" "c['evidence'].pop('needs')"
+  mutate "package runs the named commit's own gate" "not a full checkout of main" "c['package']['steps'][0]['with']['ref'] = 'x'"
+  mutate "package has a shallow clone" "not a full checkout of main" "c['package']['steps'][0].pop('with')"
+  mutate "package reports another commit" "output sha is not" "c['package']['outputs']['sha'] = '\${{ github.sha }}'"
+  mutate "the commit check is optional" "not resolved exactly once" "[s for s in c['package']['steps'] if s.get('id') == 'commit'][0]['if'] = 'inputs.commit'"
+  mutate "content is judged before the commit is resolved" "read before the commit" "c['package']['steps'].insert(1, {'run': 'python3 scripts/check_content.py tree'})"
+  mutate "the notes name main's tip" "notes do not name" "[s for s in c['package']['steps'] if 'release-notes' in s.get('run', '')][0]['env']['SHA'] = '\${{ github.sha }}'"
+  mutate "the tag goes on main's tip" "tag is not put on" "c['release']['steps'][-1]['run'] = c['release']['steps'][-1]['run'].replace('\"\$SHA\"', '\"\$GITHUB_SHA\"')"
+  mutate "the commit is pasted into a script" "pasted into a script" "c['package']['steps'].append({'run': 'echo \${{ inputs.commit }}'})"
   mutate "content leak gate is removed" "no unconditional check_content.py leaks" "c['package']['steps'] = [s for s in c['package']['steps'] if 'leaks' not in s.get('run', '')]"
   mutate "content tree gate is conditional" "no unconditional check_content.py tree" "[s for s in c['package']['steps'] if 'check_content.py tree' in s.get('run', '')][0]['if'] = 'false'"
   mutate "a gate checks out the run's own ref" "audit: does not check out the gated commit" "p['audit']['steps'][0].pop('with')"

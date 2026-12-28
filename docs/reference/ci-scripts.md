@@ -174,6 +174,8 @@ operator can run it locally. It builds the deterministic content bundle that
 `scripts/package_content_selftest.sh`, runs as a step of `ci.yml`'s `changes`
 job and again before packaging in the release workflow. Usage, bundle layout
 and the release procedure: [content-release.md](content-release.md).
+`scripts/content_release_commit.sh` (#14243) picks the commit that workflow
+releases. It rewrites `content/` in the checkout, so it is a CI step only.
 
 ## Which of these block a merge
 

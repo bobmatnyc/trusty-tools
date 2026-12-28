@@ -16,12 +16,18 @@
 #      and the release notes as a workflow artifact.
 #      It also runs the content tree and Architect leak gates (#14243).
 #   2. `evidence` (contents, actions: read) — skipped on a dry run. Requires a
-#      green full ci.yml run at this exact commit (#14243).
+#      green full ci.yml run at the released commit (#14243).
 #   3. `release` (contents: write) — skipped on a dry run and unless `evidence`
 #      succeeded. Re-verifies the
 #      sha256, re-checks that the tag is still unused, and creates the
 #      release with `gh release create` (--prerelease for an X.Y.Z-pre
-#      version), which also creates the tag at the packaged commit.
+#      version), which also creates the tag at the released commit.
+#
+# WHICH COMMIT (#14243): the released commit is the `commit` input, or this
+#   run's own commit when it is empty; `package` outputs it as `sha`. Only
+#   content/, the evidence lookup, the tag and the notes come from it. Every
+#   script, gate and pattern file, and this workflow, come from this run's own
+#   commit on main, so an older commit cannot bring a weaker gate.
 #
 # TRIGGERS:
 #   - workflow_dispatch only, dry_run defaulting to true. A real cut must be
@@ -45,6 +51,11 @@ on:
         description: "Content bundle version without the leading 'v' (e.g. 0.1.0)"
         required: true
         type: string
+      commit:
+        description: "Commit on main to release, full 40-character sha (empty: the tip of main)"
+        required: false
+        type: string
+        default: ""
       dry_run:
         description: "Dry run — package and upload a workflow artifact, create no release"
         required: false
@@ -67,12 +78,16 @@ jobs:
       contents: read
     outputs:
       tag: ${{ steps.version.outputs.tag }}
+      sha: ${{ steps.commit.outputs.sha }}
     env:
       # Inputs reach the shell as env vars, never as interpolated script text.
       VERSION: ${{ inputs.version }}
       DRY_RUN: ${{ inputs.dry_run }}
     steps:
+      # No `ref`: the gates are main's. Full history proves a named commit's place.
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
 
       - name: Validate version and ref
         id: version
@@ -116,6 +131,13 @@ jobs:
             exit 1
           fi
 
+      # #14243: from here content/ is the released commit's; all else is main's.
+      - name: Resolve the commit to release (#14243)
+        id: commit
+        env:
+          COMMIT: ${{ inputs.commit }}
+        run: ./scripts/content_release_commit.sh
+
       # #8388: the tag names the bundle version content/manifest.toml declares,
       # so the PR bump gate's "is this version released" check stays true.
       - name: Content manifest names this version (#8388)
@@ -133,12 +155,15 @@ jobs:
         shell: bash
         env:
           TAG: ${{ steps.version.outputs.tag }}
+          SHA: ${{ steps.commit.outputs.sha }}
         run: |
           set -euo pipefail
           bash scripts/package_content.sh --version "$VERSION" --out-dir dist
           (cd dist && sha256sum -c "${TAG}.tar.gz.sha256")
           {
             echo "Instructional content bundle ${TAG} (ADR-0064)."
+            echo
+            echo "commit: ${SHA}"
             echo
             echo "sha256: \`$(cut -d' ' -f1 "dist/${TAG}.tar.gz.sha256")\`"
             echo
@@ -156,11 +181,14 @@ jobs:
           retention-days: 30
 
   # #14243: a real release needs a green, finished, full ci.yml run (the
-  # workspace shards included) at this exact commit. check-ci-parity.sh fails on
-  # an absent, red, pending or unreadable run and never waits. A dry run skips
-  # this job, and `release` below does not run on that skip.
+  # workspace shards included) at the released commit; a run of another commit,
+  # main's tip included, does not count. The script is main's.
+  # check-ci-parity.sh fails on an absent, red, pending or unreadable run and
+  # never waits. A dry run skips this job, and `release` below does not run on
+  # that skip.
   evidence:
     name: Green full CI for this commit (#14243)
+    needs: package
     if: ${{ !inputs.dry_run }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -173,7 +201,7 @@ jobs:
       - name: Require a green full CI run for this exact commit
         env:
           GH_TOKEN: ${{ github.token }}
-          SHA: ${{ github.sha }}
+          SHA: ${{ needs.package.outputs.sha }}
           REQUIRE_WHOLE_RUN: "true"
         run: ./scripts/check-ci-parity.sh
 
@@ -206,8 +234,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.package.outputs.tag }}
+          SHA: ${{ needs.package.outputs.sha }}
         run: |
           set -euo pipefail
+          # #14243: with an empty --target GitHub would tag main's newest tip.
+          if ! [[ $SHA =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::no released commit from the package job; refusing to create ${TAG}"
+            exit 1
+          fi
           # #8389: re-check the tag right before creating it. The package job's
           # check can be stale by now, and with Immutable Releases on, a release
           # attached to a hand-pushed tag at another commit cannot be repaired.
@@ -222,7 +256,7 @@ jobs:
           case "${TAG#content-v}" in *-*) prerelease=true ;; esac
           gh release create "$TAG" \
             "dist/${TAG}.tar.gz" "dist/${TAG}.tar.gz.sha256" \
-            --target "$GITHUB_SHA" \
+            --target "$SHA" \
             --title "$TAG" \
             --notes-file dist/release-notes.md \
             --prerelease="$prerelease" \

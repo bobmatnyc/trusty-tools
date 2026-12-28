@@ -71,7 +71,8 @@ new_case() {
 }
 runs() { printf '{"workflow_runs":[%s]}\n' "$1" > "${FIX}/runs.json"; }
 jobs() { printf '{"jobs":[%s]}\n' "$2" > "${FIX}/jobs-$1.json"; }
-run() { printf '{"id":%s,"name":"%s","status":"%s","conclusion":%s}' "$1" "$2" "$3" "$4"; }
+# run <id> <name> <status> <conclusion> [event JSON]
+run() { printf '{"id":%s,"name":"%s","status":"%s","conclusion":%s,"event":%s}' "$1" "$2" "$3" "$4" "${5:-\"workflow_dispatch\"}"; }
 job() { printf '{"name":"%s","status":"%s","conclusion":%s}' "$1" "$2" "$3"; }
 REQ="Rust tests (pre-publish gate)"
 # The other required jobs, all green; cases override one of them by name.
@@ -169,7 +170,7 @@ jobs 1 "$(job "${REQ}" completed '"skipped"')$(others_green),$(job "CI gate" com
 run_case "green push run without the full tests" 1 "gh workflow run ci.yml --ref"
 
 new_case push-then-dispatch
-runs "$(run 1 CI completed '"success"'),$(run 2 CI completed '"success"')"
+runs "$(run 1 CI completed '"success"' '"push"'),$(run 2 CI completed '"success"')"
 jobs 1 "$(job "${REQ}" completed '"skipped"')$(others_green)"
 jobs 2 "${ALL_GREEN}"
 run_case "push run plus green dispatch on the commit" 0 "OK — 1 green"
@@ -230,7 +231,7 @@ run_case "no run for this commit" 1 "No CI workflow run exists for abc"
 FIX="${WORK}/runs-api-down"
 run_case "run list unreadable" 1 "cannot count"
 FIX="${WORK}/jobs-api-down"
-run_case "job list unreadable" 1 "cannot count"
+run_case "job list unreadable" 1 "jobs for CI run 1 at abc"
 
 new_case bad-json
 echo '<html>' > "${FIX}/runs.json"
@@ -239,6 +240,29 @@ run_case "run list is not JSON" 1 "cannot count"
 new_case no-list
 echo '{"message":"ok"}' > "${FIX}/runs.json"
 run_case "run list has no runs field" 1 "cannot count"
+
+# #14243: a pull_request or merge-queue run may run another ci.yml, on another
+# tree, under the head_sha of a commit on main.
+for event in '"pull_request"' '"merge_group"' '"dynamic"' null; do
+  new_case "event-${event//\"/}"
+  runs "$(run 1 CI completed '"success"' "${event}")"
+  jobs 1 "${ALL_GREEN}"
+  run_case "green run of event ${event}" 1 "No CI workflow run exists for abc"
+done
+new_case event-both
+runs "$(run 1 CI completed '"success"' '"pull_request"'),$(run 2 CI completed '"success"' '"schedule"')"
+jobs 1 "$(job "${REQ}" completed '"failure"')"
+jobs 2 "${ALL_GREEN}"
+run_case "nightly run counts, pull_request run is ignored" 0 "OK — 1 green"
+new_case event-push
+runs "$(run 1 CI completed '"success"' '"push"')"
+jobs 1 "${ALL_GREEN}"
+run_case "push run with every shard counts" 0 "OK — 1 green"
+
+FIX="${WORK}/pending"
+run_case "pending: names the commit" 1 "CI for abc has not finished"
+FIX="${WORK}/msrv-red"
+run_case "red: names the commit" 1 "No CI run for abc has every required job green"
 
 # A PATH with every tool the gate uses except gh.
 new_case no-gh

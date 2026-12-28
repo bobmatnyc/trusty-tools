@@ -17,6 +17,8 @@
 #   that are not required are listed as a warning, not waited on.
 #   #14170: a push to main skips the full tests, so a push run alone never
 #   passes here. A nightly run or a dispatch on SHA does.
+#   #14243: only push, workflow_dispatch and schedule runs count. They run the
+#   ci.yml of SHA on the tree of SHA; a pull_request or merge_group run may not.
 #   #14243: REQUIRE_WHOLE_RUN=true (content-release.yml) also requires the run
 #   itself to be completed with conclusion `success`; a running job is pending.
 # Test: scripts/check-ci-parity-selftest.sh
@@ -47,19 +49,19 @@ echo "Looking for a CI workflow run against ${SHA} (excluding run ${SELF_RUN_ID}
 # #9626: scoped to ci.yml; a repo-wide list missed the CI run on release SHAs.
 if ! raw="$(gh api --paginate \
   "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${SHA}&per_page=100" \
-  --jq '.workflow_runs[] | {id, name, status, conclusion}')"; then
+  --jq '.workflow_runs[] | {id, name, event, status, conclusion}')"; then
   die "Could not list CI runs for ${SHA}; the gate cannot count, so it fails."
 fi
 # #11486: never count this workflow's own run.
 if ! runs="$(printf '%s' "${raw}" | jq -s --argjson self "${SELF_RUN_ID}" \
-  '[.[] | select(.name == "CI" and .id != $self)]')"; then
+  '[.[] | select(.name == "CI" and .id != $self and (.event | IN("push", "workflow_dispatch", "schedule")))]')"; then
   die "Could not parse the CI run list for ${SHA}; the gate cannot count, so it fails."
 fi
 echo "CI runs for this SHA: ${runs}"
 
 count="$(printf '%s' "${runs}" | jq 'length')"
 if [ "${count}" -eq 0 ]; then
-  die "No CI workflow run exists for ${SHA}. The nextest shards have never executed against this tree, so nothing here can claim they passed. ${DISPATCH_HINT}"
+  die "No CI workflow run exists for ${SHA} (only push, dispatch and nightly runs count). The nextest shards have never executed against this tree, so nothing here can claim they passed. ${DISPATCH_HINT}"
 fi
 
 green=0
@@ -71,10 +73,10 @@ for id in $(printf '%s' "${runs}" | jq -r '.[].id'); do
   if ! jobs_raw="$(gh api --paginate \
     "repos/${GITHUB_REPOSITORY}/actions/runs/${id}/jobs?per_page=100" \
     --jq '.jobs[] | {name, status, conclusion}')"; then
-    die "Could not list jobs for CI run ${id}; the gate cannot count, so it fails."
+    die "Could not list jobs for CI run ${id} at ${SHA}; the gate cannot count, so it fails."
   fi
   if ! jobs="$(printf '%s' "${jobs_raw}" | jq -s '.')"; then
-    die "Could not parse jobs for CI run ${id}; the gate cannot count, so it fails."
+    die "Could not parse jobs for CI run ${id} at ${SHA}; the gate cannot count, so it fails."
   fi
 
   bad="$(printf '%s' "${jobs}" | jq -r '[.[] | select(.status == "completed"
