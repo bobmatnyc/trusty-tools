@@ -132,9 +132,11 @@ pub fn is_notification(lister: &dyn WindowLister, w: &WindowRecord) -> bool {
 
 /// True when `w` is the Notification Center overlay over the granted window's display (#13511).
 ///
-/// Why: macOS keeps one display-sized NotificationCenter window at layer 21
-/// as the host of desktop widgets; taken whole, it covers every point, so
-/// every drag and coordinate scroll was refused.
+/// Why: macOS can keep one display-sized NotificationCenter window at layer
+/// 21; taken whole, it covers every point, so every drag and coordinate
+/// scroll was refused.
+/// Unproven: whether an open Notification Center panel or a banner draws into
+/// that window. The list does not say, so such content would not cover.
 /// What: true only when all hold: `w` is a system notification window
 /// ([`is_notification`]: layer > 0 and its owner runs [`NOTIFICATION_CENTER`]
 /// by `proc_pidpath`), and `w`'s bounds contain the whole display that holds
