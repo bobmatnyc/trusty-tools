@@ -29,6 +29,7 @@ struct PhoneChat: View {
     @State private var composerActivity = 0
     @State private var pickerKey: ThreadKey?
     @State private var pickingFiles = false
+    @State private var photos = PhotoPicking()
     @State private var width: CGFloat = 0
     private var thread: ThreadItem? { store.threads.first { $0.key == store.selection } }
 
@@ -243,14 +244,9 @@ struct PhoneChat: View {
             .layoutValue(key: ComposerColumn.Part.self, value: .notes)
             }
             ComposerRow(expanded: editorOpen, spacing: 4, fits: true) {
-                Button {
-                    pickerKey = key
-                    pickingFiles = true
-                } label: {
-                    Image(systemName: "paperclip").font(.system(size: 19, weight: .medium)).foregroundStyle(Foundry.text).frame(width: 36, height: 44)
-                }.accessibilityLabel("Attach files")
+                attachMenu(key)
                 PhoneDraftEditor(text: shown, editing: $editing, readOnly: !PhoneDictationLive.composerEditable(partial: voice.partial),
-                                 selection: store.draftBox.selection(key), fills: editorOpen,
+                                 selection: store.draftBox.selection(key), fills: editorOpen, refocus: photos.refocus,
                                  tapped: { setEditor(true) }, escape: { setEditor(false) }) { receive($0, key: key) }
                     .id(key)
                     .overlay(alignment: .topLeading) {
@@ -340,6 +336,31 @@ struct PhoneChat: View {
         .accessibilityAction(.escape) { setEditor(false) }
     }
 
+    /// One button: a second one would take its width from the text field.
+    private func attachMenu(_ key: ThreadKey) -> some View {
+        Menu {
+            Button("Choose photos", systemImage: "photo.on.rectangle") {
+                if let room = store.draftBox.roomToPick(key) { photos.open(key, room: room, focused: editing) }
+            }
+            Button("Choose files", systemImage: "folder") {
+                guard store.draftBox.roomToPick(key) != nil else { return }
+                pickerKey = key
+                pickingFiles = true
+            }
+        } label: {
+            Image(systemName: "paperclip").font(.system(size: 19, weight: .medium)).foregroundStyle(Foundry.text).frame(width: 36, height: 44)
+        }
+        .accessibilityLabel("Attach photos or files")
+        .sheet(item: $photos.pick, onDismiss: { photos.closed(showing: store.selection) }) { pick in
+            PhotoLibraryPicker(room: pick.room) { chosen in
+                if photos.answered(pick) { importObjects(PhonePhotoImport.loads(chosen), key: pick.key) }
+            }.ignoresSafeArea()
+        }
+        .onChange(of: AttachmentNews(store.draftBox, key)) { old, new in
+            if let words = new.words(after: old) { AttachmentNews.say(words) }
+        }
+    }
+
     @ViewBuilder
     private func voiceButtons(_ key: ThreadKey) -> some View {
         let voice = voiceChat.voice
@@ -398,12 +419,7 @@ struct PhoneChat: View {
     }
 
     private func importObjects(_ loads: [AttachmentImports.Load], key: ThreadKey) {
-        let imports = store.draftBox.imports(key)
-        guard loads.count + imports.items.count + (store.attachments[key]?.count ?? 0) <= DraftAttachment.maxCount else {
-            store.errors[key] = "Attach up to five files per message."
-            return
-        }
-        imports.start(loads)
+        store.draftBox.take(loads, for: key)
     }
 
     private func warning(_ problem: String, retry: @escaping () async -> Void) -> some View {
