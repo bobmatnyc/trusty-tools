@@ -105,7 +105,8 @@ impl<L: Launcher> Inner<L> {
                 &windows,
                 scope.window_id,
                 &path,
-                &banner
+                &banner,
+                &|| lister.on_screen(),
             )?);
             audit["on_top"] = order;
         }
@@ -142,7 +143,8 @@ impl<L: Launcher> Inner<L> {
             &windows,
             scope.window_id,
             &points,
-            &banner
+            &banner,
+            &|| lister.on_screen(),
         )?);
         Ok(order)
     }

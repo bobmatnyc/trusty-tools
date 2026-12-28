@@ -2,6 +2,7 @@
 //! [`check`], and [`SystemHitTester`] on stand-in programs. The broker
 //! pipeline is in `tests/pointer.rs` and `tests/pointer_options.rs`.
 
+use std::cell::Cell;
 use std::time::Duration;
 
 use trusty_common::exec_stub::write_executable;
@@ -41,7 +42,8 @@ fn code(answer: Result<Vec<u64>, String>) -> Option<&'static str> {
     let windows = [BANNER, OTHER, GRANTED].map(|id| win(id, 0.0, 400.0));
     let points = [(1.0, 1.0), (2.0, 2.0), (3.0, 3.0)];
     let banner = |w: &WindowRecord| w.window_id == BANNER;
-    check(&Fixed(answer), &windows, GRANTED, &points, &banner)
+    let reread = || -> Result<Vec<WindowRecord>, String> { Ok(windows.to_vec()) };
+    check(&Fixed(answer), &windows, GRANTED, &points, &banner, &reread)
         .err()
         .map(|(c, _)| c)
 }
@@ -70,6 +72,40 @@ fn only_the_granted_window_at_every_point_passes() {
     }
 }
 
+/// A window that came up after the list was read: one re-read names it, so a
+/// banner keeps its own code. It is never let through, and a list without an
+/// unknown window is not read again.
+#[test]
+fn a_window_newer_than_the_list_is_named_by_one_reread() {
+    let banner = |w: &WindowRecord| w.window_id == BANNER;
+    let listed = [win(GRANTED, 0.0, 400.0)];
+    let points = [(1.0, 1.0), (2.0, 2.0)];
+    let ask = |hits: Vec<u64>, fresh: Result<Vec<WindowRecord>, String>| {
+        let reads = Cell::new(0);
+        let reread = || {
+            reads.set(reads.get() + 1);
+            fresh.clone()
+        };
+        let got = check(
+            &Fixed(Ok(hits)),
+            &listed,
+            GRANTED,
+            &points,
+            &banner,
+            &reread,
+        );
+        (got.err().map(|(c, _)| c), reads.get())
+    };
+    let with = |id: u64| Ok(vec![win(id, 0.0, 400.0), win(GRANTED, 0.0, 400.0)]);
+    let (g, o, b) = (GRANTED, OTHER, BANNER);
+    assert_eq!(ask(vec![b, b], with(b)), (Some(NOTIFICATION), 1));
+    assert_eq!(ask(vec![o, g], with(o)), (Some(REFUSAL), 1));
+    assert_eq!(ask(vec![b, g], with(o)), (Some(REFUSAL), 1), "still gone");
+    assert_eq!(ask(vec![b, g], Err("no list".into())), (Some(REFUSAL), 1));
+    assert_eq!(ask(vec![0, g], with(o)), (Some(REFUSAL), 0), "no window");
+    assert_eq!(ask(vec![g, g], with(o)), (None, 0), "nothing to name");
+}
+
 /// Points that cannot be asked refuse, whatever the tester would say.
 #[test]
 fn unusable_points_are_refused() {
@@ -80,7 +116,8 @@ fn unusable_points_are_refused() {
         vec![(1.0, 1.0); MAX_POINTS + 1],
     ] {
         let all = Fixed(Ok(vec![GRANTED; points.len()]));
-        let got = check(&all, &[], GRANTED, &points, &|_: &WindowRecord| false);
+        let none = |_: &WindowRecord| false;
+        let got = check(&all, &[], GRANTED, &points, &none, &|| Ok(vec![]));
         assert_eq!(got.err().map(|(c, _)| c), Some(UNAVAILABLE));
     }
 }

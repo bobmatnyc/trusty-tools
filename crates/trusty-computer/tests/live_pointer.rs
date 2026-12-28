@@ -72,6 +72,7 @@ fn on_top(pid: u32, wid: u64, frame: Frame, points: &[(f64, f64)]) -> Result<Val
         wid,
         &hit_test::along(&path)?,
         &|_: &WindowRecord| false,
+        &|| SystemWindowLister.on_screen(),
     )?;
     println!("mouse-event check: the granted window at {asked} points");
     Ok(order)

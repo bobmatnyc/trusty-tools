@@ -36,14 +36,16 @@ pub const MAX_POINTS: usize = 4096;
 pub const TIMEOUT: Duration = Duration::from_secs(5);
 
 /// JXA: the window number at each `x,y` argument, space-separated. AppKit's
-/// y axis runs up from the bottom of the first screen.
+/// y axis runs up from the bottom of the first screen, and a whole number lies
+/// between two rows, so the middle of the point's own row is asked: the top
+/// row of a window counts, and so does the bottom row of the screen.
 const SCRIPT: &str = "function run(argv) {\
   ObjC.import('AppKit');\
   $.NSApplicationLoad();\
   var h = $.NSScreen.screens.objectAtIndex(0).frame.size.height;\
   return argv.map(function (p) {\
     var q = p.split(',').map(Number);\
-    return $.NSWindow.windowNumberAtPointBelowWindowWithWindowNumber($.NSMakePoint(q[0], h - q[1]), 0);\
+    return $.NSWindow.windowNumberAtPointBelowWindowWithWindowNumber($.NSMakePoint(q[0], h - Math.floor(q[1]) - 0.5), 0);\
   }).join(' ');\
 }";
 
@@ -157,15 +159,19 @@ pub fn over(w: &WindowRecord, displays: &[Display]) -> Result<Vec<Point>, Refusa
 /// finite, there are more than [`MAX_POINTS`], the query fails, or it does
 /// not answer once per point. Another window in `windows` refuses as a cover
 /// (a system notification keeps its own code and wait,
-/// #11813); no window, or one the list does not hold, refuses [`REFUSAL`].
+/// #11813). A window that `windows` does not hold may have come up since that
+/// read: `reread` is asked once, only to name it. No window, or one that stays
+/// unknown, refuses [`REFUSAL`]. A re-read never turns a refusal into a pass.
 /// Postcondition: `Ok(n)` means `n` = `points.len()` > 0 answers, each `granted`.
-/// Test: `only_the_granted_window_at_every_point_passes`.
+/// Test: `only_the_granted_window_at_every_point_passes`,
+/// `a_window_newer_than_the_list_is_named_by_one_reread`.
 pub fn check(
     tester: &dyn HitTester,
     windows: &[WindowRecord],
     granted: u64,
     points: &[Point],
     notification: &dyn Fn(&WindowRecord) -> bool,
+    reread: &dyn Fn() -> Result<Vec<WindowRecord>, String>,
 ) -> Result<usize, Refusal> {
     let finite = points.iter().all(|(x, y)| x.is_finite() && y.is_finite());
     if points.is_empty() || points.len() > MAX_POINTS || !finite {
@@ -177,12 +183,21 @@ pub fn check(
     if hits.len() != points.len() {
         return Err(unavailable("the mouse-event check answered in part"));
     }
+    let listed = |hit: u64| windows.iter().any(|w| w.window_id == hit);
+    let newer = hits.iter().any(|h| *h != 0 && *h != granted && !listed(*h));
+    // An unreadable list names nothing: the window stays unknown and refuses.
+    let fresh = if newer {
+        reread().unwrap_or_default()
+    } else {
+        Vec::new()
+    };
     let mut covers = Vec::new();
     for ((x, y), hit) in points.iter().zip(&hits) {
         if *hit == granted {
             continue;
         }
-        let Some(w) = windows.iter().find(|w| w.window_id == *hit) else {
+        let known = windows.iter().chain(&fresh).find(|w| w.window_id == *hit);
+        let Some(w) = known else {
             return Err((
                 REFUSAL,
                 format!(

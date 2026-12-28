@@ -3,7 +3,7 @@
 // main executable owns the window, so LaunchServices and the code signature
 // both attest bundle id com.trusty.spike.signedcheck.
 // State file (argv[1], or $SIGNEDCHECK_STATE): "pid N", "window W", then one
-// "click N" per press of the "Press Me" button; "drag N", "shrunk", "moved" (#11696).
+// "click N" per press of the "Press Me" button; "drag N", "shrunk", "moved" (#11696), "scroll N" (#13511).
 import Cocoa
 
 let args = CommandLine.arguments
@@ -99,6 +99,13 @@ if ProcessInfo.processInfo.environment["SIGNEDCHECK_POINTER"] == "1" {
                 log += "drag \(n)\n"
                 flush()
             }
+        }
+        // #13511: "scroll N" per wheel event over the pad.
+        var wheel = 0
+        override func scrollWheel(with event: NSEvent) {
+            wheel += 1
+            log += "scroll \(wheel)\n"
+            flush()
         }
     }
     win.contentView?.addSubview(DragPad(frame: NSMakeRect(10, 10, 140, 100)))
