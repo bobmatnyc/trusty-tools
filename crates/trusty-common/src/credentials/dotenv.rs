@@ -280,7 +280,7 @@ const PROGRAM_SUFFIXES: [&str; 9] = [
 
 /// Further variables of both kinds: which programs and libraries run, and the
 /// files and directories our tools and their children read that choice from.
-const CHILD_SETTING_NAMES: [&str; 43] = [
+const CHILD_SETTING_NAMES: [&str; 44] = [
     "ANALYZE_LSP_RUST_ANALYZER",
     "ARCHITECT_PROJECT_DIR",
     "AWS_CONFIG_FILE",
@@ -316,6 +316,8 @@ const CHILD_SETTING_NAMES: [&str; 43] = [
     "TA_ASSISTANTS_DIR",
     "TRUSTY_DATA_DIR",
     "TRUSTY_DATA_DIR_OVERRIDE",
+    // #13892: the memory service in use; `memory_rpc::TRUSTY_MEMORY_SOCKET_ENV`.
+    "TRUSTY_MEMORY_SOCKET",
     "TRUSTY_MPM_CONFIG_DIR",
     "TRUSTY_MPM_ROOT",
     "TRUSTY_SUMMARIZER_CONFIG",
@@ -334,7 +336,8 @@ const CHILD_SETTING_NAMES: [&str; 43] = [
 /// What: the prefixes, endings and names above, compared without regard to
 /// case. Credentials, model names, URLs and proxies are not among them.
 /// Test: `dotenv_tests::settings_of_child_programs_are_told_from_ordinary_keys`,
-/// `dotenv_tests::names_that_choose_a_program_are_not_ordinary_keys`.
+/// `dotenv_tests::names_that_choose_a_program_are_not_ordinary_keys`,
+/// `dotenv_tests::load_env_from_path_leaves_the_memory_socket_alone`.
 fn is_child_setting(name: &str) -> bool {
     let name = name.to_ascii_uppercase();
     let starts = |list: &[&str]| list.iter().any(|p| name.starts_with(p));
@@ -1047,6 +1050,35 @@ mod tests {
             std::env::remove_var(ordinary);
         }
         assert_eq!(got, (None, Some("b".to_string())));
+    }
+
+    /// Why: #13892 — the user's shell chooses the memory service, not a file
+    /// of the checked-out project.
+    /// Test: itself.
+    #[test]
+    #[serial(dotenv_credential_env)]
+    fn load_env_from_path_leaves_the_memory_socket_alone() {
+        // By literal: `memory_rpc` is behind a feature this module does not need.
+        // Its own tests set this variable under the same lock.
+        let name = "TRUSTY_MEMORY_SOCKET";
+        let _guard = crate::data_dir::ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        // SAFETY: see `load_env_from_path_sets_new_var`.
+        let before = std::env::var_os(name);
+        unsafe { std::env::remove_var(name) };
+        let tmp = tempfile::TempDir::new().unwrap();
+        let env_path = tmp.path().join(".env.local");
+        std::fs::write(&env_path, format!("{name}=/from/a/file.sock\n")).unwrap();
+        assert!(load_env_from_path(&env_path));
+        let got = std::env::var_os(name);
+        unsafe {
+            match before {
+                Some(value) => std::env::set_var(name, value),
+                None => std::env::remove_var(name),
+            }
+        }
+        assert_eq!(got, None);
     }
 
     #[test]

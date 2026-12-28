@@ -36,7 +36,7 @@ use super::owner_turns::AskTurn;
 use super::store_claims::stored;
 use super::writing::with_note;
 use crate::assistants::AssistantHome;
-use crate::tools::assistant_memory::{REPLACES_PENDING, UNAUDITED_REMOVAL, execute_in_palace};
+use crate::tools::assistant_memory::{REPLACES_PENDING, UNAUDITED_REMOVAL, try_in_palace};
 
 /// The most drawers one call may name, and one question may ask about.
 const MAX_DRAWERS: usize = 20;
@@ -177,11 +177,13 @@ pub(super) enum Removal {
 /// Test: `super::tests::memory_forget_tests::a_real_removal_logs_one_line_with_the_drawer_id_and_no_text`,
 /// `super::tests::memory_forget_tests::a_not_found_forget_logs_no_removal`,
 /// `super::tests::memory_forget_tests::a_failed_delete_logs_no_removal`.
-pub(super) async fn delete(assistant: &str, own: &str, id: &str) -> Result<Removal, String> {
+pub(super) async fn delete(assistant: &str, own: &OwnPalace, id: &str) -> Result<Removal, String> {
     let args = json!({ "drawer_id": id });
-    let removal = match execute_in_palace(&socket(), assistant, own, MEMORY_FORGET_TOOL_NAME, args)
+    // #13892: an `Err` was not sent, so nothing was removed.
+    let answer = try_in_palace(&socket(), assistant, own, MEMORY_FORGET_TOOL_NAME, args)
         .await
-    {
+        .unwrap_or_else(trusty_agents_common::ToolResult::err);
+    let removal = match answer {
         // #12453 R2: a removal only when the daemon answered `deleted`.
         trusty_agents_common::ToolResult::Success(text) if deleted(&text) => Ok(Removal::Audited),
         trusty_agents_common::ToolResult::Success(text) => {
@@ -212,7 +214,7 @@ pub(super) async fn delete(assistant: &str, own: &str, id: &str) -> Result<Remov
     removal
 }
 
-/// Whether an `execute_in_palace` forget answer `text` says `deleted`.
+/// Whether a [`try_in_palace`] forget answer `text` says `deleted`.
 fn deleted(text: &str) -> bool {
     serde_json::from_str::<Value>(text)
         .is_ok_and(|v| v["result"]["status"].as_str() == Some("deleted"))

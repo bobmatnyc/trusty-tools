@@ -240,12 +240,7 @@ pub(super) fn held_texts(calls: &[ToolCallRecord]) -> Vec<String> {
 /// The palace `home`'s changes use: the one the write tools use, with the id
 /// it reached.
 pub(super) fn own_palace(home: &AssistantHome) -> Result<OwnPalace, String> {
-    let own = checked_palace_of(home)?;
-    let name = write_palace(home, Ok(own.name))?;
-    Ok(OwnPalace {
-        name,
-        reached: own.reached,
-    })
+    write_palace(home, checked_palace_of(home))
 }
 
 /// Drawer `id` of `own`, read by its id, so a fact no list page holds is read
@@ -472,7 +467,8 @@ async fn answers() -> anyhow::Result<()> {
 /// What: the first text not stored ends the run: no later text is sent, and
 /// nothing is forgotten, so a correction never loses the old fact for a new
 /// one that is not there. A call the daemon answered with an error, or not at
-/// all, may have been stored, so it is [`UNCONFIRMED`].
+/// all, may have been stored, so it is [`UNCONFIRMED`]. #13892: each call goes
+/// to the id `own` reached when [`carry_out`] checked it.
 /// Test: `super::tests::memory_source_tests::the_yes_stores_exactly_the_shown_bytes_once_and_runs_no_model`,
 /// `super::tests::memory_source_tests::a_failed_save_stops_the_change_and_keeps_the_old_fact`.
 async fn run(assistant: &str, own: &OwnPalace, change: &Change) -> String {
@@ -483,7 +479,7 @@ async fn run(assistant: &str, own: &OwnPalace, change: &Change) -> String {
     for (n, text) in change.save.iter().enumerate() {
         let args = json!({ "text": text });
         let tool = MEMORY_REMEMBER_TOOL_NAME;
-        let (lead, why) = match try_in_palace(&socket(), assistant, &own.name, tool, args).await {
+        let (lead, why) = match try_in_palace(&socket(), assistant, own, tool, args).await {
             Ok(trusty_agents_common::ToolResult::Success(_)) => continue,
             Ok(trusty_agents_common::ToolResult::Error { message, .. }) => (UNCONFIRMED, message),
             Err(refused) => (NOT_STORED, refused),
@@ -528,7 +524,7 @@ async fn forget(assistant: &str, own: &OwnPalace, rows: &[Shown]) -> String {
     for (n, row) in rows.iter().enumerate() {
         let (line, removed, why) = match unchanged(assistant, own, row).await {
             Err(line) => (line, false, "it could not be read as shown".to_string()),
-            Ok(()) => match delete(assistant, &own.name, &row.id).await {
+            Ok(()) => match delete(assistant, own, &row.id).await {
                 Ok(Removal::Audited) => continue,
                 Ok(Removal::Unaudited(e)) => (NOT_CONFIRMED, true, e),
                 // The answer may have been lost, so say "still there" only when it is.
