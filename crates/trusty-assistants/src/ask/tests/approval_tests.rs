@@ -514,9 +514,13 @@ async fn the_engine_turn_reaches_a_tool_and_falls_back_outside_it() {
         key: "k1".into(),
     };
     let threaded = crate::ask::turn_for(&ada, Some(&thread), None, "yes", OWNER);
+    // #13600: the thread file holds the message, so `owner_text` stays empty.
+    assert_eq!(threaded.owner_text(), None);
     assert_eq!(
         threaded,
-        engine_turn(&thread_id(Origin::Owner, "k1"), None).with_origin(OWNER)
+        engine_turn(&thread_id(Origin::Owner, "k1"), None)
+            .saying(Some("yes".into()))
+            .with_origin(OWNER)
     );
 }
 
