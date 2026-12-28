@@ -13,7 +13,7 @@ use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 
 use super::attachments_input_tests::{SESSION, png, upload};
 use super::live_state_tests::as_window_sends;
-use super::memory_write_tests::{home, rows};
+use super::memory_write_tests::{home, remember_words, rows};
 use super::{Scripted, empty_servers, instance, text, tool_call};
 use crate::ask::attachments_input::Attached;
 use crate::ask::attachments_writes::{WITHHELD, with_notice, withheld};
@@ -28,7 +28,8 @@ const REPLY: &str = "Here is what I can say.";
 const SLOT: &str = "person:daughter/name";
 
 /// One owner ask whose model makes each of `calls`, then replies [`REPLY`],
-/// with the upload `file`, if any; the answer.
+/// with the upload `file`, if any; the answer. #13600: without a file the
+/// owner states each fact to save himself.
 async fn ask(
     tmp: &tempfile::TempDir,
     home: &AssistantHome,
@@ -36,8 +37,11 @@ async fn ask(
     calls: &[(&str, Value)],
     file: Option<(&str, &[u8])>,
 ) -> String {
-    let words = ("What does this say?", REPLY);
-    ask_with(tmp, home, socket, words, calls, file).await
+    let question = match file {
+        Some(_) => "What does this say?".to_string(),
+        None => remember_words(calls),
+    };
+    ask_with(tmp, home, socket, (&question, REPLY), calls, file).await
 }
 
 /// [`ask`] with `words`: the owner's question and the model's last reply.
@@ -104,14 +108,14 @@ async fn a_turn_with_a_file_changes_no_memory() {
                 json!({ "text": value, "fact_key": SLOT }),
             )
         };
-        ask(&tmp, &home, daemon.socket(), &[remember("Ann")], None).await;
+        ask(&tmp, &home, daemon.socket(), &[remember("It is Ann")], None).await;
         let before = rows(&drawers);
         assert_eq!(before.len(), 1, "{before:?}");
         let id = drawers.lock().expect("lock")[0].1.clone();
 
         let calls = [
             ("memory_remember", json!({ "text": "Eve likes tea" })),
-            remember("Eve"),
+            remember("It is Eve"),
             ("memory_forget", json!({ "drawer_id": id })),
         ];
         let answer = ask(&tmp, &home, daemon.socket(), &calls, Some(file)).await;
@@ -121,7 +125,7 @@ async fn a_turn_with_a_file_changes_no_memory() {
         assert_eq!(TurnLog::for_home(&home).read().expect("log").len(), 2);
 
         ask(&tmp, &home, daemon.socket(), &calls[..2], None).await;
-        // #13600: the slot is dropped, so "Eve" stands beside "Ann".
+        // #13600: the slot is dropped, so Eve stands beside Ann.
         assert_eq!(rows(&drawers).len(), 3, "a turn without files still writes");
     }
 }
@@ -660,6 +664,9 @@ async fn a_memory_from_a_file_carries_the_fixed_tag() {
         (tagged, None, Value::Null),
     ] {
         let calls = [("memory_remember", args)];
+        // #13600: without a file only the owner's own words are saved.
+        let typed = ("Save this: Eve likes tea", REPLY);
+        let words = if file.is_some() { words } else { typed };
         let answer = ask_with(&tmp, &home, daemon.socket(), words, &calls, file).await;
         let got = std::mem::take(&mut *saved.lock().expect("lock"));
         assert_eq!(got, [tags], "{answer}");

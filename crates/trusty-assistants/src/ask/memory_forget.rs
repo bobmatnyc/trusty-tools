@@ -1,4 +1,5 @@
-//! The ask path's `memory_forget`: pending in the turn, settled at its end (#13152).
+//! The ask path's `memory_forget`: pending in the turn, settled at its end
+//! (#13152), with the saves that wait for the owner's yes (#13600).
 //!
 //! Why: on "Forget my test marker" the model forgot two drawers, one id per
 //! call, and both were lost without the owner being asked which one he meant.
@@ -25,7 +26,11 @@ use uuid::Uuid;
 
 use super::approval::ApprovalError;
 use super::live_state::ToolCallRecord;
-use super::memory_change::{Kept, Shown, ask_owner, one_line, own_palace, read_all};
+use super::memory_change::{
+    Kept, MAX_CHARS, MAX_SAVES, Shown, ask_owner, held_texts, one_line, own_palace, read_all,
+    reworded, standing,
+};
+use super::memory_read::OwnPalace;
 use super::memory_write::{MEMORY_FORGET_TOOL_NAME, MEMORY_REMEMBER_TOOL_NAME, socket};
 use super::owner_turns::AskTurn;
 use super::writing::with_note;
@@ -72,6 +77,15 @@ pub(crate) const NOT_ASKED: &str =
 /// The line in a thread file, where no yes can follow a question (#13600).
 const IN_THREAD_FILE: &str = "Nothing was forgotten, and the old memory stays as it is. I can't \
      remove a memory in this conversation, so ask me in the chat.";
+/// The same for a save of text the owner did not type here (#13600).
+pub(crate) const SAVE_IN_THREAD_FILE: &str = "Not saved: in this conversation I can save only \
+     words you typed yourself in your message, so ask me in the chat.";
+/// The question about the texts a turn's saves left waiting (#13600).
+pub(crate) const ASK_SAVE: &str =
+    "Not saved yet. Shall I remember exactly what is shown below as \"save\"?";
+/// The line for saves no one question can show whole (#13600); see [`reworded`].
+pub(crate) const SAVES_TOO_BIG: &str = "I can ask you about at most 5 new facts at once, of at \
+     most 1,000 characters each, so nothing was forgotten. Ask me for fewer or shorter ones.";
 
 /// A word saying a forget is done: "forgot", "deleted", "done" (#13439).
 static DONE_CLAIM: LazyLock<Regex> = LazyLock::new(|| {
@@ -213,7 +227,8 @@ fn queued(calls: &[ToolCallRecord]) -> Vec<String> {
             MEMORY_FORGET_TOOL_NAME if record["status"] == PENDING => {
                 Some(record["drawer_ids"].clone())
             }
-            // #13152: a correction's `replaces` counts as forgets do.
+            // #13152: a correction's `replaces` counts as forgets do, #13600:
+            // that of a save that waits too.
             MEMORY_REMEMBER_TOOL_NAME => Some(record[REPLACES_PENDING].clone()),
             _ => None,
         }
@@ -240,14 +255,17 @@ fn forget_asked(calls: &[ToolCallRecord]) -> bool {
         .any(|c| serde_json::from_str::<Value>(&c.text).is_ok_and(|r| r["status"] == PENDING))
 }
 
-/// `answer` with this turn's pending forgets put to the owner (see the module
-/// doc).
+/// `answer` with this turn's pending forgets and saves put to the owner (see
+/// the module doc).
 ///
-/// What: deletes nothing. The text of every named drawer is shown after the
+/// What: changes nothing. The text of every named drawer is shown after the
 /// model's own words, before a closing thread-name line (#13237), and one
-/// question is recorded for all of them. When a text cannot be read, or the
-/// drawers are too many, no question is recorded and the answer says that
-/// nothing was forgotten. A model that already said it is done
+/// question is recorded for all of them and for every held save (#13600),
+/// whose exact text the pending action shows. When a drawer's text cannot be
+/// read, or the drawers are too many, no forget is offered and the answer says
+/// that nothing was forgotten. When a held text is too long to show, or they
+/// are too many, nothing at all is offered: a forget must not stand without
+/// the save it belongs to. A model that already said it is done
 /// ([`claims_done`]) is corrected in the same line. #13600: in a thread file
 /// nothing is read or asked; the answer sends the owner to the chat.
 /// Test: `super::tests::memory_change_tests::a_forget_of_one_memory_in_a_thread_file_asks_for_no_yes`,
@@ -257,43 +275,110 @@ fn forget_asked(calls: &[ToolCallRecord]) -> bool {
 /// `super::tests::memory_forget_tests::a_confirmed_correction_states_its_completion_once`,
 /// `super::tests::memory_forget_tests::two_forgets_in_one_turn_delete_nothing_and_list_both`,
 /// `super::tests::memory_forget_tests::a_queued_forget_that_fails_says_so_in_the_answer`,
-/// `super::tests::memory_forget_tests::a_queued_forget_plus_a_replaces_deletes_nothing_and_asks`.
+/// `super::tests::memory_forget_tests::a_queued_forget_plus_a_replaces_deletes_nothing_and_asks`,
+/// `super::tests::memory_source_tests::a_save_and_a_forget_are_one_question`,
+/// `super::tests::memory_source_tests::a_thread_file_saves_only_typed_words_and_points_to_the_chat`,
+/// `super::tests::memory_source_tests::more_than_one_question_can_show_offers_nothing`.
 pub(crate) async fn settle(
     answer: String,
     home: &AssistantHome,
     turn: &AskTurn,
     calls: &[ToolCallRecord],
 ) -> String {
-    let ids = queued(calls);
-    if ids.is_empty() {
+    let calls = standing(calls);
+    let (saves, ids) = (held_texts(&calls), queued(&calls));
+    if saves.is_empty() && ids.is_empty() {
         return answer;
     }
+    let (saving, forgetting) = (!saves.is_empty(), !ids.is_empty());
     // #13600: before any question, since a yes could never answer it here.
     if turn.in_thread_file() {
-        return with_note(&answer, IN_THREAD_FILE);
+        let lines = [
+            saving.then_some(SAVE_IN_THREAD_FILE),
+            forgetting.then_some(IN_THREAD_FILE),
+        ];
+        let lines: Vec<&str> = lines.into_iter().flatten().collect();
+        return with_note(&answer, &lines.join("\n"));
     }
-    if ids.len() > MAX_DRAWERS {
-        return with_note(&answer, TOO_MANY);
+    let says = |line: &str| with_note(&answer, &reworded(line, saving, forgetting));
+    if saves.len() > MAX_SAVES || saves.iter().any(|t| t.chars().count() > MAX_CHARS) {
+        return says(SAVES_TOO_BIG);
     }
-    let assistant = home.id().as_str();
     let own = match own_palace(home) {
         Ok(own) => own,
         Err(e) => {
             // #13439: the reason stays in the log, never in the reply.
             tracing::warn!(error = %e, "ask: memory forget palace unavailable");
-            return with_note(&answer, NOTHING_FORGOTTEN);
+            return says(NOTHING_FORGOTTEN);
         }
     };
-    let kept = read_all(assistant, &own, &ids).await;
+    let (mut notice, forget, mut display) = match forgetting {
+        true => forget_question(&answer, home.id().as_str(), &own, &ids, &calls).await,
+        false => (String::new(), Vec::new(), json!({})),
+    };
+    if !saving && forget.is_empty() {
+        return with_note(&answer, &notice);
+    }
+    if saving {
+        if !notice.is_empty() {
+            notice.push('\n');
+        }
+        notice.push_str(ASK_SAVE);
+    }
+    notice.push_str(match (saving, forget.len()) {
+        (false, 1) => "\nReply yes to forget it.",
+        (false, _) => "\nWhich one did you mean? Tell me, or reply yes to forget all of them.",
+        (true, 0) => "\nReply yes to save it.",
+        (true, _) => {
+            "\nReply yes to save it and then forget exactly what is shown below as \"forget\"."
+        }
+    });
+    // #13600: each text as it is, so the owner reads the bytes a yes stores.
+    match saves.as_slice() {
+        [text] => display["save"] = json!(text),
+        texts => {
+            for (n, text) in texts.iter().enumerate() {
+                display[format!("save_{}", n + 1)] = json!(text);
+            }
+        }
+    }
+    match ask_owner(home, turn, &own, saves, forget, display).await {
+        Ok(()) => with_note(&answer, &notice),
+        Err(ApprovalError::AnotherWaits) => says(ANOTHER_WAITS),
+        Err(e) => {
+            // #13439: the reason stays in the log, never in the reply.
+            tracing::warn!(error = %e, "ask: memory forget proposal not recorded");
+            says(NOT_ASKED)
+        }
+    }
+}
+
+/// The forget half of the question about `ids`: what the owner reads, the
+/// drawers a yes may forget, and the [`shown`] fields.
+///
+/// What: with a drawer that cannot be read or shown whole, or too many of
+/// them, no drawer is returned and the first text says why.
+async fn forget_question(
+    answer: &str,
+    assistant: &str,
+    own: &OwnPalace,
+    ids: &[String],
+    calls: &[ToolCallRecord],
+) -> (String, Vec<Shown>, Value) {
+    let none = |line: String| (line, Vec::new(), json!({}));
+    if ids.len() > MAX_DRAWERS {
+        return none(TOO_MANY.into());
+    }
+    let kept = read_all(assistant, own, ids).await;
     for (id, read) in ids.iter().zip(&kept) {
         if !matches!(read, Kept::Text(_)) {
             tracing::info!("ask: memory forget not removed instance={assistant} drawer={id}");
         }
     }
     match kept.as_slice() {
-        [Kept::Absent] => return with_note(&answer, NOT_FOUND),
-        [Kept::TooLong] => return with_note(&answer, TOO_LONG),
-        [Kept::Unread] => return with_note(&answer, NOTHING_FORGOTTEN),
+        [Kept::Absent] => return none(NOT_FOUND.into()),
+        [Kept::TooLong] => return none(TOO_LONG.into()),
+        [Kept::Unread] => return none(NOTHING_FORGOTTEN.into()),
         _ => {}
     }
     let texts: Vec<Option<String>> = kept
@@ -303,12 +388,11 @@ pub(crate) async fn settle(
             Kept::Absent | Kept::TooLong | Kept::Unread => None,
         })
         .collect();
-    let many = ids.len() > 1;
     let mut notice = String::new();
-    if claims_done(&answer) {
+    if claims_done(answer) {
         notice.push_str("That is not done yet. ");
     }
-    if many {
+    if ids.len() > 1 {
         notice.push_str(&format!(
             "I haven't forgotten anything yet, because that matches {} things I remember:",
             ids.len()
@@ -323,27 +407,17 @@ pub(crate) async fn settle(
         notice.push_str(&format!("\n- {}", text.as_deref().unwrap_or(UNREADABLE)));
     }
     // #13439: the owner approves what he can read; an unread one is not offered.
-    let Some(display) = shown(&ids, &texts) else {
+    let Some(display) = shown(ids, &texts) else {
         notice.push_str("\nWhich one did you mean?");
-        return with_note(&answer, &notice);
+        return none(notice);
     };
     let forget = ids
-        .into_iter()
+        .iter()
+        .cloned()
         .zip(texts.into_iter().flatten())
         .map(|(id, text)| Shown { id, text })
         .collect();
-    match ask_owner(home, turn, &own, forget, display).await {
-        Ok(()) if many => notice
-            .push_str("\nWhich one did you mean? Tell me, or reply yes to forget all of them."),
-        Ok(()) => notice.push_str("\nReply yes to forget it."),
-        Err(ApprovalError::AnotherWaits) => return with_note(&answer, ANOTHER_WAITS),
-        Err(e) => {
-            // #13439: the reason stays in the log, never in the reply.
-            tracing::warn!(error = %e, "ask: memory forget proposal not recorded");
-            return with_note(&answer, NOT_ASKED);
-        }
-    }
-    with_note(&answer, &notice)
+    (notice, forget, display)
 }
 
 /// Whether the model's own words in `answer` say the forget is done.

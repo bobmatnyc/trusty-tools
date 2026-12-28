@@ -474,15 +474,7 @@ pub(crate) async fn try_in_palace(
     tool: &str,
     args: Value,
 ) -> Result<ToolResult, String> {
-    let policy = MemoryPolicy {
-        assistant_id: assistant.into(),
-        namespace: palace.into(),
-        revision: String::new(),
-        cross_palace_query: false,
-        // #13550: the ask's write tools run no recall; one would be held to
-        // `palace` itself.
-        reached: None,
-    };
+    let policy = ask_policy(assistant, palace);
     let args = if args.is_null() { json!({}) } else { args };
     // #13138: the ask path registers `memory_forget` beside `memory_remember`
     // for the same owner-channel turn (`ask::memory_write`), so it may replace.
@@ -490,6 +482,33 @@ pub(crate) async fn try_in_palace(
     // it asks the owner, and removes none.
     let prepared = prepare(&policy, tool, args, Replaces::AtTurnEnd)?;
     Ok(run_prepared(socket, &policy, prepared, Replaces::AtTurnEnd).await)
+}
+
+/// The policy of an ask's call: `palace` alone.
+fn ask_policy(assistant: &str, palace: &str) -> MemoryPolicy {
+    MemoryPolicy {
+        assistant_id: assistant.into(),
+        namespace: palace.into(),
+        revision: String::new(),
+        cross_palace_query: false,
+        // #13550: the ask's write tools run no recall; one would be held to
+        // `palace` itself.
+        reached: None,
+    }
+}
+
+/// The refusal [`try_in_palace`] would give these arguments before its daemon
+/// call, without making one: a save that waits for the owner's yes (#13600)
+/// is checked first, so he is never asked about a call that cannot run.
+/// Test: `crate::ask::tests::memory_write_tests::a_save_refused_in_other_words_says_nothing_was_saved`.
+pub(crate) fn check_in_palace(
+    assistant: &str,
+    palace: &str,
+    tool: &str,
+    args: &Value,
+) -> Result<(), String> {
+    let policy = ask_policy(assistant, palace);
+    prepare(&policy, tool, args.clone(), Replaces::AtTurnEnd).map(|_| ())
 }
 
 /// [`BoundMemory`]'s schema for `tool` with no palace-selecting argument.

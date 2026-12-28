@@ -50,7 +50,21 @@ pub(super) fn home(tmp: &tempfile::TempDir, id: &str) -> AssistantHome {
     home
 }
 
+/// An owner's message that states the text of every save in `calls`, so each
+/// is his own words (#13600); "remember this" when there is none.
+pub(super) fn remember_words(calls: &[(&str, Value)]) -> String {
+    let texts: Vec<&str> = calls
+        .iter()
+        .filter_map(|(_, args)| args["text"].as_str())
+        .collect();
+    if texts.is_empty() {
+        return "remember this".into();
+    }
+    format!("Remember: {}", texts.join("; "))
+}
+
 /// One ask of `home` from `origin` (in an event thread when `event`) whose
+/// message is [`remember_words`] and whose
 /// model makes each of `calls`, against the daemon at `socket`. Returns the
 /// tool names offered and the tool results, in call order.
 async fn ask(
@@ -76,7 +90,7 @@ async fn ask(
         .with_thread(thread)
         .with_origin(origin);
     TEST_SOCKET
-        .scope(socket.to_path_buf(), engine.ask("remember this"))
+        .scope(socket.to_path_buf(), engine.ask(&remember_words(calls)))
         .await
         .expect("the ask answers");
     let requests = llm.requests();
@@ -290,7 +304,7 @@ async fn a_failed_or_refused_memory_write_leads_plainly_and_logs_the_details() {
 
     let nowhere = Path::new("/nonexistent/trusty-memory.sock");
     let calls = [
-        ("memory_remember", json!({"text": "x"})),
+        ("memory_remember", json!({"text": "x is y"})),
         ("memory_list", json!({})),
     ];
     let ((_, failed), flags, log) =
@@ -390,7 +404,7 @@ async fn a_save_with_an_unknown_outcome_still_cannot_confirm() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let a = home(&tmp, "home-a");
     let nowhere = Path::new("/nonexistent/trusty-memory.sock");
-    let calls = [("memory_remember", json!({"text": "x"}))];
+    let calls = [("memory_remember", json!({"text": "x is y"}))];
 
     let ((_, failed), flags) =
         with_error_flags(ask(&tmp, &a, Some(AskOrigin::Cli), false, nowhere, &calls)).await;

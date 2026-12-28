@@ -5,38 +5,56 @@
 //! one. The owner therefore reads the exact text first, and his yes is carried
 //! out by the engine: a model that must repeat ids can repeat them wrongly, or
 //! forget to.
-//! What: [`ask_owner`] records one action of kind [`CHANGE_KIND`] whose
-//! payload holds each drawer's id and exact text. On the owner's yes
-//! [`AskEngine::answered_without_model`] reads each drawer again, compares it
-//! with the payload, passes [`approval::permission`], and then deletes the
-//! drawers shown and no other. It stops at the first failure, and every
-//! failure leaves the rest in place and says so.
-//! Test: `super::tests::memory_change_tests` — the whole module.
+//! The same holds for a save of text the owner did not type in his message
+//! ([`source::typed_by_owner`]): it is held until he has read it.
+//! What: [`hold`] answers such a save without writing. [`ask_owner`] records
+//! one action of kind [`CHANGE_KIND`] for all of a turn, whose payload holds
+//! each text to save, and each drawer's id and exact text to forget. On the
+//! owner's yes [`AskEngine::answered_without_model`] reads each drawer again,
+//! compares it with the payload, passes [`approval::permission`], saves the
+//! texts shown, and then deletes the drawers shown and no other. It stops at
+//! the first failure, and every failure leaves the rest as it is and says so.
+//! Test: `super::tests::memory_change_tests`, `super::tests::memory_source_tests`.
 
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use trusty_code::tools::ToolResult;
 use uuid::Uuid;
 
 use super::approval::{self, ApprovalCtx, ApprovalError, Refused};
-use super::live_state::Turn;
+use super::live_state::{ToolCallRecord, Turn};
 use super::memory_forget::{
     FORGOTTEN, NOT_CONFIRMED, NOT_FORGOTTEN, NOTHING_FORGOTTEN, Removal, delete,
 };
 use super::memory_read::{OwnPalace, checked_palace_of, plain_error};
 use super::memory_write::{
-    FORGET_FAILED, FORGET_PARTWAY, MEMORY_FORGET_TOOL_NAME, socket, write_palace,
+    FORGET_FAILED, FORGET_PARTWAY, MEMORY_FORGET_TOOL_NAME, MEMORY_REMEMBER_TOOL_NAME, socket,
+    write_palace,
 };
 use super::owner_turns::{AskTurn, answer_words, in_turn, is_yes, owner_part};
 use super::{AskEngine, AskError, TurnLog, turn_for};
 use crate::assistants::AssistantHome;
 use crate::settings::{self, SettingsError};
+use crate::tools::assistant_memory::{REPLACES_PENDING, try_in_palace};
+
+// #13600: the one test of what the owner typed (SLOC cap, and `mod.rs` is at it).
+#[path = "memory_source.rs"]
+pub(super) mod source;
 
 /// The approval kind of a memory change.
 pub(crate) const CHANGE_KIND: &str = "memory_change";
 /// The most characters of one memory the owner is asked about.
-const MAX_CHARS: usize = 1000;
+pub(super) const MAX_CHARS: usize = 1000;
+/// The most texts one question may ask to save.
+pub(super) const MAX_SAVES: usize = 5;
+/// The save argument naming the held save this call repeats in other words.
+pub(super) const RETRY_OF: &str = "retry_of";
+/// The result key holding a held save's number.
+const HELD: &str = "held";
+/// The status of a held save; the save-claim guard reads it as "not saved".
+const HELD_STATUS: &str = "pending_approval";
 /// Longest one read of a drawer may take.
 const READ_BUDGET: Duration = Duration::from_secs(10);
 
@@ -52,6 +70,31 @@ pub(crate) const NO_PRESENCE: &str = "Not changed: this yes also has to be confi
 /// The reply to a yes the approval gate refused for any other reason.
 const NOT_USED: &str = "I couldn't use that yes, so nothing was forgotten. Ask me again.";
 
+/// The lead of the texts a yes stored.
+pub(crate) const SAVED: &str = "Saved:";
+/// The lead of the texts a yes did not store.
+pub(crate) const NOT_STORED: &str = "Not saved:";
+/// The lead of a text whose save may have run: its answer is an error or lost.
+pub(crate) const UNCONFIRMED: &str = "I can't confirm that this was saved:";
+/// The line after a failed save, whose question also named memories to forget.
+pub(crate) const FORGET_SKIPPED: &str = "So nothing was forgotten.";
+
+/// `line`, a reply that says nothing was forgotten, for a change that saves
+/// (`saves`) and may also forget (`forgets`), so it names what did not happen.
+/// Test: `tests::a_line_names_what_did_not_happen`.
+pub(super) fn reworded(line: &str, saves: bool, forgets: bool) -> String {
+    let what = match (saves, forgets) {
+        (false, _) => return line.to_string(),
+        (true, false) => "saved",
+        (true, true) => "saved or forgotten",
+    };
+    line.replace("nothing was forgotten", &format!("nothing was {what}"))
+        .replace(
+            "I haven't forgotten anything",
+            &format!("I haven't {what} anything"),
+        )
+}
+
 /// One drawer of a change: its id, and its text as the owner read it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -60,11 +103,16 @@ pub(super) struct Shown {
     pub(super) text: String,
 }
 
-/// The stored payload. A field this build does not know refuses the whole
-/// change, so no part of one is carried out alone.
+/// The stored payload: the exact texts to save, and the drawers to forget
+/// once all of them are stored. A field this build does not know refuses the
+/// whole change, so no part of one is carried out alone.
+/// Test: `super::tests::memory_source_tests::an_unknown_payload_field_grants_nothing`.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Change {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    save: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     forget: Vec<Shown>,
 }
 
@@ -89,6 +137,87 @@ pub(super) fn one_line(text: &str) -> String {
 /// `items` as one `- ` line each, every line after a line break.
 fn bullets<'a>(items: impl Iterator<Item = &'a str>) -> String {
     items.map(|t| format!("\n- {}", one_line(t))).collect()
+}
+
+/// Answer a save of `text` that waits for the owner's yes. It writes nothing.
+///
+/// What: the result holds `text`, the earlier versions `args` names in
+/// `replaces`, and `number`, which a repeated call names in [`RETRY_OF`]
+/// (`retry` is the one this call names). It tells the model to repeat the
+/// save in the owner's exact words if he typed it, and else to leave it.
+/// Test: `super::tests::memory_source_tests::a_retry_in_the_owners_words_is_saved_and_asks_nothing`.
+pub(super) fn hold(
+    number: usize,
+    args: &Value,
+    text: &str,
+    retry: Option<Value>,
+    in_thread_file: bool,
+) -> ToolResult {
+    let replaces: Vec<&str> = args["replaces"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::trim)
+        .collect();
+    let then = if in_thread_file {
+        "it is not saved in this conversation, and the owner is told so after your reply"
+    } else {
+        "after your reply the owner sees the exact text and is asked"
+    };
+    let note = format!(
+        "Not saved yet. If the owner typed this himself in his current message, call \
+         {MEMORY_REMEMBER_TOOL_NAME} again now with his exact words, as one unbroken part of that \
+         message, with the same replaces, if any, and with {RETRY_OF} {number}. Otherwise do not \
+         try again: {then}. Do not say that it is saved, and do not ask for a yes yourself."
+    );
+    let mut held = json!({
+        "status": HELD_STATUS, "saved": false, "text": text, "note": note,
+    });
+    held[HELD] = json!(number);
+    held[REPLACES_PENDING] = json!(replaces);
+    if let Some(retry) = retry {
+        held[RETRY_OF] = retry;
+    }
+    ToolResult::ok(held.to_string())
+}
+
+/// The result of a successful save call, else `None`.
+fn save_record(call: &ToolCallRecord) -> Option<Value> {
+    (call.ok && call.name == MEMORY_REMEMBER_TOOL_NAME)
+        .then(|| serde_json::from_str(&call.text).ok())
+        .flatten()
+}
+
+/// `calls` without each held save that a later successful save call names in
+/// [`RETRY_OF`]: the later one, stored or held, stands for it.
+/// Test: `super::tests::memory_source_tests::a_retry_in_the_owners_words_is_saved_and_asks_nothing`,
+/// `super::tests::memory_source_tests::a_second_wording_is_the_only_one_asked_about`.
+pub(super) fn standing(calls: &[ToolCallRecord]) -> Vec<ToolCallRecord> {
+    let records: Vec<Option<Value>> = calls.iter().map(save_record).collect();
+    let retried = |i: usize| {
+        let held = records[i].as_ref().and_then(|r| r.get(HELD));
+        held.is_some_and(|n| {
+            let mut later = records[i + 1..].iter().flatten();
+            later.any(|r| r.get(RETRY_OF) == Some(n))
+        })
+    };
+    let kept = calls.iter().enumerate().filter(|(i, _)| !retried(*i));
+    kept.map(|(_, call)| call.clone()).collect()
+}
+
+/// The distinct texts the saves among `calls` left waiting, first seen first.
+pub(super) fn held_texts(calls: &[ToolCallRecord]) -> Vec<String> {
+    let mut texts: Vec<String> = Vec::new();
+    let held = calls.iter().filter_map(save_record);
+    for record in held.filter(|r| r["status"] == HELD_STATUS) {
+        if let Some(text) = record["text"].as_str().map(str::to_string)
+            && !texts.contains(&text)
+        {
+            texts.push(text);
+        }
+    }
+    texts
 }
 
 /// The palace `home`'s changes use: the one the write tools use, with the id
@@ -138,26 +267,28 @@ pub(super) async fn read_all(assistant: &str, own: &OwnPalace, ids: &[String]) -
     kept
 }
 
-/// Record the question "forget these?" for `turn`'s owner.
+/// Record the one question "save these, forget those?" for `turn`'s owner.
 ///
 /// Why: this is the ONE place that decides that a forget asks first, whoever
 /// asked for it. Whether the owner's own "forget X" may skip the question is
 /// his open decision; until then every forget that can be asked about comes
 /// through here. In a thread file none can, and none is carried out.
-/// What: one action of [`CHANGE_KIND`] that binds each id and exact text of
-/// `forget`; the owner reads `display`. Deletes nothing. An action of another
-/// kind waiting in this turn is kept, and this one is refused.
+/// What: one action of [`CHANGE_KIND`] that binds each exact text of `save`,
+/// and each id and exact text of `forget`; the owner reads `display`. Changes
+/// nothing. An action of another kind waiting in this turn is kept, and this
+/// one is refused.
 /// Test: `super::tests::memory_change_tests::a_forget_a_mail_led_to_deletes_nothing_and_shows_the_text`,
 /// `super::tests::memory_change_tests::a_mail_waiting_in_the_same_turn_is_not_cancelled`.
 pub(super) async fn ask_owner(
     home: &AssistantHome,
     turn: &AskTurn,
     own: &OwnPalace,
+    save: Vec<String>,
     mut forget: Vec<Shown>,
     display: Value,
 ) -> Result<(), ApprovalError> {
     forget.sort_by(|a, b| a.id.cmp(&b.id));
-    let change = Change { forget };
+    let change = Change { save, forget };
     let payload = json!(change);
     let ctx = ctx(home, turn, own);
     tokio::task::spawn_blocking(move || {
@@ -262,34 +393,39 @@ impl AskEngine {
 }
 
 /// Carry out action `id` with `payload` on the owner's yes in `turn`; the
-/// reply, which says what was forgotten and what was not.
+/// reply, which says what was saved and forgotten and what was not.
 ///
-/// What: every drawer is read again and must hold the shown text before
-/// [`approval::permission`] uses up the yes (with Touch ID where it asks for
-/// it). Then one drawer after the other is read once more, because a prompt
-/// can stay open for minutes, and deleted.
+/// What: every drawer is read again and must hold the shown text, and the
+/// memory service must answer, before [`approval::permission`] uses up the yes
+/// (with Touch ID where it asks for it). Then [`run`] changes the memory.
 /// Test: `super::tests::memory_change_tests::a_fact_changed_since_the_question_is_kept`,
 /// `super::tests::memory_change_tests::a_console_yes_without_touch_id_changes_nothing`.
 async fn carry_out(home: &AssistantHome, turn: &AskTurn, id: &str, payload: Value) -> String {
     let assistant = home.id().as_str();
     let change = match serde_json::from_value::<Change>(payload.clone()) {
-        Ok(change) if !change.forget.is_empty() => change,
+        Ok(change) if !(change.save.is_empty() && change.forget.is_empty()) => change,
         _ => {
             tracing::warn!(id, "ask: the payload of a memory change is not usable");
             return UNREAD_APPROVAL.into();
         }
     };
+    let (saves, forgets) = (!change.save.is_empty(), !change.forget.is_empty());
     let own = match own_palace(home) {
         Ok(own) => own,
         Err(e) => {
             tracing::warn!(error = %e, "ask: memory forget palace unavailable");
-            return NOTHING_FORGOTTEN.into();
+            return reworded(NOTHING_FORGOTTEN, saves, forgets);
         }
     };
     for row in &change.forget {
         if let Err(line) = unchanged(assistant, &own, row).await {
-            return line.into();
+            return reworded(line, saves, forgets);
         }
+    }
+    // Before the yes is used up: a service that is down stored nothing.
+    if saves && let Err(e) = answers().await {
+        tracing::warn!(error = %e, "ask: the memory service did not answer before a save");
+        return reworded(NOTHING_FORGOTTEN, saves, forgets);
     }
     let (ctx, action) = (ctx(home, turn, &own), id.to_string());
     let granted = tokio::task::spawn_blocking(move || {
@@ -297,18 +433,74 @@ async fn carry_out(home: &AssistantHome, turn: &AskTurn, id: &str, payload: Valu
     })
     .await;
     let (line, why) = match granted {
-        Ok(Ok(_)) => return forget(assistant, &own, &change.forget).await,
+        Ok(Ok(_)) => return run(assistant, &own, &change).await,
         Ok(Err(e @ Refused::Presence { .. })) => (NO_PRESENCE, e.to_string()),
         Ok(Err(e)) => (NOT_USED, e.to_string()),
         Err(e) => (NOT_USED, e.to_string()),
     };
     tracing::warn!(error = %why, "ask: a yes to a memory change was refused");
-    line.into()
+    reworded(line, saves, forgets)
+}
+
+/// `Ok` when the memory service answers a read.
+async fn answers() -> anyhow::Result<()> {
+    use crate::memory::checked_rpc::call_with_timeout;
+    call_with_timeout(&socket(), "palace_list", json!({}), READ_BUDGET).await?;
+    Ok(())
+}
+
+/// Save each text of `change` as it was shown, then forget its drawers; the
+/// reply says what happened to each.
+///
+/// What: the first text not stored ends the run: no later text is sent, and
+/// nothing is forgotten, so a correction never loses the old fact for a new
+/// one that is not there. A call the daemon answered with an error, or not at
+/// all, may have been stored, so it is [`UNCONFIRMED`].
+/// Test: `super::tests::memory_source_tests::the_yes_stores_exactly_the_shown_bytes_once_and_runs_no_model`,
+/// `super::tests::memory_source_tests::a_failed_save_stops_the_change_and_keeps_the_old_fact`.
+async fn run(assistant: &str, own: &OwnPalace, change: &Change) -> String {
+    let list = |lead: &str, texts: &[String]| {
+        let lines = bullets(texts.iter().map(String::as_str));
+        format!("{lead}{lines}")
+    };
+    for (n, text) in change.save.iter().enumerate() {
+        let args = json!({ "text": text });
+        let tool = MEMORY_REMEMBER_TOOL_NAME;
+        let (lead, why) = match try_in_palace(&socket(), assistant, &own.name, tool, args).await {
+            Ok(trusty_agents_common::ToolResult::Success(_)) => continue,
+            Ok(trusty_agents_common::ToolResult::Error { message, .. }) => (UNCONFIRMED, message),
+            Err(refused) => (NOT_STORED, refused),
+        };
+        // Logged as every failed memory call is; the owner reads `lead`.
+        let _ = plain_error(tool, lead, &why);
+        let (done, rest) = change.save.split_at(n);
+        let mut out = Vec::new();
+        if !done.is_empty() {
+            out.push(list(SAVED, done));
+        }
+        out.push(list(lead, &rest[..1]));
+        if rest.len() > 1 {
+            out.push(list(NOT_STORED, &rest[1..]));
+        }
+        if !change.forget.is_empty() {
+            out.push(FORGET_SKIPPED.to_string());
+        }
+        return out.join("\n");
+    }
+    let mut out = Vec::new();
+    if !change.save.is_empty() {
+        out.push(list(SAVED, &change.save));
+    }
+    if !change.forget.is_empty() {
+        out.push(forget(assistant, own, &change.forget).await);
+    }
+    out.join("\n\n")
 }
 
 /// Delete `rows`, in order, and say what happened.
 ///
-/// What: stops at the first row that changed, that was not deleted, or whose
+/// What: each row is read once more just before its delete, because a prompt
+/// can stay open for minutes. Stops at the first row that changed, that was not deleted, or whose
 /// removal has no audit record (#13235: the next one would have none either).
 /// The ids and raw reasons are logged only (#13439).
 /// Test: `super::tests::memory_forget_tests::an_approved_forget_that_stops_partway_says_some_was_forgotten`,
@@ -352,4 +544,32 @@ async fn forget(assistant: &str, own: &OwnPalace, rows: &[Shown]) -> String {
     }
     let all = bullets(rows.iter().map(|r| r.text.as_str()));
     format!("{FORGOTTEN}{all}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::memory_forget::{ANOTHER_WAITS, NOT_ASKED};
+    use super::*;
+
+    /// Every reply line shared by saves and forgets names what did not happen.
+    #[test]
+    fn a_line_names_what_did_not_happen() {
+        for line in [
+            NOTHING_FORGOTTEN,
+            CHANGED,
+            NO_PRESENCE,
+            NOT_USED,
+            ANOTHER_WAITS,
+            NOT_ASKED,
+        ] {
+            assert_eq!(reworded(line, false, true), line);
+            let save = reworded(line, true, false);
+            assert!(
+                save.contains("saved") && !save.contains("forgotten"),
+                "{save}"
+            );
+            let both = reworded(line, true, true);
+            assert!(both.contains("saved or forgotten"), "{both}");
+        }
+    }
 }
