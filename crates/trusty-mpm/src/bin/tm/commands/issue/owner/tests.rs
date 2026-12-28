@@ -42,7 +42,7 @@ struct World {
     /// (branch, merged head)
     merged: Vec<(&'static str, String)>,
     remote: Vec<(&'static str, String)>,
-    local: Vec<(&'static str, String)>,
+    local_refs: Vec<(&'static str, String)>,
     /// (path, head, branch)
     trees: Vec<(&'static str, String, Option<&'static str>)>,
     here: &'static str,
@@ -72,7 +72,7 @@ impl World {
             prs: vec![],
             merged: vec![],
             remote: vec![],
-            local: vec![],
+            local_refs: vec![],
             trees: vec![(HERE, sha(1), Some("main"))],
             here: HERE,
             commits: vec![],
@@ -95,7 +95,7 @@ impl World {
     /// A branch with its worktree, both named after the issue.
     fn tree(mut self, path: &'static str, head: u32, branch: &'static str) -> Self {
         self.trees.push((path, sha(head), Some(branch)));
-        self.local.push((branch, sha(head)));
+        self.local_refs.push((branch, sha(head)));
         self
     }
 
@@ -204,11 +204,16 @@ impl World {
             let commit = after("--contains=");
             let held = self.commits.iter().find(|(s, _, _)| *s == commit);
             let held = held.map(|(_, _, b)| b.clone()).unwrap_or_default();
-            let local = self.local.iter().filter(|(n, _)| held.contains(n));
+            let local = self.local_refs.iter().filter(|(n, _)| held.contains(n));
             return lines(local.map(|(n, s)| (*n, s.as_str())).collect());
         }
         if call.starts_with("git for-each-ref") {
-            return lines(self.local.iter().map(|(n, s)| (*n, s.as_str())).collect());
+            return lines(
+                self.local_refs
+                    .iter()
+                    .map(|(n, s)| (*n, s.as_str()))
+                    .collect(),
+            );
         }
         if call.contains("--show-toplevel") {
             return format!("{}\n", self.here);
@@ -517,7 +522,7 @@ fn owner_work_without_a_claim_is_unclear_8250() {
     remote.remote = vec![("fix/4321-a", sha(5))];
     let tree = World::new().tree("/work/wt/4321-a", 5, "fix/4321-a");
     let mut commit = World::new();
-    commit.local = vec![("fix/other", sha(5))];
+    commit.local_refs = vec![("fix/other", sha(5))];
     commit.commits = vec![(sha(5), "fix: a thing (#4321)".into(), vec!["fix/other"])];
     for (name, world) in [
         ("in progress", in_progress),
