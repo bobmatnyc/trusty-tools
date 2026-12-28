@@ -249,6 +249,9 @@ mod tests_13392;
 // #13216: a park closes the corpus or rolls back.
 #[cfg(test)]
 mod tests_13216;
+// #14545: a read that overlaps an unload is answered in full or refused.
+#[cfg(test)]
+mod unload_14545_tests;
 // #12819: a corpus open past its timeout gives the index back when it returns.
 #[cfg(test)]
 mod tests_12819;
