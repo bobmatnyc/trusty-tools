@@ -875,10 +875,10 @@ TrustyPages.commands = deps => {
     page_tabs:{}, page_tab:{tab}, page_click:{tab, document:doc, ref:actRef, dialog},
     page_drag:{tab, document:doc, ref, target:ref},
     // #11356: the broker always sends every read control.
-    page_read:{tab, document:doc, scope_ref:scopeRef, viewport_only:bool, include_text:bool,
+    page_read:{tab, document:doc, scope_ref:scopeRef, viewport_only:bool, include_text:bool, attributes:bool,
       max_chars:v => Number.isInteger(v) && v >= 1000 && v <= 250000},
     // #11357: at least one of role, name and text; within_ref limits the search to a subtree.
-    page_find:{tab, document:doc, role:term, name:term, text:term, within_ref:scopeRef,
+    page_find:{tab, document:doc, role:term, name:term, text:term, within_ref:scopeRef, attributes:bool,
       limit:v => Number.isInteger(v) && v >= 1 && v <= 50},
     page_hover:{tab, document:doc, ref:actRef},
     page_type:{tab, document:doc, ref:actRef, text:v => typeof v === "string" && v.length <= 8192},
@@ -1786,7 +1786,7 @@ TrustyPages.commands = deps => {
       const unpainted = unhidden ? null : await painted(req);
       if (unpainted) throw refuse("NotPainted", {tab:req.tab, reason:unpainted});
       const options = {scope_ref:req.scope_ref, max_chars:req.max_chars, viewport_only:req.viewport_only,
-        include_text:req.include_text};
+        include_text:req.include_text, ...(req.attributes ? {attributes:true} : {})}; // #12777
       if (FRAME_REF.test(req.scope_ref ?? "")) return frameScoped(req, "read", "scope_ref", options);
       // #11301: an unscoped read also reads the granted cross-origin child frames, which share half the budget.
       const plan = req.scope_ref === null ? await framesOf(req.tab) : null;
@@ -1805,14 +1805,14 @@ TrustyPages.commands = deps => {
       const base = {document:hit.documentId, origin:result.origin, url:result.url, title:result.title,
         text:result.text, elements:result.elements, truncated:result.truncated};
       if (!many || hit.documentId !== plan.top.documentId) return base;
-      return withFrames(req, base, plan, "read", {scope_ref:null, max_chars:Math.max(1, share),
-        viewport_only:req.viewport_only, include_text:req.include_text}, 500, budget);
+      return withFrames(req, base, plan, "read", {...options, max_chars:Math.max(1, share)}, 500, budget);
     },
     // #11357: a read like page_read, of matches only.
     async page_find(req) {
       if (req.role === null && req.name === null && req.text === null) throw refuse("InvalidRequest");
       await landed(req.tab);
-      const terms = {role:req.role, name:req.name, text:req.text, within_ref:req.within_ref, limit:req.limit};
+      const terms = {role:req.role, name:req.name, text:req.text, within_ref:req.within_ref, limit:req.limit,
+        ...(req.attributes ? {attributes:true} : {})}; // #12777
       if (FRAME_REF.test(req.within_ref ?? "")) return frameScoped(req, "find", "within_ref", terms);
       const plan = req.within_ref === null ? await framesOf(req.tab) : null;
       let hit;
@@ -1952,6 +1952,8 @@ TrustyPages.commands = deps => {
   async function command(req, live = () => true) {
     const spec = SPECS[req.op];
     if (!spec) throw refuse("InvalidOperation");
+    // #12777: the broker names `attributes` only when it is true, so an older extension still reads.
+    if (spec.attributes && !Object.hasOwn(req, "attributes")) req = {...req, attributes:false};
     // #12437: a typing op no longer carries `secret_origins`; the key now refuses like any unknown key.
     const keys = ["id","op","email","grant", ...Object.keys(spec)];
     if (Object.keys(req).length !== keys.length || !keys.every(k => Object.hasOwn(req, k)) ||

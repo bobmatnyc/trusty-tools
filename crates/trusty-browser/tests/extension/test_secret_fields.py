@@ -17,7 +17,8 @@ Test: `test_read_omits_the_value_of_every_secret_field`, `test_read_omits_a_secr
 `test_focus_that_does_not_hold_the_click_point_refuses`,
 `test_no_name_or_find_match_carries_secret_content`,
 `test_include_text_redacts_secret_editing_hosts`, `test_a_secret_input_value_is_not_stripped_from_text`,
-`test_the_two_classifier_copies_are_identical`. No extension API is stubbed; the real-extension checks are in
+`test_the_two_classifier_copies_are_identical`,
+`test_a_secret_field_carries_no_attributes` (#12777). No extension API is stubbed; the real-extension checks are in
 test_secret_fields_live.py.
 """
 
@@ -244,6 +245,23 @@ def test_include_text_redacts_secret_editing_hosts(tab):
     text = tab.evaluate("() => TrustyPageRead.pageRead(512, {include_text:true}).text")
     assert "Plain marker text" in text
     assert "leak-" not in text, text
+
+
+# #12777: the top read covers the open shadow root and the same-origin frame; the child is the cross-origin one.
+def test_a_secret_field_carries_no_attributes(tab):
+    top = tab.main_frame.evaluate("() => TrustyPageRead.pageRead(512, {attributes:true})")["elements"]
+    boxes = tab.evaluate("() => TrustyPageRead.pageFind({role:'textbox', limit:50, attributes:true})")["matches"]
+    inner = child(tab).evaluate("() => TrustyPageRead.pageRead(512, {attributes:true})")["elements"]
+    for entries, plain, secret in [(top, ["user", "frame-user"], [*SECRET, "cc-month"]),
+                                   (boxes, ["user", "frame-user"], SECRET),
+                                   (inner, ["frame-user"], ["frame-pw"])]:
+        by_name = {e["name"]: e for e in entries}
+        for name in plain:
+            assert (by_name[name]["class"], by_name[name]["id"]) == ("plain-class", "plain-id"), by_name[name]
+        for name in secret:
+            assert not {"class", "id", "attributes_cut"} & by_name[name].keys(), by_name[name]
+        assert "leak-" not in str(entries), entries
+    assert any(e["tag"] == "option" for e in top), top
 
 
 def test_the_two_classifier_copies_are_identical():

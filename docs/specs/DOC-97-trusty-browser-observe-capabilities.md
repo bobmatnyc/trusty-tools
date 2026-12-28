@@ -69,7 +69,7 @@ These rules bind all three capabilities.
 
 **4.7 Trace id.** A request may carry `trace_id` (1 to 64 characters of `A-Za-z0-9._-`); without one the broker makes a uuid4, as it does for `request_id` (`src/mcp_tools.rs`). The id is echoed on every result and on every step, call and timing entry the run produces. It links a UI step, the API calls it caused and the render events around it.
 
-**4.8 Redaction.** A result MUST NOT contain:
+**4.8 Redaction.** This section governs the tools this document defines; `page_read` and `page_find`, which return page text and, on request, `class` and `id` (#12777), follow the README. A result MUST NOT contain:
 
 | Never returned | Instead |
 |---|---|

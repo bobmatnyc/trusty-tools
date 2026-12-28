@@ -122,7 +122,10 @@ test("reads in a dialog inside a shadow root are the same with and without the m
         const base = {tab, document}, find = {role:null, name:null, text:null, within_ref:null, limit:10};
         const answers = [];
         for (const ask of [{op:"page_read", scope_ref:null, max_chars:50000, viewport_only:false, include_text:true},
-          {op:"page_find", ...find, role:"button"}, {op:"page_find", ...find, name:"Under Cancel"}, {op:"page_find", ...find, role:"dialog"}]) {
+          {op:"page_find", ...find, role:"button"}, {op:"page_find", ...find, name:"Under Cancel"}, {op:"page_find", ...find, role:"dialog"},
+          // #12777: nor do the marks show in an answer that names each entry's class and id.
+          {op:"page_read", scope_ref:null, max_chars:50000, viewport_only:false, include_text:false, attributes:true},
+          {op:"page_find", ...find, role:"generic", attributes:true}]) {
           answers.push(await run(ASK, {...base, ...ask}));
           assert.equal(answers.at(-1).ok, true, JSON.stringify(answers.at(-1)));
         }
@@ -131,6 +134,7 @@ test("reads in a dialog inside a shadow root are the same with and without the m
         rounds.push(answers);
       }
       assert.deepEqual(rounds[0], rounds[1], kind);
+      assert.ok(rounds[0][4].result.elements.some(e => e.id === "full"), "no attributes were read");
       // An open root is read, so the comparison covers what is in the dialog; a closed one is not readable.
       assert.equal(rounds[0][2].result.matches.length, kind === "shadow" ? 0 : 1, kind);
       await run(HIDE, false);

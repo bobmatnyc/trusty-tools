@@ -16,6 +16,7 @@ globalThis.TrustyPageRead = (() => {
   //   `within`, its hop path ("iframe/shadow"); viewport distance is measured in top-document coordinates.
   //   #11359: an entry listed only for onclick, tabindex >= 0 or its own cursor:pointer carries
   //   `hint:"clickable"`; `hidden` names why an entry shows nothing; `covered:true` when its centre hits another.
+  //   #12777: with `attributes`, an entry also carries `class` and `id` (see named below).
   // Test: tests/extension/test_read_clickables.py `test_read_lists_non_semantic_clickables_with_a_hint`,
   //   `test_read_reports_hidden_state`, `test_read_reports_covered_from_the_centre_hit_test` (#11359);
   //   tests/test_pages_dom.py `test_read_reports_elements_and_bounds_size`,
@@ -205,6 +206,26 @@ globalThis.TrustyPageRead = (() => {
         node = frame;
       }
     }
+    // Why: an agent that found an element with no name must be able to tell which one it is (#12777).
+    // What: `class` (page order, whole tokens, at most 512 characters) and `id`, read by literal name; no other
+    //   attribute and no markup is read. A protected field, or an element in a protected select, answers nothing.
+    //   A token or id over 80 characters or shaped like a secret is dropped whole and sets `attributes_cut`.
+    // Test: tests/extension/test_read_attributes.py `test_attributes_add_only_class_and_id`,
+    //   `test_long_and_token_shaped_names_are_dropped_and_marked`; tests/extension/test_secret_fields.py
+    //   `test_a_secret_field_carries_no_attributes`.
+    const opaque = name => /[0-9a-f]{32}/i.test(name) || /eyJ[\w-]{10}/.test(name) ||
+      (name.match(/[A-Za-z0-9]{20,}/g) ?? []).some(run => /[A-Z]/.test(run) && /[a-z]/.test(run) && /[0-9]/.test(run));
+    function named(el) {
+      if (secret(el.closest("select") ?? el)) return {};
+      const usable = name => name.length <= 80 && !opaque(name), out = {};
+      const all = (el.getAttribute("class") || "").split(/[\t\n\f\r ]+/).filter(Boolean), id = el.getAttribute("id");
+      let used = -1;
+      const kept = all.filter(name => usable(name) && (used += name.length + 1) <= 512);
+      if (kept.length) out.class = kept.join(" ");
+      if (id && usable(id)) out.id = id;
+      if (kept.length < all.length || id && !out.id) out.attributes_cut = true;
+      return out;
+    }
     function describe(el) {
       const tag = el.localName;
       const entry = {ref:refOf(el), tag, role:roleOf(el), name:accessibleName(el)}, path = hops(el);
@@ -234,6 +255,7 @@ globalThis.TrustyPageRead = (() => {
       const hidden = hiddenBy(el);
       if (hidden) entry.hidden = hidden;
       if (covered(el)) entry.covered = true;
+      if (options.attributes) Object.assign(entry, named(el));
       return entry;
     }
     const bytes = value => new TextEncoder().encode(JSON.stringify(value)).length;

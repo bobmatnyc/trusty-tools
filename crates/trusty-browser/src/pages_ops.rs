@@ -405,7 +405,12 @@ async fn query(
     let document = claim.document.clone().map_or(Json::Null, Json::from);
     let mut args = vec![("tab", Json::Int(claim.tab)), ("document", document)];
     args.extend(pages::controls(request)?);
-    let raw = send(core, grant, claim.key(), &claim.peer, op, args).await?;
+    // #12777: an older extension refuses the key, so it is sent only when true.
+    let asked = args.contains(&("attributes", Json::Bool(true)));
+    args.retain(|(k, _)| asked || *k != "attributes");
+    let raw = send(core, grant, claim.key(), &claim.peer, op, args)
+        .await
+        .map_err(|exc| crate::refusal::with_attributes_next(asked, exc))?;
     let shape = if op == "page_read" {
         pages::READ
     } else {

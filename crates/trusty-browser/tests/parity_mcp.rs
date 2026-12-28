@@ -609,6 +609,58 @@ fn page_timing_tool_sends_the_op_and_returns_its_result() {
     mcp.finish();
 }
 
+/// #12777: `page_read` and `page_find` are listed with exactly their `Tool`
+/// row's fields, and their frame names `attributes` only when it is true.
+#[test]
+fn read_tools_send_attributes_only_when_true() {
+    let list = Json::parse(trusty_browser::mcp_tools::CONNECT_TOOLS.as_bytes()).expect("json");
+    for name in ["page_read", "page_find"] {
+        let entry = items(list.get("tools").expect("tools"))
+            .iter()
+            .find(|t| t.get("name") == Some(&Json::from(name)))
+            .expect("listed");
+        let schema = entry.get("inputSchema").expect("inputSchema");
+        let Some(Json::Object(props)) = schema.get("properties") else {
+            panic!("properties");
+        };
+        let row = CONNECT.iter().find(|t| t.name == name).expect("row");
+        let names: Vec<&str> = props.iter().map(|(k, _)| k.as_str()).collect();
+        let fields: Vec<&str> = row.fields.iter().map(|f| f.name).collect();
+        assert_eq!(names, fields);
+    }
+
+    let dir = private_dir();
+    let state = dir.path().join("state");
+    fs::create_dir(&state).expect("mkdir");
+    let broker = FakeBroker::start(&state.join("agent.sock"));
+    let attached = r#"{"ok":true,"grant":"g-0123456789ab","profile":"p1","email":"a@example.com"}"#;
+    let done = r#"{"ok":true,"tab":7}"#;
+    let replies = [attached, done, done, done, done];
+    broker.queue(replies.map(|r| Some(r.to_owned())).into());
+    let mut mcp = Mcp::spawn(&["--state", state.to_str().expect("utf-8")]);
+    mcp.send(r#"{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "browser_connect", "arguments": {"profile": "p1"}}}"#);
+    mcp.recv();
+    let read = r#"{"op": "page_read", "lease": "L1", "scope_ref": null, "max_chars": 50000, "viewport_only": false, "include_text": false"#;
+    let find = r#"{"op": "page_find", "lease": "L1", "role": "generic", "name": null, "text": null, "within_ref": null, "limit": 10"#;
+    let mut want = Vec::new();
+    for (tool, args, frame) in [
+        ("page_read", r#""lease": "L1""#, read),
+        ("page_find", r#""lease": "L1", "role": "generic""#, find),
+    ] {
+        for (asked, sent) in [("false", ""), ("true", r#", "attributes": true"#)] {
+            mcp.send(&format!(
+                r#"{{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {{"name": "{tool}", "arguments": {{{args}, "attributes": {asked}}}}}}}"#
+            ));
+            mcp.recv();
+            want.push(format!("{frame}{sent}}}"));
+        }
+    }
+    let (frames, _) = broker.take();
+    let sent: Vec<&str> = frames.iter().map(|(r, _)| r.as_str()).skip(1).collect();
+    assert_eq!(sent, want);
+    mcp.finish();
+}
+
 /// #14053: `page_replace_text` is listed with exactly its `Tool` row's fields,
 /// sends the broker op's frame with `occurrence` defaulted to null, returns the
 /// broker's reply, and relays a refusal as a tool error with its fields.
