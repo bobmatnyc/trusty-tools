@@ -128,6 +128,7 @@ enum Snapshot {
 /// `a_tripped_coreml_batch_size_holds_for_the_rest_of_the_pass`,
 /// `a_finished_pass_compacts_a_churned_graph`,
 /// `a_resume_never_settles_vectors_that_were_not_saved`,
+/// `a_resume_never_settles_a_repaired_graph_that_was_not_saved`,
 /// `a_refused_final_save_fails_the_pass_and_keeps_the_marker`.
 pub(crate) async fn run_deferred_embed<F, Fut, G>(
     access: F,
@@ -187,6 +188,12 @@ where
     // for a pass with nothing to embed too: a restart may have come between
     // the last wave and the repair.
     let repaired = ended.is_ok() && !out.paused && finish_vector_build(&access).await;
+    if repaired {
+        // #14094: a repaired graph is unsaved until a live save holds it.
+        let indexer = access().await;
+        let unsaved = &indexer.persist_state.embed_unsaved;
+        unsaved.store(true, Ordering::Release);
+    }
     // #14094: an earlier pass may have committed vectors it could not save.
     if !committed_any && !repaired && !access().await.embed_unsaved() {
         return ended.map(|()| out);
