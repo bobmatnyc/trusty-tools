@@ -443,6 +443,112 @@ async fn an_incremental_reindex_still_prunes_beside_a_dangling_symlink() {
     assert!(after.chunk_ids.is_empty(), "{after:?}");
 }
 
+/// Why: #14545, an unload takes the corpus out and can put it back. The check
+/// read that state as "nothing stored" and let a forced run pass.
+/// Test: this test.
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::serial]
+async fn a_forced_check_refuses_a_corpus_that_is_taken_out() {
+    let index = Index::seeded("ts-14545-forced").await;
+    let walk = crate::service::index_admission::walk(&index.handle);
+    assert_eq!(walk.files.len(), 2, "setup");
+    let store = index.handle.indexer.write().await.take_corpus_store();
+
+    let verdict = super::zero_walk::check_forced_walk(&index.handle, &walk).await;
+    assert!(
+        verdict.as_ref().is_err_and(|why| why.contains("#14545")),
+        "#14545: the check passed with the corpus taken out: {verdict:?}"
+    );
+
+    let store = store.expect("the seeded corpus");
+    let _ = index.handle.indexer.write().await.swap_corpus_store(store);
+    let verdict = super::zero_walk::check_forced_walk(&index.handle, &walk).await;
+    assert_eq!(verdict, Ok(()), "the corpus is back");
+}
+
+/// Why: #14545, as above for a walk with no files. The maps are evicted, so
+/// only the corpus knows that the index holds chunks.
+/// Test: this test.
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::serial]
+async fn a_zero_file_check_refuses_a_corpus_that_is_taken_out() {
+    let index = Index::seeded("ts-14545-zero").await;
+    index.remove_files();
+    let walk = crate::service::index_admission::walk(&index.handle);
+    assert!(walk.files.is_empty(), "setup");
+    let evicted = index.handle.indexer.read().await.reclaim_memory_now().await;
+    assert!(evicted > 0, "setup: the maps held rows");
+    drop(index.handle.indexer.write().await.take_corpus_store());
+
+    let verdict = super::zero_walk::check_zero_walk(&index.handle, true, &walk).await;
+    assert!(
+        verdict.as_ref().is_err_and(|why| why.contains("#14545")),
+        "#14545: the check passed with the corpus taken out: {verdict:?}"
+    );
+}
+
+/// Why: "taken out" must not cover an index that never had a corpus.
+/// Test: this test.
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::serial]
+async fn an_index_that_never_had_a_corpus_passes_both_checks() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path().canonicalize().expect("canonical root");
+    let id = "ts-14545-no-corpus";
+    let indexer = Arc::new(tokio::sync::RwLock::new(CodeIndexer::new(id, &root)));
+    let handle = Arc::new(IndexHandle::bare(IndexId::new(id), indexer, root));
+    let walk = crate::service::index_admission::walk(&handle);
+
+    let zero = super::zero_walk::check_zero_walk(&handle, true, &walk).await;
+    assert_eq!(zero, Ok(()));
+    let forced = super::zero_walk::check_forced_walk(&handle, &walk).await;
+    assert_eq!(forced, Ok(()));
+}
+
+/// Why: #14545, the whole path. A forced run starts while an unload has the
+/// corpus out. The unload rolls back after the check, and the run then staged
+/// an empty corpus and promoted it over the live one.
+/// What: the test holds the progress log, which the run needs after the check
+/// and before it stages. The check's outcome in the diagnostics shows that the
+/// check is done; the corpus goes back before the log is released.
+/// Test: this test.
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::serial]
+async fn a_forced_reindex_during_a_rolled_back_unload_keeps_the_stored_chunks() {
+    let id = "ts-14545-rollback";
+    let index = Index::seeded(id).await;
+    let before = index.stored().await;
+    index.remove_files();
+    let evicted = index.handle.indexer.read().await.reclaim_memory_now().await;
+    assert!(evicted > 0, "setup: the maps held rows");
+    let store = index.handle.indexer.write().await.take_corpus_store();
+    let store = store.expect("the seeded corpus");
+
+    let progress = Arc::new(ReindexProgress::new());
+    let log = progress.events.lock().await;
+    let run = spawn_reindex_awaitable(index.handle.clone(), progress.clone(), true);
+    let checked = async {
+        let diagnostics = &index.handle.walk_diagnostics;
+        while diagnostics.read().await.last_walk_error.is_none() {
+            tokio::task::yield_now().await;
+        }
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(20), checked)
+        .await
+        .expect("the run reaches its check");
+    let _ = index.handle.indexer.write().await.swap_corpus_store(store);
+    drop(log);
+    run.await.expect("reindex task must not panic");
+
+    let after = index.stored().await;
+    assert_eq!(
+        (after.chunk_ids, after.hashes),
+        (before.chunk_ids, before.hashes),
+        "#14545: the index was replaced"
+    );
+    index.assert_refused(id, progress.status.load()).await;
+}
+
 /// Why (#14194): these rules protect the word index too, and it is another
 /// store with Tantivy. The default run would check the in-memory one only.
 /// What: every rule of this file, each in a process with Tantivy configured.
@@ -459,6 +565,10 @@ fn the_zero_walk_rules_hold_on_tantivy() {
             "a_forced_reindex_over_zero_files_completes_on_an_empty_index",
             "an_incremental_reindex_still_prunes_when_every_file_was_deleted",
             "an_incremental_reindex_over_an_empty_root_keeps_its_files",
+            "a_forced_check_refuses_a_corpus_that_is_taken_out",
+            "a_zero_file_check_refuses_a_corpus_that_is_taken_out",
+            "an_index_that_never_had_a_corpus_passes_both_checks",
+            "a_forced_reindex_during_a_rolled_back_unload_keeps_the_stored_chunks",
         ],
     );
     #[cfg(unix)]
