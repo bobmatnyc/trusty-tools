@@ -12,10 +12,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use tracing_subscriber::layer::SubscriberExt as _;
+use trusty_common::search_rpc::METHOD_PROJECT_OPEN as METHOD_OPEN;
 
 use crate::daemon::state::DaemonState;
 use crate::project::Project;
-use crate::session_manager::index_restore::METHOD_OPEN;
 use crate::session_manager::index_restore::tests::{
     Parked, open_answering, open_still_loading, stateful_search,
 };

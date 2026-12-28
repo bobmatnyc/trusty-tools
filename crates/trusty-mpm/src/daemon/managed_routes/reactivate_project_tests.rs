@@ -19,12 +19,12 @@ use crate::daemon::rpc::managed::outcome::{RouteBody, RouteOutcome};
 use crate::daemon::state::DaemonState;
 use crate::project::Project;
 use crate::session_manager::index_restore::METHOD_MAP;
-use crate::session_manager::index_restore::METHOD_OPEN;
 use crate::session_manager::index_restore::tests::{
     Parked, open_arms, open_still_loading, opened_widget, row, stateful_search,
 };
 use crate::session_manager::index_shutdown::tests::{Rig, healthy_memory, rig};
 use crate::session_manager::{ManagedSessionId, ManagedSessionState};
+use trusty_common::search_rpc::METHOD_PROJECT_OPEN as METHOD_OPEN;
 
 /// Run the in-place reactivate for `id` with no caller pane.
 async fn reactivate(state: &Arc<DaemonState>, id: &ManagedSessionId) -> RouteOutcome {

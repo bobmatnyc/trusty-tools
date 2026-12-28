@@ -14,13 +14,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::Utc;
+use trusty_common::search_rpc::METHOD_PROJECT_OPEN as METHOD_OPEN;
 
 use crate::daemon::state::DaemonState;
 use crate::project::Project;
+use crate::session_manager::index_restore::METHOD_MAP;
 use crate::session_manager::index_restore::tests::{
     Parked, open_still_loading, stateful_search, unreadable_map,
 };
-use crate::session_manager::index_restore::{METHOD_MAP, METHOD_OPEN};
 use crate::session_manager::index_shutdown::tests::{Rig, healthy_memory, rig};
 use crate::session_manager::{
     ManagedError, ManagedSessionId, ManagedSessionState, ManagedTmuxDriver, SessionRecord,

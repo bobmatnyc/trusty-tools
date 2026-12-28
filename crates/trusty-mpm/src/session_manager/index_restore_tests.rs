@@ -8,8 +8,9 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
+use trusty_common::search_rpc::METHOD_PROJECT_OPEN as METHOD_OPEN;
 
-use super::{IndexRestore, METHOD_MAP, METHOD_OPEN, RestoreState, RestoreTarget};
+use super::{IndexRestore, METHOD_MAP, RestoreState, RestoreTarget};
 use crate::session_manager::index_shutdown::tests::{Answer, healthy_memory, rig};
 use crate::session_manager::index_shutdown::{METHOD_PARK, METHOD_RESOLVE};
 use crate::uds_mock::RpcError;
