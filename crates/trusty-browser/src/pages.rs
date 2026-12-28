@@ -130,6 +130,7 @@ fn defaults(op: &str) -> Vec<(&'static str, Json)> {
             ("max_chars", Json::Int(50000)),
             ("viewport_only", Json::Bool(false)),
             ("include_text", Json::Bool(false)),
+            ("attributes", Json::Bool(false)),
         ],
         "page_find" => vec![
             ("role", Json::Null),
@@ -137,6 +138,7 @@ fn defaults(op: &str) -> Vec<(&'static str, Json)> {
             ("text", Json::Null),
             ("within_ref", Json::Null),
             ("limit", Json::Int(10)),
+            ("attributes", Json::Bool(false)), // #12777
         ],
         "page_click" => vec![("dialog", Json::from("dismiss"))],
         "page_replace_text" => vec![("occurrence", Json::Null)], // #14053
@@ -164,7 +166,7 @@ fn get<'a>(fields: &'a [(&str, Json)], name: &str) -> Option<&'a Json> {
 /// and sends nothing. What: fills defaults, then checks each control's type and
 /// range as the worker's SPECS do. A page_find refusal carries `field`.
 /// Test: `validation_refuses_what_python_refuses`,
-/// `page_find_takes_role_or_name_alone_and_names_a_bad_argument`.
+/// `page_find_takes_role_or_name_alone_and_names_a_bad_argument`, `attributes_must_be_a_bool`.
 pub fn controls(request: &Json) -> Result<Vec<(&'static str, Json)>, Refusal> {
     let op = request.get("op").and_then(Json::as_str).unwrap_or("");
     let mut fields = defaults(op);
@@ -208,9 +210,9 @@ pub fn controls(request: &Json) -> Result<Vec<(&'static str, Json)>, Refusal> {
     {
         return Err(invalid());
     }
-    for name in ["viewport_only", "include_text"] {
+    for name in ["viewport_only", "include_text", "attributes"] {
         if get(&fields, name).is_some_and(|v| !matches!(v, Json::Bool(_))) {
-            return Err(invalid());
+            return Err(named(name));
         }
     }
     if let Some(d) = get(&fields, "dialog")

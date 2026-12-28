@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-use crate::hooks::pending_dedupe::{DAILY_RECONCILE, SECONDARY_USER, SELF_CLEAR_RESUME};
+use crate::hooks::pending_dedupe::{DAILY_RECONCILE, SELF_CLEAR_RESUME};
 use crate::hooks::py::non_owner;
 use crate::hooks::{HookError, Outcome, stdin_text};
 use crate::il::Json;
@@ -227,7 +227,8 @@ pub fn il_task(text: &str) -> Option<String> {
 /// `owner_turn` of the record: a non-empty prompt that is no automated
 /// bracket or channel line, no `<` or `/` command, no self-clear resume, no
 /// daily reconcile and no secondary user's message. The footer cycle counts
-/// the turns this rejects.
+/// the turns this rejects. The secondary guard's limits need more than this:
+/// `machine_sent::ends_limits` (#13886).
 /// Test: `an_owner_turn_records_only_its_own_tasks`,
 /// `a_secondary_user_turn_is_no_owner_turn`,
 /// `owner_replies_are_unchanged_by_the_cycle`.
@@ -235,15 +236,10 @@ pub(crate) fn owner_prompt(prompt: &str) -> bool {
     let p = lstrip(prompt);
     !p.is_empty()
         && !non_owner(p)
-        && ![
-            "<",
-            "/",
-            SELF_CLEAR_RESUME,
-            DAILY_RECONCILE,
-            SECONDARY_USER, // #13871: a secondary user is not the owner.
-        ]
-        .iter()
-        .any(|s| p.starts_with(s))
+        && !sender::marked(p) // #13871: a secondary user is not the owner.
+        && !["<", "/", SELF_CLEAR_RESUME, DAILY_RECONCILE]
+            .iter()
+            .any(|s| p.starts_with(s))
 }
 
 /// `summarize(prompt, recs)`: the record fields after `transcript`, in the

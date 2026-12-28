@@ -55,6 +55,7 @@ fn summary(id: &str, state: &str) -> ManagedSessionSummary {
         source_id: None,
         task: Some("ship it".to_string()),
         cwd: None,
+        conversation_lost: None,
         claude_session_id: None,
         deliverable_id: None,
         pane_id: None,

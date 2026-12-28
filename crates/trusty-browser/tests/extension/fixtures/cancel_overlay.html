@@ -1,0 +1,202 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'none'; script-src 'nonce-qa'; connect-src 'self'; require-trusted-types-for 'script'">
+<title>Cancel overlay</title>
+<body>
+<p>Some text of the page.</p>
+<div id="stage"><button id="target" data-target>Under Cancel</button><input id="field" data-target aria-label="Field"></div>
+<button id="full">Full screen</button>
+<button id="starter">Open the dialog</button>
+<script nonce="qa">
+  // By name the window finds an element only outside shadow trees, and `cover` puts #stage into one.
+  const [stage, full, starter] = ["stage", "full", "starter"].map(id => document.getElementById(id));
+  // The targets stand where the test puts them (lib/cancel_under.mjs PLACE), by script: the policy allows no style.
+  for (const id of ["target", "field"]) {
+    document.getElementById(id).addEventListener("click", e => { document.body.dataset.clicks = (document.body.dataset.clicks || "") + (e.isTrusted ? "" : "untrusted ") + id + ","; });
+  }
+  full.addEventListener("click", () => stage.requestFullscreen());
+  starter.addEventListener("click", () => cover("dialog"));
+  Object.assign(full.style, {position:"fixed", left:"20px", top:"300px"});
+  Object.assign(starter.style, {position:"fixed", left:"200px", top:"300px"});
+  // What a page can put over the banner. Each takes the targets along, so that they can be clicked there.
+  const dialog = (id, parent) => {
+    const made = document.createElement("dialog");
+    made.id = id;
+    parent.append(made);
+    made.append("Text of " + id, stage);
+    made.showModal();
+    return made;
+  };
+  window.cover = kind => {
+    if (kind === "dialog") dialog("outer", document.body);
+    if (kind === "nested") dialog("inner", dialog("outer", document.body));
+    if (kind === "shadow" || kind === "open shadow") {
+      const box = document.createElement("div");
+      document.body.append(box);
+      dialog("hidden", box.attachShadow({mode:kind === "shadow" ? "closed" : "open"}));
+    }
+    if (kind === "slotted") { // A component whose open dialog shows the page's own elements through a slot.
+      const box = document.createElement("div"), inner = document.createElement("dialog");
+      box.append(stage);
+      document.body.append(box);
+      box.attachShadow({mode:"open"}).append(inner);
+      inner.id = "slots";
+      inner.append(document.createElement("slot"));
+      inner.showModal();
+    }
+    if (kind === "popover") {
+      const over = document.createElement("div");
+      over.id = "over";
+      over.popover = "manual";
+      Object.assign(over.style, {position:"fixed", inset:"0", width:"100%", height:"100%"});
+      document.body.append(over);
+      over.showPopover();
+    }
+  };
+  // The user's clicks that reach the page, by what they were on; none of a press on Cancel may.
+  window.landed = [];
+  document.addEventListener("click", e => { if (e.isTrusted) landed.push(e.target.id || e.target.localName); });
+  // A dialog with a half-typed field, and a log of what its own handlers see. `closes`: how a press outside its box
+  // closes it: "any" is the browser's own light dismiss, otherwise the event a site listens for; "remove TYPE" takes
+  // the dialog out of the page, before anyone else hears of the event, and "swallow TYPE" keeps the event from all others.
+  let draft = null, half = null;
+  window.draft = closes => {
+    const made = draft = document.createElement("dialog"), form = document.createElement("form"), field = half = document.createElement("input");
+    made.id = "draft";
+    form.method = "dialog";
+    form.append(field);
+    made.append(form);
+    const outside = e => {
+      const box = made.getBoundingClientRect();
+      return e.clientX < box.left || e.clientX > box.right || e.clientY < box.top || e.clientY > box.bottom;
+    };
+    const [how, type] = closes?.split(" ") ?? [];
+    if (closes === "any") made.setAttribute("closedby", "any");
+    else if (type) window.addEventListener(type, e => { if (how === "remove") made.remove(); else e.stopImmediatePropagation(); }, true);
+    else if (closes) window.addEventListener(closes, e => { if (made.open && outside(e)) made.close(); }, true);
+    document.body.append(made);
+    made.showModal();
+    field.focus();
+    field.value = "half typed";
+    field.setSelectionRange(2, 6);
+    window.seen = [];
+    landed.length = 0;
+    for (const type of ["close", "cancel", "input", "change", "submit", "reset", "blur", "focus"]) {
+      made.addEventListener(type, () => seen.push(type), true);
+    }
+  };
+  // The same, but as most sites do it: the listener is the dialog's own.
+  window.own = closes => {
+    window.draft();
+    draft.addEventListener(closes, e => {
+      const box = draft.getBoundingClientRect();
+      if (e.clientX < box.left || e.clientX > box.right || e.clientY < box.top || e.clientY > box.bottom) draft.close();
+    });
+  };
+  // The page closes the dialog at any press outside it and opens it again at once.
+  window.reopen = () => {
+    window.draft("pointerdown");
+    draft.addEventListener("close", () => setTimeout(() => { if (draft.isConnected && !draft.open) draft.showModal(); }, 50));
+  };
+  window.draftState = () => ({open:draft.isConnected && draft.open, focused:document.activeElement === half, value:half.value,
+    selection:[half.selectionStart, half.selectionEnd], seen, landed});
+  // Takes away what `cover` made, with everything in it but the targets.
+  window.uncover = () => {
+    document.body.append(stage);
+    for (const node of [...document.body.children]) if (!["P", "SCRIPT"].includes(node.tagName) && ![stage, full, starter].includes(node)) node.remove();
+    return document.fullscreenElement ? document.exitFullscreen() : null;
+  };
+  // HTML in canvas: the page takes the marks, or its own element they are in, into a canvas of its own and copies them.
+  // `text` goes the same way in the control, which is built like the banner: a canvas in a closed root. `standing`: for
+  // so many ms the page takes the marks back at each frame and copies again, whatever else happens to them.
+  const COLORS = {brown:[183, 65, 14], white:[255, 255, 255]};
+  window.copy = async ({within, text, standing = 0}) => {
+    // At its second getImageData Chrome moves a canvas from the GPU to the CPU for good, and the edges of "Cancel" differ
+    // between the two. A copy that needed a second try was then another picture, whatever the names, so each canvas is
+    // told where to stay: one that copies once on the GPU, where there is one, a standing one on the CPU.
+    const canvas = document.createElement("canvas"), pen = canvas.getContext("2d", {willReadFrequently:standing > 0});
+    if (typeof pen.drawElementImage !== "function") return {api:false};
+    const moved = within ? document.getElementById(within) : document.documentElement.lastElementChild;
+    const host = (within ? moved : document.documentElement).lastElementChild; // The extension takes it back within 250 ms.
+    const control = document.createElement("div"), line = document.createElement("canvas"), ink = line.getContext("2d");
+    Object.assign(control.style, {width:"400px", height:"16px", background:"rgb(183, 65, 14)"});
+    Object.assign(line, {width:400, height:16});
+    ink.font = "600 12px system-ui, sans-serif";
+    ink.fillStyle = "#FFFFFF";
+    ink.fillText(text, 0, 12);
+    control.attachShadow({mode:"closed"}).append(line);
+    canvas.setAttribute("content", "drawable");
+    Object.assign(canvas, {width:innerWidth, height:innerHeight});
+    Object.assign(canvas.style, {position:"fixed", left:"0", top:"0"});
+    for (const node of [control, moved]) node.setAttribute("drawable", "");
+    document.body.append(canvas);
+    canvas.append(control);
+    const put = () => {
+      if (host !== moved && host.parentNode !== moved) moved.append(host);
+      if (moved.parentNode !== canvas) canvas.append(moved);
+    };
+    const painted = () => new Promise(done => {
+      const late = setTimeout(() => done(false), 1000);
+      canvas.addEventListener("paint", () => { clearTimeout(late); done(true); }, {once:true});
+      canvas.requestPaint?.();
+    });
+    const look = node => {
+      pen.clearRect(0, 0, canvas.width, canvas.height);
+      try { pen.drawElementImage(node, 0, 0); } catch (error) { return {error:String(error)}; }
+      const {data} = pen.getImageData(0, 0, canvas.width, canvas.height), out = {hash:5381, brown:0, white:0, line:0};
+      for (let i = 0; i < data.length; i += 4) {
+        out.hash = (Math.imul(out.hash, 33) ^ (data[i] << 24 | data[i + 1] << 16 | data[i + 2] << 8 | data[i + 3])) >>> 0;
+        for (const [name, color] of Object.entries(COLORS)) {
+          if (color.every((v, n) => Math.abs(data[i + n] - v) < 3) && data[i + 3] > 250) {
+            out[name]++;
+            // The banner's line is left of the button; the control's is at the left edge.
+            if (name === "white" && (i / 4) % canvas.width < canvas.width / 2 + 150) out.line++;
+          }
+        }
+      }
+      return out;
+    };
+    const answer = {api:true, tries:0, rounds:0, seen:[]};
+    do {
+      put();
+      answer.painted = await painted();
+      Object.assign(answer, {control:look(control), marks:look(moved)});
+    } while ((answer.marks.error || !answer.marks.brown) && ++answer.tries < 5);
+    for (const end = performance.now() + standing; performance.now() < end; answer.rounds++) {
+      put();
+      await painted();
+      const {hash, line, brown, error} = look(moved), key = JSON.stringify({hash, line, brown, error});
+      if (!answer.seen.includes(key)) answer.seen.push(key);
+    }
+    (within ? document.body : document.documentElement).append(moved);
+    if (host !== moved) moved.append(host);
+    canvas.remove();
+    return answer;
+  };
+  // Everything a page script can try on the marks, and what it could see of them.
+  window.attack = texts => {
+    const host = document.documentElement.lastElementChild, box = host.getBoundingClientRect();
+    for (let x = 0; x < innerWidth; x += 8) {
+      for (const target of [host, document.elementFromPoint(x, 18)]) {
+        for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup", "click"]) {
+          target?.dispatchEvent(new PointerEvent(type, {bubbles:true, composed:true, isPrimary:true, clientX:x, clientY:18}));
+        }
+      }
+    }
+    host.click?.();
+    host.focus?.();
+    let sent = false;
+    try { chrome.runtime.sendMessage({type:"trusty-cancel", x:1, y:1}); sent = true; } catch { /* No such API here. */ }
+    getSelection().selectAllChildren(document.documentElement);
+    const selected = String(getSelection());
+    // Chrome's own search for each of `texts`, and what the page can read of a match.
+    const find = text => {
+      getSelection().removeAllRanges();
+      return {found:window.find(text, false, false, true), selection:String(getSelection()), at:getSelection().anchorNode?.nodeName ?? null};
+    };
+    const finds = Object.fromEntries(texts.map(text => [text, find(text)]));
+    return {host:host.localName, wide:box.width > 0, root:host.shadowRoot, text:host.textContent, sent,
+      finds, selected, focused:document.activeElement === host,
+      overlay:typeof globalThis.trustyOverlay};
+  };
+</script>

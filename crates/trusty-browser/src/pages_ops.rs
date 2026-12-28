@@ -85,6 +85,8 @@ const KEEP_LEASE: &[&str] = &[
     "TextDamaged",
     // #12440: a hidden tab's read that forced no frame changed nothing.
     crate::pages_frames::NOT_PAINTED,
+    // #12983: the tab the user cancelled stays leased, so each op names that until a new select.
+    crate::refusal::TAB_CANCELLED,
     // #14546: a refused reload keeps the page.
     "ReloadRefused",
     // #14340: a refused value changed nothing.
@@ -256,7 +258,11 @@ pub async fn run(
         let Some(Json::Int(tab)) = request.get("tab").cloned() else {
             return Err(Refusal::new("InvalidRequest").into());
         };
-        return crate::pages_select::select(core, session, grant, tab).await;
+        let ran = crate::pages_select::select(core, session, grant, tab).await?;
+        if let Ok(peer) = peer_of(core, grant) {
+            crate::marks::show(core, session, &peer, tab); // #12983
+        }
+        return Ok(ran);
     }
     if MUTATING.contains(&op) {
         let rid = request_string(request, "request_id")?;
@@ -280,6 +286,7 @@ pub async fn run(
         "release" => {
             core.lock().drop_claim(&claim.token);
             crate::emulation::reconcile(core).await; // #11371: reset on release.
+            crate::marks::released(core, session, &claim.peer, tab); // #12983
             return Ok((Json::object([("ok", Json::Bool(true))]), Some(tab), None));
         }
         "switch" => return switch(core, grant, &claim).await,
@@ -398,7 +405,12 @@ async fn query(
     let document = claim.document.clone().map_or(Json::Null, Json::from);
     let mut args = vec![("tab", Json::Int(claim.tab)), ("document", document)];
     args.extend(pages::controls(request)?);
-    let raw = send(core, grant, claim.key(), &claim.peer, op, args).await?;
+    // #12777: an older extension refuses the key, so it is sent only when true.
+    let asked = args.contains(&("attributes", Json::Bool(true)));
+    args.retain(|(k, _)| asked || *k != "attributes");
+    let raw = send(core, grant, claim.key(), &claim.peer, op, args)
+        .await
+        .map_err(|exc| crate::refusal::with_attributes_next(asked, exc))?;
     let shape = if op == "page_read" {
         pages::READ
     } else {

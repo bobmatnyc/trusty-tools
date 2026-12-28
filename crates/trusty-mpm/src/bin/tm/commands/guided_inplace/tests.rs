@@ -638,6 +638,7 @@ fn stopped_record_at(workspace: &std::path::Path) -> trusty_mpm::client::Managed
         source_id: None,
         task: None,
         cwd: None,
+        conversation_lost: None,
         claude_session_id: None,
         deliverable_id: None,
         pane_id: None,

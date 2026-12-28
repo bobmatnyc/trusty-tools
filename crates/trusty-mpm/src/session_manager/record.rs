@@ -478,6 +478,15 @@ pub struct SessionRecord {
     #[serde(default)]
     pub claude_session_id: Option<String>,
 
+    /// #14511: whether that conversation ended, and why the last relaunch did
+    /// not resume it. An older record loads unmarked.
+    /// Test: `a_record_without_conversation_marks_still_loads_14511`.
+    #[serde(
+        default,
+        skip_serializing_if = "super::conversation::ConversationMarks::is_unmarked"
+    )]
+    pub conversation: super::conversation::ConversationMarks,
+
     /// Path to the scrollback snapshot captured just before the session was stopped.
     ///
     /// Why (#1816): the idle auto-stop feature captures the pane's scrollback
@@ -803,7 +812,10 @@ impl SessionRecord {
             // leaked pane, reconcile re-adopts it, and the loop sustains itself
             // (observed three times in one day's daemon log).
             && !self.is_leaked_test_adoption()
-            // #8942: the Architect is relaunched only by `tm fleet init`.
+            // #8942, #14511: a resume never starts the Architect; `tm fleet
+            // init|relaunch` do. After a lost tmux server the daemon runs that
+            // relaunch itself, under this same switch
+            // (`daemon::auto_resume_loop::architect_restart`).
             && !self.kind.is_protected()
             // #13775: a micro run is one-shot; a stopped one may be finished.
             // Plain `tcode` keeps its automatic resume.

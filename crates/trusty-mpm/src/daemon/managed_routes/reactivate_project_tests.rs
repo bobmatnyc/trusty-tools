@@ -88,6 +88,28 @@ async fn an_inplace_reactivate_reactivates_the_bound_project_and_unparks_its_ind
     assert!(rig.methods().contains(&format!("search:{METHOD_UNPARK}")));
 }
 
+/// #14511 criterion 3: an in-place relaunch of a session with no stored
+/// conversation says so on the wire summary `tm session ls` reads.
+/// Test: this function IS the test.
+#[tokio::test]
+async fn an_inplace_relaunch_without_a_stored_id_says_so_14511() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (state, id) = bound_session(dir.path()).await;
+    let parked: Parked = Arc::default();
+    let rig = decommission(&state, &id, &parked).await;
+    let mgr = state.session_manager().await;
+    let _ = mgr.index_restore_socket.set(rig.search_socket());
+
+    let got = reactivate(&state, &id).await;
+
+    assert_eq!(got.status, 200, "{got:?}");
+    let record = mgr.get(&id).await.expect("record");
+    let summary = super::super::record_to_summary(&record);
+    let json = serde_json::to_value(summary).expect("summary json");
+    let notice = json["conversation_lost"].as_str().unwrap_or_default();
+    assert!(notice.contains("no conversation id was stored"), "{json}");
+}
+
 /// #12012 AC1: a decommissioned project the session does not bind
 /// to stays decommissioned.
 /// Test: this function IS the test. Fails if the reactivate clears every

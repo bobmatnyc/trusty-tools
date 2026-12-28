@@ -20,7 +20,6 @@ use super::{PAGE_WAIT, Peer};
 use crate::entropy::{Entropy, token_urlsafe};
 use crate::pyjson::Json;
 use crate::refusal::Refusal;
-use crate::wire::write_frame;
 
 impl Peer {
     fn expectations(&self) -> [(&'static str, String); 3] {
@@ -61,10 +60,7 @@ impl Peer {
                 "BrowserDisconnected"
             })
         };
-        let sent = {
-            let mut w = self.writer.lock().await;
-            write_frame(&mut *w, &frame).await
-        };
+        let sent = self.write(&frame).await;
         let observed = match sent {
             Ok(()) => tokio::time::timeout(Duration::from_secs_f64(PAGE_WAIT), rx).await,
             Err(_) => {

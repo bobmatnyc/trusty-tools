@@ -87,6 +87,12 @@ async fn expect_clear(worker: &mut UnixStream, tab: i64) {
     assert_eq!(cmd.get("headers"), Some(&Json::Array(Vec::new())), "{text}");
 }
 
+/// #12983: the banner's names follow the `select` of an agent that runs the binary.
+async fn named(worker: &mut UnixStream) {
+    let cmd = answer(worker, "true").await;
+    assert_eq!(cmd.get("op"), Some(&Json::from("tab_mark")));
+}
+
 impl Rig {
     /// Ask for a set on `a` with a fresh grant; the worker has not answered yet.
     async fn ask(&mut self) -> Json {
@@ -564,6 +570,30 @@ async fn a_worker_refusal_of_a_set_reaches_the_agent() {
     rig.broker.close().await;
 }
 
+/// #12983: a set the user cancelled is refused with the reason and the step,
+/// from the clear that follows it, and nothing of the worker's refusal itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_cancelled_header_set_names_the_user() {
+    let ours = "The user cancelled work on this tab. Ask the user before you act on it again";
+    let named = r#"{"active":0,"user_cancelled":"ask first"}"#;
+    for (cleared, next) in [(named, "ask first"), (r#"{"active":0}"#, ours)] {
+        let mut rig = rig().await;
+        let grant = rig.secrets.grant("OPEN_KEY", SITE).await;
+        send_json(&mut rig.a, &set_frame("secret://OPEN_KEY", &grant)).await;
+        let fields = format!(r#","tab":7,"next":"{CANARY}""#);
+        refuse_next(&mut rig.worker, "UserCancelled", &fields).await;
+        answer(&mut rig.worker, cleared).await;
+        let reply = recv_json(&mut rig.a).await;
+        let detail = |k: &str| reply.get(k).and_then(Json::as_str).map(str::to_owned);
+        assert_eq!(detail("error").as_deref(), Some("UserCancelled"));
+        assert_eq!(detail("reason").as_deref(), Some("user_cancelled"));
+        assert_eq!(detail("next").as_deref(), Some(next), "{}", wire(&reply));
+        assert_eq!(reply.get("tab"), Some(&Json::Int(7)));
+        assert!(!rig.audit().contains(CANARY) && !wire(&reply).contains(CANARY));
+        rig.broker.close().await;
+    }
+}
+
 /// Point 6 (F6 guard 4): a header set before a capture is masked in its file,
 /// although the worker sent it unmasked. Fails with an empty mask in place of
 /// `core.headers.watch()` in `pages_netcap.rs`.
@@ -672,6 +702,7 @@ async fn the_mcp_tool_sets_and_clears_headers_through_the_broker() {
     agent.hear().await;
     agent.ask("browser_select", r#"{"tab":8}"#).await;
     answer(&mut rig.worker, PROBED).await;
+    named(&mut rig.worker).await;
     let line = Json::parse(agent.hear().await.as_bytes()).expect("json");
     let result = line.get("result").and_then(|r| r.get("structuredContent"));
     let lease = s(result.expect("result"), "lease").to_owned();
@@ -700,6 +731,16 @@ async fn the_mcp_tool_sets_and_clears_headers_through_the_broker() {
         }
     }
     drop(agent);
-    expect_clear(&mut rig.worker, 8).await;
+    // #12983: the clear of the marks goes out beside that of the headers, in either order.
+    let mut ops: Vec<String> = Vec::new();
+    for _ in 0..2 {
+        let cmd = answer(&mut rig.worker, r#"{"active":0}"#).await;
+        ops.push(s(&cmd, "op").to_owned());
+        if s(&cmd, "op") == "page_headers" {
+            assert_eq!(cmd.get("origin"), Some(&Json::Null), "{}", wire(&cmd));
+        }
+    }
+    ops.sort();
+    assert_eq!(ops, ["page_headers", "tab_mark"]);
     rig.broker.close().await;
 }

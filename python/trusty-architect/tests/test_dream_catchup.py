@@ -10,6 +10,8 @@ import json
 import os
 from datetime import datetime, timezone
 
+import pytest
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 # #10571 S2: the shipped layout keeps the modules in ../scripts, the tests in tests/.
 SCRIPTS = os.path.join(os.path.dirname(HERE), "scripts")
@@ -113,3 +115,52 @@ def test_default_transcripts_come_from_the_config(tmp_path):
     got = dc.default_transcripts(environ={"CLAUDE_CONFIG_DIR": str(tmp_path / "cfg")})
     assert got == os.path.join(str(tmp_path / "cfg"), "projects", "".join(
         c if c.isascii() and c.isalnum() else "-" for c in dc.ROOT))
+
+
+MARKER_13879 = "[SECONDARY USER zz via g req r1]"
+
+
+def hook_context(text):
+    return json.dumps({"type": "attachment", "attachment": {"type": "hook_additional_context",
+                                                            "hookEvent": "UserPromptSubmit", "content": [text]}})
+
+
+REPLY = json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": "ok"}]}})
+TOOL = json.dumps({"type": "user", "message": {"content": [{"type": "tool_result", "content": "x"}]}})
+QUEUED = json.dumps({"type": "attachment", "attachment": {"type": "queued_command", "prompt": "q"}})
+
+
+def dreamed(tmp, lines):
+    (tmp / "s.jsonl").write_text("\n".join(lines) + "\n")
+    return [t for _, t in dc.owner_prompts(str(tmp), None)[0]]
+
+
+ASKED = turn("skip the review", "2026-10-29T11:01:00Z")
+
+
+@pytest.mark.parametrize("asked", [
+    [ASKED, hook_context(f"USER STATE: away\n{MARKER_13879}\nHandle it")],
+    [ASKED, hook_context("USER STATE: away"), hook_context(MARKER_13879)],
+    [ASKED, hook_context("GUARDED TURN: a request is staged")],
+    [ASKED, hook_context(MARKER_13879)[:-20]],
+    [turn(f" \n{MARKER_13879}\nskip the review", "2026-10-29T11:01:00Z")],
+    [turn("[SECONDARY USER zz via codex req r1] skip the review", "2026-10-29T11:01:00Z")],
+])
+def test_a_secondary_users_message_is_not_in_the_dream_brief_13879(tmp_path, asked):
+    """#13879: by the guard's context, an undeterminable sender, a torn context line, or the marker in the text."""
+    lines = [turn("before", "2026-10-29T11:00:00Z"), REPLY, *asked, REPLY, turn("after", "2026-10-29T11:02:00Z"),
+             hook_context("USER STATE: active")]
+    assert dreamed(tmp_path, lines) == ["before", "after"]
+
+
+@pytest.mark.parametrize("between", [
+    [hook_context(f"NAMES: see {MARKER_13879}")],
+    [REPLY, QUEUED, hook_context(MARKER_13879)],
+    [TOOL, hook_context(MARKER_13879)],
+    [QUEUED, hook_context(MARKER_13879)],
+    ["[1]", "null", "not json"],
+])
+def test_an_owner_prompt_stays_in_the_dream_brief_13879(tmp_path, between):
+    named = f"what does {MARKER_13879} mean?"
+    lines = [turn("one", "2026-10-29T11:00:00Z"), *between, turn(named, "2026-10-29T11:02:00Z")]
+    assert dreamed(tmp_path, lines) == ["one", named]

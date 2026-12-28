@@ -1,0 +1,137 @@
+Kani Rust Verifier 0.68.0 (cargo plugin)
+CBMC 6.11.0
+Checking harness verdict_proofs::validate_ok_iff_spec...
+
+RESULTS:
+Check 1: malloc.assertion.1
+	 - Status: SUCCESS
+	 - Description: "max allocation size exceeded"
+	 - Location: <builtin-library-malloc>:31 in function malloc
+
+Check 2: std::alloc::handle_alloc_error::rt_error.unsupported_construct.1
+	 - Status: SUCCESS
+	 - Description: "call to foreign "Rust" function `_RNvCskSgPeDzUGbv_7___rustc26___rust_alloc_error_handler` is not currently supported by Kani. Please post your example at https://github.com/model-checking/kani/issues/new/choose"
+	 - Location: library/alloc/src/alloc.rs:602:5 in function std::alloc::handle_alloc_error::rt_error
+
+Check 3: core::num::<impl usize>::abs_diff.assertion.1
+	 - Status: UNREACHABLE
+	 - Description: "attempt to subtract with overflow"
+	 - Location: library/core/src/num/uint_macros.rs:3182:21 in function core::num::<impl usize>::abs_diff
+
+Check 4: core::panicking::panic_nounwind_fmt::runtime.unsupported_construct.1
+	 - Status: SUCCESS
+	 - Description: "call to foreign "Rust" function `_RNvCskSgPeDzUGbv_7___rustc17rust_begin_unwind` is not currently supported by Kani. Please post your example at https://github.com/model-checking/kani/issues/new/choose"
+	 - Location: library/core/src/panicking.rs:110:17 in function core::panicking::panic_nounwind_fmt::runtime
+
+Check 5: std::panic::Location::<'_>::caller.unsupported_construct.1
+	 - Status: SUCCESS
+	 - Description: "caller_location is not currently supported by Kani. Please post your example at https://github.com/model-checking/kani/issues/374"
+	 - Location: library/core/src/panic/location.rs:181:9 in function std::panic::Location::<'_>::caller
+
+Check 6: kani::mem::cbmc::same_allocation.unsupported_construct.1
+	 - Status: SUCCESS
+	 - Description: "Kani does not support reasoning about pointer to unallocated memory"
+	 - Location: library/kani/src/lib.rs:57:1 in function kani::mem::cbmc::same_allocation
+
+Check 7: verdict_proofs::validate_ok_iff_spec.assertion.1
+	 - Status: SUCCESS
+	 - Description: ""spec_reason and spec_holds disagree""
+	 - Location: crates/trusty-delegation-guard/src/verdict_proofs.rs:231:5 in function verdict_proofs::validate_ok_iff_spec
+
+Check 8: verdict_proofs::validate_ok_iff_spec.assertion.2
+	 - Status: SUCCESS
+	 - Description: ""validate() Ok/Err disagrees with the §4.5 specification""
+	 - Location: crates/trusty-delegation-guard/src/verdict_proofs.rs:235:5 in function verdict_proofs::validate_ok_iff_spec
+
+Check 9: verdict_proofs::validate_ok_iff_spec.unreachable.1
+	 - Status: SUCCESS
+	 - Description: "unreachable code"
+	 - Location: crates/trusty-delegation-guard/src/verdict_proofs.rs:239:26 in function verdict_proofs::validate_ok_iff_spec
+
+Check 10: verdict_proofs::validate_ok_iff_spec.assertion.3
+	 - Status: SUCCESS
+	 - Description: ""validate() rejection reason differs from spec_reason""
+	 - Location: crates/trusty-delegation-guard/src/verdict_proofs.rs:243:5 in function verdict_proofs::validate_ok_iff_spec
+
+Check 11: verdict_proofs::validate_ok_iff_spec.cover.1
+	 - Status: SATISFIED
+	 - Description: "ok allow"
+	 - Location: crates/trusty-delegation-guard/src/verdict_proofs.rs:249:5 in function verdict_proofs::validate_ok_iff_spec
+
+Check 12: verdict_proofs::validate_ok_iff_spec.cover.2
+	 - Status: SATISFIED
+	 - Description: "ok revise"
+	 - Location: crates/trusty-delegation-guard/src/verdict_proofs.rs:250:5 in function verdict_proofs::validate_ok_iff_spec
+
+Check 13: verdict_proofs::validate_ok_iff_spec.cover.3
+	 - Status: SATISFIED
+	 - Description: "ok insufficient_evidence"
+	 - Location: crates/trusty-delegation-guard/src/verdict_proofs.rs:251:5 in function verdict_proofs::validate_ok_iff_spec
+
+Check 14: verdict_proofs::validate_ok_iff_spec.cover.4
+	 - Status: SATISFIED
+	 - Description: "ok unavailable"
+	 - Location: crates/trusty-delegation-guard/src/verdict_proofs.rs:255:5 in function verdict_proofs::validate_ok_iff_spec
+
+Check 15: verdict_proofs::validate_ok_iff_spec.cover.5
+	 - Status: SATISFIED
+	 - Description: "err status disagree"
+	 - Location: crates/trusty-delegation-guard/src/verdict_proofs.rs:256:5 in function verdict_proofs::validate_ok_iff_spec
+
+Check 16: verdict_proofs::validate_ok_iff_spec.cover.6
+	 - Status: SATISFIED
+	 - Description: "err unavailable with findings"
+	 - Location: crates/trusty-delegation-guard/src/verdict_proofs.rs:260:5 in function verdict_proofs::validate_ok_iff_spec
+
+Check 17: verdict_proofs::validate_ok_iff_spec.cover.7
+	 - Status: SATISFIED
+	 - Description: "err missing receipt"
+	 - Location: crates/trusty-delegation-guard/src/verdict_proofs.rs:264:5 in function verdict_proofs::validate_ok_iff_spec
+
+Check 18: verdict_proofs::validate_ok_iff_spec.cover.8
+	 - Status: SATISFIED
+	 - Description: "err allow with failure_category"
+	 - Location: crates/trusty-delegation-guard/src/verdict_proofs.rs:268:5 in function verdict_proofs::validate_ok_iff_spec
+
+Check 19: verdict_proofs::validate_ok_iff_spec.cover.9
+	 - Status: SATISFIED
+	 - Description: "err revise without rule_ref"
+	 - Location: crates/trusty-delegation-guard/src/verdict_proofs.rs:272:5 in function verdict_proofs::validate_ok_iff_spec
+
+Check 20: verdict_proofs::validate_ok_iff_spec.pointer_dereference.1
+	 - Status: SUCCESS
+	 - Description: "dereference failure: dead object"
+	 - Location: crates/trusty-delegation-guard/src/verdict_proofs.rs:239:26 in function verdict_proofs::validate_ok_iff_spec
+
+Check 21: verdict_proofs::validate_ok_iff_spec.pointer_dereference.2
+	 - Status: SUCCESS
+	 - Description: "dereference failure: dead object"
+	 - Location: crates/trusty-delegation-guard/src/verdict_proofs.rs:241:29 in function verdict_proofs::validate_ok_iff_spec
+
+Check 22: verdict_proofs::validate_ok_iff_spec.pointer_dereference.3
+	 - Status: SUCCESS
+	 - Description: "dereference failure: dead object"
+	 - Location: crates/trusty-delegation-guard/src/verdict_proofs.rs:240:17 in function verdict_proofs::validate_ok_iff_spec
+
+Check 23: memcmp.unwind.0
+	 - Status: SUCCESS
+	 - Description: "unwinding assertion loop 0"
+	 - Location: <builtin-library-memcmp>:25 in function memcmp
+
+Check 24: std::ptr::drop_glue::<[verdict::RuleRef]>.unwind.0
+	 - Status: SUCCESS
+	 - Description: "unwinding assertion loop 0"
+	 - Location: library/core/src/ptr/mod.rs:848:1 in function std::ptr::drop_glue::<[verdict::RuleRef]>
+
+
+SUMMARY:
+ ** 0 of 15 failed (1 unreachable)
+
+ ** 9 of 9 cover properties satisfied
+
+
+VERIFICATION:- SUCCESSFUL
+Verification Time: 127.817764s
+
+Manual Harness Summary:
+Complete - 1 successfully verified harnesses, 0 failures, 1 total.

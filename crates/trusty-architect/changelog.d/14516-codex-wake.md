@@ -1,0 +1,3 @@
+Added
+
+- `trusty-architect-mcp reply <id> <text> --done <task id>` wakes the Codex thread that asked, once per completed task and thread. The wake is claimed in `inbox/codex-outbox.json` before `codex queue` runs, so later replies, other message ids, concurrent calls and a crash cause no second wake; a crash, a timeout or a non-zero exit at that point can lose one, and only a command that could not be started is tried once more. The task id is a stamped ledger id (`zz-T0x@0101`) or a dashboard id (`T93`); an unstamped ledger id is refused. With no recorded thread or no `inbox/codex-push.on`, the reply is stored and the output says why nothing was sent. A reply without `--done` behaves as before (#14516).

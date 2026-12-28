@@ -800,6 +800,37 @@ test("typing ops pass no granted origins to the page and relay NotTypable", asyn
   }
 });
 
+// #12777: a broker names `attributes` only when it is true, so a missing key reads as false.
+const FIND = {role:"button", name:null, text:null, within_ref:null, limit:10};
+const inspected = f => plain(f.ran.filter(r => r.func === "pageInspect").at(-1).args[2]);
+test("a read without attributes is accepted and passes no such option", async () => {
+  const f = await codeFixture();
+  const {grant} = await connectGrant(f);
+  f.tabs.get(7).readResult = {origin:"https://a.test", url:"", title:"", text:"", elements:[], matches:[], truncated:false};
+  for (const [op, terms] of [["page_read", READ], ["page_find", FIND]]) {
+    const base = {grant, tab:7, document:"doc-7", ...terms};
+    for (const extra of [{}, {attributes:false}]) {
+      const r = await f.command(op, {...base, ...extra});
+      assert.equal(r.ok, true, JSON.stringify(r));
+      assert.deepEqual(inspected(f), terms, op);
+    }
+    const asked = await f.command(op, {...base, attributes:true});
+    assert.equal(asked.ok, true, JSON.stringify(asked));
+    assert.deepEqual(inspected(f), {...terms, attributes:true}, op);
+  }
+});
+
+test("a read with an unknown key or a non-boolean attributes still refuses", async () => {
+  const f = await codeFixture();
+  const {grant} = await connectGrant(f);
+  for (const [op, terms] of [["page_read", READ], ["page_find", FIND]]) {
+    for (const bad of [{attribute:true}, {attributes:true, html:true}, {attributes:1}, {attributes:null}]) {
+      const r = await f.command(op, {grant, tab:7, document:"doc-7", ...terms, ...bad});
+      assert.equal(r.error, "InvalidRequest", op + JSON.stringify(bad));
+    }
+  }
+});
+
 // #12440: a hidden tab draws no frames, so a streamed page's Suspense swap waits; one capture draws a frame.
 const readHidden = async (visibility = "hidden") => {
   const f = await codeFixture();

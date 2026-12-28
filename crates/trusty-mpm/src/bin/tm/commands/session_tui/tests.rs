@@ -44,6 +44,7 @@ fn session(name: &str, state: &str, slot: u32) -> ManagedSessionSummary {
         source_id: None,
         task: None,
         cwd: None,
+        conversation_lost: None,
         claude_session_id: None,
         deliverable_id: None,
         pane_id: None,

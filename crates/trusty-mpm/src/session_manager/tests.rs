@@ -1399,6 +1399,7 @@ pub(crate) fn make_active_test_record(tmux_name: &str, task: &str, ws_path: &str
         ephemeral: false,
         workspace_owned: false,
         source_id: None,
+        conversation: Default::default(),
         claude_session_id: None,
         scrollback_path: None,
         last_cwd: None,
@@ -1539,6 +1540,7 @@ async fn manager_reconcile_skips_decommissioned() {
         ephemeral: false,
         workspace_owned: false,
         source_id: None,
+        conversation: Default::default(),
         claude_session_id: None,
         scrollback_path: None,
         last_cwd: None,
@@ -1611,6 +1613,7 @@ async fn manager_reconcile_skips_deleted() {
         ephemeral: false,
         workspace_owned: false,
         source_id: None,
+        conversation: Default::default(),
         claude_session_id: None,
         scrollback_path: None,
         last_cwd: None,
@@ -1693,6 +1696,7 @@ async fn manager_reconcile_backfills_stale_pending_decision_on_terminal_record()
         ephemeral: false,
         workspace_owned: false,
         source_id: None,
+        conversation: Default::default(),
         claude_session_id: None,
         scrollback_path: None,
         last_cwd: None,
@@ -2314,6 +2318,7 @@ pub(super) async fn seed_record(
         ephemeral,
         workspace_owned: false,
         source_id: None,
+        conversation: Default::default(),
         claude_session_id: None,
         scrollback_path: None,
         last_cwd: None,
@@ -2847,6 +2852,7 @@ async fn reap_aged_ephemeral_picks_old_ephemeral_only() {
             ephemeral,
             workspace_owned: false,
             source_id: None,
+            conversation: Default::default(),
             claude_session_id: None,
             scrollback_path: None,
             last_cwd: None,
@@ -2948,6 +2954,7 @@ async fn manager_decommission_unowned_skips_deletion() {
         // workspace_owned = false — the SM did NOT create this directory.
         workspace_owned: false,
         source_id: None,
+        conversation: Default::default(),
         claude_session_id: None,
         scrollback_path: None,
         last_cwd: None,
@@ -3186,6 +3193,11 @@ async fn clear_claude_session_id_if_clears_on_exact_match() {
         .await
         .expect("set_claude_session_id");
 
+    // #14511: only an ended conversation is cleared.
+    mgr.mark_conversation_ended_if(&record.id, "uuid-abc-123")
+        .await
+        .expect("mark_conversation_ended_if");
+
     mgr.clear_claude_session_id_if(&record.id, "uuid-abc-123")
         .await
         .expect("clear_claude_session_id_if");
@@ -3195,6 +3207,37 @@ async fn clear_claude_session_id_if_clears_on_exact_match() {
         reloaded.claude_session_id, None,
         "an exact-match clear must remove claude_session_id (#4337)"
     );
+}
+
+#[tokio::test]
+async fn clear_claude_session_id_if_leaves_a_running_conversation_14511() {
+    // Why (#14511): the caller decides from a snapshot. A relaunch or a
+    // SessionStart may take the same conversation up again before the clear
+    // runs, and that must win.
+    let dir = crate::test_support::hermetic_temp_dir();
+    let (mgr, _fake) = make_manager(&dir).await;
+    let cwd = Some(PathBuf::from("/tmp/wt"));
+    let record = mgr
+        .create("task".into(), cwd, None, None, None, None)
+        .await
+        .expect("create");
+    let id = "uuid-abc-123";
+    mgr.set_claude_session_id(&record.id, id)
+        .await
+        .expect("set");
+    mgr.mark_conversation_ended_if(&record.id, id)
+        .await
+        .expect("mark");
+    mgr.set_claude_session_id(&record.id, id)
+        .await
+        .expect("taken up again");
+
+    mgr.clear_claude_session_id_if(&record.id, id)
+        .await
+        .expect("clear");
+
+    let reloaded = mgr.get(&record.id).await.expect("get");
+    assert_eq!(reloaded.claude_session_id.as_deref(), Some(id));
 }
 
 #[tokio::test]
