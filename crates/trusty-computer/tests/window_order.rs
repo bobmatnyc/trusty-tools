@@ -115,7 +115,8 @@ fn dock_window_covers_only_its_edge_bands() {
             .map(|(c, _)| c)
     };
     let display = (0.0, 0.0, 3440.0, 1440.0);
-    let dock = win(27, 55, DOCK_LAYER, display);
+    // Not the pid `NC`, whose covers refuse with the notification code.
+    let dock = win(27, 56, DOCK_LAYER, display);
     // The granted window spans the display's lower edge band.
     let low = win(WID, PID, 0, (100.0, 1000.0, 800.0, 400.0));
     let frame = Frame {
@@ -132,7 +133,7 @@ fn dock_window_covers_only_its_edge_bands() {
     let left = [(400.0, 20.0), (2.0 * (DOCK_BAND - 100.0) - 2.0, 20.0)];
     assert_eq!(code(&[dock, low], frame, &left), Some(REFUSAL));
     // Any other layer covers its whole frame.
-    let overlay = win(27, 55, DOCK_LAYER + 1, display);
+    let overlay = win(27, 56, DOCK_LAYER + 1, display);
     assert_eq!(code(&[overlay, low], frame, &clear), Some(REFUSAL));
 }
 
