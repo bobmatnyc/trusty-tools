@@ -432,6 +432,74 @@ fn the_own_palace_is_served_beside_a_home_without_a_palace() {
     assert_eq!(own_palace(&dirs, &home).expect("accepted"), PALACE);
 }
 
+/// Why: #14335 — a fault outside `[memory]` hides no claim, so the palace
+/// named beside it is refused and any other is served.
+#[test]
+fn a_fault_in_an_unrelated_section_of_another_home_is_no_refusal() {
+    if !in_isolated_child(
+        "settings::memory::tests::a_fault_in_an_unrelated_section_of_another_home_is_no_refusal",
+        &[PALACE],
+    ) {
+        return;
+    }
+    for fault in [
+        "[architect]\nauthority = \"boss\"\n",
+        "[ask]\nmax_turns = \"many\"\n",
+    ] {
+        let config = format!("[memory]\npalace = \"b-notes\"\n\n{fault}");
+        for agent in [false, true] {
+            let (_tmp, dirs, home) = homes_beside(PALACE, &config, agent);
+            assert_eq!(own_palace(&dirs, &home).expect(fault), PALACE);
+            let (_tmp, dirs, home) = homes_beside("b-notes", &config, agent);
+            own_palace(&dirs, &home).expect_err(fault);
+        }
+    }
+}
+
+/// Pin `namespace` in `home-b`, beside `home`, as written for `owner`.
+fn pin_beside(home: &AssistantHome, owner: &str, namespace: &str) {
+    let root = home.path().parent().expect("root");
+    let b = AssistantHome::under(root, AssistantInstanceId::new("home-b").expect("id"));
+    let pin = json!({ "assistant_id": owner, "namespace": namespace, "revision": "r" });
+    let path = memory_policy::state_path(&b);
+    std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+    std::fs::write(path, pin.to_string()).expect("write pin");
+}
+
+/// Why: #14335 — a pin that disagrees with the bound palace claims both
+/// names. The agent config is no assistant's, so only this check sees it.
+#[test]
+fn a_conflicting_pin_claims_both_names_and_no_other() {
+    if !in_isolated_child(
+        "settings::memory::tests::a_conflicting_pin_claims_both_names_and_no_other",
+        &[PALACE],
+    ) {
+        return;
+    }
+    for (own, served) in [(PALACE, true), ("b-pinned", false), ("b-bound", false)] {
+        let (_tmp, dirs, home) = homes_beside(own, "id = \"home-b\"\n", false);
+        let stores = "[[stores]]\nname = \"home-b\"\npalace = \"b-bound\"\n";
+        std::fs::write(dirs[0].join("home-b.toml"), stores).expect("write stores");
+        pin_beside(&home, "home-b", "b-pinned");
+        assert_eq!(own_palace(&dirs, &home).is_ok(), served, "{own}");
+    }
+}
+
+/// Why: #14335 — a home copied from this assistant carries its pin, which
+/// binds nothing there, so the original's memory is still shown.
+#[test]
+fn a_copied_homes_foreign_pin_claims_nothing() {
+    if !in_isolated_child(
+        "settings::memory::tests::a_copied_homes_foreign_pin_claims_nothing",
+        &[PALACE],
+    ) {
+        return;
+    }
+    let (_tmp, dirs, home) = homes_beside(PALACE, "id = \"home-b\"\n", false);
+    pin_beside(&home, "home-a", PALACE);
+    assert_eq!(own_palace(&dirs, &home).expect("accepted"), PALACE);
+}
+
 /// What the owner reads for a palace refused because of `reason`.
 fn refusal(reason: &'static str) -> String {
     SettingsError::PalaceRefused(reason).to_string()

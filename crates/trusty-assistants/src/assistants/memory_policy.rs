@@ -1,5 +1,8 @@
 //! Assistant-owned durable memory binding and revisioned read policy (#7360).
-use super::memory::{derived_palace as derived_namespace, own_palace_for, read_memory_config};
+use super::memory::{
+    MemoryConfig, OwnPalaceError, derived_palace as derived_namespace, own_palace_for,
+    read_memory_config,
+};
 use super::{AssistantHome, AssistantInstanceId};
 use crate::knowledge::{KnowledgeError, Result, persistence};
 use serde::{Deserialize, Serialize};
@@ -192,6 +195,45 @@ pub(crate) fn is_supervisor_palace(names: &[&str]) -> anyhow::Result<bool> {
     Ok(false)
 }
 
+const BAD_PIN: &str = "its stores/memory-policy/state.json is a bad pin";
+const BAD_AGENT_CONFIG: &str = "its agent config cannot be read or parsed";
+
+/// The log text for assistant `id`, whose palace claim is not known because
+/// of `fault`, a fixed text: it names no palace and quotes no file (#14335).
+/// Test: `crate::ask::tests::memory_write_tests::a_bad_pin_of_another_assistant_is_named_without_its_content`.
+fn unknown_claim(id: &AssistantInstanceId, fault: &str) -> String {
+    format!("the memory binding of assistant {id} is not known: {fault}")
+}
+
+/// The palace claim in `home`'s `config.toml`, or the fault that hides it.
+///
+/// Why: #14335 — a fault in another section must not stop the memory of every
+/// other assistant. What: reads `[memory] palace` only; a missing file is no
+/// claim, and a file that is no TOML is a fault.
+/// Test: `crate::settings::memory::tests::a_fault_in_an_unrelated_section_of_another_home_is_no_refusal`,
+/// `crate::ask::tests::memory_read_tests::an_unreadable_binding_of_another_home_refuses_every_memory_read`.
+fn claimed_config(home: &AssistantHome) -> std::result::Result<MemoryConfig, &'static str> {
+    #[derive(Default, Deserialize)]
+    struct Memory {
+        palace: Option<String>,
+    }
+    #[derive(Deserialize)]
+    struct Config {
+        #[serde(default)]
+        memory: Memory,
+    }
+    let raw = match std::fs::read_to_string(home.config_path()) {
+        Ok(raw) => raw,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(MemoryConfig::default()),
+        Err(_) => return Err("its config.toml cannot be read"),
+    };
+    let config: Config = toml::from_str(&raw).map_err(|_| "its config.toml cannot be parsed")?;
+    Ok(MemoryConfig {
+        palace: config.memory.palace,
+        ..MemoryConfig::default()
+    })
+}
+
 /// Whether any of `names` is, or is an alias of, a palace of an assistant
 /// other than the one of `home`.
 ///
@@ -202,28 +244,36 @@ pub(crate) fn is_supervisor_palace(names: &[&str]) -> anyhow::Result<bool> {
 /// [`own_palace_for`] gives, any `[[stores]] palace`, the `[memory] palace`,
 /// or, with no `[[stores]] palace`, the derived name. Reads only. A home
 /// folder without an agent config is no error; a binding or alias file that
-/// exists and cannot be read is one.
+/// exists and cannot be read is one. A pin written for another home claims
+/// nothing, because [`own_palace_for`] refuses it there (#14335). Any other
+/// pin whose name can be read is a claim, also when it conflicts. The error
+/// is safe to log: [`unknown_claim`], or a fixed text on the shared files.
 /// Test: `crate::settings::memory::tests::a_palace_bound_to_a_home_without_an_agent_config_is_refused`,
 /// `crate::settings::memory::tests::an_alias_bound_to_a_home_without_an_agent_config_is_refused`,
 /// `crate::settings::memory::tests::another_homes_unreadable_binding_is_refused`,
-/// `crate::settings::memory::tests::the_own_palace_is_served_beside_a_home_without_a_palace`.
+/// `crate::settings::memory::tests::the_own_palace_is_served_beside_a_home_without_a_palace`,
+/// `crate::settings::memory::tests::a_fault_in_an_unrelated_section_of_another_home_is_no_refusal`,
+/// `crate::settings::memory::tests::a_conflicting_pin_claims_both_names_and_no_other`,
+/// `crate::settings::memory::tests::a_copied_homes_foreign_pin_claims_nothing`,
+/// `crate::ask::tests::memory_write_tests::a_copied_pin_is_refused_on_the_ask_path`.
 pub(crate) fn is_bound_elsewhere(
     dirs: &[PathBuf],
     home: &AssistantHome,
     names: &[&str],
-) -> anyhow::Result<bool> {
-    let registry = palace_registry()?;
+) -> std::result::Result<bool, String> {
+    let registry = palace_registry().map_err(|_| "the memory service's folder is not known")?;
     let root = home
         .path()
         .parent()
-        .ok_or_else(|| anyhow::anyhow!("the assistant home has no root directory"))?;
-    let mut others = super::list_instances(root)?;
+        .ok_or("the assistant home has no root directory")?;
+    let mut others =
+        super::list_instances(root).map_err(|_| "the assistant homes cannot be listed")?;
     others.extend(super::discover_instances(dirs));
     others.sort();
     others.dedup();
     for id in others.into_iter().filter(|id| id != home.id()) {
         let stores = crate::stores::binding::load_stores_strict(dirs, id.as_str())
-            .map_err(anyhow::Error::msg)?
+            .map_err(|_| unknown_claim(&id, BAD_AGENT_CONFIG))?
             .unwrap_or_default();
         let bound: Vec<&str> = stores
             .bindings
@@ -232,20 +282,27 @@ pub(crate) fn is_bound_elsewhere(
             .collect();
         let derived = bound.is_empty().then(|| derived_namespace(id.as_str()));
         let other = AssistantHome::under(root, id);
-        // The strict read: an unparsable file may hold a claim.
-        let config = super::project::read_home_config(&other)?
-            .unwrap_or_default()
-            .memory;
-        let (used, _) = own_palace_for(&other, stores.primary(), &config)?;
+        // A strict read: an unparsable file may hold a claim.
+        let config = claimed_config(&other).map_err(|fault| unknown_claim(other.id(), fault))?;
+        let used = match own_palace_for(&other, stores.primary(), &config) {
+            Ok((used, _)) => Some(used),
+            // #14335: a copied home's pin names another home, so it binds nothing.
+            Err(OwnPalaceError::PinForeign { .. }) => None,
+            // #14335: the bound name is in `bound`, so both names are claims.
+            Err(OwnPalaceError::PinConflict { pinned, .. }) => Some(pinned),
+            Err(OwnPalaceError::PinInvalid(pinned)) if !pinned.trim().is_empty() => Some(pinned),
+            Err(_) => return Err(unknown_claim(other.id(), BAD_PIN)),
+        };
         let claims = bound
             .into_iter()
-            .chain([used.as_str()])
+            .chain(used.as_deref())
             .chain(config.palace.as_deref())
             .chain(derived.as_deref())
             .map(str::trim)
             .filter(|claim| !claim.is_empty());
         for claim in claims {
-            let reached = reached_palace(&registry, claim)?;
+            let reached = reached_palace(&registry, claim)
+                .map_err(|_| "the memory service's alias file cannot be read")?;
             if names
                 .iter()
                 .any(|n| same_palace(n, claim) || same_palace(n, &reached))
@@ -290,10 +347,21 @@ pub(crate) fn ensure_unshared(
     let reached = reached_palace(&registry, namespace).map_err(unresolved)?;
     for other in instances.iter().filter(|id| id.as_str() != name) {
         let other_home = AssistantHome::under(root, other.clone());
-        let stored: Option<MemoryPolicy> = persistence::read(&state_path(&other_home))?;
-        let other_config = crate::agents::AgentConfig::by_name_in(dirs, other.as_str())
-            .map_err(|e| KnowledgeError::Unavailable(e.to_string()))?;
-        let bindings = &other_config.stores.bindings;
+        // #14335: the raw errors quote the file and may not name the assistant.
+        let unknown = |fault| KnowledgeError::Unavailable(unknown_claim(other, fault));
+        let stored: Option<MemoryPolicy> =
+            persistence::read(&state_path(&other_home)).map_err(|_| unknown(BAD_PIN))?;
+        let stores = match crate::agents::AgentConfig::by_name_in(dirs, other.as_str()) {
+            Ok(config) => config.stores,
+            // #14335: a fault elsewhere in the file. Its own `[[stores]]` replace
+            // the inherited ones; with none, the inherited claim is not known.
+            Err(_) => crate::stores::binding::load_stores_strict(dirs, other.as_str())
+                .ok()
+                .flatten()
+                .filter(|stores| !stores.bindings.is_empty())
+                .ok_or_else(|| unknown(BAD_AGENT_CONFIG))?,
+        };
+        let bindings = &stores.bindings;
         let configured = read_memory_config(&other_home).palace;
         let derived = bindings
             .iter()
