@@ -247,6 +247,29 @@ private struct SessionView<Content: View>: View {
         voice.disconnect()
     }
 
+    /// #14218: the microphone records before its first sound arrives. An open sheet shows that, and Stop ends it.
+    func testTheMicrophoneIsOnBeforeItsFirstSound() async throws {
+        let microphone = MadeUpMicrophone(), voice = PhoneVoiceChat(voice: PhoneVoice(microphone: microphone))
+        microphone.holdsPermission = true
+        voice.voice.dictate()
+        try await wait("the permission question") { microphone.asked == 1 }
+        XCTAssertFalse(voice.microphoneOn, "only the question is open")
+        let told = expectation(description: "an open sheet follows")
+        withObservationTracking { _ = voice.microphoneOn } onChange: { told.fulfill() }
+        microphone.release()
+        await fulfillment(of: [told], timeout: 2)
+        try await wait("the microphone records") { microphone.isRunning }
+        XCTAssertTrue(voice.voice.requesting, "no sound yet")
+        XCTAssertTrue(voice.microphoneOn)
+        voice.stopListening()
+        XCTAssertFalse(microphone.isRunning)
+        XCTAssertFalse(voice.microphoneOn)
+        XCTAssertEqual(voice.voice.sign, .off)
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(voice.voice.mode, .off, "the start does not go on")
+        XCTAssertEqual(microphone.opened, 1)
+    }
+
     /// A lock takes the chat away while the settings stand over it.
     func testTheEndOfTheSessionEndsADictationBehindTheSettings() async throws {
         let store = SettingsMac.store(), session = OpenSession()

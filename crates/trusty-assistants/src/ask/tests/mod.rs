@@ -8,6 +8,8 @@
 
 // #12945: the read-only `about_me` tool and the display-only client surface.
 mod about_me_tests;
+// #14492: messages to the Architect on the owner's request.
+mod architect_messages_tests;
 // #12841: no unbacked creation claim, no source file as an artifact.
 mod artifact_claims_tests;
 // #12453 M48: timing spans for cold-start measurement.
@@ -28,6 +30,8 @@ mod clock_offset_tests;
 mod config_tests;
 // #12881: a coverage total must be stated by a source read in the ask.
 mod coverage_totals_tests;
+// #13773: a tool that reads nothing backs no claim in any answer guard.
+mod reads_nothing_tests;
 // #12453 M39: an instance-scoped connector (`trusty-things`).
 mod connector_scope_tests;
 // #13350: the owner's chat reply that declines a handoff proposal.
@@ -150,6 +154,10 @@ mod turn_log_tests;
 mod source_calls_tests;
 // #13309: the 2026-12-21 false-match and restated-count cases.
 mod unbacked_claim_cases_tests;
+// #14561: a typed decline with the chat window's notes, and its lookalikes.
+mod window_decline_tests;
+// #14560: a typed yes with the chat window's notes, and its lookalikes.
+mod window_yes_tests;
 // #12453: the read-only web search, HTTP stubbed on loopback.
 mod web_search_tests;
 // #12832: the writing flow: search by title, multi-word search, handoff replies.

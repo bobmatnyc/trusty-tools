@@ -238,6 +238,7 @@ fn make_legacy(hnsw: &Path) {
     let obj = map.as_object_mut().expect("sidecar is an object");
     obj.remove("churn");
     obj.remove("heal_epoch");
+    obj.remove("build_open"); // #14095: newer than this snapshot.
     std::fs::write(
         hnsw.with_extension("keys.json"),
         serde_json::to_vec(&map).expect("encode"),

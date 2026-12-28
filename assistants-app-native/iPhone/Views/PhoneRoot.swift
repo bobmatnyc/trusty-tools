@@ -5,6 +5,9 @@ struct PhoneRoot: View {
     @Environment(\.dynamicTypeSize) private var systemSize
     @AppStorage("textSizeOffset") private var offset = 0
     @State private var gate = PhoneGate()
+    /// #14459: outlives the lock that the jump into Shortcuts causes.
+    @State private var shortcuts = ShortcutRunner()
+    @State private var answer: Task<Void, Never>?
     @State private var confirmingForget = false
     @Environment(\.scenePhase) private var phase
     var body: some View {
@@ -53,16 +56,30 @@ struct PhoneRoot: View {
                 }.padding(32).frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if gate.store == nil, shortcuts.run?.result != nil {
+                Text("The result of a shortcut waits. Unlock and connect to send it.")
+                    .font(.callout).multilineTextAlignment(.center).padding(12).accessibilityIdentifier("shortcut.waits")
+            }
+        }
         .dynamicTypeSize(TextSizing.adjusted(systemSize, by: offset))
         .symbolRenderingMode(.monochrome)
         .foregroundStyle(Foundry.text).background(Foundry.canvas).tint(Foundry.accent)
-        .onOpenURL { gate.offer($0) }
+        .environment(shortcuts)
+        .onOpenURL { if !shortcuts.receive($0) { gate.offer($0) } }
         .confirmationDialog("Forget this Mac?", isPresented: $confirmingForget) {
-            Button("Forget Mac", role: .destructive) { gate.forget() }
+            Button("Forget Mac", role: .destructive) { gate.forget(); shortcuts.forget() }
         } message: { Text("You’ll need a new pairing code. You can also revoke this device from your Mac.") }
+        .modifier(SessionGuard(gate: gate)) // #13125: away time, device lock and the cover
         .onChange(of: phase, initial: true) { _, next in
-            if next == .background { gate.enteredBackground() }
-            if next == .active { Task { await gate.unlock() } }
+            if next == .background { answer?.cancel(); shortcuts.enteredBackground() }
+            if next == .active {
+                shortcuts.read()
+                Task { await shortcuts.putBack(in: gate.store) }
+                // #13125: a short trip keeps the workspace, whose own wait ran before it.
+                if gate.store != nil { answer = Task { await shortcuts.awaitAnswer() } }
+                Task { await gate.unlock() }
+            }
         }
     }
 }
@@ -74,11 +91,17 @@ private struct PhoneWorkspace: View {
     let systemSize: DynamicTypeSize
     @Binding var offset: Int
     @State private var voiceChat = PhoneVoiceChat()
+    @Environment(ShortcutRunner.self) private var shortcuts
 
     var body: some View {
         WorkspaceShell(store: store, picture: gate.picture, voiceChat: voiceChat, systemSize: systemSize, offset: $offset,
                        lock: { gate.lock() }) { assets, settings in
             PhoneChat(store: store, assets: assets, settings: settings, picture: gate.picture, voiceChat: voiceChat)
+        }
+        .modifier(ShortcutDelivery(runner: shortcuts, store: store))
+        // #13125: the workspace now outlives a short trip to the background, the microphone does not.
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
+            voiceChat.stopListening()
         }
     }
 }

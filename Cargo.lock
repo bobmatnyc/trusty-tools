@@ -11574,11 +11574,13 @@ dependencies = [
  "chrono-tz",
  "clap",
  "dirs 5.0.1",
+ "encoding_rs",
  "fastembed",
  "flate2",
  "fs4 1.1.0",
  "futures",
  "hmac 0.12.1",
+ "ignore",
  "indexmap 2.14.0",
  "keyring",
  "libc",
@@ -11612,6 +11614,7 @@ dependencies = [
  "trusty-okf",
  "trusty-search",
  "trusty-websearch",
+ "unicode-normalization",
  "unicode-width",
  "usearch",
  "uuid",
@@ -12079,7 +12082,7 @@ dependencies = [
 
 [[package]]
 name = "trusty-mcp"
-version = "0.2.6"
+version = "0.2.7"
 dependencies = [
  "anyhow",
  "dirs 5.0.1",

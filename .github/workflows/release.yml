@@ -1082,7 +1082,8 @@ jobs:
   #        invocation already gated by repo write access, so the ancestry
   #        check is a no-op (documented, not silently skipped — it prints why).
   #     4. Resolves this tag's crate's crates.io package identity directly
-  #        from `crates/<crate>/Cargo.toml` (`name`, `publish`) — independent
+  #        from the crate's Cargo.toml (`name`, `publish`), found by
+  #        scripts/lib/crate_lookup.sh — independent
   #        of the binary-release allowlist in the `config` step above, because
   #        library-only crates (e.g. trusty-common) are `bundled=true` there
   #        but are very much real crates.io packages and exactly the ones
@@ -1145,11 +1146,14 @@ jobs:
         run: |
           set -euo pipefail
           CRATE="${{ needs.setup.outputs.crate }}"
-          MANIFEST="crates/${CRATE}/Cargo.toml"
-          if [[ ! -f "${MANIFEST}" ]]; then
-            echo "::error::No Cargo.toml found at ${MANIFEST} for crate '${CRATE}'."
+          # #14506: crates/<crate>, or a crate outside it such as
+          # workers/summarizer-convert. An unknown or undecidable name stops.
+          source scripts/lib/crate_lookup.sh
+          if ! CRATE_PATH="$(crate_release_dir "$PWD" "${CRATE}")"; then
+            echo "::error::No Cargo.toml found for crate '${CRATE}' (crates/${CRATE}/ or a standalone crate)."
             exit 1
           fi
+          MANIFEST="${CRATE_PATH}/Cargo.toml"
 
           PKG_NAME="$(grep -m1 -E '^name[[:space:]]*=[[:space:]]*"' "${MANIFEST}" \
             | sed -E 's/^name[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/')"

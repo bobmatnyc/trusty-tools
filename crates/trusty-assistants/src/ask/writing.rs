@@ -515,8 +515,10 @@ fn read_saved_file(asked: &str, calls: &[ToolCallRecord]) -> bool {
 /// What: [`unmatched_path`] (it reads only this turn's tool results), then
 /// [`NOT_SEARCHED_NOTE`] when the turn needed documents: a by-title lookup
 /// (`asked`), an `okg_search` call, or an answer naming a text file; then
-/// [`handoff_claims::guard`].
-/// Test: `super::tests::okg_index_tests::an_unreachable_daemon_is_refused_with_no_walk`.
+/// [`handoff_claims::guard`]. #13766: a refusal written for the owner (an
+/// empty index) is the note itself, unless the answer already holds its text.
+/// Test: `super::tests::okg_index_tests::an_unreachable_daemon_is_refused_with_no_walk`,
+/// `super::tests::okg_index_tests::the_reply_tells_the_owner_the_index_is_empty_once`.
 fn unsearched(
     mut out: String,
     refused: &Refused,
@@ -531,7 +533,11 @@ fn unsearched(
     }
     let searched = calls.iter().any(|c| c.name == OKG_SEARCH_TOOL_NAME);
     if asked || searched || PATH.is_match(&out) {
-        append_note(&mut out, NOT_SEARCHED_NOTE);
+        if !refused.for_owner {
+            append_note(&mut out, NOT_SEARCHED_NOTE);
+        } else if !out.contains(&refused.reason) {
+            append_note(&mut out, &format!("Note: {refused}."));
+        }
     }
     handoff_claims::guard(&out, calls, home)
 }

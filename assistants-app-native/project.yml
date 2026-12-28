@@ -18,6 +18,7 @@ targets:
       - Sources/TrustyDesktop/TurnActivity.swift
       - Sources/TrustyDesktop/StepTable.swift
       - Sources/TrustyDesktop/ChatAPI.swift
+      - Sources/TrustyDesktop/PostedMessage.swift
       - Sources/TrustyDesktop/AttachmentImage.swift
       - Sources/TrustyDesktop/AttachmentMark.swift
       - Sources/TrustyDesktop/AttachmentImports.swift
@@ -27,10 +28,13 @@ targets:
       - Sources/TrustyDesktop/ReplyFeedback.swift
       - Sources/TrustyDesktop/OwnerRequest.swift
       - Sources/TrustyDesktop/OwnerRequestAnswer.swift
+      - Sources/TrustyDesktop/OwnerShortcut.swift
       - Sources/TrustyDesktop/OwnerRequestView.swift
       - Sources/TrustyDesktop/VoiceDelivery.swift
       - Sources/TrustyDesktop/ComposerStage.swift
       - Sources/TrustyDesktop/RequestSigning.swift
+      - Sources/TrustyDesktop/SignInWindow.swift
+      - Sources/TrustyDesktop/OpenTurns.swift
       - Sources/TrustyDesktop/WorkspaceShell.swift
       - Sources/TrustyDesktop/WorkspaceAPI.swift
       - Sources/TrustyDesktop/WorkspaceFilters.swift
@@ -73,7 +77,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: $(TA_APP_ID_PREFIX).iphoneprototype
         CODE_SIGN_STYLE: Automatic
         MARKETING_VERSION: "0.1"
-        CURRENT_PROJECT_VERSION: 26
+        CURRENT_PROJECT_VERSION: 28
         PRODUCT_NAME: Trusty
         SWIFT_VERSION: "6.0"
         TARGETED_DEVICE_FAMILY: "1,2"
@@ -95,6 +99,8 @@ targets:
       - Tests/TrustyDesktopTests/AttachmentMarkTests.swift
       - Tests/TrustyDesktopTests/OwnerRequestTests.swift
       - Tests/TrustyDesktopTests/OwnerRequestStoreTests.swift
+      - Tests/TrustyDesktopTests/OwnerShortcutTests.swift
+      - Tests/TrustyDesktopTests/PostedMessageTests.swift
     dependencies:
       - target: Trusty
     configFiles:

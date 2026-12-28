@@ -17,6 +17,8 @@ struct PhoneDraftEditor: UIViewRepresentable {
     /// The opened editor fills the height it is given and asks for its text, `openLines` at least; at rest it grows to six lines.
     var fills = false
     static let openLines: CGFloat = 3
+    /// #14351: a new number asks the box to take the focus again, after a picker had it.
+    var refocus = 0
     /// A tap in the text. Focus set by the app does not call it.
     var tapped: () -> Void = {}
     /// Escape on a hardware keyboard.
@@ -78,7 +80,11 @@ struct PhoneDraftEditor: UIViewRepresentable {
     final class Coordinator: NSObject, UITextViewDelegate, UIGestureRecognizerDelegate {
         var owner: PhoneDraftEditor
         var restore: NSRange?
-        init(_ owner: PhoneDraftEditor) { self.owner = owner }
+        var refocused: Int
+        init(_ owner: PhoneDraftEditor) {
+            self.owner = owner
+            refocused = owner.refocus
+        }
         @objc func tapped(_ tap: UITapGestureRecognizer) {
             // #14464: the focus first, so that the opening is not one of the updates that wait; see `leaveIfClosed`.
             if let view = tap.view as? UITextView, view.isEditable { view.becomeFirstResponder() }
@@ -137,6 +143,11 @@ struct PhoneDraftEditor: UIViewRepresentable {
         if view.isFirstResponder {
             if readOnly { view.resignFirstResponder() } else if !editing { context.coordinator.leaveIfClosed(view) }
         }
+        if context.coordinator.refocused != refocus {
+            context.coordinator.refocused = refocus
+            // After the update, as in `leaveIfClosed`; taking the focus sets `editing`.
+            Task { [weak view] in if let view, view.isEditable { view.becomeFirstResponder() } }
+        }
     }
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: Editor, context: Context) -> CGSize? {
         guard let width = proposal.width else { return nil }
@@ -175,9 +186,10 @@ enum PhoneAttachmentImport {
     static func supports(_ provider: NSItemProvider) -> Bool { provider.attachmentType != nil }
 
     /// The provider's file exists only inside its callback, so it is read there and converted afterwards.
-    @MainActor static func load(_ provider: NSItemProvider) async throws -> DraftAttachment {
-        guard let type = provider.attachmentType else { throw ChatError("Unsupported clipboard item.") }
-        let suggested = provider.suggestedName ?? ""
+    /// #14351: a chosen photo brings its `type` and `name`.
+    @MainActor static func load(_ provider: NSItemProvider, as type: String? = nil, name: String? = nil) async throws -> DraftAttachment {
+        guard let type = type ?? provider.attachmentType else { throw ChatError("Unsupported clipboard item.") }
+        let suggested = name ?? provider.suggestedName ?? ""
         let raw: RawAttachment = try await withCheckedThrowingContinuation { continuation in
             if type == UTType.fileURL.identifier {
                 provider.loadDataRepresentation(forTypeIdentifier: type) { data, error in

@@ -79,6 +79,8 @@ pub(crate) mod egress_guard_pm_dm;
 pub(crate) mod egress_guard_slack_read;
 // #8433 P0: the channel-taint arm of the egress guard.
 pub(crate) mod egress_guard_taint;
+// #14510: the shared tmux server's kill rule, held with pm-guard off.
+pub(crate) mod egress_guard_tmux_kill;
 // #8454 VC: the egress guard's daemon verdict client.
 pub(crate) mod egress_verdict_client;
 // #4230: the client-side orphan-daemon check — the daemon's own `run_doctor`
