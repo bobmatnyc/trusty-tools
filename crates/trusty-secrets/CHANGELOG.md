@@ -16,6 +16,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - A project directory must belong to an ordinary git checkout: the nearest directory at or above it with a `.git` entry is its checkout, and git must agree. Any other directory is refused with `project_unresolved`. Clones, subdirectories, linked worktrees, submodules and `trusty.secrets.repo` work as before.
 - The `origin` remote that names a project is read from the checkout's own git settings: `.git/config`, a file it includes, and a worktree's `config.worktree`. A checkout without one uses its `trusty.secrets.repo`, as documented. Only git's "not set" answer means that a setting is absent; any other failed read is `project_unresolved`. Reading the origin needs git 2.26 or later.
+- Affected projects. A refusal here is `project_unresolved`.
+  - `origin` is set only in global or system git settings, and `trusty.secrets.repo` is not set: refused. Set `origin` in the checkout with `git config --local remote.origin.url <url>`, or set `git config --local trusty.secrets.repo <owner>/<repo>`.
+  - `origin` is set only in global or system git settings, and `trusty.secrets.repo` is set: `trusty.secrets.repo` now names the project, so the vault can change. Stored keys are not moved. To keep the earlier vault, set that `origin` URL in the checkout with `git config --local remote.origin.url <url>`.
+  - `core.worktree` names a directory other than the one that holds the `.git` entry: refused. Remove the setting, or use a clone or a linked worktree.
+  - git treats the directory as a repository, and no `.git` entry is at or above it: refused. Use a clone or a linked worktree.
+  - The nearest `.git` entry is one git does not use, such as an empty `.git` directory inside a checkout: refused. Remove that entry.
+  - git is older than 2.26: every project is refused, with or without `trusty.secrets.repo`. The error text suggests adding an `origin` remote; that does not help. Upgrade git.
 
 ## [0.9.4] — 2026-11-30
 

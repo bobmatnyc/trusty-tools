@@ -113,16 +113,25 @@ digit or `_`.
 A caller that only names keys can depend on `api` alone:
 
 ```toml
-trusty-secrets = { version = "0.1", default-features = false, features = ["api"] }
+trusty-secrets = { version = "0.9.5", default-features = false, features = ["api"] }
 ```
 
 ## Install
 
 ```bash
-cargo install trusty-secrets --version 0.1.0 --locked
+cargo install trusty-secrets --version 0.9.5 --locked
 ```
 
 This installs the `trusty-secrets` binary.
+
+Requirement: git 2.26 or later, to read a project's `origin`.
+
+An install does not stop a server that is already running. That server keeps
+answering with the old version. It exits after 60 seconds with no answered
+request. Each answered request starts the 60 seconds again. An open
+connection, an unexpired exec or unlock grant, or a running `migrate` also
+keeps it running. `SIGTERM` stops it, and its grants end with it. The next
+call after it exits starts a new server.
 
 ## The on-demand server
 
