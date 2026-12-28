@@ -130,7 +130,16 @@ where
         let report = move |r: &TickReport| {
             let _ = tx.send((r.runs.len(), r.errors.clone()));
         };
-        run_loop(&root, poster.as_ref(), events, watch, shutdown, report).await;
+        run_loop(
+            &root,
+            poster.as_ref(),
+            None,
+            events,
+            watch,
+            shutdown,
+            report,
+        )
+        .await;
     });
     Running {
         stop,
@@ -676,6 +685,7 @@ async fn shutdown_during_a_post_returns_at_once() {
             run_loop(
                 &root,
                 poster.as_ref(),
+                None,
                 StoreEvents::new(),
                 watch,
                 shutdown,
@@ -765,6 +775,7 @@ async fn runs_at_stop(root: &Path, poster: &HangingPoster) -> Vec<(String, RunSt
     let run = run_loop(
         root,
         poster,
+        None,
         StoreEvents::new(),
         FakeWatch::default(),
         poster.hanging.notified(),

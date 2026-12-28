@@ -20,13 +20,15 @@ use super::agent::{
     AgentSpec, Unit, ask_agent_data_dirs, ask_agent_roots, choose_data_dir, choose_root,
     install_prepared, prepare_unit, resolve_ta,
 };
+use super::check_live::LiveChecks;
+use super::check_tick::tick_all;
 use super::cli::{Flags, no_positional, root};
 use super::load::{
     LoadStamp, LoadTarget, SystemLaunchctl, changed_since_load, current_uid, dry_run_lines,
     load_recorded, stamp_path,
 };
 use super::run::{SAFETY_CHECK, run_loop};
-use super::tick::{DaemonPoster, TickReport, homes_under, tick_homes};
+use super::tick::{DaemonPoster, TickReport, homes_under};
 use super::watch::{NotifyWatch, StoreEvents};
 use crate::assistants::{ASSISTANTS_DIR_ENV, LEGACY_ASSISTANTS_DIR_ENV};
 
@@ -52,7 +54,8 @@ pub(crate) async fn tick(flags: &Flags, json: bool) -> Result<()> {
     no_positional(flags)?;
     let homes = homes_under(&root()?)?;
     let poster = DaemonPoster::current_exe()?;
-    let report = tick_homes(&homes, &poster, Utc::now()).await;
+    let checks = LiveChecks::current_exe()?;
+    let report = tick_all(&homes, &poster, &checks, Utc::now()).await;
     if json {
         println!("{}", serde_json::json!(report));
     } else {
@@ -70,6 +73,7 @@ pub(crate) async fn run(flags: &Flags) -> Result<()> {
     no_positional(flags)?;
     let root = root()?;
     let poster = DaemonPoster::current_exe()?;
+    let checks = LiveChecks::current_exe()?;
     let mut term = signal(SignalKind::terminate())?;
     let mut int = signal(SignalKind::interrupt())?;
     let shutdown = async move {
@@ -91,6 +95,7 @@ pub(crate) async fn run(flags: &Flags) -> Result<()> {
     run_loop(
         &root,
         &poster,
+        Some(&checks),
         StoreEvents::new(),
         watch,
         shutdown,

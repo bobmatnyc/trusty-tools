@@ -22,8 +22,9 @@ use std::time::Duration;
 use chrono::{DateTime, Utc};
 use tokio::time::Instant;
 
+use super::check_tick::{CheckPorts, tick_checks};
 use super::store::{Plan, PlanState, PlanStore};
-use super::tick::{Poster, TickReport, homes_under, tick_checks, tick_plans};
+use super::tick::{Poster, TickReport, homes_under, tick_plans};
 use super::watch::{EventSink, StoreEvents, StoreWatch, WATCH_FAILED};
 
 /// The shortest sleep before a due plan, so a store that keeps failing
@@ -117,7 +118,8 @@ fn fault_report(why: &str) -> TickReport {
 /// the slot it had claimed stays `running` (retried, or settled failed when
 /// the next slot fires). #14492: a dropped pass is still reported, with what
 /// it had done by then, so a run settled before the stop keeps its line.
-/// #12800: the ordinary plans are reported before the
+/// #12800: the checks run with `ports`, which `poster` does not hold; without
+/// them no check runs. The ordinary plans are reported before the
 /// checks start, so a stop during a look loses no line of a settled run; the
 /// checks give a second report, also when a stop cuts them, only when they
 /// have something to say.
@@ -134,6 +136,7 @@ fn fault_report(why: &str) -> TickReport {
 pub async fn run_loop<W, S, R>(
     root: &Path,
     poster: &dyn Poster,
+    ports: Option<&dyn CheckPorts>,
     mut events: StoreEvents,
     mut watch: W,
     shutdown: S,
@@ -172,7 +175,7 @@ pub async fn run_loop<W, S, R>(
         let settled = Mutex::new(Vec::new());
         let errors = tokio::select! {
             () = &mut shutdown => None,
-            errors = tick_checks(&readable, poster, Utc::now(), &settled) => Some(errors),
+            errors = tick_checks(&readable, ports, Utc::now(), &settled) => Some(errors),
         };
         let stopped = errors.is_none();
         let checks = TickReport {

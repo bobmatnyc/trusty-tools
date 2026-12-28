@@ -28,10 +28,10 @@ use crate::plan::check_cli::account_allowed;
 use crate::plan::check_mail::{MailItem, MailPage, MailSource};
 use crate::plan::check_slack::{Fault, SLACK_LOOK_LIMIT, SlackSource};
 use crate::plan::check_slack_mark::slack_ts;
-use crate::plan::check_tick::CheckPorts;
+use crate::plan::check_tick::{CheckPorts, tick_all};
 use crate::plan::run::run_loop;
 use crate::plan::store::{PlanStore, RunState};
-use crate::plan::tick::{Poster, TickReport, homes_under, tick_homes};
+use crate::plan::tick::{Poster, TickReport, homes_under};
 use crate::plan::watch::StoreEvents;
 use crate::plan::{Plan, PlanError};
 
@@ -123,7 +123,7 @@ impl Rig {
     }
 
     async fn tick(&self, now: &str) -> TickReport {
-        let report = tick_homes(&self.homes, self, utc(now)).await;
+        let report = tick_all(&self.homes, self, self, utc(now)).await;
         assert!(report.errors.is_empty(), "{:?}", report.errors);
         report
     }
@@ -249,10 +249,6 @@ impl Poster for Rig {
         _thread: &ThreadRef,
     ) -> Result<String, String> {
         Ok("noted".to_string())
-    }
-
-    fn checks(&self) -> Option<&dyn CheckPorts> {
-        Some(self)
     }
 }
 
@@ -583,6 +579,7 @@ async fn a_stop_during_a_look_keeps_the_line_of_a_settled_check() {
     let run = run_loop(
         rig.root.path(),
         &rig,
+        Some(&rig),
         StoreEvents::new(),
         FakeWatch::default(),
         shutdown,

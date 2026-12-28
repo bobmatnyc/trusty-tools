@@ -28,6 +28,8 @@ pub mod catchup;
 pub mod check;
 pub(crate) mod check_account;
 mod check_cli;
+// #12800: the live connections of a check, apart from the poster.
+mod check_live;
 pub mod check_mail;
 pub mod check_slack;
 pub(crate) mod check_slack_home;

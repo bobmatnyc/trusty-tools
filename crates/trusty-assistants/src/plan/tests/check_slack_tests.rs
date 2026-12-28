@@ -649,3 +649,69 @@ fn a_failed_call_is_named_without_its_text() {
     let odd = json!({ "content": [{ "type": "text", "text": "SECRET" }] });
     assert_eq!(answer_of(Ok(odd)), Err(Fault::Unexpected));
 }
+
+/// Why: a check runs with nobody watching, so its Slack connection must only
+/// read. The server it starts also has tools that post, react and change
+/// canvases; none of them may be reachable from the check code.
+/// What: the two calls name the two reads. No other tool of the real
+/// `slack-mcp` is named in the check code, the client is called at one place,
+/// that place gets only the two calls, and [`SlackSource`] has no third one.
+/// Test: itself.
+#[tokio::test]
+async fn a_check_can_reach_only_the_two_slack_reads() {
+    const READS: [&str; 2] = ["slack_list_channels", "slack_read_channel"];
+    assert_eq!([list_call(None).0, history_call("C1", "0", None).0], READS);
+
+    let code = |source: &str| -> String {
+        let lines = source.lines().map(str::trim);
+        lines.filter(|l| !l.starts_with("//")).collect()
+    };
+    let look = code(include_str!("../check_slack.rs"));
+    let live = code(include_str!("../check_slack_live.rs"));
+    let files = [
+        look.clone(),
+        live.clone(),
+        code(include_str!("../check_slack_home.rs")),
+        code(include_str!("../check_slack_mark.rs")),
+        code(include_str!("../check_slack_tick.rs")),
+        code(include_str!("../check_live.rs")),
+        code(include_str!("../check_tick.rs")),
+    ];
+
+    let client = BaseClient::with_endpoint("http://127.0.0.1:9", None).expect("client");
+    let state = AppState {
+        client: Arc::new(client),
+    };
+    let request = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" });
+    let listed = handle_message(state, request).await;
+    let tools = listed["tools"].as_array().expect("tools");
+    let names: Vec<&str> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
+    for known in READS.iter().chain(&["slack_send_message"]) {
+        assert!(names.contains(known), "{known} is not in {names:?}");
+    }
+    for name in names.iter().filter(|n| !READS.contains(n)) {
+        let named = files.iter().any(|f| f.contains(&format!("\"{name}\"")));
+        assert!(!named, "the check code names {name}");
+    }
+
+    // The one door to the client, and what goes through it.
+    let count = |source: &str, part: &str| source.matches(part).count();
+    assert_eq!(count(&live, "call_tool"), 1);
+    assert_eq!(count(&live, ".call_tool(tool, args)"), 1);
+    assert_eq!(count(&live, "connected.client"), 1);
+    assert_eq!(count(&live, "self.call("), 2);
+    assert_eq!(count(&live, "self.call(list_call("), 1);
+    assert_eq!(count(&live, "self.call(history_call("), 1);
+    for file in files.iter().filter(|f| **f != live) {
+        for route in ["call_tool", "StdioMcpClient", "connect_within"] {
+            assert!(!file.contains(route), "{route} outside check_slack_live.rs");
+        }
+    }
+    let source = look.split_once("pub trait SlackSource").expect("trait").1;
+    let body = source.split_once("}}").expect("the end of the trait").0;
+    let of = |name: &str| count(body, name);
+    assert_eq!(
+        [of("fn "), of("fn list("), of("fn history("), of("fn pace(")],
+        [3, 1, 1, 1]
+    );
+}

@@ -37,7 +37,10 @@ use super::check_slack::SlackSource;
 use super::store::{
     ONE_ACCOUNT, PLAN_RECORD_VERSION, Plan, PlanFold, PlanRecord, PlanState, PlanStore, RunState,
 };
-use super::tick::{CANCELLED, NOT_SETTLED, RETRY_AFTER, RunOutcome, slot_key, slot_local};
+use super::tick::{
+    CANCELLED, NOT_SETTLED, POST_TIMEOUT, Poster, RETRY_AFTER, RunOutcome, TickReport, slot_key,
+    slot_local, tick_plans,
+};
 use super::{check_slack_home, check_slack_tick};
 use crate::ask::daemon::AskDaemonError;
 use crate::ask::threads::{TurnState, thread_id};
@@ -60,7 +63,8 @@ const THREAD_UNREADABLE: &str = "the thread file of this slot could not be read"
 const NO_BATCH: &str = "the thread of this slot has no recorded items";
 
 /// What a check needs from outside: the mailbox, the account list and the
-/// assistant. [`super::tick::DaemonPoster`] is the real one.
+/// assistant. `super::check_live::LiveChecks` is the real one. It is passed in
+/// beside the [`Poster`], which has no way to it.
 #[async_trait]
 pub trait CheckPorts: Send + Sync {
     /// The mailbox reader.
@@ -108,8 +112,57 @@ pub(super) fn post_error(error: &AskDaemonError) -> String {
 
 /// `now` plus the whole seconds since `since`: the claim time of work that
 /// starts some way into a tick.
-pub(super) fn later(now: DateTime<Utc>, since: tokio::time::Instant) -> DateTime<Utc> {
+fn later(now: DateTime<Utc>, since: tokio::time::Instant) -> DateTime<Utc> {
     now + TimeDelta::seconds(i64::try_from(since.elapsed().as_secs()).unwrap_or(0))
+}
+
+/// One whole tick: [`tick_plans`], then [`tick_checks`], in one report.
+/// Test: `super::tests::check_tick_tests::a_hanging_mail_service_fails_the_look_and_holds_nobody_up`.
+pub async fn tick_all(
+    homes: &[AssistantHome],
+    poster: &dyn Poster,
+    ports: &dyn CheckPorts,
+    now: DateTime<Utc>,
+) -> TickReport {
+    let since = tokio::time::Instant::now();
+    let mut report = TickReport::default();
+    let readable = tick_plans(homes, poster, now, &mut report).await;
+    let runs = Mutex::new(Vec::new());
+    let errors = tick_checks(&readable, Some(ports), later(now, since), &runs).await;
+    let runs = runs.into_inner().unwrap_or_else(PoisonError::into_inner);
+    report.runs.extend(runs);
+    report.errors.extend(errors);
+    report
+}
+
+/// The due checks of `homes` (#12800), the homes side by side, so a slow
+/// mailbox holds up no other assistant's check. It runs after [`tick_plans`],
+/// so it holds up no ordinary plan either. Without `ports` no check runs.
+/// #14492: `runs` is the caller's and each run is added as it settles, so a
+/// pass dropped midway keeps them; the errors are returned.
+/// Test: `super::tests::check_tick_tests::a_hanging_mail_service_fails_the_look_and_holds_nobody_up`,
+/// `super::tests::check_slack_tick_tests::a_stop_during_a_look_keeps_the_line_of_a_settled_check`.
+pub(super) async fn tick_checks(
+    homes: &[&AssistantHome],
+    ports: Option<&dyn CheckPorts>,
+    now: DateTime<Utc>,
+    runs: &Mutex<Vec<RunOutcome>>,
+) -> Vec<String> {
+    let mut errors = Vec::new();
+    if let Some(ports) = ports {
+        let mut passes = Vec::new();
+        for home in homes {
+            let limits = (LOOK_LIMIT, POST_TIMEOUT);
+            passes.push(check_home(home, ports, now, limits, runs));
+        }
+        let passes = futures::future::join_all(passes).await;
+        for (home, pass) in homes.iter().zip(passes) {
+            if let Err(e) = pass {
+                errors.push(format!("{}: {e}", home.id()));
+            }
+        }
+    }
+    errors
 }
 
 /// What the checks of one home run with.
@@ -132,7 +185,7 @@ struct Pass<'a> {
 /// drops this future still has every settled run (#14492).
 /// Test: `super::tests::check_tick_tests` — the whole module;
 /// `super::tests::check_slack_tick_tests::a_stop_during_a_look_keeps_the_line_of_a_settled_check`.
-pub(crate) async fn check_home(
+async fn check_home(
     home: &AssistantHome,
     ports: &dyn CheckPorts,
     now: DateTime<Utc>,

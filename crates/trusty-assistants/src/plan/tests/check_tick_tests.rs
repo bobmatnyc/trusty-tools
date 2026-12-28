@@ -22,11 +22,11 @@ use crate::plan::Plan;
 use crate::plan::check::{CheckResult, CheckSpec, CheckState, DEFAULT_CHECK_RULE};
 use crate::plan::check_account::usable;
 use crate::plan::check_mail::{MailItem, MailPage, MailSource};
-use crate::plan::check_tick::{CheckPorts, LOOK_LIMIT, post_error};
+use crate::plan::check_tick::{CheckPorts, LOOK_LIMIT, post_error, tick_all};
 use crate::plan::rule::Rule;
 use crate::plan::run::run_loop;
 use crate::plan::store::{PLAN_RECORD_VERSION, PlanRecord, PlanStore, RunState};
-use crate::plan::tick::{Poster, TickReport, homes_under, slot_key, tick_homes};
+use crate::plan::tick::{Poster, TickReport, homes_under, slot_key};
 use crate::plan::watch::StoreEvents;
 
 const CREATED: &str = "2027-01-01T00:00:00Z";
@@ -155,7 +155,7 @@ impl Rig {
     }
 
     async fn tick(&self, now: &str) -> TickReport {
-        let report = tick_homes(&self.homes, self, utc(now)).await;
+        let report = tick_all(&self.homes, self, self, utc(now)).await;
         assert!(report.errors.is_empty(), "{:?}", report.errors);
         report
     }
@@ -342,10 +342,6 @@ impl Poster for Rig {
         let mut ordinary = self.ordinary.lock().expect("ordinary");
         ordinary.push(assistant.to_string());
         Ok("noted".to_string())
-    }
-
-    fn checks(&self) -> Option<&dyn CheckPorts> {
-        Some(self)
     }
 }
 
@@ -856,6 +852,7 @@ async fn a_stop_during_a_look_keeps_the_line_of_a_settled_plan() {
     let run = run_loop(
         rig._root.path(),
         &rig,
+        Some(&rig),
         StoreEvents::new(),
         FakeWatch::default(),
         shutdown,
