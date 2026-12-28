@@ -16,9 +16,10 @@ globalThis.TrustyEmulation = (() => {
   //   debugger is already attached"); DevTools, another extension or a raw CDP client do not block it. Any
   //   other refusal names the page itself, such as a frame of another extension.
   // #12438: ATTACH_WAIT bounds Chrome's answer to an attach, so TURN_WAIT plus it stays under act's 5 s bound.
-  // #14546: RESET_WAIT plus the 1 s netcapture.js watchDetach gives a reload to stop ends inside TURN_WAIT.
+  // #14546: RESET_WAIT plus the 1 s netcapture.js watchDetach gives a reload to stop ends inside TURN_WAIT. #12983:
+  //   it is also shorter than netcapture.js STOP_WAIT, which also bounds an attach whose capture was stopped.
   // Test: tests/js/cancel.test.mjs `a command that comes as a grant ends during a reload gets its turn`.
-  const turns = new Map(), TURN_WAIT = 2000, ATTACH_WAIT = 2000, BYPASS_WAIT = 1500, RESET_WAIT = 800, END_WAIT = 500,
+  const turns = new Map(), TURN_WAIT = 2000, ATTACH_WAIT = 2000, BYPASS_WAIT = 1500, RESET_WAIT = 600, END_WAIT = 500, STOP_WAIT = 800,
     ALREADY = /already attached/i;
   const ours = "another Trusty Browser command on this tab is still running; retry after it returns";
   const DEFAULTS = {javascript:true, color_scheme:null, width:0, height:0};
@@ -39,8 +40,10 @@ globalThis.TrustyEmulation = (() => {
       if (entry?.headers) globalThis.TrustyHeaders?.detached(source.tabId);
     });
   }
-  async function send(tabId, s) {
-    const cdp = (method, params = {}) => chrome.debugger.sendCommand({tabId}, method, params);
+  async function send(tabId, s, wanted = () => true) {
+    const cdp = async (method, params = {}) => {
+      if (wanted()) await chrome.debugger.sendCommand({tabId}, method, params);
+    };
     await cdp("Emulation.setScriptExecutionDisabled", {value:!s.javascript});
     await cdp("Emulation.setEmulatedMedia", {features:[{name:"prefers-color-scheme", value:s.color_scheme ?? ""}]});
     if (s.width > 0) {
@@ -53,8 +56,10 @@ globalThis.TrustyEmulation = (() => {
     entry.emulating = false;
     // Detaching alone drops the overrides; the explicit defaults cover a Chrome that keeps them.
     // #12983: bounded, so a page that never answers cannot keep the attachment, and with it the overrides.
+    // A late answer sends none of the rest to a tab that has a new attachment or a new emulation by then.
+    const wanted = () => held.get(tabId) === entry && !entry.emulating;
     let timer;
-    await Promise.race([send(tabId, DEFAULTS).catch(() => {}),
+    await Promise.race([send(tabId, DEFAULTS, wanted).catch(() => {}),
       new Promise(done => { timer = setTimeout(done, RESET_WAIT); })]);
     clearTimeout(timer);
     // #14102: headers may use the attachment, or have begun to while the defaults were sent.
@@ -68,6 +73,7 @@ globalThis.TrustyEmulation = (() => {
   async function bypass(tabId) {
     if (!held.get(tabId)?.headers) return;
     await chrome.debugger.sendCommand({tabId}, "Network.enable", {});
+    if (!held.get(tabId)?.headers) return; // #12983: a late answer must not turn on what has ended meanwhile.
     await chrome.debugger.sendCommand({tabId}, "Network.setBypassServiceWorker", {bypass:true});
   }
   // Why: headers need an attachment for as long as their rules stand (#14102).
@@ -183,7 +189,8 @@ globalThis.TrustyEmulation = (() => {
   //   `an attach that answers after the bound is detached, not leaked`,
   //   `a late attach behind a newer refused claim is detached once that turn ends`; real Chromium in
   //   tests/extension/test_debugger_uat.py.
-  async function claim(tabId) {
+  //   #12983: once `over` resolves (a stopped capture), an unanswered attach is given up STOP_WAIT later the same way.
+  async function claim(tabId, over = null) {
     const before = turns.get(tabId);
     let end, timer;
     // A turn ends when this user and every earlier one have ended, so a later user that finds the tab
@@ -204,7 +211,8 @@ globalThis.TrustyEmulation = (() => {
     let answered;
     try {
       answered = await Promise.race([attaching.then(() => true),
-        new Promise(done => { timer = setTimeout(() => done(false), ATTACH_WAIT); })]);
+        new Promise(done => { timer = setTimeout(() => done(false), ATTACH_WAIT); }),
+        ...(over ? [over.then(() => new Promise(done => setTimeout(() => done(false), STOP_WAIT)))] : [])]);
     } catch (error) {
       await release(false);
       throw error;

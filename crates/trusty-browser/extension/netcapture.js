@@ -36,6 +36,10 @@ globalThis.TrustyNetCapture = (() => {
   const IDLE_MS = 1000, BODY_WAIT = 3000, STEP = 100;
   // #14546: how long Chrome may take to arm the check of a reload, and then to show the reload's request.
   const GATE_WAIT = 5000;
+  // #12983: how long the teardown of a stopped capture may wait in all. It is longer than emulation.js RESET_WAIT, so
+  //   the next command does not share an attachment that a reset is about to detach, and with the END_WAITs of a
+  //   header release it stays inside TURN_WAIT.
+  const STOP_WAIT = 800;
   // The `next` of each ReloadRefused `cause`. Each refusal keeps the page, except that `unconfirmed` cannot tell.
   const RELOAD_NEXT = {
     form_result:"This page is the result of a submitted form, and a reload would send the form again. Nothing was sent. " +
@@ -106,7 +110,7 @@ globalThis.TrustyNetCapture = (() => {
   const wire = text => bytes(text) + 5 * (text.match(/[<>&\u2028\u2029]/g)?.length ?? 0);
   const handle = () => [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, "0")).join("");
   // handle -> {grant, tab, entries, timer} of each finished capture; run -> {grant, tab, stopped} of each running one.
-  const held = new Map(), running = new Set();
+  const held = new Map(), running = new Set(), open = new Set();
 
   const normalize = name => String(name).replace(/[^A-Za-z0-9]/g, "").toLowerCase();
   const segments = name => String(name).replace(/([a-z0-9])(?=[A-Z])/g, "$1 ").split(/[^A-Za-z0-9]+/)
@@ -263,7 +267,11 @@ globalThis.TrustyNetCapture = (() => {
     const real = api.detach;
     const watched = function (target, ...rest) {
       const mine = [...running].filter(run => run.tab === target?.tabId), leave = () => real.call(this, target, ...rest);
-      const halts = mine.map(run => { run.lost = true; return run.halt?.(); }).filter(Boolean);
+      const halts = mine.map(run => {
+        run.lose();
+        const halt = run.halt?.();
+        return halt && Promise.race([halt, run.late]);
+      }).filter(Boolean);
       if (halts.length === 0) return leave();
       const left = within(Promise.all(halts), 1000).then(leave);
       for (const run of mine) run.left = left.catch(() => {});
@@ -317,19 +325,46 @@ globalThis.TrustyNetCapture = (() => {
         exception:exceptionClass(error)}); // #14034: the class token only, never the message.
     }
   }
+  // Why: Chrome can leave every debugger command of a capture unanswered (a page script that never ends), and the
+  //   tab's next command waits only TURN_WAIT for its turn (#12983).
+  // What: a run is in `open` from before its turn until after it, so a stop finds it in every phase. `over` resolves
+  //   at the stop, or when the attachment is lost, and ends each wait before the teardown; `late` resolves STOP_WAIT
+  //   after the stop and ends every wait of the teardown together. Each command still goes out, in its order, before
+  //   the turn is free. The stop of a load goes first, at the stop itself.
+  // Test: tests/js/netcapture_stop.test.mjs; real Chromium in tests/extension/test_capture_stop_live.mjs.
+  function opened(req) {
+    let over, late;
+    const run = {grant:req.grant, tab:req.tab, stopped:false, lost:false,
+      over:new Promise(done => { over = done; }), late:new Promise(done => { late = done; }),
+      lose() { run.lost = true; over(); },
+      stop() {
+        if (run.stopped) return;
+        run.stopped = true;
+        run.halt?.();
+        over();
+        setTimeout(late, STOP_WAIT);
+      }};
+    return run;
+  }
   async function record(req, deps, at) {
+    const run = opened(req);
+    open.add(run);
+    try { return await recorded(run, req, deps, at); } finally { open.delete(run); }
+  }
+  async function recorded(run, req, deps, at) {
     const changed = now => refuse("DocumentChanged", {tab:req.tab, access:now.access, document:now.document});
     if (req.document === null) throw changed(await deps.probe(req.tab));
     const first = await deps.probe(req.tab);
     if (!first.access || first.document !== req.document) throw changed(first);
     if (req.include_bodies && req.url_filter === null) throw refuse("InvalidRequest");
     at("claim");
-    const turn = await deps.claim(req.tab);
-    if (deps.stopped?.()) { // #12983: cancelled while it waited for its turn.
+    const cancelled = () => refuse("BrowserDisconnected", {tab:req.tab, reason:"capture_cancelled", site:"netcapture.cancel"});
+    let turn;
+    try { turn = await deps.claim(req.tab, run.over); } catch (error) { throw run.stopped ? cancelled() : error; }
+    if (run.stopped || deps.stopped?.()) { // #12983: stopped while it waited for its turn.
       await turn.release(turn.own);
-      throw refuse("BrowserDisconnected", {tab:req.tab, reason:"capture_cancelled", site:"netcapture.cancel"});
+      throw cancelled();
     }
-    const run = {grant:req.grant, tab:req.tab, stopped:false, lost:false};
     const masks = watch(); // #14102: this capture's header values, kept until it ends.
     const tabId = req.tab, sessions = new Map(), byKey = new Map(), early = new Map(), entries = [], pending = [];
     const state = {dropped:0, budget:0, base:null, last:Date.now(), loaded:false, detached:false, page:false,
@@ -353,8 +388,9 @@ globalThis.TrustyNetCapture = (() => {
     //   other request of the top frame but a GET goes on either, and none of them proves the reload safe. A
     //   beforeunload dialog is dismissed. `judged` waits for the verdict and throws ReloadRefused without a GET.
     //   `halt` stops the load; it runs before anything that lets a held request go without a GET verdict: `ungate`,
-    //   the end of the wait, and our own detach of the tab (watchDetach). `undo` also answers a command of `arm`
-    //   that Chrome finishes after the hold ended, unless a newer capture of the tab holds requests by then.
+    //   the end of the wait, a stop of the capture, and our own detach of the tab (watchDetach). `undo` also answers a
+    //   command of `arm` that Chrome finishes after the hold ended, unless a newer capture of the tab holds requests
+    //   by then.
     //   Not covered: Chrome's own detach (the user cancels the debugging bar), which leaves nothing to stop with.
     // Test: tests/js/netcapture.test.mjs `a reload of a form result is refused and sends nothing`,
     //   `a reload whose request cannot be checked is refused as unconfirmed`,
@@ -368,19 +404,21 @@ globalThis.TrustyNetCapture = (() => {
     run.gate = gate;
     run.halt = () => gate.sent && gate.verdict !== "get"
       ? gate.halted ??= cdp("Page.stopLoading").catch(() => {}) : null;
+    // Each wait of the teardown; all of them end together STOP_WAIT after a stop.
+    const bounded = (promise, ms) => Promise.race([within(promise, ms), run.late]);
     const unsafe = cause => refuse("ReloadRefused", {tab:tabId, cause, next:RELOAD_NEXT[cause]});
     const unhold = () => cdp("Fetch.disable").catch(() => {});
     // Active header rules (#14102) keep their own bypass.
     const unbypass = () => deps.headers(tabId) ? null : cdp("Network.setBypassServiceWorker", {bypass:false}).catch(() => {});
     function undo() {
-      if ([...running].some(r => r !== run && r.tab === tabId && r.gate?.armed)) return;
+      if ([...open].some(r => r !== run && r.tab === tabId && r.gate?.armed)) return;
       void unhold();
       void unbypass();
     }
     async function arm() {
       gate.on = gate.armed = true;
       const step = async (method, params) => {
-        if (!gate.armed) throw new Error("the capture is over");
+        if (!gate.armed || run.stopped || run.lost) throw new Error("the capture is over");
         try { return await cdp(method, params); } finally { if (!gate.armed) undo(); }
       };
       const held = (async () => {
@@ -389,7 +427,8 @@ globalThis.TrustyNetCapture = (() => {
         await step("Fetch.enable", {patterns:[{urlPattern:"*", resourceType:"Document", requestStage:"Request"}]});
         return typeof gate.frame === "string";
       })().catch(() => false);
-      if (await within(held, GATE_WAIT) !== true || gate.verdict) throw unsafe("unconfirmed");
+      const sure = await Promise.race([within(held, GATE_WAIT), run.over]);
+      if (!run.stopped && !run.lost && (sure !== true || gate.verdict)) throw unsafe("unconfirmed");
     }
     function gated(sid, method, p) {
       if (method === "Page.frameStartedNavigating") {
@@ -409,23 +448,25 @@ globalThis.TrustyNetCapture = (() => {
       }
     }
     async function ungate() {
-      await within(run.halt(), 1000);
-      if (gate.on) await within(unhold(), 1000);
+      await bounded(run.halt(), 1000);
+      if (gate.on) await bounded(unhold(), 1000);
       gate.on = gate.armed = false;
-      await within(unbypass(), 1000);
+      await bounded(unbypass(), 1000);
     }
     async function judged() {
       const end = Date.now() + GATE_WAIT;
-      while (!gate.verdict && !gate.error && !state.detached && !run.lost && Date.now() < end) {
-        await new Promise(done => setTimeout(done, STEP));
+      let late = false; // A stopped capture listens on until then: the page may still ask before it is left.
+      void run.late.then(() => { late = true; });
+      while (!gate.verdict && !gate.error && !state.detached && !run.lost && !late && Date.now() < end) {
+        await within(run.late, STEP);
       }
-      if (state.detached || run.lost) return;
+      if (state.detached || run.lost || late) return;
       if (gate.error && !gate.verdict) throw gate.error;
       if (!gate.verdict) {
         gate.verdict = "unconfirmed";
         gate.answer = run.halt();
       }
-      await within(gate.answer, 1000);
+      await bounded(gate.answer, 1000);
       if (run.stopped || run.lost) return;
       if (gate.verdict !== "get") throw unsafe(gate.verdict);
       await ungate();
@@ -522,13 +563,19 @@ globalThis.TrustyNetCapture = (() => {
       watchDetach();
       chrome.debugger.onEvent.addListener(onEvent);
       chrome.debugger.onDetach.addListener(onDetach);
-      at("enable");
-      await cdp("Network.enable", {});
-      await within(deps.bypass(tabId).catch(() => {}), 1000); // #14102: after every Network.enable.
-      if (req.reload || req.until === "navigation") { at("page_enable"); await cdp("Page.enable", {}); state.page = true; }
-      at("auto_attach");
-      await cdp("Target.setAutoAttach", {autoAttach:true, waitForDebuggerOnStart:false, flatten:true});
-      if (req.reload) { at("arm"); await arm(); }
+      // #12983: a stop ends the wait for each of these, and the ones after it are not sent.
+      const step = async (name, send) => {
+        if (run.stopped || run.lost) return;
+        at(name);
+        await Promise.race([send(), run.over]);
+      };
+      await step("enable", () => cdp("Network.enable", {}));
+      await step("enable", () => within(deps.bypass(tabId).catch(() => {}), 1000)); // #14102: after every Network.enable.
+      if (req.reload || req.until === "navigation") {
+        await step("page_enable", () => { state.page = true; return cdp("Page.enable", {}); });
+      }
+      await step("auto_attach", () => cdp("Target.setAutoAttach", {autoAttach:true, waitForDebuggerOnStart:false, flatten:true}));
+      if (req.reload) await step("arm", arm);
       if (req.reload && !run.stopped && !run.lost && !state.detached) { at("reload"); state.loaded = false; gate.sent = true; void cdp("Page.reload", {ignoreCache:false}).catch(e => { gate.error = e; }); }
       if (gate.sent) await judged(); // #14546: not the command's reply, which a dialog can hold.
       at("record");
@@ -537,11 +584,11 @@ globalThis.TrustyNetCapture = (() => {
         if (now >= deadline || run.stopped || state.detached || run.lost) break;
         if (req.until === "navigation" && state.loaded) break;
         if (req.until === "idle" && !inFlight() && now - state.last >= IDLE_MS) break;
-        await new Promise(done => setTimeout(done, STEP));
+        await within(run.over, STEP);
       }
       state.ended = true;
       at("bodies");
-      await within(Promise.allSettled(pending), BODY_WAIT);
+      await Promise.race([within(Promise.allSettled(pending), BODY_WAIT), run.over]);
       state.closed = true;
       for (const e of reads) unread(e);
     } finally {
@@ -554,7 +601,7 @@ globalThis.TrustyNetCapture = (() => {
         unwatchDetach();
         // #13580 C4: an attachment another command replaced is not ours to tear down or detach.
         if (!state.detached && !run.lost) {
-          const quiet = p => within(p.catch(() => {}), 1000);
+          const quiet = p => bounded(p.catch(() => {}), 1000);
           await Promise.all([...sessions.keys()].map(async sessionId => {
             await quiet(cdp("Network.disable", {}, sessionId));
             await quiet(cdp("Target.detachFromTarget", {sessionId}));
@@ -575,7 +622,7 @@ globalThis.TrustyNetCapture = (() => {
     }
     if (state.detached) throw refuse("BrowserDisconnected", {tab:tabId, reason:"debugger_detached", site:"netcapture.detach"});
     if (run.lost) throw refuse("BrowserDisconnected", {tab:tabId, reason:"debugger_lost", site:"netcapture.lost"});
-    if (run.stopped) throw refuse("BrowserDisconnected", {tab:tabId, reason:"capture_cancelled", site:"netcapture.cancel"});
+    if (run.stopped) throw cancelled();
     at("shape");
     const out = entries.map(e => shaped(e, masks));
     const id = handle();
@@ -622,7 +669,7 @@ globalThis.TrustyNetCapture = (() => {
   }
 
   function drop(keep) {
-    for (const run of running) if (keep(run)) run.stopped = true;
+    for (const run of open) if (keep(run)) run.stop();
     for (const [id, kept] of held) if (keep(kept)) { clearTimeout(kept.timer); held.delete(id); }
   }
   return {

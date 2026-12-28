@@ -1965,11 +1965,13 @@ TrustyPages.commands = deps => {
     if (await deps.identity() !== req.email) throw refuse("ProfileMismatch");
     if (req.op === "grant_end") {
       const gone = headers?.ended(req.grant); // #14102: first, so no set of the grant installs from here on.
+      // #13580, #12983: its capture and any buffer it left end too, before any wait below, which would hold the tab.
+      const captured = netcap?.cancelGrant(req.grant);
       // grant_end refuses only a malformed frame or another account; an unknown grant is already ended.
       try { await deps.ended(req.grant, req.last); } catch { /* The next acknowledgement prunes the row. */ }
       // #11371, #13486: the grant's emulation is reset and its observation, if any, ends.
       await TrustyEmulation.resetGrant(req.grant); await TrustyTiming.cancelGrant(req.grant);
-      await netcap?.cancelGrant(req.grant); // #13580: its capture and any buffer it left end too.
+      await captured;
       await gone;
       await marks.ended?.(req.grant); // #12983: the grant's work ends, so its banners go.
       return {id:req.id, ok:true, email:req.email, result:"ended"};
