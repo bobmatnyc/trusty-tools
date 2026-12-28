@@ -18,7 +18,7 @@ use super::{
 use crate::project::Project;
 use crate::secret_source::test_env::EnvVarGuard;
 use crate::uds_mock::{self, MockFuture, MockUdsDaemon, RpcError};
-use trusty_common::search_rpc::{METHOD_PROJECT_ENSURE, METHOD_PROJECT_OPEN};
+use trusty_common::search_rpc::{METHOD_INDEXES_LIST, METHOD_PROJECT_ENSURE, METHOD_PROJECT_OPEN};
 
 const T: Duration = Duration::from_secs(5);
 
@@ -218,6 +218,41 @@ async fn only_a_users_registration_ends_an_operator_park_14528() {
         let told = problem(&out, root).unwrap_or_default();
         let fix = told.contains("`trusty-search project unpark idx`");
         assert_eq!(fix, !ends, "{by:?}: {told}");
+    }
+}
+
+/// Why: #14528 — an index that is registered but not loaded exists, so a
+/// daemon with no open call must not be asked to ensure it: that queues a
+/// reindex.
+/// Test: this test.
+#[tokio::test]
+async fn a_first_registration_leaves_an_unloaded_index_alone_14528() {
+    let dir = tempfile::tempdir().expect("root");
+    let root = dir.path();
+    for by in [
+        Registration::New,
+        Registration::SessionStart,
+        Registration::Repeat,
+    ] {
+        let seen: Arc<Mutex<Vec<String>>> = Arc::default();
+        let log = Arc::clone(&seen);
+        let row = json!({ "id": "idx", "root_path": root, "root_state": "present" });
+        let daemon = uds_mock::spawn(move |method, _| -> MockFuture {
+            log.lock().expect("lock").push(method.to_string());
+            let answer = if method == METHOD_INDEXES_LIST {
+                Ok(json!({ "indexes": [], "parked": [row.clone()] }))
+            } else {
+                Err(RpcError::new(-32601, "method not found"))
+            };
+            Box::pin(async move { answer })
+        })
+        .await;
+
+        let out = first_index(daemon.socket(), "o/demo", "demo", root, by).await;
+
+        assert_eq!(out, EnsureOutcome::Reported { problem: None }, "{by:?}");
+        let seen = seen.lock().expect("lock").clone();
+        assert_eq!(seen, [METHOD_PROJECT_OPEN, METHOD_INDEXES_LIST], "{by:?}");
     }
 }
 

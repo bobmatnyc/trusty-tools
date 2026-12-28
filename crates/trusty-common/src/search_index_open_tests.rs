@@ -178,8 +178,8 @@ fn an_older_daemon_is_only_read() {
 
 /// Why: an operator's park must be told apart from a missing index on an older
 /// daemon too, or a new worktree would create an index over it (#14528).
-/// What: its list gives each park row a reason. A decommission park, a row with
-/// no reason and another root's park stay `NotListed`.
+/// What: its list gives each park row a reason. A decommission park, a park row
+/// whose reason is null and another root's park stay `NotListed`.
 /// Test: this test.
 #[test]
 fn an_older_daemon_reports_an_operator_park() {
@@ -207,6 +207,61 @@ fn an_older_daemon_reports_an_operator_park() {
         assert_eq!(report.state, want, "{at:?} {reason:?}");
         let text = report.problem().expect("reported");
         assert_eq!(text.contains("project unpark demo"), parked, "{text}");
+    }
+}
+
+/// Why: a registered index that is only unloaded was reported as `NotListed`
+/// without its id, so the session stayed unpinned (#14528).
+/// What: the rows have the shape `parked_registrations` sends, and
+/// `with_map_parked` for a park. Only a complete row at the session's own root
+/// counts; the daemon is only read, and the state is no problem to report.
+/// Test: this test.
+#[test]
+fn an_older_daemon_names_the_unloaded_index_of_this_root_14528() {
+    let tmp = tempfile::tempdir().expect("root");
+    let root = tmp.path().to_path_buf();
+    let unloaded = json!({ "id": "demo", "root_path": root, "root_state": "present" });
+    let with = |key: &str, value: Value| {
+        let mut row = unloaded.clone();
+        row[key] = value;
+        row
+    };
+    let without = |key: &str| {
+        let mut row = unloaded.clone();
+        row.as_object_mut().expect("row").remove(key);
+        row
+    };
+    let mut decommissioned = with("reason", json!("decommissioned"));
+    decommissioned["parked"] = json!(true);
+    let rows = [
+        ("unloaded", unloaded.clone(), true),
+        ("decommissioned", decommissioned, false),
+        ("parked, no reason", with("parked", json!(true)), false),
+        ("null reason", with("reason", Value::Null), false),
+        ("reason not a text", with("reason", json!(7)), false),
+        ("no id", without("id"), false),
+        ("empty id", with("id", json!("")), false),
+        ("id not a text", with("id", json!(7)), false),
+        ("no root", without("root_path"), false),
+        ("no root state", without("root_state"), false),
+        ("root gone", with("root_state", json!("orphaned")), false),
+        (
+            "another root",
+            with("root_path", json!("/nonexistent/other")),
+            false,
+        ),
+        ("not an object", json!("demo"), false),
+    ];
+    for (case, row, named) in rows {
+        let (report, calls) = open_against(&root, move |method| match method {
+            METHOD_INDEXES_LIST => Ok(json!({ "indexes": [], "parked": [row.clone()] })),
+            _ => Err(RpcError::new(-32601, "method not found")),
+        });
+        let want = named.then_some("demo");
+        assert_eq!(report.index_id.as_deref(), want, "{case}: {report:?}");
+        assert_eq!(report.problem().is_none(), named, "{case}: {report:?}");
+        assert_eq!(calls, [METHOD_PROJECT_OPEN, METHOD_INDEXES_LIST], "{case}");
+        assert!(!report.opened, "{case}: a read loads nothing");
     }
 }
 

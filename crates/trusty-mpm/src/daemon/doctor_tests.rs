@@ -196,6 +196,39 @@ async fn search_without_the_expected_index_is_warn() {
     assert!(check.message.contains("missing"), "{}", check.message);
 }
 
+/// Why (#14528): an index that is registered but not loaded was reported as
+/// missing, which asks for a repair it does not need. Only the row at the
+/// project's own root counts.
+/// Test: itself.
+#[tokio::test]
+#[serial_test::serial]
+#[serial_test::serial(search_socket)]
+async fn search_reports_an_unloaded_index_as_registered_14528() {
+    let project = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(project.path().join(".git")).unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let elsewhere = std::path::Path::new("/nonexistent/other");
+    for (root, own) in [(project.path(), true), (elsewhere, false)] {
+        let daemon = spawn_search_daemon(serde_json::json!({
+            "indexes": [],
+            "parked": [{ "id": "own-idx", "root_path": root, "root_state": "present" }],
+        }))
+        .await;
+        let _override = SearchSocketOverride::point_at(daemon.socket());
+
+        let check = check_search(home.path(), Some(project.path())).await;
+        let want = if own {
+            CheckStatus::Ok
+        } else {
+            CheckStatus::Warn
+        };
+        assert_eq!(check.status, want, "{}", check.message);
+        let told = check.message.contains("`own-idx`")
+            && check.message.contains("loads at the first search");
+        assert_eq!(told, own, "{}", check.message);
+    }
+}
+
 #[tokio::test]
 async fn agents_check_probes_the_managed_config_tier_not_the_workspace() {
     // Issue #4409 supersedes #2149's workspace scoping for AGENTS: bundled
