@@ -12,10 +12,12 @@ use std::sync::{Arc, Mutex};
 use serde_json::{Value, json};
 use trusty_code::mcp::McpToolSet;
 
+use super::chat_owner_presence_tests::NeverAsked;
 use super::live_state_tests::as_window_sends;
 use super::memory_change_tests::{MAIL, Rig, mail};
 use super::memory_write_tests::say_yes;
 use super::{Scripted, empty_servers, owner_turn, text, tool_call, unbound};
+use crate::ask::approval::presence::test_seam;
 use crate::ask::approval::{self, ApprovalCtx, pending_in_turn, propose, store_path};
 use crate::ask::live_state::ToolCallRecord;
 use crate::ask::memory_change::source::{fold, outside_quotes, typed_by_owner};
@@ -282,6 +284,30 @@ async fn the_yes_stores_exactly_the_shown_bytes_once_and_runs_no_model() {
     assert!(done.starts_with(SAVED), "{done}");
     assert_eq!(rig.texts(), [fact]);
     assert_eq!(rig.ask(CLI, None, "yes", &[]).await.1, 1, "a normal turn");
+    assert_eq!(rig.texts(), [fact]);
+}
+
+/// #13600: the verified console owner's typed yes stores exactly the shown
+/// text with no presence prompt ([`NeverAsked`] panics when one is asked for,
+/// and the yes is then refused). A second yes is a normal message and stores
+/// nothing.
+#[tokio::test]
+async fn a_typed_console_yes_saves_the_shown_text_once_with_no_prompt() {
+    let rig = Rig::holding(&[]).await;
+    let _installed = test_seam::install(rig.home.path(), Arc::new(NeverAsked));
+    let owner = AskOrigin::ChatOwner;
+    let fact = "Dana's  new code: AbC-7";
+    let (answer, _) = rig.ask(owner, None, OTHER_ASK, &[save(fact)]).await;
+    assert!(answer.contains(fact), "{answer}");
+    assert!(rig.texts().is_empty(), "a question stores nothing");
+    let (done, ran) = rig.ask(owner, None, "yes", &[]).await;
+    assert_eq!(
+        (done, ran),
+        (format!("{SAVED}\n- Dana's new code: AbC-7"), 0)
+    );
+    assert_eq!(rig.texts(), [fact]);
+
+    assert_eq!(rig.ask(owner, None, "yes", &[]).await.1, 1, "a normal turn");
     assert_eq!(rig.texts(), [fact]);
 }
 
