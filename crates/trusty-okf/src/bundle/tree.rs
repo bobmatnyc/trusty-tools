@@ -86,6 +86,9 @@ pub struct Tree {
     pub skipped: BTreeMap<SkipReason, usize>,
     /// The ids of the files counted as damaged, too large or unreadable.
     pub unread: BTreeSet<String>,
+    /// The readable entries counted as deleted, sorted by id. #14537: a
+    /// writer must know that they exist; a reader must not show them.
+    pub hidden: Vec<TreeEntry>,
 }
 
 impl Tree {
@@ -127,6 +130,10 @@ pub fn read_tree(parent: &Path, folder: &str) -> Result<Tree, OkfError> {
     files.sort();
     for rel in files {
         match read_entry(dir.as_fd(), &root, &rel) {
+            Ok(e) if e.entity.get_str("source_status") == Some("deleted") => {
+                tree.skip(SkipReason::Deleted);
+                tree.hidden.push(e);
+            }
             Ok(entry) => tree.entries.push(entry),
             Err(reason) => {
                 tree.skip(reason);
@@ -142,6 +149,7 @@ pub fn read_tree(parent: &Path, folder: &str) -> Result<Tree, OkfError> {
         }
     }
     tree.entries.sort_by(|a, b| a.id.cmp(&b.id));
+    tree.hidden.sort_by(|a, b| a.id.cmp(&b.id));
     Ok(tree)
 }
 
@@ -221,9 +229,6 @@ fn read_entry(dir: BorrowedFd<'_>, root: &Path, rel: &str) -> Result<TreeEntry, 
         return Err(SkipReason::Damaged);
     }
     let entity = Entity::from_content(&text).map_err(|_| SkipReason::Damaged)?;
-    if entity.get_str("source_status") == Some("deleted") {
-        return Err(SkipReason::Deleted);
-    }
     Ok(TreeEntry { id, entity })
 }
 
