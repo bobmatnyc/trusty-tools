@@ -111,7 +111,7 @@ impl World {
 
     /// An error when `step` is broken. A `-late` step fails after it took effect.
     fn fails(&self, step: &str) -> anyhow::Result<()> {
-        anyhow::ensure!(!self.broken.iter().any(|b| *b == step), "{step} is broken");
+        anyhow::ensure!(!self.broken.contains(&step), "{step} is broken");
         Ok(())
     }
 
