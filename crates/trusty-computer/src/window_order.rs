@@ -21,8 +21,8 @@
 //! #11813: [`on_top_with`] names a path covered only by system notifications
 //! ([`is_notification`]) [`NOTIFICATION`], so the broker can wait for a
 //! banner to clear ([`NotificationWait`]); such a cover still refuses.
-//! #13511: the display-sized Notification Center overlay that hosts desktop
-//! widgets ([`is_display_overlay`]) is not a cover; [`order_report`] records
+//! #13511: a display-sized Notification Center window above layer 0
+//! ([`is_display_overlay`]) is not a cover; [`order_report`] records
 //! the window order for a menu the driver could not front.
 //! Test: `tests/window_order.rs`; live: `tests/live_pointer.rs`.
 
@@ -120,8 +120,9 @@ impl WindowLister for SystemWindowLister {
 /// What: `w` is above normal windows (layer > 0) and its owner runs exactly
 /// [`NOTIFICATION_CENTER`], read from the kernel (`proc_pidpath`), not from a
 /// name or bundle id the app declares. A failed lookup is `false`, so the
-/// window is an ordinary cover. The answer never admits a drag: it picks the
-/// refusal code and whether the broker waits.
+/// window is an ordinary cover. For a window that covers, the answer picks the
+/// refusal code and whether the broker waits; [`is_display_overlay`] also
+/// uses it to decide that a display-sized window does not cover (#13511).
 /// Test: `notification_needs_the_system_executable_and_a_raised_layer`.
 pub fn is_notification(lister: &dyn WindowLister, w: &WindowRecord) -> bool {
     w.layer > 0

@@ -40,7 +40,9 @@ impl<L: Launcher> Inner<L> {
     ///
     /// Postcondition: `Ok(frame)` only when the daemon proved the granted
     /// window's frame on this call and every point of `args` lies inside it,
-    /// and, for a drag, no window was in front of it on the path (#11756);
+    /// and, for a drag or a coordinate scroll, no window in front of it covers
+    /// the path (#11756); the Notification Center overlay does not count and
+    /// the Dock counts at its edge bands only (#13511);
     /// the returned JSON is that frame, for the audit.
     /// Test: `click_at_outside_the_current_frame_is_refused`,
     /// `frame_read_failure_refuses_the_input`,

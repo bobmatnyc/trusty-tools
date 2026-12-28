@@ -546,7 +546,7 @@ fn studio_display(rig: &Rig) {
     }]);
 }
 
-/// The desktop-widget overlay of `pid` at `layer`: window 19, the whole display.
+/// The display-sized overlay of `pid` at `layer`: window 19, the whole display.
 fn widget_overlay(pid: u32, layer: i64) -> WindowRecord {
     WindowRecord {
         window_id: 19,
@@ -567,7 +567,13 @@ fn refused_at_once(cover: WindowRecord, want: &str) {
         "/Applications/NotificationCenter.app/Contents/MacOS/NotificationCenter",
     );
     studio_display(&rig);
-    rig.windows.set(Ok(vec![cover, granted_on_screen()]));
+    // Clear of the Dock's 160-point edge bands, so only a whole-frame cover meets the drag.
+    let granted = WindowRecord {
+        x: 400.0,
+        y: 400.0,
+        ..granted_on_screen()
+    };
+    rig.windows.set(Ok(vec![cover, granted]));
     let reply = drag(&mut rig, "d1");
     assert_eq!(reply["code"], want, "{reply}");
     assert_eq!(rig.windows.reads.load(Ordering::SeqCst), 1);
