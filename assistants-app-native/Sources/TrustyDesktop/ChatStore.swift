@@ -344,6 +344,8 @@ final class ChatStore {
     @ObservationIgnored var replyCutShort: (@MainActor (String, String) -> Void)?
     /// The turn, at the moment the user presses Stop and before the server answers (#13703).
     @ObservationIgnored var replyStopAsked: (@MainActor (String) -> Void)?
+    /// Ends live listening before a jump out of the app (#14218); see `PhoneVoiceChat.endListening`.
+    @ObservationIgnored var endListening: (@MainActor () async -> Bool)?
     #endif
 
     /// Sends a turn by another route than `chat/turn`; the turn then streams as any other.
