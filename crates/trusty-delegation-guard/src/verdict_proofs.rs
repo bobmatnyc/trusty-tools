@@ -24,8 +24,10 @@
 //! Bound and fixed values: `mismatch` is the fixed short string `"r1"`, so the
 //! 300-char rule is never violated here. `event_id`, `dedupe_key`,
 //! `prompt_sha256`, `funded_by`, `evidence_needed`, `latency_ms` and `tokens`
-//! are fixed valid values; `validate` reads none of them. Every loop runs over
-//! concrete data, so the harness needs no unwind bound.
+//! are fixed valid values; `validate` reads none of them. Loops are unwound 70
+//! times: the longest runs over the 64-character digest, and comparing two reason
+//! strings has a symbolic length, which Kani would otherwise unwind forever. Kani
+//! fails the proof when a loop can run past the bound.
 //!
 //! Unit tests of `validate`, and what the proof covers by behaviour
 //! (`crates/trusty-delegation-guard/tests/verdict_schema.rs`):
@@ -221,6 +223,7 @@ fn rejected_with(result: &Result<()>, reason: &str) -> bool {
 /// any panic). Each cover marks an outcome class as reachable.
 /// Test: `validate_ok_iff_spec`
 #[kani::proof]
+#[kani::unwind(70)]
 fn validate_ok_iff_spec() {
     let v = symbolic_verdict();
     let result = v.validate();

@@ -112,8 +112,12 @@ check_log() {
     if ! grep -qF "Checking harness ${harness}" "$log"; then
         echo "harness not found or not selected"; return
     fi
-    if grep -qi "unsupported construct" "$log"; then
-        echo "unsupported construct"; return
+    # Kani lists every unsupported construct it compiled, also unreachable ones;
+    # only a check of one that does not hold means that the proof reached it.
+    if awk '/^Check [0-9]+: /{unsup = ($0 ~ /\.unsupported_construct\./)}
+            unsup && /Status: / && !/Status: (SUCCESS|UNREACHABLE)/{bad = 1}
+            END{exit !bad}' "$log"; then
+        echo "unsupported construct reached"; return
     fi
     if [[ $rc -ne 0 ]] || ! grep -q "VERIFICATION:- SUCCESSFUL" "$log"; then
         echo "verification failed (exit $rc)"; return
