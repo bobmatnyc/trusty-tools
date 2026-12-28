@@ -81,8 +81,8 @@ address carries the owner's whois identity. The token is what tells the
 owner's mobile gateway apart from such a process (#13070).
 
 Both settings live in `~/.trusty-tools/trusty-console/config.yaml`, so
-`trusty-console service install` (which rewrites the launchd plist with no
-environment) keeps them:
+`trusty-console service install` (which rewrites the launchd plist with only
+`PATH` and the assistants root in its environment) keeps them:
 
 ```yaml
 assistants:
