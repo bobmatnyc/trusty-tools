@@ -33,7 +33,7 @@ struct PhoneChat: View {
     private var thread: ThreadItem? { store.threads.first { $0.key == store.selection } }
 
     var body: some View {
-        ComposerStage(expanded: editorOpen, restingWidth: composerWidth) {
+        ComposerStage(expanded: editorOpen, fits: true, restingWidth: composerWidth) {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
                 WorkspaceMenu(conversations: {
@@ -101,6 +101,7 @@ struct PhoneChat: View {
         VStack(spacing: 0) { if let thread { chatColumn(phoneInset: 14, fills: editorOpen) { composer(thread) } } }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .onAppear { voiceChat.voice.prepare() }
         .onDisappear { voiceChat.disconnect() }
         .onChange(of: store.selection) { voiceChat.disconnect(); editorOpen = false }
         .onChange(of: editing) { if editing { composerActivity += 1 } }
@@ -202,12 +203,23 @@ struct PhoneChat: View {
                             set: { if voice.partial.isEmpty { draft.wrappedValue = $0 } })
         let ready = !shown.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
             !store.busy.contains(key) && !imports.busy && store.messages[key] != nil
-        return VStack(alignment: .leading, spacing: 4) {
-            if editorOpen { ComposerHeader(title: "Message \(thread.assistant)") { setEditor(false) }.padding(.leading, 8) }
-            if let issue = voice.issue {
+        let said = voice.issue ?? voice.note
+        // #14218: also with text in the box, where the placeholder does not show.
+        let starting = voice.sign == .starting && !shown.wrappedValue.isEmpty
+        return ComposerColumn(expanded: editorOpen) {
+            if editorOpen {
+                ComposerHeader(title: "Message \(thread.assistant)") { setEditor(false) }.padding(.leading, 8)
+                    .layoutValue(key: ComposerColumn.Part.self, value: .header)
+            }
+            if said != nil || starting || imports.notice != nil || !objects.isEmpty || imports.busy {
+            ScrollView { VStack(alignment: .leading, spacing: 4) {
+            if let issue = said {
                 Text(issue).font(.caption).foregroundStyle(Foundry.secondary).accessibilityLabel(issue)
             }
             AttachmentNotice(imports: imports).padding(.leading, 8)
+            if starting {
+                Text("Starting microphone…").font(.caption).foregroundStyle(Foundry.secondary).accessibilityHidden(true)
+            }
             if !objects.isEmpty || imports.busy {
                 ScrollView(.horizontal) {
                     HStack {
@@ -219,13 +231,18 @@ struct PhoneChat: View {
                         ForEach(imports.items) { item in AttachmentPendingChip { imports.remove(item.id) } }
                     }
                 }.scrollIndicators(.hidden)
+                .sharpAtTheEdges()
                 AttachmentAnimationNote(items: objects)
                 Text(imports.busy ? "Preparing attachments. You can send when they are ready." : draft.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                      ? "Add a message. Files are saved with this conversation."
                      : "Files stay in this conversation. The assistant receives your text and files.")
                     .font(.caption).foregroundStyle(Foundry.secondary)
             }
-            ComposerRow(expanded: editorOpen, spacing: 4) {
+            }.frame(maxWidth: .infinity, alignment: .leading) }
+            .scrollBounceBehavior(.basedOnSize).scrollDisabled(!editorOpen).sharpAtTheEdges()
+            .layoutValue(key: ComposerColumn.Part.self, value: .notes)
+            }
+            ComposerRow(expanded: editorOpen, spacing: 4, fits: true) {
                 Button {
                     pickerKey = key
                     pickingFiles = true
@@ -238,7 +255,7 @@ struct PhoneChat: View {
                     .id(key)
                     .overlay(alignment: .topLeading) {
                         if shown.wrappedValue.isEmpty && !(capturing && (voice.mode == .dictation || voice.detectsVoice)) {
-                            Text(voice.requesting ? "Starting microphone…" : voice.mode == .standby ? "Say “Hey Trusty”…" : "Message \(thread.assistant)…")
+                            Text(voice.sign == .starting ? "Starting microphone…" : voice.mode == .standby ? "Say “Hey Trusty”…" : "Message \(thread.assistant)…")
                                 .foregroundStyle(.tertiary).lineLimit(1).allowsHitTesting(false)
                         }
                     }
@@ -286,6 +303,7 @@ struct PhoneChat: View {
         .overlay { RoundedRectangle(cornerRadius: 25).stroke(capturing ? Color.green : (editing ? Foundry.accent.opacity(0.65) : Foundry.border), lineWidth: capturing ? 2 : 1) }
         .shadow(color: .black.opacity(0.06), radius: 8, y: 3)
         }
+        .onChange(of: draft.wrappedValue.isEmpty) { _, empty in if empty { voice.clearNote() } }
         .onChange(of: store.completedSpeechTurn[key]) { _, turn in
             voiceChat.read(turn, store: store, key: key)
         }
@@ -340,7 +358,7 @@ struct PhoneChat: View {
                 voiceChat.stopReading()
                 if voice.mode == .awake { voice.standby() } else { voice.wake() }
             } label: {
-                Image(systemName: voice.mode == .awake ? "mic.fill" : "mic").frame(width: 44, height: 44)
+                Image(systemName: voice.mode == .awake && !voice.requesting ? "mic.fill" : "mic").frame(width: 44, height: 44)
             }
             .disabled(voice.mode == .muted)
             .accessibilityLabel(voice.mode == .awake ? "Wait for Hey Trusty" : "Listen now")
@@ -352,9 +370,12 @@ struct PhoneChat: View {
                 if voice.mode == .dictation { voice.finishDictation() } else { voice.dictate() }
                 composerActivity += 1
             } label: {
-                Image(systemName: voice.mode == .dictation ? "mic.fill" : "mic").frame(width: 44, height: 44)
-            }.disabled(!ready || voice.requesting)
-            .accessibilityLabel(voice.mode == .dictation ? "Finish dictation" : "Dictate message")
+                Group {
+                    if voice.sign == .starting || voice.sign == .finishing { ProgressView() }
+                    else { Image(systemName: voice.sign == .listening ? "mic.fill" : "mic") }
+                }.frame(width: 44, height: 44)
+            }.disabled(!ready && voice.mode != .dictation)
+            .accessibilityLabel(PhoneDictationLive.label(voice.sign))
             .accessibilityIdentifier("voiceDictate")
         }
         Button {
@@ -365,10 +386,10 @@ struct PhoneChat: View {
             if voiceChat.dialogue { Task { await store.api.prepareSpeech() } }
             composerActivity += 1
         } label: {
-            InteractiveVoiceIcon(mode: voice.mode, level: voice.listening ? voice.level : 0)
-        }.disabled(voice.requesting || (!ready && !voiceChat.dialogue))
+            InteractiveVoiceIcon(mode: voice.requesting ? .off : voice.mode, level: voice.listening ? voice.level : 0)
+        }.disabled(!ready && !voiceChat.dialogue)
         .accessibilityLabel(voiceChat.dialogue ? "Turn off voice conversation" : "Turn on voice conversation")
-        .accessibilityValue(voice.mode == .standby ? "Waiting for Hey Trusty" : voice.mode == .awake ? "Interactive" : voice.mode == .muted ? "Muted" : "Off")
+        .accessibilityValue(voice.requesting ? "Starting microphone" : voice.mode == .standby ? "Waiting for Hey Trusty" : voice.mode == .awake ? "Interactive" : voice.mode == .muted ? "Muted" : "Off")
         .accessibilityIdentifier("voiceDialogue")
     }
 
@@ -427,6 +448,9 @@ struct PhoneMessage: View {
                 .accessibilityHint(message.submissionLabel ?? "")
                 .padding(.leading, 30).frame(maxWidth: .infinity, alignment: .trailing)
                 .accessibilityLabel((["You: " + message.text] + message.attachmentNames.map { AttachmentKind.label(name: $0) }).joined(separator: ", "))
+        } else if let label = message.posted {
+            PostedMessage(label: label, message: message) { ReplyTextView(text: $0, streaming: false) }
+                .font(.body).lineSpacing(4).textSelection(.enabled)
         } else {
             VStack(alignment: .leading, spacing: 10) {
                 if message.replyTurnID != nil, !streaming { ReplyWork(message: message) }

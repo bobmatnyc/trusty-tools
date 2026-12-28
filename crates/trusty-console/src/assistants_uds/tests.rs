@@ -244,7 +244,8 @@ fn the_wire_structs_match_the_source() {
     for needle in [
         "#[serde(rename_all = \"lowercase\")]\npub enum AskKind {",
         // #13525: `digest`, the kind the console forwards from the page.
-        "    #[default]\n    Ask,\n    /// A brief.\n    Brief,\n    /// #13525: a thread digest that may draft replies: the everyday model,\n    /// and no send, draft-creating or handoff tool for any origin.\n    Digest,\n}",
+        "    #[default]\n    Ask,\n    /// A brief.\n    Brief,\n    /// #13525: a thread digest that may draft replies: the everyday model,\n    /// and no send, draft-creating or handoff tool for any origin.\n    Digest,",
+        "    #[serde(rename = \"shortcut_result\")]\n    ShortcutResult,\n}",
     ] {
         assert!(
             config.contains(needle),
@@ -541,7 +542,11 @@ fn the_wire_shapes_are_pinned() {
     ] {
         assert_eq!(serde_json::to_value(kind).expect("ser"), json!(text));
     }
-    for (kind, text) in [(AskKind::Ask, "ask"), (AskKind::Brief, "brief")] {
+    for (kind, text) in [
+        (AskKind::Ask, "ask"),
+        (AskKind::Brief, "brief"),
+        (AskKind::ShortcutResult, "shortcut_result"),
+    ] {
         assert_eq!(serde_json::to_value(kind).expect("ser"), json!(text));
     }
 }
@@ -932,11 +937,25 @@ fn the_plan_contract_matches_the_source() {
         "\"--tz\"",
         "\"--monitor\"",
         "\"--origin-thread\"",
+        "\"--check\"",
+        "\"--account\"",
+        "\"--select\"",
         "\"--json\"",
     ] {
         declares(PLAN_CLI, flag);
     }
+    // #12800: a label with a comma is refused here with `ta`'s own reason.
+    declares(
+        "trusty-assistants/src/plan/check.rs",
+        &format!("\"{}\"", plans_cli::LABEL_REASON),
+    );
     declares(PLAN_CLI, "\"pause\" | \"resume\" | \"delete\" =>");
+    declares(PLAN_CLI, "\"edit\" =>");
+    // #12800: `PlanCheck.svelte` shows no failure for this reason.
+    declares(
+        "trusty-console/ui-assistants/src/PlanCheck.svelte",
+        check_runs::CANCELLED,
+    );
     // #13112: `valid_origin_thread` mirrors `origin_thread_from`.
     declares(PLAN_CLI, "let safe = (1..=64).contains(&raw.len())");
     declares(
@@ -1016,6 +1035,72 @@ fn the_thread_fields_match_the_source() {
         &format!("format!(\"{PLAN_KEY_PREFIX}{{id}}@{{}}\", slot.timestamp())"),
     );
     declares(PLAN_TICK, "origin: Origin::Task,");
+}
+
+/// #12800: the plan-store lines and the thread origin `check_runs` reads exist
+/// in `ta` with the same names.
+#[test]
+fn the_check_records_match_the_source() {
+    use super::check_runs::{CANCELLED, PLANS_FILE};
+    const RECORD: &str = "trusty-assistants/src/plan/record.rs";
+    const STORE: &str = "trusty-assistants/src/plan/store.rs";
+    const CHECK_TICK: &str = "trusty-assistants/src/plan/check_tick.rs";
+    for shape in [
+        "#[serde(tag = \"kind\", rename_all = \"snake_case\")]\npub enum PlanRecord {",
+        "    Created {\n        v: u32,\n        id: String,\n        at: DateTime<Utc>,",
+        "        title: String,",
+        "        check: Option<CheckSpec>,",
+        "    Settled {\n        v: u32,\n        id: String,\n        at: DateTime<Utc>,",
+        "        state: RunState,",
+        "        error: Option<String>,",
+    ] {
+        declares(RECORD, shape);
+    }
+    declares(
+        STORE,
+        "#[serde(rename_all = \"snake_case\")]\npub enum RunState {",
+    );
+    declares(STORE, "    Failed,\n}");
+    declares(
+        STORE,
+        &format!("pub const PLANS_FILE: &str = \"{PLANS_FILE}\";"),
+    );
+    declares(
+        PLAN_TICK,
+        &format!("pub const CANCELLED: &str = \"{CANCELLED}\";"),
+    );
+    declares(
+        CHECK_TICK,
+        "origin: Origin::Event,\n        key: slot_key(&plan.id, slot),",
+    );
+}
+
+/// #14492: the `answer` line `architect_answers` reads, and the thread id its
+/// chat key comes from, exist in `ta` with the same names.
+#[test]
+fn the_architect_answer_records_match_the_source() {
+    use super::architect_answers::REQUESTS_FILE;
+    const REQUESTS: &str = "trusty-assistants/src/handoff/architect_requests.rs";
+    declares(
+        REQUESTS,
+        &format!("pub const REQUESTS_FILE: &str = \"{REQUESTS_FILE}\";"),
+    );
+    declares(
+        REQUESTS,
+        "#[serde(tag = \"kind\", rename_all = \"snake_case\")]\npub enum RequestRecord {",
+    );
+    declares(
+        REQUESTS,
+        "    Answer {\n        v: u32,\n        /// When it was posted.\n        at: String,\n        thread: String,",
+    );
+    declares(
+        "trusty-assistants/src/handoff/architect.rs",
+        "format!(\"ta-ask:{id}\")",
+    );
+    declares(
+        "trusty-assistants/src/ask/owner_turns.rs",
+        "format!(\"{}:{key}\", ask_thread_id(instance))",
+    );
 }
 
 /// #13112: a scheduled turn's plan id is the `<id>` of `plan_<id>@<slot>`,

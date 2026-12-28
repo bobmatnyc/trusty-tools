@@ -41,7 +41,8 @@ globalThis.TrustyPageRead = (() => {
     };
     const clean = value => String(value ?? "").replace(/\s+/g, " ").trim();
     // #12246: the secret-field classifier; keep it identical to pages.js pageKeys's copy.
-    const SECRET = ["current-password","new-password","one-time-code"];
+    const SECRET = ["current-password","new-password","one-time-code",
+      "cc-number","cc-csc","cc-exp","cc-exp-month","cc-exp-year"];
     const secret = node => {
       if (!node || node.nodeType !== 1) return false;
       if (node.localName === "input" && node.type === "password") return true;
@@ -57,12 +58,16 @@ globalThis.TrustyPageRead = (() => {
     const redacted = node => {
       const text = node?.innerText ?? "";
       if (!text) return "";
+      // #14496: a secret select, or an element inside one, gives no text.
+      const box = node.closest?.("select");
+      if (box && secret(box)) return "";
       // #12246 review: an <input> value is never in innerText, so it is never a replacement part.
       secretList ??= [...walk(document)].filter(el => el.localName !== "input" && secret(el));
       let out = text;
       for (const el of secretList) {
         if (el !== node && !node.contains(el)) continue;
-        for (const part of [el.innerText, el.textContent, el.value]) {
+        // #14496: a select's value is one short option and may equal unrelated text, so it is no part either.
+        for (const part of [el.innerText, el.textContent, el.localName === "select" ? null : el.value]) {
           if (typeof part === "string" && part.trim()) out = out.split(part).join("");
         }
       }
@@ -137,6 +142,7 @@ globalThis.TrustyPageRead = (() => {
       return ref;
     }
     state.resolve = resolve;
+    state.secret = secret; // #14496: pages.js pageSelect asks this copy.
     for (const [ref, entry] of [...state.refs]) {
       const el = entry.el.deref();
       if (!el || hops(el) === null) state.refs.delete(ref);
@@ -215,10 +221,10 @@ globalThis.TrustyPageRead = (() => {
       }
       if (tag === "a" && el.href) entry.href = cut(el.href, 2048);
       if (entry.type === "checkbox" || entry.type === "radio") entry.checked = el.checked;
-      // #11285: a select lists its choices so page_select can name one.
+      // #11285: a select lists its choices so page_select can name one; #14496: a secret one marks none selected.
       if (tag === "select") {
         entry.options = [...el.options].slice(0, 100).map(o => ({value:cut(o.value, 512), label:cut(clean(o.label), 200),
-          ...(o.selected ? {selected:true} : {}), ...(o.disabled ? {disabled:true} : {})}));
+          ...(o.selected && !secret(el) ? {selected:true} : {}), ...(o.disabled ? {disabled:true} : {})}));
         if (el.options.length > 100) truncated = true;
       }
       if (el.disabled === true || el.getAttribute("aria-disabled") === "true") entry.disabled = true;

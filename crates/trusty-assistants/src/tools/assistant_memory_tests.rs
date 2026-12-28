@@ -31,6 +31,108 @@ pub(crate) fn policy(assistant: &str) -> MemoryPolicy {
     }
 }
 
+/// Save, recall, list and forget through the tools bound to `one`, in that
+/// order: whether each failed, and its text. The mock already holds one drawer
+/// of another palace, so the saved one is `d101`.
+async fn bound_calls() -> Vec<(&'static str, bool, String)> {
+    let mut answers = Vec::new();
+    for (name, args) in [
+        ("memory_remember", json!({ "text": "First fact" })),
+        ("memory_recall", json!({ "query": "fact" })),
+        ("memory_list", json!({})),
+        ("memory_forget", json!({ "drawer_id": "d101" })),
+    ] {
+        let tool = BoundMemory {
+            name: name.into(),
+            assistant: "one".into(),
+            original: None,
+        };
+        let answer = tool.execute(args).await;
+        answers.push((name, answer.is_error(), answer.content().to_string()));
+    }
+    answers
+}
+
+/// Why: #14550 — the tools bound to an agent used a palace another home was
+/// bound to when that home has no agent config.
+/// What: the tools find everything by environment variable, so they run in a
+/// child process, against the slot mock of this one. All four work in the own
+/// palace, and beside a fault outside `[memory]`; all four are refused, with
+/// no memory text, once `home-b` claims the palace or its claim is unknown.
+#[tokio::test]
+async fn the_bound_tools_refuse_a_palace_bound_to_another_home() {
+    const CHILD: &str = "TRUSTY_MEMORY_OTHER_HOME_CHILD";
+    let Some(root) = std::env::var_os(CHILD).map(std::path::PathBuf::from) else {
+        let row = ("other".into(), "d1".into(), None, "Other fact".into());
+        let drawers: Drawers = Arc::new(Mutex::new(vec![row]));
+        let daemon = slot_daemon(Arc::clone(&drawers)).await;
+        let tmp = tempfile::tempdir().expect("tempdir");
+        // The policy store refuses a symlinked path, such as macOS `/var`.
+        let root = tmp.path().canonicalize().expect("canonical");
+        let output = tokio::process::Command::new(std::env::current_exe().expect("test binary"))
+            .args([
+                "--exact",
+                "tools::assistant_memory::m47_tests::the_bound_tools_refuse_a_palace_bound_to_another_home",
+            ])
+            .env(CHILD, &root)
+            .env("HOME", &root)
+            .env("TAGENT_CONFIG_DIR", root.join("config"))
+            .env("TAGENT_PROJECT_DIR", &root)
+            .env("TA_ASSISTANTS_DIR", root.join("assistants"))
+            .env("TRUSTY_DATA_DIR_OVERRIDE", root.join("data"))
+            .env("TRUSTY_MEMORY_SOCKET", daemon.socket())
+            .env_remove("OPEN_MPM_CONFIG_DIR")
+            .env_remove("OPEN_MPM_PROJECT_DIR")
+            .output()
+            .await
+            .expect("run the child test");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let ran = output.status.success() && stdout.contains("1 passed");
+        assert!(ran, "{stdout}\n{}", String::from_utf8_lossy(&output.stderr));
+        assert_eq!(drawers.lock().expect("lock").len(), 1, "only the other row");
+        return;
+    };
+    let agents = root.join("config");
+    std::fs::create_dir_all(&agents).expect("mkdir agents");
+    let base = "[agent]\nname='assistant'\nrole='assistant'\nmodel='fixture'\ndescription='fixture'\n[llm]\nmax_tokens=128\ntemperature=0.0\n[system_prompt]\ncontent='fixture'\n[tools]\nallow=['memory_*']\nscopes=['memory.*']\n";
+    std::fs::write(agents.join("assistant.toml"), base).expect("write base");
+    let one = base.replace("name='assistant'", "name='one'\nextends='assistant'");
+    std::fs::write(agents.join("one.toml"), one).expect("write one");
+    let home = |id: &str| {
+        let id = crate::assistants::AssistantInstanceId::new(id).expect("id");
+        let home = crate::assistants::AssistantHome::under(root.join("assistants"), id);
+        home.ensure().expect("ensure");
+        home
+    };
+    let shared = "[memory]\npalace = \"shared\"\n";
+    std::fs::write(home("one").config_path(), shared).expect("config one");
+    let other = home("home-b").config_path();
+
+    for config in ["", "[ask]\nmax_turns = \"many\"\n"] {
+        std::fs::write(&other, config).expect("config home-b");
+        let answers = bound_calls().await;
+        for (tool, failed, text) in &answers {
+            assert!(!failed, "{tool}: {text}");
+        }
+        assert!(answers[1].2.contains("First fact"), "{answers:?}");
+        assert!(answers[2].2.contains("First fact"), "{answers:?}");
+    }
+    for (config, reason) in [
+        (shared, "another assistant is bound to it"),
+        (
+            "[memory]\npalace = \"sha",
+            "assistant home-b is not known: its config.toml cannot be parsed",
+        ),
+    ] {
+        std::fs::write(&other, config).expect("config home-b");
+        for (tool, failed, text) in bound_calls().await {
+            assert!(failed, "{tool}: {text}");
+            assert!(text.contains(reason), "{tool}: {text}");
+            assert!(!text.contains("First fact"), "{tool}: {text}");
+        }
+    }
+}
+
 /// [`run_in_policy`] for a test outside this module (#13550).
 pub(crate) async fn run_bound(
     socket: &std::path::Path,

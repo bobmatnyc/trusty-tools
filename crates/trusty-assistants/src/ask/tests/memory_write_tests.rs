@@ -817,6 +817,87 @@ fn two_homes_sharing_a_palace_get_no_memory_read() {
     assert!(refused.contains("also bound to home-b"), "{refused}");
 }
 
+/// Why: #14335 — a pin that cannot be read refuses, and the logged reason
+/// names its assistant and the fault, but quotes nothing of the file.
+#[test]
+fn a_bad_pin_of_another_assistant_is_named_without_its_content() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let (a, b) = (home(&tmp, "home-a"), home(&tmp, "home-b"));
+    let state = b.path().join("stores/memory-policy/state.json");
+    std::fs::create_dir_all(state.parent().expect("parent")).expect("mkdir");
+    std::fs::write(state, r#"{"assistant_id":"home-b","revision":"b-notes""#).expect("pin");
+    // #14550: one folder, so home-b gets its agent config in the second pass only.
+    for (names, configured) in [(&["home-a"][..], false), (&["home-a", "home-b"][..], true)] {
+        let dirs = vec![agents_dir(&tmp, names)];
+        assert_eq!(dirs[0].join("home-b.toml").exists(), configured);
+        let refused = own_palace_in(&dirs, &a).expect_err("a bad pin refuses");
+        assert!(refused.contains("assistant home-b"), "{refused}");
+        assert!(refused.contains("bad pin"), "{refused}");
+        assert!(!refused.contains("b-notes"), "{refused}");
+    }
+}
+
+/// Why: #14335 — a fault outside `[[stores]]` in another assistant's agent
+/// config hides no claim: its palace is refused, any other works. Without a
+/// `[[stores]]` table the inherited claim is not known, so memory stops.
+#[test]
+fn a_fault_elsewhere_in_another_agent_config_leaves_memory_working() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let a = home(&tmp, "home-a");
+    let dirs = vec![agents_dir(&tmp, &["home-a", "home-b"])];
+    let path = dirs[0].join("home-b.toml");
+    let broken = std::fs::read_to_string(&path)
+        .expect("read")
+        .replace("max_tokens=128", "max_tokens='many'");
+    std::fs::write(&path, &broken).expect("write");
+    let refused = own_palace_in(&dirs, &a).expect_err("the inherited claim is not known");
+    assert!(refused.contains("assistant home-b"), "{refused}");
+    assert!(!refused.contains("many"), "{refused}");
+
+    let stores = "\n[[stores]]\nname='home-b'\npalace='b-notes'\n";
+    std::fs::write(&path, format!("{broken}{stores}")).expect("write");
+    own_palace_in(&dirs, &a).expect("the own palace works");
+    std::fs::write(a.config_path(), "[memory]\npalace = \"b-notes\"\n").expect("config a");
+    own_palace_in(&dirs, &a).expect_err("the claim is still seen");
+}
+
+/// Why: #14335 — once another home, here one without an agent config, is
+/// bound to the palace, an ask saves, lists and forgets nothing in it. The
+/// save before that is the control: the own palace works.
+#[tokio::test]
+async fn a_palace_bound_to_another_home_gets_no_memory_write() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let (a, b) = (home(&tmp, "home-a"), home(&tmp, "home-b"));
+    let shared = "[memory]\npalace = \"shared\"\n";
+    std::fs::write(a.config_path(), shared).expect("config a");
+    let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
+    let daemon = slot_daemon(drawers.clone()).await;
+    let cli = Some(AskOrigin::Cli);
+    let save = [("memory_remember", json!({"text": "First fact"}))];
+    let (_, saved) = ask(&tmp, &a, cli, false, daemon.socket(), &save).await;
+    assert!(saved[0].contains("stored"), "{saved:?}");
+    let drawer = drawers.lock().expect("lock")[0].1.clone();
+
+    std::fs::write(b.config_path(), shared).expect("config b");
+    let calls = [
+        ("memory_remember", json!({"text": "Second fact"})),
+        ("memory_forget", json!({"drawer_id": drawer})),
+        ("memory_list", json!({})),
+    ];
+    let ((_, results), flags, log) =
+        with_error_log(ask(&tmp, &a, cli, false, daemon.socket(), &calls)).await;
+
+    assert_eq!(results.len(), 3, "{results:?}");
+    let reason = "another assistant is bound to it";
+    for (result, flag) in results.iter().zip(flags) {
+        let ids = ["shared", "home-b", "First fact"];
+        let lead = assert_plain_error(result, flag, &ids, reason);
+        assert_eq!(lead, MEMORY_UNAVAILABLE.to_lowercase(), "{results:?}");
+    }
+    assert_logged(&log, reason);
+    assert_eq!(rows(&drawers), vec![("shared".into(), "First fact".into())]);
+}
+
 /// Why: #12453 R2 — "recall in a new chat after restart" must come from the
 /// palace; an answer could also come from `ask-turns.jsonl` replay or
 /// [`crate::ask::recall_block`], which survive a restart too.

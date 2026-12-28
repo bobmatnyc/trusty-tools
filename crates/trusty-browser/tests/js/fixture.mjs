@@ -72,6 +72,9 @@ async function codeFixture({session:seed = {}, held = false, tabs:layout, live =
   const groups = new Map(); let groupSerial = 100;
   // #12983: indicator_content.js injections and the messages the content script answered.
   const injected = [], marks = [];
+  // #14448: `clock.now` is the fake time in ms. A 25 ms timer (a read of the settling page size) fires by itself,
+  //   unless a test sets `clock.manual` and fires every timer at its `at`.
+  const VIEW_STEP = 25, clock = {now:0, manual:false};
   const timers = new Map(); let serial = 0, mintSerial = 0, generation = 0, reloads = 0;
   const tabs = new Map(Object.entries(layout || {
     7:{origin:"https://a.test", title:"Alpha", active:true},
@@ -251,16 +254,23 @@ async function codeFixture({session:seed = {}, held = false, tabs:layout, live =
       sendCommand:async ({tabId}, method, params) => {
         cdp.push({tab:tabId, method, params});
         const t = tabs.get(tabId);
-        if (t.hang === method) return new Promise(done => { const before = t.release; t.release = () => { before?.(); done({}); }; });
+        // #14546: the top frame, which a capture asks for before it reloads.
+        const answer = method === "Page.getFrameTree" ? {frameTree:{frame:{id:"F1"}}} : {};
+        if (t.hang === method) return new Promise(done => { const before = t.release; t.release = () => { before?.(); done(answer); }; });
         if (t.dialogFails && method === "Page.handleJavaScriptDialog") throw new Error("No dialog is showing");
         if (t.dialog && method === "Input.dispatchMouseEvent" && params.type === "mousePressed")
           await chrome.debugger.onEvent.fire({tabId}, "Page.javascriptDialogOpening", t.dialog);
         if (t.moveAt && params?.type === t.moveAt) Object.assign(t, t.move);
-        return {};
+        return answer;
       }},
   };
   const ctx = vm.createContext({chrome, crypto:webcrypto, TextEncoder, URL, console:{error:(...a) => logs.push(a.join(" "))},
-    setTimeout:(fn, ms) => { timers.set(++serial, {fn, ms}); return serial; }, clearTimeout:t => timers.delete(t)});
+    setTimeout:(fn, ms) => {
+      const id = ++serial;
+      timers.set(id, {fn, ms, at:clock.now + ms});
+      if (ms === VIEW_STEP && !clock.manual) setImmediate(() => { if (timers.delete(id)) fn(); });
+      return id;
+    }, clearTimeout:t => timers.delete(t)});
   ctx.importScripts = loader(ctx, patch);
   vm.runInContext(source, ctx);
   await settle();
@@ -293,7 +303,7 @@ async function codeFixture({session:seed = {}, held = false, tabs:layout, live =
     return plain(reply);
   });
   const table = () => plain(sessionStore.grants || {});
-  return {ctx, chrome, native, logs, registered, sent, ran, cdp, queries, updates, switches, focused, brokerCalls, alarms, badge, timers, tabs, perms, failures, groups, injected, marks,
+  return {ctx, chrome, native, logs, registered, sent, ran, cdp, queries, updates, switches, focused, brokerCalls, alarms, badge, timers, clock, tabs, perms, failures, groups, injected, marks,
     sessionStore, localStore, command, popup, table, handshake, live:ok, fakeBroker, reloads:() => reloads,
     setBroker(fn){ broker = fn; },
     end:(grant, last, reason = "closed") => command("grant_end", {grant, reason, last}),

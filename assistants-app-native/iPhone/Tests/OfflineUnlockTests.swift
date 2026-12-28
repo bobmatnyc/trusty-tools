@@ -180,6 +180,51 @@ private final class SilentMac: URLProtocol, @unchecked Sendable {
         XCTAssertNil(gate.store?.drafts[key], "a forgotten Mac")
     }
 
+    /// #14459: "Forget Mac", another pairing and a new one leave no saved message behind.
+    func testForgettingTheMacOrPairingAnewRemovesTheSavedMessage() async throws {
+        let place = ConversationCache.unsentFile()
+        defer { try? FileManager.default.removeItem(at: place) }
+        func pairing() throws -> PairedMac {
+            let link = URL(string: "trustypair://pair?origin=https://offline.invalid&token=abcdefghijklmnopqrstuv")!
+            var pair = try PairedMac(invitation: PairingInvitation(link), context: LAContext())
+            pair.pendingToken = nil
+            pair.identity = "offline-test"
+            return pair
+        }
+        var pair: PairedMac? = try pairing()
+        func start() -> PhoneGate {
+            PhoneGate(loadPair: { pair }, authorize: { _ in }, handshakeConfiguration: {
+                let config = URLSessionConfiguration.ephemeral
+                config.protocolClasses = [ReachableMac.self]
+                return config
+            })
+        }
+        var gate = start()
+        let cache = ConversationCache(identity: "https://offline.invalid/offline-test")
+        func leave() async throws {
+            try await cache.keepUnsent(.init(key: ThreadKey(assistant: "offline-test", thread: "held"), text: "Held"))
+            XCTAssertTrue(FileManager.default.fileExists(atPath: place.path))
+        }
+        try await leave()
+        await gate.unlock()
+        XCTAssertNotNil(gate.store)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: place.path), "the same pairing after a new start")
+        gate.enteredBackground()
+        pair = try pairing()
+        await gate.unlock()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: place.path), "another pairing")
+        try await leave()
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: place.path) // Also one that cannot be read.
+        gate.forget()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: place.path), "a forgotten Mac")
+        try await leave()
+        pair = nil
+        gate = start()
+        await gate.connect(invite: try PairingInvitation(URL(string: "trustypair://pair?origin=https://other.invalid&token=abcdefghijklmnopqrstuv")!))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: place.path), "a new pairing")
+        gate.forget() // Also removes the pairing that `connect` saved.
+    }
+
     func testCancelledAuthenticationStaysLocked() async throws {
         let invite = try PairingInvitation(URL(string: "trustypair://pair?origin=https://offline.invalid&token=abcdefghijklmnopqrstuv")!)
         let pair = try PairedMac(invitation: invite, context: LAContext())

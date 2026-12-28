@@ -109,14 +109,31 @@ guesses.
 include `OutOfScope`, `TabNotFound`, `PermissionNeeded`, `DocumentChanged`,
 `NavigationPending`, `StaleElement`, `NotEditable`, `NotTypable`, `NotSelectable`,
 `NoSuchOption`, `Obscured`, `DebuggerBusy`, `NoHistory`, `NotDraggable`,
-`InvalidUrl`, `NotPainted`, `InvalidRequest`, `UserCancelled`, `BrowserDisconnected` and `OutcomeUnknown`.
+`InvalidUrl`, `NotPainted`, `InvalidRequest`, `UserCancelled`, `BrowserDisconnected`, `ReloadRefused` and `OutcomeUnknown`.
 `UserCancelled` answers every page op on a tab the user cancelled; see [Cancel](#cancel).
 `NotPainted` answers a `page_read` of a background tab that drew no frame
 within 2 s, so its page may still show a loading fallback. It names a
 `reason` (`timed_out`, `debugger_busy` or `capture_failed`) and a `next`
 step: read again, or bring the tab to the front with `browser_switch`.
+A `page_screenshot` that gets no image within 6 s of its debugger attach, or
+7 s in all, answers `NotPainted` with `reason` `timed_out` and its own `next`
+step; one that Chrome refuses or answers without an image has `reason`
+`capture_failed`. If the tab closed meanwhile it answers `TabNotFound`, and if the
+page moved on, `DocumentChanged`. A `NotPainted` keeps the lease. A static page in a hidden tab
+draws no frame, so both ask Chrome there a second time after 0.3 s without an
+answer; the tab stays in the background and the page is not changed.
 `InvalidUrl` names its `policy` (`https_or_loopback_http`: https on any host,
 http only on 127.0.0.1 or localhost) and a `next` step that allows the origin.
+`ReloadRefused` answers a `page_capture_network` with `reload` that did not
+reload. It names a `cause` and a `next` step: `form_result` (the page is the
+result of a submitted form and a reload would send it again; nothing was
+sent), `unsaved_input` (the page asked before it was left; the dialog was
+closed and the page kept) or `unconfirmed` (Chrome did not show what the reload
+would send, or the page sent a form of its own meanwhile; both were stopped).
+One limit: if the user cancels Chrome's debugging bar before the reload's
+request is checked, Chrome lets it go, and a form can be sent again. On a Chrome
+without the `Page.frameStartedNavigating` event every capture with `reload`
+answers `unconfirmed`, and a page reached by GET does reload before that answer.
 `DebuggerBusy` names its `holder` (`trusty-browser`, `extension-frame` for a
 page that carries another extension's frame, or `unknown`), Chrome's `cause`
 with any URL removed, and a `next` step. A leftover attachment of
@@ -147,7 +164,7 @@ The banner in the tab an agent works in has a **Cancel** button (#12983). It wor
 - **What it stops.** The action under way answers at once `OutcomeUnknown` with `reason` `user_cancelled`, for a read too, because part of it may have run. A retry with the same `request_id` answers the same and does not run again. A `page_headers` set answers `UserCancelled` with the same `reason` instead: none of its headers stays. Its answer waits for the clear that follows it, so it can take up to 7 seconds when Chrome does not answer at all.
 - **After it.** Every page op on the tab answers `UserCancelled`, with a `next` step that tells the agent to ask the user first. The first `browser_select` after a Cancel is refused the same way, also when the lease had expired or was released meanwhile. The Cancel is told once per tab, to the first session that selects it: a session that selects the tab after that gets it and is not told. This next `browser_select` ends the state; so do closing the tab and a lost browser connection.
 - **Headers and emulation.** Cancel removes the tab's extra request headers and its emulation. While Chrome does not confirm the removal of the headers, no session can use the tab (see [Unconfirmed removal](#extra-request-headers)).
-- **Limits.** A script that already runs in the page cannot be interrupted, so its effect can still appear after the answer. A cancelled navigation is stopped after the answer, usually well under a second and at worst about 4.5 seconds later; a page the user opens in the same tab before that can be stopped too, and a reload brings it back. `page_timing` draws no banner, so as not to change what it measures: when no earlier action left one, there is no button. A screenshot hides the banner while it is taken.
+- **Limits.** A script that already runs in the page cannot be interrupted, so its effect can still appear after the answer. A cancelled navigation is stopped after the answer, usually well under a second and at worst about 4.5 seconds later; a page the user opens in the same tab before that can be stopped too, and a reload brings it back. A stopped network capture lets go of the tab's debugger within about a second, also when the page answers nothing, so the tab's next action does not find it busy; a form its `reload` would have sent again is still not sent. `page_timing` draws no banner, so as not to change what it measures: when no earlier action left one, there is no button. A screenshot hides the banner while it is taken.
 - **Modal dialogs and full screen.** Chrome lets nothing outside an open modal dialog or a full-screen element react, so the banner moves into it, and back when the page closes a dialog or removes the element. After full screen the banner can stay in the element, where the button works. It also goes above a popover of the page. This can take a quarter of a second after the page changes, and up to about 4 seconds after a time in which no place worked, such as a full-screen video. Meanwhile the dialog or element has one more child element. While an element that shows no child fills the screen, such as a video, a frame, an image or a canvas, the button cannot be pressed: press Esc first. The button cannot react while the browser itself holds the page (an `alert`, `confirm`, `prompt` or print window, or a page script that never ends), or while the page marks the dialog or the whole document `inert`. A hostile page can also hide or cover it. A page can find the word on the button, but it cannot press it.
 - **Other ways to stop.** Close the tab, or disable the extension in `chrome://extensions`.
 
@@ -198,7 +215,7 @@ The mode you use with a profile connected in the popup. No code is needed.
 | `page_replace_text` | Replaces one range of text inside a rich-text (contenteditable) editor in one edit. When a range crosses formatting, the new text takes the formatting at the start of the range; text outside the range keeps its own. `find` names the range by its visible text within one block; `occurrence` (1-based) chooses among several matches. An empty `replace` deletes the range and any link whose whole text it holds. `AmbiguousText`, `TextNotFound` and `LinkInRange` (the new text would remove a link it does not start in; replace each side of the link on its own) change nothing. Neither does `EmbeddedContent`: an icon, a button or another element with no text, such as a bookmark, is in or directly beside the text, link or mark being replaced, or an edit at the edge of a link or mark that also holds an image; edit that text in the page instead. The tool then watches the editor until 0.5 s pass with no change, at most 3 s; a later change is not seen. `TextDamaged` means something else changed: `cause`, `before` and `after` say what, and nothing is undone. `TextDropped` means no change was seen while watching; read the editor before a retry. A range at the edge of a link or mark is sent as a paste event with its own data; the system clipboard is not used. In an editor whose paste accepts plain text only, an edit at a link's edge can lose the link; the call then returns `TextDamaged`, never ok. A secret editor is refused with `NotTypable`. |
 | `page_scroll` | Scrolls the tab, then waits up to `wait_ms` for new content. |
 | `page_press` | Presses one key, with optional modifiers, on an element or the focused element. |
-| `page_select` | Chooses an option of a native `<select>` by value or label. |
+| `page_select` | Chooses an option of a native `<select>` by value or label. For a secret field the reply carries `value` null and no `changed`. A field is secret when its type is `password` or an `autocomplete` token on it is `current-password`, `new-password`, `one-time-code`, `cc-number`, `cc-csc`, `cc-exp`, `cc-exp-month` or `cc-exp-year`. |
 | `page_navigate` | Navigates the tab to an `https` URL or `http://127.0.0.1`. |
 | `page_back` | Goes back one history entry; `NoHistory` when there is none. |
 | `page_forward` | Goes forward one history entry. |
@@ -214,7 +231,7 @@ The mode you use with a profile connected in the popup. No code is needed.
 | `page_click_at` | Clicks with a trusted mouse click at an image pixel of a `capture_id`. No hit-test: it can land inside a cross-origin iframe of the leased tab. Dismisses confirm and prompt dialogs. Falls back to a script click at the point as `page_click` does; a script click cannot reach into a cross-origin iframe. |
 | `page_type_at` | Clicks at an image pixel of a `capture_id`, then inserts up to 8192 characters into the focused element as trusted input. No hit-test, as `page_click_at`. |
 | `page_timing` | Reports how the leased page renders: navigation, paint, largest contentful paint, interaction and layout-shift timings. Read-only: it never clicks, types, navigates or reloads. Settings are data: `kinds`, `window_ms` (0 to 30000), `max_entries` (1 to 200), `focus_emulation` (default false; true lets a hidden tab draw for the window, then restores it) and `trace_id`. `drawn` false names `hidden_tab`, `debugger_busy` or `background_load`. `page` is origin plus path; elements are tag names. A layout shift within 500 ms of a resize or other input is left out, as in Chrome's own layout-shift score. See DOC-97 section 5. |
-| `page_capture_network` | Captures the leased tab's network requests and responses, child and cross-origin iframes included, to a private JSONL file and returns only a summary: `path`, `entries`, `bytes`, `truncated` and redaction counts, never a URL, header or body. Only JSON bodies are kept. Secrets are stripped in the extension and again in the broker: denied headers (`Authorization`, `Cookie`, `Set-Cookie`, `x-api-key`, secret-named headers), secret-named query values, JWTs and opaque tokens, JSON values under secret-like keys; IDs, dates and numbers are kept. Settings: `window_ms` (0 to 60000), `until` (`idle`, `navigation`, `window`), `include_bodies` (needs `url_filter`; non-JSON bodies skipped, `max_body_bytes` up to 2 MiB, a larger body dropped whole), `out_path`, `trace_id`, `reload` (default false). The file is 0600 under `~/.trusty-tools/trusty-browser/captures/<trace_id>.jsonl` or at `out_path`, never overwritten; caps 20 MB and 2000 entries. See DOC-97 section 4.8.1 (#13580). |
+| `page_capture_network` | Captures the leased tab's network requests and responses, child and cross-origin iframes included, to a private JSONL file and returns only a summary: `path`, `entries`, `bytes`, `truncated` and redaction counts, never a URL, header or body. Only JSON bodies are kept. Secrets are stripped in the extension and again in the broker: denied headers (`Authorization`, `Cookie`, `Set-Cookie`, `x-api-key`, secret-named headers), secret-named query values, JWTs and opaque tokens, JSON values under secret-like keys; these names include payment card number, security code and expiry names (`cc-number`, `cardNumber`, `cvc`, `cc-exp`, `card[number]`, and `number` or `exp_month` directly in a `card` object or in an object with a security code key such as `cvc` of its own); IDs, dates and numbers are kept. Settings: `window_ms` (0 to 60000), `until` (`idle`, `navigation`, `window`), `include_bodies` (needs `url_filter`; non-JSON bodies skipped, `max_body_bytes` up to 2 MiB, a larger body dropped whole), `out_path`, `trace_id`, `reload` (default false; it loads the page past its service worker and loses unsaved input; `ReloadRefused` on a form result page, see Refusals above). The file is 0600 under `~/.trusty-tools/trusty-browser/captures/<trace_id>.jsonl` or at `out_path`, never overwritten; caps 20 MB and 2000 entries. See DOC-97 section 4.8.1 (#13580). |
 | `browser_release` | Releases a lease taken with `browser_select`. |
 
 The `page_capture_network` file's entry schema is in [docs/reference/trusty-browser-capture-schema.md](../../docs/reference/trusty-browser-capture-schema.md).
@@ -265,8 +282,11 @@ A narrower mode for a QA workflow tied to one enrolled page and identity.
 permission. A coordinate action takes pixels of that image and its
 `capture_id`. The broker maps them to CSS pixels by the image-to-viewport
 ratio, which is `devicePixelRatio` (page zoom included). A capture too large
-for the 1 MiB frame answers `CaptureTooLarge`; it is never downscaled or
-truncated. A capture older than 5 s, or one whose viewport
+for the 1 MiB frame answers `CaptureTooLarge` with its size
+(`captured_base64_chars`) and the limit (`limit_base64_chars`); it is never
+downscaled or truncated. Chrome's debugging bar makes the page lower just after
+the debugger attaches, so a screenshot first waits until the page size holds
+(about 0.2 s on a stable page, 0.8 s at most). A capture older than 5 s, or one whose viewport
 size, ratio, zoom, scroll or document changed, answers `StaleCapture`, and a
 point outside the viewport answers `OutOfViewport`. The agent still never
 writes a selector.

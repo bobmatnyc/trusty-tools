@@ -5,7 +5,7 @@
 //   data), so this file buffers it and hands it over under the 1 MiB frame.
 // What: `capture` checks the lease's document, takes the tab's debugger turn (TrustyEmulation.claim, which refuses
 //   DebuggerBusy rather than hang), enables Network on the tab and, through Target.setAutoAttach {flatten:true}, on
-//   every child iframe and worker session, optionally reloads, and records until `until` (idle, the top load, or
+//   every child iframe and worker session, optionally reloads (#14546: never a form result), and records until `until` (idle, the top load, or
 //   the window). Every entry is redacted here first, by the rules src/pages_netcap_names.rs and
 //   src/pages_netcap_scan.rs mirror: denied headers masked; URLs keep IDs, dates and slugs and lose secret-named
 //   query and path-parameter values, JWTs and opaque tokens; only JSON bodies are kept (others are "not_json"),
@@ -34,6 +34,21 @@ globalThis.TrustyNetCapture = (() => {
   const PART = 150000, MAX_PART = 12 * 1024 * 1024;
   // `until:"idle"` ends after this long with no request in flight; body reads get at most BODY_WAIT after the end.
   const IDLE_MS = 1000, BODY_WAIT = 3000, STEP = 100;
+  // #14546: how long Chrome may take to arm the check of a reload, and then to show the reload's request.
+  const GATE_WAIT = 5000;
+  // #12983: how long the teardown of a stopped capture may wait in all. It is longer than emulation.js RESET_WAIT, so
+  //   the next command does not share an attachment that a reset is about to detach, and with the END_WAITs of a
+  //   header release it stays inside TURN_WAIT.
+  const STOP_WAIT = 800;
+  // The `next` of each ReloadRefused `cause`. Each refusal keeps the page, except that `unconfirmed` cannot tell.
+  const RELOAD_NEXT = {
+    form_result:"This page is the result of a submitted form, and a reload would send the form again. Nothing was sent. " +
+      "Capture with reload=false, or open the page's address with page_navigate and capture that page",
+    unsaved_input:"The page asks before it is left, often because of unsaved input. Its dialog was closed and the page " +
+      "kept. Ask the user first, or capture with reload=false",
+    unconfirmed:"Chrome did not show whether the reload would send a form again, so it was stopped, and so was any form " +
+      "the page sent at that moment. Read the page with page_read, then capture with reload=false or open its address " +
+      "with page_navigate"};
   // A finished capture the broker never fetched is dropped after KEEP_MS.
   const KEEP_MS = 120000;
   const UNTIL = ["idle", "navigation", "window"];
@@ -43,9 +58,23 @@ globalThis.TrustyNetCapture = (() => {
   //   first or last segment; a WEAK name's value only when it is not a plain word (R6).
   const PARTS = ["token", "secret", "passw", "passphrase", "auth", "session", "sessid", "connectsid", "csrf", "xsrf",
     "cookie", "apikey", "credential", "privatekey", "jwt", "signature", "ticket", "saml", "relaystate", "bearer", "totp",
-    "hmac", "pswd", "pword", "codeverifier", "assertion"];
-  const SHORT = ["pw", "pin", "sid", "otp", "psk", "tkn", "pass", "pwd", "sess", "mfa", "sig", "sso", "refresh"];
+    "hmac", "pswd", "pword", "codeverifier", "assertion", "securitycode",
+    "verificationvalue"];
+  const SHORT = ["pw", "pin", "sid", "otp", "psk", "tkn", "pass", "pwd", "sess", "mfa", "sig", "sso", "refresh",
+    "cvc", "cvc2", "cvv", "cvv2", "csc"];
   const WEAK = ["key", "code", "access"];
+  // #14496: card names. WHOLE: strong only as the whole normalized name. A CARD word and one of CARD_FIELDS closing
+  //   a name is strong (`cc-exp`, `billingCardNumber`, `card[number]`); a CARD_FIELDS name alone is strong only
+  //   directly in a card object: its key closes with a CARD word and one of CARD_HOLDS, or one of its own keys is
+  //   exactly one of CARD_CODES, normalized.
+  const WHOLE = ["pan", "primaryaccountnumber"];
+  const CARD = ["card", "cards", "cc", "creditcard", "debitcard", "bankcard", "paymentcard"];
+  const CARD_FIELDS = ["number", "no", "num", "pan", "cvc", "cvc2", "cvv", "cvv2", "csc", "validthru",
+    "exp", "expdate", "expmonth", "expyear", "expmm", "expyy", "expire", "expiredate", "expires",
+    "expiry", "expirydate", "expirymonth", "expiryyear",
+    "expiration", "expirationdate", "expirationmonth", "expirationyear"];
+  const CARD_HOLDS = ["", "s", "detail", "details", "info", "data"];
+  const CARD_CODES = ["cvc", "cvc2", "cvv", "cvv2", "csc", "securitycode", "verificationvalue"];
   // #13580 R4: a pair object's name fields and value fields; JSON inside a string is masked to STRING_DEPTH layers.
   const NAME_FIELDS = ["name", "key", "id", "field", "param", "setting", "label", "header", "k"];
   const VALUE_FIELDS = ["value", "val", "v", "data", "text", "content"];
@@ -61,6 +90,8 @@ globalThis.TrustyNetCapture = (() => {
   const XSSI = /^\s*\)\]\}'[^\n]*\n?/;
   // `name=value` or `name: value`, the name starting a word; whether it is a secret is decided per match.
   const KEYED = /(?<![A-Za-z0-9_.-])([A-Za-z0-9_.-]+)(["']?\s*[:=]\s*["']?)([^&;,"'}\]\s]+)/g;
+  // #14496: the same for a bracketed name (`card[number]=`, `card%5Bnumber%5D=`), of at most 4 brackets (R2).
+  const BRACKETED = /(?<![A-Za-z0-9_.-])([A-Za-z0-9_.-]+(?:(?:\[|%5[Bb])[A-Za-z0-9_.-]*(?:\]|%5[Dd])){1,4})(["']?\s*[:=]\s*["']?)([^&;,"'}\]\s]+)/g;
   const SCHEME = /\b(bearer|basic) +([^\s"',;]+)/gi;
   const flag = v => typeof v === "boolean";
   const spec = {
@@ -79,7 +110,7 @@ globalThis.TrustyNetCapture = (() => {
   const wire = text => bytes(text) + 5 * (text.match(/[<>&\u2028\u2029]/g)?.length ?? 0);
   const handle = () => [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, "0")).join("");
   // handle -> {grant, tab, entries, timer} of each finished capture; run -> {grant, tab, stopped} of each running one.
-  const held = new Map(), running = new Set();
+  const held = new Map(), running = new Set(), open = new Set();
 
   const normalize = name => String(name).replace(/[^A-Za-z0-9]/g, "").toLowerCase();
   const segments = name => String(name).replace(/([a-z0-9])(?=[A-Z])/g, "$1 ").split(/[^A-Za-z0-9]+/)
@@ -88,17 +119,26 @@ globalThis.TrustyNetCapture = (() => {
     const s = segments(name);
     return set.includes(norm) || set.includes(s[0]) || set.includes(s[s.length - 1]);
   };
-  // "strong", "weak" or null (#13580 R3).
-  function nameClass(name) {
+  // Do the last segments of `name` (at most 3, digits-only ones left out) join to a CARD word followed by one of `set`? (#14496)
+  function cardTail(name, set) {
+    const s = segments(name).filter(x => !/^[0-9]+$/.test(x)).slice(-3);
+    return s.some((_, i) => {
+      const tail = s.slice(i).join("");
+      return CARD.some(c => tail.startsWith(c) && set.includes(tail.slice(c.length)));
+    });
+  }
+  // "strong", "weak" or null (#13580 R3). #14496: `card` when the name sits directly in a card object.
+  function nameClass(name, card = false) {
     const norm = normalize(name);
     if (!norm) return null;
-    if (PARTS.some(p => norm.includes(p)) || shortMatch(name, norm, SHORT)) return "strong";
+    if (PARTS.some(p => norm.includes(p)) || shortMatch(name, norm, SHORT) || WHOLE.includes(norm) ||
+      cardTail(name, CARD_FIELDS) || (card && CARD_FIELDS.includes(norm))) return "strong";
     return shortMatch(name, norm, WEAK) ? "weak" : null;
   }
   const plain = v => /^[A-Za-z0-9_.-]{1,15}$/.test(v) && /[A-Za-z]/.test(v);
   const masksText = (name, value) => { const c = nameClass(name); return c === "strong" || (c === "weak" && !plain(value)); };
-  const secretJson = (name, value) => {
-    const c = nameClass(name);
+  const secretJson = (name, value, card) => {
+    const c = nameClass(name, card);
     return c === "strong" || (c === "weak" && typeof value === "string" && !plain(value));
   };
   const headerDenied = name => {
@@ -134,10 +174,11 @@ globalThis.TrustyNetCapture = (() => {
   }
   // URLs masked, JWTs masked, then credential schemes and keyed secrets. #13580 R8: a value already masked (the
   //   JWT pass ran first) is left alone, so `password=[REDACTED]` gains no stray `]`.
+  const maskKeyed = (all, key, sep, value, at, whole) =>
+    (whole.startsWith(MASK, at + key.length + sep.length) || !masksText(decode(key), value) ? all : `${key}${sep}${MASK}`);
   const scrubText = text => String(text).replace(URL_IN_TEXT, u => maskUrl(u)).replace(JWT, MASK)
     .replace(SCHEME, (_, scheme) => `${scheme} ${MASK}`)
-    .replace(KEYED, (all, key, sep, value, at, whole) =>
-      (whole.startsWith(MASK, at + key.length + sep.length) || !masksText(key, value) ? all : `${key}${sep}${MASK}`));
+    .replace(KEYED, maskKeyed).replace(BRACKETED, maskKeyed);
   function maskHeaders(headers, masks = none) {
     if (!headers || typeof headers !== "object") return null;
     const out = {};
@@ -151,22 +192,25 @@ globalThis.TrustyNetCapture = (() => {
     (v !== null && typeof v === "object" && Object.values(v).some(x => tooDeep(x, depth + 1)));
   // #13580 R3, R4, R6: secret-named values, a pair's value beside a secret name, the second of a [name, value]
   //   array, and secrets inside JSON strings are masked; `st.hits` counts them. GraphQL variables are no exception.
-  function maskJson(value, depth, st) {
+  //   #14496: `card` when `value` is a card object, a list of them, or JSON text of either; an object with a security code
+  //   key of its own is one too, in any key order.
+  function maskJson(value, depth, st, card = false) {
     if (Array.isArray(value)) {
-      if (value.length === 2 && typeof value[0] === "string" && secretJson(value[0], value[1])) {
+      if (value.length === 2 && typeof value[0] === "string" && secretJson(value[0], value[1], card)) {
         st.hits += 1;
         return [value[0], MASK];
       }
-      return value.map(v => maskJson(v, depth, st));
+      return value.map(v => maskJson(v, depth, st, card));
     }
     if (value && typeof value === "object") {
       const entries = Object.entries(value);
+      card ||= entries.some(([k]) => CARD_CODES.includes(normalize(k)));
       const named = entries.find(([k, v]) => NAME_FIELDS.includes(k.toLowerCase()) && typeof v === "string" &&
-        nameClass(v))?.[1];
+        nameClass(v, card))?.[1];
       return Object.fromEntries(entries.map(([k, v]) => {
-        const beside = named !== undefined && VALUE_FIELDS.includes(k.toLowerCase()) && secretJson(named, v);
-        if (secretJson(k, v) || beside) { st.hits += 1; return [k, MASK]; }
-        return [k, maskJson(v, depth, st)];
+        const beside = named !== undefined && VALUE_FIELDS.includes(k.toLowerCase()) && secretJson(named, v, card);
+        if (secretJson(k, v, card) || beside) { st.hits += 1; return [k, MASK]; }
+        return [k, maskJson(v, depth, st, cardTail(k, CARD_HOLDS))];
       }));
     }
     if (typeof value !== "string") return value;
@@ -174,7 +218,7 @@ globalThis.TrustyNetCapture = (() => {
       let inner;
       try { inner = JSON.parse(value); } catch { inner = null; }
       if (inner !== null && typeof inner === "object" && !tooDeep(inner, 1)) {
-        const sub = {hits:0}, out = maskJson(inner, depth - 1, sub);
+        const sub = {hits:0}, out = maskJson(inner, depth - 1, sub, card);
         st.hits += sub.hits;
         return sub.hits > 0 ? JSON.stringify(out) : value;
       }
@@ -216,13 +260,22 @@ globalThis.TrustyNetCapture = (() => {
   // #13580 C4: Chrome fires no onDetach when this extension detaches a tab itself (another command's claim clearing
   //   what it took for a leftover, an emulation reset), so a running capture watches our own detaches of its tab.
   //   #13580 fix3: the watch is put back to Chrome's own detach once no capture runs.
+  //   #14546: a detach lets a held request go, so a reload not judged yet is stopped first.
   function watchDetach() {
     const api = chrome.debugger;
     if (api.detach?.netcapWatched) return;
     const real = api.detach;
     const watched = function (target, ...rest) {
-      for (const run of running) if (run.tab === target?.tabId) run.lost = true;
-      return real.call(this, target, ...rest);
+      const mine = [...running].filter(run => run.tab === target?.tabId), leave = () => real.call(this, target, ...rest);
+      const halts = mine.map(run => {
+        run.lose();
+        const halt = run.halt?.();
+        return halt && Promise.race([halt, run.late]);
+      }).filter(Boolean);
+      if (halts.length === 0) return leave();
+      const left = within(Promise.all(halts), 1000).then(leave);
+      for (const run of mine) run.left = left.catch(() => {});
+      return left;
     };
     Object.assign(watched, {netcapWatched:true, netcapReal:real});
     api.detach = watched;
@@ -272,19 +325,52 @@ globalThis.TrustyNetCapture = (() => {
         exception:exceptionClass(error)}); // #14034: the class token only, never the message.
     }
   }
+  // Why: Chrome can leave every debugger command of a capture unanswered (a page script that never ends), and the
+  //   tab's next command waits only TURN_WAIT for its turn (#12983).
+  // What: a run is in `open` from before its turn until after it, so a stop finds it in every phase. `over` resolves
+  //   at the stop, or when the attachment is lost, and ends each wait before the teardown; `late` resolves STOP_WAIT
+  //   after the stop and ends every wait of the teardown together. Each command still goes out, in its order, before
+  //   the turn is free. The stop of a load goes first, at the stop itself.
+  // Test: tests/js/netcapture_stop.test.mjs; real Chromium in tests/extension/test_capture_stop_live.mjs.
+  function opened(req) {
+    let over, late;
+    const run = {grant:req.grant, tab:req.tab, stopped:false, lost:false,
+      over:new Promise(done => { over = done; }), late:new Promise(done => { late = done; }),
+      lose() { run.lost = true; over(); },
+      stop() {
+        if (run.stopped) return;
+        run.stopped = true;
+        run.halt?.();
+        over();
+        setTimeout(late, STOP_WAIT);
+      }};
+    return run;
+  }
   async function record(req, deps, at) {
+    const run = opened(req);
+    open.add(run);
+    try { return await recorded(run, req, deps, at); } finally { open.delete(run); }
+  }
+  async function recorded(run, req, deps, at) {
     const changed = now => refuse("DocumentChanged", {tab:req.tab, access:now.access, document:now.document});
-    if (req.document === null) throw changed(await deps.probe(req.tab));
-    const first = await deps.probe(req.tab);
+    const cancelled = () => refuse("BrowserDisconnected", {tab:req.tab, reason:"capture_cancelled", site:"netcapture.cancel"});
+    // #12983: stopped before its turn, it ends at once and never asks for the debugger.
+    const probe = async () => {
+      const seen = await Promise.race([deps.probe(req.tab), run.over]);
+      if (run.stopped || deps.stopped?.()) throw cancelled();
+      return seen;
+    };
+    if (req.document === null) throw changed(await probe());
+    const first = await probe();
     if (!first.access || first.document !== req.document) throw changed(first);
     if (req.include_bodies && req.url_filter === null) throw refuse("InvalidRequest");
     at("claim");
-    const turn = await deps.claim(req.tab);
-    if (deps.stopped?.()) { // #12983: cancelled while it waited for its turn.
+    let turn;
+    try { turn = await deps.claim(req.tab, run.over); } catch (error) { throw run.stopped ? cancelled() : error; }
+    if (run.stopped || deps.stopped?.()) { // #12983: stopped while it attached.
       await turn.release(turn.own);
-      throw refuse("BrowserDisconnected", {tab:req.tab, reason:"capture_cancelled", site:"netcapture.cancel"});
+      throw cancelled();
     }
-    const run = {grant:req.grant, tab:req.tab, stopped:false, lost:false};
     const masks = watch(); // #14102: this capture's header values, kept until it ends.
     const tabId = req.tab, sessions = new Map(), byKey = new Map(), early = new Map(), entries = [], pending = [];
     const state = {dropped:0, budget:0, base:null, last:Date.now(), loaded:false, detached:false, page:false,
@@ -299,6 +385,98 @@ globalThis.TrustyNetCapture = (() => {
         return chrome.debugger.sendCommand(sessionId ? {tabId, sessionId} : {tabId}, method, params);
       } catch (error) { return Promise.reject(error); }
     };
+    // Why: the debugger's Page.reload sends a form again without asking (#14546; DOC-97 4.3), and only the reload's
+    //   own request shows whether it would.
+    // What: `arm` makes Chrome hold document requests, and bypasses the service worker, which would otherwise send
+    //   the request out of sight. `gated` finds the reload's own request by its loader id, which Chrome names when
+    //   the reload starts (Page.frameStartedNavigating), and judges only that one: a GET goes on and ends the hold;
+    //   anything else, or a capture stopped by then, is aborted, which keeps the page. While the hold is on, no
+    //   other request of the top frame but a GET goes on either, and none of them proves the reload safe. A
+    //   beforeunload dialog is dismissed. `judged` waits for the verdict and throws ReloadRefused without a GET.
+    //   `halt` stops the load; it runs before anything that lets a held request go without a GET verdict: `ungate`,
+    //   the end of the wait, a stop of the capture, and our own detach of the tab (watchDetach). `undo` also answers a
+    //   command of `arm` that Chrome finishes after the hold ended, unless a newer capture of the tab holds requests
+    //   by then.
+    //   Not covered: Chrome's own detach (the user cancels the debugging bar), which leaves nothing to stop with.
+    // Test: tests/js/netcapture.test.mjs `a reload of a form result is refused and sends nothing`,
+    //   `a reload whose request cannot be checked is refused as unconfirmed`,
+    //   `a capture stopped while its reload is on the way sends no request`,
+    //   `our own detach during a reload stops the load first`,
+    //   `another request of the page is no proof that a reload is safe`,
+    //   `header rules that end during a reload leave the bypass on until it is judged`,
+    //   `a hold Chrome confirms too late is taken back`; real Chromium in tests/extension/test_capture_reload.mjs.
+    const gate = {on:false, armed:false, sent:false, frame:null, loads:new Set(), verdict:null, answer:null, error:null,
+      halted:null};
+    run.gate = gate;
+    run.halt = () => gate.sent && gate.verdict !== "get"
+      ? gate.halted ??= cdp("Page.stopLoading").catch(() => {}) : null;
+    // Each wait of the teardown; all of them end together STOP_WAIT after a stop.
+    const bounded = (promise, ms) => Promise.race([within(promise, ms), run.late]);
+    const unsafe = cause => refuse("ReloadRefused", {tab:tabId, cause, next:RELOAD_NEXT[cause]});
+    const unhold = () => cdp("Fetch.disable").catch(() => {});
+    // Active header rules (#14102) keep their own bypass.
+    const unbypass = () => deps.headers(tabId) ? null : cdp("Network.setBypassServiceWorker", {bypass:false}).catch(() => {});
+    function undo() {
+      if ([...open].some(r => r !== run && r.tab === tabId && r.gate?.armed)) return;
+      void unhold();
+      void unbypass();
+    }
+    async function arm() {
+      gate.on = gate.armed = true;
+      const step = async (method, params) => {
+        if (!gate.armed || run.stopped || run.lost) throw new Error("the capture is over");
+        try { return await cdp(method, params); } finally { if (!gate.armed) undo(); }
+      };
+      const held = (async () => {
+        gate.frame = (await step("Page.getFrameTree"))?.frameTree?.frame?.id;
+        await step("Network.setBypassServiceWorker", {bypass:true});
+        await step("Fetch.enable", {patterns:[{urlPattern:"*", resourceType:"Document", requestStage:"Request"}]});
+        return typeof gate.frame === "string";
+      })().catch(() => false);
+      const sure = await Promise.race([within(held, GATE_WAIT), run.over]);
+      if (!run.stopped && !run.lost && (sure !== true || gate.verdict)) throw unsafe("unconfirmed");
+    }
+    function gated(sid, method, p) {
+      if (method === "Page.frameStartedNavigating") {
+        if (gate.sent && p.frameId === gate.frame && /^reload/.test(p.navigationType)) gate.loads.add(p.loaderId);
+      } else if (method === "Page.javascriptDialogOpening" && p.type === "beforeunload" && gate.sent && !gate.verdict) {
+        gate.verdict = "unsaved_input";
+        gate.answer = cdp("Page.handleJavaScriptDialog", {accept:false}, sid).catch(() => {});
+      } else if (method === "Fetch.requestPaused") {
+        const {requestId} = p, get = p.request?.method === "GET", own = gate.loads.has(p.networkId);
+        const pass = own ? get && !run.stopped && !gate.verdict : get || p.frameId !== gate.frame;
+        if (own) gate.verdict ??= pass ? "get" : "form_result";
+        else if (!pass) gate.verdict ??= "unconfirmed";
+        gate.answer = (pass ? cdp("Fetch.continueRequest", {requestId}, sid)
+          : cdp("Fetch.failRequest", {requestId, errorReason:"Aborted"}, sid)).catch(() => {});
+        // At once, so a form the reloaded page sends by itself is not held.
+        if (gate.verdict === "get") { gate.on = false; gate.answer = unhold(); }
+      }
+    }
+    async function ungate() {
+      await bounded(run.halt(), 1000);
+      if (gate.on) await bounded(unhold(), 1000);
+      gate.on = gate.armed = false;
+      await bounded(unbypass(), 1000);
+    }
+    async function judged() {
+      const end = Date.now() + GATE_WAIT;
+      let late = false; // A stopped capture listens on until then: the page may still ask before it is left.
+      void run.late.then(() => { late = true; });
+      while (!gate.verdict && !gate.error && !state.detached && !run.lost && !late && Date.now() < end) {
+        await within(run.late, STEP);
+      }
+      if (state.detached || run.lost || late) return;
+      if (gate.error && !gate.verdict) throw gate.error;
+      if (!gate.verdict) {
+        gate.verdict = "unconfirmed";
+        gate.answer = run.halt();
+      }
+      await bounded(gate.answer, 1000);
+      if (run.stopped || run.lost) return;
+      if (gate.verdict !== "get") throw unsafe(gate.verdict);
+      await ungate();
+    }
     const filtered = url => req.url_filter !== null && !url.split(/[?#]/)[0].includes(req.url_filter);
     const since = t => (state.base === null ? 0 : (t - state.base) * 1000);
     // #14034: a filtered or over-cap request is stored as null; only a recorded entry can be in flight.
@@ -339,7 +517,9 @@ globalThis.TrustyNetCapture = (() => {
       byKey.set(key, e);
     }
     function onEvent(source, method, p = {}) {
-      if (source.tabId !== tabId || run.stopped) return;
+      if (source.tabId !== tabId) return;
+      if (gate.on) gated(source.sessionId, method, p); // #14546: a stopped capture still aborts its reload.
+      if (run.stopped) return;
       const sid = source.sessionId ?? "";
       if (method === "Target.attachedToTarget") {
         const kind = TARGETS[p.targetInfo?.type];
@@ -389,24 +569,32 @@ globalThis.TrustyNetCapture = (() => {
       watchDetach();
       chrome.debugger.onEvent.addListener(onEvent);
       chrome.debugger.onDetach.addListener(onDetach);
-      at("enable");
-      await cdp("Network.enable", {});
-      await within(deps.bypass(tabId).catch(() => {}), 1000); // #14102: after every Network.enable.
-      if (req.reload || req.until === "navigation") { at("page_enable"); await cdp("Page.enable", {}); state.page = true; }
-      at("auto_attach");
-      await cdp("Target.setAutoAttach", {autoAttach:true, waitForDebuggerOnStart:false, flatten:true});
-      if (req.reload && !run.stopped) { at("reload"); state.loaded = false; await cdp("Page.reload", {ignoreCache:false}); }
+      // #12983: a stop ends the wait for each of these, and the ones after it are not sent.
+      const step = async (name, send) => {
+        if (run.stopped || run.lost) return;
+        at(name);
+        await Promise.race([send(), run.over]);
+      };
+      await step("enable", () => cdp("Network.enable", {}));
+      await step("enable", () => within(deps.bypass(tabId).catch(() => {}), 1000)); // #14102: after every Network.enable.
+      if (req.reload || req.until === "navigation") {
+        await step("page_enable", () => { state.page = true; return cdp("Page.enable", {}); });
+      }
+      await step("auto_attach", () => cdp("Target.setAutoAttach", {autoAttach:true, waitForDebuggerOnStart:false, flatten:true}));
+      if (req.reload) await step("arm", arm);
+      if (req.reload && !run.stopped && !run.lost && !state.detached) { at("reload"); state.loaded = false; gate.sent = true; void cdp("Page.reload", {ignoreCache:false}).catch(e => { gate.error = e; }); }
+      if (gate.sent) await judged(); // #14546: not the command's reply, which a dialog can hold.
       at("record");
       for (;;) {
         const now = Date.now();
         if (now >= deadline || run.stopped || state.detached || run.lost) break;
         if (req.until === "navigation" && state.loaded) break;
         if (req.until === "idle" && !inFlight() && now - state.last >= IDLE_MS) break;
-        await new Promise(done => setTimeout(done, STEP));
+        await within(run.over, STEP);
       }
       state.ended = true;
       at("bodies");
-      await within(Promise.allSettled(pending), BODY_WAIT);
+      await Promise.race([within(Promise.allSettled(pending), BODY_WAIT), run.over]);
       state.closed = true;
       for (const e of reads) unread(e);
     } finally {
@@ -419,11 +607,12 @@ globalThis.TrustyNetCapture = (() => {
         unwatchDetach();
         // #13580 C4: an attachment another command replaced is not ours to tear down or detach.
         if (!state.detached && !run.lost) {
-          const quiet = p => within(p.catch(() => {}), 1000);
+          const quiet = p => bounded(p.catch(() => {}), 1000);
           await Promise.all([...sessions.keys()].map(async sessionId => {
             await quiet(cdp("Network.disable", {}, sessionId));
             await quiet(cdp("Target.detachFromTarget", {sessionId}));
           }));
+          if (gate.armed) await ungate(); // #14546
           await quiet(cdp("Target.setAutoAttach", {autoAttach:false, waitForDebuggerOnStart:false, flatten:true}));
           // #14102: active header rules keep Network on, and their service-worker bypass with it.
           if (!deps.headers(tabId)) await quiet(cdp("Network.disable", {}));
@@ -431,13 +620,15 @@ globalThis.TrustyNetCapture = (() => {
           if (state.page) await quiet(cdp("Page.disable", {}));
         }
       } catch (error) { at("teardown"); throw error; } finally {
+        gate.on = gate.armed = false;
+        await within(run.left, 1500); // #14546: the turn's next user attaches after this detach, not before it.
         masks.end(); // #14102: no later value; the ones seen still mask the entries below.
         await turn.release(turn.own && !run.lost);
       }
     }
     if (state.detached) throw refuse("BrowserDisconnected", {tab:tabId, reason:"debugger_detached", site:"netcapture.detach"});
     if (run.lost) throw refuse("BrowserDisconnected", {tab:tabId, reason:"debugger_lost", site:"netcapture.lost"});
-    if (run.stopped) throw refuse("BrowserDisconnected", {tab:tabId, reason:"capture_cancelled", site:"netcapture.cancel"});
+    if (run.stopped) throw cancelled();
     at("shape");
     const out = entries.map(e => shaped(e, masks));
     const id = handle();
@@ -484,7 +675,7 @@ globalThis.TrustyNetCapture = (() => {
   }
 
   function drop(keep) {
-    for (const run of running) if (keep(run)) run.stopped = true;
+    for (const run of open) if (keep(run)) run.stop();
     for (const [id, kept] of held) if (keep(kept)) { clearTimeout(kept.timer); held.delete(id); }
   }
   return {

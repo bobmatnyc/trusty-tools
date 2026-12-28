@@ -1,0 +1,3 @@
+#!/bin/sh
+# #14192: committed, see fake_bin/ssh.
+echo "timeout $*"

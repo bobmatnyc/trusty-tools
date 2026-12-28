@@ -57,6 +57,7 @@ fn session(name: &str, state: &str, slot: u32) -> ManagedSessionSummary {
         auto_resume_parked: None,
         kind: None,
         parent_session_id: None,
+        search_index_warning: None,
     }
 }
 

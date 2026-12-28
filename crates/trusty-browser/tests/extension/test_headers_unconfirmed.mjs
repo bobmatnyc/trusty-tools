@@ -73,9 +73,14 @@ test("the late answer of an old set leaves a newer one alone", async () => {
 });
 
 test("every page op on an unconfirmed tab is refused", async () => {
-  const patch = (name, text) => name !== "pages.js" ? text
-    : text.replace("!Object.entries(spec).every(([k, ok]) => ok(req[k]))", "false")
-      .replace("return {command, failure,", "return {specs:SPECS, command, failure,");
+  // The ops are sent through the shipped `command:inTime`; the edits only skip the field check and expose SPECS.
+  const edits = [["!Object.entries(spec).every(([k, ok]) => ok(req[k]))", "false"],
+    ["return {command:inTime, failure,", "return {specs:SPECS, command:inTime, failure,"]];
+  const patch = (name, text) => name !== "pages.js" ? text : edits.reduce((now, [from, to]) => {
+    // #14415: a changed source must fail here by name, not leave `specs` undefined.
+    assert.equal(now.split(from).length - 1, 1, `extension/pages.js must hold this text once; update the test: ${from}`);
+    return now.replace(from, to);
+  }, text);
   const w = await worker({local:LEFT, patch});
   await w.handshake();
   w.stall.remove = never();

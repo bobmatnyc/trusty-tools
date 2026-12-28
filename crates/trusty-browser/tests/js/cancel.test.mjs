@@ -76,6 +76,9 @@ const KINDS = {
   "forward":["page_forward", {}, slow],
   "a reload":["page_reload", {}, slow],
   "a screenshot":["page_screenshot", doc, f => { views(f); hangCdp("Page.captureScreenshot")(f); }],
+  // #14415: the second request for a hidden tab's picture.
+  "a screenshot of a hidden tab":["page_screenshot", doc,
+    f => { views(f); f.tabs.get(7).visibility = "hidden"; hangCdp("Page.captureScreenshot")(f); }],
   "a read":["page_read", {...doc, ...READ}, hangFunc("pageInspect")],
   "a find":["page_find", {...doc, role:"button", name:null, text:null, within_ref:null, limit:5}, hangFunc("pageInspect")],
   "a read waiting for its frame":["page_read", {...doc, ...READ},
@@ -371,4 +374,211 @@ test("a click whose debugger comes after the Cancel sends nothing", async () => 
   go();
   await settle();
   assert.deepEqual(f.cdp.map(c => c.method), ["attach", "detach"]);
+});
+
+// #14448: after its own attach a command reads the page size again every 25 ms until it holds.
+test("a Cancel while the page size settles ends the reads and sends nothing", async () => {
+  const resized = {...at, metrics:{...at.metrics, css_height:500}};
+  for (const [op, fields] of [["page_screenshot", doc], ["page_click_at", resized]]) {
+    const {f, ask} = await ready();
+    views(f);
+    f.clock.manual = true;
+    const step = async () => {
+      const [key, t] = [...f.timers].find(([, t]) => t.ms === 25) ?? [];
+      if (t) { f.timers.delete(key); t.fn(); }
+      await settle();
+      return Boolean(t);
+    };
+    const pending = ask(op, fields);
+    assert.equal(await soon(pending), null, op);
+    assert.equal(await step(), true, op + " does not wait for the page size");
+    await press(f, 7);
+    assert.equal((await soon(pending)).reason, "user_cancelled", op);
+    const ran = f.ran.length;
+    while (await step());
+    assert.deepEqual(f.ran.slice(ran), [], op);
+    assert.deepEqual(f.cdp.filter(c => ACTS.test(c.method)), [], op);
+    assert.equal(f.cdp.at(-1).method, "detach", op);
+  }
+});
+
+// #14415: a hidden tab's picture or frame is asked for a second time after 300 ms.
+test("a Cancel ends a hidden tab's picture or frame at once, before or after the second request", async () => {
+  for (const [op, fields] of [["page_screenshot", doc], ["page_read", {...doc, ...READ}]]) for (const asked of [1, 2]) {
+    const {f, ask} = await ready();
+    views(f);
+    Object.assign(f.tabs.get(7), {visibility:"hidden", hang:"Page.captureScreenshot"});
+    const why = `${op}, ${asked} asked`, frames = () => f.cdp.filter(c => c.method === "Page.captureScreenshot").length;
+    const pending = ask(op, fields);
+    assert.equal(await soon(pending), null, why);
+    if (asked === 2) {
+      const [key, t] = [...f.timers].find(([, t]) => t.ms === 300);
+      f.timers.delete(key);
+      t.fn();
+      await settle();
+    }
+    assert.equal(frames(), asked, why);
+    await press(f, 7);
+    assert.equal((await soon(pending)).reason, "user_cancelled", why);
+    // Without a timer: the debugger is free and no second request is planned.
+    assert.equal(f.cdp.at(-1).method, "detach", why);
+    assert.equal([...f.timers.values()].some(t => t.ms === 300), false, why);
+    await fireAll(f);
+    assert.equal(frames(), asked, why);
+  }
+});
+
+test("a hidden tab's read whose debugger comes after the Cancel asks for no frame", async () => {
+  const {f, ask} = await ready();
+  f.tabs.get(7).visibility = "hidden";
+  const attach = f.chrome.debugger.attach;
+  let go;
+  f.chrome.debugger.attach = async t => { await new Promise(done => { go = done; }); return attach(t); };
+  const pending = ask("page_read", {...doc, ...READ});
+  assert.equal(await soon(pending), null);
+  await press(f, 7);
+  assert.equal((await soon(pending)).reason, "user_cancelled");
+  go();
+  await settle();
+  await fireAll(f);
+  assert.deepEqual(f.cdp.map(c => c.method), ["attach", "detach"]);
+});
+
+// #14415: a screenshot Chrome refused looks at the tab again to name why.
+test("a Cancel while a failed screenshot is being named sends no script", async () => {
+  const {f, ask} = await ready();
+  views(f);
+  const send = f.chrome.debugger.sendCommand, get = f.chrome.tabs.get, run = f.chrome.scripting.executeScript;
+  const scripts = [];
+  let failed = false, go;
+  f.chrome.scripting.executeScript = props => { scripts.push(props.func?.name); return run(props); };
+  f.chrome.debugger.sendCommand = async (target, method, params) => {
+    if (method !== "Page.captureScreenshot") return send(target, method, params);
+    failed = true;
+    throw new Error("Unable to capture screenshot");
+  };
+  f.chrome.tabs.get = async tab => { if (failed) await new Promise(done => { go = done; }); return get(tab); };
+  const pending = ask("page_screenshot", doc);
+  assert.equal(await soon(pending), null);
+  assert.ok(go, "the failure was not looked at");
+  await press(f, 7);
+  assert.equal((await soon(pending)).reason, "user_cancelled");
+  const sent = scripts.length;
+  go();
+  await settle();
+  assert.deepEqual(scripts.slice(sent), []);
+});
+
+// #13580: the outcome of the worker's own capture; the command itself answers the Cancel before that.
+function captureEnd(f) {
+  const seen = {}, netcap = f.ctx.TrustyNetCapture, capture = netcap.capture;
+  netcap.capture = (...args) => {
+    const work = capture(...args);
+    work.then(() => { seen.done = "ok"; }, error => { seen.done = error.fields?.reason ?? error.message; });
+    return work;
+  };
+  return seen;
+}
+// The user hands the tab back; a click, which needs the debugger's turn, then runs without waiting for a timer.
+async function worksAgain(f, ask, why) {
+  await told(ask);
+  assert.equal((await ask("page_tab")).ok, true, why);
+  const click = await soon(ask("page_click", clicked));
+  assert.equal(click?.ok, true, `${why}: ${JSON.stringify(click)}`);
+  assert.equal(f.cdp.at(-1).method, "detach", why);
+}
+
+test("a capture cancelled before its reload never reloads the page and ends", async () => {
+  // Every way to the page, in order. A reload counts whichever way it is sent (#14546).
+  const start = async () => {
+    const all = await ready(), {f} = all, log = [];
+    const send = f.chrome.debugger.sendCommand, run = f.chrome.scripting.executeScript;
+    f.chrome.debugger.sendCommand = (target, method, params) => { log.push(method); return send(target, method, params); };
+    f.chrome.scripting.executeScript = props => { log.push(/reload/.test(props.func) ? "script reload" : "script"); return run(props); };
+    for (const name of ["reload", "update"]) {
+      const call = f.chrome.tabs[name];
+      f.chrome.tabs[name] = (...args) => { log.push("tabs." + name); return call(...args); };
+    }
+    return {...all, log, seen:captureEnd(f), pending:() => all.ask("page_capture_network", {...doc, ...CAPTURE, reload:true})};
+  };
+  const reloads = log => log.findIndex(m => /^(Page\.(reload|navigate)|Runtime\.|tabs\.|script reload)/.test(m));
+  // Without a Cancel the page is reloaded; every command before that is a moment to press Cancel in.
+  const plainRun = await start();
+  assert.equal(await soon(plainRun.pending()), null);
+  const at = reloads(plainRun.log), before = plainRun.log.slice(0, at).filter(m => m !== "script");
+  assert.ok(at >= 0 && before.length > 0, "the capture reloads nothing: " + plainRun.log);
+  for (const method of new Set(before)) {
+    const {f, ask, log, seen, pending} = await start(), tab = f.tabs.get(7);
+    tab.hang = method;
+    const answer = pending();
+    assert.equal(await soon(answer), null, method);
+    assert.equal(log.at(-1), method, "the capture does not wait there");
+    await press(f, 7);
+    assert.equal((await soon(answer)).reason, "user_cancelled", method);
+    tab.hang = null;
+    tab.release();
+    await settle();
+    await fireAll(f);
+    assert.equal(reloads(log), -1, `${method}: the page was reloaded: ${log}`);
+    assert.equal(seen.done, "capture_cancelled", method);
+    await worksAgain(f, ask, method);
+  }
+});
+
+test("a capture cancelled while it waits for its turn is refused at once and gives its place up", async () => {
+  const {f, ask} = await ready(), seen = captureEnd(f);
+  // Another user of the tab's debugger holds the turn.
+  const turn = await f.ctx.TrustyEmulation.claim(7);
+  const pending = ask("page_capture_network", {...doc, ...CAPTURE});
+  assert.equal(await soon(pending), null);
+  assert.deepEqual([f.cdp.map(c => c.method), seen.done], [["attach"], undefined], "the capture did not wait");
+  await press(f, 7);
+  assert.equal((await soon(pending)).reason, "user_cancelled");
+  // It ends before the other user does, with no timer, and never takes the debugger.
+  assert.equal(seen.done, "capture_cancelled");
+  await turn.release(turn.own);
+  await settle();
+  assert.deepEqual(f.cdp.map(c => c.method), ["attach", "detach"]);
+  await worksAgain(f, ask, "after the refusal");
+});
+
+// #14546: the reset's wait, the stop of the load and the detach come one after the other before the turn is free.
+test("a command that comes as a grant ends during a reload gets its turn", async () => {
+  for (const headers of [false, true]) {
+    const {f, grant, ask} = await ready(), other = seedRow(f, "g-other"), why = `headers: ${headers}`;
+    f.clock.manual = true;
+    // Chrome refuses a second attach, and answers no command from the reload until the tab is detached.
+    const {attach, detach, sendCommand} = f.chrome.debugger;
+    let attached = false, dead = false;
+    f.chrome.debugger.attach = async t => {
+      if (attached) throw new Error("Another debugger is already attached to the tab with id: 7.");
+      attached = true;
+      return attach(t);
+    };
+    f.chrome.debugger.detach = async t => { attached = dead = false; return detach(t); };
+    f.chrome.debugger.sendCommand = (t, method, params) => {
+      dead ||= method === "Page.reload";
+      const answer = sendCommand(t, method, params);
+      return dead ? forever() : answer;
+    };
+    assert.equal((await ask("page_emulate", EMULATE)).ok, true, why);
+    if (headers) await f.ctx.TrustyEmulation.holdForHeaders(7);
+    void ask("page_capture_network", {...doc, ...CAPTURE, reload:true});
+    await settle();
+    assert.equal(dead, true, why + ": no reload was sent");
+    const from = f.clock.now;
+    void f.command("grant_end", {grant, reason:"revoked", last:false});
+    if (headers) void f.ctx.TrustyEmulation.releaseHeaders(7);
+    let reply = null;
+    void f.command("page_click", {grant:other, tab:7, ...clicked}).then(r => { reply = r; });
+    // One timer at a time, each at its moment; `command` waits one settle after the answer.
+    for (await settle(), await settle(); !reply && f.clock.now - from < 10000; await settle(), await settle()) {
+      const [key, next] = [...f.timers].reduce((a, b) => b[1].at < a[1].at ? b : a);
+      f.timers.delete(key);
+      f.clock.now = Math.max(f.clock.now, next.at);
+      next.fn();
+    }
+    assert.equal(reply?.ok, true, `${why}: ${JSON.stringify(reply)}`);
+    assert.ok(f.clock.now - from < 2000, `${why}: ${f.clock.now - from} ms`);
+  }
 });

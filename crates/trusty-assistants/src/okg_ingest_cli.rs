@@ -1,5 +1,6 @@
 //! `ta okg ingest`: seed one assistant's OKG from a document root (#12453),
-//! and the `ta okg` parser; its read verbs are `crate::okg_read`.
+//! and the `ta okg` parser; its read verbs are `crate::okg_read`, the mail
+//! import is `crate::okg_import` (#14391).
 //!
 //! Why: the only doc-store ingest was the model tool `okg_ingest_docstore`,
 //! so seeding an assistant's graph took a model turn. The operator needs one
@@ -75,6 +76,23 @@ enum OkgVerb {
     /// content hash, so a rerun reports 0 new. The document root is only read.
     #[command(after_help = AFTER_HELP)]
     Ingest(IngestArgs),
+    /// Import the sent mail of one Google account into an assistant's own OKG:
+    /// the mails, the people they went to and the relation between them.
+    /// Account, mailbox and window stand in [okg.import] of its config.toml.
+    /// Unchanged mails are not read again; nothing is changed at Google.
+    // #14391
+    ImportMail(crate::okg_import::ImportMailArgs),
+    /// Import the own Google Drive documents of the last twelve months into an
+    /// assistant's own OKG, minus the folders of a private leave-out list.
+    /// The account stands in [okg.import] of its config.toml. Unchanged files
+    /// are not read again; nothing is changed at Google. Start with --dry-run.
+    // #14482
+    ImportDrive(crate::okg_import::drive::ImportDriveArgs),
+    /// Add the contacts of this Mac to the people of the one assistant whose
+    /// config.toml has [okg.contacts]. The Mac app calls this through the
+    /// console; the contacts come as JSON on stdin, and the answer is counts.
+    // #14462
+    ImportContacts(crate::okg_import::contacts::ImportContactsArgs),
     // #14392: the verbs that only read an assistant's own OKG.
     #[command(flatten)]
     Read(crate::okg_read::cli::ReadVerb),
@@ -123,6 +141,9 @@ pub(crate) async fn run(argv_tail: &[String]) -> Result<()> {
     };
     let args = match parsed.verb {
         OkgVerb::Ingest(args) => args,
+        OkgVerb::ImportMail(args) => return crate::okg_import::run(&args).await,
+        OkgVerb::ImportDrive(args) => return crate::okg_import::drive::run(&args).await,
+        OkgVerb::ImportContacts(args) => return crate::okg_import::contacts::run(&args).await,
         OkgVerb::Read(verb) => return crate::okg_read::cli::run(&verb),
     };
     let home = crate::ask::daemon::resolve_home(None, &args.instance)?;

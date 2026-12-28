@@ -140,7 +140,8 @@ impl LaunchdConfig {
     /// `RunAtLoad`, `StandardOutPath`/`StandardErrorPath` under `log_dir`,
     /// `SoftResourceLimits` + `HardResourceLimits` dicts (when `fd_limit` is
     /// `Some`), `ExitTimeOut` (#4393, from
-    /// [`crate::shutdown::TERMINATION_GRACE_SECS`]), and an
+    /// [`crate::shutdown::TERMINATION_GRACE_SECS`]), `ProcessType` (#14449,
+    /// when [`crate::launchd_labels::process_type_for_label`] names one), and an
     /// `EnvironmentVariables` dictionary when `env_vars` is non-empty. All
     /// string values are XML-escaped.
     ///
@@ -165,6 +166,7 @@ impl LaunchdConfig {
     /// Test: `render_plist_contains_core_keys`, `render_plist_keepalive_*`,
     /// `render_plist_escapes_xml`, `render_plist_includes_resource_limits`,
     /// `render_plist_declares_exit_timeout`,
+    /// `render_plist_console_is_interactive_14449`,
     /// `render_plist_drops_a_credential_env_var`,
     /// `render_plist_refuses_a_credential_program_argument`.
     pub fn render_plist(&self) -> Result<String> {
@@ -245,6 +247,14 @@ impl LaunchdConfig {
             "  <integer>{}</integer>\n",
             crate::shutdown::TERMINATION_GRACE_SECS
         ));
+
+        // #14449: without the key macOS throttles the job's disk reads, and
+        // its children inherit that. Keyed by label, so a job the registry
+        // does not name keeps its plist byte for byte.
+        if let Some(class) = crate::launchd_labels::process_type_for_label(&self.label) {
+            s.push_str("  <key>ProcessType</key>\n");
+            s.push_str(&format!("  <string>{class}</string>\n"));
+        }
 
         // #4919: carried forward from the installed unit when it had one.
         if let Some(wd) = &self.working_directory {
@@ -719,6 +729,31 @@ mod tests {
                 "rendering the measured system default would leave #4393 unfixed"
             );
         }
+    }
+
+    /// Why (#14449): the console's plist without `ProcessType` got its disk
+    /// reads throttled, and an installed one must be replaced, not kept.
+    /// What: the console's plist declares `Interactive`; the same plist
+    /// without the key asks for a rewrite and reload of a loaded job; another
+    /// job's plist has no key.
+    /// Test: itself.
+    #[test]
+    fn render_plist_console_is_interactive_14449() {
+        const KEY: &str = "  <key>ProcessType</key>\n  <string>Interactive</string>\n";
+        let mut cfg = sample(KeepAlive::OnSuccess);
+        assert!(!cfg.render_plist().unwrap().contains("ProcessType"));
+
+        cfg.label = crate::launchd_labels::CONSOLE.to_string();
+        let xml = cfg.render_plist().unwrap();
+        assert_eq!(xml.matches(KEY).count(), 1, "{xml}");
+
+        let old = xml.replace(KEY, "");
+        assert!(crate::launchd_activate::reload_needed(
+            &xml,
+            Some(&old),
+            true,
+            false
+        ));
     }
 
     #[test]

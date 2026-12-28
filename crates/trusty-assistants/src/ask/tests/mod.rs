@@ -8,6 +8,8 @@
 
 // #12945: the read-only `about_me` tool and the display-only client surface.
 mod about_me_tests;
+// #14492: messages to the Architect on the owner's request.
+mod architect_messages_tests;
 // #12841: no unbacked creation claim, no source file as an artifact.
 mod artifact_claims_tests;
 // #12453 M48: timing spans for cold-start measurement.
@@ -79,6 +81,8 @@ mod relayed_status_tests;
 mod replay_tests;
 // #14169: a replay runs only on a model proven local.
 mod replay_local_tests;
+// #14169: the tools a replay shows, and the verdict on the model's choice.
+mod replay_tools_tests;
 // #12518: the per-request usage log.
 mod request_usage_tests;
 // #13525: the `digest` kind cuts every send, draft-creating and handoff tool.
@@ -144,8 +148,14 @@ mod tools_tests;
 // #13309: a failed or Slack-qualified plain-ask turn stays out of the turn log.
 mod turn_left_out_tests;
 mod turn_log_tests;
+// #13309: a source request no call served gets one line.
+mod source_calls_tests;
 // #13309: the 2026-12-21 false-match and restated-count cases.
 mod unbacked_claim_cases_tests;
+// #14561: a typed decline with the chat window's notes, and its lookalikes.
+mod window_decline_tests;
+// #14560: a typed yes with the chat window's notes, and its lookalikes.
+mod window_yes_tests;
 // #12453: the read-only web search, HTTP stubbed on loopback.
 mod web_search_tests;
 // #12832: the writing flow: search by title, multi-word search, handoff replies.

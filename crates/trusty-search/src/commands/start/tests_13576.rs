@@ -9,6 +9,7 @@
 //! its next answer, and leaves a background `sleep` holding its stdout so the
 //! supervisor sees the exit through `child.wait()` only. Later runs either
 //! serve (`serve-after-quit`) or answer their startup probe and exit 0 again.
+//! A run that starts while a `hang` file exists never answers (#13581).
 //! Real time, not paused: real child processes are involved. A child of
 //! `tests` so it reuses that module's fakes.
 //! Test: the tests below.
@@ -42,6 +43,7 @@ fn write_mock_launcher() -> (tempfile::TempDir, std::path::PathBuf) {
         r#"#!/bin/sh
 here=$(dirname "$0")
 echo $$ >> "$here/spawns"
+[ -e "$here/hang" ] && { touch "$here/hanging"; exec sleep 600; }
 answer() {
   id=$(printf '%s' "$1" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
   [ -n "$id" ] || id=1
@@ -310,6 +312,61 @@ async fn python_clean_exits_exhaust_restarts_and_fall_back_to_ort_13576() {
     let at = py["next_retry_at"].as_str().expect("next_retry_at");
     chrono::DateTime::parse_from_rfc3339(at).expect("RFC 3339");
 
+    assert!(
+        switchable
+            .bootstrap_control()
+            .shutdown(Duration::from_secs(5))
+            .await
+    );
+}
+
+/// #13581: python serves, a max-calls recycle starts a replacement that
+/// hangs, and the old sidecar exits 0 meanwhile. Every restart exits 0 too, so
+/// `max_restarts` runs out and the watchdog falls back to ort. Fails on the
+/// pre-fix code: that exit ended supervision with no give-up signal, so the
+/// daemon stayed on python.
+/// Test: this test.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial]
+async fn python_clean_exit_after_a_recycle_falls_back_to_ort_13581() {
+    use SwitchableBackendKind::{Ort, Python};
+    use SwitchableBootstrapState::{FellBackToOrt, Ready};
+    // Far above the calls the bootstrap itself makes.
+    const MAX_CALLS: usize = 50;
+    let _calls = EnvGuard::set("TRUSTY_EMBEDDERD_RECYCLE_MAX_CALLS", &MAX_CALLS.to_string());
+    let _check = EnvGuard::set("TRUSTY_EMBEDDERD_RECYCLE_CHECK_SECS", "1");
+    let (dir, launcher) = write_mock_launcher();
+    let (switchable, _state) = start_supervised(launcher, 1);
+    assert!(
+        wait_for(|| is(&switchable, Python, Ready)).await,
+        "the bootstrap must swap to python, got {:?}",
+        switchable.active().bootstrap
+    );
+
+    std::fs::write(dir.path().join("hang"), b"").expect("write hang");
+    for _ in 0..MAX_CALLS {
+        let answered = switchable.embed_batch(&["towards the recycle"]).await;
+        assert!(answered.is_ok(), "a call before the recycle: {answered:?}");
+    }
+    assert!(
+        wait_for(|| dir.path().join("hanging").exists()).await,
+        "no recycle replacement was started"
+    );
+    std::fs::remove_file(dir.path().join("hang")).expect("remove hang");
+    std::fs::write(dir.path().join("quit"), b"").expect("write quit");
+    let answered = switchable.embed_batch(&["last call before exit"]).await;
+    assert!(answered.is_ok(), "the call before the exit: {answered:?}");
+
+    assert!(
+        wait_for(|| is(&switchable, Ort, FellBackToOrt)).await,
+        "#13581: a clean exit after a recycle must fall back to ort, got {:?} / {:?}",
+        switchable.active().kind,
+        switchable.active().bootstrap
+    );
+    assert!(
+        switchable.embed_batch(&["on ort"]).await.is_ok(),
+        "ort serves after the fallback"
+    );
     assert!(
         switchable
             .bootstrap_control()

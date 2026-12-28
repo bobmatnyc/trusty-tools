@@ -6,6 +6,56 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [0.19.0] — 2026-12-28
+
+Everything new since 0.18.0, the last stable release, including what shipped in 0.19.0-rc.1 to rc.3. Three things to check before you upgrade:
+
+- A plain `tctl install` no longer installs trusty-review on a host that does not already have it. To get it, run `tctl install trusty-review`.
+- Breaking for library users: the public constant `ORT_CRATES` grew from 1 entry to 3, the enum `cli::Commands` has the new variant `Uninstall`, and `run_stages`, `StageOutcome` and `VerifyTailReport` changed. See Breaking below.
+- On a 0.19.0 release candidate, `tctl upgrade` does not offer the final 0.19.0. Run `tctl self-update`, or `tctl install` with `TRUSTY_VERSION` unset.
+
+### Breaking
+
+- The public const `download::glibc::ORT_CRATES` grows from `[&str; 1]` to `[&str; 3]` (adds `trusty-memory` and `trusty-summarizer`). Array length is part of the type, so any downstream binding it as `[&str; 1]` stops compiling (#13712).
+- The public function `commands::ensure::project_setup::run_stages` takes a second argument, `home: Option<&Path>`. The public structs `commands::ensure::report::StageOutcome` and `commands::verify_tail::VerifyTailReport` gain the public fields `skipped` and `ensure_skipped`. Code that calls the function or builds either struct stops compiling (#13727).
+- The public enum `cli::Commands` gains the variant `Uninstall`. It is not `#[non_exhaustive]`, so a `match` on it outside this crate without a wildcard arm stops compiling (#13842).
+
+### Added
+
+- `tctl uninstall trusty-review [--dry-run] [-y] [--json]` removes trusty-review. It refuses a copy tctl did not install, evicts the retired `com.trusty.review` launchd units, removes the binaries tctl placed (including a legacy `~/.local/bin` copy), runs `cargo uninstall` and `mise reshim` where they apply, drops trusty-review from the install record, this directory's `.mcp.json` and tm's user-wide MCP entries, and then checks nothing named trusty-review is left, so `tctl stack health` stops reporting it and bare `tctl install` and `tctl upgrade` do not reinstall it. Data, logs, credentials, trusty-search and trusty-analyze are kept, and the report lists them with any leftover MCP entries in parent directories. Exit codes: 0 removed or already absent, 2 a step failed, 3 a usage error or no terminal without `-y`. Only trusty-review is accepted (#13842).
+
+### Fixed
+
+- `tctl install` run outside a project folder no longer writes `.mcp.json` into the current folder, and no longer exits 2 when that folder is not writable, such as `/` for a non-root user in a clean container. The `.mcp.json` patch is skipped there like `index-register` and `palace-create`, and prints `mcp-json skipped, no project folder` with the command to run inside a project. Inside a project folder a failed patch still exits 2. `tctl ensure` is unchanged (#13454, #12443, #13349).
+- `tctl install trusty-memory` and `tctl install trusty-summarizer` on a Linux host below glibc 2.39 (Debian 12, Ubuntu 22.04, Amazon Linux 2023) now ask for the `x86_64-linux-al2023` / `aarch64-linux-al2023` load-dynamic asset, as `trusty-search` already did. Before, they got the native asset, which fails with `GLIBC_2.38 not found` (#13712).
+  - trusty-summarizer 0.3.0 carries both assets. Hosts at glibc 2.34 to 2.38 download one and get the `ORT_DYLIB_PATH` setup note. Below 2.34, tctl refuses it and falls back to `cargo install trusty-summarizer`.
+  - trusty-memory 1.1.3, the newest release today, carries neither. On these hosts tctl falls back to `cargo install trusty-memory`. Without cargo the install stops with an error and places nothing. That source build bundles an ONNX Runtime that needs glibc 2.38 or newer, so it is not expected to work below that. The download applies from the first trusty-memory release that carries the asset.
+  - On an arm64 host at glibc 2.39 or above, or with glibc unknown, both crates keep the native `aarch64-unknown-linux-gnu` asset, which bundles ONNX Runtime, and print no `ORT_DYLIB_PATH` note. Only `trusty-search`'s native arm64 asset is load-dynamic.
+- tctl reads a downloaded Linux binary's highest `GLIBC_x.y` need and does not place it when the host glibc is older. It then falls back to `cargo install <crate>`. If that also fails, `tctl install` names the crate, both versions and `cargo install <crate> --locked`; `tctl upgrade` shows only cargo's error. trusty-memory and trusty-summarizer previously installed on glibc 2.36 and then failed the health gate (#13712).
+- `tctl install` and `tctl ensure` run outside a project folder no longer exit 2 on `palace-create`. The `index-register` and `palace-create` stages are skipped there, print `skipped, no project folder` with the command to run inside a project, and carry a `skipped` field in `--json`. The last line of `tctl install` names the skipped stages instead of saying `VERIFIED`. Every other ensure or health failure still exits 2, including a project-folder check that cannot be completed (#13727).
+- Bare `tctl config` no longer exits 2 because a member has no `config --json` verb. Such a member prints `skipped` and is listed under `skipped` in `--json`. A member that crashes, times out, cannot start, prints invalid JSON or exits non-zero for any other reason is still `FAILED` and still makes the command exit 2. Naming only members without the verb exits 3 (#13764).
+- Bare `tctl config` no longer exits 2 because trusty-events is absent. `tctl install` never installs that internal member, so a bare run now leaves it out of the report when it is absent. It is still `FAILED` when it is present but broken, when its presence cannot be read, or when it is named. Any other absent member still makes the command exit 2 (#13859).
+- `tctl install` now exits 3 before placing any binary when trusty-mpm is selected, the service step runs, and git is still missing after the prerequisite phase. It prints one line naming git and how to install it. Before, it placed every binary and then `tm fleet init` failed at `git init` with exit 1 (#14000).
+- `TRUSTY_VERSION=<version> sh install.sh` now passes the pinned version, with any `trusty-installer-v` or `v` prefix stripped, to `trusty-installer install`. The installer then keeps itself at that version instead of resolving trusty-installer to the newest stable release. Before, a prerelease pin such as `0.19.0-rc.2` made the install step target `0.18.0`, refuse the downgrade, and exit 2 (#14016).
+- `tctl install` run by an installer newer than every stable release keeps the running installer when the build at the install destination is that same version, instead of refusing the older release and exiting 2. Every other member, and a newer build at the destination that is not the running installer, is still refused (#14016).
+- On a host without launchd, the verify step shows a daemon that only launchd starts as `skipped (not applicable on Linux: launchd is macOS-only)` instead of `down (...)`. In `--json`, that row's `health` is `"skipped"`, not `"down"` (#14016).
+- `tctl install` now names every missing prerequisite in one refusal and exits 3. With python3 and tmux both missing it lists both, each with its fix, instead of stopping at python3 and showing tmux only on the next run. A tmux gap and a git gap after the prerequisite phase are combined the same way. A single missing prerequisite keeps its old message (#14038).
+- `tctl install`, `tctl upgrade` and `tctl self-update` no longer replace the installer with an older release (#14085). They now read both `trusty-installer` and `tctl`, plus the running version, and place nothing below the newest of them. A release candidate only at `tctl` used to be replaced by the newest stable release.
+  - A `tctl` or `trusty-installer` whose version cannot be read stops the replacement with an error.
+  - When GitHub is unreachable, the `cargo install` fallback runs only after crates.io names a version at or above that floor, and installs exactly that version. If cargo cannot provide it, the installed files stay as they are; any other version found afterwards is an error.
+  - A failed archive install that already replaced one of the two names no longer lets the `cargo install` fallback place an older release over it.
+  - A newer or unreadable installer that lands while another run downloads or builds now stays: the destination is read again right before the write, and that run ends with an error.
+  - `tctl install` now prints which older release it refused, and any older build still at the other name.
+  - `tctl upgrade` and `tctl upgrade --check` now print why an older installer release is not offered.
+
+### Changed
+
+- `tctl` installs trusty-review only on request. On a host without it, bare `tctl install` and `tctl install --dry-run` no longer select it, and bare `tctl upgrade` and `tctl updates` no longer offer it. `tctl install trusty-review` installs it with trusty-search and trusty-analyze, and a failed review install still exits non-zero. `tctl install agents` and the picker's `all` leave it out even where it is installed. Bare `tctl install` opens that picker on a terminal: pick trusty-review's number, or name it, to refresh it there. Where its binary is present, including a broken one, bare `tctl upgrade` and a bare `tctl install` without the picker cover it as before. Without it, `tctl status`, `tctl stack health`, `tctl stack doctor` and bare `tctl config` no longer count it, and `tctl ensure` adds no `trusty-review` entry to `.mcp.json`. The `agents` bundle is now trusty-search, trusty-memory and trusty-mpm, and the picker labels trusty-review "on request" (#13770).
+
+### Documentation
+
+- The companion-binary docs no longer call `trusty-summarizer-convert` `publish = false`: it is its own published crate, which `cargo install trusty-summarizer` still does not build. The release.yml drift test now also pins the summarizer build's `CARGO_FEATURES` to `trusty-summarizer-convert/summarizer-backends` (#13966)
+
 ## [0.19.0-rc.3] — 2026-12-22
 
 ### Fixed

@@ -365,3 +365,13 @@ def test_a_dry_run_checks_and_writes_nothing(fp, root, monkeypatch):
     monkeypatch.setattr(fp.il_check, "live_sessions", lambda now, run=None: pytest.fail("a dry run ran the check"))
     assert fp.main(["--dry-run", "--interval", "60"]) == 0
     assert not os.path.exists(path(root))
+
+
+def test_the_poller_s_helper_row_is_not_judged_for_a_ledger():
+    import dashboard_fleet
+
+    def run(argv, **kw):
+        out = f"1800000000 {dashboard_fleet.POLLER}\n" if "list-sessions" in argv else ""
+        return subprocess.CompletedProcess(argv, 0, out, "")
+
+    assert ic.live_sessions(1_800_000_000, run)[0] == {}

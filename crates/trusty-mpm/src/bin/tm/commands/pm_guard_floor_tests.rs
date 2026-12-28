@@ -563,8 +563,10 @@ fn a_scratch_socket_kill_passes_every_floor() {
 #[test]
 fn a_log_only_kill_finding_allows_and_is_kept_for_the_record() {
     let fx = fixture();
+    // #14510: a script shown to end the shared server refuses; one whose
+    // socket the guard cannot place is still log-only.
     let script = fx.cwd.join("exp2.sh");
-    let body = "#!/bin/bash\nT=/tmp/x\nTMUX_TMPDIR=\"$T\" tmux kill-server\n";
+    let body = "#!/bin/bash\ntmux -S \"$SOCK\" kill-server\n";
     std::fs::write(&script, body).expect("write script");
     for bypassed in [false, true] {
         for command in [
@@ -579,11 +581,19 @@ fn a_log_only_kill_finding_allows_and_is_kept_for_the_record() {
             let kept = gate.would_refuse().map(|d| d.rule);
             assert_eq!(kept, Some(TMUX_KILL_SERVER_RULE), "{command} {bypassed}");
         }
-        let call = bash(&fx, "tmux kill-server");
-        let gate = ArchitectGate::new(&call, pm_env(&fx), MpmConfig::default);
-        let deny = evaluate_floors(&call, &fx.cwd, &gate, &probes(&NoArchitect), bypassed);
-        assert_eq!(deny.map(|d| d.rule), Some(TMUX_KILL_SERVER_RULE));
-        assert!(gate.would_refuse().is_none());
+        let fleet = fx.cwd.join("fleet.sh");
+        let body = "#!/bin/bash\nT=/tmp/x\nTMUX_TMPDIR=\"$T\" tmux kill-server\n";
+        std::fs::write(&fleet, body).expect("write script");
+        for command in [
+            "tmux kill-server".to_string(),
+            format!("bash {}", fleet.display()),
+        ] {
+            let call = bash(&fx, &command);
+            let gate = ArchitectGate::new(&call, pm_env(&fx), MpmConfig::default);
+            let deny = evaluate_floors(&call, &fx.cwd, &gate, &probes(&NoArchitect), bypassed);
+            assert_eq!(deny.map(|d| d.rule), Some(TMUX_KILL_SERVER_RULE));
+            assert!(gate.would_refuse().is_none(), "{command}");
+        }
     }
 }
 
