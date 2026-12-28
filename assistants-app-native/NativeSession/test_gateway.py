@@ -45,7 +45,7 @@ class SessionRequests(unittest.TestCase):
         peer = patch("upstream_peer.trusted", return_value=True)  # #14093: test_upstream_peer uses the real check
         peer.start()
         self.addCleanup(peer.stop)
-        reply =self.upstream.return_value.getresponse.return_value
+        reply = self.upstream.return_value.getresponse.return_value
         reply.status = 200
         reply.getheader.return_value = "application/json"
         reply.read1.side_effect = [b"{}", b""]

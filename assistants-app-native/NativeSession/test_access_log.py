@@ -95,7 +95,7 @@ class GatewayCase(unittest.TestCase):
         peer = mock.patch("upstream_peer.trusted", return_value=True)  # #14093: test_upstream_peer uses the real check
         self.peer = peer.start()
         self.addCleanup(peer.stop)
-        self.mac =ec.generate_private_key(ec.SECP256R1())
+        self.mac = ec.generate_private_key(ec.SECP256R1())
         self.uid = str(os.getuid())
         enrollment = {"user": pwd.getpwuid(os.getuid()).pw_name, "uid": self.uid, "publicKey": b64_point(self.mac)}
         self.store = mobile_gateway.Store(self.tmp / "state", enrollment)

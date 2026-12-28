@@ -97,7 +97,7 @@ class GatewayHarness(unittest.TestCase):
         peer = patch("upstream_peer.trusted", return_value=True)
         peer.start()
         self.addCleanup(peer.stop)
-        self.backend =ThreadingHTTPServer(("127.0.0.1", 0), Upstream)
+        self.backend = ThreadingHTTPServer(("127.0.0.1", 0), Upstream)
         self.backend.release = threading.Event()
         self.serve(self.backend)
         self.launch()
