@@ -76,6 +76,9 @@ const KINDS = {
   "forward":["page_forward", {}, slow],
   "a reload":["page_reload", {}, slow],
   "a screenshot":["page_screenshot", doc, f => { views(f); hangCdp("Page.captureScreenshot")(f); }],
+  // #14415: the second request for a hidden tab's picture.
+  "a screenshot of a hidden tab":["page_screenshot", doc,
+    f => { views(f); f.tabs.get(7).visibility = "hidden"; hangCdp("Page.captureScreenshot")(f); }],
   "a read":["page_read", {...doc, ...READ}, hangFunc("pageInspect")],
   "a find":["page_find", {...doc, role:"button", name:null, text:null, within_ref:null, limit:5}, hangFunc("pageInspect")],
   "a read waiting for its frame":["page_read", {...doc, ...READ},
@@ -371,4 +374,97 @@ test("a click whose debugger comes after the Cancel sends nothing", async () => 
   go();
   await settle();
   assert.deepEqual(f.cdp.map(c => c.method), ["attach", "detach"]);
+});
+
+// #14448: after its own attach a command reads the page size again every 25 ms until it holds.
+test("a Cancel while the page size settles ends the reads and sends nothing", async () => {
+  const resized = {...at, metrics:{...at.metrics, css_height:500}};
+  for (const [op, fields] of [["page_screenshot", doc], ["page_click_at", resized]]) {
+    const {f, ask} = await ready();
+    views(f);
+    f.clock.manual = true;
+    const step = async () => {
+      const [key, t] = [...f.timers].find(([, t]) => t.ms === 25) ?? [];
+      if (t) { f.timers.delete(key); t.fn(); }
+      await settle();
+      return Boolean(t);
+    };
+    const pending = ask(op, fields);
+    assert.equal(await soon(pending), null, op);
+    assert.equal(await step(), true, op + " does not wait for the page size");
+    await press(f, 7);
+    assert.equal((await soon(pending)).reason, "user_cancelled", op);
+    const ran = f.ran.length;
+    while (await step());
+    assert.deepEqual(f.ran.slice(ran), [], op);
+    assert.deepEqual(f.cdp.filter(c => ACTS.test(c.method)), [], op);
+    assert.equal(f.cdp.at(-1).method, "detach", op);
+  }
+});
+
+// #14415: a hidden tab's picture or frame is asked for a second time after 300 ms.
+test("a Cancel ends a hidden tab's picture or frame at once, before or after the second request", async () => {
+  for (const [op, fields] of [["page_screenshot", doc], ["page_read", {...doc, ...READ}]]) for (const asked of [1, 2]) {
+    const {f, ask} = await ready();
+    views(f);
+    Object.assign(f.tabs.get(7), {visibility:"hidden", hang:"Page.captureScreenshot"});
+    const why = `${op}, ${asked} asked`, frames = () => f.cdp.filter(c => c.method === "Page.captureScreenshot").length;
+    const pending = ask(op, fields);
+    assert.equal(await soon(pending), null, why);
+    if (asked === 2) {
+      const [key, t] = [...f.timers].find(([, t]) => t.ms === 300);
+      f.timers.delete(key);
+      t.fn();
+      await settle();
+    }
+    assert.equal(frames(), asked, why);
+    await press(f, 7);
+    assert.equal((await soon(pending)).reason, "user_cancelled", why);
+    // Without a timer: the debugger is free and no second request is planned.
+    assert.equal(f.cdp.at(-1).method, "detach", why);
+    assert.equal([...f.timers.values()].some(t => t.ms === 300), false, why);
+    await fireAll(f);
+    assert.equal(frames(), asked, why);
+  }
+});
+
+test("a hidden tab's read whose debugger comes after the Cancel asks for no frame", async () => {
+  const {f, ask} = await ready();
+  f.tabs.get(7).visibility = "hidden";
+  const attach = f.chrome.debugger.attach;
+  let go;
+  f.chrome.debugger.attach = async t => { await new Promise(done => { go = done; }); return attach(t); };
+  const pending = ask("page_read", {...doc, ...READ});
+  assert.equal(await soon(pending), null);
+  await press(f, 7);
+  assert.equal((await soon(pending)).reason, "user_cancelled");
+  go();
+  await settle();
+  await fireAll(f);
+  assert.deepEqual(f.cdp.map(c => c.method), ["attach", "detach"]);
+});
+
+// #14415: a screenshot Chrome refused looks at the tab again to name why.
+test("a Cancel while a failed screenshot is being named sends no script", async () => {
+  const {f, ask} = await ready();
+  views(f);
+  const send = f.chrome.debugger.sendCommand, get = f.chrome.tabs.get, run = f.chrome.scripting.executeScript;
+  const scripts = [];
+  let failed = false, go;
+  f.chrome.scripting.executeScript = props => { scripts.push(props.func?.name); return run(props); };
+  f.chrome.debugger.sendCommand = async (target, method, params) => {
+    if (method !== "Page.captureScreenshot") return send(target, method, params);
+    failed = true;
+    throw new Error("Unable to capture screenshot");
+  };
+  f.chrome.tabs.get = async tab => { if (failed) await new Promise(done => { go = done; }); return get(tab); };
+  const pending = ask("page_screenshot", doc);
+  assert.equal(await soon(pending), null);
+  assert.ok(go, "the failure was not looked at");
+  await press(f, 7);
+  assert.equal((await soon(pending)).reason, "user_cancelled");
+  const sent = scripts.length;
+  go();
+  await settle();
+  assert.deepEqual(scripts.slice(sent), []);
 });

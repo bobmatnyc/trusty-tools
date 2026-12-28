@@ -107,16 +107,39 @@ pub fn own_palace_of(home: &AssistantHome) -> Result<String, String> {
 /// [`own_palace_of`] with the palace its name reached (#13550), for [`wrap`].
 /// Test: `super::tests::memory_read_tests::every_memory_read_is_held_to_the_own_palace`.
 pub(crate) fn checked_palace_of(home: &AssistantHome) -> Result<OwnPalace, String> {
-    checked_palace_in(&crate::agents::agents_dir_candidates(), home)
+    ask_palace_in(&crate::agents::agents_dir_candidates(), home)
 }
 
-/// The name [`checked_palace_in`] accepts.
+/// The name [`ask_palace_in`] accepts.
 /// Test: `super::tests::memory_write_tests::two_homes_sharing_a_palace_get_no_memory_read`.
 pub(crate) fn own_palace_in(dirs: &[PathBuf], home: &AssistantHome) -> Result<String, String> {
-    checked_palace_in(dirs, home).map(|own| own.name)
+    ask_palace_in(dirs, home).map(|own| own.name)
 }
 
-/// [`checked_palace_of`] against explicit agent dirs; an `agent.toml` that exists
+/// The palace an ask of `home` may read and write: the one
+/// [`checked_palace_in`] accepts, unless another home is bound to it.
+///
+/// Why: #14335 — [`checked_palace_in`] sees only the assistants with an agent
+/// config, so an ask used a palace bound to any other home.
+/// What: adds [`memory_policy::is_bound_elsewhere`], the memory browser's rule
+/// (#14068). A claim that cannot be known refuses too. The texts are logged:
+/// none names a palace, and that of an unknown claim names the faulty home.
+/// Test: `super::tests::memory_read_tests::a_palace_bound_to_another_home_refuses_every_memory_read`,
+/// `super::tests::memory_read_tests::an_unreadable_binding_of_another_home_refuses_every_memory_read`,
+/// `super::tests::memory_read_tests::the_own_palace_is_read_beside_another_home`,
+/// `super::tests::memory_write_tests::a_palace_bound_to_another_home_gets_no_memory_write`,
+/// `super::tests::memory_forget_tests::a_queued_forget_in_a_palace_bound_to_another_home_removes_nothing`.
+fn ask_palace_in(dirs: &[PathBuf], home: &AssistantHome) -> Result<OwnPalace, String> {
+    let own = checked_palace_in(dirs, home)?;
+    match memory_policy::is_bound_elsewhere(dirs, home, &[&own.name, &own.reached]) {
+        Ok(false) => Ok(own),
+        Ok(true) => Err("another assistant is bound to it".into()),
+        // #14335: logged, so the owner finds the faulty home.
+        Err(unknown) => Err(unknown),
+    }
+}
+
+/// The palace of `home` by the memory tools' rule; an `agent.toml` that exists
 /// but does not parse is an error, never "no bindings" (#12453 M47); a palace
 /// another instance claims is refused, as the write path does.
 /// Test: `super::tests::memory_write_tests::a_malformed_agent_toml_refuses_the_own_palace`,

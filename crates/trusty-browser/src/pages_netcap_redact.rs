@@ -17,7 +17,7 @@
 
 use crate::pages_netcap_masks::CaptureMasks;
 pub use crate::pages_netcap_names::header_denied;
-use crate::pages_netcap_names::{Class, class, plain};
+use crate::pages_netcap_names::{Class, card_code, card_object, class_in, plain};
 use crate::pages_netcap_scan::{json_mime, strip_xssi};
 pub use crate::pages_netcap_scan::{redact_url, scrub_text};
 use crate::pyjson::Json;
@@ -99,8 +99,9 @@ fn mask_one(v: &mut Json) -> u64 {
 }
 
 /// Is `value` under the name `name` a secret? Strong always; weak only as a non-[`plain`] string.
-fn secret_json(name: &str, value: &Json) -> bool {
-    match class(name) {
+/// #14496: `card` when the name sits directly in a card object.
+fn secret_json(name: &str, value: &Json, card: bool) -> bool {
+    match class_in(name, card) {
         Some(Class::Strong) => true,
         Some(Class::Weak) => value.as_str().is_some_and(|s| !plain(s)),
         None => false,
@@ -124,37 +125,45 @@ pub(crate) fn lower_in(name: &str, set: &[&str]) -> bool {
 /// same rules as any object.
 /// Test: `name_value_pairs_and_nested_json_strings_are_masked`, `a_hotel_payload_survives_byte_for_byte`.
 pub fn redact_json(value: &mut Json, depth: usize) -> u64 {
+    redact_in(value, depth, false)
+}
+
+/// [`redact_json`]; #14496: `card` when `value` is a card object ([`card_object`]), a list of
+/// them, or JSON text of either, which makes a bare `number` or `exp` directly in it a secret name.
+/// An object with a security code key of its own ([`card_code`]) is a card object too, in any key order.
+fn redact_in(value: &mut Json, depth: usize, card: bool) -> u64 {
     match value {
         Json::Object(pairs) => {
+            let card = card || pairs.iter().any(|(k, _)| card_code(k));
             let pair_name = pairs
                 .iter()
                 .filter(|(k, _)| lower_in(k, &NAME_FIELDS))
-                .find_map(|(_, v)| v.as_str().filter(|n| class(n).is_some()))
+                .find_map(|(_, v)| v.as_str().filter(|n| class_in(n, card).is_some()))
                 .map(str::to_owned);
             pairs
                 .iter_mut()
                 .map(|(k, v)| {
                     let beside = pair_name
                         .as_deref()
-                        .is_some_and(|n| lower_in(k, &VALUE_FIELDS) && secret_json(n, v));
-                    if secret_json(k, v) || beside {
+                        .is_some_and(|n| lower_in(k, &VALUE_FIELDS) && secret_json(n, v, card));
+                    if secret_json(k, v, card) || beside {
                         mask_one(v)
                     } else {
-                        redact_json(v, depth)
+                        redact_in(v, depth, card_object(k))
                     }
                 })
                 .sum()
         }
         Json::Array(items) => {
             if let [Json::Str(name), second] = items.as_mut_slice()
-                && secret_json(name, second)
+                && secret_json(name, second, card)
             {
                 return mask_one(second);
             }
-            items.iter_mut().map(|v| redact_json(v, depth)).sum()
+            items.iter_mut().map(|v| redact_in(v, depth, card)).sum()
         }
         Json::Str(s) => {
-            if let Some(hits) = nested(s, depth) {
+            if let Some(hits) = nested(s, depth, card) {
                 return hits;
             }
             let (text, hits) = scrub_text(s);
@@ -168,7 +177,7 @@ pub fn redact_json(value: &mut Json, depth: usize) -> u64 {
 }
 
 /// A string holding a JSON object or array, masked inside (#13580 R4); `None` when it is not one.
-fn nested(s: &mut String, depth: usize) -> Option<u64> {
+fn nested(s: &mut String, depth: usize, card: bool) -> Option<u64> {
     if depth == 0 || !s.trim_start().starts_with(['{', '[']) {
         return None;
     }
@@ -176,7 +185,7 @@ fn nested(s: &mut String, depth: usize) -> Option<u64> {
     if too_deep(&parsed, 1) {
         return None;
     }
-    let hits = redact_json(&mut parsed, depth - 1);
+    let hits = redact_in(&mut parsed, depth - 1, card);
     if hits > 0 {
         *s = parsed.dumps(false).ok()?;
     }

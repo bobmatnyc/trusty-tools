@@ -15,10 +15,12 @@ use anyhow::Result;
 use serde_json::Value;
 
 use super::profile::ProfileField;
-use super::{SettingsError, indexes, instance_home, profile, project, projects, sign_ins, skills};
+use super::{
+    SettingsError, indexes, instance_home, memory, profile, project, projects, sign_ins, skills,
+};
 
 /// The one-line usage a refused command line prints after its reason.
-pub const SETTINGS_USAGE_SHORT: &str = "usage: ta settings project|profile|search-indexes|skills|sign-ins get|set …, or projects list|get|set; `ta settings --help` prints the details";
+pub const SETTINGS_USAGE_SHORT: &str = "usage: ta settings project|profile|search-indexes|skills|sign-ins get|set …, memory list|get, or projects list|get|set; `ta settings --help` prints the details";
 
 /// `ta settings --help`.
 pub const SETTINGS_USAGE: &str = concat!(
@@ -34,12 +36,17 @@ pub const SETTINGS_USAGE: &str = concat!(
     env!("TA_BIN_NAME"),
     " settings sign-ins get --assistant <id>\n  ",
     env!("TA_BIN_NAME"),
+    " settings memory list --assistant <id>\n  ",
+    env!("TA_BIN_NAME"),
+    " settings memory get --assistant <id> --drawer <drawer id>\n  ",
+    env!("TA_BIN_NAME"),
     " settings profile get\n  ",
     env!("TA_BIN_NAME"),
     " settings profile set --revision <rev> [--name|--email|--timezone|--location|--preferred-model <v>]…\n\n\
 Each verb prints one JSON object. A set takes the revision its get printed;\n\
 a stale one is refused. A refused request exits 2 with `Error: <kind>: <reason>`\n\
-on stderr, kind one of invalid, not_found, stale_revision, claimed, duplicate, unavailable.\n",
+on stderr, kind one of invalid, not_found, stale_revision, claimed, duplicate, unavailable,\n\
+palace_missing, palace_refused, timeout.\n",
 );
 
 /// The flags of one command line, by name.
@@ -112,7 +119,7 @@ pub(crate) async fn dispatch(args: &[String]) -> Result<Value, SettingsError> {
     }
     if !matches!(
         family.as_str(),
-        "project" | "search-indexes" | "skills" | "sign-ins"
+        "project" | "search-indexes" | "skills" | "sign-ins" | "memory"
     ) {
         return Err(SettingsError::Usage(format!("no family `{family}`")));
     }
@@ -135,6 +142,18 @@ pub(crate) async fn dispatch(args: &[String]) -> Result<Value, SettingsError> {
         ("sign-ins", "get") => {
             no_more(&flags)?;
             sign_ins::view(home.id()).await
+        }
+        // #14068: read only; there is no write verb.
+        ("memory", "list") => {
+            no_more(&flags)?;
+            memory::list(&home).await
+        }
+        ("memory", "get") => {
+            let raw = required(&mut flags, "--drawer")?;
+            no_more(&flags)?;
+            let drawer = uuid::Uuid::parse_str(&raw)
+                .map_err(|_| SettingsError::Invalid("`--drawer` is not a drawer id".into()))?;
+            memory::get(&home, drawer).await
         }
         _ => Err(SettingsError::Usage(format!("no verb `{family} {verb}`"))),
     }

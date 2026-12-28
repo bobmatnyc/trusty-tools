@@ -123,7 +123,7 @@ Narrowest first. The `[pm_guard.rules]` key above is narrower than all of them.
 |---|---|---|---|---|---|
 | per-process env var (below) | the one command's environment | one gate | that process | no | unset it |
 | `TRUSTY_MPM_DISABLE_HOOKS=1` | the session's environment | every pm-guard rule that is not absolute; the absolute floors still run first | that process | no | unset it |
-| `[pm_guard] enabled = false` | `~/.trusty-mpm/config.toml` | the whole `--pm-guard` hook, host-wide, absolute floors included; the only switch that removes them | next session launch | `tm doctor` row warns | remove it, relaunch |
+| `[pm_guard] enabled = false` | `~/.trusty-mpm/config.toml` | the whole `--pm-guard` hook, host-wide, absolute floors included; the only switch that removes them. The kill of the shared tmux server, or of all its other sessions, stays refused (GP-050, below) | next session launch | `tm doctor` row warns | remove it, relaunch |
 
 | Variable | Gate it opens |
 |---|---|
@@ -138,8 +138,39 @@ are absolute is the Absolute column of `docs/reference/guard-policies.md`;
 those hold under `TRUSTY_MPM_PM_UNRESTRICTED` and `TRUSTY_MPM_DISABLE_HOOKS`.
 The egress guard and the shadow guard have no switch.
 
+The egress guard also holds one pm-guard rule while `[pm_guard] enabled = false`
+(#14510): a call that ends the shared tmux server, or all its other sessions
+(`kill-session -a`), is refused, typed or in a script the call runs. No switch
+turns that off. To end one session, name it: `tmux kill-session -t =<name>`. The
+rules on such a named kill and every other pm-guard rule stay off with the setting.
+
 ## 6. Known gaps
 
+- The shared-server rule (GP-050) refuses a script only for a kill the script
+  is shown to aim at the shared server. Its limits; "logged" means the call
+  runs and leaves a line in `pm-guard-would-refuse.jsonl`:
+  - It follows scripts that run scripts, up to 4 deep, 32 per call and 256 KiB
+    each. A script past a limit, missing, unreadable, or at a path computed at
+    run time is only logged.
+  - A script written from a here-document and run in the same call is refused
+    when the call runs the file it wrote, by path or through a shell. It is
+    only logged when the call runs it under another name (`mv`), through a
+    pipe (`cat k.sh | sh`) or from another script.
+  - Such a script is refused also when it ends only its own private server by
+    process id or by a pattern (`kill "$(tmux -S "$S" ... '#{pid}')"`).
+    Write the script in one call and run it in the next: then it runs.
+  - A here-document message that quotes a signal kill is still refused when the
+    command line it starts on names a shell (`-m "fix(bash): ..."`).
+  - A typed `trap` string with a signal kill (`pkill`, `killall`, `kill`) is
+    not judged.
+  - A script that names the shared socket through a command substitution
+    (`-S "/tmp/tmux-$(id -u)/default"`), or a variable it does not set to a
+    plain path, is only logged.
+  - A kill in a Python or other non-shell script is only logged.
+  - A kill of a bare variable (`kill "$P"`) with no mention of tmux leaves no
+    log line.
+- `[pm_guard] enabled` switched on while a session runs leaves that session
+  without GP-050 until its next launch.
 - A rule key is host-wide: it applies to every session on the host. There is
   no per-session scope.
 - A key has no expiry and no code-side log. The palace note is the only

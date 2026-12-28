@@ -11,7 +11,7 @@ The paired device can reconnect over cellular or Wi-Fi while the Mac is awake, o
 
 ### Photos and files
 
-A chosen, pasted or dropped image is made smaller on the device, saved as a JPEG or PNG, and sent without its location, time and camera data. HEIC is converted. The original file is not changed. The message box shows progress and Send waits; only the X, or deleting the conversation, cancels an item. Otherwise it finishes in its own conversation, also after a lock or in another conversation. If iOS ends the app in the background, unsent text and files are lost. An image that cannot be read, is over 50 MB or is over 64 megapixels is not attached, and a message says why. Of an animation only the first picture is sent, and the message box says so. Other files are sent as they are, up to 5 MB.
+A chosen, pasted or dropped image is made smaller on the device, saved as a JPEG or PNG, and sent without its location, time and camera data. HEIC is converted. The original file is not changed. The message box shows progress and Send waits; only the X, or deleting the conversation, cancels an item. Otherwise it finishes in its own conversation, also after a lock or in another conversation. If iOS ends the app in the background, unsent text and files are lost; for the text during a shortcut see **Shortcuts**. An image that cannot be read, is over 50 MB or is over 64 megapixels is not attached, and a message says why. Of an animation only the first picture is sent, and the message box says so. Other files are sent as they are, up to 5 MB.
 
 A file needs no name. The message box and the sent message show a preview or the kind of file, never its name; VoiceOver reads the name, or the kind, such as “Image attachment”.
 
@@ -19,13 +19,25 @@ A file needs no name. The message box and the sent message show a preview or the
 
 A question in a reply shows as a form in that reply: fill it in and tap **Send answer**, or tap **Dismiss** to close it for good. It works as on the Mac and the web page. The answer goes to the assistant as your next message. A dismissal sends no message. If another device was first, a message says so. An answer never approves a write action. A question that cannot be read shows one line that says so.
 
+### Shortcuts
+
+An assistant can offer one of your Apple shortcuts by name. First add the name in the settings, **Shortcuts**, exactly as it stands in the Shortcuts app; each device has its own list, and the assistant does not see it. The offer shows the name and the whole text that is handed over. Characters that a font does not draw show as their number, such as ⟨U+202E⟩. Nothing runs before you tap **Run shortcut**.
+
+The tap first claims the offer on the Mac, so only one device runs it. With no connection nothing runs. Before Shortcuts opens, the device notes that this offer has started; from then on it never runs again there, and the card can only send a result. Then Shortcuts opens and comes back with the result, which goes to the assistant by itself as data from the device. If you come back and no answer follows within ten seconds, the card says so and sends nothing: **Keep waiting** waits on, **Send as unknown** tells the assistant that no answer came. A late answer still counts until something is sent. An output of more than 4,000 characters is not cut silently: the card offers to send the first part. If the assistant did not read a result, **Send result again** sends the stored one; the shortcut does not run a second time.
+
+Another app that registers the same `trustypair` scheme could catch the answer; a scheme of our own cannot prevent that. The random code in the way back keeps a forged answer out.
+
+The settings show the time, name and result of the last 20 runs, never a text or an output, and can delete them. The list, the runs and an open run are in one protected file that is in no backup. If iOS ends the app during a run, the result still comes back, but an output that was not sent by then is lost, and the card says so.
+
+Unsent text in the message box stays in memory (`DraftBox`). Only while a shortcut runs, the text of that conversation also waits on the device, encrypted and in no backup; it is back in the message box on return, also after iOS ended the app, and the copy is deleted. If you send or change the text during the run, the copy is deleted at once. If the copy cannot be read for the moment, it stays and the app tries again. Attached files are not kept. If the text cannot be saved, the card says so before Shortcuts opens, and you decide whether to run anyway. If you dictate or are in a voice conversation when you tap **Run shortcut**, listening ends first, and the words not yet sent join the text in the message box.
+
 ### Voice in the chat composer
 
-Tap the message box to open a larger editor in the centre of the screen. Tap the close button or outside it to return; the text and files stay.
+Tap the message box to open an editor in the centre of the screen. It starts with three lines and grows with the text; a long text scrolls in it. Tap the close button or outside it to return; the text and files stay.
 
-Tap the microphone to dictate. The words appear in the message box after any typed text. Pause, or tap the microphone again, to finish. Nothing is sent until you tap Send; only the voice conversation sends by itself.
+Tap the microphone to dictate. While it starts you see “Starting microphone…”; speak when the microphone icon is filled and the border is green. The words appear in the message box after any typed text. You can pause as long as you like; tap the microphone again to finish. Nothing is sent until you tap Send; only the voice conversation sends by itself.
 
-Tap the waveform button to enable two-way voice while Trusty is open. Say “Hey Trusty” or tap the microphone to start a conversation. Replies appear in the transcript and play in Marin’s voice. Tap the stop square to interrupt playback. The pause control mutes listening, the active microphone returns to wake-word standby, and the waveform button turns voice conversation off. Hands-free mode uses on-device English speech recognition.
+Tap the waveform button to enable two-way voice while Trusty is open. Say “Hey Trusty” or tap the microphone to start a conversation. Replies appear in the transcript and play in Marin’s voice. Tap the stop square to interrupt playback. When you answer at the very moment a reply ends, or very quietly, the words wait in the message box with a note, because they could be the reply itself; tap Send. The pause control mutes listening, the active microphone returns to wake-word standby, and the waveform button turns voice conversation off. Hands-free mode uses on-device English speech recognition.
 
 ### Mac service
 
@@ -39,6 +51,8 @@ The installer registers the mobile gateway as a per-user LaunchAgent. Tailscale 
 
 The gateway adds the owner token from `owner-token` in that folder to each signed phone write it forwards to the chat service. Without a usable token file (owned by you, mode 0600, not a symlink) it answers 503 and forwards nothing.
 
+Before it sends the token, the gateway asks macOS which process holds the other end of that connection. It must be a process of your account that runs `trusty-assistants/prototype/chat/server.py` by its absolute path. Otherwise the answer is 503, the access log says `owner_upstream`, and stderr names the reason. The Mac app makes the same check and forwards the request without the token. This stops another account that takes the port. It does not stop a program that runs as you.
+
 A paired device can read three settings in its signed session. It cannot change them; changes are made on the Mac.
 
 | Request | Fields in the answer |
@@ -51,13 +65,13 @@ These paths are exact, and every other method and configuration path is refused.
 
 #### Knowledge trees
 
-A paired device can browse, search and open the entries of an assistant's knowledge tree when its switch is on. The switch is separate for each device and off at first. It is turned on at the Mac; the id comes from `mobile_gateway.py devices`:
+A paired device can browse, search and open the entries of an assistant's knowledge tree when the switch for this device and this assistant is on. Each device has one switch per assistant, and all are off at first. It is turned on at the Mac, in **Paired Devices** or with this command; the id comes from `mobile_gateway.py devices`:
 
 ```sh
-/opt/homebrew/bin/python3 NativeSession/mobile_gateway.py okg <device id> on
+/opt/homebrew/bin/python3 NativeSession/mobile_gateway.py okg <device id> <assistant> on
 ```
 
-`off` closes the trees again, also for a read that is running. A device that is approved anew starts with the switch off.
+`off` closes the tree again, also for a read that is running. A device that is approved anew starts with all switches off. The one switch for all assistants of earlier versions counts for nothing, and the first look at the switches deletes it. An older gateway neither reads nor changes the switches per assistant: after a downgrade, a change there and a second update, they are as they were before the downgrade. While the Mac app is newer than the gateway, **Paired Devices** shows no knowledge switch and says that the gateway needs an update, because the device may be able to read every assistant until then. A switch belongs to the name of an assistant: if an assistant is deleted while its switch is on, the device can read a new assistant with the same name. **Paired Devices** still shows such a name and says so; turn it off there. A request without an assistant, as an earlier Mac app sends it, changes nothing: the new Mac app's gateway answers 400, the command ends with status 2, and an earlier Mac app shows that the request failed. No read tells the app the state of a switch: it sends `show` with `{}` for each assistant, and 403 `okg_off` means off, 400 `invalid_input` means on.
 
 Each read is `POST /api/console/assistants/{id}/okg/<read>` with a JSON object of at most 8 KiB. All take `limit` (1 to 200) and `cursor`, the `next_cursor` of the answer before.
 
@@ -76,7 +90,7 @@ A refusal is `{"error", "kind"}` with fixed text:
 
 | Status | `kind` | What the app does |
 | --- | --- | --- |
-| 403 | `okg_off` | say that the switch is turned on at the Mac |
+| 403 | `okg_off` | say that the switch for this assistant is turned on at the Mac |
 | 400 | `invalid_input` | correct the request |
 | 404 | `not_found` | no such entry |
 | 409 | `ambiguous`, `changed` | send an id; start at the first page |
@@ -112,7 +126,7 @@ To regenerate the Xcode project after changing its structure, run `xcodegen gene
 
 ## How TA features appear on iPhone
 
-The gear at the upper right opens the settings over the chat, in three groups: this device, all assistants, and the assistant of the current conversation. The paired phone can read the profile and the sign-ins; other settings are changed on the Mac. The avatar beside the gear shows your initials, or the picture of a contact you choose. The app keeps only a small copy of it, on the device and not in backups; "Remove picture" and "Forget Mac" delete it. OKG Explorer browses and searches what the assistant knows, read only (#14391). The Mac allows it for each device: Paired Devices, "Read knowledge (OKG)", off at first. What it shows is only in memory and is gone at the lock. The grid menu opens the conversations, and the threads and files.
+The gear at the upper right opens the settings over the chat, in three groups: this device, all assistants, and the assistant of the current conversation. The paired phone can read the profile and the sign-ins; other settings are changed on the Mac. The avatar beside the gear shows your initials, or the picture of a contact you choose. The app keeps only a small copy of it, on the device and not in backups; "Remove picture" and "Forget Mac" delete it. OKG Explorer browses and searches what the assistant knows, read only (#14391). The Mac allows it for each device and assistant: Paired Devices, "Read knowledge (OKG)", off at first. The app offers only the allowed assistants. An entry page can show its relations as a graph (#14439): the entry in the centre, arrows for the direction, a tap to go on; it draws at most 24 and says how many it leaves to the list. What it shows is only in memory and is gone at the lock. The grid menu opens the conversations, and the threads and files.
 
 The TA API owns assistant selection defaults, thread identity and history, project assignments, branch ancestry, and turn outcomes. The iPhone owns presentation, navigation, input focus, and unsent drafts.
 

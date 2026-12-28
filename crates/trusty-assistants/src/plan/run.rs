@@ -114,7 +114,9 @@ fn fault_report(why: &str) -> TickReport {
 /// failed arm is reported and retried on the next check. `shutdown` is
 /// polled during the pass and the wait; a pass it interrupts is dropped, and
 /// the slot it had claimed stays `running` (retried, or settled failed when
-/// the next slot fires). #12800: the ordinary plans are reported before the
+/// the next slot fires). #14492: a dropped pass is still reported, with what
+/// it had done by then, so a run settled before the stop keeps its line.
+/// #12800: the ordinary plans are reported before the
 /// checks start, so a stop during a look loses no line of a settled run; the
 /// checks give a second report only when they have something to say.
 /// Test: `super::tests::run_tests::run_picks_up_a_plan_added_by_another_writer`,
@@ -123,6 +125,8 @@ fn fault_report(why: &str) -> TickReport {
 /// `super::tests::run_tests::a_failing_arm_is_retried_only_at_the_safety_check`,
 /// `super::tests::run_tests::a_silently_dead_watch_is_rearmed_at_the_next_safety_check`,
 /// `super::tests::run_tests::shutdown_during_a_post_returns_at_once`,
+/// `super::tests::run_tests::a_stop_during_the_handoff_notices_keeps_the_line_of_a_settled_plan`,
+/// `super::tests::run_tests::a_stop_during_a_later_post_keeps_the_line_of_a_settled_plan`,
 /// `super::tests::check_tick_tests::a_stop_during_a_look_keeps_the_line_of_a_settled_plan`.
 pub async fn run_loop<W, S, R>(
     root: &Path,
@@ -152,12 +156,15 @@ pub async fn run_loop<W, S, R>(
         });
         // #12836 critic fix 2: a signal mid-pass ends the loop at once; the
         // claim in flight is left `running` for the next runner to settle.
-        let (pass, readable) = tokio::select! {
-            () = &mut shutdown => return,
-            pass = tick_plans(&homes, poster, Utc::now()) => pass,
+        // #14492: `pass` outlives the dropped tick, with every settled run.
+        let mut pass = TickReport::default();
+        let readable = tokio::select! {
+            () = &mut shutdown => None,
+            homes = tick_plans(&homes, poster, Utc::now(), &mut pass) => Some(homes),
         };
         // #12800: before the checks, which wait on a store and a mailbox.
         report(&pass);
+        let Some(readable) = readable else { return };
         let checks = tokio::select! {
             () = &mut shutdown => return,
             checks = tick_checks(&readable, poster, Utc::now()) => checks,

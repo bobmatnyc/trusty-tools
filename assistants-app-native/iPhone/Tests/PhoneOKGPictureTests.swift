@@ -53,6 +53,24 @@ import XCTest
         }
     }
 
+    /// #14438: some, none, and a check that failed, each also for an assistant without the reads.
+    func testTheAllowedAssistants() async throws {
+        let some: OKGMac.Answer = { $0.path.contains("/sample/") ? OKGMac.refusal(403, "okg_off") : OKGMac.garden($0) }
+        let none: OKGMac.Answer = { _ in OKGMac.refusal(403, "okg_off") }
+        let failed: OKGMac.Answer = { $0.raw == "{}" ? OKGMac.refusal(503, "unavailable") : OKGMac.garden($0) }
+        for (name, answer) in [("some", some), ("none", none), ("failed", failed)] {
+            for place in Self.places {
+                for look in Self.looks {
+                    OKGMac.reset(answer)
+                    try await picture("allowed-\(name)", place, look, assistant: name == "some" ? "second" : "sample")
+                }
+            }
+            OKGMac.reset(answer)
+            try await picture("allowed-\(name)-current-off", Self.places[0], Self.looks[0])
+            try await picture("allowed-\(name)-no-route", Self.places[0], Self.looks[0], assistant: "writer.two")
+        }
+    }
+
     func testTheStates() async throws {
         let place = Self.places[0], light = Self.looks[0], largest = Self.looks[2]
         for (name, status, kind) in [("off", 403, "okg_off"), ("damaged", 500, "unreadable"), ("outdated", 503, "outdated"), ("away", 0, "")] {

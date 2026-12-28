@@ -53,6 +53,10 @@ set -euo pipefail
 WORKSPACE_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "${WORKSPACE_ROOT}"
 
+# #14506: name or directory -> crate directory, shared by every release check.
+# shellcheck source=lib/crate_lookup.sh
+. "${WORKSPACE_ROOT}/scripts/lib/crate_lookup.sh"
+
 usage() {
   echo "Usage: scripts/check-publish-ready.sh <crate-name-or-dir>" >&2
   echo "" >&2
@@ -63,29 +67,6 @@ usage() {
   echo "release tag <prefix>-v<version> exists there too. Escape hatch (rare," >&2
   echo "deliberate use only): ALLOW_UNMERGED_PUBLISH=1 scripts/check-publish-ready.sh <crate>" >&2
   exit 2
-}
-
-# Why: callers may pass either the crates.io package name (e.g. `tga`) or the
-# crates/ directory name (e.g. `trusty-git-analytics`) — both are used
-# interchangeably throughout .trusty-mpm/INSTRUCTIONS.md and the cargo-publish skill.
-# What: resolves the input to a crate directory under crates/, trying it
-# directly first, then falling back to a `name = "<input>"` grep across every
-# crate manifest (handles the tga / trusty-git-analytics exception).
-resolve_crate_dir() {
-  local input="$1"
-  if [[ -f "${WORKSPACE_ROOT}/crates/${input}/Cargo.toml" ]]; then
-    echo "${input}"
-    return 0
-  fi
-  local manifest dir
-  for manifest in "${WORKSPACE_ROOT}"/crates/*/Cargo.toml; do
-    if grep -qE "^name[[:space:]]*=[[:space:]]*\"${input}\"" "${manifest}"; then
-      dir="$(basename "$(dirname "${manifest}")")"
-      echo "${dir}"
-      return 0
-    fi
-  done
-  return 1
 }
 
 # Why: mirrors read_package_version() in scripts/bump-version.sh — anchor on
@@ -116,8 +97,9 @@ read_package_version() {
   echo "${version}"
 }
 
-# Why: the tag prefix equals the crate directory name for every current
-# crate EXCEPT trusty-git-analytics, whose tags are `trusty-git-analytics-v*`
+# Why: the tag prefix is the release name crate_lookup gives: the directory
+# name under crates/, the package name outside it (#14506). It equals the
+# package name for every current crate EXCEPT trusty-git-analytics, whose tags are `trusty-git-analytics-v*`
 # (never `tga-v*`), matching bump-version.sh's tag_prefix_for() and the
 # .trusty-mpm/INSTRUCTIONS.md abbreviations table.
 # What: prints the canonical tag prefix for a given crate directory.
@@ -151,14 +133,18 @@ main() {
   [[ $# -ne 1 ]] && usage
   local input="$1"
 
-  local crate_dir
-  if ! crate_dir="$(resolve_crate_dir "${input}")"; then
+  local crate_dir found rc=0
+  found="$(crate_lookup "${WORKSPACE_ROOT}" "${input}")" || rc=$?
+  if [[ "${rc}" -eq 1 ]]; then
     echo "ERROR: no crate found matching '${input}' (checked crates/${input}/ and every" >&2
     echo "       crate's 'name = ' field)" >&2
     exit 1
+  elif [[ "${rc}" -ne 0 ]]; then
+    exit 1
   fi
+  crate_dir="${found#* }"
 
-  local manifest="${WORKSPACE_ROOT}/crates/${crate_dir}/Cargo.toml"
+  local manifest="${WORKSPACE_ROOT}/${found%% *}/Cargo.toml"
   local version
   version="$(read_package_version "${manifest}")"
 

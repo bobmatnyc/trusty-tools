@@ -172,7 +172,7 @@ fn refuse(message: &str) -> String {
 async fn plans_lists_what_ta_prints_for_this_assistant() {
     let listed = json!({ "plans": [plan("a1b2c3d4e5f6")] });
     let case = Case::new(&["izzie"], &respond(&listed, &json!({})));
-    let (status, body) = call(case.state(), "GET", PLANS, None, None).await;
+    let (status, body) = call(case.state(), "GET", PLANS, None, Some(SELF)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body, listed);
     let p = &body["plans"][0];
@@ -183,6 +183,30 @@ async fn plans_lists_what_ta_prints_for_this_assistant() {
         case.calls(),
         vec![vec!["plan", "list", "--assistant", "izzie", "--json"]]
     );
+}
+
+/// #12800: the errors in the list name no path of this host, in the list and
+/// in the answer of a write.
+#[tokio::test]
+async fn the_plan_list_names_no_local_path() {
+    let case = Case::new(&["izzie"], "");
+    let root = case.root.display().to_string();
+    let mut held = plan("a1b2c3d4e5f6");
+    let why = format!("cannot read {root}/izzie/config.toml: see /srv/private/log.txt");
+    held["last_error"] = json!(why);
+    held["check_state"] = json!({"last_result": "failed", "last_error": why});
+    let respond = respond(&json!({ "plans": [held.clone()] }), &held);
+    std::fs::write(case.root.join(".fake-ta/respond.sh"), respond).expect("write");
+
+    let want = "cannot read <assistants root>/izzie/config.toml: see <path>";
+    let (status, body) = call(case.state(), "GET", PLANS, None, Some(SELF)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["plans"][0]["last_error"], want);
+    assert_eq!(body["plans"][0]["check_state"]["last_error"], want);
+    let uri = format!("{PLANS}/a1b2c3d4e5f6/pause");
+    let (status, body) = call(case.state(), "POST", &uri, None, Some(SELF)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["plan"]["check_state"]["last_error"], want);
 }
 
 /// Criterion 1: an argument list, never a shell — shell syntax in the
@@ -271,6 +295,85 @@ async fn create_with_a_bad_zone_is_400_with_the_cli_message() {
     assert_eq!(body["error"], "invalid rule: time `25:00`: give HH:MM");
 }
 
+/// #12800: a check goes to `ta plan add` with its flags, `ta`'s refusal comes
+/// back with its reason, and a body the console cannot read whole runs nothing.
+#[tokio::test]
+async fn a_check_is_created_through_ta_or_refused_with_its_reason() {
+    let body = |check: Value| {
+        json!({
+            "instruction": "x", "tz": "UTC",
+            "rule": {"kind": "every", "secs": 900}, "check": check,
+        })
+        .to_string()
+    };
+    let good = body(json!({"source": "email", "account": "work", "selection": ["INBOX"]}));
+    let created = plan("a1b2c3d4e5f6");
+    let case = Case::new(&["izzie"], &respond(&json!({"plans": []}), &created));
+    let (status, got) = call(case.state(), "POST", PLANS, Some(&good), Some(SELF)).await;
+    assert_eq!(status, StatusCode::CREATED, "{got}");
+    let calls = case.calls();
+    assert_eq!(calls.len(), 1);
+    let flags = "--check email --account work --select INBOX --json";
+    assert!(calls[0].join(" ").ends_with(flags), "{calls:?}");
+
+    for reason in [
+        "a check runs every 5 minutes at most; give a longer interval",
+        "`work` is not a mail account of this assistant",
+        "`slack` is not available to an assistant as a check; only `email` is",
+    ] {
+        let case = Case::new(&["izzie"], &refuse(reason));
+        let (status, got) = call(case.state(), "POST", PLANS, Some(&good), Some(SELF)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{got}");
+        assert_eq!(got["error"], reason);
+    }
+
+    let case = Case::new(&["izzie"], "exit 1\n");
+    for bad in [
+        Value::Null,
+        json!({"source": "email", "account": "work", "tools": ["send"]}),
+        json!({"source": "email", "account": "work", "selection": ["INBOX,News"]}),
+    ] {
+        let (status, got) = call(case.state(), "POST", PLANS, Some(&body(bad)), Some(SELF)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{got}");
+    }
+    // Another site cannot post one in the owner's browser.
+    let foreign = Some("http://attacker.example");
+    let (status, got) = call(case.state(), "POST", PLANS, Some(&good), foreign).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{got}");
+    assert!(case.calls().is_empty(), "nothing reached ta");
+}
+
+/// #12800: an edit keeps to `ta plan edit` on a listed plan; an account, or a
+/// plan of another assistant, changes nothing.
+#[tokio::test]
+async fn an_edit_runs_ta_plan_edit_and_never_changes_the_account() {
+    let id = "a1b2c3d4e5f6";
+    let uri = format!("{PLANS}/{id}/edit");
+    let listed = json!({"plans": [plan(id)]});
+    let case = Case::new(&["izzie"], &respond(&listed, &plan(id)));
+    let body = json!({"rule": {"kind": "every", "secs": 1800}, "selection": ["News"]}).to_string();
+    let (status, got) = call(case.state(), "POST", &uri, Some(&body), Some(SELF)).await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    assert_eq!(got, json!({ "plan": plan(id) }));
+    let edit = [
+        "plan", "edit", id, "--every", "30m", "--select", "News", "--json",
+    ];
+    assert_eq!(case.calls().last().expect("a call"), &edit);
+
+    let case = Case::new(&["izzie"], &respond(&listed, &plan(id)));
+    let account = json!({"account": "home", "selection": ["News"]}).to_string();
+    let (status, got) = call(case.state(), "POST", &uri, Some(&account), Some(SELF)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{got}");
+    let why = got["error"].as_str().expect("error");
+    assert!(why.contains("another account needs a new check"), "{why}");
+    assert!(case.calls().is_empty(), "nothing reached ta");
+
+    let other = format!("{PLANS}/ffffffffffff/edit");
+    let (status, got) = call(case.state(), "POST", &other, Some(&body), Some(SELF)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{got}");
+    assert!(case.calls().iter().all(|c| c[1] == "list"));
+}
+
 /// Criterion 2: no zone in the body sends no `--tz`; `ta`'s missing-zone
 /// refusal comes back as a `400` with its message.
 #[tokio::test]
@@ -335,7 +438,7 @@ async fn plans_for_an_unknown_id_is_404_before_ta_runs() {
         "GET",
         "/api/console/assistants/nobody/plans",
         None,
-        None,
+        Some(SELF),
     )
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
@@ -345,7 +448,7 @@ async fn plans_for_an_unknown_id_is_404_before_ta_runs() {
         "GET",
         "/api/console/assistants/..%2Fx/plans",
         None,
-        None,
+        Some(SELF),
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
@@ -380,12 +483,12 @@ async fn a_store_failure_is_502_and_hides_stderr() {
         &["izzie"],
         "printf 'Error: plan store: cannot lock /tmp/secret-home/stores/plans.jsonl\\n' >&2\nexit 1\n",
     );
-    let (status, body) = call(case.state(), "GET", PLANS, None, None).await;
+    let (status, body) = call(case.state(), "GET", PLANS, None, Some(SELF)).await;
     assert_eq!(status, StatusCode::BAD_GATEWAY, "{body}");
     assert_eq!(body["kind"], "ta_failed");
     assert!(!body.to_string().contains("secret-home"), "{body}");
     let case = Case::new(&["izzie"], "printf 'not json'\n");
-    let (status, body) = call(case.state(), "GET", PLANS, None, None).await;
+    let (status, body) = call(case.state(), "GET", PLANS, None, Some(SELF)).await;
     assert_eq!(status, StatusCode::BAD_GATEWAY, "{body}");
     assert_eq!(body["kind"], "bad_output");
 }
@@ -465,6 +568,7 @@ async fn plan_writes_need_the_consoles_origin() {
             ("DELETE", format!("{PLANS}/a1b2c3d4e5f6"), None),
             ("POST", format!("{PLANS}/a1b2c3d4e5f6/pause"), None),
             ("POST", format!("{PLANS}/a1b2c3d4e5f6/resume"), None),
+            ("POST", format!("{PLANS}/a1b2c3d4e5f6/edit"), Some("{}")),
         ] {
             let (status, _) = call(case.state(), method, &uri, body, origin).await;
             assert_eq!(
@@ -505,6 +609,7 @@ async fn ungated_listener_cannot_reach_the_plan_routes() {
         ("DELETE", format!("{PLANS}/a1b2c3d4e5f6")),
         ("POST", format!("{PLANS}/a1b2c3d4e5f6/pause")),
         ("POST", format!("{PLANS}/a1b2c3d4e5f6/resume")),
+        ("POST", format!("{PLANS}/a1b2c3d4e5f6/edit")),
     ] {
         let status = client
             .request(method.parse().expect("method"), format!("{base}{path}"))

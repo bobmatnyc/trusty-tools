@@ -337,6 +337,8 @@ pub async fn run(
         let shape: Shape = match op {
             "page_replace_text" => pages::REPLACED,
             "page_scroll" => pages::SCROLLED,
+            // #14496: a secret select answers like a secret value field.
+            "page_select" if raw.get("value") == Some(&Json::Null) => pages::TYPED,
             "page_select" => pages::SELECTED,
             "page_drag" => pages::DRAGGED,
             "page_type" if raw.get("value").is_some() => pages::TYPED, // #14340

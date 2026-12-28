@@ -16,15 +16,21 @@
 //! #14355: HTML to Markdown is the one exception, see `html_markdown`.
 //! #14382: a document that needs more memory than the limit ends the process
 //! (`worker::memory_limit`).
-//! Test: `workers/summarizer-convert/tests/worker.rs`, `tests/memory_limit.rs`
+//! #14378: HTML nested deeper than the converter reads is a `depth_limit`
+//! error, never a success with the deep text missing (`depth`).
+//! Test: `workers/summarizer-convert/tests/worker.rs`, `tests/memory_limit.rs`,
+//! `tests/depth.rs`
 
+mod depth;
 mod tables;
 
 use std::io::{self, BufRead, BufWriter, Read, Write};
 use std::process::ExitCode;
 
 use trusty_summarizer::worker::memory_limit::LimitedAlloc;
-use trusty_summarizer::worker::proto::{Hello, OutputKind, Request, Response, WORKER_BIN};
+use trusty_summarizer::worker::proto::{
+    DEPTH_LIMIT, Hello, OutputKind, Request, Response, WORKER_BIN,
+};
 use trusty_summarizer::worker::watch::exit_when_host_is_gone;
 use xberg::core::config::{ExtractInput, ExtractionConfig, OutputFormat};
 use xberg::extraction::convert_html_to_markdown;
@@ -108,7 +114,42 @@ fn html_markdown(bytes: &[u8]) -> Result<String, XbergError> {
     )
 }
 
+/// Why (#14378): a page nested past the converter's limit comes back as a
+/// success without its deep text, so no answer for a format whose text can
+/// come from HTML is given before the converter's own report is read.
+/// What: [`convert_document`], with its answer, an empty one or an error
+/// included, replaced by a `depth_limit` error when the limit was reached. A
+/// build that cannot report it refuses these formats with `depth_unknown`.
+/// A `docx` or `pptx` is never refused: Xberg converts HTML only in files
+/// embedded there, and their text is not in the answer.
+/// Test: `tests/depth.rs`
 fn convert(
+    rt: &tokio::runtime::Runtime,
+    cfg: &ExtractionConfig,
+    req: &Request,
+    bytes: Vec<u8>,
+) -> Response {
+    let fail = |kind: &str, message: String| Response::Error {
+        id: req.id,
+        kind: kind.into(),
+        message,
+    };
+    // #14378: Xberg also gives PDF text that contains tags to the converter.
+    let holds_html = matches!(req.format.as_str(), "html" | "htm" | "eml" | "pdf");
+    if holds_html && !depth::signal_works(rt, cfg) {
+        return fail(
+            "depth_unknown",
+            "this build's converter does not report HTML it cuts at its nesting limit".into(),
+        );
+    }
+    let response = convert_document(rt, cfg, req, bytes);
+    match depth::reached() {
+        Some(limit) if holds_html => fail(DEPTH_LIMIT, depth::refusal(limit)),
+        _ => response,
+    }
+}
+
+fn convert_document(
     rt: &tokio::runtime::Runtime,
     cfg: &ExtractionConfig,
     req: &Request,
@@ -178,6 +219,7 @@ fn convert(
 fn serve() -> io::Result<()> {
     // #13950: before anything can hang, so no killed host leaves a worker.
     exit_when_host_is_gone()?;
+    depth::watch().map_err(io::Error::other)?; // #14378
     let rt = tokio::runtime::Builder::new_current_thread().build()?;
     let cfg = config();
     let mut input = io::stdin().lock();

@@ -392,7 +392,8 @@ pub struct PrepReport {
     /// own working tree.
     /// What: at most three lines from
     /// [`asset_notices::launch_asset_notices`] — agents quarantined, skills
-    /// stray, duplicates — EMPTY when all three are clean, because this runs on
+    /// stray, duplicates — plus one when trusty-search refused the project's
+    /// index or its reindex (#14185). EMPTY when all three are clean, because this runs on
     /// every launch and a clean project must add nothing to the terminal.
     /// Callers MUST surface each line: the CLI paths print to stdout, the
     /// daemon and client paths log at `warn`.
@@ -826,8 +827,10 @@ pub(super) fn prepare_session_inner(
     // `[mcp] trusty_search` toggle, the same gate `mcp_session_env` applies when
     // it builds the variable. Best-effort: an unreachable daemon yields no index
     // and the session searches unpinned rather than failing to launch.
+    // #14185: a refused index or reindex is a launch notice.
+    let mut search_notice = None;
     if plan.inject_trusty_search {
-        let _ = register_project_index(project_dir);
+        search_notice = search_index::register_project_index_reporting(project_dir).problem;
     } else {
         tracing::debug!("manifest disables the trusty-search project index");
     }
@@ -1011,6 +1014,7 @@ pub(super) fn prepare_session_inner(
     let mut asset_notices =
         asset_notices::launch_asset_notices(fw, project_dir, quarantine_report.as_ref());
     asset_notices.extend(style_notice);
+    asset_notices.extend(search_notice);
 
     Ok(PrepReport {
         deploy,

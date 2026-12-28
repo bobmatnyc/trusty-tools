@@ -105,7 +105,11 @@ pub mod calendar;
 pub mod cited_sources;
 // #12800: the turn of a routine check; no tool, no engine read.
 mod check_turn;
+// #12800: how an answer proposes a routine check.
+mod check_proposal;
 mod code_command;
+// #14492: messages to the Architect on the owner's request, and their state.
+pub mod architect_messages;
 pub mod config;
 pub mod conflicts;
 // #12881: a coverage total ("3 of 3 sources") stands only when a source states it.
@@ -176,6 +180,9 @@ pub mod save_markdown;
 mod store_claims;
 // #13309: no match or count claim stands without a successful read.
 mod count_claims;
+// #13309: a source request no call served gets one line.
+mod source_calls;
+mod source_tools;
 // #12453: what a local Trusty service is, its live health, what this assistant may do.
 mod service_directory;
 // #12453: Slack read tools without direct messages.
@@ -331,6 +338,8 @@ pub struct AskEngine {
     account_binding: Option<gw_scope::SharedBinding>,
     /// #12453 M1.4: route `lemonade/` asks to `[ask] base_url` (real client only).
     lemonade: bool,
+    /// #14492: the way to the Architect; `None` is the real one.
+    architect: Option<Arc<crate::handoff::architect_requests::ArchitectPort>>,
     /// #12518: the usage log path, so a per-ask adapter is logged too.
     usage_log: Option<PathBuf>,
 }
@@ -354,6 +363,7 @@ impl AskEngine {
             client_surface: None,
             account_binding: None,
             lemonade: false,
+            architect: None,
             usage_log: None,
         }
     }
@@ -739,7 +749,7 @@ impl AskEngine {
         // See #12453: every gworkspace call runs as the bound account.
         // #12945: through the gate, with this ask's facts for `about_me`.
         // #12832: `save_markdown` writes into this thread's own file store.
-        let tools = self.ask_tools(&mcp, &limits);
+        let tools = self.ask_tools(&mcp, &limits, question);
         // #11650: a dead or broken MCP server must not be silent.
         // See #12453: moved into `AskTools::log` for the SLOC cap.
         tools.log(self.home.id());
@@ -755,7 +765,7 @@ impl AskEngine {
         // #13322: fenced outside the call log, so recorded call text stays raw.
         let registry = tool_fence::fenced(live_state::logged_into(tools.registry, calls.clone()));
         // #14330: outermost, so a withheld write is no call of the turn.
-        let registry = attachments_writes::withheld(registry, &self.home, attached);
+        let registry = self.guard_writes(registry, question, attached);
         // See #12453: `/code`, `/code-status` and (#14110) a clock offset need no model.
         if let Some(done) =
             code_command::turn(self, question, window, &registry, &calls, slack_offered).await
