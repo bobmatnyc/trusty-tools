@@ -173,9 +173,9 @@ fn xlsx_is_unsupported_with_a_reason() {
 fn worker_from_the_other_build_is_refused_with_both_build_names() {
     use std::os::unix::fs::PermissionsExt;
     let other = if cfg!(feature = "xberg14") {
-        ("xberg-1.3.10+w1", "Xberg 1.3.10 build")
+        ("xberg-1.3.10+w2", "Xberg 1.3.10 build")
     } else {
-        ("xberg-1.4.0+w1", "Xberg 1.4 build")
+        ("xberg-1.4.0+w2", "Xberg 1.4 build")
     };
     let dir = tempfile::tempdir().unwrap();
     let script = dir.path().join("other-build-worker");
