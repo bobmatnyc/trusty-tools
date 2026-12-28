@@ -176,6 +176,26 @@ fn background_agents_are_working() {
     assert_eq!(state(&boxed(body, footer)), ActivityState::Working);
 }
 
+/// BUILT, from memory of the agent list; the layout of a selected row still
+/// needs a capture. Someone who browses the list is not asked anything, so the
+/// rest of the screen decides.
+#[test]
+fn a_selected_row_of_the_agent_list_is_not_a_menu() {
+    let footer = "  ? for shortcuts · ← 2 agents\n\n";
+    let main_selected = "  ❯ ⏺ main\n    ◯ engineer  Reading 2m · ↓ 2k tokens";
+    let agent_selected = "    ⏺ main\n  ❯ ◯ engineer  Reading 2m · ↓ 2k tokens";
+    for list in [main_selected, agent_selected] {
+        for hints in ["", "\n\n  Enter to view · x to stop"] {
+            let screen = boxed("⏺ Hi.", &format!("{footer}{list}{hints}"));
+            assert_eq!(state(&screen), ActivityState::Working, "{screen}");
+        }
+        // A dialog above the list still waits.
+        assert!(question(&format!("{PERMISSION}\n{list}\n")).is_some());
+    }
+    let finished = format!("{footer}  ❯ ⏺ main\n    ◯ engineer  Finished");
+    assert_eq!(state(&boxed("⏺ Hi.", &finished)), ActivityState::Done);
+}
+
 /// BUILT, from the waiting row in `trusty-architect/tests/classify_ported.rs`.
 #[test]
 fn waiting_for_agents_is_working_until_the_turn_ends() {
@@ -306,6 +326,14 @@ fn a_quoted_prompt_is_not_blocked() {
         let shell = format!("user@host dir % cat dialog.txt\n{text}\nuser@host dir %");
         assert_eq!(state(&shell), ActivityState::Unknown, "{text}");
     }
+}
+
+/// Without key hints, a row directly under the options is output. A footer
+/// stands apart from them.
+#[test]
+fn output_directly_under_quoted_options_is_not_a_footer() {
+    let quoted = format!("{RULE}\n Go on?\n ❯ 1. Yes\n   2. No\n  Listening on 3\n");
+    assert_eq!(state(&quoted), ActivityState::Unknown);
 }
 
 /// Output after a quoted dialog, with no input box and no `$` or `%` prompt.
