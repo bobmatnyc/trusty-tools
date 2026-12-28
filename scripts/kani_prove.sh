@@ -83,7 +83,8 @@ fi
 for tool in cargo timeout; do
     command -v "$tool" > /dev/null || { echo "kani_prove: $tool not found" >&2; exit 2; }
 done
-found_version="$(cargo kani --version 2> /dev/null | awk '{print $NF}' || true)"
+# Kani prints "Kani Rust Verifier <version> (cargo plugin)", then a CBMC line.
+found_version="$(cargo kani --version 2> /dev/null | sed -n 's/^Kani Rust Verifier \([^ ]*\).*/\1/p' || true)"
 if [[ "$found_version" != "$KANI_VERSION" ]]; then
     echo "kani_prove: need Kani $KANI_VERSION, found '${found_version:-none}'." >&2
     exit 2
