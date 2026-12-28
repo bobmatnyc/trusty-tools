@@ -9,6 +9,7 @@ use wiremock::matchers::{method, path, query_param, query_param_is_missing};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::*;
+use crate::api::read_only::retry_after;
 
 const PROFILE: &str = "/gmail.googleapis.com/gmail/v1/users/me/profile";
 const MAILS: &str = "/gmail.googleapis.com/gmail/v1/users/me/messages";
@@ -88,7 +89,7 @@ async fn a_refusal_is_not_waited_for() {
     }
     let server = MockServer::start().await;
     let mut other = reader(&server, 1, 5_000);
-    other.account = "nobody".into();
+    other.reads.account = "nobody".into();
     assert_eq!(other.mailbox().await, Err(ReadError::SignIn));
     assert!(server.received_requests().await.unwrap().is_empty());
 }

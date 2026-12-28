@@ -185,7 +185,9 @@ def serve_get(handler: Any, assistant: Any, path: str) -> bool:
         handler._json(e.status, {"error": str(e)})
         return True
     # See #13112: the scheduled runs of the plans this thread's card made; shown, never stored.
-    scheduled = drawer_routes.scheduled_turns(handler.server.backend, assistant.id, item["id"])
+    # #14492: and the Architect's answers to a message this thread sent.
+    asked = drawer_routes.asked_architect(item["turns"])
+    scheduled = drawer_routes.scheduled_turns(handler.server.backend, assistant.id, item["id"], asked)
     handler._json(HTTPStatus.OK, {**item, "scheduled": scheduled})
     return True
 

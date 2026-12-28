@@ -194,7 +194,8 @@ globalThis.TrustyTiming = (() => {
     const first = await deps.probe(req.tab);
     if (!first.access || first.document !== req.document) throw changed(first);
     const deadline = Date.now() + req.window_ms + SLACK;
-    const run = {tab:req.tab, grant:req.grant, document:req.document, key:stopKey(), cancelled:false};
+    const run = {tab:req.tab, grant:req.grant, document:req.document, key:stopKey(),
+      cancelled:deps.stopped?.() === true}; // #12983: the user's Cancel can come before this.
     running.set(run.key, run);
     const cdp = (method, params) => chrome.debugger.sendCommand({tabId:req.tab}, method, params);
     let turn = null, focusing = false, reason = null;

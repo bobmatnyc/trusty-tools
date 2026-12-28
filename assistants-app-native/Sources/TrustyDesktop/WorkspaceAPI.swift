@@ -231,6 +231,21 @@ struct TASignIns: Decodable {
 }
 
 extension ChatAPI {
+    #if os(macOS)
+    /// The local console's own origin, which it wants on every change.
+    func consoleOrigin() async throws -> String {
+        let directory = try await agents()
+        guard let backend = directory.backend, backend.hasPrefix("console "),
+              let origin = URLComponents(string: String(backend.dropFirst("console ".count))),
+              origin.scheme == "http", ["localhost", "127.0.0.1"].contains(origin.host),
+              origin.path.isEmpty, origin.user == nil, origin.password == nil,
+              origin.fragment == nil, origin.query == nil, let value = origin.string else {
+            throw ChatError("The service has not advertised a local console for configuration changes.")
+        }
+        return value
+    }
+    #endif
+
     func configuration<T: Decodable>(_ suffix: [String], method: String = "GET",
                                               body: [String: String]? = nil) async throws -> T {
         let url = (["console", "assistants"] + suffix).reduce(session.base) { $0.appendingPathComponent($1) }
@@ -238,15 +253,7 @@ extension ChatAPI {
         request.httpMethod = method
         if let body {
             #if os(macOS)
-            let directory = try await agents()
-            guard let backend = directory.backend, backend.hasPrefix("console "),
-                  let origin = URLComponents(string: String(backend.dropFirst("console ".count))),
-                  origin.scheme == "http", ["localhost", "127.0.0.1"].contains(origin.host),
-                  origin.path.isEmpty, origin.user == nil, origin.password == nil,
-                  origin.fragment == nil, origin.query == nil, let value = origin.string else {
-                throw ChatError("The service has not advertised a local console for configuration changes.")
-            }
-            request.setValue(value, forHTTPHeaderField: "Origin")
+            request.setValue(try await consoleOrigin(), forHTTPHeaderField: "Origin")
             #endif
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = try JSONEncoder().encode(body)

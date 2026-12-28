@@ -53,6 +53,18 @@ pub(super) fn hnsw_tuning(expected_keys: usize) -> HnswTuning {
     }
 }
 
+/// usearch's own default connectivity, which a tuning of `0` selects.
+const LIBRARY_CONNECTIVITY: usize = 16;
+
+/// The connectivity a graph of `keys` keys should have, as usearch reports it
+/// (#14095). Test: `super::build_repair_14095_tests::connectivity_follows_the_tuning_table`.
+pub(super) fn connectivity_for(keys: usize) -> usize {
+    match hnsw_tuning(keys).connectivity {
+        0 => LIBRARY_CONNECTIVITY,
+        wide => wide,
+    }
+}
+
 /// Why: a store built in this process (`UsearchStore::new`) keeps the beam it
 /// was created with (64) however large it grows, and changing a live index's
 /// beam under the shared read lock would be a data race (#9414). usearch

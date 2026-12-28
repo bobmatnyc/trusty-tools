@@ -1,12 +1,12 @@
-//! #13965: the host against a worker from trusty-summarizer 0.2.2.
+//! The host against workers older than itself.
 //!
-//! Why: protocol 1 is kept under the additive-field rule (`worker::proto`,
-//! "Versioning"). A 0.2.2 worker ignores a request's `output` field and
-//! answers plain text, so a Markdown host must refuse it at the hello, and a
-//! plain host must keep using it.
+//! Why (#14378): a worker before protocol 2 cuts deeply nested HTML and
+//! answers `ok`, so the host must refuse it at the hello, for plain text and
+//! for Markdown, before any document is sent. #13965: a worker of this
+//! protocol that does not list Markdown must not be asked for it.
 //!
-//! What: the 0.2.2 worker is a shell stub, not a build of the tag (that
-//! needs Xberg and rustc 1.98). It is faithful to 0.2.2's hello and request
+//! What: each worker is a shell stub with that worker's hello line, not a build of the tag (that
+//! needs Xberg). It is faithful to 0.2.2's hello and request
 //! handling: it prints the exact hello line 0.2.2 writes, reads each request
 //! header taking only `id` and `len` (0.2.2's `Request` ignores other keys),
 //! reads `len` bytes and answers `ok` with them as the text. It also appends
@@ -18,19 +18,19 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use trusty_summarizer::convert::{ConvertInput, Converter};
-use trusty_summarizer::worker::proto::{Hello, OutputKind};
+use trusty_summarizer::worker::proto::{CONVERTER_NAME, Hello, OutputKind};
 use trusty_summarizer::{ConvertConfig, WorkerConverter, worker};
 
 /// The hello line `trusty-summarizer-convert` 0.2.2 writes, verbatim.
 const V022_HELLO: &str =
     r#"{"hello":"trusty-summarizer-convert","converter":"xberg-1.3.10+w1","protocol":1}"#;
 
-/// Writes the 0.2.2 stub worker into `dir` and returns its path.
-fn v022_worker(dir: &Path) -> PathBuf {
+/// Writes a stub worker that says `hello` into `dir` and returns its path.
+fn stub_worker(dir: &Path, hello: &str) -> PathBuf {
     let log = dir.join("requests.log");
     let script = format!(
         "#!/bin/sh\n\
-         printf '%s\\n' '{V022_HELLO}'\n\
+         printf '%s\\n' '{hello}'\n\
          while read -r line; do\n\
          printf '%s\\n' \"$line\" >> '{log}'\n\
          id=${{line#*\\\"id\\\":}}; id=${{id%%[,\\}}]*}}\n\
@@ -119,58 +119,48 @@ fn requests(dir: &Path) -> String {
     std::fs::read_to_string(dir.join("requests.log")).unwrap_or_default()
 }
 
-/// The stub's hello is this build's hello with no `outputs`. When protocol
-/// or converter name changes, this fails, and the stub, this file and the
-/// decision in `worker::proto` must be revisited together.
+/// #14378: every worker before protocol 2 (0.2.2, and 0.3.0, which lists its
+/// outputs) drops the text of deeply nested HTML and reports success, so
+/// neither output is taken from it, and no document is sent.
 #[test]
-fn the_v022_hello_is_this_build_without_outputs() {
-    let parsed: Hello = serde_json::from_str(V022_HELLO).unwrap();
-    assert_eq!(
-        parsed,
-        Hello {
-            outputs: Vec::new(),
-            ..Hello::current()
+fn a_worker_that_cuts_deep_html_is_refused_at_the_hello() {
+    let v030 = V022_HELLO.replace('}', r#","outputs":["plain","markdown"]}"#);
+    for hello in [V022_HELLO, &v030] {
+        for output in [OutputKind::Plain, OutputKind::Markdown] {
+            let tmp = tempfile::tempdir().unwrap();
+            let stub = stub_worker(tmp.path(), hello);
+            assert!(worker::probe(&config(&stub)).is_err(), "{hello}");
+            let converter = WorkerConverter::with_output(&config(&stub), output);
+            let err = convert(&converter).unwrap_err();
+            assert_eq!(err.kind(), "worker_protocol", "{output:?} {hello}: {err}");
+            let msg = err.to_string();
+            assert!(
+                msg.contains("`xberg-1.3.10+w1` protocol 1") && msg.contains(CONVERTER_NAME),
+                "{msg}"
+            );
+            assert_eq!(requests(tmp.path()), "", "a document was sent: {msg}");
         }
-    );
+    }
 }
 
-/// Regression (#13965): at the #13950 head the host accepted a 0.2.2 hello
-/// for Markdown and sent it the document; the plain answer was caught only
-/// afterwards. Now the hello is refused and no document is sent.
+/// Regression (#13965): a worker of this protocol whose hello lists no
+/// Markdown is refused for Markdown before any document is sent, and still
+/// serves plain text with a request line that carries no `output`.
 #[test]
-fn a_markdown_host_refuses_a_v022_worker_at_the_hello() {
+fn a_worker_that_lists_no_markdown_serves_plain_only() {
     let tmp = tempfile::tempdir().unwrap();
-    let stub = v022_worker(tmp.path());
+    let hello = serde_json::to_string(&Hello {
+        outputs: Vec::new(),
+        ..Hello::current()
+    })
+    .unwrap();
+    let stub = stub_worker(tmp.path(), &hello);
     let md = WorkerConverter::with_output(&config(&stub), OutputKind::Markdown);
     let err = convert(&md).unwrap_err();
     assert_eq!(err.kind(), "worker_protocol", "{err}");
     let msg = err.to_string();
-    assert!(
-        msg.contains("not the Markdown output asked for") && msg.contains("0.2.2"),
-        "{msg}"
-    );
+    assert!(msg.contains("not the Markdown output asked for"), "{msg}");
     assert_eq!(requests(tmp.path()), "", "a document was sent: {msg}");
-}
-
-/// #14382: a worker from before the memory limit ignores the setting and
-/// converts as it did, without a limit.
-#[test]
-fn a_worker_without_a_memory_limit_still_converts() {
-    let tmp = tempfile::tempdir().unwrap();
-    let stub = v022_worker(tmp.path());
-    let plain = WorkerConverter::new(&ConvertConfig {
-        memory_limit_mb: 1,
-        ..config(&stub)
-    });
-    assert_eq!(convert(&plain).unwrap(), "hello");
-}
-
-/// Plain text, the summarizer's use, keeps working with a 0.2.2 worker: the
-/// reason protocol 1 was kept rather than bumped.
-#[test]
-fn a_plain_host_still_uses_a_v022_worker() {
-    let tmp = tempfile::tempdir().unwrap();
-    let stub = v022_worker(tmp.path());
     assert_eq!(worker::probe(&config(&stub)).unwrap(), stub);
     let plain = WorkerConverter::new(&config(&stub));
     assert_eq!(convert(&plain).unwrap(), "hello");

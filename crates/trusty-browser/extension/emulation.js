@@ -16,7 +16,11 @@ globalThis.TrustyEmulation = (() => {
   //   debugger is already attached"); DevTools, another extension or a raw CDP client do not block it. Any
   //   other refusal names the page itself, such as a frame of another extension.
   // #12438: ATTACH_WAIT bounds Chrome's answer to an attach, so TURN_WAIT plus it stays under act's 5 s bound.
-  const turns = new Map(), TURN_WAIT = 2000, ATTACH_WAIT = 2000, BYPASS_WAIT = 1500, ALREADY = /already attached/i;
+  // #14546: RESET_WAIT plus the 1 s netcapture.js watchDetach gives a reload to stop ends inside TURN_WAIT. #12983:
+  //   it is also shorter than netcapture.js STOP_WAIT, which also bounds an attach whose capture was stopped.
+  // Test: tests/js/cancel.test.mjs `a command that comes as a grant ends during a reload gets its turn`.
+  const turns = new Map(), TURN_WAIT = 2000, ATTACH_WAIT = 2000, BYPASS_WAIT = 1500, RESET_WAIT = 600, END_WAIT = 500, STOP_WAIT = 800,
+    ALREADY = /already attached/i;
   const ours = "another Trusty Browser command on this tab is still running; retry after it returns";
   const DEFAULTS = {javascript:true, color_scheme:null, width:0, height:0};
   const side = v => Number.isInteger(v) && v >= 0 && v <= 10000;
@@ -36,8 +40,10 @@ globalThis.TrustyEmulation = (() => {
       if (entry?.headers) globalThis.TrustyHeaders?.detached(source.tabId);
     });
   }
-  async function send(tabId, s) {
-    const cdp = (method, params = {}) => chrome.debugger.sendCommand({tabId}, method, params);
+  async function send(tabId, s, wanted = () => true) {
+    const cdp = async (method, params = {}) => {
+      if (wanted()) await chrome.debugger.sendCommand({tabId}, method, params);
+    };
     await cdp("Emulation.setScriptExecutionDisabled", {value:!s.javascript});
     await cdp("Emulation.setEmulatedMedia", {features:[{name:"prefers-color-scheme", value:s.color_scheme ?? ""}]});
     if (s.width > 0) {
@@ -49,7 +55,13 @@ globalThis.TrustyEmulation = (() => {
     if (!entry?.emulating) return;
     entry.emulating = false;
     // Detaching alone drops the overrides; the explicit defaults cover a Chrome that keeps them.
-    await send(tabId, DEFAULTS).catch(() => {});
+    // #12983: bounded, so a page that never answers cannot keep the attachment, and with it the overrides.
+    // A late answer sends none of the rest to a tab that has a new attachment or a new emulation by then.
+    const wanted = () => held.get(tabId) === entry && !entry.emulating;
+    let timer;
+    await Promise.race([send(tabId, DEFAULTS, wanted).catch(() => {}),
+      new Promise(done => { timer = setTimeout(done, RESET_WAIT); })]);
+    clearTimeout(timer);
     // #14102: headers may use the attachment, or have begun to while the defaults were sent.
     if (held.get(tabId) !== entry || entry.headers || entry.emulating) return;
     held.delete(tabId);
@@ -61,6 +73,7 @@ globalThis.TrustyEmulation = (() => {
   async function bypass(tabId) {
     if (!held.get(tabId)?.headers) return;
     await chrome.debugger.sendCommand({tabId}, "Network.enable", {});
+    if (!held.get(tabId)?.headers) return; // #12983: a late answer must not turn on what has ended meanwhile.
     await chrome.debugger.sendCommand({tabId}, "Network.setBypassServiceWorker", {bypass:true});
   }
   // Why: headers need an attachment for as long as their rules stand (#14102).
@@ -87,21 +100,36 @@ globalThis.TrustyEmulation = (() => {
     } finally { clearTimeout(timer); }
     if (!held.get(tabId)?.headers) throw busyNow(); // Chrome detached meanwhile.
   }
-  // Ends the headers' use. A running act or capture may share the attachment, so the detach waits for its turn;
-  //   a use that begins meanwhile keeps it.
+  // Ends the headers' use. A running act or capture may share the attachment, so the detach waits for its turn, and
+  //   so does the bypass: a capture's reload needs it until Chrome showed its request (#14546). A use that begins
+  //   meanwhile keeps both. The cleanup takes a turn of its own, so a command or new rules that come during it start
+  //   after it, on a clean tab. END_WAIT bounds each of its two commands: together they end inside TURN_WAIT, and
+  //   Chrome runs them before those of the next user, also when it answers late.
+  // Test: tests/js/netcapture.test.mjs `header rules that end during a reload leave the bypass on until it is judged`,
+  //   `what starts while header rules end keeps Network, its bypass and its debugger`.
   async function releaseHeaders(tabId) {
     const entry = held.get(tabId);
     if (!entry?.headers) return;
     entry.headers = false;
-    await chrome.debugger.sendCommand({tabId}, "Network.setBypassServiceWorker", {bypass:false}).catch(() => {});
     while (turns.has(tabId)) await turns.get(tabId);
-    if (held.get(tabId) !== entry || entry.headers) return;
-    if (entry.emulating) {
-      await chrome.debugger.sendCommand({tabId}, "Network.disable", {}).catch(() => {});
-      return;
-    }
-    held.delete(tabId);
-    await chrome.debugger.detach({tabId}).catch(() => {});
+    const unused = () => held.get(tabId) === entry && !entry.headers;
+    if (!unused()) return;
+    const turn = await claim(tabId); // No await since the last check, so the turn is free and the attachment held.
+    const end = async (method, params) => {
+      let timer;
+      await Promise.race([chrome.debugger.sendCommand({tabId}, method, params).catch(() => {}),
+        new Promise(done => { timer = setTimeout(done, END_WAIT); })]);
+      clearTimeout(timer);
+    };
+    try {
+      await end("Network.setBypassServiceWorker", {bypass:false});
+      if (!unused()) return;
+      if (entry.emulating) await end("Network.disable", {});
+      else {
+        held.delete(tabId);
+        await chrome.debugger.detach({tabId}).catch(() => {});
+      }
+    } finally { await turn.release(false); }
   }
   // #12244: what a refused attach can say about its holder, with Chrome's text minus any URL. `stuck` is our
   //   own leftover that would not detach; otherwise "already attached" is our running command.
@@ -161,7 +189,10 @@ globalThis.TrustyEmulation = (() => {
   //   `an attach that answers after the bound is detached, not leaked`,
   //   `a late attach behind a newer refused claim is detached once that turn ends`; real Chromium in
   //   tests/extension/test_debugger_uat.py.
-  async function claim(tabId) {
+  //   #12983: `over` resolves when a capture is stopped. While it waits for its turn, that ends its place at once with
+  //   no attach; its place is empty then, but whoever comes behind it still waits for the users before it. An attach
+  //   already sent and not answered is given up STOP_WAIT later as above.
+  async function claim(tabId, over = null) {
     const before = turns.get(tabId);
     let end, timer;
     // A turn ends when this user and every earlier one have ended, so a later user that finds the tab
@@ -173,16 +204,24 @@ globalThis.TrustyEmulation = (() => {
       if (turns.get(tabId) === queued) turns.delete(tabId);
       end();
     };
+    let stopped = false;
+    void over?.then(() => { stopped = true; });
     const clear = !before || await Promise.race([before.then(() => true),
-      new Promise(done => { timer = setTimeout(() => done(false), TURN_WAIT); })]);
+      new Promise(done => { timer = setTimeout(() => done(false), TURN_WAIT); }), ...(over ? [over] : [])]);
     clearTimeout(timer);
+    if (stopped) {
+      end();
+      void queued.then(() => { if (turns.get(tabId) === queued) turns.delete(tabId); });
+      throw refuse("DebuggerBusy", {tab:tabId});
+    }
     if (held.has(tabId)) return {own:false, release};
     // #12438: a hung attach once kept the turn forever, so every later click read holder "trusty-browser".
     const attaching = attach(tabId, clear);
     let answered;
     try {
       answered = await Promise.race([attaching.then(() => true),
-        new Promise(done => { timer = setTimeout(() => done(false), ATTACH_WAIT); })]);
+        new Promise(done => { timer = setTimeout(() => done(false), ATTACH_WAIT); }),
+        ...(over ? [over.then(() => new Promise(done => setTimeout(() => done(false), STOP_WAIT)))] : [])]);
     } catch (error) {
       await release(false);
       throw error;
@@ -219,6 +258,8 @@ globalThis.TrustyEmulation = (() => {
   }
   return {
     spec, apply, reset,
+    // #12983: `req` asks for the defaults, so it only removes state.
+    resets:req => plain(req),
     held:tabId => held.has(tabId),
     bypass, holdForHeaders, releaseHeaders,
     headers:tabId => held.get(tabId)?.headers === true,

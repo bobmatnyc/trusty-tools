@@ -183,11 +183,32 @@ trusty-architect-secondary-guard pre-tool --role architect   # PreToolUse hook
 SECONDARY_USERS_DIR=<checkout>/local/users trusty-architect-secondary-guard pre-tool --role pm
 trusty-architect-secondary-guard prompt                      # UserPromptSubmit hook
 echo "$REPLY" | trusty-architect-secondary-guard reply-check --user NAME
+trusty-architect-secondary-guard begin --user NAME --channel KIND --space ID --request-id ID --text TEXT
 ```
 
 `pre-tool` allows at once when `current.json` is absent, and otherwise denies
 on any fault, nonzero exit or timeout (`SECONDARY_GUARD_TIMEOUT`, 4 s). Run it
 from the checkout, or set `SECONDARY_USERS_DIR`; without either it denies.
+`begin` stages one request in `pending.json` and prints the prompt to submit for
+it, as one line: the marker `[SECONDARY USER <name> via <channel> req <id>]`, then
+the text with each whitespace run as one space and control and invisible format
+characters removed. It exits 1, with nothing staged and nothing to submit, for a
+text that is then empty, a request id that is not printable ASCII without spaces
+or `]`, while another request is staged, and when the line cannot be printed. If
+stderr then says that the request may still be staged, remove `pending.json`.
+The Python script's `begin` printed nothing.
+
+**A sender must submit that line unchanged, and nothing when `begin` fails.** The
+marker identifies the message, so the line is still matched to its request, and is
+never the owner's, when the text after the marker is cut short, re-wrapped or
+Unicode-normalised on the way. The request waits, with no age limit, for a prompt
+that starts with its marker or whose whole text is the staged text. A prompt whose
+marker has another id, or none, leaves the request staged and is not the owner's.
+
+The guard cannot recognise a sender that ignores the line: a message submitted
+without the marker, or with its first characters cut off, is known only by a text
+equal to the staged one apart from whitespace. With any other change it cannot be
+told from an owner prompt.
 `tests/secondary_parity.rs` replays the Python goldens;
 `tests/secondary_fail_closed.rs` covers each write failing.
 
@@ -633,6 +654,11 @@ trusty-architect-mcp ack <id> [<id> ...] --note NOTE
   body in `inbox/mcp-messages.jsonl`), `architect_status` (the IL digest and
   the dashboard summary, capped at 8 KB) and `architect_get_reply` (rows of
   `inbox/mcp-replies.jsonl`, polled every 2 s up to `wait_seconds`, max 120).
+- Codex records (#14516): while `inbox/codex-push.on` exists, a send from a
+  `codex*` sender whose call carries `_meta.threadId` adds `{id, thread}` to
+  `inbox/codex-threads.jsonl`. Each `architect_get_reply` that delivered
+  replies adds `{id, replies}` to `inbox/codex-acks.jsonl`. A failed record is
+  one stderr line. The server never queues anything into a Codex thread.
 - The checkout is `ARCHITECT_PROJECT_DIR`, else the nearest `ARCHITECT.md` at
   or above the working directory; the inbox is `ARCHITECT_INBOX_DIR`, else
   `SUPERVISOR_INBOX_DIR`, else `<checkout>/inbox`. `DATG_CMD` and
@@ -647,7 +673,8 @@ trusty-architect-mcp ack <id> [<id> ...] --note NOTE
 - `reply` writes a second reply to the same id as a follow-up; the same
   text again (stripped) writes nothing and exits 0, unless `--force` (#13503).
 - Parity: `tests/replay_architect_mcp.rs` replays 53 recordings of the frozen
-  script (`tests/fixtures/replay/architect_mcp`), JSON-RPC sessions included.
+  script (`tests/fixtures/replay/architect_mcp`), JSON-RPC sessions included;
+  the reply-read rows in `serve-get-reply` are the port's own (#14516).
 - Departures: a run that ends in a Python traceback (an unhashable tool name
   or kind, a non-object `params` on `tools/call`, a `wait_seconds` past the
   float range, stdin that is not UTF-8, a broken stdout) prints the

@@ -238,6 +238,7 @@ async fn open_tab(
         Ok(done) => {
             // #11208: record the tab so close_tab may close it; no other tab closes.
             session.opened.push((opener_key(&peer), done.1));
+            crate::marks::show(core, session, &peer, done.1); // #12983
             done
         }
         Err(exc) => {

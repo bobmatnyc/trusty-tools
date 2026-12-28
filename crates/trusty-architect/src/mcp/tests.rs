@@ -223,7 +223,10 @@ fn get_reply_waits_then_reports_pending() {
     let d = deps(Some(dir.path()), &clock, Vec::new());
     let inbox = d.inbox().unwrap();
     let args = loads(r#"{"id": "0123456789ab", "wait_seconds": 5}"#).unwrap();
-    assert_eq!(get_reply(&args, &d, &inbox), Ok("pending".to_owned()));
+    assert_eq!(
+        get_reply(&args, &d, &inbox),
+        Ok(("pending".to_owned(), None))
+    );
     assert_eq!(clock.sleeps(), vec![Duration::from_secs(2); 3]);
 }
 

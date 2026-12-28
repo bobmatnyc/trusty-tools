@@ -10,14 +10,17 @@
 //! overrides it (a PM session's hook must set it). The owner's name for two
 //! deny reasons is `owner_name` from the instance config (`local/architect.json`
 //! or `ARCHITECT_OWNER_NAME`), else `Owner`. Stdin is read only by the
-//! commands that read it. Then `trusty_architect::secondary::cli::run`.
+//! commands that read it. Then `trusty_architect::secondary::cli::run`, and
+//! `trusty_architect::secondary::emit::emit` for its output.
 //! Test: `secondary_guard_binary_allows_without_context`,
-//! `secondary_guard_binary_denies_a_malformed_call`.
+//! `secondary_guard_binary_denies_a_malformed_call`,
+//! `a_line_that_cannot_be_printed_stages_nothing`.
 
-use std::io::{Read, Write};
+use std::io::Read;
 use std::process::ExitCode;
 
 use trusty_architect::secondary::cli::{Options, run};
+use trusty_architect::secondary::emit::emit;
 use trusty_architect::writers::find_checkout;
 
 fn main() -> ExitCode {
@@ -39,8 +42,7 @@ fn main() -> ExitCode {
             .map_err(|e| e.to_string())
     };
     let out = run(&args, &mut stdin, &opts);
-    // A closed pipe on the reader's side is not this program's failure.
-    let _ = std::io::stdout().write_all(out.stdout.as_bytes());
-    let _ = std::io::stderr().write_all(out.stderr.as_bytes());
-    ExitCode::from(u8::try_from(out.code).unwrap_or(1))
+    // #13879: a lost `begin` line is a failure; any other closed pipe is not.
+    let code = emit(&out, &opts, &mut std::io::stdout(), &mut std::io::stderr());
+    ExitCode::from(u8::try_from(code).unwrap_or(1))
 }

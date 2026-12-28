@@ -20,6 +20,7 @@ use super::approvals::{
 };
 use super::ledger::{Ledger, Outcome, now};
 use super::{HandoffError, validate_key};
+use crate::ask::owner_turns::{answer_words, owner_part};
 use crate::ask::{AskError, AskOrigin};
 use crate::assistants::AssistantHome;
 
@@ -182,6 +183,7 @@ fn injected_append_failure() -> bool {
 ///
 /// What: trimmed, one trailing `.` or `!` dropped; exactly two words, the
 /// first one of `DECLINE_WORDS` in any case. Anything else is `None`.
+/// [`decline_reply`] passes the owner's words without the window's notes.
 /// Test: `crate::ask::tests::decline_reply_tests::an_owner_decline_reply_declines_and_runs_no_model`,
 /// `crate::ask::tests::decline_reply_tests::a_no_naming_no_proposal_reaches_the_model`.
 pub fn reply_key(text: &str) -> Option<&str> {
@@ -203,8 +205,10 @@ pub fn reply_key(text: &str) -> Option<&str> {
 /// Why: #13350 criterion 1 — a chat "no" or "cancel" recorded nothing.
 /// What: only on an owner channel ([`AskOrigin::is_owner_channel`]), only
 /// for a [`reply_key`] naming a proposal the store holds; otherwise `None`
-/// and the ask runs as before. #13369: a key the pending-action store holds
-/// is declined there first
+/// and the ask runs as before. #14561: the key is read from `question`
+/// without the one exact run of notes the chat window appends
+/// (`answer_words`); a changed or repeated note declines nothing. #13369: a
+/// key the pending-action store holds is declined there first
 /// ([`crate::ask::tools::approved_write::decline::decline_reply`]). A home
 /// with no approvals store is `None` and no store is created. The lookup
 /// and the decline share one lock. A store that cannot be opened, and every decline error, is `Some(Err)`
@@ -212,6 +216,8 @@ pub fn reply_key(text: &str) -> Option<&str> {
 /// Test: `crate::ask::tests::decline_reply_tests::an_owner_decline_reply_declines_and_runs_no_model`,
 /// `crate::ask::tests::decline_reply_tests::a_decline_reply_off_the_owner_channel_declines_nothing`,
 /// `crate::ask::tests::decline_reply_tests::a_failed_decline_reply_is_an_error_and_records_nothing`,
+/// `crate::ask::tests::window_decline_tests::a_typed_decline_as_the_window_sends_it_declines_that_item`,
+/// `crate::ask::tests::window_decline_tests::a_note_lookalike_after_a_decline_declines_nothing`,
 /// `crate::ask::tests::approved_write_decline_tests::an_owner_decline_reply_declines_a_write_action_and_runs_no_model`,
 /// `crate::ask::tests::approved_write_decline_tests::a_write_action_decline_reply_off_the_owner_channel_declines_nothing`.
 pub async fn decline_reply(
@@ -222,7 +228,8 @@ pub async fn decline_reply(
     if !AskOrigin::is_owner_channel(origin) {
         return None;
     }
-    let key = reply_key(question)?;
+    // #14561: the window appends its notes to every typed text.
+    let key = reply_key(answer_words(owner_part(question)))?;
     // #13369: a pending write action (`pa-` id) is declined in its own store.
     if let Some(answer) = crate::ask::tools::approved_write::decline::decline_reply(home, key).await
     {

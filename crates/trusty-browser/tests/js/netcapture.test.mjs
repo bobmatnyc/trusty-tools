@@ -9,8 +9,8 @@ import test from "node:test";
 import vm from "node:vm";
 
 const dir = new URL("../../extension/", import.meta.url);
-const [readJs, emulationJs, framesJs, timingJs, masksJs, netcapJs, pagesJs] = await Promise.all(
-  ["pages_read.js", "emulation.js", "pages_frames.js", "timing.js", "header_masks.js", "netcapture.js", "pages.js"]
+const [readJs, cancelJs, emulationJs, framesJs, timingJs, masksJs, netcapJs, pagesJs] = await Promise.all(
+  ["pages_read.js", "cancel.js", "emulation.js", "pages_frames.js", "timing.js", "header_masks.js", "netcapture.js", "pages.js"]
     .map(f => readFile(new URL(f, dir), "utf8")));
 const email = "qa@example.org";
 const CANARY = "CANARY-13580-js";
@@ -46,11 +46,51 @@ function traffic(fire) {
 // #13580 fix3: `reject(target, method)` makes Chrome's promise reject with its own text (which can carry a URL);
 //   `invalid(target, method)` throws synchronously, as Chrome's argument check does ("Error in invocation of ...").
 function worker({busy = false, failEnable = false, events = traffic, bodies = {}, hang = false, timeout = setTimeout,
-  reject = () => false, invalid = () => false} = {}) {
+  reject = () => false, invalid = () => false, reload = null, slow = {}, lag = 0} = {}) {
   const calls = [];
+  // #14546: how Chrome answers Page.reload. `reload.method` is the method that made the page. Chrome names the
+  //   reload's loader id (Page.frameStartedNavigating), then its request in the top frame F1 waits for
+  //   Fetch.continueRequest while Fetch is on. `reload.first` lists requests of the page itself, {method, url}, that
+  //   Chrome shows just before. `served` lists what reached the server. Fetch.disable and a detach let every waiting
+  //   request go, Page.stopLoading drops them and a reload still on its way. `reload.dialog` asks before the page is
+  //   left. `left` is what was on at each detach, which also ends the hold and the bypass.
+  //   `lag` is how many ms each debugger call takes to reach Chrome. `network` is Network.enable, without which the
+  //   bypass has no effect; `sound` is whether both were on at each Page.reload. `attached` is the attachment.
+  const net = {fetch:false, bypass:false, held:new Map(), served:[], dialog:false, left:[], due:null, network:false, sound:[], attached:false,
+    get waiting() { return this.held.size ? [...this.held.values()].map(r => r.request.method).join() : null; }};
+  const serve = id => {
+    const one = net.held.get(id);
+    if (!one) return;
+    net.held.delete(id);
+    net.served.push(one.request.method);
+    fire({tabId:7}, "Network.responseReceived", {requestId:id, type:"Document",
+      response:{status:200, statusText:"OK", mimeType:"text/html", headers:{}}});
+    fire({tabId:7}, "Network.loadingFinished", {requestId:id, timestamp:20.1, encodedDataLength:10});
+    fire({tabId:7}, "Page.loadEventFired", {timestamp:20.2});
+  };
+  const letGo = () => { for (const id of [...net.held.keys()]) serve(id); };
+  function navigate(id, navigationType, request) {
+    fire({tabId:7}, "Page.frameStartedNavigating", {frameId:"F1", loaderId:id, navigationType, url:request.url});
+    net.held.set(id, {request});
+    fire({tabId:7}, "Network.requestWillBeSent", {requestId:id, frameId:"F1", timestamp:20, type:"Document", request});
+    if (net.fetch) {
+      fire({tabId:7}, "Fetch.requestPaused", {requestId:"p-" + id, networkId:id, frameId:"F1", resourceType:"Document", request});
+    } else serve(id);
+  }
+  function reloaded() {
+    if (!reload || reload.silent) return;
+    if (reload.dialog) {
+      net.dialog = true;
+      fire({tabId:7}, "Page.javascriptDialogOpening", {type:"beforeunload", message:"", url:"https://app.example.test/x"});
+      return;
+    }
+    for (const [i, own] of (reload.first ?? []).entries()) navigate(`own${i}`, "differentDocument", {headers:{}, ...own});
+    if (reload.method) navigate("doc", "reload", {url:"https://app.example.test/x", method:reload.method, headers:{}});
+  }
   const listeners = {event:new Set(), detach:new Set()};
   const fire = (...args) => { for (const fn of listeners.event) fn(...args); };
   const hook = set => ({addListener:fn => set.add(fn), removeListener:fn => set.delete(fn)});
+  const lagged = () => lag > 0 ? new Promise(done => setTimeout(done, lag)) : null;
   async function answer(target, method, params) {
     calls.push(["cdp", method, target.sessionId ?? null, params]);
     if (reject(target, method)) throw new Error(`Cannot access contents of url "https://secret.example.test/${CANARY}"`);
@@ -58,6 +98,20 @@ function worker({busy = false, failEnable = false, events = traffic, bodies = {}
     if (method === "Target.setAutoAttach" && !target.sessionId && params.autoAttach) {
       setTimeout(() => events(fire), 0);
     }
+    await lagged();
+    if (method === "Network.enable" && !target.sessionId) net.network = true;
+    if (method === "Network.disable" && !target.sessionId) net.network = net.bypass = false; // Chrome drops the bypass.
+    if (method === "Page.reload") net.sound.push(net.network && net.bypass);
+    await slow[method]; // Chrome carries the command out and answers it late.
+    if (method === "Page.getFrameTree") return {frameTree:{frame:{id:"F1"}}};
+    if (method === "Network.setBypassServiceWorker") net.bypass = params.bypass;
+    if (method === "Fetch.enable") net.fetch = true;
+    if (method === "Fetch.disable") { net.fetch = false; letGo(); }
+    if (method === "Fetch.continueRequest") serve(params.requestId.slice(2));
+    if (method === "Fetch.failRequest") net.held.delete(params.requestId.slice(2));
+    if (method === "Page.stopLoading") { clearTimeout(net.due); net.held.clear(); }
+    if (method === "Page.handleJavaScriptDialog") net.dialog = false;
+    if (method === "Page.reload") { net.bypassed = net.bypass; net.due = setTimeout(reloaded, reload?.delay ?? 0); }
     if (method === "Network.getResponseBody") {
       if (hang) return new Promise(() => {});
       const body = bodies[params.requestId] ?? JSON.stringify({rates:[1, 2], auth:{password:CANARY}});
@@ -68,8 +122,17 @@ function worker({busy = false, failEnable = false, events = traffic, bodies = {}
   const chrome = {
     tabs:{get:async id => ({id})},
     debugger:{
-      attach:async ({tabId}) => { calls.push(["attach", tabId]); if (busy) throw new Error("Cannot attach to this target"); },
-      detach:async ({tabId}) => { calls.push(["detach", tabId]); },
+      attach:async ({tabId}) => { calls.push(["attach", tabId]); if (busy) throw new Error("Cannot attach to this target");
+        await lagged();
+        net.attached = true;
+      },
+      detach:async ({tabId}) => {
+        calls.push(["detach", tabId]);
+        await lagged();
+        net.left.push([net.fetch, net.bypass]);
+        net.fetch = net.bypass = net.network = net.attached = false;
+        letGo();
+      },
       // MV3: a Promise when no callback is passed, but an argument Chrome's schema refuses throws before any Promise.
       sendCommand:(target, method, params) => {
         if (invalid(target, method)) {
@@ -85,7 +148,7 @@ function worker({busy = false, failEnable = false, events = traffic, bodies = {}
     }},
   };
   const ctx = vm.createContext({chrome, URL, TextEncoder, TextDecoder, Date, crypto, setTimeout:timeout, clearTimeout});
-  for (const source of [readJs, emulationJs, framesJs, timingJs, masksJs, netcapJs, pagesJs]) vm.runInContext(source, ctx);
+  for (const source of [readJs, cancelJs, emulationJs, framesJs, timingJs, masksJs, netcapJs, pagesJs]) vm.runInContext(source, ctx);
   const cmds = ctx.TrustyPages.commands({identity:async () => email, grant:async () => ({scope:"profile"}),
     ended:async () => {}, remember:async () => {}, originOf:async () => null});
   const send = async frame => {
@@ -96,7 +159,7 @@ function worker({busy = false, failEnable = false, events = traffic, bodies = {}
   const fetch = (capture, from, grant = "g-1", offset = 0) =>
     send({id:"f1", op:"page_capture_fetch", email, grant, tab:7, capture, from, offset});
   const cdp = method => calls.filter(([k, m]) => k === "cdp" && m === method);
-  return {ctx, cmds, calls, listeners, capture, fetch, cdp, send, chrome};
+  return {ctx, cmds, calls, listeners, capture, fetch, cdp, send, chrome, net};
 }
 
 async function drain(w, started) {
@@ -620,4 +683,239 @@ test("the detach watch is removed once no capture runs, after a refusal too", as
   assert.equal((await busy.capture({})).error, "DebuggerBusy");
   assert.equal(busy.chrome.debugger.detach, before, "the detach wrapper outlived a refused claim");
   await w.ctx.TrustyNetCapture.cancelAll();
+});
+
+// #14546: a reload that would send a form again, or drop input the page guards, is refused; nothing is left behind.
+// `kept` is 1 where emulation.js listens for detaches: it keeps that one listener for good.
+const released = (w, name, kept = 0) => {
+  assert.equal(w.calls.filter(([k]) => k === "detach").length, 1, name);
+  assert.equal(w.listeners.event.size + w.listeners.detach.size, kept, name);
+  assert.deepEqual([w.net.fetch, w.net.bypass, w.net.dialog, w.net.waiting], [false, false, false, null], name);
+  assert.deepEqual(w.net.left, [[false, false]], `${name}: the hold or the bypass was on at the detach`);
+};
+test("a reload of a form result is refused and sends nothing", async () => {
+  const w = worker({events:() => {}, reload:{method:"POST"}});
+  const reply = await w.capture({reload:true, window_ms:300});
+  if (reply.ok) await drain(w, reply.result); // frees the buffer's timer when the reload went through
+  assert.deepEqual(w.net.served, [], "the form was sent again");
+  assert.deepEqual([reply.error, reply.cause, reply.tab], ["ReloadRefused", "form_result", 7], JSON.stringify(reply));
+  assert.ok(reply.next.includes("page_navigate"), reply.next);
+  assert.equal(w.net.bypassed, true, "a service worker could have sent it");
+  released(w);
+});
+
+test("a reload of a GET page is recorded from its first request", async () => {
+  for (const until of ["window", "navigation"]) {
+    const w = worker({events:() => {}, reload:{method:"GET"}});
+    const started = Date.now();
+    const reply = await w.capture({reload:true, until, window_ms:until === "window" ? 300 : 4000});
+    assert.equal(reply.ok, true, JSON.stringify(reply));
+    if (until === "navigation") assert.ok(Date.now() - started < 3000, "the load did not end the capture");
+    const [first] = await drain(w, reply.result);
+    assert.deepEqual([first.resource_type, first.method, first.status], ["Document", "GET", 200], until);
+    assert.deepEqual(w.net.served, ["GET"], until);
+    released(w, until);
+  }
+});
+
+test("a reload the page asks about is refused and its dialog is closed", async () => {
+  const w = worker({events:() => {}, reload:{method:"GET", dialog:true}});
+  const reply = await w.capture({reload:true, window_ms:300});
+  assert.deepEqual([reply.error, reply.cause], ["ReloadRefused", "unsaved_input"], JSON.stringify(reply));
+  assert.deepEqual(w.cdp("Page.handleJavaScriptDialog").map(([, , , p]) => p.accept), [false]);
+  released(w);
+});
+
+test("a reload whose request cannot be checked is refused as unconfirmed", async () => {
+  for (const method of ["Page.getFrameTree", "Network.setBypassServiceWorker", "Fetch.enable"]) {
+    const w = worker({events:() => {}, reload:{method:"GET"}, reject:(_, m) => m === method});
+    const reply = await w.capture({reload:true, window_ms:300});
+    assert.deepEqual([reply.error, reply.cause], ["ReloadRefused", "unconfirmed"], method);
+    assert.equal(w.cdp("Page.reload").length, 0, `reloaded without ${method}`);
+  }
+  const silent = worker({events:() => {}, reload:{silent:true}});
+  const reply = await silent.capture({reload:true, window_ms:300});
+  assert.deepEqual([reply.error, reply.cause], ["ReloadRefused", "unconfirmed"], JSON.stringify(reply));
+  assert.equal(silent.cdp("Page.stopLoading").length, 1);
+  released(silent);
+});
+
+test("a capture stopped while its reload is on the way sends no request", async () => {
+  for (const method of ["GET", "POST"]) {
+    const w = worker({events:() => {}, reload:{method, delay:200}});
+    const pending = w.capture({reload:true, window_ms:60000});
+    for (let i = 0; i < 100 && w.cdp("Page.reload").length === 0; i++) await new Promise(done => setTimeout(done, 5));
+    await w.ctx.TrustyNetCapture.cancelGrant("g-1");
+    assert.equal((await pending).reason, "capture_cancelled", method);
+    await new Promise(done => setTimeout(done, 300)); // past the moment the reload would reach the server
+    assert.deepEqual(w.net.served, [], method);
+    released(w, method);
+  }
+});
+
+// #14546: the arms in which something else happens while the reload is on its way. A held emulation makes the capture
+//   share its attachment, as in a grant's work.
+const emulate = async w => {
+  const reply = await w.send({id:"e1", op:"page_emulate", email, grant:"g-1", tab:7, javascript:true,
+    color_scheme:"dark", width:0, height:0});
+  assert.equal(reply.ok, true, JSON.stringify(reply));
+};
+const until = async (what, ready) => {
+  for (let i = 0; i < 400 && !ready(); i++) await new Promise(done => setTimeout(done, 5));
+  assert.ok(ready(), what);
+};
+const order = w => w.calls.map(([k, m]) => k === "detach" ? "detach" : m);
+// A worker whose captures and buffers end with the test, so a failed one does not keep the run open.
+const guarded = (t, options) => {
+  const w = worker(options);
+  t.after(() => w.ctx.TrustyNetCapture.cancelAll());
+  return w;
+};
+
+test("our own detach during a reload stops the load first", async t => {
+  const w = guarded(t, {events:() => {}, reload:{method:"POST", delay:150}});
+  await emulate(w);
+  const pending = w.capture({reload:true, window_ms:60000});
+  await until("no reload", () => w.cdp("Page.reload").length === 1);
+  const ended = await w.send({id:"x1", op:"grant_end", email, grant:"g-1", reason:"revoked", last:true});
+  assert.equal(ended.ok, true, JSON.stringify(ended));
+  assert.equal((await pending).reason, "debugger_lost");
+  await new Promise(done => setTimeout(done, 300)); // past the moment the reload would reach the server
+  assert.deepEqual(w.net.served, [], "the form was sent again");
+  const steps = order(w).filter(m => ["Page.reload", "Page.stopLoading", "detach"].includes(m));
+  assert.deepEqual(steps, ["Page.reload", "Page.stopLoading", "detach"]);
+  assert.equal(w.listeners.event.size + w.listeners.detach.size, 1);
+  // A detach that comes before the reload leaves nothing to judge it with, so the reload is not sent.
+  let answer;
+  const early = guarded(t, {events:() => {}, reload:{method:"POST"}, slow:{"Fetch.enable":new Promise(done => { answer = done; })}});
+  await emulate(early);
+  const waiting = early.capture({reload:true, window_ms:60000});
+  await until("not armed", () => early.cdp("Fetch.enable").length === 1);
+  await early.ctx.TrustyEmulation.resetGrant("g-1");
+  answer();
+  assert.equal((await waiting).reason, "debugger_lost");
+  assert.equal(early.cdp("Page.reload").length, 0, "a reload went out after the detach");
+});
+
+test("another request of the page is no proof that a reload is safe", async t => {
+  const page = "https://app.example.test/x", other = "https://app.example.test/other";
+  const go = async (method, first) => {
+    const w = guarded(t, {events:() => {}, reload:{method, first}});
+    const reply = await w.capture({reload:true, window_ms:300});
+    if (reply.ok) await drain(w, reply.result);
+    return {w, reply};
+  };
+  // The page's own GET, to another address or to its own, comes first; the reload's POST follows.
+  for (const url of [other, page]) {
+    const {w, reply} = await go("POST", [{method:"GET", url}]);
+    assert.deepEqual(w.net.served, ["GET"], `the form was sent again after a GET of ${url}`);
+    assert.deepEqual([reply.error, reply.cause], ["ReloadRefused", "form_result"], JSON.stringify(reply));
+    released(w, url);
+  }
+  // The page's own GET and no request of the reload: nothing is proven.
+  const alone = await go(null, [{method:"GET", url:page}]);
+  assert.deepEqual([alone.reply.error, alone.reply.cause], ["ReloadRefused", "unconfirmed"], JSON.stringify(alone.reply));
+  released(alone.w);
+  // A form the page sends itself does not go on while requests are held.
+  const own = await go("GET", [{method:"POST", url:other}]);
+  assert.deepEqual(own.w.net.served, [], "a form went out while requests were held");
+  assert.deepEqual([own.reply.error, own.reply.cause], ["ReloadRefused", "unconfirmed"], JSON.stringify(own.reply));
+  released(own.w);
+  // The page's own GET, then a reload that is a GET: recorded.
+  const fine = await go("GET", [{method:"GET", url:other}]);
+  assert.equal(fine.reply.ok, true, JSON.stringify(fine.reply));
+  assert.deepEqual(fine.w.net.served, ["GET", "GET"]);
+  released(fine.w);
+});
+
+test("header rules that end during a reload leave the bypass on until it is judged", async t => {
+  const w = guarded(t, {events:() => {}, reload:{method:"GET", delay:200}});
+  await w.ctx.TrustyEmulation.holdForHeaders(7);
+  assert.equal(w.net.bypass, true);
+  const pending = w.capture({reload:true, window_ms:500});
+  await until("no reload", () => w.cdp("Page.reload").length === 1);
+  const gone = w.ctx.TrustyEmulation.releaseHeaders(7);
+  await new Promise(done => setTimeout(done, 100));
+  assert.deepEqual(w.net.served, []);
+  assert.equal(w.net.bypass, true, "the bypass ended while the reload was on its way");
+  const reply = await pending;
+  assert.equal(reply.ok, true, JSON.stringify(reply));
+  await drain(w, reply.result);
+  await gone;
+  released(w, "headers", 1);
+  // Without a capture the bypass ends with the rules, also where an emulation keeps the attachment.
+  const kept = guarded(t, {events:() => {}});
+  await emulate(kept);
+  await kept.ctx.TrustyEmulation.holdForHeaders(7);
+  await kept.ctx.TrustyEmulation.releaseHeaders(7);
+  assert.deepEqual([kept.net.bypass, kept.net.left], [false, []]);
+});
+
+test("a hold Chrome confirms too late is taken back", {timeout:30000}, async t => {
+  for (const method of ["Page.getFrameTree", "Network.setBypassServiceWorker", "Fetch.enable"]) {
+    let answer;
+    const slow = {[method]:new Promise(done => { answer = done; })};
+    // Only the wait for the arming is cut short.
+    const w = guarded(t, {events:() => {}, reload:{method:"GET"}, slow,
+      timeout:(fn, ms, ...rest) => setTimeout(fn, ms === 5000 || ms === 1000 ? 50 : ms, ...rest)});
+    await emulate(w);
+    const reply = await w.capture({reload:true, window_ms:300});
+    assert.deepEqual([reply.error, reply.cause], ["ReloadRefused", "unconfirmed"], method);
+    answer();
+    await new Promise(done => setTimeout(done, 50));
+    assert.deepEqual([w.net.fetch, w.net.bypass], [false, false], `${method}: left on`);
+    assert.equal(w.cdp("Page.reload").length, 0, method);
+    assert.equal(w.listeners.event.size + w.listeners.detach.size, 1, method);
+    assert.deepEqual(w.net.left, [], "the emulation lost its attachment");
+  }
+  // A newer capture of the tab holds its own reload; the late answer does not end that hold.
+  let answer, turn = 0;
+  const w = guarded(t, {events:() => {}, reload:{method:"POST", delay:150},
+    slow:{get "Fetch.enable"() { return turn++ === 0 ? new Promise(done => { answer = done; }) : null; }},
+    timeout:(fn, ms, ...rest) => setTimeout(fn, ms === 5000 && turn === 1 ? 50 : ms, ...rest)});
+  await emulate(w);
+  const first = w.capture({reload:true, window_ms:300});
+  await until("not armed", () => turn === 1);
+  assert.equal((await first).cause, "unconfirmed");
+  const second = w.capture({reload:true, window_ms:300});
+  await until("no reload", () => w.cdp("Page.reload").length === 1);
+  answer();
+  const reply = await second;
+  if (reply.ok) await drain(w, reply.result);
+  assert.deepEqual(w.net.served, [], "the late answer let the newer reload's form go");
+  assert.equal(reply.cause, "form_result", JSON.stringify(reply));
+  assert.deepEqual([w.net.fetch, w.net.bypass], [false, false]);
+});
+
+test("what starts while header rules end keeps Network, its bypass and its debugger", {timeout:30000}, async t => {
+  const wrong = [];
+  for (const emulated of [true, false]) {
+    for (const wait of [0, 2, 6, 10]) {
+      const name = `${wait} ms after the rules end, ${emulated ? "with" : "without"} emulation`;
+      const start = async () => {
+        const w = guarded(t, {events:() => {}, reload:{method:"GET", delay:20}, lag:4});
+        if (emulated) await emulate(w);
+        await w.ctx.TrustyEmulation.holdForHeaders(7);
+        assert.deepEqual([w.net.network, w.net.bypass], [true, true], name);
+        const gone = w.ctx.TrustyEmulation.releaseHeaders(7);
+        if (wait > 0) await new Promise(done => setTimeout(done, wait));
+        return {w, gone};
+      };
+      const {w, gone} = await start();
+      const reply = await w.capture({reload:true, window_ms:200});
+      await gone;
+      if (reply.ok) await drain(w, reply.result);
+      if (!reply.ok || w.net.sound.join() !== "true") wrong.push([name, "capture", reply.error ?? "ok", reply.reason ?? null, w.net.sound]);
+      // Nobody needs them any more: all is off, and only the emulation keeps its attachment.
+      const rest = [w.net.fetch, w.net.network, w.net.bypass, w.net.attached];
+      if (rest.join() !== [false, false, false, emulated].join()) wrong.push([name, "left after the capture", rest]);
+      // New rules of the tab in the same moment stand, with their bypass.
+      const again = await start();
+      await again.w.ctx.TrustyEmulation.holdForHeaders(7);
+      await again.gone;
+      const kept = [again.w.net.network, again.w.net.bypass, again.w.net.attached, again.w.ctx.TrustyEmulation.headers(7)];
+      if (kept.includes(false)) wrong.push([name, "new rules", kept]);
+    }
+  }
+  assert.deepEqual(plain(wrong), []);
 });

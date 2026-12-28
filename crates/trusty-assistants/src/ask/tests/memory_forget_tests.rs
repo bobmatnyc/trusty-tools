@@ -18,9 +18,13 @@ use super::memory_read_tests::{
 };
 use super::memory_write_tests::{home, rows};
 use super::{Scripted, empty_servers, text, tool_call};
-use crate::ask::memory_forget::{FORGOTTEN, NOT_CONFIRMED, NOT_FORGOTTEN, NOT_FOUND, UNREADABLE};
+use crate::ask::live_state::ToolCallRecord;
+use crate::ask::memory_forget::{
+    FORGOTTEN, NOT_CONFIRMED, NOT_FORGOTTEN, NOT_FOUND, NOTHING_FORGOTTEN, UNREADABLE, settle,
+};
 use crate::ask::memory_read::own_palace_of;
 use crate::ask::memory_write::TEST_SOCKET;
+use crate::ask::owner_turns::AskTurn;
 use crate::ask::tool_fence::fenced_body;
 use crate::ask::{AskEngine, AskOrigin};
 use crate::assistants::AssistantHome;
@@ -194,6 +198,36 @@ async fn two_forgets_in_one_turn_delete_nothing_and_list_both() {
     assert_plain(notice);
     assert!(!notice.contains(FORGOTTEN), "{answer}");
     assert!(answer.contains("Pending action "), "{answer}");
+}
+
+/// Why: #14335 — the turn's end resolves the palace again, so a forget queued
+/// before another home was bound to the palace must remove nothing.
+#[tokio::test]
+async fn a_queued_forget_in_a_palace_bound_to_another_home_removes_nothing() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    for id in ["home-a", "home-b"] {
+        let config = "[memory]\npalace = \"shared\"\n";
+        std::fs::write(home(&tmp, id).config_path(), config).expect("config");
+    }
+    let row = ("shared".into(), "d1".into(), None, CURRENT.into());
+    let drawers: Drawers = Arc::new(Mutex::new(vec![row]));
+    let daemon = slot_daemon(drawers.clone()).await;
+    let queued = ToolCallRecord {
+        name: "memory_forget".into(),
+        server: "ta".into(),
+        ok: true,
+        text: json!({"status": "pending", "drawer_ids": ["d1"]}).to_string(),
+    };
+
+    let (a, turn) = (home(&tmp, "home-a"), AskTurn::current_or(String::new()));
+    let settling = settle(REPLY.into(), &a, &turn, std::slice::from_ref(&queued));
+    let answer = TEST_SOCKET
+        .scope(daemon.socket().to_path_buf(), settling)
+        .await;
+
+    assert!(answer.contains(NOTHING_FORGOTTEN), "{answer}");
+    assert!(!answer.contains(CURRENT), "{answer}");
+    assert_eq!(rows(&drawers), vec![("shared".into(), CURRENT.into())]);
 }
 
 /// Why: #13152 — a forget that names one drawer deletes it, as before, and

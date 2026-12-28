@@ -28,6 +28,11 @@ struct ReplyBody<Prose: View>: View {
                         Text(verbatim: question)
                         RequestNote(text: ReplyPart.unanswerableText)
                     }
+                case .unrunnable(let question):
+                    RequestCard {
+                        Text(verbatim: question)
+                        RequestNote(text: ReplyPart.unrunnableText)
+                    }
                 case .arriving: RequestNote(text: ReplyPart.arrivingText)
                 case .unreadable: RequestNote(text: ReplyPart.unreadableText)
                 }
@@ -36,7 +41,7 @@ struct ReplyBody<Prose: View>: View {
     }
 }
 
-private struct RequestNote: View {
+struct RequestNote: View {
     let text: String
     var body: some View { Text(verbatim: text).font(.callout).foregroundStyle(Foundry.secondary) }
 }
@@ -62,38 +67,75 @@ struct OwnerRequestBlock: View {
     let store: ChatStore?
     let key: ThreadKey?
     let turn: String
+    #if os(iOS)
+    @Environment(ShortcutRunner.self) private var shortcuts: ShortcutRunner?
+    #endif
     @State private var answers: [String: OwnerRequest.Value] = [:]
     @State private var note: String?
 
     var body: some View {
         RequestCard {
             Text(verbatim: request.question).accessibilityAddTraits(.isHeader)
-            switch request.status {
-            case .open:
-                ForEach(request.fields, id: \.name) { field($0) }
+            if let shortcut = request.shortcut { ShortcutRows(rows: ShortcutRows.offer(shortcut)) }
+            #if os(iOS)
+            if let shortcuts, let store, shortcuts.run?.turn == turn {
                 problem
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 0) { sendButton; Spacer(minLength: 24); dismissButton }
-                    VStack(alignment: .leading, spacing: 24) { sendButton; dismissButton }
-                }
-                .padding(.top, 12)
-                #if os(iOS)
-                .controlSize(.large)
-                #endif
-                .disabled(store?.settling.contains(turn) != false)
-            case .answered:
-                problem
-                RequestNote(text: unread ? ChatStore.answerUnread : "Answered")
-                ForEach(request.fields, id: \.name) { field in
-                    VStack(alignment: .leading, spacing: 2) {
-                        RequestNote(text: field.label)
-                        Text(verbatim: shown(request.values?[field.name]))
-                    }.accessibilityElement(children: .combine)
-                }
-            case .dismissed:
-                problem
-                RequestNote(text: "Dismissed")
+                ShortcutProgress(runner: shortcuts, store: store) { dismissButton }
+            } else { state }
+            #else
+            state
+            #endif
+        }
+    }
+
+    @ViewBuilder private var state: some View {
+        switch request.status {
+        case .open where request.shortcut != nil:
+            problem
+            #if os(iOS)
+            if let shortcuts, let store, let key {
+                ShortcutOffer(runner: shortcuts, request: request, store: store, key: key, turn: turn) { dismissButton }
+            } else { RequestNote(text: "Connect to your Mac to run this.") }
+            #else
+            RequestNote(text: request.claimed == true ? ShortcutRows.elsewhere : "Run this on your iPhone or iPad.")
+            dismissButton.disabled(store?.settling.contains(turn) != false)
+            #endif
+        case .open:
+            ForEach(request.fields, id: \.name) { field($0) }
+            problem
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 0) { sendButton; Spacer(minLength: 24); dismissButton }
+                VStack(alignment: .leading, spacing: 24) { sendButton; dismissButton }
             }
+            .padding(.top, 12)
+            #if os(iOS)
+            .controlSize(.large)
+            #endif
+            .disabled(store?.settling.contains(turn) != false)
+        case .answered where request.shortcut != nil:
+            problem
+            ShortcutRows(rows: ShortcutRows.result(request.values))
+            if request.unread == true {
+                RequestNote(text: "Not read yet: the assistant has not read this result.")
+                Button("Send result again") { act { await $0.resendResult(turn, in: $1) } }
+                    .buttonStyle(.borderedProminent).disabled(store?.settling.contains(turn) != false)
+            } else if unread {
+                RequestNote(text: "The assistant has not replied to this result yet.")
+                Button("Get the reply") { act { await $0.readResult(turn, in: $1) } }
+                    .buttonStyle(.bordered).disabled(store?.settling.contains(turn) != false)
+            }
+        case .answered:
+            problem
+            RequestNote(text: unread ? ChatStore.answerUnread : "Answered")
+            ForEach(request.fields, id: \.name) { field in
+                VStack(alignment: .leading, spacing: 2) {
+                    RequestNote(text: field.label)
+                    Text(verbatim: shown(request.values?[field.name]))
+                }.accessibilityElement(children: .combine)
+            }
+        case .dismissed:
+            problem
+            RequestNote(text: "Dismissed")
         }
     }
 

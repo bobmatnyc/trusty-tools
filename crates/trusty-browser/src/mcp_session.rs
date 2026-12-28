@@ -157,7 +157,19 @@ pub struct CodeSession {
     ended: Option<String>,
     /// #12761: the grant the held connection attached to, from the attach acknowledgement.
     grant: Option<String>,
+    /// #12983: the names for the page banner; `None` sends no `describe`.
+    names: Option<Names>,
 }
+
+/// #12983: the MCP client and the project folder.
+#[derive(Debug, Default)]
+struct Names {
+    client: Option<String>,
+    project: Option<String>,
+}
+
+/// #12983: the characters of a name that are sent; the broker cuts it for the banner.
+const NAME_SENT: usize = 256;
 
 impl CodeSession {
     /// A session for the `agent.sock` at `path`; nothing is opened yet.
@@ -167,7 +179,42 @@ impl CodeSession {
             wire: None,
             ended: None,
             grant: None,
+            names: None,
         }
+    }
+
+    /// Name this session's agent to the broker after each attach (#12983).
+    ///
+    /// What: `project` is the project folder's name alone; the client's name
+    /// follows with its `initialize` ([`CodeSession::client`]).
+    /// Test: `each_attach_describes_the_client_and_folder_and_a_refusal_changes_nothing`.
+    pub fn described(mut self, project: Option<String>) -> CodeSession {
+        self.names = Some(Names {
+            client: None,
+            project,
+        });
+        self
+    }
+
+    /// The client's own name, from its `initialize` (#12983).
+    pub(crate) fn client(&mut self, name: &str) {
+        if let Some(names) = &mut self.names {
+            names.client = Some(name.chars().take(NAME_SENT).collect());
+        }
+    }
+
+    /// Send the names; a broker that does not know the op refuses it, which changes nothing.
+    fn describe(&mut self) -> Result<(), Json> {
+        let Some(names) = &self.names else {
+            return Ok(());
+        };
+        let text = |v: &Option<String>| v.as_deref().map_or(Json::Null, Json::from);
+        let frame = Json::object([
+            ("op", Json::from("describe")),
+            ("client", text(&names.client)),
+            ("project", text(&names.project)),
+        ]);
+        self.send(&frame).map(|_| ())
     }
 
     fn unavailable() -> Json {
@@ -250,6 +297,7 @@ impl CodeSession {
         }
         let grant = reply.get("grant").and_then(Json::as_str);
         self.grant = grant.map(str::to_owned);
+        self.describe()?; // #12983
         Ok(reply)
     }
 

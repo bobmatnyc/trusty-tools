@@ -250,9 +250,10 @@ pub(crate) async fn search_similar_report(
         .await
         .map_err(|e| {
             tracing::warn!(index_id = %id, error = %e, "search_similar: neighbour lookup failed");
+            // #14338: the cause names what the caller can do.
             refuse(
                 StatusCode::INTERNAL_SERVER_ERROR,
-                "internal search error: the vector lane could not be queried",
+                &format!("internal search error: the vector lane could not be queried: {e:#}"),
             )
         })?;
     let latency_ms = started.elapsed().as_millis() as u64;

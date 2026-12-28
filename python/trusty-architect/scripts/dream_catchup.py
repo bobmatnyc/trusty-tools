@@ -6,7 +6,8 @@ digest: a script digests new prompts, answers and rulings, a research agent upda
 commits. This script is the deterministic first half; the research agent is the second.
 What: reads (a) Owner-authored turns in the Architect transcripts newer than the last timestamp in
 owner/dream-log.md (human-origin string turns only; no hook output, system reminders, tool results,
-task notifications, sidechains, "[poll " wakes, slash-command echoes or resume boilerplate), and (b) dashboard
+task notifications, sidechains, "[poll " wakes, slash-command echoes or resume boilerplate, and no secondary user's
+message, #13879), and (b) dashboard
 items answered since then (the live store via dashboard-db.py list items, plus the store's pruned.jsonl),
 classified took-rec / other-option / free-text against the options' `recommended` flag. Writes ONE file,
 local/briefs/dream/<local date>-digest.md: prompt count, the prompts (300 chars, anything credential-like is
@@ -74,12 +75,83 @@ def scrub(text, limit=300):
     return None if CRED.search(text) else (text if len(text) <= limit else text[:limit] + "...")
 
 
+SECONDARY_USER = "[SECONDARY USER "
+GUARDED_TURN = "GUARDED TURN:"
+
+
+def _kind(r):
+    """What a transcript record is to guarded_prompts: typed, queued, reply (the turn before ends), hook or None."""
+    if not isinstance(r, dict) or r.get("isSidechain"):
+        return None
+    att = r.get("attachment") if isinstance(r.get("attachment"), dict) else {}
+    if r.get("type") == "assistant":
+        return "reply"
+    if r.get("type") == "attachment":
+        if att.get("type") == "queued_command":
+            return "queued"
+        return "hook" if att.get("hookEvent") == "UserPromptSubmit" else None
+    if r.get("type") != "user" or r.get("isMeta"):
+        return None
+    content = r["message"].get("content") if isinstance(r.get("message"), dict) else None
+    tool = isinstance(content, list) and any(isinstance(b, dict) and b.get("type") == "tool_result" for b in content)
+    return "reply" if tool else "typed"
+
+
+def _says_guarded(v):
+    """Whether a line of any string in `v` starts with the secondary user's marker or GUARDED_TURN."""
+    if isinstance(v, str):
+        return any(ln.lstrip().startswith((SECONDARY_USER, GUARDED_TURN)) for ln in v.split("\n"))
+    return any(map(_says_guarded, v.values() if isinstance(v, dict) else v if isinstance(v, list) else ()))
+
+
+def guarded_prompts(lines):
+    """#13879: the prompt records of one transcript that the secondary guard brought in.
+
+    Why: the guard names a secondary user in the prompt hook's context, never in the prompt record.
+    What: for each prompt hook output that says so, or that names the marker and is not JSON (a torn record), the
+    nearest prompt before it, back to the last reply; queued commands with no hook output between them are all taken.
+    Same rule as `secondary::sender::Guarded` in the trusty-architect crate.
+    Test: test_a_secondary_users_message_is_not_in_the_dream_brief_13879
+    """
+    out = []
+    named = [i for i, ln in enumerate(lines) if SECONDARY_USER in ln or GUARDED_TURN in ln]
+    if not named:
+        return out
+    recs = []
+    for ln in lines:
+        try:
+            recs.append((True, json.loads(ln)))
+        except ValueError:
+            recs.append((False, None))
+    for i in named:
+        ok, r = recs[i]
+        att = r.get("attachment") if isinstance(r, dict) else None
+        if ok and not (isinstance(att, dict) and att.get("hookEvent") == "UserPromptSubmit"
+                       and _says_guarded(att.get("content"))):
+            continue
+        queued = False
+        for _, before in reversed(recs[:i]):
+            kind = _kind(before)
+            if kind == "queued":
+                queued = True
+                out.append(before)
+            elif kind == "typed":
+                if not queued:
+                    out.append(before)
+                break
+            elif kind == "reply" or (kind == "hook" and queued):
+                break
+    return out
+
+
 def owner_prompts(transcripts, since):
     """[(ts, text)] of the owner's turns newer than `since`, oldest first, plus the count dropped as credential-like."""
     out, dropped = [], 0
     for path in glob.glob(os.path.join(transcripts, "*.jsonl")):
         with open(path, encoding="utf-8", errors="replace") as fh:
-            for line in fh:
+            lines = fh.readlines()
+            guarded = guarded_prompts(lines)
+            for line in lines:
                 if '"type":"user"' not in line and '"type": "user"' not in line:
                     continue
                 try:
@@ -92,7 +164,7 @@ def owner_prompts(transcripts, since):
                         or r.get("isSidechain") or origin.get("kind") != "human"):
                     continue
                 text = content.strip()
-                if not text or text.startswith(SKIP_PREFIXES):
+                if not text or text.startswith((*SKIP_PREFIXES, SECONDARY_USER)) or r in guarded:
                     continue
                 ts = parse_ts(r.get("timestamp"))
                 if ts is None or (since is not None and ts <= since):

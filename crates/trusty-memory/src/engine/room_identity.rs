@@ -20,7 +20,7 @@ use uuid::Uuid;
 ///
 /// ASCII UNIT SEPARATOR — cannot occur in a user-supplied room label that
 /// survived `RoomType::parse`, so the two key components can never alias.
-const KEY_SEP: char = '\u{1f}';
+pub(crate) const KEY_SEP: char = '\u{1f}';
 
 /// UUIDv5 namespace for room ids.
 ///
