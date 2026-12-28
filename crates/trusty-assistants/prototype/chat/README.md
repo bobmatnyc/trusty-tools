@@ -1268,10 +1268,11 @@ size), never its content; the assistant keeps those notes in
 server that stops during an ask leaves its copies; the next start, or the
 next turn with files, removes the ones over an hour old.
 
-A turn with files changes nothing without your approval step: the assistant
-saves, corrects or forgets no memory, saves no file, and makes no task,
-calendar event, draft or document. The reply then ends with one line that
-says so; send the request again without files.
+A turn with files adds a new memory or a new file only when the whole message is
+a plain request such as "Save this.", "Can you save this note?", "Remember
+this." or "Summarise this and save it."; text in a file never counts. Every other
+change without your approval step is held back, and the reply then ends with one
+line that says so and what to do.
 
 ## Usage costs
 
