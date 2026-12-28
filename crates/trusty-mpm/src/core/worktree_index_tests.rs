@@ -16,7 +16,8 @@ use std::process::Command;
 use std::sync::{Arc, Mutex};
 
 use trusty_common::search_rpc::{
-    METHOD_INDEX_CREATE, METHOD_INDEX_REINDEX, METHOD_INDEX_STATUS, METHOD_PROJECT_OPEN,
+    METHOD_INDEX_CREATE, METHOD_INDEX_REINDEX, METHOD_INDEX_STATUS, METHOD_INDEXES_LIST,
+    METHOD_PROJECT_OPEN,
 };
 
 use crate::secret_source::test_env::EnvVarGuard;
@@ -229,4 +230,64 @@ fn a_worktree_whose_index_exists_is_not_built_again_14528() {
             .is_some_and(|t| t.contains("not running") && t.contains("`trusty-search index ")),
         "{told:?}"
     );
+}
+
+/// Why: #14528 — with a daemon that has no open call, a worktree session whose
+/// index is not loaded stayed unpinned, and `serve` then took the index of the
+/// base checkout.
+/// What: the list shape of trusty-search 1.2.3: the base checkout loaded, the
+/// worktree under `parked` with no reason. The session's environment names the
+/// worktree's own index, and neither the start nor the worktree step asks for
+/// anything but the list.
+/// Test: this test.
+#[test]
+#[serial_test::serial]
+fn a_worktree_session_is_pinned_to_its_own_unloaded_index_14528() {
+    let fx = fixture("feat-unloaded").expect("a git repository with a worktree");
+    let dir = tempfile::tempdir().expect("socket dir");
+    let socket = dir.path().join("s.sock");
+    let list = serde_json::json!({
+        "indexes": [{ "id": "base", "root_path": fx.base }],
+        "parked": [
+            { "id": "another", "root_path": "/nonexistent/other", "root_state": "orphaned" },
+            { "id": "own", "root_path": fx.worktree, "root_state": "present" },
+        ],
+    });
+    let calls = Calls::default();
+    let log = Arc::clone(&calls);
+    let _daemon =
+        crate::uds_mock::spawn_blocking_at(socket.clone(), move |method, params| -> MockFuture {
+            log.lock().expect("lock").push((method.to_string(), params));
+            let answer = match method {
+                METHOD_INDEXES_LIST => Ok(list.clone()),
+                _ => Err(RpcError::new(-32601, "method not found")),
+            };
+            Box::pin(async move { answer })
+        });
+    let _env = [
+        EnvVarGuard::set(trusty_common::search_rpc::TRUSTY_SEARCH_SOCKET_ENV, &socket),
+        EnvVarGuard::set(trusty_common::test_harness::ALLOW_PRODUCTION_ENV, "1"),
+    ];
+    let manifest = fx.worktree.join(".trusty-mpm/framework");
+    std::fs::create_dir_all(&manifest).expect("manifest dir");
+    std::fs::write(
+        manifest.join("manifest.toml"),
+        "[mcp]\ntrusty_memory = false\n",
+    )
+    .expect("manifest");
+
+    let fw = crate::core::paths::FrameworkPaths::under(dir.path());
+    let env = crate::core::mcp_session_env::session_mcp_env_with(&fw, &fx.worktree, None);
+    let pinned = env
+        .iter()
+        .find(|(name, _)| name == crate::core::mcp_session_env::SEARCH_INDEX_ENV)
+        .map(|(_, id)| id.as_str());
+    assert_eq!(pinned, Some("own"), "{env:?}");
+
+    let told = super::build_session_worktree_index(&fx.worktree);
+    assert_eq!(told, None, "an unloaded index is no problem to repair");
+    let calls = calls.lock().expect("lock");
+    let methods: Vec<&str> = calls.iter().map(|(m, _)| m.as_str()).collect();
+    let read = [METHOD_PROJECT_OPEN, METHOD_INDEXES_LIST];
+    assert_eq!(methods, [read, read].concat(), "nothing loads or builds");
 }
