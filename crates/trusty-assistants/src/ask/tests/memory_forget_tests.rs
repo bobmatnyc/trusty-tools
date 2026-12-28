@@ -4,8 +4,8 @@
 //! one turn and deleted two drawers without asking which one was meant.
 //! What: real asks through [`AskEngine`] with a scripted model against the
 //! `uds_mock` slot daemon, as in `memory_write_tests`: a turn that forgets
-//! one drawer deletes it, a turn that forgets several deletes none and asks,
-//! and the owner's yes then forgets every listed drawer.
+//! anything deletes nothing and asks (#13600), and the owner's yes then
+//! forgets every drawer shown.
 //! Test: this module IS the test surface.
 
 use std::path::Path;
@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use super::memory_read_tests::{
     assert_logged, assert_plain_error, with_error_flags, with_error_log,
 };
-use super::memory_write_tests::{home, rows};
+use super::memory_write_tests::{home, rows, say_yes};
 use super::{Scripted, empty_servers, text, tool_call};
 use crate::ask::live_state::ToolCallRecord;
 use crate::ask::memory_forget::{
@@ -29,11 +29,10 @@ use crate::ask::tool_fence::fenced_body;
 use crate::ask::{AskEngine, AskOrigin};
 use crate::assistants::AssistantHome;
 use crate::assistants::memory_policy::MemoryPolicy;
-use crate::tools::assistant_memory::args::HIDE_RETIRED_SINCE;
 use crate::tools::assistant_memory::m47_tests::{
     Drawers, Lists, StopOnPanic, drawer_of, failing_forget_daemon, listed, listing_daemon,
-    on_socket, palace_dir, policy, run_bound, sandbox, slot_daemon, start_sandbox, stop_sandbox,
-    unaudited_daemon,
+    losing_forget_daemon, on_socket, palace_dir, policy, run_bound, sandbox, slot_daemon,
+    start_sandbox, stop_sandbox, unaudited_daemon,
 };
 
 /// The current marker and an older one, as in the live report.
@@ -230,8 +229,8 @@ async fn a_queued_forget_in_a_palace_bound_to_another_home_removes_nothing() {
     assert_eq!(rows(&drawers), vec![("shared".into(), CURRENT.into())]);
 }
 
-/// Why: #13152 — a forget that names one drawer deletes it, as before, and
-/// the answer states what the engine deleted, whatever the model says. The
+/// Why: #13152 — a forget that names one drawer deletes that one after the
+/// owner's yes (#13600), and the answer states what the engine deleted. The
 /// other marker in the palace is untouched.
 #[tokio::test]
 async fn one_forget_deletes_that_drawer_and_the_answer_says_so() {
@@ -242,7 +241,7 @@ async fn one_forget_deletes_that_drawer_and_the_answer_says_so() {
     let daemon = slot_daemon(drawers.clone()).await;
     let ids = store(&tmp, &a, daemon.socket(), &drawers, &[CURRENT, OLDER]).await;
 
-    let (_, answer) = ask(
+    let (_, asked) = ask(
         &tmp,
         &a,
         "Forget the CEDAR-OTTER marker",
@@ -251,17 +250,26 @@ async fn one_forget_deletes_that_drawer_and_the_answer_says_so() {
     )
     .await;
 
+    assert_eq!(
+        rows(&drawers).len(),
+        2,
+        "nothing goes before the yes: {asked}"
+    );
+    assert!(asked.contains(CURRENT), "{asked}");
+    assert!(!asked.contains(FORGOTTEN), "{asked}");
+    let answer = say_yes(&tmp, &a, daemon.socket()).await;
+
     assert_eq!(rows(&drawers), vec![(own, OLDER.into())]);
-    // #13439: one plain line, no id.
-    assert_eq!(answer, format!("{REPLY}\n\n{FORGOTTEN}"));
+    // #13439: one plain line, no id; #13600: and what was forgotten.
+    assert_eq!(answer, format!("{FORGOTTEN}\n- {CURRENT}"));
     assert!(!answer.contains(ids[0].as_str()), "{answer}");
     assert!(!answer.contains("Pending action"), "{answer}");
 }
 
 /// Why: #13439 criterion 2 — the live reply said "Done" and the footer then
 /// said "Forgot drawer <id>." A confirmed forget is stated once, in plain
-/// words: a model reply that already says it is done gets no second line,
-/// and a reply that says nothing about it gets [`FORGOTTEN`].
+/// words, after the owner's yes (#13600); a model reply that already says it
+/// is done is corrected, and never stands as a completion.
 #[tokio::test]
 async fn a_confirmed_forget_is_stated_once_in_plain_words() {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -270,7 +278,7 @@ async fn a_confirmed_forget_is_stated_once_in_plain_words() {
     let daemon = slot_daemon(drawers.clone()).await;
     let ids = store(&tmp, &a, daemon.socket(), &drawers, &[CURRENT, OLDER]).await;
 
-    let (_, said) = ask_saying(
+    let (_, claimed) = ask_saying(
         &tmp,
         &a,
         "Forget the CEDAR-OTTER marker",
@@ -279,10 +287,13 @@ async fn a_confirmed_forget_is_stated_once_in_plain_words() {
         CLAIMED,
     )
     .await;
-    assert_eq!(said, CLAIMED, "no second completion line");
+    assert!(claimed.contains("That is not done yet"), "{claimed}");
+    assert!(!claimed.contains(FORGOTTEN), "{claimed}");
+    let said = say_yes(&tmp, &a, daemon.socket()).await;
+    assert_eq!(said.matches(FORGOTTEN).count(), 1, "{said}");
     assert_eq!(rows(&drawers).len(), 1, "{said}");
 
-    let (_, quiet) = ask_saying(
+    ask_saying(
         &tmp,
         &a,
         "Forget the AMBER-WREN marker",
@@ -291,6 +302,7 @@ async fn a_confirmed_forget_is_stated_once_in_plain_words() {
         "Okay.",
     )
     .await;
+    let quiet = say_yes(&tmp, &a, daemon.socket()).await;
     assert!(rows(&drawers).is_empty(), "{quiet}");
     assert_eq!(quiet.matches(FORGOTTEN).count(), 1, "{quiet}");
     assert!(!quiet.contains(ids[1].as_str()), "{quiet}");
@@ -353,6 +365,7 @@ async fn a_real_removal_logs_one_line_with_the_drawer_id_and_no_text() {
         &[("memory_forget", json!({"drawer_id": ids[0]}))],
     )
     .await;
+    say_yes(&tmp, &a, daemon.socket()).await;
 
     let out = capture.contents();
     let line = format!(
@@ -384,8 +397,8 @@ fn capture_logs() -> (
 }
 
 /// One queued forget of `id` by `home` on `socket`, whose model replies
-/// `reply`, with the turn's log; asserts it logged `not removed` for `id` and
-/// no `removal` line.
+/// `reply`, and the owner's yes if it asks for one, with the log of both;
+/// asserts it logged `not removed` for `id` and no `removal` line.
 async fn assert_no_removal_logged(
     tmp: &tempfile::TempDir,
     home: &AssistantHome,
@@ -394,7 +407,7 @@ async fn assert_no_removal_logged(
     reply: &str,
 ) -> String {
     let (capture, _guard, _second) = capture_logs();
-    let (_, answer) = ask_saying(
+    let (_, mut answer) = ask_saying(
         tmp,
         home,
         "Forget that fact",
@@ -403,6 +416,9 @@ async fn assert_no_removal_logged(
         reply,
     )
     .await;
+    if answer.contains("Pending action ") {
+        answer = say_yes(tmp, home, socket).await;
+    }
     let out = capture.contents();
     assert!(
         !out.contains("ask: memory forget removal"),
@@ -445,9 +461,8 @@ async fn a_failed_delete_logs_no_removal() {
     let answer = assert_no_removal_logged(&tmp, &a, daemon.socket(), &ids[0], CLAIMED).await;
 
     assert_eq!(rows(&drawers).len(), 1, "{answer}");
-    // #13439: plain "not done", no id or daemon error, under a done claim too.
-    assert!(answer.ends_with(NOT_FORGOTTEN), "{answer}");
-    assert_eq!(answer, format!("{CLAIMED}\n\n{NOT_FORGOTTEN}"));
+    // #13439: plain "not done", no id or daemon error.
+    assert_eq!(answer, NOT_FORGOTTEN);
 }
 
 /// Why: #13439 criterion 4 — a forget that finds nothing, and one that
@@ -464,7 +479,8 @@ async fn a_not_found_or_failed_forget_says_so_plainly_and_details_stay_on_reques
     let ids = store(&tmp, &a, daemon.socket(), &drawers, &[CURRENT]).await;
     let forget = [("memory_forget", json!({"drawer_id": ids[0]}))];
 
-    let (_, failed) = ask(&tmp, &a, "Forget that fact", daemon.socket(), &forget).await;
+    ask(&tmp, &a, "Forget that fact", daemon.socket(), &forget).await;
+    let failed = say_yes(&tmp, &a, daemon.socket()).await;
     let ok_daemon = slot_daemon(drawers.clone()).await;
     let (_, missing) = ask(&tmp, &b, "Forget that fact", ok_daemon.socket(), &forget).await;
 
@@ -488,9 +504,8 @@ async fn a_not_found_or_failed_forget_says_so_plainly_and_details_stay_on_reques
 }
 
 /// Why: #13152 — the owner can still forget several drawers: a forget naming
-/// both deletes nothing and asks; after the owner's yes, one call with the
-/// listed drawers and the approval id forgets both. A call with the id but
-/// another set is refused first and deletes nothing.
+/// both deletes nothing and asks; the owner's yes then forgets both (#13600:
+/// with no model call).
 #[tokio::test]
 async fn the_owners_yes_forgets_every_listed_drawer() {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -509,37 +524,17 @@ async fn the_owners_yes_forgets_every_listed_drawer() {
     )
     .await;
     assert_eq!(rows(&drawers).len(), 2, "{asked}");
-    let approval = pending_id(&asked);
+    assert!(pending_id(&asked).starts_with("wa-"), "{asked}");
 
-    let (results, _) = ask(
-        &tmp,
-        &a,
-        "yes",
-        daemon.socket(),
-        &[
-            (
-                "memory_forget",
-                json!({"drawer_ids": [ids[0]], "approval_id": approval}),
-            ),
-            (
-                "memory_forget",
-                json!({"drawer_ids": ids, "approval_id": approval}),
-            ),
-        ],
-    )
-    .await;
+    let answer = say_yes(&tmp, &a, daemon.socket()).await;
 
-    // #13439: the refusal is plain words; "refused: ..." is logged only.
-    assert!(results[0].contains("nothing was forgotten"), "{results:?}");
-    assert!(!results[0].contains("refused"), "{results:?}");
-    assert!(results[1].contains("deleted"), "{results:?}");
+    assert!(answer.contains(FORGOTTEN), "{answer}");
     assert!(rows(&drawers).is_empty(), "{:?} in {own}", rows(&drawers));
 }
 
 /// Why: #13439 — the owner approves the memories' text, not drawer ids,
 /// and his yes still deletes exactly the drawers the approval binds. A third
-/// marker with near-identical text is not shown and survives; a yes call
-/// naming it too is refused and deletes nothing.
+/// marker with near-identical text is not shown and survives.
 #[tokio::test]
 async fn approving_the_shown_memories_deletes_exactly_those() {
     const SIMILAR: &str = "Test marker is CEDAR-OTTER-1209-C";
@@ -579,31 +574,11 @@ async fn approving_the_shown_memories_deletes_exactly_those() {
         assert!(shown.iter().all(|l| !l.contains(id.as_str())), "{block}");
     }
     assert!(!block.contains("drawer"), "{block}");
-    let approval = pending_id(&asked);
 
-    let (results, _) = ask(
-        &tmp,
-        &a,
-        "yes",
-        daemon.socket(),
-        &[
-            (
-                "memory_forget",
-                json!({"drawer_ids": ids, "approval_id": approval}),
-            ),
-            (
-                "memory_forget",
-                json!({"drawer_ids": [ids[0], ids[1]], "approval_id": approval}),
-            ),
-        ],
-    )
-    .await;
+    let answer = say_yes(&tmp, &a, daemon.socket()).await;
 
-    // #13439: the refusal is plain words; "refused: ..." is logged only.
-    assert!(results[0].contains("nothing was forgotten"), "{results:?}");
-    assert!(!results[0].contains("refused"), "{results:?}");
-    assert!(results[1].contains("deleted"), "{results:?}");
-    assert_eq!(rows(&drawers), vec![(own, SIMILAR.into())], "{results:?}");
+    assert!(!answer.contains(SIMILAR), "{answer}");
+    assert_eq!(rows(&drawers), vec![(own, SIMILAR.into())], "{answer}");
 }
 
 /// Why: #13152 fail-open check — a queued forget whose delete fails when the
@@ -650,7 +625,7 @@ async fn a_forget_the_daemon_could_not_audit_is_neither_done_nor_failed() {
     let daemon = unaudited_daemon(drawers.clone()).await;
     let ids = store(&tmp, &a, daemon.socket(), &drawers, &[CURRENT, OLDER]).await;
 
-    let (_, answer) = ask_saying(
+    let (_, asked) = ask_saying(
         &tmp,
         &a,
         "Forget the CEDAR-OTTER marker",
@@ -660,17 +635,18 @@ async fn a_forget_the_daemon_could_not_audit_is_neither_done_nor_failed() {
     )
     .await;
 
+    assert!(asked.contains("That is not done yet"), "{asked}");
+    let answer = say_yes(&tmp, &a, daemon.socket()).await;
+
     assert_eq!(
         rows(&drawers),
         vec![(own, OLDER.into())],
         "the daemon removed it"
     );
-    // #13439: neither done nor failed, in plain words, with no id; the
-    // model's done claim does not drop the line.
+    // #13439: neither done nor failed, in plain words, with no id.
     assert!(!answer.contains(FORGOTTEN), "{answer}");
     assert!(!answer.contains(NOT_FORGOTTEN), "{answer}");
-    assert!(answer.ends_with(NOT_CONFIRMED), "{answer}");
-    assert_eq!(answer, format!("{CLAIMED}\n\n{NOT_CONFIRMED}"));
+    assert_eq!(answer, NOT_CONFIRMED);
     assert!(!answer.contains(ids[0].as_str()), "{answer}");
 }
 
@@ -679,8 +655,8 @@ async fn a_forget_the_daemon_could_not_audit_is_neither_done_nor_failed() {
 /// no line may claim or suggest a removal.
 /// What: a real sandbox daemon whose palace journal is blocked by a directory;
 /// one owner-channel ask forgets one memory through [`AskEngine`], and a second
-/// one does so under a model that claims it is done. Each reply ends with the
-/// line that it is still in memory, and the memory is still listed with its
+/// one does so under a model that claims it is done. The reply to each yes is
+/// the line that it is still in memory, and the memory is still listed with its
 /// text. A direct forget shows the daemon's own answer, so the line is known
 /// to come from the refused record and not from another failure. The replies
 /// are printed, so a run with `--show-output` shows them.
@@ -714,8 +690,10 @@ async fn a_refused_forget_tells_the_owner_it_is_still_in_memory_on_the_real_daem
     let blocked = std::fs::create_dir_all(palace.join("maintenance_deletions.jsonl"));
     let question = "Forget when my passport renewal is due";
     let calls = [("memory_forget", json!({ "drawer_id": id }))];
-    let (_, reply) = ask(&tmp, &a, question, &socket, &calls).await;
-    let (_, after_claim) = ask_saying(&tmp, &a, question, &socket, &calls, CLAIMED).await;
+    ask(&tmp, &a, question, &socket, &calls).await;
+    let reply = say_yes(&tmp, &a, &socket).await;
+    ask_saying(&tmp, &a, question, &socket, &calls, CLAIMED).await;
+    let after_claim = say_yes(&tmp, &a, &socket).await;
     let direct = run_bound(&socket, &own, "memory_forget", json!({ "drawer_id": id })).await;
     let list = on_socket(&socket, &own, "memory_list", json!({})).await;
     stop_sandbox(&launcher, dir.path(), daemon).await;
@@ -733,8 +711,8 @@ async fn a_refused_forget_tells_the_owner_it_is_still_in_memory_on_the_real_daem
         direct.is_error() && answer.contains("nothing was removed") && answer.contains("(-32603)"),
         "not the refused-record answer: {answer}"
     );
-    assert_eq!(reply, format!("{REPLY}\n\n{STILL_THERE}"));
-    assert_eq!(after_claim, format!("{CLAIMED}\n\n{STILL_THERE}"));
+    assert_eq!(reply, STILL_THERE);
+    assert_eq!(after_claim, STILL_THERE);
     for wrong in [FORGOTTEN, NOT_CONFIRMED, NOT_FOUND] {
         assert!(!reply.contains(wrong), "{reply}");
         assert!(!after_claim.contains(wrong), "{after_claim}");
@@ -765,38 +743,29 @@ async fn an_approved_forget_stops_at_a_removal_that_could_not_be_audited() {
         &[("memory_forget", json!({"drawer_ids": ids}))],
     )
     .await;
-    let approval = pending_id(&asked);
+    assert!(asked.contains("Pending action "), "{asked}");
 
-    let ((results, _), flags, log) = with_error_log(ask(
-        &tmp,
-        &a,
-        "yes",
-        daemon.socket(),
-        &[(
-            "memory_forget",
-            json!({"drawer_ids": ids, "approval_id": approval}),
-        )],
-    ))
-    .await;
+    let (answer, _, log) = with_error_log(say_yes(&tmp, &a, daemon.socket())).await;
 
-    assert!(
-        !results[0].contains("\"status\":\"deleted\""),
-        "{results:?}"
-    );
+    assert!(!answer.contains(FORGOTTEN), "{answer}");
     // #13439: plain words with no id; the lost audit and the ids not
     // attempted go to the log only.
-    let named: Vec<&str> = ids.iter().map(String::as_str).collect();
-    let lead = assert_plain_error(&results[0], flags[0], &named, "Not attempted");
-    assert!(!results[0].contains("could not be audited"), "{results:?}");
+    assert_plain(&answer);
+    assert!(
+        ids.iter().all(|id| !answer.contains(id.as_str())),
+        "{answer}"
+    );
+    assert!(!answer.contains("Not attempted"), "{answer}");
+    assert!(!answer.contains("could not be audited"), "{answer}");
     assert_logged(&log, "could not be audited");
     assert_logged(&log, "Not attempted");
-    // #13439 review: nothing was confirmed forgotten before it, so not known.
-    assert!(lead.contains("can't confirm"), "{lead}");
-    assert_eq!(rows(&drawers).len(), 1, "one drawer is left: {results:?}");
+    // One is gone without its record, so the outcome is not confirmed.
+    assert!(answer.contains("can't confirm"), "{answer}");
+    assert_eq!(rows(&drawers).len(), 1, "one drawer is left: {answer}");
 }
 
 /// Why: #13439 criterion 4 — a refused forget call reached the model as raw
-/// text naming drawer ids and the approval id. It is now one plain sentence
+/// text naming drawer ids. It is now one plain sentence
 /// holding no id; the raw reason goes to the log only (#13439).
 #[tokio::test]
 async fn a_refused_forget_leads_plainly_and_logs_the_details() {
@@ -816,24 +785,24 @@ async fn a_refused_forget_leads_plainly_and_logs_the_details() {
     .await;
 
     assert_eq!(results.len(), 2, "{results:?}");
-    let detail = "approval_id goes with drawer_ids";
+    let detail = "name drawer_id, or drawer_ids, and not both";
     assert_plain_error(&results[0], flags[0], &ids, detail);
     assert_logged(&log, detail);
     assert_plain_error(&results[1], flags[1], &ids, "refused:");
-    assert_logged(&log, "wa-404");
+    assert_logged(&log, "refused:");
 }
 
-/// Two forget calls refused before any delete: an `approval_id` beside one
-/// `drawer_id`, and an approval id the owner never gave.
+/// Two forget calls refused at once: each names one drawer and a set of them.
+/// #13600: a forget takes no approval id, so none stands here.
 fn refused_forgets() -> [(&'static str, Value); 2] {
     [
         (
             "memory_forget",
-            json!({"drawer_id": "d-17", "approval_id": "wa-404"}),
+            json!({"drawer_id": "d-17", "drawer_ids": ["wa-404"]}),
         ),
         (
             "memory_forget",
-            json!({"drawer_ids": ["d-17"], "approval_id": "wa-404"}),
+            json!({"drawer_ids": ["d-17"], "drawer_id": "wa-404"}),
         ),
     ]
 }
@@ -877,7 +846,8 @@ async fn an_approved_forget_that_stops_partway_says_some_was_forgotten() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let a = home(&tmp, "izzie");
     let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
-    let daemon = slot_daemon(drawers.clone()).await;
+    // The second drawer is gone once the first is deleted: the run stops there.
+    let daemon = losing_forget_daemon(drawers.clone()).await;
     let ids = store(&tmp, &a, daemon.socket(), &drawers, &[CURRENT, OLDER]).await;
     let (_, asked) = ask(
         &tmp,
@@ -887,36 +857,23 @@ async fn an_approved_forget_that_stops_partway_says_some_was_forgotten() {
         &[("memory_forget", json!({"drawer_ids": ids}))],
     )
     .await;
-    let approval = pending_id(&asked);
-    // The second delete, in sorted order, finds nothing: the run stops there.
-    let last = ids.iter().max().expect("two ids").clone();
-    drawers.lock().expect("lock").retain(|r| r.1 != last);
+    assert!(asked.contains("Pending action "), "{asked}");
 
-    let ((results, _), flags, log) = with_error_log(ask(
-        &tmp,
-        &a,
-        "yes",
-        daemon.socket(),
-        &[(
-            "memory_forget",
-            json!({"drawer_ids": ids, "approval_id": approval}),
-        )],
-    ))
-    .await;
+    let (answer, _, log) = with_error_log(say_yes(&tmp, &a, daemon.socket())).await;
 
-    assert_eq!(results.len(), 1, "{results:?}");
-    let named: Vec<&str> = ids.iter().map(String::as_str).collect();
-    let lead = assert_plain_error(&results[0], flags[0], &named, "Deleted before it");
-    assert_logged(&log, "Deleted before it");
-    assert!(lead.contains("some of it"), "{lead}");
-    assert!(lead.contains("went wrong"), "{lead}");
-    assert!(lead.contains("can't confirm the rest"), "{lead}");
-    assert!(!lead.contains("not all of it"), "{lead}");
-    assert!(!lead.contains("nothing was forgotten"), "{lead}");
+    assert_plain(&answer);
     assert!(
-        rows(&drawers).is_empty(),
-        "the first one is gone: {results:?}"
+        ids.iter().all(|id| !answer.contains(id.as_str())),
+        "{answer}"
     );
+    assert!(!answer.contains("Deleted before it"), "{answer}");
+    assert_logged(&log, "Deleted before it");
+    assert!(answer.contains("some of it"), "{answer}");
+    assert!(answer.contains("went wrong"), "{answer}");
+    assert!(answer.contains("can't confirm the rest"), "{answer}");
+    assert!(!answer.contains("not all of it"), "{answer}");
+    assert!(!answer.contains("nothing was forgotten"), "{answer}");
+    assert!(rows(&drawers).is_empty(), "the first one is gone: {answer}");
 }
 
 /// Why: #13152 review — a correction's `replaces` deletes drawers too. On
@@ -1009,9 +966,9 @@ async fn a_queued_forget_plus_a_replaces_deletes_nothing_and_asks() {
 
 /// Why: #13439 criterion 1 — on "my test colour is now orange, not teal" the
 /// live reply read "Updated: … replacing teal." and then "I've forgotten
-/// that.": two completion statements for one correction. A correction whose
-/// `replaces` removal is confirmed keeps the model's save line as its only
-/// completion statement; the old fact is still removed.
+/// that.": two completion statements for one correction. A correction keeps
+/// the model's save line as its only completion statement; #13600: the old
+/// fact stays until the owner's yes and is then removed.
 #[tokio::test]
 async fn a_confirmed_correction_states_its_completion_once() {
     const UPDATED: &str = "Updated: your test marker is now CEDAR-OTTER-1209-B, replacing \
@@ -1036,10 +993,17 @@ async fn a_confirmed_correction_states_its_completion_once() {
     )
     .await;
 
+    assert!(answer.starts_with(UPDATED), "{answer}");
+    assert_eq!(
+        answer.matches(UPDATED).count(),
+        1,
+        "one completion statement"
+    );
+    assert_eq!(rows(&drawers).len(), 2, "the old one stays: {answer}");
+    say_yes(&tmp, &a, daemon.socket()).await;
     assert_eq!(rows(&drawers), vec![(own, CURRENT.into())], "{answer}");
-    assert_eq!(answer, UPDATED, "one completion statement");
     assert!(!answer.contains(FORGOTTEN), "{answer}");
-    assert_plain(&answer);
+    assert_plain(above_pending(&answer));
 }
 
 /// Two queued forgets of `ids` in one turn against `socket`; the notice above
@@ -1059,8 +1023,9 @@ async fn ask_which(
     above_pending(&answer).to_string()
 }
 
-/// Why: #13432 criterion 1 — the forget labels list hides retired drawers on
-/// its own; the model's forget call cannot change that.
+/// Why: #13432 criterion 1 — a list made for the forget question would hide
+/// retired drawers. #13600: the texts are read by id, so a list is not needed,
+/// and both memories are shown.
 #[tokio::test]
 async fn forget_labels_hide_retired_whatever_the_model_asks() {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -1073,7 +1038,6 @@ async fn forget_labels_hide_retired_whatever_the_model_asks() {
     let notice = ask_which(&tmp, &a, daemon.socket(), &ids).await;
 
     let hide = lists.hide_retired();
-    assert!(!hide.is_empty(), "no labels list: {notice}");
     assert!(hide.iter().all(|h| *h == json!(true)), "{hide:?}");
     assert!(
         notice.contains(CURRENT) && notice.contains(OLDER),
@@ -1081,10 +1045,9 @@ async fn forget_labels_hide_retired_whatever_the_model_asks() {
     );
 }
 
-/// Why: #13432 criterion 3 — a labels list whose reply lacks the
-/// `hide_retired` echo is a failed read: the owner is shown no memory text,
-/// only the existing unread wording, and the log names the trusty-memory
-/// version needed. Nothing is deleted.
+/// Why: #13432 criterion 3 — a daemon older than `hide_retired` cannot read a
+/// drawer by its id (#13600), so the owner is shown no memory text, only the
+/// existing unread wording, and the failed read is logged. Nothing is deleted.
 #[tokio::test]
 async fn forget_labels_without_the_daemon_echo_show_no_memory() {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -1102,7 +1065,6 @@ async fn forget_labels_without_the_daemon_echo_show_no_memory() {
     let notice = ask_which(&tmp, &a, daemon.socket(), &ids).await;
     let out = capture.contents();
 
-    assert!(!lists.hide_retired().is_empty(), "no labels list: {notice}");
     assert!(
         !notice.contains(CURRENT) && !notice.contains(OLDER),
         "{notice}"
@@ -1110,12 +1072,7 @@ async fn forget_labels_without_the_daemon_echo_show_no_memory() {
     assert_eq!(notice.matches(UNREADABLE).count(), 2, "{notice}");
     assert!(notice.contains("Which one did you mean?"), "{notice}");
     assert_plain(&notice);
-    let needed = format!("trusty-memory {HIDE_RETIRED_SINCE}");
-    assert!(
-        out.lines()
-            .any(|l| l.contains("ask: memory forget labels unread") && l.contains(&needed)),
-        "`{needed}` not logged: {out}"
-    );
+    assert!(out.contains("ask: memory forget labels unread"), "{out}");
     assert_eq!(
         rows(&drawers),
         vec![(own.clone(), CURRENT.into()), (own, OLDER.into())],

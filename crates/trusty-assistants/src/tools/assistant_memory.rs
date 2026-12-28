@@ -92,13 +92,13 @@ pub(super) enum Replaces {
     Refused,
     /// Removed right after the new fact is stored (#13138).
     Now,
-    /// Kept, and listed under [`REPLACES_PENDING`] for the ask turn's end to
-    /// settle beside its queued forgets (#13152).
+    /// Kept, and listed under [`REPLACES_PENDING`]: the ask turn's end asks the
+    /// owner about them beside its queued forgets (#13152, #13600).
     AtTurnEnd,
 }
 
 /// The remember result key naming the drawers a correction left for the
-/// ask turn's end to remove.
+/// ask turn's end to ask the owner about.
 pub(crate) const REPLACES_PENDING: &str = "replaces_pending";
 
 /// Whether `[tools].allow` `patterns` grant the memory tool `name`.
@@ -345,7 +345,7 @@ struct Prepared {
 /// ran" from "may have run" by this phase, not by an error's wording.
 /// What: [`arguments`] and [`args::write_plan`], and the `replaces` grant;
 /// an `Err` means no daemon call was made.
-/// Test: `crate::ask::tests::memory_write_tests::a_save_with_a_malformed_fact_key_says_nothing_was_saved`,
+/// Test: `crate::ask::tests::memory_write_tests::a_save_refused_in_other_words_says_nothing_was_saved`,
 /// `replaces_needs_the_forget_grant_and_is_refused_before_any_write`.
 fn prepare(
     policy: &MemoryPolicy,
@@ -406,8 +406,7 @@ async fn run_prepared(
             .to_string();
         // The new drawer is never removed as an "earlier" one.
         plan.replaces.retain(|id| *id != drawer);
-        // #13152: on the ask path the turn's end removes them, under the
-        // one-drawer rule its queued forgets follow.
+        // #13600: on the ask path nothing is removed here; the owner is asked.
         if replaces == Replaces::AtTurnEnd {
             result[REPLACES_PENDING] = json!(plan.replaces);
             result["outcome"] = json!(plan.outcome(false));
@@ -466,7 +465,7 @@ pub(crate) async fn execute_in_palace(
 /// Why: #13439 delta review — a save refused before any write must say
 /// nothing was saved, whatever its error says; `Ok` holds every result,
 /// an error included, of a call that reached [`call`].
-/// Test: `crate::ask::tests::memory_write_tests::a_save_with_a_malformed_fact_key_says_nothing_was_saved`,
+/// Test: `crate::ask::tests::memory_write_tests::a_save_refused_in_other_words_says_nothing_was_saved`,
 /// `crate::ask::tests::memory_write_tests::a_save_with_an_unknown_outcome_still_cannot_confirm`.
 pub(crate) async fn try_in_palace(
     socket: &std::path::Path,
@@ -487,7 +486,8 @@ pub(crate) async fn try_in_palace(
     let args = if args.is_null() { json!({}) } else { args };
     // #13138: the ask path registers `memory_forget` beside `memory_remember`
     // for the same owner-channel turn (`ask::memory_write`), so it may replace.
-    // #13152: the turn's end removes the drawers, as it settles forgets.
+    // #13152: the turn's end settles the drawers as it does forgets; #13600:
+    // it asks the owner, and removes none.
     let prepared = prepare(&policy, tool, args, Replaces::AtTurnEnd)?;
     Ok(run_prepared(socket, &policy, prepared, Replaces::AtTurnEnd).await)
 }

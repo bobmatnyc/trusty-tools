@@ -287,7 +287,7 @@ impl WritePlan {
     /// fields for a request for details.
     /// What: says the fact was saved, whether it replaces an earlier version
     /// (a slot write does) or sits beside it, whether its earlier versions
-    /// were `removed` or are left for the ask turn's end (#13152), and the
+    /// were `removed` or are kept until the owner's yes (#13600), and the
     /// expiry the caller named or none. No drawer, id, slot or palace term;
     /// it ends with how to word the reply.
     /// Test: `crate::ask::tests::memory_write_tests::a_write_result_states_what_was_replaced_and_whether_it_expires`,
@@ -301,11 +301,11 @@ impl WritePlan {
             None => "Saved.".to_string(),
         };
         if !self.replaces.is_empty() && !removed {
-            // #13152: the ask turn's end removes them, one at most.
+            // #13600: the ask turn's end asks; only the owner's yes removes them.
             out.push_str(
-                " The earlier version is removed after your reply, and a line then tells the \
-                 owner whether that worked, so do not say it is removed; if this turn names \
-                 more than one memory to remove, none is removed and the owner is asked.",
+                " The earlier version is kept until the owner says yes to removing it. The owner \
+                 is asked after your reply, so do not say it is removed or replaced, and do not \
+                 ask yourself.",
             );
         } else if !self.replaces.is_empty() {
             out.push_str(" The earlier version was removed.");

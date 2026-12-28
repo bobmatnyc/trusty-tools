@@ -2,10 +2,12 @@
 //! `approval.rs` to keep it under the SLOC cap.
 //!
 //! What: [`render`] under the display and escape rules stated in the
-//! parent module's doc.
+//! parent module's doc, and [`pending_block`], how the engine shows it.
 //! Test: `super::tests` (`tests/approval_tests.rs`).
 
 use serde_json::Value;
+
+use super::PendingAction;
 
 /// Prefix of every display line that carries part of a multi-line value.
 const VALUE_LINE: &str = "| ";
@@ -131,4 +133,19 @@ pub(super) fn render(kind: &str, account: &str, payload: &Value) -> String {
         other => push_field(&mut out, "payload", &other.to_string()),
     }
     out
+}
+
+/// The engine's pending-action block: a constant header naming the id, then
+/// `action.display` verbatim inside a code fence longer than any backtick
+/// run in it, so markdown renders it literally.
+/// Test: `crate::ask::tests::mail_tests::the_answer_shows_the_stored_pending_action_whatever_the_model_says`.
+pub fn pending_block(action: &PendingAction) -> String {
+    let display = &action.display;
+    let longest = display.split(|c| c != '`').map(str::len).max().unwrap_or(0);
+    let fence = "`".repeat(longest.max(2) + 1);
+    let newline = if display.ends_with('\n') { "" } else { "\n" };
+    format!(
+        "Pending action {id} (reply yes to approve):\n{fence}\n{display}{newline}{fence}",
+        id = action.id
+    )
 }

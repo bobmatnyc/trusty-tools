@@ -160,7 +160,9 @@ pub mod memory_read;
 pub(crate) mod own_hits;
 // #12453 M47: own-palace memory writes on an owner-channel ask.
 pub mod memory_write;
-// #13152: forget queued per turn; several drawers ask first.
+// #13600: a memory change the owner has read and said yes to.
+mod memory_change;
+// #13152: forget queued per turn; the owner is asked at its end.
 mod memory_forget;
 // #12881: a relayed task's status comes only from the source.
 pub mod relayed_status;
@@ -571,8 +573,8 @@ impl AskEngine {
         }
         // #12453: checked before any read, so a bad key changes nothing.
         check_thread_key(self.thread_key.as_deref(), self.thread.is_some())?;
-        // #13350: an owner's `decline <key>` reply is recorded; no model runs.
-        if let Some(r) = crate::handoff::decline_reply(&self.home, self.origin, question).await {
+        // #13350, #13600: a typed decline, or a yes to a memory change; no model runs.
+        if let Some(r) = self.answered_without_model(question, &asked_at).await {
             // #14330: no model ran, so no attached file was read.
             let files = !self.attachments.is_empty();
             return r.map(|answer| (attachments_input::unread(answer, files), vec![], vec![]));

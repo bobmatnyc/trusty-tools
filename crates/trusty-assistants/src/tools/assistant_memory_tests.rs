@@ -21,6 +21,12 @@ use std::sync::Mutex;
 /// `(palace, drawer id, fact_key, text)` rows of the mock daemon.
 pub(crate) type Drawers = Arc<Mutex<Vec<(String, String, Option<String>, String)>>>;
 
+/// The id the slot mock gives its drawer number `n`: a UUID, as the daemon's
+/// ids are.
+pub(crate) fn mock_id(n: usize) -> String {
+    format!("00000000-0000-4000-8000-{n:012}")
+}
+
 pub(crate) fn policy(assistant: &str) -> MemoryPolicy {
     MemoryPolicy {
         assistant_id: assistant.into(),
@@ -33,14 +39,14 @@ pub(crate) fn policy(assistant: &str) -> MemoryPolicy {
 
 /// Save, recall, list and forget through the tools bound to `one`, in that
 /// order: whether each failed, and its text. The mock already holds one drawer
-/// of another palace, so the saved one is `d101`.
+/// of another palace, so the saved one is [`mock_id`] 101.
 async fn bound_calls() -> Vec<(&'static str, bool, String)> {
     let mut answers = Vec::new();
     for (name, args) in [
         ("memory_remember", json!({ "text": "First fact" })),
         ("memory_recall", json!({ "query": "fact" })),
         ("memory_list", json!({})),
-        ("memory_forget", json!({ "drawer_id": "d101" })),
+        ("memory_forget", json!({ "drawer_id": mock_id(101) })),
     ] {
         let tool = BoundMemory {
             name: name.into(),
@@ -185,6 +191,12 @@ pub(crate) async fn failing_forget_daemon(drawers: Drawers) -> uds_mock::MockMem
     slot_mock(drawers, Forget::Fails, Lists::default()).await
 }
 
+/// [`slot_daemon`], except that the first real removal leaves no other drawer
+/// of its palace (#13600).
+pub(crate) async fn losing_forget_daemon(drawers: Drawers) -> uds_mock::MockMemoryDaemon {
+    slot_mock(drawers, Forget::LosesTheRest, Lists::default()).await
+}
+
 /// How the slot mock answers a forget.
 #[derive(Clone, Copy, PartialEq)]
 enum Forget {
@@ -194,6 +206,9 @@ enum Forget {
     Unaudited,
     /// Removes nothing and answers an internal error.
     Fails,
+    /// Answers as [`Forget::Audited`], and every other drawer of the palace is
+    /// gone after it, as when another client removed them meanwhile.
+    LosesTheRest,
 }
 
 /// The slot mock; `forget` sets how it answers a forget, `lists` a list.
@@ -218,7 +233,7 @@ async fn slot_mock(drawers: Drawers, forget: Forget, lists: Lists) -> uds_mock::
                     if key.is_some() {
                         rows.retain(|r| !(r.0 == palace && r.2 == key));
                     }
-                    let id = format!("d{}", rows.len() + 100);
+                    let id = mock_id(rows.len() + 100);
                     let text = params["text"].as_str().unwrap_or_default().to_string();
                     rows.push((palace, id.clone(), key.clone(), text));
                     let tier = if key.is_some() { "C" } else { "E" };
@@ -230,9 +245,14 @@ async fn slot_mock(drawers: Drawers, forget: Forget, lists: Lists) -> uds_mock::
                     Ok(json!({ "palace": palace, "drawers": [] }))
                 }
                 "memory_recall" | "memory_list" => {
-                    let hits: Vec<_> = rows
+                    let held: Vec<_> = rows.iter().filter(|r| r.0 == palace).collect();
+                    // #13600: a list shows the newest 50, as the daemon's does.
+                    let older = match method.as_str() {
+                        "memory_list" => held.len().saturating_sub(50),
+                        _ => 0,
+                    };
+                    let hits: Vec<_> = held[older..]
                         .iter()
-                        .filter(|r| r.0 == palace)
                         .map(|r| json!({"palace_id": r.0, "drawer_id": r.1, "content": r.3}))
                         .collect();
                     let mut out = json!({ "results": hits });
@@ -248,6 +268,18 @@ async fn slot_mock(drawers: Drawers, forget: Forget, lists: Lists) -> uds_mock::
                     }
                     Ok(out)
                 }
+                // #13438: one drawer by id, under `palace_id`; a daemon older
+                // than `hide_retired` has no such read either.
+                "memory.drawer_get" if !lists.no_echo => {
+                    let palace = params["palace_id"].as_str().unwrap_or_default();
+                    let id = params["drawer_id"].as_str().unwrap_or_default();
+                    let row = rows.iter().find(|r| r.0 == palace && r.1 == id);
+                    Ok(match row {
+                        Some(r) => json!({ "found": true, "drawer": {
+                            "drawer_id": r.1, "content": r.3, "tags": [], "fact_key": r.2 } }),
+                        None => json!({ "found": false }),
+                    })
+                }
                 "memory_forget" => {
                     let id = params["drawer_id"].as_str().unwrap_or_default();
                     if forget == Forget::Fails {
@@ -256,6 +288,9 @@ async fn slot_mock(drawers: Drawers, forget: Forget, lists: Lists) -> uds_mock::
                     let before = rows.len();
                     rows.retain(|r| !(r.0 == palace && r.1 == id));
                     let status = if rows.len() < before {
+                        if forget == Forget::LosesTheRest {
+                            rows.retain(|r| r.0 != palace);
+                        }
                         "deleted"
                     } else {
                         "not_found"

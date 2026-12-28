@@ -11,14 +11,17 @@
 //! through [`try_in_palace`] on the trusty-memory daemon with the palace
 //! [`super::memory_read::own_palace_of`] resolved, the one the reads use. The
 //! model never names the palace; a call naming another is refused.
+//! #13600: [`LABELS`] never leave this module, and a forget only asks
+//! ([`super::memory_change`]).
 //! #13439: every error reaches the model as a [`plain_error`].
 //! Test: `super::tests::memory_write_tests` — the whole module.
 
+use std::future::Future;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use serde_json::Value;
+use serde_json::{Value, json};
 use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 
 use super::about_me::AboutTurn;
@@ -45,36 +48,91 @@ const SAVE_REFUSED: &str = "I couldn't save that as asked, so nothing was saved.
 const SAVE_FAILED: &str = "Something went wrong, so I can't confirm that was saved.";
 /// The lead of a forget refused before any delete ran (#13439 review).
 const FORGET_REFUSED: &str = "I couldn't forget that as asked, so nothing was forgotten.";
-/// The lead of an approved forget that removed some, then stopped (#13439 review).
+/// The reply to an approved forget that removed some, then stopped (#13439 review).
 // #13439: the last removal may have run unaudited, so claim neither way.
-const FORGET_PARTWAY: &str =
+pub(super) const FORGET_PARTWAY: &str =
     "I forgot some of it, then something went wrong, so I can't confirm the rest was forgotten.";
-/// The lead of a forget whose outcome is not known (#13439).
-const FORGET_FAILED: &str = "Something went wrong, so I can't confirm that was forgotten.";
+/// The reply to an approved forget whose outcome is not known (#13439).
+pub(super) const FORGET_FAILED: &str =
+    "Something went wrong, so I can't confirm that was forgotten.";
 
 /// How far a failed memory call got; it picks the plain lead (#13439 review).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Reached {
-    /// Refused before any write or delete ran.
+enum Reached {
+    /// Refused before any write ran.
     NotRun,
-    /// A forget that removed some memories, then stopped.
-    Partway,
     /// Not known: the call may have run.
     Unknown,
 }
 
 /// The plain lead of a failed `tool` call that got as far as `reached`.
 /// Test: `super::tests::memory_write_tests::a_save_refused_before_any_write_says_nothing_was_saved`,
-/// `super::tests::memory_forget_tests::an_approved_forget_that_stops_partway_says_some_was_forgotten`.
+/// `super::tests::memory_forget_tests::a_forget_refused_before_any_delete_says_nothing_was_forgotten`.
 fn failed_lead(tool: &str, reached: Reached) -> &'static str {
     match (tool, reached) {
         (MEMORY_REMEMBER_TOOL_NAME, Reached::NotRun) => SAVE_REFUSED,
         (MEMORY_REMEMBER_TOOL_NAME, _) => SAVE_FAILED,
-        (MEMORY_FORGET_TOOL_NAME, Reached::NotRun) => FORGET_REFUSED,
-        (MEMORY_FORGET_TOOL_NAME, Reached::Partway) => FORGET_PARTWAY,
-        (MEMORY_FORGET_TOOL_NAME, Reached::Unknown) => FORGET_FAILED,
+        // #13600: the call itself deletes nothing.
+        (MEMORY_FORGET_TOOL_NAME, _) => FORGET_REFUSED,
         _ => READ_FAILED,
     }
+}
+
+/// The arguments of a save the model may not set (#13600).
+///
+/// Why: a save into a used `fact_key` slot retires the fact in it, an
+/// `expires_at` retires this one later, and the others store text the owner
+/// never sees. Each is a change he did not say yes to.
+const LABELS: [&str; 5] = ["context", "tags", "room", "fact_key", "expires_at"];
+
+tokio::task_local! {
+    /// The tag the code itself puts on the saves of [`with_code_tag`].
+    static CODE_TAG: &'static str;
+}
+
+/// Run `save` so that a memory it stores carries `tag`, which only code sets.
+/// Test: `super::tests::attachments_writes_tests::a_memory_from_a_file_carries_the_fixed_tag`.
+pub(super) async fn with_code_tag<F: Future>(tag: &'static str, save: F) -> F::Output {
+    CODE_TAG.scope(tag, save).await
+}
+
+/// Save arguments `args` without the model's [`LABELS`], and with the tag of
+/// [`with_code_tag`], if any.
+/// Test: `super::tests::memory_change_tests::no_label_of_the_model_reaches_the_daemon`.
+fn without_labels(mut args: Value) -> Value {
+    if let Some(map) = args.as_object_mut() {
+        map.retain(|key, _| !LABELS.contains(&key.as_str()));
+        if let Ok(tag) = CODE_TAG.try_with(|tag| *tag) {
+            map.insert("tags".into(), json!([tag]));
+        }
+    }
+    args
+}
+
+/// The save schema the ask offers: the shared one with each of [`LABELS`]
+/// marked as unused. They stay declared, because the agent loop refuses an
+/// undeclared argument before the call, and the fact would then be lost.
+/// Test: `super::tests::memory_change_tests::the_ask_offers_no_label_and_no_approval_id`.
+fn save_schema() -> Value {
+    let mut schema = own_palace_schema(MEMORY_REMEMBER_TOOL_NAME);
+    let function = &mut schema["function"];
+    function["description"] = json!(
+        "Persist a fact in this assistant's durable memory, only when the owner asks for it. It \
+         is added beside any earlier version. To correct a fact, name the drawers of its earlier \
+         versions in replaces; they are kept until the owner says yes to removing them, and he \
+         is asked after your reply. Put everything worth keeping, a date too, in text. Report \
+         only what the result states, in plain words, with no drawer, id or palace unless the \
+         owner asks for details. A skipped or failed write is not saved."
+    );
+    let properties = &mut function["parameters"]["properties"];
+    for label in LABELS {
+        properties[label] = json!({ "description": "Not used. Leave it out." });
+    }
+    properties["replaces"]["description"] = json!(
+        "To correct a fact: the drawer_ids (from memory_list) of its earlier versions. The owner \
+         is asked before they are removed."
+    );
+    schema
 }
 
 /// The memory tools an owner-channel ask registers.
@@ -216,11 +274,13 @@ impl ToolExecutor for OwnMemoryTool {
     }
 
     fn schema(&self) -> Value {
-        // #13152: forget takes a set and an approval id, and only queues.
-        if self.name == MEMORY_FORGET_TOOL_NAME {
-            return super::memory_forget::schema();
+        match self.name.as_str() {
+            // #13152: forget takes a set, and only asks.
+            MEMORY_FORGET_TOOL_NAME => super::memory_forget::schema(),
+            // #13600: a save offers no label.
+            MEMORY_REMEMBER_TOOL_NAME => save_schema(),
+            name => own_palace_schema(name),
         }
-        own_palace_schema(&self.name)
     }
 
     /// Refuse off the engine's owner-channel turn or without an own palace;
@@ -247,13 +307,18 @@ impl ToolExecutor for OwnMemoryTool {
             }
         };
         let assistant = self.home.id().as_str();
-        // #13152: a forget is queued; the turn's end decides what is deleted.
+        // #13152: a forget is queued; #13600: the turn's end asks the owner.
         let (reached, detail) = if self.name == MEMORY_FORGET_TOOL_NAME {
-            match super::memory_forget::execute(&self.home, assistant, own, args).await {
+            match super::memory_forget::execute(&args) {
                 Ok(result) => return result,
-                Err(failed) => failed,
+                Err(refused) => (Reached::NotRun, refused),
             }
         } else {
+            // #13600: before the daemon call, so no label can reach it.
+            let args = match self.name == MEMORY_REMEMBER_TOOL_NAME {
+                true => without_labels(args),
+                false => args,
+            };
             // The daemon helper answers in the agent loop's result type.
             // #13439: an `Err` is a refusal before the daemon call, so nothing ran.
             match try_in_palace(&socket(), assistant, own, &self.name, args).await {

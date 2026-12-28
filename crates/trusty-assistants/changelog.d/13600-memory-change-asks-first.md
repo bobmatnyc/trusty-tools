@@ -1,0 +1,3 @@
+Security
+
+- An assistant removes nothing from its memory before the owner has read the exact text and typed yes ([#13600](https://github.com/bobmatnyc/trusty-tools/issues/13600)). A forget, also of one memory, and the earlier versions a correction replaces now wait for that yes. The engine carries it out itself, with no model run, and deletes only the memories shown, after it has read them again and found them unchanged. A save no longer passes on `context`, `tags`, `room`, `fact_key` or `expires_at` from the model, so it can neither retire nor expire another fact. A pending mail is not cancelled by a memory change.
