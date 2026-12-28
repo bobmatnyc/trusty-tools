@@ -261,15 +261,15 @@ fn the_shipped_history_is_pinned_so_an_asset_edit_trips() {
     const PINNED: [(&str, &str); 18] = [
         (
             "tm-fleet-check",
-            "7488f9e8a69ba8817caccecb187002b0f5c951b9d6f867ba761cf16a741ac120",
+            "7fa7de4cbb10db89aa682fcce25eeac032191309bb786de21c3e7b3b04310d92",
         ),
         (
             "tm-context-refresh",
-            "2a92a066c73c6ebce7b3f07cbf1030936e0aebabf5d4f27d3d3685dc71abce54",
+            "e309bedcceac5d66a0d5f0f656a531454f77352506f4b82bc6f58840faf0d56d",
         ),
         (
             "architect-tmux-ops",
-            "5147d19e35a954e3ccaa8a87627cac059764855157e3cf6de6fb40fd5548b27d",
+            "1af17bf6cc62889fb25a2f23602a509fcae23012cea8f9d3039447ead16cb6a1",
         ),
         (
             "architect-operating-rules",

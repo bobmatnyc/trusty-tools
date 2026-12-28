@@ -18,10 +18,13 @@ echo "$*" >> "{dir}/tmux.log"
 if [ -f "{dir}/fail_literal" ]; then
   case "$*" in *" -l "*) exit 1 ;; esac
 fi
+case "$*" in *"send-keys "*" Enter") [ -f "{dir}/keep_box" ] || : > "{dir}/entered" ;; esac
 case "$1" in
   capture-pane)
     n=$(cat "{dir}/n" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" > "{dir}/n"
     f="{dir}/capture.$n"
+    # #14264: a submitted box is empty, unless the test keeps its text.
+    if [ ! -f "$f" ] && [ -f "{dir}/entered" ]; then printf '%s\\n' "{rule}" "❯ " "{rule}"; exit 0; fi
     if [ ! -f "$f" ]; then f=$(ls "{dir}"/capture.* 2>/dev/null | sort -t. -k2 -n | tail -n 1); fi
     [ -n "$f" ] && [ -f "$f" ] || {{ echo "can't find pane" >&2; exit 1; }}
     cat "$f" ;;
@@ -55,12 +58,16 @@ class Stub:
         self.dir = tmp_path / "stub"
         (self.dir / "bin").mkdir(parents=True)
         tmux = self.dir / "bin" / "tmux"
-        tmux.write_text(STUB.format(dir=self.dir))
+        tmux.write_text(STUB.format(dir=self.dir, rule=RULE))
         tmux.chmod(0o755)
         for i, text in enumerate(captures, 1):
             (self.dir / f"capture.{i}").write_text(text)
         self.cwd = tmp_path / "elsewhere"  # never the project root
         self.cwd.mkdir()
+
+    def keep_box(self):
+        """#14264: Enter is accepted by tmux and the text stays in the box."""
+        (self.dir / "keep_box").write_text("")
 
     def fail_literal_send(self):
         (self.dir / "fail_literal").write_text("")
@@ -96,7 +103,14 @@ class Stub:
         return log.read_text().splitlines() if log.exists() else []
 
     def sends(self):
-        return [c for c in self.calls() if c.startswith("send-keys")]
+        """Each send without its `copy-mode -q -t <target> ;` prefix, which every send must have (#14264)."""
+        out = []
+        for call in self.calls():
+            if "send-keys " in call:
+                leave, _, keys = call.partition(" ; ")
+                assert leave == "copy-mode -q " + " ".join(keys.split()[1:3]), call
+                out.append(keys)
+        return out
 
 
 # --- relay.sh ----------------------------------------------------------------
@@ -139,7 +153,22 @@ def test_relay_sends_enter_only_after_both_checks(tmp_path, before):
     sends = stub.sends()
     assert sends == [f"send-keys -t =tm-api: -l {TEXT}", "send-keys -t =tm-api: Enter"]
     captures = [c for c in stub.calls() if c.startswith("capture-pane")]
-    assert len(captures) == 2 and all("-t =tm-api:" in c for c in captures)
+    assert len(captures) == 3 and all("-t =tm-api:" in c for c in captures)
+
+
+def test_relay_reports_text_left_in_the_box_after_enter_as_not_delivered_14264(tmp_path):
+    stub = Stub(tmp_path, [box(), box(TEXT)])
+    stub.keep_box()   # send-keys exits 0 into a pane that takes no input
+    out = stub.run(RELAY, "tm-api", TEXT)
+    assert out.returncode == 1 and "not delivered" in out.stdout and " sent " not in out.stdout, out
+    assert not (stub.dir / "inbox" / "relays.jsonl").exists()
+
+
+def test_relay_reports_a_pane_it_cannot_read_after_enter_14264(tmp_path):
+    stub = Stub(tmp_path, [box(), box(TEXT)])
+    stub.fail_python_from(5, only=True)
+    out = stub.run(RELAY, "tm-api", TEXT)
+    assert out.returncode == 1 and "delivery not confirmed" in out.stdout, out
 
 
 # #10780: python3 call 1 is relay_provenance.py; #12897: call 2 is task_tag.py relay-check (and, when it fails,

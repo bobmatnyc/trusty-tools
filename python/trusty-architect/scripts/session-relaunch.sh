@@ -86,26 +86,28 @@ if [ -n "$IL" ]; then
   # #10571 S2: the relay marker's name is instance data (local/architect.json owner_name), never a constant.
   OWNER=$(python3 "$SUPERVISOR_DIR/scripts/architect_config.py" owner-name 2>>"$L") || { log "IL-CONFIG local/architect.json"; exit 1; }
 fi
+# #14264: copy mode runs typed keys as commands and opens prompts, so keys leave it in the same tmux call.
+keys() { tmux copy-mode -q -t "=$s:" \; send-keys -t "=$s:" "$@"; }
 # After a reboot tm recreates the tmux sessions at a bare shell: skip /exit and launch.
 if [ "$(tmux display -p -t "=$s:" '#{pane_current_command}')" = zsh ]; then
   log "already at shell"
 else
 st=$(python3 "$SUPERVISOR_DIR/scripts/input-state.py" "$t" | awk '{print $2}')
 case "$st" in empty|suggestion) ;; *) log "SKIP input=$st"; exit 1 ;; esac
-tmux send-keys -t "=$s:" -l '/exit'; sleep 1; tmux send-keys -t "=$s:" Enter
+keys -l '/exit'; sleep 1; keys Enter
 ok=0
 for i in $(seq 1 20); do
   sleep 2
   [ "$(tmux display -p -t "=$s:" '#{pane_current_command}')" = zsh ] && { ok=1; break; }
   if tmux capture-pane -t "=$s:" -p | grep -q '❯ 1. Exit and stop tasks'; then
-    if [ $STOP = 1 ]; then tmux send-keys -t "=$s:" Enter
+    if [ $STOP = 1 ]; then keys Enter
     else log "STOPPED: background work running; rerun with --stop-tasks or Esc"; exit 1; fi
   fi
 done
 [ $ok = 1 ] || { log "EXIT-FAILED: $(tmux capture-pane -t "=$s:" -p | grep -v '^\s*$' | tail -3 | tr '\n' '|')"; exit 1; }
 log "exited"
 fi
-tmux send-keys -t "=$s:" -l 'tm'; tmux send-keys -t "=$s:" Enter
+keys -l 'tm'; keys Enter
 ok=0
 for i in $(seq 1 40); do
   sleep 3
@@ -136,13 +138,14 @@ send_long() {
   while [ ${#rest} -gt 300 ]; do
     piece=${rest:0:300}; piece=${piece% *}
     [ -n "$piece" ] && [ "$piece" != "${rest:0:300}" ] || piece=${rest:0:300}
-    _rc_tx send-keys -l "$piece"; rest=${rest:${#piece}}; sleep 1
+    _rc_tx send-keys -l "$piece" || { log "NOT-DELIVERED: IL resume (tmux refused the text)"; return 1; }
+    rest=${rest:${#piece}}; sleep 1
   done
-  _rc_tx send-keys -l "$rest"
+  _rc_tx send-keys -l "$rest" || { log "NOT-DELIVERED: IL resume (tmux refused the text)"; return 1; }
   for i in $(seq 1 "$RC_ECHO_TRIES"); do
     sleep "$RC_ECHO_SLEEP"
     box=$(_rc_box); box=${box#"typed | "}
-    if [ ${#box} -ge 40 ] && [ "${line#"$box"}" != "$line" ]; then _rc_tx send-keys Enter; return 0; fi
+    if [ ${#box} -ge 40 ] && [ "${line#"$box"}" != "$line" ]; then _rc_submit "IL resume"; return; fi
   done
   box=$(_rc_box); box=${box#"typed | "}
   log "NOT-ECHOED: IL resume (input: $box)"

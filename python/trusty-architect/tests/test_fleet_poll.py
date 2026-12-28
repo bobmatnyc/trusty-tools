@@ -742,4 +742,4 @@ def test_send_refuses_any_pane_outside_the_architect(monkeypatch):
     monkeypatch.setattr(fp, "tmux", fake_tmux)
     with pytest.raises(fp.TmuxError):
         fp.send_to_architect("%3", "-l", "hello")
-    assert not any(c[0] == "send-keys" for c in calls)
+    assert not any("send-keys" in c for c in calls)   # #14264: copy-mode comes first

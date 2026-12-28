@@ -95,16 +95,16 @@ for s in "$@"; do
   done
   if [ $ok = 1 ]; then
     sleep 3
+    t="=$s:"
     if [ $RC = 1 ]; then
-      t="=$s:"
       rc_send_cmd "/rename $s" && log "sent /rename $s"
       sleep 3
       tmux -S "$S" rename-window -t "=$s:" "$s" 2>/dev/null
       if rc_connect; then log "rc: $RC_URL"; else log "rc: NOT-CONFIRMED ($RC_FAIL)"; fi
     fi
-    tmux -S "$S" send-keys -t "=$s:" -l "/tm-session-resume"; sleep 1
-    tmux -S "$S" send-keys -t "=$s:" Enter
-    log "sent /tm-session-resume to $s"
+    # #14264: rc-lib.sh leaves copy mode, checks the box and logs why when it is not delivered.
+    if rc_send_cmd "/tm-session-resume"; then log "sent /tm-session-resume to $s"
+    else log "FAILED: /tm-session-resume not delivered to $s"; fi
   else
     log "TIMEOUT waiting for Claude prompt in $s; nothing sent"
   fi

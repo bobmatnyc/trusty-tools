@@ -100,23 +100,25 @@ st = json.load(open(SF))
 a = sys.argv[1:]
 if a[:1] == ["-S"]:
     a = a[2:]
+if a[0] == "copy-mode" and ";" in a:   # #14264: leaves copy mode, then sends
+    a = a[a.index(";") + 1:]
 if a[0] == "capture-pane":
     print("\n".join(st["lines"] + ["-" * 20, "❯ " + st["input"], "-" * 20]))
 elif a[0] == "send-keys":
     k = a[3:]
     if k[0] == "-l":
         st["input"] += k[1]
-    elif k[0] == "Enter":
+    elif k[0] == "Enter" and not st.get("deaf"):
         st["sent"].append(st["input"]); st["input"] = ""
 json.dump(st, open(SF, "w"))
 '''
 
 
-def send(tmp_path, lines=(), box="", level="low"):
+def send(tmp_path, lines=(), box="", level="low", deaf=False):
     b = tmp_path / "bin"
     b.mkdir()
     sf = tmp_path / "t.json"
-    sf.write_text(json.dumps({"lines": list(lines), "input": box, "sent": []}))
+    sf.write_text(json.dumps({"lines": list(lines), "input": box, "sent": [], "deaf": deaf}))
     for n, body in (("tmux", FAKE.replace("__SF__", repr(str(sf)))), ("sleep", "#!/bin/sh\nexit 0\n")):
         (b / n).write_text(body)
         (b / n).chmod(0o755 | stat.S_IEXEC)
@@ -144,6 +146,12 @@ def test_send_skips_when_busy_or_draft(tmp_path, lines, box, why):
     r, st, es = send(tmp_path, lines=lines, box=box)
     assert r.returncode == 1 and f"tm-a SKIP {why}" in r.stdout
     assert st["sent"] == [] and not es.exists()
+
+
+def test_send_does_not_commit_when_the_text_stays_in_the_box_14264(tmp_path):
+    r, st, es = send(tmp_path, deaf=True)
+    assert r.returncode == 1 and "not delivered" in r.stdout and "SENT" not in r.stdout
+    assert st["input"] == "/effort low" and not es.exists()
 
 
 def test_collector_session_is_never_governed():

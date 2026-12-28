@@ -307,7 +307,7 @@ fn mutating_bash(cmd: &str) -> bool {
         seq(i, "git", &[&GIT_VERBS])
             || seq(i, "gh", &[&GH_NOUNS, &GH_VERBS])
             || seq(i, "cargo", &[&["publish"]])
-            || seq(i, "tmux", &[&["send-keys"]])
+            || seq(i, "tmux", &[&["send-keys", "copy-mode"]]) // #14264: a send by hand starts with copy-mode
             || rm_mv_at(&s, i)
     })
 }
@@ -523,6 +523,7 @@ mod tests {
             "gh pr create",
             "cargo publish",
             "tmux send-keys -t =a",
+            "tmux copy-mode -q -t =a \\; send-keys -t =a x",
             "rm x",
             "a;mv b c",
             "a |  rm x",

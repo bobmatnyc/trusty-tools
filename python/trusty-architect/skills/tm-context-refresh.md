@@ -3,7 +3,7 @@ name: tm-context-refresh
 description: The Architect's context refresh for a watched trusty-mpm session or its own. Checkpoint with /tm-session-pause, verify the snapshot, /clear, then /tm-session-resume, each step verified before the next, when a session reaches the context bar (250k tokens by default). Architect only.
 user-invocable: true
 metadata:
-  version: "0.1.0"
+  version: "0.1.1"
 category: monitoring
 tags: [architect, context, pause, resume, tmux]
 effort: high
@@ -39,7 +39,8 @@ root. `.trusty-mpm/sessions/` is inside the WATCHED project's root.
    `tm architect input-state '=<session>:'`. Continue only on `empty`
    or `suggestion`. Re-capture immediately before every send.
 2. **Send `/tm-session-pause` alone**, with the two-step send: the literal
-   text first (`tmux send-keys -t '=<session>:' -l '/tm-session-pause'`),
+   text first
+   (`tmux copy-mode -q -t '=<session>:' \; send-keys -t '=<session>:' -l '/tm-session-pause'`),
    confirm the box holds only that text, then Enter as a separate call. Never
    combine it with `/clear`. You may add a line asking it to keep the current
    tasks, agent ids, authorizations, blockers and next steps. Never a secret. Owner-declared throwaway or demo credentials are excepted (tm-secrets).

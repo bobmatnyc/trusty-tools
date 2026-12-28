@@ -65,8 +65,13 @@ impl RcTmux for LiveTmux {
             Via::Raw => &self.raw,
             Via::Lib => &self.lib,
         };
-        cli.call_bytes(args).map_err(|e| match e {
-            QuestionsError::Tmux { verb, detail } => RcError::Tmux { verb, detail },
+        // #14264: leave copy mode in the same call; the goldens keep the script's argv.
+        let argv = crate::tmux::leave_copy_mode_first(args);
+        cli.call_bytes(&argv).map_err(|e| match e {
+            QuestionsError::Tmux { detail, .. } => RcError::Tmux {
+                verb: args.first().copied().unwrap_or_default().to_owned(),
+                detail,
+            },
             other => RcError::Tmux {
                 verb: args.first().copied().unwrap_or_default().to_owned(),
                 detail: other.to_string(),

@@ -20,6 +20,8 @@ st = json.load(open(SF))
 a = sys.argv[1:]
 if a[:1] == ["-S"]:
     a = a[2:]
+if a[0] == "copy-mode" and ";" in a:   # #14264: leaves copy mode, then sends
+    a = a[a.index(";") + 1:]
 if a[0] == "display":
     print(st["cmd"])
 elif a[0] == "capture-pane":

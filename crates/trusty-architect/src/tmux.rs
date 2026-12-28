@@ -199,6 +199,28 @@ pub(crate) fn send_keys<T: Tmux + ?Sized>(
     tmux.execute(&args, Permit(())).map(drop)
 }
 
+/// The argv a real tmux runs for `args`: a `send-keys` call first takes its
+/// pane out of copy mode, in the same tmux invocation.
+///
+/// Why: #14264: in copy mode (scrolled up) `send-keys` runs the text as
+/// copy-mode commands. Each `g f F t T` opens a tmux prompt in the sender's
+/// window and the text is lost. Two separate calls leave a gap in which the
+/// reader can scroll again.
+/// What: `send-keys -t T …` becomes `copy-mode -q -t T ; send-keys -t T …`;
+/// every other argv is unchanged. `copy-mode -q` does nothing outside a mode.
+/// It runs where the process is spawned, so callers, fakes and
+/// [`Tmux::run`]'s refusal still see `send-keys` as the first word.
+/// Test: `only_send_keys_leaves_copy_mode_first`,
+/// `system_tmux_leaves_copy_mode_in_the_same_call`.
+pub(crate) fn leave_copy_mode_first<'a>(args: &[&'a str]) -> Vec<&'a str> {
+    let mut argv = match args {
+        ["send-keys", "-t", target, ..] => vec!["copy-mode", "-q", "-t", *target, ";"],
+        _ => Vec::new(),
+    };
+    argv.extend_from_slice(args);
+    argv
+}
+
 /// How long one tmux call may run: the prototype's `timeout=10`.
 pub const TMUX_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -278,7 +300,9 @@ impl Tmux for SystemTmux {
     fn execute(&self, args: &[&str], _permit: Permit) -> Result<String, TmuxError> {
         let verb = (*args.first().ok_or(TmuxError::EmptyCommand)?).to_owned();
         tracing::debug!(verb, "running tmux");
-        let done = run_bounded(self.command(args), self.timeout).map_err(|f| match f {
+        // #14264: here and not in `send_keys`, so `run` still refuses the verb.
+        let argv = leave_copy_mode_first(args);
+        let done = run_bounded(self.command(&argv), self.timeout).map_err(|f| match f {
             RunFailure::Spawn(source) => TmuxError::Spawn {
                 verb: verb.clone(),
                 source,
@@ -398,6 +422,36 @@ mod tests {
         assert_eq!(
             fake.calls(),
             [["send-keys", "-t", "%3", "-l", "--", "-t =x Enter"]]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn only_send_keys_leaves_copy_mode_first() {
+        assert_eq!(
+            leave_copy_mode_first(&["send-keys", "-t", "%3", "-l", "--", "go"]).join(" "),
+            "copy-mode -q -t %3 ; send-keys -t %3 -l -- go"
+        );
+        for args in [&["capture-pane", "-t", "%3"][..], &["list-panes"], &[]] {
+            assert_eq!(leave_copy_mode_first(args), args);
+        }
+    }
+
+    #[test]
+    fn system_tmux_leaves_copy_mode_in_the_same_call() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let (program, log) = (dir.path().join("tmux"), dir.path().join("log"));
+        let script = format!("#!/bin/sh\necho \"$*\" >> '{}'\n", log.display());
+        crate::exec_stub::write_executable(&program, &script)?;
+        let tmux = SystemTmux::new().with_program(&program);
+        send_keys(
+            &tmux,
+            &PaneId::parse("%3")?,
+            Keys::Named(&[NamedKey::Enter]),
+        )?;
+        assert_eq!(
+            std::fs::read_to_string(log)?,
+            "-u copy-mode -q -t %3 ; send-keys -t %3 Enter\n"
         );
         Ok(())
     }

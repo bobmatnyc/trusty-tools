@@ -3,7 +3,7 @@ name: architect-tmux-ops
 description: Architect skill. Load before any tmux capture or send, before classifying an input box, before any send-keys or dialog pick, and before any zsh command that takes a tmux or process target. Covers exact targets, the two-step send through scripts/relay.sh, input-box classes, Claude Code input-box traps, Monitor pipe flushing, PID waits and zsh `=` quoting. Architect only.
 user-invocable: true
 metadata:
-  version: "0.2.1"
+  version: "0.3.0"
 category: monitoring
 tags: [architect, tmux, send, input-box]
 effort: high
@@ -35,9 +35,15 @@ a live session look dead.
 | Capture a pane | `tmux capture-pane -t '=<session>:' -p -S -40` (last 40 lines plus scrollback) |
 | Classify the input box | `tm architect input-state '=<session>:'` or `python3 scripts/input-state.py '=<session>:'`: `empty`, `suggestion`, `typed`, `no-prompt` or `missing` |
 | Send a relay | `scripts/relay.sh [--no-task] [--owner] <session> '<text>'` (the two-step send below, refusing on doubt) |
-| Type literal text by hand | `tmux send-keys -t '=<session>:' -l '<text>'` (no Enter) |
-| Submit by hand | `tmux send-keys -t '=<session>:' Enter`, as a separate call |
-| Pick a dialog option | `tmux send-keys -t '=<session>:' Down` (or `Up`), capture to confirm the `❯` sits on the intended option, then `Enter` |
+| Type literal text by hand | `tmux copy-mode -q -t '=<session>:' \; send-keys -t '=<session>:' -l '<text>'` (no Enter) |
+| Submit by hand | `tmux copy-mode -q -t '=<session>:' \; send-keys -t '=<session>:' Enter`, as a separate call |
+| Pick a dialog option | `tmux copy-mode -q -t '=<session>:' \; send-keys -t '=<session>:' Down` (or `Up`), capture to confirm the `❯` sits on the intended option, then `Enter` the same way |
+
+Always send with `copy-mode -q` and `\;` in the same tmux command, as above.
+In a pane that is scrolled up (copy mode), a plain `send-keys` runs your text
+as commands: it opens prompts such as "(goto line)" in your own window and the
+message is lost. A capture does not show the mode. The pane jumps to its
+bottom; that is expected. A send that exits non-zero was not delivered.
 
 Pane ids (`%N`) are unique only within one tmux server. Re-discover them after
 any restart; never reuse a remembered id without checking.
@@ -52,11 +58,12 @@ any restart; never reuse a remembered id without checking.
 2. It types the text literally, with no Enter, then classifies the box again.
    Unless the box is `typed` and starts with your marker, it stops
    (`NOT-OURS`) and sends no Enter.
-3. Only then it sends Enter as a separate call and prints `sent HH:MM:SSZ`.
+3. Only then it sends Enter as a separate call. It prints `sent HH:MM:SSZ`
+   once the text has left the box, else `FAILED` with exit 1.
 
 Step 4 is yours: capture the pane and confirm a submitted turn and an
-acknowledgement. Exit 1 means nothing was submitted; record it and look
-again next pass. When `NOT-OURS` left your text in the box, it is still your
+acknowledgement. Exit 1 means not delivered; record it, and capture the
+pane before you send it again. When `NOT-OURS` left your text in the box, it is still your
 text: clear it on the next pass only after you capture and confirm that.
 
 A relay names the task it serves: put `Task: <id>` with an Intent Ledger id
@@ -95,7 +102,8 @@ not advance across captures means ask the PM for its harness agent list, not
 
 <!-- rule:r-151 -->
 **Gate the send on the classifier in the same command** (`case`/`&&`, as
-`scripts/relay.sh` does), never `;`. A `;` chain has typed a relay into an
+`scripts/relay.sh` does), never a shell `;` (the `\;` inside one tmux command is
+fine). A `;` chain has typed a relay into an
 open dialog that the classifier had reported as `typed`; the dialog ignored
 it, but it could have picked an option.
 
@@ -128,7 +136,8 @@ and on the first pass after a long gap run a full poll of every pane.
 edit queued messages" and is delivered when the turn ends. That counts as
 delivered; do not resend. Exception: a hold or stop that must bind before the
 running turn acts. Deliver it at once with
-`tmux send-keys -t '=<session>:' C-x C-s` ("ctrl+x ctrl+s to send now"), then
+`tmux copy-mode -q -t '=<session>:' \; send-keys -t '=<session>:' C-x C-s`
+("ctrl+x ctrl+s to send now"), then
 capture again to confirm the PM acknowledged it.
 
 <!-- rule:r-156 -->

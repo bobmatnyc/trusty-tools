@@ -270,7 +270,7 @@ pub fn run_tmux_on(
     // #8443: an empty session name addresses no session; never spawn for it.
     cmd.validate_targets()
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))?;
-    let argv = crate::core::tmux_server::server_argv(server, tmux_argv(cmd));
+    let argv = super::tmux_server::server_argv(server, super::tmux_architect::argv(cmd));
     crate::core::spawn_disclaim::disclaimed_output(tmux_bin, &argv)
 }
 

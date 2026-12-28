@@ -12,7 +12,8 @@
 # scripts/input-state.py and refuses (exit 1, SKIP) unless it is `empty` or
 # `suggestion`; types the text literally with no Enter; classifies again and
 # refuses (exit 1, NOT-OURS, no Enter) unless the box is `typed` and starts
-# with the same marker; only then sends Enter as a separate call. Text it
+# with the same marker; only then sends Enter as a separate call, and prints
+# `sent` only once the text has left the box (exit 1, FAILED, else). Text it
 # typed and could not confirm stays in the box for the next pass to see.
 # #10780: before the box is touched, refuses (exit 3, NO-OWNER-CITE) a
 # `User ruling (<name>):` or `User instruction (<name>):` label that is not
@@ -57,8 +58,8 @@
 #   <session> is the tmux session name, bare or as '=<session>:'; every call
 #   uses the exact target '=<session>:'. Works from any directory. Honours
 #   TMUX_SOCKET.
-#   Exit 0: sent (or, with --check, would send). Exit 1: refused, nothing
-#   submitted. Exit 2: usage error. Exit 3: an owner label without a verified
+#   Exit 0: sent (or, with --check, would send). Exit 1: refused or FAILED,
+#   not delivered. Exit 2: usage error. Exit 3: an owner label without a verified
 #   owner citation; nothing typed. Exit 4: BUSY, the box stayed busy for the
 #   whole wait (or the one --no-wait attempt); nothing typed.
 # Test: tests/test_relay.py (a stub tmux on PATH); tests/test_relay_send.py
@@ -274,7 +275,9 @@ if [ "$long" = 1 ]; then
 fi
 send="$mark$rest"
 
-if ! "${T[@]}" send-keys -t "=$s:" -l "$send"; then
+# #14264: in copy mode (scrolled up) send-keys runs the text as commands, each opening a tmux prompt, so every
+# send leaves the mode in the same tmux call.
+if ! "${T[@]}" copy-mode -q -t "=$s:" \; send-keys -t "=$s:" -l "$send"; then
   echo "$s FAILED send-keys; nothing submitted"
   exit 1
 fi
@@ -294,10 +297,20 @@ case "$boxtext" in
   *) echo "$s NOT-OURS ${boxtext:0:70}"; exit 1 ;;
 esac
 
-if ! "${T[@]}" send-keys -t "=$s:" Enter; then
+if ! "${T[@]}" copy-mode -q -t "=$s:" \; send-keys -t "=$s:" Enter; then
   echo "$s FAILED Enter; the text is typed, not submitted"
   exit 1
 fi
+# #14264: send-keys exits 0 even into a dead pane, so "sent" needs the text gone from the box.
+for _ in 1 2 3; do
+  sleep 1
+  left="$(box_state)" || left="error|"
+  case "$left" in "$after"*) ;; *) break ;; esac
+done
+case "$left" in
+  "$after"*) echo "$s FAILED Enter; the text is still in the box, not delivered"; exit 1 ;;
+  missing\|*|error\|*) echo "$s FAILED input=${left%%|*} after Enter; delivery not confirmed, capture the pane before sending again"; exit 1 ;;
+esac
 echo "$s sent $(date -u +%H:%M:%SZ)"
 # #13061: the Architect's relays.jsonl line (dashboard Live view) and task_steer
 # entry for the first 5 distinct ledger task ids, from one item list per relay.

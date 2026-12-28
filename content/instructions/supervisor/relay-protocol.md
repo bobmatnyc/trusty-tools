@@ -23,9 +23,13 @@ Pacing changes the model mix and queue order, never the helper count or scope.
 
 Send with the two-step pattern, never in one call:
 
-1. Type the literal text with no embedded Enter (`tmux send-keys -l`).
+1. Type the literal text with no embedded Enter:
+   `tmux copy-mode -q -t '=<session>:' \; send-keys -t '=<session>:' -l '<text>'`.
+   `copy-mode -q` in the same command is required: in a scrolled-up pane a
+   plain `send-keys` runs the text as commands and the message is lost.
 2. Capture the pane and confirm the input box holds only your text.
-3. Send Enter as a separate call.
+3. Send Enter as a separate call:
+   `tmux copy-mode -q -t '=<session>:' \; send-keys -t '=<session>:' Enter`.
 4. Capture again and confirm a submitted turn and an acknowledgement.
 
 Address a pane by its exact target, `=<session>:` (for example

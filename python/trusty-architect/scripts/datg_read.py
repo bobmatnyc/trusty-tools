@@ -99,7 +99,7 @@ MUTATING_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit", "Agent", "Task",
 MUTATING_BASH = re.compile(
     r"\bgit\s+(commit|push|merge|rebase|reset|tag|checkout|switch|cherry-pick|apply|am)\b"
     r"|\bgh\s+(pr|issue|release|run)\s+(create|merge|close|reopen|edit|comment|review|rerun|cancel)\b"
-    r"|\bcargo\s+publish\b|\btmux\s+send-keys\b|(^|[;&|]\s*)(rm|mv)\s")
+    r"|\bcargo\s+publish\b|\btmux\s+(send-keys|copy-mode)\b|(^|[;&|]\s*)(rm|mv)\s")
 
 
 def _stamp_path(project):
