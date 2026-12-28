@@ -31,7 +31,10 @@ pub(crate) fn state_path(home: &AssistantHome) -> PathBuf {
 
 /// Why: identity cannot come from tool arguments or the active project.
 /// What: preserve an exclusive legacy binding, otherwise derive from instance ID.
-/// Test: `policy_persists_legacy_binding_and_rejects_stale_revision`.
+/// #14550: refused, and nothing pinned, when any other home is bound to it.
+/// Test: `policy_persists_legacy_binding_and_rejects_stale_revision`,
+/// `a_palace_bound_to_another_home_is_neither_resolved_nor_pinned`,
+/// `crate::tools::assistant_memory::m47_tests::the_bound_tools_refuse_a_palace_bound_to_another_home`.
 pub fn resolve(name: &str) -> Result<MemoryPolicy> {
     let dirs = crate::agents::agents_dir_candidates();
     let root = super::assistants_root().map_err(|e| KnowledgeError::Unavailable(e.to_string()))?;
@@ -95,7 +98,21 @@ fn resolve_at(
         &read_memory_config(&home),
     )
     .map_err(|e| KnowledgeError::InvalidState(e.to_string()))?;
-    let reached = ensure_unshared(dirs, &instances, &root, name, &namespace)?;
+    // #14550: the ask's rule too, before the palace is pinned below; it sees
+    // every home, and stops on a claim that cannot be known.
+    let reached = ensure_unshared(dirs, &instances, &root, name, &namespace)
+        .and_then(
+            |reached| match is_bound_elsewhere(dirs, &home, &[&namespace, &reached]) {
+                Ok(false) => Ok(reached),
+                Ok(true) => Err(KnowledgeError::InvalidState(
+                    "another assistant is bound to it".into(),
+                )),
+                Err(unknown) => Err(KnowledgeError::InvalidState(unknown)),
+            },
+        )
+        .inspect_err(|e| {
+            tracing::warn!(assistant = name, error = %e, "assistant memory palace refused");
+        })?;
     let mut policy = old.clone().unwrap_or(MemoryPolicy {
         assistant_id: name.into(),
         namespace,
@@ -326,6 +343,7 @@ pub(crate) fn is_bound_elsewhere(
 /// with no daemon call; when they cannot be, the palace is refused. The
 /// returned id is the one compared, for the recall filter to hold answers to.
 /// Test: `policy_persists_legacy_binding_and_rejects_stale_revision`,
+/// `a_claim_beside_a_fault_in_the_same_config_is_seen`,
 /// `alias_tests::two_names_reaching_one_palace_are_refused_by_every_caller`,
 /// `alias_tests::names_differing_only_in_case_are_refused_by_every_caller`,
 /// `alias_tests::an_alias_repointed_after_the_check_returns_none_of_that_palaces_hits`,
@@ -362,7 +380,9 @@ pub(crate) fn ensure_unshared(
                 .ok_or_else(|| unknown(BAD_AGENT_CONFIG))?,
         };
         let bindings = &stores.bindings;
-        let configured = read_memory_config(&other_home).palace;
+        // #14550: a fault outside `[memory]` hides no claim. A file with no
+        // readable claim is refused by `is_bound_elsewhere`, run after this.
+        let configured = claimed_config(&other_home).unwrap_or_default().palace;
         let derived = bindings
             .iter()
             .all(|b| b.palace.is_none())
@@ -457,6 +477,61 @@ mod tests {
         )
         .unwrap();
         assert!(resolve_at(&dirs, root, "one", None).is_err());
+    }
+
+    /// A home for `id` under `root` with `config` as its `config.toml`.
+    fn home_with(root: &Path, id: &str, config: &str) -> AssistantHome {
+        let home = AssistantHome::under(root, AssistantInstanceId::new(id).unwrap());
+        home.ensure().unwrap();
+        std::fs::write(home.config_path(), config).unwrap();
+        home
+    }
+
+    /// Why: #14550 — the tools' resolve refuses a palace bound to a home
+    /// without an agent config, or a claim it cannot know, and pins nothing.
+    /// A palace no other home names is resolved and pinned (the control).
+    #[test]
+    fn a_palace_bound_to_another_home_is_neither_resolved_nor_pinned() {
+        for (other, refusal) in [
+            (
+                "[memory]\npalace = \"shared\"\n",
+                Some("another assistant is bound to it"),
+            ),
+            (
+                "[memory]\npalace = \"other",
+                Some("assistant home-b is not known: its config.toml cannot be parsed"),
+            ),
+            (
+                "[memory]\npalace = \"other\"\n[ask]\nmax_turns = \"many\"\n",
+                None,
+            ),
+        ] {
+            let (_tmp, dirs, root) = fixture();
+            let one = home_with(&root, "one", "[memory]\npalace = \"shared\"\n");
+            home_with(&root, "home-b", other);
+            let answer = resolve_at(&dirs, root.clone(), "one", None);
+            assert_eq!(state_path(&one).exists(), refusal.is_none(), "{other}");
+            match refusal {
+                Some(reason) => {
+                    let error = answer.unwrap_err().to_string();
+                    assert!(error.contains(reason), "{error}");
+                    assert!(!error.contains("other\""), "{error}");
+                }
+                None => assert_eq!(answer.unwrap().namespace, "shared"),
+            }
+        }
+    }
+
+    /// Why: #14550 — a wrong type in `[ask]` made the whole file read as "no
+    /// claim", so the palace named beside it was not seen.
+    #[test]
+    fn a_claim_beside_a_fault_in_the_same_config_is_seen() {
+        let (_tmp, dirs, root) = fixture();
+        let config = "[memory]\npalace = \"shared\"\n[ask]\nmax_turns = \"many\"\n";
+        home_with(&root, "two", config);
+        let instances = super::super::discover_instances(&dirs);
+        let error = ensure_unshared(&dirs, &instances, &root, "one", "shared").unwrap_err();
+        assert!(error.to_string().contains("also bound to two"), "{error}");
     }
 
     /// The chat (ask/plan) palace of `name`, resolved with no binding.
