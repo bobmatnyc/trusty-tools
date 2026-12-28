@@ -13,6 +13,10 @@
 //! `poller_backs_off_and_warns_once_for_a_failing_service_12849`,
 //! `handle_call_timeouts_warn_once_per_run_12849`.
 
+// #14582: declared in a test file, so no product file changes.
+#[path = "installed_programs_tests.rs"]
+mod installed_programs_tests;
+
 use std::collections::HashSet;
 use std::net::SocketAddr;
 use std::sync::Arc;
