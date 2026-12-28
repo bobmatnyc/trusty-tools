@@ -61,8 +61,6 @@ These parts are built and in internal preview.
 - **Dictation.** Speak, and your words become text on the device.
 - **Meeting recording.** The recordings stay on the device.
 - **Talking with your assistant on your Mac.** You pair the device with your Mac first. Then you speak, and you hear the answer in an Apple voice. You can interrupt an answer, but how quickly it stops on an iPhone has not been measured.
-- **Transcripts with speaker labels.** The text shows which speaker said what. This needs iOS 26 or later. It has not been tested for quality with real voices.
-- **"Hey Trusty".** You say these words to start. This is off by default and works only while the app is open. It has not been tested in real rooms.
 
 ### Where Your Words Go
 
@@ -73,6 +71,8 @@ Your iPhone or iPad turns your speech into text itself, and the sound stays on t
 These parts are being built and tested. Some may reach the internal preview first.
 
 - **Corrections.** If you correct yourself, the correction replaces an answer that has not started yet.
+- **Transcripts with speaker labels.** The text shows which speaker said what. This needs iOS 26 or later. It has not been tested for quality with real voices.
+- **"Hey Trusty".** You say these words to start. This is off by default and works only while the app is open. It has not been tested in real rooms.
 - A choice of speech engines. Apple's stays the default.
 
 ## Planned
