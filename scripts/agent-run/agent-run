@@ -1,0 +1,17 @@
+#!/usr/bin/env -S python3 -I
+"""agent-run: start, watch, stop and read one agent run on a node (#14589). See README.md.
+
+Test: `scripts/agent-run/tests/`.
+"""
+
+import os
+import sys
+
+if sys.version_info < (3, 11):
+    sys.exit("agent-run needs Python 3.11 or newer")
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+
+from agent_run.cli import main  # noqa: E402
+
+sys.exit(main())
