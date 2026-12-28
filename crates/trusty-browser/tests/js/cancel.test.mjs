@@ -525,7 +525,7 @@ test("a capture cancelled before its reload never reloads the page and ends", as
   }
 });
 
-test("a capture cancelled while it waits for its turn is refused and gives the turn back", async () => {
+test("a capture cancelled while it waits for its turn is refused at once and gives its place up", async () => {
   const {f, ask} = await ready(), seen = captureEnd(f);
   // Another user of the tab's debugger holds the turn.
   const turn = await f.ctx.TrustyEmulation.claim(7);
@@ -534,11 +534,11 @@ test("a capture cancelled while it waits for its turn is refused and gives the t
   assert.deepEqual([f.cdp.map(c => c.method), seen.done], [["attach"], undefined], "the capture did not wait");
   await press(f, 7);
   assert.equal((await soon(pending)).reason, "user_cancelled");
+  // It ends before the other user does, with no timer, and never takes the debugger.
+  assert.equal(seen.done, "capture_cancelled");
   await turn.release(turn.own);
   await settle();
-  // Refused at its turn: it recorded nothing and let go of the debugger, with no timer.
-  assert.equal(seen.done, "capture_cancelled");
-  assert.deepEqual(f.cdp.map(c => c.method), ["attach", "detach", "attach", "detach"]);
+  assert.deepEqual(f.cdp.map(c => c.method), ["attach", "detach"]);
   await worksAgain(f, ask, "after the refusal");
 });
 

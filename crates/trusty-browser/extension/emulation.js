@@ -189,7 +189,9 @@ globalThis.TrustyEmulation = (() => {
   //   `an attach that answers after the bound is detached, not leaked`,
   //   `a late attach behind a newer refused claim is detached once that turn ends`; real Chromium in
   //   tests/extension/test_debugger_uat.py.
-  //   #12983: once `over` resolves (a stopped capture), an unanswered attach is given up STOP_WAIT later the same way.
+  //   #12983: `over` resolves when a capture is stopped. While it waits for its turn, that ends its place at once with
+  //   no attach; its place is empty then, but whoever comes behind it still waits for the users before it. An attach
+  //   already sent and not answered is given up STOP_WAIT later as above.
   async function claim(tabId, over = null) {
     const before = turns.get(tabId);
     let end, timer;
@@ -202,9 +204,16 @@ globalThis.TrustyEmulation = (() => {
       if (turns.get(tabId) === queued) turns.delete(tabId);
       end();
     };
+    let stopped = false;
+    void over?.then(() => { stopped = true; });
     const clear = !before || await Promise.race([before.then(() => true),
-      new Promise(done => { timer = setTimeout(() => done(false), TURN_WAIT); })]);
+      new Promise(done => { timer = setTimeout(() => done(false), TURN_WAIT); }), ...(over ? [over] : [])]);
     clearTimeout(timer);
+    if (stopped) {
+      end();
+      void queued.then(() => { if (turns.get(tabId) === queued) turns.delete(tabId); });
+      throw refuse("DebuggerBusy", {tab:tabId});
+    }
     if (held.has(tabId)) return {own:false, release};
     // #12438: a hung attach once kept the turn forever, so every later click read holder "trusty-browser".
     const attaching = attach(tabId, clear);

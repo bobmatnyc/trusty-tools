@@ -353,15 +353,21 @@ globalThis.TrustyNetCapture = (() => {
   }
   async function recorded(run, req, deps, at) {
     const changed = now => refuse("DocumentChanged", {tab:req.tab, access:now.access, document:now.document});
-    if (req.document === null) throw changed(await deps.probe(req.tab));
-    const first = await deps.probe(req.tab);
+    const cancelled = () => refuse("BrowserDisconnected", {tab:req.tab, reason:"capture_cancelled", site:"netcapture.cancel"});
+    // #12983: stopped before its turn, it ends at once and never asks for the debugger.
+    const probe = async () => {
+      const seen = await Promise.race([deps.probe(req.tab), run.over]);
+      if (run.stopped || deps.stopped?.()) throw cancelled();
+      return seen;
+    };
+    if (req.document === null) throw changed(await probe());
+    const first = await probe();
     if (!first.access || first.document !== req.document) throw changed(first);
     if (req.include_bodies && req.url_filter === null) throw refuse("InvalidRequest");
     at("claim");
-    const cancelled = () => refuse("BrowserDisconnected", {tab:req.tab, reason:"capture_cancelled", site:"netcapture.cancel"});
     let turn;
     try { turn = await deps.claim(req.tab, run.over); } catch (error) { throw run.stopped ? cancelled() : error; }
-    if (run.stopped || deps.stopped?.()) { // #12983: stopped while it waited for its turn.
+    if (run.stopped || deps.stopped?.()) { // #12983: stopped while it attached.
       await turn.release(turn.own);
       throw cancelled();
     }

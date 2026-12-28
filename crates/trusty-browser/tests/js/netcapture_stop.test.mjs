@@ -10,15 +10,19 @@ import {codeFixture, connectGrant, seedRow, settle} from "./fixture.mjs";
 
 const ID = "jabfhcolknbbdajilgpficniedhcfahc";
 const LIMIT = 2000; // emulation.js TURN_WAIT
+const FREE = 800; // netcapture.js STOP_WAIT: with the 1000 ms a header release may take after it, still below LIMIT.
+const HOLDER = 1900; // How long after the stop the user before a waiting capture ends.
 const CAPTURE = {document:"doc-7", window_ms:60000, until:"window", include_bodies:false, url_filter:null,
   max_body_bytes:1000, reload:false};
 const EMULATE = {javascript:false, color_scheme:"dark", width:0, height:0};
 
-async function ready() {
-  const f = await codeFixture(), {grant} = await connectGrant(f), other = seedRow(f, "g-other");
+async function ready(options) {
+  const f = await codeFixture(options), {grant} = await connectGrant(f), other = seedRow(f, "g-other");
   // `form`: a submitted form the reload would send again, on its way or held. Only Page.stopLoading drops it;
   //   Fetch.disable and a detach let it go to the server.
-  const page = {attached:false, silentFrom:null, silent:false, form:false, sent:0, log:[], unanswered:[], outcomes:[]};
+  // `log` and `attached` are tab 7's; `held` are the attached tabs. `fails` is a command Chrome rejects.
+  const page = {held:new Set(), silentFrom:null, silent:false, form:false, sent:0, log:[], unanswered:[], outcomes:[],
+    fails:null, capturing:false, attachHangs:false, get attached() { return this.held.has(7); }};
   const letGo = () => { if (page.form) page.sent += 1; page.form = false; };
   const base = Date.now();
   f.ctx.Date = class extends Date { static now() { return base + f.clock.now; } };
@@ -29,22 +33,25 @@ async function ready() {
   };
   Object.assign(f.chrome.debugger, {
     onDetach:{addListener() {}, removeListener() {}},
-    attach:async () => {
-      page.log.push("attach");
-      if (page.attached) throw new Error("Another debugger is already attached to the tab with id: 7.");
+    attach:async ({tabId}) => {
+      if (tabId === 7) page.log.push("attach");
+      if (page.held.has(tabId)) throw new Error("Another debugger is already attached to the tab with id: 7.");
       await wait("attach");
-      page.attached = true;
+      // Only the capture's own attach; the next command's comes once the capture has ended.
+      if (page.attachHangs && page.outcomes.length === 0) await new Promise(done => page.unanswered.push(done));
+      page.held.add(tabId);
     },
-    detach:async () => {
-      page.log.push("detach");
-      if (!page.attached) throw new Error("Debugger is not attached to the tab with id: 7.");
-      page.attached = false;
-      letGo();
+    detach:async ({tabId}) => {
+      if (tabId === 7) page.log.push("detach");
+      if (!page.held.has(tabId)) throw new Error("Debugger is not attached to the tab with id: 7.");
+      page.held.delete(tabId);
+      if (tabId === 7) letGo();
     },
-    sendCommand:async ({sessionId}, method) => {
-      if (!page.attached) throw new Error("Debugger is not attached to the tab with id: 7.");
-      page.log.push(sessionId ? `${sessionId} ${method}` : method);
+    sendCommand:async ({tabId, sessionId}, method) => {
+      if (!page.held.has(tabId)) throw new Error("Debugger is not attached to the tab with id: 7.");
+      if (tabId === 7) page.log.push(sessionId ? `${sessionId} ${method}` : method);
       if (method === "Page.reload") page.form = true;
+      if (method === page.fails) throw new Error("Internal error");
       if (method === "Page.stopLoading") page.form = false;
       if (method === "Fetch.disable") letGo();
       await wait(method);
@@ -53,6 +60,7 @@ async function ready() {
   });
   const capture = f.ctx.TrustyNetCapture.capture;
   f.ctx.TrustyNetCapture.capture = (...args) => {
+    page.capturing = true;
     const work = capture(...args);
     work.then(() => page.outcomes.push("ok"), error => page.outcomes.push(error.fields?.reason ?? error.message));
     return work;
@@ -78,6 +86,8 @@ const STOPS = {
 };
 // Phase -> the command from which on Chrome is silent, what the capture asks, and how long it goes on before the stop.
 const reload = {reload:true}, PHASES = {
+  "its first look at the page":[null, {probing:true}],
+  "waiting for its turn":[null, {waiting:true}],
   "attaching":["attach", {}],
   "Network.enable":["Network.enable", {}],
   "Page.enable":["Page.enable", reload],
@@ -89,6 +99,7 @@ const reload = {reload:true}, PHASES = {
   "reload sent, 3 s ago":["Page.reload", reload, 3000],
   "recording":[null, {}, 1050],
   "recording a child frame":[null, {child:true}, 1050],
+  "reading response bodies":[null, {bodies:true, window_ms:1000, include_bodies:true, url_filter:"/data"}, 1050],
   "its own teardown":[null, {window_ms:1000}, 1500],
 };
 const HOLDS = {"nothing":[], "an emulation":["emulation"], "headers":["headers"], "both":["emulation", "headers"]};
@@ -96,16 +107,34 @@ const HOLDS = {"nothing":[], "an emulation":["emulation"], "headers":["headers"]
 // Stops a capture in `phase` and asks for the turn in the same moment. Answers the held time and what followed.
 async function stopped(phase, stop, holds) {
   const all = await ready(), {f, grant, page, pass} = all, {TrustyEmulation} = f.ctx;
-  const [silentFrom, {child, ...ask}, ran = 0] = PHASES[phase];
+  const [silentFrom, {child, probing, waiting, bodies, ...ask}, ran = 0] = PHASES[phase];
   if (holds.includes("emulation")) assert.equal((await f.command("page_emulate", {grant, tab:7, ...EMULATE})).ok, true);
   if (holds.includes("headers")) await TrustyEmulation.holdForHeaders(7);
+  const holder = waiting ? await TrustyEmulation.claim(7) : null, inject = f.chrome.scripting.executeScript;
+  let look = null;
+  if (probing) {
+    f.chrome.scripting.executeScript = async props => {
+      if (page.capturing && !look && props.func?.name === "pageProbe") await new Promise(done => { look = done; });
+      return inject(props);
+    };
+  }
   page.log.length = 0;
   page.silentFrom = silentFrom;
-  void f.command("page_capture_network", {grant, tab:7, ...CAPTURE, ...ask});
+  // After a lost link the answer has no port to go to, which the fixture reads as none.
+  f.command("page_capture_network", {grant, tab:7, ...CAPTURE, ...ask}).catch(() => {});
   await settle();
   if (silentFrom) assert.equal(page.log.at(-1), silentFrom, "the capture does not wait there");
   if (child) f.chrome.debugger.onEvent.fire({tabId:7}, "Target.attachedToTarget", {sessionId:"S1", targetInfo:{type:"iframe"}});
+  if (bodies) {
+    for (const [method, more] of [["requestWillBeSent", {request:{url:"https://a.test/data", method:"GET", headers:{}}}],
+      ["responseReceived", {response:{status:200, mimeType:"application/json", headers:{}}}], ["loadingFinished", {}]]) {
+      f.chrome.debugger.onEvent.fire({tabId:7}, "Network." + method, {requestId:"r", timestamp:1, type:"XHR", ...more});
+      page.silent = true;
+    }
+  }
   await settle();
+  if (bodies) assert.equal(page.log.at(-1), "Network.getResponseBody");
+  if (probing) assert.ok(look, "the capture did not look at the page");
   page.silent = true;
   await pass(ran);
   assert.deepEqual(page.outcomes, [], "the capture ended by itself");
@@ -115,19 +144,30 @@ async function stopped(phase, stop, holds) {
   // Silence is the page's; a new attachment is answered.
   page.silent = false;
   page.silentFrom = null;
+  page.attachHangs = probing || waiting;
   const {sendCommand} = f.chrome.debugger;
   f.chrome.debugger.sendCommand = async (...args) => {
     const silent = !turn, answer = await sendCommand(...args);
     return silent ? new Promise(done => page.unanswered.push(done)) : answer;
   };
   let turn = null, refused = null;
+  if (probing || waiting) await settle();
+  const atOnce = page.outcomes.length > 0;
+  if (holder) f.ctx.setTimeout(() => void holder.release(holder.own), HOLDER);
+  // The next command comes as the page answers the look, 3 s after the stop.
+  if (probing) {
+    await pass(3000);
+    look();
+    await settle();
+  }
+  const asked = f.clock.now;
   TrustyEmulation.claim(7).then(got => { turn = got; }, error => { refused = error.message; });
   await pass(20000, () => turn || refused);
-  const held = f.clock.now - from, at = page.log.length, on = page.attached;
+  const held = f.clock.now - from, waited = f.clock.now - asked, at = page.log.length, on = page.attached;
   // The old capture's answers come now, and any timer it left.
   for (const done of page.unanswered) done({});
   await pass(20000);
-  return {...all, held, refused, on, still:page.attached, after:page.log.slice(before, at), late:page.log.slice(at), turn};
+  return {...all, held, waited, atOnce, refused, on, still:page.attached, after:page.log.slice(before, at), late:page.log.slice(at), turn};
 }
 
 for (const [stop] of Object.entries(STOPS)) {
@@ -136,12 +176,15 @@ for (const [stop] of Object.entries(STOPS)) {
     for (const phase of Object.keys(PHASES)) {
       const times = [];
       for (const [what, holds] of Object.entries(HOLDS)) {
+        const early = PHASES[phase][1].probing || PHASES[phase][1].waiting;
         if (phase === "attaching" && holds.length > 0) continue; // A held attachment is shared; nothing attaches.
         const r = await stopped(phase, stop, holds), name = `${phase}, held: ${what}`;
         times.push(`${what} ${r.refused ? "REFUSED " + r.refused + " after " : ""}${r.held}`);
         const bad = (why, seen) => wrong.push(`${name}: ${why}: ${JSON.stringify(seen)}`);
-        if (r.refused || r.held >= LIMIT) bad("the turn was not free in time", [r.held, r.refused]);
+        if (r.refused || r.waited > (PHASES[phase][1].waiting ? HOLDER : early ? 0 : FREE)) bad("the turn was not free in time", [r.held, r.refused]);
         if (!r.on || !r.still) bad("the next command has no attachment", [r.on, r.still, r.after, r.late]);
+        if (early && (!r.atOnce || r.after.filter(m => m === "attach").length > 1)) bad("it did not end before its turn", r.after);
+        if (PHASES[phase][1].waiting && r.held < HOLDER) bad("the next command did not wait for the one before", r.held);
         const prepared = r.after.filter(m => /^(Page\.(enable|reload|getFrameTree)|Fetch\.enable)$/.test(m));
         if (prepared.length > 0) bad("it went on preparing", prepared);
         // What it still undoes after a late answer changes nothing for the next user.
@@ -156,6 +199,59 @@ for (const [stop] of Object.entries(STOPS)) {
     assert.deepEqual(wrong, []);
   });
 }
+
+test("a waiting capture that is stopped leaves the others their order", async () => {
+  // The table of turns, since a turn left in it holds a header release up for good.
+  const patch = (file, text) => text.replace("const turns = new Map()", "const turns = globalThis.testTurns = new Map()");
+  const {f, grant, page, pass} = await ready({patch}), {claim} = f.ctx.TrustyEmulation, order = [];
+  const user = name => claim(7).then(turn => { order.push(name); return turn; });
+  const first = await user("first");
+  void f.command("page_capture_network", {grant, tab:7, ...CAPTURE});
+  await settle();
+  const second = user("behind the capture");
+  await f.ctx.TrustyNetCapture.cancelTab(7);
+  await settle();
+  assert.deepEqual(page.outcomes, ["capture_cancelled"]);
+  const third = user("after the stop");
+  await pass(1000);
+  assert.deepEqual(order, ["first"], "a command went past the one before the capture");
+  await first.release(first.own);
+  await settle();
+  assert.deepEqual(order, ["first", "behind the capture"]);
+  await (await second).release(true);
+  await settle();
+  assert.deepEqual(order, ["first", "behind the capture", "after the stop"]);
+  await (await third).release(true);
+  // A capture stopped as the last of the queue leaves nothing to wait for.
+  const last = await user("last");
+  page.outcomes.length = 0;
+  void f.command("page_capture_network", {grant, tab:7, ...CAPTURE});
+  await settle();
+  await f.ctx.TrustyNetCapture.cancelTab(7);
+  await settle();
+  await last.release(true);
+  await settle();
+  assert.equal(f.ctx.testTurns.size, 0);
+  const from = f.clock.now;
+  await (await user("next")).release(true);
+  assert.equal(f.clock.now, from);
+  assert.equal(page.attached, false);
+});
+
+// The grant's emulation on another tab does not answer its reset; the capture must not wait for that first.
+test("a grant's end stops its capture before it resets the grant's emulation", async () => {
+  const {f, grant, page, pass} = await ready();
+  assert.equal((await f.command("page_emulate", {grant, tab:8, ...EMULATE})).ok, true);
+  void f.command("page_capture_network", {grant, tab:7, ...CAPTURE});
+  await settle();
+  page.silent = true;
+  const from = f.clock.now;
+  void f.command("grant_end", {grant, reason:"revoked", last:false});
+  await settle();
+  await pass(LIMIT, () => !page.attached);
+  assert.equal(page.attached, false);
+  assert.equal(f.clock.now - from, FREE);
+});
 
 // A capture with `reload` whose command `method` is not answered, stopped there by the end of its grant.
 async function stuck(method) {
@@ -202,4 +298,27 @@ test("the late answer of a stopped capture leaves a next capture's held form alo
     assert.equal(page.sent, 0, `${moment}: the form was sent again: ${page.log.slice(from)}`);
     assert.deepEqual([reply.error, reply.cause], ["ReloadRefused", "unconfirmed"], JSON.stringify(reply));
   }
+});
+
+// Chrome rejects the newer reload, though its form may be on its way, and the teardown first waits for a child frame.
+test("the late answer of a stopped capture leaves the form alone while a next capture ends", async () => {
+  const {f, other, page, pass, answer, end} = await stuck("Fetch.enable"), from = page.log.length;
+  end();
+  await settle();
+  page.fails = "Page.reload";
+  void f.command("page_capture_network", {grant:other, tab:7, ...CAPTURE, reload:true});
+  await pass(LIMIT, () => page.log.slice(from).includes("Page.getFrameTree"));
+  f.chrome.debugger.onEvent.fire({tabId:7}, "Target.attachedToTarget", {sessionId:"S1", targetInfo:{type:"iframe"}});
+  const {sendCommand} = f.chrome.debugger;
+  f.chrome.debugger.sendCommand = async (target, method, params) => {
+    const got = await sendCommand(target, method, params);
+    return target.sessionId ? new Promise(() => {}) : got;
+  };
+  await pass(LIMIT, () => page.log.slice(from).includes("S1 Network.disable"));
+  assert.ok(page.log.slice(from).includes("S1 Network.disable"), `no teardown: ${page.log.slice(from)}`);
+  assert.equal(page.form, true, "the form was already stopped");
+  answer();
+  await pass(20000);
+  assert.equal(page.sent, 0, `the form was sent again: ${page.log.slice(from)}`);
+  assert.equal(page.form, false);
 });
