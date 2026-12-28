@@ -103,7 +103,7 @@ private final class RequestServer: URLProtocol, @unchecked Sendable {
         session = NativeSession(port: 1, signer: .init(), challenge: "request", process: Process(),
                                 input: Pipe().fileHandleForWriting, configuration: config)
         #endif
-        store = ChatStore(api: .init(session: session))
+        store = ChatStore(api: .init(session: session, streamPauses: []))
         store.selection = key
         await store.load(key)
         XCTAssertEqual(status, .open)

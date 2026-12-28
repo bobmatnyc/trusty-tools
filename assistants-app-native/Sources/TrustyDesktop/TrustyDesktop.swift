@@ -36,8 +36,8 @@ struct DesktopView: View {
         }
         .task { await store.loadDirectory() }
         .task(id: store.busy) { await store.monitorRequests() }
-        .task(id: store.selection) {
-            if let key = store.selection { await store.load(key) }
+        .task(id: store.reading) { // #13125: also after a lost stream
+            if let key = store.selection { await store.follow(key) }
         }
         .overlay(alignment: .top) {
             if let problem = store.directoryError {
