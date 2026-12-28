@@ -243,6 +243,8 @@ impl CodeIndexer {
                 },
             ));
         }
+        // #14545: a park took the corpus while this caller held the handle.
+        self.refuse_if_corpus_unloaded()?;
         // #10193: start an evicted corpus's rehydrate now, so it overlaps the embed.
         let rehydrate_ran = self.begin_corpus_rehydrate().is_some();
         let intent = QueryClassifier::classify_with_domain(&query.text, &self.domain_terms);

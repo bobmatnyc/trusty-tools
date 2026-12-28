@@ -87,6 +87,7 @@ impl std::ops::Deref for TypeaheadReply {
 /// Test: `typeahead_over_the_socket_matches_the_http_body`,
 /// `an_unknown_index_reports_not_found_on_every_query_method`,
 /// `typeahead_unknown_index_returns_404`,
+/// `typeahead_on_an_unloaded_handle_never_answers_empty`,
 /// `typeahead_blended_keeps_the_hybrid_ranking_and_lexical_tags`.
 pub(crate) async fn typeahead_report(
     state: &Arc<SearchAppState>,
@@ -115,11 +116,11 @@ pub(crate) async fn typeahead_report(
     let index_id = IndexId::new(id.to_string());
     let handle = match state.registry.get(&index_id) {
         Some(h) => h,
+        // #14545: a parked index is a retryable 503, not an unknown one.
         None => {
-            return Err((
-                StatusCode::NOT_FOUND,
-                serde_json::json!({ "error": format!("unknown index: {id}") }),
-            ))
+            let (status, body) =
+                super::degraded::residency_miss_response(&state.cold_store, &index_id);
+            return Err((status, body.0));
         }
     };
 
@@ -150,6 +151,10 @@ pub(crate) async fn typeahead_report(
     let started = std::time::Instant::now();
     let found = indexer.search_once(&query, None).await.map_err(|e| {
         tracing::warn!(index_id = %id, err = %e, "typeahead search error");
+        // #14545: an unloaded or unreadable corpus is a retryable 503.
+        if let Some((status, body)) = super::degraded::corpus_read_failure_from(&e) {
+            return (status, body.0);
+        }
         (
             StatusCode::INTERNAL_SERVER_ERROR,
             serde_json::json!({ "error": "internal search error" }),

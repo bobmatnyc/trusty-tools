@@ -519,9 +519,11 @@ impl CodeIndexer {
     /// Why: [`Self::ensure_corpus_rehydrated`] always waits a bounded budget; the
     /// all-index fan-out kicks every evicted index at request start, and warm-all
     /// waits on the returned notification itself (#9027).
-    /// What: `None` when nothing is evicted (or no corpus is wired, in which case
-    /// both flags are cleared as before). Otherwise the notification of the one
-    /// in-flight rehydrate — joined when one is running, spawned when not.
+    /// What: `None` when nothing is evicted, or no corpus is wired. Without a
+    /// corpus both flags are cleared, except while it is detached (#14545):
+    /// then they stay set and a reader refuses through
+    /// [`Self::refuse_if_corpus_unloaded`]. Otherwise the notification of the
+    /// one in-flight rehydrate — joined when one is running, spawned when not.
     /// Test: `detached_rehydrate_survives_caller_cancellation`,
     /// `warm_all_rehydrates_an_evicted_index_and_reports_it_warm`.
     pub(crate) fn begin_corpus_rehydrate(&self) -> Option<Arc<Notify>> {
@@ -529,11 +531,14 @@ impl CodeIndexer {
             return None;
         }
         let Some(corpus) = self.corpus.clone() else {
-            // Defensive: eviction requires a wired corpus, so this shouldn't
-            // happen in practice, but a missing corpus has nothing to
-            // rehydrate from — just clear both flags rather than spin.
-            self.chunks_evicted.store(false, Ordering::Relaxed);
-            self.bm25_entities_evicted.store(false, Ordering::Relaxed);
+            // #14545: a park or a swap took the corpus out. The maps are still
+            // evicted; cleared flags would present them as an empty index.
+            if !self.corpus_is_detached() {
+                // No corpus was ever wired, or it is quarantined: there is
+                // nothing to rehydrate from, so clear both flags.
+                self.chunks_evicted.store(false, Ordering::Relaxed);
+                self.bm25_entities_evicted.store(false, Ordering::Relaxed);
+            }
             return None;
         };
 

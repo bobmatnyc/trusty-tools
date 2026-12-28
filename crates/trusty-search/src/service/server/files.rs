@@ -563,6 +563,36 @@ pub(crate) async fn grep_report(
     })
 }
 
+/// [`GrepResponse`](crate::service::grep::GrepResponse) plus how many requested
+/// indexes were not read (#14545).
+///
+/// Why: a parked index has no matches to show, which reads as "the pattern is
+/// nowhere". The count is not a field of the public struct, which callers can
+/// build.
+/// What: `cold_indexes_skipped` is in the reply only when it is above zero. A
+/// search on such an index loads it.
+/// Test: `a_global_grep_reports_a_parked_index`.
+#[derive(Debug, serde::Serialize)]
+pub(crate) struct GlobalGrepReply {
+    #[serde(flatten)]
+    response: crate::service::grep::GrepResponse,
+    #[serde(skip_serializing_if = "is_zero")]
+    cold_indexes_skipped: usize,
+}
+
+impl std::ops::Deref for GlobalGrepReply {
+    type Target = crate::service::grep::GrepResponse;
+
+    fn deref(&self) -> &Self::Target {
+        &self.response
+    }
+}
+
+/// `true` for `0`, so [`GlobalGrepReply`] leaves the count out.
+fn is_zero(n: &usize) -> bool {
+    *n == 0
+}
+
 /// The body `POST /grep` serves, without the transport (#6285 slice 3).
 ///
 /// Why: `search.grep.all` answers the same question over the socket. The
@@ -570,11 +600,14 @@ pub(crate) async fn grep_report(
 /// than 404-ing, one unreadable corpus refuses the whole sweep — are exactly the
 /// kind a second implementation would get subtly wrong.
 /// What: the former `global_grep_handler`'s whole body.
-/// Test: `global_grep_over_the_socket_matches_the_http_body`.
+/// #14545: an index that is parked, or parks during the sweep, is not read; it
+/// counts in `cold_indexes_skipped`.
+/// Test: `global_grep_over_the_socket_matches_the_http_body`,
+/// `a_global_grep_reports_a_parked_index`.
 pub(crate) async fn global_grep_report(
     state: &Arc<SearchAppState>,
     req: crate::service::grep::GrepRequest,
-) -> Result<crate::service::grep::GrepResponse, (StatusCode, serde_json::Value)> {
+) -> Result<GlobalGrepReply, (StatusCode, serde_json::Value)> {
     // Issue #882: same guard as grep_report — an empty pattern matches every line.
     if req.pattern.trim().is_empty() {
         return Err((
@@ -589,21 +622,16 @@ pub(crate) async fn global_grep_report(
         )
     })?;
 
-    let ids: Vec<IndexId> = match req.index_id.as_deref() {
-        Some(only) => state
-            .registry
-            .list()
-            .into_iter()
-            .filter(|id| id.0 == only)
-            .collect(),
-        None => state.registry.list(),
-    };
+    // #14545: parked indexes are not read here, so the answer counts them.
+    let only = req.index_id.as_deref();
+    let mut unread =
+        super::fanout_deadline::UnreadIndexes::list(state, |id| only.is_none_or(|only| id == only));
 
     let started = std::time::Instant::now();
     let mut matches = Vec::new();
     // #7674: the fan-out's glob diagnostic sums every index it swept.
     let mut counts = crate::service::grep::GrepScanCounts::default();
-    for id in ids {
+    for id in std::mem::take(&mut unread.listed) {
         if matches.len() >= req.max_results {
             break;
         }
@@ -626,6 +654,8 @@ pub(crate) async fn global_grep_report(
                         (status, body.0)
                     })?,
             );
+        } else {
+            unread.gone(state, id);
         }
     }
     let truncated = matches.len() >= req.max_results;
@@ -637,13 +667,16 @@ pub(crate) async fn global_grep_report(
         "grep_global"
     );
     let total = matches.len();
-    Ok(crate::service::grep::GrepResponse {
-        matches,
-        total,
-        truncated,
-        // #7674: same diagnostic on the fan-out — a glob that selected no file
-        // in ANY index reads identically to a pattern that is simply absent.
-        meta: compiled.glob_meta(counts),
+    Ok(GlobalGrepReply {
+        response: crate::service::grep::GrepResponse {
+            matches,
+            total,
+            truncated,
+            // #7674: same diagnostic on the fan-out — a glob that selected no file
+            // in ANY index reads identically to a pattern that is simply absent.
+            meta: compiled.glob_meta(counts),
+        },
+        cold_indexes_skipped: unread.skipped(),
     })
 }
 
@@ -695,11 +728,10 @@ pub(crate) async fn call_chain_report(
     })?;
 
     let index_id = IndexId::new(id);
+    // #14545: a parked index is a retryable 503, not an unknown one.
     let handle = state.registry.get(&index_id).ok_or_else(|| {
-        (
-            StatusCode::NOT_FOUND,
-            serde_json::json!({ "error": format!("unknown index: {}", index_id.0) }),
-        )
+        let (status, body) = super::degraded::residency_miss_response(&state.cold_store, &index_id);
+        (status, body.0)
     })?;
 
     // Issue #313: skip_kg indexes have no symbol graph — return a structured
