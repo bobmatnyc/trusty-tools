@@ -115,8 +115,8 @@ fn is_rule(row: &str) -> bool {
 ///
 /// What: drops CSI (`ESC [` ... final byte `@`-`~`), OSC (`ESC ]` ... BEL or
 /// `ESC \`), any other two-character `ESC x` escape, and every remaining
-/// control character, C1 included.
-fn strip_controls(row: &str) -> String {
+/// control character, C1 included. #14600: the screen rules use it too.
+pub(crate) fn strip_controls(row: &str) -> String {
     let mut out = String::with_capacity(row.len());
     let mut chars = row.chars().peekable();
     while let Some(c) = chars.next() {

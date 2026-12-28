@@ -9,6 +9,8 @@
 //! inference-adapter-backed classifier out of `monitor` into its own module;
 //! [`OpenRouterClassifier`] is re-exported here so that move is invisible to
 //! callers importing from `crate::activity`.
+//! #14600: `rules`, `prompt` and `screen` hold the supervisor sweep's fixed
+//! rules, which call no model and share nothing with `monitor`.
 //! Test: each sub-module carries its own unit tests; the integration path is
 //! exercised by the monitor tests against a `MockClassifier`.
 //!
@@ -17,7 +19,13 @@
 pub mod cache;
 pub mod classifier;
 pub mod monitor;
+// #14600: the supervisor sweep's fixed rules; no model.
+mod prompt;
+pub mod rules;
+mod screen;
 
 pub use cache::{ActivityCache, ActivityState, ActivityVerdict, CheckMetrics, CostTally};
 pub use classifier::OpenRouterClassifier;
 pub use monitor::{ActivityCheckResult, ActivityError, ActivityMonitor, LlmClassifier};
+pub use prompt::QUESTION_MAX_CHARS;
+pub use rules::{ScreenVerdict, classify_screen};

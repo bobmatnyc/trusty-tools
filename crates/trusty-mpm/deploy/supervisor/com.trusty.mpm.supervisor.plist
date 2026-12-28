@@ -55,10 +55,6 @@
              ~/.trusty-mpm/supervisor-metrics.json, which the daemon reads. -->
         <key>RUST_LOG</key>
         <string>info</string>
-        <!-- Optional: enable idle-session activity classification.
-        <key>OPENROUTER_API_KEY</key>
-        <string>sk-or-...</string>
-        -->
     </dict>
 
     <!-- Restart on exit and start at login → survives reboots and crashes. -->

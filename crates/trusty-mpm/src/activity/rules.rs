@@ -1,0 +1,270 @@
+//! Fixed rules that read a session's state from its screen (#14600).
+//!
+//! Why: the supervisor sweeps every session each 30 s. A working session
+//! changes its screen every sweep, so the hash cache in [`super::monitor`]
+//! never helped there and each sweep paid for a model call. The owner ruled
+//! that fleet polling runs without a model.
+//! What: [`classify_screen`] tries one small check per state, in a fixed
+//! order, and says `Unknown` when none matches. Pure text checks: no I/O, no
+//! model, no state. The daemon's on-request check does not use this module.
+//! Test: `rules_tests.rs`.
+
+use super::cache::ActivityState;
+use super::prompt::{clean_question, may_ask, open_menu, open_yes_no};
+use super::screen::{Frame, Program, filled, lines_of, opens_block};
+
+/// What the rules read on one screen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScreenVerdict {
+    /// The state; `Unknown` when no rule matched.
+    pub state: ActivityState,
+    /// The cleaned question of a blocked screen, when one could be read.
+    pub question: Option<String>,
+}
+
+impl From<ActivityState> for ScreenVerdict {
+    fn from(state: ActivityState) -> Self {
+        Self {
+            state,
+            question: None,
+        }
+    }
+}
+
+impl ScreenVerdict {
+    fn blocked(question: Option<String>) -> Self {
+        Self {
+            state: ActivityState::BlockedOnPermission,
+            question,
+        }
+    }
+}
+
+/// Read a session's state from its captured pane.
+///
+/// Why: see the module doc.
+/// What: `None` for a blank capture, which shows nothing and must not count as
+/// a screen without a prompt. Otherwise the first match of: an open prompt
+/// where one can be live (under the input box, or anywhere without a box),
+/// then, with an input box open, working, errored, done, idle. A row under the
+/// box that may ask something, or a screen without a box, is `Unknown`.
+/// Test: `rules_tests.rs`.
+pub fn classify_screen(capture: &str) -> Option<ScreenVerdict> {
+    let lines = lines_of(capture);
+    filled(&lines).next()?;
+    let frame = Frame::of(&lines);
+    let live = frame.as_ref().map_or(lines.as_slice(), |f| f.below);
+    if let Some(menu) = open_menu(live) {
+        // The usage-limit notice opens a menu; no permission is asked for.
+        if menu.is_limit_menu() {
+            return Some(ActivityState::Errored.into());
+        }
+        return Some(ScreenVerdict::blocked(menu.question()));
+    }
+    if let Some(row) = open_yes_no(live) {
+        return Some(ScreenVerdict::blocked(clean_question(row)));
+    }
+    let Some(frame) = frame else {
+        return Some(ActivityState::Unknown.into());
+    };
+    if may_ask(frame.below) {
+        return Some(ActivityState::Unknown.into());
+    }
+    Some(match frame.program {
+        Program::Claude => claude_state(&frame).into(),
+        Program::Tcode => tcode_verdict(&frame),
+    })
+}
+
+/// The state of a Claude Code screen whose input box is open.
+fn claude_state(frame: &Frame<'_>) -> ActivityState {
+    if is_working(frame) || has_running_agent(frame.below) {
+        ActivityState::Working
+    } else if ends_in_error(frame.above) {
+        ActivityState::Errored
+    } else if ends_in_reply(frame.above) {
+        ActivityState::Done
+    } else {
+        // An open box and no reply on the screen: nothing was asked yet.
+        ActivityState::Idle
+    }
+}
+
+// ── Working ──────────────────────────────────────────────────────────────────
+
+/// The text of a turn's status row: a spinner glyph in column 0, then a space.
+/// Transcript text is indented, so a quoted status row does not match.
+fn status_text(row: &str) -> Option<&str> {
+    row.strip_prefix(['✻', '✽', '✶', '✳', '✢', '✺', '·', '*'])?
+        .strip_prefix(' ')
+}
+
+/// The status row of the last turn: the lowest one, with no later block.
+fn last_status(above: &[String]) -> Option<&str> {
+    filled(above)
+        .rev()
+        .take_while(|r| !opens_block(r))
+        .find_map(status_text)
+}
+
+/// Whether a status row reports a finished turn: `Cooked for 41s · done …`.
+fn is_finished(status: &str) -> bool {
+    let mut words = status.split_whitespace();
+    let verb = words.next();
+    verb != Some("Waiting")
+        && words.next() == Some("for")
+        && words
+            .next()
+            .is_some_and(|w| w.starts_with(|c: char| c.is_ascii_digit()))
+}
+
+/// A turn is running.
+///
+/// Screen element: `esc to interrupt` in the footer under the box; or the
+/// status row above it with its `…` (`Deliberating… (11s · …)`), or
+/// `Waiting for 2 background agents to finish`.
+fn is_working(frame: &Frame<'_>) -> bool {
+    filled(frame.below).any(|r| r.contains("esc to interrupt"))
+        || last_status(frame.above).is_some_and(|s| {
+            !is_finished(s)
+                && (s.contains('…')
+                    || (s.starts_with("Waiting for ") && s.contains(" background agent")))
+        })
+}
+
+/// A background agent is running.
+///
+/// Screen element: a `◯` row of the agent list under the box, with its token
+/// counter (`◯ engineer  Reading…  2m 47s · ↓ 215.2k tokens`).
+fn has_running_agent(below: &[String]) -> bool {
+    filled(below)
+        .any(|r| r.trim_start().starts_with('◯') && r.contains(" · ↓ ") && r.contains("tokens"))
+}
+
+// ── Errored ──────────────────────────────────────────────────────────────────
+
+/// How Claude Code starts a notice that ended the turn.
+const ERROR_NOTICES: [&str; 7] = [
+    "API Error: ",
+    "API Error (",
+    "Credit balance is too low",
+    "Invalid API key",
+    "Please run /login",
+    "OAuth token has expired",
+    "Prompt is too long",
+];
+
+/// Most rows a notice takes; a longer block is a reply that quotes one.
+const NOTICE_ROWS: usize = 4;
+
+/// Whether `text` starts as an error or usage-limit notice does.
+fn is_notice(text: &str) -> bool {
+    ERROR_NOTICES.iter().any(|n| text.starts_with(n)) || is_limit_notice(text)
+}
+
+/// `You've hit your limit · resets 2pm`, `Claude usage limit reached. Your
+/// limit will reset at 5pm.`
+fn is_limit_notice(text: &str) -> bool {
+    let text = text.replace('’', "'").to_ascii_lowercase();
+    let hit = text.starts_with("you've hit your") && text.contains("limit");
+    let reached = ["claude usage", "claude ai usage", "usage", "5-hour"]
+        .iter()
+        .any(|p| text.starts_with(&format!("{p} limit reached")));
+    (hit || reached) && text.contains("reset")
+}
+
+/// The last turn ended in an error or at the usage limit.
+///
+/// Screen element: the last transcript block is the notice itself (`⏺ API
+/// Error: …`), or the notice is that block's last `⎿` row. The only `⎿` row of
+/// a tool call or a `!` command is its output, so a notice there is quoted.
+fn ends_in_error(above: &[String]) -> bool {
+    let rows: Vec<&str> = filled(above).filter(|r| status_text(r).is_none()).collect();
+    let Some(head) = rows.iter().rposition(|r| opens_block(r)) else {
+        return false;
+    };
+    let block = &rows[head..];
+    if let Some(text) = block[0].strip_prefix(['⏺', '●'])
+        && is_notice(text.trim_start())
+    {
+        return block.len() <= NOTICE_ROWS;
+    }
+    let results: Vec<usize> = (1..block.len())
+        .filter(|i| block[*i].trim_start().starts_with('⎿'))
+        .collect();
+    let Some(last) = results.last() else {
+        return false;
+    };
+    let text = block[*last].trim_start().trim_start_matches('⎿');
+    let own_output = results.len() == 1 && is_command(block[0]);
+    !own_output && block.len() - last <= NOTICE_ROWS && is_notice(text.trim_start())
+}
+
+/// Whether a block is a tool call (`⏺ Bash(…)`) or a `!` command.
+fn is_command(head: &str) -> bool {
+    if head.starts_with('!') {
+        return true;
+    }
+    head.strip_prefix(['⏺', '●'])
+        .and_then(|t| t.trim_start().split_once('('))
+        .is_some_and(|(name, args)| !name.contains(' ') || args.starts_with("MCP)"))
+}
+
+// ── Done ─────────────────────────────────────────────────────────────────────
+
+/// The last turn ended with a reply.
+///
+/// Screen element: the finished status row (`✻ Cooked for 41s · done …`), or a
+/// `⏺` block that is the last one on the screen.
+fn ends_in_reply(above: &[String]) -> bool {
+    last_status(above).is_some_and(is_finished)
+        || filled(above)
+            .rfind(|r| opens_block(r))
+            .is_some_and(|r| r.starts_with(['⏺', '●']))
+}
+
+// ── tcode ────────────────────────────────────────────────────────────────────
+
+/// The state of a `tcode` TUI screen.
+///
+/// Screen element, from `trusty-code-tui`: an open permission panel
+/// ([`tcode_permission`]); `[thinking...]` or `[cancelling...]` at the right of
+/// the input row, or its `Ctrl-C to cancel` hint; else the box is open and
+/// nothing runs.
+fn tcode_verdict(frame: &Frame<'_>) -> ScreenVerdict {
+    if let Some(header) = tcode_permission(frame.above) {
+        return ScreenVerdict::blocked(clean_question(header));
+    }
+    let busy = frame.input.iter().any(|r| {
+        r.ends_with("[thinking...]")
+            || r.ends_with("[cancelling...]")
+            || r.contains("> Ctrl-C to cancel")
+    });
+    if busy {
+        ActivityState::Working.into()
+    } else {
+        ActivityState::Idle.into()
+    }
+}
+
+/// The text of an open `tcode` permission panel: `<agent> wants to run <tool>`.
+///
+/// Screen element: the `⏸ permission` row, the `[y] allow once` key row at
+/// most three rows under it, and then only the live turn row (`» …`), which
+/// `tcode` draws between the panel and the box.
+fn tcode_permission(above: &[String]) -> Option<&str> {
+    let rows: Vec<&str> = filled(above).collect();
+    let keys = rows
+        .iter()
+        .rposition(|r| r.trim_start().starts_with("[y] allow once"))?;
+    if rows.get(keys + 1).is_some_and(|r| !r.starts_with("» ")) {
+        return None;
+    }
+    rows[keys.saturating_sub(3)..keys]
+        .iter()
+        .find_map(|r| r.strip_prefix("⏸ permission "))
+}
+
+#[cfg(test)]
+#[path = "rules_tests.rs"]
+mod tests;

@@ -33,35 +33,12 @@ pub const ENV_AUTO_RESUME: &str = "TRUSTY_MPM_AUTO_RESUME";
 /// Test: `interval_env_parsing`.
 pub const ENV_INTERVAL_SECS: &str = "TRUSTY_MPM_SUPERVISOR_INTERVAL";
 
-/// Environment variable that selects the LLM model for idle classification.
-///
-/// Why: idle-session activity classification calls an LLM through OpenRouter;
-/// the model is operator-tunable (cost vs. accuracy) and must be read from one
-/// named constant so the env contract is auditable alongside the other `ENV_*`
-/// knobs rather than buried as a string literal at the read site.
-/// What: the variable an operator sets to override the classification model;
-/// when absent the supervisor falls back to [`DEFAULT_LLM_MODEL`].
-/// Test: `default_llm_model_is_documented` asserts the constant + default pair.
-/// #4427: aliased to the classifier's own key so the supervisor and the daemon
-/// can never disagree about which variable configures the model.
-pub const ENV_LLM_MODEL: &str = crate::activity::classifier::CLASSIFIER_MODEL_ENV;
-
-/// Default LLM model used for idle classification when [`ENV_LLM_MODEL`] is unset.
-///
-/// Why: a cheap, capable default keeps token spend low for the common case while
-/// still letting operators opt into a stronger model via [`ENV_LLM_MODEL`].
-/// What: the fallback model id passed to the classifier when the env var is absent.
-/// Test: `default_llm_model_is_documented`.
-/// #4427: aliased to the classifier's own default so the supervisor cannot label
-/// its metrics with a model the classifier never requests.
-pub const DEFAULT_LLM_MODEL: &str = crate::activity::classifier::DEFAULT_CLASSIFIER_MODEL;
-
 /// Environment variable that toggles idle-session activity classification.
 ///
-/// Why: classification calls the activity monitor (which may call an LLM). On a
-/// host with no `OPENROUTER_API_KEY`, or when an operator wants zero token spend,
-/// this lets them turn classification off while keeping auto-resume + metrics.
-/// What: set to `0` / `false` to disable; defaults to enabled.
+/// Why: an operator can turn screen reading off and keep the metrics.
+/// What: set to `0` / `false` to disable; defaults to enabled. Off, the sweep
+/// captures no screen and leaves every `blocked_prompt` as it is. #14600: on
+/// costs nothing now, since the rules call no model.
 /// Test: `classify_idle_env_parsing`.
 pub const ENV_CLASSIFY_IDLE: &str = "TRUSTY_MPM_SUPERVISOR_CLASSIFY";
 
@@ -95,8 +72,7 @@ pub const DEFAULT_PR_CLEANUP_SECS: u64 = 300;
 
 /// Upper bound on one whole sweep before the loop abandons it (#8335).
 ///
-/// Why: a sweep awaiting a future that never wakes (an LLM reply that never
-/// comes, a lock nobody releases), or blocked in a `gh`, `git` or tmux call,
+/// Why: a sweep awaiting a future that never wakes (a lock nobody releases), or blocked in a `gh`, `git` or tmux call,
 /// stopped the loop for hours with no log line. Ten minutes is far past any
 /// healthy sweep and past the default 300 s staleness window, so the heartbeat
 /// watchdog reports the wedge first.
@@ -107,8 +83,8 @@ pub const DEFAULT_TICK_TIMEOUT_SECS: u64 = 600;
 /// Upper bound on one per-session step of a fleet sweep (#8335).
 ///
 /// Why: one session's hung resume or classification must not use up the whole
-/// sweep's bound and starve every session after it. Two minutes covers a slow
-/// LLM reply and a pane rebuild.
+/// sweep's bound and starve every session after it. Two minutes covers
+/// a pane rebuild.
 /// What: the `step_timeout` default in [`SupervisorConfig::default`].
 /// Test: `config_defaults`.
 pub const DEFAULT_STEP_TIMEOUT_SECS: u64 = 120;

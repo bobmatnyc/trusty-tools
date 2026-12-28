@@ -5,7 +5,7 @@
 //! pending decisions, and publishes fleet metrics — all while making NO autonomy
 //! decisions. #10356 (owner ruling D74): it no longer auto-resumes `stopped`
 //! sessions. This process installs no runtime relauncher, so the daemon does. This handler is the operator entry
-//! point (`tm supervisor`) that wires the real session manager + activity monitor
+//! point (`tm supervisor`) that wires the real session manager
 //! and runs the loop until the process is signalled to stop.
 //! What: builds a [`SessionManager`] over the real tmux driver (falling back to a
 //! no-op driver when tmux is absent), resolves the [`SupervisorConfig`] from env
@@ -17,13 +17,9 @@
 
 use std::sync::Arc;
 
-// #4427: `OpenRouterClassifier` moved to `activity::classifier`; both are
-// re-exported from `activity` so this is the one stable import path.
-use trusty_mpm::activity::{ActivityMonitor, OpenRouterClassifier};
 use trusty_mpm::core::paths::FrameworkPaths;
 use trusty_mpm::session_manager::real_tmux::NoopTmuxDriver;
 use trusty_mpm::session_manager::{ManagedTmuxDriver, RealTmuxDriver, SessionManager};
-use trusty_mpm::supervisor::config::{DEFAULT_LLM_MODEL, ENV_LLM_MODEL};
 use trusty_mpm::supervisor::{Supervisor, SupervisorConfig};
 
 /// Validate the optional `--interval` CLI override and apply it to a config.
@@ -58,9 +54,8 @@ pub(crate) fn apply_interval_override(
 /// Why: separating config resolution + wiring from the loop itself keeps the
 /// handler readable and lets the CLI flags cleanly override the env defaults.
 /// What: loads the managed-session store under `~/.trusty-mpm/session-manager`,
-/// builds the activity monitor unless `--no-classify` (or the env toggle) disables
-/// it, and runs [`Supervisor::run`], which publishes each sweep's snapshot to
-/// `~/.trusty-mpm/supervisor-metrics.json`. CLI flags take precedence over
+/// turns screen reading off for `--no-classify` (or the env toggle), and runs
+/// [`Supervisor::run`], which publishes each sweep's snapshot to `~/.trusty-mpm/supervisor-metrics.json`. CLI flags take precedence over
 /// `TRUSTY_MPM_SUPERVISOR_*`. #10356: `--auto-resume` and
 /// `TRUSTY_MPM_AUTO_RESUME` are ignored here and logged as such.
 /// Test: `cli_parses_supervisor`; loop behavior in `supervisor::tests`.
@@ -109,20 +104,12 @@ pub(crate) async fn run_supervisor(
         mgr.install_claude_registry_roots(trusty_mpm::session_manager::host_claude_config_roots());
     }
 
-    // Build the activity monitor unless classification is disabled.
-    let monitor = if cfg.classify_idle {
-        let model = std::env::var(ENV_LLM_MODEL).unwrap_or_else(|_| DEFAULT_LLM_MODEL.to_owned());
-        Some(ActivityMonitor::new(OpenRouterClassifier::new(), model))
-    } else {
-        None
-    };
-
     // #6288: no listener to bind. The loop publishes its snapshot to a file the
     // daemon reads, so there is no port to collide on and no server task to race
     // the loop against.
     let interval_secs = cfg.interval.as_secs();
     let classify_idle = cfg.classify_idle;
-    let supervisor = Supervisor::new(mgr, cfg, monitor);
+    let supervisor = Supervisor::new(mgr, cfg);
     tracing::info!(
         metrics_path = %supervisor.metrics_path().display(),
         interval_secs,

@@ -698,8 +698,8 @@ pub struct SessionRecord {
     #[serde(default)]
     pub kind: SessionKind,
 
-    // #8393: the classifier's blocked-prompt observation, its own block.
-    /// The free-text prompt the idle classifier saw this `Active` session
+    // #8393: the supervisor's blocked-prompt observation, its own block.
+    /// The free-text prompt the supervisor saw this `Active` session
     /// blocked on (#8393). Observation only: unlike `pending_decision` it is
     /// no gate, and only the metrics read it.
     ///

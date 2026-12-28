@@ -8,28 +8,34 @@
 //! asked for — a session an operator stopped or killed is left down (#6194).
 //! #10356 (owner ruling D74): the DAEMON runs it
 //! (`crate::daemon::auto_resume_loop`), because only the daemon installs the
-//! runtime relauncher. [`run_tick`] is the `tm supervisor` sweep: it classifies
-//! idle `active` sessions through the activity monitor when a classifier is
-//! supplied, mirroring a confident `blocked_on_permission` verdict into the
-//! record's `blocked_prompt` (#8393). It no longer resumes anything. Neither
+//! runtime relauncher. [`run_tick`] is the `tm supervisor` sweep: it reads
+//! each `active` session's screen with fixed rules
+//! ([`crate::activity::rules`]) and mirrors the verdict into the record's
+//! `blocked_prompt` (#8393). #14600: it calls no model and takes none. It no
+//! longer resumes anything. Neither
 //! sweep answers or clears a `pending_decision`.
 //! Test: `tick_auto_resumes_stopped`, `tick_skips_resume_when_disabled`,
 //! `tick_fleet_of_n_resumed`, `tick_classifies_active`,
 //! `tick_never_answers_pending_decision`,
 //! `tick_never_resumes_a_deliberately_stopped_session`,
 //! `tick_still_resumes_a_session_whose_runtime_exited`,
-//! `a_blocked_verdict_raises_a_pending_decision` in `super::tests`.
+//! `a_blocked_verdict_raises_a_pending_decision` in `super::tests`, and
+//! `rule_sweep_tests.rs`.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use tracing::{debug, error, info, warn};
 
-use crate::activity::cache::{ActivityState, ActivityVerdict};
-use crate::activity::monitor::{ActivityMonitor, LlmClassifier};
+use crate::activity::{ActivityState, classify_screen};
 use crate::session_manager::manager::ManagedError;
 use crate::session_manager::{ManagedSessionState, SessionManager, SessionRecord};
 
+use super::blocked_flag::{self, FlagChange, UnknownStreaks};
 use super::config::SupervisorConfig;
+
+/// Screen rows one capture reads.
+const SCREEN_LINES: usize = 60;
 
 /// What a single fleet sweep observed and changed.
 ///
@@ -37,7 +43,8 @@ use super::config::SupervisorConfig;
 /// assert on them directly; returning a struct (rather than mutating shared
 /// state) keeps [`run_tick`] easy to reason about and verify.
 /// What: counts of sessions seen, resumed, resume-failures, and classified, plus
-/// the ids that were resumed (for logging / assertions).
+/// the ids that were resumed (for logging / assertions). #14600: and what the
+/// rules settled and changed.
 /// Test: returned and asserted by every `tick_*` test.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct TickReport {
@@ -47,8 +54,22 @@ pub struct TickReport {
     pub resumed: Vec<String>,
     /// Number of resume attempts that failed this sweep.
     pub resume_failures: usize,
-    /// Number of idle `active` sessions classified this sweep.
+    /// Number of `active` sessions whose screen was read and handled this
+    /// sweep: `settled` plus `unclear`.
     pub classified: usize,
+    /// #14600: `active` sessions the sweep looked at, those whose capture or
+    /// record write failed included.
+    pub checked: usize,
+    /// #14600: sessions a rule settled.
+    pub settled: usize,
+    /// #14600: sessions no rule matched (`Unknown`).
+    pub unclear: usize,
+    /// #14600: `blocked_prompt` flags set, or replaced by a new question.
+    pub flags_set: usize,
+    /// #14600: flags cleared because the prompt left the screen.
+    pub flags_cleared: usize,
+    /// #14600: flags cleared after ten unclear screens in a row.
+    pub flags_expired: usize,
 }
 
 /// Run one auto-resume sweep against the session manager.
@@ -147,22 +168,23 @@ async fn resume_one(
 /// Run a single `tm supervisor` sweep against the session manager.
 ///
 /// Why: this is the supervisor's heartbeat. Factoring it out of the timer loop
-/// makes classification unit-testable with a fake tmux driver and a mock
-/// classifier, with zero real time elapsed.
-/// What: lists all sessions via `mgr.list()`; for each `Active` session,
-/// classifies its pane through `monitor` when `cfg.classify_idle` is true and a
-/// `monitor` is supplied. #10356 (owner ruling D74): it no longer resumes a
-/// `Stopped` session — [`resume_sweep`] in the daemon does. Never answers or
-/// clears a `pending_decision`; it mirrors the classifier's verdict into
-/// `blocked_prompt` (#8393, [`record_blocked_prompt`]), which the metrics
-/// surface. Returns a [`TickReport`]. #8335: each classification is bounded by
-/// `cfg.step_timeout` ([`step_bounded`]).
+/// makes it unit-testable with a fake tmux driver and zero real time elapsed.
+/// What: lists all sessions via `mgr.list()`; for each `Active` session, when
+/// `cfg.classify_idle` is true, reads its screen with fixed rules and mirrors
+/// the verdict into `blocked_prompt` ([`blocked_flag::apply`]), which the
+/// metrics surface. #14600: no model takes part, so none is a parameter;
+/// `streaks` carries the unknown counts from sweep to sweep. #10356 (owner
+/// ruling D74): it no longer resumes a `Stopped` session — [`resume_sweep`] in
+/// the daemon does. Never answers or clears a `pending_decision`. Logs one
+/// summary line and returns a [`TickReport`]. #8335: each session is bounded
+/// by `cfg.step_timeout` ([`step_bounded`]).
 /// Test: `tick_classifies_active`, `tick_never_answers_pending_decision`,
-/// `the_supervisor_tick_no_longer_resumes`.
-pub async fn run_tick<C: LlmClassifier>(
+/// `the_supervisor_tick_no_longer_resumes`, `each_sweep_logs_its_counts`, and
+/// `rule_sweep_tests.rs`.
+pub async fn run_tick(
     mgr: &Arc<SessionManager>,
     cfg: &SupervisorConfig,
-    monitor: Option<&ActivityMonitor<C>>,
+    streaks: &UnknownStreaks,
 ) -> TickReport {
     // #8233 review round 2 (finding 4): a spec abandoned by a launch nobody was
     // around to finish holds `GH_TOKEN` and `CLAUDE_CODE_OAUTH_TOKEN` in
@@ -175,26 +197,55 @@ pub async fn run_tick<C: LlmClassifier>(
         observed: records.len(),
         ..Default::default()
     };
+    let active: Vec<SessionRecord> = records
+        .into_iter()
+        .filter(|r| r.state == ManagedSessionState::Active)
+        .collect();
+    streaks.keep_only(&active.iter().map(|r| r.id).collect::<HashSet<_>>());
 
-    for record in records {
-        if record.state == ManagedSessionState::Active
-            && cfg.classify_idle
-            && let Some(monitor) = monitor
-        {
+    if cfg.classify_idle {
+        for record in &active {
+            report.checked += 1;
             // #8335: bounded per session, like `resume_auto` in `resume_one`.
-            let classify = classify_active(mgr, monitor, &record.id, &record.tmux_name);
-            if step_bounded(cfg, "classify", &record, classify).await == Some(true) {
-                report.classified += 1;
+            let classify = classify_active(mgr, streaks, &record.id, &record.tmux_name);
+            if let Some(Some((state, change))) =
+                step_bounded(cfg, "classify", record, classify).await
+            {
+                report.count(&state, change);
             }
         }
     }
 
-    debug!(
-        observed = report.observed,
-        classified = report.classified,
-        "supervisor: sweep complete"
+    // #14600: one line per sweep. The zero is a fact of the code, not a
+    // counter: `the_sweep_sources_name_no_model_path` holds it.
+    info!(
+        "supervisor: sweep complete: sessions checked: {}, settled by rule: {}, unclear: {}, \
+         flags set: {}, flags cleared: {}, flags expired: {}, model calls: 0",
+        report.checked,
+        report.settled,
+        report.unclear,
+        report.flags_set,
+        report.flags_cleared,
+        report.flags_expired,
     );
     report
+}
+
+impl TickReport {
+    /// Count one handled session (#14600).
+    fn count(&mut self, state: &ActivityState, change: FlagChange) {
+        self.classified += 1;
+        match state {
+            ActivityState::Unknown => self.unclear += 1,
+            _ => self.settled += 1,
+        }
+        match change {
+            FlagChange::Unchanged => {}
+            FlagChange::Set => self.flags_set += 1,
+            FlagChange::Cleared => self.flags_cleared += 1,
+            FlagChange::Expired => self.flags_expired += 1,
+        }
+    }
 }
 
 /// Await one per-session sweep step for at most `cfg.step_timeout` (#8335).
@@ -202,12 +253,11 @@ pub async fn run_tick<C: LlmClassifier>(
 /// Why: one session's hung step must not use up the whole sweep's bound and
 /// starve the sessions after it.
 /// What: `None` on expiry, after logging the session id, name and step at
-/// `error`. The bound fires at an await point — a slow LLM reply, a held store
-/// lock. A step blocked inside a tmux call is caught by the whole-sweep bound
+/// `error`. The bound fires at an await point — a held store lock, say. A step blocked inside a tmux call is caught by the whole-sweep bound
 /// instead ([`super::watchdog::DetachedSweep`]). A dropped `resume_auto`
 /// releases its in-flight marker (an RAII guard), so the next sweep may retry.
 /// Test: `a_hung_classify_step_is_abandoned_and_the_sweep_moves_on`.
-async fn step_bounded<F: std::future::Future>(
+pub(super) async fn step_bounded<F: std::future::Future>(
     cfg: &SupervisorConfig,
     step: &str,
     record: &SessionRecord,
@@ -286,110 +336,38 @@ pub(super) async fn settle_failed_resume(
     report.resume_failures += 1;
 }
 
-/// Classify one active session's pane through the activity monitor.
+/// Read one active session's screen and bring its flag in line with it.
 ///
-/// Why: keeping the capture+classify+log sequence in a helper keeps [`run_tick`]
-/// readable and lets the error paths (no pane, classifier failure) degrade
-/// quietly without aborting the whole sweep — an unattended supervisor must never
-/// die because one session's tmux pane was momentarily unreadable.
-/// What: captures the last 60 pane lines, runs `monitor.check`, logs the verdict
-/// at debug, hands it to [`record_blocked_prompt`], and returns `true` iff a
-/// classification was produced (cache hit or fresh LLM verdict) and any
-/// decision it owed was recorded. Capture / classify errors log a warning and
-/// return `false`.
-/// Test: `tick_classifies_active` (via `run_tick`),
+/// Why: the error paths must degrade without ending the sweep, and must never
+/// clear a flag as if the prompt were gone (#14600).
+/// What: captures the last [`SCREEN_LINES`] rows, runs [`classify_screen`] and
+/// hands the verdict to [`blocked_flag::apply`]. Returns the state and what
+/// happened to the flag. `None` — flag and unknown count untouched, or a failed
+/// write — when the capture fails, comes back blank, or the record cannot be
+/// written; each is logged.
+/// Test: `tick_classifies_active`,
+/// `row_a_failed_capture_changes_neither_flag_nor_count`,
+/// `a_blank_capture_changes_neither_flag_nor_count`,
 /// `a_failed_decision_write_is_not_counted_and_is_retried`.
-async fn classify_active<C: LlmClassifier>(
+async fn classify_active(
     mgr: &Arc<SessionManager>,
-    monitor: &ActivityMonitor<C>,
+    streaks: &UnknownStreaks,
     id: &crate::session_manager::ManagedSessionId,
     tmux_name: &str,
-) -> bool {
-    let pane = match mgr.capture_pane(id, 60).await {
+) -> Option<(ActivityState, FlagChange)> {
+    let screen = match mgr.capture_pane(id, SCREEN_LINES).await {
         Ok(text) => text,
         Err(e) => {
             warn!(id = %id, name = %tmux_name, "supervisor: pane capture failed: {e}");
-            return false;
+            return None;
         }
     };
-    match monitor.check(&id.to_string(), &pane).await {
-        Ok(result) => {
-            debug!(
-                id = %id,
-                name = %tmux_name,
-                state = ?result.verdict.state,
-                cache_hit = result.cache_hit,
-                "supervisor: classified idle session"
-            );
-            // #8393: a confident blocked verdict surfaces as the record's
-            // pending decision; an unpersisted one is not counted as handled.
-            record_blocked_prompt(mgr, id, tmux_name, &result.verdict).await
-        }
-        Err(e) => {
-            warn!(id = %id, name = %tmux_name, "supervisor: classification failed: {e}");
-            false
-        }
-    }
-}
-
-/// Lowest classifier confidence at which a `BlockedOnPermission` verdict is
-/// raised as a pending decision (#8393). A reply with no confidence parses as
-/// 0.5 and stays below it.
-const BLOCKED_CONFIDENCE_FLOOR: f32 = 0.7;
-
-/// Decision text used when a blocked verdict carries an empty summary.
-const BLOCKED_FALLBACK_QUESTION: &str = "session is blocked on a permission prompt (classifier)";
-
-/// Mirror the classifier's verdict into the session's `blocked_prompt` (#8393).
-///
-/// Why: `pending_decision` was set only by the `[Y/n]` / `(yes/no)` regex
-/// parser, so a free-text "which option?" prompt the LLM classifier caught
-/// never reached `supervisor-metrics.json` or `supervisor_status`. The verdict
-/// goes in its own `blocked_prompt` field, not `pending_decision`: that is the
-/// front gate's hold, and a classifier-written one made `resume`, the answer
-/// route and reconcile refuse the session.
-/// What: for a `BlockedOnPermission` verdict at or above
-/// [`BLOCKED_CONFIDENCE_FLOOR`], stores the verdict summary (or a fixed
-/// fallback) through [`SessionManager::sync_blocked_prompt`], replacing a
-/// different earlier text; a repeat of the same text writes nothing. Any other
-/// verdict, or a blocked one below the floor, clears the field, because the
-/// pane no longer shows the prompt that was raised. The setter takes one store
-/// guard and writes only an `Active` record. Nothing answers the field: it
-/// goes when the pane stops reading as blocked, and the metrics hide it once
-/// the session is not `Active`. Returns `false` when the write fails, after
-/// logging at `error`, so the sweep does not count the session as classified;
-/// the next sweep retries from the verdict cache. A clear on a cache hit is as
-/// safe as on a fresh verdict: an unchanged pane that last read as not blocked
-/// cannot own a blocked prompt.
-/// Test: `a_blocked_verdict_raises_a_pending_decision`,
-/// `a_fresh_verdict_clears_or_replaces_the_raised_prompt`,
-/// `a_low_confidence_or_unblocked_verdict_raises_nothing`,
-/// `a_failed_decision_write_is_not_counted_and_is_retried`,
-/// `a_raised_blocked_verdict_does_not_wedge_stop_and_resume`.
-async fn record_blocked_prompt(
-    mgr: &Arc<SessionManager>,
-    id: &crate::session_manager::ManagedSessionId,
-    tmux_name: &str,
-    verdict: &ActivityVerdict,
-) -> bool {
-    let blocked = verdict.state == ActivityState::BlockedOnPermission
-        && verdict.confidence >= BLOCKED_CONFIDENCE_FLOOR;
-    let summary = verdict.summary.trim();
-    let question = match (blocked, summary.is_empty()) {
-        (false, _) => None,
-        (true, true) => Some(BLOCKED_FALLBACK_QUESTION),
-        (true, false) => Some(summary),
+    // #14600: a blank capture shows nothing, so it proves nothing.
+    let Some(verdict) = classify_screen(&screen) else {
+        warn!(id = %id, name = %tmux_name, "supervisor: pane capture is blank; screen not read");
+        return None;
     };
-    match mgr.sync_blocked_prompt(id, question).await {
-        Ok(changed) => {
-            if changed && question.is_some() {
-                info!(id = %id, name = %tmux_name, "supervisor: surfaced blocked session prompt");
-            }
-            true
-        }
-        Err(e) => {
-            error!(id = %id, name = %tmux_name, "supervisor: blocked prompt not recorded: {e}");
-            false
-        }
-    }
+    debug!(id = %id, name = %tmux_name, state = ?verdict.state, "supervisor: read session screen");
+    let change = blocked_flag::apply(mgr, streaks, id, tmux_name, &verdict).await?;
+    Some((verdict.state, change))
 }

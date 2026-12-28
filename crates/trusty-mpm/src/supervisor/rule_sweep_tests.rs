@@ -3,9 +3,8 @@
 //!
 //! Every test drives `run_tick` through [`Sweep`], so the sweep's signature is
 //! named in one place.
+//! Screens: `REAL`/`BUILT` sources are named in `activity/rules_tests.rs`.
 //! Test: this file IS the test module.
-
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::*;
 use crate::supervisor::poller::TickReport;
@@ -41,50 +40,19 @@ fn unknown(n: usize) -> String {
     format!("not a known screen {n}\nplain output")
 }
 
-/// A model stand-in that counts its calls and reads the screens above.
-struct ScreenStub(Arc<AtomicUsize>);
-
-impl LlmClassifier for ScreenStub {
-    async fn classify(&self, text: &str) -> Result<(ActivityVerdict, u32, u32), ActivityError> {
-        self.0.fetch_add(1, Ordering::SeqCst);
-        let above = text.lines().take_while(|l| !l.contains("❯ 1."));
-        let (state, summary) = if text.contains("❯ 1.") {
-            let question = above.filter(|l| !l.trim().is_empty()).last();
-            (
-                ActivityState::BlockedOnPermission,
-                question.unwrap_or_default().to_owned(),
-            )
-        } else if text.contains("not a known screen") {
-            (ActivityState::Unknown, String::new())
-        } else {
-            (ActivityState::Working, String::new())
-        };
-        let verdict = ActivityVerdict {
-            state,
-            summary,
-            confidence: 0.9,
-        };
-        Ok((verdict, 10, 2))
-    }
-}
-
 /// One supervisor process: what it keeps between sweeps.
-struct Sweep {
-    monitor: ActivityMonitor<ScreenStub>,
-    calls: Arc<AtomicUsize>,
-}
+///
+/// In the commit before the rules this held a counting model stub, which every
+/// changed screen called. The sweep has no place for one now.
+struct Sweep(UnknownStreaks);
 
 impl Sweep {
     fn new() -> Self {
-        let calls = Arc::new(AtomicUsize::new(0));
-        Self {
-            monitor: ActivityMonitor::new(ScreenStub(calls.clone()), "stub"),
-            calls,
-        }
+        Self(UnknownStreaks::default())
     }
 
     async fn run(&self, mgr: &Arc<SessionManager>) -> TickReport {
-        run_tick(mgr, &classify_cfg(), Some(&self.monitor)).await
+        run_tick(mgr, &classify_cfg(), &self.0).await
     }
 }
 
@@ -145,13 +113,81 @@ impl Rig {
 
 // ── A1: no model call ────────────────────────────────────────────────────────
 
+/// A changed screen is what used to cost a model call; each one is settled by
+/// a rule here, and nothing model-like is passed in.
 #[tokio::test]
-async fn a_sweep_over_changing_screens_makes_no_model_call() {
+async fn a_sweep_over_changing_screens_is_settled_by_rules() {
     let rig = Rig::new().await;
     for i in 0..5 {
-        rig.see(&format!("line {i}\n{}", working())).await;
+        let report = rig.see(&format!("line {i}\n{}", working())).await;
+        assert_eq!((report.checked, report.settled, report.unclear), (1, 1, 0));
     }
-    assert_eq!(rig.sweep.calls.load(Ordering::SeqCst), 0);
+}
+
+/// Each sweep logs one line with its counts and `model calls: 0`.
+#[tokio::test]
+#[serial_test::serial]
+async fn each_sweep_logs_its_counts() {
+    use tracing::instrument::WithSubscriber;
+    let (buffer, subscriber) = capture_logs();
+    let rig = Rig::new().await;
+    async {
+        rig.see(&dialog(QUESTION)).await;
+        rig.see(&working()).await;
+        rig.see(&dialog(QUESTION)).await;
+        rig.see_unknown(10).await;
+        rig.tmux.fail_capture(true);
+        rig.sweep.run(&rig.mgr).await;
+    }
+    .with_subscriber(subscriber)
+    .await;
+    let lines = buffer.tail(256);
+    let sweeps: Vec<&str> = lines
+        .iter()
+        .filter_map(|l| l.split_once("sweep complete: "))
+        .map(|(_, counts)| counts.trim_end())
+        .collect();
+    let line = |settled, unclear, set, cleared, expired| {
+        format!(
+            "sessions checked: 1, settled by rule: {settled}, unclear: {unclear}, flags set: \
+             {set}, flags cleared: {cleared}, flags expired: {expired}, model calls: 0"
+        )
+    };
+    assert_eq!(sweeps.len(), 14, "{lines:#?}");
+    assert_eq!(sweeps[0], line(1, 0, 1, 0, 0));
+    assert_eq!(sweeps[1], line(1, 0, 0, 1, 0));
+    assert_eq!(sweeps[11], line(0, 1, 0, 0, 0), "ninth unclear screen");
+    assert_eq!(sweeps[12], line(0, 1, 0, 0, 1), "tenth");
+    assert_eq!(sweeps[13], line(0, 0, 0, 0, 0), "a failed capture");
+    let expired = lines.iter().filter(|l| l.contains("prompt expired"));
+    assert_eq!(expired.count(), 1, "{lines:#?}");
+}
+
+/// `TRUSTY_MPM_SUPERVISOR_CLASSIFY=false` keeps its meaning: no screen is
+/// read, so no flag moves.
+#[tokio::test]
+async fn classify_off_reads_no_screen_and_moves_no_flag() {
+    let rig = Rig::flagged().await;
+    rig.tmux.set_pane(&working());
+    let off = SupervisorConfig {
+        classify_idle: false,
+        ..classify_cfg()
+    };
+    let report = run_tick(&rig.mgr, &off, &rig.sweep.0).await;
+    assert_eq!((report.checked, report.classified), (0, 0));
+    assert_eq!(rig.flag().await.as_deref(), Some(QUESTION));
+}
+
+/// A blocked screen with no readable question stores the fixed text.
+#[tokio::test]
+async fn a_blocked_screen_without_a_question_stores_the_fallback() {
+    let rig = Rig::new().await;
+    rig.see(&format!("{RULE}\n ❯ 1. Yes\n   2. No\n\n Esc to cancel\n"))
+        .await;
+    assert_eq!(
+        rig.flag().await.as_deref(),
+        Some("session is blocked on a permission prompt (classifier)")
+    );
 }
 
 /// Why: with no model in the sweep, no stub can be handed to it, so the claim
@@ -162,6 +198,10 @@ fn the_sweep_sources_name_no_model_path() {
         ("mod.rs", include_str!("mod.rs")),
         ("poller.rs", include_str!("poller.rs")),
         ("config.rs", include_str!("config.rs")),
+        ("blocked_flag.rs", include_str!("blocked_flag.rs")),
+        ("activity/rules.rs", include_str!("../activity/rules.rs")),
+        ("activity/prompt.rs", include_str!("../activity/prompt.rs")),
+        ("activity/screen.rs", include_str!("../activity/screen.rs")),
         (
             "commands/supervisor.rs",
             include_str!("../bin/tm/commands/supervisor.rs"),

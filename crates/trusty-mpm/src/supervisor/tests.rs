@@ -4,7 +4,7 @@
 //! behavior (auto-resume gating, the N-session fleet sweep, metrics derivation,
 //! snapshot publication) must be proven offline — no real timers, tmux, or LLM. A
 //! separate test file also keeps the production modules under the 500 SLOC cap.
-//! What: a self-contained `FakeTmux` driver and a `StubClassifier`, plus tests
+//! What: a self-contained `FakeTmux` driver, plus tests
 //! for config env parsing, [`FleetMetrics`] derivation, per-tick sweeps, the
 //! N-session fleet auto-resume (the #1206 acceptance criterion), the
 //! never-answer-pending-decision invariant, and the #6288 publish/read contract.
@@ -17,21 +17,16 @@ use std::sync::{Arc, Mutex};
 use chrono::Utc;
 use tempfile::TempDir;
 
-use crate::activity::cache::{ActivityState, ActivityVerdict};
-use crate::activity::monitor::{ActivityError, ActivityMonitor, LlmClassifier};
 use crate::session_manager::{
     ManagedError, ManagedSessionId, ManagedSessionState, ManagedTmuxDriver, SessionManager,
     SessionRecord, StopCause,
 };
 
-use super::Supervisor;
-use super::config::{
-    DEFAULT_LLM_MODEL, ENV_AUTO_RESUME, ENV_CLASSIFY_IDLE, ENV_INTERVAL_SECS, ENV_LLM_MODEL,
-    SupervisorConfig,
-};
+use super::config::{ENV_AUTO_RESUME, ENV_CLASSIFY_IDLE, ENV_INTERVAL_SECS, SupervisorConfig};
 use super::metrics::FleetMetrics;
-use super::poller::{resume_sweep, run_tick};
+use super::poller::{resume_sweep, run_tick, step_bounded};
 use super::publish::{self, SupervisorMetricsStatus};
+use super::{Supervisor, UnknownStreaks};
 
 // ── Test doubles ─────────────────────────────────────────────────────────────
 
@@ -48,7 +43,7 @@ struct FakeTmux {
     create_calls: Mutex<u32>,
     kill_calls: Mutex<u32>,
     /// #8393: pane text `capture` returns instead of the default, so a test
-    /// can change the pane between sweeps and defeat the verdict cache.
+    /// can change the pane between sweeps.
     pane: Mutex<Option<String>>,
     /// #14600: while true, every capture fails.
     capture_fails: Mutex<bool>,
@@ -137,38 +132,6 @@ impl ManagedTmuxDriver for FakeTmux {
 
 // #9101: the shared self-describing fake pane and its one server.
 use crate::test_support::{FAKE_PANE_SERVER as FAKE_SERVER, self_describing_pane as fake_pane};
-
-/// A stub LLM classifier that never touches the network.
-///
-/// Why: idle-session classification must be testable without an API key; this
-/// returns a fixed verdict and counts calls so tests can assert classification ran.
-/// What: implements [`LlmClassifier::classify`] returning a constant `Working`
-/// verdict and bumping a call counter.
-/// Test: `tick_classifies_active`.
-struct StubClassifier;
-
-impl StubClassifier {
-    fn new() -> Self {
-        Self
-    }
-}
-
-impl LlmClassifier for StubClassifier {
-    async fn classify(
-        &self,
-        _pane_text: &str,
-    ) -> Result<(ActivityVerdict, u32, u32), ActivityError> {
-        Ok((
-            ActivityVerdict {
-                state: ActivityState::Working,
-                summary: "stub".into(),
-                confidence: 1.0,
-            },
-            10,
-            2,
-        ))
-    }
-}
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -330,15 +293,6 @@ fn config_defaults() {
     assert_eq!(from_empty.auto_resume, c.auto_resume);
     assert_eq!(from_empty.classify_idle, c.classify_idle);
     assert!(from_empty.pr_cleanup_interval.is_some());
-}
-
-#[test]
-fn default_llm_model_is_documented() {
-    // The classification model env var + default are exposed as named constants
-    // so the read site (`commands/supervisor.rs`) and the README config table
-    // share one source of truth rather than a buried string literal.
-    assert_eq!(ENV_LLM_MODEL, "TRUSTY_LLM_MODEL");
-    assert_eq!(DEFAULT_LLM_MODEL, "openai/gpt-4o-mini");
 }
 
 #[test]
@@ -797,13 +751,12 @@ async fn tick_classifies_active() {
     let mgr = make_manager(&dir, tmux.clone()).await;
     seed_sessions(&mgr, 2, ManagedSessionState::Active, &ws).await;
 
-    let monitor = ActivityMonitor::new(StubClassifier::new(), "test-model");
     let cfg = SupervisorConfig {
         auto_resume: false,
         classify_idle: true,
         ..SupervisorConfig::default()
     };
-    let report = run_tick(&mgr, &cfg, Some(&monitor)).await;
+    let report = run_tick(&mgr, &cfg, &UnknownStreaks::default()).await;
     assert_eq!(report.classified, 2);
 }
 
@@ -823,13 +776,12 @@ async fn tick_never_answers_pending_decision() {
         store.upsert(r).await.expect("upsert");
     }
 
-    let monitor = ActivityMonitor::new(StubClassifier::new(), "test-model");
     let cfg = SupervisorConfig {
         auto_resume: true,
         classify_idle: true,
         ..SupervisorConfig::default()
     };
-    run_tick(&mgr, &cfg, Some(&monitor)).await;
+    run_tick(&mgr, &cfg, &UnknownStreaks::default()).await;
 
     let after = mgr.list().await;
     assert_eq!(
@@ -841,62 +793,12 @@ async fn tick_never_answers_pending_decision() {
 
 // ── #8393: a `blocked_on_permission` verdict raises a pending decision ───────
 
-/// The question a [`VerdictClassifier`] reports as its verdict summary.
+/// The question [`blocked_screen`] asks.
 const BLOCKED_QUESTION: &str = "Which option: rebase or merge?";
 
-/// A classifier returning one fixed verdict (#8393).
-///
-/// Why: the #8393 tests need a `BlockedOnPermission` verdict at a chosen
-/// confidence, and [`StubClassifier`] always answers `Working`.
-/// What: answers `state` at `confidence`, with [`BLOCKED_QUESTION`] as the
-/// summary, and never touches the network.
-/// Test: `a_blocked_verdict_raises_a_pending_decision`,
-/// `a_low_confidence_or_unblocked_verdict_raises_nothing`,
-/// `a_failed_decision_write_is_not_counted_and_is_retried`.
-struct VerdictClassifier {
-    script: Arc<Mutex<(ActivityState, String, f32)>>,
-}
-
-impl LlmClassifier for VerdictClassifier {
-    async fn classify(
-        &self,
-        _pane_text: &str,
-    ) -> Result<(ActivityVerdict, u32, u32), ActivityError> {
-        let (state, summary, confidence) = self.script.lock().expect("lock").clone();
-        Ok((
-            ActivityVerdict {
-                state,
-                summary,
-                confidence,
-            },
-            10,
-            2,
-        ))
-    }
-}
-
-/// A monitor whose classifier answers `state` at `confidence`.
-fn verdict_monitor(state: ActivityState, confidence: f32) -> ActivityMonitor<VerdictClassifier> {
-    scripted_monitor(state, BLOCKED_QUESTION, confidence).0
-}
-
-/// The verdict a scripted classifier answers next: state, summary, confidence.
-type Script = Arc<Mutex<(ActivityState, String, f32)>>;
-
-/// A monitor plus the handle that changes its next verdict (#8393).
-fn scripted_monitor(
-    state: ActivityState,
-    summary: &str,
-    confidence: f32,
-) -> (ActivityMonitor<VerdictClassifier>, Script) {
-    let script = Arc::new(Mutex::new((state, summary.to_owned(), confidence)));
-    let monitor = ActivityMonitor::new(
-        VerdictClassifier {
-            script: script.clone(),
-        },
-        "test-model",
-    );
-    (monitor, script)
+/// A screen with an open choice asking `question` (#14600: a rule reads it).
+fn blocked_screen(question: &str) -> String {
+    format!("{question}\n\n❯ 1. Rebase\n  2. Merge\n\nEnter to select · Esc to cancel\n")
 }
 
 /// The questions `FleetMetrics` surfaces for the fleet, in order (#8393).
@@ -906,6 +808,13 @@ async fn surfaced_questions(mgr: &Arc<SessionManager>) -> Vec<String> {
         .into_iter()
         .map(|d| d.question)
         .collect()
+}
+
+/// A fake tmux whose every pane shows [`blocked_screen`].
+fn blocked_tmux() -> Arc<FakeTmux> {
+    let tmux = FakeTmux::new();
+    tmux.set_pane(&blocked_screen(BLOCKED_QUESTION));
+    tmux
 }
 
 /// A config that classifies idle sessions and resumes nothing.
@@ -925,11 +834,11 @@ fn classify_cfg() -> SupervisorConfig {
 async fn a_blocked_verdict_raises_a_pending_decision() {
     let dir = TempDir::new().unwrap();
     let ws = TempDir::new().unwrap();
-    let mgr = make_manager(&dir, FakeTmux::new()).await;
+    let mgr = make_manager(&dir, blocked_tmux()).await;
     let ids = seed_sessions(&mgr, 1, ManagedSessionState::Active, &ws).await;
-    let monitor = verdict_monitor(ActivityState::BlockedOnPermission, 0.9);
+    let streaks = UnknownStreaks::default();
 
-    let report = run_tick(&mgr, &classify_cfg(), Some(&monitor)).await;
+    let report = run_tick(&mgr, &classify_cfg(), &streaks).await;
     assert_eq!(report.classified, 1);
     let after = mgr.get(&ids[0]).await.expect("record");
     let prompt = after.blocked_prompt.clone().expect("a raised prompt");
@@ -940,7 +849,7 @@ async fn a_blocked_verdict_raises_a_pending_decision() {
     assert_eq!(m.pending_decisions.len(), 1, "{:?}", m.pending_decisions);
     assert_eq!(m.pending_decisions[0].question, BLOCKED_QUESTION);
 
-    run_tick(&mgr, &classify_cfg(), Some(&monitor)).await;
+    run_tick(&mgr, &classify_cfg(), &streaks).await;
     let again = mgr.get(&ids[0]).await.expect("record");
     assert_eq!(
         again.blocked_prompt,
@@ -949,43 +858,21 @@ async fn a_blocked_verdict_raises_a_pending_decision() {
     );
 }
 
-/// #8393: a `blocked_on_permission` verdict below the confidence floor, and
-/// a verdict of any other state, leave `blocked_prompt` unset.
-#[tokio::test]
-async fn a_low_confidence_or_unblocked_verdict_raises_nothing() {
-    for (state, confidence) in [
-        (ActivityState::BlockedOnPermission, 0.3),
-        (ActivityState::Working, 1.0),
-        (ActivityState::Idle, 1.0),
-    ] {
-        let dir = TempDir::new().unwrap();
-        let ws = TempDir::new().unwrap();
-        let mgr = make_manager(&dir, FakeTmux::new()).await;
-        let ids = seed_sessions(&mgr, 1, ManagedSessionState::Active, &ws).await;
-        let monitor = verdict_monitor(state.clone(), confidence);
-
-        let report = run_tick(&mgr, &classify_cfg(), Some(&monitor)).await;
-        assert_eq!(report.classified, 1, "{state:?} at {confidence}");
-        let after = mgr.get(&ids[0]).await.expect("record");
-        assert_eq!(after.blocked_prompt, None, "{state:?} at {confidence}");
-    }
-}
-
 /// #8393 fail-open check: a decision write that fails is logged, the
-/// session is not counted as classified, and the next sweep — served from
-/// the verdict cache — retries the write instead of losing it.
+/// session is not counted as classified, and the next sweep retries the write
+/// instead of losing it.
 #[tokio::test]
 async fn a_failed_decision_write_is_not_counted_and_is_retried() {
     use crate::session_manager::decision_tests::set_mode;
 
     let dir = TempDir::new().unwrap();
     let ws = TempDir::new().unwrap();
-    let mgr = make_manager(&dir, FakeTmux::new()).await;
+    let mgr = make_manager(&dir, blocked_tmux()).await;
     let ids = seed_sessions(&mgr, 1, ManagedSessionState::Active, &ws).await;
-    let monitor = verdict_monitor(ActivityState::BlockedOnPermission, 0.9);
+    let streaks = UnknownStreaks::default();
 
     set_mode(dir.path(), 0o555);
-    let report = run_tick(&mgr, &classify_cfg(), Some(&monitor)).await;
+    let report = run_tick(&mgr, &classify_cfg(), &streaks).await;
     set_mode(dir.path(), 0o755);
     assert_eq!(
         report.classified, 0,
@@ -994,7 +881,7 @@ async fn a_failed_decision_write_is_not_counted_and_is_retried() {
     let failed = mgr.get(&ids[0]).await.expect("record");
     assert_eq!(failed.blocked_prompt, None, "an unpersisted prompt stuck");
 
-    let report = run_tick(&mgr, &classify_cfg(), Some(&monitor)).await;
+    let report = run_tick(&mgr, &classify_cfg(), &streaks).await;
     assert_eq!(report.classified, 1);
     let retried = mgr.get(&ids[0]).await.expect("record");
     let prompt = retried.blocked_prompt.expect("the retry persisted it");
@@ -1010,11 +897,11 @@ async fn a_raised_blocked_verdict_does_not_wedge_stop_and_resume() {
 
     let dir = TempDir::new().unwrap();
     let ws = TempDir::new().unwrap();
-    let mgr = make_manager(&dir, FakeTmux::new()).await;
+    let mgr = make_manager(&dir, blocked_tmux()).await;
     let ids = seed_sessions(&mgr, 1, ManagedSessionState::Active, &ws).await;
-    let monitor = verdict_monitor(ActivityState::BlockedOnPermission, 0.9);
+    let streaks = UnknownStreaks::default();
 
-    run_tick(&mgr, &classify_cfg(), Some(&monitor)).await;
+    run_tick(&mgr, &classify_cfg(), &streaks).await;
     assert_eq!(surfaced_questions(&mgr).await, vec![BLOCKED_QUESTION]);
     let raised = mgr.get(&ids[0]).await.expect("record");
     assert_eq!(raised.pending_decision, None, "front-gate field untouched");
@@ -1044,20 +931,19 @@ async fn a_fresh_verdict_clears_or_replaces_the_raised_prompt() {
     let tmux = FakeTmux::new();
     let mgr = make_manager(&dir, tmux.clone()).await;
     seed_sessions(&mgr, 1, ManagedSessionState::Active, &ws).await;
-    let (monitor, script) = scripted_monitor(ActivityState::BlockedOnPermission, "first?", 0.9);
+    let streaks = UnknownStreaks::default();
 
-    tmux.set_pane("pane one");
-    run_tick(&mgr, &classify_cfg(), Some(&monitor)).await;
+    tmux.set_pane(&blocked_screen("first?"));
+    run_tick(&mgr, &classify_cfg(), &streaks).await;
     assert_eq!(surfaced_questions(&mgr).await, vec!["first?"]);
 
-    tmux.set_pane("pane two");
-    script.lock().expect("lock").1 = "second?".into();
-    run_tick(&mgr, &classify_cfg(), Some(&monitor)).await;
+    tmux.set_pane(&blocked_screen("second?"));
+    run_tick(&mgr, &classify_cfg(), &streaks).await;
     assert_eq!(surfaced_questions(&mgr).await, vec!["second?"]);
 
-    tmux.set_pane("pane three");
-    *script.lock().expect("lock") = (ActivityState::Working, "busy".into(), 0.9);
-    run_tick(&mgr, &classify_cfg(), Some(&monitor)).await;
+    let rule = "─".repeat(40);
+    tmux.set_pane(&format!("⏺ Merged.\n\n{rule}\n❯ \n{rule}\n"));
+    run_tick(&mgr, &classify_cfg(), &streaks).await;
     assert!(surfaced_questions(&mgr).await.is_empty());
 }
 
@@ -1080,7 +966,7 @@ async fn the_supervisor_tick_no_longer_resumes() {
     let mgr = make_manager(&dir, tmux.clone()).await;
     seed_sessions(&mgr, 4, ManagedSessionState::Stopped, &ws).await;
 
-    let mut sup: Supervisor<StubClassifier> = Supervisor::new(mgr.clone(), resume_cfg(), None);
+    let mut sup = Supervisor::new(mgr.clone(), resume_cfg());
     let report = sup.tick().await;
 
     assert!(report.resumed.is_empty(), "{report:?}");
@@ -1105,8 +991,7 @@ async fn supervisor_tick_updates_stats() {
     let mgr = make_manager(&dir, tmux.clone()).await;
     seed_sessions(&mgr, 2, ManagedSessionState::Active, &ws).await;
 
-    let monitor = ActivityMonitor::new(StubClassifier::new(), "test-model");
-    let mut sup = Supervisor::new(mgr, classify_cfg(), Some(monitor));
+    let mut sup = Supervisor::new(mgr, classify_cfg());
     sup.tick().await;
     assert_eq!(sup.stats().sweeps, 1);
     assert_eq!(sup.stats().classified, 2);
@@ -1122,7 +1007,7 @@ async fn supervisor_snapshot_reflects_fleet() {
     let mgr = make_manager(&dir, tmux.clone()).await;
     seed_sessions(&mgr, 3, ManagedSessionState::Stopped, &ws).await;
 
-    let mut sup: Supervisor<StubClassifier> = Supervisor::new(mgr, resume_cfg(), None);
+    let mut sup = Supervisor::new(mgr, resume_cfg());
     let before = sup.snapshot().await;
     assert_eq!(before.stopped, 3);
     assert_eq!(before.active, 0);
@@ -1143,13 +1028,12 @@ async fn supervisor_classifier_invoked_on_active() {
     let mgr = make_manager(&dir, tmux.clone()).await;
     seed_sessions(&mgr, 2, ManagedSessionState::Active, &ws).await;
 
-    let monitor = ActivityMonitor::new(StubClassifier::new(), "test-model");
     let cfg = SupervisorConfig {
         auto_resume: false,
         classify_idle: true,
         ..SupervisorConfig::default()
     };
-    let mut sup = Supervisor::new(mgr, cfg, Some(monitor));
+    let mut sup = Supervisor::new(mgr, cfg);
     let report = sup.tick().await;
     assert_eq!(report.classified, 2);
     assert_eq!(sup.stats().classified, 2);
@@ -1420,8 +1304,7 @@ async fn supervisor_publishes_run_stats_after_sweeps() {
         ..SupervisorConfig::default()
     };
     let metrics_file = dir.path().join("supervisor-metrics.json");
-    let mut sup: Supervisor<StubClassifier> =
-        Supervisor::new(mgr, cfg, None).with_metrics_path(&metrics_file);
+    let mut sup = Supervisor::new(mgr, cfg).with_metrics_path(&metrics_file);
 
     // Nothing published yet: a reader must say so rather than report zero.
     assert!(
@@ -1476,8 +1359,7 @@ async fn supervisor_run_until_stops_cleanly() {
         ..SupervisorConfig::default()
     };
     let metrics_file = dir.path().join("supervisor-metrics.json");
-    let sup: Supervisor<StubClassifier> =
-        Supervisor::new(mgr, cfg, None).with_metrics_path(&metrics_file);
+    let sup = Supervisor::new(mgr, cfg).with_metrics_path(&metrics_file);
 
     let (tx, rx) = tokio::sync::oneshot::channel::<()>();
     // Fire shutdown almost immediately; the loop should observe it and return.
@@ -1512,40 +1394,24 @@ async fn supervisor_run_until_stops_cleanly() {
 
 // ── #8335: a wedged sweep cannot stop the loop ───────────────────────────────
 
-/// A classifier whose FIRST call never completes; later calls answer at once.
-///
-/// Why: #8335's wedge was a sweep future that stopped being woken. A classify
-/// call that never returns reproduces that inside a real `run_tick`.
-/// Test: `a_wedged_sweep_times_out_and_the_loop_continues`.
-struct HangsOnceClassifier {
-    calls: std::sync::atomic::AtomicUsize,
-}
-
-impl LlmClassifier for HangsOnceClassifier {
-    async fn classify(
-        &self,
-        pane_text: &str,
-    ) -> Result<(ActivityVerdict, u32, u32), ActivityError> {
-        if self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
-            std::future::pending::<()>().await;
-        }
-        StubClassifier::new().classify(pane_text).await
-    }
-}
-
 /// Why (#8335): a sweep that never finishes stopped the supervisor loop for
 /// hours. The loop must abandon it, keep ticking, and complete a later sweep.
-/// What: one active session, classification on, and a classifier that hangs
-/// on its first call. The run stops once the published snapshot shows a
-/// completed classification — which only a sweep AFTER the wedged one can
-/// produce. Without the step bound the first sweep never returns and the
+/// What: one active session whose screen capture blocks. Once the published
+/// snapshot shows an abandoned sweep, the capture is let go; the run stops
+/// when the snapshot shows a session read, which only a sweep AFTER the wedged
+/// one can produce. Without the bound the first sweep never returns and the
 /// outer 10 s bound fails the test.
 /// Test: this is the test.
 #[tokio::test]
 async fn a_wedged_sweep_times_out_and_the_loop_continues() {
     let dir = TempDir::new().unwrap();
     let ws = TempDir::new().unwrap();
-    let mgr = make_manager(&dir, FakeTmux::new()).await;
+    let (release, gate) = std::sync::mpsc::channel::<()>();
+    let tmux = Arc::new(BlockingCaptureTmux {
+        inner: FakeTmux::new(),
+        gate: Mutex::new(gate),
+    });
+    let mgr = Arc::new(SessionManager::new(dir.path(), tmux).await.expect("mgr"));
     seed_sessions(&mgr, 1, ManagedSessionState::Active, &ws).await;
 
     let cfg = SupervisorConfig {
@@ -1554,21 +1420,22 @@ async fn a_wedged_sweep_times_out_and_the_loop_continues() {
         tick_timeout: std::time::Duration::from_millis(200),
         ..SupervisorConfig::default()
     };
-    let classifier = HangsOnceClassifier {
-        calls: std::sync::atomic::AtomicUsize::new(0),
-    };
-    let monitor = ActivityMonitor::new(classifier, "test-model");
     let metrics_file = dir.path().join("supervisor-metrics.json");
-    let sup = Supervisor::new(mgr, cfg, Some(monitor)).with_metrics_path(&metrics_file);
+    let sup = Supervisor::new(mgr, cfg).with_metrics_path(&metrics_file);
 
     let watched = metrics_file.clone();
     let later_sweep_completed = async move {
+        let mut release = Some(release);
         loop {
-            let classified = publish::read_at(&watched)
+            let stats = publish::read_at(&watched)
                 .ok()
                 .flatten()
-                .map_or(0, |m| m.fleet.run_stats.classified);
-            if classified >= 1 {
+                .map(|m| m.fleet.run_stats)
+                .unwrap_or_default();
+            if stats.sweeps_abandoned >= 1 {
+                release.take();
+            }
+            if stats.classified >= 1 {
                 return;
             }
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
@@ -1740,7 +1607,7 @@ async fn a_hung_gh_in_the_cleanup_sweep_is_abandoned_and_the_loop_continues() {
         tick_timeout: std::time::Duration::from_millis(200),
         ..SupervisorConfig::default()
     };
-    let mut sup: Supervisor<StubClassifier> = Supervisor::new(mgr, cfg, None)
+    let mut sup = Supervisor::new(mgr, cfg)
         .with_metrics_path(dir.path().join("supervisor-metrics.json"))
         .with_cleanup(cleanup);
 
@@ -1830,9 +1697,8 @@ async fn abandoned_fleet_sweeps_are_counted_and_read_as_stale() {
         tick_timeout: std::time::Duration::from_millis(200),
         ..SupervisorConfig::default()
     };
-    let monitor = ActivityMonitor::new(StubClassifier::new(), "test-model");
     let metrics_file = dir.path().join("supervisor-metrics.json");
-    let mut sup = Supervisor::new(mgr, cfg, Some(monitor)).with_metrics_path(&metrics_file);
+    let mut sup = Supervisor::new(mgr, cfg).with_metrics_path(&metrics_file);
 
     for _ in 0..2 {
         let started = std::time::Instant::now();
@@ -1874,7 +1740,7 @@ async fn abandoned_fleet_sweeps_are_counted_and_read_as_stale() {
 
 /// REGRESSION (#8335): a hung per-session step used up the whole sweep. It is
 /// abandoned at `step_timeout`, logged with the session and step, and the
-/// sweep classifies the next session.
+/// step after it still runs.
 /// Test: this is the test.
 #[tokio::test]
 #[serial_test::serial]
@@ -1886,24 +1752,25 @@ async fn a_hung_classify_step_is_abandoned_and_the_sweep_moves_on() {
     let mgr = make_manager(&dir, FakeTmux::new()).await;
     let ids = seed_sessions(&mgr, 2, ManagedSessionState::Active, &ws).await;
     let cfg = SupervisorConfig {
-        classify_idle: true,
         step_timeout: std::time::Duration::from_millis(100),
         ..SupervisorConfig::default()
     };
-    let classifier = HangsOnceClassifier {
-        calls: std::sync::atomic::AtomicUsize::new(0),
+    // #14600: no model can hang a step now, so the bound every sweep step runs
+    // under is driven directly, on the two records a sweep would visit.
+    let records = mgr.list().await;
+    let steps = async {
+        let hung = std::future::pending::<bool>();
+        let first = step_bounded(&cfg, "classify", &records[0], hung).await;
+        let second = step_bounded(&cfg, "classify", &records[1], async { true }).await;
+        (first, second)
     };
-    let monitor = ActivityMonitor::new(classifier, "test-model");
-    let report = tokio::time::timeout(
+    let outcome = tokio::time::timeout(
         std::time::Duration::from_secs(5),
-        run_tick(&mgr, &cfg, Some(&monitor)).with_subscriber(subscriber),
+        steps.with_subscriber(subscriber),
     )
     .await
     .expect("the sweep must not wait on the hung step");
-    assert_eq!(
-        report.classified, 1,
-        "the other session is still classified"
-    );
+    assert_eq!(outcome, (None, Some(true)), "the next step still runs");
     let errors = error_lines(&buffer);
     let line = errors
         .iter()
@@ -1966,9 +1833,7 @@ async fn supervisor_metrics_merge_reports_real_run_stats() {
     seed_sessions(&mgr, 3, ManagedSessionState::Active, &ws).await;
 
     let metrics_file = dir.path().join("supervisor-metrics.json");
-    let monitor = ActivityMonitor::new(StubClassifier::new(), "test-model");
-    let mut sup =
-        Supervisor::new(mgr, classify_cfg(), Some(monitor)).with_metrics_path(&metrics_file);
+    let mut sup = Supervisor::new(mgr, classify_cfg()).with_metrics_path(&metrics_file);
     sup.tick().await;
     sup.publish_snapshot().await;
 

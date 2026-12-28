@@ -902,7 +902,7 @@ pub(crate) enum Command {
         /// Still accepted so an existing launchd plist keeps starting.
         #[arg(long)]
         auto_resume: bool,
-        /// Disable idle-session activity classification (no LLM calls).
+        /// Do not read session screens: no blocked prompt is flagged or cleared.
         #[arg(long)]
         no_classify: bool,
     },
