@@ -3,7 +3,7 @@ name: tm-ticketing
 description: The single authority on issues — whether one should exist, deduplication disposition, title/body style, labels, milestones, lifecycle comments, attribution, and the project-root TICKETING.md that overrides these defaults
 user-invocable: true
 metadata:
-  version: "2.5.0"
+  version: "2.6.0"
 category: pm-workflow
 tags: [tickets, issues, promotion-gate, deduplication, labels, pm-required]
 effort: medium
@@ -140,6 +140,10 @@ nothing, so every role may do it.
 ```bash
 tm issue owner N          # exit code: free 0, mine 10, owned 11, unclear 12; --json
 ```
+
+`tm pr open` runs the same check for every issue the PR body links with `Refs` or a
+closing keyword, and opens nothing when one is owned or unclear. No push runs it:
+check before each push yourself.
 
 Any other exit code is not an answer: the answer is "unclear". The command counts
 a branch or worktree as yours only if a `tm` marker names your session, or if you

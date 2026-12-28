@@ -6,7 +6,7 @@ model: sonnet
 extends: base-agent
 tools: [Read, Bash, BashOutput, KillShell, Grep, Glob]
 metadata:
-  version: "0.4.0"
+  version: "0.5.0"
 ---
 
 # Ticketing Agent
