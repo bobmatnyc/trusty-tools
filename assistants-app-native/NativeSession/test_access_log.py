@@ -92,7 +92,10 @@ class GatewayCase(unittest.TestCase):
         patcher = mock.patch.object(mobile_gateway.MobileGateway, "upstream_port", self.upstream.server_port)
         patcher.start()
         self.addCleanup(patcher.stop)
-        self.mac = ec.generate_private_key(ec.SECP256R1())
+        peer = mock.patch("upstream_peer.trusted", return_value=True)  # #14093: test_upstream_peer uses the real check
+        self.peer = peer.start()
+        self.addCleanup(peer.stop)
+        self.mac =ec.generate_private_key(ec.SECP256R1())
         self.uid = str(os.getuid())
         enrollment = {"user": pwd.getpwuid(os.getuid()).pw_name, "uid": self.uid, "publicKey": b64_point(self.mac)}
         self.store = mobile_gateway.Store(self.tmp / "state", enrollment)
@@ -251,6 +254,16 @@ class FieldTest(GatewayCase):
         record = json.loads(raw)
         self.assertEqual((record["status"], record["auth_fail"]), (503, "owner_token"))
         self.assertNotIn(OWNER, raw)
+
+    def test_b_an_unverified_chat_service_is_named(self) -> None:  # #14093
+        handle = self.pair()
+        self.lines(3)
+        self.peer.return_value = False
+        self.assertEqual(self.signed(handle, "POST", "/api/assistants/uat/chat/turn", b"{}")[0], 503)
+        raw = self.lines(4)[-1]
+        record = json.loads(raw)
+        self.assertEqual((record["status"], record["auth_fail"]), (503, "owner_upstream"))
+        self.assertFalse(OWNER in raw)
 
     def test_b_route_templates_keep_only_the_assistant_id(self) -> None:
         cases = {
