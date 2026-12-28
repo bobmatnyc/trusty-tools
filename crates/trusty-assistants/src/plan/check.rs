@@ -266,6 +266,23 @@ impl CheckState {
         }
     }
 
+    /// Take a `fired` record of `at`; `again` when it re-claims the slot in
+    /// flight, which keeps its batch.
+    ///
+    /// What: a record with a `batch` is written at the time of its look, so the
+    /// channels that look listed first start there now. Its `settled` record
+    /// can come much later, from another runner, and a second look of the slot
+    /// can come before it (#12800).
+    /// Test: `super::tests::check_slack_tick_tests::a_runner_that_died_in_the_turn_loses_no_message_of_a_new_channel`.
+    pub(super) fn claim(&mut self, at: DateTime<Utc>, again: bool, batch: Option<&CheckNote>) {
+        let looked = batch.and_then(|note| note.slack.clone());
+        if let (Some(held), Some(looked)) = (&mut self.slack, looked) {
+            held.add_first_listed(looked, at);
+        }
+        let held = self.batch.take().filter(|_| again);
+        self.batch = batch.cloned().or(held);
+    }
+
     /// Take a `settled` record: the position moves only on `done`.
     pub(super) fn settle(
         &mut self,
@@ -275,7 +292,7 @@ impl CheckState {
         thread: Option<&str>,
         note: Option<&CheckNote>,
     ) {
-        let batch = self.batch.take();
+        self.batch = None;
         self.last_checked_at = Some(at);
         match (state, note) {
             (RunState::Done, Some(note)) => {
@@ -300,9 +317,6 @@ impl CheckState {
                 self.last_result = Some(CheckResult::Failed);
                 self.last_error = Some(error.unwrap_or("ended without a position").to_string());
                 self.last_error_at = Some(at);
-                if let (Some(held), Some(looked)) = (&mut self.slack, batch.and_then(|b| b.slack)) {
-                    held.add_first_listed(looked, at);
-                }
             }
         }
         for id in std::mem::take(&mut self.dropped) {

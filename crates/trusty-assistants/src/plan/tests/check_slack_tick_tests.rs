@@ -5,8 +5,8 @@
 //! Every id, name and text is invented.
 //! Test: this file IS the test.
 
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -20,8 +20,9 @@ use super::tick_tests::{daily, plan};
 use super::utc;
 use crate::ask::gw_backend::BackendError;
 use crate::ask::tests::ask_timing_tests::capture;
+use crate::ask::tests::{Scripted, empty_servers, text};
 use crate::ask::threads::{Begin, OpenTurns};
-use crate::ask::{Origin, ThreadRef, ThreadStore};
+use crate::ask::{AskEngine, AskOrigin, Origin, ThreadRef, ThreadStore};
 use crate::assistants::AssistantHome;
 use crate::plan::check::{CheckResult, CheckSpec, CheckState, DEFAULT_CHECK_RULE};
 use crate::plan::check_cli::account_allowed;
@@ -55,6 +56,8 @@ enum End {
     Failed,
     /// Finished, then the runner died: the caller never hears of it.
     Hanging,
+    /// The runner died before the turn was finished.
+    Unfinished,
 }
 
 /// Two assistants, one Slack, one mailbox, and what the tick asked of them.
@@ -228,6 +231,9 @@ impl CheckPorts for Rig {
             Begin::Run(open) => open,
         };
         let end = *self.end.lock().expect("end");
+        if end == End::Unfinished {
+            std::future::pending::<()>().await;
+        }
         if end == End::Failed {
             open.failed("the model is unavailable").expect("failed");
             return Err("the assistant's turn failed".to_string());
@@ -353,6 +359,82 @@ async fn a_partial_look_is_reported_as_one() {
     assert_eq!(posts.len(), 2);
     assert!(posts[1].0.contains("text: \"last\""), "{}", posts[1].0);
     assert!(!posts[1].0.contains("text: \"first\""), "{}", posts[1].0);
+}
+
+/// #12800: the turn text of a look with a gap goes through the ask engine, and
+/// the model's reply does not mention the gap. The answer returned, the one in
+/// the thread file and the one a repeated post gets all name it. A look that
+/// read everything adds nothing.
+#[tokio::test]
+async fn the_answer_names_the_gap_when_the_model_does_not() {
+    for partial in [true, false] {
+        let (rig, slack) = rig(&["C1", "C2"]).await;
+        rig.slack_check().await;
+        slack.says("C1", "2027-01-01T00:05:00Z", "first");
+        if partial {
+            let mut world = slack.world();
+            world.refuse.insert("C2".to_string(), Refuse::Http429);
+        }
+        // The fake assistant gives no answer, so the engine below runs the turn.
+        rig.ends(End::Failed);
+        rig.tick(SLOT1).await;
+        let (turn, thread) = rig.posts().remove(0);
+
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let home = &rig.homes[0];
+        let llm = Arc::new(Scripted::new(vec![text("One new message.\n```\nopen")]));
+        let engine = AskEngine::new(home.clone(), llm.clone())
+            .with_mcp_config(empty_servers(&tmp))
+            .with_origin(Some(AskOrigin::Check))
+            .with_thread(Some(thread.clone()));
+        let answer = engine.ask(&turn).await.expect("answer");
+        let want = match partial {
+            true => {
+                "This report is not complete: 1 channel(s) not read to the end this time: \
+                 Slack's rate limit.\n\nOne new message.\n```\nopen"
+            }
+            false => "One new message.\n```\nopen",
+        };
+        assert_eq!(answer, want);
+        let stored = ThreadStore::for_home(home).load(&thread).expect("load");
+        let turns = stored.expect("thread").turns;
+        assert_eq!(turns[0].reply.as_deref(), Some(want));
+        assert_eq!(engine.ask(&turn).await.expect("stored"), want);
+        assert_eq!(llm.requests().len(), 1);
+    }
+}
+
+/// #12800: a look lists C2 for the first time and reads a message written
+/// after it began; the runner dies in the turn. Whether it comes back for the
+/// same slot or when the next one is due, the message is posted again.
+#[tokio::test]
+async fn a_runner_that_died_in_the_turn_loses_no_message_of_a_new_channel() {
+    // During the turn, or before the daemon opened it.
+    for opened in [true, false] {
+        for back in [SLOT3, "2027-01-01T00:41:00Z"] {
+            let (rig, slack) = rig(&["C1"]).await;
+            let check = rig.slack_check().await;
+            rig.tick(SLOT1).await;
+            slack.joined(&["C2"]);
+            slack.says("C2", "2027-01-01T00:30:20Z", "while it looked");
+            rig.ends(End::Unfinished);
+            let died = tokio::time::timeout(Duration::from_secs(2), rig.tick(SLOT2)).await;
+            assert!(died.is_err(), "the runner was dropped during the post");
+            assert_eq!(rig.posts().len(), 1);
+            if !opened {
+                let threads = rig.homes[0].stores_dir().join("threads");
+                std::fs::remove_dir_all(threads).expect("no thread file");
+            }
+
+            rig.ends(End::Done);
+            rig.tick(back).await;
+            let posts = rig.posts();
+            assert_eq!(posts.len(), 2, "opened: {opened}, back at {back}");
+            assert!(posts[1].0.contains("text: \"while it looked\""));
+            let moved = Some(slack_ts(utc("2027-01-01T00:30:20Z")));
+            assert_eq!(rig.ts(&check.id, "C2").await, moved);
+        }
+    }
 }
 
 /// Error arm: the runner dies after the turn was done and before its record.

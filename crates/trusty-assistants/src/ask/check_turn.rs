@@ -10,7 +10,9 @@
 //! registry, with no MCP server, no engine read and no claim check. Its
 //! prompt says the items are data. The reply is stored and returned with every
 //! fence's info string removed ([`plain_fences`]), so the chat page shows no
-//! confirm card for a plan or a request a sender dictated. No text of the turn
+//! confirm card for a plan or a request a sender dictated. The answer to a
+//! Slack look that could not read everything begins with the line that says so
+//! ([`with_gap`]), whatever the model wrote. No text of the turn
 //! is logged; it is in the thread file only, never in `ask-turns.jsonl`.
 //! Test: `super::tests::check_turn_tests`.
 
@@ -25,6 +27,7 @@ use super::ask_timing::{self, AskClock};
 use super::prompt::{check_prompt, profile_time_line};
 use super::{AskEngine, AskError, AskLimits, AskOutcome, ThreadRef, ThreadStore};
 use super::{request_usage, step_timing, threads};
+use crate::channels::slack_turn_text::gap_line;
 
 impl AskEngine {
     /// Answer the check turn `question` in `thread`; settles it `done` or
@@ -52,6 +55,7 @@ impl AskEngine {
         let run = self.check_reply(&system, &text, usage, limits, cancel, clock);
         match run.await {
             Ok(answer) => {
+                let answer = with_gap(&text, answer);
                 open.done(&answer)?;
                 Ok((answer, Vec::new(), Vec::new()))
             }
@@ -103,6 +107,21 @@ impl AskEngine {
             return Err(AskError::EmptyAnswer);
         }
         Ok(answer)
+    }
+}
+
+/// `answer` under the line of the turn `text` that says what was not read.
+///
+/// Why: left to the model, a reply without it shows an incomplete report as a
+/// complete one (#12800).
+/// What: the line comes first, so a code fence the model left open cannot
+/// take it in. A turn without a gap keeps its answer.
+/// Test: `crate::plan::tests::check_slack_tick_tests::the_answer_names_the_gap_when_the_model_does_not`,
+/// `super::tests::check_turn_tests::only_the_line_code_wrote_is_a_gap`.
+fn with_gap(text: &str, answer: String) -> String {
+    match gap_line(text) {
+        Some(gap) => format!("{gap}\n\n{answer}"),
+        None => answer,
     }
 }
 

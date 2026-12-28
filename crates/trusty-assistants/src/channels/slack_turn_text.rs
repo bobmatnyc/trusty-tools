@@ -14,6 +14,31 @@ use super::mail_poll::turn_text::{MAX_LABEL_CHARS, MAX_SNIPPET_CHARS, clean_of};
 /// it (`crate::ask::prompt`). No text from Slack stands before or in it.
 pub(crate) const SLACK_OPENING: &str = "Routine Slack check \"";
 
+/// How the line of a turn text that counts the new messages begins.
+pub(crate) const SLACK_COUNT: &str = "New channel messages since the last check: ";
+
+/// How the line right after [`SLACK_COUNT`]'s begins when the look could not
+/// read everything; the reason ends it.
+pub(crate) const SLACK_GAP: &str = "This report is not complete: ";
+
+/// The line of `text`, a Slack check's turn, that says what was not read;
+/// `None` when the look read everything.
+///
+/// Why: the engine puts this line in the answer itself, because a model can
+/// leave it out (#12800).
+/// What: only the line right after the last count line is read. Every field of
+/// a message is one JSON string after a label, so no message can write either
+/// line, and the owner's instruction stands before them.
+/// Test: `crate::plan::tests::check_slack_tick_tests::the_answer_names_the_gap_when_the_model_does_not`.
+pub(crate) fn gap_line(text: &str) -> Option<&str> {
+    if !text.starts_with(SLACK_OPENING) {
+        return None;
+    }
+    let (_, rest) = text.rsplit_once(&format!("\n{SLACK_COUNT}"))?;
+    let line = rest.lines().nth(1)?;
+    line.starts_with(SLACK_GAP).then_some(line)
+}
+
 /// The word that opens and closes the data block. Removed from every field.
 const DATA_MARKER: &str = "UNTRUSTED-SLACK-DATA";
 

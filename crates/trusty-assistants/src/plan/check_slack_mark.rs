@@ -55,15 +55,16 @@ pub struct SlackMark {
 }
 
 impl SlackMark {
-    /// Take from `looked`, the map of a look whose turn failed at `at`, the
-    /// channels this map does not have.
+    /// Take from `looked`, the map of a look at `at` that has not reported
+    /// yet, the channels this map does not have.
     ///
     /// Why: a channel is read from the moment it is first listed. Without this
-    /// the failed slot would move that moment to the next look, and what was
-    /// written in between would be lost.
+    /// a turn that fails, or that no runner sees end, would move that moment
+    /// to the next look, and what was written in between would be lost.
     /// What: the start is the look's own time at the latest, so a message that
     /// look carried and did not deliver still comes.
-    /// Test: `super::tests::check_slack_store_tests::a_failed_turn_keeps_the_start_of_a_new_channel`.
+    /// Test: `super::tests::check_slack_store_tests::a_failed_turn_keeps_the_start_of_a_new_channel`,
+    /// `super::tests::check_slack_tick_tests::a_runner_that_died_in_the_turn_loses_no_message_of_a_new_channel`.
     pub(super) fn add_first_listed(&mut self, looked: SlackMark, at: DateTime<Utc>) {
         let latest = slack_ts(at);
         for (id, mut mark) in looked.channels {

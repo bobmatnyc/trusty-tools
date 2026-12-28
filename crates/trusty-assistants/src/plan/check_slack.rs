@@ -40,7 +40,9 @@ use super::check_mail::RESUME_LOOKBACK;
 use super::check_slack_mark::{ChannelMark, ChannelState, SlackMark, slack_ts, ts_key};
 use crate::ask::slack_channels::{SlackReadScope, is_channel_id};
 use crate::ask::slack_read::is_dm_entry;
-use crate::channels::slack_turn_text::{SLACK_OPENING, SlackEvent, clean_name, slack_event_block};
+use crate::channels::slack_turn_text::{
+    SLACK_COUNT, SLACK_GAP, SLACK_OPENING, SlackEvent, clean_name, slack_event_block,
+};
 
 /// The longest one Slack look may take, all its calls together.
 /// Test: `super::tests::check_slack_tick_tests::a_hanging_slack_ends_at_the_look_limit_and_holds_nobody_up`.
@@ -532,7 +534,9 @@ fn next_cursor(answer: &Value) -> Option<String> {
 /// message ([`slack_event_block`]).
 ///
 /// Why: as for mail, a writer's text is one JSON string inside its block. What
-/// was not read is said, so the reply does not call the report complete.
+/// was not read is said, so the reply does not call the report complete; the
+/// engine also puts that line in the answer itself
+/// ([`crate::channels::slack_turn_text::gap_line`]).
 /// Test: `super::tests::check_slack_tick_tests::one_turn_carries_the_new_messages_and_a_failed_one_repeats_them`.
 pub(super) fn turn_text(
     title: &str,
@@ -543,13 +547,13 @@ pub(super) fn turn_text(
 ) -> String {
     let mut text = format!(
         "{SLACK_OPENING}{title}\" ({id}), run for {slot}.\n\nWhat the owner asked for:\n\
-         {instruction}\n\nNew channel messages since the last check: {}. Each one follows as a \
+         {instruction}\n\n{SLACK_COUNT}{}. Each one follows as a \
          data block with its channel name, author id and first words. Replies inside threads \
          were not read.\n",
         found.items.len(),
     );
     if let Some(gap) = &found.note.gap {
-        text.push_str(&format!("This report is not complete: {gap}.\n"));
+        text.push_str(&format!("{SLACK_GAP}{gap}.\n"));
     }
     for item in &found.items {
         text.push('\n');

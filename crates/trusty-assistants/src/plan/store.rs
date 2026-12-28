@@ -225,8 +225,8 @@ impl PlanFold {
                     let next_run = check_run.or(*next_run);
                     if let Some(check) = &mut plan.check_state {
                         // #12800: a re-claim of the same slot keeps its batch.
-                        let held = check.batch.take().filter(|_| plan.last_slot == Some(*slot));
-                        check.batch = batch.clone().or(held);
+                        let again = plan.last_slot == Some(*slot);
+                        check.claim(*at, again, batch.as_ref());
                     }
                     plan.fired_at = Some(*at);
                     plan.misses = plan.misses.saturating_add(*skipped);
