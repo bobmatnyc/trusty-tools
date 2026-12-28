@@ -423,7 +423,8 @@ pub(crate) use reindex_handlers::start_release_catch_up;
 #[cfg(test)]
 pub(crate) use search::DELETE_QUIESCE_TIMEOUT;
 // #14545: `search.chat` refuses an unloaded index with the same bodies.
-pub(crate) use degraded::{corpus_read_failure_from, residency_miss_response};
+pub(crate) use degraded::corpus_read_failure_from;
+pub(crate) use index_resolve::index_for_read;
 pub(crate) use search::{delete_index_report, DeleteIndexParams};
 
 // #6285 slice 5.5: the four routes with a named consumer that no earlier slice

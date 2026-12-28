@@ -15,7 +15,7 @@ use std::sync::Arc;
 
 use axum::http::StatusCode;
 
-use crate::service::server::{corpus_read_failure_from, residency_miss_response, SearchAppState};
+use crate::service::server::{corpus_read_failure_from, index_for_read, SearchAppState};
 use trusty_common::{ChatEvent, ChatMessage as CommonChatMessage};
 
 /// Inbound payload for `search.chat`.
@@ -84,14 +84,18 @@ pub struct ChatMessage {
 /// provider is configured at all; `502` when the provider failed or the stream
 /// reported an error; `500` when the collector task could not be joined. The
 /// status becomes the JSON-RPC code. A search that fails is NOT an error — the
-/// question is answered without grounding context. #14545: an index that is
-/// parked, or whose corpus cannot be read, is an error: its `503` is returned.
+/// question is answered without grounding context. #14545: a parked index is
+/// loaded first; one that is still loading, or whose corpus cannot be read, is
+/// an error: its `503` is returned. `bm25_lane_degraded: true` says that the
+/// sources come from a search whose lexical lane was cut short.
 ///
 /// Test: `an_empty_message_is_refused_identically_on_both_transports`,
 /// `chat_without_a_provider_is_refused_identically_on_both_transports`,
 /// `the_question_alias_decodes_on_both_transports`,
 /// `chat_on_an_unloaded_handle_never_answers_without_sources`,
-/// `chat_on_a_parked_index_never_answers_without_sources`.
+/// `chat_on_a_parked_index_never_answers_without_sources`,
+/// `repeating_chat_loads_a_parked_index`,
+/// `chat_does_not_wait_out_a_slow_load`.
 pub(crate) async fn chat_report(
     state: &Arc<SearchAppState>,
     req: ChatRequest,
@@ -138,14 +142,14 @@ pub(crate) async fn chat_report(
     };
 
     // 1. Search the index for context (best-effort — empty context is fine).
-    let (context_snippet, sources) =
-        match search_for_context(state.as_ref(), &req.index_id, &req.message, top_k).await {
-            Ok(pair) => pair,
+    let (context_snippet, sources, bm25_lane_degraded) =
+        match search_for_context(state, &req.index_id, &req.message, top_k).await {
+            Ok(found) => found,
             // #14545: an unloaded index is refused, not answered from nothing.
             Err(NoContext::Refused(refusal)) => return Err(refusal),
             Err(NoContext::Failed(e)) => {
                 tracing::warn!("chat: search for context failed: {e}");
-                (String::new(), Vec::new())
+                (String::new(), Vec::new(), false)
             }
         };
 
@@ -229,18 +233,23 @@ pub(crate) async fn chat_report(
     }
 
     let model = provider.model().to_string();
-    Ok(serde_json::json!({
+    let mut body = serde_json::json!({
         "reply": reply,
         "answer": reply,
         "sources": sources,
         "model": model,
         "provider": provider.name(),
-    }))
+    });
+    // #14545: only when true, as in the typeahead reply.
+    if bm25_lane_degraded {
+        body["bm25_lane_degraded"] = true.into();
+    }
+    Ok(body)
 }
 
 /// Why [`search_for_context`] has no context to give.
 enum NoContext {
-    /// The index is parked, or its corpus cannot be read (#14545).
+    /// The index is still loading, or its corpus cannot be read (#14545).
     Refused((StatusCode, serde_json::Value)),
     /// Anything else, an unknown index included; the chat goes on without.
     Failed(String),
@@ -252,25 +261,27 @@ enum NoContext {
 /// Why: The chat endpoint needs the formatted context for the system prompt
 /// *and* the structured chunks so callers (MCP, CLI) can cite sources.
 /// What: Performs a `top_k` search on `index_id` with `query`, returns
-/// `(context_string, sources_json_array)`.
-/// Test: `chat_on_an_unloaded_handle_never_answers_without_sources`. With an
+/// `(context_string, sources_json_array, lexical_lane_degraded)`. #14545: a
+/// parked index is loaded through [`index_for_read`].
+/// Test: `chat_on_an_unloaded_handle_never_answers_without_sources`,
+/// `chat_during_a_slow_refill_says_that_it_is_degraded`. With an
 /// unknown index_id, returns Err. With a valid index, the
 /// returned context contains `[File: ...]` markers and `sources.len() <= top_k`.
 async fn search_for_context(
-    state: &SearchAppState,
+    state: &Arc<SearchAppState>,
     index_id: &str,
     query: &str,
     top_k: usize,
-) -> Result<(String, Vec<serde_json::Value>), NoContext> {
+) -> Result<(String, Vec<serde_json::Value>, bool), NoContext> {
     use crate::core::{indexer::SearchQuery, registry::IndexId};
     let id = IndexId::new(index_id.to_string());
-    let handle = state.registry.get(&id).ok_or_else(|| {
-        // #14545: a parked index exists; only an unknown one has no context.
-        match residency_miss_response(&state.cold_store, &id) {
-            (StatusCode::NOT_FOUND, _) => NoContext::Failed("index not found".to_string()),
-            (status, body) => NoContext::Refused((status, body.0)),
-        }
-    })?;
+    // #14545: a parked index exists; only an unknown one has no context.
+    let handle = index_for_read(state, &id)
+        .await
+        .map_err(|refusal| match refusal.0 {
+            StatusCode::NOT_FOUND => NoContext::Failed("index not found".to_string()),
+            _ => NoContext::Refused(refusal),
+        })?;
     let q = SearchQuery {
         text: query.to_string(),
         top_k,
@@ -297,6 +308,7 @@ async fn search_for_context(
             Some((status, body)) => NoContext::Refused((status, body.0)),
             None => NoContext::Failed(e.to_string()),
         })?;
+    let bm25_lane_degraded = indexer.lane_degraded();
     let mut out = String::new();
     let mut sources: Vec<serde_json::Value> = Vec::with_capacity(results.len());
     for (i, r) in results.iter().enumerate() {
@@ -321,5 +333,5 @@ async fn search_for_context(
             "match_reason": r.match_reason,
         }));
     }
-    Ok((out, sources))
+    Ok((out, sources, bm25_lane_degraded))
 }

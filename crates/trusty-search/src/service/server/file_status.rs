@@ -33,8 +33,13 @@ pub struct FileStatusRequest {
 /// persisted content hash. `present` is true when chunks exist.
 /// `content_sha256` is the stored hash when present and known, else `null`; a
 /// hash with no chunks behind it is never reported. A failed corpus read is a
-/// 500, never `present: false`.
-/// Test: `file_status_reports_the_put_hash_then_absent_after_remove`,
+/// 500, never `present: false`. #14545: an index that is being unloaded, that
+/// migrates or whose corpus did not open is a `503`.
+/// Test: `file_status_on_an_unloaded_handle_never_says_absent`,
+/// `file_status_with_full_maps_and_no_corpus_is_refused`,
+/// `every_read_refuses_an_index_whose_corpus_did_not_open`,
+/// `every_read_refuses_an_index_during_a_migration`,
+/// `file_status_reports_the_put_hash_then_absent_after_remove`,
 /// `file_status_for_an_unknown_path_or_index_never_fabricates_a_hash`.
 pub(crate) async fn file_status_report(
     state: &Arc<SearchAppState>,
@@ -45,6 +50,7 @@ pub(crate) async fn file_status_report(
     let handle = super::index_resolve::resolve_or_load_index(state, &index_id)
         .await
         .map_err(|(status, body)| (status, body.0))?;
+    super::index_resolve::refuse_if_unreadable(&index_id, &handle).await?;
     let key = super::remove_path::index_key(&index_id.0, &handle.roots(), &req.path)?;
     let failed = |e: anyhow::Error| {
         (
@@ -57,8 +63,15 @@ pub(crate) async fn file_status_report(
             }),
         )
     };
+    let unreadable = |e: anyhow::Error| match super::degraded::corpus_read_failure_from(&e) {
+        Some((status, body)) => (status, body.0),
+        None => failed(e),
+    };
     let indexer = handle.indexer.read().await;
-    let chunk_count = indexer.file_chunk_ids(&key).await.map_err(failed)?.len();
+    // #14545: the stored hash is only in the corpus, so full maps do not help.
+    indexer.refuse_read_if_detached().map_err(unreadable)?;
+    let chunk_ids = indexer.file_chunk_ids(&key).await.map_err(unreadable)?;
+    let chunk_count = chunk_ids.len();
     let present = chunk_count > 0;
     let content_sha256 = if !present {
         None

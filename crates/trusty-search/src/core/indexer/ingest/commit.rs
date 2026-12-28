@@ -493,6 +493,8 @@ impl CodeIndexer {
         use crate::core::bm25::{Bm25Truncation, CodeBm25Index};
         let cap = CodeBm25Index::corpus_cap();
         let Some(corpus) = self.corpus.as_ref() else {
+            // #14545: evicted maps with the corpus taken out hold no count.
+            self.refuse_if_corpus_unloaded().ok()?;
             // Nothing evicts without a durable corpus: the maps are the index.
             let (chunk_count, bm25_len) = self.resident_counts().await;
             return Some(Bm25Truncation::from_counts(chunk_count, bm25_len, cap));
