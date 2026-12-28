@@ -29,7 +29,7 @@ Another app that registers the same `trustypair` scheme could catch the answer; 
 
 The settings show the time, name and result of the last 20 runs, never a text or an output, and can delete them. The list, the runs and an open run are in one protected file that is in no backup. If iOS ends the app during a run, the result still comes back, but an output that was not sent by then is lost, and the card says so.
 
-Unsent text in the message box stays in memory (`DraftBox`). Only while a shortcut runs, the text of that conversation also waits on the device, encrypted and in no backup; it is back in the message box on return, also after iOS ended the app, and the copy is deleted. If you send or change the text during the run, the copy is deleted at once. If the copy cannot be read for the moment, it stays and the app tries again. Attached files are not kept. If the text cannot be saved, the card says so before Shortcuts opens, and you decide whether to run anyway.
+Unsent text in the message box stays in memory (`DraftBox`). Only while a shortcut runs, the text of that conversation also waits on the device, encrypted and in no backup; it is back in the message box on return, also after iOS ended the app, and the copy is deleted. If you send or change the text during the run, the copy is deleted at once. If the copy cannot be read for the moment, it stays and the app tries again. Attached files are not kept. If the text cannot be saved, the card says so before Shortcuts opens, and you decide whether to run anyway. If you dictate or are in a voice conversation when you tap **Run shortcut**, listening ends first, and the words not yet sent join the text in the message box.
 
 ### Voice in the chat composer
 

@@ -45,6 +45,24 @@ final class PhoneVoiceChat {
         voice.stop()
     }
 
+    /// Turns of a conversation that the Mac has not accepted yet. One that it refuses goes to the draft.
+    @ObservationIgnored private var undelivered: Set<UUID> = []
+
+    /// Before a jump out of the app (#14218): ends a live dictation or conversation and waits for its last words. They go
+    /// to the draft and are not sent. False when, after a bounded wait, a turn may still come back to the draft.
+    /// Test: `PhoneShortcutDraftTests`.
+    func endListening() async -> Bool {
+        if voice.mode != .off, voice.mode != .muted {
+            await voice.endListening()
+            stopReading()
+        }
+        let limit = ContinuousClock.now + .milliseconds(1500)
+        while !undelivered.isEmpty, ContinuousClock.now < limit {
+            do { try await Task.sleep(for: .milliseconds(20)) } catch { break }
+        }
+        return undelivered.isEmpty
+    }
+
     private(set) var heldTurn: String?
     private var speechEnd: ContinuousClock.Instant?
     private var utteranceSubmitted: ContinuousClock.Instant?
@@ -79,6 +97,7 @@ final class PhoneVoiceChat {
     func attach(store: ChatStore, key: ThreadKey) {
         let box = store.draftBox
         voice.onKeep = { box.append($0, to: key) }
+        store.endListening = { [weak self] in await self?.endListening() ?? true }
         // #13703: Stop before a turn's first audio silences that turn, whatever happens to the request.
         store.replyStopAsked = { [weak self] turn in
             guard let self else { return }
@@ -97,13 +116,16 @@ final class PhoneVoiceChat {
             guard let self, let store else { box.append(words, to: key); return }
             stopReading()
             voice.setWaiting(true)
-            let end = voice.lastUtteranceEnd
+            let end = voice.lastUtteranceEnd, id = UUID()
+            undelivered.insert(id)
             Task { @MainActor in
                 let submitted = ContinuousClock.now
                 await VoiceDelivery.deliver(words, to: key, in: store,
                                             interactive: { self.voice.mode == .awake && store.selection == key }) { turn in
+                    self.undelivered.remove(id)
                     self.accepted(turn, store: store, key: key, end: end, submitted: submitted)
                 }
+                self.undelivered.remove(id)
                 self.releaseHold(store: store, key: key)
                 if store.selection == key, !self.speaking, self.heldTurn == nil { self.voice.setWaiting(false) }
             }

@@ -101,6 +101,14 @@ final class PhoneVoice {
         if mode == .dictation { stop() }
     }
 
+    /// Ends whatever listens and returns once its last words are kept, not sent (#14218).
+    func endListening() async {
+        // From here on the turn of a conversation ends as a dictation does: with `onKeep`.
+        if mode == .awake, !playback, listening || finishingAt != nil { mode = .dictation }
+        if mode == .dictation { await endDictation() }
+        if mode != .off { stop() }
+    }
+
     func toggleDialogue() {
         switch mode {
         // A deliberate tap is a manual wake. The standby control remains
