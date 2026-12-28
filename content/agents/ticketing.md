@@ -423,14 +423,14 @@ two of them.
 ### Claim at dispatch
 
 🔴 **`status:in-progress` goes on when the work is dispatched, not when it
-finishes**, together with the claim line. Before you claim, Read
-`{{TM_SKILLS}}/tm-ticketing/SKILL.md`, section "Issue ownership": the check, the
-claim and handoff lines, and stale claims. Owned by another or unclear: change
-nothing and report it.
+finishes**, and only after the claim. Before you claim, Read
+`{{TM_SKILLS}}/tm-ticketing/SKILL.md`, section "Issue ownership", and run its
+whole check. Owned by another or unclear: change nothing and report it.
 
 ```bash
-tm issue transition N status:in-progress
 gh issue comment N --body "<claim line>"
+gh issue view N --json comments     # an earlier valid claim: withdraw and stop
+tm issue transition N status:in-progress
 ```
 
 The claim comment stays a separate `gh issue comment` — the transition posts its
@@ -448,7 +448,7 @@ event owes the label pass immediately.** Nothing sweeps for stale labels later.
 | Live verification evidence in hand | `tm issue transition N status:tested` |
 | Live verification FAILED and a follow-up fix PR is open | `tm issue transition N status:coded` |
 | Closing, with that evidence | `tm issue transition N closed --note "<evidence>"` |
-| Claim withdrawn or stale ("Issue ownership") | `tm issue transition N open` |
+| Claim ended and no other valid claim or handoff remains ("Issue ownership") | `tm issue transition N open` |
 
 ### The close bar
 

@@ -128,12 +128,12 @@ session owns.** This section is the one statement of the rule. Other files
 point here.
 
 **When.** Check before you dispatch, claim, start or resume. Check again
-directly before each push and before you open a PR. Check every issue the work
-names.
+directly before each push and before you open a PR. Check the issues that the
+work implements or closes, not every issue it mentions.
 
-**Who runs it.** The PM has `ticketing` run the issue read. An agent that starts
-or pushes work runs all of it itself: reading an issue changes nothing, so every
-role may do it.
+**Who runs it.** For the PM, `ticketing` runs the whole check. An agent that
+starts or pushes work runs the whole check itself. Reading an issue changes
+nothing, so every role may do it.
 
 **What to check.** Replace `N` with the issue number.
 
@@ -143,13 +143,16 @@ gh pr list --state open --search "N" --limit 100 --json number,title,headRefName
 git ls-remote --heads origin '*N*'
 git branch --list '*N*'
 git worktree list
+git log --branches --not --remotes --oneline --grep '#N'
 ```
 
-Skip hits where `N` is only part of a longer number. For a local branch, `git log
---oneline origin/<default-branch>..<branch>` shows work that is not pushed. A
-command that fails, or output you cannot read, makes the answer "unclear". Empty
-output with exit code 0 is an answer. On another tracker, read its assignee and
-comments in the same way.
+The last command finds commits that name the issue and are on no remote,
+whatever the branch is called; `git branch --contains <sha>` names the branch.
+Skip hits where `N` is only part of a longer number, and branches and worktrees
+whose PR is merged (`gh pr list --state merged --head <branch>`). A command that
+fails, or output you cannot read, makes the answer "unclear". Empty output with
+exit code 0 is an answer. On another tracker, read its assignee and comments in
+the same way.
 
 **Your id.** The short id is the first 8 characters of the session id:
 
@@ -167,13 +170,12 @@ names repeat across machines and change: the short id decides. Take the first
 line that applies:
 
 1. The newest valid claim, handoff or owner ruling in the comments names the
-   owner. A claim is valid only if the issue was free when it was posted, and
-   until it is withdrawn or stale. An assignee who is neither this owner
-   nor the owner before it makes the answer "unclear".
-2. No valid claim, and the assignee is another login: that person owns it.
-3. No valid claim, but an open PR, a branch with unmerged work, a worktree or an
-   in-progress state exists for the issue: "unclear". Work that your dispatch
-   lists as its own, or that a withdrawn or stale claim left, does not count.
+   owner. An assignee who is neither this owner nor the owner before it makes the
+   answer "unclear".
+2. The assignee is another login: that person owns it.
+3. An open PR, an unmerged branch, a worktree or an in-progress state exists for
+   the issue: "unclear". Work that your dispatch lists as its own, or that an
+   ended claim left, does not count.
 4. None of these: the issue is free, also when it is assigned to your own login.
    A `ws/<session>` label is not a claim.
 
@@ -181,9 +183,12 @@ If line 1 names your session, but the issue has an open PR, a branch or a worktr
 that neither your session nor a previous owner made, the answer is also
 "unclear".
 
-A claim without an id stays valid. If it has your session name, the answer is
-"unclear" until the person or session that gave the task confirms that it is
-yours.
+A claim is valid if the issue had no other owner by lines 1 and 2 when it was
+posted. An in-progress state is not an owner. A claim without an id is valid too;
+one with your session name and no id, or an id that is not yours, makes the
+answer "unclear". A claim, handoff or ruling ends when the session it names as
+owner withdraws or hands off, when a later ruling names another owner, or when it
+is stale. It does not come back.
 
 **Result.**
 
@@ -192,24 +197,42 @@ yours.
   work committed locally. Report what you found to the person or session that
   gave you the task. Never take over silently, unassign or relabel.
 
+**Confirmation.** The person or session that gave you the task can settle two
+unclear cases by confirming that the work is their own: an in-progress state with
+no claim, and a claim or handoff with your session name but no id or an earlier
+id. The latter is then yours, not another owner's. Record the confirmation as a
+new claim that says who confirmed it, before the work goes on. No confirmation
+covers an issue that another login is assigned to, has claimed or has an open PR
+for, or that a comment gives to a session with another name, unless that session's
+claim has ended.
+
 **Claim line.** Post it as its own comment:
 
 `Claimed by session <name> (id <short id>), <YYYY-MM-DD> — <what is in flight>.`
 
-Then read the comments again. If two sessions claimed at the same time, the
-earliest claim that is still valid wins, in the order of the comment list. The
-later session posts one comment, `Withdrawn by session <name> (id <short id>),
-<YYYY-MM-DD>.`, and stops. An owner who gives an issue up posts the same line.
+Then read the comments again, before you set the in-progress state. If two
+sessions claimed at the same time, the earlier claim in the comment list is the
+valid one. The later session withdraws, leaves the state alone and stops.
 
-**Handoff line.** Only the current owner writes it:
+**Withdrawal line.** `Withdrawn by session <name> (id <short id>), <YYYY-MM-DD>.`
+An owner who gives the issue up posts it too, and removes their own assignment.
+The state goes back to open only when no valid claim or handoff remains.
 
-`Handed off to session <name> (id <short id>), <YYYY-MM-DD>.`
+**Handoff line.** The current owner writes it:
+
+`Handed off by session <name> (id <short id>) to session <name> (id <short id>), <YYYY-MM-DD>.`
 
 It moves the issue, with the previous owner's branches, PRs and worktrees for it,
-to the named session only. That session needs no new claim. A handoff posted from
-a login other than the current owner's is not valid. A ruling of the repository
-owner, recorded on the issue, moves ownership in the same way. A review or
-comment that was asked for is allowed and moves nothing.
+to the named session only. That session needs no new claim. A ruling of the
+repository owner, recorded on the issue, moves ownership in the same way. A
+review or comment that was asked for is allowed and moves nothing.
+
+A handoff or withdrawal is valid only if the session that gives the issue up is
+the current owner: it has the short id from the owner's claim, and the comment
+comes from the login that posted that claim. If the claim has no id, the session
+name must match instead. An owner by handoff or ruling has no claim of its own,
+so there the short id alone decides. Any other handoff or withdrawal changes
+nothing.
 
 **Stale claim.** A claim is stale only when both are true: the named session is
 gone, AND nothing that refers to the issue (branch push, PR, comment) has moved
@@ -223,8 +246,9 @@ the agent reads them as another owner's.
 
 **What this cannot prove.** On a shared login nobody can prove who wrote a
 comment: the name and the id are only what the writer typed. Local branches and
-worktrees on another machine are not visible. PR search can miss a PR that was
-just opened.
+worktrees on another machine are not visible. Local commits with the number in
+neither the message nor the branch name are not found. PR search can miss a PR
+that was just opened.
 
 ## Every issue: acceptance criteria
 
