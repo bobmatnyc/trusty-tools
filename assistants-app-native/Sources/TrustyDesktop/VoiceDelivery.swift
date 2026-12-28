@@ -72,6 +72,23 @@ final class DraftBox {
     }
 }
 
+/// The store's view of its box.
+extension ChatStore {
+    var drafts: [ThreadKey: String] {
+        get { draftBox.drafts }
+        set { draftBox.drafts = newValue }
+    }
+    var attachments: [ThreadKey: [DraftAttachment]] {
+        get { draftBox.attachments }
+        set { draftBox.attachments = newValue }
+    }
+
+    func addAttachments(_ files: [DraftAttachment], to key: ThreadKey) {
+        guard !files.isEmpty else { return }
+        errors[key] = draftBox.add(files, to: key)
+    }
+}
+
 /// Why: spoken words send by themselves only in interactive mode (#13703); every other path fills the box.
 /// What: the one place that decides between a send and the box, for the Mac, iPhone and iPad.
 /// Test: `VoiceDeliveryTests`, `PhoneVoiceDeliveryTests`.

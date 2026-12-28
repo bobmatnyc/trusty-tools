@@ -150,20 +150,6 @@ final class ChatStore {
         closed = true
         atClose?()
     }
-    var drafts: [ThreadKey: String] {
-        get { draftBox.drafts }
-        set { draftBox.drafts = newValue }
-    }
-    var attachments: [ThreadKey: [DraftAttachment]] {
-        get { draftBox.attachments }
-        set { draftBox.attachments = newValue }
-    }
-
-    func addAttachments(_ files: [DraftAttachment], to key: ThreadKey) {
-        guard !files.isEmpty else { return }
-        errors[key] = draftBox.add(files, to: key)
-    }
-
     /// #13125: the turn that still runs at the Mac, by the last read or a lost stream; see `follow`.
     @ObservationIgnored var openTurns: [ThreadKey: String] = [:]
     var rereads = 0
