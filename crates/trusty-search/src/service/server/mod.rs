@@ -269,6 +269,9 @@ mod tests_14194;
 // #14194: session warming on the Tantivy word index.
 #[cfg(test)]
 mod tests_14194_joint;
+// #14545: a read that overlaps an unload is answered in full or refused.
+#[cfg(test)]
+mod unload_14545_tests;
 // #12819: a corpus open past its timeout gives the index back when it returns.
 #[cfg(test)]
 mod tests_12819;
