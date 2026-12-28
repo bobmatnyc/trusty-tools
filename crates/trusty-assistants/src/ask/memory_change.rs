@@ -142,7 +142,8 @@ pub(super) async fn read_all(assistant: &str, own: &OwnPalace, ids: &[String]) -
 ///
 /// Why: this is the ONE place that decides that a forget asks first, whoever
 /// asked for it. Whether the owner's own "forget X" may skip the question is
-/// his open decision; until then every forget comes through here.
+/// his open decision; until then every forget that can be asked about comes
+/// through here. In a thread file none can, and none is carried out.
 /// What: one action of [`CHANGE_KIND`] that binds each id and exact text of
 /// `forget`; the owner reads `display`. Deletes nothing. An action of another
 /// kind waiting in this turn is kept, and this one is refused.

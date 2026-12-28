@@ -69,6 +69,9 @@ pub(crate) const ANOTHER_WAITS: &str = "I haven't forgotten anything, and I can'
 /// The line when the question could not be recorded (#13600).
 pub(crate) const NOT_ASKED: &str =
     "I haven't forgotten anything, because I couldn't set up the question. Ask me again.";
+/// The line in a thread file, where no yes can follow a question (#13600).
+const IN_THREAD_FILE: &str = "Nothing was forgotten, and the old memory stays as it is. I can't \
+     remove a memory in this conversation, so ask me in the chat.";
 
 /// A word saying a forget is done: "forgot", "deleted", "done" (#13439).
 static DONE_CLAIM: LazyLock<Regex> = LazyLock::new(|| {
@@ -245,8 +248,11 @@ fn forget_asked(calls: &[ToolCallRecord]) -> bool {
 /// question is recorded for all of them. When a text cannot be read, or the
 /// drawers are too many, no question is recorded and the answer says that
 /// nothing was forgotten. A model that already said it is done
-/// ([`claims_done`]) is corrected in the same line.
-/// Test: `super::tests::memory_forget_tests::one_forget_deletes_that_drawer_and_the_answer_says_so`,
+/// ([`claims_done`]) is corrected in the same line. #13600: in a thread file
+/// nothing is read or asked; the answer sends the owner to the chat.
+/// Test: `super::tests::memory_change_tests::a_forget_of_one_memory_in_a_thread_file_asks_for_no_yes`,
+/// `super::tests::memory_change_tests::a_correction_in_a_thread_file_saves_and_keeps_the_old_fact`,
+/// `super::tests::memory_forget_tests::one_forget_deletes_that_drawer_and_the_answer_says_so`,
 /// `super::tests::memory_forget_tests::a_confirmed_forget_is_stated_once_in_plain_words`,
 /// `super::tests::memory_forget_tests::a_confirmed_correction_states_its_completion_once`,
 /// `super::tests::memory_forget_tests::two_forgets_in_one_turn_delete_nothing_and_list_both`,
@@ -261,6 +267,10 @@ pub(crate) async fn settle(
     let ids = queued(calls);
     if ids.is_empty() {
         return answer;
+    }
+    // #13600: before any question, since a yes could never answer it here.
+    if turn.in_thread_file() {
+        return with_note(&answer, IN_THREAD_FILE);
     }
     if ids.len() > MAX_DRAWERS {
         return with_note(&answer, TOO_MANY);

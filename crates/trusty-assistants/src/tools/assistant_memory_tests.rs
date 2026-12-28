@@ -162,6 +162,9 @@ pub(crate) struct Lists {
     pub(crate) received: Arc<Mutex<Vec<Value>>>,
     /// Answer as a daemon older than `hide_retired`: no echo, ever.
     pub(crate) no_echo: bool,
+    /// The ids of retired drawers: a list with `hide_retired` leaves them out,
+    /// and a read by id shows them unmarked, as the daemon's does (#13600).
+    pub(crate) retired: Arc<Mutex<Vec<String>>>,
 }
 
 impl Lists {
@@ -245,7 +248,16 @@ async fn slot_mock(drawers: Drawers, forget: Forget, lists: Lists) -> uds_mock::
                     Ok(json!({ "palace": palace, "drawers": [] }))
                 }
                 "memory_recall" | "memory_list" => {
-                    let held: Vec<_> = rows.iter().filter(|r| r.0 == palace).collect();
+                    let hide = method == "memory_list" && params["hide_retired"] == json!(true);
+                    let retired = lists
+                        .retired
+                        .lock()
+                        .map_err(|_| RpcError::internal("poisoned"))?
+                        .clone();
+                    let held: Vec<_> = rows
+                        .iter()
+                        .filter(|r| r.0 == palace && !(hide && retired.contains(&r.1)))
+                        .collect();
                     // #13600: a list shows the newest 50, as the daemon's does.
                     let older = match method.as_str() {
                         "memory_list" => held.len().saturating_sub(50),

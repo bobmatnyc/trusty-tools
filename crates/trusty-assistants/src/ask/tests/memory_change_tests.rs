@@ -30,7 +30,7 @@ use crate::ask::memory_write::TEST_SOCKET;
 use crate::ask::owner_turns::test_support::{engine_turn, log_owner_turn};
 use crate::ask::owner_turns::{AskTurn, plain_thread_id};
 use crate::ask::tools::build_registry_bound;
-use crate::ask::{AskEngine, AskOrigin, TurnLog};
+use crate::ask::{AskEngine, AskOrigin, Origin, ThreadRef, TurnLog};
 use crate::assistants::AssistantHome;
 use crate::tools::assistant_memory::m47_tests::{Drawers, mock_id, slot_daemon};
 use crate::uds_mock::{self, RpcError};
@@ -467,6 +467,102 @@ async fn an_unreadable_store_forgets_nothing_and_says_so() {
     std::fs::write(store_path(rig.home.path()), "not json\nnor this\n").expect("corrupt");
     assert_eq!(rig.yes().await, UNREAD_APPROVAL);
     assert_eq!(rig.texts(), [GATE]);
+}
+
+/// Asserts that `rig`'s owner says yes and nothing changes: the reply says the
+/// yes could not be used, the daemon still holds `held`, and the question is
+/// not used up.
+async fn assert_yes_not_used(rig: &Rig, held: &[(String, String)]) {
+    let answer = rig.yes().await;
+    assert!(answer.contains("couldn't use that yes"), "{answer}");
+    assert!(answer.contains("nothing was forgotten"), "{answer}");
+    assert!(!answer.contains(FORGOTTEN), "{answer}");
+    assert_eq!(rows(&rig.drawers), held);
+    let store = std::fs::read_to_string(store_path(rig.home.path())).expect("store");
+    assert!(!store.contains("\"consumed\""), "{store}");
+}
+
+/// Why: #13600 — the account of a memory change is the palace it was asked
+/// about. The own palace changes before the yes, and the new one holds the
+/// same id and text, so only the account check can stop the delete.
+#[tokio::test]
+async fn a_yes_for_another_account_changes_nothing() {
+    let rig = Rig::holding(&[GATE]).await;
+    rig.forget(0).await;
+    let row = ("moved".to_string(), mock_id(0), None, GATE.to_string());
+    rig.drawers.lock().expect("lock").push(row);
+    std::fs::write(rig.home.config_path(), "[memory]\npalace = \"moved\"\n").expect("config");
+    assert_eq!(own_palace_of(&rig.home).as_deref(), Ok("moved"));
+    let held = rows(&rig.drawers);
+    assert_eq!(held.len(), 2);
+    assert_yes_not_used(&rig, &held).await;
+}
+
+/// Why: #13600 — the yes binds the hash of the payload. The stored payload is
+/// changed to name another memory, which the daemon does hold with that text,
+/// so only the hash check can stop the delete.
+#[tokio::test]
+async fn a_yes_against_a_changed_payload_changes_nothing() {
+    let rig = Rig::holding(&[GATE, LOCKER]).await;
+    rig.forget(0).await;
+    let path = store_path(rig.home.path());
+    let store = std::fs::read_to_string(&path).expect("store");
+    let mut line: Value = serde_json::from_str(store.trim_end()).expect("one line");
+    line["payload"] = json!({"forget": [{"id": mock_id(1), "text": LOCKER}]});
+    std::fs::write(&path, format!("{line}\n")).expect("changed");
+    let held = rows(&rig.drawers);
+    assert_yes_not_used(&rig, &held).await;
+}
+
+/// The owner's terminal ask in a new thread file from `origin`, whose model
+/// makes one call of `tool` with `args`. Asserts that no question is stored or
+/// asked, and that the answer sends the owner to the chat.
+async fn ask_in_thread_file(rig: &Rig, origin: Origin, tool: &str, args: Value) {
+    let llm = Arc::new(Scripted::new(vec![tool_call(tool, args), text("Okay.")]));
+    let engine = AskEngine::new(rig.home.clone(), llm.clone())
+        .with_mcp_config(empty_servers(&rig.tmp))
+        .with_thread(Some(ThreadRef {
+            origin,
+            key: "k-1".into(),
+        }))
+        .with_origin(Some(AskOrigin::Cli));
+    let socket = rig.daemon.socket().to_path_buf();
+    let answer = TEST_SOCKET
+        .scope(socket, engine.ask(FORGET_ASK))
+        .await
+        .expect("the ask answers");
+    assert_eq!(llm.requests().len(), 2, "the tool was called: {answer}");
+    assert!(answer.contains("Nothing was forgotten"), "{answer}");
+    assert!(answer.contains("the old memory stays as it is"), "{answer}");
+    assert!(answer.contains("ask me in the chat"), "{answer}");
+    let lower = answer.to_lowercase();
+    assert!(!lower.contains("reply yes"), "{answer}");
+    assert!(!lower.contains("pending action"), "{answer}");
+    let store = std::fs::read_to_string(store_path(rig.home.path())).unwrap_or_default();
+    assert!(!store.contains(CHANGE_KIND), "{store}");
+}
+
+/// Why: #13600 — a thread file holds one turn, so a yes can never follow a
+/// question in it. A forget of one memory there asks nothing and deletes
+/// nothing, whoever started the thread.
+#[tokio::test]
+async fn a_forget_of_one_memory_in_a_thread_file_asks_for_no_yes() {
+    for origin in [Origin::Owner, Origin::Branch, Origin::Task] {
+        let rig = Rig::holding(&[GATE, LOCKER]).await;
+        let args = json!({ "drawer_id": mock_id(0) });
+        ask_in_thread_file(&rig, origin, "memory_forget", args).await;
+        assert_eq!(rig.texts(), [GATE, LOCKER], "{origin:?}");
+    }
+}
+
+/// Why: #13600 — a correction in a thread file still saves the new fact; the
+/// old one stays, and the owner is told so.
+#[tokio::test]
+async fn a_correction_in_a_thread_file_saves_and_keeps_the_old_fact() {
+    let rig = Rig::holding(&[LOCKER]).await;
+    let args = json!({"text": "The locker is 57", "replaces": [mock_id(0)]});
+    ask_in_thread_file(&rig, Origin::Owner, "memory_remember", args).await;
+    assert_eq!(rig.texts(), [LOCKER, "The locker is 57"]);
 }
 
 /// The `proposed` line as a build before #13600 declares it.

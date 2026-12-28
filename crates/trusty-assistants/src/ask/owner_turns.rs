@@ -283,6 +283,13 @@ impl AskTurn {
         &self.thread_id
     }
 
+    /// Whether this turn's thread is a thread file. #13600: such a file holds
+    /// one turn, so no yes can follow a question asked in it.
+    /// Test: `crate::ask::tests::memory_change_tests::a_forget_of_one_memory_in_a_thread_file_asks_for_no_yes`.
+    pub(super) fn in_thread_file(&self) -> bool {
+        is_thread_file_id(&self.thread_id)
+    }
+
     /// The owner's current message, when not stored yet.
     pub fn owner_text(&self) -> Option<&str> {
         self.owner_text.as_deref()

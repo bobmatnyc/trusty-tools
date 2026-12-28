@@ -38,6 +38,8 @@ use crate::tools::assistant_memory::m47_tests::{
 /// The current marker and an older one, as in the live report.
 const CURRENT: &str = "Test marker is CEDAR-OTTER-1209-B";
 const OLDER: &str = "Test marker is AMBER-WREN-1209";
+/// A marker a later write has retired (#13600).
+const RETIRED: &str = "Test marker is BIRCH-LARK-1208";
 
 /// The model's reply in these asks: it states no outcome, as the forget
 /// tool tells it (#13439).
@@ -1023,9 +1025,10 @@ async fn ask_which(
     above_pending(&answer).to_string()
 }
 
-/// Why: #13432 criterion 1 — a list made for the forget question would hide
-/// retired drawers. #13600: the texts are read by id, so a list is not needed,
-/// and both memories are shown.
+/// Why: #13432 criterion 1 — every list of a turn that forgets hides retired
+/// drawers. #13600: the forget question reads its texts by id and makes no
+/// list, so the model lists here first, as it does to find the ids; a list
+/// that shows retired drawers, its own or the engine's, fails this test.
 #[tokio::test]
 async fn forget_labels_hide_retired_whatever_the_model_asks() {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -1033,16 +1036,55 @@ async fn forget_labels_hide_retired_whatever_the_model_asks() {
     let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
     let lists = Lists::default();
     let daemon = listing_daemon(drawers.clone(), lists.clone()).await;
-    let ids = store(&tmp, &a, daemon.socket(), &drawers, &[CURRENT, OLDER]).await;
+    let texts = [CURRENT, OLDER, RETIRED];
+    let ids = store(&tmp, &a, daemon.socket(), &drawers, &texts).await;
+    lists.retired.lock().expect("lock").push(ids[2].clone());
 
-    let notice = ask_which(&tmp, &a, daemon.socket(), &ids).await;
+    let calls = [
+        ("memory_list", json!({})),
+        ("memory_forget", json!({"drawer_id": ids[0]})),
+        ("memory_forget", json!({"drawer_id": ids[1]})),
+    ];
+    let question = "Forget my test marker";
+    let (results, notice) = ask(&tmp, &a, question, daemon.socket(), &calls).await;
 
     let hide = lists.hide_retired();
+    assert!(!hide.is_empty(), "no list was made: {results:?}");
     assert!(hide.iter().all(|h| *h == json!(true)), "{hide:?}");
+    assert!(results[0].contains(CURRENT), "{results:?}");
+    assert!(!results[0].contains(RETIRED), "{results:?}");
+    assert!(!notice.contains(RETIRED), "{notice}");
     assert!(
         notice.contains(CURRENT) && notice.contains(OLDER),
         "{notice}"
     );
+}
+
+/// Why: #13600 — a retired memory named by its id, say from earlier in the
+/// talk. This records what happens today: no list shows it, but the read by id
+/// does, and the question shows its text with no word that it is retired. It
+/// is deleted only after the owner's yes.
+#[tokio::test]
+async fn a_retired_memory_named_by_id_is_shown_without_a_mark() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let a = home(&tmp, "izzie");
+    let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
+    let lists = Lists::default();
+    let daemon = listing_daemon(drawers.clone(), lists.clone()).await;
+    let ids = store(&tmp, &a, daemon.socket(), &drawers, &[CURRENT, RETIRED]).await;
+    lists.retired.lock().expect("lock").push(ids[1].clone());
+
+    let calls = [
+        ("memory_list", json!({})),
+        ("memory_forget", json!({"drawer_id": ids[1]})),
+    ];
+    let question = "Forget my test marker";
+    let (results, answer) = ask(&tmp, &a, question, daemon.socket(), &calls).await;
+
+    assert!(!results[0].contains(RETIRED), "{results:?}");
+    let shown = format!("This is what I would forget:\n- {RETIRED}\nReply yes to forget it.");
+    assert!(above_pending(&answer).contains(&shown), "{answer}");
+    assert_eq!(rows(&drawers).len(), 2, "nothing goes before the yes");
 }
 
 /// Why: #13432 criterion 3 — a daemon older than `hide_retired` cannot read a
