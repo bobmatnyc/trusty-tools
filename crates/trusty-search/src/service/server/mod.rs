@@ -117,6 +117,9 @@ mod query_idle_14094_tests;
 // #14094: an index with embedding queued or running is never unloaded.
 #[cfg(test)]
 mod embed_hold_14094_tests;
+// #14094: nor is one whose load repair is queued or running.
+#[cfg(test)]
+mod load_repair_hold_14094_tests;
 mod resident_budget;
 #[cfg(test)]
 mod resident_budget_14094_tests;

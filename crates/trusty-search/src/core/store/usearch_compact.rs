@@ -89,6 +89,13 @@ pub(super) struct CompactAbandoned;
 /// the next heal starts.
 static HEAL_GATE: Semaphore = Semaphore::const_new(1);
 
+/// Hold the daemon-wide heal gate, so a load repair stays queued (#14094).
+/// The gate is process-global: call it only from an isolated child process.
+#[cfg(test)]
+pub(crate) async fn hold_heal_gate() -> tokio::sync::SemaphorePermit<'static> {
+    HEAL_GATE.acquire().await.expect("the gate is never closed")
+}
+
 /// Churn that makes a compaction due for an index holding `live` vectors.
 /// Test: `super::tests_9450::the_threshold_scales_with_live_keys`.
 pub(super) fn compact_threshold(live: usize) -> u64 {
