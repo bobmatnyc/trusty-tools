@@ -391,10 +391,12 @@ Every branch reachable inside the bound carries a `kani::cover!`. The runner
 fails unless the cover total equals `EXPECTED_COVERS` in `scripts/kani_prove.sh` (9 for the first proof) and
 every cover is satisfied. Its fault modes run on a temporary copy of the
 function: `--faulty=revise` deletes the `Revise` arm, `--faulty=swap` exchanges
-two rejection reasons, and `--faulty=all` runs both. `revise` passes only when
-both the Ok/Err assertion and the reason assertion fail. `swap` passes only
-when the reason assertion fails and the Ok/Err assertion does not. Run
-`--faulty=all` before retiring any test.
+two rejection reasons, and `--faulty=all` runs both. A fault counts as caught
+only when exactly one check fails: the Ok/Err assertion for `revise`, the reason
+assertion for `swap`. Kani ends a path at its first failed assertion, so
+`revise` does not fail the reason assertion too. Run `--faulty=all` before
+retiring any test. `scripts/kani_prove_selftest.sh` tests this judging on saved
+logs, without Kani.
 
 **First proof:** `verdict_proofs::validate_ok_iff_spec` in
 `trusty-delegation-guard`, for `DgVerdict::validate` (#13954). The proof
@@ -402,7 +404,9 @@ fully covers two `validate` unit tests: `allow_with_failure_category_is_rejected
 and `revise_without_rule_ref_is_rejected`. It covers `status_and_verdict_must_agree`
 for 4 of its 5 cases. The 301-character `mismatch` case lies outside the bound,
 so the unit tests (`mismatch_of_301_*`) keep it. All three tests stay until a
-Kani CI job exists, because the proof runs only on demand.
+Kani CI job exists, because the proof runs only on demand. Loops are bounded at
+70 iterations. Measured with Kani 0.68.0, build included: about 160 s and 5.9 GB
+peak for the proof, 135 to 170 s for each fault and 6.5 GB peak for both in turn.
 
 ## How Much Gate Output the PR Body Owes
 

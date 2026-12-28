@@ -24,10 +24,15 @@
 //! Bound and fixed values: `mismatch` is the fixed short string `"r1"`, so the
 //! 300-char rule is never violated here. `event_id`, `dedupe_key`,
 //! `prompt_sha256`, `funded_by`, `evidence_needed`, `latency_ms` and `tokens`
-//! are fixed valid values; `validate` reads none of them. Loops are unwound 70
-//! times: the longest runs over the 64-character digest, and comparing two reason
-//! strings has a symbolic length, which Kani would otherwise unwind forever. Kani
-//! fails the proof when a loop can run past the bound.
+//! are fixed valid values; `validate` reads none of them. Loops are unwound at
+//! most 70 times. The longest loop with a fixed count runs 64 times, over the
+//! digest. Comparing two reason strings and dropping `rule_refs` have a length
+//! that Kani treats as symbolic, so they need the bound. Kani fails the proof
+//! when a loop can run past it.
+//!
+//! Faults (`scripts/kani_prove.sh --faulty=all`): without the `Revise` rule only
+//! the `Ok`/`Err` assertion fails, because Kani ends a path at its first failed
+//! assertion; with two reasons swapped only the reason assertion fails.
 //!
 //! Unit tests of `validate`, and what the proof covers by behaviour
 //! (`crates/trusty-delegation-guard/tests/verdict_schema.rs`):
