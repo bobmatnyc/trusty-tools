@@ -1,0 +1,222 @@
+"""A session template: a local folder whose settings and instructions one run starts with (#14197).
+
+Why: flags cannot be saved, edited or hashed as one object, and a template that is edited later must not change what a
+run appears to have used.
+What: `load` reads `template.toml` (required, some of `start`'s own options) and `CLAUDE.md` (optional) once each,
+checks those bytes and refuses everything else in the folder. `args.resolve` fills in the options no flag gave. The run keeps
+the checked bytes in `<run>/template/`, and `deliver` sends that copy of `CLAUDE.md`, over stdin only, to
+`$HOME/.claude/CLAUDE.md` on the node, where tcode's PM reads it. A refusal names the file and the rule, never a text
+of the template or the folder's path. The rules are patterns: they cannot prove that no secret is there.
+Test: `tests.test_template`.
+"""
+# #14197: session templates.
+
+from __future__ import annotations
+
+import argparse
+import dataclasses
+import hashlib
+import os
+import pwd
+import re
+import stat
+import subprocess
+import tomllib
+from typing import Any
+
+from .nodes import NODE_CMD_TIMEOUT_S, Node, NodeError
+from .rundir import RunDir, write_atomic
+from .signer_cost import _usd
+
+SETTINGS, INSTRUCTIONS = "template.toml", "CLAUDE.md"
+LIMITS = {SETTINGS: 4 * 1024, INSTRUCTIONS: 32 * 1024}
+IGNORED = ".DS_Store"               # the Finder makes it; never read, never copied
+COPY_DIR = "template"               # in the run directory
+KEYS = {"model_id", "deadline_min", "budget_usd", "pm_max_turns", "image"}         # `args.TEMPLATED` has the built-in values
+# Both reach a command line, so nothing there may read as an option, a second word or a sign-in.
+TEXTS = {"model_id": re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}"),
+         "image": re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}(?:@sha256:[0-9a-f]{64})?")}
+WHOLE = {"pm_max_turns"}
+CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
+SHOWN_NAME = re.compile(r"[A-Za-z0-9._-]{1,40}")
+# Those of container/scan_image.py, or stricter, with no exception for examples, and more.
+RULES = [
+    ("aws-access-key-id", re.compile(r"(?:AKIA|ASIA)[0-9A-Z]{16}")),
+    ("aws-secret-key", re.compile(r"(?i)aws_secret_access_key[\"'\s=:]{1,20}[A-Za-z0-9/+]{40}")),
+    ("private-key", re.compile(r"-----BEGIN [A-Z0-9 ]{0,40}PRIVATE" r" KEY")),
+    ("github-token", re.compile(r"gh[pousr]_[A-Za-z0-9]{36}")),
+    ("github-pat", re.compile(r"github_pat_[A-Za-z0-9_]{22}")),
+    ("slack-token", re.compile(r"xox[a-z]-[0-9A-Za-z-]{10}")),
+    ("anthropic-key", re.compile(r"sk-ant-[A-Za-z0-9_-]{20}")),
+    ("sk-key", re.compile(r"(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{16}")),
+    ("google-key", re.compile(r"AIza[0-9A-Za-z_-]{35}")),
+    ("url-sign-in", re.compile(r"://(?!git@)[^\s/@]{1,512}@")),
+    ("secret-assignment", re.compile(r"(?i)(?:key|token|secret|password|passwd)[\"'`*]{0,4}[ \t]{0,20}[:=][=>]?[*]{0,2}[ \t]{0,20}[^\s*]")),
+    ("private-path", re.compile(r"/Users/[^/\s]|/home/(?!agent(?![\w.-]))[^/\s]|~(?:[A-Za-z_][\w.-]{0,63})?/|(?i:[a-z]:[\\/]{1,4}Users[\\/])")),
+]
+# `-C`: a file that is there already is never replaced. The read-back proves that all of it arrived.
+DELIVER_SCRIPT = ('set -euC; umask 077; mkdir -p "$HOME/.claude"; cat > "$HOME/.claude/CLAUDE.md"; '
+                  'cat "$HOME/.claude/CLAUDE.md"')
+
+
+class TemplateError(ValueError):
+    """A template that `start` refuses."""
+
+
+@dataclasses.dataclass(frozen=True)
+class Template:
+    """The checked bytes of one template, and the options they set."""
+
+    name: str
+    files: dict[str, bytes]
+    values: dict[str, Any]
+
+    def record(self, sources: dict[str, str]) -> dict[str, Any]:
+        """`run.json`'s `template`. `hash` is the SHA-256 of what `shasum -a 256 <each file, sorted>` prints."""
+        files = {name: _sha(data) for name, data in sorted(self.files.items())}
+        return {"name": self.name, "files": files, "sources": sources,
+                "hash": _sha("".join(f"{sha}  {name}\n" for name, sha in files.items()).encode()),
+                "instructions_reach": ["pm"] if INSTRUCTIONS in files else []}
+
+    def save(self, run_dir: RunDir) -> None:
+        """Keep the checked bytes in the run directory."""
+        folder = run_dir.path / COPY_DIR
+        folder.mkdir(mode=0o700)
+        for name, data in self.files.items():
+            write_atomic(folder / name, data)
+
+
+def _sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _homes() -> list[str]:
+    """The operator's home folder in each form it may be written in."""
+    found = {os.path.expanduser("~"), pwd.getpwuid(os.getuid()).pw_dir}
+    return sorted(h for h in found | {os.path.realpath(h) for h in found} if len(h) > 1 and h.startswith("/"))
+
+
+def problem(text: str) -> str | None:
+    """The rule that `text` breaks and its line, never the text; else `None`."""
+    if found := CONTROL.search(text):
+        return f"a control character in line {text.count(chr(10), 0, found.start()) + 1}"
+    homes = [("private-path", re.compile(re.escape(home) + r"(?![\w.-])", re.IGNORECASE)) for home in _homes()]
+    for name, rule in [*RULES, *homes]:
+        if found := rule.search(text):
+            return f"rule {name} in line {text.count(chr(10), 0, found.start()) + 1}"
+    return None
+
+
+def _read(folder: int, name: str) -> bytes:
+    """The bytes of the regular file `name`; a link, a pipe or a file over its limit is refused."""
+    try:
+        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder)
+    except OSError as exc:
+        raise TemplateError(f"template refused: {name} is missing, a link or not readable ({exc.strerror})") from None
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
+        os.close(fd)
+        raise TemplateError(f"template refused: {name} is not a regular file")
+    with os.fdopen(fd, "rb") as handle:
+        data = handle.read(LIMITS[name] + 1)
+    if len(data) > LIMITS[name]:
+        raise TemplateError(f"template refused: {name} is larger than {LIMITS[name]} bytes")
+    return data
+
+
+def _settings(text: str) -> dict[str, Any]:
+    """The options of `template.toml`. No message repeats a key or a value that is not known to be harmless."""
+    try:
+        doc = tomllib.loads(text)
+    except (ValueError, RecursionError) as exc:
+        line = re.search(r"at line (\d+)", str(exc))
+        raise TemplateError(f"template refused: {SETTINGS} is not valid TOML"
+                            + (f" (line {line[1]})" if line else "")) from None
+    if not doc.keys() <= KEYS:
+        raise TemplateError(f"template refused: {SETTINGS} has a key that is not known; known: {', '.join(sorted(KEYS))}")
+    for key, value in doc.items():
+        if key in TEXTS:
+            if not isinstance(value, str) or not TEXTS[key].fullmatch(value):
+                raise TemplateError(f"template refused: {key} in {SETTINGS} is not a plain {key} text")
+            if why := problem(value):               # an escape such as \u0041 hides it from the scan of the file
+                raise TemplateError(f"template refused: {key} in {SETTINGS}: {why.partition(' in line')[0]}")
+        elif isinstance(value, bool) or not isinstance(value, int if key in WHOLE else (int, float)) or not abs(value) < 1e10:
+            raise TemplateError(f"template refused: {key} in {SETTINGS} is not a {'whole ' if key in WHOLE else ''}number")
+    return {key: value if key in TEXTS or key in WHOLE else float(value) for key, value in doc.items()}
+
+
+def load(path: str) -> Template:
+    """Why: what is checked must be what is used, and nothing the user did not mean to send may go with it.
+    What: the template in the folder `path`; `TemplateError` for any entry but the two files, and for a file that is
+    missing, linked, too large, not UTF-8 text, not valid, or that breaks a rule.
+    Test: `tests.test_template.RefusalTest`.
+    """
+    try:
+        folder = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    except OSError as exc:
+        raise TemplateError(f"template refused: the folder cannot be read ({exc.strerror})") from None
+    try:
+        found = set(os.listdir(folder)) - {IGNORED}
+        for extra in sorted(found - LIMITS.keys()):
+            shown = extra if SHOWN_NAME.fullmatch(extra) and not problem(extra) else "an entry whose name is not shown"
+            raise TemplateError(f"template refused: it holds {shown}; only {SETTINGS} and {INSTRUCTIONS} are allowed"
+                                + (" (agents are not supported yet)" if extra == "agents" else ""))
+        files = {name: _read(folder, name) for name in LIMITS if name in found or name == SETTINGS}
+    finally:
+        os.close(folder)
+    texts = {}
+    for name, data in files.items():
+        try:
+            texts[name] = data.decode("utf-8")
+        except UnicodeDecodeError:
+            raise TemplateError(f"template refused: {name} is not UTF-8 text") from None
+        if why := problem(texts[name]):
+            raise TemplateError(f"template refused: {name}: {why}")
+    name = os.path.basename(os.path.abspath(path))
+    if not name.isprintable() or problem(name):
+        raise TemplateError("template refused: the folder's own name has a control character or breaks a rule")
+    return Template(name, files, _settings(texts[SETTINGS]))
+
+
+def check_budget(args: argparse.Namespace, signer: dict[str, Any] | None) -> None:
+    """Why: the signer enforces its own budget, so a lower one in a template would only label the record.
+    What: `TemplateError` unless the run's budget is a number above 0 and the signer's (its `start` line; `None` for a
+    run without a signer) is known and not above it.
+    Test: `tests.test_template.BudgetTest`.
+    """
+    limit, allowed = _usd(str(args.budget_usd)), _usd((signer or {}).get("budget_usd"))
+    if not limit:
+        raise TemplateError("the budget of a run with a template must be a number above 0")
+    if signer is not None and (allowed is None or allowed > limit):
+        raise TemplateError(f"the budget is a hard cap with a template, but the signer allows {allowed or 'an unknown sum'}"
+                            f"{' USD' if allowed else ''}, not at most the run's budget: start the signer with a lower --budget")
+
+
+def deliver(state: dict[str, Any], run_dir: RunDir, node: Node) -> None:
+    """Why: a run that says it used the template's instructions must have them, whole, before its first task.
+    What: checks each file of the run's copy against `run.json`, sends `CLAUDE.md` to the node and compares what the
+    node then has. Any failure is a `NodeError`, which fails the start.
+    Test: `tests.test_template.DeliveryTest`.
+    """
+    if "template" not in state:
+        return
+    wanted, copies = state["template"]["files"], {}
+    try:
+        folder = os.open(run_dir.path / COPY_DIR, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError as exc:
+        raise NodeError(f"the run's copy of the template cannot be read ({exc.strerror})") from None
+    try:
+        copies = {name: _read(folder, name) for name in wanted}
+    except TemplateError as exc:
+        raise NodeError(f"the run's copy of the template: {str(exc).removeprefix('template refused: ')}") from None
+    finally:
+        os.close(folder)
+    if {name: _sha(data) for name, data in copies.items()} != wanted:
+        raise NodeError("the run's copy of the template is not what start checked; nothing of it was sent")
+    if INSTRUCTIONS not in copies:
+        return
+    try:
+        proc = node.run(node.exec_argv(DELIVER_SCRIPT), copies[INSTRUCTIONS], NODE_CMD_TIMEOUT_S, env=node.home_env())
+    except subprocess.TimeoutExpired:           # its text has the whole ssh command
+        raise NodeError(f"the template's {INSTRUCTIONS} was not on the node after {NODE_CMD_TIMEOUT_S:.0f} s") from None
+    if proc.stdout != copies[INSTRUCTIONS]:
+        raise NodeError(f"the template's {INSTRUCTIONS} did not arrive on the node as it was sent")

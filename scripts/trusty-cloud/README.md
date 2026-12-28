@@ -14,7 +14,7 @@ tc-run start --node evo --repo <path|url> --sha <sha> (--task "<text>" | --task-
              --image <ref> --test-image <ref> [--model mock|live|fake-upstream] [--model-id us.amazon.ergo-1.0]
              [--mock-mode echo] [--signer-url <url>] [--cpus N] [--memory SIZE]
              [--deadline-min 30 (at most 30)] [--budget-usd 3] [--pm-max-turns 1000]
-             [--follow-up-wait-s 60 (0 to 600)]
+             [--follow-up-wait-s 60 (0 to 600)] [--template <folder> (see 'Session templates')]
              live on the node also: --fwd-image <ref> --signer-log <path> [--signer-port <port>] [--fwd-idle-s 300]
 tc-run watch <run-id> [--after-seq N] [--follow] [--json]
 tc-run send <run-id> ("<text>" | --text-file <path>)       # session.send; prints queued:true|false
@@ -169,6 +169,7 @@ Run directory: `$TC_RUNS_DIR/<run-id>/` (default
 `run.json`, `events.jsonl`, `transcript.json`, `patch.diff`, `recovered.diff`, `test.log`,
 `metrics.json`, `measurements.json`, `agent.log`, `node.stderr`, `node.argv.log` (the remote
 `docker run` argv of each container, one JSON list per line, `-e` names without values),
+`template/` (only with `--template`, see 'Session templates'),
 `mock-requests.jsonl` (mock runs only, see below), and `ctl.sock` (0600) while the agent lives.
 
 ## The end of the signer
@@ -212,6 +213,59 @@ What stays with the operator:
   run's, so tc-run names no pid.
 - A refused `start` has no run, so its signer stays: use it for the next `start`, or end it.
 - A signer on another host: the list of processes is this host's only.
+
+## Session templates
+
+`tc-run start --template <folder>` starts a run from a saved setup (#14197, `tc_run/template.py`). A template is a folder on
+this Mac with one settings file, `template.toml`, and optionally one instructions file, `CLAUDE.md`. `templates/default/` is
+the generic one: it sets no option and has short, neutral instructions. Use it as it is, or copy it and edit the copy. From
+the top folder of this repository:
+
+```
+MINE="$HOME/.config/trusty-cloud/templates/mine"
+if [ -e "$MINE" ]; then echo "STOP: that template is there already"
+else mkdir -p "$HOME/.config/trusty-cloud/templates" && cp -R scripts/trusty-cloud/templates/default "$MINE"; fi
+```
+
+Then add `--template "$HOME/.config/trusty-cloud/templates/mine"` to the `start` command. The option takes a path: no name is
+looked up, and no template is used without the option.
+
+- `template.toml` may set `model_id`, `deadline_min`, `budget_usd`, `pm_max_turns` and `image`, each the `start` option of that
+  name. Repository, commit, task, test and everything else stay arguments. A flag wins over the template, the template over
+  `$TC_IMAGE`, and that over the built-in value. The limits of the flags hold for the template too.
+- The budget is a hard cap with `--template`, whether the template, a flag or the built-in value set it: `start` refuses, before
+  the run starts, when the `start` line in the signer's log allows more or names no budget. Start the signer with a `--budget`
+  at or below it. A mock run has no signer and spends nothing. Without `--template`, `--budget-usd` is only recorded.
+- `CLAUDE.md` goes to `$HOME/.claude/CLAUDE.md` on the node, outside `/work`, so it is in no patch and no tested tree. It is sent
+  after the checkout and before the first task, over stdin, and read back. When it does not arrive whole, or a file of that
+  name is there already, the start fails and the containers are removed.
+- The instructions reach the PM only: tcode puts that file into the PM's prompt at every task, and it does not put it into the micro
+  coder's. The PM may repeat parts of it when it delegates, and the coder's shell can read the file. `RealTcodeTest` in
+  `tests/test_template.py` checks both prompts with a real tcode; it is skipped unless `TC_REAL_TCODE` names one.
+- The repository's own instruction files come later in that prompt. tcode leaves the template's file out when a
+  `claudeMdExcludes` pattern of the repository matches its path, and cuts or drops it when the repository's `CLAUDE.md` files are
+  so large that all of them pass 128 KiB. The start does not fail for either; only the second is named, in a `log` event of the run.
+- `run.json` `template` has the folder's name (not its path), the SHA-256 of each file, one hash over both, what set each option,
+  and who gets the instructions. `<run-dir>/template/` keeps the bytes that were checked, and the node gets that copy, so a later
+  edit of the template changes neither. The one hash is what `shasum -a 256 CLAUDE.md template.toml | shasum -a 256` prints
+  there (without `CLAUDE.md` when the template has none).
+- `--node local` takes a template in mock runs only, as it takes only those. The file goes to the empty home of that run,
+  never to yours.
+
+`start` refuses a template before any node command, and leaves no run directory, when:
+
+- the folder holds anything but the two files (`.DS_Store` is ignored and never copied). A folder with `agents/` is refused, as
+  agents are not supported yet;
+- a file is a link or no regular file, is no UTF-8 text, has control characters, or is too large (`template.toml` 4 KiB,
+  `CLAUDE.md` 32 KiB);
+- `template.toml` is not valid, or has another key, a table or a wrong type;
+- a file matches a pattern for a key or token (AWS, private key, GitHub, Slack, Anthropic, `sk-`, Google), a sign-in in a URL, or
+  a value after `key`, `token`, `secret` or `password` and `:` or `=`. This also refuses harmless text of that form: reword it;
+- a file names a private path: your home folder, `/Users/<name>`, `/home/<name>` other than `/home/agent`, `~/`, or `C:\Users\`.
+
+The refusal names the file, the rule and the line, never the text. A pattern check does not prove that no secret is there: an
+unlabelled random string passes. Treat a template as given to the model and readable on the node, and put no secret in it. The
+check covers the template only, not the repository or the task.
 
 ## Copies of the change
 
@@ -493,6 +547,7 @@ No docker, ssh or tcode build is needed; `timeout` (coreutils) is. `tests/test_s
 `tests/test_recovery.py` a save that hangs at five kinds of stop, and the copies;
 `tests/test_test_limit.py` the test container's own limit; `tests/test_signer_end.py` and
 `tests/test_signer_end_guard.py` the end of the signer on each path, and the signals that must not be sent; `tests/test_manual_test.py` the manual test above;
+`tests/test_template.py` the session templates;
 `tests/test_live_fixes.py` proves the fake-upstream refusals, the container deadline (`start.sh` with a
 stand-in `timeout`), the unproven-cleanup stop and `tc-run cleanup` (through `tests/fake_ssh.py`), and that
 no node argv, env, log or run file holds the credential.

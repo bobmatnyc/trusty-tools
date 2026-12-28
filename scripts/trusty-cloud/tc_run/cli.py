@@ -22,6 +22,7 @@ signer port from the signer log and refuses a signer another live run uses;
 build (`guard.check_node`) before the agent starts, so a stale binary starts
 no session. `send --after-event KIND[:TOOL]` waits in `events.jsonl` for that
 event (e.g. the coder's `tool_started:bash`) before it sends.
+#14197: `start --template <folder>` takes options and the PM's instructions from a session template (`template`).
 Test: `tests.test_flow`, `tests.test_nodes.CliTest`, `tests.test_concurrent`, `tests.test_mock_guard`.
 """
 # #14140: command line.
@@ -38,8 +39,8 @@ import time
 from pathlib import Path
 from typing import Any
 
-from . import completion, ctl, guard, metrics, ops, records, recovery
-from .args import DEFAULT_SIGNER_PORT, MAX_DEADLINE_MIN, parser as _parser
+from . import completion, ctl, guard, metrics, ops, records, recovery, template
+from .args import DEFAULT_SIGNER_PORT, MAX_DEADLINE_MIN, parser as _parser, resolve
 from .nodes import EvoNode, LINK_MODELS, NodeError, check_evo_start, make_node
 from .rundir import RunDir, new_run_id, now_iso, pid_alive, runs_root
 from .signers import identify, last_start, other_signers
@@ -62,8 +63,9 @@ def read_text(text: str | None, path: str | None, what: str) -> str:
     return text
 
 
-def new_state(args: argparse.Namespace, run_id: str) -> dict[str, Any]:
-    """The initial `run.json` of a run."""
+def new_state(args: argparse.Namespace, run_id: str, chosen: template.Template | None = None) -> dict[str, Any]:
+    """The initial `run.json` of a run, from the `chosen` session template when there is one."""
+    sources, signer = resolve(args, chosen.values if chosen else {}), None
     if args.model in LINK_MODELS and not args.signer_url:
         raise UsageError(f"--model {args.model} needs --signer-url")
     if args.node == "evo" and not args.image:
@@ -93,11 +95,14 @@ def new_state(args: argparse.Namespace, run_id: str) -> dict[str, Any]:
         raise UsageError("--pm-max-turns must be at least 1 and below 2^32")
     signer_port = args.signer_port or DEFAULT_SIGNER_PORT
     if args.model in LINK_MODELS and args.signer_log:
-        logged = check_signer_upstream(args.signer_log, fake=args.model == "fake-upstream").get("port")
+        signer = check_signer_upstream(args.signer_log, fake=args.model == "fake-upstream")
+        logged = signer.get("port")
         if logged is not None:                                  # #14140: each run's own signer, on its own port
             if args.signer_port is not None and args.signer_port != logged:
                 raise UsageError(f"--signer-port {args.signer_port} is not the port in the signer log ({logged})")
             signer_port = logged
+    if chosen:
+        template.check_budget(args, signer)
     args.task = read_text(args.task, args.task_file, "task")
     model_id = args.model_id
     pm_model = model_id if model_id.startswith("bedrock/") else f"bedrock/{model_id}"
@@ -117,6 +122,8 @@ def new_state(args: argparse.Namespace, run_id: str) -> dict[str, Any]:
         "patch": None, "copy": None, "copy_error": None, "test_run": None, "teardown": None, "finalized_at": None, "agent_pid": None,
         "records": {"format": records.FORMAT, "state": "open"},     # #14192: only the agent's last save says complete
     }
+    if chosen:
+        state["template"] = chosen.record(sources)
     node = make_node(state, RunDir(Path("/nonexistent")))  # AwsNode raises here
     state.update(node_provider=node.provider, node_instance_type=node.instance_type, node_region=node.region)
     return state
@@ -186,9 +193,12 @@ def register(args: argparse.Namespace) -> tuple[str, RunDir, dict[str, Any]]:
     """
     if args.node == "local" and args.model in LINK_MODELS:      # #14192: no link there that a stop could cut
         raise UsageError(f"--node local runs mock models only; --model {args.model} needs --node evo")
+    chosen = None if args.template is None else template.load(args.template)
     run_id, rd = claim_run_dir()
     try:
-        state = new_state(args, run_id)
+        state = new_state(args, run_id, chosen)
+        if chosen:
+            chosen.save(rd)
         if state["model"] in LINK_MODELS and state["signer_log"]:
             state["signer_process"] = identify(state)           # #14626: the one process this run may end
         rd.save(state)

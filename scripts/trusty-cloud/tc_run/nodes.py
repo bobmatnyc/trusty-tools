@@ -234,6 +234,10 @@ class Node:
     def exec_argv(self, script: str) -> list[str]:
         raise NotImplementedError
 
+    def home_env(self) -> dict[str, str]:
+        """#14197: what gives a node command the `HOME` that the run's tcode has. A node kind must say so itself."""
+        raise NotImplementedError
+
     def check_test(self) -> None:
         """Raise `NodeError` when this node cannot run the run's test step."""
 
@@ -459,6 +463,9 @@ class EvoNode(Node):
 
     def exec_argv(self, script: str) -> list[str]:
         return self._ssh(self._docker("exec", "-i", self.container, "sh", "-c", script))
+
+    def home_env(self) -> dict[str, str]:
+        return {}                               # the container's own HOME; nothing of this Mac's passes over ssh
 
     def check_test(self) -> None:
         """#14140: the test runs only in a labelled container, which every stop removes; also for an old run.json.
