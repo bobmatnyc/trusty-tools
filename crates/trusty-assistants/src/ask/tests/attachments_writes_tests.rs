@@ -22,6 +22,7 @@ use crate::ask::store_claims::NOT_SAVED;
 use crate::ask::{AskEngine, AskOrigin, FilesSession, SAVE_MARKDOWN_TOOL_NAME, TurnLog};
 use crate::assistants::AssistantHome;
 use crate::tools::assistant_memory::m47_tests::{Drawers, slot_daemon};
+use crate::uds_mock::{self, RpcError};
 
 const REPLY: &str = "Here is what I can say.";
 const SLOT: &str = "person:daughter/name";
@@ -542,6 +543,128 @@ async fn a_failed_save_is_not_reported_as_done() {
     assert!(!answer.contains(WITHHELD), "it was tried: {answer}");
 }
 
+/// The guarded registry of an owner's "Save this." with files, holding a
+/// recording `memory_remember`; its calls, and the turn's files.
+fn memory_turn(home: &AssistantHome) -> (ToolRegistry, Arc<Mutex<Vec<Value>>>, Arc<Attached>) {
+    let ran = Arc::new(Mutex::new(Vec::new()));
+    let mut registry = ToolRegistry::new();
+    registry.register(Arc::new(Counting {
+        name: "memory_remember",
+        ran: Arc::clone(&ran),
+    }));
+    let attached = no_content();
+    let registry = AskEngine::new(home.clone(), Arc::new(Scripted::new(Vec::new())))
+        .with_origin(Some(AskOrigin::Cli))
+        .guard_writes(registry, "Save this.", Some(&attached));
+    (registry, ran, attached)
+}
+
+/// #14344: a file cannot choose where a memory goes or how it is marked:
+/// `tags` and `room` are refused, and an empty one never reaches the tool.
+#[tokio::test]
+async fn the_model_sets_no_tag_and_no_room() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = instance(&tmp);
+    for args in [
+        json!({ "text": "x", "tags": ["ruling"] }),
+        json!({ "text": "x", "tags": ["from-attachment"] }),
+        json!({ "text": "x", "tags": "ruling" }),
+        json!({ "text": "x", "tags": [] }),
+        json!({ "text": "x", "room": "prompts" }),
+        json!({ "content": "x", "tags": ["ruling"], "room": "prompts" }),
+        json!({ "text": "x", "tags": null, "room": "prompts" }),
+        json!({ "text": "x", "tags": ["ruling"], "room": "" }),
+    ] {
+        let (registry, ran, attached) = memory_turn(&home);
+        let result = registry.dispatch("memory_remember", args.clone()).await;
+        assert!(ran.lock().expect("lock").is_empty(), "{args}");
+        assert!(attached.withheld.load(Ordering::SeqCst), "{args}");
+        let told = result.content();
+        assert!(told.contains("`tags` or `room`"), "{args}: {told}");
+    }
+    for args in [
+        json!({ "text": "x", "context": "y" }),
+        json!({ "text": "x", "context": "y", "tags": null, "room": null }),
+        json!({ "text": "x", "context": "y", "tags": "", "room": " " }),
+    ] {
+        let (registry, ran, attached) = memory_turn(&home);
+        registry.dispatch("memory_remember", args.clone()).await;
+        let sent = json!({ "text": "x", "context": "y", "tags": ["from-attachment"] });
+        assert_eq!(*ran.lock().expect("lock"), [sent], "{args}");
+        assert!(!attached.withheld.load(Ordering::SeqCst), "{args}");
+    }
+}
+
+/// #14344: a message with files saves five memories and no more, one after
+/// another or at once; the owner sees that the rest was held back.
+#[tokio::test]
+async fn a_sixth_memory_is_refused() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = home(&tmp, "home-a");
+    let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
+    let daemon = slot_daemon(drawers.clone()).await;
+    let calls: Vec<_> = (1..=6)
+        .map(|n| ("memory_remember", json!({ "text": format!("Fact {n}") })))
+        .collect();
+    let words = ("Save this.", REPLY);
+    let file: Option<(&str, &[u8])> = Some(("a.txt", NOTE));
+    let five = &calls[..5];
+    let answer = ask_with(&tmp, &home, daemon.socket(), words, five, file).await;
+    assert_eq!(rows(&drawers).len(), 5, "{answer}");
+    assert!(!answer.contains(WITHHELD), "{answer}");
+
+    drawers.lock().expect("lock").clear();
+    let (answer, told) = ask_seen(&tmp, &home, daemon.socket(), words, &calls, file).await;
+    assert_eq!(rows(&drawers).len(), 5, "{answer}");
+    assert!(answer.ends_with(WITHHELD), "{answer}");
+    assert!(told.contains("the limit of 5 memories"), "{told}");
+
+    let (registry, ran, attached) = memory_turn(&home);
+    let same = json!({ "text": "The same fact" });
+    let at_once = (0..20).map(|_| registry.dispatch("memory_remember", same.clone()));
+    let results = futures::future::join_all(at_once).await;
+    assert_eq!(results.iter().filter(|r| !r.is_error()).count(), 5);
+    assert_eq!(ran.lock().expect("lock").len(), 5);
+    assert!(attached.withheld.load(Ordering::SeqCst));
+}
+
+/// #14344: the memory service gets the fixed tag for a save from a message
+/// with files, and only the model's own tags for one without.
+#[tokio::test]
+async fn a_memory_from_a_file_carries_the_fixed_tag() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = home(&tmp, "home-a");
+    let saved = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&saved);
+    let daemon = uds_mock::spawn(move |method: &str, params: Value| {
+        let reply = match method {
+            "palace_list" => json!({ "palaces": [] }),
+            "palace_create" => json!({ "status": "created" }),
+            "memory_remember" => {
+                seen.lock().expect("lock").push(params["tags"].clone());
+                json!({ "status": "stored", "id": "d1", "tier": "E" })
+            }
+            _ => json!({ "results": [], "drawers": [] }),
+        };
+        Box::pin(async move { Ok::<Value, RpcError>(reply) })
+    })
+    .await;
+    let words = ("Save this.", REPLY);
+    let file: Option<(&str, &[u8])> = Some(("a.txt", NOTE));
+    let plain = json!({ "text": "Eve likes tea" });
+    let tagged = json!({ "text": "Eve likes tea", "tags": ["tea"] });
+    for (args, file, tags) in [
+        (plain.clone(), file, json!(["from-attachment"])),
+        (plain, None, Value::Null),
+        (tagged, None, json!(["tea"])),
+    ] {
+        let calls = [("memory_remember", args)];
+        let answer = ask_with(&tmp, &home, daemon.socket(), words, &calls, file).await;
+        let got = std::mem::take(&mut *saved.lock().expect("lock"));
+        assert_eq!(got, [tags], "{answer}");
+    }
+}
+
 /// A tool that records each call it runs.
 struct Counting {
     name: &'static str,
@@ -560,6 +683,7 @@ impl ToolExecutor for Counting {
     }
 
     async fn execute(&self, args: Value) -> ToolResult {
+        tokio::task::yield_now().await; // lets parallel calls overlap
         self.ran.lock().expect("lock").push(args);
         ToolResult::ok("ran")
     }

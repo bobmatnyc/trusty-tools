@@ -17,11 +17,12 @@
 //!
 //! #14344: when [`asks_for_a_save`] holds, a save that [`only_adds`] runs;
 //! every other write above stays refused, a save into a `fact_key` included.
+//! At most [`MAX_MEMORIES`] memories run, each tagged [`FROM_ATTACHMENT`].
 //! A read, and a write that waits for the owner's own approval (a call with
 //! an `approval_id`, a proposal, a send), are unchanged.
 //! Test: `super::tests::attachments_writes_tests` — the whole module.
 
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use async_trait::async_trait;
@@ -45,9 +46,10 @@ use crate::assistants::AssistantHome;
 /// what to do. Each quoted text is a request [`asks_for_a_save`] takes.
 /// Test: `super::tests::attachments_writes_tests::the_notice_names_words_that_save`.
 pub(crate) const WITHHELD: &str = "I held back a save or another change, because this message \
-     has attached files. With files I only add something new, and only when the whole message \
-     is a plain request such as \"Save this.\", \"Remember this.\" or \"Summarise this and save \
-     it.\" Send a correction or any other change as a new message without files.";
+     has attached files. With files I only add something new, at most 5 memories a message, and \
+     only when the whole message is a plain request such as \"Save this.\", \"Remember this.\" \
+     or \"Summarise this and save it.\" Send a correction or any other change as a new message \
+     without files.";
 
 /// What the model is told in place of a result.
 const REFUSED: &str = "refused: this message has attached files. On such a message only a new \
@@ -59,9 +61,21 @@ const REFUSED: &str = "refused: this message has attached files. On such a messa
 /// call could replace something.
 const ONLY_ADD: &str = "refused: this message has attached files, so a save may only add, never \
      replace. Nothing was saved. Save it again now, with the same words, as something new: a \
-     fact with `text` and at most `context`, `tags` and `room`, without `fact_key`, \
-     `expires_at` or `replaces`; a file with `content` or `source` and at most `title`, \
-     without `replace`.";
+     fact with `text` and at most `context`, without `fact_key`, `expires_at`, `replaces`, \
+     `tags` or `room`; a file with `content` or `source` and at most `title`, without \
+     `replace`.";
+
+/// #14344: what the model is told when [`MAX_MEMORIES`] is reached.
+const TOO_MANY: &str = "refused: this message has attached files, and the limit of 5 memories \
+     for such a message is reached. This one was not saved. The owner is told so after your \
+     reply. Save no more memories in this turn.";
+
+/// #14344: most memory saves of one message with files, so a file cannot
+/// fill the memory.
+const MAX_MEMORIES: usize = 5;
+
+/// #14344: the tag the code sets on a memory saved from a message with files.
+const FROM_ATTACHMENT: &str = "from-attachment";
 
 /// Longest typed text, in bytes, that can be a request to save.
 const MAX_REQUEST: usize = 200;
@@ -103,7 +117,7 @@ fn asks_for_a_save(question: &str) -> bool {
 /// #14344: a list of what may pass, so a new argument is refused until named.
 fn adding_args(tool: &str) -> Option<&'static [&'static str]> {
     match tool {
-        MEMORY_REMEMBER_TOOL_NAME => Some(&["text", "content", "context", "tags", "room"]),
+        MEMORY_REMEMBER_TOOL_NAME => Some(&["text", "content", "context"]),
         SAVE_MARKDOWN_TOOL_NAME => Some(&["content", "source", "title"]),
         _ => None,
     }
@@ -112,7 +126,8 @@ fn adding_args(tool: &str) -> Option<&'static [&'static str]> {
 /// Whether every argument with a value is one of `adding`, so the save can
 /// replace, retire or remove nothing (#14344).
 /// Test: `super::tests::attachments_writes_tests::a_save_request_opens_only_a_new_save`,
-/// `super::tests::attachments_writes_tests::a_save_into_a_slot_is_refused_and_runs_without_it`.
+/// `super::tests::attachments_writes_tests::a_save_into_a_slot_is_refused_and_runs_without_it`,
+/// `super::tests::attachments_writes_tests::the_model_sets_no_tag_and_no_room`.
 fn only_adds(adding: &[&str], args: &Value) -> bool {
     let empty = |v: &Value| v.is_null() || v.as_str().is_some_and(|s| s.trim().is_empty());
     args.as_object().is_some_and(|map| {
@@ -197,6 +212,7 @@ fn wrapped(
     };
     let inner = Arc::new(registry);
     let held = Arc::new(Mutex::new(Vec::new()));
+    let memories = Arc::new(AtomicUsize::new(0));
     let mut out = ToolRegistry::new();
     for schema in inner.schemas() {
         let Some(name) = schema["function"]["name"].as_str().map(str::to_string) else {
@@ -211,6 +227,7 @@ fn wrapped(
             attached: Arc::clone(attached),
             save_asked,
             held: Arc::clone(&held),
+            memories: Arc::clone(&memories),
         }));
     }
     out
@@ -237,6 +254,9 @@ struct WithheldTool {
     /// #14344: the tool and text of each refused write of the turn, shared by
     /// its tools. A save that runs takes out its own refusal only.
     held: Arc<Mutex<Vec<Value>>>,
+    /// #14344: the memory saves the turn tried. A failed one counts, because
+    /// it may have been stored all the same.
+    memories: Arc<AtomicUsize>,
 }
 
 #[async_trait]
@@ -249,7 +269,10 @@ impl ToolExecutor for WithheldTool {
         self.schema.clone()
     }
 
-    async fn execute(&self, args: Value) -> ToolResult {
+    /// Run, or refuse, one call.
+    /// Test: `super::tests::attachments_writes_tests::a_sixth_memory_is_refused`,
+    /// `super::tests::attachments_writes_tests::a_memory_from_a_file_carries_the_fixed_tag`.
+    async fn execute(&self, mut args: Value) -> ToolResult {
         if !runs_unapproved(&self.home, &self.name, &args) {
             return self.inner.dispatch(&self.name, args).await;
         }
@@ -257,16 +280,29 @@ impl ToolExecutor for WithheldTool {
         let write = json!([self.name, text.map(|key| args.get(key))]);
         // #14344: the owner's typed words asked for a save.
         let adding = adding_args(&self.name).filter(|_| self.save_asked);
-        let runs = adding.is_some_and(|adding| only_adds(adding, &args));
+        let adds = adding.is_some_and(|adding| only_adds(adding, &args));
+        let memory = adds && self.name == MEMORY_REMEMBER_TOOL_NAME;
+        // Counted before the save runs, so parallel calls cannot pass the limit.
+        let full = memory && self.memories.fetch_add(1, Ordering::SeqCst) >= MAX_MEMORIES;
+        let runs = adds && !full;
+        if memory && let Some(map) = args.as_object_mut() {
+            map.remove("room");
+            map.insert("tags".into(), json!([FROM_ATTACHMENT]));
+        }
         let result = if runs {
             self.inner.dispatch(&self.name, args).await
         } else {
             tracing::info!(tool = %self.name, "ask: a write was withheld on a turn with files");
-            ToolResult::err(if adding.is_some() { ONLY_ADD } else { REFUSED })
+            ToolResult::err(match adding {
+                _ if full => TOO_MANY,
+                Some(_) => ONLY_ADD,
+                None => REFUSED,
+            })
         };
         let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
         if !runs {
-            held.push(write);
+            // A save over the limit stays held, whatever else runs.
+            held.push(if full { Value::Null } else { write });
         } else if !result.is_error() {
             held.retain(|refused| *refused != write);
         }
