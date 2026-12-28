@@ -45,17 +45,19 @@ VARIATION = re.compile("[\ufe00-\ufe0f\U000e0100-\U000e01ef]")      # they only 
 SHOWN_NAME = re.compile(r"[A-Za-z0-9._-]{1,40}")
 # `"$PWD":/work` is the shell's own variable in a mount, not a password.
 LABEL = r"(?:key|token|secret|password|passwd|pwd(?!(?<=\$pwd)[\"']?:/)|passphrase|credential)"
-# A name and its value in two fields, as in a YAML or JSON list of variables. `(?=...)` looks for the label once.
+# A name and its value in two fields, as in a YAML or JSON list of variables, on one line or on two with only blank ones between.
 NAMED = rf"name[\"']?\s*:\s*[\"']?(?=[\w.-]*{LABEL})"
+VALUED = r"value[\"']?\s*:\s*\S"
+NEXT = r"[^\n]*?(?:\n[\s#,{\[-]*[\"']?)?"
 # Those of container/scan_image.py, or stricter, with no exception for examples, and more. Every pattern takes a time that
 # grows with the text, not with its square: no unbounded repeat may start again inside what it has already read.
 RULES = [
     ("aws-access-key-id", re.compile(r"(?:AKIA|ASIA)[0-9A-Z]{16}")),
     ("aws-secret-key", re.compile(r"(?i)aws_secret_access_key[\"'\s=:]{1,20}[A-Za-z0-9/+]{40}")),
-    ("private-key", re.compile(r"-----BEGIN [A-Z0-9 ]{0,40}PRIVATE" r" KEY|(?i:AGE-SECRET" r"-KEY-1)[0-9A-Za-z]{10}")),
+    ("private-key", re.compile(r"-----BEGIN [A-Z0-9 ]{0,40}PRIVATE" r" KEY|(?i:AGE-SECRET" r"-KEY-(?:PQ-)?1)[0-9A-Za-z]{10}")),
     ("github-token", re.compile(r"gh[pousr]_[A-Za-z0-9]{36}")),
     ("github-pat", re.compile(r"github_pat_[A-Za-z0-9_]{22}")),
-    ("gitlab-token", re.compile(r"gl(?:pat|oas|dt|rt|rtr|cbt|ptt|ft|imt|agent|soat|ffct)-[0-9A-Za-z_-]{16}")),
+    ("gitlab-token", re.compile(r"gl(?:pat|oas|dt|rt|rtr|cbt|ptt|ft|imt|agent|soat|ffct)-[0-9A-Za-z_-]{16}|GR1348941[0-9A-Za-z_-]{16}")),
     ("slack-token", re.compile(r"(?:xox[a-z]|xapp)-[0-9A-Za-z-]{10}")),
     ("slack-webhook", re.compile(r"(?i)hooks\.sl" r"ack\.com/[a-z]+/[^\s/]")),
     ("anthropic-key", re.compile(r"sk-ant-[A-Za-z0-9_-]{20}")),
@@ -63,18 +65,19 @@ RULES = [
     ("google-key", re.compile(r"AIza[0-9A-Za-z_-]{35}|ya29\.[0-9A-Za-z_-]{10}|GOCSPX-[0-9A-Za-z_-]{10}")),
     ("bedrock-key", re.compile(r"ABSK[A-Za-z0-9+/=]{20}|bedrock-api-key-[A-Za-z0-9+/=]{10}")),
     ("package-token", re.compile(r"npm_[A-Za-z0-9]{30}|pypi-AgE[A-Za-z0-9_-]{10}|hf_[A-Za-z0-9]{30}")),
-    ("service-key", re.compile(r"[sr]k_live_[0-9A-Za-z]{10}|SG\.[0-9A-Za-z_-]{22}\.[0-9A-Za-z_-]{10}|[0-9]{8}:AA[0-9A-Za-z_-]{30}")),
-    ("json-web-token", re.compile(r"(?<=[0-9A-Za-z_-]{10})\.eyJ[0-9A-Za-z_-]{10}|eyJ(?:hbGciOi|0eXAiOi|raWQiOi)")),
+    ("service-key", re.compile(r"[sr]k_live_[0-9A-Za-z]{10}|SG\.[0-9A-Za-z_-]{22}\.[0-9A-Za-z_-]{10}|[0-9]{6}:[0-9A-Za-z_-]{35}")),
+    ("json-web-token", re.compile(r"(?<=[0-9A-Za-z_-]{10})\.eyJ[0-9A-Za-z_-]{10}|eyJ(?:hbGciOi|0eXAiOi|raWQiOi)|(?<![\w-])eyJ[\w-]{10,}+\.[\w-]{10}")),
     # `git@host` alone is no sign-in; one more `@` before the path is.
-    ("url-sign-in", re.compile(r"://(?!git@[^\s/@]*(?![^\s/]))[^\s/]*@|git@[^\s/@]+@")),
+    ("url-sign-in", re.compile(r":(?:\\?/){2}(?!git@[^\s/@]*(?![^\s/]))[^\s/]*@|git@[^\s/@]+@")),
     ("url-signature", re.compile(r"(?i)[?&;](?:x-[a-z]{1,8}-)?sig(?:nature)?=[^\s&]")),
-    ("authorization", re.compile(r"(?i)authorization[\"'`*]*\s*[:=][\"'`*\s]*(?:bearer|basic)\s+\S")),
-    ("secret-assignment", re.compile(rf"(?i){LABEL}s?[\"'`*]*\s*[:=][=>]?\**\s*[^\s*]")),
-    ("secret-name-and-value", re.compile(rf"(?im){NAMED}[\w.-]++[\"']?[\s,#]*[\"']?value[\"']?\s*:\s*\S"
-                                         rf"|^[ \t#-]*[\"']?value[\"']?\s*:[^\n]*\n[ \t#-]*[\"']?{NAMED}")),
-    ("secret-option", re.compile(rf"(?i)(?<![\w-])--(?:[\w-]*[_-])?{LABEL}\s+(?!-)\S"
-                                 r"|(?<![\w-])(?:-[a-z]{0,8}u|--(?:proxy-)?user)[\s=]*+[\"']?(?![0-9]+:[0-9]+(?![^\s\"'`,)]))[^\s:\"'`]{0,256}:[^\s:]")),
-    ("private-path", re.compile(r"(?i)/users/+[^/\s]|/home/+(?!agent(?![\w.-]))[^/\s]|/var/root(?![\w-])|(?<![\w.})-])/root/"
+    ("authorization", re.compile(r"(?i)authorization[\"'`*\])]*\s*[:=,][\"'`*\s]*(?:bearer|basic)\s+\S")),
+    ("secret-assignment", re.compile(rf"(?i){LABEL}s?[\"'`*\])]*\s*[:=][=>]?\**\s*[^\s*]")),
+    # `(?>...)`: only the first of a line is tried, else a line of many would take the square of its length.
+    ("secret-name-and-value", re.compile(rf"(?im)^(?>[^\n]*?{NAMED}){NEXT}{VALUED}|^(?>[^\n]*?{VALUED}){NEXT}{NAMED}")),
+    ("secret-option", re.compile(rf"(?i)(?<![\w-])--?(?=[\w-]*{LABEL})[\w-]++[\s=]++(?!-)\S"
+                                 r"|(?<![\w-])(?:-[a-z]{0,8}u|--(?:proxy-)?user)[\s=]*+(?![\"']?[0-9]+:[0-9]+(?![^\s\"'`,)]))"
+                                 r"(?:\"[^\"\n:]{0,256}\"?|'[^'\n:]{0,256}'?|[^\s:`]{0,256}):[^\s:]")),
+    ("private-path", re.compile(r"(?i)/users/+[^/\s]|/home/+(?!(?-i:agent)(?![\w.-]))[^/\s]|/var/+root(?![\w-])|(?<![\w.})-])/root/"
                                 r"|(?<!\S)(?>\S*?/home/+agent/)(?:\S*/)?\.\.(?![\w.-])"
                                 r"|~(?:[a-z_][\w.-]{0,63})?/|\$(?:HOME|\{HOME\})[\"']?/|%(?:USERPROFILE|HOMEPATH)%|\$env:(?:USERPROFILE|HOME)"
                                 r"|[a-z]:[\\/]{1,4}Users[\\/]")),

@@ -29,7 +29,7 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 
-from tc_run import cli, gate, nodes, stops  # noqa: E402
+from tc_run import cli, gate, nodes, stops, template  # noqa: E402
 from tc_run.agent import Agent  # noqa: E402
 from tc_run.rundir import RunDir  # noqa: E402
 from tests import test_flow  # noqa: E402
@@ -107,6 +107,67 @@ SECRETS |= {            # the gaps of the first list (review of #14197)
     "url-sign-in, long": "https://o:" + "a" * 600 + "@" + "host.invalid/x",
     "url-sign-in, after git": "ssh://git@" + HUNTER + "@" + "host.invalid/x",
     "url-sign-in, no scheme": "git@" + HUNTER + "@" + "host.invalid:x",
+}
+LABELS = ("key", "tok" + "en", "sec" + "ret", "pass" + "word", "pass" + "wd", "pw" + "d", "pass" + "phrase", "cred" + "ential")
+AT, SLACK = "@", "https://hooks.sl" + "ack.com/"
+URL = "https:" + "//"
+# Each form that the README names as refused: the words it uses, and spellings of it.
+FORMS = {
+    "AWS": ("AK" + "IA" + "Q7" * 8, "AS" + "IA" + "Z3" * 8, "aws_secret_" + "access_key " + A40),
+    "Bedrock": ("AB" + "SK" + LONG, "bedrock-" + "api-key-" + LONG),
+    "Anthropic": ("sk-" + "ant-api03-" + LONG, "sk-" + "ant-admin01-" + LONG),
+    "`sk-`": ("sk-" + LONG, "sk-" + "proj-" + LONG, "x=sk-" + "svcacct-" + LONG),
+    "GitHub": (*(f"gh{kind}_" + LONG[:36] for kind in "pousr"), "github" + "_pat_" + LONG),
+    "GitLab": (*(f"gl{kind}-" + LONG[:20] for kind in ("pat", "dt", "rt", "ptt", "oas")), "GR13" + "48941" + LONG[:20]),
+    "Slack (also a webhook URL)": ("xo" + "xp-" + LONG, "xo" + "xe.xo" + "xb-1-" + LONG, "xa" + "pp-1-" + LONG, SLACK + "services/T0/B0/" + LONG,
+                                   SLACK + "workflows/T0/A0/" + LONG),
+    "Google (API key, access token, client secret)": ("AI" + "za" + LONG[:35], "ya" + "29.a0" + LONG, "ya" + "29." + LONG, "GOC" + "SPX-" + LONG[:28]),
+    "npm": ("npm" + "_" + LONG[:36], "//registry.invalid/:_auth" + "Token=" + LONG),
+    "PyPI": ("pypi" + "-AgEIcHlwaS5vcmc" + LONG, "pypi" + "-AgENdGVzdC5weXBp" + LONG),
+    "Hugging Face": ("h" + "f_" + LONG[:34], "(h" + "f_" + LONG[:37] + ")"),
+    "Stripe live": ("sk" + "_live_" + LONG[:24], "rk" + "_live_" + LONG[:24]),
+    "SendGrid": ("S" + "G." + LONG[:22] + "." + LONG[:43], "S" + "G." + "a-_" * 7 + "b." + LONG[:43]),
+    "Telegram": ("123456789" + ":AA" + LONG[:33], "1234567890" + ":AA" + LONG[:33], "654321" + ":" + LONG[:35]),
+    "JSON Web Token": ("ey" + "JhbGciOiJIUzI1NiJ9" + ".ey" + "JzdWIiOiIxMjM0In0." + LONG, "ey" + "J4NXQiOiJhYmMifQ" + ".ey" + "JzdWIiOiIxMjM0In0." + LONG,
+                       "ey" + "JlbmMiOiJBMjU2R0NNIn0" + "." + LONG + "." + LONG),
+    "private key": ("-----BEGIN PRIVATE" + " KEY-----", "-----BEGIN OPENSSH PRIVATE" + " KEY-----", "-----BEGIN PGP PRIVATE" + " KEY BLOCK-----"),
+    "age key": ("AGE-SEC" + "RET-KEY-1" + "Q7" * 29, "age-sec" + "ret-key-1" + "q7" * 29, "AGE-SEC" + "RET-KEY-PQ-1" + "Q7" * 40),
+    "`:` or `=`": (*(f"{label}: {HUNTER}" for label in LABELS), *(f"{label.upper()}S={HUNTER}" for label in LABELS), *(f"db{label}s = {HUNTER}" for label in LABELS),
+                   *(f"my_{label.title()} := '{HUNTER}'" for label in LABELS)),
+    "a bracket or a quote may stand": (f"config['pass" + f"word'] = '{HUNTER}'", f'env["API_TOK' + f'EN"]: {HUNTER}', f"`pass" + f"word`: {HUNTER}"),
+    "the next one that is not empty": (*(f"{label}:\n\n\n  {HUNTER}" for label in LABELS), *(f"{label}s =\n{HUNTER}" for label in LABELS)),
+    "whose name holds a label": (
+        *(f"tool --{label} {HUNTER}" for label in LABELS), *(f"tool --{label}s '{HUNTER}'" for label in LABELS), *(f"--{label}={HUNTER}" for label in LABELS),
+        *(f"--{label}s={HUNTER}" for label in LABELS), *(f"x --db{label}   {HUNTER}" for label in LABELS), *(f"x --my-{label}-2 {HUNTER}" for label in LABELS),
+        *(f"--db{label}={HUNTER}" for label in LABELS), *(f"--my-{label}-2={HUNTER}" for label in LABELS), "--access" + f"Token {HUNTER}", "--api" + f"key {HUNTER}",
+        "--access" + f"Token={HUNTER}", "-pass" + f"word {HUNTER}", "--pass" + f"word \\\n  {HUNTER}", "`--api_" + f"key {HUNTER}`"),
+    "in the `value:` next to a `name:`": (
+        "- name: DB_PASS" + f"WORD\n  value: {HUNTER}", "- name: 'API_" + f"KEY_2'\n\n  value: '{HUNTER}'", '{"name": "API_' + f'KEY", "value": "{HUNTER}"}}',
+        '{"name": "API_' + f'KEY", "type": "x", "value": "{HUNTER}"}}', '{"value": "' + HUNTER + '", "name": "API_' + 'KEY"}',
+        f"- value: {HUNTER}\n  name: DB_PASS" + "WORD", f"- value: {HUNTER}\n\n  name: DB_PASS" + "WORD", '{"value": "' + HUNTER + '",\n "name": "API_' + 'KEY"}'),
+    "text before `@` in the host part of a URL": (
+        URL + "user:" + HUNTER + AT + "host.invalid", URL + HUNTER + AT + "host.invalid/x", "ssh://git:" + HUNTER + AT + "host.invalid",
+        "ssh://git" + AT + HUNTER + AT + "host.invalid", "postgres://a:b" + AT + "host.invalid", "https:\\/\\/a:" + HUNTER + AT + "host.invalid"),
+    "`Authorization: Bearer` or `Basic`": ("Author" + f"ization: Bearer {HUNTER}", "author" + f"ization: basic {HUNTER}", '"Author' + f'ization": "Bearer {HUNTER}"',
+                                          "h['Author" + f"ization'] = 'Basic {HUNTER}'", "set('Author" + f"ization', 'Bearer {HUNTER}')"),
+    "`sig=` or `signature=`": (URL + "h.invalid/x?s" + "ig=" + HUNTER, URL + "h.invalid/x?a=1&S" + "IG=" + HUNTER, URL + "h.invalid/x?a=1&sig" + "nature=" + HUNTER,
+                               URL + "h.invalid/x?Sig" + "nature=" + HUNTER, URL + "h.invalid/x?a=1&X-Goog-Sig" + "nature=" + HUNTER),
+    "after `-u` or `--user`": tuple(f"curl {option}{pair}" for option in ("-u ", "-u", "-sSu ", "--user ", "--user=", "--proxy-user ") for pair in (
+        f"me:{HUNTER}", f"'me:{HUNTER}'", f'"$USER":{HUNTER}', f"'me':'{HUNTER}'", f"me:'{HUNTER}'", f'"me too:{HUNTER}"')),
+    "`/Users/<name>`": ("/Users/" + "somebody", "/users/" + "somebody/x", "/USERS//" + "somebody", "file:///Users/" + "somebody"),
+    "`/home/<name>` other than `/home/agent`": ("/home/" + "somebody", "/HOME//" + "somebody/x", "/home/" + "agents", "/home/" + "Agent/x"),
+    "a path from `/home/agent` with `..`": ("/home/agent/..", "/home/agent/../x", "`/home/agent/a/../../x`", "/home//agent//../x"),
+    "`/root/`": ("/ro" + "ot/x", "'/RO" + "OT/x'", "file:///ro" + "ot/x"),
+    "`/var/root`": ("/var/ro" + "ot", "/private/var/ro" + "ot/x", "/var//ro" + "ot/x"),
+    "`~/`": ("see ~" + "/x", "'~" + "/x'", "~" + "somebody/x"),
+    "`$HOME/`": ("$HO" + "ME/x", "${HO" + "ME}/x", '"$HO' + 'ME"/x'),
+    "`%USERPROFILE%`": ("%USER" + "PROFILE%\\x", "%user" + "profile%"),
+    "`C:\\Users\\`": ("C:" + "\\Users\\" + "somebody", "c:" + "/users/" + "somebody", "C:" + "\\\\Users\\\\" + "somebody", "D:" + "\\Users\\" + "x"),
+    "a control character": ("a\0b", "a\x1bb", "a\x0bb", "a\x85b"),
+    "a carriage return without a line feed": ("a\rb", "a\r\r\nb"),
+    "zero-width": ("a\u200bb", "a\u200db", "a\ufeffb"), "bidirectional": ("a\u202eb", "a\u2066b", "a\u200fb"),
+    "other format characters": ("a\u00adb", "a\u2060b", "a\U000e0041b"), "the Unicode line and paragraph separators": ("a\u2028b", "a\u2029b"),
+    "An emoji joined from several": ("\U0001f468\u200d\U0001f4bb", "\U0001f3f3\ufe0f\u200d\U0001f308"),
 }
 PATHS = {"users": "/Users/" + "somebody/notes", "home": "/home/" + "somebody/notes", "agent2": "/home/" + "agent2/x",
          "tilde": "see ~" + "/notes", "windows": "C:" + "\\Users\\" + "somebody", "windows, slash": "c:" + "/Users/" + "somebody",
@@ -256,7 +317,6 @@ class RefusalTest(TemplateCase):
                     self.assert_refused(*shown, HUNTER, why=f"{name}: rule {case.split(',')[0]} in line ")
 
     def test_every_rule_of_the_image_scan_is_a_rule_here(self):
-        from tc_run import template
         scan = (HERE.parent / "container" / "scan_image.py").read_text()
         names = set(re.findall(r'^    \("([a-z-]+)", re\.compile', scan, re.M))
         self.assertEqual(len(names), 7)
@@ -268,6 +328,29 @@ class RefusalTest(TemplateCase):
                 with self.subTest(case=case, file=name):
                     self.template(**({"settings": f"# {path}\n"} if name == "template.toml" else {"instructions": path}))
                     self.assert_refused(path, "somebody", why=f"{name}: rule private-path in line 1")
+
+    def test_every_form_that_the_readme_names_is_refused_in_either_file(self):
+        section = " ".join(README.split("## Session templates\n")[1].split("\n## ")[0].split())
+        for form, spellings in FORMS.items():
+            with self.subTest(form=form):
+                self.assertIn(form, section)
+            self.assertGreater(len(spellings), 1)
+            for spelling in spellings:
+                for name in ("template.toml", "CLAUDE.md"):
+                    with self.subTest(form=form, spelling=ascii(spelling), file=name):
+                        text = "\n".join(f"# {line}" for line in spelling.split("\n")) if name == "template.toml" else spelling
+                        folder = self.template(instructions="x\n")
+                        (folder / name).write_bytes(f"{text}\n".encode())
+                        with self.assertRaisesRegex(template.TemplateError, f"{name}: (rule|a control|a hidden)") as refused:
+                            template.load(str(folder))
+                        self.assertNotIn(HUNTER, str(refused.exception))
+
+    def test_the_forms_that_the_readme_allows_and_options_without_a_value_pass(self):
+        for text in ("ssh://git" + AT + "host.invalid/x", URL + "git" + AT + "host.invalid/x", "docker run -u 1000:1000 x", '-v "$PWD":/work', "pass" + "word: ****",
+                     "\u26a0\ufe0f", "/home/agent/x", "Use `--pass" + "word`, or --tok" + "en, or --api-key.", "tool --show-keys --all", "tool --keys", "(--tokens)",
+                     "--pass" + "word -", "A well-known-key point.", "- name: build\n  value: 3", "sort -u names.txt", "-user x"):
+            with self.subTest(text=ascii(text)):
+                self.assertIsNone(template.problem(text))
 
     def test_a_character_that_is_not_shown_is_refused_in_either_file(self):
         for case, char in HIDDEN.items():
@@ -359,12 +442,11 @@ class RefusalTest(TemplateCase):
                     self.assert_refused(secret, why=f"{name}.* {why}")
 
     def test_a_large_file_of_near_misses_is_read_fast(self):
-        parts = ("key", "://", "~", "sk-", "git@", "://git@", "-u ", "-u", "-u`", "-u a", "--", "--a-", "--pass", "name: ", "name:", "value:", "value:\n", "name: a", "-", "- ",
+        parts = ("key", "://", "~", "sk-", "git@", "://git@", "-u ", "-u", "-u`", "-u a", "--", "--a-", "--pass", "name: ", "name:", "value:", "value:\n", "name: a", "name: key ", "value: a ", "name: key\n", "-key", "--key ", "-key-", "'", "a:", "-u'", "eyJa", "eyJ.", "-", "- ",
                  "#", "=", ":", "*", "\n", " ", "\u00a0", "/", ".", "a", "eyJ", "/home/", "/home/agent/", "/users/", "authorization:", "?", "&x-a", '"', "$HOME", "0", "\ufdfa", "\u0301")
-        heads = ("", "key", "://", "git@", "-u", "--", "--pass", "name:", "value:", "name: a", "authorization:", "/home/agent/", "?", "eyJ")
+        heads = ("", "key", "://", "git@", "-u", "--", "--pass", "name:", "value:", "name: a", "authorization:", "/home/agent/", "?", "eyJ", "--key", "-u'", "value: a", "name: key ")
         texts = [head + part * (32700 // len(part.encode())) for part in parts for head in heads]
         texts += ["-----BEGIN " + "A" * 32000, "://" + "a" * 32000 + " ", "/home/agent/" + "a/" * 16000 + ".", "key:" + "*" * 16000 + " " * 16000 + "*"]
-        from tc_run import template
         slowest = 0.0
         for text in texts:
             text = text.encode()[:32768].decode("utf-8", "ignore")

@@ -263,15 +263,20 @@ looked up, and no template is used without the option.
 - a file is a link or no regular file, is no UTF-8 text, or is too large (`template.toml` 4 KiB, `CLAUDE.md` 32 KiB);
 - a file has a control character, a carriage return without a line feed, or a character that is not shown: zero-width,
   bidirectional and other format characters, and the Unicode line and paragraph separators. An emoji joined from several has one
-  too;
+  too. The variation selectors, which only choose how a character looks, are allowed;
 - `template.toml` is not valid, or has another key, a table or a wrong type;
 - a file has the known form of a key or token: AWS, Bedrock, Anthropic, `sk-`, GitHub, GitLab, Slack (also a webhook URL),
   Google (API key, access token, client secret), npm, PyPI, Hugging Face, Stripe live, SendGrid, Telegram, a JSON Web Token, a
   private key or an age key;
 - a file has a value beside a secret's label. The labels are `key`, `token`, `secret`, `password`, `passwd`, `pwd`, `passphrase`
-  and `credential`, also as the end of a longer word, and each with an `s`. The value may follow `:` or `=`, on that line or the
-  next one that is not empty; an option such as `--password`; or stand in the `value:` next to a `name:` that has the label;
-- a file has a sign-in: text before `@` in the host part of a URL (`ssh://git@host` is allowed), `Authorization: Bearer` or
+  and `credential`, also as the end of a longer word, and each with an `s`. The value may follow `:` or `=`, on that line or
+  the next one that is not empty; a bracket or a quote may stand between the label and that sign. Stars alone are no value, and
+  `"$PWD":/work` is allowed;
+- a file has an option whose name holds a label anywhere, such as `--password x`, `-token x` or `--dbTokens=x`, with a value after
+  a blank or `=`. A value that starts with `-` after a blank is read as the next option;
+- a file has a value in the `value:` next to a `name:` that holds a label. Both may be in either order, on one line or on two with only
+  empty lines between;
+- a file has a sign-in: text before `@` in the host part of a URL (`git@` alone is allowed, as in `ssh://git@host`), `Authorization: Bearer` or
   `Basic` with a value, `sig=` or `signature=` in a URL, or a name and password after `-u` or `--user` (two numbers, as in
   `docker run -u 1000:1000`, are allowed);
 - a file names a private path, in any case of its letters: your home folder, `/Users/<name>`, `/home/<name>` other than
