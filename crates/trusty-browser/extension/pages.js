@@ -855,6 +855,16 @@ TrustyPages.commands = deps => {
   // #12983: the Cancel watch (cancel.js `start`) of each command under way.
   const stops = new WeakMap();
   const stopOf = req => stops.get(req);
+  // #12983: the grants that ended while this worker ran, from the moment grant_end came: the table loses the row later.
+  const ends = new Set();
+  // Why: a grant can end, or the native link be lost, while a command waits for its tab, its headers or its banner;
+  //   what those stop finds nothing of the command yet.
+  // What: throws what an ended grant or a lost link answers. `served` calls it with no await before the op starts.
+  // Test: tests/js/prepared_stop.test.mjs.
+  const stands = (req, live) => {
+    if (!live()) throw refuse("BrowserDisconnected");
+    if (ends.has(req.grant)) throw refuse("UnknownGrant");
+  };
   const headers = globalThis.TrustyHeaders; // #14102: absent in some unit tests.
   // #14053: one line of text; a control character in the replacement would press a key or split the block.
   const line = v => typeof v === "string" && v.length <= 8192 && !/\p{Cc}/u.test(v);
@@ -1942,11 +1952,11 @@ TrustyPages.commands = deps => {
     if (Object.keys(req).length !== keys.length || !keys.every(k => Object.hasOwn(req, k)) ||
         typeof req.email !== "string" || typeof req.grant !== "string" || !req.grant ||
         !Object.entries(spec).every(([k, ok]) => ok(req[k]))) throw refuse("InvalidRequest");
-    if (!("tab" in spec)) return served(req, spec);
+    if (!("tab" in spec)) return served(req, spec, live);
     const stop = cancels.start(req.tab);
     stops.set(req, stop);
     try {
-      return await (req.op === "page_headers" ? headered(req, live, stop) : Promise.race([served(req, spec), stop.over]));
+      return await (req.op === "page_headers" ? headered(req, live, stop) : Promise.race([served(req, spec, live), stop.over]));
     } finally { stop.end(); }
   }
   // #14102: takes its tab's queue before any wait, needs no row for a clear, and draws nothing into the page.
@@ -1961,9 +1971,10 @@ TrustyPages.commands = deps => {
     if (over()) throw cancels.refusal(req.tab);
     return {id:req.id, ok:true, email:req.email, result:cancels.noted(req.tab, result), tab:req.tab};
   }
-  async function served(req, spec) {
+  async function served(req, spec, live) {
     if (await deps.identity() !== req.email) throw refuse("ProfileMismatch");
     if (req.op === "grant_end") {
+      ends.add(req.grant);
       const gone = headers?.ended(req.grant); // #14102: first, so no set of the grant installs from here on.
       // #13580, #12983: its capture and any buffer it left end too, before any wait below, which would hold the tab.
       const captured = netcap?.cancelGrant(req.grant);
@@ -1989,8 +2000,12 @@ TrustyPages.commands = deps => {
       const extra = req.op === "page_capture_network" ? req.window_ms : 0;
       if (!UNMARKED.includes(req.op)) await marks.working?.(req.tab, req.grant, {extra});
       stopOf(req).check(); // #12983: the user can press Cancel as soon as the banner shows.
-      if (req.op === "page_tab") cancels.selected(req.tab, stopOf(req));
     }
+    try { stands(req, live); } catch (error) {
+      if ("tab" in spec) marks.clear?.(req.tab, req.grant).catch(() => {}); // Drawn after the end took the others.
+      throw error;
+    }
+    if (req.op === "page_tab") cancels.selected(req.tab, stopOf(req));
     const result = await run[req.op](req, row);
     return {id:req.id, ok:true, email:req.email, result, ...("tab" in spec ? {tab:req.tab} : {})};
   }
