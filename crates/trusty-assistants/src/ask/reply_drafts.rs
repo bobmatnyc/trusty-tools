@@ -23,6 +23,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 
 use super::live_state::ToolCallRecord;
+use super::source_tools::reads_nothing;
 
 pub use filter::FlagRule;
 
@@ -117,7 +118,8 @@ pub fn for_answer(answer: &str, calls: &[ToolCallRecord]) -> Vec<ReplyDraft> {
 fn source_text(calls: &[ToolCallRecord]) -> Option<String> {
     let text = calls
         .iter()
-        .filter(|c| c.ok && !c.text.trim().is_empty())
+        // #13773: a call that reads nothing is no source.
+        .filter(|c| c.ok && !reads_nothing(&c.name) && !c.text.trim().is_empty())
         .map(|c| c.text.as_str())
         .collect::<Vec<_>>()
         .join("\n");

@@ -48,6 +48,7 @@ use regex::Regex;
 use super::live_state::{ToolCallRecord, fenced};
 use super::okg_docs::normalize;
 use super::okg_search::OKG_SEARCH_TOOL_NAME;
+use super::source_tools::reads_nothing;
 
 /// The nouns that make `N of M <noun>` a coverage claim about sources.
 pub const SOURCE_NOUNS: &str = r"sources?|calendars?|queues?|inbox(?:es)?|mailbox(?:es)?|files?|documents?|docs?|feeds?|accounts?|channels?|folders?|logs?";
@@ -77,7 +78,11 @@ pub const REMOVED: &str =
 /// `super::tests::coverage_totals_tests::a_partial_coverage_report_never_becomes_a_full_one`,
 /// `super::tests::coverage_totals_tests::a_checked_answer_is_unchanged_by_a_second_check`.
 pub fn checked(answer: &str, calls: &[ToolCallRecord]) -> String {
-    let ok: Vec<&ToolCallRecord> = calls.iter().filter(|c| c.ok).collect();
+    // #13773: a call that reads nothing is no source read.
+    let ok: Vec<&ToolCallRecord> = calls
+        .iter()
+        .filter(|c| c.ok && !reads_nothing(&c.name))
+        .collect();
     let failed: Vec<&ToolCallRecord> = calls.iter().filter(|c| !c.ok).collect();
     let read: Vec<String> = ok
         .iter()

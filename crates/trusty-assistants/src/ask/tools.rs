@@ -91,6 +91,7 @@ use super::slack_channels::SlackReadScope;
 use super::slack_read::{self, SLACK_READ_TOOLS, SLACK_SERVER};
 use super::tasks::{TASKS_TOOL_NAME, register_tasks};
 use super::threads::Origin;
+use super::time_overlap::register_time_overlap;
 use super::web_search::WebSearchTool;
 use super::workspace_edit::{WORKSPACE_EDIT_TOOL_NAME, register_workspace_edit_approved};
 use super::write_grants::WriteGrants;
@@ -537,6 +538,8 @@ pub(crate) fn build_registry_with(
     register_conflicts(&mut registry, home);
     // #13773: the free-slot read; unconditional, never behind `grants.allows`.
     register_availability(&mut registry, home);
+    // #13773: overlap and duration of typed times; pure, so unconditional.
+    register_time_overlap(&mut registry);
     // #12974: `meeting_invite_find` and the approval-gated private copy.
     register_invite_tools(&mut registry, home);
     // #12921: the own-write tools only where this instance's `[grants]` opts in.
