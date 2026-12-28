@@ -629,10 +629,12 @@ async fn two_plans(store: &PlanStore) -> [String; 2] {
         .add(plan(daily("09:00"), Tz::UTC), created)
         .await
         .expect("add a");
-    let b = store
-        .add(plan(daily("09:00"), Tz::UTC), created)
-        .await
-        .expect("add b");
+    // #13284: an identical create would return `a`.
+    let other = NewPlan {
+        instruction: "File the inbox".to_string(),
+        ..plan(daily("09:00"), Tz::UTC)
+    };
+    let b = store.add(other, created).await.expect("add b");
     [a.id, b.id]
 }
 
