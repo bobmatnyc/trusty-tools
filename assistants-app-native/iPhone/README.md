@@ -7,9 +7,13 @@
 3. Scan the code with the iPhone or iPad Camera. Open Trusty Assistants, tap **Pair this device**, and compare the displayed fingerprint with the pending request on the Mac. Approve the matching fingerprint with Touch ID.
 4. Unlock Trusty on that device using Face ID or Touch ID. It establishes its own signed session over HTTPS. Each additional device uses a fresh pairing code.
 
+One Face ID or Touch ID lasts while the device stays unlocked and the app is away for less than five minutes at a time, for at most twelve hours. The app renews its session with the Mac without a prompt. It locks when the device locks, after five minutes away, after twelve hours, when the clock is set back by more than two minutes, and when the Mac declines the session, for example after you revoke the device. Twelve hours after the last Face ID or Touch ID the conversations saved on the device are deleted too, also when the app locked earlier; if the app is not running then, it deletes them at its next start or return. They also go when the clock is set back, or when the time of the last Face ID or Touch ID is missing, unreadable or in the future, and once at the first start after the update to this version. Unsent text stays, and the Mac keeps the conversations. A plain cover hides the app in the app switcher. A reply that was running at a lock is read from the Mac after the next unlock.
+
 The paired device can reconnect over cellular or Wi-Fi while the Mac is awake, online and signed in with the chat service running. Revoke an individual device from **Paired devices**. Pair again after replacing a device or if its biometric key becomes unavailable.
 
 ### Photos and files
+
+The paperclip in the message box offers **Choose photos** and **Choose files**. **Choose photos** opens the photo picker of iOS (#14351). The app gets only the photos you choose and asks for no access to the library. A photo without a name is named after the time you chose it. A photo that is still in iCloud is loaded first; if that fails, a message names the photo. A message takes up to five files.
 
 A chosen, pasted or dropped image is made smaller on the device, saved as a JPEG or PNG, and sent without its location, time and camera data. HEIC is converted. The original file is not changed. The message box shows progress and Send waits; only the X, or deleting the conversation, cancels an item. Otherwise it finishes in its own conversation, also after a lock or in another conversation. If iOS ends the app in the background, unsent text and files are lost; for the text during a shortcut see **Shortcuts**. An image that cannot be read, is over 50 MB or is over 64 megapixels is not attached, and a message says why. Of an animation only the first picture is sent, and the message box says so. Other files are sent as they are, up to 5 MB.
 
@@ -116,7 +120,7 @@ To unlock the running simulator app, run this from the project directory with th
 /opt/homebrew/bin/python3 iPhone/Tools/pair-simulator.py "$SIMULATOR_UDID"
 ```
 
-Approve the Touch ID prompt on the Mac. Leave the pairing command running during the session. Backgrounding the app discards its signing key. Bring it to the foreground and run the pairing command again for a fresh session. Pairing currently targets Simulator on the same Mac. If the helper is stopped, background and reopen the app before pairing again.
+Approve the Touch ID prompt on the Mac. Leave the pairing command running during the session. Five minutes in the background discard the app's signing key. Bring it to the foreground and run the pairing command again for a fresh session. Pairing currently targets Simulator on the same Mac. If the helper is stopped, choose Lock in the app, then background and reopen it before pairing again.
 
 The iPhone holds the session private key in memory. The Mac signs a grant for its public key after Touch ID. The verifier then checks the signature on each chat request. The pairing helper exchanges public data through the simulator app container.
 

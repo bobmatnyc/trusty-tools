@@ -28,6 +28,7 @@ mod live_signal; // See #12291 W3c-5
 pub mod live_sources; // See #12291 W3c-5
 pub mod live_tick; // See #12599 PR 5
 pub mod live_writes; // See #12599 PR 5
+pub(crate) mod machine_sent; // #13886: which prompts end a secondary user's limits
 pub mod pending_dedupe; // See #12291 W3c-2
 pub mod pending_output; // See #12291 W3c-2
 pub mod py; // See #12291 W3c-2

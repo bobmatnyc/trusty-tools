@@ -107,6 +107,20 @@ pub(crate) const LIVE: Ops = Ops {
     seed_warnings: super::seed::launch_warnings,
 };
 
+/// [`LIVE`] for the daemon's own run after a lost tmux server (#14511).
+///
+/// Why: no person watches that run, so it starts an absent Architect or
+/// nothing; a session that appeared meanwhile is a person's.
+/// What: a running session is refused before any stop, a record of another
+/// kind is not resumed, and the start is [`absent::start_after_loss`].
+/// Test: `an_automatic_relaunch_never_touches_a_running_architect_14511`.
+pub(crate) const AFTER_LOSS: Ops = Ops {
+    prepare: |_, _, session| bail!("tmux session {session} runs; the automatic restart ends"),
+    resume: |_| bail!("the automatic restart starts only the Architect"),
+    start: absent::start_after_loss,
+    ..LIVE
+};
+
 /// The steps one `relaunch` run took.
 #[derive(Debug)]
 pub(crate) struct RelaunchReport {

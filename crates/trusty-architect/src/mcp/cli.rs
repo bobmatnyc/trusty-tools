@@ -13,7 +13,8 @@
 use std::io::{BufRead, Write};
 
 use super::rpc::serve;
-use super::verbs::{ack, list, reply, show};
+use super::verbs::{ack, list, show};
+use super::wake::reply_done;
 use super::{Deps, Fault};
 use crate::argparse::{HELP, Nargs, Opt, Pos};
 use crate::argparse_sub::{self, Cli, Cmd, Sub};
@@ -56,10 +57,11 @@ const SUBS: [Sub; 5] = [
     },
     Sub {
         name: "reply",
-        opts: &[HELP, flag("--force")],
+        // #14516: `--done` is the port's own; the script has no such option.
+        opts: &[HELP, flag("--force"), value("--done")],
         pos: &[one("id"), one("text")],
-        usage: "usage: architect-mcp.py reply [-h] [--force] id text\n",
-        help: "usage: architect-mcp.py reply [-h] [--force] id text\n\npositional arguments:\n  id\n  text\n\noptions:\n  -h, --help  show this help message and exit\n  --force     allow a short reply or a second reply to the same id\n",
+        usage: "usage: architect-mcp.py reply [-h] [--force] [--done DONE] id text\n",
+        help: "usage: architect-mcp.py reply [-h] [--force] [--done DONE] id text\n\npositional arguments:\n  id\n  text\n\noptions:\n  -h, --help   show this help message and exit\n  --force      allow a short reply or a second reply to the same id\n  --done DONE  the completed task id (zz-T0x@0101 or T93); wakes the asking\n               Codex thread once\n",
     },
     Sub {
         name: "show",
@@ -194,7 +196,10 @@ pub fn run(
                 Err(Fault::Value) => 1,
             };
         }
-        1 => reply(&first(0), &first(1), a.flags[1], d, &inbox),
+        1 => {
+            let done = a.values[2].as_deref();
+            reply_done(&first(0), &first(1), a.flags[1], done, d, &inbox)
+        }
         2 => show(&first(0), &inbox),
         3 => {
             let older = a.values[3]

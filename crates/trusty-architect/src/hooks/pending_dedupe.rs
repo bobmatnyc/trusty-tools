@@ -19,6 +19,7 @@ use crate::hooks::py::{PyErr, eq, no_get, non_owner, py_float, sort_by_key};
 use crate::pyjson_load::{PyValue, loads};
 use crate::pystr::lstrip;
 use crate::pyval::{dumps, get, is_str, py_str, truthy};
+use crate::secondary::sender::marked;
 
 /// `REMIND_SECS`: a line repeats unchanged at most this often.
 pub const REMIND_SECS: f64 = 900.0;
@@ -456,7 +457,8 @@ pub fn throttle(
 /// reminders, or earns a `NAMES` line.
 /// What: `owner_prompt(d)`: a UserPromptSubmit whose `str(prompt or "")`,
 /// left-stripped, is non-empty, not [`non_owner`], and does not start with
-/// `<`, `/`, [`SELF_CLEAR_RESUME`], [`DAILY_RECONCILE`] or [`SECONDARY_USER`].
+/// `<`, `/`, [`SELF_CLEAR_RESUME`] or [`DAILY_RECONCILE`]; no line of it starts
+/// with [`SECONDARY_USER`] (#13886).
 /// Test: `owner_prompt_matches_python_goldens`,
 /// `a_secondary_user_prompt_gives_no_owner_signal_or_names`.
 pub(crate) fn owner_prompt(d: &PyValue) -> bool {
@@ -470,15 +472,10 @@ pub(crate) fn owner_prompt(d: &PyValue) -> bool {
     let p = lstrip(&p);
     !p.is_empty()
         && !non_owner(p)
-        && ![
-            "<",
-            "/",
-            SELF_CLEAR_RESUME,
-            DAILY_RECONCILE,
-            SECONDARY_USER, // #13871: a secondary user is not the owner.
-        ]
-        .iter()
-        .any(|s| p.starts_with(s))
+        && !marked(p) // #13871: a secondary user is not the owner.
+        && !["<", "/", SELF_CLEAR_RESUME, DAILY_RECONCILE]
+            .iter()
+            .any(|s| p.starts_with(s))
 }
 
 /// [`decide`] over the items as JSON text (a list), for callers outside the crate;

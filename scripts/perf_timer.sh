@@ -29,18 +29,29 @@
 #       `failed` sample) and sends no recall, search query or write. Whether a
 #       daemon does lazy work on memory.status or search.health is not
 #       verified.
-#       Retry: rc=30 (the sampler's own stop, L1 > 8
-#       at start) is a busy skip, not a run: one log line, no status, nothing
-#       stamped, and the tool is tried again on the next tick in the window.
+#       Retry (#10210): a tool is tried on every tick in the window until a run
+#       ends with neither rc=30 nor rc=31; that day is then over for it (ok, a
+#       failure and a timeout all count). Each attempt has its own output dir.
+#         rc=30 (L1 > 8 at the first sample): one log line, no status.
+#         rc=31 (L1 > 8 during the run, partial data): sampler-<tool> `warn`
+#         "stopped early ... will be retried".
 #       Each tool is tracked on its own: timer-state/r2-done-<tool> holds the
-#       day it last ran to any exit other than 30 (ok, 31 stopped early, a
-#       failure, a timeout all count), and a tool done today is not rerun.
-#       r2-day is stamped once both tools are done (or on missing binaries).
-#       The first tick after the window, on a day after timer-state/r2-since
-#       (first tick seen, so the install day is not a false miss), writes one
-#       sampler-<tool> `skipped` per tool not done, with its last busy reason
-#       or "no tick in window", once (timer-state/r2-missed-<tool>). A night
-#       asleep past midnight is not reported (same gap as R2b).
+#       day it was done; r2-try-<tool> holds today's attempts, how many left
+#       partial data, how many were busy skips, and the last stop reason. r2-day is stamped once both
+#       tools are done (or on missing binaries or worktree).
+#       The first tick after the window writes one final sampler-<tool> status
+#       per tool not done, once (timer-state/r2-missed-<tool>): `failed` when
+#       the last attempt left no result (killed), or when one did and no
+#       partial data is recorded; else `warn` with partial data, `skipped` when
+#       every attempt was rc=30; each with the attempts and last stop reason,
+#       and the number of attempts with an unknown result. With no
+#       attempt it is `skipped` "no tick in window", only on a day after
+#       timer-state/r2-since (first tick seen, so the install day is not a
+#       false miss). A night asleep past midnight is not reported (same gap
+#       as R2b).
+#       Failed state writes: r2-try before a run -> `failed`, no run; r2-try
+#       after rc=31 -> `failed`; r2-done -> r2-try marks the tool done;
+#       r2-missed -> the final status is `failed` and repeats each tick.
 #   R2b scripts/drift_test_mem_search.py --lanes search   (daily drift),
 #       once per local day in R2's 03:00-06:59 window,
 #       after R2, behind R3's busy gate. Read-only: the search lane uses the
@@ -161,6 +172,9 @@
 # 8400 s), or
 # the dir has no owner file after 2 minutes. There is no unbounded wait.
 # While R3 runs (up to an hour) every other tick is skipped, so R1 has a gap.
+# R2 retries cause gaps too (#10210): in the worst case R2 takes about 200
+# minutes a day (about 40 without retries), and R1 falls to about one row in
+# 55 minutes inside the window.
 #
 # Log files: the dispatcher redirects its own output with `>>` (O_APPEND) to
 # timer.log and truncates it in place. launchd's StandardOut/ErrorPath point

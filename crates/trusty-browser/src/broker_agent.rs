@@ -107,6 +107,14 @@ pub async fn agent(core: Arc<Core>, stream: UnixStream) {
                     break;
                 }
             };
+            // #12983: names for the banner, which touch no tab, so outside the grant's checks.
+            if request.get("op").and_then(Json::as_str) == Some(crate::marks::DESCRIBE) {
+                let named = crate::marks::describe(&core, session.id, &request);
+                if write_frame(&mut writer, &named).await.is_err() {
+                    break;
+                }
+                continue;
+            }
             let response = match dispatch(&core, &mut session, &request).await {
                 Ok(reply) => reply,
                 Err(Stop::Refused(r)) => r.response(),
@@ -153,8 +161,12 @@ pub async fn agent(core: Arc<Core>, stream: UnixStream) {
             })
             .collect::<Vec<_>>()
     };
+    let described = core.marks.forget(session.id);
     for (peer, claim) in held {
         clear(&core, peer.as_deref(), &claim).await;
+        if let Some(peer) = peer.filter(|_| described) {
+            crate::marks::clear(&core, &session.grant, &peer, claim.tab); // #12983
+        }
     }
     crate::emulation::reconcile(&core).await; // #11371: reset the session's emulated tabs.
 }

@@ -40,3 +40,7 @@ serde_json = { workspace = true, optional = true }
 sha2 = { workspace = true, optional = true }
 thiserror = { workspace = true, optional = true }
 uuid = { workspace = true, optional = true }
+
+# #13954: `cfg(kani)` gates the Kani proof harnesses (scripts/kani_prove.sh).
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }

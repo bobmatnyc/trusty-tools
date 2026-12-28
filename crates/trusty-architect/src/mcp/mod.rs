@@ -10,7 +10,8 @@
 //! MCP 2025-06-18); [`tools`] holds `architect_send`, `architect_status` and
 //! `architect_get_reply`; [`verbs`] holds the Architect-side commands;
 //! [`cli`] is the argparse front; [`codex`] records which Codex thread asked
-//! and that a reply was read (#14516). [`Deps`] carries what one run reads from
+//! and that a reply was read, and [`wake`] wakes it for `reply --done`
+//! (#14516). [`Deps`] carries what one run reads from
 //! its surroundings, so the replay driver and the binary differ only there.
 //! No network listener (ADR-0032): stdio only.
 //! Divergences: a run that ends in a Python traceback (an unhashable tool
@@ -30,6 +31,7 @@ pub(crate) mod rpc;
 pub(crate) mod tools;
 pub(crate) mod verbs;
 mod verify;
+pub(crate) mod wake;
 
 pub use verify::default_verifier;
 
@@ -67,7 +69,7 @@ pub type StatusCmd = (&'static str, Vec<String>);
 
 /// What one run reads from its surroundings.
 pub struct Deps<'a> {
-    /// The environment (`ARCHITECT_INBOX_DIR`, `SUPERVISOR_INBOX_DIR`).
+    /// The environment (`ARCHITECT_INBOX_DIR`, `SUPERVISOR_INBOX_DIR`, `CODEX_PUSH_CMD`).
     pub env: &'a dyn Fn(&str) -> Option<String>,
     /// The Architect checkout (the script's `ROOT`): the default inbox and the status commands' cwd.
     pub checkout: Option<PathBuf>,

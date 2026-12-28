@@ -229,7 +229,12 @@ globalThis.TrustyHeaders = (() => {
     let tried = false;
     const older = marks.get(tab), mark = {ids:[], live:false, open:false};
     try {
-      await TrustyEmulation.holdForHeaders(tab);
+      // #12983: a job that ended does not wait for a stalled attach; one that lands later is given back.
+      const held = TrustyEmulation.holdForHeaders(tab);
+      void held.then(() => job.dead && queued(tab, async () => {
+        if (!active.has(tab)) await TrustyEmulation.releaseHeaders(tab);
+      })).catch(() => {});
+      await job.wait(held);
       const change = {removeRuleIds:await job.wait(ruleIds(tab)), addRules:rulesFor(tab, req.origin, req.headers)};
       TrustyHeaderMasks.add(tab, req.headers.map(h => h.value)); // Before any response can echo one.
       mark.ids = change.addRules.map(rule => rule.id);
@@ -322,6 +327,14 @@ globalThis.TrustyHeaders = (() => {
     // Chrome ended the attachment, and the service-worker bypass with it.
     async detached(tab) {
       kill(job => job.tab === tab, "DebuggerBusy");
+      await cleanup(tab);
+    },
+    // #12983: the user cancelled the tab. `live` goes first, so `free` holds the tab from now on until Chrome
+    //   confirms the removal, also when the queue or the removal stalls.
+    // Test: tests/extension/test_cancel_headers.mjs.
+    async cancelled(tab) {
+      if (marks.has(tab)) marks.get(tab).live = false;
+      kill(job => job.tab === tab, "UserCancelled");
       await cleanup(tab);
     },
     // Resolves once the grant's rules are gone, or after ANSWER_MS while the removal goes on.

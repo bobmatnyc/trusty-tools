@@ -183,13 +183,90 @@ trusty-architect-secondary-guard pre-tool --role architect   # PreToolUse hook
 SECONDARY_USERS_DIR=<checkout>/local/users trusty-architect-secondary-guard pre-tool --role pm
 trusty-architect-secondary-guard prompt                      # UserPromptSubmit hook
 echo "$REPLY" | trusty-architect-secondary-guard reply-check --user NAME
+trusty-architect-secondary-guard begin --user NAME --channel KIND --space ID --request-id ID --text TEXT
+trusty-architect-secondary-guard cancel                      # drop the staged request
 ```
 
 `pre-tool` allows at once when `current.json` is absent, and otherwise denies
 on any fault, nonzero exit or timeout (`SECONDARY_GUARD_TIMEOUT`, 4 s). Run it
 from the checkout, or set `SECONDARY_USERS_DIR`; without either it denies.
+
+`prompt` sets the limits for each turn. A prompt is marked when any line of it
+starts with `[SECONDARY USER `:
+
+- A marked prompt that takes the staged request runs under its user's grants.
+- Any other marked prompt runs with every tool denied, and its context has a
+  `GUARDED TURN:` line. Another user's request stays staged; a malformed record
+  is removed.
+- When the limits cannot be written, there is no users directory, or the hook
+  input cannot be read, a marked prompt is blocked (`decision: block`).
+- Only an owner prompt ends the limits: a prompt that is not empty, not marked
+  and not automated (`[poll`, `[heartbeat`, `[handback`, `[relay`, `[mcp`,
+  `[cross-session`, `[tm-`, the self-clear resume, the daily reconcile), that
+  does not start with `<` or `/`, and that no program typed: a peer session's
+  message, a heartbeat, a relay of the Architect's, hook feedback and the other
+  starts in `hooks/machine_sent.rs`. A voice relay (`[... via Codex]`) and a
+  dashboard chat post are the owner's. A prompt sent while the staged record is
+  malformed does not end them either.
+- An unmarked prompt that meets an unusable record may be a secondary user's.
+  Live limits stay; with none, every tool is denied for that prompt, and stderr
+  says why. The record is removed, so the next owner prompt works normally. A
+  directory named `pending.json` stays: `cancel` removes an empty one; one that is
+  not empty must be removed by hand in a terminal.
+- The hook waits at most 1 s for the lock that `begin` and `cancel` take, and
+  the Architect's live settings stop the hook after 10 s. If the lock stays held, the staged request's
+  prompt is blocked with every tool denied. An owner prompt never waits when
+  nothing is staged or a good request is; over an unusable record it runs with
+  the live limits, or with every tool denied.
+
+In a PM session the write tools cannot change `registry.json`, `current.json` or
+`pending.json` in the users directory. **This does not cover `Bash`:** a shell
+command can still write or remove these files.
+
+The limits need the hook to run: a hook process that dies before its first write
+leaves the turn as the turn before it was.
+
+`begin` stages one request in `pending.json` and prints the prompt to submit for
+it, as one line: the marker `[SECONDARY USER <name> via <channel> req <id>]`, then
+the text with each whitespace run as one space and control and invisible format
+characters removed. It exits 1, with nothing staged and nothing to submit, for a
+user or channel that does not match `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`, a text
+that is then empty, a request id that is not printable ASCII without spaces
+or `]`, while another request is staged, and when the line cannot be printed. If
+stderr then says that the request may still be staged, run `cancel`.
+The Python script's `begin` printed nothing.
+
+`cancel` removes `pending.json`: a request whose prompt never came, a record that
+nothing can use, or an empty directory in its place. Exit 0 says what was
+removed; exit 3 means that nothing is staged; exit 1 means that it could not be
+removed, as for a directory that is not empty. `begin` then works again. A turn
+that is already running keeps its limits. The line that `begin` printed for the
+cancelled request still gets no tools if it arrives late.
+
+**Limit of `cancel`:** the guard does not remember the cancelled text. If a
+sender submits that text without the marker after the cancel, it counts as the
+owner's message and runs with every tool. This stays so until every sender
+submits the line that `begin` prints ([#13886](https://github.com/bobmatnyc/trusty-tools/issues/13886), criterion 7).
+The same holds when a prompt removes an unusable record: a raw line sent later
+counts as the owner's too.
+
+**A sender must submit that line unchanged, and nothing when `begin` fails.** The
+marker identifies the message, so the line is still matched to its request, and is
+never the owner's, when the text after the marker is cut short, re-wrapped or
+Unicode-normalised on the way. The request waits, with no age limit, for a prompt
+with its marker at the start of a line, or that has no marker and whose whole
+text is the staged text. A prompt whose marker has another user, channel or id,
+or lacks one, or that has two different markers, leaves the request staged and is
+not the owner's.
+
+The guard cannot recognise a sender that ignores the line: a message submitted
+without the marker, or with its first characters cut off, is known only by a text
+equal to the staged one apart from whitespace. With any other change it cannot be
+told from an owner prompt.
 `tests/secondary_parity.rs` replays the Python goldens;
-`tests/secondary_fail_closed.rs` covers each write failing.
+`tests/secondary_fail_closed.rs` covers each write failing;
+`tests/secondary_marked_limits.rs` covers the limits of a marked prompt;
+`tests/secondary_match_cancel.rs` covers the request match and `cancel`.
 
 ## Project lifecycle (`lifecycle`, `trusty-architect-project-lifecycle`)
 
@@ -623,7 +700,7 @@ No network listener.
 
 ```text
 trusty-architect-mcp serve                      # JSON-RPC 2.0, one object per line, on stdio
-trusty-architect-mcp reply <id> <text> [--force]
+trusty-architect-mcp reply <id> <text> [--force] [--done <task id>]
 trusty-architect-mcp show <id>
 trusty-architect-mcp list [--unread] [--kind KIND] [--older-than MIN]
 trusty-architect-mcp ack <id> [<id> ...] --note NOTE
@@ -638,6 +715,21 @@ trusty-architect-mcp ack <id> [<id> ...] --note NOTE
   `inbox/codex-threads.jsonl`. Each `architect_get_reply` that delivered
   replies adds `{id, replies}` to `inbox/codex-acks.jsonl`. A failed record is
   one stderr line. The server never queues anything into a Codex thread.
+- Codex wake (#14516): `reply --done <task id>` stores the reply, then runs
+  `codex queue` once (20 s bound; `CODEX_PUSH_CMD` replaces the default
+  `/opt/homebrew/bin/codex`) with a fixed line that carries ids only, into the
+  thread recorded for the message. It needs `inbox/codex-push.on` and a
+  recorded thread; otherwise the `codex wake:` output line says why nothing
+  was sent. The claim is saved in `inbox/codex-outbox.json`, under
+  `inbox/codex-push.lock`, before the command runs. One task wakes one thread
+  once, whatever message id or process asks and however late. Only a command
+  that could not be started allows one more attempt; a non-zero exit, a timeout
+  or a crash after the claim allows none, so a wake can be lost but not
+  doubled. If a crash came before the claim, the same command again sends it. A
+  malformed outbox refuses the wake. The exit code reports the reply, not the
+  wake.
+- Task ids are `zz-T0x@0101` or `T93`, matched exactly. A ledger id without its
+  stamp is refused before anything is written, because ledger ids are reused.
 - The checkout is `ARCHITECT_PROJECT_DIR`, else the nearest `ARCHITECT.md` at
   or above the working directory; the inbox is `ARCHITECT_INBOX_DIR`, else
   `SUPERVISOR_INBOX_DIR`, else `<checkout>/inbox`. `DATG_CMD` and
@@ -653,7 +745,8 @@ trusty-architect-mcp ack <id> [<id> ...] --note NOTE
   text again (stripped) writes nothing and exits 0, unless `--force` (#13503).
 - Parity: `tests/replay_architect_mcp.rs` replays 53 recordings of the frozen
   script (`tests/fixtures/replay/architect_mcp`), JSON-RPC sessions included;
-  the reply-read rows in `serve-get-reply` are the port's own (#14516).
+  the reply-read rows in `serve-get-reply` and `--done` in the `reply` usage
+  are the port's own (#14516).
 - Departures: a run that ends in a Python traceback (an unhashable tool name
   or kind, a non-object `params` on `tools/call`, a `wait_seconds` past the
   float range, stdin that is not UTF-8, a broken stdout) prints the

@@ -97,7 +97,7 @@ pub(crate) fn list_server_panes(
 /// Why (#12427): a test that proves which server a caller lists must not
 /// fail because a loaded host ran the listing past the 2 s budget.
 /// What: production passes [`crate::core::tmux_server::PROBE_BUDGET`]
-/// through [`list_server_panes`] or `session_end_defers`; a test may pass a
+/// through [`list_server_panes`] or `session_end_pane`; a test may pass a
 /// generous budget.
 /// Test: `the_session_end_gate_reads_the_workspace_server_11175`,
 /// `a_hung_workspace_server_lets_the_stop_proceed_in_time_11175`.

@@ -106,6 +106,9 @@ mod resume_claim_tests;
 // #8983: the resume grant across both daemon resume paths.
 #[cfg(test)]
 mod resume_grant_tests;
+// #14511: what a session gets back after its tmux server is lost.
+#[cfg(test)]
+mod resume_conversation_tests;
 // #11983: an operator resume reactivates its decommissioned project.
 #[cfg(test)]
 mod resume_reactivate_tests;

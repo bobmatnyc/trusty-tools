@@ -33,6 +33,8 @@ targets:
       - Sources/TrustyDesktop/VoiceDelivery.swift
       - Sources/TrustyDesktop/ComposerStage.swift
       - Sources/TrustyDesktop/RequestSigning.swift
+      - Sources/TrustyDesktop/SignInWindow.swift
+      - Sources/TrustyDesktop/OpenTurns.swift
       - Sources/TrustyDesktop/WorkspaceShell.swift
       - Sources/TrustyDesktop/WorkspaceAPI.swift
       - Sources/TrustyDesktop/WorkspaceFilters.swift

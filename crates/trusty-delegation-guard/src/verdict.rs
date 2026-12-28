@@ -42,6 +42,7 @@ pub struct ModelReceipt {
 /// Whether the evaluator produced a verdict.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(kani, derive(kani::Arbitrary))] // #13954: Kani proof input
 pub enum Status {
     /// A validated verdict follows.
     Ok,
@@ -52,6 +53,7 @@ pub enum Status {
 /// Why no verdict exists.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(kani, derive(kani::Arbitrary))] // #13954: Kani proof input
 pub enum UnavailableReason {
     /// Attempt timed out.
     Timeout,
@@ -84,6 +86,7 @@ pub struct Unavailable {
 /// The semantic answer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(kani, derive(kani::Arbitrary))] // #13954: Kani proof input
 pub enum Verdict {
     /// The dispatch fits the cited rules.
     Allow,
@@ -133,6 +136,7 @@ pub struct RuleRef {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[allow(missing_docs)]
+#[cfg_attr(kani, derive(kani::Arbitrary))] // #13954: Kani proof input
 pub enum FailureCategory {
     NestedCapOmitted,
     ScopeLost,
@@ -227,7 +231,9 @@ impl DgVerdict {
     /// The record-internal §4.5 rules (rule 4 and status consistency).
     ///
     /// Test: `allow_with_failure_category_is_rejected`,
-    /// `revise_without_rule_ref_is_rejected`, `status_and_verdict_must_agree`.
+    /// `revise_without_rule_ref_is_rejected`, `status_and_verdict_must_agree`,
+    /// `mismatch_of_exactly_300_ascii_chars_is_ok`, `mismatch_of_301_ascii_chars_is_rejected`,
+    /// `mismatch_of_300_two_byte_chars_is_ok`, `mismatch_of_301_two_byte_chars_is_rejected`.
     pub fn validate(&self) -> Result<()> {
         if self.mismatch.chars().count() > MISMATCH_MAX_CHARS {
             return Err(DgError::MalformedVerdict("mismatch over 300 chars"));

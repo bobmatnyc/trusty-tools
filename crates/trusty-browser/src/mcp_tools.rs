@@ -44,6 +44,7 @@ const RID: Field = field("request_id", K::OptStr, D::Null);
 const CAPTURE: Field = field("capture_id", K::Str, D::Required);
 const X: Field = field("x", K::Int, D::Required);
 const Y: Field = field("y", K::Int, D::Required);
+const ATTRIBUTES: Field = field("attributes", K::Bool, D::Bool(false));
 
 const fn tool(
     name: &'static str,
@@ -85,6 +86,7 @@ pub const CONNECT: &[Tool] = &[
             field("max_chars", K::Int, D::Int(50000)),
             field("viewport_only", K::Bool, D::Bool(false)),
             field("include_text", K::Bool, D::Bool(false)),
+            ATTRIBUTES,
         ],
         "page_read",
         &[
@@ -93,6 +95,7 @@ pub const CONNECT: &[Tool] = &[
             "max_chars",
             "viewport_only",
             "include_text",
+            "attributes",
         ],
     ),
     tool(
@@ -104,9 +107,18 @@ pub const CONNECT: &[Tool] = &[
             field("text", K::OptStr, D::Null),
             field("within_ref", K::OptStr, D::Null),
             field("limit", K::Int, D::Int(10)),
+            ATTRIBUTES,
         ],
         "page_find",
-        &["lease", "role", "name", "text", "within_ref", "limit"],
+        &[
+            "lease",
+            "role",
+            "name",
+            "text",
+            "within_ref",
+            "limit",
+            "attributes",
+        ],
     ),
     tool(
         "page_click",
@@ -445,7 +457,7 @@ impl Server {
     }
 }
 
-/// The frame fields after `op`, in Python's keyword order.
+/// The frame fields after `op`, in Python's keyword order; `attributes` only when true.
 fn frame_fields(
     tool: &Tool,
     get: &dyn Fn(&str) -> Option<Json>,
@@ -465,7 +477,10 @@ fn frame_fields(
             },
             k => get(k).unwrap_or(Json::Null),
         };
-        out.push((*key, value));
+        // #12777: an older broker refuses the key.
+        if *key != "attributes" || value == Json::Bool(true) {
+            out.push((*key, value));
+        }
     }
     Ok(out)
 }

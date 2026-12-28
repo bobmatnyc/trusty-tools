@@ -77,6 +77,7 @@ private final class SilentMac: URLProtocol, @unchecked Sendable {
         let saved = ConversationCache(identity: pair.origin.absoluteString + "/offline-test")
         let thread = ThreadKey(assistant: "offline-test", thread: "test-chat")
         let message = Message(id: "1", fromUser: false, text: "Saved on this iPad")
+        SignInRecord().signedIn() // #13125: saved after a sign-in less than twelve hours ago.
         await saved.save([message], thread: thread, version: 1)
         await gate.unlock()
         let cache = try XCTUnwrap(gate.localCache)
@@ -162,12 +163,12 @@ private final class SilentMac: URLProtocol, @unchecked Sendable {
         let key = ThreadKey(assistant: "offline-test", thread: "held")
         await gate.unlock()
         gate.store?.drafts[key] = "Held"
-        gate.enteredBackground()
+        gate.deviceLocked() // #13125: a short trip to the background is no lock any more.
         XCTAssertNil(gate.store, "nothing to show or read while locked")
         XCTAssertNil(gate.localCache)
         await gate.unlock()
         XCTAssertEqual(gate.store?.drafts[key], "Held")
-        gate.enteredBackground()
+        gate.deviceLocked()
         pair = try pairing()
         await gate.unlock()
         XCTAssertNotNil(gate.store)
@@ -209,7 +210,7 @@ private final class SilentMac: URLProtocol, @unchecked Sendable {
         await gate.unlock()
         XCTAssertNotNil(gate.store)
         XCTAssertTrue(FileManager.default.fileExists(atPath: place.path), "the same pairing after a new start")
-        gate.enteredBackground()
+        gate.deviceLocked()
         pair = try pairing()
         await gate.unlock()
         XCTAssertFalse(FileManager.default.fileExists(atPath: place.path), "another pairing")
