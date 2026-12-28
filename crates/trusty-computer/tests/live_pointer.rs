@@ -28,6 +28,7 @@ mod common;
 use common::live::{Live, logged, wait_for};
 use serde_json::{Value, json};
 use trusty_computer::driver::{DriverClient, DriverError};
+use trusty_computer::hit_test::{self, SystemHitTester};
 use trusty_computer::host::{HostProbe, SystemHost};
 use trusty_computer::pointer::{self, CLICK_AT_TOOL, DRAG_TOOL, Frame, Refusal};
 use trusty_computer::window_order::{self, SystemWindowLister, WindowLister, WindowRecord};
@@ -41,7 +42,7 @@ fn on_top(pid: u32, wid: u64, frame: Frame, points: &[(f64, f64)]) -> Result<Val
     let extent = |g: &WindowRecord, w: &WindowRecord| {
         window_order::extent(&SystemWindowLister, &displays, g, w)
     };
-    window_order::on_top_with(
+    let order = window_order::on_top_with(
         &windows,
         pid,
         wid,
@@ -49,7 +50,31 @@ fn on_top(pid: u32, wid: u64, frame: Frame, points: &[(f64, f64)]) -> Result<Val
         points,
         &|_: &WindowRecord| false,
         &extent,
-    )
+    )?;
+    // #13511: the broker's second gate, on macOS's own answer. The path is mapped here
+    // from the listed bounds; the broker's mapping is private.
+    let g = windows
+        .iter()
+        .find(|w| w.window_id == wid)
+        .expect("listed by the gate above");
+    let path: Vec<hit_test::Point> = points
+        .iter()
+        .map(|(x, y)| {
+            (
+                g.x + x * g.width / frame.width,
+                g.y + y * g.height / frame.height,
+            )
+        })
+        .collect();
+    let asked = hit_test::check(
+        &SystemHitTester::default(),
+        &windows,
+        wid,
+        &hit_test::along(&path)?,
+        &|_: &WindowRecord| false,
+    )?;
+    println!("mouse-event check: the granted window at {asked} points");
+    Ok(order)
 }
 
 /// The frame the broker would read now, with its capture scale.

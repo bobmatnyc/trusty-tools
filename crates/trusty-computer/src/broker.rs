@@ -88,6 +88,8 @@ pub struct Inner<L: Launcher> {
     pub(crate) quitter: Arc<dyn crate::app_quit::Quitter>,
     /// #11756: the on-screen window order a drag is checked against.
     pub(crate) windows: Arc<dyn crate::window_order::WindowLister>,
+    /// #13511: names the window a mouse event would reach.
+    pub(crate) hits: Arc<dyn crate::hit_test::HitTester>,
     /// #11813: how long a drag a notification covers is re-checked.
     pub(crate) notification_wait: crate::window_order::NotificationWait,
     /// #13161: host facts the broker reads itself (the display list).
@@ -137,6 +139,7 @@ impl<L: Launcher> Broker<L> {
                 pasteboard: Arc::new(crate::clipboard::SystemPasteboard::default()),
                 quitter: Arc::new(crate::app_quit::SystemQuitter::default()),
                 windows: Arc::new(crate::window_order::SystemWindowLister),
+                hits: Arc::new(crate::hit_test::SystemHitTester::default()),
                 notification_wait: crate::window_order::NOTIFICATION_WAIT,
                 host: Arc::new(crate::host::SystemHost),
             }),
@@ -190,6 +193,12 @@ impl<L: Launcher> Broker<L> {
             .get_mut()
             .unwrap_or_else(|p| p.into_inner())
             .windows = windows;
+        self
+    }
+
+    /// The same broker asking `hits` who takes a mouse event (tests pass a fake).
+    pub fn with_hit_tester(mut self, hits: Arc<dyn crate::hit_test::HitTester>) -> Self {
+        self.inner.get_mut().unwrap_or_else(|p| p.into_inner()).hits = hits;
         self
     }
 

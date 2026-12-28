@@ -136,8 +136,9 @@ pub fn is_notification(lister: &dyn WindowLister, w: &WindowRecord) -> bool {
 /// Why: macOS can keep one display-sized NotificationCenter window at layer
 /// 21; taken whole, it covers every point, so every drag and coordinate
 /// scroll was refused.
-/// Unproven: whether an open Notification Center panel or a banner draws into
-/// that window. The list does not say, so such content would not cover.
+/// The list does not say whether that window shows anything (a banner, the
+/// panel), so this answer does not decide alone: [`crate::hit_test::check`]
+/// follows it.
 /// What: true only when all hold: `w` is a system notification window
 /// ([`is_notification`]: layer > 0 and its owner runs [`NOTIFICATION_CENTER`]
 /// by `proc_pidpath`), and `w`'s bounds contain the whole display that holds
@@ -327,18 +328,7 @@ pub fn on_top_with(
     extent: &dyn Fn(&WindowRecord, &WindowRecord) -> Extent,
 ) -> Result<Value, Refusal> {
     let (rank, granted) = granted_rank(windows, pid, window_id)?;
-    let (sx, sy) = (granted.width / frame.width, granted.height / frame.height);
-    let scaled = sx.is_finite() && sy.is_finite() && sx > 0.0 && sy > 0.0;
-    if !scaled || (sx - sy).abs() > SCALE_TOLERANCE * sx.max(sy) {
-        return Err((
-            UNAVAILABLE,
-            "the window's capture and its on-screen bounds do not match".into(),
-        ));
-    }
-    let path: Vec<(f64, f64)> = points
-        .iter()
-        .map(|(x, y)| (granted.x + x * sx, granted.y + y * sy))
-        .collect();
+    let path = desktop_path(granted, frame, points)?;
     let segments: Vec<((f64, f64), (f64, f64))> = match path.as_slice() {
         [one] => vec![(*one, *one)],
         many => many.windows(2).map(|s| (s[0], s[1])).collect(),
@@ -353,6 +343,30 @@ pub fn on_top_with(
         .collect();
     refuse_covers(&covers, notification, "on the drag path")?;
     Ok(json!({"windows_in_front": rank, "layer": granted.layer}))
+}
+
+/// The desktop points of `points`, window-local capture pixels of `granted`.
+///
+/// Refuses [`UNAVAILABLE`] when the x and y scales are unusable or differ by
+/// more than [`SCALE_TOLERANCE`].
+/// Test: `capture_and_bounds_must_share_one_scale`.
+pub(crate) fn desktop_path(
+    granted: &WindowRecord,
+    frame: Frame,
+    points: &[(f64, f64)],
+) -> Result<Vec<(f64, f64)>, Refusal> {
+    let (sx, sy) = (granted.width / frame.width, granted.height / frame.height);
+    let scaled = sx.is_finite() && sy.is_finite() && sx > 0.0 && sy > 0.0;
+    if !scaled || (sx - sy).abs() > SCALE_TOLERANCE * sx.max(sy) {
+        return Err((
+            UNAVAILABLE,
+            "the window's capture and its on-screen bounds do not match".into(),
+        ));
+    }
+    Ok(points
+        .iter()
+        .map(|(x, y)| (granted.x + x * sx, granted.y + y * sy))
+        .collect())
 }
 
 /// Refuse unless no window in front of the granted one overlaps its frame (#13163).
@@ -427,7 +441,7 @@ pub fn order_report(windows: &[WindowRecord], window_id: u64) -> Value {
 }
 
 /// The front-to-back rank and record of `window_id`, listed once under `pid`.
-fn granted_rank(
+pub(crate) fn granted_rank(
     windows: &[WindowRecord],
     pid: u32,
     window_id: u64,
@@ -452,7 +466,7 @@ fn granted_rank(
 }
 
 /// [`REFUSAL`] for an ordinary cover, [`NOTIFICATION`] when only banners cover.
-fn refuse_covers(
+pub(crate) fn refuse_covers(
     covers: &[&WindowRecord],
     notification: &dyn Fn(&WindowRecord) -> bool,
     place: &str,

@@ -437,3 +437,37 @@ fn overlay_with_an_unreadable_display_list_refuses_both_scrolls() {
     assert_eq!(reply["code"], NOTIFICATION, "{reply}");
     assert!(driver_calls(&rig, "scroll").is_empty());
 }
+
+/// #13511: both scrolls refuse when macOS gives the event to the overlay, to
+/// no window, or cannot answer; an element scroll asks a grid over the window.
+#[test]
+fn mouse_event_owner_decides_both_scrolls() {
+    type Answer = fn(usize) -> Result<Vec<u64>, String>;
+    let cases: [(&str, Answer, &str); 3] = [
+        ("overlay", |n| Ok(vec![19; n]), NOTIFICATION),
+        ("no window", |n| Ok(vec![0; n]), REFUSAL),
+        ("query fails", |_| Err("no AppKit".into()), UNAVAILABLE),
+    ];
+    for (label, answer, want) in cases {
+        let mut rig = Rig::new();
+        rig.snap("s1");
+        under_overlay(&rig, Ok(vec![studio()]));
+        rig.hits.set(move |p| answer(p.len()));
+        let reply = scroll_element(&mut rig, "o1");
+        assert_eq!(reply["code"], want, "element, {label}: {reply}");
+        assert!(driver_calls(&rig, "scroll").is_empty(), "{label}");
+        // 420 x 252 points: eleven columns, seven rows.
+        assert_eq!(rig.hits.asked.lock().expect("asked")[0].len(), 77);
+        let mut rig = pointer_rig(None);
+        under_overlay(&rig, Ok(vec![studio()]));
+        rig.hits.set(move |p| answer(p.len()));
+        let reply = scroll_at(&mut rig, "o2", 30.0);
+        assert_eq!(reply["code"], want, "coordinate, {label}: {reply}");
+        assert!(driver_calls(&rig, "scroll").is_empty(), "{label}");
+        assert_eq!(
+            rig.hits.asked.lock().expect("asked")[0],
+            [(130.0, 120.0)],
+            "{label}"
+        );
+    }
+}

@@ -672,3 +672,71 @@ fn drag_outside_the_frame_under_the_overlay_is_refused() {
     }
     assert!(driver_calls(&rig, "drag").is_empty());
 }
+
+/// #13511: under the overlay the window that takes the mouse event decides.
+/// Anything but the granted window at any sampled point, and every failed or
+/// partial answer, refuses before the driver; the overlay itself keeps the
+/// notification code.
+#[test]
+fn mouse_event_owner_decides_the_drag() {
+    // The answer with `other` in the middle of the path and the granted window elsewhere.
+    fn mid(n: usize, other: u64) -> Vec<u64> {
+        let mut hits = vec![WINDOW; n];
+        hits[n / 2] = other;
+        hits
+    }
+    type Answer = fn(usize) -> Result<Vec<u64>, String>;
+    let cases: [(&str, Answer, &str); 6] = [
+        ("overlay", |n| Ok(mid(n, 19)), NOTIFICATION),
+        ("unlisted window", |n| Ok(mid(n, 555)), REFUSAL),
+        ("no window", |n| Ok(mid(n, 0)), REFUSAL),
+        ("query fails", |_| Err("no AppKit".into()), UNAVAILABLE),
+        ("short answer", |n| Ok(vec![WINDOW; n - 1]), UNAVAILABLE),
+        ("empty answer", |_| Ok(vec![]), UNAVAILABLE),
+    ];
+    for (label, answer, want) in cases {
+        let mut rig = banner_rig(Duration::from_millis(40), Duration::from_millis(5));
+        studio_display(&rig);
+        rig.windows
+            .set(Ok(vec![widget_overlay(NC, 21), granted_on_screen()]));
+        rig.hits.set(move |p| answer(p.len()));
+        let reply = drag(&mut rig, "d1");
+        assert_eq!(reply["code"], want, "{label}: {reply}");
+        assert!(driver_calls(&rig, "drag").is_empty(), "{label}");
+    }
+}
+
+/// #13511: the broker asks along the desktop path, both ends included, and a
+/// banner in the overlay that clears lets the same drag through (#11813).
+#[test]
+fn banner_in_the_overlay_that_clears_lets_the_drag_through() {
+    let mut rig = banner_rig(Duration::from_secs(5), Duration::from_millis(1));
+    studio_display(&rig);
+    rig.windows
+        .set(Ok(vec![widget_overlay(NC, 21), granted_on_screen()]));
+    let asks = std::sync::atomic::AtomicU64::new(0);
+    rig.hits.set(move |p| {
+        let shown = asks.fetch_add(1, Ordering::SeqCst) < 2;
+        Ok(vec![if shown { 19 } else { WINDOW }; p.len()])
+    });
+    let reply = drag(&mut rig, "d1");
+    assert_eq!(reply["ok"], true, "{reply}");
+    assert_eq!(driver_calls(&rig, "drag").len(), 1);
+    assert_eq!(refusals(&rig, NOTIFICATION).len(), 2);
+    let asked = rig.hits.asked.lock().expect("asked");
+    assert_eq!(asked.len(), 3);
+    assert_eq!(asked[0].first(), Some(&(105.0, 106.0)));
+    assert_eq!(asked[0].last(), Some(&(150.0, 160.0)));
+}
+
+/// #13511: a point outside the granted window refuses before macOS is asked.
+#[test]
+fn points_outside_the_window_are_never_asked() {
+    let mut rig = pointer_rig(420.0, 252.0);
+    rig.windows.set(Ok(vec![granted_on_screen()]));
+    let args = json!({"pid": pid(), "window_id": WINDOW, "from_x": 5, "from_y": 6,
+        "to_x": 420, "to_y": 60});
+    let reply = rig.call(DRAG_TOOL, "d1", args);
+    assert_eq!(reply["code"], "coordinates_out_of_bounds", "{reply}");
+    assert!(rig.hits.asked.lock().expect("asked").is_empty());
+}
