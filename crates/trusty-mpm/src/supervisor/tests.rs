@@ -19,12 +19,12 @@ use tempfile::TempDir;
 
 use crate::session_manager::{
     ManagedError, ManagedSessionId, ManagedSessionState, ManagedTmuxDriver, SessionManager,
-    SessionRecord, StopCause,
+    SessionRecord, SessionStore, StopCause,
 };
 
 use super::config::{ENV_AUTO_RESUME, ENV_CLASSIFY_IDLE, ENV_INTERVAL_SECS, SupervisorConfig};
 use super::metrics::FleetMetrics;
-use super::poller::{resume_sweep, run_tick, step_bounded};
+use super::poller::{resume_sweep, run_tick};
 use super::publish::{self, SupervisorMetricsStatus};
 use super::{Supervisor, UnknownStreaks};
 
@@ -1749,39 +1749,96 @@ async fn a_hung_classify_step_is_abandoned_and_the_sweep_moves_on() {
     let (buffer, subscriber) = capture_logs();
     let dir = TempDir::new().unwrap();
     let ws = TempDir::new().unwrap();
-    let mgr = make_manager(&dir, FakeTmux::new()).await;
-    let ids = seed_sessions(&mgr, 2, ManagedSessionState::Active, &ws).await;
+    let tmux = Arc::new(StoreHoldingTmux {
+        inner: blocked_tmux(),
+        store: std::sync::OnceLock::new(),
+        taken: std::sync::atomic::AtomicBool::new(false),
+        held: Mutex::new(None),
+    });
+    let mgr = Arc::new(SessionManager::new(dir.path(), tmux.clone()).await.unwrap());
+    assert!(tmux.store.set(mgr.store.clone()).is_ok());
+    seed_sessions(&mgr, 2, ManagedSessionState::Active, &ws).await;
     let cfg = SupervisorConfig {
-        step_timeout: std::time::Duration::from_millis(100),
-        ..SupervisorConfig::default()
+        step_timeout: std::time::Duration::from_millis(500),
+        ..classify_cfg()
     };
-    // #14600: no model can hang a step now, so the bound every sweep step runs
-    // under is driven directly, on the two records a sweep would visit.
-    let records = mgr.list().await;
-    let steps = async {
-        let hung = std::future::pending::<bool>();
-        let first = step_bounded(&cfg, "classify", &records[0], hung).await;
-        let second = step_bounded(&cfg, "classify", &records[1], async { true }).await;
-        (first, second)
+    let expired = || {
+        error_lines(&buffer)
+            .into_iter()
+            .find(|l| l.contains("sweep step did not finish"))
     };
-    let outcome = tokio::time::timeout(
-        std::time::Duration::from_secs(5),
-        steps.with_subscriber(subscriber),
-    )
-    .await
-    .expect("the sweep must not wait on the hung step");
-    assert_eq!(outcome, (None, Some(true)), "the next step still runs");
-    let errors = error_lines(&buffer);
-    let line = errors
-        .iter()
-        .find(|l| l.contains("sweep step did not finish"))
-        .unwrap_or_else(|| panic!("no step-expiry line: {errors:#?}"));
+    // #14600: no model can hang a step now, but a held store lock can. The
+    // first step is stuck on its flag write until the sweep gives it up.
+    let streaks = UnknownStreaks::default();
+    let sweep = run_tick(&mgr, &cfg, &streaks).with_subscriber(subscriber);
+    let release = async {
+        while expired().is_none() {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        tmux.held.lock().expect("lock").take();
+    };
+    let both = async { tokio::join!(sweep, release) };
+    let (report, ()) = tokio::time::timeout(std::time::Duration::from_secs(20), both)
+        .await
+        .expect("the sweep must not wait on the hung step");
+    assert_eq!((report.checked, report.classified), (2, 1));
+    assert_eq!(surfaced_questions(&mgr).await, vec![BLOCKED_QUESTION]);
+    let line = expired().expect("the step-expiry line");
     assert!(line.contains("classify"), "{line}");
-    assert!(line.contains("tmpm-fleet-"), "{line}");
-    assert!(
-        ids.iter().any(|id| line.contains(&id.to_string())),
-        "{line}"
-    );
+    let flagged = |r: &SessionRecord| r.blocked_prompt.is_some();
+    let records = mgr.list().await;
+    let hung = records.iter().find(|r| !flagged(r)).expect("one was hung");
+    assert!(line.contains(&hung.id.to_string()), "{line}");
+    assert!(line.contains(&hung.tmux_name), "{line}");
+}
+
+/// A tmux driver whose first `capture` takes the record store's write lock and
+/// keeps it, so the step that follows waits for its flag write (#14600).
+///
+/// Test: `a_hung_classify_step_is_abandoned_and_the_sweep_moves_on`.
+struct StoreHoldingTmux {
+    inner: Arc<FakeTmux>,
+    store: std::sync::OnceLock<Arc<tokio::sync::RwLock<SessionStore>>>,
+    taken: std::sync::atomic::AtomicBool,
+    held: Mutex<Option<tokio::sync::OwnedRwLockWriteGuard<SessionStore>>>,
+}
+
+impl ManagedTmuxDriver for StoreHoldingTmux {
+    fn create_session(&self, name: &str, workdir: &str) -> Result<(), ManagedError> {
+        self.inner.create_session(name, workdir)
+    }
+
+    fn kill_session(&self, name: &str) -> Result<(), ManagedError> {
+        self.inner.kill_session(name)
+    }
+
+    fn send_line(&self, name: &str, text: &str) -> Result<(), ManagedError> {
+        self.inner.send_line(name, text)
+    }
+
+    fn capture(&self, name: &str, lines: usize) -> Result<String, ManagedError> {
+        self.inner.capture(name, lines)
+    }
+
+    fn capture_pane(&self, name: &str, _pane: &str, lines: usize) -> Result<String, ManagedError> {
+        if !self.taken.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            let store = self.store.get().expect("store").clone();
+            let guard = store.try_write_owned().expect("no other holder");
+            *self.held.lock().expect("lock") = Some(guard);
+        }
+        self.inner.capture(name, lines)
+    }
+
+    fn pane_identity(
+        &self,
+        pane_id: &str,
+    ) -> Result<crate::session_manager::pane_identity::PaneIdentity, ManagedError> {
+        self.inner.pane_identity(pane_id)
+    }
+
+    fn list_sessions(&self) -> Result<Vec<String>, ManagedError> {
+        self.inner.list_sessions()
+    }
 }
 
 /// Why (#8335 review): after a system sleep the heartbeat is hours old until

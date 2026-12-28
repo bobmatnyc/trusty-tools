@@ -110,6 +110,42 @@ fn a_dialog_under_an_old_input_box_is_blocked() {
     assert!(question(&screen).is_some());
 }
 
+/// BUILT: the option texts are in
+/// `docs/design/trusty-code/tui/screen-inventory.md` section 4. The footer is
+/// from memory, so other footers, and none, must read the same.
+#[test]
+fn a_plan_approval_is_blocked_whatever_its_footer() {
+    for footer in [
+        " ctrl-g to edit in Vim · ~/.claude/plans/x.md",
+        " ctrl+g to edit plan",
+        " Plan file: ~/.claude/plans/x.md",
+        "",
+    ] {
+        let plan = format!(
+            "{RULE}\n Ready to code?\n\n Claude has written up a plan and is ready to execute. \
+             Would you like to proceed?\n\n ❯ 1. Yes, and use auto mode\n   2. Yes, manually \
+             approve edits\n   3. No, keep planning\n\n{footer}\n"
+        );
+        for screen in [plan.clone(), boxed("⏺ Earlier.", BYPASS) + &plan] {
+            let asked = question(&screen).expect("a question");
+            assert!(asked.ends_with("Would you like to proceed?"), "{asked}");
+        }
+    }
+}
+
+/// BUILT: a menu without numbers, and one in a pane so narrow that the key
+/// hints wrap.
+#[test]
+fn other_open_menus_are_blocked() {
+    for screen in [
+        " Allow the tool?\n ❯ Allow\n   Deny\n",
+        "Pick a model\n\n❯ Large\n  Small\n\nEnter to select · Esc to cancel\n",
+        " Go on?\n ❯ 1. Yes\n   2. No, and tell\n      Claude why\n\n Esc to cancel · Tab to\n amend\n",
+    ] {
+        assert!(question(screen).is_some(), "{screen}");
+    }
+}
+
 // ── Working ──────────────────────────────────────────────────────────────────
 
 /// REAL: this project's own `tm-dogfood` pane, 2026-12-28, during a turn.
@@ -151,7 +187,8 @@ fn waiting_for_agents_is_working_until_the_turn_ends() {
 
 // ── Errored ──────────────────────────────────────────────────────────────────
 
-/// BUILT, from Claude Code's documented error messages.
+/// BUILT, from memory of Claude Code's error messages; no document or capture
+/// was read for them.
 #[test]
 fn api_error_is_errored() {
     for body in [
@@ -169,10 +206,9 @@ fn api_error_is_errored() {
     }
 }
 
-/// BUILT, from the limit rows in `trusty-architect/tests/parity_window5.rs`;
-/// the menu from Claude Code's limit options.
+/// BUILT, from the limit rows in `trusty-architect/tests/parity_window5.rs`.
 #[test]
-fn usage_limit_is_errored() {
+fn usage_limit_without_a_menu_is_errored() {
     for body in [
         "❯ go\n  ⎿  Claude usage limit reached. Your limit will reset at 5pm.",
         "❯ go\n  ⎿  You've hit your limit · resets 2pm",
@@ -184,11 +220,23 @@ fn usage_limit_is_errored() {
             "{body}"
         );
     }
-    let menu = format!(
-        "{RULE}\n What do you want to do?\n\n ❯ 1. Stop and wait for limit to reset\n   \
-         2. Upgrade your plan\n\n Enter to confirm · Esc to cancel\n"
-    );
-    assert_eq!(state(&menu), ActivityState::Errored);
+}
+
+/// An error or limit message with an open menu waits for a person.
+///
+/// BUILT, from memory of Claude Code's limit options.
+#[test]
+fn an_error_with_an_open_menu_is_blocked() {
+    for notice in [
+        "❯ go\n  ⎿  You've hit your limit · resets 2pm",
+        "⏺ API Error: Request timed out.",
+    ] {
+        let menu = format!(
+            "{notice}\n{RULE}\n What do you want to do?\n\n ❯ 1. Stop and wait for limit to \
+             reset\n   2. Upgrade your plan\n\n Enter to confirm · Esc to cancel\n"
+        );
+        assert_eq!(question(&menu).as_deref(), Some("What do you want to do?"));
+    }
 }
 
 // ── Done and idle ────────────────────────────────────────────────────────────
@@ -226,7 +274,7 @@ fn reply_without_a_status_row_is_done() {
     );
 }
 
-/// BUILT, from Claude Code's start and `/clear` screens.
+/// BUILT, from memory of Claude Code's start and `/clear` screens.
 #[test]
 fn open_box_without_a_reply_is_idle() {
     for body in [
@@ -257,6 +305,23 @@ fn a_quoted_prompt_is_not_blocked() {
         // In a plain shell the next shell prompt follows it.
         let shell = format!("user@host dir % cat dialog.txt\n{text}\nuser@host dir %");
         assert_eq!(state(&shell), ActivityState::Unknown, "{text}");
+    }
+}
+
+/// Output after a quoted dialog, with no input box and no `$` or `%` prompt.
+#[test]
+fn a_quoted_dialog_with_output_after_it_is_not_blocked() {
+    for dialog in [PERMISSION, CHOICE] {
+        for after in [
+            "Listening on port 3000",
+            "  Listening on port 3000",
+            "4. fourth line of a list",
+            "➜  repo git:(main) ✗",
+            &format!("{RULE}\n  Showing detailed transcript · ctrl+o to toggle"),
+        ] {
+            let screen = format!("user@host dir % cat dialog.txt; npm start\n{dialog}{after}\n");
+            assert_eq!(state(&screen), ActivityState::Unknown, "{after}");
+        }
     }
 }
 
@@ -296,7 +361,7 @@ fn a_blank_capture_is_no_verdict() {
 /// an old input box above it or without one.
 #[test]
 fn an_unknown_dialog_is_unknown() {
-    let dialog = " Allow the tool?\n ❯ Allow\n   Deny\n";
+    let dialog = " Allow the tool?\n\n   [ Allow ]   [ Deny ]\n";
     assert_eq!(state(dialog), ActivityState::Unknown);
     let under_box = boxed("⏺ Earlier.", BYPASS) + dialog;
     assert_eq!(state(&under_box), ActivityState::Unknown);
@@ -327,6 +392,20 @@ fn tcode_screens_read_blocked_working_and_idle() {
     assert_eq!(state(&screen(&quoted, idle)), ActivityState::Idle);
 }
 
+/// Markup or an arrow between two rules is not a `tcode` box, with or without
+/// an old box above it. Neither is a quoted `tcode` box with output under it.
+#[test]
+fn a_row_with_an_angle_bracket_is_not_a_tcode_box() {
+    let quoted = format!("{RULE}\ntcode> \n{RULE}\nstatus\nmore output\n");
+    for row in ["<html>", "foo->bar", "list>", "tcode>x"] {
+        let screen = format!("{RULE}\n{row}\n{RULE}\n");
+        assert_eq!(state(&screen), ActivityState::Unknown, "{row}");
+        let under_box = boxed("⏺ Earlier.", BYPASS) + &screen;
+        assert_eq!(state(&under_box), ActivityState::Unknown, "{row}");
+    }
+    assert_eq!(state(&quoted), ActivityState::Unknown);
+}
+
 // ── A9: the question text ────────────────────────────────────────────────────
 
 #[test]
@@ -348,4 +427,56 @@ fn a_question_is_cleaned_redacted_and_cut() {
 fn a_menu_without_a_question_is_blocked_without_one() {
     let screen = format!("{RULE}\n ❯ 1. Yes\n   2. No\n\n Esc to cancel\n");
     assert_eq!(question(&screen), None);
+}
+
+/// `text` cut into rows of `width` characters, as a narrow pane shows it.
+fn wrapped(text: &str, width: usize) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let rows = chars.chunks(width);
+    rows.map(|r| format!(" {}\n", r.iter().collect::<String>()))
+        .collect()
+}
+
+/// A token over two or more rows never reaches the question, at any width: no
+/// six characters of it in a row.
+#[test]
+fn a_wrapped_token_is_never_in_the_question() {
+    let body = "abcdefghijklmnopqrstuvwxyz0123456789";
+    let github = format!("{}{body}", "ghp_");
+    let aws = format!("{}{}", "AKIA", "ABCDEFGHIJKLMNOP");
+    for token in [github.as_str(), aws.as_str()] {
+        for width in 6..80 {
+            let ask = wrapped(&format!("Push with {token} now?"), width);
+            let menu = format!("{RULE}\n{ask}\n ❯ 1. Yes\n   2. No\n\n Esc to cancel\n");
+            let block = format!("⏺{ask} ❯ 1. Yes\n   2. No\n\n Esc to cancel\n");
+            let yes_no = wrapped(&format!("Use {token} for the push? [Y/n]"), width);
+            for screen in [menu, block, yes_no] {
+                let text = classify_screen(&screen).and_then(|v| v.question);
+                let text = text.unwrap_or_default();
+                let leaks = |part: &[u8]| text.contains(std::str::from_utf8(part).unwrap());
+                let leaked = token.as_bytes().windows(6).any(leaks);
+                assert!(!leaked, "width {width}: {text}\n{screen}");
+            }
+        }
+    }
+}
+
+/// The token's first half is off the top of the capture.
+#[test]
+fn the_rest_of_a_token_at_the_top_row_is_not_in_the_question() {
+    let menu = " stuvwxyz0123456789 now?\n ❯ 1. Yes\n   2. No\n\n Esc to cancel\n";
+    assert_eq!(question(menu), None);
+    assert_eq!(question("vwxyz0123456789 for the push? [Y/n]"), None);
+}
+
+/// A question that wraps between words keeps its text.
+#[test]
+fn a_wrapped_question_without_a_token_is_kept() {
+    let screen = format!(
+        "{RULE}\n Do you want to make this edit\n to notes.md?\n ❯ 1. Yes\n   2. No\n\n Esc to cancel\n"
+    );
+    assert_eq!(
+        question(&screen).as_deref(),
+        Some("Do you want to make this edit to notes.md?")
+    );
 }

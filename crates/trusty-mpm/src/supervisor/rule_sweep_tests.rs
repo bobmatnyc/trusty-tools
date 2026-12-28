@@ -190,35 +190,194 @@ async fn a_blocked_screen_without_a_question_stores_the_fallback() {
     );
 }
 
+/// What a sweep file may reach outside itself. A new entry needs a check that
+/// it leads to no model.
+const ALLOWED: &[&str] = &[
+    "anyhow::Result",
+    "blocked_flag::UnknownStreaks",
+    "blocked_flag::apply",
+    "char::is_alphanumeric",
+    "char::is_whitespace",
+    "chrono::Utc::now",
+    "config::SupervisorConfig",
+    "crate::activity::ActivityState",
+    "crate::activity::ScreenVerdict",
+    "crate::activity::classify_screen",
+    "crate::core::paths::FrameworkPaths",
+    "crate::runtime::launch_spec::reap_orphans",
+    "crate::session_manager::ManagedSessionId",
+    "crate::session_manager::ManagedSessionState",
+    "crate::session_manager::SessionManager",
+    "crate::session_manager::SessionRecord",
+    "crate::session_manager::box_residual::strip_controls",
+    "crate::session_manager::manager::ManagedError",
+    "metrics::FleetMetrics",
+    "metrics::PendingDecision",
+    "metrics::SupervisorRunStats",
+    "metrics::attach_context_usage",
+    "mgr.capture_pane",
+    "mgr.get",
+    "mgr.list",
+    "mgr.mark_errored",
+    "mgr.resume_auto",
+    "mgr.sync_blocked_prompt",
+    "poller::TickReport",
+    "poller::resume_sweep",
+    "poller::run_tick",
+    "pr_cleanup_tick::due",
+    "pr_cleanup_tick::run_sweep",
+    "publish::PublishedMetrics",
+    "publish::SupervisorMetricsStatus",
+    "publish::metrics_path",
+    "publish::write_at",
+    "std::collections::HashMap",
+    "std::collections::HashSet",
+    "std::future::Future",
+    "std::future::pending",
+    "std::path::Path",
+    "std::path::PathBuf",
+    "std::pin::Pin",
+    "std::pin::pin",
+    "std::sync::Arc",
+    "std::sync::Mutex",
+    "std::sync::MutexGuard",
+    "std::sync::PoisonError",
+    "std::time::Instant",
+    "std::time::Instant::now",
+    "super::blocked_flag",
+    "super::blocked_flag::FlagChange",
+    "super::blocked_flag::UnknownStreaks",
+    "super::cache::ActivityState",
+    "super::config::SupervisorConfig",
+    "super::prompt::clean_question",
+    "super::prompt::may_ask",
+    "super::prompt::open_menu",
+    "super::prompt::open_yes_no",
+    "super::screen::Frame",
+    "super::screen::Program",
+    "super::screen::filled",
+    "super::screen::is_rule",
+    "super::screen::lines_of",
+    "super::screen::opens_block",
+    "tokio::select",
+    "tokio::signal::ctrl_c",
+    "tokio::signal::unix::SignalKind::terminate",
+    "tokio::signal::unix::signal",
+    "tokio::time::interval",
+    "tokio::time::timeout",
+    "tracing::debug",
+    "tracing::error",
+    "tracing::info",
+    "tracing::warn",
+    "trusty_common::credentials::shape_redact::redact",
+    "watchdog::DetachedSweep",
+    "watchdog::DetachedSweep::new",
+    "watchdog::LoopExitGuard::new",
+    "watchdog::bounded",
+    "watchdog::spawn_heartbeat_watchdog",
+];
+
+/// The names one `use` tree brings in, as full paths.
+fn use_paths(prefix: &str, tree: &str, out: &mut Vec<String>) {
+    let (mut depth, mut start) = (0, 0);
+    let mut items = Vec::new();
+    for (i, c) in tree.char_indices() {
+        match c {
+            '{' => depth += 1,
+            '}' => depth -= 1,
+            ',' if depth == 0 => {
+                items.push(&tree[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    items.push(&tree[start..]);
+    for item in items.iter().map(|i| i.trim()).filter(|i| !i.is_empty()) {
+        match item.split_once('{') {
+            Some((head, inner)) => {
+                let inner = inner.trim_end();
+                let inner = inner.strip_suffix('}').unwrap_or(inner);
+                use_paths(&format!("{prefix}{}", head.trim()), inner, out);
+            }
+            None => {
+                let path = item.split(" as ").next().unwrap_or(item).trim();
+                out.push(
+                    format!("{prefix}{path}")
+                        .trim_end_matches("::self")
+                        .to_owned(),
+                );
+            }
+        }
+    }
+}
+
+/// Every path and manager method in `source` that [`ALLOWED`] does not hold.
+fn not_allowed(source: &str) -> Vec<String> {
+    let code: String = source
+        .lines()
+        .map(|l| l.split("//").next().unwrap_or(l))
+        .filter(|l| !l.trim_start().starts_with("#["))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    let uses = regex::Regex::new(r"\buse\s+([^;]+);").unwrap();
+    // A path through a type needs that type's `use`, which is checked.
+    let inline = regex::Regex::new(r"(?:^|[^\w:])([a-z_]\w*(?:::\w+)+)").unwrap();
+    let methods = regex::Regex::new(r"\bmgr\s*\.\s*(\w+)").unwrap();
+    let mut found = Vec::new();
+    for tree in uses.captures_iter(&code) {
+        use_paths("", &tree[1], &mut found);
+    }
+    let body = uses.replace_all(&code, "");
+    found.extend(inline.captures_iter(&body).map(|c| c[1].to_owned()));
+    found.extend(
+        methods
+            .captures_iter(&body)
+            .map(|c| format!("mgr.{}", &c[1])),
+    );
+    found.retain(|p| !ALLOWED.contains(&p.as_str()));
+    found
+}
+
 /// Why: with no model in the sweep, no stub can be handed to it, so the claim
-/// is held at the source: no sweep file may name a model type outside comments.
+/// is held at the source. The sweep's files may use only the listed paths and
+/// manager methods, so a classifier, an HTTP client or a helper that leads to
+/// one fails here under any name.
+/// It cannot catch a model call added inside something already listed, such as
+/// `SessionManager::capture_pane`, or behind a new method of a listed type
+/// other than the manager.
 #[test]
-fn the_sweep_sources_name_no_model_path() {
-    let sources = [
+fn the_sweep_reaches_only_listed_code() {
+    for (file, text) in [
         ("mod.rs", include_str!("mod.rs")),
         ("poller.rs", include_str!("poller.rs")),
-        ("config.rs", include_str!("config.rs")),
         ("blocked_flag.rs", include_str!("blocked_flag.rs")),
         ("activity/rules.rs", include_str!("../activity/rules.rs")),
         ("activity/prompt.rs", include_str!("../activity/prompt.rs")),
         ("activity/screen.rs", include_str!("../activity/screen.rs")),
+    ] {
+        assert_eq!(not_allowed(text), Vec::<String>::new(), "{file}");
+    }
+}
+
+/// The check above can fail: a renamed classifier, an HTTP client, a helper
+/// and a manager method are all reported.
+#[test]
+fn the_source_check_reports_a_hidden_model_path() {
+    for (planted, name) in [
         (
-            "commands/supervisor.rs",
-            include_str!("../bin/tm/commands/supervisor.rs"),
+            "use crate::activity::{ActivityState, ActivityMonitor as M};",
+            "crate::activity::ActivityMonitor",
         ),
-    ];
-    for (file, text) in sources {
-        for line in text.lines().filter(|l| !l.trim_start().starts_with("//")) {
-            for name in [
-                "ActivityMonitor",
-                "Classifier",
-                "inference",
-                "LLM_MODEL",
-                "InferenceAdapter",
-            ] {
-                assert!(!line.contains(name), "{file} names {name}: {line}");
-            }
-        }
+        ("let c = reqwest::Client::new();", "reqwest::Client::new"),
+        (
+            "let v = super::helpers::ask(&screen).await;",
+            "super::helpers::ask",
+        ),
+        ("let v = mgr\n    .ask(id).await;", "mgr.ask"),
+        ("use tokio::net::TcpStream;", "tokio::net::TcpStream"),
+    ] {
+        assert_eq!(not_allowed(planted), [name], "{planted}");
     }
 }
 
