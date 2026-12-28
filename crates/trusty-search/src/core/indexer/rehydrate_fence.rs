@@ -19,7 +19,8 @@ use std::sync::atomic::Ordering;
 use anyhow::{Context, Result};
 use tokio::sync::RwLockReadGuard;
 
-use super::CodeIndexer;
+use super::{CodeIndexer, CorpusReadUnavailable};
+use crate::core::chunker::RawChunk;
 use crate::core::path_selection::PathSelection;
 
 /// #10209: test-only fault seam. The redb read in
@@ -114,6 +115,47 @@ impl CodeIndexer {
         std::sync::Arc::clone(&self.corpus_scan_gate)
     }
 
+    /// The chunk map, once it is a view of the whole corpus (#14545).
+    ///
+    /// Why: a rehydrate can outlast the bounded wait, and a reader then took
+    /// the evicted map for the corpus: "no seed chunk" for an indexed file.
+    /// What: one bounded wait, then the read guard. `chunks_evicted` is read
+    /// under that guard, so a clear flag means a whole map; a set flag is
+    /// [`CorpusReadUnavailable`], with the recorded read fault when there is
+    /// one. The refill goes on, so a later call succeeds.
+    /// Test: `similar_during_a_slow_refill_is_retryable`.
+    pub(super) async fn whole_chunk_map(
+        &self,
+    ) -> Result<RwLockReadGuard<'_, HashMap<String, RawChunk>>> {
+        self.refuse_if_corpus_unloaded()?;
+        self.ensure_chunks_loaded().await;
+        let chunks = self.chunks.read().await;
+        if !self.chunks_evicted.load(Ordering::Relaxed) {
+            return Ok(chunks);
+        }
+        let fault = self.corpus_read_fault.error(&self.index_id);
+        Err(anyhow::Error::new(fault.unwrap_or_else(|| {
+            CorpusReadUnavailable {
+                index_id: self.index_id.clone(),
+                detail: "its chunks are still being read back into memory (#14545)".to_string(),
+            }
+        })))
+    }
+
+    /// The seed chunk of a similar-code query; `None` when no chunk matches.
+    ///
+    /// What: the chunk [`Self::find_chunk_id`] names, or an error when the map
+    /// is not the whole corpus, where that function answers `None`.
+    /// Test: `similar_during_a_slow_refill_is_retryable`.
+    pub(crate) async fn seed_chunk(
+        &self,
+        file_suffix: &str,
+        function: Option<&str>,
+    ) -> Result<Option<RawChunk>> {
+        let chunks = self.whole_chunk_map().await?;
+        Ok(super::files::earliest_chunk(&chunks, file_suffix, function).cloned())
+    }
+
     /// Chunk ids the corpus holds for `file_path`.
     ///
     /// Why: the corpus is the authority on which of a file's chunks exist.
@@ -125,11 +167,13 @@ impl CodeIndexer {
     /// the map. When the map is still evicted, adds the ids redb holds for
     /// the file. The flag is read under the map's guard: a clear flag there
     /// means the map is a whole view. A failed redb read is an `Err`, never
-    /// an empty set.
-    /// Test: `a_remove_file_during_a_rehydrate_is_not_resurrected`,
+    /// an empty set. #14545: nor is an evicted map with the corpus taken out.
+    /// Test: `file_status_on_an_unloaded_handle_never_says_absent`,
+    /// `a_remove_file_during_a_rehydrate_is_not_resurrected`,
     /// `a_failed_durable_id_read_fails_the_remove_and_a_retry_removes_the_file`;
     /// the warm path by `partial_commit_at_cap_then_delete_leaves_no_orphan_chunks`.
     pub(crate) async fn file_chunk_ids(&self, file_path: &str) -> Result<Vec<String>> {
+        self.refuse_if_corpus_unloaded()?;
         self.ensure_chunks_loaded().await;
         let (mut ids, evicted) = {
             let chunks = self.chunks.read().await;
@@ -173,8 +217,10 @@ impl CodeIndexer {
     /// quadratic over the unchanged files of a tree.
     /// What: reads redb, so an idle-evicted map stays evicted; the in-memory
     /// map only when no corpus is wired. Every requested file has an entry,
-    /// empty when it holds no chunk.
-    /// Test: `a_watcher_delete_of_a_skipped_file_takes_its_chunks_and_its_hash`.
+    /// empty when it holds no chunk. #14545: an evicted map with the corpus
+    /// taken out is an `Err`, so the watcher retries a delete it saw then.
+    /// Test: `a_watcher_delete_on_an_unloaded_handle_is_an_error`,
+    /// `a_watcher_delete_of_a_skipped_file_takes_its_chunks_and_its_hash`.
     pub(crate) async fn chunk_ids_by_file(
         &self,
         files: std::collections::BTreeSet<String>,
@@ -182,6 +228,7 @@ impl CodeIndexer {
         let mut out: HashMap<String, Vec<String>> =
             files.iter().map(|f| (f.clone(), Vec::new())).collect();
         let Some(corpus) = self.corpus.clone() else {
+            self.refuse_if_corpus_unloaded()?;
             for chunk in self.chunks.read().await.values() {
                 if let Some(ids) = out.get_mut(&chunk.file) {
                     ids.push(chunk.id.clone());

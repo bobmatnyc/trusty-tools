@@ -49,9 +49,13 @@ impl CodeIndexer {
     /// What: one read transaction for the wave's absent ids only. A row the
     /// corpus no longer holds, or a corrupt one, is skipped; the settle then
     /// still counts it as missing. A failed read is an error.
-    /// Test: `a_failed_row_load_fails_the_wave_12064`.
+    /// Test: `a_failed_row_load_fails_the_wave_12064`,
+    /// `a_corpus_taken_out_after_the_plan_fails_the_wave_14545`.
     pub(super) async fn load_owed_rows(&self, ids: Vec<String>) -> Result<Vec<RawChunk>> {
         let Some(corpus) = self.corpus.clone().filter(|_| !ids.is_empty()) else {
+            if !ids.is_empty() {
+                self.refuse_read_if_detached()?; // #14545: unknown, not "no rows"
+            }
             return Ok(Vec::new());
         };
         tokio::task::spawn_blocking(move || {
@@ -95,6 +99,9 @@ impl CodeIndexer {
     /// Test: `a_corpus_row_missing_from_the_chunk_map_gets_a_vector_12064`.
     pub(super) async fn corpus_rows_gone(&self, ids: Vec<String>) -> Result<HashSet<String>> {
         let Some(corpus) = self.corpus.clone().filter(|_| !ids.is_empty()) else {
+            if !ids.is_empty() {
+                self.refuse_read_if_detached()?; // #14545: unknown, not "gone"
+            }
             return Ok(ids.into_iter().collect());
         };
         tokio::task::spawn_blocking(move || {

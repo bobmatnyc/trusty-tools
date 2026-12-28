@@ -50,19 +50,25 @@ pub struct TypeaheadParams {
     pub mode: Option<TypeaheadMode>,
 }
 
-/// [`TypeaheadResponse`] plus what the word lane could not give (#14194).
+/// [`TypeaheadResponse`] plus what the word lane could not give (#14194,
+/// #14545).
 ///
 /// Why: suggestions without the word lane look like a prefix nothing matches.
-/// The flag is not a field of the public struct, which callers can build.
-/// What: `word_lane_degraded` is in the reply only when it is `true`, so the
-/// in-memory engine's reply is unchanged.
-/// Test: `every_reply_without_the_word_lane_says_so`.
+/// The flags are not fields of the public struct, which callers can build.
+/// What: each flag is in the reply only when it is `true`.
+/// `word_lane_degraded`: Tantivy gave no answer, or one with older words.
+/// `bm25_lane_degraded`, the name search uses: a lane that needs the in-memory
+/// maps was cut short while an evicted corpus is read back (either engine).
+/// Test: `every_reply_without_the_word_lane_says_so`,
+/// `typeahead_during_a_slow_refill_says_that_it_is_degraded`.
 #[derive(Debug, Serialize)]
 pub(crate) struct TypeaheadReply {
     #[serde(flatten)]
     response: TypeaheadResponse,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     word_lane_degraded: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    bm25_lane_degraded: bool,
 }
 
 impl std::ops::Deref for TypeaheadReply {
@@ -88,6 +94,7 @@ impl std::ops::Deref for TypeaheadReply {
 /// `an_unknown_index_reports_not_found_on_every_query_method`,
 /// `typeahead_unknown_index_returns_404`,
 /// `typeahead_on_an_unloaded_handle_never_answers_empty`,
+/// `repeating_typeahead_loads_a_parked_index`,
 /// `typeahead_blended_keeps_the_hybrid_ranking_and_lexical_tags`.
 pub(crate) async fn typeahead_report(
     state: &Arc<SearchAppState>,
@@ -103,6 +110,7 @@ pub(crate) async fn typeahead_report(
                 latency_ms: 0,
             },
             word_lane_degraded: false,
+            bm25_lane_degraded: false,
         });
     }
 
@@ -114,15 +122,8 @@ pub(crate) async fn typeahead_report(
     let mode = params.mode.unwrap_or_default();
 
     let index_id = IndexId::new(id.to_string());
-    let handle = match state.registry.get(&index_id) {
-        Some(h) => h,
-        // #14545: a parked index is a retryable 503, not an unknown one.
-        None => {
-            let (status, body) =
-                super::degraded::residency_miss_response(&state.cold_store, &index_id);
-            return Err((status, body.0));
-        }
-    };
+    // #14545: loads a parked index, so a repeated call succeeds.
+    let handle = super::index_resolve::index_for_read(state, &index_id).await?;
 
     // Build the SearchQuery. Lexical mode skips the ONNX embedding call
     // entirely; blended runs the hybrid pipeline.
@@ -160,6 +161,8 @@ pub(crate) async fn typeahead_report(
             serde_json::json!({ "error": "internal search error" }),
         )
     })?;
+    // #14545: read under the search's guard; an empty lane is then not complete.
+    let bm25_lane_degraded = indexer.lane_degraded();
     drop(indexer);
 
     let latency_ms = started.elapsed().as_millis() as u64;
@@ -194,5 +197,6 @@ pub(crate) async fn typeahead_report(
             latency_ms,
         },
         word_lane_degraded: found.word_lane_degraded,
+        bm25_lane_degraded,
     })
 }

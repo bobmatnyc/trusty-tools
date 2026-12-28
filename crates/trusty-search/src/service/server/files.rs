@@ -705,7 +705,8 @@ pub(crate) struct CallChainParams {
 /// What: the former `call_chain_handler`'s whole body up to the response. The
 /// result is the plain-text report; the socket returns it as a JSON string.
 /// Test: `call_chain_over_the_socket_matches_the_http_body`,
-/// `call_chain_over_the_socket_reports_a_kg_disabled_index_as_unavailable`.
+/// `call_chain_over_the_socket_reports_a_kg_disabled_index_as_unavailable`,
+/// `repeating_call_chain_loads_a_parked_index`.
 pub(crate) async fn call_chain_report(
     state: &Arc<SearchAppState>,
     id: &str,
@@ -728,11 +729,10 @@ pub(crate) async fn call_chain_report(
     })?;
 
     let index_id = IndexId::new(id);
-    // #14545: a parked index is a retryable 503, not an unknown one.
-    let handle = state.registry.get(&index_id).ok_or_else(|| {
-        let (status, body) = super::degraded::residency_miss_response(&state.cold_store, &index_id);
-        (status, body.0)
-    })?;
+    // #14545: loads a parked index, so a repeated call succeeds. #6581: during
+    // a migration the entry point would read as `404 entry point not found`,
+    // so this refuses it too.
+    let handle = super::index_resolve::index_for_read(state, &index_id).await?;
 
     // Issue #313: skip_kg indexes have no symbol graph — return a structured
     // 503 so callers can distinguish "KG disabled" from "no symbols found".
@@ -745,14 +745,6 @@ pub(crate) async fn call_chain_report(
                 "index": index_id.0,
             }),
         ));
-    }
-
-    // #6581: the entry point is resolved against a chunk snapshot and a symbol
-    // graph M005 has emptied, so a real symbol renders as `404 entry point not
-    // found` — the exact disguise #5917 fixed one state over, and the graph is
-    // empty until M005's Step 6 rebuild even after the corpus refills.
-    if let Some((status, body)) = super::degraded::migration_refusal(&index_id.0, &handle).await {
-        return Err((status, body.0));
     }
 
     // #8959: the flush may run a full rebuild that persists to redb, so it

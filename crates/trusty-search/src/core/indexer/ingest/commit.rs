@@ -499,6 +499,9 @@ impl CodeIndexer {
     /// `status_reports_bm25_truncation_unavailable_when_the_durable_count_errors`.
     pub async fn bm25_truncation(&self) -> Option<crate::core::bm25::Bm25Truncation> {
         use crate::core::bm25::{Bm25Truncation, CodeBm25Index};
+        // #14545: evicted maps with the corpus taken out hold no count, with
+        // either word engine.
+        self.refuse_if_corpus_unloaded().ok()?;
         if let Some(none_dropped) = self.lexical_truncation() {
             return Some(none_dropped); // #14194
         }

@@ -13,9 +13,10 @@
 //! What: [`resolve_or_load_index`] — hot registry, then the residency verdict,
 //! then `get_or_load_index`. Every failure is an `Err`, so a caller written as
 //! `resolve_or_load_index(..).await?` cannot advance its own state on a load
-//! that did not happen.
+//! that did not happen. [`index_for_read`] is the same for the reads that are
+//! not a search (#14545).
 //!
-//! Test: `service::server::tests_5349`.
+//! Test: `service::server::tests_5349`, `service::server::unload_14545_tests`.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -32,6 +33,7 @@ use crate::service::lazy_loader::{
 };
 use crate::service::lazy_restore::restore_index_on_demand;
 use crate::service::persistence::PersistedIndex;
+use crate::service::query_timeout::with_query_deadline;
 use crate::service::warm_boot::reprobe::root_answers;
 use crate::service::warm_boot::{
     restore_one_index_bounded, volume_probe_timeout, warmboot_index_timeout,
@@ -286,6 +288,88 @@ async fn resolve_or_load(
         Err(LazyLoadError::Loading { retry_after_secs }) => {
             Err(index_loading_response(index_id, retry_after_secs))
         }
+    }
+}
+
+/// A handle to read from, for typeahead, similar code, call chain and chat.
+///
+/// Why: these answered "not resident, retryable" for an unloaded index and
+/// never started the load, so a retry failed until somebody searched. They
+/// also read a corpus that did not open, or that migrates, as an empty one.
+/// What: a resident handle at once; otherwise [`load_for_read`]. Then
+/// [`refuse_if_unreadable`].
+/// Test: `repeating_typeahead_loads_a_parked_index`,
+/// `repeating_similar_loads_a_parked_index`,
+/// `repeating_call_chain_loads_a_parked_index`,
+/// `repeating_chat_loads_a_parked_index`,
+/// `every_read_refuses_an_index_whose_corpus_did_not_open`.
+pub(crate) async fn index_for_read(
+    state: &Arc<SearchAppState>,
+    index_id: &IndexId,
+) -> Result<Arc<IndexHandle>, (StatusCode, serde_json::Value)> {
+    let handle = match state.registry.get(index_id) {
+        Some(handle) => handle,
+        None => load_for_read(state, index_id).await?,
+    };
+    refuse_if_unreadable(index_id, &handle).await?;
+    Ok(handle)
+}
+
+/// Load a parked index for one read, always within a limit.
+///
+/// Why: call chain and chat run without the admission slot and the deadline
+/// that a query method has, and a load outside a query waits for the loading
+/// gate without a limit.
+/// What: inside a query, [`resolve_or_load_index`] shares its budget. Outside
+/// one, the load takes an admission slot and runs under the same query
+/// deadline; an expiry is `503 index_loading`, and the restore goes on. A
+/// loaded index gets its watcher, as after a search.
+/// Test: `chat_does_not_wait_out_a_slow_load`,
+/// `repeating_call_chain_loads_a_parked_index`.
+async fn load_for_read(
+    state: &Arc<SearchAppState>,
+    index_id: &IndexId,
+) -> Result<Arc<IndexHandle>, (StatusCode, serde_json::Value)> {
+    let load = async {
+        let handle = resolve_or_load_index(state, index_id)
+            .await
+            .map_err(|(status, body)| (status, body.0))?;
+        if !super::degraded::is_corpus_failed(&handle).await {
+            super::residency_pull::resume_watcher(state, &handle).await;
+        }
+        Ok::<_, (StatusCode, serde_json::Value)>(handle)
+    };
+    if query_timings::remaining().is_some() {
+        return load.await;
+    }
+    let _permit = crate::service::concurrency::admit(&state.query_limiter).await?;
+    with_query_deadline(&state.query_timeout, load)
+        .await
+        .unwrap_or_else(|_expired| {
+            let hint = state.query_timeout.timeout.as_secs().max(1);
+            let (status, body) = index_loading_response(index_id, hint);
+            Err((status, body.0))
+        })
+}
+
+/// `Err` when the corpus of `handle` did not open or a migration rebuilds it.
+///
+/// Why: both leave empty maps, which read as "nothing found".
+/// What: the two `503` bodies that search answers.
+/// Test: `every_read_refuses_an_index_whose_corpus_did_not_open`,
+/// `every_read_refuses_an_index_during_a_migration`.
+pub(super) async fn refuse_if_unreadable(
+    index_id: &IndexId,
+    handle: &IndexHandle,
+) -> Result<(), (StatusCode, serde_json::Value)> {
+    let failed = super::degraded::corpus_failure_response(&index_id.0, handle).await;
+    let refusal = match failed {
+        Some(refusal) => Some(refusal),
+        None => super::degraded::migration_refusal(&index_id.0, handle).await,
+    };
+    match refusal {
+        Some((status, body)) => Err((status, body.0)),
+        None => Ok(()),
     }
 }
 
