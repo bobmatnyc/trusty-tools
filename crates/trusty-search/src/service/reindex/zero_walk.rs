@@ -21,6 +21,7 @@ use std::sync::Arc;
 use super::walk_bound::{walk_deadline_from, zero_files_reason, WALK_DEADLINE_ENV};
 use crate::core::bounded_io::run_bounded;
 use crate::core::cloud_file::is_dataless;
+use crate::core::indexer::CodeIndexer;
 use crate::core::registry::IndexHandle;
 use crate::service::deletion_proof::{for_key, Presence};
 use crate::service::index_admission::{admits, configured_file, Admission};
@@ -137,6 +138,21 @@ impl Walked {
     }
 }
 
+/// `Err(reason)` while the corpus is taken out of the index (#14545).
+///
+/// Why: an unload takes the corpus out and can put it back. A run that read the
+/// gap as "nothing stored" then staged an empty corpus over the live one.
+/// What: the retryable read error, with the text of a refused run. An index
+/// that never had a corpus passes. Call it under the guard that reads the
+/// corpus.
+/// Test: `a_forced_reindex_during_a_rolled_back_unload_keeps_the_stored_chunks`,
+/// `an_index_that_never_had_a_corpus_passes_both_checks`.
+fn refuse_while_detached(indexer: &CodeIndexer) -> Result<(), String> {
+    indexer.refuse_read_if_detached().map_err(|e| {
+        format!("{e:#}; nothing was replaced, the index keeps its stored chunks. Reindex again")
+    })
+}
+
 /// `Err(reason)` when a forced run would lose stored files it could not see.
 ///
 /// Why (#13873): a forced run stages an empty corpus, so every stored file it
@@ -146,14 +162,16 @@ impl Walked {
 /// one is named in the log and in `last_walk_error`. When the stored files
 /// cannot be listed, a walk that missed a location is refused and a whole one
 /// passes, since a forced run is the repair of a broken corpus. A check that
-/// does not finish is refused. The caller handles a zero-file walk.
+/// does not finish is refused, and so is a corpus that is taken out (#14545).
+/// The caller handles a zero-file walk.
 /// Open limit: a volume lost during a forced reindex, after this check, can
 /// replace the index with a partial one; a new reindex restores it.
 /// Test: `a_forced_reindex_with_an_unreadable_subdirectory_keeps_every_store`,
 /// `a_forced_reindex_beside_a_never_indexed_unreadable_folder_completes`,
 /// `a_forced_reindex_names_the_evicted_cloud_file_it_leaves_out`,
 /// `a_forced_check_refuses_files_missed_while_the_primary_root_was_absent`,
-/// `a_forced_reindex_over_an_unlisted_corpus_is_refused_beside_an_unreadable_folder`.
+/// `a_forced_reindex_over_an_unlisted_corpus_is_refused_beside_an_unreadable_folder`,
+/// `a_forced_check_refuses_a_corpus_that_is_taken_out`.
 pub(super) async fn check_forced_walk(
     handle: &Arc<IndexHandle>,
     walk: &WalkResult,
@@ -164,6 +182,8 @@ pub(super) async fn check_forced_walk(
         diag.missing_index_roots.is_empty() && primary_root_error(handle).await.is_none();
     let (corpus, open_failed) = {
         let indexer = handle.indexer.read().await;
+        // #14545: here, because an error of the scan below can be accepted.
+        refuse_while_detached(&indexer)?;
         (indexer.corpus_store(), indexer.corpus_open_failed)
     };
     let (held, files) = (Arc::clone(handle), walk.files.clone());
@@ -225,7 +245,7 @@ pub(super) async fn check_zero_walk(
 ) -> Result<(), String> {
     let root_error = primary_root_error(handle).await;
     let unread = root_error.is_some() || walk.unreadable > 0;
-    if !(force || unread) || !may_hold_chunks(handle).await {
+    if !(force || unread) || !may_hold_chunks(handle).await? {
         return Ok(());
     }
     let cause = match root_error {
@@ -266,20 +286,23 @@ async fn primary_root_error(handle: &IndexHandle) -> Option<String> {
 /// Whether the index holds chunks, or may hold some that cannot be counted.
 ///
 /// What: the warm map or the durable corpus has a chunk. A corpus that failed
-/// to open or to answer counts as populated: unknown is not empty.
+/// to open or to answer counts as populated: unknown is not empty. `Err` while
+/// the corpus is taken out (#14545).
 /// Test: `a_forced_reindex_over_zero_files_is_refused_when_the_count_is_unknown`,
-/// `a_forced_reindex_over_zero_files_completes_on_an_empty_index`.
-async fn may_hold_chunks(handle: &IndexHandle) -> bool {
+/// `a_forced_reindex_over_zero_files_completes_on_an_empty_index`,
+/// `a_zero_file_check_refuses_a_corpus_that_is_taken_out`.
+async fn may_hold_chunks(handle: &IndexHandle) -> Result<bool, String> {
     let corpus = {
         let indexer = handle.indexer.read().await;
+        refuse_while_detached(&indexer)?;
         if indexer.corpus_open_failed || indexer.in_memory_chunk_count().await > 0 {
-            return true;
+            return Ok(true);
         }
         indexer.corpus_store()
     };
     let Some(corpus) = corpus else {
-        return false;
+        return Ok(false);
     };
     let count = tokio::task::spawn_blocking(move || corpus.chunk_count()).await;
-    !matches!(count, Ok(Ok(0)))
+    Ok(!matches!(count, Ok(Ok(0))))
 }
