@@ -826,10 +826,10 @@ fn a_bad_pin_of_another_assistant_is_named_without_its_content() {
     let state = b.path().join("stores/memory-policy/state.json");
     std::fs::create_dir_all(state.parent().expect("parent")).expect("mkdir");
     std::fs::write(state, r#"{"assistant_id":"home-b","revision":"b-notes""#).expect("pin");
-    for dirs in [
-        vec![agents_dir(&tmp, &["home-a"])],
-        vec![agents_dir(&tmp, &["home-a", "home-b"])],
-    ] {
+    // #14550: one folder, so home-b gets its agent config in the second pass only.
+    for (names, configured) in [(&["home-a"][..], false), (&["home-a", "home-b"][..], true)] {
+        let dirs = vec![agents_dir(&tmp, names)];
+        assert_eq!(dirs[0].join("home-b.toml").exists(), configured);
         let refused = own_palace_in(&dirs, &a).expect_err("a bad pin refuses");
         assert!(refused.contains("assistant home-b"), "{refused}");
         assert!(refused.contains("bad pin"), "{refused}");
