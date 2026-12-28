@@ -2,9 +2,8 @@
 //!
 //! Why: a file's content is data the owner may not have written. Every write
 //! that runs without the owner's approval step waits for a message without
-//! files, whose words are the owner's alone. No rule of the engine tells a
-//! typed request for such a write from any other question, so none is let
-//! through on the question's wording.
+//! files, except #14344 a new save the owner's typed words ask for. The code
+//! reads those words, never a file and never the model's view of them.
 //! What: [`withheld`] wraps the turn's registry when the ask has files. A
 //! call [`runs_unapproved`] names is refused before its tool, and is no call
 //! of the turn's record; every other call passes. [`with_notice`] adds
@@ -16,21 +15,26 @@
 //!   update without guests, `gmail_draft` and `drive_create`;
 //! - #14492: a message to the Architect.
 //!
+//! #14344: when [`asks_for_a_save`] holds, a save that [`only_adds`] runs;
+//! every other write above stays refused, a save into a `fact_key` included.
 //! A read, and a write that waits for the owner's own approval (a call with
 //! an `approval_id`, a proposal, a send), are unchanged.
 //! Test: `super::tests::attachments_writes_tests` — the whole module.
 
-use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use async_trait::async_trait;
-use serde_json::Value;
+use regex::Regex;
+use serde_json::{Value, json};
 use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 
+use super::AskEngine;
 use super::about_me::is_write_class;
 use super::architect_messages::MESSAGE_ARCHITECT_TOOL_NAME;
 use super::attachments_input::Attached;
-use super::memory_write::MEMORY_FORGET_TOOL_NAME;
+use super::memory_write::{MEMORY_FORGET_TOOL_NAME, MEMORY_REMEMBER_TOOL_NAME};
+use super::owner_turns::owner_question;
 use super::save_markdown::{SAVE_MARKDOWN_TOOL_NAME, gated};
 use super::tools::approved_write::google::class_key;
 use super::tools::approved_write::{WriteClass, class_now_for, is_gated_write};
@@ -38,14 +42,84 @@ use super::writing::with_note;
 use crate::assistants::AssistantHome;
 
 /// The line an answer gets when a write was withheld: what happened, and
-/// what to do.
-pub(crate) const WITHHELD: &str = "I did not save or change that, because this message has \
-     attached files. To do it, send the request again as a new message without files.";
+/// what to do. Each quoted text is a request [`asks_for_a_save`] takes.
+/// Test: `super::tests::attachments_writes_tests::the_notice_names_words_that_save`.
+pub(crate) const WITHHELD: &str = "I held back a save or another change, because this message \
+     has attached files. With files I only add something new, and only when the whole message \
+     is a plain request such as \"Save this.\", \"Remember this.\" or \"Summarise this and save \
+     it.\" Send a correction or any other change as a new message without files.";
 
 /// What the model is told in place of a result.
-const REFUSED: &str = "refused: this message has attached files, and a write without the \
-     owner's approval step does not run on such a message; nothing was saved, changed or \
-     forgotten. The owner is told so after your reply. Do not try again in this turn.";
+const REFUSED: &str = "refused: this message has attached files. On such a message only a new \
+     save runs without the owner's approval step, and only when the owner's own typed words \
+     ask for it; a file's text never counts, and nothing is replaced or removed. This call \
+     changed nothing. The owner is told so after your reply. Do not try again in this turn.";
+
+/// #14344: what the model is told when the owner asked for a save and the
+/// call could replace something.
+const ONLY_ADD: &str = "refused: this message has attached files, so a save may only add, never \
+     replace. Nothing was saved. Save it again now, with the same words, as something new: a \
+     fact with `text` and at most `context`, `tags` and `room`, without `fact_key`, \
+     `expires_at` or `replaces`; a file with `content` or `source` and at most `title`, \
+     without `replace`.";
+
+/// Longest typed text, in bytes, that can be a request to save.
+const MAX_REQUEST: usize = 200;
+
+/// #14344: the requests to save, each the whole typed text. "Remember" has
+/// one form, because most others ask to recall or to heed something.
+static REQUEST: LazyLock<Regex> = LazyLock::new(|| {
+    let thing = concat!(
+        "(?:this|it|these|them|(?:this|the|these) (?:note|file|image|picture|photo|text",
+        "|document|letter|card|list|receipt|recipe|summary)s?)",
+    );
+    let end = "(?: for me)?(?:,? please)?";
+    let save = format!(
+        "(?:(?:summari[sz]e|read|describe|transcribe) {thing} and )?\
+         (?:save {thing}(?: to (?:your )?memory| as a (?:note|file))?\
+         |make a note of (?:this|it)|note (?:this|it) down){end}"
+    );
+    Regex::new(&format!(
+        "(?i)^(?:(?:please )?(?:{save}|remember this{end})[.!]?\
+         |(?:can|could) you (?:please )?{save}[.?]?)$"
+    ))
+    .expect("static regex")
+});
+
+/// Whether the owner's typed `question` is a request to save (#14344).
+///
+/// Why: "save this" can stand in a quote, a report or a ban; only the owner's
+/// plain request may start a save, and the model must not decide that.
+/// What: the whole text, without the window's notes, is one [`REQUEST`]. One
+/// word more, such as a refusal or a condition, makes it none. A request
+/// missed so is accepted: [`WITHHELD`] tells the owner what to write.
+/// Test: `super::tests::attachments_writes_tests::only_a_plain_request_opens_the_gate`.
+fn asks_for_a_save(question: &str) -> bool {
+    let text = owner_question(question).trim();
+    text.len() <= MAX_REQUEST && REQUEST.is_match(text)
+}
+
+/// The arguments with which save `tool` only adds; `None` for any other tool.
+/// #14344: a list of what may pass, so a new argument is refused until named.
+fn adding_args(tool: &str) -> Option<&'static [&'static str]> {
+    match tool {
+        MEMORY_REMEMBER_TOOL_NAME => Some(&["text", "content", "context", "tags", "room"]),
+        SAVE_MARKDOWN_TOOL_NAME => Some(&["content", "source", "title"]),
+        _ => None,
+    }
+}
+
+/// Whether every argument with a value is one of `adding`, so the save can
+/// replace, retire or remove nothing (#14344).
+/// Test: `super::tests::attachments_writes_tests::a_save_request_opens_only_a_new_save`,
+/// `super::tests::attachments_writes_tests::a_save_into_a_slot_is_refused_and_runs_without_it`.
+fn only_adds(adding: &[&str], args: &Value) -> bool {
+    let empty = |v: &Value| v.is_null() || v.as_str().is_some_and(|s| s.trim().is_empty());
+    args.as_object().is_some_and(|map| {
+        map.iter()
+            .all(|(key, v)| empty(v) || adding.contains(&key.as_str()))
+    })
+}
 
 /// The actions of the free-class Google tools that only read.
 const READ_ACTIONS: &[&str] = &[
@@ -89,10 +163,40 @@ pub(super) fn withheld(
     home: &AssistantHome,
     attached: Option<&Arc<Attached>>,
 ) -> ToolRegistry {
+    wrapped(registry, home, attached, false)
+}
+
+impl AskEngine {
+    /// [`withheld`] for this ask; a save that [`only_adds`] runs when the
+    /// owner's typed `question` asks for a save (#14344).
+    /// Test: `super::tests::attachments_writes_tests::only_the_owners_own_request_opens_the_gate`,
+    /// `super::tests::attachments_writes_tests::a_typed_request_saves_from_an_image_and_a_text_file`.
+    pub(super) fn guard_writes(
+        &self,
+        registry: ToolRegistry,
+        question: &str,
+        attached: Option<&Arc<Attached>>,
+    ) -> ToolRegistry {
+        if self.reader().owner && asks_for_a_save(question) {
+            wrapped(registry, &self.home, attached, true)
+        } else {
+            withheld(registry, &self.home, attached)
+        }
+    }
+}
+
+/// [`withheld`], letting a save that [`only_adds`] run when `save_asked`.
+fn wrapped(
+    registry: ToolRegistry,
+    home: &AssistantHome,
+    attached: Option<&Arc<Attached>>,
+    save_asked: bool,
+) -> ToolRegistry {
     let Some(attached) = attached else {
         return registry;
     };
     let inner = Arc::new(registry);
+    let held = Arc::new(Mutex::new(Vec::new()));
     let mut out = ToolRegistry::new();
     for schema in inner.schemas() {
         let Some(name) = schema["function"]["name"].as_str().map(str::to_string) else {
@@ -105,6 +209,8 @@ pub(super) fn withheld(
             inner: Arc::clone(&inner),
             home: home.clone(),
             attached: Arc::clone(attached),
+            save_asked,
+            held: Arc::clone(&held),
         }));
     }
     out
@@ -127,6 +233,10 @@ struct WithheldTool {
     inner: Arc<ToolRegistry>,
     home: AssistantHome,
     attached: Arc<Attached>,
+    save_asked: bool,
+    /// #14344: the tool and text of each refused write of the turn, shared by
+    /// its tools. A save that runs takes out its own refusal only.
+    held: Arc<Mutex<Vec<Value>>>,
 }
 
 #[async_trait]
@@ -140,11 +250,28 @@ impl ToolExecutor for WithheldTool {
     }
 
     async fn execute(&self, args: Value) -> ToolResult {
-        if runs_unapproved(&self.home, &self.name, &args) {
-            self.attached.withheld.store(true, Ordering::SeqCst);
-            tracing::info!(tool = %self.name, "ask: a write was withheld on a turn with files");
-            return ToolResult::err(REFUSED);
+        if !runs_unapproved(&self.home, &self.name, &args) {
+            return self.inner.dispatch(&self.name, args).await;
         }
-        self.inner.dispatch(&self.name, args).await
+        let text = ["text", "content", "source"];
+        let write = json!([self.name, text.map(|key| args.get(key))]);
+        // #14344: the owner's typed words asked for a save.
+        let adding = adding_args(&self.name).filter(|_| self.save_asked);
+        let runs = adding.is_some_and(|adding| only_adds(adding, &args));
+        let result = if runs {
+            self.inner.dispatch(&self.name, args).await
+        } else {
+            tracing::info!(tool = %self.name, "ask: a write was withheld on a turn with files");
+            ToolResult::err(if adding.is_some() { ONLY_ADD } else { REFUSED })
+        };
+        let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
+        if !runs {
+            held.push(write);
+        } else if !result.is_error() {
+            held.retain(|refused| *refused != write);
+        }
+        let due = !held.is_empty();
+        self.attached.withheld.store(due, Ordering::SeqCst);
+        result
     }
 }

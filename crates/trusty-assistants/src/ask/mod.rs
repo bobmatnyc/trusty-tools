@@ -765,7 +765,7 @@ impl AskEngine {
         // #13322: fenced outside the call log, so recorded call text stays raw.
         let registry = tool_fence::fenced(live_state::logged_into(tools.registry, calls.clone()));
         // #14330: outermost, so a withheld write is no call of the turn.
-        let registry = attachments_writes::withheld(registry, &self.home, attached);
+        let registry = self.guard_writes(registry, question, attached);
         // See #12453: `/code`, `/code-status` and (#14110) a clock offset need no model.
         if let Some(done) =
             code_command::turn(self, question, window, &registry, &calls, slack_offered).await
