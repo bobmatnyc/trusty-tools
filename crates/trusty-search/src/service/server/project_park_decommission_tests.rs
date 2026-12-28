@@ -9,6 +9,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use trusty_common::uds::server::{RpcResponse, RpcRouter};
 
@@ -16,10 +17,16 @@ use super::state::SearchAppState;
 use crate::core::registry::{IndexId, IndexRegistry};
 use crate::core::Embedder;
 use crate::service::persistence::PersistedIndex;
+use crate::service::reindex::ReindexStatus;
 use crate::service::rpc::error::CODE_CONFLICT;
 use crate::service::rpc::project_map;
+use crate::service::watch_test_support::spawn_until_watching;
 
 const REPO: &str = "bobmatnyc/decom";
+
+/// Bound on the park/unpark waits below; a healthy host never polls twice.
+const WAIT_BUDGET: Duration = Duration::from_secs(60);
+const WAIT_POLL: Duration = Duration::from_millis(50);
 
 /// A resident, watched main checkout with one indexed file on disk.
 struct Fixture {
@@ -59,6 +66,30 @@ impl Fixture {
             .is_watching(&IndexId::new(self.id))
             .await
     }
+
+    /// Wait until no reindex of this index runs, since a running one refuses
+    /// a park. Panics with the last status after [`WAIT_BUDGET`].
+    async fn wait_for_reindex_idle(&self) {
+        let id = IndexId::new(self.id);
+        let deadline = Instant::now() + WAIT_BUDGET;
+        loop {
+            let status = self
+                .state
+                .reindex_progress
+                .get(&id)
+                .map(|p| p.status.load());
+            if status != Some(ReindexStatus::Running) {
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "no reindex running for {} did not hold within {WAIT_BUDGET:?}; \
+                 last reindex status: {status:?}",
+                self.id
+            );
+            tokio::time::sleep(WAIT_POLL).await;
+        }
+    }
 }
 
 /// Register, load and watch a main checkout under `id` (ids are per test:
@@ -88,7 +119,9 @@ async fn fixture(id: &'static str) -> Fixture {
         .await
         .expect("the write loads the main checkout");
     let handle = state.registry.get(&IndexId::new(id)).expect("resident");
-    state.watcher_manager.spawn_for_index(&handle).await;
+    // #12754: a start over WATCHER_START_BOUND is recorded Failed (#9466), so
+    // retry until the root watches.
+    spawn_until_watching(&state.watcher_manager, &handle).await;
     let router = project_map::register(RpcRouter::new(), &state);
     let router = crate::service::rpc::project::register(router, &state);
     Fixture {
@@ -131,6 +164,8 @@ async fn a_decommission_park_unloads_a_main_checkout_stops_its_watcher_and_keeps
     assert_eq!(parked["unloaded"], true, "{parked}");
     assert!(fx.state.registry.get(&id).is_none(), "unloaded");
     assert!(!fx.state.cold_store.contains(&id), "never lazy-loaded");
+    // #12754: one check, no wait: the park awaits `stop_for_index` before it
+    // answers, and nothing here starts a watch afterwards.
     assert!(!fx.watching().await, "the watcher stopped");
     assert!(fx.corpus().exists(), "the corpus is kept");
     let rows =
@@ -165,6 +200,7 @@ async fn a_decommission_park_stops_a_watch_left_on_a_non_resident_index() {
         .result
         .expect("parked");
     assert_eq!(parked["unloaded"], true, "{parked}");
+    // #12754: one check, no wait: the stop is awaited before the park answers.
     assert!(!fx.watching().await, "the stale watch stopped");
     assert!(fx.corpus().exists(), "the corpus is kept");
 }
@@ -216,25 +252,47 @@ async fn a_decommission_park_whose_unload_is_refused_leaves_the_index_unparked()
 async fn a_decommission_park_then_unpark_reloads_the_index_and_restarts_its_watcher() {
     let fx = fixture("decom-unpark-10989").await;
     let id = IndexId::new(fx.id);
-    let parked = fx
-        .call(serde_json::json!({ "index_id": fx.id, "decommission": true }))
-        .await
-        .result
-        .expect("parked");
-    assert_eq!(parked["unloaded"], true, "{parked}");
-    assert!(
-        !fx.watching().await,
-        "premise: the park stopped the watcher"
-    );
+    // #12754: the unpark's one watcher start can overrun WATCHER_START_BOUND
+    // under load (#9466), and only another unpark retries it through the code
+    // under test. So park and unpark again, but only after a recorded failed
+    // start: an unpark that never starts a watch fails at once.
+    let deadline = Instant::now() + WAIT_BUDGET;
+    let mut start_failed = false;
+    let unparked = loop {
+        fx.wait_for_reindex_idle().await;
+        let parked = fx
+            .call(serde_json::json!({ "index_id": fx.id, "decommission": true }))
+            .await
+            .result
+            .expect("parked");
+        assert_eq!(parked["unloaded"], true, "{parked}");
+        // #12754: one check, no wait: the stop is awaited before the park answers.
+        assert!(
+            !fx.watching().await,
+            "premise: the park stopped the watcher"
+        );
 
-    let unparked = fx
-        .call_method(
-            project_map::METHOD_PROJECT_UNPARK,
-            serde_json::json!({ "index_id": fx.id }),
-        )
-        .await
-        .result
-        .expect("the unpark succeeds");
+        let unparked = fx
+            .call_method(
+                project_map::METHOD_PROJECT_UNPARK,
+                serde_json::json!({ "index_id": fx.id }),
+            )
+            .await
+            .result
+            .expect("the unpark succeeds");
+        if fx.watching().await {
+            break unparked;
+        }
+        let states = fx.state.watcher_manager.root_watch_states(&id).await;
+        start_failed |= states.iter().any(|r| r.state == "failed");
+        assert!(
+            start_failed && Instant::now() < deadline,
+            "the unpark restarted the watcher: `is_watching` did not hold \
+             (budget {WAIT_BUDGET:?}, a start was recorded failed: {start_failed}); \
+             last root watch states: {states:?}; last unpark answer: {unparked}"
+        );
+        tokio::time::sleep(WAIT_POLL).await;
+    };
 
     assert!(fx.watching().await, "the unpark restarted the watcher");
     assert_eq!(unparked["unparked"], true, "{unparked}");
