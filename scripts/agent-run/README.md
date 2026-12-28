@@ -36,7 +36,8 @@ After a lost link the node ends the agent and keeps patch and log for `--keep-s`
 The limits are looked at about every second or slower on a big tree, so a fast writer can pass them for a moment.
 After the end the node writes at most 5 times `--patch-limit` and 256 MiB (576 MiB by default) to save the work. It does not
 start or go on when less than `--disk-free` would stay free; then the work is `lost` and `detail` says why. Of a log over
-64 MiB the end is kept, and its first line says so.
+64 MiB the end is kept, and its first line says so; cutting a log with holes can take 64 MiB more, and is left out when
+the disk has no room for it.
 The log is the agent's own word: it can change it, and with it the tokens and the cost.
 
 ## Tests

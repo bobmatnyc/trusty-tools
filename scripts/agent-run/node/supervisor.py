@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import contextlib
 import fcntl
+import hashlib
 import json
 import os
 import re
@@ -36,6 +37,7 @@ FOLDER = re.compile(r"/var/tmp/agent-run-r[0-9]{8}-[0-9]{6}-[0-9a-f]{8}")
 LOG_LIMIT = 64 * 1024 * 1024
 RECORD_LIMIT = 1024 * 1024    # node.json: 100 names and a detail, all of limited length
 RESERVE = 1024 * 1024         # kept free inside the run folder, so that the end can always be written
+KEEP_S = 86400.0              # when spec.json does not say it
 KILL_WAIT_S = 20.0
 SCOPE_WAIT_S = 15.0
 SETUP_WAIT_S = 300.0
@@ -131,6 +133,37 @@ def set_up(d: Path) -> None:
 def read_spec(d: Path) -> Spec:
     spec: Spec = json.loads((d / "spec.json").read_text())
     return spec
+
+
+def read_budget(d: Path) -> tree.Budget | None:
+    """The limits of the save; None when spec.json is missing, cut or without them, as after an upload that was cut."""
+    try:
+        spec = read_spec(d)
+        limits = spec["patch_limit"], spec["disk_free"]
+    except (OSError, ValueError, RecursionError, KeyError, TypeError):
+        return None
+    return tree.Budget(*limits) if all(type(n) is int and n >= 0 for n in limits) else None
+
+
+def has_end(d: Path) -> bool:
+    """`out/` is complete: a whole node.json, the log, and the patch that node.json names. A power cut can leave the
+    names without the bytes; such an end is made again."""
+    out = d / "out"
+    try:
+        with open(out / "node.json", "rb") as f:
+            node = json.loads(f.read(RECORD_LIMIT))
+        want = node["patch_sha256"]
+        if type(node["killed"]) is not bool or not (out / "agent.log").is_file():
+            return False
+        if want is None:
+            return True
+        with open(out / "patch.diff", "rb") as f:
+            digest = hashlib.sha256()
+            while data := f.read(1 << 20):
+                digest.update(data)
+        return bool(digest.hexdigest() == want)
+    except (OSError, ValueError, RecursionError, KeyError, TypeError):
+        return False
 
 
 def sandbox(d: Path, spec: Spec, bwrap: str) -> list[str]:
@@ -250,15 +283,19 @@ def finish(d: Path, reason: str, detail: str, exit_code: int | None, agent_s: fl
     except CannotTell as exc:
         gone = False
         notes.append(str(exc))
-    if cut := cut_log(out / "agent.log") if gone else 0:
-        notes.append(f"the log was cut: its first {cut} bytes are gone")
+    budget = read_budget(d)
+    try:
+        if cut := cut_log(out / "agent.log", budget.disk_free if budget else 0) if gone else 0:
+            notes.append(f"the log was cut: its first {cut} bytes are gone")
+    except (OSError, RuntimeError) as exc:      # `send` still sends no more than its end
+        notes.append(f"the log was not cut on the node: {exc}")
     if not gone:
         notes.append("the agent may still run, so its tree was not read")
-    elif (d / "git").is_dir():
-        spec = read_spec(d)
+    elif (d / "git").is_dir() and budget is None:
+        notes.append("the patch was not saved: spec.json cannot be read")
+    elif (d / "git").is_dir() and budget:
         try:
-            saved = tree.save(d / "git", d / "box/work", out / "patch.diff",
-                              tree.Budget(spec["patch_limit"], spec["disk_free"]))
+            saved = tree.save(d / "git", d / "box/work", out / "patch.diff", budget)
         except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
             notes.append(f"the patch was not saved: {exc}")
     node = {"reason": reason, "detail": " ".join(n for n in notes if n)[:2000], "exit_code": exit_code,
@@ -266,21 +303,24 @@ def finish(d: Path, reason: str, detail: str, exit_code: int | None, agent_s: fl
             "missing": saved.missing[:50] if saved else [], "missing_count": len(saved.missing) if saved else 0,
             "ignored": saved.ignored[:50] if saved else [], "ignored_count": len(saved.ignored) if saved else 0}
     (out / "reserve").unlink(missing_ok=True)
-    try:
-        write_end(out, node)
-    except OSError:                             # a full disk: free what is saved already or cannot be saved
-        if not gone:
-            raise
-        shutil.rmtree(d / "git", ignore_errors=True)
-        write_end(out, node)
+    for name in ("base.tar", "git", "box") if gone else ("base.tar",):
+        try:
+            write_end(out, node)
+            return
+        except OSError:                         # a full disk: free what is saved already or cannot be saved
+            tree.remove(d / name)
+    write_end(out, node)                        # if this fails too, a later `fetch` or the janitor ends the run
 
 
-def cut_log(log: Path) -> int:
-    """Keep the end of a log that is over LOG_LIMIT, in place: it needs no more disk. Returns the bytes that went."""
+def cut_log(log: Path, disk_free: int) -> int:
+    """Keep the end of a log that is over LOG_LIMIT, in place. Returns the bytes that went. A log with holes can take
+    up to LOG_LIMIT more disk by this, so it is cut only when that much stays free."""
     log.touch()
     size = log.stat().st_size
     if size <= LOG_LIMIT:
         return 0
+    if log.stat().st_blocks * 512 < size:
+        tree.Budget(0, disk_free).check(log.parent, LOG_LIMIT)
     note = 100
     with open(log, "r+b") as f:
         f.seek(size - LOG_LIMIT + note)
@@ -323,10 +363,18 @@ def run(d: Path) -> int:
     if held is None or (d / "out").exists():
         return 1                                # another process has settled this run already
     (d / "out").mkdir()
-    spec = read_spec(d)
+    try:
+        spec = read_spec(d)
+        keep_s = float(spec["keep_s"])
+    except (OSError, ValueError, RecursionError, KeyError, TypeError):
+        spec, keep_s = None, KEEP_S
     if os.fork() == 0:
         held.close()                            # the lock stays with the supervisor, and ends with it
-        janitor(d, spec["keep_s"])
+        janitor(d, keep_s)
+    if spec is None:
+        finish(d, "setup_error", "spec.json cannot be read", None, None)
+        say("done")
+        return 0
     reason, detail, code, agent_s = "setup_error", "", None, None
     log, meter = d / "out/agent.log", Meter(d, spec)
     try:
@@ -357,14 +405,17 @@ def run(d: Path) -> int:
 
 def salvage(d: Path) -> bool:
     """End and save a run whose supervisor is gone. False: a supervisor still has it."""
+    if not (d / "lock").exists():
+        (d / "base.tar").unlink(missing_ok=True)        # no supervisor ever began; an upload that filled the disk
     held = lock(d)
     if held is None:
         return False
     with held:
-        if not (d / "out/node.json").is_file():
+        if not has_end(d):
             (d / "out").mkdir(exist_ok=True)
             (d / "out/agent.log").touch()
-            reason = "unreachable" if (d / "git").is_dir() else "setup_error"
+            began = (d / "git").is_dir() or (d / "out/patch.diff").exists()
+            reason = "unreachable" if began else "setup_error"
             finish(d, reason, "the supervisor on the node was gone", None, None)
     return True
 
@@ -381,9 +432,9 @@ def janitor(d: Path, keep_s: float) -> NoReturn:
             time.sleep(0.3)
             if ended is None:
                 try:
-                    if (d / "out/node.json").is_file() or salvage(d):
+                    if has_end(d) or salvage(d):
                         ended = time.monotonic()
-                except (OSError, ValueError, CannotTell):
+                except Exception:               # whatever it is, the folder must still go after keep_s
                     ended = time.monotonic()    # it cannot be saved now; `fetch` tries again until it is removed
             elif time.monotonic() - ended >= keep_s:
                 with contextlib.suppress(CannotTell):
@@ -399,11 +450,12 @@ def fetch(d: Path) -> int:
     state = "done"
     if not d.is_dir():
         state = "absent"
-    elif not (d / "out/node.json").is_file() and not salvage(d):
+    elif not has_end(d) and not salvage(d):
         state = "running"
     print(json.dumps({"state": state}), flush=True)
     if state == "done":
-        send(d / "out", read_spec(d)["patch_limit"])
+        budget = read_budget(d)
+        send(d / "out", budget.patch_limit if budget else 0)
     return 0
 
 
@@ -427,7 +479,7 @@ def look(d: Path) -> int:
         left.append("folder")
     if unit_pids(d):
         left.append("agent processes")
-    if str(d) in NET_UNIX.read_text():
+    if str(d) in NET_UNIX.read_text(errors="replace"):
         left.append("tunnel socket")
     table = subprocess.run(["ps", "-A", "-ww", "-o", "pid=", "-o", "ppid=", "-o", "args="], check=True, text=True,
                            capture_output=True, errors="replace").stdout

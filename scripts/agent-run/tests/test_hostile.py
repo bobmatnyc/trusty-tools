@@ -226,14 +226,15 @@ class TreeTest(unittest.TestCase):
         self.assertEqual(node["missing_count"] + node["ignored_count"], 20)
 
     def test_the_answer_of_the_node_fits_the_limit_of_the_caller(self) -> None:
-        """Whatever lies in out/, also a log that still grows, `fetch` sends no more than the caller takes."""
+        """Whatever lies in out/, also a log that still grows, `send` sends no more than the caller takes."""
         d = self.folder(self.top)
         with mock.patch.object(supervisor, "LOG_LIMIT", 1 << 20):
             for name, size in (("agent.log", 9 << 20), ("patch.diff", 30 << 20), ("node.json", 5 << 20)):
                 with open(d / "out" / name, "wb") as f:
                     f.write(os.urandom(size))
             code = (f"import sys; sys.path.insert(0, {str(Path(supervisor.__file__).parent)!r}); import supervisor; "
-                    f"supervisor.LOG_LIMIT = 1 << 20; from pathlib import Path; supervisor.fetch(Path({str(d)!r}))")
+                    f"supervisor.LOG_LIMIT = 1 << 20; from pathlib import Path; "
+                    f"supervisor.send(Path({str(d / 'out')!r}), 10 << 20)")
             sent = len(subprocess.run([sys.executable, "-c", code], capture_output=True, check=True).stdout)
         self.assertLess(sent, (10 << 20) + (1 << 20) + settle.RECORD + (1 << 20))
         self.assertLessEqual(supervisor.LOG_LIMIT + settle.RECORD + (1 << 20), settle.OVERHEAD)
