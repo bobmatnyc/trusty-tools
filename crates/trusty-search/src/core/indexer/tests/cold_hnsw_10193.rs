@@ -48,13 +48,6 @@ async fn fresh_view_indexer(dir: &std::path::Path) -> (CodeIndexer, Arc<UsearchS
     (idx, store)
 }
 
-/// [`fresh_view_indexer`], idle for twice the prefault threshold.
-async fn idle_view_indexer(dir: &std::path::Path) -> (CodeIndexer, Arc<UsearchStore>) {
-    let (mut idx, store) = fresh_view_indexer(dir).await;
-    idx.backdate_activity_for_test(HNSW_PREFAULT_IDLE_AFTER * 2);
-    (idx, store)
-}
-
 /// A query with no pinned stage, so it runs the vector lane.
 fn vector_query() -> SearchQuery {
     SearchQuery {
@@ -74,36 +67,46 @@ async fn settle(idx: &CodeIndexer) {
     }
 }
 
-/// Two concurrent queries on an idle view index start exactly one prefault;
-/// a query right after, no longer idle, starts none.
-///
-/// Pre-fix no query read the snapshot ahead: `started` stays 0.
+/// Why: the first search of an indexer reads ahead at any idle time, so only a
+/// later one shows that idle time alone makes a query read ahead again.
+/// What: one search uses up the first read. A search inside the idle limit
+/// starts none. With the clock backdated past the limit, two concurrent
+/// searches start exactly one more.
 /// Test: this test.
 #[tokio::test]
 #[serial_test::parallel]
 async fn an_idle_view_store_prefaults_once_per_idle_query() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let (idx, store) = idle_view_indexer(dir.path()).await;
+    let (mut idx, store) = fresh_view_indexer(dir.path()).await;
     let q = vector_query();
 
-    let (first, second) = tokio::join!(idx.search(&q), idx.search(&q));
-    first.expect("first query");
-    second.expect("second query");
+    idx.search(&q).await.expect("first query");
     settle(&idx).await;
     assert_eq!(
         idx.hnsw_prefault.started(),
         1,
-        "an idle query on a view store prefaults exactly once"
+        "setup: the first search uses up the read a load owes"
     );
-    assert!(store.in_view_mode(), "a prefault never promotes the view");
 
     idx.search(&q).await.expect("warm query");
     settle(&idx).await;
     assert_eq!(
         idx.hnsw_prefault.started(),
         1,
-        "a query that was not idle must not prefault again"
+        "a query inside the idle limit must not prefault again"
     );
+
+    idx.backdate_activity_for_test(HNSW_PREFAULT_IDLE_AFTER * 2);
+    let (left, right) = tokio::join!(idx.search(&q), idx.search(&q));
+    left.expect("first idle query");
+    right.expect("second idle query");
+    settle(&idx).await;
+    assert_eq!(
+        idx.hnsw_prefault.started(),
+        2,
+        "two concurrent queries past the idle limit must start exactly one more prefault"
+    );
+    assert!(store.in_view_mode(), "a prefault never promotes the view");
 }
 
 /// Why: a restore stamps the idle clock, so the first search after a load read
