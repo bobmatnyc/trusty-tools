@@ -63,7 +63,7 @@ final class NativeSession: Sendable {
     private(set) var authority: SignInAuthority?
     /// The time of the last Face ID; it outlives the window.
     private let record: SignInRecord
-    /// The app was in the background since the last check.
+    /// The app was in the background, or the device was locked, since the last return.
     private var away = false
 
     init(picture: AvatarPicture = AvatarPicture(), loadPair: @escaping () throws -> PairedMac? = PairedMac.load,
@@ -305,21 +305,38 @@ final class NativeSession: Sendable {
     /// Test: `testGraceSurvivesQuickBackground`, `testAwayLockAfterFiveMinutesWithNoTimer`.
     func enteredBackground() {
         checkExpiry() // First, so an ended window still counts as the cap.
-        guard let authority else { return deviceLocked() }
+        guard let authority else { return drop() }
         away = true
         authority.enteredBackground()
     }
 
     /// Checks before anything is shown. A return in time reads the thread again: its stream may have ended meanwhile.
+    /// The app is no longer away here, so a device that still looks locked drops the session.
     func becameActive() {
+        if authority != nil, !deviceUnlocked() { return drop() }
         checkExpiry()
         guard let authority, authority.becameActive() == nil, away else { return }
         away = false
+        session?.transport.resume()
         store?.reread()
     }
 
-    /// The device locks, or its state is not known to be unlocked.
+    /// Why: a device lock with the app open follows the five-minute rule of the background; the unlock of the
+    /// device counts, also with the passcode (#13125).
+    /// What: stamps the away time unless it runs already, refuses every signature, and ends and refuses every
+    /// request until `becameActive`. A lock during a sign-in or a pairing drops everything.
+    /// Test: `testADeviceLockKeepsTheSignInForFiveMinutes`, `testNothingIsSignedOrSentWhileTheDeviceIsLocked`,
+    /// `testALockDuringASignInOrAPairingDropsEverything`.
     func deviceLocked() {
+        guard let authority, !opening else { return drop() }
+        if let reason = authority.check() { return expire(reason, from: authority) }
+        away = true
+        authority.deviceLocked()
+        session?.transport.pause()
+    }
+
+    /// Locks the app; the next activation asks for Face ID.
+    private func drop() {
         lock()
         attemptedAutomaticUnlock = false
     }
@@ -336,11 +353,12 @@ final class NativeSession: Sendable {
     }
 
     /// The start, the timer and the return to the app call it; every signature checks on its own. With no window
-    /// it deletes saved conversations whose sign-in is too old.
-    /// Test: `testConversationsGoTwelveHoursAfterASignInThatAnEarlierLockEnded`.
+    /// it deletes saved conversations whose sign-in is too old. A device that looks locked is a device lock while the
+    /// app is away with a time stamp; at any other time it drops the session.
+    /// Test: `testConversationsGoTwelveHoursAfterASignInThatAnEarlierLockEnded`, `testAnUnknownLockStateDropsEverything`.
     func checkExpiry() {
         guard let authority else { return record.discardIfStale() }
-        guard deviceUnlocked() else { return deviceLocked() }
+        guard deviceUnlocked() else { return authority.isAway ? deviceLocked() : drop() }
         if let reason = authority.check() { expire(reason, from: authority) }
     }
 

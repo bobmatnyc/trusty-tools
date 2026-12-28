@@ -1,57 +1,11 @@
 import CryptoKit
-import LocalAuthentication
 import SwiftUI
 import XCTest
 import os
 @testable import Trusty
 
-@MainActor final class SignInGateTests: XCTestCase {
-    private var authCount = 0
-    private var deviceUnlocked = true
-    private let time = PhoneTestClock()
-    private var pair: PairedMac!
-
-    override func setUp() async throws {
-        GatewayStub.reset(time.clock)
-        let invite = try PairingInvitation(URL(string: "trustypair://pair?origin=https://grace.invalid&token=abcdefghijklmnopqrstuv")!)
-        pair = try PairedMac(invitation: invite, context: LAContext())
-        pair.pendingToken = nil
-        pair.identity = "offline-test"
-    }
-
-    private nonisolated static func configuration() -> URLSessionConfiguration {
-        let config = URLSessionConfiguration.ephemeral
-        config.protocolClasses = [GatewayStub.self]
-        return config
-    }
-
-    /// The app after a start, still locked.
-    private func startedGate() -> PhoneGate {
-        let record = pair!
-        return PhoneGate(loadPair: { record }, authorize: { [weak self] _ in self?.authCount += 1 },
-                         handshakeConfiguration: { Self.configuration() }, clock: time.clock,
-                         deviceUnlocked: { [weak self] in self?.deviceUnlocked ?? false })
-    }
-
-    private func connectedGate() async throws -> PhoneGate {
-        let gate = startedGate()
-        await gate.unlock()
-        XCTAssertNotNil(gate.store, gate.issue ?? "")
-        XCTAssertEqual(authCount, 1)
-        return gate
-    }
-
-    /// Waits until the requests that a new store sends by itself are over.
-    private func settle() async throws {
-        var seen = -1
-        while true {
-            let count = GatewayStub.state.withLock { $0.others }
-            if count == seen { return }
-            seen = count
-            try await Task.sleep(for: .milliseconds(100))
-        }
-    }
-
+/// A device lock is in `DeviceLockTests`.
+@MainActor final class SignInGateTests: SignInGateCase {
     /// Seventeen equal steps of use end one minute before the cap; each is long enough for a renewal.
     private let step = (SignInWindow.cap - 60) / 17
     private func use(_ session: NativeSession, steps: Int) async throws {
@@ -71,30 +25,6 @@ import os
         let file = folder.appending(path: "held")
         try Data("Held".utf8).write(to: file)
         return file
-    }
-
-    private func exists(_ file: URL) -> Bool { FileManager.default.fileExists(atPath: file.path) }
-
-    private func probe(_ session: NativeSession, body: String? = nil) async throws -> Int? {
-        var request = URLRequest(url: session.base.appending(path: "probe"))
-        if let body {
-            request.httpMethod = "POST"
-            request.httpBody = Data(body.utf8)
-        }
-        let (_, response) = try await session.transport.data(for: session.signed(request))
-        return (response as? HTTPURLResponse)?.statusCode
-    }
-
-    private func waitForLock(_ gate: PhoneGate) async throws {
-        for _ in 0..<200 where gate.store != nil { try await Task.sleep(for: .milliseconds(5)) }
-    }
-
-    private func assertDropped(_ gate: PhoneGate, file: StaticString = #filePath, line: UInt = #line) {
-        XCTAssertNil(gate.store, file: file, line: line)
-        XCTAssertNil(gate.localCache, file: file, line: line)
-        XCTAssertNil(gate.session, file: file, line: line)
-        XCTAssertNil(gate.authority, file: file, line: line)
-        XCTAssertFalse(gate.holdsKey, file: file, line: line)
     }
 
     // MARK: The window
@@ -139,21 +69,6 @@ import os
         assertDropped(gate)
     }
 
-    func testDeviceLockOrAnUnknownLockStateDropsEverything() async throws {
-        var gate = try await connectedGate()
-        gate.deviceLocked()
-        assertDropped(gate)
-        let steps: [@MainActor (PhoneGate) -> Void] = [{ $0.enteredBackground() }, { $0.becameActive() }, { $0.checkExpiry() }]
-        for step in steps {
-            authCount = 0
-            deviceUnlocked = true
-            gate = try await connectedGate()
-            deviceUnlocked = false
-            step(gate)
-            assertDropped(gate)
-        }
-    }
-
     func testClockSetBackDropsEverything() async throws {
         let gate = try await connectedGate()
         let file = try savedFile()
@@ -178,7 +93,7 @@ import os
             try FileManager.default.createDirectory(at: unsent.deletingLastPathComponent(), withIntermediateDirectories: true)
             try Data("Held".utf8).write(to: unsent)
             time.advance(3600)
-            gate.deviceLocked()
+            gate.lock()
             gate.checkExpiry()
             XCTAssertTrue(exists(file), "a lock alone deletes nothing")
             time.advance(SignInWindow.cap - 3601)
@@ -403,13 +318,6 @@ import os
         do { try await api.stream(receipt) { _, _ in }; XCTFail("must fail") } catch { XCTAssertTrue(error is UnopenedStream) }
         XCTAssertEqual(GatewayStub.state.withLock { $0.renewals.count }, 5, "three tries")
         XCTAssertNotNil(gate.store)
-    }
-
-    @MainActor private final class Heard { var text = "" }
-
-    private func acceptedTurn() throws -> ChatAPI.Receipt {
-        let json = #"{"turn_id":"held","thread":{"id":"t","assistant":"offline-test","name":"Test","project":"Inbox"}}"#
-        return try JSONDecoder().decode(ChatAPI.Receipt.self, from: Data(json.utf8))
     }
 
     func testRequestsAtTheSameTimeShareOneRenewal() async throws {
