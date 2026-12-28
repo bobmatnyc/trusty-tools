@@ -440,6 +440,17 @@ impl WatcherManager {
             })
     }
 
+    /// Files of `id` whose last read failed, and closed folders that hide a
+    /// stored file; 0 with no watch (#14513).
+    ///
+    /// Why: such a file is retried a bounded number of times, so status must
+    /// go on naming it.
+    /// Test: `unreadable_files_counts_the_list_of_a_watched_index`.
+    pub async fn unreadable_files(&self, id: &IndexId) -> usize {
+        let guard = self.inner.lock().await;
+        guard.get(id).map_or(0, |w| w.tracker.unreadable().count())
+    }
+
     /// Number of indexes with at least one network-degraded root (#3408).
     /// Test: `network_mount_root_is_refused_and_reported`.
     pub async fn network_degraded_count(&self) -> usize {

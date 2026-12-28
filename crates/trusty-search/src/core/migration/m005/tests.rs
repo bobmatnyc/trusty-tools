@@ -1326,3 +1326,93 @@ mod vector_gap_8726_tests;
 // #9447: duplicate-text chunks each keep a vector, and the gap is logged exactly.
 #[path = "dup_text_9447_tests.rs"]
 mod dup_text_9447_tests;
+
+/// Refuse every redb batch write on `corpus` once M005 has cleared it (#13905).
+///
+/// Why: the decoy table behind `set_batch_writes_fail` refuses the clear too,
+/// so the refusal is armed between the clear and the first batch. A log line
+/// cannot mark that point: a sibling test with no subscriber can cache the
+/// callsite as "never", and the event is then lost.
+/// What: M005 clears, and commits each batch, under its own read guard on the
+/// index lock. That lock is FIFO, and this future always holds or awaits the
+/// write side when it yields, so it runs between those two guards. It returns
+/// once the corpus is empty and refusing. Poll it before the pass.
+/// Test: `m005_a_refused_batch_write_fails_the_pass_and_keeps_the_plan`.
+async fn refuse_after_clear(indexer: &RwLock<CodeIndexer>, corpus: &CorpusStore) {
+    loop {
+        let _between_guards = indexer.write().await;
+        if corpus.chunk_count().expect("count") == 0 {
+            crate::core::indexer::set_batch_writes_fail(corpus, true);
+            return;
+        }
+        // Held across the yield, so the pass can queue and take the next turn.
+        tokio::task::yield_now().await;
+    }
+}
+
+/// #13905: a batch redb refuses fails the pass and keeps the durable plan.
+///
+/// Why: the pass counted a refused batch as committed, retired its plan and
+/// let the schema reach 5 over a corpus the clear had emptied.
+/// What: redb refuses the first batch after the clear; the pass must answer
+/// `Err` with the plan kept. With redb writing again, the resumed pass lands
+/// every chunk and retires the plan.
+/// Test: this test.
+#[tokio::test]
+#[serial_test::parallel]
+async fn m005_a_refused_batch_write_fails_the_pass_and_keeps_the_plan() {
+    let fx = fixture_named("m005-13905").await;
+    let corpus = {
+        let indexer = fx.handle.indexer.read().await;
+        indexer.corpus_store().expect("fixture wires a corpus")
+    };
+    assert_ne!(
+        corpus.chunk_count().expect("count"),
+        0,
+        "an empty fixture would arm the refusal before the clear"
+    );
+    let mut armed = false;
+    let failed = {
+        let pass = M005ChunkIdEndLine.apply(&fx.handle);
+        let refuse = refuse_after_clear(&fx.handle.indexer, &corpus);
+        tokio::pin!(pass, refuse);
+        loop {
+            tokio::select! {
+                biased;
+                () = &mut refuse, if !armed => armed = true,
+                done = &mut pass => break done,
+            }
+        }
+    };
+    // #13905: without the refusal the pass succeeds, so this must fail by name
+    // rather than pass on an unrefused write.
+    assert!(
+        armed,
+        "redb was never told to refuse a batch: `refuse_after_clear` did not run \
+         between M005's clear and the end of the pass ({failed:?})"
+    );
+    crate::core::indexer::set_batch_writes_fail(&corpus, false);
+    let err = failed.expect_err("a batch redb refused must fail the pass");
+    assert!(
+        format!("{err:#}").contains("redb refused a batch write"),
+        "the pass must fail on the refused batch, not on another step: {err:#}"
+    );
+    assert!(
+        plan::M005Plan::load(&corpus).await.expect("load").is_some(),
+        "a failed pass must keep its plan, so the next start resumes it"
+    );
+
+    M005ChunkIdEndLine
+        .apply(&fx.handle)
+        .await
+        .expect("the resumed pass");
+    assert_eq!(
+        corpus.load_all_chunks().expect("reload").len(),
+        fresh_chunk_count(&fx.root),
+        "the resumed pass must land every chunk"
+    );
+    assert!(
+        plan::M005Plan::load(&corpus).await.expect("load").is_none(),
+        "a completed pass retires its plan"
+    );
+}

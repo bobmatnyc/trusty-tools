@@ -256,6 +256,9 @@ mod tests_13392;
 // #13216: a park closes the corpus or rolls back.
 #[cfg(test)]
 mod tests_13216;
+// #14545: a read that overlaps an unload is answered in full or refused.
+#[cfg(test)]
+mod unload_14545_tests;
 // #12819: a corpus open past its timeout gives the index back when it returns.
 #[cfg(test)]
 mod tests_12819;
@@ -348,6 +351,9 @@ mod tests_9027;
 // #9235: status and search meta report BM25 corpus-cap truncation.
 #[cfg(test)]
 mod tests_9235;
+// #13905: removed text after a refused redb write, a normal stop and a reopen.
+#[cfg(test)]
+mod deleted_text_124_tests;
 #[cfg(test)]
 mod tests_list;
 #[cfg(test)]
@@ -423,6 +429,9 @@ pub(crate) use reindex_handlers::reindex_report;
 pub(crate) use reindex_handlers::start_release_catch_up;
 #[cfg(test)]
 pub(crate) use search::DELETE_QUIESCE_TIMEOUT;
+// #14545: `search.chat` refuses an unloaded index with the same bodies.
+pub(crate) use degraded::corpus_read_failure_from;
+pub(crate) use index_resolve::index_for_read;
 pub(crate) use search::{delete_index_report, DeleteIndexParams};
 
 // #6285 slice 5.5: the four routes with a named consumer that no earlier slice

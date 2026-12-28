@@ -100,7 +100,8 @@ pub(super) struct PruneOutcome {
 /// `reindex_prunes_a_file_that_became_excluded_and_sops_content` in `prune_tests.rs`;
 /// the refused arm by `a_refused_prune_delete_keeps_the_file_and_withholds_the_stamps`;
 /// an absent additional root by `a_missing_additional_root_keeps_its_chunks`;
-/// an unproven deletion by `unread_walk_13873_tests`.
+/// an unproven deletion by `unread_walk_13873_tests`;
+/// a refused write by `a_reindex_drops_a_deleted_file_whose_write_was_refused`.
 pub(super) async fn prune_deleted_files_from_staging(
     handle: &IndexHandle,
     walked_files: &[PathBuf],
@@ -120,9 +121,10 @@ pub(super) async fn prune_deleted_files_from_staging(
     // FILES_TABLE secondary index would make this O(1) per file instead of
     // O(total_chunks). Tracked as a known perf improvement — do not implement
     // a secondary index here.
-    let corpus = {
+    // #13905: redb does not list a file whose write was refused.
+    let (corpus, unsaved) = {
         let indexer = handle.indexer.read().await;
-        indexer.corpus_store()
+        (indexer.corpus_store(), indexer.unsaved_files())
     };
     let Some(corpus) = corpus else {
         return PruneOutcome::default(); // No durable corpus — nothing to prune.
@@ -151,8 +153,9 @@ pub(super) async fn prune_deleted_files_from_staging(
     };
 
     // Set-difference: files in the corpus that were NOT walked.
-    let deleted_files: Vec<String> = indexed_files
+    let deleted_files: std::collections::BTreeSet<String> = indexed_files
         .into_iter()
+        .chain(unsaved)
         .filter(|f| !walked_set.contains(f.as_str()))
         .collect();
 
@@ -302,12 +305,28 @@ pub(super) async fn prune_deleted_files_from_staging(
 /// and the next graceful shutdown writes them back into the promoted corpus.
 /// What: delegates to [`reconcile_with_id_reader`] with the real corpus scan.
 /// Test: `prune_tests::force_rebuild_drops_chunks_for_a_deleted_file` and
-/// `prune_tests::force_rebuild_drops_chunks_for_a_file_outside_the_include_set`.
+/// `prune_tests::force_rebuild_drops_chunks_for_a_file_outside_the_include_set`;
+/// a refused write by `a_forced_reindex_drops_a_deleted_file_whose_write_was_refused`.
 pub(super) async fn reconcile_warm_state_to_promoted_corpus(
     handle: &IndexHandle,
     index_id: &IndexId,
 ) {
-    reconcile_with_id_reader(handle, index_id, |corpus| corpus.list_chunk_ids()).await
+    reconcile_with_id_reader(handle, index_id, |corpus| corpus.list_chunk_ids()).await;
+    // #13905: the drop above goes by chunk id, so a deleted or excluded file
+    // whose write was refused kept its mark. A file still in the tree keeps it.
+    let indexer = handle.indexer.read().await;
+    let walked = Walked::new(handle, &handle.root_path, &[]);
+    for file in indexer.unsaved_files() {
+        if walked.judge(handle, &file) != Stored::Removable {
+            continue;
+        }
+        if let Err(e) = indexer.remove_file_no_kg_rebuild(&file).await {
+            tracing::warn!(
+                "reindex[{}]: force reconcile: {file} kept its refused chunks ({e:#})",
+                index_id.0
+            );
+        }
+    }
 }
 
 /// Share the real reconciliation with per-call id-scan failure coverage.

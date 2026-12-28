@@ -71,12 +71,12 @@
 #   fix/prepublish-doc-links-20260902 (ffe03c23c) passed the assembled gate for
 #   trusty-common and trusty-mpm and was failed here for both.
 #
-#   Five facts must all hold, and each rules out a way of faking the shape:
+#   These facts must all hold, and each rules out a way of faking the shape:
 #     - the `## [<version>]` section existed ALREADY at the merge base, so the
 #       branch is landing inside a window someone else opened — or, on a
-#       backport branch that opened it, every bullet in it came from a
-#       fragment committed and consumed on the branch (#13183; see
-#       section_bullets_from_consumed_fragments);
+#       branch that opened it, every entry came from a consumed fragment
+#       and at least one bullet came from a fragment added on the branch
+#       (see section_bullets_from_consumed_fragments, #13183 and #14531);
 #     - that section gained at least one bullet at HEAD that it did not carry
 #       at the merge base — the record has to be new;
 #     - it lost none, and none of the bullets it already carried was edited. A
@@ -726,20 +726,22 @@ changelog_section() {
 #   RELEASE WINDOW rule refused a correctly recorded fix (#13183).
 # What: succeeds only when every line of $3 (the new section's body) that is
 #   not blank and not a `### <Category>` heading the assembler emits is a body
-#   line of a `crates/<crate>/changelog.d/*.md` fragment that was absent at
-#   MERGE_BASE and deleted by a commit in MERGE_BASE..HEAD, so it was committed
-#   and consumed on this branch. Every list marker (`-`, `*`, `+`, `1.`) and
-#   every continuation line is checked. The fragment is read as its deleting
+#   line of a `crates/<crate>/changelog.d/*.md` fragment deleted in
+#   MERGE_BASE..HEAD. Inherited notes can prove their own lines, but a source
+#   change needs a bullet from a fragment added on this branch (#14531).
+#   Check every list marker (`-`, `*`, `+`, `1.`) and every continuation
+#   line. The fragment is read as its deleting
 #   commit's parent held it, and lines compare as the assembler writes them:
 #   fragment_body() copies the body verbatim, stripping only `\r`. The log runs
 #   with --full-history, so a PR merge commit at HEAD does not hide the branch
 #   side. A shallow repository, any git error, no consumed fragment, or one
 #   unproven line sets ASSEMBLED_WHY and fails.
-# Test: scripts/check_changelog_release_window_selftest.sh, the backport-* cases.
+# Test: scripts/check_changelog_release_window_selftest.sh, backport-* and release-*.
 section_bullets_from_consumed_fragments() {
   local crate="$1" version="$2" head_section="$3"
   local dir="crates/${crate}/changelog.d" shallow log line sha="" path at body
   local proven="" required="" cats probe
+  local at_base branch_lines="" branch_bullet=0
   local no_history="the fragment history of ${dir} cannot be read"
   shallow="$(git rev-parse --is-shallow-repository 2>/dev/null)" || shallow="error"
   if [[ "$shallow" != "false" ]]; then
@@ -768,13 +770,11 @@ section_bullets_from_consumed_fragments() {
       "$dir"/*.md) ;;
       *) continue ;;
     esac
-    # Present at the merge base: not this branch's record. Present at HEAD:
-    # re-added after the deletion, so not consumed.
-    if ! at="$(git ls-tree --name-only "$MERGE_BASE" -- "$path" 2>/dev/null)"; then
+    if ! at_base="$(git ls-tree --name-only "$MERGE_BASE" -- "$path" 2>/dev/null)"; then
       ASSEMBLED_WHY="${no_history} (git ls-tree ${MERGE_BASE:0:10} failed)"
       return 1
     fi
-    [[ -n "$at" ]] && continue
+    # Present at HEAD means re-added after deletion, so not consumed.
     if ! at="$(git ls-tree --name-only HEAD -- "$path" 2>/dev/null)"; then
       ASSEMBLED_WHY="${no_history} (git ls-tree HEAD failed)"
       return 1
@@ -785,12 +785,17 @@ section_bullets_from_consumed_fragments() {
       return 1
     fi
     # Every body line, not only `-` bullets: the assembler copies it verbatim.
-    proven+="$(printf '%s\n' "$body" | tr -d '\r' |
+    body="$(printf '%s\n' "$body" | tr -d '\r' |
       awk '!seen && /[^[:space:]]/ { seen = 1; next } seen && /[^[:space:]]/ { print }' ||
-      true)"$'\n'
+      true)"
+    proven+="$body"$'\n'
+    if [[ -z "$at_base" ]]; then
+      branch_lines+="$body"$'\n'
+    fi
   done <<<"$log"
 
-  if [[ -z "${proven//[[:space:]]/}" ]]; then
+  # #14531: a match, not `${proven//...}`: Bash 3.2 takes minutes to strip 32 KB.
+  if [[ "$proven" != *[![:space:]]* ]]; then
     ASSEMBLED_WHY="'## [${version}]' did not exist at the merge base ${MERGE_BASE:0:10}, and no ${dir}/*.md fragment was committed and then consumed on this branch to prove its bullets"
     return 1
   fi
@@ -823,7 +828,15 @@ section_bullets_from_consumed_fragments() {
       ASSEMBLED_WHY="'## [${version}]' is new on this branch and carries a line no fragment consumed on this branch held: ${line}"
       return 1
     fi
+    if [[ "$branch_bullet" -eq 0 && "$line" == -[[:space:]]* ]] &&
+      grep -qxF -e "$line" <<<"$branch_lines"; then
+      branch_bullet=1
+    fi
   done <<<"$required"
+  if [[ "$branch_bullet" -eq 0 ]]; then
+    ASSEMBLED_WHY="'## [${version}]' carries no bullet from a fragment added and consumed on this branch"
+    return 1
+  fi
   return 0
 }
 
@@ -911,7 +924,7 @@ assembled_into_cut_section() {
   # an option and answers with a usage error instead of a mismatch.
   while IFS= read -r line; do
     [[ -z "$line" ]] && continue
-    if ! printf '%s\n' "$head_bullets" | grep -qxF -e "$line"; then
+    if ! grep -qxF -e "$line" <<<"$head_bullets"; then
       ASSEMBLED_WHY="a bullet '## [${version}]' already carried was edited or removed, which a fold never does — gone: ${line}"
       return 1
     fi
@@ -920,7 +933,7 @@ assembled_into_cut_section() {
   ASSEMBLED_WHY="'## [${version}]' carries no bullet this branch added — every one of them was already there at the merge base"
   while IFS= read -r line; do
     [[ -z "$line" ]] && continue
-    if ! printf '%s\n' "$base_bullets" | grep -qxF -e "$line"; then
+    if ! grep -qxF -e "$line" <<<"$base_bullets"; then
       ASSEMBLED_WHY=""
       break
     fi
@@ -1026,8 +1039,9 @@ while IFS= read -r path; do
       crate="$(printf '%s' "$path" | sed -E 's#^crates/([^/]+)/CHANGELOG.md$#\1#')"
       [[ "$crate" == */* ]] && continue
       # A whitespace-only touch is not a changelog entry.
+      # Read the whole diff. An early grep exit can SIGPIPE git under pipefail.
       if changelog_evidence_diff "$path" |
-        grep -qE '^\+[[:space:]]*-[[:space:]]'; then
+        awk '/^[+][[:space:]]*-[[:space:]]/ { found = 1 } END { exit !found }'; then
         has_changelog="${has_changelog}${crate}"$'\n'
       fi
       ;;

@@ -51,9 +51,8 @@ impl HashClaim {
 impl CorpusStore {
     /// Store the hash of each claim whose chunks redb holds, by row digest.
     ///
-    /// Why: a refused batch write is reported as success (#13896), the chunk
-    /// cap drops chunks, and a delete can run after the batch commit. Asking
-    /// redb covers all three without trusting the writer's report.
+    /// Why: the chunk cap drops chunks, and a delete can run after the batch
+    /// commit. Asking redb covers both without trusting the writer's report.
     /// What: one write transaction, so no other write lands between the
     /// comparison and the hash row. A claim with a missing or different row is
     /// skipped. Returns, per claim, whether its hash was stored; an `Err`

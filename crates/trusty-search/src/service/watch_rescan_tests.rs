@@ -22,6 +22,10 @@ use crate::service::watcher::{classify_debounced, rescan_sentinel_path, tag_resc
 #[path = "watcher_filters_7379_tests.rs"]
 mod watcher_filters_7379_tests;
 
+// #13896: a rescan whose redb batch write fails.
+#[path = "watch_rescan_13896_tests.rs"]
+mod watch_rescan_13896_tests;
+
 // #14269: a rescan's content hashes across a daemon restart.
 #[path = "watch_rescan_14269_tests.rs"]
 mod watch_rescan_14269_tests;
@@ -33,6 +37,10 @@ mod watch_rescan_14269_vectors_tests;
 // #14284: a file deleted while the daemon was down, or never tracked.
 #[path = "watch_rescan_14284_tests.rs"]
 mod watch_rescan_14284_tests;
+
+// #14513: a file that cannot be read, and when its retries end.
+#[path = "watch_rescan_14513_tests.rs"]
+mod watch_rescan_14513_tests;
 
 /// The event macOS delivers on a queue overflow.
 ///
@@ -423,8 +431,9 @@ fn rescan_follow_up_clears_the_counter_only_when_the_tree_is_in_sync() {
 /// partial pass that silently stopped retrying is the same lost-update outcome
 /// this module exists to prevent.
 ///
-/// Drives the real functions in sequence: a genuine reconcile over a tree with
-/// one unreadable file, the real follow-up decision, the real scheduler, and
+/// Drives the real functions in sequence: a genuine reconcile whose one new
+/// file times out (#14513: a failure that can pass, because one that cannot
+/// owes no retry), the real follow-up decision, the real scheduler, and
 /// the real channel the watch loop reads. Reaching through `spawn_watch_loop`
 /// itself would need a real kernel queue overflow, which is the one condition
 /// these tests cannot provoke (see the module docs).
@@ -435,19 +444,19 @@ async fn rescan_partial_pass_schedules_a_retry_that_fires() {
     let root = std::fs::canonicalize(dir.path()).expect("canonicalize");
     let (index_id, indexer, tracker) = fixture(&root);
 
-    std::fs::write(root.join("good.rs"), "fn good() {}\n").expect("write");
-    write_unreadable_source(&root, "broken.rs");
+    std::fs::write(root.join("slow.rs"), "fn slow() {}\n").expect("write");
 
-    let stats = reconcile_after_rescan(&index_id, &root, &root, &indexer, &tracker)
-        .await
-        .expect("the pass itself succeeds — one file was merely skipped");
+    let no_slot = Arc::new(tokio::sync::Semaphore::new(0));
+    let stats = crate::core::bounded_io::with_test_read_bounds(
+        no_slot,
+        std::time::Duration::from_secs(30),
+        reconcile_after_rescan(&index_id, &root, &root, &indexer, &tracker),
+    )
+    .await
+    .expect("the pass itself succeeds — one file was merely skipped");
     assert_eq!(
         stats.files_unreadable, 1,
         "the unreadable file must be counted, not silently dropped"
-    );
-    assert_eq!(
-        stats.files_reindexed, 1,
-        "the readable file is still indexed"
     );
     assert!(
         !stats.is_complete(),

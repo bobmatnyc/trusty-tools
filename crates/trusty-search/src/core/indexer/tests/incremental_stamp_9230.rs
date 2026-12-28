@@ -58,6 +58,25 @@ pub(crate) fn break_chunk_writes(idx: &CodeIndexer) {
     txn.commit().expect("commit decoy");
 }
 
+/// Make every `upsert_batch` on `corpus` fail inside redb, or undo that (#13896).
+///
+/// The decoy replaces the entities table with another value type, so the batch
+/// transaction aborts, the chunk rows stay as they are, and chunk deletes work.
+pub(crate) fn set_batch_writes_fail(corpus: &CorpusStore, fail: bool) {
+    const ENTITIES: redb::TableDefinition<'static, &str, &[u8]> =
+        redb::TableDefinition::new("entities");
+    const DECOY: redb::TableDefinition<'static, &str, u64> = redb::TableDefinition::new("entities");
+    let txn = corpus.db().begin_write().expect("begin write txn");
+    if fail {
+        txn.delete_table(ENTITIES).expect("drop entities table");
+        txn.open_table(DECOY).expect("create decoy table");
+    } else {
+        txn.delete_table(DECOY).expect("drop decoy table");
+        txn.open_table(ENTITIES).expect("restore entities table");
+    }
+    txn.commit().expect("commit entities swap");
+}
+
 /// Why: #9230 — `index-file`, the watcher's per-file write and the boot
 /// reconcile delta all commit through `index_file`; each must stamp.
 /// Fails on origin/main: the stamp stays `None`.
@@ -157,8 +176,9 @@ async fn a_write_the_chunk_cap_refuses_does_not_stamp() {
 }
 
 /// Why: #9230 Fail-Open Check — `commit_corpus_to_redb` logs a failed redb
-/// write at warn and the write still answers `Ok`; the stamp must not move,
-/// or the resolver would rank a corpus missing the write as the freshest.
+/// write at warn; the stamp must not move, or the resolver would rank a corpus
+/// missing the write as the freshest. `index_file` answers an error (#13905),
+/// as the batch does (#13896).
 /// Test: this test.
 #[tokio::test]
 #[serial_test::parallel]
@@ -168,10 +188,10 @@ async fn a_redb_write_logged_as_a_warning_does_not_stamp() {
     break_chunk_writes(&idx);
     idx.index_file("src/a.rs", FILE_A)
         .await
-        .expect("the in-memory commit still answers Ok");
+        .expect_err("#13905: the write reports the refused redb write");
     idx.index_files_batch_no_rebuild(&[("src/b.rs".into(), FILE_B.into())])
         .await
-        .expect("the batch still answers Ok");
+        .expect_err("#13896: the batch reports the failed redb write");
     assert_eq!(stamp(&idx), Some(OLD_STAMP), "a failed persist stamped");
 }
 

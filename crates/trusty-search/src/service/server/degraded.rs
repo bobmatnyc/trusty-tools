@@ -220,7 +220,7 @@ pub(super) async fn write_quarantine_refusal(
 /// other error — the caller then applies its own default mapping.
 /// Test: `grep_over_an_unreadable_corpus_returns_503_naming_the_index`,
 /// `call_chain_over_an_unreadable_corpus_is_503_not_404`.
-pub(super) fn corpus_read_failure_from(
+pub(crate) fn corpus_read_failure_from(
     err: &anyhow::Error,
 ) -> Option<(StatusCode, Json<serde_json::Value>)> {
     let unavailable = err.downcast_ref::<CorpusReadUnavailable>()?;
@@ -338,7 +338,7 @@ pub(super) fn corpus_read_failure_response(
 /// Callers MUST have already missed the hot registry — this never checks it.
 /// Test: `residency_miss_is_404_only_when_absent_everywhere`,
 /// `cold_parked_status_503_body_names_search_as_the_restore_path`.
-pub(super) fn residency_miss_response(
+pub(crate) fn residency_miss_response(
     cold_store: &ColdIndexStore,
     index_id: &IndexId,
 ) -> (StatusCode, Json<serde_json::Value>) {

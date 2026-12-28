@@ -175,7 +175,10 @@ fn default_similar_top_k() -> usize {
 /// index answers [`vector_lane_blocked`] before any embed or HNSW read.
 /// Test: `search_similar_over_the_socket_matches_the_http_body`,
 /// `an_unknown_index_reports_not_found_on_every_query_method`,
-/// `search_similar_refuses_a_vector_blocked_index`.
+/// `search_similar_refuses_a_vector_blocked_index`,
+/// `similar_on_an_unloaded_handle_never_answers_no_seed_chunk`,
+/// `similar_during_a_slow_refill_is_retryable`,
+/// `repeating_similar_loads_a_parked_index`.
 pub(crate) async fn search_similar_report(
     state: &Arc<SearchAppState>,
     id: &str,
@@ -185,12 +188,17 @@ pub(crate) async fn search_similar_report(
     fn refuse(status: StatusCode, error: &str) -> (StatusCode, serde_json::Value) {
         (status, serde_json::json!({ "error": error }))
     }
+    /// The retryable `503` of an unreadable corpus, else a `500` (#14545).
+    fn unreadable(e: &anyhow::Error, otherwise: &str) -> (StatusCode, serde_json::Value) {
+        match super::degraded::corpus_read_failure_from(e) {
+            Some((status, body)) => (status, body.0),
+            None => refuse(StatusCode::INTERNAL_SERVER_ERROR, otherwise),
+        }
+    }
 
     let index_id = IndexId::new(id.to_string());
-    let handle = state
-        .registry
-        .get(&index_id)
-        .ok_or_else(|| refuse(StatusCode::NOT_FOUND, &format!("unknown index: {id}")))?;
+    // #14545: loads a parked index, so a repeated call succeeds.
+    let handle = super::index_resolve::index_for_read(state, &index_id).await?;
     let started = std::time::Instant::now();
     let indexer = handle.indexer.read().await;
     // #10664: a blocked index's HNSW holds another embedder's vectors; refuse
@@ -202,9 +210,17 @@ pub(crate) async fn search_similar_report(
             "search_similar",
         ));
     }
-    let chunk_id = indexer
-        .find_chunk_id(&req.file, req.function.as_deref())
+    // #14545: while the chunk map is not the whole corpus this is a retryable
+    // 503; the seed would look unknown.
+    let seed = indexer
+        .seed_chunk(&req.file, req.function.as_deref())
         .await
+        .map_err(|e| {
+            unreadable(
+                &e,
+                "internal search error: the seed chunk could not be read",
+            )
+        })?
         .ok_or_else(|| {
             refuse(
                 StatusCode::NOT_FOUND,
@@ -215,20 +231,12 @@ pub(crate) async fn search_similar_report(
     // (entries are only written at reindex time and are evicted under memory
     // pressure).  When the cache misses, fetch the chunk's text and re-embed
     // it so search_similar works on any index regardless of KG mode.
+    let chunk_id = seed.id;
     let embedding = if let Some(cached) = indexer.get_embedding(&chunk_id) {
         cached
     } else {
-        let content = indexer
-            .chunk_content_by_id(&chunk_id)
-            .await
-            .ok_or_else(|| {
-                refuse(
-                    StatusCode::NOT_FOUND,
-                    &format!("seed chunk '{chunk_id}' has no content in index '{id}'"),
-                )
-            })?;
         indexer
-            .embed_text(&content)
+            .embed_text(&seed.content)
             .await
             .map_err(|e| {
                 tracing::warn!(index_id = %id, error = %e, "search_similar: seed embed failed");
@@ -250,8 +258,8 @@ pub(crate) async fn search_similar_report(
         .await
         .map_err(|e| {
             tracing::warn!(index_id = %id, error = %e, "search_similar: neighbour lookup failed");
-            refuse(
-                StatusCode::INTERNAL_SERVER_ERROR,
+            unreadable(
+                &e,
                 "internal search error: the vector lane could not be queried",
             )
         })?;

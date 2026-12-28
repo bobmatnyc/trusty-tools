@@ -197,6 +197,8 @@ pub(crate) fn spawn_watch_loop_for_root(
     // #14284: made only once the watch runs, because a dropped gate hands a
     // retry to the index's other loops. Events sent so far wait in `rx`.
     let rescan_gate = crate::service::watch_rescan::RescanGate::for_index(tx, &indexed_files);
+    // #14513: a start reads every file anew, those given up before included.
+    indexed_files.unreadable().clear();
 
     // Canonicalize the root exactly as the reindex walker does (issue #402).
     // `std::fs::canonicalize` resolves symlinks so that the macOS `/var` →
@@ -224,7 +226,14 @@ pub(crate) fn spawn_watch_loop_for_root(
         // Consecutive failed reconciles, driving the retry backoff. Reset to 0
         // by the first pass that actually succeeds.
         let mut rescan_failures: u32 = 0;
-        while let Some(event) = rx.recv().await {
+        // #14513: also hands out the files that became readable unreported.
+        let mut probe = crate::service::unreadable_files::ProbeClock::new(
+            indexed_files.unreadable(),
+            &index_id,
+            registry.as_ref(),
+            &table,
+        );
+        while let Some((event, owner)) = probe.next_event(&mut rx).await {
             match event {
                 // `Flag::Rescan`: the OS dropped an unknown batch of events and
                 // nothing will redeliver them, so the changed paths can only be
@@ -281,6 +290,8 @@ pub(crate) fn spawn_watch_loop_for_root(
                                 files_unchanged = stats.files_unchanged,
                                 chunks_indexed = stats.chunks_indexed,
                                 files_removed = stats.files_removed,
+                                // #14513: named once each when they failed.
+                                files_unreadable = stats.files_unreadable,
                                 "reconciled watched tree after a dropped-event rescan",
                             );
                         }
@@ -317,13 +328,15 @@ pub(crate) fn spawn_watch_loop_for_root(
                     // #6524: record before applying — the feed reports what the
                     // watcher SAW, so a change whose apply then fails still
                     // shows up rather than vanishing with the error.
-                    record_file_event(&file_events, FileEventKind::Modified, &watched, &path).await;
+                    // #14513: a probed file can be under another root.
+                    let watched = owner.as_ref().unwrap_or(&watched);
+                    record_file_event(&file_events, FileEventKind::Modified, watched, &path).await;
                     if let Some(registry) = &registry {
                         crate::service::index_admission::apply_modified(
                             registry,
                             &index_id,
                             &path,
-                            &watched,
+                            watched,
                             &indexer,
                             &indexed_files,
                             // #7396: an admission the filesystem could not
@@ -339,7 +352,7 @@ pub(crate) fn spawn_watch_loop_for_root(
                         if let Some(err) = handle_modified_in_root(
                             &path,
                             &index_id,
-                            &watched,
+                            watched,
                             &indexer,
                             &indexed_files,
                             crate::service::size_caps::FileSizeCaps::default(),
@@ -349,6 +362,8 @@ pub(crate) fn spawn_watch_loop_for_root(
                             crate::service::index_admission::settle_read_failure(
                                 &index_id,
                                 &path,
+                                watched,
+                                &indexed_files,
                                 err,
                                 Some(&rescan_gate),
                             );
@@ -519,7 +534,8 @@ pub async fn handle_modified(
 /// the chunk cap refused it; `None` otherwise.
 /// Test: `modified_file_under_additional_root_updates_its_root_relative_chunks`,
 /// `edit_whose_read_times_out_is_deferred_to_rescan_not_dropped`,
-/// `a_watcher_save_whose_embedding_fails_arms_a_rescan`.
+/// `a_watcher_save_whose_embedding_fails_arms_a_rescan`,
+/// `a_watched_save_redb_refused_is_retried_by_a_rescan`.
 #[doc(hidden)]
 pub async fn handle_modified_in_root(
     path: &Path,
@@ -679,7 +695,7 @@ pub async fn handle_modified_in_root(
         }
         // #14411: without a retry the old rows answer until the next save.
         return (!err.is::<crate::core::indexer::ChunkCapRefusal>())
-            .then(|| crate::core::extract::ReadFailure::Transient(format!("{err:#}")));
+            .then(|| crate::core::extract::ReadFailure::NotIndexed(format!("{err:#}")));
     }
     drop(idx);
 
@@ -746,7 +762,8 @@ pub async fn handle_removed(
 /// Test: `a_failed_delete_under_an_additional_root_withholds_its_stamp`,
 /// `a_live_delete_whose_purge_fails_is_retried_by_a_rescan`,
 /// `a_live_delete_whose_store_read_fails_is_retried_by_a_rescan`,
-/// `a_live_delete_of_an_unknown_file_does_not_stop_a_reindex`.
+/// `a_live_delete_of_an_unknown_file_does_not_stop_a_reindex`,
+/// `a_live_delete_of_an_untracked_refused_file_leaves_nothing`.
 #[doc(hidden)]
 pub async fn handle_removed_in_root(
     path: &Path,
@@ -779,8 +796,10 @@ pub async fn handle_removed_in_root(
         // #14284: most deletes are of files the index never held. Read under
         // the lock, so another writer of the file is seen; nothing is written,
         // so it must not count as a live write and stop a running reindex.
+        // #13905: redb has no row for a refused write, but memory holds its chunks.
+        let refused = !idx.unsaved_chunks(|file| file == rel_key).is_empty();
         match idx.chunk_ids_by_file([rel_key.clone()].into()).await {
-            Ok(held) if held.values().all(Vec::is_empty) => {
+            Ok(held) if !refused && held.values().all(Vec::is_empty) => {
                 path_lock.release_unwritten();
                 return None;
             }

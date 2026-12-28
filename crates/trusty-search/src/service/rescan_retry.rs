@@ -2,7 +2,8 @@
 //!
 //! Why: split from `watch_rescan`, which holds the pass itself, to keep both
 //! files under the line cap.
-//! What: [`RescanRetry`], shared by an index's watch loops, and [`RescanGate`],
+//! What: [`rescan_follow_up`] decides whether a pass owes a retry.
+//! [`RescanRetry`] is shared by an index's watch loops, and [`RescanGate`] is
 //! one loop's handle on it.
 //! Test: `crate::service::watch_rescan::watch_rescan_tests::watch_rescan_14284_tests`.
 
@@ -11,8 +12,57 @@ use std::sync::Arc;
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::service::indexed_files::IndexedFiles;
-use crate::service::watch_rescan::retry_backoff;
+use crate::service::watch_rescan::{retry_backoff, RescanError, RescanStats};
 use crate::service::watcher::WatchEvent;
+
+/// What the watch loop owes after a reconcile pass finishes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RescanFollowUp {
+    /// Every walked file is reconciled or given up (#14513). Clear the
+    /// consecutive-failure count.
+    InSync,
+    /// The tree is still not in sync. Schedule a retry as this attempt number.
+    Retry {
+        /// 1-based consecutive-failure count, which drives [`retry_backoff`].
+        attempt: u32,
+    },
+}
+
+/// Map a finished reconcile pass to the watch loop's next step.
+///
+/// Why: a pass falls short in two ways — it returns [`RescanError`], or it
+/// returns `Ok` having skipped files it could not read — and the loop answered
+/// them differently. The partial case reset the failure count and scheduled
+/// nothing, so a transiently unreadable file was reindexed only if some later
+/// event happened to touch it. That is the same silent staleness a dropped
+/// `Flag::Rescan` produces, reached through this module's own error handling
+/// instead of through the lost events, so it gets the same answer: re-arm.
+///
+/// What: returns [`RescanFollowUp::InSync`] only for an `Ok` whose
+/// [`RescanStats::is_complete`] holds; every other outcome is a retry at
+/// `consecutive_failures + 1`. Keeping the decision here rather than in the
+/// loop's match arms is what makes it one decision instead of three.
+///
+/// #14513: a file given up does not count against `is_complete`, so it
+/// re-walks the tree a bounded number of times. Every other shortfall is still
+/// retried for good: the alternative is a daemon that believes an index is in
+/// sync when it is not.
+///
+/// Test: `rescan_follow_up_clears_the_counter_only_when_the_tree_is_in_sync`,
+/// `rescan_partial_pass_schedules_a_retry_that_fires`,
+/// `an_unproven_deletion_is_retried_beside_an_unreadable_file`.
+pub(crate) fn rescan_follow_up(
+    outcome: Result<&RescanStats, &RescanError>,
+    consecutive_failures: u32,
+) -> RescanFollowUp {
+    if matches!(outcome, Ok(stats) if stats.is_complete()) {
+        RescanFollowUp::InSync
+    } else {
+        RescanFollowUp::Retry {
+            attempt: consecutive_failures.saturating_add(1),
+        }
+    }
+}
 
 /// The one retry an index has outstanding, shared by its watch loops (#14284).
 ///
