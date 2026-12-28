@@ -73,7 +73,7 @@ struct Entry {
     counted: Option<Instant>,
     /// Alive while a read this list started is still running.
     reading: Weak<()>,
-    /// The last look's answer.
+    /// What the look before the last probe's read answered.
     stamp: Option<Stamp>,
 }
 
@@ -101,6 +101,8 @@ pub(crate) struct UnreadableFiles {
     files: Mutex<HashMap<PathBuf, Entry>>,
     /// Alive while a look's stats run, so a stalled one is not joined by more.
     looking: Mutex<Weak<()>>,
+    /// Held by the one probe that runs. Each root's loop probes this list.
+    probing: tokio::sync::Mutex<()>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -285,11 +287,14 @@ impl UnreadableFiles {
     /// What: reads each file whose failure cannot pass, when a stat differs
     /// from the last look's; a new entry has none, so a change before its first
     /// look counts too. Then reads the files whose failure may pass, the
-    /// longest untried first, until one fails: a stalled volume costs one read,
-    /// and a healthy one brings all of them back. A file that was read is
-    /// answered as a save under its root in the live root table, or `table`
-    /// with no handle. A folder that opened is answered as one rescan.
+    /// longest untried first. The first failure that may pass ends the reads: a
+    /// stalled volume costs one read, and a healthy one brings all files back.
+    /// One probe runs per index; a second one finds nothing. A file that was
+    /// read is answered as a save under its root in the live root table, or
+    /// `table` with no handle. A folder that opened is answered as one rescan.
     /// Test: `a_probe_gives_out_a_changed_file_once`,
+    /// `two_probes_at_once_take_one_slot_for_a_stuck_file`,
+    /// `a_probe_stops_at_the_first_changed_file_that_hangs`,
     /// `files_given_up_on_a_stalled_volume_come_back_by_themselves`,
     /// `a_file_of_a_root_without_a_watch_comes_back_after_a_chmod`.
     pub(crate) async fn probe(
@@ -298,26 +303,17 @@ impl UnreadableFiles {
         registry: Option<&IndexRegistry>,
         table: &[WatchedRoot],
     ) -> Vec<Next> {
+        // Dropped, and so released, on a return, a cancel and a panic alike.
+        let Ok(_only) = self.probing.try_lock() else {
+            return Vec::new();
+        };
         let handle = registry.and_then(|registry| registry.get(index_id));
         let cap = handle.as_ref().map_or_else(
             || crate::service::size_caps::FileSizeCaps::default().office,
             |handle| handle.size_caps.office,
         );
         let (changed, opened) = self.look().await;
-        let mut back = Vec::new();
-        for (key, abs) in changed {
-            if self.read(index_id, &key, &abs, cap).await.is_ok() {
-                back.push(abs);
-            }
-        }
-        let mut tried = HashSet::new();
-        while let Some((key, abs)) = self.longest_untried(&tried) {
-            if self.read(index_id, &key, &abs, cap).await.is_err() {
-                break;
-            }
-            tried.insert(key);
-            back.push(abs);
-        }
+        let back = self.read_again(index_id, changed, cap).await;
         let mut found: Vec<Next> = Vec::new();
         if opened {
             found.push((WatchEvent::Rescan, None));
@@ -334,6 +330,43 @@ impl UnreadableFiles {
         found
     }
 
+    /// The reads of [`Self::probe`]; answers the paths that were read.
+    async fn read_again(
+        &self,
+        index_id: &IndexId,
+        changed: Vec<(PathBuf, PathBuf, Stamp)>,
+        cap: u64,
+    ) -> Vec<PathBuf> {
+        let mut back = Vec::new();
+        for (key, abs, stamp) in changed {
+            // Only now: a file left for the next probe still counts as changed.
+            if let Some(entry) = lock(&self.files).get_mut(&key) {
+                entry.stamp = Some(stamp);
+            }
+            if self.read(index_id, &key, &abs, cap).await.is_ok() {
+                back.push(abs);
+            } else if self.may_pass(&key) {
+                return back;
+            }
+        }
+        let mut tried = HashSet::new();
+        while let Some((key, abs)) = self.longest_untried(&tried) {
+            if self.read(index_id, &key, &abs, cap).await.is_err() {
+                break;
+            }
+            tried.insert(key);
+            back.push(abs);
+        }
+        back
+    }
+
+    /// Whether the last failure of `key` may pass.
+    fn may_pass(&self, key: &Path) -> bool {
+        lock(&self.files)
+            .get(key)
+            .is_some_and(|entry| entry.passing)
+    }
+
     /// The file whose failure may pass that was tried the longest ago, but for
     /// those of `tried` and those whose read still runs.
     fn longest_untried(&self, tried: &HashSet<PathBuf>) -> Option<(PathBuf, PathBuf)> {
@@ -347,11 +380,11 @@ impl UnreadableFiles {
 
     /// Stat the files whose failure cannot pass, and the closed folders.
     ///
-    /// What: the `(key, path)` of each file that changed, and whether a folder
+    /// What: `(key, path, stamp)` of each file that changed, and whether a folder
     /// opened. Takes a file that is gone, and an open folder, off the list. All
     /// stats share one read slot and one limit; a look whose predecessor still
     /// runs finds nothing.
-    async fn look(&self) -> (Vec<(PathBuf, PathBuf)>, bool) {
+    async fn look(&self) -> (Vec<(PathBuf, PathBuf, Stamp)>, bool) {
         let nothing = (Vec::new(), false);
         let entries: Vec<(PathBuf, PathBuf, Option<PathBuf>)> = lock(&self.files)
             .iter()
@@ -394,12 +427,12 @@ impl UnreadableFiles {
                     files.remove(&key);
                 }
                 Look::File(now) => {
-                    let Some(entry) = files.get_mut(&key) else {
+                    let Some(entry) = files.get(&key) else {
                         continue;
                     };
                     if entry.stamp != Some(now) {
-                        entry.stamp = Some(now);
-                        changed.push((key, entry.abs.clone()));
+                        let abs = entry.abs.clone();
+                        changed.push((key, abs, now));
                     }
                 }
                 Look::FolderOpen(open) => {
