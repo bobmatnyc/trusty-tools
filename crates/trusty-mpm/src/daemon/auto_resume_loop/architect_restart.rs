@@ -40,14 +40,14 @@ const ERROR_MARK: &str = "Error: ";
 const PARTIAL_MARK: &str = "tm fleet relaunch failed: ";
 
 /// The Architect half of the auto-resume loop (#14511).
-pub(crate) struct ArchitectRestart {
+pub(super) struct ArchitectRestart {
     state: Arc<DaemonState>,
     /// Whether the last tick already found an Architect that still ran.
     survivor_seen: bool,
 }
 
 impl ArchitectRestart {
-    pub(crate) fn new(state: Arc<DaemonState>) -> Self {
+    pub(super) fn new(state: Arc<DaemonState>) -> Self {
         Self {
             state,
             survivor_seen: false,
@@ -68,7 +68,7 @@ impl ArchitectRestart {
     /// `a_surviving_architect_stops_the_automatic_restart_14511`,
     /// `a_tick_closes_an_attempt_whose_architect_runs_14511`,
     /// `a_failed_architect_restart_is_not_repeated_after_a_daemon_restart_14511`.
-    pub(crate) async fn tick(&mut self, on: bool) {
+    pub(super) async fn tick(&mut self, on: bool) {
         let mgr = self.state.session_manager().await;
         mgr.note_architect_stops().await;
         // Before the switch is read: it must not revive an old stop later.

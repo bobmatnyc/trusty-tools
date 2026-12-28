@@ -814,7 +814,8 @@ impl SessionRecord {
             && !self.is_leaked_test_adoption()
             // #8942, #14511: a resume never starts the Architect; `tm fleet
             // init|relaunch` do. After a lost tmux server the daemon runs that
-            // relaunch itself, under this same switch (`daemon::architect_restart`).
+            // relaunch itself, under this same switch
+            // (`daemon::auto_resume_loop::architect_restart`).
             && !self.kind.is_protected()
             // #13775: a micro run is one-shot; a stopped one may be finished.
             // Plain `tcode` keeps its automatic resume.

@@ -2,10 +2,11 @@
 //!
 //! Why: the daemon's auto-resume
 //! switch can bring the Architect back after its tmux server is lost. The launch
-//! itself is `tm fleet relaunch` (`daemon::architect_restart`); ordinary
-//! resume still refuses a protected kind. This half decides which record is
-//! lost, tells a person's stop from a loss, and remembers the one attempt per
-//! lost server across a daemon restart.
+//! itself is `tm fleet relaunch`
+//! (`daemon::auto_resume_loop::architect_restart`); ordinary resume
+//! still refuses a protected kind. This half decides which record is lost, tells
+//! a person's stop from a loss, and remembers the one attempt per lost server
+//! across a daemon restart.
 //! What: [`SessionManager::note_architect_stops`],
 //! [`SessionManager::lost_architect`], the attempt file
 //! ([`SessionManager::restart_attempt`], begun by

@@ -26,10 +26,13 @@ use crate::core::auto_resume::{self, AutoResumeGate};
 use crate::core::paths::FrameworkPaths;
 use crate::daemon::DaemonState;
 use crate::daemon::action_events::ActionPublisher;
-use crate::daemon::architect_restart::ArchitectRestart;
 use crate::session_manager::{SessionManager, SessionRecord};
 use crate::supervisor::watchdog::DetachedSweep;
 use crate::supervisor::{SupervisorConfig, TickReport, resume_sweep};
+
+// #14511: the loop relaunches an Architect whose server was lost.
+mod architect_restart;
+use architect_restart::ArchitectRestart;
 
 /// What one loop iteration did.
 ///
