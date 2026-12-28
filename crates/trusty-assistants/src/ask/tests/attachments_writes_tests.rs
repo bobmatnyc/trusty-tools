@@ -121,7 +121,8 @@ async fn a_turn_with_a_file_changes_no_memory() {
         assert_eq!(TurnLog::for_home(&home).read().expect("log").len(), 2);
 
         ask(&tmp, &home, daemon.socket(), &calls[..2], None).await;
-        assert_eq!(rows(&drawers).len(), 2, "a turn without files still writes");
+        // #13600: the slot is dropped, so "Eve" stands beside "Ann".
+        assert_eq!(rows(&drawers).len(), 3, "a turn without files still writes");
     }
 }
 
@@ -629,7 +630,7 @@ async fn a_sixth_memory_is_refused() {
 }
 
 /// #14344: the memory service gets the fixed tag for a save from a message
-/// with files, and only the model's own tags for one without.
+/// with files, and #13600: never a tag of the model.
 #[tokio::test]
 async fn a_memory_from_a_file_carries_the_fixed_tag() {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -656,7 +657,7 @@ async fn a_memory_from_a_file_carries_the_fixed_tag() {
     for (args, file, tags) in [
         (plain.clone(), file, json!(["from-attachment"])),
         (plain, None, Value::Null),
-        (tagged, None, json!(["tea"])),
+        (tagged, None, Value::Null),
     ] {
         let calls = [("memory_remember", args)];
         let answer = ask_with(&tmp, &home, daemon.socket(), words, &calls, file).await;

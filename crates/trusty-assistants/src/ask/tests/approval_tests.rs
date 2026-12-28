@@ -1155,6 +1155,7 @@ fn store_unfiltered_proposal(ctx: &ApprovalCtx, turns: &[&str]) -> String {
             display: "to: bob@example.com".into(),
             owner_turns,
             anchor_sha256,
+            payload: None,
         })
         .expect("store the proposal");
     id

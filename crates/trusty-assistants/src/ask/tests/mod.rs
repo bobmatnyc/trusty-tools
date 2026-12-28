@@ -58,6 +58,8 @@ mod mail_tests;
 mod memory_read_tests;
 // #12453 M47: own-palace memory writes on an owner-channel ask.
 mod memory_write_tests;
+// #13600: a memory change waits for the owner's yes, and the engine runs it.
+mod memory_change_tests;
 // #13152: a forget matching several drawers asks first.
 mod memory_forget_tests;
 // #14051: the write-only prompts room is never listed on the ask's reads.

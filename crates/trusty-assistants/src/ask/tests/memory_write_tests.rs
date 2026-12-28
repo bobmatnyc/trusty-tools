@@ -22,6 +22,8 @@ use super::{Scripted, empty_servers, text, tool_call, tool_names, unbound};
 use crate::ask::about_me::AboutTurn;
 use crate::ask::memory_read::{MEMORY_UNAVAILABLE, READ_FAILED, own_palace_in, own_palace_of};
 use crate::ask::memory_write::{MEMORY_WRITE_TOOLS, TEST_SOCKET, write_palace_in};
+use crate::ask::owner_turns::test_support::engine_turn;
+use crate::ask::owner_turns::{in_turn, plain_thread_id};
 use crate::ask::tool_fence::fenced_body;
 use crate::ask::tools::build_registry_bound;
 use crate::ask::{AskEngine, AskOrigin, Origin, ThreadRef};
@@ -98,6 +100,25 @@ async fn ask(
     (offered, results)
 }
 
+/// The owner's typed "yes" to `home` at its terminal; the reply. #13600: no
+/// model runs for it, which this asserts.
+pub(super) async fn say_yes(
+    tmp: &tempfile::TempDir,
+    home: &AssistantHome,
+    socket: &Path,
+) -> String {
+    let llm = Arc::new(Scripted::new(Vec::new()));
+    let engine = AskEngine::new(home.clone(), llm.clone())
+        .with_mcp_config(empty_servers(tmp))
+        .with_origin(Some(AskOrigin::Cli));
+    let answer = TEST_SOCKET
+        .scope(socket.to_path_buf(), engine.ask("yes"))
+        .await
+        .expect("the yes is answered");
+    assert!(llm.requests().is_empty(), "a model ran: {answer}");
+    answer
+}
+
 /// `(palace, text)` of every drawer the daemon holds.
 pub(super) fn rows(drawers: &Drawers) -> Vec<(String, String)> {
     drawers
@@ -122,9 +143,9 @@ fn holds_any_write(offered: &[String]) -> bool {
         .any(|tool| offered.iter().any(|n| n == tool))
 }
 
-/// Why: ruling 4(a) — an owner-channel turn saves a fact into a `fact_key`
-/// slot, corrects it, and the list through the ask registry returns only the
-/// new value. Every drawer lands in the palace `own_palace_of` resolves,
+/// Why: ruling 4(a) — an owner-channel turn saves a fact, corrects it, and
+/// after the owner's yes (#13600) the list through the ask registry returns
+/// only the new value. Every drawer lands in the palace `own_palace_of` resolves,
 /// though the model names none, and the schema offers no palace argument.
 #[tokio::test]
 async fn an_owner_channel_turn_remembers_corrects_and_lists_the_new_value() {
@@ -134,25 +155,16 @@ async fn an_owner_channel_turn_remembers_corrects_and_lists_the_new_value() {
     let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
     let daemon = slot_daemon(drawers.clone()).await;
 
-    let (offered, results) = ask(
-        &tmp,
-        &a,
-        Some(AskOrigin::Cli),
-        false,
-        daemon.socket(),
-        &[
-            (
-                "memory_remember",
-                json!({"text": "Daughter is Ann", "fact_key": SLOT}),
-            ),
-            (
-                "memory_remember",
-                json!({"text": "Daughter is Anna", "fact_key": SLOT}),
-            ),
-            ("memory_list", json!({})),
-        ],
-    )
-    .await;
+    let cli = Some(AskOrigin::Cli);
+    let first = [("memory_remember", json!({"text": "Daughter is Ann"}))];
+    let (offered, mut results) = ask(&tmp, &a, cli, false, daemon.socket(), &first).await;
+    let old = drawers.lock().expect("lock")[0].1.clone();
+    let second = json!({"text": "Daughter is Anna", "replaces": [old]});
+    let second = [("memory_remember", second)];
+    results.extend(ask(&tmp, &a, cli, false, daemon.socket(), &second).await.1);
+    say_yes(&tmp, &a, daemon.socket()).await;
+    let list = [("memory_list", json!({}))];
+    results.extend(ask(&tmp, &a, cli, false, daemon.socket(), &list).await.1);
 
     assert!(holds_writes(&offered), "{offered:?}");
     assert_eq!(
@@ -267,13 +279,12 @@ async fn a_failed_or_refused_memory_write_leads_plainly_and_logs_the_details() {
     let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
     let daemon = slot_daemon(drawers.clone()).await;
     let cli = Some(AskOrigin::Cli);
-    let expiry = json!({"text": "x", "expires_at": "2027-01-01T00:00:00Z"});
-
-    let calls = [("memory_remember", expiry)];
+    // #13600: an expiry is dropped, not refused, so another bad call stands here.
+    let calls = [("memory_remember", json!({"text": "x", "replaces": []}))];
     let ((_, refused), flags, log) =
         with_error_log(ask(&tmp, &a, cli, false, daemon.socket(), &calls)).await;
     assert_eq!(refused.len(), 1, "{refused:?}");
-    let detail = "expires_at needs a fact_key";
+    let detail = "replaces must list";
     assert_plain_error(&refused[0], flags[0], &[own.as_str()], detail);
     assert_logged(&log, detail);
 
@@ -312,10 +323,7 @@ async fn a_save_refused_before_any_write_says_nothing_was_saved() {
     let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
     let daemon = slot_daemon(drawers.clone()).await;
     let calls = [
-        (
-            "memory_remember",
-            json!({"text": "x", "expires_at": "2027-01-01T00:00:00Z"}),
-        ),
+        ("memory_remember", json!({"text": "x", "replaces": [" "]})),
         ("memory_remember", json!({"text": "x", "replaces": []})),
     ];
 
@@ -330,10 +338,7 @@ async fn a_save_refused_before_any_write_says_nothing_was_saved() {
     .await;
 
     assert_eq!(refused.len(), 2, "{refused:?}");
-    for (n, detail) in ["expires_at needs a fact_key", "replaces must list"]
-        .iter()
-        .enumerate()
-    {
+    for (n, detail) in ["replaces must list"; 2].iter().enumerate() {
         let lead = assert_plain_error(&refused[n], flags[n], &[], detail);
         assert!(lead.contains("nothing was saved"), "{lead}");
         assert!(!lead.contains("can't confirm"), "{lead}");
@@ -342,33 +347,36 @@ async fn a_save_refused_before_any_write_says_nothing_was_saved() {
 }
 
 /// Why: #13439 delta review — a save refused before the daemon call whose
-/// message lacks the `refused: … nothing was saved` wording, such as a
-/// malformed `fact_key`, led "can't confirm that was saved". It now says
+/// message lacks the `refused: … nothing was saved` wording, such as one that
+/// names another namespace, led "can't confirm that was saved". It now says
 /// nothing was saved, and is still an error; its reason is logged only.
 #[tokio::test]
-async fn a_save_with_a_malformed_fact_key_says_nothing_was_saved() {
+async fn a_save_refused_in_other_words_says_nothing_was_saved() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let a = home(&tmp, "home-a");
     let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
     let daemon = slot_daemon(drawers.clone()).await;
-    let calls = [(
-        "memory_remember",
-        json!({"text": "x", "fact_key": "no slot"}),
-    )];
-
-    let ((_, refused), flags, log) = with_error_log(ask(
-        &tmp,
+    // Dispatched as the engine does, past the schema check, which knows no
+    // `namespace`.
+    let registry = build_registry_bound(
         &a,
-        Some(AskOrigin::Cli),
-        false,
-        daemon.socket(),
-        &calls,
-    ))
-    .await;
+        &McpToolSet::default(),
+        unbound(),
+        super::owner_turn(),
+        "ta-ask:test",
+    )
+    .registry;
+    let thread = plain_thread_id(a.id(), None);
+    let turn = engine_turn(&thread, Some("remember this")).with_origin(Some(AskOrigin::Cli));
+    let args = json!({"text": "x", "namespace": "another"});
+    let call = in_turn(turn, registry.dispatch("memory_remember", args));
 
-    assert_eq!(refused.len(), 1, "{refused:?}");
-    let lead = assert_plain_error(&refused[0], flags[0], &[], "fact_key `no slot` must be");
-    assert_logged(&log, "fact_key `no slot` must be");
+    let (refused, _, log) =
+        with_error_log(TEST_SOCKET.scope(daemon.socket().to_path_buf(), call)).await;
+
+    let detail = "Memory scope denied";
+    let lead = assert_plain_error(refused.content(), refused.is_error(), &[], detail);
+    assert_logged(&log, detail);
     assert!(lead.contains("nothing was saved"), "{lead}");
     assert!(!lead.contains("can't confirm"), "{lead}");
     assert!(rows(&drawers).is_empty(), "{:?}", rows(&drawers));
@@ -451,8 +459,7 @@ async fn another_assistants_palace_is_refused() {
 /// Why: #13138 — an assistant forgets its own fact: after `memory_forget` by
 /// the drawer id it was stored as, neither the ask's `memory_list` nor a
 /// recall in its own palace returns it. The recall before the forget is the
-/// control that it was there. #13152: the forget is deleted when its turn
-/// ends, so the list runs in the next turn.
+/// control that it was there. #13600: the owner says yes in between.
 #[tokio::test]
 async fn an_assistant_forgets_its_own_fact_and_recall_no_longer_returns_it() {
     use crate::tools::assistant_memory::execute_in_palace;
@@ -493,6 +500,7 @@ async fn an_assistant_forgets_its_own_fact_and_recall_no_longer_returns_it() {
     )
     .await;
     assert!(results[0].contains("pending"), "{results:?}");
+    say_yes(&tmp, &a, daemon.socket()).await;
     let (_, listed) = ask(
         &tmp,
         &a,
@@ -510,8 +518,8 @@ async fn an_assistant_forgets_its_own_fact_and_recall_no_longer_returns_it() {
 
 /// Why: #13138 item 5 — a correction of a fact stored without a slot added a
 /// second drawer beside the old one. A write that names the old drawer in
-/// `replaces` leaves one fact, the new value, once the turn ends, and its
-/// result says so.
+/// `replaces` leaves one fact, the new value, once the owner says yes
+/// (#13600), and its result says so.
 #[tokio::test]
 async fn a_correction_naming_the_old_drawer_leaves_one_fact() {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -537,18 +545,20 @@ async fn a_correction_naming_the_old_drawer_leaves_one_fact() {
         &[("memory_remember", correction)],
     )
     .await;
+    assert_eq!(rows(&drawers).len(), 2, "the old fact stays until the yes");
+    say_yes(&tmp, &a, daemon.socket()).await;
 
     assert_eq!(
         rows(&drawers),
         vec![(own, "Test marker is CEDAR-OTTER-1209-B".into())]
     );
-    // #13152: on the ask path the turn's end removes the one drawer named.
+    // #13600: on the ask path only the owner's yes removes the drawer named.
     // #13439: said plainly; the id stays in its own field.
     // #13322: the model reads the result inside the untrusted-text fence.
     let result: Value = serde_json::from_str(fenced_body(&results[0])).expect("a JSON result");
     let outcome = result["outcome"].as_str().expect("an outcome");
     assert!(
-        outcome.contains("The earlier version is removed after your reply"),
+        outcome.contains("The earlier version is kept until the owner says yes"),
         "{outcome}"
     );
     assert!(!outcome.contains(old_id.as_str()), "{outcome}");
@@ -561,36 +571,27 @@ async fn a_correction_naming_the_old_drawer_leaves_one_fact() {
 /// `expires_at` without a `fact_key` is refused and saves nothing.
 #[tokio::test]
 async fn a_write_result_states_what_was_replaced_and_whether_it_expires() {
+    use crate::tools::assistant_memory::execute_in_palace;
     let tmp = tempfile::tempdir().expect("tempdir");
     let a = home(&tmp, "home-a");
     let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
     let daemon = slot_daemon(drawers.clone()).await;
-    let ((_, results), _, log) = with_error_log(ask(
-        &tmp,
-        &a,
-        Some(AskOrigin::Cli),
-        false,
-        daemon.socket(),
-        &[
-            (
-                "memory_remember",
-                json!({"text": "Marker expires tonight", "expires_at": "2026-12-10T05:00:00Z"}),
-            ),
-            ("memory_remember", json!({"text": "Marker is OAK"})),
-            (
-                "memory_remember",
-                json!({"text": "Marker is PINE", "fact_key": "test:marker/value",
-                       "expires_at": "2026-12-10T05:00:00Z"}),
-            ),
-        ],
-    ))
-    .await;
+    let own = own_palace_of(&a).expect("own palace");
+    // #13600: an ask drops both labels, so the shared write path is called here.
+    let mut results: Vec<String> = Vec::new();
+    for args in [
+        json!({"text": "Marker expires tonight", "expires_at": "2026-12-10T05:00:00Z"}),
+        json!({"text": "Marker is OAK"}),
+        json!({"text": "Marker is PINE", "fact_key": "test:marker/value",
+               "expires_at": "2026-12-10T05:00:00Z"}),
+    ] {
+        let write = execute_in_palace(daemon.socket(), "home-a", &own, "memory_remember", args);
+        results.push(write.await.content().to_string());
+    }
     assert_eq!(results.len(), 3, "{results:?}");
     // Refused, never stored without its expiry.
     assert!(results[0].contains("nothing was saved"), "{results:?}");
-    // #13439: the raw reason is logged, not shown to the model.
-    assert!(!results[0].contains("no expiry was set"), "{results:?}");
-    assert_logged(&log, "no expiry was set");
+    assert!(results[0].contains("no expiry was set"), "{results:?}");
     // A plain write adds and does not expire.
     assert!(results[1].contains("Saved as a new fact"), "{results:?}");
     assert!(

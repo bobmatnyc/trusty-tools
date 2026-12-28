@@ -34,7 +34,7 @@ use super::AskEngine;
 use super::about_me::is_write_class;
 use super::architect_messages::MESSAGE_ARCHITECT_TOOL_NAME;
 use super::attachments_input::Attached;
-use super::memory_write::{MEMORY_FORGET_TOOL_NAME, MEMORY_REMEMBER_TOOL_NAME};
+use super::memory_write::{MEMORY_FORGET_TOOL_NAME, MEMORY_REMEMBER_TOOL_NAME, with_code_tag};
 use super::owner_turns::owner_question;
 use super::save_markdown::{SAVE_MARKDOWN_TOOL_NAME, gated};
 use super::tools::approved_write::google::class_key;
@@ -290,7 +290,8 @@ impl ToolExecutor for WithheldTool {
             map.insert("tags".into(), json!([FROM_ATTACHMENT]));
         }
         let result = if runs {
-            self.inner.dispatch(&self.name, args).await
+            // #13600: the save drops the tags of its arguments and takes this one.
+            with_code_tag(FROM_ATTACHMENT, self.inner.dispatch(&self.name, args)).await
         } else {
             tracing::info!(tool = %self.name, "ask: a write was withheld on a turn with files");
             ToolResult::err(match adding {
