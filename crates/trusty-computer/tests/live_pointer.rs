@@ -38,8 +38,8 @@ fn on_top(pid: u32, wid: u64, frame: Frame, points: &[(f64, f64)]) -> Result<Val
         .on_screen()
         .map_err(|e| (window_order::UNAVAILABLE, e))?;
     let displays = SystemHost.displays().unwrap_or_default();
-    let overlay = |g: &WindowRecord, w: &WindowRecord| {
-        window_order::is_display_overlay(&SystemWindowLister, &displays, g, w)
+    let extent = |g: &WindowRecord, w: &WindowRecord| {
+        window_order::extent(&SystemWindowLister, &displays, g, w)
     };
     window_order::on_top_with(
         &windows,
@@ -48,7 +48,7 @@ fn on_top(pid: u32, wid: u64, frame: Frame, points: &[(f64, f64)]) -> Result<Val
         frame,
         points,
         &|_: &WindowRecord| false,
-        &overlay,
+        &extent,
     )
 }
 

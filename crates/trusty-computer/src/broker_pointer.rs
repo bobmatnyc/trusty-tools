@@ -13,8 +13,8 @@
 //! [`window_order::NOTIFICATION`] (#11813), which the broker re-checks.
 //! A click reads no window order: it is posted to the pid, not to the screen.
 //! #13163: an element scroll passes [`Inner::scroll_clear`] over the whole frame.
-//! #13511: both gates skip the display-sized Notification Center overlay
-//! ([`window_order::is_display_overlay`]) on the display list read here;
+//! #13511: both gates skip the display-sized Notification Center overlay and
+//! take the Dock's window as its edge bands ([`window_order::extent`]);
 //! [`Inner::menu_refusal_order`] records the window order of a menu the
 //! driver could not front.
 //! Test: `click_at_outside_the_current_frame_is_refused`,
@@ -80,9 +80,8 @@ impl<L: Launcher> Inner<L> {
             // #11813: name a banner cover; it refuses all the same.
             let lister = &*self.windows;
             let banner = |w: &WindowRecord| window_order::is_notification(lister, w);
-            let overlay = |g: &WindowRecord, w: &WindowRecord| {
-                window_order::is_display_overlay(lister, &displays, g, w)
-            };
+            let extent =
+                |g: &WindowRecord, w: &WindowRecord| window_order::extent(lister, &displays, g, w);
             let order = window_order::on_top_with(
                 &windows,
                 scope.pid,
@@ -90,7 +89,7 @@ impl<L: Launcher> Inner<L> {
                 frame,
                 &points,
                 &banner,
-                &overlay,
+                &extent,
             )?;
             audit["on_top"] = order;
         }
@@ -113,10 +112,9 @@ impl<L: Launcher> Inner<L> {
             .map_err(|e| (window_order::UNAVAILABLE, e))?;
         let lister = &*self.windows;
         let banner = |w: &WindowRecord| window_order::is_notification(lister, w);
-        let overlay = |g: &WindowRecord, w: &WindowRecord| {
-            window_order::is_display_overlay(lister, &displays, g, w)
-        };
-        window_order::window_clear(&windows, scope.pid, scope.window_id, &banner, &overlay)
+        let extent =
+            |g: &WindowRecord, w: &WindowRecord| window_order::extent(lister, &displays, g, w);
+        window_order::window_clear(&windows, scope.pid, scope.window_id, &banner, &extent)
     }
 
     /// The window order to audit with a driver menu refusal (#13511).

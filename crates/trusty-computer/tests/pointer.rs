@@ -598,8 +598,11 @@ fn full_display_notification_overlay_admits_the_drag() {
 /// #13511 (b): the same geometry and layer owned by another process (here
 /// one whose executable is named NotificationCenter) is an ordinary cover.
 #[test]
-fn overlay_geometry_of_another_process_still_refuses_the_drag() {
-    refused_at_once(widget_overlay(4444, 21), REFUSAL);
+fn overlay_geometry_of_another_process_still_refuses_at_any_layer() {
+    // 20 is the Dock's layer: only the Dock's own window may shrink to its edges.
+    for layer in [0, 3, 20, 21, 25, 1000] {
+        refused_at_once(widget_overlay(4444, layer), REFUSAL);
+    }
 }
 
 /// #13511 (c): a Notification Center window smaller than the display (a

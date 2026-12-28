@@ -10,9 +10,9 @@ use std::collections::HashMap;
 use trusty_computer::host::Display;
 use trusty_computer::pointer::Frame;
 use trusty_computer::window_order::{
-    DOCK_BAND, DOCK_LAYER, NOTIFICATION, NOTIFICATION_CENTER, ORDER_REPORT_MAX, REFUSAL,
-    SystemWindowLister, UNAVAILABLE, WindowLister, WindowRecord, is_display_overlay,
-    is_notification, on_top, on_top_with, order_report, window_clear,
+    DOCK, DOCK_BAND, DOCK_LAYER, Extent, NOTIFICATION, NOTIFICATION_CENTER, ORDER_REPORT_MAX,
+    REFUSAL, SystemWindowLister, UNAVAILABLE, WindowLister, WindowRecord, extent,
+    is_display_overlay, is_notification, on_top, on_top_with, order_report, window_clear,
 };
 
 const PID: u32 = 100;
@@ -108,7 +108,12 @@ fn capture_and_bounds_must_share_one_scale() {
 }
 
 #[test]
-fn dock_layer_window_covers_only_its_edge_bands() {
+fn dock_window_covers_only_its_edge_bands() {
+    let code = |list: &[WindowRecord], frame: Frame, path: &[(f64, f64)]| {
+        on_top_with(list, PID, WID, frame, path, &is_nc, &dock_at_its_layer)
+            .err()
+            .map(|(c, _)| c)
+    };
     let display = (0.0, 0.0, 3440.0, 1440.0);
     let dock = win(27, 55, DOCK_LAYER, display);
     // The granted window spans the display's lower edge band.
@@ -120,7 +125,7 @@ fn dock_layer_window_covers_only_its_edge_bands() {
     let top = 1440.0 - DOCK_BAND - 1000.0;
     // Inside the display, clear of every band: admitted.
     let clear = [(400.0, 20.0), (1200.0, 2.0 * top - 2.0)];
-    assert!(on_top(&[dock, low], PID, WID, frame, &clear).is_ok());
+    assert_eq!(code(&[dock, low], frame, &clear), None);
     // Into the bottom band, or the left band.
     let bottom = [(400.0, 20.0), (400.0, 2.0 * top + 2.0)];
     assert_eq!(code(&[dock, low], frame, &bottom), Some(REFUSAL));
@@ -181,18 +186,7 @@ fn notification_cover_refuses_with_its_own_code() {
     assert!(detail.contains("window 9 of pid 7"), "{detail}");
     // Off the path: the drag is admitted as before.
     let aside = win(37, NC, 21, (600.0, 0.0, 300.0, 80.0));
-    assert!(
-        on_top_with(
-            &[aside, granted()],
-            PID,
-            WID,
-            FRAME,
-            &PATH,
-            &is_nc,
-            &no_overlay
-        )
-        .is_ok()
-    );
+    assert!(on_top_with(&[aside, granted()], PID, WID, FRAME, &PATH, &is_nc, &whole).is_ok());
     // `on_top` names no notification: the #11756 refusal stands.
     assert_eq!(code_of(&[banner(NC, 21), granted()]), Some(REFUSAL));
 }
@@ -206,14 +200,23 @@ fn is_nc(w: &WindowRecord) -> bool {
     w.pid == NC
 }
 
-/// No window is the Notification Center overlay (#13511).
-fn no_overlay(_: &WindowRecord, _: &WindowRecord) -> bool {
-    false
+/// Every window covers its whole frame (#13511).
+fn whole(_: &WindowRecord, _: &WindowRecord) -> Extent {
+    Extent::Frame
+}
+
+/// A window at [`DOCK_LAYER`] is the Dock's; any other covers its frame.
+fn dock_at_its_layer(_: &WindowRecord, w: &WindowRecord) -> Extent {
+    if w.layer == DOCK_LAYER {
+        Extent::DockEdges
+    } else {
+        Extent::Frame
+    }
 }
 
 /// The refusal of a drag along [`PATH`] over `list`, [`is_nc`] naming notifications.
 fn refused(list: &[WindowRecord]) -> (&'static str, String) {
-    on_top_with(list, PID, WID, FRAME, &PATH, &is_nc, &no_overlay).expect_err("covered")
+    on_top_with(list, PID, WID, FRAME, &PATH, &is_nc, &whole).expect_err("covered")
 }
 
 /// #11813: only a raised window of the process running the system
@@ -270,7 +273,7 @@ fn system_lister_reads_the_executable_of_a_pid() {
 #[test]
 fn window_clear_refuses_any_overlap_of_the_granted_frame() {
     let clear = |list: &[WindowRecord]| {
-        window_clear(list, PID, WID, &is_nc, &no_overlay)
+        window_clear(list, PID, WID, &is_nc, &dock_at_its_layer)
             .err()
             .map(|(c, _)| c)
     };
@@ -375,11 +378,39 @@ fn display_overlay_needs_the_system_owner_a_raised_layer_and_the_display() {
     }
 }
 
-/// #13511: both gates skip a window `overlay` accepts and nothing else; with
+/// #13511: only a window at the Dock's layer whose owner runs the system Dock
+/// executable is reduced to its edge bands; a lookalike, a failed lookup and
+/// the Dock's window at another layer cover their whole frame.
+#[test]
+fn dock_edges_need_the_system_dock_owner() {
+    let lister = Executables(HashMap::from([
+        (56, DOCK),
+        (66, "/Applications/Dock.app/Contents/MacOS/Dock"),
+        (NC, NOTIFICATION_CENTER),
+    ]));
+    let main = [display(0.0, 0.0, 3440.0, 1440.0)];
+    for (label, w, want) in [
+        ("Dock", overlay(56, DOCK_LAYER), Extent::DockEdges),
+        ("lookalike", overlay(66, DOCK_LAYER), Extent::Frame),
+        ("lookup fails", overlay(68, DOCK_LAYER), Extent::Frame),
+        ("Dock, other layer", overlay(56, 21), Extent::Frame),
+        ("widget overlay", overlay(NC, 21), Extent::Nothing),
+    ] {
+        assert_eq!(extent(&lister, &main, &granted(), &w), want, "{label}");
+    }
+}
+
+/// #13511: both gates skip a window `extent` empties and nothing else; with
 /// no overlay the same list refuses as before.
 #[test]
 fn overlay_is_skipped_by_both_gates_and_nothing_else_is() {
-    let is_overlay = |_: &WindowRecord, w: &WindowRecord| w.window_id == 19;
+    let is_overlay = |_: &WindowRecord, w: &WindowRecord| {
+        if w.window_id == 19 {
+            Extent::Nothing
+        } else {
+            Extent::Frame
+        }
+    };
     let list = [overlay(NC, 21), granted()];
     assert!(on_top_with(&list, PID, WID, FRAME, &PATH, &is_nc, &is_overlay).is_ok());
     assert!(window_clear(&list, PID, WID, &is_nc, &is_overlay).is_ok());
