@@ -109,7 +109,7 @@ guesses.
 include `OutOfScope`, `TabNotFound`, `PermissionNeeded`, `DocumentChanged`,
 `NavigationPending`, `StaleElement`, `NotEditable`, `NotTypable`, `NotSelectable`,
 `NoSuchOption`, `Obscured`, `DebuggerBusy`, `NoHistory`, `NotDraggable`,
-`InvalidUrl`, `NotPainted`, `InvalidRequest`, `BrowserDisconnected` and `OutcomeUnknown`.
+`InvalidUrl`, `NotPainted`, `InvalidRequest`, `BrowserDisconnected`, `ReloadRefused` and `OutcomeUnknown`.
 `NotPainted` answers a `page_read` of a background tab that drew no frame
 within 2 s, so its page may still show a loading fallback. It names a
 `reason` (`timed_out`, `debugger_busy` or `capture_failed`) and a `next`
@@ -123,6 +123,16 @@ draws no frame, so both ask Chrome there a second time after 0.3 s without an
 answer; the tab stays in the background and the page is not changed.
 `InvalidUrl` names its `policy` (`https_or_loopback_http`: https on any host,
 http only on 127.0.0.1 or localhost) and a `next` step that allows the origin.
+`ReloadRefused` answers a `page_capture_network` with `reload` that did not
+reload. It names a `cause` and a `next` step: `form_result` (the page is the
+result of a submitted form and a reload would send it again; nothing was
+sent), `unsaved_input` (the page asked before it was left; the dialog was
+closed and the page kept) or `unconfirmed` (Chrome did not show what the reload
+would send, or the page sent a form of its own meanwhile; both were stopped).
+One limit: if the user cancels Chrome's debugging bar before the reload's
+request is checked, Chrome lets it go, and a form can be sent again. On a Chrome
+without the `Page.frameStartedNavigating` event every capture with `reload`
+answers `unconfirmed`, and a page reached by GET does reload before that answer.
 `DebuggerBusy` names its `holder` (`trusty-browser`, `extension-frame` for a
 page that carries another extension's frame, or `unknown`), Chrome's `cause`
 with any URL removed, and a `next` step. A leftover attachment of
@@ -199,7 +209,7 @@ The mode you use with a profile connected in the popup. No code is needed.
 | `page_click_at` | Clicks with a trusted mouse click at an image pixel of a `capture_id`. No hit-test: it can land inside a cross-origin iframe of the leased tab. Dismisses confirm and prompt dialogs. Falls back to a script click at the point as `page_click` does; a script click cannot reach into a cross-origin iframe. |
 | `page_type_at` | Clicks at an image pixel of a `capture_id`, then inserts up to 8192 characters into the focused element as trusted input. No hit-test, as `page_click_at`. |
 | `page_timing` | Reports how the leased page renders: navigation, paint, largest contentful paint, interaction and layout-shift timings. Read-only: it never clicks, types, navigates or reloads. Settings are data: `kinds`, `window_ms` (0 to 30000), `max_entries` (1 to 200), `focus_emulation` (default false; true lets a hidden tab draw for the window, then restores it) and `trace_id`. `drawn` false names `hidden_tab`, `debugger_busy` or `background_load`. `page` is origin plus path; elements are tag names. A layout shift within 500 ms of a resize or other input is left out, as in Chrome's own layout-shift score. See DOC-97 section 5. |
-| `page_capture_network` | Captures the leased tab's network requests and responses, child and cross-origin iframes included, to a private JSONL file and returns only a summary: `path`, `entries`, `bytes`, `truncated` and redaction counts, never a URL, header or body. Only JSON bodies are kept. Secrets are stripped in the extension and again in the broker: denied headers (`Authorization`, `Cookie`, `Set-Cookie`, `x-api-key`, secret-named headers), secret-named query values, JWTs and opaque tokens, JSON values under secret-like keys; these names include payment card number, security code and expiry names (`cc-number`, `cardNumber`, `cvc`, `cc-exp`, `card[number]`, and `number` or `exp_month` directly in a `card` object or in an object with a security code key such as `cvc` of its own); IDs, dates and numbers are kept. Settings: `window_ms` (0 to 60000), `until` (`idle`, `navigation`, `window`), `include_bodies` (needs `url_filter`; non-JSON bodies skipped, `max_body_bytes` up to 2 MiB, a larger body dropped whole), `out_path`, `trace_id`, `reload` (default false). The file is 0600 under `~/.trusty-tools/trusty-browser/captures/<trace_id>.jsonl` or at `out_path`, never overwritten; caps 20 MB and 2000 entries. See DOC-97 section 4.8.1 (#13580). |
+| `page_capture_network` | Captures the leased tab's network requests and responses, child and cross-origin iframes included, to a private JSONL file and returns only a summary: `path`, `entries`, `bytes`, `truncated` and redaction counts, never a URL, header or body. Only JSON bodies are kept. Secrets are stripped in the extension and again in the broker: denied headers (`Authorization`, `Cookie`, `Set-Cookie`, `x-api-key`, secret-named headers), secret-named query values, JWTs and opaque tokens, JSON values under secret-like keys; these names include payment card number, security code and expiry names (`cc-number`, `cardNumber`, `cvc`, `cc-exp`, `card[number]`, and `number` or `exp_month` directly in a `card` object or in an object with a security code key such as `cvc` of its own); IDs, dates and numbers are kept. Settings: `window_ms` (0 to 60000), `until` (`idle`, `navigation`, `window`), `include_bodies` (needs `url_filter`; non-JSON bodies skipped, `max_body_bytes` up to 2 MiB, a larger body dropped whole), `out_path`, `trace_id`, `reload` (default false; it loads the page past its service worker and loses unsaved input; `ReloadRefused` on a form result page, see Refusals above). The file is 0600 under `~/.trusty-tools/trusty-browser/captures/<trace_id>.jsonl` or at `out_path`, never overwritten; caps 20 MB and 2000 entries. See DOC-97 section 4.8.1 (#13580). |
 | `browser_release` | Releases a lease taken with `browser_select`. |
 
 The `page_capture_network` file's entry schema is in [docs/reference/trusty-browser-capture-schema.md](../../docs/reference/trusty-browser-capture-schema.md).
