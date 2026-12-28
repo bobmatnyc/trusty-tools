@@ -7,8 +7,8 @@
 //! the runner then keeps schema 5 and the plan marker.
 //! What: [`apply_plan`] stamps the durable graph-dirty mark, then per batch
 //! deletes each unchanged file's stale ids under that file's write lock, sweeps
-//! the batch's ids out of the vector store, and finally compacts and saves the
-//! snapshot and rebuilds the symbol graph.
+//! the batch's ids out of the vector store, and finally saves the snapshot and
+//! rebuilds the symbol graph. It never rebuilds the vector graph.
 //! Test: `m006_drops_the_stale_parent_and_keeps_the_windows`,
 //! `a_failed_redb_delete_keeps_schema_5_and_the_marker`,
 //! `a_failed_vector_drop_keeps_schema_5_and_the_marker`,
@@ -124,36 +124,34 @@ pub(super) async fn apply_plan(
             );
         }
     }
-    finish_stores(index, &indexer, &hnsw_path, report).await
+    finish_stores(&indexer, &hnsw_path, report).await
 }
 
 /// Persist the vector removals and rebuild the symbol graph (#12402).
 ///
-/// What: compacts the graph (best effort, as M005 does, #9450) and saves the
-/// snapshot on every pass that had a plan, not only one that dropped a
-/// vector this run: a retry after a failed save drops nothing new, yet the
-/// snapshot on disk still holds the vectors the failed run removed in
+/// What: saves the snapshot on every pass that had a plan, not only one that
+/// dropped a vector this run: a retry after a failed save drops nothing new,
+/// yet the snapshot on disk still holds the vectors the failed run removed in
 /// memory. A failed save is an `Err`, so the marker stays and the stamp
-/// stays 5. The symbol graph is then rebuilt from the corpus; a failed
-/// rebuild leaves the durable dirty mark, which the load heal and the
-/// rebuild ticker act on.
-/// Test: `a_failed_snapshot_save_is_saved_by_the_retry_before_schema_6`.
-async fn finish_stores(
-    index: &IndexHandle,
-    indexer: &CodeIndexer,
-    hnsw_path: &Path,
-    report: &M006Report,
-) -> Result<()> {
+/// stays 5. For a store in view mode the save writes nothing: each removal is
+/// already durable in the tombstone file (#10303). The vector graph is not
+/// rebuilt, unlike in M005: the removals count as churn, and the store
+/// compacts itself once that is due (#9450). The symbol graph is then rebuilt
+/// from the corpus; a failed rebuild leaves the durable dirty mark, which the
+/// load heal and the rebuild ticker act on.
+/// Test: `a_failed_snapshot_save_is_saved_by_the_retry_before_schema_6`,
+/// `m006_drops_vectors_without_a_whole_graph_rebuild`,
+/// `m006_on_a_view_mode_store_keeps_its_removals_across_a_reopen`.
+async fn finish_stores(indexer: &CodeIndexer, hnsw_path: &Path, report: &M006Report) -> Result<()> {
     // #12402: save whenever the pass had a plan; `vectors_dropped` counts
     // only this run, and a retry after a failed save drops nothing.
+    // #12402: no `compact_vector_store` here. It re-links the whole vector
+    // graph (238 s of a 649 s pass at 380k rows) and no removal depends on it.
     if report.rows_planned > 0 {
-        if let Err(e) = indexer.compact_vector_store().await {
-            tracing::warn!(index_id = %index.id, "M006: graph compaction failed ({e:#})");
-        }
         #[cfg(test)]
         if TEST_FAIL_M006_SAVE
             .lock()
-            .is_ok_and(|f| f.contains(&index.id.to_string()))
+            .is_ok_and(|f| f.contains(&indexer.index_id))
         {
             anyhow::bail!("injected M006 snapshot save failure (#12402 test seam)");
         }

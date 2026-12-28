@@ -12,7 +12,8 @@
 //! one symbol, re-chunks each with the current pipeline, and plans the stored
 //! ids no current chunking produces. The plan ([`plan::M006Plan`]) is written
 //! to `_meta` before any delete. Phase B ([`prune`]) deletes in the order
-//! redb, memory, BM25, vectors, graph rebuild. The marker is removed last.
+//! redb, memory, BM25, vectors, symbol graph rebuild. The vector graph is not
+//! rebuilt. The marker is removed last.
 //! Any failed store read or write and an unknown embedder window is an `Err`:
 //! the runner keeps `schema_version` at 5, the marker stays, and the next
 //! start resumes from the plan. A second run plans nothing.
