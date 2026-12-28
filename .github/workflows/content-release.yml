@@ -14,7 +14,11 @@
 #      (#8388), runs scripts/package_content_selftest.sh, then runs
 #      scripts/package_content.sh and uploads the tarball, its .sha256 sidecar
 #      and the release notes as a workflow artifact.
-#   2. `release` (contents: write) — skipped on a dry run. Re-verifies the
+#      It also runs the content tree and Architect leak gates (#14243).
+#   2. `evidence` (contents, actions: read) — skipped on a dry run. Requires a
+#      green full ci.yml run at this exact commit (#14243).
+#   3. `release` (contents: write) — skipped on a dry run and unless `evidence`
+#      succeeded. Re-verifies the
 #      sha256, re-checks that the tag is still unused, and creates the
 #      release with `gh release create` (--prerelease for an X.Y.Z-pre
 #      version), which also creates the tag at the packaged commit.
@@ -117,6 +121,11 @@ jobs:
       - name: Content manifest names this version (#8388)
         run: python3 scripts/check_content.py tree --expect-version "$VERSION"
 
+      # #14243: ci.yml skips this gate, and the tree gate above, on a push to
+      # main and on a dispatch there, yet its job reads green.
+      - name: Architect leak gate on the content tree (#14243)
+        run: python3 scripts/check_content.py leaks
+
       - name: Packager selftest (determinism, manifest, fail-open)
         run: bash scripts/package_content_selftest.sh
 
@@ -146,10 +155,32 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  # #14243: a real release needs a green, finished, full ci.yml run (the
+  # workspace shards included) at this exact commit. check-ci-parity.sh fails on
+  # an absent, red, pending or unreadable run and never waits. A dry run skips
+  # this job, and `release` below does not run on that skip.
+  evidence:
+    name: Green full CI for this commit (#14243)
+    if: ${{ !inputs.dry_run }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read # the ci.yml run and job lists
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Require a green full CI run for this exact commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.sha }}
+          REQUIRE_WHOLE_RUN: "true"
+        run: ./scripts/check-ci-parity.sh
+
   release:
     name: Create GitHub Release
-    needs: package
-    if: ${{ !inputs.dry_run && github.ref == 'refs/heads/main' }}
+    needs: [package, evidence]
+    if: ${{ !inputs.dry_run && github.ref == 'refs/heads/main' && needs.evidence.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

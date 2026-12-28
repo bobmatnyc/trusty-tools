@@ -20,13 +20,16 @@ the version you are about to cut and rolls the pending fragments into
 ```bash
 # 1. Dry run: package, run the selftest, upload a workflow artifact. No release.
 gh workflow run content-release.yml --ref main -f version=0.1.0
-# 2. Read the run summary (manifest + sha256), then cut for real.
+# 2. Get a green full CI run on the commit you will cut, and wait for it.
+gh workflow run ci.yml --ref main
+# 3. Read the dry-run summary (manifest + sha256), then cut for real. main must
+#    still be at the commit that run tested.
 gh workflow run content-release.yml --ref main -f version=0.1.0 -f dry_run=false
 ```
 
-A content release also publishes a version. It needs the content tests green at
-its exact commit; check that by hand until
-[#14243](https://github.com/bobmatnyc/trusty-tools/issues/14243) lands.
+A real cut needs a finished, green, full `ci.yml` run, workspace shards
+included, at its exact commit (#14243). The workflow checks this and does not
+wait. If `main` moved after the CI run, the new tip needs its own run.
 
 The workflow refuses to run when:
 
@@ -35,6 +38,8 @@ The workflow refuses to run when:
 - the tag already exists, because a published content release is immutable;
 - `content/manifest.toml` declares another version, or fails
   `python3 scripts/check_content.py tree` (#8388);
+- `python3 scripts/check_content.py leaks` fails (#14243);
+- a real cut has no such CI run, or its result cannot be read (#14243);
 - a real cut (`dry_run=false`) was dispatched against any ref but `main`;
 - the packager selftest fails.
 

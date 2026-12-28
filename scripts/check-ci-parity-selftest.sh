@@ -54,7 +54,7 @@ run_case() {
   CASES=$((CASES + 1))
   local out rc
   out="$(PATH="${WORK}/bin:${PATH}" FIX="${FIX}" SHA=abc GITHUB_REPOSITORY=o/r \
-    SELF_RUN_ID=900 "${GATE}" 2>&1)"
+    SELF_RUN_ID=900 REQUIRE_WHOLE_RUN="${WHOLE:-false}" "${GATE}" 2>&1)"
   rc=$?
   if [ "${rc}" -eq "$2" ] && printf '%s' "${out}" | grep -qF -- "$3"; then
     printf '  ok   %-52s -> exit %s\n' "$1" "${rc}"
@@ -202,6 +202,59 @@ run_case "run list unreadable" 1 "cannot count"
 new_case jobs-api-down
 runs "$(run 1 CI completed '"success"')"
 run_case "job list unreadable" 1 "cannot count"
+
+# #14243: what content-release.yml asks. The whole run must be done and green,
+# and every state that is not that stops.
+echo "check-ci-parity.sh, REQUIRE_WHOLE_RUN=true (#14243)"
+WHOLE=true
+
+new_case whole-green
+runs "$(run 1 CI completed '"success"')"
+jobs 1 "${ALL_GREEN}"
+run_case "whole run green" 0 "OK — 1 green"
+
+FIX="${WORK}/early"
+run_case "required jobs green, run still in progress" 1 "the run is in_progress, not completed"
+
+new_case whole-cancelled
+runs "$(run 1 CI completed '"cancelled"')"
+jobs 1 "${ALL_GREEN}"
+run_case "run cancelled after its required jobs" 1 "the run concluded cancelled"
+
+FIX="${WORK}/push-only"
+run_case "green push run without the shards" 1 "Rust tests (pre-publish gate)=skipped"
+FIX="${WORK}/other-red"
+run_case "another job red" 1 "Docs build=failure"
+FIX="${WORK}/none"
+run_case "no run for this commit" 1 "No CI workflow run exists for abc"
+FIX="${WORK}/runs-api-down"
+run_case "run list unreadable" 1 "cannot count"
+FIX="${WORK}/jobs-api-down"
+run_case "job list unreadable" 1 "cannot count"
+
+new_case bad-json
+echo '<html>' > "${FIX}/runs.json"
+run_case "run list is not JSON" 1 "cannot count"
+
+new_case no-list
+echo '{"message":"ok"}' > "${FIX}/runs.json"
+run_case "run list has no runs field" 1 "cannot count"
+
+# A PATH with every tool the gate uses except gh.
+new_case no-gh
+runs "$(run 1 CI completed '"success"')"
+jobs 1 "${ALL_GREEN}"
+mkdir -p "${WORK}/nogh"
+for tool in bash env jq paste grep sed; do ln -s "$(command -v "${tool}")" "${WORK}/nogh/${tool}"; done
+CASES=$((CASES + 1))
+out="$(PATH="${WORK}/nogh" SHA=abc GITHUB_REPOSITORY=o/r REQUIRE_WHOLE_RUN=true "${GATE}" 2>&1)"
+rc=$?
+if [ "${rc}" -eq 1 ] && printf '%s' "${out}" | grep -qF "cannot count"; then
+  printf '  ok   %-52s -> exit %s\n' "gh is missing" "${rc}"
+else
+  FAILURES=$((FAILURES + 1))
+  echo "  FAIL: gh is missing: expected exit 1 with 'cannot count', got exit ${rc}: ${out}"
+fi
 
 echo
 if [ "${FAILURES}" -gt 0 ]; then

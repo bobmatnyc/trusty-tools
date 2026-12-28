@@ -218,6 +218,13 @@ The SMALL/LARGE classification above is the current release gate.
    form.
    A squash merge makes a new commit, so a run on the release branch does not
    cover the merge commit.
+
+   When that run is green, dispatch the pre-publish gate on the same commit and
+   wait for green again. The tag needs this result (step 4c):
+
+   ```bash
+   gh workflow run pre-publish.yml --ref <branch> -f crate=<crate> -f sha="$sha"
+   ```
 4b. Run `scripts/preflight-publish.sh --check-only <crate-name>` — MANDATORY,
    must pass BEFORE tagging (issue #6508). This is the gate that decides
    whether tagging is allowed: tags here are immutable (see
@@ -239,11 +246,30 @@ The SMALL/LARGE classification above is the current release gate.
    step of phase 1, not after the first red `--check-only` run — evidence:
    identical `prepublish-gate` FAIL across all 7 crates on branch
    `chore/release-trusty-mpm-2026-09-13` at `3951537e2` (2026-09-13).
-4c. 🔴 **Check the green regression result at the release commit by hand before
-   you push a release tag** (#14240). The release scripts and workflows do not
-   yet enforce this in every case. Until they do, push no release tag without
-   that check. A reason in `PREFLIGHT_GATE_UNVERIFIED` is not a waiver; only the
-   owner waives regression evidence.
+4c. 🔴 **The order is: dispatch the evidence runs, wait for green, then tag**
+   (#14243). A tag push starts `pre-publish.yml` and `release.yml` together, and
+   `release.yml` does not wait, so the green pre-publish run must exist before
+   the tag. These stops hold, and none of them has a bypass:
+
+   | Where | Stops when |
+   |---|---|
+   | `release.yml`, job `release-evidence`: tag push, or dispatch with `dry_run` off | no green pre-publish run gated the exact commit being built; the tag is not on origin; or the tag points to another commit |
+   | `content-release.yml`, job `evidence`: `dry_run` off | the exact commit has no finished, green, full `ci.yml` run, shards included |
+   | `content-release.yml`, job `package` | `check_content.py tree` or `check_content.py leaks` fails for that commit |
+   | `scripts/preflight-publish.sh`, CHECK 8 | no green pre-publish run gated `HEAD` |
+
+   Absent, red, pending and unreadable evidence, and evidence for another
+   commit, all stop. Read the failed job, get the run green at that commit, then
+   rerun the job. To republish a tag by hand, dispatch `release.yml` with
+   `--ref <tag>`. A dry run needs no evidence and publishes nothing.
+
+   Only the owner may waive regression evidence, and no waiver method exists yet.
+   `PREFLIGHT_GATE_UNVERIFIED` is ignored.
+
+   🔴 **These stops check SMALL-strength evidence only:** the full `ci.yml` run
+   and the pre-publish gate. Nothing records the LARGE additions listed under
+   [Dev lane and release lane](#dev-lane-and-release-lane). For a LARGE release,
+   check those by hand at the release commit before you push the tag.
 5. Create the tag: `git tag <crate-name>-v<version>`.
 6. Push the tag: `git push origin <crate-name>-v<version>`.
 7. Run `scripts/check-publish-ready.sh <crate-name>` (or

@@ -51,13 +51,12 @@
 #                               either direction — with a green attributed run
 #                               present, they must not suppress the [PASS].
 #     9.  NOGATE only           the same rows alone must still [FAIL] "never
-#                               ran", NOT route to the override-able unverified
+#                               ran", NOT route to the unverified
 #                               arm — a run that died before resolving is an
 #                               answer ("it gated nothing"), not a missing one.
 #     10. UNREADABLE            resolve-sha SUCCEEDED but its target could not
 #                               be read. Neither red nor absent: unknown, so it
-#                               routes to the unverified arm and [FAIL]s with no
-#                               override set.
+#                               routes to the unverified arm and [FAIL]s.
 #     11. green beats unknown   an unreadable row alongside a green attributed
 #                               run must not downgrade the [PASS]. The green run
 #                               is a positive answer; the unknown one cannot
@@ -66,17 +65,13 @@
 #                               everything, so "no run gated HEAD" is a limit of
 #                               the search, not a finding. Unverified, [FAIL].
 #
-#   Override cases, all against case 10's unreadable fixture:
-#     13. reason given          [WARN], permits, and echoes the reason VERBATIM
-#                               — the reason is the entire disclosure.
-#     14. empty reason          set with nothing in it is REFUSED, not honoured.
-#     15. red is unforced       the override does NOT cover a gate that ran and
-#                               said no. Case 4 with the override set must still
-#                               [FAIL] — an override that can suppress a red
-#                               result is not an override, it is a bypass.
-#     16. absent is unforced    same for case 6. "Never ran" is an answer this
-#                               check obtained, so the could-not-read override
-#                               must not reach it.
+#   PREFLIGHT_GATE_UNVERIFIED passes nothing (#14243). Until then any text in it
+#   passed case 10's unreadable fixture, and cases 13-14 asserted that:
+#     13. reason given          still [FAIL], says the text is ignored and that
+#                               an owner waiver is not available yet.
+#     14. empty reason          still [FAIL].
+#     15. red                   case 4 with the variable set still [FAIL]s.
+#     16. absent                case 6 with the variable set still [FAIL]s.
 #
 # THE SECOND HALF drives gate_run_target — the ATTRIBUTION, where gate_decide is
 #   the DECISION — over captured Actions-API bodies, with gate_api replaced by a
@@ -138,13 +133,18 @@
 #                               Against the pre-fix script this stops at the cap.
 #     31. head_sha list fails   an unreadable listing is [FAIL], never a pass.
 #     32. red via head_sha      a red run found by head_sha is still red.
+#     33. gh missing            (#14243) no `gh` on PATH stops, reason or not.
+#     34. cap hit, with reason  (#14243) 45 runs for other commits and none
+#                               listed for HEAD: stops, reason or not.
 #
 # Usage: bash scripts/preflight-check8-selftest.sh
 # Exit: 0 when every case matches; 1 on the first mismatch, printing both sides.
 #
 # The functions under test are EXTRACTED from scripts/preflight-publish.sh BY
 #   PATTERN (the same awk-extraction preflight-check5-selftest.sh uses), so this
-#   file tests the shipped code rather than a copy that can drift.
+#   file tests the shipped code rather than a copy that can drift. Since #14243
+#   the functions live in lib/prepublish_evidence.sh beside that script; it is
+#   read too, and a pre-#14243 script directory without it still works.
 #   PREFLIGHT_SELFTEST_SCRIPT points this at a different preflight-publish.sh.
 
 set -uo pipefail
@@ -157,6 +157,15 @@ if [ ! -r "$UNDER_TEST" ]; then
   echo "preflight-check8-selftest: cannot read ${UNDER_TEST}" >&2
   exit 1
 fi
+
+FIXTURE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/preflight-check8-fixtures.XXXXXX")"
+SOURCE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/preflight-check8-source.XXXXXX")"
+trap 'rm -rf "$FIXTURE_DIR" "$SOURCE_DIR"' EXIT
+# #14243: script plus library in one file, so every extraction below reads both.
+EVIDENCE_LIB="$(dirname "$UNDER_TEST")/lib/prepublish_evidence.sh"
+cat "$UNDER_TEST" > "${SOURCE_DIR}/under-test.sh"
+[ ! -r "$EVIDENCE_LIB" ] || cat "$EVIDENCE_LIB" >> "${SOURCE_DIR}/under-test.sh"
+UNDER_TEST="${SOURCE_DIR}/under-test.sh"
 
 FAILURES=0
 CASES=0
@@ -205,8 +214,8 @@ LATER_SHA="eeca2a959424e9f0cc45ebf6ca16f16167674ed0"
 # run_decide <table> [capped] — drive gate_decide in a clean subshell with the
 # shipped functions extracted into it. Prints "<exit>|<stderr collapsed>".
 #
-# GATE_NOT_VERIFIED and PKG_NAME are the globals the extracted functions read
-# and write; they are declared here exactly as the shipped script declares them.
+# PKG_NAME and GATE_NOT_VERIFIED are globals only the pre-#14243 functions use;
+# they stay declared so this file can still run against that script.
 # ---------------------------------------------------------------------------
 run_decide() {
   local table="$1" capped="${2:-0}"
@@ -219,9 +228,7 @@ run_decide() {
     # shellcheck disable=SC2034
     eval "$(awk '/^gate_unverified\(\) \{/,/^\}/' "$UNDER_TEST")"
     eval "$(awk '/^gate_decide\(\) \{/,/^\}/' "$UNDER_TEST")"
-    # Here-string, matching how check8_prepublish_gate feeds it in production —
-    # a pipe would run gate_decide in a subshell and lose the GATE_NOT_VERIFIED
-    # assignment the override arm depends on.
+    # Here-string, matching how prepublish_evidence feeds it in production.
     gate_decide "${DECIDE_HEAD:-$HEAD_SHA}" "$capped" 2>&1 >/dev/null <<< "$table"
     printf '\nEXIT=%s' "$?"
   )"
@@ -325,20 +332,22 @@ raw="$(run_decide "$(tbl "$OTHER_SHA" completed success https://gh/a)" 1)"
 assert_eq "12 capped scan: stops" "1" "$(status_of "$raw")"
 assert_contains "12 capped scan: names the cap" "cap" "$(text_of "$raw")"
 
-echo "gate_decide — the override:"
+echo "gate_decide — PREFLIGHT_GATE_UNVERIFIED passes nothing (#14243):"
 
-# --- 13. a reason permits, and is echoed verbatim ----------------------------
+# --- 13. a reason does not permit --------------------------------------------
 REASON="actions API is down for maintenance; gate dispatched and read by hand"
 raw="$(PREFLIGHT_GATE_UNVERIFIED="$REASON" run_decide "$(tbl UNREADABLE completed success https://gh/u)")"
-assert_eq "13 reason given: permits" "0" "$(status_of "$raw")"
-assert_contains "13 reason given: WARN not PASS" "[WARN]" "$(text_of "$raw")"
+assert_eq "13 reason given: stops" "1" "$(status_of "$raw")"
+assert_contains "13 reason given: FAIL" "[FAIL]" "$(text_of "$raw")"
+assert_absent "13 reason given: no WARN" "[WARN]" "$(text_of "$raw")"
 assert_absent "13 reason given: never PASS" "[PASS]" "$(text_of "$raw")"
-assert_contains "13 reason given: echoes verbatim" "$REASON" "$(text_of "$raw")"
+assert_contains "13 reason given: says it is ignored" "PREFLIGHT_GATE_UNVERIFIED is ignored" "$(text_of "$raw")"
+assert_contains "13 reason given: no waiver yet" "owner waiver is not available yet" "$(text_of "$raw")"
 
-# --- 14. an empty reason is refused -----------------------------------------
+# --- 14. an empty reason does not permit either ------------------------------
 raw="$(PREFLIGHT_GATE_UNVERIFIED="" run_decide "$(tbl UNREADABLE completed success https://gh/u)")"
 assert_eq "14 empty reason: stops" "1" "$(status_of "$raw")"
-assert_contains "14 empty reason: says why" "takes a reason" "$(text_of "$raw")"
+assert_contains "14 empty reason: says it is ignored" "PREFLIGHT_GATE_UNVERIFIED is ignored" "$(text_of "$raw")"
 
 # --- 15. the override cannot suppress a RED gate -----------------------------
 raw="$(PREFLIGHT_GATE_UNVERIFIED="$REASON" run_decide "$(tbl "$HEAD_SHA" completed failure https://gh/4)")"
@@ -359,9 +368,6 @@ RERUN_RUN=32355453111
 RERUN_SHA="e0dfd8d7b5db2383e62cbf949ed462b6dfc5ef19"
 RERUN_JOB_A2=96395891848   # the carried-over copy — success, `[]` annotations
 RERUN_JOB_A1=96383547325   # the job that actually ran, and reported the commit
-
-FIXTURE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/preflight-check8-fixtures.XXXXXX")"
-trap 'rm -rf "$FIXTURE_DIR"' EXIT
 
 # fixture_key <api-path> — the filename a path is stored under. Query strings
 # and slashes flatten; nothing else in these paths varies.
@@ -576,20 +582,30 @@ attributed() {
 
 LIST_PATH="actions/workflows/pre-publish.yml/runs"
 
+# extract_fn <name> — one function's source. The nested-quote awk form this
+# replaces extracts nothing under bash 3.2 (macOS).
+extract_fn() {
+  awk -v head="$1() {" 'index($0, head) == 1 { on = 1 } on { print } on && /^}/ { exit }' "$UNDER_TEST"
+}
+
 # run_check8 — the whole check, every gate_* function and constant extracted
 # from the script under test; gh and git are the only stand-ins.
 run_check8() {
   local out rc
   out="$(
     set +e
-    # shellcheck disable=SC2034  # read by the eval'd functions
+    # shellcheck disable=SC2034  # read by the functions below
     PKG_NAME="trusty-selftest"
     eval "$(grep -E '^GATE_[A-Z_]+=' "$UNDER_TEST")"
     for f in gate_unverified gate_decide gate_api gate_pick_job gate_annotation_sha \
-      gate_attempt_target gate_run_target gate_list_runs check8_prepublish_gate; do
-      eval "$(awk "/^${f}\\(\\) \\{/,/^\\}/" "$UNDER_TEST")"
+      gate_attempt_target gate_run_target gate_list_runs prepublish_evidence check8_prepublish_gate; do
+      eval "$(extract_fn "$f")"
     done
     gh() { gh_stub "$@"; }
+    if [ -n "${NO_GH:-}" ]; then
+      unset -f gh
+      command() { [ "${2:-}" != gh ] || return 1; builtin command "$@"; }
+    fi
     git() { if [ "$1" = "rev-parse" ]; then printf '%s\n' "$HEAD_SHA"; else return 1; fi; }
     check8_prepublish_gate 2>&1 >/dev/null
     printf '\nEXIT=%s' "$?"
@@ -625,6 +641,20 @@ fx "${LIST_PATH}?per_page=100&page=1" "$(runs_body)"
 raw="$(run_check8)"
 assert_eq "32 red HEAD run via head_sha: stops" "1" "$(status_of "$raw")"
 assert_contains "32 red HEAD run via head_sha: red label" "HAS run against" "$(text_of "$raw")"
+
+# --- 33. no gh at all is unreadable, and a reason does not pass it (#14243) --
+raw="$(NO_GH=1 run_check8)"
+assert_eq "33 gh missing: stops" "1" "$(status_of "$raw")"
+assert_contains "33 gh missing: names gh" "'gh' CLI is not installed" "$(text_of "$raw")"
+raw="$(NO_GH=1 PREFLIGHT_GATE_UNVERIFIED="$REASON" run_check8)"
+assert_eq "33 gh missing + reason: stops" "1" "$(status_of "$raw")"
+
+# --- 34. the scan cap is a limit of the search, reason or not (#14243) -------
+fx "${LIST_PATH}?head_sha=${HEAD_SHA}&per_page=100&page=1" "$(runs_body)"
+fx "${LIST_PATH}?per_page=100&page=1" "$(runs_body "${window[@]}")"
+raw="$(PREFLIGHT_GATE_UNVERIFIED="$REASON" run_check8)"
+assert_eq "34 cap hit + reason: stops" "1" "$(status_of "$raw")"
+assert_contains "34 cap hit + reason: names the cap" "40-run cap" "$(text_of "$raw")"
 
 echo
 if [ "$FAILURES" -eq 0 ]; then

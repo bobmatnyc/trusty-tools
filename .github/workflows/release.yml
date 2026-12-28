@@ -10,6 +10,8 @@
 #
 # WHAT:
 #   1. `setup`     — parse tag / dispatch inputs → validate crate → emit build matrix.
+#      `release-evidence` then stops a real release whose exact commit has no
+#      green pre-publish run (#14243). Order: release-workflow.md, step 4a on.
 #   2. `build`     — matrix fan-out: compile, strip, tar+sha256 each asset.
 #   3. `release`   — create/update GitHub Release, upload all assets. A
 #      pre-release (version contains '-') goes through
@@ -1181,6 +1183,36 @@ jobs:
           echo "Resolved: crate=${CRATE} pkg_name=${PKG_NAME} publishable=${PUBLISHABLE}"
 
   # ─────────────────────────────────────────────────────────────────────────────
+  # JOB 1c: release-evidence (#14243)
+  #
+  # Stops a tag push, or a dispatch with dry_run off, whose exact commit has no
+  # green pre-publish run. The logic is in scripts/check-release-evidence.sh. It
+  # reports success on a dry run, so no job below may run on its skip. It has no
+  # `if:` and no continue-on-error; scripts/check-release-evidence-selftest.sh
+  # holds that, and that every building or publishing job needs it.
+  # ─────────────────────────────────────────────────────────────────────────────
+  release-evidence:
+    name: Green pre-publish evidence for this commit (#14243)
+    needs: setup
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read # the pre-publish run and job lists
+      checks: read # the annotation that names the commit a run gated
+    steps:
+      # No `ref:`, as in the build job, so HEAD here is the commit that is built.
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Require green pre-publish evidence for the built commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.setup.outputs.tag }}
+          DRY_RUN: ${{ needs.setup.outputs.dry_run }}
+        run: ./scripts/check-release-evidence.sh
+
+  # ─────────────────────────────────────────────────────────────────────────────
   # JOB 2: build
   #
   # Fan-out matrix job.  Each entry builds one crate × platform × variant.
@@ -1197,7 +1229,8 @@ jobs:
     # `preflight` added (issue #3366): its ancestry check must pass (default
     # `success()` on `needs`) before any binary is built, cascading the guard
     # through release/homebrew-bump via their own existing `needs: build`.
-    needs: [setup, preflight]
+    # #14243: `release-evidence` stops the build the same way.
+    needs: [setup, preflight, release-evidence]
     # Skip entirely for bundled crates — they have no standalone binary target.
     if: needs.setup.outputs.bundled != 'true'
     runs-on: ${{ matrix.runner }}
@@ -1904,7 +1937,7 @@ jobs:
   # ─────────────────────────────────────────────────────────────────────────────
   publish-dry-run:
     name: crates.io publish dry-run, dependency-ordered (issue #3366)
-    needs: [setup, preflight]
+    needs: [setup, preflight, release-evidence] # #14243
     # Skip cleanly for crates that are not real crates.io packages
     # (`publish = false`, e.g. trusty-agents-common's INTERNAL sibling crates,
     # the Tauri GUIs) — there is nothing to dry-run.
@@ -1939,7 +1972,7 @@ jobs:
     # #5682: `release-completeness-audit` is a dependency so its verdict is
     # available here — but see the "ASSET-COMPLETENESS GATE" note below for why
     # it is deliberately NOT gated on in this `if:`.
-    needs: [setup, build, release-completeness-audit]
+    needs: [setup, release-evidence, build, release-completeness-audit]
     runs-on: ubuntu-24.04
     # TOLERATED-FAILURE BEHAVIOR (issue #3540):
     #
@@ -2005,8 +2038,12 @@ jobs:
     # Releases enabled, so an incomplete release can never be repaired in
     # place (see the immutable-release step below). Not publishing is the only
     # available remedy.
+    #
+    # #14243: `!cancelled()` drops the implicit success() over `needs`, so the
+    # evidence result is named here. A skip is not `success` either.
     if: >-
       !cancelled() &&
+      needs.release-evidence.result == 'success' &&
       needs.setup.outputs.bundled != 'true' &&
       needs.setup.outputs.dry_run != 'true' &&
       needs.build.result != 'skipped'
@@ -2302,7 +2339,7 @@ jobs:
   # ─────────────────────────────────────────────────────────────────────────────
   homebrew-bump:
     name: "Homebrew tap update"
-    needs: [setup, release]
+    needs: [setup, release-evidence, release] # #14243
     runs-on: ubuntu-24.04
     # Only run on real tag releases (not dry-runs) and only when the tap is enabled.
     # HOMEBREW_TAP_ENABLED must be set to 'true' as a repository/org variable AND
@@ -2318,6 +2355,7 @@ jobs:
       needs.setup.outputs.dry_run != 'true' &&
       !contains(needs.setup.outputs.version, '-') &&
       vars.HOMEBREW_TAP_ENABLED == 'true' &&
+      needs.release-evidence.result == 'success' &&
       needs.release.result == 'success'
     timeout-minutes: 10
 

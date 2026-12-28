@@ -39,8 +39,6 @@ trap 'chmod -R u+rw "$WORK" 2>/dev/null; rm -rf "$WORK"' EXIT
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 unset CARGO_TARGET_DIR CARGO_BUILD_TARGET_DIR GITHUB_OUTPUT ALLOW_UNMERGED_PUBLISH PREFLIGHT_ALLOW_DETACHED
-# CHECK 8 reads GitHub; its own selftest covers it. The stub gh cannot answer.
-export PREFLIGHT_GATE_UNVERIFIED="selftest: no network"
 REAL_CARGO="$(command -v cargo)" || { echo "FAIL: cargo is not on PATH" >&2; exit 1; }
 export REAL_CARGO WORK
 
@@ -54,7 +52,14 @@ g() { git -C "$R" "$@" > /dev/null 2>&1; }
 mkdir -p "${WORK}/bin"
 cat > "${WORK}/bin/gh" <<'STUB'
 #!/usr/bin/env bash
-case "$*" in *" user "*) echo bobmatnyc ;; *) exit 1 ;; esac
+# preflight CHECK 8 (#14243: no bypass): one green pre-publish run gated HEAD.
+case "$*" in
+  *" user "*) echo bobmatnyc ;;
+  *"/pre-publish.yml/runs?"*) echo '{"workflow_runs":[{"id":7,"created_at":"2026-01-01T00:00:00Z","status":"completed","conclusion":"success","html_url":"https://gh/run/7"}]}' ;;
+  *"/actions/runs/7/jobs?"*) echo '{"jobs":[{"id":71,"name":"Resolve target commit","conclusion":"success","run_attempt":1}]}' ;;
+  *"/check-runs/71/annotations"*) printf '[{"title":"Pre-publish gate target","message":"Verified commit %s"}]' "$(git rev-parse HEAD)" ;;
+  *) exit 1 ;;
+esac
 STUB
 # preflight CHECK 4: every version reads as not yet published.
 cat > "${WORK}/bin/curl" <<'STUB'
