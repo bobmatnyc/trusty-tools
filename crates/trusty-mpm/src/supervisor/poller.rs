@@ -217,7 +217,7 @@ pub async fn run_tick(
     }
 
     // #14600: one line per sweep. The zero is a fact of the code, not a
-    // counter: `the_sweep_sources_name_no_model_path` holds it.
+    // counter: `the_sweep_reaches_only_listed_code` holds it.
     info!(
         "supervisor: sweep complete: sessions checked: {}, settled by rule: {}, unclear: {}, \
          flags set: {}, flags cleared: {}, flags expired: {}, model calls: 0",
@@ -253,11 +253,12 @@ impl TickReport {
 /// Why: one session's hung step must not use up the whole sweep's bound and
 /// starve the sessions after it.
 /// What: `None` on expiry, after logging the session id, name and step at
-/// `error`. The bound fires at an await point — a held store lock, say. A step blocked inside a tmux call is caught by the whole-sweep bound
-/// instead ([`super::watchdog::DetachedSweep`]). A dropped `resume_auto`
-/// releases its in-flight marker (an RAII guard), so the next sweep may retry.
+/// `error`. The bound fires at an await point — a held store lock, say. A step
+/// blocked inside a tmux call is caught by the whole-sweep bound instead
+/// ([`super::watchdog::DetachedSweep`]). A dropped `resume_auto` releases its
+/// in-flight marker (an RAII guard), so the next sweep may retry.
 /// Test: `a_hung_classify_step_is_abandoned_and_the_sweep_moves_on`.
-pub(super) async fn step_bounded<F: std::future::Future>(
+async fn step_bounded<F: std::future::Future>(
     cfg: &SupervisorConfig,
     step: &str,
     record: &SessionRecord,
@@ -339,7 +340,8 @@ pub(super) async fn settle_failed_resume(
 /// Read one active session's screen and bring its flag in line with it.
 ///
 /// Why: the error paths must degrade without ending the sweep, and must never
-/// clear a flag as if the prompt were gone (#14600).
+/// clear a flag as if the prompt were gone (#14600). A blank capture counts as
+/// a failed one.
 /// What: captures the last [`SCREEN_LINES`] rows, runs [`classify_screen`] and
 /// hands the verdict to [`blocked_flag::apply`]. Returns the state and what
 /// happened to the flag. `None` — flag and unknown count untouched, or a failed

@@ -197,6 +197,7 @@ const ALLOWED: &[&str] = &[
     "blocked_flag::UnknownStreaks",
     "blocked_flag::apply",
     "char::is_alphanumeric",
+    "char::is_uppercase",
     "char::is_whitespace",
     "chrono::Utc::now",
     "config::SupervisorConfig",
@@ -234,6 +235,7 @@ const ALLOWED: &[&str] = &[
     "std::collections::HashSet",
     "std::future::Future",
     "std::future::pending",
+    "std::ops::Range",
     "std::path::Path",
     "std::path::PathBuf",
     "std::pin::Pin",
@@ -244,12 +246,14 @@ const ALLOWED: &[&str] = &[
     "std::sync::PoisonError",
     "std::time::Instant",
     "std::time::Instant::now",
+    "str::chars",
     "super::blocked_flag",
     "super::blocked_flag::FlagChange",
     "super::blocked_flag::UnknownStreaks",
     "super::cache::ActivityState",
     "super::config::SupervisorConfig",
     "super::prompt::clean_question",
+    "super::prompt::clean_rows",
     "super::prompt::may_ask",
     "super::prompt::open_menu",
     "super::prompt::open_yes_no",
@@ -397,10 +401,10 @@ async fn row_blocked_sets_the_flag_and_replaces_a_changed_question() {
     );
 }
 
-#[tokio::test]
-async fn row_a_settled_unblocked_screen_clears_the_flag() {
+/// One screen per settled state that is not blocked.
+fn settled_screens() -> [(&'static str, String); 4] {
     let bypass = "⏵⏵ bypass permissions on";
-    for (name, screen) in [
+    [
         ("working", working()),
         ("idle", boxed("❯ /clear\n  ⎿  (no content)", bypass)),
         (
@@ -408,7 +412,12 @@ async fn row_a_settled_unblocked_screen_clears_the_flag() {
             boxed("⏺ Merged.\n\n✻ Cooked for 41s · done 12:00 AM", bypass),
         ),
         ("errored", boxed("⏺ API Error: Request timed out.", bypass)),
-    ] {
+    ]
+}
+
+#[tokio::test]
+async fn row_a_settled_unblocked_screen_clears_the_flag() {
+    for (name, screen) in settled_screens() {
         let rig = Rig::flagged().await;
         rig.see(&screen).await;
         assert_eq!(rig.flag().await, None, "{name}");
@@ -458,15 +467,25 @@ async fn row_a_failed_capture_changes_neither_flag_nor_count() {
     assert_eq!(rig.flag().await, None, "the count was kept at nine");
 }
 
+/// A restart: fresh counts, and a manager that reads the records back from the
+/// store. The stored flag stands until a rule settles the screen.
 #[tokio::test]
 async fn row_a_restart_starts_the_count_at_zero_and_keeps_the_flag() {
-    let mut rig = Rig::flagged().await;
-    rig.see_unknown(9).await;
-    rig.sweep = Sweep::new();
-    rig.see_unknown(9).await;
-    assert_eq!(rig.flag().await.as_deref(), Some(QUESTION));
-    rig.see(&working()).await;
-    assert_eq!(rig.flag().await, None, "a rule still applies after it");
+    for (name, screen) in settled_screens() {
+        let mut rig = Rig::flagged().await;
+        rig.see_unknown(9).await;
+        rig.sweep = Sweep::new();
+        rig.mgr = make_manager(&rig.dir, rig.tmux.clone()).await;
+        assert_eq!(rig.flag().await.as_deref(), Some(QUESTION), "{name}");
+        rig.see_unknown(9).await;
+        assert_eq!(rig.flag().await.as_deref(), Some(QUESTION), "{name}");
+        // A second restart, so the settling sweep is the first one after it.
+        rig.sweep = Sweep::new();
+        rig.mgr = make_manager(&rig.dir, rig.tmux.clone()).await;
+        let report = rig.see(&screen).await;
+        assert_eq!((report.settled, report.flags_cleared), (1, 1), "{name}");
+        assert_eq!(rig.flag().await, None, "{name}");
+    }
 }
 
 // ── Fail-open check: the other error arms ────────────────────────────────────

@@ -10,7 +10,7 @@
 //! Test: `rules_tests.rs`.
 
 use super::cache::ActivityState;
-use super::prompt::{clean_question, may_ask, open_menu, open_yes_no};
+use super::prompt::{clean_question, clean_rows, may_ask, open_menu, open_yes_no};
 use super::screen::{Frame, Program, filled, lines_of, opens_block};
 
 /// What the rules read on one screen.
@@ -43,8 +43,8 @@ impl ScreenVerdict {
 /// Read a session's state from its captured pane.
 ///
 /// Why: see the module doc.
-/// What: `None` for a blank capture, which shows nothing and must not count as
-/// a screen without a prompt. Otherwise the first match of: an open prompt
+/// What: `None` for a blank capture. It counts as a failed capture, not as a
+/// screen without a prompt: the caller changes neither flag nor count. Otherwise the first match of: an open prompt
 /// where one can be live (under the input box, or anywhere without a box),
 /// then, with an input box open, working, errored, done, idle. A row under the
 /// box that may ask something, or a screen without a box, is `Unknown`.
@@ -55,14 +55,12 @@ pub fn classify_screen(capture: &str) -> Option<ScreenVerdict> {
     let frame = Frame::of(&lines);
     let live = frame.as_ref().map_or(lines.as_slice(), |f| f.below);
     if let Some(menu) = open_menu(live) {
-        // The usage-limit notice opens a menu; no permission is asked for.
-        if menu.is_limit_menu() {
-            return Some(ActivityState::Errored.into());
-        }
+        // Any open menu waits for a person, one under an error or a
+        // usage-limit message too.
         return Some(ScreenVerdict::blocked(menu.question()));
     }
     if let Some(row) = open_yes_no(live) {
-        return Some(ScreenVerdict::blocked(clean_question(row)));
+        return Some(ScreenVerdict::blocked(clean_rows(live, row..row + 1)));
     }
     let Some(frame) = frame else {
         return Some(ActivityState::Unknown.into());

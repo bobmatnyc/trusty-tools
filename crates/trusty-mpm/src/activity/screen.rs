@@ -23,7 +23,7 @@ pub(super) fn lines_of(capture: &str) -> Vec<String> {
 pub(super) enum Program {
     /// Claude Code: a row starting with `❯` between two rules.
     Claude,
-    /// The `tcode` TUI: a `<label>> ` row between two rules.
+    /// The `tcode` TUI: a `tcode> ` row between two rules.
     Tcode,
 }
 
@@ -42,8 +42,20 @@ impl<'a> Frame<'a> {
     /// The lowest complete input box on the screen, or `None`.
     ///
     /// What: a rule, an input row directly under it, and a closing rule. An
-    /// indented `❯` is an option or quoted text, never the box.
+    /// indented `❯` is an option or quoted text, never the box. Under the box
+    /// stands only a footer: another rule there means that something else was
+    /// drawn later, so the box is not open. `tcode` draws one input row and one
+    /// status row.
     pub fn of(lines: &'a [String]) -> Option<Self> {
+        let frame = Self::lowest(lines)?;
+        let fits = match frame.program {
+            Program::Claude => true,
+            Program::Tcode => frame.input.len() == 1 && filled(frame.below).count() <= 1,
+        };
+        (fits && !frame.below.iter().any(|r| is_rule(r))).then_some(frame)
+    }
+
+    fn lowest(lines: &'a [String]) -> Option<Self> {
         (1..lines.len()).rev().find_map(|i| {
             let program = input_row(&lines[i])?;
             if !is_rule(&lines[i - 1]) {
@@ -60,13 +72,14 @@ impl<'a> Frame<'a> {
     }
 }
 
+/// The program whose input row `line` is. `trusty-code` always labels its row
+/// `tcode`, so no other `word>` row counts: it can be markup or quoted text.
 fn input_row(line: &str) -> Option<Program> {
     if line.starts_with('❯') {
         return Some(Program::Claude);
     }
-    let (label, _) = line.split_once('>')?;
-    let named = !label.is_empty() && !label.contains(char::is_whitespace);
-    named.then_some(Program::Tcode)
+    let rest = line.strip_prefix("tcode>")?;
+    (rest.is_empty() || rest.starts_with(' ')).then_some(Program::Tcode)
 }
 
 /// Whether `line` is a full-width `────` rule. Claude Code may write the
