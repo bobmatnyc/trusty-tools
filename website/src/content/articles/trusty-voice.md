@@ -32,7 +32,7 @@ If you have moved to another place in the meantime, it does not insert the text.
 ### What It Never Does
 
 - It never presses Return and never sends a message. You read the text first and send it yourself.
-- It never puts text into a password field.
+- It does not put text into a field that macOS marks as a password field.
 - It never saves a sound file.
 - It never uses a server to turn your speech into text. That happens on your Mac.
 
@@ -46,7 +46,7 @@ If you have moved to another place in the meantime, it does not insert the text.
 ### Which Permissions It Asks For
 
 - **Microphone**, the macOS permission to listen.
-- **Accessibility**, the macOS permission to work with other apps.
+- **Accessibility**, the macOS permission to find your text field and put the text in.
 
 ### What Is Not Confirmed Yet
 
@@ -66,18 +66,18 @@ Your iPhone or iPad turns your speech into text itself, and the sound stays on t
 
 ## In Work
 
-These parts are being built and tested. They are not in a preview yet.
+These parts are being built and tested. Some may reach the internal preview first.
 
 - **Corrections.** If you correct yourself, the correction replaces an answer that has not started yet.
 - **Transcripts with speaker labels.** The text shows which speaker said what. This needs iOS 26 or later. It has not been tested for quality with real voices.
 - **"Hey Trusty".** You say these words to start. This is off by default and works only while the app is open. It has not been tested in real rooms.
+- **History.** A list of your past dictations.
+- **Sound display.** A new display of the sound while you speak.
 
 ## Planned
 
 These parts are not built.
 
-- A history of your past dictations.
-- A new sound display.
 - A choice of speech engines. Apple's stays the default.
 - Names for the speakers in a transcript.
 - A filter for other people's voices.
