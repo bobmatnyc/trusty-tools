@@ -24,15 +24,16 @@ use serde_json::{Value, json};
 use trusty_code::tools::ToolResult;
 use uuid::Uuid;
 
-use super::approval::ApprovalError;
+use super::approval::{ApprovalError, escaped};
 use super::live_state::ToolCallRecord;
 use super::memory_change::{
-    Kept, MAX_CHARS, MAX_SAVES, Shown, ask_owner, held_texts, one_line, own_palace, read_all,
-    reworded, standing,
+    Kept, MAX_CHARS, MAX_SAVES, Shown, ask_owner, beside_a_save, held_texts, one_line, own_palace,
+    read_all, reworded, standing,
 };
 use super::memory_read::OwnPalace;
 use super::memory_write::{MEMORY_FORGET_TOOL_NAME, MEMORY_REMEMBER_TOOL_NAME, socket};
 use super::owner_turns::AskTurn;
+use super::store_claims::stored;
 use super::writing::with_note;
 use crate::assistants::AssistantHome;
 use crate::tools::assistant_memory::{REPLACES_PENDING, UNAUDITED_REMOVAL, execute_in_palace};
@@ -265,7 +266,8 @@ fn forget_asked(calls: &[ToolCallRecord]) -> bool {
 /// read, or the drawers are too many, no forget is offered and the answer says
 /// that nothing was forgotten. When a held text is too long to show, or they
 /// are too many, nothing at all is offered: a forget must not stand without
-/// the save it belongs to. A model that already said it is done
+/// the save it belongs to; the answer then denies no other fact the turn
+/// stored ([`beside_a_save`]). A model that already said it is done
 /// ([`claims_done`]) is corrected in the same line. #13600: in a thread file
 /// nothing is read or asked; the answer sends the owner to the chat.
 /// Test: `super::tests::memory_change_tests::a_forget_of_one_memory_in_a_thread_file_asks_for_no_yes`,
@@ -300,7 +302,16 @@ pub(crate) async fn settle(
         let lines: Vec<&str> = lines.into_iter().flatten().collect();
         return with_note(&answer, &lines.join("\n"));
     }
-    let says = |line: &str| with_note(&answer, &reworded(line, saving, forgetting));
+    let stored_one = calls
+        .iter()
+        .any(|c| c.name == MEMORY_REMEMBER_TOOL_NAME && stored(c));
+    let says = |line: &str| {
+        let line = reworded(line, saving, forgetting);
+        match stored_one {
+            true => with_note(&answer, &beside_a_save(&line)),
+            false => with_note(&answer, &line),
+        }
+    };
     if saves.len() > MAX_SAVES || saves.iter().any(|t| t.chars().count() > MAX_CHARS) {
         return says(SAVES_TOO_BIG);
     }
@@ -403,7 +414,8 @@ async fn forget_question(
         notice.push_str("I still remember the earlier version too:");
     }
     for text in &texts {
-        let text = text.as_deref().map(one_line);
+        // #13600: hidden characters as escapes here too, as in the block below.
+        let text = text.as_deref().map(|t| escaped(&one_line(t)));
         notice.push_str(&format!("\n- {}", text.as_deref().unwrap_or(UNREADABLE)));
     }
     // #13439: the owner approves what he can read; an unread one is not offered.

@@ -95,6 +95,24 @@ pub(super) fn reworded(line: &str, saves: bool, forgets: bool) -> String {
         )
 }
 
+/// `line`, from [`reworded`] for a change that saves, in a turn that stored
+/// another fact at once: it says that the rest was not saved, never that
+/// nothing was.
+/// Test: `tests::a_line_beside_a_stored_fact_names_only_the_rest`,
+/// `super::tests::memory_source_tests::a_fact_saved_beside_one_that_cannot_be_offered_is_not_denied`.
+pub(super) fn beside_a_save(line: &str) -> String {
+    line.replace(
+        "nothing was saved or forgotten",
+        "the rest was not saved and nothing was forgotten",
+    )
+    .replace("nothing was saved", "the rest was not saved")
+    .replace(
+        "I haven't saved or forgotten anything",
+        "I haven't saved the rest or forgotten anything",
+    )
+    .replace("I haven't saved anything", "I haven't saved the rest")
+}
+
 /// One drawer of a change: its id, and its text as the owner read it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -134,9 +152,11 @@ pub(super) fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// `items` as one `- ` line each, every line after a line break.
+/// `items` as one `- ` line each, every line after a line break, with hidden
+/// characters as escapes.
 fn bullets<'a>(items: impl Iterator<Item = &'a str>) -> String {
-    items.map(|t| format!("\n- {}", one_line(t))).collect()
+    let line = |t: &'a str| format!("\n- {}", approval::escaped(&one_line(t)));
+    items.map(line).collect()
 }
 
 /// Answer a save of `text` that waits for the owner's yes. It writes nothing.
@@ -549,7 +569,7 @@ async fn forget(assistant: &str, own: &OwnPalace, rows: &[Shown]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::super::memory_forget::{ANOTHER_WAITS, NOT_ASKED};
+    use super::super::memory_forget::{ANOTHER_WAITS, NOT_ASKED, SAVES_TOO_BIG};
     use super::*;
 
     /// Every reply line shared by saves and forgets names what did not happen.
@@ -571,6 +591,22 @@ mod tests {
             );
             let both = reworded(line, true, true);
             assert!(both.contains("saved or forgotten"), "{both}");
+        }
+    }
+
+    /// #13600: beside a stored fact, each line a turn's end can give names the
+    /// rest, and denies no save that ran.
+    #[test]
+    fn a_line_beside_a_stored_fact_names_only_the_rest() {
+        for line in [NOTHING_FORGOTTEN, SAVES_TOO_BIG, ANOTHER_WAITS, NOT_ASKED] {
+            for forgets in [false, true] {
+                let said = beside_a_save(&reworded(line, true, forgets));
+                assert!(said.contains("the rest"), "{said}");
+                assert!(!said.contains("nothing was saved"), "{said}");
+                assert!(!said.contains("haven't saved anything"), "{said}");
+                assert!(!said.contains("saved or forgotten"), "{said}");
+                assert_eq!(said.contains("forgotten"), forgets, "{said}");
+            }
         }
     }
 }

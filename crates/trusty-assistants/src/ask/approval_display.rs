@@ -8,6 +8,7 @@
 use serde_json::Value;
 
 use super::PendingAction;
+use crate::handoff::approval_gate::needs_escape;
 
 /// Prefix of every display line that carries part of a multi-line value.
 const VALUE_LINE: &str = "| ";
@@ -21,21 +22,31 @@ fn is_break(c: char) -> bool {
 }
 
 /// Whether `c` is shown as an escape: a control character (tab and LF are
-/// handled by the caller), a line or paragraph separator, a bidi control or a
-/// zero-width character, each of which a terminal can act on unseen.
+/// handled by the caller), a line or paragraph separator, or a character that
+/// renders as nothing, which could carry text the owner never sees.
+///
+/// What: every character the handoff prompt escapes ([`needs_escape`]), and
+/// the format marks, fillers and blanks it does not list. An emoji's variation
+/// selector is one of them: the emoji stays, and `\u{fe0f}` follows it.
+/// Test: `super::tests::a_character_that_renders_as_nothing_is_shown_as_an_escape`.
 fn is_hidden(c: char) -> bool {
-    c.is_control()
+    // #13600: one list for both prompts, so neither lags behind the other.
+    needs_escape(c)
         || matches!(
             c,
-            '\u{061C}'
-                | '\u{200B}'..='\u{200F}'
-                | '\u{202A}'..='\u{202E}'
-                | '\u{2060}'
-                | '\u{2066}'..='\u{2069}'
-                | '\u{FEFF}'
-                | '\u{2028}'
-                | '\u{2029}'
+            '\u{070F}' | '\u{2800}' | '\u{13430}'..='\u{1343F}' | '\u{16FE4}' | '\u{1D159}'
         )
+}
+
+/// `text`, which holds no line break, with each [`is_hidden`] character as an
+/// escape, for a line of the reply outside the pending block (#13600).
+/// Test: `crate::ask::tests::memory_source_tests::a_hidden_character_is_shown_in_each_question_of_a_change`.
+pub(crate) fn escaped(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for (i, c) in text.char_indices() {
+        push_char(&mut out, c, &text[i + c.len_utf8()..]);
+    }
+    out
 }
 
 /// Append `c`, which `rest` follows, under the escape rule in the module doc.

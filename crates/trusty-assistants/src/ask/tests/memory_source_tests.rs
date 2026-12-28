@@ -33,8 +33,10 @@ use crate::ask::memory_read::own_palace_of;
 use crate::ask::memory_write::TEST_SOCKET;
 use crate::ask::owner_turns::test_support::{engine_turn, log_owner_turn};
 use crate::ask::owner_turns::{WINDOW_NAME_REQUEST, in_turn, plain_thread_id};
+use crate::ask::store_claims::NOT_SAVED;
 use crate::ask::tool_fence::fenced_body;
 use crate::ask::tools::build_registry_bound;
+use crate::ask::turn_settle::settle_saves;
 use crate::ask::{AskEngine, AskOrigin, Origin, ThreadRef, turn_for};
 use crate::tools::assistant_memory::m47_tests::mock_id;
 use crate::uds_mock::{self, RpcError};
@@ -559,6 +561,136 @@ async fn more_than_one_question_can_show_offers_nothing() {
         assert_eq!(rig.texts(), ["The locker is 41"]);
         assert!(!store_path(rig.home.path()).exists());
     }
+}
+
+/// #13600: a fact copied with characters that render as nothing is shown with
+/// each of them as an escape, in the question of the save, in both places a
+/// forget shows it, and in the reply; the yes stores the same bytes.
+#[tokio::test]
+async fn a_hidden_character_is_shown_in_each_question_of_a_change() {
+    let fact = "the code is 7\u{E0041}\u{FE01}\u{3164}";
+    let shown = "the code is 7\\u{e0041}\\u{fe01}\\u{3164}";
+    let rig = Rig::holding(&[]).await;
+    let (answer, _) = rig.ask(CLI, None, OTHER_ASK, &[save(fact)]).await;
+    assert!(answer.contains(&format!("\nsave: {shown}\n")), "{answer}");
+    assert_eq!(rig.yes().await, format!("{SAVED}\n- {shown}"));
+    assert_eq!(rig.texts(), [fact]);
+
+    let rig = Rig::holding(&[fact]).await;
+    let calls = [("memory_forget", json!({ "drawer_id": mock_id(0) }))];
+    let (answer, _) = rig.ask(CLI, None, OTHER_ASK, &calls).await;
+    let (above, block) = answer.split_once("Pending action ").expect("a question");
+    assert!(above.contains(&format!("\n- {shown}\n")), "{answer}");
+    assert!(
+        block.contains(&format!("\nforget: - {shown}\n")),
+        "{answer}"
+    );
+    assert_eq!(rig.yes().await, format!("{FORGOTTEN}\n- {shown}"));
+    assert!(rig.texts().is_empty());
+}
+
+/// The words of the line that says a change waits for the owner's approval.
+const AWAITS: &str = "waiting for your approval";
+
+/// One terminal ask of `question`, in `thread` if any, whose model makes
+/// `calls` and then replies `reply`; the answer.
+async fn ask_saying(
+    rig: &Rig,
+    thread: Option<ThreadRef>,
+    question: &str,
+    calls: &[(&str, Value)],
+    reply: &str,
+) -> String {
+    let mut script: Vec<_> = calls
+        .iter()
+        .map(|(name, args)| tool_call(name, args.clone()))
+        .collect();
+    script.push(text(reply));
+    let engine = AskEngine::new(rig.home.clone(), Arc::new(Scripted::new(script)))
+        .with_mcp_config(empty_servers(&rig.tmp))
+        .with_thread(thread)
+        .with_origin(Some(CLI));
+    let socket = rig.daemon.socket().to_path_buf();
+    TEST_SOCKET
+        .scope(socket, engine.ask(question))
+        .await
+        .expect("the ask answers")
+}
+
+/// #13600: the retry stored the fact, so an acknowledgement is true and stands
+/// as it is: nothing waits for an approval.
+#[tokio::test]
+async fn done_after_a_stored_retry_stands_alone() {
+    for reply in ["Done.", "Got it."] {
+        let rig = Rig::holding(&[]).await;
+        let calls = [save("The owner's locker is 42"), retry(LOCKER)];
+        let answer = ask_saying(&rig, None, LOCKER_ASK, &calls, reply).await;
+        assert_eq!(answer, reply);
+        assert_eq!(rig.texts(), [LOCKER]);
+    }
+}
+
+/// #13600: after a held save an acknowledgement, or a claim that it is saved,
+/// is still corrected. In the chat the question follows; in a thread file, and
+/// for more texts than one question shows, no yes is spoken of.
+#[tokio::test]
+async fn done_after_a_held_save_is_corrected_and_awaits_nothing() {
+    let one = vec![save(ACCOUNT)];
+    let six: Vec<_> = (0..6).map(|n| save(&format!("Fact number {n}"))).collect();
+    let file = || {
+        let key = "k-1".into();
+        let origin = Origin::Owner;
+        Some(ThreadRef { origin, key })
+    };
+    let too_big = reworded(SAVES_TOO_BIG, true, false);
+    for reply in ["Done.", "I saved it."] {
+        for (thread, calls, note, asked) in [
+            (None, &one, ASK_SAVE, true),
+            (file(), &one, SAVE_IN_THREAD_FILE, false),
+            (None, &six, too_big.as_str(), false),
+        ] {
+            let rig = Rig::holding(&[]).await;
+            let answer = ask_saying(&rig, thread, OTHER_ASK, calls, reply).await;
+            assert!(answer.contains(NOT_SAVED), "{answer}");
+            assert!(answer.contains(note), "{answer}");
+            assert!(!answer.contains(AWAITS), "{answer}");
+            assert_eq!(answer.contains("Pending action "), asked, "{answer}");
+            assert!(rig.texts().is_empty(), "{answer}");
+        }
+    }
+}
+
+/// #13600: beside a mail that waits for its yes, no yes can answer a held
+/// save, so the answer says it is not saved and not that it waits.
+#[tokio::test]
+async fn done_beside_a_waiting_mail_does_not_say_the_save_waits() {
+    let rig = Rig::holding(&[]).await;
+    let turn = rig.turn("Email bob");
+    propose(&rig.ctx(turn.clone()), MAIL, &mail()).expect("proposed");
+    let held = json!({ "status": "pending_approval", "held": 1, "text": ACCOUNT });
+    let calls = [ToolCallRecord {
+        name: "memory_remember".into(),
+        server: "ta".into(),
+        ok: true,
+        text: held.to_string(),
+    }];
+    let answer = settle_saves("Done.", &rig.home, &calls);
+    let answer = settle(answer, &rig.home, &turn, &calls).await;
+    let line = reworded(ANOTHER_WAITS, true, false);
+    assert_eq!(answer, format!("Done.\n\n{NOT_SAVED}\n\n{line}"));
+}
+
+/// #13600: a typed fact is saved at once and another text cannot be offered:
+/// the reply says that the rest was not saved, not that nothing was.
+#[tokio::test]
+async fn a_fact_saved_beside_one_that_cannot_be_offered_is_not_denied() {
+    let rig = Rig::holding(&[]).await;
+    let calls = [save(LOCKER), save(&"word ".repeat(201))];
+    let answer = ask_saying(&rig, None, LOCKER_ASK, &calls, "Done.").await;
+    assert_eq!(rig.texts(), [LOCKER]);
+    assert!(answer.contains("the rest was not saved"), "{answer}");
+    assert!(!answer.contains("nothing was saved"), "{answer}");
+    assert!(!answer.contains(NOT_SAVED), "{answer}");
 }
 
 /// #13600: a payload field this build does not know grants nothing, though its
