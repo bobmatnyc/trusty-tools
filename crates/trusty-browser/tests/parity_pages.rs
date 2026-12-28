@@ -860,6 +860,57 @@ async fn an_unpainted_read_is_refused_not_painted_and_keeps_the_lease() {
     broker.close().await;
 }
 
+/// #14415: a screenshot that got no image, in time or at all, reaches the agent
+/// as `NotPainted` with its reason and that reason's `next` step, and keeps the
+/// lease, so the next read reaches the worker. An unexpected worker exception still answers
+/// `BrowserDisconnected` and drops the lease.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_timed_out_screenshot_names_its_reason_and_keeps_the_lease() {
+    let dir = state_dir();
+    let state = dir.path();
+    let broker = Broker::start(options(state, Arc::new(At(5000.0)))).expect("start");
+    let mut conns = replay(state, Some("select-reply")).await;
+    let mut a = conns.remove("a").expect("a");
+    let mut worker = conns.remove("worker").expect("worker");
+    let shoot = format!(r#"{{"op":"page_screenshot","lease":"{A_LEASE}"}}"#);
+    let read = format!(r#"{{"op":"page_read","lease":"{A_LEASE}"}}"#);
+    for (reason, why) in [
+        ("timed_out", "the tab gave no image in time"),
+        ("capture_failed", "Chrome gave no image of the tab"),
+    ] {
+        let next = format!(
+            "The browser is still connected, but {why}. Call page_screenshot again; if it still refuses, bring the tab to the front with browser_switch, then take the screenshot"
+        );
+        send_json(&mut a, &shoot).await;
+        let fields = format!(r#","tab":7,"reason":"{reason}""#);
+        refuse_next(&mut worker, "NotPainted", &fields).await;
+        assert_eq!(
+            wire(&recv_json(&mut a).await),
+            format!(
+                r#"{{"ok":false,"error":"NotPainted","tab":7,"reason":"{reason}","next":"{next}"}}"#
+            )
+        );
+        send_json(&mut a, &read).await;
+        answer(&mut worker, READ7).await;
+        let kept = recv_json(&mut a).await;
+        assert_eq!(kept.get("ok"), Some(&Json::Bool(true)), "{}", wire(&kept));
+    }
+
+    send_json(&mut a, &shoot).await;
+    let thrown = r#","reason":"worker_exception","site":"page_screenshot","exception":"error""#;
+    refuse_next(&mut worker, "BrowserDisconnected", thrown).await;
+    assert_eq!(
+        wire(&recv_json(&mut a).await),
+        format!(r#"{{"ok":false,"error":"BrowserDisconnected"{thrown}}}"#)
+    );
+    send_json(&mut a, &read).await;
+    assert_eq!(
+        wire(&recv_json(&mut a).await),
+        r#"{"ok":false,"error":"StaleLease"}"#
+    );
+    broker.close().await;
+}
+
 /// #12446: a click reply names the path that ran. A script click reaches the
 /// agent with `path` and the refused attach's `holder`, and its `operation`
 /// audit line records both; a trusted click records `path` alone; a holder on a
