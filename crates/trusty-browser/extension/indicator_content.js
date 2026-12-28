@@ -1,20 +1,173 @@
 // Keep the indicator in the extension's isolated world and outside the site's stylesheet.
 // #12983: the border carries a banner saying an agent is working here, inside a closed shadow root, so page CSS
-//   and page script reach neither, and draws the agent's pointer at each click or type point. Nothing in it takes
-//   pointer events, so every click reaches the page.
-// Test: tests/js/agent_marks.test.mjs `the content banner sits in a closed shadow root and takes no pointer events`,
+//   and page script reach neither, and draws the agent's pointer at each click or type point. Only the banner's
+//   Cancel button takes pointer events; every other click reaches the page.
+// Test: tests/js/agent_marks.test.mjs `the content banner sits in a closed shadow root and only its button takes
+//   pointer events`,
 //   `the content pointer marks the point for a second and only under the shown claim`.
 (() => {
   if (globalThis.trustyIndicatorInstalled) return;
   globalThis.trustyIndicatorInstalled = true;
-  let active = null;
+  let active = null, press = null;
   const BANNER = "trusty-browser · An agent is working in this tab";
+  const LOOK_MS = 250, LOOK_REST = 16; // #12983: see `guard`.
   const POINT_MS = 1000; // #12983: how long the pointer stays at a click or type point.
+  const PRESS_MS = 5000, RELEASE_MS = 500; // #12983: see `begin`.
   function clear() {
     if (!active) return;
     clearTimeout(active.timer);
+    clearInterval(active.look);
     active.element.remove();
+    globalThis.trustyOverlay = null;
     active = null;
+  }
+  // The marks have to go: now, or once the user's press on the button has ended.
+  function retire() { if (press) press.due = true; else clear(); }
+  // Why: the Cancel leaves at pointerdown, and the worker then takes the marks away. A button that goes while it is
+  //   held gives the end of the press to the page: Chrome sends the click to a parent, and a dialog that closes on a
+  //   click outside it would close (#12983).
+  // What: a press on the button of `host` by pointer `id` is under way until its click, a pointercancel, the window's
+  //   blur, another press, RELEASE_MS after its pointerup, or PRESS_MS in all when no end arrives. Until then the
+  //   marks neither move nor go, and a click of this press that misses the button is kept from the page.
+  // Test: tests/js/agent_marks.test.mjs `the marks stay until the press ends, and its click reaches no page element`,
+  //   `the marks go in bounded time when the end of a press never arrives`.
+  function begin(host, id) {
+    end();
+    const on = {
+      pointerdown:event => { if (event.target !== host) end(); },
+      pointerup:event => { if (event.pointerId === id) endIn(RELEASE_MS); },
+      pointercancel:event => { if (event.pointerId === id) end(); },
+      blur:event => { if (event.target === window) end(); },
+      click:event => {
+        if (event.target === host || !event.isTrusted || event.detail === 0) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        end();
+      }};
+    press = {on, due:false, timer:null};
+    for (const [type, fn] of Object.entries(on)) window.addEventListener(type, fn, true);
+    endIn(PRESS_MS);
+  }
+  function endIn(ms) {
+    clearTimeout(press.timer);
+    press.timer = setTimeout(end, ms);
+  }
+  function end() {
+    if (!press) return;
+    const {on, due, timer} = press;
+    press = null;
+    clearTimeout(timer);
+    for (const [type, fn] of Object.entries(on)) window.removeEventListener(type, fn, true);
+    if (due) clear();
+  }
+  // #12983: above the page's own top layer where Chrome allows it; a page may refuse, and the marks stay drawn.
+  function raise(element) {
+    try {
+      element.popover = "manual";
+      element.showPopover?.();
+    } catch { /* Drawn in the document all the same. */ }
+  }
+  // Does a press at the middle of the button reach it? Chrome's hit test leaves out what a modal dialog makes inert.
+  function pressable({element, cancel}) {
+    if (!element.isConnected) return false;
+    const box = cancel.getBoundingClientRect(), root = element.getRootNode();
+    return root.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2) === element;
+  }
+  // The open modal dialogs and full-screen elements under `root`, the last in the document first, each followed by its
+  //   own shadow root, in which a child shows when the element has no slot; a content script sees closed roots too.
+  function modals(root, found = []) {
+    for (const node of root.querySelectorAll("*")) {
+      let inner = null;
+      try { inner = chrome.dom.openOrClosedShadowRoot(node); } catch { /* An element that cannot have one. */ }
+      if (node.matches(":modal")) found.unshift(...[node, inner].filter(Boolean));
+      if (inner) modals(inner, found);
+    }
+    return found;
+  }
+  // Why: Chrome makes everything outside the top modal dialog or the full-screen element inert, a popover above it too,
+  //   so a press on Cancel would fall through to the page; and a page that opens a dialog or full screen, or rebuilds
+  //   its document, would cover the marks or take them away (#12983).
+  // What: when the button cannot be pressed, puts the marks into the open modal dialog or full-screen element in which
+  //   it can, else into the document, each time as the newest of the top layer. False when no place works, as over a
+  //   full-screen video or frame, which shows no child; the marks are then in the document.
+  // Test: tests/js/agent_marks.test.mjs `the marks go into the open dialog where the button can be pressed and come back`,
+  //   `the marks go into the full-screen element, or its shadow root, and wait while a video is full screen`,
+  //   `the marks go above what the page opened later, and come back after the page removed them`; real Chromium:
+  //   tests/extension/test_cancel_live.mjs.
+  function place(drawn) {
+    if (pressable(drawn)) return true;
+    let dialogs = [];
+    try { dialogs = modals(document); } catch { /* A Chrome without :modal. */ }
+    for (const home of [...dialogs, document.documentElement]) {
+      home.append(drawn.element);
+      raise(drawn.element);
+      if (pressable(drawn)) return true;
+    }
+    return false;
+  }
+  // #12983: looks each LOOK_MS whether the button can still be pressed. No event tells of a dialog in a shadow root or
+  //   of a removed parent. A page where no place works is tried less often, down to once in LOOK_REST looks.
+  function guard(drawn) {
+    let rest = 0, next = 1;
+    return setInterval(() => {
+      if (drawn.concealed || press || document.hidden || rest-- > 0) return;
+      next = place(drawn) ? 1 : Math.min(next * 2, LOOK_REST);
+      rest = next - 1;
+    }, LOOK_MS);
+  }
+  // Why: only the user may cancel. The root is closed and a script's click is not trusted, so the page cannot; the
+  //   agent's own click is trusted, so `point` moves the banner away first and cancel.js drops a click there.
+  //   A page can close the dialog the banner is in at pointerdown or mousedown, and then no click arrives.
+  // What: the button of the banner in `host`. A press tells the worker its point, once, at pointerdown; the worker
+  //   takes the tab from the sender. A click without one sends too: a keyboard's or a screen reader's (`detail` 0), or
+  //   one whose pointerdown the page swallowed. The press leaves the page's focus and selection alone and does not
+  //   bubble to the page. Its style is inline, so no page policy unstyles it.
+  // Test: tests/js/agent_marks.test.mjs `only a trusted click on the button sends the cancel`,
+  //   `one press sends one cancel, at its pointerdown`; real Chromium: tests/extension/test_cancel_dialogs_live.mjs.
+  function button(host) {
+    const cancel = document.createElement("button");
+    cancel.setAttribute("type", "button");
+    cancel.setAttribute("tabindex", "-1");
+    cancel.setAttribute("aria-label", "Cancel the agent's work in this tab");
+    cancel.textContent = "Cancel";
+    cancel.style.cssText = `all: initial; pointer-events: auto; cursor: pointer; display: inline-block; margin-left: 10px;
+      padding: 0 8px; border-radius: 8px; background: #FFFFFF; color: #B7410E; user-select: none;
+      font: 600 12px/16px system-ui, -apple-system, sans-serif;`;
+    const tell = event => {
+      try {
+        Promise.resolve(chrome.runtime.sendMessage({type:"trusty-cancel", x:event.clientX, y:event.clientY})).catch(() => {});
+      } catch { /* The extension was reloaded, which dropped the agent's link. */ }
+    };
+    for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup", "click"]) {
+      cancel.addEventListener(type, event => event.stopPropagation());
+    }
+    let told = null; // The press that has sent; its click does not send again.
+    cancel.addEventListener("pointerdown", event => {
+      if (!event.isTrusted || !event.isPrimary || event.button !== 0) return;
+      begin(host, event.pointerId);
+      told = event.pointerId;
+      tell(event);
+    });
+    cancel.addEventListener("mousedown", event => event.preventDefault());
+    cancel.addEventListener("click", event => {
+      event.preventDefault();
+      if (!event.isTrusted) return;
+      const again = told !== null && event.detail !== 0;
+      if (event.detail !== 0) told = null;
+      if (!again) tell(event);
+      if (again) end();
+    });
+    return cancel;
+  }
+  // #12983: the agent is about to click at `at`: a banner there goes to the other edge of the page.
+  function dodge(banner, at) {
+    const box = banner.getBoundingClientRect();
+    if (at[0] < box.left - 2 || at[0] > box.right + 2 || at[1] < box.top - 2 || at[1] > box.bottom + 2) return;
+    banner.className = banner.className === "banner" ? "banner low" : "banner";
+  }
+  function conceal(on) {
+    active.concealed = on;
+    active.element.style.setProperty("display", on ? "none" : "block", "important");
   }
   // #12983: the host keeps the 3px border; the banner is a small pill at the top centre.
   function draw(workflow) {
@@ -37,6 +190,7 @@
         padding: 4px 12px; border-radius: 12px; background: #B7410E; color: #FFFFFF;
         font: 600 12px/16px system-ui, -apple-system, sans-serif; white-space: nowrap;
         box-shadow: 0 1px 4px rgba(0,0,0,.35); }
+      .low { top: auto; bottom: 6px; }
       .ring { position: fixed; display: block; width: 28px; height: 28px; margin: -14px 0 0 -14px;
         box-sizing: border-box; border: 3px solid #B7410E; border-radius: 50%; background: rgba(183,65,14,.2); }
       .pointer { position: fixed; display: block; width: 14px; height: 20px; background: #B7410E;
@@ -47,14 +201,21 @@
     banner.setAttribute("role", "status");
     banner.setAttribute("aria-label", "Trusty Browser is controlling this tab · " + workflow);
     banner.textContent = BANNER;
+    const cancel = button(element), drawn = {element, root, banner, cancel, concealed:false};
+    banner.append(cancel);
     root.append(style, banner);
+    // The page checks of pages.js and pages_read.js look past the marks; the page's own world cannot read this. The
+    //   field keeps a page element with the id `trustyOverlay` from being taken for them.
+    globalThis.trustyOverlay = {host:element};
     document.documentElement.append(element);
-    return {element, root};
+    raise(element);
+    drawn.look = guard(drawn);
+    return drawn;
   }
   chrome.runtime.onMessage.addListener((message, sender, reply) => {
     if (sender.id !== chrome.runtime.id || window !== top || message.type !== "trusty-control-indicator") return;
     if (message.action === "clear") {
-      if (active?.claim === message.claim) clear();
+      if (active?.claim === message.claim) retire();
       reply({shown:false});
       return;
     }
@@ -62,6 +223,7 @@
     if (message.action === "point") {
       const at = [message.x, message.y];
       if (!active || active.claim !== message.claim || !at.every(Number.isFinite)) return reply({shown:false});
+      if (!press) dodge(active.banner, at);
       const marks = ["ring", "pointer"].map(name => {
         const mark = document.createElement("div");
         mark.className = name;
@@ -76,21 +238,26 @@
     // #12983: page_screenshot hides the marks for its capture, then shows them again. `display`, not
     //   `visibility`: the shadow stylesheet's `all: initial` would make each child visible again.
     if (message.action === "conceal") {
-      active?.element.style.setProperty("display", message.on ? "none" : "block", "important");
+      if (active && !(press && message.on)) conceal(message.on === true); // Not under the user's finger.
       reply({shown:Boolean(active)});
       return;
     }
     if (message.action !== "show" || !message.claim || !message.workflow ||
         !Number.isFinite(message.ttl_ms) || message.ttl_ms <= 0) return;
     // #12983: each op shows again under the same claim; the drawn marks stay and only the timer restarts.
-    if (active?.claim === message.claim && active.element.isConnected) clearTimeout(active.timer);
-    else {
+    //   So do they under the user's finger, for the new claim, and what was due before does not end it.
+    if (active && (press || active.claim === message.claim)) {
+      clearTimeout(active.timer);
+      active.claim = message.claim;
+      if (press) press.due = false;
+    } else {
       clear();
-      active = {claim:message.claim, ...draw(message.workflow)};
+      active = Object.assign(draw(message.workflow), {claim:message.claim}); // `guard` reads the same object.
     }
-    active.timer = setTimeout(clear, message.ttl_ms);
+    active.timer = setTimeout(retire, message.ttl_ms);
     // #12983: a show that lands while page_screenshot has the tab concealed draws hidden.
-    if (message.concealed === true) active.element.style.setProperty("display", "none", "important");
+    if (message.concealed === true && !press) conceal(true);
+    if (!active.concealed && !press) place(active);
     reply({shown:active.element.isConnected});
   });
 })();

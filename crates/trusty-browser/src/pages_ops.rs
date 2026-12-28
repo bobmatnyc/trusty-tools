@@ -85,6 +85,8 @@ const KEEP_LEASE: &[&str] = &[
     "TextDamaged",
     // #12440: a hidden tab's read that forced no frame changed nothing.
     crate::pages_frames::NOT_PAINTED,
+    // #12983: the tab the user cancelled stays leased, so each op names that until a new select.
+    crate::refusal::TAB_CANCELLED,
     // #14546: a refused reload keeps the page.
     "ReloadRefused",
     // #14340: a refused value changed nothing.

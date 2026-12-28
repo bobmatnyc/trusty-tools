@@ -29,8 +29,9 @@ globalThis.TrustyControlIndicator = (() => {
     claims.delete(tabId);
     clearTimeout(item.timer);
     try {
-      await chrome.tabs.sendMessage(tabId, {type:"trusty-control-indicator",action:"clear",claim:item.claim},
-        {documentId:item.documentId});
+      // #12983: bounded, so a page that never answers keeps no other tab's marks waiting.
+      await bounded(chrome.tabs.sendMessage(tabId, {type:"trusty-control-indicator",action:"clear",claim:item.claim},
+        {documentId:item.documentId}));
     } catch { /* A closed tab or navigated document already removed its border. */ }
     await badge();
   }
@@ -38,11 +39,13 @@ globalThis.TrustyControlIndicator = (() => {
     return serialized(async () => {
       if (!Number.isFinite(state.ttl_ms) || state.ttl_ms <= 0 || !state.workflow || !state.claim || !documentId)
         throw new Error("InvalidIndicator");
+      // #12983: a banner still on its way when the user pressed Cancel is not drawn.
+      if (globalThis.TrustyCancel?.blocked(tabId)) throw new Error("UserCancelled");
       const previous = claims.get(tabId);
       if (previous && (previous.documentId !== documentId || previous.claim !== state.claim))
         await remove(tabId, previous.claim);
-      const ack = await chrome.tabs.sendMessage(tabId, {type:"trusty-control-indicator", action:"show",
-        claim:state.claim,workflow:state.workflow,ttl_ms:state.ttl_ms,concealed:concealing.has(tabId)}, {documentId});
+      const ack = await bounded(chrome.tabs.sendMessage(tabId, {type:"trusty-control-indicator", action:"show",
+        claim:state.claim,workflow:state.workflow,ttl_ms:state.ttl_ms,concealed:concealing.has(tabId)}, {documentId}));
       if (!ack?.shown) throw new Error("IndicatorUnavailable");
       clearTimeout(previous?.timer);
       const timer = setTimeout(() => clear(tabId, state.claim).catch(() => {}), state.ttl_ms);
@@ -117,10 +120,11 @@ globalThis.TrustyControlIndicator = (() => {
     })());
   }
   // #12983: the agent starts or goes on working in `tabId` under `claim` (its grant); never rejects. Only a tab
-  //   the agent `opened` joins the group (AC3); every tab it acts on shows the banner.
-  async function working(tabId, claim, {opened = false} = {}) {
+  //   the agent `opened` joins the group (AC3); every tab it acts on shows the banner. `extra`: how many ms a long
+  //   command adds, so Cancel stays on the page until it ends.
+  async function working(tabId, claim, {opened = false, extra = 0} = {}) {
     if (opened) await group(tabId);
-    await banner(tabId, claim, WORK_MS);
+    await banner(tabId, claim, WORK_MS + extra);
   }
   // #12983: a new document in a worked tab gets the banner again, for the time the work has left.
   chrome.tabs.onUpdated.addListener((tabId, change) => {
@@ -132,6 +136,11 @@ globalThis.TrustyControlIndicator = (() => {
     return serialized(async () => {
       for (const [tabId, item] of [...claims]) if (item.claim === claim) await remove(tabId, claim);
     }).catch(() => {});
+  }
+  // #12983: the user cancelled the tab, so its marks go, and a capture that was hiding them no longer does.
+  function cancelled(tabId) {
+    concealing.delete(tabId);
+    return clear(tabId);
   }
   // Why: page_screenshot should not show the agent's marks (#12983), but never fails because of them.
   // What: hides (`on`) or shows again the marks in `documentId`, whatever document the claim names, since a tab
@@ -150,5 +159,5 @@ globalThis.TrustyControlIndicator = (() => {
     await bounded(chrome.tabs.sendMessage(tabId, {type:"trusty-control-indicator", action:"point", claim:item.claim,
       x:at.x, y:at.y}, {documentId}));
   }
-  return {update, clear, clearAll, grants, working, ended, conceal, point, architect};
+  return {update, clear, clearAll, grants, working, ended, cancelled, conceal, point, architect};
 })();
