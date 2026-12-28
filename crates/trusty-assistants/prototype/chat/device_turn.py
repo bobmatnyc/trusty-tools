@@ -348,7 +348,7 @@ class DeviceTurns:
             raise DeviceError(HTTPStatus.INTERNAL_SERVER_ERROR, "turn_log_unwritable") from None
         shown, found, name = pending_action.process(text)  # as emit_live: the name line names the thread
         assistant.set_reply(turn.turn_id, shown, found)
-        request = owner_requests.finished(shown)
+        request = owner_requests.finished(shown, shortcuts=True)  # #14459: a signed owner typed this turn
         saved = _finish(assistant, turn, shown, name=name, viz=found, **request, **work, result=shown,
                         reply_key=reply_key(thread_names.strip_request(turn.question), thread_names.split_name(text)[0]))
         # Contract v1.1: the stored reply; only a recorded request's fence is cut, as static/index.html draws it.

@@ -34,8 +34,9 @@ globalThis.TrustyPageText = (() => {
     while (host.parentElement?.isContentEditable) host = host.parentElement;
     const doc = host.ownerDocument, view = doc.defaultView, root = host.getRootNode();
     const NBSP = String.fromCharCode(160), MARKUP = 4096, QUIET = 500, LIMIT = 3000;
-    // The secret-field tokens of pages.js pageKeys, on one element.
-    const SECRET = ["current-password","new-password","one-time-code"];
+    // The secret-field tokens of pages.js pageKeys, on one element; keep the list identical to its copy (#14496).
+    const SECRET = ["current-password","new-password","one-time-code",
+      "cc-number","cc-csc","cc-exp","cc-exp-month","cc-exp-year"];
     const secret = node => (node.localName === "input" && node.type === "password") ||
       (node.getAttribute("autocomplete") || "").toLowerCase().split(/[\t\n\f\r ]+/).some(t => SECRET.includes(t));
     const withheld = () => {

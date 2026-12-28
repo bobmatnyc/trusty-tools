@@ -438,3 +438,119 @@ fn a_repeated_add_from_one_thread_lists_one_plan() {
         "{listed}"
     );
 }
+
+/// A `plan add` with no thread link.
+const UNLINKED: &[&str] = &[
+    "add",
+    "--assistant",
+    "demo-a",
+    "--instruction",
+    "x",
+    "--hourly",
+    "--tz",
+    "UTC",
+    "--json",
+];
+
+fn listed(home: &TempDir) -> Option<usize> {
+    json(&ta(home, &["list", "--json"]))["plans"]
+        .as_array()
+        .map(Vec::len)
+}
+
+// See #13284: the same `plan add` twice without a thread lists one plan.
+#[test]
+fn a_repeated_add_without_a_thread_lists_one_plan() {
+    let home = home();
+    let first = json(&ta(&home, UNLINKED));
+    let second = json(&ta(&home, UNLINKED));
+    assert_eq!(second["id"], first["id"]);
+    assert_eq!(listed(&home), Some(1));
+}
+
+// See #13284: identical adds in separate processes at once make one plan.
+#[test]
+fn concurrent_identical_adds_make_one_plan() {
+    let home = home();
+    let children: Vec<_> = (0..8)
+        .map(|_| {
+            common::ta(&home)
+                .arg("plan")
+                .args(UNLINKED)
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .spawn()
+                .expect("spawn")
+        })
+        .collect();
+    let ids: std::collections::HashSet<String> = children
+        .into_iter()
+        .map(|child| json(&child.wait_with_output().expect("wait"))["id"].to_string())
+        .collect();
+    assert_eq!(ids.len(), 1, "{ids:?}");
+    assert_eq!(listed(&home), Some(1));
+}
+
+// See #13284: the default title repeats; another title is its own plan.
+#[test]
+fn another_title_makes_its_own_plan_and_the_default_title_repeats() {
+    let home = home();
+    let link: &[&str] = &["--origin-thread", "thr_0123456789abcdef"];
+    for thread in [&[][..], link] {
+        let add = |title: &[&str]| {
+            let mut args = UNLINKED.to_vec();
+            args.extend_from_slice(thread);
+            args.extend_from_slice(title);
+            json(&ta(&home, &args))["id"].clone()
+        };
+        let first = add(&[]);
+        // The instruction `x` is also the title when none is given.
+        assert_eq!(add(&["--title", "x"]), first, "{thread:?}");
+        let other = add(&["--title", "Morning"]);
+        assert_ne!(other, first, "{thread:?}");
+        assert_eq!(add(&["--title", " Morning "]), other, "{thread:?}");
+    }
+    assert_eq!(listed(&home), Some(4));
+}
+
+// See #13284: a create equal to a paused plan exits 2 and names it.
+#[test]
+fn an_add_equal_to_a_paused_plan_exits_2_naming_it() {
+    let home = home();
+    let link: &[&str] = &["--origin-thread", "thr_0123456789abcdef"];
+    for thread in [&[][..], link] {
+        let mut args = UNLINKED.to_vec();
+        args.extend_from_slice(thread);
+        let plan = json(&ta(&home, &args));
+        let id = plan["id"].as_str().expect("id");
+        json(&ta(&home, &["pause", id, "--json"]));
+        // With and without `--json`.
+        let plain: Vec<&str> = args.iter().copied().filter(|a| *a != "--json").collect();
+        for args in [&args, &plain] {
+            let out = ta(&home, args);
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert_eq!(out.status.code(), Some(2), "{stderr}");
+            assert!(out.stdout.is_empty(), "{:?}", out.stdout);
+            assert!(stderr.contains(id), "{stderr}");
+            assert!(stderr.contains("is paused"), "{stderr}");
+        }
+    }
+    let plans = json(&ta(&home, &["list", "--json"]));
+    let plans = plans["plans"].as_array().expect("plans");
+    assert_eq!(plans.len(), 2);
+    assert!(plans.iter().all(|p| p["state"] == "paused"), "{plans:?}");
+}
+
+// See #13284: an unreadable store prints no plan.
+#[test]
+fn an_add_to_an_unreadable_store_prints_no_plan() {
+    let home = home();
+    let store = store_of(&home, "demo-a");
+    std::fs::create_dir_all(store.parent().expect("stores")).expect("stores");
+    std::fs::write(&store, "not json\nnot json\n").expect("write");
+    let out = ta(&home, UNLINKED);
+    assert!(!out.status.success(), "{:?}", out.status);
+    assert!(out.stdout.is_empty(), "{:?}", out.stdout);
+    let text = std::fs::read_to_string(&store).expect("read");
+    assert_eq!(text, "not json\nnot json\n");
+}

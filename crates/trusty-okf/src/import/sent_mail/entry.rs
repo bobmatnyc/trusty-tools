@@ -16,17 +16,23 @@ use sha2::{Digest, Sha256};
 use unicode_normalization::UnicodeNormalization;
 
 use super::SentMail;
+use super::names::{is_named, is_role, unquote};
 use crate::format::concept::Concept;
 use crate::format::id::ConceptId;
 
 /// How the first line of a person's text starts.
 const SENT_LINE: &str = "Mails sent to this address:";
+/// The type of an entry for a person, and for a mailbox of a role.
+const PERSON: &str = "Person";
+const MAILBOX: &str = "Mailbox";
+/// The key that says `unknown` while the title is only an address.
+const NAME_STATUS: &str = "name_status";
 /// The longest slug, in characters.
 const SLUG: usize = 60;
 
 /// One person as the mails of one slice name them: name to how often.
 #[derive(Default)]
-pub(super) struct Named {
+pub(in crate::import) struct Named {
     pub names: BTreeMap<String, usize>,
 }
 
@@ -50,7 +56,7 @@ pub(super) struct Sent {
 }
 
 /// `old`, or a new concept `id` of the type `kind`.
-pub(super) fn start(old: Option<&Concept>, id: &ConceptId, kind: &str) -> Concept {
+pub(in crate::import) fn start(old: Option<&Concept>, id: &ConceptId, kind: &str) -> Concept {
     old.cloned().unwrap_or_else(|| {
         let mut c = Concept::new(id.clone(), Mapping::new(), String::new());
         c.set("type", text(kind));
@@ -58,32 +64,67 @@ pub(super) fn start(old: Option<&Concept>, id: &ConceptId, kind: &str) -> Concep
     })
 }
 
-/// Set what an import knows of the person at `address`.
+/// Set what a mail import knows of the person at `address`.
 ///
-/// What: an existing person keeps the title, the text below the first line
-/// and every key not named here (organizations, mentions, sources). Aliases
-/// only grow. A title that is still the bare address gives way to the first
-/// name seen.
+/// What: [`identify`], and the count line above the rest of the text.
 /// Test: `july_entries_are_taken_over_in_place`,
 /// `people_carry_names_aliases_and_counts`.
 pub(super) fn person(c: &mut Concept, address: &str, who: &Named, sent: &Sent) {
+    identify(c, &[address], who);
+    count_line(c, sent);
+}
+
+/// Set the count line above the rest of the text.
+///
+/// Test: `a_count_goes_down_to_the_visible_mails_without_a_new_one`.
+pub(super) fn count_line(c: &mut Concept, sent: &Sent) {
+    let Sent { count, first, last } = sent;
+    let head = format!("{SENT_LINE} {count}, from {first} to {last}.");
+    c.body = with_head(&c.body, &head);
+}
+
+/// Set the names and addresses an import knows of one person. #14462: the
+/// contact import uses it too, so both keep one rule for a name.
+///
+/// What: an existing person keeps the title and every key not named here
+/// (organizations, mentions, sources). Aliases and addresses only grow. A
+/// title that is still only an address gives way to the first
+/// name seen, and the mark for "no name" goes. #14461: whether the entry is a
+/// person or a role mailbox follows from its title and addresses each time,
+/// so it does not depend on the order of the mails.
+/// Test: `july_entries_are_taken_over_in_place`,
+/// `a_role_mailbox_and_an_unknown_name_are_marked`,
+/// `an_entry_with_a_quoted_address_gets_no_second_one`,
+/// `a_name_fills_an_unknown_one_and_replaces_no_other`.
+pub(in crate::import) fn identify(c: &mut Concept, known: &[&str], who: &Named) {
+    let address = known.first().copied().unwrap_or_default();
     let title = match c.get("title").and_then(Value::as_str) {
-        Some(t) if !t.is_empty() && t != address => t.to_string(),
+        Some(t) if !t.is_empty() && (is_named(t) || who.names.is_empty()) => t.to_string(),
         _ => who.title(address).to_string(),
     };
     let mut aliases = strings(c, "aliases");
     aliases.extend(who.names.keys().cloned());
     aliases.remove(&title);
     let mut addresses = strings(c, "addresses");
-    if !addresses.iter().any(|a| a.eq_ignore_ascii_case(address)) {
-        addresses.insert(address.to_string());
+    for address in known {
+        let same = |a: &String| unquote(a).eq_ignore_ascii_case(address);
+        if !addresses.iter().any(same) {
+            addresses.insert(address.to_string());
+        }
     }
     c.set("title", text(&title));
+    let kind = c.get("type").and_then(Value::as_str);
+    if matches!(kind, Some(PERSON | MAILBOX)) {
+        let role = is_role(&title, addresses.iter().map(String::as_str));
+        c.set("type", text(if role { MAILBOX } else { PERSON }));
+    }
+    if is_named(&title) {
+        c.remove(NAME_STATUS);
+    } else {
+        c.set(NAME_STATUS, text("unknown"));
+    }
     set_list(c, "aliases", aliases);
     set_list(c, "addresses", addresses);
-    let Sent { count, first, last } = sent;
-    let head = format!("{SENT_LINE} {count}, from {first} to {last}.");
-    c.body = with_head(&c.body, &head);
 }
 
 /// Set the subject, the text and the links to the people of one mail.
@@ -109,7 +150,7 @@ pub(super) fn person_item(address: &str) -> String {
 }
 
 /// `at` to the second, as an entry writes it.
-pub(super) fn stamp(at: DateTime<Utc>) -> String {
+pub(in crate::import) fn stamp(at: DateTime<Utc>) -> String {
     at.to_rfc3339_opts(SecondsFormat::Secs, true)
 }
 
@@ -118,17 +159,17 @@ pub(super) fn day_of(at: &str) -> String {
     at.chars().take(10).collect()
 }
 
-pub(super) fn text(s: &str) -> Value {
+pub(in crate::import) fn text(s: &str) -> Value {
     Value::String(s.to_string())
 }
 
 /// The strings of a key that holds one string or a list of them.
-pub(super) fn strings(c: &Concept, key: &str) -> BTreeSet<String> {
+pub(in crate::import) fn strings(c: &Concept, key: &str) -> BTreeSet<String> {
     strings_of(c.get(key))
 }
 
 /// The strings of one value: itself, or those of a list.
-pub(super) fn strings_of(value: Option<&Value>) -> BTreeSet<String> {
+pub(in crate::import) fn strings_of(value: Option<&Value>) -> BTreeSet<String> {
     match value {
         Some(Value::Sequence(all)) => all
             .iter()
@@ -163,7 +204,7 @@ fn with_head(body: &str, head: &str) -> String {
 }
 
 /// The SHA-256 of `s` in hex.
-pub(super) fn hex(s: &str) -> String {
+pub(in crate::import) fn hex(s: &str) -> String {
     let digest = Sha256::digest(s.as_bytes());
     digest.iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -172,7 +213,7 @@ pub(super) fn hex(s: &str) -> String {
 /// [`SLUG`] characters, `x` when nothing is left.
 ///
 /// Test: `ids_are_the_ones_of_the_first_import`.
-pub(super) fn slug(name: &str) -> String {
+pub(in crate::import) fn slug(name: &str) -> String {
     let mut out = String::new();
     for c in name.nfkd().filter(char::is_ascii) {
         if c.is_ascii_alphanumeric() {

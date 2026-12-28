@@ -278,12 +278,16 @@ impl AskEngine {
                 let answer = step_timing::sync("writing_flow", || {
                     writing_flow::settled(&answer, &text, &turn.calls, &self.home, &session)
                 });
+                // #13309: after every guard, so no answer gets two corrections.
+                let answer = self.source_noted(answer, &text, &turn);
                 // See #12453: an unread pending action fails the turn.
                 let saved = save_markdown::saved_names(&turn.calls);
                 let pending = self.with_pending_action(answer, pending_turn, &turn.calls);
                 step_timing::timed("pending_action", pending)
                     .await
                     .map(|answer| {
+                        // #14492: as in a plain ask.
+                        let answer = self.architect_receipt(answer, &text, &turn.calls);
                         // #13525: the settled answer's drafts, over this turn's sources.
                         let drafts = step_timing::sync("reply_drafts", || {
                             reply_drafts::for_answer(&answer, &turn.calls)
@@ -350,8 +354,12 @@ impl AskEngine {
         let answer = step_timing::sync("writing_flow", || {
             writing_flow::settled(&answer, question, &turn.calls, &self.home, &session)
         });
+        // #13309: after every guard, so no answer gets two corrections.
+        let answer = self.source_noted(answer, question, turn);
         let pending = self.with_pending_action(answer, pending_turn, &turn.calls);
         let answer = step_timing::timed("pending_action", pending).await?;
+        // #14492: after every other settle step, so none of them edits it.
+        let answer = self.architect_receipt(answer, question, &turn.calls);
         Ok((answer, slack))
     }
 

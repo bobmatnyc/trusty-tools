@@ -19,11 +19,13 @@ use sha2::{Digest, Sha256};
 use trusty_code::tools::{ToolExecutor, ToolResult};
 use trusty_common::presence_local::{Authenticator, PresenceOutcome};
 
-use super::instance;
+use super::decline_reply_tests::{ask_from, proposed, stored};
+use super::live_state_tests::as_window_sends;
+use super::{Scripted, instance, text};
 use crate::ask::approval::presence::test_seam::{self, Installed};
 use crate::ask::approval::presence::{ActionFacts, ActionPresence, binding};
 use crate::ask::approval::{
-    ApprovalCtx, AskTurn, Refused, payload_hash, permission, propose, store_path,
+    ApprovalCtx, AskTurn, Refused, payload_hash, pending_in_turn, permission, propose, store_path,
 };
 use crate::ask::bound_account::{AccountBinding, AccountError};
 use crate::ask::mail::{Draft, MailError, MailSender, SendEmailTool};
@@ -337,6 +339,71 @@ async fn a_declined_presence_sends_nothing_and_consumes_nothing() {
     assert!(sender.sent.lock().expect("sent").is_empty());
     assert!(consumed(&home).is_empty());
     assert_eq!(fake.asked().len(), 1);
+}
+
+// #14561: a web decline is no logged turn, so it closes no draft.
+/// With a mail draft open, `no k-1` as the chat window sends it declines the
+/// handoff k-1, sends nothing and leaves the draft open. The window's later
+/// `yes` sends the draft, only after a presence answer at this Mac.
+#[tokio::test]
+async fn a_web_decline_leaves_an_open_mail_draft_for_a_later_yes() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = instance(&tmp);
+    let fake = Arc::new(FakeTouchId::new(PresenceOutcome::Declined(
+        "cancelled".into(),
+    )));
+    let refusing = install(home.path(), &fake);
+    let (tool, sender) = mail_tool(&home);
+    let sent = || sender.sent.lock().expect("sent").len();
+    // The draft a yes as the thread's next owner turn would grant.
+    let open = || {
+        let turn = engine_turn(&ask_thread_id(home.id()), None);
+        pending_in_turn(home.path(), home.id().as_str(), &turn)
+            .expect("read the store")
+            .map(|action| action.id)
+    };
+    proposed(&home, "k-1").await;
+    let id = propose_mail(&tool, &home).await;
+    assert_eq!(open(), Some(id.clone()));
+
+    // The decline: a whole ask, which reaches no model.
+    let no = as_window_sends("no k-1");
+    let llm = Arc::new(Scripted::new(vec![text("ok")]));
+    let owner = Some(AskOrigin::ChatOwner);
+    let answer = ask_from(&home, &tmp, llm.clone(), owner, &no).await;
+    let answer = answer.expect("a decline reply");
+    assert!(llm.requests().is_empty(), "a decline reached the model");
+    assert!(answer.contains("`k-1` is declined"), "{answer}");
+    assert!(stored(&home, "k-1").await.declined_at.is_some());
+    assert_eq!(open(), Some(id.clone()), "the decline closed the draft");
+    assert_eq!(sent(), 0);
+
+    // The decline's own words are no yes for the draft.
+    let refused = call(&tool, &home, &no, with_id(&id)).await;
+    let refused = refused.expect_err("sent without a yes");
+    assert!(refused.contains("not a single yes"), "{refused}");
+    assert!(fake.asked().is_empty(), "a prompt without a yes");
+    assert_eq!(sent(), 0);
+
+    // The yes alone does not send: the presence check must grant too.
+    let yes = as_window_sends("yes");
+    let refused = call(&tool, &home, &yes, with_id(&id)).await;
+    let refused = refused.expect_err("sent without presence");
+    assert!(refused.contains("not approved at this Mac"), "{refused}");
+    assert_eq!(fake.asked().len(), 1);
+    assert_eq!(sent(), 0);
+    assert!(consumed(&home).is_empty());
+
+    drop(refusing);
+    let fake = FakeTouchId::granted();
+    let _granting = install(home.path(), &fake);
+    let out = call(&tool, &home, &yes, with_id(&id)).await;
+    assert_eq!(out.expect("sent")["status"], "sent");
+    assert_eq!(sent(), 1);
+    let asked = fake.asked();
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    assert!(asked[0].contains(&id), "{asked:?}");
+    assert_eq!(consumed(&home).len(), 1);
 }
 
 /// A `chat_owner` yes in a fresh home with `fake` installed is a presence

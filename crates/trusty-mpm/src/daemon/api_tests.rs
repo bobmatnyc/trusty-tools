@@ -1491,6 +1491,8 @@ async fn doctor_endpoint_returns_report() {
         "tcp_listeners",
         // #12849: the trusty-console launchd job.
         "console_launchd",
+        // #13141: the assistants' plan runner launchd job.
+        "plan_runner",
         // #6529: pseudo-terminal headroom — a session leak exhausts it and the
         // next spawn fails with a bare ENXIO.
         "pty_headroom",

@@ -60,7 +60,8 @@ pub const CUT: Shape = &[
     ("typed", &[Ty::Int]),
     ("accepted", &[Ty::Int]),
 ];
-/// `TYPED`: a `page_type` into a date, time, color or range field (#14340).
+/// `TYPED`: a `page_type` into a date, time, color or range field (#14340), or a
+/// `page_select` on a secret select (#14496).
 ///
 /// Why: the page may normalize or revert the value, so the reply names what the field holds.
 /// What: `value` after the page handled the events; null for a secret field (#12246).

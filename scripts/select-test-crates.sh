@@ -407,7 +407,8 @@ CRED_MUTATIONS="set_var remove_var load_env_local_once EnvVarGuard with_env in_s
 # trusty-mpm's `the_repo_gate_scripts_allow_8879` runs the five gates below
 # through the pm-guard, which reads each script and every script it sources
 # or runs: check_line_cap -> lib/sloc_awk.sh; check_changelog_fragment ->
-# lib/source_class.sh, assemble-changelog.sh, check-changelog-assembled.sh;
+# lib/source_class.sh, assemble-changelog.sh, check-changelog-assembled.sh (->
+# lib/crate_lookup.sh);
 # check_sld -> lib/run_or_cargo.sh -> lib/install_paths.py; release-gate ->
 # sandbox_daemon.sh (-> lib/bin_fresh.sh, lib/sandbox_install_paths.sh ->
 # .py, lib/sandbox_exec.sh, lib/sandbox_sweep.sh), lib/install_paths.py. Add a line when a test starts
@@ -424,6 +425,7 @@ trusty-mpm scripts/check-changelog-assembled.sh
 trusty-mpm scripts/sandbox_daemon.sh
 trusty-mpm scripts/lib/sloc_awk.sh
 trusty-mpm scripts/lib/source_class.sh
+trusty-mpm scripts/lib/crate_lookup.sh
 trusty-mpm scripts/lib/run_or_cargo.sh
 trusty-mpm scripts/lib/install_paths.py
 trusty-mpm scripts/lib/bin_fresh.sh
@@ -452,6 +454,7 @@ trusty-mpm scripts/lib/sandbox_sweep.sh
 # read the scan cannot see, kept by hand.
 SOURCE_READERS="
 trusty-architect crates/trusty-mpm/src/assets/architect/scripts
+trusty-assistants crates/trusty-search/tests/reindex_quantize_env_conflict_8737.rs
 trusty-common crates/trusty-analyze/help.yaml
 trusty-common crates/trusty-memory/help.yaml
 trusty-common crates/trusty-mpm/help.yaml
@@ -474,6 +477,7 @@ trusty-console crates/trusty-assistants/src/ask/turn_log.rs
 trusty-console crates/trusty-assistants/src/assistants/home.rs
 trusty-console crates/trusty-assistants/src/assistants/instance.rs
 trusty-console crates/trusty-assistants/src/cli.rs
+trusty-console crates/trusty-assistants/src/handoff/architect.rs
 trusty-console crates/trusty-assistants/src/handoff/ledger.rs
 trusty-console crates/trusty-assistants/src/handoff/mod.rs
 trusty-console crates/trusty-assistants/src/lifecycle/mod.rs
@@ -491,10 +495,7 @@ trusty-crate-contracts crates/trusty-analyze/tests/support/fake_search.rs
 trusty-installer crates/trusty-architect/Cargo.toml
 trusty-installer crates/trusty-summarizer/Cargo.toml
 trusty-markdown crates/trusty-summarizer/tests/fixtures/stand_in_worker.sh
-trusty-mcp crates/trusty-analyze/src/service/rpc.rs
 trusty-mcp crates/trusty-memory/src/transport/uds.rs
-trusty-mcp crates/trusty-search/src/service/rpc/streams.rs
-trusty-mcp crates/trusty-search/src/service/socket.rs
 trusty-mpm crates/trusty-architect/src/ledger/limits.rs
 trusty-mpm crates/trusty-architect/tests/fixtures/a4
 trusty-mpm crates/trusty-architect/tests/fixtures/ledger/pm-small
@@ -504,6 +505,7 @@ trusty-console crates/trusty-analyze/src # linux_lifecycle/tests.rs joins a bare
 trusty-console crates/trusty-memory/src # linux_lifecycle/tests.rs joins a bare crate name
 trusty-console crates/trusty-mpm/src # linux_lifecycle/tests.rs joins a bare crate name
 trusty-console crates/trusty-search/src # linux_lifecycle/tests.rs joins a bare crate name
+trusty-console crates/trusty-assistants/src/handoff/architect_requests.rs # assistants_uds/tests.rs names it in a const inside a function (#14492)
 trusty-installer crates/trusty-architect/src/bin # architect_release_12265.rs lists the bins through cargo metadata (#14170)
 trusty-mpm docs/reference/guard-policies.md # guard_policy_tests.rs compares it with the rendered table at run time (#14170)
 trusty-mpm docs/specs/SPEC-PMINSTR-01-p1-p2-instruction-restructure.md # instruction_safety_core_tests.rs reads its table at run time (#14170)

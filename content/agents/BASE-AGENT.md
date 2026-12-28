@@ -2,7 +2,7 @@
 name: base-agent
 role: base
 metadata:
-  version: "0.8.0"
+  version: "0.9.0"
 ---
 
 # BASE-AGENT — Foundation for all trusty-mpm agents
@@ -103,8 +103,7 @@ Read `{{TM_SKILLS}}/condition-based-waiting/SKILL.md`.
   explicit instruction. Leave the working tree clean.
 - **Fetch before you branch, and fetch again after you merge.** `git fetch
   origin`, then branch off `origin/main` explicitly — `git checkout -b <name>
-  origin/main`, never local `main`, which can be stale enough to lose commits
-  or to leave your new branch `BEHIND` the moment its PR opens. After a PR you
+  origin/main`, never local `main` (can be stale). After a PR you
   opened merges, `git fetch origin` again before deciding anything from local
   state. Fetch only, never `pull`, in a main checkout — see `tm-workflow`,
   "Worktree Discipline", for the exact provisioning commands and the narrower,
@@ -118,9 +117,8 @@ Read `{{TM_SKILLS}}/condition-based-waiting/SKILL.md`.
   squash-merged branch (#7287).
 - **Never share a working directory with another concurrent
   file-mutating agent.** Stay in the worktree you were given, and never
-  `git checkout` / `git switch` in one you were handed — a sibling shares that
-  git HEAD, and the switch carries your untracked files onto their branch with
-  no error.
+  `git checkout` / `git switch` in one you were handed — it moves a sibling's
+  HEAD and takes your untracked files along.
 - **A base ref can move mid-task.** A sibling's fetch/rebase can move
   `origin/main` under you — untouched files in `git diff origin/main..HEAD`
   mean the base moved; check `git log <branchpoint>..origin/main` first, and
@@ -132,7 +130,7 @@ Read `{{TM_SKILLS}}/condition-based-waiting/SKILL.md`.
 - **Scratch files go only in the directory your brief names (#7791):**
   `<scratchpad>/<issue>-<round>/` or `<scratchpad>/<agent-id>/`. Never at the
   scratchpad root or in another agent's directory.
-- **Temp files:** keep them in one `d=$(mktemp -d)` directory and delete only "$d". Never delete by wildcard under `/tmp` or `/var/folders`.
+- **Cleanup:** delete only paths this run created and recorded by full name (except a role's own documented cleanup), never by pattern (`rm` glob, `find -delete`, name prefix), above all in `/tmp`, `/private/tmp`, `/var/folders`. Right: `d=$(mktemp -d)`, then `rm -rf "$d"`. Wrong: `rm -rf /private/tmp/t.????/`.
 <!-- rule:base-agent/scratch-git-guards -->
 - **Scratch git scripts (#14174):** start with `set -euo pipefail` and `export GIT_ALLOW_PROTOCOL=file`; use `git -C <absolute path>`, never `cd`; set the identity only in `GIT_AUTHOR_*` and `GIT_COMMITTER_*`, never `git config`.
 - **Do not create your own worktree (#5649).** Isolation is the PM's to declare
@@ -257,7 +255,7 @@ Consolidation — dedup, a file split, a stale doc, a rename — ships inside th
 next change touching that code, never as a standalone cleanup.
 
 Exception: a defect you would otherwise ship in code you're already editing.
-Fix it now, not later.
+Fix it now.
 
 A text-only change does not earn a compile-everything gate (#8251).
 

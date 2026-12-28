@@ -84,6 +84,8 @@ fn a_worker_stuck_in_a_document_exits_when_its_host_is_killed() {
     let host = Command::new(built("trusty-summarizer"))
         .current_dir(tmp.path())
         .env_remove("TRUSTY_SUMMARIZER_CONFIG")
+        // #13629: no session, so no row reaches the operator's ledger.
+        .env_remove("CLAUDE_CODE_SESSION_ID")
         .arg("--config")
         .arg(&config)
         .args(["summarize", "--no-warm", "--no-cache"])

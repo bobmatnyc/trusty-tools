@@ -554,6 +554,35 @@ async fn a_failed_unpark_fails_the_spawn_by_name() {
     assert!(err.contains("still parked"), "{err}");
 }
 
+/// Why: #14185 — with the project map unread, no index is known to be parked,
+/// yet the error said one was, with an empty name.
+/// Test: this function IS the test.
+#[tokio::test]
+async fn an_unread_map_claims_no_parked_index_14185() {
+    use crate::session_manager::index_restore::tests::unreadable_map;
+    use crate::session_manager::index_restore::{IndexRestore, METHOD_MAP, restore_for_session};
+    use crate::session_manager::index_shutdown::tests::{healthy_memory, rig};
+    let (dir, _reg, _fake, mgr, registry) = fixture().await;
+    let (id, _ws) = seed_bound(
+        &mgr,
+        &dir,
+        ManagedSessionState::Active,
+        SessionKind::default(),
+    )
+    .await;
+    let record = mgr.get(&id).await.expect("session");
+    let rig = rig(unreadable_map(), healthy_memory()).await;
+    let cap = Ok(IndexRestore::at(Some(rig.search_socket())));
+
+    let err = restore_for_session(&registry, &record, cap)
+        .await
+        .expect_err("an unread map is a failure");
+
+    assert!(err.contains(METHOD_MAP), "{err}");
+    assert!(!err.contains("still parked"), "{err}");
+    assert!(!err.contains("[]"), "{err}");
+}
+
 /// #10989 F2: a project with no session records still has a palace to unload.
 /// Its checkout comes from the registry row (`local_checkout_for`), so the
 /// decommission succeeds while a healthy trusty-memory runs.

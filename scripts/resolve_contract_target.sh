@@ -15,15 +15,17 @@
 #     3. otherwise, unresolved — a loud SKIP.
 #   On exit 0 and 10 it prints three lines on stdout:
 #     crate=<name>
-#     version=<[package] version from crates/<name>/Cargo.toml>
-#     contracts=crates/<name>/contracts.json
+#     version=<[package] version from <dir>/Cargo.toml>
+#     contracts=<dir>/contracts.json
+#   <dir> is crates/<name>, or the directory scripts/lib/crate_lookup.sh gives
+#   for a crate outside crates/ (#14506).
 #   Annotations (::warning:: / ::error::) go to stderr, labelled with --gate.
 #
 # Usage: INPUT_CRATE=… REF_TYPE=… REF_NAME=… \
 #          bash scripts/resolve_contract_target.sh --gate <label>
 # Exit:
 #   0   resolved, and the crate has a contracts.json
-#   1   unknown crate: no crates/<name>/Cargo.toml, or not a crate name (error)
+#   1   unknown or undecidable crate, or not a crate name (error)
 #   2   usage error
 #   10  resolved, but the crate has no contracts.json (SKIP naming the crate)
 #   11  the crate could not be resolved (SKIP)
@@ -72,20 +74,27 @@ else
   exit 11
 fi
 
-if [[ ! "$crate" =~ ^[A-Za-z0-9_-]+$ || ! -f "${REPO_ROOT}/crates/${crate}/Cargo.toml" ]]; then
+# shellcheck source=lib/crate_lookup.sh
+. "${REPO_ROOT}/scripts/lib/crate_lookup.sh"
+lookup_rc=0
+dir="$(crate_release_dir "$REPO_ROOT" "$crate")" || lookup_rc=$?
+if [[ "$lookup_rc" -eq 2 ]]; then
+  echo "::error::${GATE}: the directory of crate '${crate}' is undecided; see the crate-lookup line above." >&2
+  exit 1
+elif [[ "$lookup_rc" -ne 0 ]]; then
   echo "::error::${GATE}: unknown crate '${crate}' — crates/${crate}/Cargo.toml does not exist in this tree." >&2
   exit 1
 fi
 
 version="$(awk -F'"' '/^\[package\]$/ { p = 1; next } /^\[/ { p = 0 }
                       p && /^version[[:space:]]*=/ { print $2; exit }' \
-  "${REPO_ROOT}/crates/${crate}/Cargo.toml")"
+  "${REPO_ROOT}/${dir}/Cargo.toml")"
 if [[ -z "$version" ]]; then
-  echo "::error::${GATE}: crates/${crate}/Cargo.toml has no [package] version." >&2
+  echo "::error::${GATE}: ${dir}/Cargo.toml has no [package] version." >&2
   exit 1
 fi
 
-contracts="crates/${crate}/contracts.json"
+contracts="${dir}/contracts.json"
 echo "crate=${crate}"
 echo "version=${version}"
 echo "contracts=${contracts}"

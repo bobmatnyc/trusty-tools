@@ -40,7 +40,12 @@ use super::super::super::heredoc::{HeredocBodies, blank_spans};
 use super::super::super::plain_reading;
 use super::super::super::shell_lex::{QuoteScan, WrappedCommand, wrapped_command};
 use super::readers::{reader_is_safe, sed_prints_only};
-use super::{ServerEnv, judge_hit, names_whole_server_kill, socket};
+use super::{Kills, ServerEnv, judge_hit, names_whole_server_kill, socket};
+use crate::commands::hook_rewrite::is_env_assignment;
+
+// #14510: `kill-session -a` whose target is a substitution.
+#[path = "tmux_kill_server_others.rs"]
+mod others;
 
 /// Nesting depth (substitutions, command-string arguments) the walk reads.
 const MAX_DEPTH: usize = 4;
@@ -59,16 +64,19 @@ pub(super) struct Walk<'a> {
     /// The whole command or script body, which holds the assignments.
     script: &'a str,
     env: &'a ServerEnv,
+    /// #14510: which kills are judged.
+    kills: Kills,
     /// The first log-only finding: the call runs and the hook records it.
     pub(super) soft: Option<String>,
 }
 
 impl<'a> Walk<'a> {
-    /// A walk over `script` under the hook's `env`.
-    pub(super) fn new(script: &'a str, env: &'a ServerEnv) -> Self {
+    /// A walk over `script` under the hook's `env`, for `kills`.
+    pub(super) fn new(script: &'a str, env: &'a ServerEnv, kills: Kills) -> Self {
         Self {
             script,
             env,
+            kills,
             soft: None,
         }
     }
@@ -87,6 +95,8 @@ impl<'a> Walk<'a> {
             self.note("it nests deeper than the guard reads");
             return Ok(());
         }
+        // #14510: read with each substitution whole, beside the walk below.
+        self.other_sessions(text, depth)?;
         let text = quote_escaped_semicolons(text);
         let scan = HeredocBodies::scan(&text);
         let spans: Vec<(usize, usize)> = scan.bodies().iter().map(|b| b.span).collect();
@@ -137,7 +147,8 @@ impl<'a> Walk<'a> {
             let positions = program_positions(&argv);
             if let Some(&(pos, _)) = positions
                 .iter()
-                .find(|(_, p)| p.eq_ignore_ascii_case("tmux"))
+                // #14510: `NAME=/x/tmux` in front of a program is not one.
+                .find(|(at, p)| p.eq_ignore_ascii_case("tmux") && !is_env_assignment(&argv[*at]))
             {
                 self.tmux_command(&argv, pos, depth)?;
                 continue;
@@ -176,7 +187,7 @@ impl<'a> Walk<'a> {
                 self.note(why);
                 continue;
             }
-            match judge_hit(&hit, self.env) {
+            match judge_hit(&hit, self.env, self.kills) {
                 Ok(()) => {}
                 Err(miss) if miss.fleet => return Err(miss.why),
                 Err(miss) => self.note(miss.why),

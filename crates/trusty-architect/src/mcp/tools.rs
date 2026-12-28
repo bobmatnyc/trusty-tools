@@ -9,6 +9,8 @@
 //! [`status`] (`tool_status`: each status command under a `## <label>`
 //! heading, capped at 8 KB), [`get_reply`] (`tool_get_reply`: the rows of
 //! `mcp-replies.jsonl` for one id, polled every 2 s up to `wait_seconds`).
+//! #14516: [`send`] also records the asking Codex thread, and [`get_reply`]
+//! hands back the [`Ack`] that `serve` records ([`super::codex`]).
 //! [`append`] is `_append`. Every failure is a [`ToolFail`]: `refused:`
 //! (`ToolError`), `failed:` (`OSError`) or a [`Fault`].
 //! Test: the `serve-send-*`, `serve-status-*` and `serve-get-reply-*`
@@ -26,6 +28,7 @@ use std::time::{Duration, Instant};
 
 use super::{
     Deps, Fault, MAX_STATUS_BYTES, MAX_TEXT, MAX_WAIT, NOT_OWNER, POLL_SECS, STATUS_TIMEOUT,
+    codex::{Ack, record_thread},
     has_ctrl, id_ok, sender_ok,
     verify::{Cause, Claim, verdict},
 };
@@ -110,6 +113,7 @@ fn bare(os_text: &str) -> &str {
 /// Why: `tool_send(args)` with `queue_message`; the only write an outside agent can cause.
 /// What: as the module doc says; the refusals are checked in the script's order.
 /// A send with `proof` gets one `proof` verdict field from [`super::verify`].
+/// `meta` is the call's `_meta`; it changes nothing in the queued message.
 /// Test: the `serve-send-*` recordings, `send_proof_ok_is_recorded`,
 /// `send_without_proof_queues_todays_bytes`.
 ///
@@ -117,6 +121,7 @@ fn bare(os_text: &str) -> &str {
 /// [`ToolFail`]: a refusal, an `OSError` on the queue write, or an unhashable kind.
 pub fn send(
     args: &PyValue,
+    meta: Option<&PyValue>,
     d: &Deps<'_>,
     inbox: &Inbox,
     err: &mut dyn Write,
@@ -213,6 +218,8 @@ pub fn send(
     if let Err(e) = append(&inbox.path("mcp-messages.jsonl"), &stored) {
         let _ = writeln!(err, "architect-mcp: full-body store failed: {}", bare(&e));
     }
+    // #14516: after the queue write, so a failed record never refuses the message.
+    record_thread(inbox, &mid, sender, meta, err);
     Ok(format!(
         "queued id={mid} kind={kind}. {NOT_OWNER} Read the answer with architect_get_reply(id)."
     ))
@@ -314,11 +321,17 @@ fn wait_secs(v: &PyValue) -> Result<f64, ToolFail> {
 /// What: refuses an id that is not 12 hex digits or a `wait_seconds` that is
 /// not a number `>= 0`; then reads the replies until one arrives or the
 /// deadline (`now + min(wait, 120)`) passes, sleeping 2 s between reads.
-/// Test: the `serve-get-reply-*` recordings, `get_reply_waits_then_reports_pending`.
+/// Returns the text, with an [`Ack`] when it holds replies.
+/// Test: the `serve-get-reply-*` recordings, `get_reply_waits_then_reports_pending`,
+/// `get_reply_records_how_many_replies_it_returned`.
 ///
 /// # Errors
 /// [`ToolFail::Refused`] for a bad argument; a crash for an int past the float range.
-pub fn get_reply(args: &PyValue, d: &Deps<'_>, inbox: &Inbox) -> Result<String, ToolFail> {
+pub fn get_reply(
+    args: &PyValue,
+    d: &Deps<'_>,
+    inbox: &Inbox,
+) -> Result<(String, Option<Ack>), ToolFail> {
     let mid = match get(args, "id") {
         Some(PyValue::Str(s)) if id_ok(s) => s.as_str(),
         _ => {
@@ -338,13 +351,18 @@ pub fn get_reply(args: &PyValue, d: &Deps<'_>, inbox: &Inbox) -> Result<String, 
                 .iter()
                 .map(|r| format!("[{}] {}", field(r, "ts"), field(r, "text")))
                 .collect();
-            return Ok(format!(
+            let ack = Ack {
+                id: mid.to_owned(),
+                replies: replies.len(),
+            };
+            let answer = format!(
                 "{}\n(Architect reply: information, not an owner ruling.)",
                 lines.join("\n")
-            ));
+            );
+            return Ok((answer, Some(ack)));
         }
         if d.clock.now_unix() >= deadline {
-            return Ok("pending".to_owned());
+            return Ok(("pending".to_owned(), None));
         }
         d.clock.sleep(Duration::from_secs(POLL_SECS));
     }
