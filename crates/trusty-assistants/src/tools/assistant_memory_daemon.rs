@@ -6,11 +6,13 @@
 //! the prompt-capture palace could list or forget tm's captured prompts.
 //! What: [`rpc_outside_prompts`] runs a list or a forget with the prompts
 //! room's drawers looked up first, then left out of the list or refused for
-//! the forget. The pure helpers serve the ask's MCP reads
+//! the forget. #14324: a daemon that can leave the room out itself is asked
+//! to, so that lookup, which grows with the room, is only the fallback. The
+//! pure helpers serve the ask's MCP reads
 //! (`crate::ask::memory_read`) too. [`ensure_palace`] provisions the own
 //! palace before a first write. #14052: [`own_palace_missing`] reads a list
 //! or recall of an own palace not created yet as nothing saved.
-//! Test: `prompts_room_tests`, `crate::ask::tests::prompts_room_tests`,
+//! Test: `prompts_room_tests`, `exclude_room_tests`, `crate::ask::tests::prompts_room_tests`,
 //! `missing_palace_tests`.
 
 use std::collections::HashSet;
@@ -62,6 +64,47 @@ pub(crate) fn lookup_args(palace: &Value) -> Value {
     json!({ "palace": palace, "room": PROMPTS_ROOM, "limit": u64::MAX, "full": true })
 }
 
+/// The `memory_list` argument that leaves out a room in every wing, and the
+/// reply field a daemon that applied it repeats the value in (#14324).
+const EXCLUDE_ROOM: &str = "exclude_room";
+
+/// `args`, a `memory_list`, asking the daemon to leave out [`PROMPTS_ROOM`].
+/// Test: `exclude_room_tests::a_list_past_the_frame_limit_shows_the_own_drawers`.
+pub(crate) fn without_prompts(mut args: Value) -> Value {
+    if let Some(map) = args.as_object_mut() {
+        map.insert(EXCLUDE_ROOM.into(), json!(PROMPTS_ROOM));
+    }
+    args
+}
+
+/// [`lookup_args`] that also ask whether the daemon can leave the room out.
+///
+/// Why: #14324 — one call serves both daemons. One with the argument answers
+/// no drawer and the echo ([`left_out`]); an older one ignores it, and its
+/// reply is the lookup itself.
+/// Test: `exclude_room_tests::a_daemon_without_the_echo_is_read_as_before`.
+pub(crate) fn probe_args(palace: &Value) -> Value {
+    without_prompts(lookup_args(palace))
+}
+
+/// Whether `reply` says the daemon left out [`PROMPTS_ROOM`]; the echo is
+/// removed, so the model never sees it. Another value is no echo (#14324).
+/// Test: `exclude_room_tests::a_daemon_without_the_echo_is_read_as_before`.
+pub(crate) fn left_out(reply: &mut Value) -> bool {
+    let echo = reply
+        .as_object_mut()
+        .and_then(|map| map.remove(EXCLUDE_ROOM));
+    echo.as_ref().and_then(Value::as_str) == Some(PROMPTS_ROOM)
+}
+
+/// Whether `error`, a failed [`probe_args`] call, is the daemon refusing the
+/// exclusion itself (its room records are unreadable), so the plain lookup may
+/// still work. The daemon names the argument in that error only (#14324).
+/// Test: `exclude_room_tests::a_refused_exclusion_falls_back_to_the_lookup`.
+pub(crate) fn refused_exclusion(error: &str) -> bool {
+    error.contains(EXCLUDE_ROOM)
+}
+
 /// An error when `reply`, the daemon's answer to `what`, does not hold every
 /// row asked for.
 ///
@@ -94,7 +137,8 @@ fn drawer_key(id: &str) -> String {
     uuid::Uuid::parse_str(id).map_or_else(|_| id.to_string(), |u| u.to_string())
 }
 
-/// The drawer ids a [`lookup_args`] `reply` lists.
+/// The drawer ids a [`lookup_args`] `reply` lists; also those of the whole
+/// list a forget reads without the room (#14324).
 ///
 /// What: an error, never an empty or partial set, when the reply was cut
 /// ([`ensure_whole`]), has no row list, or a row has no string `drawer_id`.
@@ -142,6 +186,8 @@ pub(crate) fn widened(mut args: Value, excluded: usize) -> (Value, Asked) {
             .map_or(DAEMON_REPLY_BYTES, |n| n.min(DAEMON_REPLY_BYTES_MAX))
     });
     if let Some(map) = args.as_object_mut() {
+        // #14324: this list drops the prompts itself; the daemon did not.
+        map.remove(EXCLUDE_ROOM);
         let wide = limit.saturating_add(excluded as u64);
         map.insert("limit".into(), json!(wide));
         if excluded > 0 {
@@ -232,11 +278,25 @@ fn fit(page: &mut Value, max_bytes: usize) {
 ///
 /// Why: #14051 — the daemon leaves that room out of recall only.
 /// What: any method but `memory_list` and `memory_forget` is called as it
-/// stands. Those two first read the room's drawers in the call's palace
-/// ([`lookup_args`]; a failed, cut or unreadable lookup is the call's error). A
-/// forget of one of them is refused with [`NOT_IN_PALACE`] and never sent; a
-/// list is sent [`widened`] and answered without them ([`drop_prompts`]).
-/// Test: `prompts_room_tests` — the whole module.
+/// stands. For those two the daemon is first asked to leave the room out
+/// ([`probe_args`], #14324).
+///
+/// - It did: a list is sent with the exclusion. A forget is sent only for a
+///   drawer in the palace's whole list without the room, retired drawers and
+///   every wing included; an absent id is refused with [`NOT_IN_PALACE`].
+/// - It did not, or that list failed, was cut, is unreadable or has no echo:
+///   the room's drawers in the call's palace are read ([`lookup_args`]; a
+///   failed, cut or unreadable lookup is the call's error). A forget of one of
+///   them is refused with [`NOT_IN_PALACE`] and never sent; a list is sent
+///   [`widened`] and answered without them ([`drop_prompts`]).
+///
+/// So with a daemon that has the exclusion a forget fails for size only when
+/// both the palace without the room and the room itself pass the reply limit.
+/// The exclusion holds in every wing; the lookup names no wing, which the
+/// daemon reads as the default wing's room only, so on that path a `prompts`
+/// room of another wing is not recognised, as before #14324.
+///
+/// Test: `prompts_room_tests` and `exclude_room_tests` — the whole modules.
 pub(super) async fn rpc_outside_prompts(
     socket: &Path,
     method: &str,
@@ -248,7 +308,39 @@ pub(super) async fn rpc_outside_prompts(
         return rpc(socket, method, args, timeout).await;
     }
     let palace = args.get("palace").cloned().unwrap_or(Value::Null);
-    let lookup = rpc(socket, "memory_list", lookup_args(&palace), timeout).await?;
+    let mut lookup = match rpc(socket, "memory_list", probe_args(&palace), timeout).await {
+        Err(e) if refused_exclusion(&format!("{e:#}")) => None,
+        probe => Some(probe?),
+    };
+    if lookup.as_mut().is_some_and(left_out) {
+        // #14324: nothing below reads the room unless this answer is unusable.
+        lookup = None;
+        if method == "memory_forget" {
+            // No `hide_retired`: a retired drawer stays forgettable.
+            let all = json!({ "palace": palace, "limit": u64::MAX, "full": true });
+            if let Ok(mut own) = rpc(socket, "memory_list", without_prompts(all), timeout).await
+                && left_out(&mut own)
+                && let Ok(ids) = prompt_ids(&own)
+            {
+                let id = args.get("drawer_id").and_then(Value::as_str).unwrap_or("");
+                anyhow::ensure!(
+                    ids.contains(&drawer_key(id)),
+                    "{NOT_IN_PALACE}: no such drawer was found outside the write-only \
+                     {PROMPTS_ROOM} room; nothing was deleted"
+                );
+                return rpc(socket, method, args, timeout).await;
+            }
+        } else if let Ok(mut page) =
+            rpc(socket, method, without_prompts(args.clone()), timeout).await
+            && left_out(&mut page)
+        {
+            return Ok(page);
+        }
+    }
+    let lookup = match lookup {
+        Some(reply) => reply,
+        None => rpc(socket, "memory_list", lookup_args(&palace), timeout).await?,
+    };
     let excluded = prompt_ids(&lookup).map_err(anyhow::Error::msg)?;
     if method == "memory_forget" {
         let id = args.get("drawer_id").and_then(Value::as_str).unwrap_or("");
@@ -319,6 +411,11 @@ pub(crate) async fn ensure_palace(socket: &Path, policy: &MemoryPolicy) -> anyho
 #[cfg(test)]
 #[path = "assistant_memory_prompts_tests.rs"]
 mod prompts_room_tests;
+
+// #14324: the daemon leaves the room out; its own file, #14051's is unchanged.
+#[cfg(test)]
+#[path = "assistant_memory_exclude_room_tests.rs"]
+mod exclude_room_tests;
 
 // #14052: an own palace not created yet reads as nothing saved.
 #[cfg(test)]

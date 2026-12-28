@@ -45,6 +45,7 @@ pub mod keychain_migrate;
 pub mod launchd;
 pub mod leases;
 mod legacy;
+mod marks; // #12983
 pub mod mcp_args;
 pub mod mcp_cli;
 mod mcp_headers;

@@ -36,6 +36,8 @@ const EXE: &str = env!("CARGO_BIN_EXE_trusty-browser-mcp");
 struct Script {
     replies: VecDeque<Option<String>>,
     frames: Vec<(String, Option<String>)>,
+    /// #12983: the `describe` frames.
+    described: Vec<String>,
 }
 
 /// A scripted `agent.sock`, like `capture_mcp.py`'s `FakeBroker`.
@@ -98,10 +100,16 @@ fn serve(mut conn: UnixStream, script: &Mutex<Script>) {
         }
         let reply = {
             let mut s = script.lock().expect("lock");
-            let reply = s.replies.pop_front().expect("an unscripted frame was sent");
             let request = String::from_utf8(body).expect("utf-8 frame");
-            s.frames.push((request, reply.clone()));
-            reply
+            if request.starts_with(r#"{"op": "describe""#) {
+                // #12983: refused as an older broker does; not part of the Python capture.
+                s.described.push(request);
+                Some(r#"{"ok":false,"error":"InvalidRequest"}"#.to_owned())
+            } else {
+                let reply = s.replies.pop_front().expect("an unscripted frame was sent");
+                s.frames.push((request, reply.clone()));
+                reply
+            }
         };
         let Some(reply) = reply else { return };
         let mut out = (reply.len() as u32).to_ne_bytes().to_vec();
@@ -360,6 +368,16 @@ fn connect_exchange_replays_byte_identically() {
         &roots.shown,
     ];
     let fresh = replay("connect", &args, &broker, &roots);
+    // #12983: besides the capture, each attach names the client and the folder it runs in, never a path.
+    let folder = std::env::current_dir().expect("cwd");
+    let folder = folder.file_name().expect("name").to_string_lossy();
+    let named =
+        format!(r#"{{"op": "describe", "client": "fixture-capture", "project": "{folder}"}}"#);
+    let described = broker.script.lock().expect("lock").described.clone();
+    assert!(
+        !described.is_empty() && described.iter().all(|d| *d == named),
+        "{described:?}"
+    );
     fs::set_permissions(root.join("locked"), fs::Permissions::from_mode(0o600)).expect("chmod");
     // Each omitted request_id was a new uuid4 (plan section 3, item 14).
     assert!(fresh.len() >= 6, "fresh ids: {fresh:?}");

@@ -61,6 +61,16 @@ fn workflow_name_ok(name: &str) -> bool {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'_' || *c == b'-')
 }
 
+/// The last component of `dir`; `None` for the root and for `home`, which is no
+/// project and has the user's login name (#12983).
+fn folder_name(dir: &Path, home: Option<&Path>) -> Option<String> {
+    let real = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+    if home.is_some_and(|home| real(home) == real(dir)) {
+        return None;
+    }
+    dir.file_name().map(|n| n.to_string_lossy().into_owned())
+}
+
 #[cfg(target_os = "macos")]
 fn store() -> Box<dyn crate::vault::KeyStore> {
     Box::new(crate::vault::KeyringStore)
@@ -139,7 +149,15 @@ pub fn main() -> ExitCode {
         credential = Some(state.join("workflows").join(format!("{name}.json")));
     }
     let mode = match credential {
-        None => Mode::Connect(CodeSession::new(state.join("agent.sock")), root),
+        None => {
+            // #12983: a client starts its MCP server in the project folder; only its name is sent.
+            let folder = std::env::current_dir().ok().and_then(|d| {
+                let home = std::env::var_os("HOME").map(PathBuf::from);
+                folder_name(&d, home.as_deref())
+            });
+            let session = CodeSession::new(state.join("agent.sock")).described(folder);
+            Mode::Connect(session, root)
+        }
         Some(cred) => match open_workflow(&state, &cred) {
             Ok(wire) => Mode::Workflow(wire),
             Err(e) => {
@@ -165,6 +183,21 @@ pub fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_folder_name_is_taken() {
+        let of = |p: &str| folder_name(Path::new(p), Some(Path::new("/Users/me")));
+        assert_eq!(of("/Users/me/work/shop"), Some("shop".to_owned()));
+        assert_eq!(of("/"), None);
+        assert_eq!(of("/Users/me/"), None);
+        assert_eq!(folder_name(Path::new("/"), None), None);
+        // The current folder comes with its links resolved; HOME may not.
+        let dir = tempfile::tempdir().expect("dir");
+        let (home, link) = (dir.path().join("login"), dir.path().join("link"));
+        std::fs::create_dir(&home).expect("home");
+        std::os::unix::fs::symlink(&home, &link).expect("link");
+        assert_eq!(folder_name(&home, Some(&link)), None);
+    }
 
     #[test]
     fn workflow_names_follow_the_python_pattern() {

@@ -211,6 +211,7 @@ async fn the_listed_site_gets_the_header_in_a_real_browser() {
     agent.hear().await;
     agent.ask("browser_select", r#"{"tab":8}"#).await;
     answer(&mut worker, PROBED).await;
+    named(&mut worker).await;
     let line = Json::parse(agent.hear().await.as_bytes()).expect("json");
     let result = line.get("result").and_then(|r| r.get("structuredContent"));
     let lease = s(result.expect("result"), "lease").to_owned();
@@ -268,6 +269,7 @@ async fn a_dead_secrets_server_is_never_replaced() {
     agent.hear().await;
     agent.ask("browser_select", r#"{"tab":8}"#).await;
     answer(&mut rig.worker, PROBED).await;
+    named(&mut rig.worker).await;
     let line = Json::parse(agent.hear().await.as_bytes()).expect("json");
     let result = line.get("result").and_then(|r| r.get("structuredContent"));
     let lease = s(result.expect("result"), "lease").to_owned();

@@ -26,6 +26,8 @@ final class DraftBox {
         self.kept = nil
         kept.drop()
     }
+    /// Turns that the Mac stored and never started. Here, so that a lock does not turn them into waiting ones (#13125).
+    @ObservationIgnored var unopened: [ThreadKey: Set<String>] = [:]
     var attachments: [ThreadKey: [DraftAttachment]] = [:]
     /// The caret or selection to restore when a thread's box is built again.
     @ObservationIgnored var selections: [ThreadKey: NSRange] = [:]
@@ -61,11 +63,29 @@ final class DraftBox {
         queues.removeValue(forKey: key)?.cancelAll()
         drafts[key] = nil
         attachments[key] = nil
+        unopened[key] = nil
     }
 
     /// Adds spoken words after any text already in the thread's box.
     func append(_ words: String, to key: ThreadKey) {
         drafts[key] = VoiceDelivery.appending(words, to: drafts[key, default: ""])
+    }
+}
+
+/// The store's view of its box.
+extension ChatStore {
+    var drafts: [ThreadKey: String] {
+        get { draftBox.drafts }
+        set { draftBox.drafts = newValue }
+    }
+    var attachments: [ThreadKey: [DraftAttachment]] {
+        get { draftBox.attachments }
+        set { draftBox.attachments = newValue }
+    }
+
+    func addAttachments(_ files: [DraftAttachment], to key: ThreadKey) {
+        guard !files.isEmpty else { return }
+        errors[key] = draftBox.add(files, to: key)
     }
 }
 

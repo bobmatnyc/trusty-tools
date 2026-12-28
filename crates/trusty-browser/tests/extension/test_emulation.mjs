@@ -10,8 +10,10 @@ import vm from "node:vm";
 const dir = new URL("../../extension/", import.meta.url);
 // #13486: timing.js holds page_timing, which pages.js wires in.
 const names = ["pages_read.js", "emulation.js", "pages.js", "worker.js", "codes.js", "pages_frames.js", "panel_link.js",
-  "timing.js", "netcapture.js", "pages_text.js", "header_masks.js", "headers.js"]; // #13580, #14053, #14102
-const [readJs, emulationJs, pagesJs, workerJs, codesJs, framesJs, panelJs, timingJs, netcapJs, textJs, masksJs, headersJs] =
+  "timing.js", "netcapture.js", "pages_text.js", "header_masks.js", "headers.js",
+  "cancel.js"]; // #13580, #14053, #14102
+const [readJs, emulationJs, pagesJs, workerJs, codesJs, framesJs, panelJs, timingJs, netcapJs, textJs, masksJs, headersJs,
+  cancelJs] =
   await Promise.all(names.map(f => readFile(new URL(f, dir), "utf8")));
 const email = "qa@example.org";
 const DARK = {javascript:false, color_scheme:"dark", width:1440, height:900};
@@ -65,7 +67,7 @@ function pages({script = async () => [{documentId:"D1", result:{ok:true}}]} = {}
       throw new Error("unexpected " + func.name);
     }}};
   const ctx = vm.createContext({chrome, TextEncoder, URL, setTimeout, clearTimeout});
-  for (const source of [readJs, emulationJs, framesJs, timingJs, pagesJs]) vm.runInContext(source, ctx);
+  for (const source of [readJs, cancelJs, emulationJs, framesJs, timingJs, pagesJs]) vm.runInContext(source, ctx);
   const cmds = ctx.TrustyPages.commands({identity:async () => email, grant:async () => ({scope:"profile"}),
     ended:async () => {}, remember:async () => {}, originOf:async () => null});
   const ask = (op, fields, grant = "g") => cmds.command({id:1, op, email, grant, ...fields});
@@ -414,7 +416,7 @@ async function worker({attached = [], slow = false} = {}) {
   const scripts = {"pages.js":pagesJs, "pages_read.js":readJs, "codes.js":codesJs, "emulation.js":emulationJs,
     "pages_frames.js":framesJs, "panel_link.js":panelJs, "timing.js":timingJs, // #13300, #13486
     "netcapture.js":netcapJs, // #13580
-    "header_masks.js":masksJs, "headers.js":headersJs, // #14102
+    "header_masks.js":masksJs, "headers.js":headersJs, "cancel.js":cancelJs, // #14102, #12983
     "pages_text.js":textJs, "indicator.js":""};
   const ctx = vm.createContext({chrome, crypto:webcrypto, TextEncoder, URL,
     TrustyControlIndicator:{clear(){}, clearAll(){}, grants:async () => {}}, setTimeout:() => 0, clearTimeout(){}});

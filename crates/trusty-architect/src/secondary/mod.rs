@@ -17,6 +17,7 @@ mod audit;
 mod bash;
 pub mod cli;
 mod decide;
+pub mod emit; // #13879: begin's line is printed, or its request is taken back
 mod fsio;
 mod intake;
 mod options; // See #12599 PR 2

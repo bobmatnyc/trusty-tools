@@ -8,7 +8,8 @@ import vm from "node:vm";
 
 const dir = new URL("../../../extension/", import.meta.url);
 const names = ["worker.js", "indicator.js", "pages.js", "codes.js", "panel_link.js", "pages_read.js", "emulation.js",
-  "pages_frames.js", "timing.js", "header_masks.js", "headers.js", "netcapture.js", "pages_text.js"];
+  "pages_frames.js", "timing.js", "header_masks.js", "headers.js", "netcapture.js", "pages_text.js",
+  "cancel.js"];
 const sources = Object.fromEntries(await Promise.all(names.map(async f => [f, await readFile(new URL(f, dir), "utf8")])));
 export const VALUE = "CANARY-14102 one two", NAME = "X-Preview-Id", ORIGIN = "https://app.example.test";
 export const email = "qa@example.org";
@@ -139,7 +140,7 @@ export async function worker({rules = [], userAgent = "Mozilla/5.0 Chrome/148.0.
     Date:class extends Date { static now() { return time.now(); } },
     setTimeout:time.setTimeout, clearTimeout:time.clearTimeout});
   ctx.importScripts = (...files) => {
-    for (const f of files) vm.runInContext(f === "indicator.js" ? "globalThis.TrustyControlIndicator = {clearAll(){}};"
+    for (const f of files) vm.runInContext(f === "indicator.js" ? "globalThis.TrustyControlIndicator = {clearAll(){}, forget(){}};"
       : patch(f, sources[f]), ctx);
   };
   vm.runInContext(patch("worker.js", sources["worker.js"]), ctx);

@@ -144,6 +144,8 @@ struct ChatError: LocalizedError {
 
 struct ChatAPI {
     let session: NativeSession
+    /// The waits between the tries to open one reply stream.
+    var streamPauses: [Duration] = [.milliseconds(500), .seconds(1), .seconds(2)]
     struct Agents: Decodable {
         let `default`: String
         let label: String?
@@ -349,10 +351,10 @@ struct ChatAPI {
         var request = URLRequest(url: endpoint, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 300)
         request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
         request.setValue("1", forHTTPHeaderField: "X-TA-Progress")
-        let (bytes, response) = try await session.transport.bytes(for: session.signed(request))
-        guard let http = response as? HTTPURLResponse, http.statusCode == 200,
-              http.mimeType == "text/event-stream" else { throw ChatError("TA could not open the reply stream.") }
+        let opened = try await openStream(request)
+        // Also for a stream that the Mac gave out before: the turn started.
         await update("connected", Event(text: nil, error: nil, name: nil, state: nil))
+        guard let bytes = opened else { throw LostStream() }
         // TA emits one JSON data line per named event.
         var kind = ""
         for try await line in bytes.lines {
@@ -366,7 +368,7 @@ struct ChatAPI {
                 kind = ""
             }
         }
-        throw ChatError("The reply stream ended early. Reload the conversation to check its saved reply.")
+        throw LostStream()
     }
 }
 
