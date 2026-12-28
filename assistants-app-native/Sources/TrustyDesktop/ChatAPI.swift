@@ -366,7 +366,7 @@ struct ChatAPI {
                 kind = ""
             }
         }
-        throw ChatError("The reply stream ended early. Reload the conversation to check its saved reply.")
+        throw LostStream()
     }
 }
 

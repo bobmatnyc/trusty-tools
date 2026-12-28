@@ -164,6 +164,9 @@ final class ChatStore {
         errors[key] = draftBox.add(files, to: key)
     }
 
+    /// #13125: the turn that still runs at the Mac, by the last read or a lost stream; see `follow`.
+    @ObservationIgnored var openTurns: [ThreadKey: String] = [:]
+    var rereads = 0
     private var activeTurns: [ThreadKey: String] = [:]
     private(set) var stopping: Set<ThreadKey> = []
     var phase: [ThreadKey: ReplyPhase] = [:]
@@ -315,6 +318,7 @@ final class ChatStore {
             try Task.checkCancellation()
             guard historyGeneration[key] == generation, !busy.contains(key), selection == key else { return }
             messages[key] = history.messages
+            openTurns[key] = history.turns.last(where: { $0.state == "open" })?.turn_id
             saveMessages(key)
             errors[key] = nil
         } catch {
@@ -529,7 +533,7 @@ final class ChatStore {
                 }
                 completed = turn
             }
-        } catch { errors[key] = error.localizedDescription }
+        } catch { errors[key] = error.localizedDescription; lost(error, in: key) }
 
         #if os(iOS)
         // #14217: a failed, cancelled or stopped turn never becomes `completedSpeechTurn`.

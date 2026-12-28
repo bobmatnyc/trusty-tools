@@ -107,8 +107,8 @@ struct PhoneChat: View {
         .task(id: store.directoryError == nil) { picture.load(); await store.loadUserName() }
         .task { await store.loadDirectory() }
         .task(id: store.busy) { await store.monitorRequests() }
-        .task(id: store.selection) {
-            if let key = store.selection { await store.load(key) }
+        .task(id: store.reading) { // #13125: also after a lost stream or a return to the app
+            if let key = store.selection { await store.follow(key) }
         }
         .sheet(isPresented: $showThreads) {
             ConversationBrowser(threads: store.threads, needsInput: store.needsInput, selection: store.selection) { item in
