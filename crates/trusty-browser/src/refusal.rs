@@ -179,6 +179,20 @@ pub fn with_reload_next(op: &str, refusal: Refusal) -> Refusal {
     }
 }
 
+/// #12777: the `next` step of a read with `attributes` the worker refused `InvalidRequest`.
+pub const ATTRIBUTES_NEXT: &str = "Use refs exactly as a read returned them. If they are, the loaded extension is older than `attributes`: reload it in chrome://extensions, browser_select the tab and read again, or leave `attributes` out";
+
+/// Add `next` = [`ATTRIBUTES_NEXT`] to an `InvalidRequest` when `attributes` was `asked`.
+///
+/// Test: `attributes_on_an_older_extension_name_the_reload` in `tests/parity_pages/attributes.rs`.
+pub fn with_attributes_next(asked: bool, refusal: Refusal) -> Refusal {
+    if asked && refusal.code == "InvalidRequest" {
+        refusal.with("next", ATTRIBUTES_NEXT)
+    } else {
+        refusal
+    }
+}
+
 /// Add `next` = [`ACCESS_NEXT`] to a tab result that reports `access: false` (#12639).
 /// Test: `no_access_names_the_reload_and_connect_remedy`.
 pub fn name_access_next(result: &mut Json) {

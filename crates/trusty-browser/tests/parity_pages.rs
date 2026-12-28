@@ -7,6 +7,8 @@
 //! connection) can be replayed in order. Randomness, the audit clock, the grant
 //! clock and the page clocks are the same fixed seams the capture installed.
 
+#[path = "parity_pages/attributes.rs"]
+mod attributes;
 mod common;
 #[path = "parity_pages/headers.rs"]
 mod headers;

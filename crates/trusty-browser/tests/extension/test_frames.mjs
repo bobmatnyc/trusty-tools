@@ -73,7 +73,9 @@ function browser({frames, allowed = [TOP + "/*"], injected = null, cdp = {}}) {
     const [mode, , options] = args;
     const scope = options.scope_ref ?? options.within_ref;
     if (scope != null && !f.elements.some(e => e.ref === scope)) return {error:"StaleElement"};
-    const list = scope != null ? f.elements.filter(e => e.ref !== scope) : f.elements;
+    // #12777: like pageInspect, an entry carries its class and id only when asked.
+    const list = (scope != null ? f.elements.filter(e => e.ref !== scope) : f.elements)
+      .map(({class:css, id, ...e}) => options.attributes === true && css ? {...e, class:css, id} : e);
     return mode === "read" ? read(f.origin, list, options.include_text ? f.text ?? "" : "") : found(f.origin, list.filter(e => e.name.includes(options.name)));
   };
   const chrome = {
@@ -195,6 +197,25 @@ test("a child ref is refused once its frame navigated", async () => {
   // #11808: drag and upload still take no frame ref; the six actions do (see the tests below).
   await failed(ask(cmds, "page_drag", {ref:"7:22.0", target:"7:22.1"}), "InvalidRequest");
   await failed(ask(cmds, "page_upload", {ref:"7:22.0", files:[{name:"a", type:"", data:""}]}), "InvalidRequest");
+});
+
+// #12777: the option reaches the child document, in an unscoped and a frame-scoped read and find.
+test("a child frame's entries carry class and id when asked", async () => {
+  const inner = {...element("22.1", "CHILD-LABEL-inner"), class:"card", id:"c1"};
+  const b = browser({frames:page({elements:[element("22.0", "CHILD-LABEL-7"), inner]}),
+    allowed:[TOP + "/*", CHILD + "/*"]});
+  const cmds = commands(b);
+  const got = async (op, fields) => {
+    const {result} = plain(await ask(cmds, op, fields));
+    const entry = (result.elements ?? result.matches).find(e => e.ref === "7:22.1");
+    return [entry.class, entry.id];
+  };
+  for (const [op, fields, key] of [["page_read", READ, "scope_ref"], ["page_find", FIND, "within_ref"]]) {
+    for (const scope of [null, "7:22.0"]) {
+      assert.deepEqual(await got(op, {...fields, [key]:scope, attributes:true}), ["card", "c1"], op + scope);
+      assert.deepEqual(await got(op, {...fields, [key]:scope}), [undefined, undefined], op + scope);
+    }
+  }
 });
 
 test("the frame count and byte share stay inside the result budget", async () => {
