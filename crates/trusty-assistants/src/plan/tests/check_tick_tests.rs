@@ -580,7 +580,15 @@ async fn a_check_never_reads_an_account_that_is_not_its_own() {
         rig.receive("side", "s1", "2027-01-01T00:05:00Z", "not for this one");
         if second {
             // The store refuses a second account, so change the file.
-            rig.check(0, "side").await;
+            // #13284: another instruction, else the first check comes back.
+            let mut new = plan(DEFAULT_CHECK_RULE, Tz::UTC);
+            new.assistant = rig.homes[0].id().to_string();
+            new.instruction = "File the inbox".to_string();
+            let spec = CheckSpec::email("side", Vec::new()).expect("spec");
+            rig.store(0)
+                .add_check(new, spec, utc(CREATED))
+                .await
+                .expect("second check");
             let path = rig.store(0).path().to_path_buf();
             let text = std::fs::read_to_string(&path).expect("store");
             let (first, last) = text.trim_end().rsplit_once('\n').expect("two lines");

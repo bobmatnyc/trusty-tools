@@ -30,6 +30,8 @@ mod clock_offset_tests;
 mod config_tests;
 // #12881: a coverage total must be stated by a source read in the ask.
 mod coverage_totals_tests;
+// #13773: a tool that reads nothing backs no claim in any answer guard.
+mod reads_nothing_tests;
 // #12453 M39: an instance-scoped connector (`trusty-things`).
 mod connector_scope_tests;
 // #13350: the owner's chat reply that declines a handoff proposal.

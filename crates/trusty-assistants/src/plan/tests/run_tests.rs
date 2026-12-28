@@ -737,9 +737,11 @@ impl Poster for HangingPoster {
 }
 
 /// Add a due plan to the store of `home`; the store and the plan's id.
-async fn add_due(home: &Path) -> (PlanStore, String) {
+async fn add_due(home: &Path, instruction: &str) -> (PlanStore, String) {
     let store = PlanStore::at(home.join(STORES_DIR).join("plans.jsonl"));
     let mut new = every_minute();
+    // #13284: two equal creates in one store are one plan.
+    new.instruction = instruction.to_string();
     // An hour, so no second slot falls due while the test runs.
     new.rule = Rule::Every {
         secs: parse_every("1h").expect("1h"),
@@ -781,7 +783,7 @@ async fn runs_at_stop(root: &Path, poster: &HangingPoster) -> Vec<(String, RunSt
 #[tokio::test]
 async fn a_stop_during_the_handoff_notices_keeps_the_line_of_a_settled_plan() {
     let (root, home) = root_with_home();
-    let (store, id) = add_due(&home).await;
+    let (store, id) = add_due(&home, "brief").await;
     let runs = runs_at_stop(root.path(), &HangingPoster::default()).await;
     assert_eq!(last_state(&store, &id).await, Some(RunState::Done));
     assert_eq!(runs, [(id, RunState::Done)]);
@@ -797,7 +799,10 @@ async fn a_stop_during_a_later_post_keeps_the_line_of_a_settled_plan() {
         let other = root.path().join(second_home);
         std::fs::create_dir_all(other.join(STORES_DIR)).expect("home");
         std::fs::write(other.join("instructions.md"), "You help.\n").expect("md");
-        let plans = [add_due(&home).await, add_due(&other).await];
+        let plans = [
+            add_due(&home, "first").await,
+            add_due(&other, "second").await,
+        ];
         let poster = HangingPoster {
             hang_post: Some(2),
             ..HangingPoster::default()
