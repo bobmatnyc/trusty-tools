@@ -106,8 +106,9 @@ pub enum AskOrigin {
     // #12975: made only by `AskRequest::channel_origin`, from a protocol 5
     // `chat` request carrying `owner_channel: true`; never parsed from a
     // request's own `origin` ([`wire_origin`]).
-    /// The console's verified owner: an owner channel whose every grant
-    /// needs a fresh presence proof at this Mac (`super::approval`).
+    /// The console's verified owner: an owner channel whose every grant but a
+    /// memory change's (#13600) needs a fresh presence proof at this Mac
+    /// (`super::approval`).
     ChatOwner,
     // #12797: posted by the plan runner when a keyed handoff finishes; its
     // text is the target's output, so the turn reads only.
@@ -201,7 +202,8 @@ impl Drop for EndOnDrop {
 /// [`AskTurn::off_owner_channel`] for an ask that did not come through an
 /// owner channel; such a turn can neither propose nor grant either. `origin`
 /// is the request's origin, kept for the owner-action audit line; #12975: a
-/// [`AskOrigin::ChatOwner`] grant also needs a presence proof. `life` says
+/// [`AskOrigin::ChatOwner`] grant also needs a presence proof, but not for a
+/// memory change (#13600). `life` says
 /// whether the turn still runs ([`AskTurn::is_live`]). `approved_run`
 /// (#12975) marks the run of an action the owner already approved
 /// ([`AskTurn::for_approved_run`]); such a turn never proposes. The fields are
@@ -236,7 +238,8 @@ impl AskTurn {
 
     /// This turn, recording that its ask came from `origin` (#12453 control
     /// 5). Whether it may grant is [`AskTurn::off_owner_channel`]'s; #12975:
-    /// a [`AskOrigin::ChatOwner`] grant also asks for presence.
+    /// a [`AskOrigin::ChatOwner`] grant also asks for presence, but not for a
+    /// memory change (#13600).
     /// Test: `super::approval::tests::an_owner_propose_and_grant_each_write_one_audit_line`.
     pub(in crate::ask) fn with_origin(mut self, origin: Option<AskOrigin>) -> Self {
         self.origin = origin;

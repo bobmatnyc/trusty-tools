@@ -586,7 +586,8 @@ pub fn open_at_turn(home: &Path, instance: &str, turn: &AskTurn) -> Result<bool,
 /// #12975: an [`AskOrigin::ChatOwner`] turn then drops the lock, asks for
 /// presence ([`presence::seal`]), takes the lock again, runs every check
 /// again and checks the proof ([`presence::confirm`]); any failure is
-/// [`Refused::Presence`] and consumes nothing. Only then appends `consumed`
+/// [`Refused::Presence`] and consumes nothing. #13600: a stored kind that is
+/// not [`presence::needed`] skips this step alone. Only then appends `consumed`
 /// (with the proof, if any) and returns [`Approved`]; a failed append is a
 /// refusal. Blocks on the lock.
 /// Test: `tests::a_bare_yes_after_the_draft_is_permitted_once`,
@@ -607,6 +608,7 @@ pub fn open_at_turn(home: &Path, instance: &str, turn: &AskTurn) -> Result<bool,
 /// `crate::ask::tests::window_yes_tests::a_typed_yes_as_the_window_sends_it_grants`,
 /// `tests::a_yes_carrying_another_window_key_grants_nothing`,
 /// `crate::ask::tests::chat_owner_presence_tests::a_chat_owner_yes_with_touch_id_approves_once`,
+/// `crate::ask::tests::chat_owner_presence_tests::a_chat_owner_yes_to_a_memory_change_grants_once_with_no_prompt`,
 /// `crate::ask::tests::chat_owner_presence_tests::a_yes_during_the_prompt_is_refused_after_the_relock`.
 pub fn permission(
     ctx: &ApprovalCtx,
@@ -625,8 +627,9 @@ pub fn permission(
     let store = |reason| Refused::Store { reason };
     let mut log = open_store(&ctx.home).map_err(store)?;
     let entry = grantable(ctx, &log, kind, &id, payload)?;
-    // #12975: an owner chat grant also needs the owner at this Mac.
-    let proof = if ctx.turn.origin() == Some(AskOrigin::ChatOwner) {
+    // #12975: an owner chat grant also needs the owner at this Mac; #13600: by the stored kind.
+    let chat_owner = ctx.turn.origin() == Some(AskOrigin::ChatOwner);
+    let proof = if chat_owner && presence::needed(&entry.kind) {
         // Never hold the store lock across a prompt that can last 120 s.
         drop(log);
         let sealed = presence::seal(ctx, &id, &entry)?;

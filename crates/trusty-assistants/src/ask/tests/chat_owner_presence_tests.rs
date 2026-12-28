@@ -4,6 +4,7 @@
 //! which the daemon runs as `AskOrigin::ChatOwner`. Its yes grants one
 //! pending action only after a presence answer at this Mac, with a proof
 //! bound to that action, used once and checked again under the store lock.
+//! #13600: a memory change alone needs only the typed yes.
 //! What: gate tests over the real `propose` and `permission`, with
 //! [`FakeTouchId`] installed for the test's own instance home through the
 //! presence seam; no test reaches a prompt, the Keychain or the clock.
@@ -29,6 +30,7 @@ use crate::ask::approval::{
 };
 use crate::ask::bound_account::{AccountBinding, AccountError};
 use crate::ask::mail::{Draft, MailError, MailSender, SendEmailTool};
+use crate::ask::memory_change::CHANGE_KIND;
 use crate::ask::owner_turns::in_turn;
 use crate::ask::owner_turns::test_support::engine_turn;
 use crate::ask::threads::thread_id;
@@ -202,10 +204,7 @@ fn log_turn(home: &AssistantHome, key: Option<&str>, origin: AskOrigin, question
 /// Propose [`mail`] in an owner chat turn of `home`'s thread `key`, then log
 /// that turn as `chat_owner`; the id.
 fn drafted_in(home: &AssistantHome, key: Option<&str>) -> String {
-    let draft = ctx(home, turn_in(home, key, AskOrigin::ChatOwner, DRAFT_ASK));
-    let id = propose(&draft, MAIL, &mail()).expect("proposed").id;
-    log_turn(home, key, AskOrigin::ChatOwner, DRAFT_ASK);
-    id
+    drafted_as(home, key, MAIL, &mail())
 }
 
 /// [`drafted_in`] the instance's own plain thread.
@@ -439,6 +438,107 @@ fn every_failed_presence_outcome_refuses_and_consumes_nothing() {
         ..FakeTouchId::new(PresenceOutcome::Granted)
     };
     assert_refused("missing key", no_key, "no approval key");
+}
+
+/// A presence that fails the test when a grant uses it (#13600).
+struct NeverAsked;
+
+impl ActionPresence for NeverAsked {
+    fn seal(&self, _: &str, id: &str, _: &str, _: Binding<'_>) -> Result<ApprovalProof, GateError> {
+        panic!("presence was asked for `{id}`")
+    }
+
+    fn key(&self) -> Result<ProofKey, GateError> {
+        panic!("the presence key was read")
+    }
+
+    fn now(&self) -> i64 {
+        panic!("the presence clock was read")
+    }
+}
+
+/// The payload of a memory change.
+fn change() -> Value {
+    json!({"forget": [{"id": "d-1", "text": "The gate code is 7781"}]})
+}
+
+/// Propose `payload` as an action of `kind` in an owner chat turn of `home`'s
+/// thread `key`, then log that turn; the id.
+fn drafted_as(home: &AssistantHome, key: Option<&str>, kind: &str, payload: &Value) -> String {
+    let draft = ctx(home, turn_in(home, key, AskOrigin::ChatOwner, DRAFT_ASK));
+    let id = propose(&draft, kind, payload).expect("proposed").id;
+    log_turn(home, key, AskOrigin::ChatOwner, DRAFT_ASK);
+    id
+}
+
+/// Why: #13600 — the owner's typed yes in the console is enough for a memory
+/// change. It grants once, presence is never used, and the stored grant holds
+/// no proof.
+#[test]
+fn a_chat_owner_yes_to_a_memory_change_grants_once_with_no_prompt() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = instance(&tmp);
+    let _installed = test_seam::install(home.path(), Arc::new(NeverAsked));
+    let id = drafted_as(&home, None, CHANGE_KIND, &change());
+    let yes = chat_owner(&home, "yes");
+    let granted = permission(&yes, CHANGE_KIND, &id, &change());
+    assert_eq!(granted.map(|ok| ok.id), Ok(id.clone()));
+    let lines = consumed(&home);
+    assert_eq!(lines.len(), 1);
+    assert!(lines[0].get("proof").is_none(), "{lines:?}");
+
+    let again = permission(&yes, CHANGE_KIND, &id, &change());
+    assert_eq!(again, Err(Refused::Consumed { id }));
+    assert_eq!(consumed(&home).len(), 1);
+}
+
+/// Why: #13600 — only the stored kind of a memory change needs no presence. A
+/// mail, an unknown kind and a kind that only looks alike are refused when the
+/// prompt is declined, and calling one a memory change grants nothing.
+#[test]
+fn every_kind_but_a_memory_change_needs_presence() {
+    let unknown = ["a_new_kind", "memory_changes", "Memory_Change"];
+    for kind in [MAIL].into_iter().chain(unknown) {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let home = instance(&tmp);
+        let declined = PresenceOutcome::Declined("cancelled".into());
+        let fake = Arc::new(FakeTouchId::new(declined));
+        let _installed = install(home.path(), &fake);
+        let id = drafted_as(&home, None, kind, &change());
+        let yes = chat_owner(&home, "yes");
+        let renamed = permission(&yes, CHANGE_KIND, &id, &change());
+        assert_eq!(renamed, Err(Refused::KindMismatch { id: id.clone() }));
+        assert!(fake.asked().is_empty(), "{kind}");
+        let result = permission(&yes, kind, &id, &change());
+        assert!(
+            presence_refused(&result, &id, "declined"),
+            "{kind}: {result:?}"
+        );
+        assert_eq!(fake.asked().len(), 1, "{kind}");
+        assert!(consumed(&home).is_empty(), "{kind}");
+    }
+}
+
+/// Why: #13600 — a memory change skips the presence step alone: a yes from a
+/// console user who is not the verified owner, from MCP, a plan or an event
+/// still grants nothing.
+#[test]
+fn a_yes_off_the_owner_channel_never_grants_a_memory_change() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = instance(&tmp);
+    let id = drafted_as(&home, None, CHANGE_KIND, &change());
+    for origin in [
+        AskOrigin::Chat,
+        AskOrigin::Mcp,
+        AskOrigin::Plan,
+        AskOrigin::Event,
+    ] {
+        let turn = crate::ask::turn_for(home.id(), None, None, "yes", Some(origin));
+        let result = permission(&ctx(&home, turn), CHANGE_KIND, &id, &change());
+        let refused = Err(Refused::NotOwnerChannel { id: id.clone() });
+        assert_eq!(result, refused, "{origin:?}");
+    }
+    assert!(consumed(&home).is_empty());
 }
 
 // #12975: 2b criterion 7, the proof binds one action.
@@ -772,8 +872,8 @@ fn a_chat_owner_record_counts_as_an_owner_turn() {
 }
 
 // #12975: 2b criterion 17, the grant audit line says how it was granted.
-/// A typed `cli` grant's audit line carries `via="typed"` and an owner chat
-/// grant's `via="touch_id"`. A thread-local subscriber plus a second
+/// A typed `cli` grant's audit line carries `via="typed"`, an owner chat
+/// grant's `via="touch_id"`, and #13600 its memory change's `via="typed"`. A thread-local subscriber plus a second
 /// dispatcher keeps the callsite interest per thread (see
 /// `crate::test_env::CaptureWriter`, #12830).
 #[test]
@@ -802,12 +902,16 @@ fn the_granted_line_names_how_it_was_granted() {
     let yes_turn = turn_in(&home, Some("w1"), AskOrigin::ChatOwner, "yes");
     let granted = permission(&ctx(&home, yes_turn), MAIL, &touch_id, &mail());
     granted.expect("a touch id grant");
+    let memory = drafted_as(&home, Some("w2"), CHANGE_KIND, &change());
+    let yes_turn = turn_in(&home, Some("w2"), AskOrigin::ChatOwner, "yes");
+    let granted = permission(&ctx(&home, yes_turn), CHANGE_KIND, &memory, &change());
+    granted.expect("a memory change grant");
 
     let out = capture.contents();
     let is_grant = |l: &&str| l.contains("owner action audit") && l.contains("event=\"grant\"");
     let grants: Vec<&str> = out.lines().filter(is_grant).collect();
-    assert_eq!(grants.len(), 2, "{out}");
-    for (line, via) in grants.iter().zip(["typed", "touch_id"]) {
+    assert_eq!(grants.len(), 3, "{out}");
+    for (line, via) in grants.iter().zip(["typed", "touch_id", "typed"]) {
         assert!(line.contains(&format!("via=\"{via}\"")), "{line}");
     }
 }

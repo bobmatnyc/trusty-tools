@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::approval::{self, ApprovalCtx, ApprovalError, Refused};
+use super::approval::{self, ApprovalCtx, ApprovalError};
 use super::live_state::Turn;
 use super::memory_forget::{
     FORGOTTEN, NOT_CONFIRMED, NOT_FORGOTTEN, NOTHING_FORGOTTEN, Removal, delete,
@@ -46,10 +46,7 @@ pub(crate) const CHANGED: &str =
 /// The reply to a yes whose question cannot be read back.
 pub(crate) const UNREAD_APPROVAL: &str =
     "Not saved and nothing forgotten: I couldn't read what you approved.";
-/// The reply to a console yes the owner did not confirm at the Mac.
-pub(crate) const NO_PRESENCE: &str = "Not changed: this yes also has to be confirmed at the Mac, \
-     and it was not, so nothing was forgotten. Ask me again.";
-/// The reply to a yes the approval gate refused for any other reason.
+/// The reply to a yes the approval gate refused.
 const NOT_USED: &str = "I couldn't use that yes, so nothing was forgotten. Ask me again.";
 
 /// One drawer of a change: its id, and its text as the owner read it.
@@ -246,7 +243,7 @@ impl AskEngine {
                 return bare.then(|| Ok(UNREAD_APPROVAL.to_string()));
             }
         };
-        // In the turn, so a presence prompt sees whether it still runs.
+        // In the turn, as every tool call of a model's turn runs.
         let work = carry_out(&self.home, &turn, &id, payload);
         let reply = in_turn(turn.clone(), work).await;
         let log = TurnLog::for_home(&self.home);
@@ -265,11 +262,11 @@ impl AskEngine {
 /// reply, which says what was forgotten and what was not.
 ///
 /// What: every drawer is read again and must hold the shown text before
-/// [`approval::permission`] uses up the yes (with Touch ID where it asks for
-/// it). Then one drawer after the other is read once more, because a prompt
-/// can stay open for minutes, and deleted.
+/// [`approval::permission`] uses up the yes; a typed yes is enough on every
+/// owner channel. Then one drawer after the other is read once more, because
+/// it can change in between, and deleted.
 /// Test: `super::tests::memory_change_tests::a_fact_changed_since_the_question_is_kept`,
-/// `super::tests::memory_change_tests::a_console_yes_without_touch_id_changes_nothing`.
+/// `super::tests::memory_change_tests::a_typed_console_yes_is_enough_and_works_once`.
 async fn carry_out(home: &AssistantHome, turn: &AskTurn, id: &str, payload: Value) -> String {
     let assistant = home.id().as_str();
     let change = match serde_json::from_value::<Change>(payload.clone()) {
@@ -296,14 +293,13 @@ async fn carry_out(home: &AssistantHome, turn: &AskTurn, id: &str, payload: Valu
         approval::permission(&ctx, CHANGE_KIND, &action, &payload)
     })
     .await;
-    let (line, why) = match granted {
+    let why = match granted {
         Ok(Ok(_)) => return forget(assistant, &own, &change.forget).await,
-        Ok(Err(e @ Refused::Presence { .. })) => (NO_PRESENCE, e.to_string()),
-        Ok(Err(e)) => (NOT_USED, e.to_string()),
-        Err(e) => (NOT_USED, e.to_string()),
+        Ok(Err(e)) => e.to_string(),
+        Err(e) => e.to_string(),
     };
     tracing::warn!(error = %why, "ask: a yes to a memory change was refused");
-    line.into()
+    NOT_USED.into()
 }
 
 /// Delete `rows`, in order, and say what happened.
