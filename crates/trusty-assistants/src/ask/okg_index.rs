@@ -16,7 +16,10 @@
 //! from disk is dropped (one exists check per file). [`OkgIndex::documents`]
 //! reads one head per hit file. [`OkgIndex::put`], [`OkgIndex::remove`] and
 //! [`OkgIndex::rename`] update the index after the assistant's own writes.
-//! It never walks a folder.
+//! An index with 0 chunks over a folder with documents, and an empty reply from
+//! an index that gives no count, is [`Refused`] too, never zero hits (#13766).
+//! It never walks a folder, but for one case: an index with 0 chunks, up to the
+//! first file it would admit.
 //! Test: `super::tests::okg_index_tests`.
 
 use std::collections::HashMap;
@@ -52,6 +55,13 @@ const METHOD_GREP: &str = "search.grep";
 /// Files one [`OkgIndex::grep_files`] lists; more is refused, not cut.
 pub const GREP_MAX_FILES: usize = 500;
 
+/// trusty-search's read of one index's settings.
+const METHOD_CONFIG_GET: &str = "search.index.config.get";
+
+/// #13766: why an empty reply is not "no matches" when search gave no count.
+const COUNT_UNKNOWN: &str = "the state of the document index is unknown, because search did not \
+                             say how many documents it holds";
+
 /// trusty-search's per-file write methods.
 const METHOD_FILE_PUT: &str = "search.index.file.put";
 const METHOD_FILE_REMOVE: &str = "search.index.file.remove";
@@ -70,11 +80,23 @@ const BOOKKEEPING: [&str; 2] = ["_sources", "_state"];
 pub struct Refused {
     /// Why, for logs and tool results.
     pub reason: String,
+    /// #13766: `reason` is written for the owner and names no local path, so
+    /// the reply note repeats it.
+    pub for_owner: bool,
 }
 
 fn refused(reason: impl std::fmt::Display) -> Refused {
     Refused {
         reason: reason.to_string(),
+        for_owner: false,
+    }
+}
+
+/// [`refused`], with a `reason` the owner is to read.
+fn refused_for_owner(reason: impl Into<String>) -> Refused {
+    Refused {
+        reason: reason.into(),
+        for_owner: true,
     }
 }
 
@@ -179,14 +201,42 @@ impl OkgIndex {
         })
     }
 
+    /// `Ok` when `status` says the index is rooted at this OKG.
+    fn owned(&self, status: &Value) -> Result<(), Refused> {
+        if indexing::matches(&self.okg, status) {
+            return Ok(());
+        }
+        Err(refused(format!(
+            "the index `{}` is not rooted at this assistant's OKG",
+            self.index_id
+        )))
+    }
+
+    /// `Ok` when `status` says the index is this OKG's, is not empty over a
+    /// folder with documents, and serves.
+    ///
+    /// Why: #13766 — an empty index answers every search with zero hits, which
+    /// read as "no matches".
+    /// What: the count is read before the state, so an empty index that does
+    /// not serve is named as empty too. The wording is `indexing::empty_text`.
+    /// Test: `super::tests::okg_index_tests::an_empty_index_over_documents_is_never_no_matches`,
+    /// `super::tests::okg_index_tests::an_empty_index_over_an_empty_folder_is_no_fault`.
+    async fn searchable(&self, status: &Value) -> Result<(), Refused> {
+        self.owned(status)?;
+        if indexing::chunks(status) == Some(0) {
+            let params = json!({ "index_id": self.index_id });
+            let config = dial(&self.okg, METHOD_CONFIG_GET, params).await;
+            if let Some(text) = indexing::empty_text(&self.okg, &self.index_id, config).await {
+                return Err(refused_for_owner(text));
+            }
+        }
+        self.bound(status)
+    }
+
     /// `Ok` when `status` says the index is this OKG's and serves.
     fn bound(&self, status: &Value) -> Result<(), Refused> {
+        self.owned(status)?;
         let id = &self.index_id;
-        if !indexing::matches(&self.okg, status) {
-            return Err(refused(format!(
-                "the index `{id}` is not rooted at this assistant's OKG"
-            )));
-        }
         let state = status
             .get("status")
             .or_else(|| status.get("index_status"))
@@ -205,13 +255,18 @@ impl OkgIndex {
     /// dials nothing. Otherwise the index status, then `search.query` with the
     /// bound id and `path_prefix` set to the OKG root. No daemon, a foreign
     /// root or a state outside [`SERVING`] is [`Refused`] before the search; a
-    /// status the daemon refused is checked again after it. Each hit is kept only
+    /// status the daemon refused is checked again after it. #13766: an index
+    /// with 0 chunks over documents is [`Refused`] ([`Self::searchable`]), a
+    /// parked one once the search loaded it, and so is a reply with no result
+    /// from an index that gives no count. Each hit is kept only
     /// when its path lies under the OKG, outside `_sources/` and `_state/`,
     /// and its file exists (one check per file): an index whose watcher is
     /// idle never returns a deleted document.
     /// Test: `super::tests::okg_index_tests::a_deleted_file_still_in_the_index_is_dropped`,
     /// `super::tests::okg_index_tests::a_hit_from_another_folder_is_dropped`,
-    /// `super::tests::okg_index_tests::a_parked_index_is_searched_and_reloaded_on_an_ask`.
+    /// `super::tests::okg_index_tests::a_parked_index_is_searched_and_reloaded_on_an_ask`,
+    /// `super::tests::okg_index_tests::a_parked_index_that_loads_empty_is_never_no_matches`,
+    /// `super::tests::okg_index_tests::an_unreadable_count_is_unknown_not_no_matches`.
     pub async fn search(&self, query: &str, top_k: usize) -> Result<Vec<Hit>, Refused> {
         let query = query.trim();
         if query.is_empty() || matches!(self.okg.try_exists(), Ok(false)) {
@@ -221,8 +276,11 @@ impl OkgIndex {
         // index) still runs the search, which reloads the index; its hits
         // are kept only once a second status confirms the binding.
         let checked = match self.status().await {
-            Ok(status) => self.bound(&status).map(|()| true)?,
-            Err((_, true)) => false,
+            Ok(status) => {
+                self.searchable(&status).await?;
+                Some(status)
+            }
+            Err((_, true)) => None,
             Err((e, false)) => return Err(e),
         };
         let root = std::fs::canonicalize(&self.okg).map_err(refused)?;
@@ -239,11 +297,21 @@ impl OkgIndex {
         let body = dial(&self.okg, METHOD_QUERY, params)
             .await
             .map_err(|e| refused(format!("the search did not finish: {e:#}")))?;
-        if !checked {
-            let status = self.status().await.map_err(|(e, _)| e)?;
-            self.bound(&status)?;
+        let status = match checked {
+            Some(status) => status,
+            None => {
+                let status = self.status().await.map_err(|(e, _)| e)?;
+                self.searchable(&status).await?;
+                status
+            }
+        };
+        let hits = self.kept(&root, &body, "results")?;
+        // #13766: no result means "no matches" only from an index known to hold some.
+        let none = body["results"].as_array().is_some_and(Vec::is_empty);
+        if none && indexing::chunks(&status).is_none() {
+            return Err(refused_for_owner(COUNT_UNKNOWN));
         }
-        self.kept(&root, &body, "results")
+        Ok(hits)
     }
 
     /// Every OKG file the index holds with a line matching `pattern`, case

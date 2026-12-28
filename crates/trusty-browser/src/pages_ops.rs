@@ -85,6 +85,8 @@ const KEEP_LEASE: &[&str] = &[
     "TextDamaged",
     // #12440: a hidden tab's read that forced no frame changed nothing.
     crate::pages_frames::NOT_PAINTED,
+    // #14546: a refused reload keeps the page.
+    "ReloadRefused",
     // #14340: a refused value changed nothing.
     "InvalidValue",
 ];

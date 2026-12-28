@@ -407,7 +407,8 @@ CRED_MUTATIONS="set_var remove_var load_env_local_once EnvVarGuard with_env in_s
 # trusty-mpm's `the_repo_gate_scripts_allow_8879` runs the five gates below
 # through the pm-guard, which reads each script and every script it sources
 # or runs: check_line_cap -> lib/sloc_awk.sh; check_changelog_fragment ->
-# lib/source_class.sh, assemble-changelog.sh, check-changelog-assembled.sh;
+# lib/source_class.sh, assemble-changelog.sh, check-changelog-assembled.sh (->
+# lib/crate_lookup.sh);
 # check_sld -> lib/run_or_cargo.sh -> lib/install_paths.py; release-gate ->
 # sandbox_daemon.sh (-> lib/bin_fresh.sh, lib/sandbox_install_paths.sh ->
 # .py, lib/sandbox_exec.sh, lib/sandbox_sweep.sh), lib/install_paths.py. Add a line when a test starts
@@ -424,6 +425,7 @@ trusty-mpm scripts/check-changelog-assembled.sh
 trusty-mpm scripts/sandbox_daemon.sh
 trusty-mpm scripts/lib/sloc_awk.sh
 trusty-mpm scripts/lib/source_class.sh
+trusty-mpm scripts/lib/crate_lookup.sh
 trusty-mpm scripts/lib/run_or_cargo.sh
 trusty-mpm scripts/lib/install_paths.py
 trusty-mpm scripts/lib/bin_fresh.sh
@@ -452,6 +454,7 @@ trusty-mpm scripts/lib/sandbox_sweep.sh
 # read the scan cannot see, kept by hand.
 SOURCE_READERS="
 trusty-architect crates/trusty-mpm/src/assets/architect/scripts
+trusty-assistants crates/trusty-search/tests/reindex_quantize_env_conflict_8737.rs
 trusty-common crates/trusty-analyze/help.yaml
 trusty-common crates/trusty-memory/help.yaml
 trusty-common crates/trusty-mpm/help.yaml

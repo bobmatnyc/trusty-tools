@@ -633,6 +633,11 @@ trusty-architect-mcp ack <id> [<id> ...] --note NOTE
   body in `inbox/mcp-messages.jsonl`), `architect_status` (the IL digest and
   the dashboard summary, capped at 8 KB) and `architect_get_reply` (rows of
   `inbox/mcp-replies.jsonl`, polled every 2 s up to `wait_seconds`, max 120).
+- Codex records (#14516): while `inbox/codex-push.on` exists, a send from a
+  `codex*` sender whose call carries `_meta.threadId` adds `{id, thread}` to
+  `inbox/codex-threads.jsonl`. Each `architect_get_reply` that delivered
+  replies adds `{id, replies}` to `inbox/codex-acks.jsonl`. A failed record is
+  one stderr line. The server never queues anything into a Codex thread.
 - The checkout is `ARCHITECT_PROJECT_DIR`, else the nearest `ARCHITECT.md` at
   or above the working directory; the inbox is `ARCHITECT_INBOX_DIR`, else
   `SUPERVISOR_INBOX_DIR`, else `<checkout>/inbox`. `DATG_CMD` and
@@ -647,7 +652,8 @@ trusty-architect-mcp ack <id> [<id> ...] --note NOTE
 - `reply` writes a second reply to the same id as a follow-up; the same
   text again (stripped) writes nothing and exits 0, unless `--force` (#13503).
 - Parity: `tests/replay_architect_mcp.rs` replays 53 recordings of the frozen
-  script (`tests/fixtures/replay/architect_mcp`), JSON-RPC sessions included.
+  script (`tests/fixtures/replay/architect_mcp`), JSON-RPC sessions included;
+  the reply-read rows in `serve-get-reply` are the port's own (#14516).
 - Departures: a run that ends in a Python traceback (an unhashable tool name
   or kind, a non-object `params` on `tools/call`, a `wait_seconds` past the
   float range, stdin that is not UTF-8, a broken stdout) prints the

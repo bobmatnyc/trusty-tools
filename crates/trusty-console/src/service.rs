@@ -29,6 +29,10 @@
 use anyhow::Result;
 use clap::Subcommand;
 
+// #13330: tested on every platform, used on macOS only.
+#[cfg(any(test, target_os = "macos"))]
+mod assistants_root;
+
 /// Subcommand actions for `trusty-console service`.
 ///
 /// Why: launchd keeps the long-lived console dashboard daemon alive on macOS;
@@ -115,14 +119,7 @@ fn program_arguments(xml: &str) -> Option<Vec<String>> {
     while let Some(open) = rest.find("<string>") {
         let from = open + "<string>".len();
         let close = rest[from..].find("</string>")? + from;
-        out.push(
-            rest[from..close]
-                .replace("&lt;", "<")
-                .replace("&gt;", ">")
-                .replace("&quot;", "\"")
-                .replace("&apos;", "'")
-                .replace("&amp;", "&"),
-        );
+        out.push(assistants_root::unescape(&rest[from..close]));
         rest = &rest[close + "</string>".len()..];
     }
     Some(out)
@@ -213,21 +210,21 @@ fn launchd_config() -> Result<trusty_common::launchd::LaunchdConfig> {
     .with_daemon_path())
 }
 
-/// Install the LaunchAgent and load it.
+/// Carry into `cfg` what the plist at `plist_path` and the ask agents' plists
+/// beside it decide.
 ///
-/// #4868: console's label genuinely CHANGES with this fix
-/// (`com.trusty.trusty-console` → `com.trusty.console`), which makes eviction
-/// mandatory rather than tidy. A bare `install()` + `bootstrap()` on a host that
-/// ran the older installer would leave the old unit loaded AND add the new one —
-/// two console daemons on one port, the exact #2938 condition. Routing through
-/// `install_and_activate` boots the old label out first, skips the reload when
-/// nothing changed, and rolls back rather than leaving the dashboard down.
+/// What: the serve arguments of the existing plist (#12849) and the assistants
+/// root ([`assistants_root::carry_root`], #13330). Every other variable of the
+/// existing plist is dropped and named on stderr, without its value. An `Err`
+/// comes before anything is written or loaded.
+/// Test: `assistants_root::tests::the_rendered_console_plist_carries_the_root`.
 #[cfg(target_os = "macos")]
-fn service_install() -> Result<()> {
-    let mut cfg = launchd_config()?;
-    let plist_path = cfg.plist_path()?;
+fn carry_over(
+    cfg: &mut trusty_common::launchd::LaunchdConfig,
+    plist_path: &std::path::Path,
+) -> Result<()> {
     // #12849: a reinstall keeps the existing plist's serve arguments.
-    let existing = match std::fs::read(&plist_path) {
+    let existing = match std::fs::read(plist_path) {
         Ok(bytes) => Some(String::from_utf8(bytes).map_err(|_| {
             anyhow::anyhow!(
                 "{} is not an XML plist; run `trusty-console service uninstall` first",
@@ -242,6 +239,40 @@ fn service_install() -> Result<()> {
     if existing.is_some() && cfg.args != serve_args() {
         println!("[ok] Kept the serve arguments of the existing plist.");
     }
+    // #13330: the console must read the assistants root the ask daemons use.
+    let agents_dir = plist_path.parent().unwrap_or(plist_path);
+    let note = assistants_root::carry_root(&mut cfg.env_vars, existing.as_deref(), agents_dir)
+        .map_err(|e| anyhow::anyhow!("{}: {e}", plist_path.display()))?;
+    if let Some(note) = note {
+        eprintln!("[warn] {note}");
+    }
+    if let Some(xml) = &existing {
+        let dropped = assistants_root::dropped_names(xml)
+            .map_err(|e| anyhow::anyhow!("{}: {e}", plist_path.display()))?;
+        if !dropped.is_empty() {
+            eprintln!(
+                "[warn] The new plist does not carry these variables of the existing one: {}.",
+                dropped.join(", ")
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Install the LaunchAgent and load it.
+///
+/// #4868: console's label genuinely CHANGES with this fix
+/// (`com.trusty.trusty-console` → `com.trusty.console`), which makes eviction
+/// mandatory rather than tidy. A bare `install()` + `bootstrap()` on a host that
+/// ran the older installer would leave the old unit loaded AND add the new one —
+/// two console daemons on one port, the exact #2938 condition. Routing through
+/// `install_and_activate` boots the old label out first, skips the reload when
+/// nothing changed, and rolls back rather than leaving the dashboard down.
+#[cfg(target_os = "macos")]
+fn service_install() -> Result<()> {
+    let mut cfg = launchd_config()?;
+    let plist_path = cfg.plist_path()?;
+    carry_over(&mut cfg, &plist_path)?;
     let outcome = cfg
         .install_and_activate(trusty_common::launchd_labels::legacy_labels_for(
             LAUNCHD_LABEL,

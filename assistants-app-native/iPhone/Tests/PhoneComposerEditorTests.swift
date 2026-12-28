@@ -36,10 +36,11 @@ private final class SilentMac: URLProtocol, @unchecked Sendable {
         return store
     }
 
-    private func mount(_ store: ChatStore, style: UIUserInterfaceStyle = .light, textSize: DynamicTypeSize = .large, size: CGSize? = nil) async throws -> UIHostingController<AnyView> {
+    private func mount(_ store: ChatStore, style: UIUserInterfaceStyle = .light, textSize: DynamicTypeSize = .large, size: CGSize? = nil,
+                       voice: PhoneVoice? = nil) async throws -> UIHostingController<AnyView> {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
         let chat = PhoneChat(store: store, assets: {}, settings: {}, picture: AvatarPicture(file: .temporaryDirectory.appending(path: "none.jpg")),
-                             voiceChat: PhoneVoiceChat())
+                             voiceChat: PhoneVoiceChat(voice: voice))
             .dynamicTypeSize(textSize).foregroundStyle(Foundry.text).background(Foundry.canvas).tint(Foundry.accent)
         let host = UIHostingController(rootView: AnyView(chat))
         window = UIWindow(windowScene: scene)
@@ -281,15 +282,18 @@ private final class SilentMac: URLProtocol, @unchecked Sendable {
     }
 
     /// The disc of a ready Send button: outside the text only that disc has the plain Foundry.accent, because the scrim darkens the chat.
-    private func sendDisc() throws -> CGRect? {
+    private func sendDisc(in area: CGRect? = nil) throws -> CGRect? {
         let text = try frame().insetBy(dx: -4, dy: -4)
-        return try drawn([0xb7, 0x41, 0x0e], within: 12, scale: 1, in: window.bounds, except: text).frame
+        return try drawn([0xb7, 0x41, 0x0e], within: 12, scale: 1, in: area ?? window.bounds, except: text).frame
+    }
+
+    private func scrollViews(_ view: UIView) -> [UIScrollView] {
+        ((view as? UIScrollView).map { [$0] } ?? []) + view.subviews.flatMap { scrollViews($0) }
     }
 
     /// The row of files: the scroll view inside the one of the notes.
     private func strip() throws -> UIScrollView {
-        func all(_ view: UIView) -> [UIScrollView] { ((view as? UIScrollView).map { [$0] } ?? []) + view.subviews.flatMap(all) }
-        return try XCTUnwrap(all(window).first { !($0 is UITextView) && $0.bounds.height < 100 && notes(around: $0) != nil }, "no row of files")
+        try XCTUnwrap(scrollViews(window).first { !($0 is UITextView) && $0.bounds.height < 100 && notes(around: $0) != nil }, "no row of files")
     }
 
     private func notes(around view: UIView) -> UIScrollView? {
@@ -352,6 +356,107 @@ private final class SilentMac: URLProtocol, @unchecked Sendable {
         try tapField()
         try await settle()
         XCTAssertTrue(try strip().isScrollEnabled, "the files cannot be swiped in the opened editor")
+    }
+
+    // MARK: What the voice says above the text (#14217, #14218)
+
+    /// The app keeps a "yes" right after a reply that says yes, and notes why.
+    private func makeNote(_ voice: PhoneVoice) {
+        voice.setPlayback(active: true, text: "Say yes.")
+        voice.stop()
+        voice.simulateRecognition(["yes"], mode: .awake)
+        voice.simulateTurnEnd()
+        voice.stop()
+        XCTAssertEqual(voice.note, PhoneReplyEcho.note)
+    }
+
+    /// The microphone never opens, so the start lasts as long as the test. Release `microphone` at the end.
+    private func makeVoice(_ microphone: MadeUpMicrophone) -> PhoneVoice {
+        microphone.holdsOpen = true
+        let voice = PhoneVoice(microphone: microphone)
+        voice.startLimits = (.seconds(60), .seconds(60))
+        return voice
+    }
+
+    /// The notes at rest: the only scroll view that does not scroll. Nil when they are not shown.
+    private func restingNotes() -> UIScrollView? {
+        scrollViews(window).first { !($0 is UITextView) && !$0.isScrollEnabled }
+    }
+
+    /// The frame around the words in the notes, in Foundry.secondary of the light look.
+    private func wordsInNotes(_ what: String) throws -> CGRect {
+        let notes = try XCTUnwrap(restingNotes(), "the notes are not shown: " + what)
+        return try XCTUnwrap(try drawn([0x6e, 0x58, 0x43], within: 30, scale: 3, in: notes.convert(notes.bounds, to: window)).frame, "the notes are empty: " + what)
+    }
+
+    func testTheVoiceNoteAndTheStartEachShowTheNotes() async throws {
+        let store = fixture(), microphone = MadeUpMicrophone(), voice = makeVoice(microphone)
+        defer { voice.stop(); microphone.release() }
+        store.drafts[one] = "Keep these words"
+        _ = try await mount(store, voice: voice)
+        XCTAssertNil(restingNotes(), "nothing to say")
+
+        makeNote(voice)
+        try await settle()
+        XCTAssertNil(voice.issue)
+        XCTAssertEqual(voice.sign, .off)
+        let note = try wordsInNotes("the voice note")
+        XCTAssertGreaterThan(note.width, 250, "the long sentence")
+        voice.clearNote()
+        try await settle()
+        XCTAssertNil(restingNotes(), "the note is gone")
+
+        voice.dictate()
+        try await settle()
+        XCTAssertNil(voice.issue)
+        XCTAssertNil(voice.note)
+        XCTAssertEqual(voice.sign, .starting)
+        let start = try wordsInNotes("the start")
+        XCTAssertTrue((60...200).contains(start.width), "the two words, not the note: \(start)")
+        store.drafts[one] = ""
+        try await settle()
+        XCTAssertNil(restingNotes(), "the placeholder says it in an empty box")
+        store.drafts[one] = "Keep these words"
+        voice.stop()
+        try await settle()
+        XCTAssertNil(restingNotes(), "the start is over")
+    }
+
+    /// The lowest of the shapes with the largest text and files. What the voice says must not push out the text or Send.
+    func testTheVoiceLinesLeaveTheTextAndSendOnALowScreen() async throws {
+        let (shape, size, keyboard) = try XCTUnwrap(shapes.min { $0.1.height - $0.2 < $1.1.height - $1.2 })
+        for (name, noted, starting) in [("note", true, false), ("start", false, true), ("both", true, true)] {
+            let store = fixture(), microphone = MadeUpMicrophone(), voice = makeVoice(microphone), what = shape + ", " + name
+            defer { voice.stop(); microphone.release() }
+            store.drafts[one] = String(repeating: "A synthetic sentence for the box. ", count: 40)
+            store.attachments[one] = [DraftAttachment(name: "sample.txt", data: Data([1]))]
+            if noted { makeNote(voice) }
+            if starting { voice.dictate() }
+            let host = try await mount(store, textSize: .accessibility5, size: size, voice: voice)
+            let bars = window.safeAreaInsets
+            host.additionalSafeAreaInsets = UIEdgeInsets(top: -bars.top, left: -bars.left, bottom: keyboard - bars.bottom, right: -bars.right)
+            try tapField()
+            try await settle()
+            XCTAssertEqual(voice.note != nil, noted, what)
+            XCTAssertEqual(voice.sign == .starting, starting, what)
+            let free = size.height - keyboard, text = try frame()
+            XCTAssertGreaterThanOrEqual(text.minY, 0, what)
+            XCTAssertLessThanOrEqual(text.maxY, free, what)
+            XCTAssertGreaterThan(text.height, 19, what)
+            XCTAssertGreaterThan(text.width, 60, what)
+            // Only the end of the row: the turning mark of the start has the colour of Send too.
+            let end = (size.width + ComposerStage.openSize(resting: .zero, window: size).width) / 2
+            let disc = try XCTUnwrap(try sendDisc(in: CGRect(x: end - 54, y: 0, width: 54, height: size.height)), "Send is not drawn, " + what)
+            XCTAssertTrue((28...38).contains(disc.width) && (28...38).contains(disc.height), "Send is cut: \(disc), " + what)
+            XCTAssertLessThanOrEqual(disc.maxY, free, "Send is under the keyboard, " + what)
+            let files = try strip(), area = try XCTUnwrap(notes(around: files)), shown = area.convert(area.bounds, to: window)
+            XCTAssertGreaterThan(shown.height, 40, what)
+            XCTAssertLessThanOrEqual(shown.maxY, text.minY + 0.5, "the notes cover the text, " + what)
+            XCTAssertTrue(area.isScrollEnabled, "the files cannot be reached, " + what)
+            XCTAssertLessThanOrEqual(files.convert(files.bounds, to: area).maxY, area.contentSize.height + 1, "the files cannot be reached, " + what)
+            try snapshot("voice-" + shape + "-" + name)
+            window.isHidden = true
+        }
     }
 
     /// The empty editor, a long text and files, each with and without the height of a keyboard. The look is judged from them.

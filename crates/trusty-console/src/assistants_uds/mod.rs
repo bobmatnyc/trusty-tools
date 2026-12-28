@@ -22,6 +22,8 @@
 //!   that run `ta settings` (#14063);
 //! - `project_routes`, the owner-made project list routes that run
 //!   `ta settings projects` (#14069);
+//! - `memory_routes`, the memory browser that runs `ta settings memory`
+//!   (#14068);
 //! - `contacts_routes`, the contacts of this Mac, handed to `ta okg
 //!   import-contacts` (#14462);
 //! - `routes`, the two `GET /api/console/assistants…` handlers.
@@ -45,6 +47,8 @@ pub mod config_routes;
 mod contacts_routes;
 // #12453: `GET /api/console/assistants/{id}/handoffs`.
 pub mod handoffs;
+// #14068: the memory browser routes, mounted by `config_routes::router`.
+pub mod memory_routes;
 // #14392: the read routes over one assistant's knowledge tree, run through `ta okg`.
 pub mod okg_routes;
 // #13070: the owner login and owner token file, from config.yaml.

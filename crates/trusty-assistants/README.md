@@ -291,12 +291,20 @@ own = ["ada@example.net"]      # the owner's other addresses; optional
 months = 12                    # the window, 1 to 600; optional
 ```
 
-- Every call to Google is a read. The output is counts only.
+- Every call to Google is a read. The output is counts, and the entry id of
+  each hidden person who comes back; such an id holds a name.
 - The command stops before the first listing when the sign-in opens another
   mailbox, and when another assistant already has this account or mailbox.
 - A mail from an address the table does not name is left out and counted.
 - A second run reads only new mails. A wider window adds; a narrower one
   deletes nothing. An entry changed or removed by hand is left alone.
+- A hidden mail (`source_status: deleted`) stays hidden and counts for nobody.
+  Each run corrects the count of the people it names. A person without a
+  visible mail is not hidden; they are left as they are and counted.
+  A hidden person comes back when a new mail names them, but only when a hidden
+  mail names them and no visible one does. Any other hidden person stays
+  hidden, is counted, and the new mail does not link to them. Nobody comes
+  back while the tree has a mail that cannot be read.
 - Rate limits are waited out for up to ten minutes per call. After any stop,
   the same command goes on.
 - `--dry-run` gives the same counts and writes nothing.

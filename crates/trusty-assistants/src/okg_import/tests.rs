@@ -258,6 +258,50 @@ async fn the_sent_mail_becomes_mails_people_and_relations() {
     assert_eq!(root.files(), before);
 }
 
+/// Why: #14537: a hidden mail is not read again, and nobody comes back
+/// without a line of the report.
+#[tokio::test]
+async fn a_hidden_mail_is_not_read_and_a_person_who_comes_back_is_reported() {
+    let root = Root::new();
+    let mut sent = mails();
+    let (last, first) = (sent.pop().unwrap(), sent.remove(0));
+    root.run(&Fake::new(vec![first.clone()])).await.unwrap();
+    let id = person("marsh-bo", "bo@example.org");
+    let bo = format!("{id}.md");
+    for file in ["mail/2026-03/a1.md", bo.as_str()] {
+        let text = root.okg(file);
+        let text = text.replacen("---\n", "---\nsource_status: deleted\n", 1);
+        std::fs::write(root.path().join("one/okg").join(file), text).unwrap();
+    }
+    let mut dry = args("one");
+    dry.dry_run = true;
+    let fake = Fake::new(vec![first.clone(), last.clone()]);
+    let report = root.run_with(&fake, &dry).await.unwrap().to_string();
+    assert!(report.contains(&format!("\nwould come back: {id}\n")));
+    assert!(root.okg(&bo).contains("source_status"));
+
+    let fake = Fake::new(vec![first.clone(), last.clone()]);
+    let report = root.run(&fake).await.unwrap().to_string();
+    let want = format!(
+        "okg import-mail: done\n\
+         mails: listed=2 new=1 changed=0 unchanged=0 left_out=1\n\
+         people: new=0 changed=1 unchanged=0 left_out=0\n\
+         relations: 1\n\
+         came back: {id}\n\
+         left out: 1 mails, hidden in the tree"
+    );
+    assert_eq!(report, want);
+    // A second run brings nobody back, so it lists nobody.
+    let again = Fake::new(vec![first, last]);
+    let report = root.run(&again).await.unwrap().to_string();
+    assert_counts_only(&report);
+    assert_eq!(fake.calls("message a1"), 0);
+    assert_eq!(fake.calls("message"), 1);
+    let bo = root.okg(&bo);
+    assert!(!bo.contains("source_status"));
+    assert!(bo.contains("address: 1, from 2026-11-30 to 2026-11-30."));
+}
+
 #[tokio::test]
 async fn another_mailbox_is_refused_before_the_first_listing() {
     let root = Root::new();

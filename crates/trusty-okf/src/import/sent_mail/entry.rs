@@ -71,6 +71,13 @@ pub(in crate::import) fn start(old: Option<&Concept>, id: &ConceptId, kind: &str
 /// `people_carry_names_aliases_and_counts`.
 pub(super) fn person(c: &mut Concept, address: &str, who: &Named, sent: &Sent) {
     identify(c, &[address], who);
+    count_line(c, sent);
+}
+
+/// Set the count line above the rest of the text.
+///
+/// Test: `a_count_goes_down_to_the_visible_mails_without_a_new_one`.
+pub(super) fn count_line(c: &mut Concept, sent: &Sent) {
     let Sent { count, first, last } = sent;
     let head = format!("{SENT_LINE} {count}, from {first} to {last}.");
     c.body = with_head(&c.body, &head);

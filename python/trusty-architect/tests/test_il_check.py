@@ -222,6 +222,30 @@ def test_a_directory_answer_that_cannot_be_read_is_unknown(root, tmp_path, answe
     assert go(root, NOON + ic.RETRY_S, listed)["result"] == "ok"             # tried again within the hour, not left for the day
 
 
+@pytest.mark.parametrize("answer", ["no directory", "session not listed", "refused"])
+def test_one_name_on_two_servers_with_one_unread_is_not_judged_and_not_ok(root, tmp_path, monkeypatch, answer):
+    """#14244: tm-alpha runs on two servers. The default one gives its directory; the workspace one does not."""
+    monkeypatch.delenv("TMUX_SOCKET")
+    monkeypatch.setattr(base.fleet_poll_io, "socket_dir", lambda: "/nonexistent")
+    monkeypatch.setattr(base.fleet_poll_io, "workspace_servers", lambda d, unread: ["tm-ws-a"])
+    alpha = tmp_path / "alpha"
+    both = fleet(("tm-alpha", alpha), ("tm-beta", alpha))
+
+    def run(argv, **kw):
+        if "-L" not in argv or "path" not in argv[-1]:
+            return both(argv)
+        rows = {"no directory": f"tm-alpha\t11\t\ntm-beta\t11\t{alpha}\n", "session not listed": f"tm-beta\t11\t{alpha}\n", "refused": ""}[answer]
+        return subprocess.CompletedProcess(argv, int(answer == "refused"), rows, "permission denied" if answer == "refused" else "")
+    go(root, run=run)
+    got = shown(root)
+    assert (got["status"], got["findings"]) == ("unknown", [])
+    named = got["error"].partition("not judged: ")[2]
+    assert named == "tm-alpha" + (", tm-beta" if answer == "refused" else "")
+    go(root, NOON + ic.RETRY_S, both)                                        # both servers read: as before
+    got = shown(root, NOON + ic.RETRY_S)
+    assert (got["status"], got["error"], got["sessions"]) == ("ok", "", 2)
+
+
 UUID = "0a1b2c3d-1111-4222-8333-0123456789ab"
 
 

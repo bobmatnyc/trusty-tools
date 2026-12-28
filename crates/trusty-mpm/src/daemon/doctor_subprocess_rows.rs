@@ -46,8 +46,9 @@ pub(super) struct SubprocessRows {
     pub(super) maintenance_config: DoctorCheck,
     /// `launchd_process_type` (`sysctl kern.boottime`).
     pub(super) launchd_process_type: DoctorCheck,
-    /// #12849: `console_launchd` (`launchctl print-disabled`, `print`).
-    pub(super) console_launchd: DoctorCheck,
+    /// #12849: `console_launchd`; #13141: `plan_runner` (both `launchctl
+    /// print-disabled`, `print`).
+    pub(super) launchd_jobs: [DoctorCheck; 2],
     /// `ancestor_claude_md` (`git rev-parse` through `harness_root`).
     pub(super) ancestor_claude_md: DoctorCheck,
     /// `push_guard` (`git config`, `git rev-parse`).
@@ -106,7 +107,8 @@ pub(super) async fn subprocess_rows(
         project.clone(),
     );
     let p8 = project;
-    let (h1, h2, h3, h4, h5) = (
+    let (h1, h2, h3, h4, h5, h6) = (
+        home.to_path_buf(),
         home.to_path_buf(),
         home.to_path_buf(),
         home.to_path_buf(),
@@ -130,6 +132,7 @@ pub(super) async fn subprocess_rows(
         maintenance_config,
         launchd,
         console_launchd,
+        plan_runner,
         ancestor,
         push_guard,
         owner_config,
@@ -175,6 +178,10 @@ pub(super) async fn subprocess_rows(
             crate::daemon::doctor_console_launchd::CHECK_NAME,
             move || crate::daemon::doctor_console_launchd::check_console_launchd(&h5)
         ),
+        // #13141: up to two `launchctl` calls, under one deadline.
+        guarded(crate::daemon::doctor_plan_runner::CHECK_NAME, move || {
+            within_child_budget(|| crate::daemon::doctor_plan_runner::check_plan_runner(&h6))
+        }),
         guarded("ancestor_claude_md", move || {
             check_ancestor_claude_md(
                 p6.as_deref(),
@@ -204,7 +211,7 @@ pub(super) async fn subprocess_rows(
         scaffold_tracking: scaffold,
         maintenance_config,
         launchd_process_type: launchd,
-        console_launchd,
+        launchd_jobs: [console_launchd, plan_runner],
         ancestor_claude_md: ancestor,
         push_guard,
         owner_config,
