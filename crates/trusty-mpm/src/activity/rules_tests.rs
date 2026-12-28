@@ -192,8 +192,59 @@ fn a_selected_row_of_the_agent_list_is_not_a_menu() {
         // A dialog above the list still waits.
         assert!(question(&format!("{PERMISSION}\n{list}\n")).is_some());
     }
-    let finished = format!("{footer}  ❯ ⏺ main\n    ◯ engineer  Finished");
-    assert_eq!(state(&boxed("⏺ Hi.", &finished)), ActivityState::Done);
+    let finished = |mark: &str| {
+        let list = format!("{footer}  {mark} ⏺ main\n    ◯ engineer  Finished");
+        state(&boxed("⏺ Hi.", &list))
+    };
+    assert_eq!(finished(" "), ActivityState::Done);
+    // A selected row and no token counter: it can also be a choice of circles.
+    assert_eq!(finished("❯"), ActivityState::Unknown);
+}
+
+/// BUILT, from memory of questions with several choices to tick; each layout
+/// still needs a capture.
+#[test]
+fn a_question_with_circles_to_tick_is_blocked() {
+    let wide = " Which checks shall run?\n\n ❯ ◯ Unit tests\n      The fast ones\n   ◉ Lint\n   \
+                ◯ Format\n\n Space to toggle · Enter to confirm\n";
+    let narrow = " Which checks\n shall run?\n\n ❯ ◯ Unit tests and\n     doc tests\n   ◯ Lint \
+                  and\n     format\n\n Space to toggle ·\n Enter to confirm\n";
+    let branches = " Which branch?\n\n ❯ ⏺ main\n   ◯ develop\n\n Enter to confirm\n";
+    let bare = " Which branch?\n\n   ⏺ main\n ❯ ◯ develop\n";
+    let screens = [
+        wide.to_owned(),
+        narrow.to_owned(),
+        branches.to_owned(),
+        bare.to_owned(),
+        // Numbers before the circles, and after them.
+        wide.replace("❯ ◯", "❯ 1. ◯")
+            .replace("  ◉", "  2. ◉")
+            .replace("  ◯ F", "  3. ◯ F"),
+        narrow.replace("❯ ◯", "❯ 1. ◯").replace("  ◯ L", "  2. ◯ L"),
+        wide.replace("◯ U", "◯ 1. U")
+            .replace("◉ L", "◉ 2. L")
+            .replace("◯ F", "◯ 3. F"),
+        narrow.replace("◯ U", "◯ 1. U").replace("◯ L", "◯ 2. L"),
+    ];
+    for menu in screens {
+        let dialog = format!("{RULE}\n{menu}");
+        for screen in [menu.clone(), boxed("⏺ Earlier.", BYPASS) + &dialog, dialog] {
+            let asked = question(&screen).unwrap_or_default();
+            assert!(asked.starts_with("Which"), "{asked}\n{screen}");
+        }
+        // Right under an open box it may be the agent list: never settled.
+        let under_box = state(&boxed("⏺ Earlier.", &format!("{BYPASS}\n\n{menu}")));
+        assert!(
+            matches!(
+                under_box,
+                ActivityState::Unknown | ActivityState::BlockedOnPermission
+            ),
+            "{under_box:?}\n{menu}"
+        );
+    }
+    // The marker in column 0, and no key hints.
+    let flush = "Which colour?\n❯ ◯ Red\n  ◯ Blue\n";
+    assert_eq!(question(flush).as_deref(), Some("Which colour?"));
 }
 
 /// BUILT, from the waiting row in `trusty-architect/tests/classify_ported.rs`.
