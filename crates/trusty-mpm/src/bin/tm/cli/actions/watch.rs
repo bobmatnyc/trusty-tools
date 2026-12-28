@@ -70,7 +70,8 @@ pub(crate) struct WatchArgs {
     #[arg(long)]
     pub(crate) execute: bool,
 
-    /// Runtime backend for spawned sessions: `claude-code` (default) or `tcode`.
+    /// Runtime backend for spawned sessions: `claude-code` (default),
+    /// `tcode` or `tcode-micro`.
     #[arg(long, default_value = "claude-code", value_enum)]
     pub(crate) runtime: trusty_mpm::runtime::RuntimeKind,
 }

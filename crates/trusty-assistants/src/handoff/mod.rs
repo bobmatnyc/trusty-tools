@@ -46,11 +46,19 @@ pub mod approval_gate;
 pub mod approvals;
 // #12453 M22: the Architect as a proposal-only handoff target.
 pub mod architect;
+// #14492: the Architect's answers, posted once into their chat.
+pub mod architect_answers;
+// #14492: the messages an assistant sent the Architect, and their state.
+pub mod architect_requests;
+// #14492: the Architect's replies and task states, read only.
+pub mod architect_folder;
 // #12797: `ta handoff <instance> --cancel <key>`.
 pub mod cancel;
 pub mod clients;
 // #13350: the owner's decline of a pending proposal.
 pub mod decline;
+// See #12453: a tm or tc handoff binds only an isolated project_dir.
+pub mod isolation;
 pub mod ledger;
 // #12797: the finished-handoff turn the plan runner posts.
 pub mod notify;

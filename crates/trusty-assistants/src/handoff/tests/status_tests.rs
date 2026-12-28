@@ -119,7 +119,7 @@ async fn status_reads_both_ledgers_and_changes_no_byte() {
     let tc = FakeTc::default();
     let handle = dispatch_tc(&home, &tc, "k1").await;
     resolve(&home, "k1", None).await.expect("resolve");
-    propose(&home, Target::Tm, Some("p1"), "plan it")
+    propose(&home, Some(home.path()), Target::Tm, Some("p1"), "plan it")
         .await
         .expect("propose");
     let reader = FakeReader::default();

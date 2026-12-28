@@ -20,6 +20,7 @@
 //! own palace ([`super::own_hits`]).
 //! #13432: a list always asks to hide retired drawers and is refused unless
 //! the daemon echoes that it did; a recall never asks for superseded facts.
+//! #14051: a list never shows a drawer of the write-only `prompts` room.
 //! Test: `super::tests::memory_read_tests` — the whole module.
 
 use std::path::PathBuf;
@@ -34,6 +35,7 @@ use super::own_hits::Held;
 use crate::assistants::{AssistantHome, memory_policy, own_palace_for, read_memory_config};
 use crate::memory::MemoryScope;
 use crate::tools::assistant_memory::args::hid_retired;
+use crate::tools::assistant_memory::daemon as prompts;
 
 /// The `servers.toml` name of the trusty-memory MCP server.
 pub const MEMORY_SERVER: &str = "trusty-memory";
@@ -105,16 +107,39 @@ pub fn own_palace_of(home: &AssistantHome) -> Result<String, String> {
 /// [`own_palace_of`] with the palace its name reached (#13550), for [`wrap`].
 /// Test: `super::tests::memory_read_tests::every_memory_read_is_held_to_the_own_palace`.
 pub(crate) fn checked_palace_of(home: &AssistantHome) -> Result<OwnPalace, String> {
-    checked_palace_in(&crate::agents::agents_dir_candidates(), home)
+    ask_palace_in(&crate::agents::agents_dir_candidates(), home)
 }
 
-/// The name [`checked_palace_in`] accepts.
+/// The name [`ask_palace_in`] accepts.
 /// Test: `super::tests::memory_write_tests::two_homes_sharing_a_palace_get_no_memory_read`.
 pub(crate) fn own_palace_in(dirs: &[PathBuf], home: &AssistantHome) -> Result<String, String> {
-    checked_palace_in(dirs, home).map(|own| own.name)
+    ask_palace_in(dirs, home).map(|own| own.name)
 }
 
-/// [`checked_palace_of`] against explicit agent dirs; an `agent.toml` that exists
+/// The palace an ask of `home` may read and write: the one
+/// [`checked_palace_in`] accepts, unless another home is bound to it.
+///
+/// Why: #14335 — [`checked_palace_in`] sees only the assistants with an agent
+/// config, so an ask used a palace bound to any other home.
+/// What: adds [`memory_policy::is_bound_elsewhere`], the memory browser's rule
+/// (#14068). A claim that cannot be known refuses too. The texts are logged:
+/// none names a palace, and that of an unknown claim names the faulty home.
+/// Test: `super::tests::memory_read_tests::a_palace_bound_to_another_home_refuses_every_memory_read`,
+/// `super::tests::memory_read_tests::an_unreadable_binding_of_another_home_refuses_every_memory_read`,
+/// `super::tests::memory_read_tests::the_own_palace_is_read_beside_another_home`,
+/// `super::tests::memory_write_tests::a_palace_bound_to_another_home_gets_no_memory_write`,
+/// `super::tests::memory_forget_tests::a_queued_forget_in_a_palace_bound_to_another_home_removes_nothing`.
+fn ask_palace_in(dirs: &[PathBuf], home: &AssistantHome) -> Result<OwnPalace, String> {
+    let own = checked_palace_in(dirs, home)?;
+    match memory_policy::is_bound_elsewhere(dirs, home, &[&own.name, &own.reached]) {
+        Ok(false) => Ok(own),
+        Ok(true) => Err("another assistant is bound to it".into()),
+        // #14335: logged, so the owner finds the faulty home.
+        Err(unknown) => Err(unknown),
+    }
+}
+
+/// The palace of `home` by the memory tools' rule; an `agent.toml` that exists
 /// but does not parse is an error, never "no bindings" (#12453 M47); a palace
 /// another instance claims is refused, as the write path does.
 /// Test: `super::tests::memory_write_tests::a_malformed_agent_toml_refuses_the_own_palace`,
@@ -235,7 +260,8 @@ fn scoped_args(palace: &OwnPalace, tool: &str, mut args: Value) -> Result<Value,
 /// fault. Any other palace's absence, or any other error, is not matched.
 /// Test: `super::tests::memory_read_tests::a_read_of_an_own_palace_not_yet_created_finds_no_memories`,
 /// `super::tests::memory_read_tests::other_memory_errors_still_reach_the_model_as_errors`.
-fn is_own_palace_missing(message: &str, own: &str) -> bool {
+// #14052: shared with the bound tools' own-palace reads.
+pub(crate) fn is_own_palace_missing(message: &str, own: &str) -> bool {
     const MARKER: &str = "palace not found: ";
     message.match_indices(MARKER).any(|(at, _)| {
         let Some(tail) = message[at + MARKER.len()..].strip_prefix(own) else {
@@ -244,6 +270,11 @@ fn is_own_palace_missing(message: &str, own: &str) -> bool {
         // An id character after `own` names a longer, different palace.
         !tail.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_')
     })
+}
+
+/// `text`, a memory reply, as JSON; an error when it is not (#14051).
+fn parsed(text: &str) -> Result<Value, String> {
+    serde_json::from_str(text).map_err(|e| format!("refused: the memory list is not JSON ({e})"))
 }
 
 /// One trusty-memory read held to the own palace.
@@ -283,6 +314,39 @@ impl MemoryReadTool {
             ));
         }
         lists_palace(listed.content(), reached)
+    }
+
+    /// A `memory_list` of `args` with no drawer of the write-only prompts room.
+    ///
+    /// Why: #14051 — trusty-memory leaves that room out of recall only, and an
+    /// own palace may be the prompt-capture palace.
+    /// What: lists the room's drawers in the same palace first
+    /// ([`prompts::lookup_args`]), then the asked list [`prompts::widened`] by
+    /// their count, without them ([`prompts::drop_prompts`]). A failed call is
+    /// returned as it stands, for [`Self::execute`]'s error handling; a reply
+    /// that is cut or cannot be read is an `Err`, never a list with prompts in
+    /// it or an empty one.
+    /// Test: `super::tests::prompts_room_tests::a_wrapped_list_never_returns_a_prompts_drawer`,
+    /// `super::tests::prompts_room_tests::a_wrapped_list_with_an_unreadable_lookup_lists_nothing`,
+    /// `super::tests::prompts_room_tests::a_wrapped_list_on_a_cut_lookup_lists_nothing`.
+    async fn list_outside_prompts(&self, args: Value) -> Result<ToolResult, String> {
+        let lookup = self
+            .inner
+            .dispatch(&self.name, prompts::lookup_args(&args["palace"]))
+            .await;
+        if lookup.is_error() {
+            return Ok(lookup);
+        }
+        let excluded = prompts::prompt_ids(&parsed(lookup.content())?)?;
+        let (args, asked) = prompts::widened(args, excluded.len());
+        let result = self.inner.dispatch(&self.name, args).await;
+        if result.is_error() || excluded.is_empty() {
+            return Ok(result);
+        }
+        let mut page = parsed(result.content())?;
+        // #14051: a page the daemon cut is an error, not a short list.
+        prompts::drop_prompts(&mut page, &excluded, &asked)?;
+        Ok(ToolResult::ok(page.to_string()))
     }
 
     /// `result` of a successful read, held to `own` when it is a hit list.
@@ -362,7 +426,17 @@ impl ToolExecutor for MemoryReadTool {
                         Err(detail) => return plain_error(&self.name, READ_REFUSED, &detail),
                     }
                 }
-                let result = self.inner.dispatch(&self.name, args).await;
+                // #14051: the write-only prompts room is never listed.
+                let result = if tool != "memory_list" {
+                    self.inner.dispatch(&self.name, args).await
+                } else if prompts::names_prompts_room(&args) {
+                    return ToolResult::ok(prompts::PROMPTS_NOT_LISTED);
+                } else {
+                    match self.list_outside_prompts(args).await {
+                        Ok(result) => result,
+                        Err(detail) => return plain_error(&self.name, READ_FAILED, &detail),
+                    }
+                };
                 if !result.is_error() && tool == "memory_list" {
                     // #13432: fail closed on a daemon that did not hide retired drawers.
                     let reply = serde_json::from_str(result.content()).unwrap_or(Value::Null);

@@ -63,6 +63,8 @@ pub mod doctor_launchd_process_type;
 pub mod doctor_launchd_addr_flag;
 // #12849: the trusty-console launchd job — missing, disabled or not loaded.
 pub mod doctor_console_launchd;
+// #13141: the assistants' plan runner job, without which no plan starts.
+mod doctor_plan_runner;
 // #8415: the observed priority of the RUNNING tmux server, which a plist fix
 // does not lift until the server restarts.
 mod doctor_tmux_priority;
@@ -74,6 +76,8 @@ mod doctor_events;
 mod doctor_content;
 // #8390: assets whose advisory `requires:` this binary does not satisfy.
 mod doctor_content_requires;
+// #10973: declared here because `doctor.rs` is at the SLOC cap.
+mod doctor_savings_by;
 // #10356 (owner ruling D74): the daemon owns auto-resume.
 pub mod auto_resume_loop;
 pub mod error;

@@ -23,6 +23,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.append(str(HERE))
 from gateway import Gateway, ThreadingHTTPServer, InvalidSignature, public, verify, routes, upload_route
 import access_log
+import marin_speech
 # #13125: session rules live in mobile_sessions.py, the same file as the NativeSession copy.
 from mobile_sessions import NONCE, Sessions
 
@@ -255,9 +256,11 @@ class MobileGateway(Gateway):
 
     def speak(self, body):
         if not self.server.speech_slots.acquire(blocking=False):
+            marin_speech.log_end("busy", 429)
             return self.send_error(429, "Voice playback is busy")
         try:
             if not self.may_deliver():
+                marin_speech.log_end("session_ended", 401)
                 return self.send_error(401)
             return super().speak(body)
         finally:

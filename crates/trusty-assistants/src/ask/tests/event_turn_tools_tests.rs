@@ -759,8 +759,8 @@ fn prompt_at_2fa2f34224(home: &AssistantHome, instructions: &str) -> String {
          next message is that yes, call `{SEND_EMAIL_TOOL_NAME}` again with the same draft and the \
          approval id. Never say it was sent until a call with the approval id returns status \
          `sent`.\n\
-         To suggest coding work, call `{PROPOSE_HANDOFF_TOOL_NAME}` with target `architect`; the \
-         Architect routes it to trusty-code or a PM. The call only records a proposal the owner \
+         For coding tasks call `{PROPOSE_HANDOFF_TOOL_NAME}` with target `tc` for Trusty Code. \
+         Use target `architect` only when asked to route through the Architect. The call only records a proposal the owner \
          reviews and approves with `ta approve … --yes`; you never hand work off yourself. After \
          the call, tell the user the request is proposed and awaiting their approval, give the \
          `approve_command` it returned, and say you did not do the work yourself. Never say it \
@@ -793,7 +793,12 @@ fn prompt_at_2fa2f34224(home: &AssistantHome, instructions: &str) -> String {
          whole minutes in seconds}, {\"kind\": \"hourly\"}, {\"kind\": \"daily\", \"at\": \
          \"HH:MM\"}, {\"kind\": \"weekly\", \"weekday\": \"mon\", \"at\": \"HH:MM\"} or \
          {\"kind\": \"monthly\", \"day\": 1, \"at\": \"HH:MM\"}. Times are the owner's local \
-         time; never add a time zone. A weekly rule takes one weekday; for several days, say \
+         time, with no zone in the block, unless the owner names a time zone. Then add a \
+         top-level \"tz\" with its IANA name, such as \"UTC\" or \"America/New_York\", and write \
+         the day and time in that zone as the owner gave them, never converted. Your reply \
+         states the same time and zone as the block. A zone with no such name (an offset such \
+         as UTC+5, or one you do not know) cannot be scheduled: say so, write no block, and \
+         never use another zone instead. A weekly rule takes one weekday; for several days, say \
          that is not supported yet and write no block. The block only proposes the task: say \
          it is scheduled only once the owner confirms it. Write no block unless the owner \
          asked to schedule something, and never more than one. You cannot change a scheduled \

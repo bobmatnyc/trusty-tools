@@ -139,9 +139,7 @@ fn palace_resolution_failed_section(e: &crate::palace_resolve::PalaceResolveErro
 /// What: runs `git -C <repo> rev-parse HEAD`; returns None on any error.
 /// Test: covered indirectly by `run_catchup_advance_writes_under_the_state_root`.
 fn probe_head_sha(project_dir: &Path) -> Option<String> {
-    let out = std::process::Command::new("git")
-        .arg("-C")
-        .arg(project_dir)
+    let out = crate::git::command_in(project_dir)
         .args(["rev-parse", "HEAD"])
         .output()
         .ok()?;

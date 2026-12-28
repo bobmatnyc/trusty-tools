@@ -2,10 +2,11 @@
 //!
 //! Why: `tm dbatg show`, `add`, `update`, `close`, `batch` and `prune` must
 //! print the prototype's exact stdout, from the same store the writer writes.
-//! What: [`show`] renders the summary line or the whole store; [`minute`],
+//! What: [`show`] renders the summary line or the whole store;
+//! [`show_warning`] is its size-bar warning (#12622); [`minute`],
 //! [`render_ids`] and [`render_prune`] format a clock reading or a
 //! [`BatchResponse`]. Nothing here takes the lock or writes.
-//! Test: `ledger_writer_matches_prototype_bytes`.
+//! Test: `ledger_writer_matches_prototype_bytes`, `ledger_show_warns_past_the_size_bars_only`.
 
 use std::fs;
 
@@ -14,6 +15,7 @@ use serde::Serialize;
 use super::bad;
 use crate::clock::Clock;
 use crate::error::LedgerError;
+use crate::ledger::limits::{SIZE_REFUSE, SIZE_WARN};
 use crate::ledger::model::{GoalStatus, ItemStatus, State};
 use crate::ledger::ops::Now;
 use crate::ledger::rpc::{BatchResponse, StoreRef};
@@ -39,6 +41,35 @@ pub fn show(store: &StoreRef, brief: bool) -> Result<String, LedgerError> {
     let fmt = serde_json::ser::PrettyFormatter::with_indent(b" ");
     st.serialize(&mut serde_json::Serializer::with_formatter(&mut out, fmt))?;
     String::from_utf8(out).map_err(|e| bad(e.to_string()))
+}
+
+/// The warning `show` owes once `state.json` is past the warn bar.
+/// Why: a store reached the 16 KB refusal with no warning on the way, since
+/// only the write that crossed 8 KB logged one (#12622).
+/// What: `None` at or under [`SIZE_WARN`]; past it, the size and the step,
+/// plus the refusal to come past [`SIZE_REFUSE`]. Kept apart from [`show`],
+/// whose stdout is the prototype's bytes; a caller prints it on stderr.
+/// Reads the file's length only.
+/// Test: `ledger_show_warns_past_the_size_bars_only`.
+///
+/// # Errors
+/// [`LedgerError::Invalid`] for a missing store.
+pub fn show_warning(store: &StoreRef) -> Result<Option<String>, LedgerError> {
+    let paths = store.paths()?;
+    let size = fs::metadata(&paths.state)
+        .map_err(|_| bad("state.json missing; run init"))?
+        .len();
+    if size <= SIZE_WARN {
+        return Ok(None);
+    }
+    let refused = if size > SIZE_REFUSE {
+        format!("; a write that grows it is refused (> {SIZE_REFUSE} B)")
+    } else {
+        String::new()
+    };
+    Ok(Some(format!(
+        "SIZE: state.json {size} B over the {SIZE_WARN} B bar; run prune{refused}"
+    )))
 }
 
 /// The prototype's `summary`: top active goal, open and answered item ids.

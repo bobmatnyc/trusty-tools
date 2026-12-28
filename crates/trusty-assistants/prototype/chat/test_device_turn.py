@@ -19,6 +19,7 @@ import fcntl
 import importlib.util
 import json
 import os
+import re
 import secrets
 import sys
 import tempfile
@@ -199,6 +200,20 @@ class BeginTests(DeviceCase):
         self.assertEqual([m["role"] for m in msgs], ["user", "assistant", "user"])
         self.assertEqual(msgs[1]["content"][0]["text"], "Two meetings.")
         self.assertNotIn("other", json.dumps(msgs))
+
+    def test_reply_feedback_is_context_only(self):
+        _, first = self.begin()
+        tid = first["thread"]["id"]
+        turn = first["turn_id"]
+        self.assertEqual(self.result(turn, converse("A plan.\nthread-name: Plans"))[0], 200)
+        status, _ = self.call(f"/api/assistants/izzie/threads/{tid}/feedback",
+                              {"turn_id": turn, "feedback": "up"})
+        self.assertEqual(status, 200)
+        _, next_turn = self.begin("Continue.", thread=tid)
+        data = json.loads(base64.b64decode(next_turn["bedrock_request"]["body"]))
+        self.assertIn("oldest first: helpful", data["system"][0]["text"])
+        self.assertEqual([m["role"] for m in data["messages"]], ["user", "assistant", "user"])
+        self.assertNotIn("Feedback on", json.dumps(data["messages"]))
 
     def test_expires_at_is_the_amz_date_plus_300_seconds(self) -> None:
         self.assertEqual(device_turn.expires_at("20261209T235900Z"), "2026-12-10T00:04:00Z")
@@ -386,6 +401,14 @@ class PromptTests(unittest.TestCase):
         for sentence in ("You cannot change a scheduled task.",
                          "To edit one, propose a new one and ask the owner to delete the old one."):
             self.assertIn(sentence, device_prompt.SCHEDULE_BLOCK)
+
+    # #14325: the two copies are one text, so a zone rule changed in one place fails here.
+    def test_the_schedule_block_is_the_rust_text(self) -> None:
+        rust = (Path(__file__).resolve().parents[2] / "src" / "ask" / "prompt.rs").read_text(encoding="utf-8")
+        literal = rust.split('const SCHEDULE_BLOCK: &str = "', 1)[1].split('";\n', 1)[0]
+        text = re.sub(r"\\\n\s*", "", literal).replace(r"\"", '"').replace(r"\n", "\n")
+        self.assertEqual(device_prompt.SCHEDULE_BLOCK, text)
+        self.assertIn('add a top-level "tz" with its IANA name', text)
 
     def test_the_time_line_matches_the_rust_format(self) -> None:
         now = dt.datetime(2026, 12, 9, 18, 59, tzinfo=dt.timezone(dt.timedelta(hours=-5)))

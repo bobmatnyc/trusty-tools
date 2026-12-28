@@ -173,6 +173,36 @@ fn harness_root_maps_a_base_clone_back_to_the_project() {
 }
 
 #[test]
+fn harness_root_of_an_old_base_clone_without_a_project_checkout_is_the_project() {
+    // The first form of that layout had no `.git` in the project itself.
+    let tmp = crate::test_support::hermetic_temp_dir();
+    let source = tmp.path().join("source");
+    init_repo(&source);
+    let project = tmp.path().join("proj");
+    std::fs::create_dir_all(&project).unwrap();
+    let base = project.join(".base");
+    git(
+        &source,
+        &["clone", "--bare", "-q", ".", base.to_str().unwrap()],
+    );
+    let wt = base.join(".worktrees").join("s1");
+    git(
+        &base,
+        &[
+            "--git-dir=.",
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "feat",
+            wt.to_str().unwrap(),
+        ],
+    );
+    let resolved = harness_root_for(&wt).expect("the worktree resolves");
+    assert_eq!(canon(&resolved), canon(&project));
+}
+
+#[test]
 fn harness_root_for_a_non_bare_repo_named_base_is_itself() {
     // #4841 review (HIGH): the `.base` rewrite is about trusty-mpm's own BARE
     // provisioning clone. An ORDINARY repository that merely happens to be
@@ -551,4 +581,77 @@ fn memoized_harness_dir_matches_harness_dir_in_a_repo_13115() {
         one_each,
         "one probe set per distinct dir"
     );
+}
+
+/// #14431: git answers in a bare repository only a call that names it, and the
+/// refusal read as "outside git", so harness state went to the queried folder.
+#[test]
+fn harness_root_for_a_bare_repository_is_its_directory_14431() {
+    let tmp = crate::test_support::hermetic_temp_dir();
+    let bare = tmp.path().join("foo.git");
+    let base = tmp.path().join("proj").join(".base");
+    for dir in [&bare, &base] {
+        std::fs::create_dir_all(dir).unwrap();
+        git(dir, &["init", "-q", "--bare"]);
+    }
+    for (dir, want) in [
+        (bare.clone(), bare.clone()),
+        (bare.join("refs"), bare.clone()),
+        (base.clone(), tmp.path().join("proj")),
+    ] {
+        let found = harness_root_for(&dir).expect("a bare repository resolves");
+        assert_eq!(canon(&found), canon(&want), "{}", dir.display());
+    }
+}
+
+/// #14431: a checkout can carry a folder shaped like a bare repository, so tm
+/// never names one there; it reports the failure instead of a root.
+#[test]
+fn a_bare_repository_inside_a_checkout_has_no_root_14431() {
+    let tmp = crate::test_support::hermetic_temp_dir();
+    let repo = tmp.path().join("proj");
+    init_repo(&repo);
+    git(&repo, &["init", "-q", "--bare", "vendor.git"]);
+    let embedded = repo.join("vendor.git");
+    let why = try_harness_root_for(&embedded).expect_err("git is not told to read it");
+    assert!(why.contains("bare repository"), "{why}");
+    assert_eq!(harness_root_for(&embedded), None);
+}
+
+/// #14431: a git failure in a repository is an error; a folder with no
+/// repository, or with an empty `.git` directory, is `None` as before.
+#[test]
+fn a_failed_git_read_is_not_no_repository_14431() {
+    let tmp = crate::test_support::hermetic_temp_dir();
+    let repo = tmp.path().join("proj");
+    init_repo(&repo);
+    probe_seam::reset(true);
+    let failed = try_harness_root_for(&repo);
+    probe_seam::reset(false);
+    assert!(failed.is_err(), "{failed:?}");
+
+    let plain = tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    assert_eq!(try_harness_root_for(&plain), Ok(None));
+    std::fs::create_dir(plain.join(".git")).unwrap();
+    assert_eq!(try_harness_root_for(&plain), Ok(None));
+}
+
+/// #14431: git answers for the outer repository when the inner `.git` is
+/// damaged; that answer is an error, and the outer one itself is not.
+#[test]
+fn a_damaged_repository_inside_another_is_an_error_14431() {
+    let tmp = crate::test_support::hermetic_temp_dir();
+    let outer = tmp.path().join("outer");
+    let inner = outer.join("inner");
+    init_repo(&outer);
+    init_repo(&inner);
+    std::fs::remove_file(inner.join(".git").join("HEAD")).unwrap();
+
+    let why = try_harness_root_for(&inner).expect_err("git read the outer repository");
+    assert!(why.contains("inner/.git"), "{why}");
+    let root = try_harness_root_for(&outer)
+        .unwrap()
+        .expect("the outer one");
+    assert_eq!(canon(&root), canon(&outer));
 }

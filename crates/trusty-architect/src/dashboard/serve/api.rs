@@ -18,11 +18,11 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use super::ctx::{Ctx, Res, RouteError, store_error};
-use super::events::VersionSource;
+use super::events::{Broker, INTERVAL, VersionSource};
 use super::items::{ITEM_VIEWS, in_item_view, is_open_item, rev_of};
 use super::url::{first, unquote};
 use super::{DiskSwr, HarnessCache, ServeError, ServeOptions, State, SwrCache, Views};
-use crate::dashboard::store::py::{Fmt, Options, PyDocOut, PyStore};
+use crate::dashboard::store::py::{Fmt, Options, PyDocOut, PyStore, check_id};
 use crate::pyjson_load::{PyInt, PyValue};
 use crate::pyval::{dumps, get, int_text};
 
@@ -56,8 +56,11 @@ pub(super) fn open_store(opts: &ServeOptions) -> Result<PyStore, ServeError> {
 pub(crate) fn new_state(opts: ServeOptions, views: Arc<dyn Views>) -> Result<State, ServeError> {
     let store = open_store(&opts)?;
     let hp = |n: &str| opts.viz_cache_dir.as_ref().map(|d| d.join(n));
+    let store = Arc::new(store);
     Ok(State {
-        store: Arc::new(store),
+        // #13508: the SSE watcher reads the store the routes serve.
+        events: Broker::new(Arc::clone(&store) as Arc<dyn VersionSource>, INTERVAL),
+        store,
         revs: super::page::RevCache::default(),
         gzip: super::gzip::GzipMemo::default(),
         media: SwrCache::new(opts.media_ttl),
@@ -80,8 +83,14 @@ pub(crate) fn new_state(opts: ServeOptions, views: Arc<dyn Views>) -> Result<Sta
 }
 
 impl VersionSource for PyStore {
-    fn collections(&self) -> Vec<String> {
-        PyStore::collections(self).unwrap_or_default()
+    /// The collections a route can serve. A missing root is an error: the
+    /// store's own listing reads it as empty (#13508). A directory whose name
+    /// is no collection name is left out, since every read of it is refused.
+    fn collections(&self) -> Result<Vec<String>, String> {
+        std::fs::metadata(&self.root).map_err(|e| format!("store root {}: {e}", self.root))?;
+        let mut names = PyStore::collections(self).map_err(|e| e.to_string())?;
+        names.retain(|n| check_id("collection", &s(n)).is_ok());
+        Ok(names)
     }
 
     fn stamp(&self, coll: &str) -> Option<(i128, u64, u64)> {
@@ -95,20 +104,30 @@ impl VersionSource for PyStore {
         Some((ns, md.len(), md.ino()))
     }
 
+    /// Read through the list memo's file cache, so only a changed file is
+    /// parsed; `coll`'s memoised list is dropped first, as it may be old. The
+    /// other collections' memos stay (#13508).
     fn versions(&self, coll: &str) -> Result<BTreeMap<String, i64>, String> {
-        let docs = self
-            .list_docs(&s(coll), None, None, false, None)
+        self.invalidate_coll(coll);
+        let (docs, _) = self
+            .list_docs_shared_gen(&s(coll), None, None, false, None)
             .map_err(|e| e.to_string())?;
         Ok(docs
-            .into_iter()
+            .iter()
             .map(|d| {
-                let v = match d.version {
-                    PyInt::Small(n) => n,
+                let v = match &d.version {
+                    PyInt::Small(n) => *n,
                     PyInt::Big(_) => i64::MAX,
                 };
-                (d.id, v)
+                (d.id.clone(), v)
             })
             .collect())
+    }
+
+    /// #13508: the list memo answers one read with the old list after another
+    /// process's write; the page's read for an event must get the new one.
+    fn refresh(&self, coll: &str) {
+        self.invalidate_coll(coll);
     }
 }
 

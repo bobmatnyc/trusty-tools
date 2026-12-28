@@ -30,6 +30,7 @@
 
 use crate::AppState;
 use crate::engine::PalaceRegistry;
+use crate::service::core_recall::RankedRecall;
 use crate::service::{MemoryService, ServiceError, load_user_config};
 use crate::tools::recall_open::{PalaceOpening, open_for_recall};
 use serde_json::{Value, json};
@@ -45,25 +46,38 @@ use super::tools::{ChatBody, MAX_TOOL_ROUNDS, all_tools, execute_get_dream_statu
 ///
 /// Why (#8246): ranked through the service, so a stale snapshot is demoted
 /// before it can fill one of the five context lines.
-/// What: [`MemoryService::recall_ranked`] for `message`, top 5, one
+/// What: the service's checked recall for `message`, top 5, one
 /// `- (L<layer>) <content>` line per hit; empty when nothing matches. A failed
-/// recall is one [`recall_unavailable`] line instead (#11255).
+/// recall is one [`recall_unavailable`] line instead (#11255). #14232: when
+/// the message holds a number or name, or some memories could not be checked,
+/// one more line carries `text_search.note`.
 /// Test: `chat_recall_surfaces_rank_a_ruling_above_a_stale_snapshot`,
-/// `chat_context_says_a_stalled_palace_is_still_opening`.
+/// `chat_context_says_a_stalled_palace_is_still_opening`,
+/// `the_chat_context_ends_with_the_note`.
 pub(crate) async fn recall_context(state: &AppState, palace_id: &str, message: &str) -> String {
     let ranked = MemoryService::new(state.clone())
-        .recall_ranked(palace_id, message, 5, false)
+        .recall_ranked_checked(palace_id, message, 5, false)
         .await;
-    let hits = match ranked {
-        Ok(hits) => hits,
+    match ranked {
+        Ok(ranked) => context_lines(&ranked),
         Err(e) => {
             let opening = matches!(e, ServiceError::PalaceOpening(_));
-            return recall_unavailable(palace_id, opening, &e);
+            recall_unavailable(palace_id, opening, &e)
         }
-    };
+    }
+}
+
+/// The context lines of a finished recall, and the note under them (#14232).
+/// Test: `every_failure_reaches_the_chat_tool_and_the_context`.
+pub(super) fn context_lines(ranked: &RankedRecall) -> String {
     let mut context = String::new();
-    for r in hits.iter().take(5) {
+    for r in ranked.hits.iter().map(|h| &h.result).take(5) {
         context.push_str(&format!("- (L{}) {}\n", r.layer, r.drawer.content()));
+    }
+    if let Some(report) = &ranked.text_search
+        && report.has_something_to_say()
+    {
+        context.push_str(&format!("- (memory search: {})\n", report.note));
     }
     context
 }

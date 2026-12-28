@@ -23,6 +23,8 @@ use crate::backend::Usage;
 /// - [`Error::TooLarge`]: the file is over `max_file_bytes`. Per file.
 /// - [`Error::InvalidText`]: a directly read file is not UTF-8. Per file.
 /// - [`Error::Conversion`]: a converter failed. Per file.
+/// - [`Error::DepthLimit`]: HTML nested deeper than the converter reads, so
+///   text would be missing; nothing is returned. Per file.
 /// - [`Error::Worker`]: the converter worker process could not be found or
 ///   started, crashed, timed out, exceeded the output limit or broke the
 ///   protocol; the [`WorkerFailure`] names which. Per file; the next file
@@ -76,6 +78,16 @@ pub enum Error {
         /// The converter's name.
         converter: String,
         /// What went wrong.
+        message: String,
+    },
+    /// #14378: the document's HTML is nested deeper than the converter
+    /// reads. The converter would drop the text below its limit, so there is
+    /// no text at all; the message names the limit.
+    #[error("converter `{converter}`: {message}")]
+    DepthLimit {
+        /// The converter's name.
+        converter: String,
+        /// The limit, in the converter's words.
         message: String,
     },
     /// The converter worker process failed.
@@ -157,6 +169,7 @@ impl Error {
             Error::TooLarge { .. } => "too_large",
             Error::InvalidText(_) => "invalid_text",
             Error::Conversion { .. } => "conversion_failed",
+            Error::DepthLimit { .. } => "depth_limit",
             Error::Worker { failure, .. } => failure.code(),
             Error::NoText { .. } => "no_text_extracted",
             Error::EmptySummary { .. } => "empty_summary",
@@ -208,6 +221,8 @@ pub enum WorkerFailure {
     Timeout,
     /// The answer exceeded `convert.max_output_bytes`.
     OutputTooLarge,
+    /// The document needs more memory than `convert.memory_limit_mb`.
+    MemoryLimit,
     /// The worker's hello or answer did not match the protocol.
     Protocol,
 }
@@ -221,6 +236,7 @@ impl WorkerFailure {
             WorkerFailure::Crashed => "worker_crashed",
             WorkerFailure::Timeout => "worker_timeout",
             WorkerFailure::OutputTooLarge => "worker_output_too_large",
+            WorkerFailure::MemoryLimit => "worker_memory_limit",
             WorkerFailure::Protocol => "worker_protocol",
         }
     }
@@ -254,6 +270,13 @@ mod tests {
                     message: "x".into(),
                 },
                 "worker_timeout",
+            ),
+            (
+                Error::DepthLimit {
+                    converter: "x".into(),
+                    message: "x".into(),
+                },
+                "depth_limit",
             ),
             (
                 Error::NoText {

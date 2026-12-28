@@ -1,4 +1,4 @@
-//! `ta plan add|list|pause|resume|delete` (#12835).
+//! `ta plan add|edit|list|pause|resume|delete` (#12835).
 //!
 //! Why: the owner and the console (#12865, through a `ta` subprocess) need
 //! one command surface for plans with a stable `--json` contract.
@@ -17,15 +17,16 @@ use chrono::{SecondsFormat, Utc};
 use serde::Serialize;
 
 use super::PlanError;
+use super::check_cli::{self, check_words};
 use super::rule::{
     Rule, parse_clock, parse_every, parse_month_day, parse_once, parse_weekday, parse_zone,
     resolve_zone,
 };
-use super::store::{NewPlan, Plan, PlanStore};
+use super::store::{NewPlan, Plan, PlanState, PlanStore};
 use crate::assistants::AssistantHome;
 
 /// The one-line usage a refused command line prints after its reason.
-pub const PLAN_USAGE_SHORT: &str = "usage: ta plan add|list|pause|resume|delete|tick|run|install-agent …; `ta plan --help` prints the details";
+pub const PLAN_USAGE_SHORT: &str = "usage: ta plan add|edit|list|pause|resume|delete|tick|run|install-agent …; `ta plan --help` prints the details";
 
 /// `ta plan --help`.
 pub const PLAN_USAGE: &str = concat!(
@@ -33,6 +34,10 @@ pub const PLAN_USAGE: &str = concat!(
     env!("TA_BIN_NAME"),
     " plan add --assistant <id> --instruction <text> [--title <text>] <rule> [--tz <IANA>]\n",
     "           [--monitor] [--origin-thread <id>] [--json]\n  ",
+    env!("TA_BIN_NAME"),
+    " plan add … --check email --account <profile> [--select <label,…>] [<rule>]\n  ",
+    env!("TA_BIN_NAME"),
+    " plan edit <plan_id> [<rule>] [--select <label,…>] [--json]\n  ",
     env!("TA_BIN_NAME"),
     " plan list [--assistant <id>] [--json]\n  ",
     env!("TA_BIN_NAME"),
@@ -57,13 +62,24 @@ instruction's first line. With --json each verb prints one JSON object.\n\
 After downtime a recurring plan runs once for the whole gap and counts the\n\
 slots it stood in for as misses; with --monitor the gap is skipped instead.\n\
 A --once plan more than 24 h overdue is marked missed and not run.\n\
+Resumed within 24 h of its time, a --once plan runs at the next tick, at the latest within 24 h of the resume; later than that it is missed.\n\
 --origin-thread records the chat thread that asked for the plan: 1 to 64 of\n\
 A-Z a-z 0-9 _ -. `plan list --json` shows it as origin_thread.\n\
 A repeat from the same thread returns the existing plan.\n\
+--check email looks for new messages first and runs the instruction only when\n\
+there are some, in a turn that has no tools. --account is the one connector\n\
+profile it reads: the assistant's main account, or without one an account from\n\
+its config.toml list that is no other assistant's main account. All checks of\n\
+an assistant read the same account. --select names labels, INBOX when absent.\n\
+The rule may be left out: every 15 minutes; 5 minutes is the shortest. Messages\n\
+from before the plan was added, mailing lists and promotions are not reported.\n\
+A failed check is tried again at the next run. `plan edit` changes the rule or the labels\n\
+and keeps the id; a plan with a new rule runs next at that rule's first time from now.\n\
 A refused request (bad rule, zone or flag, unknown assistant or plan) exits 2.\n\
 A due plan posts one thread turn (origin task, key plan_<id>@<slot>) to its\n\
 assistant. install-agent writes the plist with the data dir and\n\
 TA_ASSISTANTS_DIR of the live ask agents (--data-dir must match them).\n\
+It keeps other environment variables already in the file and names them.\n\
 With --load it also loads the job: bootstrap when not loaded, nothing when\n\
 loaded from the same plist, bootout then bootstrap when the plist changed\n\
 or --restart is given (the install replaced ta);\n\
@@ -81,6 +97,10 @@ const ONE_VALUE: &[&str] = &[
     "--tz",
     "--data-dir",
     "--origin-thread",
+    // #12800: the check of a plan.
+    "--check",
+    "--account",
+    "--select",
 ];
 
 /// Flags that take two values.
@@ -101,7 +121,7 @@ const SWITCHES: &[&str] = &[
 ];
 
 /// The rule flags; exactly one is required on `add`.
-const RULE_FLAGS: &[&str] = &[
+pub(crate) const RULE_FLAGS: &[&str] = &[
     "--once",
     "--every",
     "--hourly",
@@ -274,20 +294,22 @@ impl<'a> PlanView<'a> {
     }
 
     /// One text line: id, assistant, state, next run, cadence, zone, title.
-    fn line(&self) -> String {
+    /// #12800: a plan with a check adds its account and last result.
+    pub(crate) fn line(&self) -> String {
         let state = serde_json::to_value(self.plan.state)
             .ok()
             .and_then(|v| v.as_str().map(str::to_string))
             .unwrap_or_default();
         format!(
-            "{}  {}  {}  next {}  {}  {}  {}",
+            "{}  {}  {}  next {}  {}  {}  {}{}",
             self.plan.id,
             self.plan.assistant,
             state,
             self.next_run_local.as_deref().unwrap_or("-"),
             self.cadence,
             self.plan.tz,
-            self.plan.title
+            self.plan.title,
+            check_words(self.plan)
         )
     }
 }
@@ -315,10 +337,20 @@ pub async fn run(words: &[String]) -> Result<()> {
     let json = flags.has("--json");
     match verb.as_str() {
         "add" => print_one(&add(&flags).await?, json, "added"),
+        // #12800: change a plan in place.
+        "edit" => print_one(&check_cli::edit(&flags).await?, json, "edited"),
         "list" => list(&flags, json).await?,
         "pause" | "resume" | "delete" => {
             let plan = change(verb, &flags).await?;
-            print_one(&plan, json, &format!("{verb}d"))
+            // #14119: a `once` plan past its grace is missed, not resumed.
+            let what = match (verb.as_str(), plan.state) {
+                ("resume", PlanState::Missed) => {
+                    "not resumed, its run time passed more than 24 h ago; recorded as missed"
+                        .to_string()
+                }
+                _ => format!("{verb}d"),
+            };
+            print_one(&plan, json, &what)
         }
         // #12836: the runner verbs.
         "tick" => super::cli_run::tick(&flags, json).await?,
@@ -358,7 +390,9 @@ async fn add(flags: &Flags) -> Result<Plan, PlanError> {
     if instruction.is_empty() {
         return Err(PlanError::EmptyInstruction);
     }
-    let rule = rule_from(flags)?;
+    // #12800: a check may leave the rule out.
+    let check = check_cli::check_from(flags)?;
+    let rule = check_cli::rule_or_default(flags, check.as_ref())?;
     let origin_thread = origin_thread_from(flags)?;
     // #12837: a monitor is a recurring check; a `once` has no gap to skip.
     let monitor = flags.has("--monitor");
@@ -388,7 +422,14 @@ async fn add(flags: &Flags) -> Result<Plan, PlanError> {
         monitor,
         origin_thread,
     };
-    PlanStore::for_home(&home).add(new, Utc::now()).await
+    let store = PlanStore::for_home(&home);
+    match check {
+        Some(check) => {
+            check_cli::account_allowed(&home, &check)?;
+            store.add_check(new, check, Utc::now()).await
+        }
+        None => store.add(new, Utc::now()).await,
+    }
 }
 
 /// `ta plan list`: every live plan, by next run (none last), then id.
@@ -426,21 +467,24 @@ async fn change(verb: &str, flags: &Flags) -> Result<Plan, PlanError> {
             "`plan {verb}` takes one <plan_id>"
         )));
     };
-    let mut store = None;
-    for home in all_homes()? {
-        let candidate = PlanStore::for_home(&home);
-        if candidate.fold().await?.get(id).is_some() {
-            store = Some(candidate);
-            break;
-        }
-    }
-    let store = store.ok_or_else(|| PlanError::UnknownPlan(id.clone()))?;
+    let store = store_of(id).await?;
     let now = Utc::now();
     match verb {
         "pause" => store.pause(id, now).await,
         "resume" => store.resume(id, now).await,
         _ => store.delete(id, now).await,
     }
+}
+
+/// The store holding live plan `id`, among the instance homes.
+pub(crate) async fn store_of(id: &str) -> Result<PlanStore, PlanError> {
+    for home in all_homes()? {
+        let candidate = PlanStore::for_home(&home);
+        if candidate.fold().await?.get(id).is_some() {
+            return Ok(candidate);
+        }
+    }
+    Err(PlanError::UnknownPlan(id.to_string()))
 }
 
 /// The assistants root.

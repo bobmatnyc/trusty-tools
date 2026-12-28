@@ -13,9 +13,11 @@
 //! round applies and the rest answer 409 (Rust) or exit 3 (Python).
 //! Without python3 the test prints a `SKIP:` line and passes; with python3
 //! and no scripts it panics. `ARCHITECT_SCRIPTS` overrides the script dir.
-//! Test: `python_and_rust_writers_share_one_store`.
+//! With `ARCHITECT_PARITY_GATE` set a missing python3 fails instead (#12294).
+//! Test: `python_and_rust_writers_share_one_store`, `the_gate_names_a_missing_python`.
 
 mod live_views_support;
+mod python_gate;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -23,6 +25,7 @@ use std::sync::{Arc, Barrier};
 use std::thread;
 
 use live_views_support::{live, options, serve_tree, sources};
+use python_gate::{Tally, assert_gate_names, expect_exit, skip};
 use serde_json::{Value, json};
 use trusty_architect::dashboard::serve::{DashRequest, Dashboard, Views};
 
@@ -46,6 +49,7 @@ fn scripts() -> Option<PathBuf> {
         .status()
         .is_ok_and(|s| s.success());
     if !runs {
+        skip("python3 does not run");
         println!("SKIP: python3 does not run");
         return None;
     }
@@ -140,7 +144,8 @@ fn version(dash: &Dashboard, token: &str, id: &str) -> u64 {
 }
 
 /// Pass 1: disjoint creates from both writers at once, then every id visible to both readers.
-fn pass_creates(scripts: &Path, store: &Path, dash: &Arc<Dashboard>, token: &str) {
+/// Returns how many ids both readers saw.
+fn pass_creates(scripts: &Path, store: &Path, dash: &Arc<Dashboard>, token: &str) -> usize {
     let gate = Arc::new(Barrier::new(2 * PER_WRITER));
     let mut handles = Vec::new();
     for i in 0..PER_WRITER {
@@ -161,10 +166,11 @@ fn pass_creates(scripts: &Path, store: &Path, dash: &Arc<Dashboard>, token: &str
                 &store,
                 &["set", COLL, &id, "--json", &data, "--if-version", "0"],
             );
-            assert!(
-                out.status.success(),
-                "python create {id}: {}",
-                String::from_utf8_lossy(&out.stderr)
+            expect_exit(
+                &format!("python create {id}"),
+                out.status.code(),
+                &String::from_utf8_lossy(&out.stderr),
+                &[0],
             );
         }));
     }
@@ -179,10 +185,11 @@ fn pass_creates(scripts: &Path, store: &Path, dash: &Arc<Dashboard>, token: &str
         assert_eq!(version(dash, token, id), 1, "rust reader sees {id}");
     }
     let out = py(scripts, store, &["list", COLL]);
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+    expect_exit(
+        "python list",
+        out.status.code(),
+        &String::from_utf8_lossy(&out.stderr),
+        &[0],
     );
     let listed: Value = serde_json::from_slice(&out.stdout).expect("python list is JSON");
     let seen: Vec<&str> = listed
@@ -195,6 +202,7 @@ fn pass_creates(scripts: &Path, store: &Path, dash: &Arc<Dashboard>, token: &str
         assert!(seen.contains(&id.as_str()), "python reader sees {id}");
     }
     assert_eq!(seen.len(), ids.len(), "no extra documents");
+    seen.len()
 }
 
 /// One pass-2 round at `v`: every racer writes with `if_version` `v`; returns the applied count.
@@ -235,11 +243,9 @@ fn round(scripts: &Path, store: &Path, dash: &Arc<Dashboard>, token: &str, v: u6
                 ],
             );
             let code = out.status.code();
-            assert!(
-                code == Some(0) || code == Some(3),
-                "python update: {code:?} {}",
-                String::from_utf8_lossy(&out.stderr)
-            );
+            // 3 is the version conflict of a lost race.
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            expect_exit("python update", code, &stderr, &[0, 3]);
             code == Some(0)
         }));
     }
@@ -260,7 +266,12 @@ fn python_and_rust_writers_share_one_store() {
     let (dash, token) = dashboard(&root, &store);
     let dash = Arc::new(dash);
 
-    pass_creates(&scripts, &store, &dash, &token);
+    let mut tally = Tally::new(
+        "dashboard_two_writers::python_and_rust_writers_share_one_store",
+        &["dashboard-db.py set", "dashboard-db.py update"],
+    );
+    let both = pass_creates(&scripts, &store, &dash, &token);
+    tally.add("dashboard-db.py set", both);
 
     let seed = json!({ "data": { "seed": true }, "if_version": 0 }).to_string();
     let (status, b) = req(&dash, "PUT", &format!("/api/{COLL}/shared"), &seed, &token);
@@ -271,6 +282,7 @@ fn python_and_rust_writers_share_one_store() {
         let applied = round(&scripts, &store, &dash, &token, v);
         assert_eq!(applied, 1, "exactly one write applies on version {v}");
         successes += applied;
+        tally.add("dashboard-db.py update", 1);
     }
     let shown = u64::try_from(successes).expect("small");
     assert_eq!(
@@ -308,4 +320,17 @@ fn python_and_rust_writers_share_one_store() {
             "claim {c:?} is not the python class"
         );
     }
+    tally.finish();
+}
+
+/// #12294: a gate run with no python3 on `PATH` fails and names it; a plain run skips.
+#[test]
+fn the_gate_names_a_missing_python() {
+    let empty = tempfile::tempdir().expect("tempdir");
+    assert_gate_names(
+        "python_and_rust_writers_share_one_store",
+        &[],
+        &[("PATH", empty.path())],
+        "python3 does not run",
+    );
 }

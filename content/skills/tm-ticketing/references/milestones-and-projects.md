@@ -38,9 +38,12 @@ exactly one project and attached first try on every observed case.
 
 1. The parent's milestone, when the issue is a sub-issue.
 2. Otherwise the owning crate's backlog milestone — `Backlog · <crate>`.
-3. Otherwise the one `tm issue standard` names for the repository.
 
-Never invent a title. If none of the three yields a milestone, file with none
+**A bug never inherits a feature milestone.** Under a parent in one, a `bug`
+takes the milestone `TICKETING.md` gives bugs, else `Backlog · <crate>`. The
+project's `TICKETING.md` defines which milestones are which.
+
+Never invent a title. If the rule yields no milestone, file with none
 and post a `no-milestone: <reason>` comment on the issue in the same dispatch.
 That comment is the only thing that makes an unset milestone legitimate. When
 the repository has no usable milestone set, the comment carries a proposal —

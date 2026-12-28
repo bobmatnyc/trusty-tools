@@ -14,24 +14,25 @@ enum TextSizing {
     }
 }
 
-struct TextSizeMenu: View {
+/// The app's own text size, on top of the system's (#14212: a row under the gear).
+struct TextSizeRow: View {
     let systemSize: DynamicTypeSize
     @Binding var offset: Int
 
     var body: some View {
         let base = TextSizing.index(systemSize)
         let current = TextSizing.index(TextSizing.adjusted(systemSize, by: offset))
-        Menu {
-            Button("Larger", systemImage: "plus.magnifyingglass") { offset = current - base + 1 }
-                .disabled(current == TextSizing.sizes.count - 1)
-            Button("Smaller", systemImage: "minus.magnifyingglass") { offset = current - base - 1 }
-                .disabled(current == 0)
-            Divider()
-            Button("Use system text size", systemImage: "arrow.counterclockwise") { offset = 0 }
-                .disabled(offset == 0)
-        } label: {
-            Image(systemName: "textformat.size").frame(width: 44, height: 44)
+        let shown = offset == 0 ? "Default" : (current - base).formatted(.number.sign(strategy: .always()))
+        VStack(alignment: .leading, spacing: 8) {
+            Stepper {
+                LabeledContent("Text size", value: shown)
+            } onIncrement: {
+                if current < TextSizing.sizes.count - 1 { offset = current - base + 1 }
+            } onDecrement: {
+                if current > 0 { offset = current - base - 1 }
+            }
+            .accessibilityValue(shown)
+            if offset != 0 { Button("Use system text size") { offset = 0 }.buttonStyle(.borderless) }
         }
-        .accessibilityLabel("Text size")
     }
 }

@@ -753,6 +753,10 @@ impl ToolExecutor for RacingRead {
     }
 
     async fn execute(&self, args: Value) -> ToolResult {
+        // #14051: the wrapper's prompts-room lookup finds none and races nothing.
+        if args["room"] == json!("prompts") {
+            return ToolResult::ok(json!({ "drawers": [] }).to_string());
+        }
         self.sent
             .lock()
             .expect("sent lock")

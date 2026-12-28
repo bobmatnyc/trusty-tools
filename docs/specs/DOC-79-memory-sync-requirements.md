@@ -3,7 +3,7 @@
 **Status:** Draft (requirements only; no runtime implementation authorized)
 **Spec ID:** `SPEC-MEMSYNC-REQ-01~draft` … `SPEC-MEMSYNC-REQ-15~draft` (DOC-79)
 **Subsystem:** `trusty-memory` (sync connector, dream worker, local ingest boundary); `trusty-common` (`memory_core` record model and dream passes, shared with in-flight runtime work); remote memory-store API (location decided by [ADR-0069](../adr/0069-remote-memory-store-api-spec-location.md))
-**Owner:** Bob Matsuoka (rulings); runtime owner assigned by the Architect (implementation)
+**Owner:** owner (rulings); runtime owner assigned by the Architect (implementation)
 **Last-updated:** 2026-10-04 (r2: review findings, owner decisions on OQ-1 to OQ-4, dream worker scope)
 **Builds on:** [`docs/reference/shared-memory-identity.md`](../reference/shared-memory-identity.md) (content-hash identity, [#5902](https://github.com/bobmatnyc/trusty-tools/issues/5902)); the closed vision issue [#1683](https://github.com/bobmatnyc/trusty-tools/issues/1683) (closed not-planned 2026-09-03)
 **Design:** [DOC-80](./DOC-80-memory-sync-design.md) holds the API proposal, architecture, consistency model, dream worker design, decisions, open questions, staged plan and issue breakdown.

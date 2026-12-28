@@ -359,7 +359,7 @@ mod tests {
             "{err}"
         );
         drop(held);
-        assert!(lock_dir(&dir, Duration::ZERO).is_ok());
+        assert!(lock_dir(&dir, ACQUIRE_WAIT).is_ok());
     }
 
     /// #8692 (Architect condition 2): the wait is bounded, and the refusal

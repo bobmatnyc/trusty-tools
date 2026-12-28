@@ -72,6 +72,40 @@ async fn spawn_runtime_errs_when_the_runtime_never_came_up() {
     assert_eq!(after.state, ManagedSessionState::Errored);
 }
 
+/// #13775: an approved `tcode-micro` launch is delivered, though no `claude`
+/// process ever appears in its pane. A plain `tcode` one is a failed launch.
+#[tokio::test]
+async fn only_a_front_gate_micro_launch_is_not_failed_for_a_missing_claude() {
+    use crate::runtime::RuntimeKind;
+    for runtime in [RuntimeKind::Tcode, RuntimeKind::TcodeMicro] {
+        let dir = TempDir::new().unwrap();
+        let spec = TempDir::new().unwrap();
+        let driver = AnswerDriver::new();
+        driver.hooks.lock().unwrap().runtime_never_starts = true;
+        let mgr = SessionManager::new(dir.path(), driver.clone())
+            .await
+            .expect("manager");
+        let id = seed_answerable(&mgr, &dir, ManagedSessionState::Provisioning).await;
+        let mut record = mgr.get(&id).await.expect("record");
+        record.runtime = runtime;
+        let adapter = CountingAdapter::default();
+
+        let launched = launch_withheld(&mgr, &record, &adapter, &[], Some(spec.path())).await;
+
+        assert_eq!(adapter.spawns(), 1);
+        let after = mgr.get(&id).await.expect("record");
+        if runtime == RuntimeKind::TcodeMicro {
+            assert_eq!(launched, Ok(()));
+            assert_eq!(after.state, ManagedSessionState::Active);
+            assert_eq!(after.task, record.task);
+        } else {
+            let msg = launched.expect_err("plain tcode keeps the probe's verdict");
+            assert_eq!(after.state, ManagedSessionState::Errored);
+            assert!(after.task.contains(&msg), "{}", after.task);
+        }
+    }
+}
+
 /// #9843 (FO-2): a record whose `Active` write failed is not launched; the
 /// launch fails instead of running behind a record that still reads
 /// `Provisioning`.

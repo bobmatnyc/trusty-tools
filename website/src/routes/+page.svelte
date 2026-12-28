@@ -5,6 +5,7 @@
 		FLAGSHIPS,
 		GITHUB_URL,
 		INSTALL_OPTIONS,
+		MPM_DEFINITION_HREF,
 		STABLE_SET
 	} from '$lib/site';
 	import NewsletterHome from '$lib/components/NewsletterHome.svelte';
@@ -21,7 +22,7 @@
 	const strips = $derived(new Map(data.strips.map((strip) => [strip.name, strip])));
 
 	const description =
-		'trusty-tools is one Cargo workspace for the trusty-* ecosystem: hybrid code search, a memory palace, and a code-analysis sidecar, each with an MCP server.';
+		'trusty-tools is one Cargo workspace for the trusty-* ecosystem: six flagship tools for hybrid code search, a memory palace, multi-agent orchestration, code review, a coding harness, and an assistant core in development.';
 </script>
 
 <svelte:head>
@@ -66,9 +67,13 @@
 			against one lockfile.
 		</p>
 		<p class="text-foundry-secondary">
-			Each crate versions, tags, and publishes independently, and everything is MIT licensed. All
-			five flagship tools below speak the Model Context Protocol, so they plug into Claude Code and
-			any other MCP client without a bespoke integration.
+			Each crate versions, tags, and publishes independently, and everything is MIT licensed.
+			trusty-search, trusty-memory,
+			<a href={MPM_DEFINITION_HREF} class="text-foundry-primary underline underline-offset-2"
+				>trusty-mpm (the Multi-Agent Project Manager)</a
+			>
+			and trusty-review serve the Model Context Protocol, so they plug into Claude Code and any other
+			MCP client without a bespoke integration.
 		</p>
 	</div>
 	<dl class="mt-10 flex flex-wrap gap-x-10 gap-y-4">
@@ -84,10 +89,10 @@
 <!-- FLAGSHIP TOOLS -->
 <section class="mx-auto max-w-content px-4 pb-16 sm:px-6">
 	<h2 id="flagships" class="scroll-mt-24 font-display text-2xl font-bold sm:text-3xl">
-		Five flagship tools
+		Six flagship tools
 	</h2>
 	<p class="mt-3 max-w-2xl text-foundry-secondary">
-		Each one has its own page — what it does, how it works, and how to install it.
+		Each one has its own page — what it does, how it works and, once released, how to install it.
 	</p>
 	<!-- #8507: switch the link to https://tga.trustytools.dev once bobmatnyc/trusty-git-analytics#127 is live -->
 	<p class="mt-3 max-w-2xl text-sm text-foundry-secondary">
@@ -108,8 +113,10 @@
 			     scrolling the page sideways at 375px. #5200 surfaced this once the
 			     suite actually ran; related to #5255, which named the 320px case. -->
 			<article class="card flex min-w-0 flex-col">
-				<p class="eyebrow">{flagship.unit}</p>
-				<h3 class="mt-2 break-words font-display text-xl font-semibold">
+				{#if !flagship.released}
+					<p class="eyebrow mb-2">Not yet released</p>
+				{/if}
+				<h3 class="break-words font-display text-xl font-semibold">
 					<a
 						href="/tools/{flagship.slug}"
 						class="text-foundry-primary underline decoration-1 underline-offset-4 hover:decoration-2"
@@ -218,8 +225,8 @@
 <section class="mx-auto max-w-content px-4 py-16 sm:px-6">
 	<h2 id="install" class="scroll-mt-24 font-display text-2xl font-bold sm:text-3xl">Install</h2>
 	<p class="mt-3 max-w-2xl text-foundry-secondary">
-		A bare <code class="text-sm">tctl install</code> brings up the eight managed crates in dependency
-		order. Name one to install just that crate and whatever it needs at runtime.
+		A bare <code class="text-sm">tctl install</code> brings up the managed crates in dependency order.
+		Name one to install just that crate and whatever it needs at runtime.
 	</p>
 	<div class="mt-8 grid gap-6 lg:grid-cols-3">
 		{#each INSTALL_OPTIONS as option (option.id)}

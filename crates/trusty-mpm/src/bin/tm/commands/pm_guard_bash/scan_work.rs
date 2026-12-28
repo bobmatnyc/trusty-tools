@@ -17,7 +17,8 @@
 //! `credential_print_tests::wide_bracket_runs_scan_in_linear_work`,
 //! `credential_print_tests::arithmetic_reading_stays_linear_8771`,
 //! `write_targets_judge_each_heredoc_substitution_once_12431`,
-//! `a_word_builds_no_more_readings_than_the_limit_13033`.
+//! `a_word_builds_no_more_readings_than_the_limit_13033`,
+//! `a_nested_command_is_read_once_per_level_13972`.
 
 /// The scan loops #9720 found quadratic, and the credential-print readers
 /// handed a slice of a stage (#8771, #9715).
@@ -43,6 +44,9 @@ pub(crate) enum Site {
     JudgedBody,
     /// #13033: values and readings the assigned-destination reader builds.
     Reading,
+    /// #13972: bytes of each text the assignment and unseen-code readers read,
+    /// so a text read again at every wrapper level shows as a count.
+    TextRead,
 }
 
 /// Count `units` of work at `site`; a no-op outside tests.
@@ -72,6 +76,6 @@ mod counters {
 
     thread_local! {
         /// One counter per [`super::Site`].
-        pub(super) static UNITS: [Cell<u64>; 9] = const { [const { Cell::new(0) }; 9] };
+        pub(super) static UNITS: [Cell<u64>; 10] = const { [const { Cell::new(0) }; 10] };
     }
 }

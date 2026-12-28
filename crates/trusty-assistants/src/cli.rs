@@ -8,7 +8,7 @@
 //! What: [`run`] routes argv to `--version`, `--help`, `config …`,
 //! `config profile …`, `mcp-serve`, `ask`, `ask-daemon`, `handoff` (#11650),
 //! `approve` (#12453), `list` (#11742), `status` (#13064), `stop` or `agenda` (#12453), `tui` (#12453 I6), `okg ingest`
-//! (#12453), `plan` (#12835), `tasks` (#13437), `contacts` (#13436) or `runner` (#12951); anything else is a usage error. `<verb> --help` prints that verb's usage (#11742). No path
+//! (#12453), `plan` (#12835), `tasks` (#13437), `contacts` (#13436), `settings` (#14063) or `runner` (#12951); anything else is a usage error. `<verb> --help` prints that verb's usage (#11742). No path
 //! here opens a network listener; `tui` is an HTTP client of the chat server
 //! only.
 //! Test: `tests/version_provenance.rs`, `tests/help_exit_code.rs`,
@@ -76,13 +76,23 @@ const USAGE: &str = concat!(
     env!("TA_BIN_NAME"),
     " okg ingest <instance> --root <dir> --source-id <id> [--ext …] [--exclude …]\n                        Ingest a document root into an assistant's OKG, no model turn\n  ",
     env!("TA_BIN_NAME"),
-    " plan add|list|pause|resume|delete|tick|run …\n                        Schedule an instruction for an assistant (`plan --help`)\n  ",
+    " okg import-mail <instance> --account <sign-in> [--dry-run]\n                        Import the owner's sent mail into an assistant's OKG\n  ",
+    env!("TA_BIN_NAME"),
+    " okg import-drive <instance> --account <sign-in> --leave-out <list> (--dry-run --list-file|--accepted) <file>\n                        Import the owner's Drive documents into an assistant's OKG\n  ",
+    env!("TA_BIN_NAME"),
+    " okg import-contacts state|preview|apply|undo\n                        Add this Mac's contacts to one assistant's OKG; JSON on stdin\n  ",
+    env!("TA_BIN_NAME"),
+    " okg types|list|suggest|search|neighbours|show <instance> … [--json]\n                        Read an assistant's OKG; writes nothing (`okg --help`)\n  ",
+    env!("TA_BIN_NAME"),
+    " plan add|edit|list|pause|resume|delete|tick|run …\n                        Schedule an instruction for an assistant (`plan --help`)\n  ",
     env!("TA_BIN_NAME"),
     " tasks lists|list-new|add|show|edit|done|reopen|cancel|share …\n                        An assistant's native task lists (`tasks --help`)\n  ",
     env!("TA_BIN_NAME"),
     " contacts ingest|list|threshold|export|import …\n                        An assistant's work and personal contact tiers (`contacts --help`)\n  ",
     env!("TA_BIN_NAME"),
-    " runner run|install-agent\n                        Serve every assistant instance in one process (`runner --help`)\n\n\
+    " runner run|install-agent\n                        Serve every assistant instance in one process (`runner --help`)\n  ",
+    env!("TA_BIN_NAME"),
+    " settings <family> get|set …\n                        The configuration the console serves as JSON (`settings --help`)\n\n\
 `<verb> --help` prints that verb's usage. Instances live in ~/trusty-agents/<instance>/.\n",
 );
 
@@ -104,6 +114,10 @@ pub fn run_to_completion() -> Result<()> {
     let argv: Vec<std::ffi::OsString> = std::env::args_os().collect();
     if is_handoff_verify(&argv) {
         std::process::exit(crate::handoff::verify_cmd::run_stdio());
+    }
+    // #14482: the hidden reader of one document, a child of `okg import-drive`.
+    if let Some(code) = crate::okg_import::drive::child_exit(&argv) {
+        std::process::exit(code);
     }
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -132,29 +146,13 @@ pub fn run_to_completion() -> Result<()> {
         eprintln!("{failed}");
         std::process::exit(i32::from(crate::okg_ingest_cli::EXIT_ITEMS_FAILED));
     }
-    // #12835: a refused `ta plan` request exits 2; the console maps it to a 4xx.
+    // #12835, #13437, #13436, #14063: a refused plan, tasks, contacts or
+    // settings request exits 2; the console maps it to a 4xx.
     if let Err(e) = &result
-        && let Some(refused) = e.downcast_ref::<crate::plan::PlanError>()
-        && refused.is_refusal()
+        && let Some((refused, code)) = crate::cli_verbs::refusal_exit(e)
     {
         eprintln!("Error: {refused}");
-        std::process::exit(i32::from(crate::plan::EXIT_REFUSED));
-    }
-    // #13437: a refused `ta tasks` request exits 2; a store failure exits 1.
-    if let Err(e) = &result
-        && let Some(refused) = e.downcast_ref::<crate::tasks::TaskError>()
-        && refused.is_refusal()
-    {
-        eprintln!("Error: {refused}");
-        std::process::exit(i32::from(crate::tasks::EXIT_REFUSED));
-    }
-    // #13436: a refused `ta contacts` request exits 2; a store failure exits 1.
-    if let Err(e) = &result
-        && let Some(refused) = e.downcast_ref::<crate::contacts::ContactError>()
-        && refused.is_refusal()
-    {
-        eprintln!("Error: {refused}");
-        std::process::exit(i32::from(crate::contacts::EXIT_REFUSED));
+        std::process::exit(i32::from(code));
     }
     // #12797: `ta handoff --result` printed a state that holds no result.
     if let Err(e) = &result
@@ -209,9 +207,10 @@ enum Command {
     Agenda,
     /// #12453 I6: `tui [--url <server>]`, the terminal chat.
     Tui,
-    /// #12453: `okg ingest <instance> …`, a model-free doc-store ingest.
+    /// #12453: `okg ingest <instance> …`, a model-free doc-store ingest;
+    /// #14392: and the read verbs.
     Okg,
-    /// #12835: `plan add|list|pause|resume|delete …`.
+    /// #12835: `plan add|edit|list|pause|resume|delete …`.
     Plan,
     /// #13437: `tasks lists|list-new|add|show|edit|done|reopen|cancel|share …`.
     Tasks,
@@ -219,6 +218,8 @@ enum Command {
     Contacts,
     /// #12951: `runner run|install-agent`, the Assistant Runner.
     Runner,
+    /// #14063: `settings <family> get|set …`, the console config routes.
+    Settings,
     Unknown(String),
 }
 
@@ -256,6 +257,7 @@ fn classify(args: &[String]) -> Command {
         Some("tasks") => Command::Tasks,
         Some("contacts") => Command::Contacts,
         Some("runner") => Command::Runner,
+        Some("settings") => Command::Settings,
         Some(other) => Command::Unknown(other.to_string()),
     }
 }
@@ -316,6 +318,7 @@ pub async fn run() -> Result<()> {
         Command::Tasks => crate::tasks::cli::run(&args[2..]).await,
         Command::Contacts => crate::contacts::cli::run(&args[2..]).await,
         Command::Runner => crate::runner::cli(&args[2..]).await,
+        Command::Settings => crate::settings::cli::run(&args[2..]).await,
         Command::Unknown(arg) => {
             eprint!("{USAGE}");
             anyhow::bail!(
@@ -578,7 +581,9 @@ async fn run_approve(rest: &[String]) -> Result<()> {
             return Ok(());
         }
     }
-    match approve_step(&home, key, yes, clients, &gate).await? {
+    // See #12453: the user home is read once here and passed to the project check.
+    let user_home = crate::handoff::isolation::user_home();
+    match approve_step(&home, user_home.as_deref(), key, yes, clients, &gate).await? {
         ApproveStep::Review(text) => print!("{text}"),
         ApproveStep::Dispatched(report) => {
             if report.replayed {

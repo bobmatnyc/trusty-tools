@@ -47,10 +47,8 @@ describe('the real article collection', () => {
 	it('leads the home page with the Architect and lists the coming features', () => {
 		const sections = homeSections(buildArticleSite(sources, media, true));
 		expect(sections.lead?.slug).toBe('the-architect');
-		expect(sections.coming.map((article) => article.slug)).toEqual([
-			'trusty-summarizer',
-			'trusty-assistants'
-		]);
+		// trusty-summarizer left Coming once it was released.
+		expect(sections.coming.map((article) => article.slug)).toEqual(['trusty-assistants']);
 		expect(sections.howTos.map((article) => article.slug)).toEqual([
 			'session-restarts',
 			'using-chatgpt-with-the-architect'

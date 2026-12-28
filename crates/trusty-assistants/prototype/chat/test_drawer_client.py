@@ -9,10 +9,8 @@ What: runs the page's own script under Node against a stand-in DOM (the
 test-only table: three assistants whose tasks answers (and #12865 plans
 answers) are a list, a verified empty list and unavailable, and a briefs answer for ``uat`` held back until
 after the owner switched away. ``real`` mode points fetch at a running
-prototype server and replaces EventSource with a shim over a real streaming
-fetch: ``onopen`` fires on the response headers and each SSE block is
-dispatched as it arrives, so the activity transitions come from the server's
-actual turn (the mock stream, or a console backend whose ask fails).
+prototype server, whose stream the page's own reader reads, so the activity
+transitions come from the server's actual turn (the mock stream, or a console backend whose ask fails).
 Limits: the stand-in DOM does no layout; ``test_layout.py`` checks the drawer
 in Chrome. Skipped when ``node`` is not installed.
 Run: ``python3 -m unittest -v test_drawer_client`` from this directory.
@@ -91,7 +89,6 @@ async function stub() {
     other: { state: "ok", source: "console", plans: [] }, third: { state: "unavailable", reason: "console plans: HTTP 503: ta_missing" },
     fourth: { state: "ok", plans: [] }, fifth: { state: "ok", plans: [] } };
   let holdUat = false;
-  global.EventSource = function () { this.addEventListener = () => {}; this.close = () => {}; };
   global.fetch = async (url) => {
     const m = /\/api\/assistants\/([^/]+)\/(chat\/history|briefs|tasks|plans)$/.exec(url);
     let body = { mode: "console", backend: "fixture", default: "uat", assistants: ASSISTANTS };
@@ -142,32 +139,6 @@ async function real() {
   // #13159: a browser sends the page's Origin on a POST; Node's fetch does not, so add it.
   global.fetch = (url, opts) => globalThis.realFetch(base + url,
     opts && opts.method === "POST" ? { ...opts, headers: { ...(opts.headers || {}), Origin: base } } : opts);
-  global.EventSource = function (url) {
-    const self = this; this.l = {}; this.closed = false;
-    this.addEventListener = (k, f) => { self.l[k] = f; };
-    this.close = () => { self.closed = true; };
-    (async () => {
-      let r;
-      try { r = await globalThis.realFetch(base + url); } catch (e) { if (self.onerror) self.onerror(e); return; }
-      if (!r.ok) { if (self.onerror) self.onerror(); return; }
-      if (self.onopen) self.onopen();
-      const reader = r.body.getReader(), dec = new TextDecoder();
-      let buf = "";
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buf += dec.decode(value, { stream: true });
-        let i;
-        while ((i = buf.indexOf("\n\n")) >= 0) {
-          const f = {};
-          buf.slice(0, i).split("\n").forEach((ln) => { const k = ln.indexOf(": "); f[ln.slice(0, k)] = ln.slice(k + 2); });
-          buf = buf.slice(i + 2);
-          if (!self.closed && self.l[f.event]) self.l[f.event]({ data: f.data });
-        }
-      }
-      if (!self.closed && self.onerror) self.onerror();
-    })();
-  };
   new Function(code)();
   // The first assistant is selected once the list answers; a console list can take a while.
   for (let i = 0; i < 200 && !(byId.activity && byId.activity.dataset.state); i++) await tick(50);
@@ -289,7 +260,8 @@ class FailingAsk(ConsoleBackend):
         return []
 
     def ask(self, question: str, instance: str = "uat", key: str | None = None,
-            thread_key: str | None = None, thread: str | None = None) -> str:  # #12453: the real ask's signature
+            thread_key: str | None = None, thread: str | None = None,
+            on_activity: object = None) -> str:  # #12453, #14098: the real ask's signature
         raise BackendError("console ask: fixture failure")
 
 

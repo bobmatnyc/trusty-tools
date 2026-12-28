@@ -896,9 +896,7 @@ pub(crate) fn is_github_remote(url: &str) -> bool {
 /// `provision_for_launch_from_subdirectory_targets_repo_root` covers the
 /// `tm launch` side.
 pub(crate) fn find_git_root(cwd: &std::path::Path) -> Option<std::path::PathBuf> {
-    let out = std::process::Command::new("git")
-        .arg("-C")
-        .arg(cwd)
+    let out = trusty_common::git::command_in(cwd)
         .args(["rev-parse", "--show-toplevel"])
         .output()
         .ok()
@@ -946,7 +944,7 @@ pub(crate) enum CwdProject {
 /// (normal repository) or a *file* (a linked-worktree / submodule gitlink whose
 /// content is `gitdir: <path>`) — BOTH mean `cwd` is a working-tree root. The
 /// match MUST be on the EXACT entry name `.git`: a `.git`-prefixed sibling such as
-/// `.git.hotstats-backup-20260713` (a preserved gitdir from a rescue) is NOT a
+/// `.git.project-backup-20260713` (a preserved gitdir from a rescue) is NOT a
 /// repo marker and must be ignored, so a `starts_with(".git")`/glob test would be
 /// a bug. `Path::join(".git")` composes the exact name and `try_exists` follows a
 /// `.git` symlink to its target while still reporting a broken/absent entry as
@@ -970,7 +968,7 @@ pub(crate) fn cwd_owns_git_entry(cwd: &std::path::Path) -> bool {
 /// `find_git_root` alone cannot tell an intentionally-nested tracked subdirectory
 /// apart from an unrelated directory that merely falls inside a repo's path span
 /// (the APFS case-fold collision that made `~/Acme/cto` resolve to the enclosing
-/// `hotstats/hotstats-knowledgebase` repo). The tracked-tree check does.
+/// `owner-b/project-b` repo). The tracked-tree check does.
 /// Separately, `git rev-parse --show-toplevel` walks *past* a `cwd/.git` that is
 /// present but transiently invalid (e.g. a partially-reconstructed gitdir left by
 /// a concurrent `git` rescue) all the way up to an ancestor repo — observed live
@@ -1061,9 +1059,7 @@ fn usable_git_root(cwd: &std::path::Path) -> Option<std::path::PathBuf> {
 /// live-git path is exercised by `guided_classify_cwd_*` integration tests.
 fn cwd_is_tracked_within(git_root: &std::path::Path, relpath: &std::path::Path) -> bool {
     let rel = relpath.to_string_lossy();
-    let output = std::process::Command::new("git")
-        .arg("-C")
-        .arg(git_root)
+    let output = trusty_common::git::command_in(git_root)
         .args(["ls-tree", "-d", "--name-only", "HEAD", "--"])
         .arg(rel.as_ref())
         .output();

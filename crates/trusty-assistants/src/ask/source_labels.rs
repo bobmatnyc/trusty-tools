@@ -85,6 +85,7 @@ use std::sync::OnceLock;
 
 use regex::Regex;
 
+use super::attachments_input::ATTACHED_FILES;
 use super::live_state::{ToolCallRecord, fenced};
 use super::okg_docs::{self, normalize};
 use super::okg_index::{self, OkgIndex};
@@ -115,6 +116,22 @@ const STORE_NAMES: &[&str] = &["knowledge base", "knowledge graph", "okg"];
 const LIVE_WORDS: &[&str] = &[
     "calendar", "gmail", "mail", "email", "inbox", "task", "tasks", "drive", "slack", "web",
 ];
+
+/// The [`LIVE_WORDS`] sources `text` names, one plural `s` allowed (#14330).
+pub(super) fn live_sources(text: &str) -> Vec<&'static str> {
+    let words = normalize(text);
+    let names = |w: &str, live: &str| w == live || w.strip_suffix('s') == Some(live);
+    LIVE_WORDS
+        .iter()
+        .copied()
+        .filter(|live| words.split(' ').any(|w| names(w, live)))
+        .collect()
+}
+
+/// Whether `text` names a [`LIVE_WORDS`] source (#14330).
+pub(super) fn names_live_source(text: &str) -> bool {
+    !live_sources(text).is_empty()
+}
 
 /// Words that do not identify a source: articles, file kinds, places in a file.
 // #12860: a real name plus these words is still that name (`ledger file`).
@@ -388,7 +405,8 @@ async fn searched_files(home: &AssistantHome, answer: &str) -> Option<BTreeSet<P
 /// none is. It may read OKG files, so an async caller runs it off the runtime.
 /// Test: `super::tests::source_labels_tests::each_label_form_is_kept_or_replaced_by_the_rule`,
 /// `super::tests::source_labels_tests::a_label_holding_a_known_name_is_kept`,
-/// `super::tests::source_labels_tests::a_checked_answer_is_unchanged_by_a_second_check`.
+/// `super::tests::source_labels_tests::a_checked_answer_is_unchanged_by_a_second_check`,
+/// `super::tests::attachments_guard_tests::an_attached_file_is_no_live_source`.
 pub fn check<'a>(
     answer: &'a str,
     kb: &Knowledge,
@@ -396,10 +414,15 @@ pub fn check<'a>(
     calls: &[ToolCallRecord],
 ) -> Cow<'a, str> {
     let ok: Vec<&ToolCallRecord> = calls.iter().filter(|c| c.ok).collect();
-    let results: Vec<String> = ok.iter().map(|c| padded(&c.text)).collect();
+    // #14330: an attached file is no tool: it backs a label naming the file or
+    // its content. One naming a live source is the file's only as a file name.
+    let (files, ok_calls): (Vec<&ToolCallRecord>, Vec<&ToolCallRecord>) =
+        ok.iter().copied().partition(|c| c.name == ATTACHED_FILES);
+    let files: Vec<String> = files.iter().map(|c| padded(&c.text)).collect();
+    let results: Vec<String> = ok_calls.iter().map(|c| padded(&c.text)).collect();
     let mut read: Vec<String> = user.iter().map(|u| padded(u)).collect();
     read.extend(results.iter().cloned());
-    let tool_words: HashSet<String> = ok
+    let tool_words: HashSet<String> = ok_calls
         .iter()
         .flat_map(|c| [c.name.as_str(), c.server.as_str()])
         .flat_map(|s| {
@@ -410,7 +433,12 @@ pub fn check<'a>(
         })
         .filter(|w| w.len() >= 3 && w != "mcp")
         .collect();
-    let live = ok.iter().any(|c| c.name != OKG_SEARCH_TOOL_NAME);
+    let live = ok_calls.iter().any(|c| c.name != OKG_SEARCH_TOOL_NAME);
+    let of_file = |piece: &str, words: &str| {
+        (piece.contains('.') || !names_live_source(piece))
+            && (holds_name(words, kb, &files)
+                || files.iter().any(|f| f.contains(&format!(" {words} "))))
+    };
     let known = |piece: &str| {
         let words = normalize(piece);
         let raw = piece.contains('/') || piece.contains("www.") || piece.contains("](");
@@ -418,6 +446,7 @@ pub fn check<'a>(
             && (kb.names.contains(&words)
                 || STORE_NAMES.contains(&words.as_str())
                 || holds_name(&words, kb, &results)
+                || of_file(piece, &words)
                 || read.iter().any(|r| r.contains(&format!(" {words} ")))
                 || words.split(' ').any(|w| tool_words.contains(w))
                 || (live && words.split(' ').any(|w| LIVE_WORDS.contains(&w)))))

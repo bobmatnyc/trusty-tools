@@ -24,6 +24,8 @@ pub(super) const SCRIPTS: &[Embedded] = &[
     script!("fleet_poll_selfrefresh.py", false),
     // PR-B2: the dep_degraded step fleet-poll.py loads.
     script!("fleet_poll_deps.py", false),
+    // #14005: the daily ledger check fleet-poll.py runs and dashboard_il.py reads.
+    script!("il_check.py", false),
     // #10857: fleet-classify.py loads this sibling by path (host-alert dedupe, hold gating).
     script!("fleet_alert_dedupe.py", false),
     script!("input-state.py", true),

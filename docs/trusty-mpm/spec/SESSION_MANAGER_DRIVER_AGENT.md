@@ -1,7 +1,7 @@
 # Session-Manager Driver Agent + Skill — Scoping Spec
 
 > **Status:** Draft · 2026-06-15
-> **Author:** Bob Matsuoka
+> **Author:** bobmatnyc
 > **Scope:** claude-mpm catalog content (agent definition + skill playbook)
 > **Companion:** [SESSION_MANAGER_MVP.md](./SESSION_MANAGER_MVP.md)
 > **Parent epic:** #380

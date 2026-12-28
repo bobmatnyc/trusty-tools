@@ -32,8 +32,9 @@ pub(super) struct HealthResponse {
     /// - `"stalled"` — sidecar alive but recent embed calls timed out; daemon
     ///   falls back to BM25-only until the sidecar recovers. Distinguished from
     ///   "down/unreachable" (process missing) and "error" (init failure).
-    /// - `"initializing"` — embedder model still loading.
-    /// - `"error"` — embedder init task failed or timed out.
+    /// - `"initializing"` — embedder model still loading, also past the init
+    ///   deadline while the init still runs (#13800).
+    /// - `"error"` — the embedder init task itself failed or panicked.
     pub(super) embedder: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) embedder_error: Option<String>,
@@ -479,7 +480,8 @@ async fn health_response(state: Arc<SearchAppState>) -> HealthResponse {
             "ready"
         }
     } else if embedder_error.is_some() {
-        // Init task failed or timed out (issue #121). Callers must not retry
+        // Init task failed (issue #121; #13800: a deadline alone is no
+        // longer an error while the init still runs). Callers must not retry
         // forever — report a terminal error state so operators can intervene.
         "error"
     } else {

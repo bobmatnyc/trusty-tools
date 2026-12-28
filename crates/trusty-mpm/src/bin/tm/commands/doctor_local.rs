@@ -44,7 +44,8 @@ use super::doctor_daemon_row::{self, DaemonReachability};
 /// rows over the machine-wide settings list (#10263), the `notification_hook`
 /// row over the managed settings (#10885), and folds every status
 /// into one overall verdict, then prints the once-per-release whats-new
-/// notice (#11003). The exit code comes from [`report_exit`]: 1 on a FAIL
+/// notice (#11003). #10973: `--json` prints the same rows as one JSON document
+/// instead ([`ReportRows`]). The exit code comes from [`report_exit`]: 1 on a FAIL
 /// verdict for a plain report (#12475). When
 /// `prune_stale_skills` is set (hidden `--prune-stale-skills` flag), also runs
 /// `prune_stale_skills_locally` as a manual troubleshooting escape hatch —
@@ -69,12 +70,16 @@ pub(crate) async fn doctor(
 
     // #11885: the header prints before the battery runs, so a slow run is
     // visibly running rather than silent.
-    println!("trusty-mpm doctor");
-    // #10565: name the project every project-scoped row below was read from.
-    println!(
-        "{}",
-        project_header(project_dir.as_deref(), flags.dir.is_some())
-    );
+    // #10973: `--json` prints one document at the end, so no text goes out.
+    let mut rows = ReportRows::new(flags.json);
+    if !flags.json {
+        println!("trusty-mpm doctor");
+        // #10565: name the project every project-scoped row below was read from.
+        println!(
+            "{}",
+            project_header(project_dir.as_deref(), flags.dir.is_some())
+        );
+    }
     // #12403: the battery, the daemon rows and the settings walk run together;
     // the walk alone used to add its whole 20 s bound after the battery.
     let (report, daemon_checks, hook_rows) = tokio::join!(
@@ -87,23 +92,15 @@ pub(crate) async fn doctor(
         Ok(report) => report,
         Err(e) => exit_now(Err(e)),
     };
-    let mut overall = report.overall;
-    for check in &report.checks {
-        print_check(check);
-    }
-    for check in daemon_checks {
-        overall = overall.worst(check.status);
-        print_check(&check);
-    }
+    rows.extend(report.checks);
+    rows.extend(daemon_checks);
     // #10215: where this session's builds land, read from its own environment.
     let session_target =
         super::doctor_session_target_dir::session_target_dir_row(project_dir.as_deref());
-    overall = overall.worst(session_target.status);
-    print_check(&session_target);
+    rows.push(session_target);
     // #8692: a raw cargo the lease cannot refuse, in a shared target directory.
     let raw_cargo = super::doctor_raw_cargo::raw_cargo_row(project_dir.as_deref());
-    overall = overall.worst(raw_cargo.status);
-    print_check(&raw_cargo);
+    rows.push(raw_cargo);
     // #11058: a kept core fleet script lacking this release's sibling wiring.
     let wiring = match dirs::home_dir() {
         Some(home) => super::fleet::seed_wiring_doctor_row(&home),
@@ -113,30 +110,21 @@ pub(crate) async fn doctor(
             "no home directory, so the recorded Architects cannot be read",
         ),
     };
-    overall = overall.worst(wiring.status);
-    print_check(&wiring);
+    rows.push(wiring);
     // See G0b auto-setup: read-only; spawns nothing.
     if let Some(env) = super::auto_setup::Env::live() {
-        for check in super::auto_setup::doctor_rows(&env) {
-            overall = overall.worst(check.status);
-            print_check(&check);
-        }
+        rows.extend(super::auto_setup::doctor_rows(&env));
     }
     // Issue-injection scan: issue prompt-injection positives in the last 7 days; reads the local log.
     if let Some(root) = super::issue::injection::scan_root() {
         let check = trusty_mpm::core::issue_scan::report::doctor_row(&root, chrono::Utc::now());
-        overall = overall.worst(check.status);
-        print_check(&check);
+        rows.push(check);
     }
     // #8371: opt-in; without `--network` this spawns nothing.
     let gcloud = super::doctor_gcloud::gcloud_auth_row(flags.network).await;
-    overall = overall.worst(gcloud.status);
-    print_check(&gcloud);
+    rows.push(gcloud);
     // #10263: bare-script hook commands, over the list `--fix` repairs.
-    for check in hook_rows {
-        overall = overall.worst(check.status);
-        print_check(&check);
-    }
+    rows.extend(hook_rows);
     // #10885: the probe `--fix --only notification_hook` plans with; a config
     // that does not parse is Unknown, never the defaults.
     if let (Some(dir), Some(home)) = (
@@ -149,25 +137,13 @@ pub(crate) async fn doctor(
             // #11821 P3: the configured config dir.
             &trusty_mpm::core::config_base::framework_root_under(&home),
         );
-        overall = overall.worst(check.status);
-        print_check(&check);
+        rows.push(check);
     }
 
-    println!(
-        "\noverall: {} {}",
-        status_icon(overall),
-        match overall {
-            CheckStatus::Ok => "all checks passed",
-            CheckStatus::Warn => "passed with warnings",
-            // Issue #4005: deliberately not phrased as a pass. A check that
-            // could not be determined has not passed.
-            CheckStatus::Unknown =>
-                "one or more checks could not be determined — health is UNKNOWN",
-            CheckStatus::Fail => "one or more checks failed",
-        },
-    );
-    // #11003: once per release; a store failure never fails doctor.
-    super::whats_new::print_doctor_notice();
+    let overall = match rows.finish() {
+        Ok(overall) => overall,
+        Err(e) => exit_now(Err(e)),
+    };
 
     // #4948: every opt-in local action the report can be followed by lives in
     // `doctor_repair`, so this file stays the report and the actions stay
@@ -184,6 +160,65 @@ pub(crate) async fn doctor(
     // #11885: a timed-out phase still holds a blocking-pool thread, and the
     // runtime's drop waits for every one; exit now rather than wait on it.
     exit_now(result)
+}
+
+/// The report's rows: printed as they arrive, or held for one JSON document.
+///
+/// Why (#10973): the text report prints each row as soon as it is known, so a
+/// slow run is visibly running; `--json` must print nothing but the document.
+/// What: [`Self::push`] prints a row unless `json`; [`Self::finish`] prints the
+/// verdict line and the once-per-release notice, or the [`DoctorReport`], and
+/// returns the worst status.
+/// Test: `tm_doctor_shows_savings_per_tool_and_per_subagent_in_both_forms`.
+struct ReportRows {
+    json: bool,
+    checks: Vec<DoctorCheck>,
+}
+
+impl ReportRows {
+    fn new(json: bool) -> Self {
+        Self {
+            json,
+            checks: Vec::new(),
+        }
+    }
+
+    fn push(&mut self, check: DoctorCheck) {
+        if !self.json {
+            print_check(&check);
+        }
+        self.checks.push(check);
+    }
+
+    fn extend(&mut self, checks: impl IntoIterator<Item = DoctorCheck>) {
+        for check in checks {
+            self.push(check);
+        }
+    }
+
+    fn finish(self) -> anyhow::Result<CheckStatus> {
+        let report = DoctorReport::from_checks(self.checks);
+        if self.json {
+            println!("{}", serde_json::to_string_pretty(&report)?);
+            return Ok(report.overall);
+        }
+        println!(
+            "\noverall: {} {}",
+            status_icon(report.overall),
+            match report.overall {
+                CheckStatus::Ok => "all checks passed",
+                CheckStatus::Warn => "passed with warnings",
+                // Issue #4005: deliberately not phrased as a pass. A check that
+                // could not be determined has not passed.
+                CheckStatus::Unknown =>
+                    "one or more checks could not be determined — health is UNKNOWN",
+                CheckStatus::Fail => "one or more checks failed",
+            },
+        );
+        // #11003: once per release; a store failure never fails doctor.
+        super::whats_new::print_doctor_notice();
+        Ok(report.overall)
+    }
 }
 
 /// The exit result of one `tm doctor` run.
@@ -471,6 +506,16 @@ fn status_icon(status: CheckStatus) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #10973: `--json` prints one document, so it refuses the actions that
+    /// print their own output after the report. Nothing turns it on by itself.
+    #[test]
+    fn cli_parses_doctor_json() {
+        use clap::Parser as _;
+        let parse = |args: &[&str]| crate::cli::Cli::try_parse_from(args);
+        assert!(parse(&["tm", "doctor", "--json"]).is_ok());
+        assert!(parse(&["tm", "doctor", "--json", "--fix"]).is_err());
+    }
 
     #[test]
     fn resolve_project_dir_canonicalizes_an_existing_directory() {

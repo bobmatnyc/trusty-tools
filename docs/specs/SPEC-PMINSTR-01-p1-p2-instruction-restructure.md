@@ -15,7 +15,7 @@ spec_refs:
 
 **Status:** Draft (current normative baseline in §§11–12; §§1–10 retain design history)
 **Subsystem:** trusty-mpm — PM instruction pipeline (`crates/trusty-mpm/src/core/instruction_pipeline.rs`, `instruction_overrides.rs`, `stack_profile.rs`); session-manager (workstream/session persistence)
-**Owner:** Engineering (trusty-mpm) / Bob Matsuoka
+**Owner:** Engineering (trusty-mpm) / owner
 **Last-updated:** 2026-08-08
 **Spec ID:** `SPEC-PMINSTR-01~draft` … `SPEC-PMINSTR-12~draft` (DOC-59)
 **Motivating incident:** issue #4071 (contradiction between `PM_INSTRUCTIONS.md:70` and `stack_profile.rs`'s generated rule, ~400 resolved lines apart)
@@ -826,7 +826,7 @@ cost.
 **ID:** SPEC-PMINSTR-09~draft
 **Status:** Ruling — owner-decided, binding (not a design proposal; §8 does not gate this section)
 **Ruling date:** 2026-08-03
-**Owner:** Bob Matsuoka
+**Owner:** owner
 
 Unlike §1-§8, this section is not a design proposal awaiting a go-ahead — it
 records a decision the owner has already made, in the same way the

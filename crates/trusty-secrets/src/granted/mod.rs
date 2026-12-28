@@ -36,7 +36,7 @@ use std::time::Duration;
 
 pub use error::{GrantedError, Refusal};
 
-use crate::api::{SecretKey, SecretValue, TOKEN_FD_ENV};
+use crate::api::{SecretKey, SecretValue, SiteOrigin, TOKEN_FD_ENV};
 
 /// The socket path under the home directory; the server's
 /// `settings::SOCKET_SUBPATH`.
@@ -160,7 +160,33 @@ impl GrantedClient {
     /// `granted_client_refusal_is_an_error_with_the_wire_kind`,
     /// `granted_client_times_out_on_a_silent_server`.
     pub fn resolve(&self, key: &SecretKey) -> Result<SecretValue, GrantedError> {
-        wire::resolve(&self.socket, self.token.expose(), key, self.wait)
+        wire::resolve(&self.socket, self.token.expose(), key, None, self.wait)
+    }
+
+    /// Read `key` under this process's grant, for a value sent to `origin`.
+    ///
+    /// Why: #14196 — a program that puts the value into a request header must
+    /// have the server check the site, whoever made the grant.
+    /// What: [`Self::resolve`] naming `origin`. The server refuses a grant
+    /// made for another site or for none, and a site the account's
+    /// `secrets.header_sites` does not list for `key`. A server older than
+    /// this field refuses the request. Never fall back to [`Self::resolve`]
+    /// on a refusal: that call names no site, so nothing checks one.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::resolve`]; an unlisted site is [`GrantedError::Refused`]
+    /// with kind `site_not_listed`, a grant for another site or for none
+    /// kind `grant_refused`.
+    ///
+    /// Test: `header_site_granted_client_resolves_only_for_the_granted_site`.
+    pub fn resolve_for(
+        &self,
+        key: &SecretKey,
+        origin: &SiteOrigin,
+    ) -> Result<SecretValue, GrantedError> {
+        let token = self.token.expose();
+        wire::resolve(&self.socket, token, key, Some(origin), self.wait)
     }
 }
 

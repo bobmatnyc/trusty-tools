@@ -343,7 +343,7 @@ class DesignTests(MockCase):
     def test_page_keys_each_stream_by_its_turn_owner(self) -> None:
         page = self.page()
         self.assertIn("const turnOwner = new Map();", page)
-        self.assertIn('new EventSource(route(turnOwner.get(turnId), "/api/chat/stream/"', page)
+        self.assertIn('openTurnStream(route(turnOwner.get(turnId), "/api/chat/stream/"', page)
         self.assertIn('addEvent(owner().thread, "assistant streaming"', page)
 
 

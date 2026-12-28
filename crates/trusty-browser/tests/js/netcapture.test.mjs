@@ -9,8 +9,8 @@ import test from "node:test";
 import vm from "node:vm";
 
 const dir = new URL("../../extension/", import.meta.url);
-const [readJs, emulationJs, framesJs, timingJs, netcapJs, pagesJs] = await Promise.all(
-  ["pages_read.js", "emulation.js", "pages_frames.js", "timing.js", "netcapture.js", "pages.js"]
+const [readJs, emulationJs, framesJs, timingJs, masksJs, netcapJs, pagesJs] = await Promise.all(
+  ["pages_read.js", "emulation.js", "pages_frames.js", "timing.js", "header_masks.js", "netcapture.js", "pages.js"]
     .map(f => readFile(new URL(f, dir), "utf8")));
 const email = "qa@example.org";
 const CANARY = "CANARY-13580-js";
@@ -85,7 +85,7 @@ function worker({busy = false, failEnable = false, events = traffic, bodies = {}
     }},
   };
   const ctx = vm.createContext({chrome, URL, TextEncoder, TextDecoder, Date, crypto, setTimeout:timeout, clearTimeout});
-  for (const source of [readJs, emulationJs, framesJs, timingJs, netcapJs, pagesJs]) vm.runInContext(source, ctx);
+  for (const source of [readJs, emulationJs, framesJs, timingJs, masksJs, netcapJs, pagesJs]) vm.runInContext(source, ctx);
   const cmds = ctx.TrustyPages.commands({identity:async () => email, grant:async () => ({scope:"profile"}),
     ended:async () => {}, remember:async () => {}, originOf:async () => null});
   const send = async frame => {
@@ -432,6 +432,26 @@ test("R3: secret names are normalized and short names match only as whole segmen
   for (const name of ["Accept", "Access-Control-Allow-Origin", "x-keyboard-layout", "x-opinion"]) {
     assert.ok(!cap.headerDenied(name), name);
   }
+});
+
+// #14496: src/pages_netcap_tests.rs `the_shared_name_table_gives_the_listed_answers` reads the same table.
+test("the shared name table gives the listed answers", async () => {
+  const table = JSON.parse(await readFile(new URL("../fixtures/capture_names.json", import.meta.url), "utf8"));
+  const cap = worker().ctx.TrustyNetCapture, wrong = [];
+  const check = (label, got, want) => { if (got !== want) wrong.push({label, got, want}); };
+  for (const [name, parent, cls] of table.names) {
+    const body = value => JSON.stringify(parent === null ? {[name]:value} : {[parent]:{[name]:value}});
+    check(`json ${parent} ${name}`, cap.maskBody(body(12), "application/json").body, body(cls === "strong" ? "[REDACTED]" : 12));
+    if (parent !== null) continue;
+    check(`class ${name}`, cap.nameClass(name), cls);
+    check(`header ${name}`, cap.headerDenied(name), cls === "strong");
+    const url = value => `https://h.test/a?${encodeURIComponent(name)}=${value}`;
+    check(`url ${name}`, cap.maskUrl(url("plain")), url(cls === "strong" ? "[REDACTED]" : "plain"));
+  }
+  for (const [body, want] of table.json) check("body", cap.maskBody(body, "application/json").body, want);
+  for (const [url, want] of table.urls) check("url", cap.maskUrl(url), want);
+  for (const [text, want] of table.text) check("text", cap.scrubText(text), want);
+  assert.deepEqual(wrong, []);
 });
 
 test("R4: name/value pairs, [name, value] arrays and JSON inside strings are masked", () => {

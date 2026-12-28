@@ -13,6 +13,7 @@
 //! a rehydrate waits for it and then applies, so it is never lost.
 //! Test: `indexer::rehydrate_writes_tests`.
 
+use std::collections::HashMap;
 use std::sync::atomic::Ordering;
 
 use anyhow::{Context, Result};
@@ -164,6 +165,39 @@ impl CodeIndexer {
         ids.sort();
         ids.dedup();
         Ok(ids)
+    }
+
+    /// Chunk ids of each file in `files`, read in one pass (#14269).
+    ///
+    /// Why: [`Self::file_chunk_ids`] scans the whole map per file, which is
+    /// quadratic over the unchanged files of a tree.
+    /// What: reads redb, so an idle-evicted map stays evicted; the in-memory
+    /// map only when no corpus is wired. Every requested file has an entry,
+    /// empty when it holds no chunk.
+    /// Test: `a_watcher_delete_of_a_skipped_file_takes_its_chunks_and_its_hash`.
+    pub(crate) async fn chunk_ids_by_file(
+        &self,
+        files: std::collections::BTreeSet<String>,
+    ) -> Result<HashMap<String, Vec<String>>> {
+        let mut out: HashMap<String, Vec<String>> =
+            files.iter().map(|f| (f.clone(), Vec::new())).collect();
+        let Some(corpus) = self.corpus.clone() else {
+            for chunk in self.chunks.read().await.values() {
+                if let Some(ids) = out.get_mut(&chunk.file) {
+                    ids.push(chunk.id.clone());
+                }
+            }
+            return Ok(out);
+        };
+        let sel = PathSelection::Files(files);
+        let rows = tokio::task::spawn_blocking(move || corpus.rows_under(&sel))
+            .await
+            .context("durable chunk-id read task failed")?
+            .with_context(|| format!("index '{}': read chunk ids by file", self.index_id))?;
+        for (id, file) in rows.chunks {
+            out.entry(file).or_default().push(id);
+        }
+        Ok(out)
     }
 
     /// [`Self::file_chunk_ids`] for tests, which assert on the set directly.

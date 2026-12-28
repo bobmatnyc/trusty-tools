@@ -1,12 +1,13 @@
 # 0019. Unified IPC messaging on the event-driven control bus
 
-- **Status:** Accepted
+- **Status:** Amended by [0079](0079-architect-events-live-in-the-architect-store.md)
 - **Date:** 2026-07-21
 - **Scope:** Workspace-wide (trusty-mpm, trusty-code, trusty-agents)
 - **Reversibility Cost:** High — both deprecated channels have callers; migration requires per-harness adapter and coordination across PMs
 - **Decision Drivers:** Silent message loss, no application-level acknowledgment, modal-state swallowing, cross-pane identity defects, evidence of unverifiable delivery
 - **Supersedes / Superseded by:** Amends ADR-0005's "MessageBus stays separate"
   rule; ADR-0005's telemetry envelope and event-bus foundation remain in force.
+  Amended by ADR-0079 for the messages and events of the Architect service only.
 
 ## Context
 

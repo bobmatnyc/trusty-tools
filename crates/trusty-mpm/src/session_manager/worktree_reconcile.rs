@@ -615,9 +615,8 @@ fn classify(
             // These three verdicts ALREADY explain why there is no key, and the
             // explanation is not a broken registry. A bare repository has no
             // working tree at all, so `rev-parse --show-toplevel` failing is
-            // git answering correctly — every managed project has a `.base`
-            // clone, so telling an operator to run `git worktree repair` on it
-            // would be wrong on the most common row in the whole report.
+            // git answering correctly, and telling an operator to run
+            // `git worktree repair` on it would be wrong.
             Some(_) => "no git-derived key: `rev-parse --show-toplevel` disagrees this path is \
                         its own worktree root, or git could not answer — repair the registry \
                         (`git worktree repair`) before trusting any verdict here"

@@ -39,6 +39,7 @@
 pub mod config;
 mod index_env;
 pub mod mcp_json;
+mod retry;
 pub mod spawn;
 pub mod tool;
 pub mod trust;
@@ -164,6 +165,8 @@ impl McpDiagnostics {
 pub struct McpToolSet {
     tools: Vec<Arc<dyn ToolExecutor>>,
     diagnostics: McpDiagnostics,
+    // #14134: servers whose spawn or handshake failed, for a later retry.
+    unconnected: Vec<String>,
 }
 
 impl McpToolSet {
@@ -305,6 +308,7 @@ impl McpToolSet {
                 issues: resolved.issues,
                 tools: Vec::new(),
             },
+            unconnected: Vec::new(),
         };
 
         let attempts: Vec<(usize, &trusty_mcp::config::McpServerConfig)> = resolved
@@ -349,6 +353,8 @@ impl McpToolSet {
                     let status = &mut set.diagnostics.statuses[index];
                     status.usable = false;
                     status.detail = Some(reason);
+                    // #14134: a failed connect, unlike a config refusal, may pass later.
+                    set.unconnected.push(server.name.clone());
                 }
             }
         }

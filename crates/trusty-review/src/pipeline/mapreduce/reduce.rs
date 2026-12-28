@@ -27,6 +27,7 @@ use crate::{
     pipeline::grade::derive_verdict,
 };
 
+use super::map::UnreadReply; // #14133
 use super::outcome::{MapOutcome, MapReduceStats, ReducedReview, TokenUsage};
 
 /// Reduce a vec of per-chunk `MapOutcome`s into a single `ReducedReview`.
@@ -44,6 +45,23 @@ use super::outcome::{MapOutcome, MapReduceStats, ReducedReview, TokenUsage};
 /// `reduce_dedups_identical_findings`, `reduce_all_unknown_collapses`,
 /// `reduce_caps_findings`, `reduce_stats_partial_flag`, `reduce_sums_output_tokens`.
 pub fn reduce(outcomes: Vec<MapOutcome>, config: &MapReduceConfig) -> ReducedReview {
+    reduce_with_unread(outcomes, Vec::new(), config)
+}
+
+/// [`reduce`], also folding in what the unread replies carried (#14133).
+///
+/// Why: an unread reply's file is a `Failed` outcome, so `stats` already counts
+/// it as not reviewed; its cost, findings and rejection must not vanish with it.
+/// What: adds each reply's usage and findings. Its verdict counts only when it
+/// is REQUEST_CHANGES or BLOCK: a reply that is not a complete review can
+/// tighten the review and never approve it.
+/// Test: `reduce_unread_reply_tightens_and_never_approves`,
+/// `mapreduce_unread_replies_still_count_toward_cost`.
+pub(crate) fn reduce_with_unread(
+    outcomes: Vec<MapOutcome>,
+    unread: Vec<UnreadReply>,
+    config: &MapReduceConfig,
+) -> ReducedReview {
     let mut stats = MapReduceStats {
         units_total: outcomes.len(),
         ..Default::default()
@@ -54,7 +72,8 @@ pub fn reduce(outcomes: Vec<MapOutcome>, config: &MapReduceConfig) -> ReducedRev
     let mut all_findings: Vec<Finding> = Vec::new();
     // Running total of token/cost telemetry across every reviewed chunk — this is
     // the aggregate the shallow-review heuristic reads on the map-reduce path
-    // (#1885). Skipped/failed chunks made no LLM call, so they contribute nothing.
+    // (#1885). Skipped/failed chunks contribute nothing here; a failed chunk that
+    // did get a reply is counted through `unread` (#14133).
     let mut tokens = TokenUsage::default();
 
     for outcome in outcomes {
@@ -84,6 +103,15 @@ pub fn reduce(outcomes: Vec<MapOutcome>, config: &MapReduceConfig) -> ReducedRev
                 }
                 debug!(file = %file, %error, hunk_oversized, "reduce: dropped failed chunk");
             }
+        }
+    }
+
+    // #14133: paid for, and its findings and rejection still stand.
+    for reply in unread {
+        tokens = tokens.merged(reply.tokens);
+        all_findings.extend(reply.findings);
+        if matches!(reply.verdict, Verdict::RequestChanges | Verdict::Block) {
+            chunk_verdicts.push(reply.verdict);
         }
     }
 
@@ -217,8 +245,12 @@ pub const DUPLICATE_REASON: &str = "map-reduce duplicate of another finding";
 /// `WithheldFinding::reason` for a finding past `max_findings`.
 pub const OVER_MAX_FINDINGS_REASON: &str = "past the map-reduce max_findings cap";
 
+/// `WithheldFinding::reason` for a finding read from an incomplete reply when
+/// no file was reviewed (#14133).
+pub const INCOMPLETE_REPLY_REASON: &str = "read from an incomplete reply; no file was reviewed";
+
 /// Wrap a dropped finding for the review record.
-fn withhold(finding: Finding, reason: &str) -> WithheldFinding {
+pub(crate) fn withhold(finding: Finding, reason: &str) -> WithheldFinding {
     WithheldFinding {
         finding,
         reason: reason.to_string(),

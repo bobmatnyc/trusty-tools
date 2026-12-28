@@ -4,7 +4,8 @@
 //! them, or which drawer each one duplicated. The dream and purge passes now
 //! append a per-drawer record to the palace's journal; this command reads it.
 //! #13235: user forgets (`memory_forget`, the HTTP/UDS drawer delete) are in the
-//! same journal, and each record names its caller.
+//! same journal, and each record names its caller. #14232: a removal that failed
+//! after its record is listed too, although its drawer still exists.
 //! What: READ-ONLY. Reads `<data_dir>/maintenance_deletions*.jsonl` and prints
 //! the newest `limit` records, optionally only those naming one drawer as the
 //! removed or the surviving side. It opens no store and takes no lock, so it is

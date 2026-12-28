@@ -13,7 +13,9 @@
 //! required OAuth scopes. #8454: no route check, so this binary needs the
 //! `unrouted-slack-mcp` feature. #12453: `serve --permalinks` adds a
 //! `permalink` to every message `slack_read_channel`/`slack_read_thread`
-//! return; without it the output is unchanged. `--version` (or `-V`) prints
+//! return; without it the output is unchanged. #12800: `serve --read-details`
+//! adds the fields a recurring check needs, and `serve --no-rate-limit-retry`
+//! returns a rate limit at once. `--version` (or `-V`) prints
 //! `slack-mcp <crate version>` and exits before any credential lookup.
 //! Test: Manual via `claude mcp add` / direct stdin piping; the tool bodies
 //! themselves are covered by `cargo test -p trusty-channels`
@@ -39,19 +41,23 @@ async fn main() -> anyhow::Result<()> {
         return Ok(());
     }
     trusty_common::init_tracing(0);
-    let permalinks = permalinks_flag(std::env::args().skip(1));
-    let client = BaseClient::new()?.with_permalinks(permalinks);
+    let on = |flag: &str| has_flag(std::env::args().skip(1), flag);
+    let client = BaseClient::new()?
+        // #12453: `--permalinks` adds a permalink to every read message.
+        .with_permalinks(on("--permalinks"))
+        // #12800: for a recurring check.
+        .with_read_details(on("--read-details"))
+        .with_no_rate_limit_retry(on("--no-rate-limit-retry"));
     let state = AppState {
         client: Arc::new(client),
     };
     run_stdio(state).await
 }
 
-/// Whether the arguments after the program name ask for `--permalinks`.
-/// Test: `tests::serve_permalinks_flag_is_parsed`.
-fn permalinks_flag(args: impl IntoIterator<Item = String>) -> bool {
-    // #12453: `--permalinks` adds a permalink to every read message.
-    args.into_iter().any(|arg| arg == "--permalinks")
+/// Whether `flag` is among the arguments after the program name.
+/// Test: `tests::serve_flags_are_parsed`.
+fn has_flag(args: impl IntoIterator<Item = String>, flag: &str) -> bool {
+    args.into_iter().any(|arg| arg == flag)
 }
 
 /// Whether the first argument after the program name is `--version` or `-V`.
@@ -62,7 +68,7 @@ fn version_requested(args: impl IntoIterator<Item = String>) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{permalinks_flag, version_requested};
+    use super::{has_flag, version_requested};
 
     #[test]
     fn version_flag_is_parsed() {
@@ -75,10 +81,16 @@ mod tests {
     }
 
     #[test]
-    fn serve_permalinks_flag_is_parsed() {
+    fn serve_flags_are_parsed() {
         let args = |list: &[&str]| list.iter().map(|a| a.to_string()).collect::<Vec<_>>();
-        assert!(permalinks_flag(args(&["serve", "--permalinks"])));
-        assert!(!permalinks_flag(args(&["serve"])));
-        assert!(!permalinks_flag(args(&[])));
+        let all = ["--permalinks", "--read-details", "--no-rate-limit-retry"];
+        for flag in all {
+            assert!(!has_flag(args(&["serve"]), flag));
+            assert!(!has_flag(args(&[]), flag));
+            // Each flag turns on itself and nothing else.
+            for other in all {
+                assert_eq!(has_flag(args(&["serve", flag]), other), other == flag);
+            }
+        }
     }
 }

@@ -27,6 +27,7 @@ import threading
 from pathlib import Path
 from typing import Any, Optional
 
+import architect_chat
 import mock_stream
 from app_dirs import SHARED
 from console_backend import INSTANCE, BackendError, ConsoleBackend
@@ -126,6 +127,12 @@ class Assistant:
         with self._lock:
             return self._turns[turn_id]["text"]
 
+    def attachments_of(self, turn_id: str) -> list[dict[str, Any]]:
+        """#14330: the turn's files as ``{id, name, size}``; empty for none or an unknown turn."""
+        with self._lock:
+            turn = self._turns.get(turn_id)
+            return [] if turn is None else list(turn["attachments"])
+
     def claim_turn(self, turn_id: str) -> Optional[str]:
         """Mark a turn streamed; return None on success, else an error code."""
         with self._lock:
@@ -198,6 +205,8 @@ class Registry:
 
     def _live(self, aid: str) -> Assistant:
         label = f"instructions: {aid}'s own instructions.md, held by the console (not read here)"
+        if architect_chat.configured(aid):
+            return Assistant(aid, "Architect", "Messages go directly to Architect. Use /reply to check for an answer.", self.run_dir)
         return Assistant(aid, aid, label, self.run_dir)
 
     def _add(self, assistant: Assistant) -> None:

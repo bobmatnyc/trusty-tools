@@ -32,7 +32,12 @@
 #   It binds 127.0.0.1 only; --port 0
 #   (default) lets it pick a free port, and this script prints the URL from
 #   the server's own start line.
-#   Refusals: a relative or non-executable binary or python; a --port that is
+#   Refusals: a --python that is relative, missing, not executable, gives no
+#     parseable `major.minor` under `env -i <python> -I` within 5 s
+#     (PROBE_SECS), or is older than
+#     Python 3.11 (MIN_PYTHON below: device_prompt.py imports tomllib; #14121);
+#     the message names the required version and no other interpreter is
+#     tried. A relative or non-executable binary; a --port that is
 #   not 0-65535; an invalid instance id; a --mock-llm off the list in
 #   scripts/lib/mock_llm_modes.sh (shared with the console launcher); a --dir that is, or resolves to, the
 #   real home (password database, never $HOME); a dot-env-local file in
@@ -57,7 +62,8 @@
 #   --backend B         console (default) or mock
 #   --console-bin PATH  absolute trusty-console binary (console backend)
 #   --ta-bin PATH       absolute ta binary (console backend)
-#   --python PATH       absolute python3, 3.9 or later (default /usr/bin/python3)
+#   --python PATH       absolute python3, 3.11 or later (default /usr/bin/python3,
+#                       which is 3.9 on macOS and is then refused)
 #   --dir DIR           an existing sandbox directory (default: a new mktemp -d)
 #   --port N            chat server port on 127.0.0.1 (default 0: a free one)
 #   --instance ID       the seeded assistant (default uat, the chat default)
@@ -90,6 +96,12 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CONSOLE_LAUNCHER="$SCRIPT_DIR/sandbox_assistants_console.sh"
 SERVER_PY="$(cd "$SCRIPT_DIR/../crates/trusty-assistants/prototype/chat" && pwd)/server.py"
 SANDBOX_PATH="/usr/bin:/bin"
+# #14121: the oldest Python server.py loads under (device_prompt.py imports
+# tomllib, 3.11+). The one copy: check_python reads it, the selftest pins the
+# header to it.
+MIN_PYTHON="3.11"
+# #14121: the bound on check_python's version probe, in seconds.
+PROBE_SECS=5
 START_WAIT_SECS="${SANDBOX_START_WAIT_SECS:-30}"
 ME="sandbox_assistants_chat"
 
@@ -104,6 +116,50 @@ usage() {
   echo "           [--port N] [--instance ID] [--mock-llm MODE] [--allow-stale] [--doc-root PATH]... [--dry-run]" >&2
   echo "  install paths (#11821): [--projects-root PATH] [--config-dir PATH], inside --dir" >&2
   exit 2
+}
+
+# check_python PATH: refuse (exit 1) unless PATH is an absolute executable
+#   Python at MIN_PYTHON or later.
+# Why: /usr/bin/python3 is 3.9 on macOS and server.py dies there on `import
+#   tomllib` after the launcher has already reported a start (#14121).
+# What: asks the interpreter itself, under `env -i ... -I`, for
+#   `major.minor`, bounded by PROBE_SECS; a failed or timed-out probe,
+#   output that is not two digit groups, or a
+#   version below MIN_PYTHON is a refusal naming MIN_PYTHON. It never tries
+#   another interpreter.
+# Test: scripts/sandbox_assistants_chat_selftest.sh, the `python ...` refusal
+#   cases.
+check_python() {
+  local py="$1" need ver major minor want_major want_minor
+  need="the chat server needs Python $MIN_PYTHON or later; pass --python PATH"
+  case "$py" in /*) ;; *) die "--python is not an absolute path: $py; $need" ;; esac
+  [ -f "$py" ] && [ -x "$py" ] || die "--python is not an executable file: $py; $need"
+  # #14121: perl bounds the probe (stock macOS has no `timeout`); it reads the
+  # child's output on its own pipe, so a grandchild holding stdout cannot stall
+  # this substitution, and on the alarm it KILLs the child and exits 124.
+  # shellcheck disable=SC2016  # $secs, $pid, $fh are perl variables
+  ver="$(env -i PATH="$SANDBOX_PATH" perl -e '
+    my $secs = shift;
+    my $pid = open(my $fh, "-|", @ARGV) or exit 127;
+    local $SIG{ALRM} = sub { kill "KILL", $pid; exit 124 };
+    alarm $secs;
+    my $out = join "", <$fh>;
+    alarm 0;
+    close $fh or exit 1;
+    print $out;
+  ' "$PROBE_SECS" "$py" -I -c 'import sys; print("%d.%d" % sys.version_info[:2])' 2>/dev/null)" \
+    || die "--python did not report its version within ${PROBE_SECS} s: $py; $need"
+  major="${ver%%.*}"
+  minor="${ver#*.}"
+  case "$major" in ''|*[!0-9]*) die "--python gave no parseable version: $py; $need" ;; esac
+  case "$minor" in ''|*[!0-9]*) die "--python gave no parseable version: $py; $need" ;; esac
+  [ "${#major}" -le 4 ] && [ "${#minor}" -le 4 ] || die "--python gave no parseable version: $py; $need"
+  want_major="${MIN_PYTHON%%.*}"
+  want_minor="${MIN_PYTHON#*.}"
+  if [ $((10#$major)) -lt "$want_major" ] \
+    || { [ $((10#$major)) -eq "$want_major" ] && [ $((10#$minor)) -lt "$want_minor" ]; }; then
+    die "--python is Python $ver: $py; $need"
+  fi
 }
 
 # real_home: the password-database home for this uid; empty when unknown.
@@ -209,12 +265,14 @@ esac
 case "$INSTANCE" in *[a-z0-9]*) ;; *) die "--instance needs a letter or digit: $INSTANCE" ;; esac
 [ "${#INSTANCE}" -le 64 ] || die "--instance is over 64 characters"
 
-BINS=("$PYTHON")
 if [ "$BACKEND" = console ]; then
   [ -n "$CONSOLE_BIN" ] && [ -n "$TA_BIN" ] || { echo "$ME: --backend console needs --console-bin and --ta-bin" >&2; usage; }
-  BINS+=("$CONSOLE_BIN" "$TA_BIN")
 fi
-for bin in "${BINS[@]}"; do
+# #14121: the interpreter is checked for the version server.py needs, dry run too.
+check_python "$PYTHON"
+BINS=()
+[ "$BACKEND" != console ] || BINS+=("$CONSOLE_BIN" "$TA_BIN")
+for bin in ${BINS[@]+"${BINS[@]}"}; do
   case "$bin" in /*) ;; *) die "binary path is not absolute: $bin" ;; esac
   [ -f "$bin" ] && [ -x "$bin" ] || die "binary is not an executable file: $bin"
 done

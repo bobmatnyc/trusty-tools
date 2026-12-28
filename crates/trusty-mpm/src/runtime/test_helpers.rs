@@ -52,6 +52,8 @@ pub(crate) struct FakeTmux {
     /// via `pane_handshake::probe_reply` — makes this fake a shell that works,
     /// which is what these tests have always assumed.
     pane_text: Mutex<String>,
+    /// #13833: the shell in the fake pane; `None` is a pane that cannot be read.
+    pub(crate) pane_shell: Mutex<Option<String>>,
 }
 
 impl FakeTmux {
@@ -68,6 +70,7 @@ impl FakeTmux {
             pane_sends: Mutex::new(Vec::new()),
             env_sets: Mutex::new(Vec::new()),
             pane_text: Mutex::new(String::new()),
+            pane_shell: Mutex::new(None),
         })
     }
 
@@ -143,6 +146,19 @@ impl ManagedTmuxDriver for FakeTmux {
 
     fn list_sessions(&self) -> Result<Vec<String>, ManagedError> {
         Ok(Vec::new())
+    }
+
+    /// #13833: a pane id only when a test set `pane_shell`.
+    fn get_pane_id(&self, _name: &str) -> Option<String> {
+        let shell = self.pane_shell.lock().expect("FakeTmux shell poisoned");
+        shell.as_ref().map(|_| "%1".to_owned())
+    }
+
+    fn pane_foreground_command(&self, _pane_id: &str) -> Result<String, ManagedError> {
+        let shell = self.pane_shell.lock().expect("FakeTmux shell poisoned");
+        shell
+            .clone()
+            .ok_or_else(|| ManagedError::TmuxUnavailable("no pane shell set".to_owned()))
     }
 
     /// #5859: overrides the CHECKED probe so `session_exists` (which now

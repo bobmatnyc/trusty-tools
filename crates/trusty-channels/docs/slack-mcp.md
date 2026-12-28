@@ -111,6 +111,25 @@ channels:
   `egress-slack-read-allowed project=<name> tool=<tool> prefix=<server>`.
 - `config.yaml` is a trust anchor: no session writes it.
 
+## Flags for a recurring check
+
+Both are off by default. Without them every answer is as it was (#12800).
+
+`slack-mcp serve --read-details` adds fields when Slack sends them:
+
+| Tool | Added |
+|---|---|
+| `slack_read_channel`, `slack_read_thread` | per message `bot_id`, `subtype`, `thread_ts`, `reply_count`, `edited_ts` |
+| `slack_list_channels` | per channel `is_archived`; per page `self: {user_id, bot_id}`, whose token this is |
+
+A value that does not have the form of its field is left out. `self` comes from
+one `auth.test` call per process. When that call fails, the listing fails.
+
+`slack-mcp serve --no-rate-limit-retry` sends each request once. A rate limit
+comes back at once as JSON-RPC error `-32029` with
+`data: {"retry_after_seconds": n}`: the whole wait that Slack named, or 1 when
+it named none.
+
 ## Slack for `ta ask`
 
 An instance reads Slack in `ta ask` only when its own `[mcp]` table lists
