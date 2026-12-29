@@ -353,14 +353,21 @@ class RunTest(NodeCase):
     def test_a_killed_supervisor_leaves_no_agent_and_the_folder_goes_after_keep_s(self) -> None:
         run_id = self.start(self.model(self.busy()), "--keep-s", "8")
         self.until(self.napping, 60)
-        for pid in self.pids(f"_keep {run_id}"):
-            self.signal(pid, signal.SIGKILL)
+        # a dead keeper ends the supervisor and a live one fetches the work: stop it until the supervisor is dead
+        keepers = self.pids(f"_keep {run_id}")
+        self.assertTrue(keepers, "the keeper is gone already")
+        for pid in keepers:
+            self.signal(pid, signal.SIGSTOP)
         # the supervisor is the older of the two python processes; the shell and ssh around it do not count
         find = (f"ps -A -ww -o pid=,args= | grep -E '^ *[0-9]+ [^ ]*[Pp]ython[^ ]* -I -B /var/tmp/agent-run-{run_id}/"
                 "supervisor.py run' | sort -n | awk '{print $1}'")
         found = self.on_node(find).split()
         self.assertEqual(len(found), 2, "the supervisor and its janitor")
-        self.on_node(f"kill -9 {found[0]}")
+        # the supervisor kills the agent first when it ends by itself: while the agent lives, it has not begun to end
+        killed = self.on_node(f"ps -A -o args= | grep -Fx 'sleep {self.nap}' >&2 && kill -9 {found[0]} && echo killed")
+        self.assertEqual(killed.strip(), "killed", "the supervisor ended before the test killed it")
+        for pid in keepers:
+            self.signal(pid, signal.SIGKILL)
         self.until(lambda: not self.napping(), 20)
         self.until(lambda: self.on_node(f"cat /var/tmp/agent-run-{run_id}/out/node.json"), 7)
         self.until(lambda: not self.on_node(f"ls -d /var/tmp/agent-run-{run_id}*"), 30)
