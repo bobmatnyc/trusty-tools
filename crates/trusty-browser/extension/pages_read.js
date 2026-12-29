@@ -17,6 +17,7 @@ globalThis.TrustyPageRead = (() => {
   //   #11359: an entry listed only for onclick, tabindex >= 0 or its own cursor:pointer carries
   //   `hint:"clickable"`; `hidden` names why an entry shows nothing; `covered:true` when its centre hits another.
   //   #12777: with `attributes`, an entry also carries `class` and `id` (see named below).
+  //   #14652: an input[type=file] that is not shown is listed too, for page_upload (see unboxed below).
   // Test: tests/extension/test_read_clickables.py `test_read_lists_non_semantic_clickables_with_a_hint`,
   //   `test_read_reports_hidden_state`, `test_read_reports_covered_from_the_centre_hit_test` (#11359);
   //   tests/test_pages_dom.py `test_read_reports_elements_and_bounds_size`,
@@ -144,6 +145,7 @@ globalThis.TrustyPageRead = (() => {
     }
     state.resolve = resolve;
     state.secret = secret; // #14496: pages.js pageSelect asks this copy.
+    state.unboxed = unboxed; // #14652: pages.js pageKeys, pageHover and pageDrag ask this copy.
     for (const [ref, entry] of [...state.refs]) {
       const el = entry.el.deref();
       if (!el || hops(el) === null) state.refs.delete(ref);
@@ -183,6 +185,18 @@ globalThis.TrustyPageRead = (() => {
         node = node.parentElement ?? node.getRootNode().host ?? node.ownerDocument.defaultView.frameElement;
       }
       return null;
+    }
+    // Why: a page often hides its real file input behind a button, and page_upload needs the input's ref (#14652).
+    // What: why a file input has no box to act on, or null: "display" (it or an ancestor is not rendered),
+    //   "visibility", or "size" (no area). Any other element answers null.
+    // Test: tests/js/hidden_file_input.test.mjs; tests/extension/test_hidden_file_input.py.
+    const isFile = el => el.localName === "input" && (el.getAttribute("type") || "").toLowerCase() === "file";
+    function unboxed(el) {
+      if (!isFile(el)) return null;
+      if (!el.getClientRects().length) return "display";
+      if (el.ownerDocument.defaultView.getComputedStyle(el).visibility !== "visible") return "visibility";
+      const {width, height} = el.getBoundingClientRect();
+      return width > 0 && height > 0 ? null : "size";
     }
     // #11359 (F7): true when another element answers the hit test at el's centre, in its own root and each root
     // above it (shadow root, then host; frame document, then frame element), as pages.js pageTarget does. A
@@ -252,9 +266,9 @@ globalThis.TrustyPageRead = (() => {
       if (el.getAttribute("draggable") === "true") entry.draggable = true;
       // #11359: a clickable listed for its handler, tabindex or cursor alone, and why it may not take a click.
       if (!semantic(el)) entry.hint = "clickable";
-      const hidden = hiddenBy(el);
+      const bare = unboxed(el), hidden = bare ?? hiddenBy(el);
       if (hidden) entry.hidden = hidden;
-      if (covered(el)) entry.covered = true;
+      if (!bare && covered(el)) entry.covered = true; // #14652: without a box there is no centre to hit-test.
       if (options.attributes) Object.assign(entry, named(el));
       return entry;
     }
@@ -284,8 +298,8 @@ globalThis.TrustyPageRead = (() => {
     // Why: an agent needs one element (the Delete button in the row for X), not the whole page (#11357).
     // What: matches the reported elements under `within_ref` (descendants only; StaleElement when it does not
     //   resolve) by exact `role`, and case-insensitive substrings of `name` and of `text` (the element's own
-    //   text or its container's). Returns at most `limit` matches in document order, each with `in`, its nearest
-    //   container, and `truncated` when more matched. #12776: with `role` or `name`, a shown container is a
+    //   text or its container's). Returns at most `limit` matches in document order (#14652: file inputs
+    //   that are not shown come last), each with `in`, its nearest container, and `truncated` when more matched. #12776: with `role` or `name`, a shown container is a
     //   candidate too and, reported or not, is matched as one: its role is its own role attribute, else its
     //   kind, and `role` matches either; its name is its label, else its first heading, legend or caption.
     function find() {
@@ -297,9 +311,9 @@ globalThis.TrustyPageRead = (() => {
       const boxes = options.role != null || options.name != null;
       // #12776 review: a focusable or clickable container (`<dialog tabindex=0>`, `<tr onclick>`) is one too.
       const kindOf = el => boxes ? CONTAINERS.find(([, css]) => el.matches(css))?.[0] : null;
-      const candidates = boxes ? [...walk(scope ?? document)].filter(el => (reports(el) || kindOf(el)) && shown(el))
+      const candidates = boxes ? [...walk(scope ?? document)].filter(el => (reports(el) || kindOf(el)) && listed(el))
         : within(scope ?? document);
-      for (const el of candidates) {
+      for (const el of [...candidates.filter(el => !unshown(el)), ...candidates.filter(unshown)]) {
         if (el === scope) continue;
         const kind = kindOf(el), role = kind ? el.getAttribute("role") || kind : roleOf(el);
         // A row's own text is what `text` matches, never its name here, or name=Delete would return every row.
@@ -319,6 +333,9 @@ globalThis.TrustyPageRead = (() => {
     }
     const shown = el => el.getClientRects().length > 0 &&
       el.ownerDocument.defaultView.getComputedStyle(el).visibility === "visible";
+    // #14652: a file input not shown ranks last: find lists it last, bounds cut it first, viewport_only omits it.
+    const unshown = el => isFile(el) && !shown(el);
+    const listed = el => isFile(el) || shown(el);
     // #11290: `root` (itself included) and everything under it in document order, descending into each open
     // shadow root after its host and each shown same-origin frame. A closed shadow root is invisible to page
     // script and a cross-origin frame's contentDocument is null, so both are skipped.
@@ -347,7 +364,7 @@ globalThis.TrustyPageRead = (() => {
       pointer(el) && !pointer(el.parentElement ?? el.getRootNode().host) && !el.parentElement?.closest(selector);
     const reports = el => semantic(el) || clickable(el);
     // Reported elements under `root` (itself included), in document order.
-    const within = root => [...walk(root)].filter(el => reports(el) && shown(el));
+    const within = root => [...walk(root)].filter(el => reports(el) && listed(el));
     // CSS pixels from the element's box to the top viewport; 0 when they overlap. #11290: a box inside a
     // same-origin frame is shifted by each frame element's content-box offset up the chain.
     function distance(el) {
@@ -370,9 +387,9 @@ globalThis.TrustyPageRead = (() => {
     // #11301: a cross-origin child frame's own viewport says nothing about the tab's, so its entries carry no
     // distance: they keep document order and viewport_only does not filter them.
     const far = options.frame === true ? () => 0 : distance;
-    const ordered = within(scope ?? document).map((el, index) => ({el, index, far:far(el)}))
+    const ordered = within(scope ?? document).map((el, index) => ({el, index, far:unshown(el) ? Infinity : far(el)}))
       .filter(c => !options.viewport_only || c.far === 0)
-      .sort((a, b) => a.far - b.far || a.index - b.index);
+      .sort((a, b) => a.far - b.far || a.index - b.index); // Infinity - Infinity is NaN: document order.
     const result = {origin:location.origin, url:cut(location.href, 2048), title:cut(document.title, 200),
       text:"", elements:[], truncated:false};
     // #11284: with include_text, the text keeps up to half the budget before elements fill the rest.

@@ -1,0 +1,39 @@
+<!doctype html>
+<!-- #14652: upload buttons whose real file input is not shown; read by tests/extension/test_hidden_file_input.py. -->
+<html>
+<head>
+<meta charset="utf-8">
+<title>Hidden file input QA</title>
+</head>
+<body>
+<form id="form">
+  <button type="button" id="pick">Upload</button>
+  <input type="file" aria-label="File display" style="display:none">
+  <input type="file" aria-label="File visibility" style="visibility:hidden">
+  <input type="file" aria-label="File size" style="width:0;height:0;padding:0;border:0">
+  <div style="display:none"><input type="file" aria-label="File parent" multiple></div>
+  <input type="file" aria-label="File disabled" style="display:none" disabled>
+  <input type="file" aria-label="File shown">
+</form>
+<div id="host"></div>
+<iframe id="frame" srcdoc='<input type="file" aria-label="File frame" style="display:none">'></iframe>
+<!-- Hidden and not a file input: never listed. -->
+<input type="hidden" aria-label="Token" value="t">
+<input type="text" aria-label="Text display" style="display:none">
+<button style="visibility:hidden">Button visibility</button>
+<select aria-label="Select display" style="display:none"><option>a</option></select>
+<script>
+  document.getElementById("host").attachShadow({mode: "open"}).innerHTML =
+    '<input type="file" aria-label="File shadow" style="display:none">';
+  // Every event an input, a form or the button takes, as "<label or id> <type>".
+  window.events = [];
+  const log = event => {
+    const el = event.composedPath()[0];
+    if (el.nodeType === 1) window.events.push((el.getAttribute("aria-label") || el.id) + " " + event.type);
+  };
+  for (const type of ["input", "change", "click", "mousedown", "keydown", "submit", "pointerover", "mousemove",
+    "dragstart", "drop"]) document.addEventListener(type, log, true);
+  document.getElementById("form").addEventListener("submit", event => event.preventDefault());
+</script>
+</body>
+</html>
