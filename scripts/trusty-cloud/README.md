@@ -214,6 +214,8 @@ What stays with the operator:
 - A run directory from before #14626: tc-run sends no signal and says so, with the pid. Look at it with
   `ps -ww -o pid,lstart,command -p <pid>`, then `kill <pid>`. When the log's signer started after that run, it can be a later
   run's, so tc-run names no pid.
+- Another signer that was started into the log of a run: tc-run ends only the one that `start` recorded, and `signer=ended` speaks
+  of that one.
 - A refused `start` has no run, so its signer stays: use it for the next `start`, or end it.
 - A signer on another host: the list of processes is this host's only.
 
@@ -240,7 +242,7 @@ looked up, and no template is used without the option.
   the run starts, when the `start` line in the signer's log allows more or names no budget. Start the signer with a `--budget`
   at or below it. The run ends as at any other end of its signer when another `start` line comes into that log, or when the
   agent does not find the checked one there: a new signer starts with nothing spent, even with the same budget. `run.json`
-  `signer_checked` names the checked one. A mock run has no signer and spends nothing. Without `--template`, `--budget-usd` is
+  `signer_checked` names the checked one. tc-run then ends the checked one; the other one is yours to end. A mock run has no signer and spends nothing. Without `--template`, `--budget-usd` is
   only recorded.
 - `CLAUDE.md` goes to `$HOME/.claude/CLAUDE.md` on the node, outside `/work`, so it is in no patch and no tested tree. It is sent
   after the checkout and before the first task, over stdin, and read back. When it does not arrive whole, or a file of that

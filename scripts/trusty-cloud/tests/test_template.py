@@ -11,6 +11,7 @@ Test: this file.
 
 import contextlib
 import hashlib
+import itertools
 import json
 import os
 import re
@@ -33,6 +34,7 @@ from tc_run import cli, gate, nodes, stops, template  # noqa: E402
 from tc_run.agent import Agent  # noqa: E402
 from tc_run.rundir import RunDir  # noqa: E402
 from tests import test_flow  # noqa: E402
+from tests.test_signer_state import RealSigner  # noqa: E402
 from tests.test_stop_paths import WAIT_S, NodeCase, setUpModule, wait_until  # noqa: E402,F401 - the known_hosts
 
 DEFAULT = HERE.parent / "templates" / "default"
@@ -261,11 +263,21 @@ def fake_home(case):
     return home, unchanged
 
 
-class TemplateCase(NodeCase):
-    """The real CLI over the fake node, with an operator's home that must not change."""
+class TemplateCase(RealSigner, NodeCase):
+    """The real CLI over the fake node, with an operator's home that must not change.
+
+    Where no run starts, the signer is only a line in its log, and `start` records a process that is gone (#14626).
+    """
+
+    REAL = False                        # whether each run has a real signer, which it must end
 
     def setUp(self):
         super().setUp()
+        olds = itertools.count(1000)
+        if not self.REAL:
+            known = mock.patch.object(cli, "identify", lambda state: {"pid": os.getpid(), "started": f"{next(olds)}-01-01T00:00:00Z", "why": None})
+            known.start()
+            self.addCleanup(known.stop)
         self.home, self.home_unchanged = fake_home(self)
         env = mock.patch.dict(os.environ, {"HOME": str(self.home)})
         env.start()
@@ -283,6 +295,24 @@ class TemplateCase(NodeCase):
         line = {"event": "start", "upstream_fake": True, "pid": pid or os.getpid(), "time": "2026-12-28T00:00:00.000+00:00",
                 **({} if usd is None else {"budget_usd": usd})}
         return json.dumps(line) + "\n"
+
+    def signer(self, usd="3.00", before=""):
+        """A real signer, its log after the lines `before`."""
+        self.log = self.tmp / "signer.jsonl"
+        self.log.unlink(missing_ok=True)
+        self.log.write_text(before)
+        self.first = self.start_signer(self.log, "--budget", usd)
+
+    def assert_signer_ended(self, by):
+        """#14626: the checked signer is gone, `run.json` proves it, and `status` prints it."""
+        self.assertIsNotNone(self.first.poll(), "tc-run has finished, and its signer still lives")
+        state = self.rd.load()
+        end = state["signer_end"]
+        self.assertEqual((end["result"], end["by"], end["pid"], state["signer_process"]["pid"], state["signer_checked"]["pid"]),
+                         ("ended", by, *[self.first.pid] * 3), end)
+        code, out, err = self.verb("status", self.rd.path.name)
+        self.assertEqual((code, "signer=ended\n" in out, "fully_decommissioned" in out), (0, True, False), out + err)
+        self.assertIn(f"signer_end=ended by {by} (", out)
 
     def template(self, settings="", instructions=None, **extra):
         shutil.rmtree(self.folder, True)
@@ -582,10 +612,12 @@ class OptionTest(TemplateCase):
 class DeliveryTest(TemplateCase):
     """The real agent over the fake node, which runs the delivery script in a home of its own."""
 
+    REAL = True
     TEXT = f"{MARK} \"quoted\" $HOME `id` {{w}} \\n é\n\n"
 
-    def launch(self, instructions=TEXT, settings='image = "node:tpl"\n'):
+    def launch(self, instructions=TEXT, settings='image = "node:tpl"\n', usd="3.00", before=""):
         shutil.rmtree(self.runs, True)
+        self.signer(usd, before)
         self.new_node(FAKE_TCODE_LOG=self.tmp / "rpc.log")
         (self.tmp / "rpc.log").unlink(missing_ok=True)
         self.template(settings, instructions)
@@ -617,6 +649,7 @@ class DeliveryTest(TemplateCase):
         self.assertEqual(state["tasks"], [])
         self.assertNotIn("task.run", self.methods())
         self.assert_nothing_left()
+        self.assert_signer_ended("tc-run agent")
         self.assert_told_nobody()
 
     def assert_told_nobody(self):
@@ -648,6 +681,7 @@ class DeliveryTest(TemplateCase):
         self.agent.auto_stop("operator", "the test is over")
         self.thread.join(WAIT_S)
         self.assert_nothing_left()
+        self.assert_signer_ended("tc-run agent")
         self.assert_told_nobody()
 
     def test_a_template_without_instructions_sends_nothing(self):
@@ -741,6 +775,7 @@ class DeliveryTest(TemplateCase):
 class SignerSwapTest(TemplateCase):
     """The budget is a hard cap: the run ends when the signer that `start` checked is not the one that signs."""
 
+    REAL = True
     launch = DeliveryTest.launch
 
     def process(self):
@@ -750,10 +785,8 @@ class SignerSwapTest(TemplateCase):
         return proc
 
     def begin(self, *before):
-        """A checked signer with a live process, its log and a run that is made, not started."""
-        self.log, self.first = self.tmp / "signer.jsonl", self.process()
-        self.log.write_text("".join(before) + self.start_line("1.50", self.first.pid))
-        self.launch(settings='image = "node:tpl"\nbudget_usd = 1.5\n')
+        """A checked signer that lives, its log and a run that is made, not started."""
+        self.launch(settings='image = "node:tpl"\nbudget_usd = 1.5\n', usd="1.50", before="".join(before))
 
     def swap(self, line, gone=True, replace=False):
         if replace:
@@ -765,7 +798,7 @@ class SignerSwapTest(TemplateCase):
             self.first.kill()
             self.first.wait()
 
-    def assert_ended(self, new_log=False):
+    def assert_ended(self, gone, new_log=False):
         self.assertTrue(wait_until(lambda: self.agent.state.get("stop")), "the run went on")
         self.thread.join(WAIT_S)
         self.assertFalse(self.thread.is_alive())
@@ -773,19 +806,23 @@ class SignerSwapTest(TemplateCase):
         self.assertEqual((state["stop"]["by"], state["cleanup"]["result"]), ("signer", "clean"))
         self.assertRegex(state["stop"]["reason"], "^the signer that start checked is not in its log" if new_log else "^another signer started")
         self.assert_nothing_left()
+        self.assert_signer_ended("not tc-run" if gone else "tc-run agent")
+        self.assertIsNone(self.other.poll(), "tc-run ended a process that `start` did not record")
 
     def test_another_signer_before_the_agent_starts_ends_the_run(self):
-        other = self.process().pid
+        self.other = self.process()
+        other = self.other.pid
         for case, pid, usd, new_log in (("more", other, "3.00", False), ("equal", other, "1.50", False), ("in a new log", other, "1.50", True),
                                         ("in a new log, same pid", None, "3.00", True)):
             with self.subTest(case=case):
                 self.begin()
                 self.swap(self.start_line(usd, pid or self.first.pid), gone=pid is not None, replace=new_log)
                 self.thread.start()
-                self.assert_ended(new_log)
+                self.assert_ended(pid is not None, new_log)
 
     def test_another_signer_during_the_run_ends_it(self):
-        other = self.process().pid
+        self.other = self.process()
+        other = self.other.pid
         for case, pid, usd in (("more", other, "3.00"), ("equal", other, "1.50"), ("none", other, None), ("same pid", None, "3.00")):
             with self.subTest(case=case):
                 self.begin()
@@ -793,7 +830,7 @@ class SignerSwapTest(TemplateCase):
                 self.assertTrue(wait_until(lambda: self.agent.state.get("boot_done")))
                 self.assertIsNone(self.agent.state.get("stop"))
                 self.swap(self.start_line(usd, pid or self.first.pid), gone=pid is not None)
-                self.assert_ended()
+                self.assert_ended(pid is not None)
 
     def test_an_older_signer_in_the_same_log_does_not_end_the_run(self):
         self.begin(self.start_line("9.00", self.process().pid))
@@ -810,8 +847,25 @@ class SignerSwapTest(TemplateCase):
         with self.log.open("a") as log:
             log.write(self.start_line("3.00", self.process().pid) + self.start_line(None))
         self.assertIsNone(watch.check())
-        self.budget("3.00")
+        self.signer()
         self.assertNotIn("signer_checked", self.state(node="evo"))
+
+    def test_a_signer_that_tc_run_could_not_end_is_refused_with_a_template_too(self):
+        """#14626: one that another run has recorded, and one whose start time cannot be read. No template is kept."""
+        self.signer("1.50")
+        self.template("budget_usd = 1.5\n", "x\n")
+        args = self.start_args("--template", str(self.folder))
+        _, first, state = cli.register(cli._parser().parse_args(args))
+        code, _, err = self.verb(*args)
+        self.assertEqual((code, [p.name for p in self.runs.iterdir()]), (1, [state["run_id"]]), err)
+        self.assertRegex(err, rf"\(pid {self.first.pid}\) belongs to run {state['run_id']}")
+        shutil.rmtree(first.path)
+        with mock.patch.object(nodes, "ps", side_effect=subprocess.TimeoutExpired("ps", 10)):
+            code, _, err = self.verb(*args)
+        self.assertEqual((code, list(self.runs.iterdir())), (1, []), err)
+        self.assertRegex(err, "could never end the signer")
+        self.assertFalse((self.evo / "steps").exists(), "the node was asked something")
+        self.assertIsNone(self.first.poll(), "a refused start ended the operator's signer")
 
 
 class ImportTest(unittest.TestCase):

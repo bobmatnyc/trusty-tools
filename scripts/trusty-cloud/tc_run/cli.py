@@ -401,19 +401,11 @@ def _no_patch(state: dict[str, Any]) -> int:
     return 1
 
 
-def _patch_held(rd: RunDir) -> str | None:
-    """#14187: why a finished run does not end. From its agent, as run.json cannot be written on a full disk."""
-    try:
-        return ctl.request(rd.ctl_sock, "ping", timeout=5).get("patch_held") if rd.ctl_sock.exists() else None
-    except (OSError, ValueError):
-        return None                             # no agent
-
-
 def cmd_status(args: argparse.Namespace) -> int:
     rd = _existing(args.run_id)
     lives = records.agent_lives(rd)             # before the load: an agent that is ending can still change the result
     state, _ = records.load(rd)
-    held = None if not lives or state.get("stop") or metrics.work_status(state) == "running" else _patch_held(rd)
+    held = None if not lives or state.get("stop") or metrics.work_status(state) == "running" else ctl.patch_held(rd.ctl_sock)
     doc = metrics.build(state, rd.read_events(), ops.load_transcript(rd))
     print(f"run.work_status={doc['run']['work_status']}")
     print(f"records={metrics.records_state(state)}")
