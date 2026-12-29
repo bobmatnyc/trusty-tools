@@ -26,7 +26,9 @@
 //! JSON shape. Region resolves `TRUSTY_AWS_REGION` > `AWS_REGION` > `us-east-1`;
 //! credentials come from the standard AWS credential chain (env,
 //! `~/.aws/credentials`, IMDS, SSO — so `AWS_PROFILE=cto` works with zero code
-//! changes). [`register_bedrock_factory`] wires the adapter into a
+//! changes), unless [`BedrockAdapter::with_profile`] declares a profile, which
+//! then supplies them (#14745, the `profile` module). [`register_bedrock_factory`]
+//! wires the adapter into a
 //! [`Configurator`] under [`ProviderId::Bedrock`].
 //! Test: `super::tests::*` (region resolution, message/tool-choice/response
 //! conversion, and the `stream_*` suite driving the real streaming path against
@@ -38,6 +40,7 @@ pub mod arn;
 pub(crate) mod cache;
 mod canonical_body;
 pub(crate) mod convert;
+mod profile;
 mod reasoning;
 mod send_error;
 pub(crate) mod stream;
@@ -55,6 +58,7 @@ use aws_sdk_bedrockruntime::Client as BedrockRuntimeClient;
 use aws_sdk_bedrockruntime::types::{
     InferenceConfiguration, Message, SystemContentBlock, ToolConfiguration,
 };
+use aws_types::SdkConfig;
 use aws_types::region::Region;
 use serde_json::{Value, json};
 use tokio::sync::OnceCell;
@@ -139,8 +143,9 @@ pub fn resolve_region_from(
 /// What: holds the resolved region, a lazily-built `BedrockRuntimeClient` (a
 /// `tokio::sync::OnceCell`, so construction touches no AWS credentials until the
 /// first `chat` — a `Configurator` that merely registers the factory never hits
-/// the AWS SDK, #2245), the Bedrock [`ProviderCapabilities`], and the
-/// `ConverseStream` attempt bound (#12677).
+/// the AWS SDK, #2245), the Bedrock [`ProviderCapabilities`], the
+/// `ConverseStream` attempt bound (#12677), and the declared AWS profile, if
+/// any (#14745).
 /// Test: `super::tests::*`.
 #[derive(Debug)]
 pub struct BedrockAdapter {
@@ -149,6 +154,11 @@ pub struct BedrockAdapter {
     capabilities: ProviderCapabilities,
     /// Per-attempt bound for `ConverseStream`; [`ATTEMPT_TIMEOUT`] outside tests.
     stream_attempt_timeout: Duration,
+    /// #14745: the AWS profile whose credentials sign the calls; `None` is the
+    /// SDK default chain.
+    profile: Option<String>,
+    /// The AWS profile files to read; `None` is the SDK's defaults. A test seam.
+    profile_files: Option<profile::ProfileFiles>,
 }
 
 /// Why: legacy Converse callers must preserve typed image/history content.
@@ -180,6 +190,8 @@ impl BedrockAdapter {
             client: OnceCell::new(),
             capabilities: *capabilities(ProviderId::Bedrock),
             stream_attempt_timeout: ATTEMPT_TIMEOUT,
+            profile: None,
+            profile_files: None,
         }
     }
 
@@ -202,6 +214,8 @@ impl BedrockAdapter {
             client: OnceCell::new_with(Some(client)),
             capabilities: *capabilities(ProviderId::Bedrock),
             stream_attempt_timeout: ATTEMPT_TIMEOUT,
+            profile: None,
+            profile_files: None,
         }
     }
 
@@ -214,6 +228,53 @@ impl BedrockAdapter {
         &self.region
     }
 
+    /// Sign this adapter's calls with the AWS profile `profile`.
+    ///
+    /// Why (#14745): an assistant declares `[llm] aws_profile` to fix which AWS
+    /// account its Bedrock calls reach, whatever `AWS_PROFILE` or ambient keys
+    /// the process has.
+    /// What: a non-blank `profile` (trimmed) is used by [`Self::client`] in
+    /// place of the SDK default chain; `None` or blank keeps the default
+    /// chain. Touches no file and no credential.
+    /// Test: `super::profile_tests::a_declared_profile_picks_its_own_credentials`,
+    /// `super::profile_tests::no_declared_profile_keeps_the_sdk_default_chain`.
+    #[must_use]
+    pub fn with_profile(mut self, profile: Option<&str>) -> Self {
+        self.profile = profile
+            .map(str::trim)
+            .filter(|p| !p.is_empty())
+            .map(str::to_owned);
+        self
+    }
+
+    /// The declared AWS profile; `None` is the SDK default chain.
+    pub fn profile(&self) -> Option<&str> {
+        self.profile.as_deref()
+    }
+
+    /// Refuse a declared AWS profile the AWS profile files do not define.
+    ///
+    /// Why (#14745): an undefined profile must stop the caller at start,
+    /// naming the profile, not at its first call and never by falling back.
+    /// What: `Ok` with no declared profile; otherwise reads the AWS config and
+    /// credentials files (no network) and returns
+    /// [`InferenceError::MissingConfig`] naming the profile when it is absent
+    /// or the files do not parse. [`Self::client`] runs the same check.
+    /// Test: `super::profile_tests::an_undefined_declared_profile_fails_at_start_naming_it`.
+    pub fn check_profile(&self) -> Result<(), InferenceError> {
+        match &self.profile {
+            Some(name) => profile::ensure_defined_now(name, self.profile_files.as_ref()),
+            None => Ok(()),
+        }
+    }
+
+    /// Read AWS profiles from `files` instead of the SDK's default files.
+    #[cfg(test)]
+    pub(crate) fn with_profile_files(mut self, files: profile::ProfileFiles) -> Self {
+        self.profile_files = Some(files);
+        self
+    }
+
     /// Get (or lazily build) the Bedrock Converse client.
     ///
     /// Why: AWS credential/region resolution is async and must never run for an
@@ -222,23 +283,41 @@ impl BedrockAdapter {
     /// next `chat` rather than poisoning the adapter. #5469: public because a
     /// consumer with its own Converse call path (trusty-review) borrows this
     /// client rather than constructing a second one.
-    /// What: loads AWS config pinned to [`Self::region`] via the standard
-    /// credential chain and builds a `BedrockRuntimeClient` on first use; an
-    /// adapter built by [`Self::with_client`] returns the injected client.
-    /// Test: `super::tests::with_client_prefills_the_lazy_cell`; the build path
-    /// is exercised by the `#[ignore]`-gated live Converse call.
+    /// What: builds a `BedrockRuntimeClient` from [`Self::sdk_config`] on first
+    /// use; an adapter built by [`Self::with_client`] returns the injected
+    /// client. An undefined declared profile is an error and builds nothing.
+    /// Test: `super::tests::with_client_prefills_the_lazy_cell`,
+    /// `super::profile_tests::an_undefined_declared_profile_fails_at_start_naming_it`;
+    /// the build path is exercised by the `#[ignore]`-gated live Converse call.
     pub async fn client(&self) -> Result<&BedrockRuntimeClient, InferenceError> {
         self.client
             .get_or_try_init(|| async {
-                let config = aws_config::defaults(BehaviorVersion::latest())
-                    .region(RegionProviderChain::first_try(Region::new(
-                        self.region.clone(),
-                    )))
-                    .load()
-                    .await;
-                Ok::<_, InferenceError>(BedrockRuntimeClient::new(&config))
+                Ok::<_, InferenceError>(BedrockRuntimeClient::new(&self.sdk_config().await?))
             })
             .await
+    }
+
+    /// The AWS config [`Self::client`] builds its client from.
+    ///
+    /// What: AWS config pinned to [`Self::region`]. With no declared profile
+    /// the standard credential chain supplies credentials; with one, that
+    /// profile does ([`profile::configure`]).
+    /// Test: `super::profile_tests::a_declared_profile_picks_its_own_credentials`,
+    /// `super::profile_tests::no_declared_profile_keeps_the_sdk_default_chain`.
+    pub(crate) async fn sdk_config(&self) -> Result<SdkConfig, InferenceError> {
+        let loader = aws_config::defaults(BehaviorVersion::latest()).region(
+            RegionProviderChain::first_try(Region::new(self.region.clone())),
+        );
+        // #14745: pass a declared profile to the AWS loader; #11635 cut the
+        // trusty-agents builder that did, and no shared builder took it over.
+        let loader = profile::configure(
+            loader,
+            self.profile.as_deref(),
+            self.profile_files.as_ref(),
+            &self.region,
+        )
+        .await?;
+        Ok(loader.load().await)
     }
 
     /// One unary `Converse` call, with optional `additionalModelRequestFields`.
@@ -611,6 +690,11 @@ mod tests;
 #[cfg(test)]
 #[path = "send_error_tests.rs"]
 mod send_error_tests;
+
+// #14745: a declared AWS profile reaches the client.
+#[cfg(test)]
+#[path = "profile_tests.rs"]
+mod profile_tests;
 
 // #12453: reasoningContent parse and replay.
 #[cfg(test)]

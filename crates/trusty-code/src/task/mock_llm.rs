@@ -134,8 +134,27 @@ pub const KNOWN_MOCK_MODES: &[&str] = &[
 /// `task::mock_llm::mock_llm_requests::tests::unset_record_env_builds_no_wrapper_and_writes_nothing`,
 /// `task::mock_llm::mock_llm_mode_tests::env_typo_refuses_while_empty_and_unset_build_the_live_client`.
 pub fn build_llm_client() -> Result<Arc<dyn InferenceAdapter>, RpcError> {
+    build_llm_client_for_bedrock(None, None)
+}
+
+/// [`build_llm_client`] on an assistant's declared AWS `region` and `profile`.
+///
+/// Why (#14745): a declared `[llm] aws_profile` must reach the Bedrock client.
+/// What: a mock still wins and reads no profile; the live client is
+/// `DispatchingLlmClient::with_bedrock`, so a declared profile the AWS files
+/// do not define is refused here, naming it. `None`/`None` is the default chain.
+/// Test: `crates/trusty-common/src/inference/bedrock/profile_tests.rs`
+/// (`an_undefined_declared_profile_fails_at_start_naming_it`).
+pub fn build_llm_client_for_bedrock(
+    region: Option<&str>,
+    profile: Option<&str>,
+) -> Result<Arc<dyn InferenceAdapter>, RpcError> {
     build_llm_client_with(std::env::var(MOCK_LLM_ENV), || {
-        Arc::new(DispatchingLlmClient::new())
+        let live: Arc<dyn InferenceAdapter> = Arc::new(
+            DispatchingLlmClient::with_bedrock(region, profile)
+                .map_err(|e| RpcError::internal(e.to_string()))?,
+        );
+        Ok(live)
     })
 }
 
@@ -150,14 +169,14 @@ pub fn build_llm_client() -> Result<Arc<dyn InferenceAdapter>, RpcError> {
 /// `task::mock_llm::mock_llm_mode_tests::unset_or_empty_mock_mode_builds_the_live_client`.
 fn build_llm_client_with(
     raw: Result<String, std::env::VarError>,
-    live: impl FnOnce() -> Arc<dyn InferenceAdapter>,
+    live: impl FnOnce() -> Result<Arc<dyn InferenceAdapter>, RpcError>,
 ) -> Result<Arc<dyn InferenceAdapter>, RpcError> {
     let mode = match raw {
-        Err(std::env::VarError::NotPresent) => return Ok(live()),
+        Err(std::env::VarError::NotPresent) => return live(),
         Err(std::env::VarError::NotUnicode(v)) => {
             return Err(unknown_mock_mode(&v.to_string_lossy()));
         }
-        Ok(v) if v.is_empty() => return Ok(live()),
+        Ok(v) if v.is_empty() => return live(),
         Ok(v) => v,
     };
     let mock: Arc<dyn InferenceAdapter> = match mode.as_str() {

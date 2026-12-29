@@ -79,6 +79,29 @@ impl DispatchingLlmClient {
         }
     }
 
+    /// The dispatcher with its Bedrock transport on a declared AWS `region`
+    /// and `profile`.
+    ///
+    /// Why (#14745): an assistant's declared `[llm] aws_profile` must be the
+    /// profile its `bedrock/*` calls use, and an undefined one must fail here,
+    /// at start.
+    /// What: as [`Self::new`], with the Bedrock cell pre-filled by
+    /// [`BedrockChatClient::with_profile`] (whose AWS client is still built on
+    /// first use). A declared profile the AWS profile files do not define is
+    /// an error naming it.
+    /// Test: `crates/trusty-common/src/inference/bedrock/profile_tests.rs`
+    /// (`an_undefined_declared_profile_fails_at_start_naming_it`).
+    pub fn with_bedrock(
+        region: Option<&str>,
+        profile: Option<&str>,
+    ) -> Result<Self, InferenceError> {
+        let bedrock = BedrockChatClient::with_profile(region, profile)?;
+        Ok(Self {
+            openai_compat: OpenAiCompatClient::new(),
+            bedrock: OnceCell::new_with(Some(bedrock)),
+        })
+    }
+
     /// Get (or lazily build) the Bedrock Converse transport.
     ///
     /// Why: AWS credential resolution is async and must never run for a request

@@ -93,6 +93,26 @@ impl BedrockChatClient {
         Self::new(None).await
     }
 
+    /// A client for an assistant's declared AWS `region` and `profile`.
+    ///
+    /// Why (#14745): an assistant's `[llm] aws_profile` / `aws_region` must
+    /// reach the Bedrock client, and an undefined profile must be refused when
+    /// the client is made, not at its first call.
+    /// What: [`BedrockAdapter::new`] with `region`, then
+    /// [`BedrockAdapter::with_profile`]; a declared profile the AWS profile
+    /// files do not define is an error naming it. `None`/`None` is
+    /// [`Self::from_env`]. Reads profile files only; no credential, no network.
+    /// Test: `crates/trusty-common/src/inference/bedrock/profile_tests.rs`
+    /// (`an_undefined_declared_profile_fails_at_start_naming_it`).
+    pub fn with_profile(
+        region: Option<&str>,
+        profile: Option<&str>,
+    ) -> Result<Self, InferenceError> {
+        let inner = BedrockAdapter::new(region).with_profile(profile);
+        inner.check_profile()?;
+        Ok(Self { inner })
+    }
+
     /// The AWS region this client is configured for.
     ///
     /// Why: public-API compatibility passthrough (see [`Self::new`]) — exposed

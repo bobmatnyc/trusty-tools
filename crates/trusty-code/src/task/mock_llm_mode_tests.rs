@@ -15,7 +15,7 @@ fn build_counting(
     let live_calls = Cell::new(0usize);
     let built = build_llm_client_with(raw, || {
         live_calls.set(live_calls.get() + 1);
-        Arc::new(DispatchingLlmClient::new())
+        Ok(Arc::new(DispatchingLlmClient::new()))
     });
     (built, live_calls.get())
 }

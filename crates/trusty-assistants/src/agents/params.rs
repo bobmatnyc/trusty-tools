@@ -367,11 +367,14 @@ pub struct LlmParams {
     /// `~/.aws/credentials` (e.g. `default`, `cto`); pinning the profile
     /// per-agent makes it explicit which account a Bedrock call will hit
     /// without depending on `AWS_PROFILE` env var leakage between shells.
-    /// What: When set, passed to `aws_config::defaults().profile_name(p)`.
-    /// When `None`, falls back to the AWS SDK's default credential chain
-    /// (env vars first, then `default` profile).
-    /// Test: Field-level parsing covered by the standard serde
-    /// `#[serde(default)]` semantics.
+    /// What: #14745: when set, the ask engine passes it to
+    /// `trusty_common::inference::BedrockAdapter::with_profile`; that profile's
+    /// credentials then sign the assistant's Bedrock calls, ahead of any
+    /// environment keys, and a name the AWS config or credentials files do not
+    /// define fails the engine at start, naming it. When `None`, the AWS SDK's
+    /// default credential chain applies (env vars first, then the profile
+    /// `AWS_PROFILE` names, else `default`).
+    /// Test: `crates/trusty-common/src/inference/bedrock/profile_tests.rs`.
     #[serde(default)]
     pub aws_profile: Option<String>,
 
@@ -381,8 +384,9 @@ pub struct LlmParams {
     /// Haiku is in `us-east-1` but not all regions); declaring it per-agent
     /// avoids surprising 4xx errors when an operator's default region is
     /// unsuitable.
-    /// What: When set, used directly as the `Region` for the SDK client.
-    /// When `None`, the Bedrock client defaults to `us-east-1`.
+    /// What: #14745: when set, the ask engine uses it as the Bedrock client's
+    /// region. When `None`, the region resolves `TRUSTY_AWS_REGION` >
+    /// `AWS_REGION` > `us-east-1`.
     /// Test: Field-level parsing covered by serde defaults.
     #[serde(default)]
     pub aws_region: Option<String>,
