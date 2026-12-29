@@ -26,6 +26,7 @@ if TYPE_CHECKING:
 
 TERM_WAIT_S = 10.0          # the signer itself waits up to 5 s for calls in flight (tc_signer.STOP_GRACE)
 KILL_WAIT_S = 5.0
+LOOK_S = 3.0                # how long a look that gets no answer is repeated
 NOBODY = "not tc-run"
 
 
@@ -42,14 +43,14 @@ def end(state: dict[str, Any], by: str, save: Callable[[], None]) -> None:
     if ended(state):
         return
     signals = list((state.get("signer_end") or {}).get("signals") or [])       # of an earlier try
-    status, detail = signers.check(state)
+    status, detail = _look(state)
     if status == signers.ALIVE and not (state.get("signer_process") or {}).get("started"):
         detail = _not_told_apart(state)
     elif status == signers.ALIVE:
         for sig, wait_s in ((signal.SIGTERM, TERM_WAIT_S), (signal.SIGKILL, KILL_WAIT_S)):
             pid = state["signer_process"]["pid"]
             try:
-                status, detail = signers.check(state)               # right before each signal
+                status, detail = _look(state)                       # right before each signal
                 if status != signers.ALIVE:
                     break
                 sent = {"signal": sig.name, "at": now_iso(), "by": by}
@@ -60,15 +61,16 @@ def end(state: dict[str, Any], by: str, save: Callable[[], None]) -> None:
             except ProcessLookupError:                              # it ended after the check
                 pass
             except OSError as exc:
-                status, detail = signers.UNKNOWN, f"{sig.name} to pid {pid} failed: {exc}"
+                detail = f"{sig.name} to pid {pid} failed: {exc}"
                 break
             status, detail = _wait(state, wait_s)
             if status == signers.ENDED:
                 break
-        if status == signers.ALIVE:
-            detail = f"pid {pid} still lives after SIGTERM and SIGKILL"
+        else:
+            detail = detail or f"pid {pid} still lives after SIGTERM and SIGKILL"
     _record(state, status, detail, signals)
-    state["signer"] = signers.signer_state(state)
+    # An unanswered look is not repeated here: a `ps` that hangs takes 10 s each time, and a verb waits 30 s for the agent.
+    state["signer"] = signers.signer_state(state) if status != signers.UNKNOWN else f"unknown ({detail})"
 
 
 def _record(state: dict[str, Any], status: str, detail: str, signals: list[dict[str, str]]) -> None:
@@ -81,13 +83,24 @@ def _record(state: dict[str, Any], status: str, detail: str, signals: list[dict[
 
 
 def start(agent: "Agent") -> threading.Thread:
-    """`end` for the agent, on a thread: it may take 15 s, and a verb waits 30 s for the agent's last steps in all."""
+    """`end` for the agent, on a thread: it may take 25 s, and a verb waits 30 s for the agent's last steps in all."""
     def run() -> None:
         end(agent.state, "tc-run agent", lambda: agent.attempt("save run.json", agent.save))
 
     thread = threading.Thread(target=agent.attempt, args=("end the signer", run), daemon=True)
     thread.start()
     return thread
+
+
+def _look(state: dict[str, Any]) -> tuple[str, str]:
+    """`signers.check`, repeated while it is `unknown`: one failed `ps` must not leave the signer alive."""
+    limit, first = time.monotonic() + LOOK_S, True
+    while True:
+        found = signers.check(state)
+        if found[0] != signers.UNKNOWN or not first and time.monotonic() >= limit:
+            return found
+        first = False                                               # a `ps` that hangs can take longer than LOOK_S
+        time.sleep(0.05)
 
 
 def _wait(state: dict[str, Any], wait_s: float) -> tuple[str, str]:
@@ -103,7 +116,11 @@ def _not_told_apart(state: dict[str, Any]) -> str:
     known = state.get("signer_process")
     why = f"its start time was not recorded at `start`: {known.get('why')}" if known else \
         "this run directory is from before tc-run recorded the signer's start time"
-    pid = (known or {}).get("pid") or signers.last_start(state["signer_log"]).get("pid")
+    line = signers.last_start(state["signer_log"], (state.get("stop") or {}).get("at") or "Z")       # as `signers.check`
+    if line.get("time", "") > (state.get("times") or {}).get("started", "Z"):
+        return f"{why}; so tc-run sent no signal. The signer that lives started after this run did, so it can be a later " \
+               f"run's: end it only when no run uses it; its log is {state['signer_log']}"
+    pid = (known or {}).get("pid") or line.get("pid")
     return f"{why}; so tc-run sent no signal. Check pid {pid} with ps, then end it by hand: kill {pid}"
 
 
