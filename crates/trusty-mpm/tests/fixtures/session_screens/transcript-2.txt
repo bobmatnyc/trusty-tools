@@ -1,0 +1,50 @@
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Haiku 5.5 · Claude Basic
+ ▝▝   ▝▝   /private/tmp/pm-a2.SAyYpO/demo-notes
+
+  ✉ You've got mail · a letter from the Claude Code team · /letter to open
+
+  [✻] 1 left · Share Claude Code and earn $NN in usage credits · /passes
+
+❯ Reply with one word: ok
+
+                                                                          12:10 AM claude-haiku-5-5
+⏺ ok
+
+✻ Brewed for 0s · done 12:10 AM
+
+❯ Run "sleep 60" with the Bash tool in the foreground (not in the background), then reply: done
+
+  Bash(sleep 60)
+  ⎿  Running… (11s)
+     (ctrl+b twice to run in background)
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  working · Showing detailed transcript · ctrl+o to toggle · ctrl+e to show all
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

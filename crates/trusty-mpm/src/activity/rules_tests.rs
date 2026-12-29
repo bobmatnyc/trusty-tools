@@ -417,13 +417,28 @@ fn a_choice_beside_an_open_input_box_is_never_settled() {
     assert_eq!(state(&working), ActivityState::Working);
 }
 
-/// BUILT, NOT REAL: no capture of the transcript view (`ctrl+o`) exists. Its
-/// footer starts with a text from the program's strings; the hints after it are
-/// invented. By the definitions the conversation decides, and the view is never
-/// blocked.
+/// REAL: the transcript view (`ctrl+o`) after an ended turn (1), and while a turn
+/// runs (2, and 3 at 60 columns with its footer cut). The ended turn before the
+/// running one is still on the screen.
+#[test]
+fn a_real_transcript_view_is_done_or_working() {
+    let ended = real!("transcript-1");
+    assert_eq!(state(ended), ActivityState::Done);
+    assert_eq!(state(real!("transcript-2")), ActivityState::Working);
+    assert_eq!(state(real!("transcript-3")), ActivityState::Working);
+    // The start of the footer alone says that a turn runs.
+    let runs = ended.replace("  Showing", "  working · Showing");
+    let runs = runs.replace("          verbose", "verbose");
+    assert_eq!(state(&runs), ActivityState::Working);
+}
+
+/// BUILT around the footer of `transcript-1`: the conversation decides, and the
+/// view is never blocked. In a form that no capture shows it is not known.
 #[test]
 fn the_transcript_view_is_never_blocked() {
     let prompt = "❯ go\n\n⏺ Bash(ls)\n  ⎿  beds";
+    let rule = "─".repeat(100);
+    let footer = "  Showing detailed transcript · ctrl+o to toggle · ctrl+e to show all";
     for (end, want) in [
         ("✻ Doing… (28s)", ActivityState::Working),
         (
@@ -450,16 +465,24 @@ fn the_transcript_view_is_never_blocked() {
             ActivityState::Unknown,
         ),
     ] {
-        for footer in [
-            "  Showing detailed transcript · ctrl+o to toggle\n",
-            "  Showing detailed transcript\n\n  v to edit · esc to close\n",
-            "  Showing detailed transcript · ctrl+o to toggle\n────────────────── garden ─\n",
+        let above = format!("{prompt}\n\n{end}\n\n");
+        assert_eq!(
+            state(&format!("{above}{rule}\n{footer}\n\n")),
+            want,
+            "{end}"
+        );
+        let runs = format!("{above}{rule}\n  working · {}\n", footer.trim());
+        assert_eq!(state(&runs), ActivityState::Working, "{end}");
+        for unknown in [
+            format!("{footer}\n"),
+            format!("{rule}\n\n{footer}\n"),
+            format!("{RULE}\n{footer}\n"),
+            format!("{NAMED_RULE}\n{footer}\n"),
+            format!("{rule}\n{footer}\n{rule}\n"),
+            format!("{rule}\n{footer}\n  more\n"),
         ] {
-            let screen = format!("{prompt}\n\n{end}\n\n{RULE}\n{footer}");
-            assert_eq!(state(&screen), want, "{screen}");
-            // Without its rule the footer is not known for certain.
-            let bare = format!("{prompt}\n\n{end}\n\n{footer}");
-            assert_eq!(state(&bare), ActivityState::Unknown, "{bare}");
+            let screen = format!("{above}{unknown}");
+            assert_eq!(state(&screen), ActivityState::Unknown, "{screen}");
         }
     }
     // The words in a reply over an open box, and in a shell.
@@ -1395,7 +1418,7 @@ fn the_output_of_a_slash_command_is_no_turn() {
 /// shows, hide no prompt.
 #[test]
 fn the_words_of_the_transcript_view_hide_no_dialog() {
-    let words = "  Showing detailed transcript";
+    let words = "  Showing detailed transcript · ctrl+o to toggle";
     for dialog in [
         PERMISSION,
         CHOICE,
@@ -1419,7 +1442,10 @@ fn the_words_of_the_transcript_view_hide_no_dialog() {
             .position(|r| r.trim_start().starts_with('❯'));
         // Right above the rule, as the first row under it, and right above the
         // options.
-        for at in [top, top + 1, top + options.unwrap_or(1)] {
+        for (at, words) in [top, top + 1, top + options.unwrap_or(1)]
+            .into_iter()
+            .flat_map(|at| [(at, words), (at, "  working · Showing detailed transcript")])
+        {
             let mut rows = rows.clone();
             rows.insert(at, words);
             let screen = rows.join("\n") + "\n";
