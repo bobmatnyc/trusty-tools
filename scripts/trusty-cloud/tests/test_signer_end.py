@@ -54,6 +54,8 @@ class OwnSigner(RealSigner):
             self.assertEqual(end["log_stop"]["time"], last["time"])
             self.assertLessEqual(parse_iso(sent["at"]), parse_iso(last["time"]))
             self.assertLessEqual(parse_iso(last["time"]), parse_iso(end["at"]))
+            if state.get("stop"):                       # `stop.at` is after the save and the first removal
+                self.assertLessEqual(parse_iso(state["stop"]["at"]), parse_iso(sent["at"]), "the signer's end is the last step")
         code, out, err = self.verb("status", self.rd.path.name)
         self.assertEqual((code, "signer=ended\n" in out, "fully_decommissioned" in out), (0, True, False), out + err)
         self.assertIn(f"signer_end=ended by {by}", out)
@@ -178,6 +180,9 @@ class CrashInTheTestStepTest(OwnSigner, RealAgentCase):
                 self.assertIn("run.work_status=done", self.verb("status", self.state["run_id"])[1])
                 if verb == "finalize":                  # it tests the saved patch: the container is gone
                     self.assertEqual((state["test_run"]["exit_code"], bool(state["finalized_at"])), (0, True))
+                    tests = [s for s in (self.evo / "steps").read_text().splitlines() if "-test" in s]
+                    self.assertRegex(tests[-2], rf"^\d+ docker .*rm -f {state['container']}-test$", "only this run's own")
+                    self.assertIn(" run ", tests[-1])
                     code, out, err = self.verb("cleanup", self.state["run_id"])
                     self.assertEqual((code, "cleanup:clean" in out), (0, True), out + err)
                     self.assert_nothing_left()

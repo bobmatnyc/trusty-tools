@@ -8,7 +8,10 @@ Test: this file.
 """
 # #14626: guards of the signer's end.
 
+import contextlib
+import fcntl
 import http.client
+import io
 import json
 import os
 import shutil
@@ -21,13 +24,21 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from tc_run import cli, metrics, nodes, signer_end, signers
+from tc_run import cli, metrics, nodes, records, signer_end, signers
+from tc_run.rundir import now_iso
 from tests.test_signer_state import ERGO, RealSigner, body
 from tests.test_stop_paths import WAIT_S, NodeCase, setUpModule, wait_until  # noqa: F401 - the pinned known_hosts
 import tc_signer  # noqa: E402 - its folder is on the path since `test_signer_state`
 
 OTHER = "2026-01-01T00:00:00Z"
 TIMEOUT = subprocess.TimeoutExpired("ps", 10)
+
+
+def short_looks(case, seconds=0.2):
+    """A `ps` that never answers is looked at again for this long only."""
+    patch = mock.patch.object(signer_end, "LOOK_S", seconds, create=True)
+    patch.start()
+    case.addCleanup(patch.stop)
 
 
 class SignerCase(RealSigner, unittest.TestCase):
@@ -48,6 +59,7 @@ class SignerCase(RealSigner, unittest.TestCase):
         patch = mock.patch.object(os, "kill", kill)
         patch.start()
         self.addCleanup(patch.stop)
+        short_looks(self)
 
     def end(self):
         self.saves = []
@@ -121,6 +133,24 @@ class NoSignalTest(SignerCase):
         self.sent.clear()
         self.assertEqual((self.end()["result"], self.sent), ("ended", []), "its pid is gone: that is proof")
 
+    def test_an_older_run_directory_never_names_a_later_runs_signer(self):
+        """Two runs with one log. The later one's signer writes its start line after this run's start, or its stop."""
+        del self.state["signer_process"]
+        for case in ("the stop is on record", "the run crashed, and the verb writes the stop"):
+            with self.subTest(case=case):
+                self.state.pop("signer_end", None)
+                self.state["times"] = {"started": now_iso()}
+                time.sleep(0.05)
+                stop = {"at": now_iso()}
+                time.sleep(0.05)
+                later = self.start_signer(self.log)
+                self.state["stop"] = stop if case.startswith("the stop") else {"at": now_iso()}
+                self.assert_left_alone("sent no signal", later)
+                self.assertNotIn(str(later.pid), self.state["signer_end"]["why"])
+                if case.startswith("the stop"):
+                    self.assertIn(f"kill {self.proc.pid}", self.state["signer_end"]["why"])
+                self.log.write_text(self.log.read_text().splitlines(True)[0])
+
     def test_no_answer_from_ps_is_no_proof_and_no_reason_for_a_signal(self):
         for how in ({"side_effect": TIMEOUT}, {"side_effect": OSError("no ps")},
                     {"return_value": subprocess.CompletedProcess([], 1, "", "")},
@@ -154,6 +184,36 @@ class NoSignalTest(SignerCase):
 
 
 class EndTest(SignerCase):
+    def test_a_look_that_fails_for_a_moment_does_not_leave_the_signer_alive(self):
+        """`ps` fails at the first look, or at the look before SIGKILL."""
+        real = nodes.ps
+        for case in ("the first look", "the look before SIGKILL"):
+            fails = []
+
+            def ps(*args, case=case, fails=fails):
+                if case == "the first look":
+                    broken = len(fails) < 2
+                else:                                   # from SIGTERM on, until after its wait is over
+                    broken = bool(self.sent) and (not fails or time.monotonic() < fails[0] + 0.6)
+                if broken:
+                    fails.append(time.monotonic())
+                    raise TIMEOUT
+                return real(*args)
+
+            if case != "the first look":
+                self.log.unlink()
+                self.proc = self.start_signer(self.log)
+                self.state = {"model": "live", "signer_log": str(self.log)}
+                self.state["signer_process"] = signers.identify(self.state)
+                os.kill(self.proc.pid, signal.SIGSTOP)
+                self.sent.clear()
+            with self.subTest(case=case), mock.patch.object(nodes, "ps", ps), \
+                    mock.patch.object(signer_end, "TERM_WAIT_S", 0.3), mock.patch.object(signer_end, "LOOK_S", 3.0, create=True):
+                rec = self.end()
+                self.assertTrue(fails)
+                self.assertEqual(rec["result"], "ended", rec)
+                self.assertIsNotNone(self.proc.poll())
+
     def test_a_signal_is_on_disk_at_once_so_a_killed_sender_is_still_named(self):
         self.end()
         (first,) = self.saves
@@ -237,6 +297,10 @@ class EndTest(SignerCase):
 class VerbTest(NodeCase):
     ENDING = ("stop", "teardown", "cleanup", "finalize")
 
+    def setUp(self):
+        super().setUp()
+        short_looks(self)
+
     def ended_run(self):
         """A run whose agent could not end its signer."""
         self.launch()
@@ -286,6 +350,70 @@ class VerbTest(NodeCase):
         with self.assertRaisesRegex(cli.UsageError, rf"\(pid {self.signer_made.pid}\) belongs to run {state['run_id']}"):
             cli.register(args)
         self.assertEqual([p.name for p in self.runs.iterdir()], [state["run_id"]])
+
+    def test_start_refuses_a_signer_whose_start_time_it_cannot_record(self):
+        """tc-run could never end it. One `ps` fails; the list of all processes works."""
+        self.runs.mkdir()
+        args, real, calls = self.start_args(), nodes.ps, []
+
+        def ps(*words):
+            calls.append(words)
+            if len(calls) == 1:
+                raise TIMEOUT
+            return real(*words)
+
+        with mock.patch.object(nodes, "ps", ps), mock.patch.object(cli, "subprocess") as started:
+            started.Popen.side_effect = AssertionError("an agent was started")
+            code, out, err = self.verb(*args)
+        self.assertEqual((code, out), (1, ""), err)
+        self.assertRegex(err, "could never end .*timed out")
+        self.assertEqual(list(self.runs.iterdir()), [], "no run directory is left")
+        self.assertFalse((self.evo / "steps").exists(), "the node was asked nothing")
+        self.assertIsNone(self.signer_made.poll(), "it is the operator's: nothing ended it")
+
+    def test_one_bad_run_does_not_keep_the_signers_of_the_others_alive(self):
+        for case in ("run.json is cut", "run.json is a list", "run.json cannot be written"):
+            with self.subTest(case=case):
+                state = self.ended_run()
+                bad = self.runs / "r00000000-000000-0000"       # its turn comes first
+                bad.mkdir()
+                doc = {**state, "run_id": bad.name, "model": "mock", "cleanup": {"result": "unproven"}}
+                (bad / "run.json").write_text({"run.json is cut": "{cut", "run.json is a list": "[]"}.get(case, json.dumps(doc)))
+                if case.endswith("written"):
+                    bad.chmod(0o500)
+                    self.addCleanup(lambda bad=bad: bad.exists() and bad.chmod(0o700))
+                code, out, err = self.verb("cleanup", "--all")
+                bad.chmod(0o700)
+                self.assertIsNotNone(self.signer_made.poll(), f"the signer of the other run lives on\n{out}{err}")
+                self.assertEqual((self.rd.load()["signer_end"]["by"], code), ("tc-run cleanup", 1), out + err)
+                self.assertRegex(err, rf"tc-run: {bad.name}: \S")
+
+    def test_a_signer_that_could_not_be_looked_at_is_named_and_fails_the_verb(self):
+        state, gone = self.ended_run(), subprocess.Popen(["true"])
+        gone.wait()
+        self.rd.save({**state, "agent_pid": gone.pid})  # the agent was a thread of this process, which lives
+        run_id = state["run_id"]
+        with self.subTest(why="ps"), mock.patch.object(records, "hold_if_agent_gone", side_effect=TIMEOUT):
+            self.assertIs(records.end_signers([self.rd], "cleanup"), False)
+        other = os.open(self.rd.path, os.O_RDONLY)      # another verb, which holds the run's lock
+        fcntl.flock(other, fcntl.LOCK_EX)
+        try:
+            with mock.patch.object(records, "LOCK_WAIT_S", 0.2, create=True):
+                for verb in ("finalize", "cleanup --all"):
+                    with self.subTest(verb=verb):
+                        err = io.StringIO()
+                        with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+                            code = records.report(self.rd, verb) if verb == "finalize" else \
+                                int(not records.end_signers([self.rd], "cleanup"))
+                        self.assertEqual((code, self.signer_made.poll()), (1, None))
+                        self.assertRegex(err.getvalue(), rf"{run_id}: its signer was not looked at: .*lock")
+            timer = threading.Timer(6, fcntl.flock, (other, fcntl.LOCK_UN))     # another verb's end of a signer can take 15 s
+            timer.start()
+            self.assertIs(records.end_signers([self.rd], "cleanup"), True)
+            timer.join()
+        finally:
+            os.close(other)
+        self.assertIsNotNone(self.signer_made.poll())
 
 
 del NodeCase, RealSigner

@@ -9,7 +9,7 @@ container first shows up after the next listing. With `stuck`, `rm -f` removes n
 exits 1. `patch` holds the coder's change; with `cut`, half of the answer that carries it is lost, though the command
 exits 0. With `flood`, that answer goes on for 400 MB, and `flooded` says how many bytes of it were taken. `volume` is a volume with the run's label. A command
 that holds the text in `fail` does nothing and exits 255. Each line of `slow`
-("<seconds> <text>") delays the commands that hold its text; the first line that fits counts. `gone` gets a line (time, name)
+("<seconds> <text>") delays the commands that hold its text; the first line that fits counts. A name in use is refused with exit 125, as by docker. `gone` gets a line (time, name)
 per container at the moment `rm -f` has killed it: the node's own word for when it ended.
 Test: used by `tests.test_stop_paths`.
 """
@@ -70,6 +70,9 @@ def run_container(words):
     ended = []
     signal.signal(signal.SIGTERM, lambda *_: ended.append(1))
     with node() as state:
+        if name in {**state["containers"], **state["late"]}:        # #14626
+            print(f'docker: Error response from daemon: Conflict. The container name "/{name}" is already in use', file=sys.stderr)
+            return 125
         # The test step's output comes through this process, so that killing this ssh ends its output, as a real ssh.
         child = subprocess.Popen(argv, start_new_session=True, stdout=subprocess.PIPE if test else None,
                                  stderr=subprocess.DEVNULL if test else None)
@@ -82,7 +85,8 @@ def run_container(words):
         print(child.stdout.read().decode(), end="", flush=True)
     code = child.wait()
     with node() as state:
-        state["containers"].pop(name, None)
+        if state["containers"].get(name) == child.pid:      # not a later one with the same name
+            del state["containers"][name]
     return code
 
 
