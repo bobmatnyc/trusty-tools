@@ -1,4 +1,4 @@
-//! `tm session delete <id> --project-dir [--dry-run] [--yes]` (#10992).
+//! `tm session delete <id> --project-dir [--dry-run]` (#10992).
 //!
 //! Why: owner ruling D8b — "delete = dry run + typed confirm + Touch ID". The
 //! presence prompt can only reach the user from their own terminal, the way
@@ -11,22 +11,23 @@
 //! hands them to `project_dir_delete::run_dir_delete` on a blocking thread,
 //! with [`DaemonSessions`] to read the list again after the prompt (#11238).
 //! Every run shows the plan first; a real run then reads the typed directory
-//! name (unless `--yes`) and asks `LocalAuthenticator` for presence. After the
-//! directory is gone the record is marked deleted through the existing
-//! `tm session delete` path.
+//! name (`--yes` does not skip it) and asks `LocalAuthenticator` for presence.
+//! After the directory is gone the record is marked deleted through the
+//! existing `tm session delete` path.
 //! Test: the guards in `session_manager/project_dir_delete_tests.rs`; the
-//! flags by `cli_parses_session_delete_project_dir`; the view by
+//! flags by `cli_parses_session_delete_project_dir`; the always-typed name by
+//! `yes_without_the_typed_name_keeps_the_directory_10992`; the view by
 //! `render_names_the_directory_and_root` below.
 
-use std::io::{BufRead as _, Write as _};
+use std::io::{BufRead, Write as _};
 
 use anyhow::Context as _;
 use trusty_mpm::client::DaemonClient;
 use trusty_mpm::core::architect_store::protected_architect_dirs;
-use trusty_mpm::core::presence_local::LocalAuthenticator;
+use trusty_mpm::core::presence_local::{Authenticator, LocalAuthenticator};
 use trusty_mpm::core::trusty_tools_config::{TrustyToolsConfig, try_workspace_root};
 use trusty_mpm::session_manager::project_dir_delete::{
-    Confirmation, DirDeleteInput, DirDeleteOptions, DirDeletePlan, DirSession, OsProbes,
+    Confirmation, DirDeleteInput, DirDeleteOptions, DirDeletePlan, DirProbes, DirSession, OsProbes,
     SessionSource, run_dir_delete,
 };
 
@@ -95,7 +96,14 @@ pub(crate) async fn run(
             architect_dirs: &architect_dirs,
             recheck: &recheck,
         };
-        delete_blocking(input, dry_run, yes)
+        delete_blocking(
+            input,
+            dry_run,
+            yes,
+            &mut std::io::stdin().lock(),
+            &LocalAuthenticator,
+            &OsProbes,
+        )
     })
     .await
     .context("delete task")??;
@@ -129,17 +137,25 @@ fn delete_root(
 }
 
 /// The blocking body: guards, prompt, presence, removal.
+///
+/// What: `yes` only prints that the name is still asked; `stdin`, `auth` and
+/// `probes` are injectable for tests.
+/// Test: `yes_without_the_typed_name_keeps_the_directory_10992`.
 fn delete_blocking(
     input: DirDeleteInput<'_>,
     dry_run: bool,
     yes: bool,
+    stdin: &mut dyn BufRead,
+    auth: &dyn Authenticator,
+    probes: &dyn DirProbes,
 ) -> anyhow::Result<trusty_mpm::session_manager::project_dir_delete::DirDeleteReport> {
     let mut confirm = |plan: &DirDeletePlan| {
         for line in render(plan, false) {
             println!("{line}");
         }
+        // #10992: owner ruling Db4, always type the name; `--yes` skips nothing.
         if yes {
-            return Confirmation::Yes;
+            println!("--yes does not skip the directory name");
         }
         print!(
             "Type the directory name '{}' to delete it: ",
@@ -148,15 +164,15 @@ fn delete_blocking(
         let _ = std::io::stdout().flush();
         let mut typed = String::new();
         // #10992: an unreadable stdin types nothing, which never matches.
-        let _ = std::io::stdin().lock().read_line(&mut typed);
+        let _ = stdin.read_line(&mut typed);
         Confirmation::Typed(typed)
     };
     Ok(run_dir_delete(
         input,
         DirDeleteOptions { dry_run },
         &mut confirm,
-        &LocalAuthenticator,
-        &OsProbes,
+        auth,
+        probes,
     )?)
 }
 
@@ -179,7 +195,11 @@ mod tests {
     use super::*;
     use crate::cli::{Cli, Command, SessionAction};
     use clap::Parser as _;
+    use std::path::Path;
     use trusty_common::install_paths::TOOLS_DIR_NAME;
+    use trusty_mpm::core::presence_local::PresenceOutcome;
+    use trusty_mpm::session_manager::SessionKind;
+    use trusty_mpm::session_manager::project_dir_delete::DirDeleteError;
 
     #[test]
     fn cli_parses_session_delete_project_dir() {
@@ -257,6 +277,121 @@ mod tests {
             super::delete_root(Ok("/w".into())).expect("a resolved root passes"),
             std::path::PathBuf::from("/w")
         );
+    }
+
+    /// Presence that always grants, so only the typed name can refuse.
+    struct Granted;
+    impl Authenticator for Granted {
+        fn authenticate(&self, _reason: &str) -> PresenceOutcome {
+            PresenceOutcome::Granted
+        }
+    }
+
+    /// Probes that find no unsaved work and no process.
+    struct Clean;
+    impl DirProbes for Clean {
+        fn dirt(&self, _dir: &Path, _task: Option<&str>) -> Option<String> {
+            None
+        }
+        fn live_process(&self, _dir: &Path) -> Option<String> {
+            None
+        }
+    }
+
+    /// The post-prompt re-read, answering an unchanged list.
+    struct Unchanged(Vec<DirSession>);
+    impl SessionSource for Unchanged {
+        fn sessions(&self) -> Result<Vec<DirSession>, String> {
+            Ok(self.0.clone())
+        }
+    }
+
+    fn git(dir: &Path, args: &[&str]) {
+        let out = std::process::Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(["-c", "user.name=CI", "-c", "user.email=test@example.com"])
+            .args(["-c", "commit.gpgsign=false", "-c", "maintenance.auto=false"])
+            .args(args)
+            .output()
+            .expect("run git");
+        assert!(
+            out.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    /// #10992 (owner ruling Db4): `--yes` parses but never stands in for the
+    /// typed name. The last step types the name, so the refusals before it are
+    /// the name check's and not another guard's.
+    #[test]
+    fn yes_without_the_typed_name_keeps_the_directory_10992() {
+        let cli = Cli::try_parse_from([
+            "trusty-mpm",
+            "session",
+            "delete",
+            "s1",
+            "--project-dir",
+            "--yes",
+        ])
+        .expect("`--yes` still parses");
+        let Some(Command::Session {
+            action: SessionAction::Delete { dry_run, yes, .. },
+        }) = cli.command
+        else {
+            panic!("expected session delete");
+        };
+        assert!(yes && !dry_run);
+
+        let tmp = tempfile::tempdir().expect("scratch root");
+        let root = tmp.path().join("repos");
+        let repo = root.join("owner").join("widget");
+        std::fs::create_dir_all(&repo).expect("mkdir repo");
+        git(&repo, &["init", "--initial-branch=main"]);
+        std::fs::write(repo.join("README.md"), "base\n").expect("write README");
+        git(&repo, &["add", "README.md"]);
+        git(&repo, &["commit", "-m", "base"]);
+        // A remote-tracking ref at HEAD: nothing counts as unpushed.
+        git(&repo, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+
+        let sessions = vec![DirSession {
+            id: "s1".into(),
+            name: "tm-s1".into(),
+            kind: Some(SessionKind::Ordinary),
+            states: vec!["stopped".into()],
+            workspace: Some(repo.clone()),
+            ..DirSession::default()
+        }];
+        let recheck = Unchanged(sessions.clone());
+        let delete = |mut stdin: &[u8]| {
+            let input = DirDeleteInput {
+                session_id: "s1",
+                sessions: &sessions,
+                root: &root,
+                architect_dirs: &[],
+                recheck: &recheck,
+            };
+            delete_blocking(input, dry_run, yes, &mut stdin, &Granted, &Clean)
+        };
+        // Closed stdin, an empty line, a wrong name.
+        for typed in ["", "\n", "gadget\n"] {
+            let result = delete(typed.as_bytes());
+            assert!(
+                repo.join("README.md").exists(),
+                "--yes with {typed:?} typed deleted the directory"
+            );
+            let err = result.expect_err("--yes with no matching name must refuse");
+            assert!(
+                matches!(
+                    err.downcast_ref::<DirDeleteError>(),
+                    Some(DirDeleteError::NotConfirmed { .. })
+                ),
+                "{typed:?}: {err:#}"
+            );
+        }
+        let report = delete(b"widget\n").expect("the typed name deletes");
+        assert!(report.removed && !repo.exists());
     }
 
     #[test]
