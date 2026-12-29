@@ -15,33 +15,43 @@ protocol ConversationService: Sendable {
     var isRunning: Bool { get async }
     /// With a phrase the run first waits for it.
     func start(waitingFor phrase: WakePhrase?) async throws -> AsyncStream<ConversationEvent>
+    /// Sentence by sentence.
     func speak(_ text: String) async throws
+    /// As one part, so as one request to the voice.
+    func speakWhole(_ text: String) async throws
     func stopReply() async
     func stop() async -> ConversationOutcome?
 }
 
-extension VoiceConversation: ConversationService {}
+extension VoiceConversation: ConversationService {
+    func speakWhole(_ text: String) async throws {
+        let (parts, writer) = AsyncStream.makeStream(of: String.self)
+        writer.yield(text)
+        writer.finish()
+        try await speak(parts)
+    }
+}
 
-/// Why: the answer comes from the app itself or from an assistant (`AssistantReplies`), and the screens need not know.
+/// Why: only an assistant answers (`AssistantReplies`), and the screens and tests need not know how.
 /// What: answers one turn that the user has sent. Its task is cancelled when the app gives up on the answer; a
-/// later answer is ignored. `notice` tells the user where the answer comes from.
+/// later answer is ignored. `notice` tells the user where the answer comes from, or why none can come.
 /// `prepare` runs at each start before the microphone opens; an error there means that it stays closed.
-/// Test: `LocalReplySourceTests`, `AssistantConversationTests`
+/// `needsPairing` is observable: while it is true nobody can answer, so nothing may listen.
+/// Test: `PairingGuideTests`, `AssistantConversationTests`
 protocol ReplySource: Sendable {
     var notice: String { get }
+    var needsPairing: Bool { get }
     func prepare() async throws
     func reply(to text: String) async throws -> Reply
 }
 
 extension ReplySource {
+    var needsPairing: Bool { false }
     func prepare() async throws {}
 }
 
-/// An answer, and whether only the app itself made it.
-struct Reply: Equatable, Sendable {
-    let text: String
-    var isLocalTest = false
-}
+/// The answer of an assistant.
+struct Reply: Equatable, Sendable { let text: String }
 
 /// Why: a card must not claim that a turn was sent when it was not, and a lost link must not use up every turn.
 /// What: what an error of a reply source tells about its turn. Any other error counts as sent.
@@ -52,12 +62,6 @@ protocol ReplyFailure: Error {
     var endsListening: Bool { get }
     /// Why this one turn is refused. It is on the card, and listening goes on.
     var refusal: String? { get }
-}
-
-/// Repeats the turn. It uses no network, account or key.
-struct LocalReplySource: ReplySource {
-    let notice = "Local test reply: the app repeats your words. No assistant is connected and nothing is sent anywhere."
-    func reply(to text: String) async throws -> Reply { Reply(text: "You said: \(text)", isLocalTest: true) }
 }
 
 /// Why: every error, interruption and route change must stay visible until the user has seen it.

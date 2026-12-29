@@ -50,7 +50,7 @@ import Testing
         rig.transcriber.hangs = true
         await rig.record()
         rig.keys.press(13, .option)
-        while !rig.transcriber.isFinishing { await Task.yield() }
+        await rig.wait { rig.transcriber.isFinishing }
         rig.app.cancel()
         await rig.app.settle()
         #expect(rig.app.phase == .idle)
@@ -270,7 +270,7 @@ import Testing
 
     @Test func everyReasonSaysWhereTheTextIs() {
         let reasons: [Reason] = [.accessibilityMissing, .noField, .focusMoved, .secureField, .clipboardUnreadable,
-                                 .pasteFailed, .unconfirmed, .stoppedEarly, .tooLong]
+                                 .pasteFailed, .unconfirmed, .stoppedEarly, .tooLong, .uncertain, .noPause]
         for reason in reasons { #expect(reason.line.contains("copy")) }
     }
 }

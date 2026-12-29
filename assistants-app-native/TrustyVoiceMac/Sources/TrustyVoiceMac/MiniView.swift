@@ -4,7 +4,7 @@ import VoiceMacCore
 /// Why: the user wants the dictation as a small round instrument that is in nobody's way.
 /// What: the state, the time and the wave in the upper half, one large button and five small ones in the lower half.
 /// Dragging the face moves the window.
-/// Test: physical, checks M1 to M4 of the checks page; `FaceLayoutTests`, `ViewModeTests`.
+/// Test: by hand on a Mac; `FaceLayoutTests`, `ViewModeTests`.
 struct MiniView: View {
     static let foldSeconds = 0.28
     let app: DictationController
@@ -120,7 +120,7 @@ private struct FaceShape: Shape {
 /// Why: the whole face is one piece of Liquid Glass, and the desktop shows through it.
 /// What: the glass of macOS, a weak dark film, and a thin bright edge. Words, symbols and the wave bring their own shadow.
 /// With Increase Contrast the film is strong and the edge white; with Reduce Transparency the face is solid.
-/// Test: physical, checks M1 and M6 of the checks page; its numbers in `FaceGlassTests`.
+/// Test: by hand on a Mac; its numbers in `FaceGlassTests`.
 private struct FaceGround: View {
     let isRecording: Bool
     let isOpen: Bool

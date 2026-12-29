@@ -4,7 +4,7 @@ import os
 import VoiceMacCore
 
 /// Why: the user grants both permissions themselves, in System Settings.
-/// Test: physical, checks 7 and 8 of the checks page.
+/// Test: by hand on a Mac.
 @MainActor final class SystemPermissions: Permissions {
     enum Page: String { case microphone = "Privacy_Microphone", accessibility = "Privacy_Accessibility" }
 

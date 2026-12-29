@@ -1,3 +1,4 @@
+#if os(iOS)
 import AVFAudio
 
 /// Why: the system announces interruptions and route changes only by notification.
@@ -38,3 +39,4 @@ final class SessionObserver {
         }
     }
 }
+#endif

@@ -3,7 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "TrustyVoiceKit",
-    platforms: [.iOS(.v18)],
+    platforms: [.iOS(.v18), .macOS(.v15)],
     products: [.library(name: "TrustyVoiceKit", targets: ["TrustyVoiceKit"])],
     targets: [
         .target(name: "TrustyVoiceKit"),

@@ -278,7 +278,7 @@ struct BargeInTests {
 
     // MARK: The user speaks when a reply starts
 
-    @Test func aReplyWaitsForTheTurnThatIsUnderWay() throws {
+    @Test func aCompleteTurnReplacesTheReplyThatWaitedForIt() throws {
         rig.listen()
         try rig.speak("One.")
         rig.hear(2)
@@ -294,15 +294,40 @@ struct BargeInTests {
         rig.tick(at: 2.35)
         rig.request.send(.ended)
         rig.tick(at: 2.4)
-        #expect(rig.events == [
-            .text("and also milk"),
-            .turn(VoiceTurn(text: "and also milk", mayBeEcho: false, repeatsReply: false, isComplete: true)),
-            .speaking
-        ])
-        #expect(rig.commands == [.play(reply: rig.reply, Array(repeating: 0.5, count: 10))])
+        #expect(rig.replyEnds == [.replaced])
+        #expect(!rig.events.contains(.speaking))
+        #expect(rig.events.last == .turn(VoiceTurn(text: "and also milk")), "the caller knows the end before it gets the turn")
+        #expect(rig.commands == [.cancelFetch, .stopPlayer])
+        try rig.startReply("Two.")
+        #expect(rig.events.last == .speaking, "the next reply is free")
     }
 
-    @Test func aWaitingReplyAlsoWaitsForTheNextTurn() throws {
+    /// The app does not answer these words, so nothing else would be spoken.
+    @Test(arguments: [false, true]) func aTurnThatTheAppNamesLeavesTheReply(audioIsLate: Bool) throws {
+        let rig = ConversationRig(keepsReply: { $0 == "yes" })
+        rig.listen()
+        try rig.speak("One.")
+        rig.hear(2)
+        rig.request.say("yes")
+        if !audioIsLate { rig.audio() }
+        rig.move(to: 1)
+        rig.hear(3)
+        rig.tick(at: 2.35)
+        rig.request.send(.ended)
+        #expect(rig.turns == [VoiceTurn(text: "yes")])
+        #expect(!rig.events.contains(.speaking), "the turn comes first")
+        rig.tick(at: 2.4)
+        if audioIsLate { rig.audio() }
+        #expect(rig.replyEnds.isEmpty)
+        #expect(rig.events.last == .speaking)
+        rig.partEnds()
+        rig.played()
+        #expect(rig.replyEnds == [.finished])
+        #expect(rig.turns.count == 1)
+    }
+
+    /// A turn that is not complete goes nowhere without a tap, so the reply still counts.
+    @Test func aReplyOutlivesATurnThatIsNotComplete() throws {
         rig.listen()
         try rig.speak("One.")
         rig.request.say("milk")
@@ -313,15 +338,13 @@ struct BargeInTests {
         rig.tick(at: 2.35)
         rig.move(to: 2.6)
         rig.hear(4) // The user goes on during the wait for the last words.
+        rig.request.send(.failed(Refusal()))
         rig.tick(at: 2.7)
-        #expect(rig.turns.map(\.text) == ["milk"])
+        #expect(rig.turns == [VoiceTurn(text: "milk", isComplete: false)])
         #expect(!rig.events.contains(.speaking))
         #expect(rig.request.heard == [4])
-        rig.request.say("and eggs")
-        rig.tick(at: 4.05)
-        rig.request.send(.ended)
-        rig.tick(at: 4.1)
-        #expect(rig.turns.map(\.text) == ["milk", "and eggs"])
+        #expect(rig.replyEnds.isEmpty)
+        rig.tick(at: 4.6)
         #expect(rig.events.last == .speaking)
     }
 

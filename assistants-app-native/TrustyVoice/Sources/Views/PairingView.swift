@@ -75,6 +75,8 @@ extension AssistantLink {
 /// What: scan or paste the code, wait for approval, unlock, lock and remove the pairing.
 struct PairingView: View {
     let link: AssistantLink
+    @Bindable var marin: MarinSetting
+    static let privacyText = "The text of your turns goes to your Mac. The sound of your voice stays on this device. With the Marin voice, your Mac also sends the text of the answers to OpenAI."
     @State private var code = ""
     @State private var isScanning = false
     @State private var cameraDenied = false
@@ -92,7 +94,7 @@ struct PairingView: View {
                 }
                 if let issue = link.issue { Label(issue.localizedDescription, systemImage: "exclamationmark.triangle") }
             } footer: {
-                Text("Only the text of the turns in a conversation goes to your Mac. Sound stays on this device.")
+                Text(Self.privacyText)
             }
             switch link.phase {
             case .unpaired:
@@ -106,6 +108,9 @@ struct PairingView: View {
             case .working: Section { Button("Cancel", role: .cancel, action: link.lock) }
             case .revoked: removal
             }
+            Section {
+                Toggle("Marin voice", isOn: $marin.isOn)
+            } header: { Text("Voice of the answers") } footer: { Text(MarinSetting.text + " A change counts from the next answer on.") }
         }
         .navigationTitle("Your Mac")
         .navigationBarTitleDisplayMode(.inline)

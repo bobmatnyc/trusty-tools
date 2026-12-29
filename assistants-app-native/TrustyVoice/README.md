@@ -4,12 +4,12 @@ A small iOS app on top of [TrustyVoiceKit](../TrustyVoiceKit/README.md). It is a
 
 - **Dictation:** speech becomes text that you can edit, copy and share.
 - **Conversation:** after Start you only speak. Each finished turn is sent once, by itself. The reply comes from your
-  default assistant if you paired the app with your Mac. Otherwise the app repeats your words and says that this is
-  a local test.
+  default assistant on your Mac. Without a paired Mac this mode does not listen; it says how to pair.
 - **Meetings:** records a meeting to files on the phone, to play or delete there. On iOS 26 and
   later it can make a transcript with speaker labels.
 
-Speech is recognised on the device only. The app uses the network only to reach a Mac that you paired. The only
+Speech is recognised on the device only. The app uses the network only to reach a Mac that you paired. If you turn on
+the Marin voice, that Mac sends the text of the answers to OpenAI, which makes the voice. The only
 download is one that you tap: iOS then gets Apple's speech files for transcripts. Dictation and conversation save
 no sound and stop when the app leaves the screen. A meeting goes on then, and with a locked screen.
 It needs iOS 18; transcripts need iOS 26. It depends on TrustyVoiceKit and, for speaker labels, on FluidAudio. It also
@@ -60,15 +60,49 @@ rsvg-convert -w 1024 -h 1024 ../Artwork/trusty-voice.svg \
 - These turns are not sent by themselves. They stay as cards with Send and Discard: an incomplete turn, a possible echo,
   a turn that repeats the reply, and a turn that came or still waited when the conversation ended.
 - A card is sent only by a tap, also after a new start.
-- Turns are answered in order, one at a time. The next one is sent when the reply before it is over.
+- Turns are sent in order, one at a time. The next one is sent when the answer before it is here or has failed. An answer
+  that is being spoken is heard first, unless you interrupt it.
+- New words replace an answer that has not begun to play. It stays as text with the line "Not spoken, because you went on.
+  An action already started for it is not undone." Only the answer to your newest turn is spoken. Nothing is cancelled on
+  the Mac. A noise or a card does not replace an answer.
+- A turn that is "yes", or "yes" and one more word, does not replace an answer that has not begun to play: the answer
+  is spoken, and the turn becomes a card with "Not sent: said before the question".
+- A tap on Send stops an answer that the voice already has. An answer that is still awaited is spoken first.
 - Stop gives up on a missing answer at once, and the app does it after 5 minutes (`ConversationModel.answerLimit`). The
   task of the `ReplySource` is cancelled, and an answer that comes later is ignored.
 - When no answer comes, the turn becomes a card. The card says "Sent, but no answer came" if the turn was sent or may
   have been, otherwise "Not sent". It is not sent again by itself.
 - A paired Mac that is locked is unlocked at Start, before the microphone opens. If that fails, it stays closed.
-- When the link to the Mac is locked or lost, listening ends with one message. The turns that wait stay as cards.
-- Each reply is labelled "Your assistant" or "Local test reply".
+- When a turn finds the link to the Mac locked or lost, listening ends with one message. The turns that wait stay as cards.
+- Without a paired Mac the screen says how to pair, and "Pair with your Mac" takes the place of Start and Start waiting.
+  The microphone stays closed, and the app never answers with your own words.
+- When the pairing is removed during a conversation or a wait, listening ends with one message. The words stay.
+- Answers are spoken by Marin, an AI voice from OpenAI, if you said yes to it. See [The Marin voice](#the-marin-voice).
+- Without Marin the best Apple voice that is installed for your region speaks: Premium, then Enhanced, then the default.
+  Without one, another region of the language is used (not for Chinese). Without any, answers stay text.
+  The screen names it. The app downloads no voice; iOS Settings > Accessibility > Read & Speak > Voices does (Spoken
+  Content before iOS 26). A voice that was removed gives way to the next best one.
 - Listening goes on until Stop, an error, another tab, or the app leaves the screen.
+
+## The Marin voice
+
+- **Your word first:** before the first start the app asks once. Without a yes it sends no request for a voice. The switch
+  "Marin voice" on the page "Your Mac" changes it at any time; the change counts from the next answer on.
+- **What goes where:** the app sends the text of the answer to your Mac, and your Mac sends it to OpenAI. The key for OpenAI
+  stays on the Mac. The sound of your own voice stays on this device.
+- **One request for each answer** (`POST /api/speech`), signed as the turns are. When a turn is sent, the app also asks the Mac to
+  get a connection ready (`/api/speech/prepare`, without any text); the Mac drops it after 30 s.
+- The screen says that the answer is being prepared until the first sound. New words replace it as before.
+- An Apple voice speaks the whole answer, and a message says why, when there is an error or no sound within 6 s. The Mac makes
+  two spoken answers at a time for all devices; when it is busy, the app tries once more within the 6 s.
+- After the first sound the voice does not change. If the sound breaks off or has a gap, a line under the answer says "Part was
+  not spoken. Read it above."
+- Stop, an interruption or a replaced answer closes the request. The next one starts only after that.
+- If the session with the Mac has ended, the app locks, and an Apple voice speaks the answer. Then listening ends, and the
+  message asks you to tap Unlock. Words that you say before that become a card.
+- An answer over 9000 bytes of text, about ten minutes of speech, goes whole to the Apple voice, with a message. The reason
+  is the cost of the voice, and the memory: the sound of ten minutes takes about 58 MB.
+- When the app is locked or leaves the screen while an answer is prepared, nobody speaks it. Its text stays.
 
 ## Wake phrase
 
@@ -114,7 +148,7 @@ category, or one that leaves no input, does not set it.
 - **Stored:** one Keychain item of this app, only on this device: the address of the Mac, the key (bound to the Secure
   Enclave) and, while the pairing is not finished, the token of the code. Remove the pairing to delete it, and
   revoke the device in Paired Devices on the Mac.
-- **Sent:** the text of a turn, when it ends or after a tap on Send, never sound. The app makes one new chat with the assistant that
+- **Sent:** the text of a turn, when it ends or after a tap on Send, and with Marin the text of each answer; never sound. The app makes one new chat with the assistant that
   the Mac names as `default`, and uses it until the app ends or the pairing is removed.
 - **Once only:** a turn is posted at most once. If the connection fails during the post, the app says "Not confirmed".
   If it fails later, or is silent for a minute, the app says that no complete answer came back. The Mac itself gives up

@@ -3,16 +3,23 @@ import SwiftUI
 
 /// Why: the user reads who said what in a recording that they opened.
 /// What: the progress, one plain line about a problem, or the turns. Each turn has its label in words beside the
-/// colour; a click on it opens a field for a name. The colours are for text on the background of this window, in light and in dark mode.
-/// Test: physical, checks A1 to A8 of the checks page; its state in `FileTranscriptModelTests`.
+/// colour; a click on it opens a field for a name. All below the title scrolls, so a low window cuts nothing.
+/// The colours are for text on the background of this window, in light and in dark mode.
+/// Test: by hand on a Mac; its state in `FileTranscriptModelTests`.
 public struct FileTranscriptView: View {
+    /// The title, the line below it and a little more. The padding is not in it.
+    nonisolated public static let minHeight: CGFloat = 60
+
     private let model: FileTranscriptModel
-    private let choose: @MainActor () -> Void
+    private let title: String?
+    private let choose: (@MainActor () -> Void)?
     private enum Focus: Hashable { case name, label(Int) }
     @FocusState private var focus: Focus?
 
-    public init(model: FileTranscriptModel, choose: @escaping @MainActor () -> Void) {
+    /// A recorded meeting gives a `title` and no `choose`: there is no file to open here, and the view around it has the padding.
+    public init(model: FileTranscriptModel, title: String? = nil, choose: (@MainActor () -> Void)?) {
         self.model = model
+        self.title = title
         self.choose = choose
     }
 
@@ -20,20 +27,26 @@ public struct FileTranscriptView: View {
         VStack(alignment: .leading, spacing: 12) {
             header
             Divider()
-            if model.hasClearedNames {
-                line("The names were cleared, because the speakers were told apart anew. Click a label to name a speaker.").foregroundStyle(.orange)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    if model.hasClearedNames {
+                        line("The names were cleared, because the speakers were told apart anew. Click a label to name a speaker.")
+                            .foregroundStyle(.orange)
+                    }
+                    content
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            content
         }
-        .padding(16)
-        .frame(minWidth: 480, maxWidth: .infinity, minHeight: 320, maxHeight: .infinity, alignment: .topLeading)
+        .frame(minWidth: 448, maxWidth: .infinity, minHeight: Self.minHeight, maxHeight: .infinity, alignment: .topLeading)
+        .padding(choose == nil ? 0 : 16)
         .background(Color(nsColor: .textBackgroundColor))
     }
 
     private var header: some View {
         HStack {
             VStack(alignment: .leading, spacing: 2) {
-                Text(model.file?.lastPathComponent ?? "No recording").font(.headline).lineLimit(1).truncationMode(.middle)
+                Text(title ?? model.file?.lastPathComponent ?? "No recording").font(.headline).lineLimit(1).truncationMode(.middle)
                 if case .done(let transcript) = model.state, !transcript.turns.isEmpty {
                     Text("Labelled after the recording").foregroundStyle(.secondary)
                 }
@@ -43,7 +56,7 @@ public struct FileTranscriptView: View {
                 Button(model.copied == .all ? "Copied" : "Copy All") { model.copyAll() }
                     .accessibilityLabel(model.copied == .all ? "Copied the whole transcript" : "Copy the whole transcript")
             }
-            Button("Open a recording…", action: choose)
+            if let choose { Button("Open a recording…", action: choose) }
         }
     }
 
@@ -52,7 +65,7 @@ public struct FileTranscriptView: View {
         case .empty:
             line("Open a sound file from this Mac. Trusty Voice records nothing here, and nothing leaves this Mac.")
         case .cancelled:
-            line("Cancelled. The temporary copy is deleted.")
+            line(choose == nil ? "Cancelled. The recording is kept." : "Cancelled. The temporary copy is deleted.")
             if model.file != nil { Button("Start Again") { model.again() } }
         case .working(let step):
             progress(step)
@@ -97,10 +110,8 @@ public struct FileTranscriptView: View {
         ForEach(transcript.repeatedLabels, id: \.self) { label in
             line("More than one speaker is called \u{201C}\(label)\u{201D}. They are still different speakers, each with an own colour.")
         }
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 14) {
-                ForEach(transcript.turns) { row($0) }
-            }
+        LazyVStack(alignment: .leading, spacing: 14) {
+            ForEach(transcript.turns) { row($0) }
         }
     }
 

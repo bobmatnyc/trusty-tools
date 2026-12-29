@@ -85,6 +85,8 @@ public struct ReplyOutcome: Sendable, Equatable {
         case finished
         /// The user spoke. The words follow as `text` and `turn`.
         case interruptedByUser
+        /// The user finished a turn before the reply played. Nothing of it was heard, and the turn follows.
+        case replaced
         /// The app called `stopReply()`, or the wake phrase was taken back before the reply played.
         case stopped
         /// Too many parts failed. The audio that had arrived was played.

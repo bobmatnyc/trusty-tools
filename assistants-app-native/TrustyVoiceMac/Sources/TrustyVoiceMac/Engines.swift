@@ -4,20 +4,23 @@ import VoiceMacCore
 
 /// Why: one place says which engine is which adapter.
 /// What: keeps one transcriber for each engine. A new engine is one more case.
-/// Test: physical, checks 18 to 24 of the checks page; `Rig` does the same with fakes.
+/// Test: by hand on a Mac; `Rig` does the same with fakes.
 @MainActor final class Engines {
     private let apple = AppleTranscriber()
     private let parakeet: ModelTranscriber
+    private let whisper: any Transcriber
 
     init(log: any EventLog) {
         let models = URL.applicationSupportDirectory.appending(path: "io.trusty.voice.mac/Models", directoryHint: .isDirectory)
         parakeet = .parakeet(in: models, log: log, read: Self.read)
+        whisper = ModelTranscriber.whisper(in: models, log: log, read: Self.read)
     }
 
     subscript(_ engine: EngineID) -> any Transcriber {
         switch engine {
         case .apple: apple
         case .parakeet: parakeet
+        case .whisper: whisper
         }
     }
 

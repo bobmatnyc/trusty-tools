@@ -6,7 +6,7 @@ import VoiceMacCore
 /// Why: the target field must keep the keyboard while the pane is on the screen.
 /// What: the words and lists beside the round face, in a floating panel that never activates the app. It takes the
 /// keyboard only while the shortcut is edited, and gives it back afterwards.
-/// Test: physical, checks 4 and M2 of the checks page; its place in `FacePlaceTests`.
+/// Test: by hand on a Mac; its place in `FacePlaceTests`.
 @MainActor final class Pane: NSObject, NSWindowDelegate {
     private final class Panel: NSPanel {
         var takesKeys = false

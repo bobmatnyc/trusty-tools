@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE dictionary SYSTEM "file://localhost/System/Library/DTDs/sdef.dtd">
+<dictionary title="Trusty Voice Terminology">
+  <suite name="Trusty Voice Suite" code="TVsc" description="Text from audio files. This build refuses every call.">
+    <access-group identifier="io.trusty.voice.mac.transcribe" access="rw"/>
+    <command name="begin transcription" code="TVscBegn" description="Starts a job for one audio file. This build refuses every call.">
+      <cocoa class="TVBeginTranscription"/>
+      <access-group identifier="io.trusty.voice.mac.transcribe" access="rw"/>
+      <direct-parameter type="file" description="The audio file."/>
+      <result type="text" description="The job id."/>
+    </command>
+  </suite>
+</dictionary>

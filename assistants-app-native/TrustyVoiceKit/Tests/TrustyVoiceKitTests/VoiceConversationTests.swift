@@ -287,6 +287,28 @@ struct VoiceConversationTests {
         blocked.signal()
     }
 
+    @Test func aMicrophoneThatClosesLateCanBeAwaited() async throws {
+        let gate = Gate()
+        audio.onStop = { await gate.wait() }
+        let conversation = make()
+        await conversation.waitUntilClosed() // Nothing has run, so it returns.
+        var events = try await conversation.start().makeAsyncIterator()
+        _ = await read(&events) { $0 == .listening }
+        async let stopped = conversation.stop()
+        while audio.stops == 0 { await Task.yield() }
+        clock.advance(by: .seconds(2))
+        let outcome = await stopped
+        #expect(outcome == ConversationOutcome(error: nil, releaseError: .listening(.microphoneDidNotStop)))
+        #expect(audio.isOpen, "the run is over, the microphone is not closed")
+        let isOpen = Task { [audio] in
+            await conversation.waitUntilClosed()
+            return audio.isOpen
+        }
+        for _ in 0..<1_000 { await Task.yield() }
+        gate.open()
+        #expect(await isOpen.value == false)
+    }
+
     private final class Holder: @unchecked Sendable { var conversation: VoiceConversation? }
 
     @Test func lettingGoOnThePlayersThreadStopsThePlayerElsewhere() async throws {
@@ -332,6 +354,19 @@ struct VoiceConversationTests {
         try engine.stop()
     }
 
+    /// Only for `EchoHandling.noInterruption`.
+    @Test func theMicrophoneIsSilentWhileAReplyPlays() {
+        var mute = ReplyMute()
+        // Before the first reply, in it, with its last sound still in the room, and after that; then once more.
+        let steps = [(false, 1_000), (true, 2_000), (false, 2_499), (false, 2_500), (true, 3_000), (false, 3_100)]
+        var states: [Bool] = []
+        for (isPlaying, time) in steps { states.append(mute.isOn(isPlaying: isPlaying, at: .milliseconds(time))) }
+        #expect(states == [false, true, true, false, true, true])
+        let sound = buffer([0.5, -0.5, 0.5], rate: 16_000)
+        VoiceEngine.silence(sound)
+        #expect(sound.floatChannelData?[0][1] == 0 && sound.floatChannelData?[0][2] == 0)
+    }
+
     @Test func conversationSessionUsesVoiceChat() {
         let session = AudioSessionPolicy.Configuration.conversation
         #expect(session.category == .playAndRecord)
@@ -339,10 +374,10 @@ struct VoiceConversationTests {
     }
 
     @Test func synthesizerBuffersBecomeOneStream() async throws {
-        let stream = SynthesisWriter.stream(sampleRate: 24_000, clock: clock, onEnd: {}) { receive in
-            for _ in 0..<10 { receive(buffer(Array(repeating: 0.5, count: 2_205), rate: 22_050)) }
-            receive(buffer([], rate: 22_050))
-            receive(buffer([], rate: 22_050)) // Some systems send the end twice.
+        let stream = SynthesisWriter.stream(sampleRate: 24_000, clock: clock, onEnd: {}) { writer in
+            for _ in 0..<10 { writer.receive(buffer(Array(repeating: 0.5, count: 2_205), rate: 22_050)) }
+            writer.receive(buffer([], rate: 22_050))
+            writer.receive(buffer([], rate: 22_050)) // Some systems send the end twice.
         }
         var count = 0
         for try await samples in stream { count += samples.count }

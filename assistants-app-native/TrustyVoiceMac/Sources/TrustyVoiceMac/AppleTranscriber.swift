@@ -5,7 +5,7 @@ import VoiceMacCore
 /// Why: Apple's `SpeechTranscriber` of macOS 26 runs on the Mac only and needs no package.
 /// What: feeds the sound to one `SpeechAnalyzer` for each recording and joins its final results.
 /// macOS keeps the model; the app asks for its download only after the user's click.
-/// Test: physical, check 1 of the checks page; `FakeTranscriber` stands in for it in tests.
+/// Test: by hand on a Mac; `FakeTranscriber` stands in for it in tests.
 @MainActor final class AppleTranscriber: Transcriber {
     enum Failure: Error { case unsupported, format, sound }
 

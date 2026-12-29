@@ -4,7 +4,7 @@ import AppKit
 /// this app only through a menu item.
 /// What: the name menu, which is empty, and File. The items for the other keys are hidden in File, and their keys work.
 /// An entry that macOS adds by itself is hidden too.
-/// Test: `MainMenuTests`; on the screen checks M7 to M10 of the checks page.
+/// Test: `MainMenuTests`; by hand on the screen.
 @MainActor public final class MainMenu: NSObject, NSMenuDelegate, NSMenuItemValidation {
     public let menu = NSMenu()
     private let quitItem: NSMenuItem

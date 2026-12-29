@@ -32,7 +32,7 @@ enum LinkError: LocalizedError, Equatable {
         case .locked: "Not sent. The connection to your Mac is locked. Tap Unlock, then send again."
         case .expired: "The session with your Mac has ended. Tap Unlock to start a new one."
         case .connecting: "The app is not connected to your Mac yet. Finish that first, then start again."
-        case .unpaired: "Not sent. The pairing with your Mac was removed. From now on, replies are a local test."
+        case .unpaired: "No Mac is paired, so Conversation does not listen. It needs your assistant on the Mac. Words without an answer stay here as cards."
         case .approval: "This app does not approve actions. Approve them in Trusty Assistants or on your Mac. To answer a question, write a full sentence, then tap Send."
         case .cancelledBeforeSending: "Cancelled. Nothing was sent."
         case .notSent(let reason): "Not sent. \(reason)"

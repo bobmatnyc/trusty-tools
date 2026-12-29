@@ -7,8 +7,8 @@ struct EngineVoiceAudio: VoiceAudio {
     private let engine: VoiceEngine
     private let microphone: CaptureAudio
 
-    init(session: AudioSessionPolicy, sampleRate: Double) {
-        engine = VoiceEngine(policy: session, sampleRate: sampleRate)
+    init(session: AudioSessionPolicy, sampleRate: Double, echo: EchoHandling = .systemRemoval) {
+        engine = VoiceEngine(policy: session, sampleRate: sampleRate, echo: echo)
         microphone = CaptureAudio(capture: StreamingCapture(source: engine))
     }
 
@@ -29,12 +29,16 @@ struct EngineVoiceAudio: VoiceAudio {
                                                             sessionRelease: (error as? DictationError)?.releaseFailure)
     }
 
+    #if os(macOS)
+    var latency: VoiceLatency { engine.latency }
+    #else
     var latency: VoiceLatency {
         let session = AVAudioSession.sharedInstance()
         let buffer = Duration.seconds(session.ioBufferDuration)
         return VoiceLatency(input: .seconds(session.inputLatency) + buffer, output: .seconds(session.outputLatency),
                             buffer: buffer)
     }
+    #endif
 
     func play(_ samples: [Float], done: @escaping @Sendable (Bool) -> Void) throws {
         try engine.play(samples, done: done)
@@ -44,8 +48,10 @@ struct EngineVoiceAudio: VoiceAudio {
     func stopPlayback() { engine.stopPlayback() }
 }
 
+#if os(iOS)
 extension AudioSessionPolicy.Configuration {
     /// Voice chat asks the system for echo cancellation; the reply comes from the speaker.
     public static let conversation = AudioSessionPolicy.Configuration(
         category: .playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetoothHFP])
 }
+#endif

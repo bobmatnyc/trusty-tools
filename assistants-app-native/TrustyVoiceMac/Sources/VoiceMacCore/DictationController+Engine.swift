@@ -15,8 +15,9 @@ extension DictationController {
         }
     }
 
-    /// A dictation needs Apple's recognition now, so other work with it must wait.
+    /// A dictation or the conversation needs Apple's recognition now, so other work with it must wait.
     public var usesAppleSpeech: Bool {
+        if desk.holder == .conversation { return true }
         guard engine == .apple else { return false }
         return switch phase {
         case .starting, .preparing, .recording, .transcribing: true
@@ -69,7 +70,11 @@ extension DictationController {
         } catch {
             guard engine == id else { return false }
             ports.log.note(.prepareFailed(code: (error as NSError).code))
-            problem = if case ModelProblem.damaged = error { .damaged } else { .prepareFailed }
+            problem = switch error {
+            case ModelProblem.damaged: .damaged
+            case is EngineWithoutFiles.Failure: .wrongFileList
+            default: .prepareFailed
+            }
         }
         let found = await transcriber.model()
         guard engine == id else { return false }

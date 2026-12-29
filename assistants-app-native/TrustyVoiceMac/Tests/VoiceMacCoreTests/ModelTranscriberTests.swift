@@ -131,11 +131,56 @@ import Testing
         #expect(log.events.count == 1)
     }
 
+    @Test func onlyTheChosenEngineIsInMemory() async throws {
+        let other = TemporaryModel(), otherRecognizer = FakeRecognizer()
+        // Its end deletes the files.
+        defer { withExtendedLifetime(other) {} }
+        try await other.store.download { _ in }
+        let rig = Rig(second: try await transcriber(),
+                      third: ModelTranscriber(store: other.store, recognizer: otherRecognizer, log: log) { _, _ in true })
+        for (engine, loaded) in [(EngineID.parakeet, [true, false]), (.whisper, [false, true]), (.parakeet, [true, false]),
+                                 (.apple, [false, false])] {
+            rig.app.chooseEngine(engine)
+            await rig.app.settle()
+            await rig.wait { [recognizer.isLoaded, otherRecognizer.isLoaded] == loaded }
+            #expect([recognizer.isLoaded, otherRecognizer.isLoaded] == loaded)
+        }
+    }
+
+    @Test func aModelWithoutTheLanguageOfTheMacIsNotOffered() async throws {
+        let engine = ModelTranscriber(store: model.store, recognizer: recognizer, log: log, knowsLanguage: false) { _, _ in true }
+        let rig = Rig(third: engine)
+        rig.app.chooseEngine(.whisper)
+        await rig.app.settle()
+        #expect(rig.app.model?.offer(for: .whisper) == nil)
+        await rig.record()
+        #expect(rig.app.phase == .notice(.languageUnsupported))
+        #expect(await model.host.urls.isEmpty)
+    }
+
+    @Test func aWrongListOfFilesIsSaidAndUsesNoOtherEngine() async throws {
+        let source = try #require(URL(string: "https://huggingface.co/x/resolve/1/"))
+        let wrong = ModelManifest(id: "model-1", source: source, files: [ModelFile("../other", 1, "")])
+        let rig = Rig(third: ModelTranscriber.engine(with: wrong, in: model.directory, recognizer: recognizer, log: log,
+                                                     knowsLanguage: true) { _, _ in true })
+        rig.app.chooseEngine(.whisper)
+        await rig.app.settle()
+        let problem = EngineProblem(engine: .whisper, kind: .wrongFileList)
+        #expect(rig.app.engineProblem == problem && rig.app.isPaneOpen)
+        #expect(problem.line.contains("Whisper cannot run") && problem.line.contains("Choose another engine"))
+        #expect(rig.app.model?.offer(for: .whisper) == nil && rig.app.removableBytes == nil)
+        await rig.record()
+        #expect(rig.app.phase == .notice(.notReady))
+        #expect(rig.app.engineProblem == problem && rig.app.engine == .whisper)
+        #expect(rig.microphone.starts == 0 && rig.transcriber.active == nil && recognizer.loads == 0)
+        #expect(model.names.isEmpty)
+    }
+
     @Test func leavingDuringTheLoadGivesTheMemoryBack() async throws {
         let engine = try await transcriber()
         recognizer.loadHangs = true
         let load = Task { try await engine.prepare() }
-        while !recognizer.isHanging { try await Task.sleep(for: .milliseconds(1)) }
+        await eventually { recognizer.isHanging }
         engine.unload()
         recognizer.release()
         await #expect(throws: CancellationError.self) { try await load.value }

@@ -3,6 +3,7 @@
 // Copyright (c) 2026 Pranav Hari. MIT License; full text in LICENSE-muesli-ios.
 // Modifications Copyright (c) 2026 Bob Matsuoka.
 
+#if os(iOS)
 import AVFAudio
 
 /// Why: an app has one shared `AVAudioSession`, and an app that also plays speech must own it.
@@ -34,6 +35,9 @@ public enum AudioSessionPolicy: Sendable, Equatable {
             options: [.mixWithOthers, .allowBluetoothHFP, .allowBluetoothA2DP, .defaultToSpeaker])
     }
 
+    func activateShared() throws { try activate(AVAudioSession.sharedInstance()) }
+    func releaseShared() throws { try release(AVAudioSession.sharedInstance()) }
+
     func activate(_ session: some AudioSessionControl) throws {
         guard case .managed(let configuration) = self else { return }
         try session.setCategory(configuration.category, mode: configuration.mode, options: configuration.options)
@@ -54,3 +58,4 @@ protocol AudioSessionControl {
 }
 
 extension AVAudioSession: AudioSessionControl {}
+#endif
