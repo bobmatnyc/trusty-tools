@@ -594,7 +594,7 @@ STUB
 # shellcheck disable=SC2016 # the stub expands $1
 printf '#!/bin/bash\ntouch "$1"\n' > "$N/NativeSession/build-icon.sh"
 cp "$SCRIPT_DIR/../assistants-app-native/.gitignore" "$N/"
-for file in gateway marin_speech spoken_numbers upstream_peer; do : > "$N/NativeSession/$file.py"; done
+for file in gateway marin_speech speech_pauses spoken_numbers upstream_peer; do : > "$N/NativeSession/$file.py"; done
 for file in CC-BY-4.0 FluidAudio-LICENSE Parakeet-CREDITS fastcluster-LICENSE; do
   : > "$N/TrustyVoiceParakeet/Licenses/$file.txt"
 done
