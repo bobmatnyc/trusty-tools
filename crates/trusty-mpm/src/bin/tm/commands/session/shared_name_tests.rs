@@ -325,3 +325,58 @@ async fn pause_by_shared_name_names_the_live_session_14104() {
     assert!(err.contains(&format!("tm sessions stop {LIVE}")), "{err}");
     assert!(acted(&hits).is_empty(), "{:?}", acted(&hits));
 }
+
+/// Answer the managed list with `managed`, `DELETE /sessions/*` with `delete`,
+/// and log every request.
+async fn daemon_answering(
+    managed: (StatusCode, &'static str),
+    delete: (StatusCode, &'static str),
+) -> (trusty_mpm::client::DaemonClient, Hits) {
+    let hits: Hits = Arc::default();
+    let log = hits.clone();
+    let app = axum::Router::new().fallback(move |method: Method, uri: Uri| {
+        log.lock().unwrap().push(format!("{method} {}", uri.path()));
+        let answer = match method {
+            Method::DELETE => delete,
+            _ => managed,
+        };
+        std::future::ready(answer)
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(axum::serve(listener, app).into_future());
+    let client = trusty_mpm::client::DaemonClient::with_client(
+        reqwest::Client::new(),
+        format!("http://{addr}"),
+    );
+    (client, hits)
+}
+
+/// An unread managed list is no proof that the name is not managed: the project
+/// DELETE would decommission a live managed record and print "stopped".
+#[tokio::test]
+async fn stop_refuses_when_the_managed_list_cannot_be_read_14104() {
+    for managed in [
+        (StatusCode::INTERNAL_SERVER_ERROR, "store error"),
+        (StatusCode::OK, "not json"),
+    ] {
+        let (daemon, hits) = daemon_answering(managed, (StatusCode::OK, "{}")).await;
+        let err = error_of(&daemon, stop(NAME)).await;
+        assert!(err.contains("could not list managed sessions"), "{err}");
+        assert!(acted(&hits).is_empty(), "{:?}", acted(&hits));
+    }
+}
+
+/// The daemon's refusal of a shared project name reaches the operator with the
+/// ids; a name the daemon does not know keeps its own error.
+#[tokio::test]
+async fn stop_shows_the_daemons_refusal_of_a_shared_project_name_14104() {
+    let list = (StatusCode::OK, r#"{"sessions": []}"#);
+    let refusal = r#"{"error": "unprocessable: ambiguous (id-1, id-2)"}"#;
+    let (daemon, _) = daemon_answering(list, (StatusCode::UNPROCESSABLE_ENTITY, refusal)).await;
+    let err = error_of(&daemon, stop(NAME)).await;
+    assert!(err.contains("ambiguous (id-1, id-2)"), "{err}");
+    let (daemon, _) = daemon_answering(list, (StatusCode::NOT_FOUND, "{}")).await;
+    let err = error_of(&daemon, stop(NAME)).await;
+    assert!(err.contains("no live session"), "{err}");
+}

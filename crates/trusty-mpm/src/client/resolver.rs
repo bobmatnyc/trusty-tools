@@ -252,6 +252,10 @@ impl Resolvable for crate::client::http_client::ManagedSessionSummary {
 }
 
 #[cfg(test)]
+#[path = "resolver_shared_name_tests.rs"]
+mod shared_name_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

@@ -32,6 +32,9 @@ use trusty_mpm::disk::human_bytes;
 #[cfg(test)]
 #[path = "session_disk_tests.rs"]
 mod session_disk_tests;
+#[cfg(test)]
+#[path = "session_disk_shared_name_tests.rs"]
+mod shared_name_tests;
 
 /// `tm session disk [<id-or-name>] [--json]` (#7313).
 ///
