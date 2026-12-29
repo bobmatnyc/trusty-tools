@@ -18,14 +18,22 @@ public struct FocusedPlace: Equatable, Sendable {
     /// alone is not enough.
     public var acceptsText: Bool {
         guard !isSecure else { return false }
-        return canSetSelection || canSetValue && role.map(["AXTextField", "AXTextArea", "AXComboBox"].contains) == true
+        return canSetSelection || canSetValue && hasTextRole
     }
+
+    /// Also one that takes no text from here, such as a password.
+    var isField: Bool { isSecure || canSetSelection || hasTextRole }
+
+    private var hasTextRole: Bool { role.map(["AXTextField", "AXTextArea", "AXComboBox"].contains) == true }
 }
+
+/// Whether an app will tell when its focus moves. `notYet`: it does not answer now, as while it starts.
+public enum WatchAnswer: Sendable { case attached, notYet, refused }
 
 /// Why: the user wants to know before the first word whether their text will have a place.
 /// What: a quiet cue on the folded Mini while the focus is in a field that takes text. It says only that a dictation can
-/// start: it starts none, asks no app to show its fields, and the insertion looks at the field itself. When the cue is
-/// not certain it is off.
+/// start: it starts none, and the insertion looks at the field itself. When the cue is not certain
+/// it is off.
 /// Test: `ReadyCueTests`
 extension DictationController {
     public static let readyWords = "Ready to dictate"
@@ -41,18 +49,66 @@ extension DictationController {
         return (model == nil || model == .ready) && ports.permissions.microphone != .denied
     }
 
-    /// The focus went to another field or app, or `wantsReadyCue` changed. An app can name its field some time later, and
-    /// without telling, so an empty answer is asked again three times.
+    /// Another app is in front, or `wantsReadyCue` has begun. Nothing is looked at before `attach` could make this app tell about
+    /// its focus: without that nobody would take the cue away again. An app that has just started may not answer yet.
+    public func appChanged(to app: Int32, attach: @escaping @MainActor (Int32) -> WatchAnswer) {
+        stopWatching()
+        guard wantsReadyCue, !watch(app, attach(app)) else { return }
+        cueWork = Task { [weak self, ports] in
+            for wait in [1, 2, 4, 8] {
+                await ports.pause(.seconds(wait))
+                guard !Task.isCancelled, let self, self.wantsReadyCue, !self.watch(app, attach(app)) else { return }
+            }
+        }
+    }
+
+    /// True when there is nothing more to try.
+    private func watch(_ app: Int32, _ answer: WatchAnswer) -> Bool {
+        guard answer == .attached else { return answer == .refused }
+        watchedApp = app
+        focusChanged()
+        return true
+    }
+
+    /// Nobody tells about the focus any more.
+    public func stopWatching() {
+        watchedApp = nil
+        forgetPlace()
+    }
+
+    /// macOS can give its number to another app later.
+    public func appEnded(_ app: Int32) {
+        askedApps.remove(app)
+        if watchedApp == app { stopWatching() }
+    }
+
+    /// The focus of the watched app went elsewhere. An app can name its field some time later, and without telling, so an empty
+    /// answer is asked again three times.
     public func focusChanged() {
         cueWork?.cancel()
         cueWork = nil
-        guard !lookAtPlace(), wantsReadyCue else { return }
+        let first = lookAtPlace()
+        guard first != .takesText, wantsReadyCue, watchedApp != nil else { return }
         cueWork = Task { [weak self, ports] in
+            var seen = first
             for wait in [200, 800, 1_500] {
+                guard !Task.isCancelled else { return }
+                if seen == .noField { self?.askForFields() }
                 await ports.pause(.milliseconds(wait))
-                guard !Task.isCancelled, let self, !self.lookAtPlace() else { return }
+                guard !Task.isCancelled, let self else { return }
+                seen = self.lookAtPlace()
+                if seen == .takesText { return }
             }
         }
+    }
+
+    /// Apps with web content hide their fields until asked. Once for each launch, and never with the heavy switch, which can
+    /// disturb how other programs move the windows of the app. A start of a dictation asks in its own way.
+    private func askForFields() {
+        guard wantsReadyCue, let app = watchedApp, ports.focus.frontApp() == app, askedApps.insert(app).inserted else { return }
+        let kind = ports.focus.frontAppKind()
+        guard kind == .chromium || kind == .electron else { return }
+        for method in kind.switches(before: 0) { ports.focus.reveal(method, within: 0.2) }
     }
 
     /// Off at once when a dictation starts, so that an old answer never shows after it.
@@ -68,10 +124,17 @@ extension DictationController {
         if isProtected != isKeyboardProtected { isKeyboardProtected = isProtected }
     }
 
-    private func lookAtPlace() -> Bool {
+    private enum Look { case takesText, noField, neutral }
+
+    private func lookAtPlace() -> Look {
         refreshKeyboardProtection()
-        let accepts = wantsReadyCue && ports.focus.focusedPlace()?.acceptsText == true
+        var look = Look.neutral
+        if wantsReadyCue, !isKeyboardProtected, let watchedApp, ports.focus.frontApp() == watchedApp {
+            let place = ports.focus.focusedPlace()
+            look = place?.acceptsText == true ? .takesText : place?.isField == true ? .neutral : .noField
+        }
+        let accepts = look == .takesText
         if accepts != placeAcceptsText { placeAcceptsText = accepts }
-        return accepts
+        return look
     }
 }

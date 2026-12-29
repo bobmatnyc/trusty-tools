@@ -56,6 +56,10 @@ public enum Phase: Equatable, Sendable {
     var placeAcceptsText = false
     var isKeyboardProtected = false
     @ObservationIgnored var cueWork: Task<Void, Never>?
+    /// The app that tells about its focus now.
+    @ObservationIgnored var watchedApp: Int32?
+    /// The apps that were asked for the cue to show their fields.
+    @ObservationIgnored var askedApps: Set<Int32> = []
 
     // The speech engine; see DictationController+Engine.swift.
     public internal(set) var engine: EngineID

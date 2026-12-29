@@ -78,11 +78,11 @@ import VoiceMacCore
                        bundleIdentifier: app?.bundleIdentifier)
     }
 
-    func reveal(_ method: FieldSwitch) {
+    func reveal(_ method: FieldSwitch, within seconds: Float) {
         // This app would wait for its own answer.
         guard let app = frontApp(), app != getpid() else { return }
         let element = AXUIElementCreateApplication(app)
-        AXUIElementSetMessagingTimeout(element, 0.5)
+        AXUIElementSetMessagingTimeout(element, seconds)
         switch method {
         case .manual: AXUIElementSetAttributeValue(element, "AXManualAccessibility" as CFString, kCFBooleanTrue)
         case .readRole: _ = value(element, kAXRoleAttribute)

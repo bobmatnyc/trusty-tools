@@ -54,10 +54,15 @@ public struct Field: Equatable, Sendable {
     func frontApp() -> Int32?
     /// How the app in front was built, which decides how it is asked to show its fields.
     func frontAppKind() -> AppKind
-    /// Asks the app in front, which may hide its fields, to show them.
-    func reveal(_ method: FieldSwitch)
+    /// Asks the app in front, which may hide its fields, to show them. Waits so many seconds at most for its answer.
+    func reveal(_ method: FieldSwitch, within seconds: Float)
     /// Key presses and clicks on this Mac so far; a number only.
     var inputCount: Int { get }
+}
+
+extension FocusReader {
+    /// For a dictation.
+    func reveal(_ method: FieldSwitch) { reveal(method, within: 0.5) }
 }
 
 /// Content of a clipboard: for each item its types with their data, in order.

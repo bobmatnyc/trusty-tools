@@ -43,6 +43,7 @@ import Foundation
     var placeLooks = 0, placeLooksUntilShown = 0
     func focusedPlace() -> FocusedPlace? {
         placeLooks += 1
+        if isRevealed, let hidden { focused = hidden }
         guard placeLooks > placeLooksUntilShown, let focused, let field = fields[focused] else { return nil }
         return FocusedPlace(role: "AXTextArea", isSecure: field.isSecure, canSetValue: field.isEditable, canSetSelection: field.isEditable)
     }
@@ -95,11 +96,14 @@ import Foundation
     func frontApp() -> Int32? { app }
     var kind = AppKind.electron
     private(set) var switches: [FieldSwitch] = []
+    /// How long each of them may take.
+    private(set) var switchLimits: [Float] = []
     /// The switch this app understands; nil when any will do.
     var understood: FieldSwitch?
     func frontAppKind() -> AppKind { kind }
-    func reveal(_ method: FieldSwitch) {
+    func reveal(_ method: FieldSwitch, within seconds: Float) {
         switches.append(method)
+        switchLimits.append(seconds)
         if understood == nil || understood == method { isRevealed = true }
     }
 

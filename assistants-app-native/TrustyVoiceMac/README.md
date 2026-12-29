@@ -81,9 +81,11 @@ hard to read; in Full they are glass. `FaceLayout` has the places: words and wav
 Texts and lists have a plain ground.
 
 While the folded Mini is idle and the focus is in a field that takes text, it has a teal rim and a small caret, "Ready to
-dictate". `FocusWatcher` hears from macOS when the focus or the app in front changes; no click, key or text is seen for it. It
-does not ask an app to show hidden fields, because that can slow a browser down. So in Codex or Chrome the cue can stay off until
-the first dictation there, which does ask. A field that is unknown, read-only or secure gets no cue, and a dictation works as without it.
+dictate". `FocusWatcher` hears from macOS when the focus or the app in front changes; no click, key or text is seen for it. The
+cue comes only while the app in front tells about its focus, so that it never stays on by mistake. Apps such as Codex and Chrome
+hide their fields; the cue asks them once for each launch with the light switches of the table in "Apps with web content". Not proven: whether
+Codex answers to these. If it needs `AXEnhancedUserInterface`, which only a dictation uses, the cue stays off there until then.
+A field that is unknown, read-only or secure gets no cue, and a dictation works as without it.
 
 Not in this app: a conversation with the assistant.
 

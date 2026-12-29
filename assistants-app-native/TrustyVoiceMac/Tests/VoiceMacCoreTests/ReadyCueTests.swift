@@ -2,13 +2,130 @@ import Foundation
 import Testing
 @testable import VoiceMacCore
 
-/// The cue of the folded Mini: the focused field takes text. `focusChanged` is what `FocusWatcher` calls.
+/// Stands in for the observer of `FocusWatcher`.
+@MainActor private final class FakeWatch {
+    /// The last one stays.
+    var answers: [WatchAnswer] = [.attached]
+    private(set) var apps: [Int32] = []
+    func attach(_ app: Int32) -> WatchAnswer {
+        apps.append(app)
+        return answers.count > 1 ? answers.removeFirst() : answers[0]
+    }
+}
+
+/// The cue of the folded Mini: the focused field takes text. `FocusWatcher` calls `appChanged`, `focusChanged` and `appEnded`.
 @MainActor struct ReadyCueTests {
     let rig = Rig()
+    private let watch = FakeWatch()
 
     private func focus(_ field: Int?) {
         rig.mac.focused = field
+        if rig.app.watchedApp == nil { bring(10) } else { rig.app.focusChanged() }
+    }
+
+    private func bring(_ app: Int32) {
+        rig.mac.app = app
+        rig.app.appChanged(to: app) { [watch] in watch.attach($0) }
+    }
+
+    /// An app that starts slowly has its field before it can tell about it.
+    @Test func withoutNewsOfTheFocusThereIsNoCue() async {
+        watch.answers = [.notYet]
+        focus(1)
+        await rig.app.cueWork?.value
         rig.app.focusChanged()
+        #expect(!rig.app.isReadyToDictate && rig.mac.placeLooks == 0 && watch.apps.count == 5)
+    }
+
+    @Test func aLateObserverBringsTheCueAndTakesItAway() async {
+        watch.answers = [.notYet, .notYet, .notYet, .attached]
+        focus(1)
+        #expect(!rig.app.isReadyToDictate && rig.mac.placeLooks == 0)
+        await rig.app.cueWork?.value
+        #expect(rig.app.isReadyToDictate && watch.apps.count == 4)
+        focus(nil)
+        #expect(!rig.app.isReadyToDictate)
+    }
+
+    @Test func anAppThatRefusesIsNotAskedAgain() async {
+        watch.answers = [.refused]
+        focus(1)
+        await rig.app.cueWork?.value
+        #expect(!rig.app.isReadyToDictate && rig.mac.placeLooks == 0 && watch.apps.count == 1)
+    }
+
+    /// The cue of the app before goes, and the attempts for it end.
+    @Test func anotherAppInFrontBeginsAnew() async {
+        focus(1)
+        watch.answers = [.notYet]
+        rig.pauses.isHeld = true
+        bring(11)
+        #expect(!rig.app.isReadyToDictate)
+        await rig.wait { rig.pauses.isWaiting }
+        let old = rig.app.cueWork
+        watch.answers = [.attached]
+        bring(12)
+        #expect(rig.app.isReadyToDictate)
+        rig.pauses.release()
+        await old?.value
+        #expect(watch.apps == [10, 11, 12] && rig.app.watchedApp == 12)
+        rig.app.appEnded(12)
+        #expect(!rig.app.isReadyToDictate && rig.app.watchedApp == nil)
+    }
+
+    /// A freshly started Codex or Chrome, without a dictation before.
+    @Test func aHiddenFieldIsAskedForOnceInEachLaunch() async {
+        rig.mac.kind = .chromium
+        rig.mac.hidden = 1
+        focus(nil)
+        #expect(!rig.app.isReadyToDictate)
+        await rig.app.cueWork?.value
+        #expect(rig.app.isReadyToDictate && rig.mac.switches == [.manual, .readRole] && rig.mac.switchLimits == [0.2, 0.2])
+        rig.mac.hidden = nil
+        focus(nil)
+        await rig.app.cueWork?.value
+        #expect(!rig.app.isReadyToDictate && rig.mac.switches.count == 2, "the same app")
+        rig.app.appEnded(10)
+        focus(nil)
+        await rig.app.cueWork?.value
+        #expect(rig.mac.switches == [.manual, .readRole, .manual, .readRole], "a new launch, even with the same number")
+    }
+
+    @Test func anElectronAppIsAskedInItsOwnWay() async {
+        rig.mac.hidden = 1
+        focus(nil)
+        await rig.app.cueWork?.value
+        #expect(rig.app.isReadyToDictate && rig.mac.switches == [.manual])
+    }
+
+    /// The heavy switch can disturb the windows of an app, so it is only for a dictation.
+    @Test func theCueNeverUsesTheHeavySwitch() async {
+        rig.mac.kind = .chromium
+        rig.mac.hidden = 1
+        rig.mac.understood = .enhanced
+        focus(nil)
+        await rig.app.cueWork?.value
+        #expect(!rig.app.isReadyToDictate && rig.mac.switches == [.manual, .readRole] && rig.mac.placeLooks == 4)
+    }
+
+    @Test func anAppIsNotAskedBeforeItTellsAboutItsFocus() async {
+        rig.mac.kind = .chromium
+        watch.answers = [.notYet]
+        focus(nil)
+        await rig.app.cueWork?.value
+        #expect(rig.mac.switches.isEmpty)
+    }
+
+    /// Something was found, so nothing is hidden.
+    @Test func aSecureOrReadOnlyFieldAsksForNothing() async {
+        rig.mac.kind = .chromium
+        rig.mac.fields[1]?.isSecure = true
+        rig.mac.fields[2]?.isEditable = false
+        for field in [1, 2] {
+            focus(field)
+            await rig.app.cueWork?.value
+            #expect(!rig.app.isReadyToDictate && rig.mac.switches.isEmpty)
+        }
     }
 
     @Test func theCueFollowsTheFocus() {
@@ -61,8 +178,9 @@ import Testing
         #expect(!rig.app.isReadyToDictate && rig.mac.placeLooks == 4)
     }
 
-    /// The cue asks no app to show its fields; that is only for a start by the user.
+    /// A native app hides nothing, so it is not asked either.
     @Test func theCueReadsNoTextAndStartsNothing() async {
+        rig.mac.kind = .other
         focus(1)
         focus(nil)
         await rig.app.cueWork?.value
