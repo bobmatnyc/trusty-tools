@@ -210,9 +210,7 @@ import VoiceMacCore
         let copy = preview.begin(start: writer.start, maximumSeconds: maximumSeconds, tracks: tracks(of: app))
         do {
             try await ports.capture.start(app) { [weak self] sound in
-                let isTaken = writer.add(sound, limit: limit)
-                copy?.add(sound, limit: limit)
-                if isTaken { return }
+                if Self.give(sound, toFiles: { writer.add($0, limit: limit) }, thenPreview: { copy?.add($0, limit: limit) }) { return }
                 Task { @MainActor [weak self] in self?.lostPiece(id) }
             }
         } catch {
@@ -220,6 +218,13 @@ import VoiceMacCore
             return
         }
         if id == run { phase = .recording(app) }
+    }
+
+    /// The files first, so that nothing of the preview comes before them. The answer is theirs.
+    nonisolated static func give(_ sound: TimedSound, toFiles: (TimedSound) -> Bool, thenPreview: (TimedSound) -> Void) -> Bool {
+        let isTaken = toFiles(sound)
+        thenPreview(sound)
+        return isTaken
     }
 
     /// The writer is too slow by many seconds. A gap that nobody sees is worse than an end.

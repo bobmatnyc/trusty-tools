@@ -48,6 +48,15 @@ import Testing
         #expect(Set(names) == ["me.wav", "others.wav", "about.json"], "no word of the preview is on the disk")
     }
 
+    @Test(arguments: [false, true]) func theFilesGetEachPieceFirst(isTaken: Bool) {
+        var order: [String] = []
+        let answer = MeetingTesterModel.give(sound(.me, 0, 0.1), toFiles: { _ in
+            order.append("files")
+            return isTaken
+        }, thenPreview: { _ in order.append("preview") })
+        #expect(order == ["files", "preview"] && answer == isTaken)
+    }
+
     /// Two loops write files too. They give way before the recording has to.
     @Test func aFullDiskEndsThePreviewFirst() async {
         let rig = Rig(live: live.engine)

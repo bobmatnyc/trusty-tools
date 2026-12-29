@@ -2,7 +2,8 @@ import Foundation
 import Testing
 @testable import MeetingTester
 
-struct MeetingCopyTests {
+/// The limit is for a copy that never ends.
+@Suite(.timeLimit(.minutes(1))) struct MeetingCopyTests {
     private static let limit = 1_000_000
 
     /// All sound of a closed copy.

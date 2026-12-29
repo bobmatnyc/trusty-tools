@@ -20,8 +20,26 @@ import Testing
     }
 }
 
+/// The files of the model are looked for until the test lets it go.
+@MainActor private final class SlowLook {
+    var isOpen = false
+    private(set) var isAsked = false, hasAnswered = false
+
+    func answer() async -> Bool {
+        isAsked = true
+        while !isOpen { try? await Task.sleep(for: .milliseconds(1)) }
+        hasAnswered = true
+        return true
+    }
+}
+
 @MainActor struct MeetingPreviewTests {
     private let live = FakeLive()
+
+    /// At most five seconds of real time, as `Rig.wait`.
+    private func waitUntil(_ done: () -> Bool) async {
+        for _ in 0..<5_000 where !done() { try? await Task.sleep(for: .milliseconds(1)) }
+    }
 
     /// A recording with a preview that runs.
     private func running(_ app: MeetingApp = zoom) async -> Rig {
@@ -100,6 +118,35 @@ import Testing
         await rig.recorder.tick()
         #expect(live.loops.count == 2, "no new try in this recording")
         await rig.stop()
+    }
+
+    /// The words of the old loop are read after the next recording has begun.
+    @Test func aLateEventOfAnOldRecordingChangesNothing() async {
+        let preview = MeetingPreview(engine: live.engine, now: { 0 }, freeBytes: { 100_000_000_000 })
+        _ = preview.begin(start: 0, maximumSeconds: 60, tracks: [.me])
+        await waitUntil { live.loops.count == 1 }
+        live.loops[0].confirm("old", provisional: "words")
+        // Without a break, so that nobody has read them yet.
+        preview.forget()
+        _ = preview.begin(start: 0, maximumSeconds: 60, tracks: [.me])
+        await waitUntil { live.loops.count == 2 }
+        live.loops[1].confirm("new")
+        await waitUntil { preview.lines.last?.segment.text == "new" }
+        #expect(preview.lines.map(\.segment.text) == ["new"] && preview.rests.isEmpty && preview.isRunning)
+        preview.forget()
+    }
+
+    @Test func aModelThatIsFoundAfterStopStartsNoLoop() async {
+        let look = SlowLook()
+        let rig = Rig(live: PreviewEngine(isHere: { await look.answer() }, makeLoop: live.engine.makeLoop))
+        await rig.record()
+        await waitUntil { look.isAsked }
+        await rig.stop()
+        look.isOpen = true
+        await waitUntil { look.hasAnswered }
+        // The loops would be made right after the answer.
+        try? await Task.sleep(for: .milliseconds(100))
+        #expect(look.hasAnswered && live.loops.isEmpty && !rig.recorder.preview.isRunning)
     }
 
     /// 2.6 GB for two tracks: the recording itself needs 1.2 GB.
