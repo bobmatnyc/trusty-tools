@@ -9,21 +9,24 @@
 //! drawer.
 //! Test: this module IS the test surface.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use serde_json::json;
-use trusty_code::tools::ToolRegistry;
+use serde_json::{Value, json};
+use trusty_code::tools::{ToolRegistry, ToolResult};
 
+use super::memory_change_tests::Rig;
 use super::memory_read_tests::{assert_logged, assert_plain_error, with_error_log};
 use super::memory_write_tests::{ask, holds_any_write, holds_writes, home, rows};
 use crate::ask::AskOrigin;
-use crate::ask::memory_read::checked_palace_of;
+use crate::ask::approval::store_path;
+use crate::ask::memory_read::{checked_palace_of, own_palace_of};
 use crate::ask::memory_write::{self, MEMORY_WRITE_TOOLS, TEST_SOCKET};
 use crate::ask::owner_turns::in_turn;
 use crate::ask::owner_turns::test_support::engine_turn;
 use crate::ask::tools::memory_permissions::test_seam;
-use crate::tools::assistant_memory::m47_tests::{Drawers, slot_daemon};
+use crate::assistants::AssistantHome;
+use crate::tools::assistant_memory::m47_tests::{Drawers, mock_id, slot_daemon};
 
 /// The owner's terminal.
 const CLI: Option<AskOrigin> = Some(AskOrigin::Cli);
@@ -199,33 +202,164 @@ async fn an_invalid_or_missing_manifest_gets_no_memory_tool() {
     assert!(rows(&drawers).is_empty(), "{:?}", rows(&drawers));
 }
 
-/// Why: G3 — a write tool registered for a manifest that does not grant
-/// `memory.write`, called inside the owner's own turn, is refused by its own
-/// check: plain words, nothing stored, the reason logged without the fact.
-#[tokio::test]
-async fn a_forced_call_to_a_refused_memory_tool_writes_nothing() {
-    let tmp = tempfile::tempdir().expect("tempdir");
-    let a = home(&tmp, ID);
-    let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
-    let daemon = slot_daemon(drawers.clone()).await;
-    let _seam = test_seam::install(&a, vec![manifest(&tmp, "scopes=['memory.read']")]);
+/// One call of `tool` with `args` to a registry holding every own-memory
+/// tool, dispatched in the owner's own turn whatever the manifest grants; its
+/// result and the log.
+async fn forced(a: &AssistantHome, socket: &Path, tool: &str, args: Value) -> (ToolResult, String) {
     let mut registry = ToolRegistry::new();
-    memory_write::register(&mut registry, &a, checked_palace_of(&a), MEMORY_WRITE_TOOLS);
+    memory_write::register(&mut registry, a, checked_palace_of(a), MEMORY_WRITE_TOOLS);
     let words = format!("Remember: {FACT}");
     let turn = engine_turn("ta-ask:home-a", Some(words.as_str()));
-    let call = registry.dispatch("memory_remember", json!({ "text": FACT }));
+    let call = registry.dispatch(tool, args);
+    let scoped = TEST_SOCKET.scope(socket.to_path_buf(), call);
+    let (result, _, log) = with_error_log(in_turn(turn, scoped)).await;
+    (result, log)
+}
 
-    let (result, _, log) = with_error_log(in_turn(
-        turn,
-        TEST_SOCKET.scope(daemon.socket().to_path_buf(), call),
-    ))
-    .await;
+/// Why: G3 — a memory tool registered for a manifest that does not grant it,
+/// called inside the owner's own turn, is refused by its own check: a save
+/// or a forget without `memory.write`, a list without `memory.read`, a tool
+/// the allow list does not name, and a write with no manifest to guard. Each
+/// answer is plain words, the drawers are unchanged, and the reason is
+/// logged without the fact.
+#[tokio::test]
+async fn a_forced_call_to_a_refused_memory_tool_writes_nothing() {
+    let only_list = "allow=['memory_list']\nscopes=['memory.read','memory.write']";
+    let save = json!({ "text": FACT });
+    let cases: [(Option<&str>, &str, Value, &str); 5] = [
+        (
+            Some("scopes=['memory.read']"),
+            "memory_remember",
+            save.clone(),
+            "does not grant memory.write",
+        ),
+        (
+            Some("scopes=['memory.read']"),
+            "memory_forget",
+            json!({ "drawer_id": mock_id(0) }),
+            "does not grant memory.write",
+        ),
+        (
+            Some("scopes=['memory.write']"),
+            "memory_list",
+            json!({}),
+            "does not grant memory.read",
+        ),
+        (
+            Some(only_list),
+            "memory_remember",
+            save.clone(),
+            "[tools].allow does not name memory_remember",
+        ),
+        (
+            None,
+            "memory_remember",
+            save,
+            "the assistant manifest is unavailable",
+        ),
+    ];
+    for (tools, tool, args, detail) in cases {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let a = home(&tmp, ID);
+        let own = own_palace_of(&a).expect("own palace");
+        let kept = (own, mock_id(0), None, "kept".to_string());
+        let drawers: Drawers = Arc::new(Mutex::new(vec![kept]));
+        let daemon = slot_daemon(drawers.clone()).await;
+        let dir = match tools {
+            Some(tools) => manifest(&tmp, tools),
+            None => {
+                let dir = tmp.path().canonicalize().expect("canonical").join("agents");
+                std::fs::create_dir_all(&dir).expect("an empty agents dir");
+                dir
+            }
+        };
+        let _seam = test_seam::install(&a, vec![dir]);
+        let before = rows(&drawers);
 
-    let said = assert_plain_error(result.content(), result.is_error(), &[], "memory.write");
-    assert!(said.contains("nothing was saved"), "{said}");
-    assert_logged(&log, "does not grant memory.write");
+        let (result, log) = forced(&a, daemon.socket(), tool, args).await;
+
+        assert_plain_error(result.content(), result.is_error(), &[], detail);
+        assert_logged(&log, detail);
+        assert_fact_not_logged(&log);
+        assert_eq!(rows(&drawers), before, "{tool}: {detail}");
+    }
+}
+
+/// The owner's message before a held change; it states no fact, so a save
+/// of [`FACT`] waits for his yes.
+const ASKED: &str = "Tell me about my meeting room.";
+
+/// Asserts that `rig`'s yes changes nothing because of `detail`, a refusal of
+/// the grant or the guard: the plain reply, the daemon still holding `held`,
+/// the question not used up, and the reason logged without the fact.
+async fn assert_yes_refused(rig: &Rig, held: &[&str], detail: &str) {
+    let (answer, _, log) = with_error_log(rig.yes()).await;
+    assert!(
+        answer.starts_with("I'm not allowed to change my memory now"),
+        "{answer}"
+    );
+    assert!(answer.contains("nothing was"), "{answer}");
+    assert_eq!(rig.texts(), held);
+    let store = std::fs::read_to_string(store_path(rig.home.path())).expect("store");
+    assert!(!store.contains("\"consumed\""), "{store}");
+    assert_logged(&log, detail);
     assert_fact_not_logged(&log);
-    assert!(rows(&drawers).is_empty(), "{:?}", rows(&drawers));
+}
+
+/// Why: #12453 review — a held save passed the grant check when it was
+/// asked; the grant revoked before the owner's yes stores nothing.
+#[tokio::test]
+async fn a_save_whose_grant_is_revoked_before_the_yes_stores_nothing() {
+    let rig = Rig::holding(&[]).await;
+    let both = "scopes=['memory.read','memory.write']";
+    let _seam = test_seam::install(&rig.home, vec![manifest(&rig.tmp, both)]);
+    let save = [("memory_remember", json!({ "text": FACT }))];
+    rig.ask(AskOrigin::Cli, None, ASKED, &save).await;
+    let store = std::fs::read_to_string(store_path(rig.home.path())).expect("store");
+    assert!(store.contains(FACT), "the save is held: {store}");
+    assert!(rig.texts().is_empty());
+
+    manifest(&rig.tmp, "scopes=['memory.read']");
+
+    assert_yes_refused(&rig, &[], "does not grant memory.write").await;
+}
+
+/// Why: #12453 review — a forget deletes only after the owner's yes; the
+/// allow list no longer naming `memory_forget` by then deletes nothing.
+#[tokio::test]
+async fn a_forget_whose_grant_is_revoked_before_the_yes_deletes_nothing() {
+    let rig = Rig::holding(&[FACT]).await;
+    let both = "scopes=['memory.read','memory.write']";
+    let _seam = test_seam::install(&rig.home, vec![manifest(&rig.tmp, both)]);
+    let forget = [("memory_forget", json!({ "drawer_id": mock_id(0) }))];
+    rig.ask(AskOrigin::Cli, None, ASKED, &forget).await;
+    assert_eq!(rig.texts(), [FACT]);
+
+    manifest(&rig.tmp, &format!("allow=['memory_remember']\n{both}"));
+
+    let detail = "[tools].allow does not name memory_forget";
+    assert_yes_refused(&rig, &[FACT], detail).await;
+}
+
+/// Why: #12453 review — the delete after the yes runs under the mutation
+/// guard; a guard that cannot be taken then deletes nothing.
+#[tokio::test]
+async fn a_guard_refusing_at_the_yes_changes_nothing() {
+    let rig = Rig::holding(&[FACT]).await;
+    let dir = manifest(&rig.tmp, "scopes=['memory.read','memory.write']");
+    let _seam = test_seam::install(&rig.home, vec![dir.clone()]);
+    let forget = [("memory_forget", json!({ "drawer_id": mock_id(0) }))];
+    rig.ask(AskOrigin::Cli, None, ASKED, &forget).await;
+    assert_eq!(rig.texts(), [FACT]);
+
+    // The question's own guard left a lock file; a directory there refuses.
+    let lock = dir.join(format!("{ID}.mutation.lock"));
+    if lock.is_file() {
+        std::fs::remove_file(&lock).expect("remove the lock file");
+    }
+    std::fs::create_dir_all(&lock).expect("lock dir");
+
+    assert_yes_refused(&rig, &[FACT], "mutation guard refused").await;
 }
 
 /// Why: G3 with #13138 — a save that names drawers it corrects removes them,
@@ -238,7 +372,7 @@ async fn a_correction_without_the_forget_grant_is_refused_before_any_write() {
     let daemon = slot_daemon(drawers.clone()).await;
     let tools = "allow=['memory_remember','memory_list']\nscopes=['memory.read','memory.write']";
     let _seam = test_seam::install(&a, vec![manifest(&tmp, tools)]);
-    let id = crate::tools::assistant_memory::m47_tests::mock_id(1);
+    let id = mock_id(1);
     let save = [("memory_remember", json!({ "text": FACT, "replaces": [id] }))];
 
     let ((_, results), flags, log) =

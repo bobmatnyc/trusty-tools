@@ -160,8 +160,8 @@ impl MemoryGrants {
 ///
 /// What: a write first takes the knowledge mutation guard and returns it, so
 /// the caller holds it to the end of the call, as `BoundMemory::execute` does;
-/// the grants are read under it, so Settings cannot revoke them mid-write. A
-/// read takes no guard. The `Err` names no memory text.
+/// the grants are read under it ([`grants_under_guard`]). A read takes no
+/// guard. The `Err` names no memory text.
 /// Test: `crate::ask::tests::memory_permissions_tests::a_refusing_mutation_guard_stops_the_write`,
 /// `crate::ask::tests::memory_permissions_tests::a_forced_call_to_a_refused_memory_tool_writes_nothing`,
 /// `crate::ask::tests::memory_permissions_tests::a_correction_without_the_forget_grant_is_refused_before_any_write`.
@@ -170,9 +170,57 @@ pub(crate) async fn checked_call(
     name: &str,
     replaces: bool,
 ) -> Result<Option<File>, String> {
+    let (guard, grants) = grants_under_guard(home, is_write(name)).await?;
+    if let Some(refused) = grants.refusal(name) {
+        return Err(refused);
+    }
+    if replaces && let Some(refused) = grants.refusal(MEMORY_FORGET_TOOL_NAME) {
+        return Err(format!("{refused}; a correction removes drawers"));
+    }
+    Ok(guard)
+}
+
+/// The mutation guard under which a memory change the owner said yes to is
+/// carried out, or why it may not be (#12453).
+///
+/// Why: a held save or forget passed [`checked_call`] when it was asked, but
+/// the grant can be revoked, or the manifest broken, before the yes; the
+/// delete itself runs only after the yes.
+/// What: takes the guard once, then needs the `memory_remember` grant when
+/// `saves` and the `memory_forget` grant when `forgets` (the old
+/// `memory_write` entry names both). The caller holds the guard across every
+/// save and delete; it takes no second guard, which would wait on this one.
+/// Test: `crate::ask::tests::memory_permissions_tests::a_save_whose_grant_is_revoked_before_the_yes_stores_nothing`,
+/// `crate::ask::tests::memory_permissions_tests::a_forget_whose_grant_is_revoked_before_the_yes_deletes_nothing`,
+/// `crate::ask::tests::memory_permissions_tests::a_guard_refusing_at_the_yes_changes_nothing`.
+pub(crate) async fn change_guard(
+    home: &AssistantHome,
+    saves: bool,
+    forgets: bool,
+) -> Result<File, String> {
+    let (guard, grants) = grants_under_guard(home, true).await?;
+    let needed = [
+        (saves, MEMORY_REMEMBER_TOOL_NAME),
+        (forgets, MEMORY_FORGET_TOOL_NAME),
+    ];
+    for (_, name) in needed.into_iter().filter(|(needed, _)| *needed) {
+        if let Some(refused) = grants.refusal(name) {
+            return Err(refused);
+        }
+    }
+    guard.ok_or_else(|| "refused: the knowledge mutation guard was not taken".into())
+}
+
+/// `home`'s grants, read after the knowledge mutation guard is taken when
+/// `write`, so Settings cannot revoke them while the guard is held; the guard
+/// too. An unavailable manifest refuses a write.
+async fn grants_under_guard(
+    home: &AssistantHome,
+    write: bool,
+) -> Result<(Option<File>, MemoryGrants), String> {
     let dirs = agent_dirs(home);
     let assistant = home.id().as_str().to_string();
-    let guard = if is_write(name) {
+    let guard = if write {
         let Some((manifest, _)) =
             crate::operations::agent_paths::resolve_agent_paths(&dirs, &assistant)
         else {
@@ -189,13 +237,7 @@ pub(crate) async fn checked_call(
     let grants = tokio::task::spawn_blocking(move || MemoryGrants::in_dirs(&dirs, &assistant))
         .await
         .map_err(|e| format!("refused: the memory permissions could not be read ({e})"))?;
-    if let Some(refused) = grants.refusal(name) {
-        return Err(refused);
-    }
-    if replaces && let Some(refused) = grants.refusal(MEMORY_FORGET_TOOL_NAME) {
-        return Err(format!("{refused}; a correction removes drawers"));
-    }
-    Ok(guard)
+    Ok((guard, grants))
 }
 
 /// `config`'s `[tools].allow` with its `[skills].allow` expanded; `None` when
