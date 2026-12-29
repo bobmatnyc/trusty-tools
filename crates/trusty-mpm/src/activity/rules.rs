@@ -392,7 +392,14 @@ const ERROR_NOTICES: [&str; 7] = [
 
 /// More texts of a `∷` notice. A reply can start with the same words, so they
 /// count in a notice only.
-const NOTICES: [&str; 2] = ["Login expired", "There's an issue with the selected model"];
+const NOTICES: [&str; 3] = [
+    "Login expired",
+    "There's an issue with the selected model",
+    "Request too large",
+];
+
+/// What the empty input box offers after a turn that ended in an error.
+const RETRY_OFFERS: [&str; 2] = ["Send a message to try", "Run /rewind to go back"];
 
 /// Whether the text of a `∷` notice is one that ends a turn in an error.
 fn is_known_notice(text: &str) -> bool {
@@ -400,11 +407,11 @@ fn is_known_notice(text: &str) -> bool {
 }
 
 /// Whether the empty input box offers to try again, as it does after a turn that
-/// ended in an error: `❯ Send a message to try again`.
+/// ended in an error: `❯ Send a message to try again`, or to go back.
 fn offers_retry(input: &[String]) -> bool {
     input.first().is_some_and(|r| {
         let text = r.trim_start_matches('❯').trim_start();
-        text.starts_with("Send a message to try")
+        RETRY_OFFERS.iter().any(|o| text.starts_with(o))
     })
 }
 
