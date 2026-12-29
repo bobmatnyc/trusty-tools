@@ -11,7 +11,9 @@
 //! passes [`checked_call`] first: a write takes the mutation guard, then the
 //! grants are read again. A manifest that cannot be read grants nothing. These
 //! checks only narrow what the origin rules
-//! ([`super::super::memory_write::tools_for`]) allow.
+//! ([`super::super::memory_write::tools_for`]) allow. #12453: the old
+//! `memory_write` allow entry ([`LEGACY_WRITE`]) still names the three native
+//! tools, so a manifest that had it keeps them; the scopes and the guard apply.
 //! Test: `crate::ask::tests::memory_permissions_tests` — the whole module.
 
 use std::fs::File;
@@ -20,7 +22,9 @@ use std::path::PathBuf;
 use trusty_code::mcp::composed_name;
 
 use super::super::memory_read::{MEMORY_READ_TOOLS, MEMORY_SERVER};
-use super::super::memory_write::{MEMORY_FORGET_TOOL_NAME, MEMORY_REMEMBER_TOOL_NAME};
+use super::super::memory_write::{
+    MEMORY_FORGET_TOOL_NAME, MEMORY_LIST_TOOL_NAME, MEMORY_REMEMBER_TOOL_NAME,
+};
 use crate::agents::AgentConfig;
 use crate::assistants::AssistantHome;
 use crate::tools::assistant_memory::{allow_patterns_grant, scope_granted};
@@ -29,6 +33,17 @@ use crate::tools::assistant_memory::{allow_patterns_grant, scope_granted};
 const READ_SCOPE: &str = "memory.read";
 /// The scope a save or a forget needs.
 const WRITE_SCOPE: &str = "memory.write";
+
+/// The old allow entry for memory writes. #12453 (Architect ruling): it keeps
+/// naming `memory_remember`, `memory_list` and `memory_forget` on the ask, as
+/// before the manifest checks; it names no trusty-memory read.
+const LEGACY_WRITE: &str = "memory_write";
+
+/// Whether `name` is one of the ask's own memory tools, which [`LEGACY_WRITE`]
+/// names.
+fn is_native(name: &str) -> bool {
+    is_write(name) || name == MEMORY_LIST_TOOL_NAME
+}
 
 /// Whether `name` is one of the ask's memory writes: a save or a forget.
 fn is_write(name: &str) -> bool {
@@ -91,10 +106,11 @@ impl MemoryGrants {
     /// Why the manifest refuses memory tool `name`, or `None` when it grants
     /// it. What: the tool's scope (`memory.write` for a save or a forget,
     /// else `memory.read`), then, when an allow list is set, a pattern that
-    /// matches `name` or its bare trusty-memory tool name. The reason names no
-    /// memory text.
+    /// matches `name` or its bare trusty-memory tool name, or for a native
+    /// tool the [`LEGACY_WRITE`] entry. The reason names no memory text.
     /// Test: `crate::ask::tests::memory_permissions_tests::an_owner_turn_without_memory_write_gets_no_write_tool`,
-    /// `crate::ask::tests::memory_permissions_tests::a_memory_tool_missing_from_tools_allow_is_not_offered`.
+    /// `crate::ask::tests::memory_permissions_tests::a_memory_tool_missing_from_tools_allow_is_not_offered`,
+    /// `crate::ask::tests::memory_permissions_tests::the_old_memory_write_entry_keeps_remember_list_and_forget`.
     pub(crate) fn refusal(&self, name: &str) -> Option<String> {
         let granted = match &self.granted {
             Ok(granted) => granted,
@@ -111,10 +127,14 @@ impl MemoryGrants {
         }
         let prefix = composed_name(MEMORY_SERVER, "");
         let bare = name.strip_prefix(prefix.as_str()).unwrap_or(name);
+        // #12453: the old `memory_write` entry keeps the three native tools.
+        let legacy =
+            |patterns: &[String]| is_native(name) && allow_patterns_grant(LEGACY_WRITE, patterns);
         match &granted.patterns {
             Some(patterns)
                 if !allow_patterns_grant(name, patterns)
-                    && !allow_patterns_grant(bare, patterns) =>
+                    && !allow_patterns_grant(bare, patterns)
+                    && !legacy(patterns.as_slice()) =>
             {
                 Some(format!("refused: [tools].allow does not name {bare}"))
             }

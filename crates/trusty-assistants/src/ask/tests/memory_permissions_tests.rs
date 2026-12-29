@@ -108,6 +108,27 @@ async fn an_owner_turn_with_memory_write_gets_the_write_tools_and_saves() {
     assert_eq!(texts, vec![FACT.to_string()]);
 }
 
+/// Why: #12453 (Architect ruling) — a manifest whose allow list has only the
+/// old `memory_write` entry keeps `memory_remember`, `memory_list` and
+/// `memory_forget` on an owner turn, as before the manifest checks; a save
+/// still passes the scope and the mutation guard and is stored.
+#[tokio::test]
+async fn the_old_memory_write_entry_keeps_remember_list_and_forget() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let a = home(&tmp, ID);
+    let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
+    let daemon = slot_daemon(drawers.clone()).await;
+    let tools = "allow=['memory_write']\nscopes=['memory.read','memory.write']";
+    let _seam = test_seam::install(&a, vec![manifest(&tmp, tools)]);
+    let save = [("memory_remember", json!({ "text": FACT }))];
+
+    let (offered, _) = ask(&tmp, &a, CLI, false, daemon.socket(), &save).await;
+
+    assert!(holds_writes(&offered), "{offered:?}");
+    let texts: Vec<String> = rows(&drawers).into_iter().map(|(_, text)| text).collect();
+    assert_eq!(texts, vec![FACT.to_string()]);
+}
+
 /// Why: G3 — with an allow list set, a memory tool it does not name is not
 /// offered even when the scope is granted; a glob names every match.
 #[tokio::test]
