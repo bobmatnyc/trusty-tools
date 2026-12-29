@@ -1,6 +1,6 @@
 import FluidAudio
 import Foundation
-import VoiceMacCore
+import LocalSpeech
 
 /// Why: the user compares Parakeet with Apple's recognition.
 /// What: loads the checked folder with FluidAudio's `loadLocal`, which has no download path, and switches
@@ -46,9 +46,17 @@ public actor ParakeetRecognizer: Recognizer {
 }
 
 extension ModelStore {
-    /// Application Support, in a folder that backups leave out.
-    public static func parakeet(in models: URL) -> ModelStore {
-        ModelStore(ParakeetModel.current.manifest, in: models.appending(path: "Parakeet", directoryHint: .isDirectory),
-                   host: HuggingFaceHost())
+    /// `models` is the folder for all models of the app. This uses only the folder `Parakeet` inside, with a folder in it
+    /// that is named after the revision of the model.
+    public static func parakeet(in models: URL, model: ParakeetModel = .current) -> ModelStore {
+        ModelStore(model.manifest, in: models.appending(path: "Parakeet", directoryHint: .isDirectory), host: HuggingFaceHost())
+    }
+}
+
+extension ModelEngine {
+    /// `models` is the folder for all models of the app; `remove` deletes only the folder `Parakeet` inside. Make one
+    /// engine for each folder, and keep it.
+    public static func parakeet(in models: URL, model: ParakeetModel = .current) -> ModelEngine {
+        ModelEngine(store: .parakeet(in: models, model: model), recognizer: ParakeetRecognizer(model))
     }
 }

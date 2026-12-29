@@ -5,8 +5,12 @@ public struct ModelFile: Equatable, Sendable {
     public let path: String
     public let bytes: Int64
     public let sha256: String
+    /// Another place than the `source` of the manifest; the name in it is the last part of `path`. For models whose
+    /// files come from two places, as Whisper does with its tokenizer.
+    public let source: URL?
 
-    public init(_ path: String, _ bytes: Int64, _ sha256: String) {
+    public init(_ path: String, _ bytes: Int64, _ sha256: String, from source: URL? = nil) {
+        self.source = source
         self.path = path
         self.bytes = bytes
         self.sha256 = sha256
@@ -21,10 +25,25 @@ public struct ModelManifest: Sendable {
     public let files: [ModelFile]
     public var bytes: Int64 { files.reduce(0) { $0 + $1.bytes } }
 
-    public init(id: String, source: URL, files: [ModelFile]) {
+    public func url(of file: ModelFile) -> URL {
+        guard let other = file.source else { return source.appending(path: file.path) }
+        return other.appending(path: (file.path as NSString).lastPathComponent)
+    }
+
+    /// Nil when the id or a path leaves the folder: files are written there, and later deleted.
+    public init?(id: String, source: URL, files: [ModelFile]) {
+        // A name with a dot in front is for the parts of a download.
+        guard Self.isInside(id), !id.contains("/"), !id.hasPrefix("."), files.allSatisfy({ Self.isInside($0.path) }) else {
+            return nil
+        }
         self.id = id
         self.source = source
         self.files = files
+    }
+
+    /// Relative, and without an empty part, "." or "..".
+    private static func isInside(_ path: String) -> Bool {
+        path.split(separator: "/", omittingEmptySubsequences: false).allSatisfy { !["", ".", ".."].contains($0) }
     }
 
     /// The model host, and the file servers it redirects to.
@@ -45,12 +64,15 @@ public enum ModelProblem: Error { case missing, damaged }
 /// Why: only the files this build knows may ever run, and half a download must not look like a whole one.
 /// What: downloads into a folder of its own, checks each file, and gives the folder its final name only
 /// then. `verified` checks all files again, and that there are no others. Nothing here starts by itself.
+/// One process and one store for each directory: a second one would delete the downloads and files of this one.
 /// Test: `ModelStoreTests`
 public actor ModelStore {
     public nonisolated let manifest: ModelManifest
     private let directory: URL
     private let host: any ModelHost
     private var running: Set<String> = []
+    /// The folder has a wrong file, and perhaps it could not be deleted.
+    private var isDamaged = false
     private static let prefix = ".partial-"
 
     /// `directory` belongs to one engine only.
@@ -64,7 +86,7 @@ public actor ModelStore {
 
     public func isInstalled() -> Bool {
         removeLeftovers()
-        return FileManager.default.fileExists(atPath: folder.path)
+        return !isDamaged && FileManager.default.fileExists(atPath: folder.path)
     }
 
     /// Deletes what a crash or a quit left of a download. A download that runs now is not touched.
@@ -105,12 +127,13 @@ public actor ModelStore {
         try Task.checkCancellation()
         if files.fileExists(atPath: folder.path) { try files.removeItem(at: folder) }
         try files.moveItem(at: partial, to: folder)
+        isDamaged = false
     }
 
     /// Stops as soon as more bytes come than the file has.
     private func fetch(_ file: ModelFile, to target: URL, progress: @escaping @Sendable (Int64) -> Void) async throws {
         let (excess, alarm) = AsyncStream.makeStream(of: Void.self)
-        let url = manifest.source.appending(path: file.path)
+        let url = manifest.url(of: file)
         try await withThrowingTaskGroup(of: Void.self) { [host] group in
             group.addTask {
                 try await host.fetch(url, to: target) { bytes in
@@ -136,9 +159,11 @@ public actor ModelStore {
             try checkNames()
             for file in manifest.files { try Self.check(file, in: folder) }
         } catch ModelProblem.damaged {
+            isDamaged = true
             try? FileManager.default.removeItem(at: folder)
             throw ModelProblem.damaged
         }
+        isDamaged = false
         return folder
     }
 

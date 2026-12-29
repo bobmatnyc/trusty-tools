@@ -3,11 +3,22 @@ import Foundation
 /// Why: the user has not chosen between the English model and the one for 25 European languages.
 /// What: both, with sizes and SHA-256 sums of the files as published at a fixed revision. `current` is the
 /// only line to change for the other one.
-/// Test: `theParakeetManifestsAreComplete`
+/// Test: `theParakeetManifestsAreComplete`, `theNameAndTheSizeNeedNoEngine`
 public enum ParakeetModel: Sendable, CaseIterable {
     case v2, v3
 
     public static let current = ParakeetModel.v2
+
+    /// For the user. This and the size need no engine; they start nothing and look at no file.
+    public var name: String {
+        switch self {
+        case .v2: "Parakeet TDT 0.6B v2"
+        case .v3: "Parakeet TDT 0.6B v3"
+        }
+    }
+
+    /// The size of the download, 464 MB for v2.
+    public var bytes: Int64 { manifest.bytes }
 
     public var languages: String {
         switch self {
@@ -24,10 +35,10 @@ public enum ParakeetModel: Sendable, CaseIterable {
     }
 
     private static func manifest(_ name: String, _ revision: String, _ files: [ModelFile]) -> ModelManifest {
-        // A fixed text that is always a URL.
+        // Fixed texts that are always a URL and safe paths.
         ModelManifest(id: "\(name)-\(revision.prefix(8))",
                       source: URL(string: "https://huggingface.co/FluidInference/\(name)/resolve/\(revision)/")!,
-                      files: files)
+                      files: files)!
     }
 
     private static let v2Files: [ModelFile] = [

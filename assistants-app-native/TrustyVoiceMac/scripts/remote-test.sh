@@ -1,6 +1,6 @@
 #!/bin/bash
 # Why: another Mac can run the tests without a checkout, a microphone or a permission.
-# What: remote-test.sh <source.tar> <sha256>. Unpacks into its own folder, runs all tests and prints
+# What: remote-test.sh <source.tar> <sha256> [TrustyVoiceMac|TrustyVoiceParakeet]. Without a name it is the Mac app. Unpacks into its own folder, runs all tests and prints
 # the counts. Exit 0 only when every test in the source ran and passed. Opens no window, sends no key.
 # Network: swift fetches the package FluidAudio from github.com at the revision in Package.swift. No model.
 # Each test target gives its own line; all must be there and passed. After a failure each target runs alone, so that
@@ -33,7 +33,11 @@ if [ "${1:-}" = --count ] && [ $# -eq 5 ]; then
   count "$2" "$3" "$4" "$5"
   exit
 fi
-[ $# -eq 2 ] || { echo "usage: $0 <source.tar> <sha256>" >&2; exit 64; }
+package=${3:-TrustyVoiceMac}
+if { [ $# -ne 2 ] && [ $# -ne 3 ]; } || [[ ! $package =~ ^TrustyVoice(Mac|Parakeet)$ ]]; then
+  echo "usage: $0 <source.tar> <sha256> [TrustyVoiceMac|TrustyVoiceParakeet]" >&2
+  exit 64
+fi
 fail() { echo "REFUSED: $1" >&2; exit 2; }
 
 echo "macOS $(sw_vers -productVersion) ($(sw_vers -buildVersion))"
@@ -49,7 +53,7 @@ done
 work=$(mktemp -d "${TMPDIR:-/tmp}/trusty-voice-mac.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 tar -xf "$1" -C "$work"
-cd "$work/assistants-app-native/TrustyVoiceMac"
+cd "$work/assistants-app-native/$package"
 expected=$(cat Tests/*/*.swift | grep -c '@Test')
 targets=()
 for folder in Tests/*/; do targets+=("$(basename "$folder")"); done

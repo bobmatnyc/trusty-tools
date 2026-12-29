@@ -8,8 +8,9 @@ cd "$(dirname "$0")/.."
 work=$(cd "$(mktemp -d)" && pwd -P)
 trap 'rm -rf "${work:?}"' EXIT
 mac=$work/repo/assistants-app-native/TrustyVoiceMac
-mkdir -p "$work/bin" "$mac" "$mac/../TrustyVoice/scripts" "$mac/../TrustyVoice/Sources" "$mac/../TrustyVoice/SpeakerModels" "$mac/../TrustyVoiceKit"
-cp -R scripts Resources Licenses "$mac/"
+mkdir -p "$work/bin" "$mac" "$mac/../TrustyVoice/scripts" "$mac/../TrustyVoice/Sources" "$mac/../TrustyVoice/SpeakerModels" "$mac/../TrustyVoiceKit" "$mac/../TrustyVoiceParakeet/Licenses"
+cp -R scripts Resources "$mac/"
+cp ../TrustyVoiceParakeet/Licenses/Parakeet-CREDITS.txt "$mac/../TrustyVoiceParakeet/Licenses/"
 cp -R ../TrustyVoice/Licenses "$mac/../TrustyVoice/Licenses"
 cp ../TrustyVoice/scripts/speaker_models.sh "$mac/../TrustyVoice/scripts/"
 cp ../TrustyVoiceKit/LICENSE-muesli-ios "$mac/../TrustyVoiceKit/"
@@ -84,6 +85,9 @@ stops "a changed file" "not those of the commit" pack
 git_here commit -qam two
 stops "another commit" "not those of the commit" pack
 git_here reset -q --hard HEAD~1
+echo more >"$mac/../TrustyVoiceParakeet/new.swift"
+stops "a file more in the package" "not in the commit" pack
+rm "$mac/../TrustyVoiceParakeet/new.swift"
 echo more >"$mac/new.swift"
 stops "a file more" "not in the commit" pack
 rm "$mac/new.swift"

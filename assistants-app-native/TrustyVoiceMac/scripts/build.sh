@@ -30,7 +30,7 @@ if [ $# -eq 5 ]; then
 fi
 cd "$(dirname "$0")/.."
 if [ -n "$ready" ]; then
-  parts=(. ../TrustyVoiceKit ../TrustyVoice/Sources ../TrustyVoice/Licenses ../TrustyVoice/scripts ../TrustyVoice/SpeakerModels.sha256)
+  parts=(. ../TrustyVoiceParakeet ../TrustyVoiceKit ../TrustyVoice/Sources ../TrustyVoice/Licenses ../TrustyVoice/scripts ../TrustyVoice/SpeakerModels.sha256)
   git diff --quiet "$commit" -- "${parts[@]}" || fail "the files here are not those of the commit $commit."
   [ -z "$(git ls-files --others --exclude-standard -- "${parts[@]}")" ] || fail "there are files here that are not in the commit."
 fi
@@ -70,7 +70,7 @@ licenses=../TrustyVoice/Licenses
 credit() { printf '\n==== %s ====\n\n' "$1"; cat "$2"; }
 {
   echo "Trusty Voice for the Mac: credits and licenses"
-  credit "Parakeet model" Licenses/Parakeet-CREDITS.txt
+  credit "Parakeet model" ../TrustyVoiceParakeet/Licenses/Parakeet-CREDITS.txt
   credit "Speaker models" "$licenses/SpeakerModels-CREDITS.txt"
   credit "Speaker models, notice of Fluid Inference" "$licenses/SpeakerModels-NOTICE.txt"
   credit "Creative Commons Attribution 4.0 International, for the Parakeet model and the speaker models" "$licenses/SpeakerModels-LICENSE.txt"
