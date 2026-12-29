@@ -73,8 +73,11 @@ const PY_SIGNATURE: &str = "d2544c740b32cff7d25f3594ccfa88643eda6b5d56cfa22aef97
 /// #14546: netcapture.js refuses a reload that would send a form again, and emulation.js keeps the bypass for it;
 /// #12983: cancel.js ends the work in a tab at the user's Cancel, which worker.js takes and pages.js obeys;
 /// pages.js takes the broker's tab_mark, and the banner names whose work it is and leaves at the release;
-/// #13580: secret_text.js holds the text patterns of netcapture.js, which pages.js loads first.
-const EMBEDDED_SIGNATURE: &str = "f3262872a616acc0777eeef9d3715d8cd22dd7924cf27d7cef7b50c718210d94";
+/// #13580: secret_text.js holds the text patterns of netcapture.js, which pages.js loads first;
+/// #11213: console_text.js holds the text rules of the console read in console_read.js, which pages.js
+/// wires in, and which cancel.js and worker.js end as they end a capture; reload_gate.js holds the checked
+/// reload of netcapture.js, moved, which the console read uses too.
+const EMBEDDED_SIGNATURE: &str = "54ac9e8ed87e9f1e5840a481ddcabc26385911da7bacd90efd893478860ab8a7";
 /// The state path of the Python capture (`tests/fixtures/install/*`).
 const PY_STATE: &str = "/private/tmp/p4-cap/home/.trusty/browser";
 const PY_EXE: &str = "/tmp/tb-venv-p1/bin/python3";

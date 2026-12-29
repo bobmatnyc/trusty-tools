@@ -339,6 +339,18 @@ pub const CONNECT: &[Tool] = &[
             "reload",
         ],
     ),
+    // #11213: the leased tab's console, script errors and failed requests.
+    tool(
+        "browser_console_read",
+        &[
+            LEASE,
+            field("window_ms", K::Int, D::Int(1_000)),
+            field("max_entries", K::Int, D::Int(100)),
+            field("reload", K::Bool, D::Bool(false)),
+        ],
+        crate::pages_console::OP,
+        &["lease", "window_ms", "max_entries", "reload"],
+    ),
     tool("browser_release", &[LEASE], "release", &["lease"]),
 ];
 
@@ -407,8 +419,11 @@ impl Server {
         };
         // #13486: page_timing's settings are data only; an argument it does not list is refused, not dropped.
         // #13580: so are page_capture_network's.
-        if matches!(tool.name, "page_timing" | "page_capture_network")
-            && let Json::Object(items) = args
+        // #11213: and browser_console_read's.
+        if matches!(
+            tool.name,
+            "page_timing" | "page_capture_network" | "browser_console_read"
+        ) && let Json::Object(items) = args
             && let Some((key, _)) = items
                 .iter()
                 .find(|(k, _)| tool.fields.iter().all(|f| f.name != k.as_str()))

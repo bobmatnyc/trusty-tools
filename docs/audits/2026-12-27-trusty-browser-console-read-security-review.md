@@ -13,6 +13,16 @@ Approved on 2026-12-28: option A. The console read works under the existing Conn
 - Option B, a separate "console" switch for each profile, off by default: not chosen.
 - Option C, no console read: not chosen.
 
+## Amendments
+
+The text of the review below stays as it was. The changes below apply to two of its controls.
+
+- **Control 17, 2026-12-28: one narrow exception.** With `reload=true`, and only then, the console read may send `Page.reload`, `Page.getFrameTree`, `Page.stopLoading`, `Page.handleJavaScriptDialog`, `Network.setBypassServiceWorker`, `Fetch.enable`, `Fetch.continueRequest`, `Fetch.failRequest` and `Fetch.disable`. They are the checked reload that `page_capture_network` already uses, and stand in one file, `extension/reload_gate.js`. Nothing else is allowed: no script, no expression, no other setting. *Test:* the read's own file names none of them, and a fake Chrome fails the test when one is sent without `reload`.
+- **Control 22, 2026-12-28: reworded.** It now reads: "The read runs no more of a logged error's own code than the page's own logging does." Chrome 138 stays the minimum. *Test:* own accessors run no more often than on an equal page that is never read; the cases below are measured, not judged.
+  - **Accepted risk.** Chrome may still run page code for an inherited getter and for a page-defined `Error.prepareStackTrace`. The page can notice the read and delay it. It gets no more rights.
+  - **Measured:** one read with 4 logged errors added 8 runs of an inherited `name` getter and 4 of `prepareStackTrace`.
+  - **Read in V8's source, not measured:** an inherited `message` when the error was made without one, and `stack` after `delete e.stack`.
+
 ## Risk table
 
 | # | Risk | Severity | Likelihood | Control | Residual |
@@ -57,12 +67,12 @@ Approved on 2026-12-28: option A. The console read works under the existing Conn
 14. **[M]** Reload never silently resends a form. It is refused or needs Chrome's own confirmation. The tool help says unsaved input is lost. *Test:* a POST fixture receives exactly one POST.
 15. **[P]** The debugger detaches, and `Runtime` and `Network` are turned off, on every exit in point 4. A held attachment (emulation, headers) stays but loses `Runtime`. *Test:* one per exit path, including "nothing attached after `browser_release`" (AC3).
 16. **[M]** A cancel is honoured from the start of the call, and an agent disconnect cancels the read. *Test:* `grant_end` while waiting for the debugger turn; a socket closed mid-window.
-17. **[P]** A fixed allowlist of debugger commands (point 6). *Test:* a fake Chrome fails the test on any other command; code-like settings answer `InvalidRequest`.
+17. **[P]** A fixed allowlist of debugger commands (point 6). *Test:* a fake Chrome fails the test on any other command; code-like settings answer `InvalidRequest`. *Amended 2026-12-28: see [Amendments](#amendments).*
 18. **[P]** The audit line records op, outcome, tab, host, child hosts and whether reload was used. Errors carry fixed tokens, never Chrome's text. *Test:* canaries on success, refusal and exception paths are absent from the audit log and stderr.
 19. **[P]** Request entries are built at once from method, URL, status and error. Headers and post data are never stored. Errors map to a fixed list. *Test:* canary header, body and status text are absent from the buffer.
 20. **[M]** A navigation during the read, other than the requested reload, stops it with `stopped: "navigated"`. *Test:* no entry comes from the next document.
 21. **[M]** The spec changes in the same PR: a second exception to DOC-97 4.8, and amended AC3 text (point 4). *Test:* document review.
-22. **[M]** A minimum Chrome version carrying the V8 getter guard (point 6) is set and checked. *Test:* an older version answers a named refusal; a logged error with a user getter runs no page code.
+22. **[M]** A minimum Chrome version carrying the V8 getter guard (point 6) is set and checked. *Test:* an older version answers a named refusal; a logged error with a user getter runs no page code. *Amended 2026-12-28: see [Amendments](#amendments).*
 
 **Added after the review:** a read that waits for the debugger turn can give up its place. A running read ends within 2 s on Cancel, on the end of its grant and on a lost link.
 
