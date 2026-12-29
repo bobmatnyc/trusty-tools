@@ -363,7 +363,7 @@ async fn restore_corpus_for_entry(indexer: &mut CodeIndexer, entry: &PersistedIn
 /// failed rename records a `json_to_redb` fault and changes nothing else. `Ok(0)` runs the [`MigrationRunner`] with
 /// [`JsonCorpusToRedbMigration`], which seeds redb from the snapshot and
 /// writes the stamp after each successful step. `Err` runs no migration and
-/// writes nothing; when a snapshot is present it records a `json_to_redb`
+/// writes nothing; it marks the load failed (#5917), and when a snapshot is present it records a `json_to_redb`
 /// fault naming the snapshot and the load error, so status reads `degraded`.
 /// Test: `a_failed_redb_load_never_imports_and_records_a_fault`,
 /// `a_stale_snapshot_beside_a_populated_corpus_is_retired`,
@@ -396,6 +396,8 @@ fn migrate_after_redb_load(
                 "warm-boot: redb corpus load failed for '{index_id}' ({e}) — \
                  no migration runs over a corpus that could not be read (#8134)"
             );
+            // #5917: the empty maps must not answer as an empty index.
+            indexer.mark_corpus_load_failed(format!("corpus load failed: {e:#}"));
             if let Some(snapshot) = legacy_snapshot_source(indexer) {
                 indexer.record_migration_failure(
                     crate::core::indexer::MIGRATION_STAGE_JSON_TO_REDB,

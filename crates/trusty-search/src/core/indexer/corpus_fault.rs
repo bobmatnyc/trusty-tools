@@ -21,6 +21,7 @@
 //!
 //! Test: `core::indexer::tests::corpus_fault`.
 
+use std::sync::atomic::Ordering;
 use std::sync::Mutex;
 
 use super::CodeIndexer;
@@ -118,6 +119,28 @@ impl CorpusReadFault {
 }
 
 impl CodeIndexer {
+    /// Mark an index whose corpus opened and then failed its load (#5917).
+    ///
+    /// Why: the load after a park or a restart left the maps empty with nothing
+    /// recorded, so a word-only search read nothing and answered `200` empty.
+    /// What: records the fault and marks both maps evicted. Readers then treat
+    /// the index as any unreadable one: the next query reloads it, and a reload
+    /// that succeeds clears the fault. Writes nothing to the corpus (#8134).
+    /// Test: `a_failed_load_after_a_park_is_never_an_empty_page`,
+    /// `a_failed_load_at_start_is_never_an_empty_page`,
+    /// `a_failed_load_ends_when_the_corpus_reads_again`.
+    pub(crate) fn mark_corpus_load_failed(&self, detail: String) {
+        self.corpus_read_fault.record(detail);
+        // Flags and generation change together, as for an eviction (#3683).
+        let mut generation = self
+            .rehydrate_generation
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        self.chunks_evicted.store(true, Ordering::Relaxed);
+        self.bm25_entities_evicted.store(true, Ordering::Relaxed);
+        *generation += 1;
+    }
+
     /// Refuse a search page the durable corpus cannot vouch for (#5917).
     ///
     /// Why: a query waits only briefly for a rehydrate. One still running when
