@@ -187,35 +187,88 @@ fn sandbox_pid_requires_the_pidfile_and_a_matching_argv() {
     let error = sandbox_pid(&socket).expect_err("a process of another data dir");
     assert!(error.contains("does not run with --data-dir"), "{error}");
 
-    // A process whose argv names the data dir is accepted. `read _` is a shell
-    // builtin, so the stand-in forks no child that `kill` could orphan; the
-    // piped stdin keeps the builtin blocking, and null stdout/stderr leave no
-    // inherited descriptor open past the test.
+    let (pid, accepted, rss) = probe_stand_in(&socket, &data_dir, &pidfile);
+    assert_eq!(accepted, Ok(pid));
+    assert!(rss.expect("child rss").bytes > 0);
+}
+
+/// #14096: the socket and `--data-dir` come from the launcher's own dry run,
+/// so moving its layout without the probe fails here.
+#[test]
+fn sandbox_pid_accepts_the_launcher_layout_and_the_live_socket_stays_refused() {
+    use crate::storage_probe::socket_benchmark::validate_socket;
+
+    // A short base: the launcher refuses a socket path over 103 bytes.
+    let sandbox = tempfile::tempdir_in("/tmp").expect("sandbox dir");
+    let script =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/sandbox_search_daemon.sh");
+    let out = Command::new("bash")
+        .arg(&script)
+        .args(["--dry-run", "--bin", "/bin/sh", "--dir"])
+        .arg(sandbox.path())
+        .output()
+        .expect("run the launcher");
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "{text}{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let after = |marker: &str| {
+        text.lines()
+            .find_map(|l| l.split_once(marker))
+            .map(|(_, rest)| PathBuf::from(rest))
+            .unwrap_or_else(|| panic!("no {marker:?} in the dry run: {text}"))
+    };
+    let socket = after("sandbox_search_daemon: socket: ");
+    let data_dir = after(" --data-dir ");
+    std::fs::create_dir_all(&data_dir).expect("data dir");
+    let pidfile = sandbox.path().join(SANDBOX_PID_FILE);
+
+    let (pid, accepted, _) = probe_stand_in(&socket, &data_dir, &pidfile);
+    assert_eq!(accepted, Ok(pid));
+
+    // #9993: the same layout is still refused when it is the live socket.
+    let error =
+        validate_socket(Some(socket.as_os_str()), &socket).expect_err("the live socket is refused");
+    assert!(error.contains("live install's socket"), "{error}");
+}
+
+/// Read `sandbox_pid` and `rss_bytes` for a stand-in daemon whose argv names
+/// `data_dir` and whose pid is written to `pidfile`; returns that pid first.
+fn probe_stand_in(
+    socket: &Path,
+    data_dir: &Path,
+    pidfile: &Path,
+) -> (u32, Result<u32, String>, Result<RssReading, String>) {
+    // `read _` is a shell builtin, so the stand-in forks no child that `kill`
+    // could orphan; the piped stdin keeps the builtin blocking, and null
+    // stdout/stderr leave no inherited descriptor open past the test.
     let mut child = Command::new("/bin/sh")
         .args(["-c", "read _", "sandbox-probe", "--data-dir"])
-        .arg(&data_dir)
+        .arg(data_dir)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
         .expect("spawn a stand-in daemon");
-    std::fs::write(&pidfile, format!("{}\n", child.id())).expect("child pid");
+    let pid = child.id();
+    std::fs::write(pidfile, format!("{pid}\n")).expect("child pid");
     // `spawn` returns before the kernel publishes the new argv, so a read
     // straight away can see an empty `/proc/<pid>/cmdline`. Wait for it, bounded.
     let published = (0..250).any(|_| {
-        let ready = process_argv(child.id()).is_ok_and(|a| a.contains("sandbox-probe"));
+        let ready = process_argv(pid).is_ok_and(|a| a.contains("sandbox-probe"));
         if !ready {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         ready
     });
-    let accepted = sandbox_pid(&socket);
-    let rss = rss_bytes(child.id());
+    let accepted = sandbox_pid(socket);
+    let rss = rss_bytes(pid);
     child.kill().expect("stop the stand-in");
     child.wait().expect("reap the stand-in");
     assert!(published, "the stand-in's argv never appeared within 5 s");
-    assert_eq!(accepted, Ok(child.id()));
-    assert!(rss.expect("child rss").bytes > 0);
+    (pid, accepted, rss)
 }
 
 #[test]
