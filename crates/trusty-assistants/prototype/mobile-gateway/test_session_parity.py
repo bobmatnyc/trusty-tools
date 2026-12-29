@@ -22,7 +22,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 
 HERE = Path(__file__).resolve().parent
 NATIVE = HERE.parents[3] / "assistants-app-native" / "NativeSession"
-SHARED = ("gateway", "marin_speech", "spoken_numbers", "mobile_sessions", "mobile_gateway", "access_log")
+SHARED = ("gateway", "marin_speech", "speech_pauses", "spoken_numbers", "mobile_sessions", "mobile_gateway", "access_log")
 CAP_NAMES = ("SIGN_IN_CAP", "SLEEP_CLOCK")
 
 
@@ -176,6 +176,9 @@ class SessionParity(unittest.TestCase):
                      "send_controls", "send_json", "send_error"):
             with self.subTest(function=name):
                 self.assertEqual(shape(getattr(native, name).__code__), shape(getattr(prototype, name).__code__))
+
+    def test_speech_pauses_are_the_same_file(self):
+        self.assertEqual((NATIVE / "speech_pauses.py").read_bytes(), (HERE / "speech_pauses.py").read_bytes())
 
 
 if __name__ == "__main__":
