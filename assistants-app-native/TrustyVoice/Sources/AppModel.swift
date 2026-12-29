@@ -11,6 +11,11 @@ import TrustyVoiceKit
 @MainActor @Observable
 final class AppModel {
     enum Mode { case dictation, conversation, meetings }
+    /// A page that covers the tabs.
+    enum Page: Hashable { case mac, about, audioLog, transcript(Recording.ID) }
+
+    /// The open pages, the last one on the screen. Every page is in here, so that `speakAgain` can close them.
+    var pages: [Page] = []
 
     /// The tab on the screen. In a hidden tab only a meeting goes on; its bar is above all tabs.
     var mode = Mode.dictation {
@@ -112,11 +117,12 @@ final class AppModel {
     }
 
     /// Why: the button stands above all tabs, and it can open the microphone of the conversation, whose Stop is in its tab.
-    /// What: shows that tab first, which ends a dictation and keeps its words. A meeting goes on: the conversation then
-    /// refuses to start and keeps the button.
-    /// Test: `retryFromAnotherTabShowsTheConversation`, `retryDoesNotEndAMeeting`
+    /// What: closes the open pages and shows that tab first, which ends a dictation and keeps its words. A meeting goes on:
+    /// the conversation then refuses to start and keeps the button.
+    /// Test: `retryFromAnotherTabShowsTheConversation`, `retryClosesAnOpenedPage`, `retryDoesNotEndAMeeting`
     func speakAgain(_ notice: Notice) async {
         guard conversation.notices.contains(where: { $0.id == notice.id && $0.again != nil }) else { return }
+        pages = []
         mode = .conversation
         await conversation.speakAgain(notice)
     }

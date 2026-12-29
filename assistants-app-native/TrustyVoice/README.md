@@ -106,7 +106,7 @@ rsvg-convert -w 1024 -h 1024 ../Artwork/trusty-voice.svg \
 - Stop, an interruption or a replaced answer closes the request. The next one starts only after that.
 - If the session with the Mac has ended, the app locks and listening ends. Retry then asks for the unlock, starts the
   conversation again and plays the answer. Words that you were saying become a card.
-  A tap on Retry in another tab opens the Conversation tab first and ends a dictation, whose words stay. During a meeting
+  A tap on Retry closes an open page, such as "Your Mac". In another tab it opens the Conversation tab first and ends a dictation, whose words stay. During a meeting
   the conversation does not start; the meeting goes on, and Retry stays.
 - An answer over 9000 bytes of text, about ten minutes of speech, is not spoken. The message asks you to read it, without a
   Retry. The reason is the cost of the voice, and the memory: the sound of ten minutes takes about 58 MB.

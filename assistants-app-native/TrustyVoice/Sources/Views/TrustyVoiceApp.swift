@@ -45,7 +45,7 @@ struct RootView: View {
                            model.dismiss($0)
                            transcripts.dismiss($0)
                        })
-            NavigationStack {
+            NavigationStack(path: $model.pages) {
                 TabView(selection: $model.mode) {
                     Tab("Dictation", systemImage: "text.cursor", value: AppModel.Mode.dictation) {
                         DictationView(model: model.dictation)
@@ -54,15 +54,16 @@ struct RootView: View {
                         ConversationView(model: model.conversation, link: link)
                     }
                     Tab("Meetings", systemImage: "person.2.wave.2", value: AppModel.Mode.meetings) {
-                        MeetingView(model: model.meeting, transcripts: transcripts)
+                        MeetingView(model: model.meeting, transcripts: transcripts, showTranscript: { model.pages.append(.transcript($0)) })
                     }
                 }
+                .navigationDestination(for: AppModel.Page.self) { page($0) }
                 .navigationTitle("Trusty Voice")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
-                    NavigationLink { PairingView(link: link, marin: model.conversation.marin) } label: { Label("Your Mac", systemImage: link.symbol) }
+                    NavigationLink(value: AppModel.Page.mac) { Label("Your Mac", systemImage: link.symbol) }
                         .accessibilityLabel("Your Mac: \(link.title)")
-                    NavigationLink { LicensesView(log: model.log) } label: { Label("About", systemImage: "info.circle") }
+                    NavigationLink(value: AppModel.Page.about) { Label("About", systemImage: "info.circle") }
                         .accessibilityLabel("About and licenses")
                 }
             }
@@ -75,6 +76,18 @@ struct RootView: View {
         }
         .onChange(of: model.meeting.microphone.state.isRunning) { _, isRunning in
             if isRunning { transcripts.recordingStarted() }
+        }
+    }
+
+    @ViewBuilder private func page(_ page: AppModel.Page) -> some View {
+        switch page {
+        case .mac: PairingView(link: link, marin: model.conversation.marin)
+        case .about: LicensesView()
+        case .audioLog: AudioLogView(log: model.log)
+        case .transcript(let id):
+            if let recording = model.meeting.recordings.first(where: { $0.id == id }) {
+                TranscriptView(recording: recording, model: transcripts, isRecording: model.meeting.microphone.state.isRunning)
+            }
         }
     }
 }

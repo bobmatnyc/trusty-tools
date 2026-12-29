@@ -63,7 +63,7 @@ struct ConversationView: View {
     }
 
     private var pairingLink: some View {
-        NavigationLink { PairingView(link: link, marin: model.marin) } label: {
+        NavigationLink(value: AppModel.Page.mac) {
             Label("Pair with your Mac", systemImage: "qrcode.viewfinder").frame(maxWidth: .infinity)
         }
         .buttonStyle(.borderedProminent)

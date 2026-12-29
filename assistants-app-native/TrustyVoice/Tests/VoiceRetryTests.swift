@@ -223,6 +223,19 @@ struct VoiceRetryTests {
         await end(app.conversation)
     }
 
+    /// A page covers the tabs, and the Stop of the conversation is in one of them.
+    @Test(arguments: [[AppModel.Page.mac], [.about, .audioLog], [.transcript("x")]])
+    func retryClosesAnOpenedPage(pages: [AppModel.Page]) async throws {
+        let (app, notice) = try await endedSession(FakeDictation(), FakeMeeting())
+        app.pages = pages
+        await app.speakAgain(Notice("without a button"))
+        #expect(app.pages == pages)
+        await app.speakAgain(notice)
+        #expect(app.pages.isEmpty)
+        try await open(app.conversation, starts: 2)
+        await end(app.conversation)
+    }
+
     @Test func retryDoesNotEndAMeeting() async throws {
         let meeting = FakeMeeting()
         let (app, notice) = try await endedSession(FakeDictation(), meeting)
