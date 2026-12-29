@@ -329,8 +329,13 @@ pub(super) async fn restore_indexes(
         ),
         None => tracing::info!("warm-boot: age gate off ({WARMBOOT_MAX_AGE_HOURS_ENV}=0, #8275)"),
     }
-    let (eager_entries, cold_entries) =
+    let (eager_entries, mut cold_entries) =
         select_fresh_warmboot_entries(all_entries, max_warmboot, max_age, now_unix);
+    // #14094 review: the eager set loads with no admission, so cut it to the
+    // resident byte budget; the rest lazy-load through admission.
+    let (eager_entries, mut over_budget) =
+        crate::service::server::gate_eager_on_budget(state, eager_entries).await;
+    cold_entries.append(&mut over_budget);
     let indexes_lazy = cold_entries.len();
 
     if indexes_lazy > 0 {

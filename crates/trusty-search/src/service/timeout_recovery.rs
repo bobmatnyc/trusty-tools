@@ -204,6 +204,25 @@ pub async fn recover_timed_out_indexes(
                 );
             }
             RecoveryAction::Retry { attempt } => {
+                // #14094 review: a recovery is not a query; it loads only into
+                // free resident budget and never evicts to make room.
+                let admitted = match crate::service::server::admit_cold_load(
+                    state,
+                    &id,
+                    crate::service::server::LoadAdmission::Prewake,
+                )
+                .await
+                {
+                    Ok(admitted) => admitted,
+                    Err(e) => {
+                        tally.still_timing_out += 1;
+                        tracing::info!(
+                            index_id = %id.0,
+                            "timeout-recovery: retry deferred, no resident budget free: {e}"
+                        );
+                        continue;
+                    }
+                };
                 attempts.insert(id.clone(), attempt);
                 let s = Arc::clone(state);
                 let e = Arc::clone(&embedder);
@@ -211,6 +230,20 @@ pub async fn recover_timed_out_indexes(
                     crate::service::lazy_restore::restore_index_on_demand(&s, &e, en).await;
                 })
                 .await;
+                // #14094 N1: the restore charges the index at registration and
+                // refuses it there when it does not fit; the claim ends here.
+                drop(admitted);
+                if let Some(e) = state.resident_budget.take_refusal(&id.0) {
+                    // A capacity refusal is not a failed attempt.
+                    attempts.insert(id.clone(), so_far);
+                    tally.still_timing_out += 1;
+                    tracing::info!(
+                        index_id = %id.0,
+                        "timeout-recovery: retry deferred, the restore did not fit the \
+                         resident budget: {e}"
+                    );
+                    continue;
+                }
                 if outcome.is_complete() && state.registry.get(&id).is_some() {
                     state.cold_store.mark_loaded(&id);
                     attempts.remove(&id);

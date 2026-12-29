@@ -63,6 +63,28 @@ async fn build_and_index(
     )
 }
 
+/// Park `id` once its load repair has ended (#14094), within 20 s.
+///
+/// Why: a load holds its index until the graph repair it starts has ended, and
+/// a park is refused meanwhile. The caller still asserts that it parked.
+async fn park_after_load(
+    id: &IndexId,
+    registry: &IndexRegistry,
+    cold: &ColdIndexStore,
+    entry: &PersistedIndex,
+) -> bool {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    loop {
+        if cold_park_index(id, registry, cold, entry.clone(), || false).await {
+            return true;
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return false;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
 /// Reload `id` from the cold store via the real `get_or_load_index` path,
 /// mirroring what `restore_index_on_demand` does (minus the daemon-only
 /// `SearchAppState` plumbing): build a fresh indexer from `entry` and
@@ -227,7 +249,7 @@ async fn cold_park_then_reload_returns_identical_search_results() {
     let rows_before = corpus_rows(&redb_path, &snaps.path().join("before.redb"));
 
     // Park.
-    let parked = cold_park_index(&id, &registry, &cold, entry.clone(), || false).await;
+    let parked = park_after_load(&id, &registry, &cold, &entry).await;
     assert!(parked, "a resident index must be parkable");
     assert!(
         registry.get(&id).is_none(),
@@ -298,7 +320,7 @@ async fn park_reload_park_cycle_is_lossless() {
     registry.register(handle);
 
     // First park → reload.
-    assert!(cold_park_index(&id, &registry, &cold, entry.clone(), || false).await);
+    assert!(park_after_load(&id, &registry, &cold, &entry).await);
     let reloaded_1 =
         reload_via_cold_path(&id, &registry, &cold, entry.clone(), Arc::clone(&embedder)).await;
     let results_1 = search_signature(&reloaded_1, "gamma_function").await;
@@ -316,7 +338,7 @@ async fn park_reload_park_cycle_is_lossless() {
     // #10738: compare rows, not file length — redb's close-time tail trim moves the length.
     let snaps = tempfile::tempdir().unwrap();
     let rows_before_second_park = corpus_rows(&redb_path, &snaps.path().join("before.redb"));
-    assert!(cold_park_index(&id, &registry, &cold, entry.clone(), || false).await);
+    assert!(park_after_load(&id, &registry, &cold, &entry).await);
     assert_eq!(
         corpus_rows(&redb_path, &snaps.path().join("after.redb")),
         rows_before_second_park,
@@ -389,7 +411,7 @@ async fn cold_park_persists_a_dirty_vector_store_before_detaching() {
     let id = IndexId::new(id_str.to_string());
     registry.register(handle);
 
-    let parked = cold_park_index(&id, &registry, &cold, entry.clone(), || false).await;
+    let parked = park_after_load(&id, &registry, &cold, &entry).await;
     assert!(parked, "a resident index with a saveable store must park");
 
     // The registry files and the corpus stay untouched — only the index's own

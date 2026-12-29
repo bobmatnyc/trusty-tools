@@ -273,10 +273,13 @@ pub(crate) async fn graph_neighbors_report(
     let err = |code: StatusCode, msg: String| (code, serde_json::json!({ "error": msg }));
 
     let index_id = IndexId::new(id);
+    // #14094 C1: a real read; hold it in flight so no eviction parks it mid-read.
+    let _in_flight = state.query_activity.begin(&index_id);
     let handle = state
         .registry
         .get(&index_id)
         .ok_or_else(|| err(StatusCode::NOT_FOUND, format!("unknown index '{index_id}'")))?;
+    super::query_stamp::record_query_stamp(state, &index_id).await;
 
     let dirs: &[Direction] = match params.direction.as_deref().unwrap_or("both") {
         "in" | "inbound" => &[Direction::Incoming],

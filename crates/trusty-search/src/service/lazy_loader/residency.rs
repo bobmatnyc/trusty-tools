@@ -35,10 +35,13 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
+use crate::core::indexer::{UnloadSave, UNLOAD_SAVE_RETRY};
 use crate::core::memory_policy::{detect_total_ram_mb, MemoryTier};
 use crate::core::registry::{IndexId, IndexRegistry};
 use crate::service::persistence::PersistedIndex;
+use crate::service::reindex::{detach_unless_held, unload_hold};
 
+use super::park_refused::ParkRefused;
 use super::store::{select_warmboot_entries, ColdIndexStore};
 
 /// The one env value that turns the resident-index cap off entirely (#6821).
@@ -527,21 +530,23 @@ pub async fn cold_park_index(
 /// gone — silently, with the index looking healthy. #2161 shipped the park with
 /// the cap off by default, which made this rare; #6821 turns the cap on for
 /// every host and makes it the ordinary path.
-/// What: calls [`CodeIndexer::save_vector_store`] — the same path the shutdown
-/// flush takes — against the entry's snapshot path, under the indexer read
-/// lock. Returns `true` when the caller may proceed to detach: the save
-/// succeeded, no store is wired (BM25-only), or the entry has no resolvable
-/// snapshot path. Returns `false` on a save error so the caller parks nothing
-/// and the next sweep retries; losing 120 s of residency headroom is cheaper
-/// than losing the writes. A store already serving from its mmap view has
-/// nothing unpersisted and `UsearchStore::save` short-circuits it.
+/// What: calls `CodeIndexer::save_before_unload` against the entry's snapshot
+/// path, under the indexer read lock. Returns `true` when the caller may
+/// proceed to detach: the save succeeded, there is nothing to save, or the
+/// entry has no resolvable snapshot path. Returns `false` on a save error so
+/// the caller parks nothing and the next sweep retries; losing 120 s of
+/// residency headroom is cheaper than losing the writes. #14094: a refused
+/// save of a non-empty store is `false` too, and no save is tried again for
+/// `UNLOAD_SAVE_RETRY`; a call inside that period only logs at debug. A store
+/// already serving from its mmap view has nothing unpersisted and `UsearchStore::save` short-circuits it.
 ///
 /// This is a durable write to the index's OWN snapshot path, which the
 /// non-destructive contract in [`cold_park_index`] already permits — it is what
 /// the shutdown flush and the incremental persister write. `indexes.toml`,
 /// `roots.toml`, and the redb corpus are still untouched.
 /// Test: `cold_park_persists_a_dirty_vector_store_before_detaching` in
-/// `tests/residency_cold_park.rs`.
+/// `tests/residency_cold_park.rs`,
+/// `an_index_whose_save_is_refused_is_never_unloaded`.
 async fn persist_before_park(
     id: &IndexId,
     handle: &Arc<crate::core::registry::IndexHandle>,
@@ -571,14 +576,19 @@ async fn persist_before_park(
         }
     };
     let started = std::time::Instant::now();
-    let saved = handle
-        .indexer
-        .read()
-        .await
-        .save_vector_store(&hnsw_path)
-        .await;
+    let saved = {
+        let indexer = handle.indexer.read().await;
+        if indexer.unload_save_on_hold(started) {
+            tracing::debug!(
+                "residency-park: '{}' stays resident, its save was refused (#14094)",
+                id.0
+            );
+            return false;
+        }
+        indexer.save_before_unload(&hnsw_path).await
+    };
     match saved {
-        Ok(true) => {
+        Ok(UnloadSave::Written) => {
             let bytes = std::fs::metadata(&hnsw_path).map(|m| m.len()).unwrap_or(0);
             tracing::info!(
                 "residency-park: saved '{}' HNSW snapshot before detaching \
@@ -588,12 +598,22 @@ async fn persist_before_park(
             );
             true
         }
-        Ok(false) => {
+        Ok(UnloadSave::NothingToSave) => {
             tracing::debug!(
-                "residency-park: '{}' has no vector store to save — parking (#6870)",
+                "residency-park: '{}' has nothing to save — parking (#6870)",
                 id.0
             );
             true
+        }
+        Ok(UnloadSave::Refused) => {
+            tracing::warn!(
+                "residency-park: refusing to park '{}' — its vector store refused to save, \
+                 and parking now could drop vectors held only in memory. No save is tried \
+                 again for {}s (#14094)",
+                id.0,
+                UNLOAD_SAVE_RETRY.as_secs()
+            );
+            false
         }
         Err(e) => {
             tracing::warn!(
@@ -615,25 +635,52 @@ pub(crate) async fn cold_park_index_inner(
     reindex_in_flight: impl FnOnce() -> bool,
     hook: impl FnOnce(),
 ) -> bool {
+    try_cold_park_index(id, registry, cold_store, entry, reindex_in_flight, hook)
+        .await
+        .is_ok()
+}
+
+/// [`cold_park_index_inner`], naming why a refused park left the index loaded.
+///
+/// Why: #14094 — a decommission park waits for one holder only, a watcher
+/// rescan, and its refusal must name the real one.
+/// Test: `a_refused_decommission_park_names_the_actual_holder_14094`.
+pub(crate) async fn try_cold_park_index(
+    id: &IndexId,
+    registry: &IndexRegistry,
+    cold_store: &ColdIndexStore,
+    entry: PersistedIndex,
+    reindex_in_flight: impl FnOnce() -> bool,
+    hook: impl FnOnce(),
+) -> Result<(), ParkRefused> {
     // 0. In-flight-cold-load guard: `id` still being a member of `cold_store`
     //    means a concurrent `get_or_load_index` call has this id's cold entry
     //    claimed and has not yet reached `mark_loaded` — see the function doc
     //    for the full race analysis. Skip; the next sweep tick retries once
     //    the load has settled.
     if cold_store.contains(id) {
-        return false;
+        return Err(ParkRefused::Loading);
     }
     // 0.5. Snapshot the handle we intend to park (issue #3995 round 4 HIGH —
     //    see "Concurrent-write guard" on `cold_park_index`). `None` means the
     //    id has already been removed (concurrent delete/orphan-reap) —
     //    nothing to park.
     let Some(expected) = registry.get(id) else {
-        return false;
+        return Err(ParkRefused::Replaced);
     };
+    // 0.6. #14094: a reindex, an embed job in any state or a restore owes this
+    //    handle work. Refused here, before the save, and again at the detach.
+    if let Some(held) = unload_hold(id) {
+        tracing::info!(
+            "residency-park: '{}' stays resident, held by {held} (#14094)",
+            id.0
+        );
+        return Err(ParkRefused::Held(held));
+    }
     // 0.75. #6870: persist before detaching. Nothing has been mutated yet, so a
     //    failed save is a clean no-op and the next sweep retries.
     if !persist_before_park(id, &expected, &entry).await {
-        return false;
+        return Err(ParkRefused::SaveFailed);
     }
     // 1. Make the index discoverable as "cold" FIRST — closes the gap where a
     //    concurrent query would otherwise see it in neither store. Capture
@@ -660,16 +707,29 @@ pub(crate) async fn cold_park_index_inner(
     //    from the cold store. The next sweep tick retries.
     if reindex_in_flight() {
         tracing::info!(
-            "residency-park: aborting park of '{}' — a reindex started while the \
-             pre-park snapshot was being persisted (#6957)",
+            "residency-park: aborting park of '{}' — a reindex or query started while \
+             the pre-park snapshot was being persisted (#6957)",
             id.0
         );
         cold_store.mark_loaded_if(id, own_token);
-        return false;
+        return Err(ParkRefused::Rechecked);
     }
     // 2. Atomically detach the live handle. In-flight readers holding the old
     //    Arc finish safely (see `IndexRegistry::remove_and_get`'s own doc).
-    let (_removed, handle) = registry.remove_and_get(id);
+    //    #14094: the hold check and the detach are one step, so a job that
+    //    starts during the save above is always seen.
+    let detached = detach_unless_held(id, || registry.remove_and_get(id));
+    let (_removed, handle) = match detached {
+        Ok(detached) => detached,
+        Err(held) => {
+            tracing::info!(
+                "residency-park: aborting park of '{}', held by {held} (#14094)",
+                id.0
+            );
+            cold_store.mark_loaded_if(id, own_token);
+            return Err(ParkRefused::Held(held));
+        }
+    };
     match handle {
         Some(h) if Arc::ptr_eq(&h, &expected) => {
             // We parked the exact handle we observed at entry. Normal path.
@@ -679,7 +739,7 @@ pub(crate) async fn cold_park_index_inner(
             if super::park_close::close_corpus_for_park(id, &h, super::park_close::PARK_CLOSE_WAIT)
                 .await
             {
-                return true;
+                return Ok(());
             }
             // #13216: rollback — the store is back in the indexer; put the
             // handle back unless a concurrent registration took the id, then
@@ -688,7 +748,7 @@ pub(crate) async fn cold_park_index_inner(
                 registry.restore(h);
             }
             cold_store.mark_loaded_if(id, own_token);
-            false
+            Err(ParkRefused::CorpusBusy)
         }
         Some(h) => {
             // A concurrent create/relocate/reindex-override swapped in a
@@ -699,7 +759,7 @@ pub(crate) async fn cold_park_index_inner(
             // `id` is never left in neither store.
             registry.restore(h);
             cold_store.mark_loaded_if(id, own_token);
-            false
+            Err(ParkRefused::Replaced)
         }
         None => {
             // Lost a race with a concurrent delete/orphan-reap: undo the cold
@@ -707,7 +767,7 @@ pub(crate) async fn cold_park_index_inner(
             // gone index doesn't linger as an orphaned, permanently-unloadable
             // cold entry.
             cold_store.mark_loaded_if(id, own_token);
-            false
+            Err(ParkRefused::Replaced)
         }
     }
 }

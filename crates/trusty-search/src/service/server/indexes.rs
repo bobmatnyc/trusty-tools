@@ -726,6 +726,13 @@ pub(crate) async fn create_index_report(
             // #4390: no deferred-embed pass has been queued for a new index.
             deferred_embed_pending: false,
             serve_only,
+            // #14094: a create over an existing id keeps its config pin; the
+            // upsert rewrites the whole record. A new index has no charge yet.
+            resident_pin: crate::service::persistence::find_index_registry_entry(&req.id)
+                .ok()
+                .flatten()
+                .is_some_and(|e| e.resident_pin),
+            resident_chunks: None,
         },
     ) {
         tracing::warn!("could not persist index registry for {}: {e}", req.id);

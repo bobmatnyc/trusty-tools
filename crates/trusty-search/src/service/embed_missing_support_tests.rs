@@ -126,6 +126,18 @@ pub(crate) async fn unembedded_handle(
     (handle, store, dir)
 }
 
+/// Make the shrink guard (#1717) refuse every save to `hnsw_path`: its sidecar
+/// claims 4,000 vectors on disk. Returns the sidecar; removing it lifts this.
+pub(crate) fn refuse_saves_to(hnsw_path: &std::path::Path) -> std::path::PathBuf {
+    let sidecar = hnsw_path.with_extension("keys.json");
+    let keys: std::collections::HashMap<String, u64> =
+        (0..4_000).map(|n| (format!("k{n}"), n)).collect();
+    let map = serde_json::json!({ "id_to_key": keys, "next_key": 4_000, "dim": DIM });
+    std::fs::create_dir_all(sidecar.parent().expect("parent")).expect("mkdir");
+    std::fs::write(&sidecar, map.to_string()).expect("sidecar");
+    sidecar
+}
+
 /// An index whose embedder died in wave 2 of the semantic stage.
 ///
 /// Returns the handle, the embedder, the store, the chunk count and the number

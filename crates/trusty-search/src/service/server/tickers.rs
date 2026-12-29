@@ -111,12 +111,13 @@ pub(super) fn spawn_disk_size_ticker(state: Arc<SearchAppState>) {
     });
 }
 
-/// Spawn a background ticker that evicts each index's in-memory `chunks` map,
-/// BM25 corpus, and per-file entity map, and demotes its HNSW vector store
-/// back to mmap-view mode, after the index has been idle past the configured
-/// window (issue #83 follow-up; BM25/entities added by issue #2162; HNSW
-/// re-view added by issue #2164; cost-scaled threshold + oldest-idle-first
-/// ordering added by issue #3683 slice 2).
+/// Spawn a background ticker that demotes each index's HNSW vector store back
+/// to mmap-view mode and, only while the query-idle window is off (#14094),
+/// evicts its in-memory `chunks` map, BM25 corpus, and per-file entity map,
+/// after the index has been idle past the configured window (issue #83
+/// follow-up; BM25/entities added by issue #2162; HNSW re-view added by issue
+/// #2164; cost-scaled threshold + oldest-idle-first ordering added by issue
+/// #3683 slice 2).
 ///
 /// Why (idle-memory audit): the durable redb corpus already serves the query
 /// hot path, so an index that hasn't been queried or ingested for a while is
@@ -124,14 +125,15 @@ pub(super) fn spawn_disk_size_ticker(state: Arc<SearchAppState>) {
 /// that same text, and per-file entity lists in the process heap for nothing.
 /// `CodeIndexer::evict_chunks_if_idle` and `evict_bm25_entities_if_idle` each
 /// reclaim their slice of that heap and lazily rehydrate from redb on the
-/// next access; this ticker is what drives both on a fixed cadence across
-/// every registered index. It mirrors the `spawn_*_ticker` pattern: a
-/// detached task holding a `Weak<SearchAppState>` so it stops when the daemon
+/// next access; this ticker drives both across every registered index while
+/// `TRUSTY_QUERY_IDLE_EVICT_SECS` is `0`. With that window on (the default),
+/// `idle_budget_sweep` unloads the whole index instead (#14094). It mirrors the
+/// `spawn_*_ticker` pattern: a detached task holding a `Weak<SearchAppState>` so it stops when the daemon
 /// drops its last `Arc`.
 /// What: every 60 s, resolves the shared base idle window via
 /// `crate::core::indexer::idle_evict_secs()` (env `TRUSTY_CHUNKS_IDLE_EVICT_SECS`;
-/// `0` disables both evictions and the ticker idles) and delegates the sweep
-/// itself to [`run_idle_eviction_tick`] — see that function for the
+/// `0` disables the whole tick) and the query-idle window, and delegates the
+/// sweep itself to [`run_idle_eviction_tick`] — see that function for the
 /// per-index cost-scaled threshold and oldest-idle-first ordering.
 /// Test: `idle_eviction_drops_and_lazily_rehydrates_chunks`,
 /// `bm25_entities_idle_eviction_drops_and_lazily_rehydrates`, and
@@ -158,7 +160,8 @@ pub(super) fn spawn_idle_chunk_eviction_ticker(state: Arc<SearchAppState>) {
                 continue;
             }
             let rss_before = crate::core::memguard::current_rss_mb();
-            let total_evicted = run_idle_eviction_tick(&state, secs).await;
+            let query_idle_secs = super::query_activity::query_idle_evict_secs();
+            let total_evicted = run_idle_eviction_tick(&state, secs, query_idle_secs).await;
             // Issue #3657: per-index eviction above genuinely empties the
             // `chunks`/`bm25`/`entities` maps (no lingering `Arc` holder — see
             // `CodeIndexer::clear_in_memory_chunks` / `clear_bm25_entities`),
@@ -180,19 +183,17 @@ pub(super) fn spawn_idle_chunk_eviction_ticker(state: Arc<SearchAppState>) {
             // pattern this file uses for other blocking work — see
             // `spawn_disk_size_ticker` and the orphan-reaper walk below)
             // moves it to the blocking-pool instead.
+            // #14094 C3: the RSS read straight after the trim always equalled
+            // the read before it (the allocator returns pages 30-100 s later),
+            // so `rss_after_mb` is dropped here and a settled sample is logged
+            // after `RSS_SETTLE_SECS` by `purge_allocator_then_sample`.
             if total_evicted > 0 {
-                let rss_after = tokio::task::spawn_blocking(|| {
-                    crate::core::memguard::trim_heap();
-                    crate::core::memguard::current_rss_mb()
-                })
-                .await
-                .unwrap_or(None);
                 tracing::info!(
                     total_evicted,
                     rss_before_mb = rss_before,
-                    rss_after_mb = rss_after,
                     "idle-eviction sweep complete"
                 );
+                super::idle_budget_sweep::purge_allocator_then_sample("idle-eviction", rss_before);
             }
         }
     });
@@ -221,9 +222,11 @@ pub(super) fn oldest_idle_first(candidates: &mut [(IndexId, Duration)]) {
     candidates.sort_by_key(|(_, idle)| std::cmp::Reverse(*idle));
 }
 
-/// One idle-chunk-eviction tick: snapshot every registered index's idle
-/// duration, process them OLDEST-IDLE-FIRST, and evict each past ITS OWN
-/// cost-scaled threshold (issue #3683 slice 2). Extracted from
+/// One idle tick: snapshot every registered index's idle duration, process
+/// them OLDEST-IDLE-FIRST, and reclaim from each past ITS OWN cost-scaled
+/// threshold (issue #3683 slice 2). `query_idle_secs` above `0` keeps chunk
+/// text and BM25/entity data resident whatever that threshold is; the vector
+/// store demotions run either way (#14094). Extracted from
 /// [`spawn_idle_chunk_eviction_ticker`] so the orchestration is separable
 /// from the `tokio::spawn` scaffolding and directly testable, mirroring
 /// [`run_memory_pressure_tick`] / [`residency_sweep::run_residency_sweep_tick`].
@@ -250,8 +253,9 @@ pub(super) fn oldest_idle_first(candidates: &mut [(IndexId, Duration)]) {
 /// via [`oldest_idle_first`], then in a SECOND pass computes each index's
 /// own `cost_scaled_idle_threshold(base_secs)` and calls
 /// `evict_chunks_if_idle` / `evict_bm25_entities_if_idle` /
-/// `demote_vector_store_if_idle` with that per-index threshold. Returns the
-/// total evicted-entry count across every index this tick.
+/// `demote_vector_store_if_idle` with that per-index threshold, the first two
+/// only when `query_idle_secs == 0` (#14094). Returns the total evicted-entry
+/// count across every index this tick.
 ///
 /// Ordering is COSMETIC here, not load-bearing (issue #3683 slice 2, critic
 /// review — contrast with [`run_pressure_sweep`], where it is): every index
@@ -266,8 +270,15 @@ pub(super) fn oldest_idle_first(candidates: &mut [(IndexId, Duration)]) {
 /// WHICH indexes get evicted, because it provably doesn't.
 /// Test: `oldest_idle_first_orders_most_idle_index_first_ties_stable`,
 /// `run_idle_eviction_tick_evicts_cheap_index_but_spares_costly_one`,
-/// `run_idle_eviction_tick_is_noop_when_secs_is_zero` in `idle_eviction_tests`.
-async fn run_idle_eviction_tick(state: &Arc<SearchAppState>, base_secs: u64) -> usize {
+/// `run_idle_eviction_tick_is_noop_when_secs_is_zero`,
+/// `query_idle_window_on_keeps_text_and_bm25_past_the_scaled_window`,
+/// `query_idle_window_off_drops_text_and_bm25_past_the_scaled_window` in
+/// `idle_eviction_tests`.
+async fn run_idle_eviction_tick(
+    state: &Arc<SearchAppState>,
+    base_secs: u64,
+    query_idle_secs: u64,
+) -> usize {
     if base_secs == 0 {
         return 0;
     }
@@ -298,8 +309,11 @@ async fn run_idle_eviction_tick(state: &Arc<SearchAppState>, base_secs: u64) -> 
         };
         let indexer = handle.indexer.read().await;
         let threshold = indexer.cost_scaled_idle_threshold(base_secs);
-        total_evicted += indexer.evict_chunks_if_idle(threshold).await;
-        total_evicted += indexer.evict_bm25_entities_if_idle(threshold).await;
+        // #14094: while the query-idle rule is on, only it unloads these.
+        if query_idle_secs == 0 {
+            total_evicted += indexer.evict_chunks_if_idle(threshold).await;
+            total_evicted += indexer.evict_bm25_entities_if_idle(threshold).await;
+        }
         indexer.demote_vector_store_if_idle(threshold).await;
         // #6826: the demote above only fires on a store whose graph already
         // matches disk. This one covers the written store, on its own

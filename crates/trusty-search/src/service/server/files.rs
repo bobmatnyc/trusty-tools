@@ -283,6 +283,8 @@ pub(crate) async fn index_chunks_report(
     params: &ChunksParams,
 ) -> Result<serde_json::Value, (StatusCode, serde_json::Value)> {
     let index_id = IndexId::new(id);
+    // #14094 C1: an index a query is using is never evicted.
+    let _in_flight = state.query_activity.begin(&index_id);
     // #4715: 404 must mean "no such index anywhere", not "not resident" —
     // see `index_status_report` for why the MCP layer depends on that.
     // #5061: the miss now carries a body, via the builder all three
@@ -508,6 +510,8 @@ pub(crate) async fn grep_report(
         )
     })?;
     let index_id = IndexId::new(id.to_string());
+    // #14094 C1: an index a query is using is never evicted.
+    let _in_flight = state.query_activity.begin(&index_id);
     // #4715: same rule as `index_status_report` — a cold-parked index exists.
     // #5061: the three-way verdict (and the `restore_via` hint that tells a
     // caller a plain `search` reloads a cold-parked index) now lives in one
@@ -608,6 +612,8 @@ pub(crate) async fn global_grep_report(
             break;
         }
         if let Some(handle) = state.registry.get(&id) {
+            // #14094 C1: in flight for the rest of this index's sweep.
+            let _in_flight = state.query_activity.begin(&id);
             // #10534: each swept index records the read.
             super::query_stamp::record_query_stamp(state, &id).await;
             // #6581: same rule, one state over — a migrating index contributes
@@ -695,12 +701,15 @@ pub(crate) async fn call_chain_report(
     })?;
 
     let index_id = IndexId::new(id);
+    // #14094 C1: a real read; hold it in flight so no eviction parks it mid-read.
+    let _in_flight = state.query_activity.begin(&index_id);
     let handle = state.registry.get(&index_id).ok_or_else(|| {
         (
             StatusCode::NOT_FOUND,
             serde_json::json!({ "error": format!("unknown index: {}", index_id.0) }),
         )
     })?;
+    super::query_stamp::record_query_stamp(state, &index_id).await;
 
     // Issue #313: skip_kg indexes have no symbol graph — return a structured
     // 503 so callers can distinguish "KG disabled" from "no symbols found".

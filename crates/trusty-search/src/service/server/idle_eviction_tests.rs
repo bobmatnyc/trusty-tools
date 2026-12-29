@@ -12,13 +12,14 @@
 //! `memory_pressure_tests.rs`'s `should_reclaim_now` coverage), and an
 //! end-to-end proof that a cheap index and a costly index — both idle for
 //! the exact same wall-clock duration — are NOT treated identically by a
-//! real tick.
+//! real tick. The #14094 tests cover the tick's query-idle window argument;
+//! every other test passes `0` (window off).
 //!
 //! Test: `cargo test -p trusty-search -- idle_eviction`
 
 use super::*;
 use crate::core::corpus::CorpusStore;
-use crate::core::indexer::CodeIndexer;
+use crate::core::indexer::{CodeIndexer, SearchQuery};
 use crate::core::registry::{IndexHandle, IndexId, IndexRegistry};
 use std::path::PathBuf;
 use tokio::sync::RwLock as TokioRwLock;
@@ -88,7 +89,7 @@ async fn run_idle_eviction_tick_is_noop_when_secs_is_zero() {
         .registry
         .register(bare_corpus_handle("a", &dir.path().join("a.redb")));
 
-    let evicted = run_idle_eviction_tick(&Arc::new(state.clone()), 0).await;
+    let evicted = run_idle_eviction_tick(&Arc::new(state.clone()), 0, 0).await;
 
     assert_eq!(evicted, 0, "base_secs=0 must be a strict no-op");
 }
@@ -136,7 +137,7 @@ async fn run_idle_eviction_tick_evicts_cheap_index_but_spares_costly_one() {
     // cost-scaled window (minutes, per `scaled_idle_evict_threshold`).
     tokio::time::sleep(Duration::from_millis(1_100)).await;
 
-    let evicted = run_idle_eviction_tick(&Arc::new(state.clone()), 1).await;
+    let evicted = run_idle_eviction_tick(&Arc::new(state.clone()), 1, 0).await;
     assert!(evicted > 0, "expected the cheap index to be evicted");
 
     let cheap_handle = state
@@ -193,7 +194,7 @@ async fn run_idle_eviction_tick_spares_a_warm_pinned_index() {
 
     tokio::time::sleep(Duration::from_millis(1_100)).await;
 
-    let evicted = run_idle_eviction_tick(&Arc::new(state.clone()), 1).await;
+    let evicted = run_idle_eviction_tick(&Arc::new(state.clone()), 1, 0).await;
     assert_eq!(evicted, 0, "a pinned index is not evicted");
     let h = state
         .registry
@@ -296,7 +297,7 @@ async fn run_idle_eviction_tick_set_window_is_exact_only_with_scaling_off() {
 
         let base_secs = crate::core::indexer::idle_evict_secs();
         assert_eq!(base_secs, 60, "precondition: the env window resolves");
-        let evicted = run_idle_eviction_tick(&Arc::new(state.clone()), base_secs).await;
+        let evicted = run_idle_eviction_tick(&Arc::new(state.clone()), base_secs, 0).await;
         assert!(evicted > 0, "the tick evicts");
         for (id, chunk_count) in BENCH_CORPORA {
             assert_eq!(
@@ -327,7 +328,7 @@ async fn run_idle_eviction_tick_set_window_is_exact_only_with_scaling_off() {
             "the 204k window is base × (1 + chunks/10/1000) = 1,260 s"
         );
 
-        run_idle_eviction_tick(&Arc::new(state.clone()), 60).await;
+        run_idle_eviction_tick(&Arc::new(state.clone()), 60, 0).await;
         assert_eq!(
             resident_chunks(&state, "bench-31k").await,
             0,
@@ -338,4 +339,108 @@ async fn run_idle_eviction_tick_set_window_is_exact_only_with_scaling_off() {
             "the 204k window (1,260 s) has not passed at 305 s"
         );
     }
+}
+
+/// The `TRUSTY_CHUNKS_IDLE_EVICT_SECS` default, as the #14094 tests' base.
+const BASE_SECS_14094: u64 = 300;
+
+/// Register one two-file index idle for 2 h: past its cost-scaled window,
+/// under the 12 h query-idle window. Returns its resident chunk count.
+async fn register_index_idle_2h(state: &SearchAppState, dir: &std::path::Path, id: &str) -> usize {
+    let idle = Duration::from_secs(2 * 60 * 60);
+    let handle = bare_corpus_handle(id, &dir.join(format!("{id}.redb")));
+    {
+        let mut idx = handle.indexer.write().await;
+        idx.index_files_batch(&[
+            (
+                "src/auth.rs".to_string(),
+                "fn authenticate() {}".to_string(),
+            ),
+            (
+                "src/token.rs".to_string(),
+                "fn verify_token() {}".to_string(),
+            ),
+        ])
+        .await
+        .expect("index");
+        idx.backdate_activity_for_test(idle);
+        assert!(
+            idx.cost_scaled_idle_threshold(BASE_SECS_14094) < idle,
+            "precondition: idle past the scaled window"
+        );
+    }
+    state.registry.register(handle);
+    let chunks = resident_chunks(state, id).await;
+    assert!(chunks > 0, "precondition: the text is resident");
+    chunks
+}
+
+/// #14094: with the query-idle window on, the tick keeps text and BM25 data.
+///
+/// Why: a query after an in-place drop waits a short budget and can answer
+/// without its keyword lane.
+/// What: an index idle 2 h survives one tick at the 12 h window, and the next
+/// search finds its hit with no degraded lane.
+/// Test: this test.
+#[tokio::test]
+#[serial_test::parallel]
+async fn query_idle_window_on_keeps_text_and_bm25_past_the_scaled_window() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = SearchAppState::new(IndexRegistry::new());
+    let before = register_index_idle_2h(&state, dir.path(), "window-on").await;
+
+    let window = super::super::query_activity::DEFAULT_QUERY_IDLE_EVICT_SECS;
+    let evicted = run_idle_eviction_tick(&Arc::new(state.clone()), BASE_SECS_14094, window).await;
+
+    assert_eq!(evicted, 0, "no chunk or BM25 document may be dropped");
+    assert_eq!(resident_chunks(&state, "window-on").await, before);
+    let h = state
+        .registry
+        .get(&IndexId::new("window-on".to_string()))
+        .expect("registered");
+    let idx = h.indexer.read().await;
+    assert!(!idx.corpus_evicted(), "text and BM25 data stay resident");
+
+    let query = SearchQuery {
+        text: "authenticate".to_string(),
+        top_k: 5,
+        expand_graph: false,
+        compact: false,
+        ..Default::default()
+    };
+    let hits = idx.search(&query).await.expect("search");
+    assert!(
+        hits.iter().any(|c| c.file.ends_with("src/auth.rs")),
+        "the first query after the tick finds its hit"
+    );
+    assert!(!idx.lane_degraded(), "the keyword lane is complete");
+}
+
+/// #14094: with the query-idle window off, the tick drops text and BM25 data.
+///
+/// Why: with no 12 h rule, this tick is the only idle reclaim.
+/// What: the same index as the window-on test, one tick at window `0`.
+/// Test: this test.
+#[tokio::test]
+#[serial_test::parallel]
+async fn query_idle_window_off_drops_text_and_bm25_past_the_scaled_window() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = SearchAppState::new(IndexRegistry::new());
+    let before = register_index_idle_2h(&state, dir.path(), "window-off").await;
+
+    let evicted = run_idle_eviction_tick(&Arc::new(state.clone()), BASE_SECS_14094, 0).await;
+
+    assert!(evicted > before, "BM25 documents count beside the chunks");
+    assert_eq!(resident_chunks(&state, "window-off").await, 0);
+    let h = state
+        .registry
+        .get(&IndexId::new("window-off".to_string()))
+        .expect("registered");
+    let idx = h.indexer.read().await;
+    assert!(idx.corpus_evicted());
+    assert_eq!(
+        idx.reclaim_memory_now().await,
+        0,
+        "neither chunks nor BM25 documents are left to reclaim"
+    );
 }

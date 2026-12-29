@@ -97,6 +97,8 @@ async fn fixture_with_wt_id(wt_id: &str) -> Fixture {
     super::files::index_file_report(&state, wt_id, req)
         .await
         .expect("the write loads the worktree index");
+    // #14094: the load holds the index until its graph repair has ended.
+    super::test_support::load_settled(wt_id).await;
     let router = reads::register(RpcRouter::new(), &state);
     let router = queries::register(router, &state);
     let router = project_map::register(router, &state);
@@ -506,6 +508,32 @@ async fn a_park_whose_unload_is_refused_reports_unloaded_false() {
     assert_eq!(parked["unloaded"], false, "{parked}");
     assert_eq!(parked["parked"], true);
     assert!(fx.state.registry.get(&id).is_some(), "still resident");
+}
+
+/// Why: #14094 — a project park must not unload an index whose embed job is
+/// queued. It keeps the refused-unload answer a running reindex gets.
+/// Fails before the fix: the park unloaded the index.
+/// Test: this test.
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::serial]
+async fn a_park_of_an_index_with_a_queued_embed_job_reports_unloaded_false() {
+    const WT_EMBED: &str = "apex-wt-14094";
+    let fx = fixture_with_wt_id(WT_EMBED).await;
+    let id = IndexId::new(WT_EMBED);
+    let handle = fx.state.registry.get(&id).expect("resident");
+    let progress = Arc::new(crate::service::reindex::ReindexProgress::new());
+    let job = crate::service::reindex::push_job(handle, progress, 1);
+    let parked = fx
+        .ok(
+            project_map::METHOD_PROJECT_PARK,
+            serde_json::json!({ "index_id": WT_EMBED }),
+        )
+        .await;
+    let kept = fx.state.registry.get(&id).is_some();
+    drop(job);
+    assert_eq!(parked["unloaded"], false, "{parked}");
+    assert_eq!(parked["parked"], true, "{parked}");
+    assert!(kept, "still resident while its embed job is live");
 }
 
 /// Why: Fail-Open Check 4 — an unpark whose reindex cannot be queued clears

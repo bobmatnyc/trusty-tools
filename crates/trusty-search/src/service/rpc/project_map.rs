@@ -30,6 +30,7 @@ use trusty_common::uds::server::{RpcError, RpcRouter, CODE_INTERNAL_ERROR};
 use super::error::{CODE_CONFLICT, CODE_NOT_FOUND};
 use super::project::map_error;
 use crate::core::project_map::PinnedBy;
+use crate::service::lazy_loader::{ParkRefused, UnloadLimits};
 use crate::service::persistence::PersistedIndex;
 use crate::service::project_map_state::{
     ensure_map, park_decision_for, pin_decision, pin_on_create, rollback_park, unpark_decision,
@@ -102,7 +103,11 @@ pub fn register(router: RpcRouter, state: &Arc<SearchAppState>) -> RpcRouter {
     let router =
         router.typed::<ProjectParkParams, serde_json::Value, _, _>(METHOD_PROJECT_PARK, move |p| {
             let state = Arc::clone(&held);
-            async move { park_report(&state, &p.index_id, p.decommission).await }
+            async move {
+                // #14094: the limits start with the call, before the map is read.
+                let limits = p.decommission.then(UnloadLimits::decommission);
+                park_report(&state, &p.index_id, limits).await
+            }
         });
     let held = Arc::clone(state);
     let router = router.typed::<ProjectIndexParams, serde_json::Value, _, _>(
@@ -172,17 +177,20 @@ fn row(ctx: &MapContext, index_id: &str) -> Option<PersistedIndex> {
 
 /// `search.project.park`: record the park, then unload the index.
 ///
-/// What: `decommission` (#10989) parks any root kind; if its unload is then
-/// refused (a reindex runs), the park is rolled back and the call fails with
+/// What: `limits` marks a decommission park (#10989), which parks any root
+/// kind and waits a bounded time for a watcher rescan (#14094). If its unload
+/// is then refused, the park is rolled back and the call fails with
 /// `CODE_CONFLICT` `data.error = "park_unload_refused"`, so a decommission
 /// park never answers parked while the index stays loaded. A plain park keeps
 /// the #9169 behaviour: parked, with `unloaded: false`.
-/// Test: `a_decommission_park_whose_unload_is_refused_leaves_the_index_unparked`.
-async fn park_report(
+/// Test: `a_decommission_park_whose_unload_is_refused_leaves_the_index_unparked`,
+/// `back_to_back_rescans_do_not_extend_the_wait_14094`.
+pub(crate) async fn park_report(
     state: &Arc<SearchAppState>,
     index_id: &str,
-    decommission: bool,
+    limits: Option<UnloadLimits>,
 ) -> Result<serde_json::Value, RpcError> {
+    let decommission = limits.is_some();
     let id = index_id.to_string();
     let (outcome, ctx) = blocking(state, "park_refused", move |ctx, candidates, disk| {
         park_decision_for(&ctx.map_path, &id, candidates, disk, decommission)
@@ -190,12 +198,16 @@ async fn park_report(
     .await?;
     // #9169: the map row is written first, so a request racing the unload is
     // already refused as parked.
-    let unloaded =
-        crate::service::server::detach_parked(state, index_id, row(&ctx, index_id)).await;
-    if decommission && !unloaded {
+    let detached =
+        crate::service::server::detach_parked(state, index_id, row(&ctx, index_id), limits).await;
+    let unloaded = match detached {
+        Ok(()) => true,
         // #10989: fail-open check — never parked-but-loaded for a decommission.
-        return Err(undo_unloaded_park(&ctx, index_id, &outcome.unpinned).await);
-    }
+        Err(why) if decommission => {
+            return Err(undo_unloaded_park(&ctx, index_id, &outcome.unpinned, why).await);
+        }
+        Err(_) => false,
+    };
     Ok(serde_json::json!({
         "index_id": index_id,
         "parked": true,
@@ -213,10 +225,13 @@ async fn park_report(
 /// What: [`rollback_park`] on the blocking pool, then the `CODE_CONFLICT`
 /// error the caller returns. A rollback that fails is named in the message,
 /// with `data.rolled_back = false`, since the index is then parked and loaded.
+/// #14094: the message says `why`; `data.holder` is the job, or `null`.
+/// Test: `a_refused_decommission_park_names_the_actual_holder_14094`.
 async fn undo_unloaded_park(
     ctx: &MapContext,
     index_id: &str,
     unpinned: &[crate::core::project_map::PinnedProject],
+    why: ParkRefused,
 ) -> RpcError {
     let (path, id, pins) = (
         ctx.map_path.clone(),
@@ -230,14 +245,14 @@ async fn undo_unloaded_park(
     let (message, rolled_back) = match undone {
         Ok(()) => (
             format!(
-                "{index_id} was not parked: it could not be unloaded (a reindex is \
-                 running); retry when the reindex ends"
+                "{index_id} was not parked: it could not be unloaded ({why}); try again \
+                 later"
             ),
             true,
         ),
         Err(e) => (
             format!(
-                "{index_id} could not be unloaded (a reindex is running) and the park \
+                "{index_id} could not be unloaded ({why}) and the park \
                  could not be rolled back ({e}); it is parked and still loaded"
             ),
             false,
@@ -248,6 +263,7 @@ async fn undo_unloaded_park(
         "message": message,
         "index_id": index_id,
         "rolled_back": rolled_back,
+        "holder": why.holder(),
     }))
 }
 

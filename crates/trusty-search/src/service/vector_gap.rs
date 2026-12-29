@@ -181,6 +181,11 @@ pub async fn reconcile_semantic_vector_gap(handle: &Arc<IndexHandle>) -> bool {
     if handle.skip_vector || handle.lexical_only {
         return false;
     }
+    // #14094: no unload between the demotion below and the queued pass.
+    let _hold = crate::service::reindex::hold_index(
+        &handle.id,
+        crate::service::reindex::HoldReason::Embedding,
+    );
     let (chunk_count, vectors, has_store, has_embedder) = {
         let indexer = handle.indexer.read().await;
         (

@@ -68,6 +68,9 @@ pub(super) struct HealthResponse {
     /// registered indexes it pins against `resident_index_cap`. Always present.
     /// Test: `health_reports_the_active_set_pin_count_and_trust`.
     pub(super) residency_active_set: super::residency_pins::ActiveSetHealth,
+    /// #14094 C3: the resident byte budget and its charged/reserved bytes.
+    /// Test: `health_reports_the_resident_budget_totals`.
+    pub(super) resident_budget: super::resident_budget::BudgetTotals,
     pub(super) disk_bytes: u64,
     /// CPU usage percent. Same staleness semantics as `rss_mb`: returns the
     /// last good sample on contention, `0.0` only before the first sample.
@@ -1030,6 +1033,7 @@ async fn health_response(state: Arc<SearchAppState>) -> HealthResponse {
             std::time::Instant::now(),
             &super::residency_pins::registered_in(&state),
         ),
+        resident_budget: state.resident_budget.totals(),
         disk_bytes,
         cpu_pct,
         embedder_info,

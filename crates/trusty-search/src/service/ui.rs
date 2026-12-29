@@ -250,10 +250,13 @@ async fn search_for_context(
 ) -> Result<(String, Vec<serde_json::Value>), String> {
     use crate::core::{indexer::SearchQuery, registry::IndexId};
     let id = IndexId::new(index_id.to_string());
+    // #14094 C1: a real read; hold it in flight so no eviction parks it mid-read.
+    let _in_flight = state.query_activity.begin(&id);
     let handle = state
         .registry
         .get(&id)
         .ok_or_else(|| "index not found".to_string())?;
+    crate::service::server::record_query_stamp(state, &id).await;
     let q = SearchQuery {
         text: query.to_string(),
         top_k,

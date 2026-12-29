@@ -235,6 +235,7 @@ async fn a_removal_refused_while_loading_is_applied_after_the_load_14185() {
         assert!(done.error.is_none(), "{path}: {:?}", done.error);
     }
     let state = &fx.state;
+    super::test_support::load_settled(&fx.entry.id).await; // #14094
     let parked = cold_park_index(
         &id,
         &state.registry,

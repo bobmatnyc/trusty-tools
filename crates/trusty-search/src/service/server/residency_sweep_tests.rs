@@ -333,3 +333,121 @@ async fn sweep_never_parks_a_warm_pinned_index() {
     );
     clear_env();
 }
+
+/// #14094: a config pin (`resident_pin = true`) is durable. The tier-default
+/// cap above, with the coldest index config-pinned: it ranks beyond the cap
+/// and is still not parked. Fails before the fix: the cap filtered only
+/// warm-all pins and parked `coldest`.
+#[tokio::test]
+#[serial_test::serial]
+async fn sweep_never_parks_a_resident_pin_index() {
+    clear_env();
+    let mut coldest = entry("coldest", Some(100));
+    coldest.resident_pin = true;
+    let entries = vec![
+        coldest,
+        entry("mid", Some(200)),
+        entry("hottest", Some(300)),
+    ];
+    let _tmp = isolate_and_seed_toml(&entries);
+    let state = state_on_tier(trusty_common::machine_tier::MemoryTier::Degraded);
+    for e in &entries {
+        state.registry.register(bare_handle(&e.id));
+    }
+
+    run_residency_sweep_tick(&Arc::new(state.clone())).await;
+
+    assert!(
+        state
+            .registry
+            .get(&IndexId::new("coldest".to_string()))
+            .is_some(),
+        "a config-pinned index stays resident past the cap"
+    );
+    clear_env();
+}
+
+/// A queued embed job on a resident index; it ends when the guard drops.
+fn queue_embed_job(state: &SearchAppState, id: &IndexId) -> crate::service::reindex::LiveJob {
+    let handle = state.registry.get(id).expect("resident");
+    crate::service::reindex::push_job(handle, Arc::new(ReindexProgress::new()), 1)
+}
+
+/// #14094: the cap sweep never parks an index with a queued embed job, and
+/// parks it once the job has ended.
+///
+/// Fails before the fix: the sweep read `reindex_progress` alone.
+/// Test: this test.
+#[tokio::test]
+#[serial_test::serial]
+async fn sweep_never_parks_an_index_with_a_queued_embed_job() {
+    clear_env();
+    let entries = vec![entry("cap-emb-a", Some(100)), entry("cap-emb-b", Some(200))];
+    let _tmp = isolate_and_seed_toml(&entries);
+    unsafe { std::env::set_var("TRUSTY_MAX_RESIDENT_INDEXES", "1") };
+    let state = Arc::new(SearchAppState::new(IndexRegistry::new()));
+    for e in &entries {
+        state.registry.register(bare_handle(&e.id));
+    }
+    let id = IndexId::new("cap-emb-a");
+    let job = queue_embed_job(&state, &id);
+
+    run_residency_sweep_tick(&state).await;
+    assert!(
+        state.registry.get(&id).is_some(),
+        "an index with a queued embed job must never be parked"
+    );
+    assert!(!state.cold_store.contains(&id), "no cold entry either");
+
+    drop(job);
+    run_residency_sweep_tick(&state).await;
+    assert!(
+        state.registry.get(&id).is_none(),
+        "parked once the job ended"
+    );
+    clear_env();
+}
+
+/// #14094: an embed job queued inside the park window, after the early check
+/// and the pre-park save, still aborts the park.
+///
+/// What: the `hook` seam queues the job where #6957's test starts a reindex;
+/// the late re-check must answer as the early one does.
+/// Fails before the fix: the late re-check saw only a registered reindex.
+/// Test: this test.
+#[tokio::test]
+#[serial_test::serial]
+async fn sweep_aborts_park_when_an_embed_job_is_queued_inside_the_park_window() {
+    clear_env();
+    let entries = vec![
+        entry("late-emb-a", Some(100)),
+        entry("late-emb-b", Some(200)),
+    ];
+    let _tmp = isolate_and_seed_toml(&entries);
+    unsafe { std::env::set_var("TRUSTY_MAX_RESIDENT_INDEXES", "1") };
+    let state = Arc::new(SearchAppState::new(IndexRegistry::new()));
+    for e in &entries {
+        state.registry.register(bare_handle(&e.id));
+    }
+    let job = Arc::new(std::sync::Mutex::new(None));
+    let (hook_state, hook_job) = (Arc::clone(&state), Arc::clone(&job));
+    run_residency_sweep_tick_inner(&state, move |id| {
+        *hook_job.lock().expect("job slot") = Some(queue_embed_job(&hook_state, id));
+    })
+    .await;
+
+    let id = IndexId::new("late-emb-a");
+    assert!(
+        job.lock().expect("job slot").is_some(),
+        "premise: the park reached its late window"
+    );
+    assert!(
+        state.registry.get(&id).is_some(),
+        "a job queued during the park must abort it"
+    );
+    assert!(
+        !state.cold_store.contains(&id),
+        "the aborted park rolls its cold entry back"
+    );
+    clear_env();
+}

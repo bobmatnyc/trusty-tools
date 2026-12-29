@@ -595,6 +595,12 @@ pub struct SearchAppState {
     /// pull ticker, read by the residency sweep to pin members and park
     /// non-members after the grace period.
     pub residency_pins: Arc<super::residency_pins::ResidencyPins>,
+    /// #14094 C1: per-index real-query clock and in-flight query count, read
+    /// by the query-idle eviction.
+    pub query_activity: Arc<super::query_activity::QueryActivity>,
+    /// #14094 C2: the resident-index byte budget ledger, read by cold-load
+    /// admission and the idle/budget sweep.
+    pub resident_budget: Arc<super::resident_budget::ResidentBudget>,
 }
 
 /// Per-boot summary of warm-boot index loading, surfaced on `GET /health`.

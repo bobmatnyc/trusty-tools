@@ -28,6 +28,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use dashmap::DashMap;
 
+use super::unload_hold::{hold_index, HoldReason, UnloadHold};
 use crate::core::registry::IndexId;
 
 /// The reindex that currently holds an index's claim.
@@ -113,13 +114,17 @@ pub(crate) fn claim_slot(id: &IndexId) -> Slot {
 /// runtime shuts down — without any caller having to remember to release.
 /// What: holds the slot and the run it wrote there. `Drop` clears the slot only
 /// if it still holds THIS run, and recovers a poisoned mutex to do so, so a
-/// release is never skipped.
-/// Test: `the_claim_is_released_on_panic_and_on_cancellation`.
+/// release is never skipped. #14094: it also keeps the index resident.
+/// Test: `the_claim_is_released_on_panic_and_on_cancellation`,
+/// `a_claimed_reindex_waiting_for_its_permit_blocks_query_idle_eviction`.
 #[derive(Debug)]
 pub struct ReindexClaim {
     index_id: IndexId,
     slot: Slot,
     run: RunningReindex,
+    // #14094: held only for its `Drop`. The claim outlives `finish_reindex`, so
+    // the index stays resident until the run's embed pass is queued.
+    _hold: UnloadHold,
 }
 
 impl ReindexClaim {
@@ -213,6 +218,9 @@ pub fn try_claim_reindex(
         index_id: id.clone(),
         slot,
         run,
+        // #14094: covers a run that waits for its permit, and one that no
+        // `reindex_progress` entry shows (the boot reconcile).
+        _hold: hold_index(id, HoldReason::Reindex),
     })
 }
 

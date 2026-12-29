@@ -51,6 +51,7 @@ async fn create_on_a_parked_id_answers_created_false_and_opens_no_second_indexer
     let entry = crate::service::persistence::find_index_registry_entry(ID)
         .expect("read indexes.toml")
         .expect("persisted");
+    super::test_support::load_settled(ID).await; // #14094
     let parked = crate::service::lazy_loader::cold_park_index(
         &id,
         &state.registry,
@@ -150,6 +151,7 @@ async fn create_with_an_option_on_a_parked_id_is_refused_retryably_not_dropped()
     let entry = crate::service::persistence::find_index_registry_entry(ID)
         .expect("read indexes.toml")
         .expect("persisted");
+    super::test_support::load_settled(ID).await; // #14094
     let parked = crate::service::lazy_loader::cold_park_index(
         &id,
         &state.registry,

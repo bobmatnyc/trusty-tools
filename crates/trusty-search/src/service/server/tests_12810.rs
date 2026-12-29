@@ -22,7 +22,6 @@ use super::index_resolve::{
 use super::state::SearchAppState;
 use crate::core::registry::{IndexId, IndexRegistry};
 use crate::core::Embedder;
-use crate::service::lazy_loader::cold_park_index;
 use crate::service::persistence::PersistedIndex;
 
 const TIMEOUT_ENV: &str = "TRUSTY_WARMBOOT_INDEX_TIMEOUT_SECS";
@@ -91,8 +90,7 @@ async fn verdict(state: &Arc<SearchAppState>, id: &IndexId) -> String {
 
 /// Park `id` the way the residency sweep does.
 async fn park(state: &Arc<SearchAppState>, entry: PersistedIndex) -> bool {
-    let id = IndexId::new(entry.id.clone());
-    cold_park_index(&id, &state.registry, &state.cold_store, entry, || false).await
+    super::test_support::park_when_unheld(state, entry).await
 }
 
 /// A restore that outlasts the deadline answers `index_loading`, starts no
@@ -327,4 +325,72 @@ async fn concurrent_caller_waits_on_gate_while_restore_in_flight_12827() {
         "the second caller must reuse the first restore, not start its own"
     );
     assert!(!state.cold_store.is_failed(&id));
+}
+
+/// #14094 N1: a restore that outlasts its caller's wait, and would land over
+/// the resident byte budget, is never registered; the retry answers the
+/// retryable `index_capacity` refusal (`too_large`).
+///
+/// Why: the caller answers `index_loading` and leaves; before the fix the
+/// detached restore then registered the 64 MiB index against a 32 MiB budget
+/// with no check, so the first `registry.get(..).is_none()` assertion fails
+/// against that commit.
+/// What: a 1 MiB known estimate (a low guess) admits the load; a 3 s
+/// detached delay under a 1 s deadline orphans it; the test waits for the
+/// restore to end (its reservation released), then asserts nothing is
+/// registered, the charges stay within the budget, and a retry is refused.
+/// Test: this test.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn a_restore_that_outlasts_its_wait_is_never_resident_over_the_budget() {
+    const MIB: u64 = 1024 * 1024;
+    let mut state = SearchAppState::new(IndexRegistry::new());
+    state.resident_budget = Arc::new(super::resident_budget::ResidentBudget::new(Some(32 * MIB)));
+    let embedder: Arc<dyn Embedder> = Arc::new(crate::core::embed::MockEmbedder::new(8));
+    state.install_embedder(Arc::clone(&embedder)).await;
+    let state = Arc::new(state);
+    let (_dir, root) = super::test_support::allowlisted_index_root("ts-14094-over-");
+    let name = "over-budget-14094";
+    let id = IndexId::new(name.to_string());
+    state
+        .cold_store
+        .register_cold_entries(vec![colocated_entry(name, root)]);
+    state.resident_budget.note_known(name, MIB);
+
+    let guard = HookGuard::arm(name, Duration::from_secs(3));
+    assert_eq!(verdict(&state, &id).await, "index_loading");
+    let full = super::resident_budget::estimate_resident_bytes(0);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    loop {
+        let totals = state.resident_budget.totals();
+        if state.resident_budget.known_bytes(name) == Some(full) && totals.reserved_bytes == 0 {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the detached restore never finished"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    drop(guard);
+
+    assert!(
+        state.registry.get(&id).is_none(),
+        "an over-budget restore is never registered"
+    );
+    assert!(state.resident_budget.totals().charged_bytes <= 32 * MIB);
+    match resolve_or_load_index(&state, &id).await {
+        Ok(_) => panic!("the retry must be refused, not served over the budget"),
+        Err((status, body)) => {
+            assert_eq!(status.as_u16(), 503);
+            assert_eq!(body["error"], "index_capacity", "{}", body.0);
+            assert_eq!(body["reason"], "too_large");
+            assert_eq!(body["retryable"], true);
+        }
+    }
+    assert!(state.registry.get(&id).is_none());
+    assert!(
+        !state.cold_store.is_failed(&id),
+        "capacity is not a failure"
+    );
 }

@@ -87,6 +87,8 @@ pub(crate) async fn typeahead_report(
     let mode = params.mode.unwrap_or_default();
 
     let index_id = IndexId::new(id.to_string());
+    // #14094 C1: a real read; hold it in flight so no eviction parks it mid-read.
+    let _in_flight = state.query_activity.begin(&index_id);
     let handle = match state.registry.get(&index_id) {
         Some(h) => h,
         None => {
@@ -96,6 +98,7 @@ pub(crate) async fn typeahead_report(
             ))
         }
     };
+    super::query_stamp::record_query_stamp(state, &index_id).await;
 
     // Build the SearchQuery. Lexical mode skips the ONNX embedding call
     // entirely; blended runs the hybrid pipeline.

@@ -83,6 +83,19 @@ pub fn update_last_indexed_unix(index_id: &str, now_unix: u64) -> Result<()> {
     })
 }
 
+/// Write `chunks` into the `resident_chunks` field of an existing entry.
+///
+/// Why (#14094 C2): the next cold load of this index, after a restart too,
+/// is estimated with the formula its charge uses.
+/// What: one locked patch of `indexes.toml`; a no-op for an absent id.
+/// Test: `pre_load_estimate_uses_the_persisted_chunk_count`.
+pub fn update_resident_chunks(index_id: &str, chunks: u64) -> Result<()> {
+    let path = indexes_toml_path()?;
+    patch_index_registry_entry_at(&path, index_id, |entry| {
+        entry.resident_chunks = Some(chunks);
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;

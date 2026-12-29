@@ -517,6 +517,8 @@ pub(crate) async fn patch_index_config_report(
     } else {
         None
     };
+    // #14094: held from before the permit drops until the re-arm is queued.
+    let _hold = rearm.then(|| components::hold_for_embedding(&registered));
     if let Some(permit) = permit {
         if transition.needs_catch_up() {
             // #3049: the teardown guard moves with the permit, so the catch-up's

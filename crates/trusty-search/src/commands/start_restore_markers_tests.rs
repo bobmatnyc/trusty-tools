@@ -287,3 +287,64 @@ async fn restore_carries_serve_only_onto_the_handle() {
     );
     state.watcher_manager.stop_all().await;
 }
+
+/// #14094: an eager warm-boot index whose measured charge exceeds the free
+/// budget is never registered, and stays cold for a later lazy load.
+///
+/// Why: the eager cut measures from the last known size or the disk, which
+/// can sit far under the charge the restored corpus earns; the eager restore
+/// used to register with no budget check at all.
+/// What: a 100 MiB budget with 50 MiB held by another load. The eager cut
+/// keeps the entry on a 1 MiB known size; the restore's charge (64 MiB for an
+/// empty corpus) does not fit the 50 MiB left. Against the pre-fix restore
+/// the `registry.get` assertion fails: the index registered unconditionally.
+/// Test: this IS the test.
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::serial]
+async fn an_eager_warm_boot_index_over_the_free_budget_stays_cold() {
+    const MIB: u64 = 1024 * 1024;
+    let (dir, _sha) = git_repo_with_commit("f.rs", "fn f() {}");
+    let id = "start-restore-14094-over-budget";
+    let entry = entry_for(id, dir.path());
+    upsert_index_registry_entry(entry.clone()).expect("persist entry");
+    let key = "TRUSTY_RESIDENT_INDEX_BUDGET_MB";
+    let prior = std::env::var(key).ok();
+    std::env::set_var(key, "100");
+    let state = SearchAppState::new(IndexRegistry::new());
+    match prior {
+        Some(v) => std::env::set_var(key, v),
+        None => std::env::remove_var(key),
+    }
+    assert_eq!(state.resident_budget.budget_bytes(), Some(100 * MIB));
+    let _held = state.resident_budget.try_reserve("other-load", 50 * MIB);
+    assert_eq!(state.resident_budget.totals().reserved_bytes, 50 * MIB);
+    state.resident_budget.note_known(id, MIB);
+    let (eager, deferred) =
+        crate::service::server::gate_eager_on_budget(&state, vec![entry.clone()]).await;
+    assert_eq!(
+        (eager.len(), deferred.len()),
+        (1, 0),
+        "the eager cut keeps it"
+    );
+
+    let embedder: Arc<dyn crate::core::Embedder> = Arc::new(TestEmbedder);
+    restore_one_index(&state, &embedder, entry, RelocationScan::Unavailable).await;
+
+    let index_id = IndexId::new(id);
+    assert!(
+        state.registry.get(&index_id).is_none(),
+        "an index over the free budget must not be registered"
+    );
+    assert!(
+        state.cold_store.contains(&index_id),
+        "the refused index must stay a cold entry so a lazy load can retry"
+    );
+    assert!(
+        state.resident_budget.charged_bytes(id).is_none(),
+        "a refused index carries no charge"
+    );
+    assert!(
+        state.resident_budget.take_refusal(id).is_some(),
+        "the refusal is kept for the next caller"
+    );
+}

@@ -100,5 +100,7 @@ pub use self::types::{
     relative_key, CompactMode, CompactReport, DemoteStats, ReindexProbe, RequantizeReport,
     StagedSwapOutcome, VectorHit, VectorStore,
 };
+#[cfg(test)]
+pub(crate) use self::usearch_compact::hold_heal_gate;
 pub use self::usearch_store::UsearchStore;
 pub use self::usearch_tombstones::{tombstones_path, TombstoneError};

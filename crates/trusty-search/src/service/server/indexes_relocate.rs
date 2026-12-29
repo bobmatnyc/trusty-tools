@@ -325,6 +325,9 @@ pub(crate) async fn relocate_index_report(
             .unwrap_or(false),
         // #8883: moving the root does not lift the serve-only mark.
         serve_only: existing.serve_only,
+        // #14094: a relocation keeps the config pin and the last charge.
+        resident_pin: on_disk.as_ref().map(|e| e.resident_pin).unwrap_or(false),
+        resident_chunks: on_disk.as_ref().and_then(|e| e.resident_chunks),
     };
 
     // Rebuild the indexer from the new entry so the colocated HNSW/redb at

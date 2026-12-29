@@ -187,10 +187,13 @@ pub(crate) async fn search_similar_report(
     }
 
     let index_id = IndexId::new(id.to_string());
+    // #14094 C1: a real read; hold it in flight so no eviction parks it mid-read.
+    let _in_flight = state.query_activity.begin(&index_id);
     let handle = state
         .registry
         .get(&index_id)
         .ok_or_else(|| refuse(StatusCode::NOT_FOUND, &format!("unknown index: {id}")))?;
+    super::query_stamp::record_query_stamp(state, &index_id).await;
     let started = std::time::Instant::now();
     let indexer = handle.indexer.read().await;
     // #10664: a blocked index's HNSW holds another embedder's vectors; refuse

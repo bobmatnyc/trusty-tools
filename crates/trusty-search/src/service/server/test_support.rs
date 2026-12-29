@@ -157,3 +157,54 @@ pub(super) async fn relocate_answer(
         Err(refusal) => refusal,
     }
 }
+
+/// Wait until nothing holds `id`; panics at `deadline`.
+///
+/// Why (#14094): a load holds its index until the graph repair it starts has
+/// ended. A test that asks something else of an unload waits for that first.
+pub(super) async fn wait_until_unheld(
+    id: &crate::core::registry::IndexId,
+    deadline: tokio::time::Instant,
+) {
+    while let Some(held) = crate::service::reindex::unload_hold(id) {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "'{}' is still held by {held}",
+            id.0
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+}
+
+/// [`wait_until_unheld`] for a load that ended just now: 20 s at most.
+pub(super) async fn load_settled(id: &str) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    wait_until_unheld(&crate::core::registry::IndexId::new(id), deadline).await;
+}
+
+/// Park the index once no live job holds it.
+///
+/// Why (#14094): a park is refused while a reindex or embed pass is live, and
+/// a search can start one (the watcher resume reconciles). The callers
+/// test what a park does, so an answer given while held is asked again.
+pub(super) async fn park_when_unheld(
+    state: &super::state::SearchAppState,
+    entry: crate::service::persistence::PersistedIndex,
+) -> bool {
+    let id = crate::core::registry::IndexId::new(entry.id.clone());
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(20);
+    loop {
+        wait_until_unheld(&id, deadline).await;
+        let parked = crate::service::lazy_loader::cold_park_index(
+            &id,
+            &state.registry,
+            &state.cold_store,
+            entry.clone(),
+            || false,
+        )
+        .await;
+        if parked || crate::service::reindex::unload_hold(&id).is_none() {
+            return parked;
+        }
+    }
+}

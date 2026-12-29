@@ -546,6 +546,19 @@ pub(crate) async fn index_status_report(
     let (vector_lane, vector_lane_block) = indexer.vector_gate.status_json();
     body["vector_lane"] = vector_lane.into();
     body["vector_lane_block"] = vector_lane_block;
+    // #14094 C3: the charge at the hydrated ceiling (`chunk_count x 10 KiB +
+    // 64 MiB`, see `resident_budget`), and the last real query (live clock,
+    // else the persisted stamp).
+    body["resident_bytes_est"] = chunk_count
+        .map(|n| super::resident_budget::estimate_resident_bytes(n as u64))
+        .into();
+    body["last_query_unix"] = state
+        .query_activity
+        .last_query_unix(&index_id.0)
+        .max(crate::service::persistence::read_last_queried_unix(
+            &index_id.0,
+        ))
+        .into();
     // #10738: `identity {instance_id, generation}`, or null plus `identity_error`.
     if let Some(obj) = body.as_object_mut() {
         crate::service::index_identity::insert_into(&index_id.0, obj);

@@ -322,13 +322,18 @@ pub(crate) async fn reconcile_registered(
     // stops the reindex. Tried, never awaited, so the watch loop keeps applying
     // live edits. Before the teardown guard, the order a reindex takes them in.
     let claim = || {
+        // #14094: held before the registry read below, so an unload sees it.
+        let hold = crate::service::reindex::hold_for_rescan(index_id);
         let permits = crate::service::reindex::index_semaphore(index_id);
         let permit = permits.try_acquire_owned().ok()?;
         let diag = handle.map(|h| h.walk_diagnostics.try_read());
         let diag = diag.transpose().ok()?;
         let walked_at = diag.and_then(|d| d.last_walk_started_at.clone());
-        let holder = crate::service::reindex::mark_index_permit_holder(index_id, "rescan");
-        Some((walked_at, holder, permit))
+        let holder = crate::service::reindex::mark_index_permit_holder(
+            index_id,
+            crate::service::reindex::RESCAN,
+        );
+        Some((walked_at, holder, permit, hold))
     };
     // #14284: taken and dropped, so a pass beside a reindex lists nothing. The
     // listing holds no permit: a stalled folder must not stop other indexes.
