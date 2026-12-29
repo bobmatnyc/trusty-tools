@@ -27,7 +27,7 @@
 #   --source APP           the build (default: build-app.sh's result here)
 #   --target APP           default "/Applications/Trusty Native.app"; another
 #                          target also needs --rollback-dir
-#   --rollback-dir DIR     default ~/.trusty-tools/ta-mac-app-rollback
+#   --rollback-dir DIR     default <config dir>/.trusty-tools/ta-mac-app-rollback
 #   --branch-build COMMIT  allow a build that is not on origin/main or not
 #                          green; COMMIT is the full hash the build records
 #   --first-install        allow an install where no app is installed yet
@@ -93,12 +93,18 @@ if [ "$rollback" = 1 ] && { [ -n "$branch_commit" ] || [ "$first_install" = 1 ];
 fi
 if [ -z "$rollback_dir" ]; then
   [ "$target" = "$DEFAULT_TARGET" ] || usage "--target needs its own --rollback-dir"
-  rollback_dir="$HOME/.trusty-tools/ta-mac-app-rollback"
 fi
 [ "$(uname -s)" = "Darwin" ] || usage "this script is for macOS"
 for tool in codesign ditto plutil python3 shasum; do
   command -v "$tool" > /dev/null || usage "$tool is not on PATH"
 done
+# #11821: the config dir is set per install, so ask the resolver; no fallback.
+if [ -z "$rollback_dir" ]; then
+  config_dir="$(python3 -I "$SCRIPT_DIR/lib/install_paths.py" \
+    | awk -F'\t' '$1 == "config_dir" && $2 ~ /^\// { print $2 }')" || config_dir=""
+  [ -n "$config_dir" ] || die "the config dir cannot be resolved by scripts/lib/install_paths.py."
+  rollback_dir="$config_dir/.trusty-tools/ta-mac-app-rollback"
+fi
 
 # One verb per process, so a failure has one meaning.
 # `lock` takes the lock on descriptor 9, which this shell keeps open.
