@@ -165,9 +165,11 @@ fn a_multi_select_with_the_cursor_on_submit_is_blocked() {
         let over = format!("{}\nuser@host dir %\n", screen.trim_end());
         assert_eq!(state(&over), ActivityState::Unknown);
     }
-    // BUILT: the word alone proves nothing.
-    let alone = format!("{RULE}\n Snacks\n\n  ❯    Submit\n\n  esc to cancel\n");
+    // BUILT: the word alone proves nothing without the key hints of a dialog.
+    let alone = format!("{RULE}\n Snacks\n\n  ❯    Submit\n");
     assert_eq!(state(&alone), ActivityState::Unknown);
+    let dialog = format!("{alone}\n  esc to cancel\n");
+    assert_eq!(question(&dialog).as_deref(), Some("Snacks"));
 }
 
 /// The cursor on the first and on the last option, and a narrow pane.
@@ -306,8 +308,10 @@ fn a_quoted_dialog_is_not_blocked() {
         assert_eq!(state(&running), ActivityState::Working, "{running}");
         // Without the box, as while a screen is drawn.
         assert_eq!(state(&output), ActivityState::Unknown, "{output}");
-        let shell = format!("{dialog}\nuser@host garden % \n");
-        assert_eq!(state(&shell), ActivityState::Unknown, "{shell}");
+        for after in ["\nuser@host garden % \n", "  ok\n", "\n  ok\n"] {
+            let shell = format!("{dialog}{after}");
+            assert_eq!(state(&shell), ActivityState::Unknown, "{shell}");
+        }
     }
 }
 
