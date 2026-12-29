@@ -149,8 +149,8 @@ public struct MeetingTesterView: View {
         }
         if case .done = model.text.state {
             line(model.isTextSaved ? "The text is saved beside the recording and is deleted with it. "
-                + "The names that you give the speakers are not saved."
-                : "This text is not saved. Copy what you want to keep.").foregroundStyle(.secondary)
+                + "So are the names that you give the speakers."
+                : "This text, as it is here, is not saved. Copy what you want to keep.").foregroundStyle(.secondary)
         }
         if let message = model.message { line(message.line).foregroundStyle(.orange) }
         aboveTheText
