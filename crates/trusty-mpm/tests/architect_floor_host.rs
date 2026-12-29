@@ -123,3 +123,43 @@ async fn the_legacy_delete_kill_never_reaches_a_sidecar_named_session() {
         calls()
     );
 }
+
+/// #14627: the host floor refuses the by-name kill of a live row that carries
+/// a sidecar's name. The delete then fails and says so, and the row stays: it
+/// is the way back to the session, which still runs.
+#[cfg(feature = "daemon")]
+#[tokio::test]
+async fn a_delete_the_host_floor_refuses_is_no_success_14627() {
+    use trusty_mpm::core::session::{ControlModel, Session, SessionId, SessionStatus};
+    use trusty_mpm::daemon::rpc::sessions_legacy_ops;
+    use trusty_mpm::daemon::state::DaemonState;
+
+    let home = home_with_sidecar();
+    let _restore = EnvOverride::set(&[
+        ("HOME", home.path().as_os_str()),
+        ("TRUSTY_MPM_ALLOW_HOST_STATE", "1".as_ref()),
+    ]);
+    let bin = home.path().join("fake-tmux");
+    // See #10248
+    trusty_common::exec_stub::write_executable(&bin, "#!/bin/sh\nexit 0\n")
+        .expect("write fake tmux");
+    let state = DaemonState::with_root(home.path().join(MPM_DIR_NAME));
+    let state = std::sync::Arc::new(state);
+    let id = SessionId::new();
+    let mut session = Session::new(id, "/tmp/p", ControlModel::Tmux, None);
+    session.tmux_name = "tm-arch".into();
+    session.status = SessionStatus::Active;
+    state.register_session(session);
+
+    let refused = trusty_mpm::core::tmux::with_tmux_binary(
+        bin,
+        sessions_legacy_ops::remove_session(&state, &id.0.to_string()),
+    )
+    .await
+    .expect_err("a refused kill was reported as a full success");
+
+    let refused = refused.to_string();
+    assert!(refused.contains("may still run"), "{refused}");
+    assert!(refused.contains("protected Architect session"), "{refused}");
+    assert!(state.session(id).is_some(), "no row leads to the session");
+}

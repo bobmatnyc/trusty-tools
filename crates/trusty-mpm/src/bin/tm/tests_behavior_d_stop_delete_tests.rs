@@ -813,3 +813,36 @@ async fn a_local_delete_carries_the_left_running_note_14627() {
     }
     server.abort();
 }
+
+/// #14627: `tm sessions delete --force` of a live project row fails with the
+/// daemon's reason when the daemon could not end its session.
+#[tokio::test]
+async fn a_local_delete_says_why_the_session_may_still_run_14627() {
+    use axum::{Json, Router, http::StatusCode, routing::get};
+    use trusty_mpm::core::session::{ControlModel, Session, SessionId, SessionStatus};
+
+    let id = SessionId::new();
+    let mut session = Session::new(id, "/tmp/14627", ControlModel::Tmux, None);
+    session.status = SessionStatus::Active;
+    let row = serde_json::to_value(session).expect("row");
+    let router = Router::new().route(
+        "/sessions/{id}",
+        get(move || async move { Json(row) }).delete(|| async {
+            let body = serde_json::json!({ "error": "session 'api' may still run: fake" });
+            (StatusCode::INTERNAL_SERVER_ERROR, Json(body))
+        }),
+    );
+    let (url, server) = serve_stub(router).await;
+
+    let err = crate::commands::picker_delete::delete_managed_then_local(
+        &trusty_mpm::client::DaemonClient::new(&url),
+        &id.0.to_string(),
+        true,
+    )
+    .await
+    .expect_err("the session was not ended");
+
+    let err = format!("{err:#}");
+    assert!(err.contains("may still run: fake"), "{err}");
+    server.abort();
+}

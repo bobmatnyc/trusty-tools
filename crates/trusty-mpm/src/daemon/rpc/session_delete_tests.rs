@@ -13,10 +13,12 @@ use serde_json::Value;
 
 use crate::client::http_client::launch_claim::Registered;
 use crate::client::{CommandExecutor, CommandResult, DaemonClient, TrustyCommand};
+use crate::core::host_state_gate::ALLOW_HOST_STATE_ENV;
 use crate::core::session::{ControlModel, Session, SessionId, SessionStatus, TmuxIdentity};
 use crate::daemon::orphan_gc::PaneInfo;
 use crate::daemon::rpc::sessions_legacy_ops;
 use crate::daemon::state::DaemonState;
+use crate::secret_source::test_env::EnvVarGuard;
 use crate::session_manager::pane_identity::PaneIdentity;
 use crate::session_manager::tests::make_active_test_record;
 use crate::session_manager::{
@@ -194,7 +196,11 @@ impl Fixture {
         pane_id: &str,
         socket: Option<&str>,
     ) -> ManagedSessionId {
-        let mut record = make_active_test_record(NAME, "t", "/tmp/ws-14627");
+        // One workspace per record: a decommission refuses a workspace that
+        // another Active record holds, and that refusal would hide a missing
+        // server comparison.
+        let workspace = format!("/tmp/ws-14627-{}", uuid::Uuid::new_v4());
+        let mut record = make_active_test_record(NAME, "t", &workspace);
         record.state = state;
         record.pane_id = Some(pane_id.into());
         record.tmux_server = Some(INSTANCE.into());
@@ -211,22 +217,36 @@ impl Fixture {
 
     /// `DELETE /sessions/{id}`: the answer, and the by-name kills it ran.
     async fn delete(&self, id: SessionId) -> (Value, Vec<String>) {
+        let (answer, by_name) = self.delete_with(id, "exit 0").await;
+        assert!(self.state.session(id).is_none(), "the row stayed");
+        (answer.expect("the row is removed"), by_name)
+    }
+
+    /// [`Self::delete`] on a tmux binary that answers with `script`, after it
+    /// logged its argv. `Err` is the daemon's refusal.
+    async fn delete_with(
+        &self,
+        id: SessionId,
+        script: &str,
+    ) -> (Result<Value, String>, Vec<String>) {
+        // A run under a scratch `$HOME` still reaches the fake binary.
+        let _host = EnvVarGuard::set(ALLOW_HOST_STATE_ENV, "1");
         let log = self.dir.path().join("calls.log");
         let bin = self.dir.path().join("fake-tmux");
-        let script = format!("#!/bin/sh\necho \"$*\" >> '{}'\nexit 0\n", log.display());
+        let script = format!("#!/bin/sh\necho \"$*\" >> '{}'\n{script}\n", log.display());
         // See #10248
         trusty_common::exec_stub::write_executable(&bin, script).expect("write fake tmux");
         let answer = crate::core::tmux::with_tmux_binary(
             bin,
             sessions_legacy_ops::remove_session(&self.state, &id.0.to_string()),
         )
-        .await
-        .expect("the row is removed");
-        assert!(self.state.session(id).is_none(), "the row stayed");
+        .await;
         let calls = std::fs::read_to_string(&log).unwrap_or_default();
         let kills = calls.lines().filter(|l| l.contains("kill-session"));
         (
-            serde_json::to_value(answer).expect("answer"),
+            answer
+                .map(|a| serde_json::to_value(a).expect("answer"))
+                .map_err(|e| e.to_string()),
             kills.map(str::to_owned).collect(),
         )
     }
@@ -317,7 +337,8 @@ async fn delete_of_a_live_row_spares_records_that_are_not_its_own_14627() {
     let elsewhere = fx
         .record(ManagedSessionState::Active, "%2", Some(OTHER_SOCKET))
         .await;
-    let errored = fx.record(ManagedSessionState::Errored, "%8", None).await;
+    // The live row's own pane, so only its state spares it.
+    let errored = fx.record(ManagedSessionState::Errored, "%2", None).await;
     let stale = fx.record(ManagedSessionState::Active, "%9", None).await;
 
     fx.delete(live).await;
@@ -434,6 +455,170 @@ async fn delete_reports_a_leftover_pane_it_could_not_end_14627() {
     let (answer, _) = fx.delete(dead).await;
 
     assert!(note(&answer).is_some(), "{answer}");
+}
+
+/// Delete a live row on `socket` with a managed twin, through a tmux that
+/// answers with `script` and so does not end the session. The answer must be a
+/// failure that says why, and row and record must still lead to the session.
+async fn assert_failed_kill_keeps_the_row(fx: &Fixture, socket: Option<&str>, script: &str) {
+    let live = fx.row(SessionStatus::Active, Some("%2"), socket);
+    let record = fx.record(ManagedSessionState::Active, "%2", socket).await;
+
+    let (answer, _) = fx.delete_with(live, script).await;
+
+    let why = answer.expect_err("a session that may still run was reported as ended");
+    assert!(why.contains(NAME) && why.contains("may still run"), "{why}");
+    assert!(why.contains(&live.0.to_string()), "no row named: {why}");
+    assert!(fx.state.session(live).is_some(), "no row leads to it");
+    assert_eq!(fx.state_of(&record).await, ManagedSessionState::Active);
+}
+
+/// #14627: the row's server is outside the daemon's socket directory, so the
+/// kill is skipped while that server still answers.
+#[serial_test::serial]
+#[tokio::test]
+async fn delete_of_a_live_row_on_an_unreachable_server_is_no_success_14627() {
+    let fx = Fixture::new(&Arc::new(Host::default())).await;
+    let socket = fx.dir.path().join("tm-ws-else");
+    let _server = std::os::unix::net::UnixListener::bind(&socket).expect("bind");
+    let socket = socket.to_str().expect("utf-8");
+
+    assert_failed_kill_keeps_the_row(&fx, Some(socket), "exit 0").await;
+}
+
+/// #14627: tmux refuses the kill and still has the session.
+#[serial_test::serial]
+#[tokio::test]
+async fn delete_of_a_live_row_whose_kill_fails_is_no_success_14627() {
+    let host = Arc::new(Host::with(&[pane("%2", "$2", "claude")]));
+    let fx = Fixture::new(&host).await;
+    let script = "case \"$*\" in *kill-session*) echo 'fake failure' >&2; exit 1;; esac\nexit 0";
+
+    assert_failed_kill_keeps_the_row(&fx, None, script).await;
+}
+
+/// #14627: no tmux call answers, so nobody knows whether the session runs.
+#[serial_test::serial]
+#[tokio::test]
+async fn delete_of_a_live_row_while_tmux_does_not_answer_is_no_success_14627() {
+    let host = Arc::new(Host {
+        down: true,
+        ..Host::default()
+    });
+    let fx = Fixture::new(&host).await;
+
+    assert_failed_kill_keeps_the_row(&fx, None, "echo 'lost server' >&2; exit 1").await;
+}
+
+/// #14627: a kill that fails because the session or its server is gone is a
+/// full success, as before: the row is removed and its record decommissioned.
+#[serial_test::serial]
+#[tokio::test]
+async fn delete_of_a_live_row_whose_session_is_gone_succeeds_14627() {
+    let elsewhere = "/no-such-dir-14627/tm-ws-gone";
+    for (socket, stderr) in [
+        (None, "can't find session: api"),
+        (None, "no server running on /tmp/tmux-1/default"),
+        (
+            None,
+            "error connecting to /tmp/x (No such file or directory)",
+        ),
+        (Some(elsewhere), "not asked"),
+    ] {
+        let fx = Fixture::new(&Arc::new(Host::default())).await;
+        let live = fx.row(SessionStatus::Active, None, socket);
+
+        let script = format!("echo \"{stderr}\" >&2; exit 1");
+        let (answer, _) = fx.delete_with(live, &script).await;
+
+        let answer = answer.expect(stderr);
+        assert_eq!(note(&answer), None, "{stderr}: {answer}");
+        assert!(fx.state.session(live).is_none(), "{stderr}: the row stayed");
+    }
+}
+
+/// #14627: a row that still reads live but recorded no pane is a dead row when
+/// another live row proves that the session of that name is its own.
+#[serial_test::serial]
+#[tokio::test]
+async fn delete_of_a_stale_live_row_spares_the_proven_owner_of_its_name_14627() {
+    let host = Arc::new(Host::with(&[pane("%2", "$2", "claude")]));
+    let fx = Fixture::new(&host).await;
+    let stale = fx.row(SessionStatus::Active, None, None);
+    let owner = fx.row(SessionStatus::Active, Some("%2"), None);
+    let record = fx.record(ManagedSessionState::Active, "%2", None).await;
+
+    let (answer, by_name) = fx.delete(stale).await;
+
+    assert!(
+        by_name.is_empty(),
+        "killed the owner's session: {by_name:?}"
+    );
+    assert_eq!(fx.state_of(&record).await, ManagedSessionState::Active);
+    assert!(fx.state.session(owner).is_some(), "the owner's row is gone");
+    let owner = owner.0.to_string();
+    assert!(
+        note(&answer).is_some_and(|n| n.contains(&owner)),
+        "{answer}"
+    );
+}
+
+/// #14627: the note about a leftover shell that may be the row's own names a
+/// way to look at it and end it. One of another session names none.
+#[serial_test::serial]
+#[tokio::test]
+async fn the_note_of_a_kept_shell_names_a_way_to_end_it_14627() {
+    for (own_pane, live_pane, hint) in [(None, "%1", true), (Some("%1"), "%2", false)] {
+        let host = Arc::new(Host::with(&[pane(live_pane, "$1", "zsh")]));
+        let fx = Fixture::new(&host).await;
+        let dead = fx.row(SessionStatus::Stopped, own_pane, None);
+
+        let (answer, _) = fx.delete(dead).await;
+
+        let note = note(&answer).expect("a note");
+        assert_eq!(note.contains("tmux attach -t '=api'"), hint, "{note}");
+    }
+}
+
+/// #14627: a client passes on the daemon's reason when a live row's session
+/// could not be ended.
+#[tokio::test]
+async fn clients_say_why_a_session_may_still_run_14627() {
+    use axum::{Json, Router, http::StatusCode, routing::delete};
+    let app = Router::new().route(
+        "/sessions/{id}",
+        delete(|| async {
+            let body = serde_json::json!({ "error": "session 'api' may still run: fake" });
+            (StatusCode::INTERNAL_SERVER_ERROR, Json(body))
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let url = format!("http://{}", listener.local_addr().expect("addr"));
+    let server = tokio::spawn(async move { axum::serve(listener, app).await });
+
+    let killed = CommandExecutor::new(url.clone())
+        .execute(TrustyCommand::Kill {
+            session_id: "row-1".into(),
+        })
+        .await;
+    match killed {
+        CommandResult::Error(text) => assert!(text.contains("may still run: fake"), "{text}"),
+        other => panic!("expected Error, got {other:?}"),
+    }
+    let client = DaemonClient::new(&url);
+    let err = client.kill_session("row-1").await.expect_err("not a stop");
+    assert!(
+        format!("{err:#}").contains("may still run: fake"),
+        "{err:#}"
+    );
+    let undone = Registered::new(&client, Some(SessionId::new()))
+        .fail(anyhow::anyhow!("launch failed"))
+        .await;
+    let undone = format!("{undone:#}");
+    assert!(undone.contains("may still run: fake"), "{undone}");
+    server.abort();
 }
 
 /// #14627: the callers that say "stopped" or "killed" do not say it when the
