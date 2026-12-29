@@ -52,6 +52,7 @@ import Testing
         await eventually { recognizer.passes.count == 1 }
         #expect(transcriber.engine.state == .ready)
         #expect(await transcriber.model() == .needsPreparing)
+        await #expect(throws: (any Error).self) { try await transcriber.begin(FakeSound(), broke: {}) }
         try await transcriber.prepare()
         #expect(await transcriber.model() == .ready)
         loop.cancel()
@@ -59,6 +60,45 @@ import Testing
         try await transcriber.begin(FakeSound(), broke: {})
         #expect(await transcriber.finish().text == "three four")
         #expect(recognizer.loads == 1)
+        withExtendedLifetime((end, events)) {}
+    }
+
+    /// The user chose another engine during the meeting, which still has the model.
+    @Test func aReleasedModelThatAMeetingKeepsIsNotReadyForDictation() async throws {
+        let transcriber = try await makeTranscriber(), loop = makeLoop(transcriber)
+        try await transcriber.prepare()
+        let (sound, end) = makeSound()
+        let events = loop.start(sound)
+        await eventually { recognizer.passes.count == 1 }
+        transcriber.unload()
+        #expect(transcriber.engine.state == .ready)
+        #expect(await transcriber.model() == .needsPreparing)
+        await #expect(throws: (any Error).self) { try await transcriber.begin(FakeSound(), broke: {}) }
+        loop.cancel()
+        #expect(transcriber.engine.state == .downloaded)
+        withExtendedLifetime((end, events)) {}
+    }
+
+    @Test func aPrepareThatARemovalRefusesDoesNotCountLater() async throws {
+        let transcriber = try await makeTranscriber(), loop = makeLoop(transcriber)
+        recognizer.loadHangs = true
+        let load = Task { try await transcriber.prepare() }
+        await eventually { recognizer.loads == 1 }
+        // It waits for the load, so it still runs when the next call comes.
+        let removal = Task { try await transcriber.remove() }
+        await eventually { transcriber.engine.state == .downloaded }
+        await #expect(throws: ModelProblem.missing) { try await transcriber.prepare() }
+        recognizer.letGo()
+        _ = await load.result
+        try await removal.value
+        // The user downloads it again, and a meeting is the first to load it.
+        try await model.store.download { _ in }
+        let (sound, end) = makeSound()
+        let events = loop.start(sound)
+        await eventually { recognizer.passes.count == 1 }
+        #expect(transcriber.engine.state == .ready)
+        #expect(await transcriber.model() == .needsPreparing)
+        loop.cancel()
         withExtendedLifetime((end, events)) {}
     }
 }

@@ -31,6 +31,7 @@ private struct HeardSound {
     private let knowsLanguage: Bool
     /// The app wants the model for dictation. A meeting can have loaded it too, and gives it back after its end.
     private var isPrepared = false
+    private var prepares = 0
     /// Changes with each begin and cancel.
     private var session = 0
     private var hearing: Task<HeardSound, Never>?
@@ -69,7 +70,15 @@ private struct HeardSound {
 
     public func prepare() async throws {
         isPrepared = true
-        try await engine.prepare()
+        prepares += 1
+        let mine = prepares
+        do {
+            try await engine.prepare()
+        } catch {
+            // Refused or failed. A newer call speaks for itself.
+            if prepares == mine { isPrepared = false }
+            throw error
+        }
     }
 
     public func unload() {
