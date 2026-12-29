@@ -17,7 +17,8 @@ public struct MeetingTesterView: View {
             } else {
                 record
                 if let message = model.message { line(message.line).foregroundStyle(.orange) }
-                if !model.isRunning { recordings }
+                // The notice needs the room; the list comes back with Cancel.
+                if !model.isRunning, !model.isBeforeStart { recordings }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

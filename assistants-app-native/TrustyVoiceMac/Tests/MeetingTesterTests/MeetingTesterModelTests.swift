@@ -39,6 +39,19 @@ import Testing
         #expect(rig.capture.started == [zoom])
     }
 
+    /// Full makes room for the notice as long as this is true.
+    @Test func theNoticeHasItsRoomOnlyUntilStartOrCancel() async {
+        let rig = Rig()
+        await rig.recorder.settle()
+        #expect(!rig.recorder.isBeforeStart)
+        await rig.ask()
+        #expect(rig.recorder.isBeforeStart)
+        rig.recorder.cancel()
+        #expect(!rig.recorder.isBeforeStart)
+        await rig.record()
+        #expect(!rig.recorder.isBeforeStart)
+    }
+
     @Test func aRecordingHasBothTracksAndNothingAfterStop() async throws {
         let rig = Rig()
         await rig.record()

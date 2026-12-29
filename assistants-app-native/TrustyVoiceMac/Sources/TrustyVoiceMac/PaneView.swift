@@ -55,6 +55,8 @@ struct PaneView: View {
 struct SessionNotes: View {
     let app: DictationController
     let openSettings: @MainActor (SystemPermissions.Page) -> Void
+    /// Of a kept text, which scrolls. Full makes it lower when it needs the room.
+    var textHeight: CGFloat = 64
 
     var body: some View {
         content
@@ -84,7 +86,7 @@ struct SessionNotes: View {
             line(reason.line)
             if reason == .noField, let missing = app.missingField { line(missing.line).foregroundStyle(.secondary) }
             ScrollView { Text(text).textSelection(.disabled).frame(maxWidth: .infinity, alignment: .leading) }
-                .frame(height: 64)
+                .frame(height: textHeight)
             HStack {
                 Button("Copy") { app.copyHeldText() }
                 Button("Discard") { app.dismiss() }

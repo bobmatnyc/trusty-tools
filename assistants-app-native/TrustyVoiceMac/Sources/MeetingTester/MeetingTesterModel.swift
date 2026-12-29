@@ -110,6 +110,13 @@ import VoiceMacCore
         case .idle, .choosing, .confirming: false
         }
     }
+    /// The choice of the app or the notice is on the screen.
+    public var isBeforeStart: Bool {
+        switch phase {
+        case .choosing, .confirming: true
+        case .idle, .starting, .recording, .stopping: false
+        }
+    }
     /// Where the sound of the meetings lies.
     public var folder: URL { store.root }
 

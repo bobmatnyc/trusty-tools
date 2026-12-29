@@ -4,6 +4,7 @@ import Foundation
 /// What: the head of Full, above its parts: a row for the wave from edge to edge, and below it one row for the buttons and
 /// the words. Both rows are always there and have a fixed height, so nothing jumps when a recording starts.
 /// A message or a kept text comes below them; what is higher than its room scrolls, so the part below keeps its own.
+/// The notice before a meeting goes first: while it is shown, a kept text gets only the room that the notice leaves.
 /// Test: `FullLayoutTests`
 public enum FullLayout {
     /// Room between the wave and the edges of the window.
@@ -36,4 +37,20 @@ public enum FullLayout {
 
     /// What is left for the part below the line when the messages take the most.
     public static func partHeight(window: CGFloat) -> CGFloat { window - height - messagesHeight - 1 }
+
+    /// The Beta section with the longest notice before a meeting and its buttons: an estimate, on the high side.
+    public static let noticeHeight: CGFloat = 317
+    /// A message of the meeting below its buttons, two lines.
+    public static let noticeMessageHeight: CGFloat = 44
+
+    /// The most that messages take in a window of this height.
+    public static func messagesLimit(window: CGFloat, isNoticeShown: Bool, hasNoticeMessage: Bool) -> CGFloat {
+        guard isNoticeShown else { return messagesHeight }
+        let notice = noticeHeight + (hasNoticeMessage ? noticeMessageHeight : 0)
+        return min(messagesHeight, max(window - height - 1 - notice, 0))
+    }
+
+    /// The kept text itself, which scrolls. It gets lower before its buttons leave the view: 73 is for its reason, its
+    /// buttons and the gaps.
+    public static func keptTextHeight(limit: CGFloat) -> CGFloat { min(64, max(24, limit - 73)) }
 }

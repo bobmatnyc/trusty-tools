@@ -41,6 +41,36 @@ struct FullLayoutTests {
         #expect(rows.reduce(0) { $0 + 10 + $1 } <= FullLayout.messagesHeight)
     }
 
+    /// The rows of the longest notice, for a browser: the title, the notice, the other tabs, the two tracks, where the sound is and
+    /// what ends it, and the buttons. Above and below them is what Beta always has.
+    private var notice: CGFloat {
+        let rows: [CGFloat] = [16, 32, 16, 32, 48, 28], beta: CGFloat = 16 + 28 + 12 + 1 + 12 + 16
+        return rows.reduce(0, +) + CGFloat(rows.count - 1) * 12 + beta
+    }
+    /// A kept text with a reason of one line, and its buttons.
+    private func kept(_ limit: CGFloat) -> CGFloat { 10 + 15 + 10 + FullLayout.keptTextHeight(limit: limit) + 10 + 28 }
+
+    @Test func theNoticeIsWholeInTheSmallestWindowAndTheKeptTextGivesWay() {
+        let window = FullLayout.windowHeight
+        for hasMessage in [false, true] {
+            let limit = FullLayout.messagesLimit(window: window, isNoticeShown: true, hasNoticeMessage: hasMessage)
+            #expect(FullLayout.height + limit + 1 + notice + (hasMessage ? 44 : 0) <= window)
+            #expect(limit >= 40, "the reason and the start of the text are still seen")
+        }
+        let limit = FullLayout.messagesLimit(window: window, isNoticeShown: true, hasNoticeMessage: false)
+        #expect(FullLayout.keptTextHeight(limit: limit) < 64 && kept(limit) <= limit, "Copy and Discard are seen too")
+        // The notice closes.
+        let after = FullLayout.messagesLimit(window: window, isNoticeShown: false, hasNoticeMessage: false)
+        #expect(after == FullLayout.messagesHeight && FullLayout.keptTextHeight(limit: after) == 64)
+    }
+
+    @Test func inTheUsualWindowTheNoticeAndTheWholeKeptTextFit() {
+        let limit = FullLayout.messagesLimit(window: 620, isNoticeShown: true, hasNoticeMessage: false)
+        #expect(FullLayout.height + limit + 1 + notice <= 620)
+        #expect(FullLayout.keptTextHeight(limit: limit) == 64 && kept(limit) <= limit)
+        #expect(FullLayout.messagesLimit(window: 900, isNoticeShown: true, hasNoticeMessage: true) == FullLayout.messagesHeight)
+    }
+
     /// In Mini the circle cuts the wave; its line keeps its place.
     @Test func theWaveOfMiniKeepsItsMargin() { #expect(StandingWave.sideMargin(.dome) == 4) }
 }

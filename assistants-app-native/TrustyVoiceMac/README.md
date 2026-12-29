@@ -64,7 +64,8 @@ comes through its film, 80 %. Words, symbols and the wave have a soft shadow of 
 `FaceGlassTests` says when that gets too weak on white. The wave runs from edge to edge, cut by the circle. In Full it lies on
 the window itself, from its left to its right edge, without a ground or a frame, in darker colours in light mode. The buttons, the
 time and the status are in a row of their own below it; `FullLayout` has these places. Messages and
-a kept text come below that row and scroll above 180 points, so a sound file and the text of a meeting fit below them in the smallest window. Buttons on the face are light discs, because glass on glass is
+a kept text come below that row and scroll above 180 points, so a sound file and the text of a meeting fit below them in the smallest window. The notice before
+a meeting is always whole: while it is shown, a kept text is lower and scrolls. Buttons on the face are light discs, because glass on glass is
 hard to read; in Full they are glass. `FaceLayout` has the places: words and wave in the upper half, controls in the lower.
 Texts and lists have a plain ground.
 Not in this app: a conversation with the assistant.

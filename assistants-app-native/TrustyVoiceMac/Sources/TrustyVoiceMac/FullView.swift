@@ -1,4 +1,5 @@
 import FileTranscript
+import MeetingTester
 import SwiftUI
 import VoiceMacCore
 
@@ -14,21 +15,23 @@ struct FullView: View {
     let openSettings: @MainActor (SystemPermissions.Page) -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Trace(app: app, isRound: false)
-                .frame(maxWidth: .infinity)
-                .frame(height: FullLayout.waveHeight)
-                .padding(.horizontal, FullLayout.waveEdge)
-                .padding(.vertical, FullLayout.gap)
+        GeometryReader { window in
             VStack(alignment: .leading, spacing: 0) {
-                controls
-                messages
+                Trace(app: app, isRound: false)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: FullLayout.waveHeight)
+                    .padding(.horizontal, FullLayout.waveEdge)
+                    .padding(.vertical, FullLayout.gap)
+                VStack(alignment: .leading, spacing: 0) {
+                    controls
+                    messages(window: window.size.height)
+                }
+                .buttonStyle(.glass)
+                .padding(.horizontal, FullLayout.edge)
+                .padding(.bottom, FullLayout.bottom)
+                Divider()
+                part.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
-            .buttonStyle(.glass)
-            .padding(.horizontal, FullLayout.edge)
-            .padding(.bottom, FullLayout.bottom)
-            Divider()
-            part.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
         // Room for the title and all parts in the toolbar.
         .frame(minWidth: 720, minHeight: FullLayout.windowHeight)
@@ -47,17 +50,21 @@ struct FullView: View {
     }
 
     /// As high as its content, up to a limit; then it scrolls. Without a message its height is 0.
-    private var messages: some View {
-        ScrollView {
+    /// The notice before a meeting must be whole, so meanwhile a kept text is lower.
+    private func messages(window: CGFloat) -> some View {
+        let isNoticeShown = app.section == .beta && beta.shown == .meeting && beta.meeting.isBeforeStart
+        let limit = FullLayout.messagesLimit(window: window, isNoticeShown: isNoticeShown,
+                                             hasNoticeMessage: beta.meeting.message != nil)
+        return ScrollView {
             VStack(alignment: .leading, spacing: 10) {
                 // Gives the room above the first message, and only then.
                 Color.clear.frame(height: 0)
-                SessionNotes(app: app, openSettings: openSettings)
+                SessionNotes(app: app, openSettings: openSettings, textHeight: FullLayout.keptTextHeight(limit: limit))
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .scrollBounceBehavior(.basedOnSize)
-        .frame(maxHeight: FullLayout.messagesHeight, alignment: .top)
+        .frame(maxHeight: limit, alignment: .top)
         .fixedSize(horizontal: false, vertical: true)
     }
 
