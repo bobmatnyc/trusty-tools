@@ -135,29 +135,26 @@ fn multi_select_question_is_blocked_with_its_question() {
     }
 }
 
-/// BUILT from the captures `question-multi-*`: no capture has the cursor on the
-/// `Submit` row yet, so three places for the marker and none at all are tried.
-/// The dialog decides, whatever row the cursor is on. #14600
+/// The cursor on the `Submit` row, wide and narrow. No option has the marker
+/// there, and the key hints differ from those of the option rows. #14600
 #[test]
 fn a_multi_select_with_the_cursor_on_submit_is_blocked() {
-    let asked = question(real!("question-multi-1"));
-    let unmarked = real!("question-multi-1").replace("  ❯ 1.", "    1.");
-    for row in [
-        "  ❯    Submit",
-        "     ❯ Submit",
-        "  ❯ Submit",
-        "       Submit",
+    let snacks = "Which snacks should we pack?";
+    let tools = "Which garden tools should we clean before the spring planting day?";
+    for (screen, asked) in [
+        (real!("question-multi-4"), snacks),
+        (real!("question-multi-5"), tools),
     ] {
-        let screen = unmarked.replace("       Submit", row);
-        assert_eq!(question(&screen), asked, "{row}");
-        // An answered dialog above it, with its marker still on an option.
-        assert_eq!(question(&format!("{PERMISSION}\n{screen}")), asked, "{row}");
-        // Output under the key hints: the dialog is not open.
+        assert_eq!(question(screen).as_deref(), Some(asked));
+        // BUILT: the key hints of the option rows.
+        let toggle = screen.replace("enter to confirm", "space to toggle");
+        assert_eq!(question(&toggle).as_deref(), Some(asked));
+        // BUILT: output under the key hints, so the dialog is not open.
         let over = format!("{}\nuser@host dir %\n", screen.trim_end());
-        assert_eq!(state(&over), ActivityState::Unknown, "{row}");
+        assert_eq!(state(&over), ActivityState::Unknown);
     }
-    // The word alone proves nothing.
-    let alone = format!("{RULE}\n Snacks\n\n  ❯ Submit\n\n  esc to cancel\n");
+    // BUILT: the word alone proves nothing.
+    let alone = format!("{RULE}\n Snacks\n\n  ❯    Submit\n\n  esc to cancel\n");
     assert_eq!(state(&alone), ActivityState::Unknown);
 }
 
@@ -539,6 +536,8 @@ fn old_screens_in_the_scrollback_change_no_verdict() {
         real!("question-multi-1"),
         real!("question-multi-2"),
         real!("question-multi-3"),
+        real!("question-multi-4"),
+        real!("question-multi-5"),
         real!("question-single-1"),
         real!("question-single-2"),
         real!("tcode-1"),
