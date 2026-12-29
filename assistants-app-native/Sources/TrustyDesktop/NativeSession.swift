@@ -84,6 +84,8 @@ final class SessionGate {
     private(set) var session: NativeSession?
     /// #13703: unsent words and files outlive a lock. Memory only.
     private(set) var draftBox = DraftBox()
+    /// #14631: with the drafts, so that Send after a lock still waits for words that a model is making.
+    private(set) var dictations = ThreadDictations()
     /// The enrolled public key that `draftBox` and the conversation cache belong to.
     private var draftOwner: String?
     private let clock: SignInClock
@@ -101,6 +103,7 @@ final class SessionGate {
     func start(_ session: NativeSession, owner: String?) {
         if owner == nil || draftOwner != owner {
             draftBox = DraftBox()
+            dictations = ThreadDictations()
             draftOwner = owner
         }
         self.session = session
@@ -195,7 +198,7 @@ struct SessionView: View {
         Group {
             if let store = gate.store {
                 WorkspaceShell(store: store, lock: { gate.lock() }, editingCanvas: { editingCanvas = $0 }) { openSettings, _ in
-                    DesktopView(store: store, openSettings: openSettings)
+                    DesktopView(store: store, openSettings: openSettings, dictations: gate.dictations)
                 }
             } else {
                 VStack(spacing: 16) {

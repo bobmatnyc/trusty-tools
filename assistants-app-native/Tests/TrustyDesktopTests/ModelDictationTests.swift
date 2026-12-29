@@ -1,0 +1,334 @@
+import AppKit
+import SwiftUI
+import XCTest
+@testable import TrustyDesktop
+
+/// #14631: a dictation with a speech model, from the fed samples to the box of the mounted composer.
+@MainActor final class ModelDictationTests: XCTestCase {
+    private let one = ThreadKey(assistant: "sample", thread: "one")
+    private let two = ThreadKey(assistant: "sample", thread: "two")
+    private var session: NativeSession!
+    private var store: ChatStore!
+    private var model: FakeSpeechModel!
+    private var window: NSWindow!
+    private var made: [FedDictation] = []
+    private var limits = DictationLimits()
+    private var apple: [[Float]] = []
+    private var appleAnswer: Result<String, ChatError> = .success("apple words")
+
+    override func setUp() async throws {
+        _ = NSApplication.shared
+        CountingTransport.turns = 0
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [CountingTransport.self]
+        session = NativeSession(port: 1, signer: .init(), challenge: "dictation", process: Process(),
+                                input: Pipe().fileHandleForWriting, configuration: config)
+        store = ChatStore(api: .init(session: session))
+        store.messages = [one: [], two: []]
+        store.drafts = [one: "Typed", two: "Other"]
+        store.selection = one
+        model = FakeSpeechModel()
+    }
+
+    override func tearDown() async throws {
+        model.finishAll()
+        window?.contentView = nil
+        window?.orderOut(nil)
+        session.close()
+    }
+
+    private func mount() async throws {
+        let view = DictationThreads(store: store, dictations: ThreadDictations()) { [self] in
+            let mic = FedDictation(model: model)
+            mic.limits = limits
+            mic.appleWords = { [weak self] samples in
+                guard let self else { throw CancellationError() }
+                apple.append(samples)
+                return try appleAnswer.get()
+            }
+            made.append(mic)
+            return mic
+        }
+        window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 700, height: 100),
+                          styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: view)
+        window.orderBack(nil)
+        try await settle()
+    }
+
+    private func settle() async throws {
+        window.contentView?.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(150))
+    }
+
+    private func until(_ what: String, line: UInt = #line, _ ready: () -> Bool) async throws {
+        for _ in 0..<400 where !ready() { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(ready(), what, line: line)
+    }
+
+    private func editor() throws -> DraftTextView {
+        func find(_ view: NSView) -> DraftTextView? {
+            (view as? DraftTextView) ?? view.subviews.lazy.compactMap(find).first
+        }
+        return try XCTUnwrap(find(try XCTUnwrap(window.contentView)))
+    }
+
+    /// The dictation of the composer on screen.
+    private func shownMic() throws -> FedDictation {
+        let shown = try editor()
+        return try XCTUnwrap(made.last { $0.editor === shown })
+    }
+
+    private func pressMicrophone() throws {
+        let field = try XCTUnwrap(editor().enclosingScrollView)
+        let rect = field.convert(field.bounds, to: nil)
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            window.sendEvent(try XCTUnwrap(NSEvent.mouseEvent(with: type, location: NSPoint(x: rect.maxX + 25, y: rect.midY),
+                modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 1, clickCount: 1, pressure: 1)))
+        }
+    }
+
+    private func pressReturn() throws {
+        try editor().keyDown(with: try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: window.windowNumber, context: nil, characters: "\r", charactersIgnoringModifiers: "\r",
+            isARepeat: false, keyCode: 36)))
+    }
+
+    /// Presses the microphone, speaks and leaves the recording open.
+    private func record() async throws -> FedDictation {
+        try pressMicrophone()
+        let mic = try shownMic()
+        XCTAssertTrue(mic.speechEngine.usesModel)
+        try mic.hearVoice()
+        return mic
+    }
+
+    /// Ends in a recognition that the model holds.
+    private func recognize() async throws -> FedDictation {
+        model.answer = nil
+        try await mount()
+        let mic = try await record()
+        try pressMicrophone()
+        try await until("the model has the recording") { model.heard.count == 1 }
+        XCTAssertTrue(mic.recognizing)
+        return mic
+    }
+
+    private func sent(_ key: ThreadKey) -> [String] { store.messages[key, default: []].filter(\.fromUser).map(\.text) }
+
+    func testEverySampleFromTheFirstBufferReachesTheModelAndTheTextFillsTheBox() async throws {
+        try await mount()
+        try pressMicrophone()
+        let mic = try shownMic()
+        let spoken = (0..<4800).map { Float($0 % 97) / 200 }
+        for start in stride(from: 0, to: spoken.count, by: 480) { try mic.hear(Array(spoken[start..<start + 480])) }
+        try pressMicrophone()
+        try await until("the words are in the box") { store.drafts[one] == "Typed spoken words" }
+        XCTAssertEqual(model.heard, [spoken])
+        XCTAssertFalse(mic.active)
+        XCTAssertNil(mic.caption)
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(CountingTransport.turns, 0, "dictation never sends")
+    }
+
+    func testAChangeOfTheCaptureRouteKeepsTheFirstSamples() throws {
+        let mic = FedDictation(model: model)
+        mic.toggle { _ in }
+        let first = tone(seconds: 0.1, rate: 16_000), second = first.map { -$0 }
+        try mic.hear(first)
+        try mic.openInput()
+        try mic.hear(second)
+        mic.finishManualInput()
+        let words = expectation(description: "recognized")
+        mic.finish { words.fulfill() }
+        wait(for: [words], timeout: 3)
+        XCTAssertEqual(model.heard, [first + second])
+    }
+
+    func testASlowRecognitionShowsAndKeepsWhatIsTypedMeanwhile() async throws {
+        let mic = try await recognize()
+        XCTAssertEqual(mic.caption, "Recognizing…")
+        XCTAssertFalse(mic.capturing)
+        // Longer than the 1.2 s that Apple's last result gets.
+        try await Task.sleep(for: .milliseconds(1400))
+        XCTAssertTrue(mic.recognizing)
+        let box = try editor()
+        box.setSelectedRange(NSRange(location: 5, length: 0))
+        box.insertText(" more", replacementRange: box.selectedRange())
+        model.finish("spoken words")
+        try await until("both texts are in the box") { store.drafts[one] == "Typed more spoken words" }
+        try await until("the composer is free again") { !mic.active && mic.caption == nil }
+        XCTAssertEqual(CountingTransport.turns, 0)
+    }
+
+    func testUnfinishedInputMethodTextAndTheWordsAreBothKept() async throws {
+        _ = try await recognize()
+        let box = try editor()
+        box.setSelectedRange(NSRange(location: 5, length: 0))
+        box.setMarkedText(" ka", selectedRange: NSRange(location: 3, length: 0), replacementRange: NSRange(location: 5, length: 0))
+        XCTAssertTrue(box.hasMarkedText())
+        model.finish("spoken words")
+        try await until("both texts are in the box") { store.drafts[one] == "Typed ka spoken words" }
+        try await settle()
+        XCTAssertFalse(box.hasMarkedText())
+        XCTAssertEqual(box.string, "Typed ka spoken words", "a later key press writes the box back from here")
+    }
+
+    func testTheWordsGoToTheirOwnConversationAfterAChange() async throws {
+        _ = try await recognize()
+        store.selection = two
+        try await settle()
+        model.finish("spoken words")
+        try await until("the first box has them") { store.drafts[one] == "Typed spoken words" }
+        XCTAssertEqual(store.drafts[two], "Other")
+        XCTAssertEqual(CountingTransport.turns, 0)
+    }
+
+    func testAClosedViewEndsTheRecordingAndItsWordsAreKept() async throws {
+        try await mount()
+        _ = try await record()
+        window.contentView = nil
+        try await until("the box has them") { store.drafts[one] == "Typed spoken words" }
+        XCTAssertEqual(CountingTransport.turns, 0)
+    }
+
+    func testComingBackShowsTheRunningRecognitionAndSendWaitsForIt() async throws {
+        let mic = try await recognize()
+        store.selection = two
+        try await settle()
+        store.selection = one
+        try await settle()
+        XCTAssertTrue(try shownMic() === mic, "the same dictation is on screen again")
+        XCTAssertEqual(mic.caption, "Recognizing…")
+        try pressReturn()
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(CountingTransport.turns, 0, "the message waits")
+        model.finish("spoken words")
+        try await until("one message with the words") { sent(one) == ["Typed spoken words"] }
+    }
+
+    func testANewDictationWhileTheFirstIsRecognizedKeepsBothInOrder() async throws {
+        let mic = try await recognize()
+        try pressMicrophone()
+        XCTAssertFalse(mic.recognizing, "a new recording runs")
+        XCTAssertTrue(mic.active)
+        try mic.hearVoice()
+        model.answer = .success("second words")
+        try pressMicrophone()
+        try await until("the model has both") { model.heard.count == 2 }
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(store.drafts[one], "Typed", "the second words wait for the first")
+        model.finish("first words")
+        try await until("both are there") { store.drafts[one] == "Typed first words second words" }
+        XCTAssertEqual(CountingTransport.turns, 0)
+    }
+
+    func testReturnSendsTheMessageWithItsLastWordsOnce() async throws {
+        model.answer = nil
+        try await mount()
+        _ = try await record()
+        try pressReturn()
+        try pressReturn()
+        try await until("the model has the recording") { model.heard.count == 1 }
+        XCTAssertEqual(CountingTransport.turns, 0)
+        model.finish("spoken words")
+        try await until("sent with the words") { sent(one) == ["Typed spoken words"] }
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(CountingTransport.turns, 1)
+        XCTAssertEqual(store.drafts[one], "")
+    }
+
+    func testAfterItsLimitTheMessageIsHeldBackWithAReason() async throws {
+        limits.sending = .milliseconds(80)
+        let mic = try await recognize()
+        try pressReturn()
+        try await until("the reason shows") { mic.caption == DictationLimits.sendingNote }
+        XCTAssertTrue(mic.recognizing)
+        model.finish("spoken words")
+        try await until("the words still come") { store.drafts[one] == "Typed spoken words" }
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(CountingTransport.turns, 0, "never sent without a new press")
+        try pressReturn()
+        try await until("sent on the second press") { sent(one) == ["Typed spoken words"] }
+    }
+
+    func testAFailedModelIsReplacedByAppleOnTheSameSamples() async throws {
+        model.answer = .failure(ChatError("Made-up failure."))
+        try await mount()
+        let mic = try await record()
+        try pressMicrophone()
+        try await until("Apple's words are in the box") { store.drafts[one] == "Typed apple words" }
+        XCTAssertEqual(apple, model.heard)
+        XCTAssertEqual(mic.caption, "Sample model failed, so Apple speech recognition wrote this text. Please check it.")
+    }
+
+    func testWhenBothFailTheUserIsToldAndAWaitingMessageStays() async throws {
+        model.answer = .failure(ChatError("Made-up failure."))
+        appleAnswer = .failure(ChatError("Made-up failure."))
+        try await mount()
+        let mic = try await record()
+        try pressReturn()
+        try await until("the failure shows") {
+            mic.caption?.hasPrefix("Dictation failed") == true && mic.caption?.hasSuffix("The message was not sent.") == true
+        }
+        XCTAssertFalse(mic.active)
+        XCTAssertEqual(store.drafts[one], "Typed")
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(CountingTransport.turns, 0)
+    }
+
+    func testAModelThatNeverAnswersIsGivenUp() async throws {
+        limits.recognition = .milliseconds(400)
+        let mic = try await recognize()
+        try await until("Apple stands in") { store.drafts[one] == "Typed apple words" }
+        model.finish("late words")
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(store.drafts[one], "Typed apple words", "the late answer adds nothing")
+        XCTAssertFalse(mic.active)
+    }
+
+    func testTheLongestRecordingEndsWithAReasonAndKeepsItsWords() async throws {
+        limits.recording = .seconds(1)
+        try await mount()
+        try pressMicrophone()
+        let mic = try shownMic()
+        try mic.hear(tone(seconds: 1.5, rate: 16_000))
+        try await until("the words are in the box") { store.drafts[one] == "Typed spoken words" }
+        XCTAssertEqual(model.heard.map(\.count), [16_000])
+        XCTAssertEqual(mic.caption, limits.recordingNote)
+    }
+
+    func testAPauseAfterAVoiceEndsTheRecording() async throws {
+        try await mount()
+        let mic = try await record()
+        for _ in 0..<8 {
+            try await Task.sleep(for: .milliseconds(60))
+            try mic.hearVoice()
+        }
+        XCTAssertTrue(mic.active)
+        XCTAssertFalse(mic.recognizing)
+        try await until("the pause ends it") { store.drafts[one] == "Typed spoken words" }
+    }
+
+    func testAModelThatIsNotReadyLeavesTheDictationToAppleAndSaysWhy() async throws {
+        model.state = .released
+        try await mount()
+        XCTAssertEqual(model.calls, ["prepare"], "a model on this Mac is loaded; nothing is downloaded")
+        model.state = .notDownloaded
+        try pressMicrophone()
+        let mic = try shownMic()
+        XCTAssertEqual(mic.speechEngine, .apple(reason: "Sample model is not downloaded yet. You can download it in Settings."))
+        XCTAssertEqual(mic.caption, "Using Apple speech recognition. Sample model is not downloaded yet. You can download it in Settings.")
+        model.state = .ready
+        XCTAssertFalse(mic.speechEngine.usesModel, "the engine stays for this dictation")
+        mic.receiveManual("two words", final: false)
+        mic.finishManualInput()
+        mic.receiveManual("two words", final: true)
+        XCTAssertEqual(store.drafts[one], "Typed two words")
+        XCTAssertTrue(mic.speechEngine.usesModel, "the next one is chosen anew")
+        XCTAssertEqual(model.calls, ["prepare"])
+        XCTAssertTrue(model.heard.isEmpty)
+    }
+}
