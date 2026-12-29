@@ -11,7 +11,7 @@
 //! routing, #1916). The managed verbs (`new`/`ls`/`send`/`answer`/`attach`/
 //! `stop`/`resume`/`decommission`) route through the shared chat-core layer
 //! (`commands::managed_route`); the id-or-name resolution for both managed and
-//! project sessions goes through the one canonical `client::resolve_target`.
+//! project sessions goes through the one canonical `client::resolve_unique`.
 //! `catchup` is handled by the DOC-28 cutover bridge in the `catchup` submodule.
 //! Test: `cli_parses_session_*` / `cli_parses_sessions_*`, `cli_parses_session_catchup`,
 //! `compose_session_instructions_*` in `tests.rs`.
@@ -68,7 +68,7 @@ pub(crate) async fn session(
             // one intuitive verb that does the right thing for both families (the
             // #842 driver skill documents `stop`).
             if let Some(managed_id) =
-                crate::commands::managed_route::resolve_managed_match(daemon, &id_or_name).await
+                crate::commands::managed_route::resolve_managed_match(daemon, &id_or_name).await?
             {
                 crate::commands::managed::session_stop(daemon, managed_id).await?;
             } else {
@@ -77,7 +77,10 @@ pub(crate) async fn session(
                     .send()
                     .await?;
                 if resp.status() == reqwest::StatusCode::NOT_FOUND {
-                    anyhow::bail!("session '{id_or_name}' not found");
+                    // #14104: a tombstone of that name is not a session to stop.
+                    anyhow::bail!(
+                        "session '{id_or_name}' not found: no live session has this name or id"
+                    );
                 }
                 resp.error_for_status()?;
                 println!("stopped {id_or_name}");
@@ -310,7 +313,7 @@ pub(crate) async fn session(
             // the managed resume endpoint; anything else falls back to the
             // project-session pause/resume path.
             if let Some(managed_id) =
-                crate::commands::managed_route::resolve_managed_match(daemon, &id_or_name).await
+                crate::commands::managed_route::resolve_managed_match(daemon, &id_or_name).await?
             {
                 crate::commands::managed::session_resume(daemon, managed_id).await?;
             } else {
@@ -335,7 +338,7 @@ pub(crate) async fn session(
         // #12715: one command relaunches a managed session's stale MCP servers.
         SessionAction::Restart { id_or_name } => {
             let Some(managed_id) =
-                crate::commands::managed_route::resolve_managed_match(daemon, &id_or_name).await
+                crate::commands::managed_route::resolve_managed_match(daemon, &id_or_name).await?
             else {
                 anyhow::bail!(
                     "'{id_or_name}' is not a tm-managed session; in that session run `/mcp`, \

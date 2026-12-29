@@ -12,7 +12,10 @@
 //! resolves over both session lists at once.
 //! Test: `target_tests.rs`.
 
-use trusty_mpm::client::{DaemonClient, Resolvable, TargetMatch, classify_target};
+use trusty_mpm::client::{
+    DaemonClient, Liveness, ManagedSessionSummary, Resolvable, TargetMatch, classify_target,
+    shared_name_refusal, without_tombstones,
+};
 
 /// How a target classified against the managed session list.
 enum Resolved {
@@ -51,22 +54,35 @@ impl ProjectVerb {
     }
 }
 
-/// Classify `id_or_name` against the managed session list.
+/// The managed session list, read for `id_or_name`.
 ///
 /// Why (#9834): a managed-list failure must never read as "not found" or fall
 /// through to the project route, so this does not use `resolve_managed_match`,
 /// which swallows the list error.
-/// What: lists managed sessions (a failure is the error
-/// `could not list managed sessions to resolve '<x>': <cause>`), then applies
-/// the shared precedence: id-exact, name-exact, unique name-prefix.
+/// What: a failure is the error
+/// `could not list managed sessions to resolve '<x>': <cause>`.
 /// Test: `*_list_error_never_reads_as_not_found_9834`.
-async fn resolve(daemon: &DaemonClient, id_or_name: &str) -> anyhow::Result<Resolved> {
-    let managed = daemon.list_managed_sessions().await.map_err(|e| {
+async fn list(
+    daemon: &DaemonClient,
+    id_or_name: &str,
+) -> anyhow::Result<Vec<ManagedSessionSummary>> {
+    daemon.list_managed_sessions().await.map_err(|e| {
         anyhow::anyhow!("could not list managed sessions to resolve '{id_or_name}': {e}")
-    })?;
-    Ok(match classify_target(&managed, id_or_name) {
+    })
+}
+
+/// Classify `id_or_name` against `managed` by the shared precedence.
+///
+/// What: id-exact, name-exact, unique name-prefix. #14104: a name that several
+/// live sessions share is an error listing their full ids.
+/// Test: `every_verb_refuses_two_live_sessions_of_one_name_14104`.
+fn resolve(managed: &[ManagedSessionSummary], id_or_name: &str) -> anyhow::Result<Resolved> {
+    Ok(match classify_target(managed, id_or_name) {
         TargetMatch::Found(m) => Resolved::Managed(m.id.clone()),
         TargetMatch::Ambiguous(all) => {
+            if let Some(why) = shared_name_refusal(&all, id_or_name) {
+                anyhow::bail!("{why}"); // #14104
+            }
             let names: Vec<&str> = all.iter().map(|m| m.name.as_str()).collect();
             Resolved::Ambiguous(names.join(", "))
         }
@@ -80,8 +96,8 @@ async fn resolve(daemon: &DaemonClient, id_or_name: &str) -> anyhow::Result<Reso
 /// sending the project request reads as "not found" or acts on a project
 /// session of the same name. A managed match wins a name clash, as for Stop
 /// and Resume.
-/// What: `Err` naming the alternative for a managed match, or the [`resolve`]
-/// list error; `Ok(Some(names))` for an ambiguous managed prefix (the caller
+/// What: `Err` naming the alternative for a managed match, or the [`list`]
+/// error; `Ok(Some(names))` for an ambiguous managed prefix (the caller
 /// still tries the project route, where an exact project name wins);
 /// `Ok(None)` when nothing managed matched.
 /// Test: `*_on_managed_name_is_refused*_9834`,
@@ -91,7 +107,9 @@ pub(crate) async fn project_only(
     id_or_name: &str,
     verb: ProjectVerb,
 ) -> anyhow::Result<Option<String>> {
-    match resolve(daemon, id_or_name).await? {
+    // #14104: a tombstone must not hide a live project session of that name.
+    let managed = without_tombstones(list(daemon, id_or_name).await?, id_or_name);
+    match resolve(&managed, id_or_name)? {
         Resolved::Managed(id) => {
             let (name, alternative) = verb.words(&id);
             anyhow::bail!(
@@ -124,7 +142,7 @@ pub(crate) fn not_found(id_or_name: &str, ambiguous: Option<String>) -> anyhow::
 /// answers its own 404.
 /// Test: `activity_*_9834`.
 pub(crate) async fn activity(daemon: &DaemonClient, id_or_name: String) -> anyhow::Result<()> {
-    let id = match resolve(daemon, &id_or_name).await? {
+    let id = match resolve(&list(daemon, &id_or_name).await?, &id_or_name)? {
         Resolved::Managed(id) => id,
         Resolved::Ambiguous(names) => return Err(not_found(&id_or_name, Some(names))),
         Resolved::Unmanaged => id_or_name,
@@ -143,6 +161,10 @@ struct ListBody {
 struct Row {
     id: String,
     name: String,
+    /// #14104: decides between rows of one name.
+    liveness: Liveness,
+    /// A project row; it wins an exact tie of equal liveness.
+    project: bool,
     raw: serde_json::Value,
 }
 
@@ -153,10 +175,32 @@ impl Resolvable for Row {
     fn resolve_name(&self) -> &str {
         &self.name
     }
+    fn resolve_id(&self) -> String {
+        self.id.clone()
+    }
+    fn liveness(&self) -> Liveness {
+        self.liveness
+    }
+    fn wins_tie(&self) -> bool {
+        self.project
+    }
 }
 
-/// Key each raw row by its string `id` and its `name_key` field.
-fn rows(list: ListBody, name_key: &str) -> Vec<Row> {
+/// The [`Liveness`] of a raw row, by its store's own state words (#14104).
+fn liveness_of(raw: &serde_json::Value, project: bool) -> Liveness {
+    let word = |key: &str| raw.get(key).and_then(|v| v.as_str());
+    match (project, word("status")) {
+        (true, Some("Stopped")) => Liveness::Dormant,
+        (true, _) => Liveness::Live,
+        (false, _) => {
+            Liveness::of_managed(word("state").unwrap_or_default(), word("persisted_state"))
+        }
+    }
+}
+
+/// Key each raw row by its string `id` and its store's name field.
+fn rows(list: ListBody, project: bool) -> Vec<Row> {
+    let name_key = if project { "tmux_name" } else { "name" };
     let text = |raw: &serde_json::Value, key: &str| {
         raw.get(key)
             .and_then(|v| v.as_str())
@@ -168,6 +212,8 @@ fn rows(list: ListBody, name_key: &str) -> Vec<Row> {
         .map(|raw| Row {
             id: text(&raw, "id"),
             name: text(&raw, name_key),
+            liveness: liveness_of(&raw, project),
+            project,
             raw,
         })
         .collect()
@@ -182,7 +228,7 @@ async fn project_rows(daemon: &DaemonClient) -> anyhow::Result<Vec<Row>> {
         .error_for_status()?
         .json()
         .await?;
-    Ok(rows(list, "tmux_name"))
+    Ok(rows(list, true))
 }
 
 /// The managed session list; every failure is the list error (#9862).
@@ -206,7 +252,7 @@ async fn managed_rows(daemon: &DaemonClient, id_or_name: &str) -> anyhow::Result
         .json()
         .await
         .map_err(|e| fail(&e))?;
-    Ok(rows(list, "name"))
+    Ok(rows(list, false))
 }
 
 /// `tm sessions info <id|name|prefix>`: the raw JSON of the one matching
@@ -217,7 +263,8 @@ async fn managed_rows(daemon: &DaemonClient, id_or_name: &str) -> anyhow::Result
 /// failure into "not found".
 /// What: fetches both lists, then runs ONE [`classify_target`] over the
 /// project rows followed by the managed rows: id-exact, name-exact, unique
-/// name-prefix, with a project row winning an exact tie. A prefix matching
+/// name-prefix, with a project row winning an exact tie of equal liveness and
+/// the live row winning over a stopped one or a tombstone (#14104). A prefix matching
 /// two or more rows in either store is an error naming them. A project-list
 /// failure is the HTTP error; a managed-list failure, 404 included, is
 /// `could not list managed sessions to resolve '<x>': <cause>`.
@@ -232,6 +279,9 @@ pub(crate) async fn info(
     match classify_target(&all, id_or_name) {
         TargetMatch::Found(row) => Ok(row.raw.clone()),
         TargetMatch::Ambiguous(rows) => {
+            if let Some(why) = shared_name_refusal(&rows, id_or_name) {
+                anyhow::bail!("{why}"); // #14104
+            }
             let names: Vec<&str> = rows.iter().map(|r| r.name.as_str()).collect();
             Err(not_found(id_or_name, Some(names.join(", "))))
         }

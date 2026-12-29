@@ -13,7 +13,7 @@
 //! the shared size index and the live claim set are. A second walker here
 //! would be a second answer to the same question. The survey attributes by raw
 //! session UUID, so `<id-or-name>` is resolved against the daemon's session
-//! list through the canonical [`resolve_target`] before anything is filtered by
+//! list through the canonical [`resolve_unique`] before anything is filtered by
 //! it, and that same list labels the listing's rows.
 //! Test: `session_disk_tests`, and `crates/trusty-mpm/tests/tm_session_disk_cli.rs`
 //! for the built binary against a stub daemon.
@@ -26,7 +26,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, anyhow, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use trusty_mpm::client::{Resolvable, resolve_target};
+use trusty_mpm::client::{Liveness, Resolvable, resolve_unique};
 use trusty_mpm::disk::human_bytes;
 
 #[cfg(test)]
@@ -99,7 +99,7 @@ pub(crate) type SessionNames = HashMap<String, String>;
 /// `ManagedSessionId` (a session worktree's sentinel, and the case every
 /// attributed row on a live machine turns out to be) or a project `SessionId`
 /// (an agent sentinel's `parent_session_id`). Flattening them means the ONE
-/// [`resolve_target`] sees every candidate at once, so an id-exact match always
+/// [`resolve_unique`] sees every candidate at once, so an id-exact match always
 /// outranks a name-exact match in the other store — which two separate lookups,
 /// tried in order, would get backwards.
 /// Test: `a_friendly_name_resolves_to_its_session_uuid`.
@@ -110,6 +110,10 @@ pub(crate) struct DirectoryRow {
     /// Its friendly name — `tmux_name` for a project session, `name` for a
     /// managed one.
     pub name: String,
+    /// #14104: decides between rows of one name.
+    pub liveness: Liveness,
+    /// A managed row; it wins an exact-name tie against a project row.
+    pub managed: bool,
 }
 
 impl Resolvable for DirectoryRow {
@@ -119,6 +123,18 @@ impl Resolvable for DirectoryRow {
 
     fn resolve_name(&self) -> &str {
         &self.name
+    }
+
+    fn resolve_id(&self) -> String {
+        self.id.clone()
+    }
+
+    fn liveness(&self) -> Liveness {
+        self.liveness
+    }
+
+    fn wins_tie(&self) -> bool {
+        self.managed
     }
 }
 
@@ -152,6 +168,8 @@ async fn session_directory(client: &reqwest::Client, url: &str) -> Vec<Directory
         .unwrap_or_default()
         .into_iter()
         .map(|s| DirectoryRow {
+            liveness: s.liveness(),
+            managed: true,
             id: s.id,
             name: s.name,
         });
@@ -162,6 +180,8 @@ async fn session_directory(client: &reqwest::Client, url: &str) -> Vec<Directory
         .unwrap_or_default()
         .into_iter()
         .map(|r| DirectoryRow {
+            liveness: r.liveness(),
+            managed: false,
             id: r.id.0.to_string(),
             name: r.tmux_name,
         });
@@ -175,7 +195,7 @@ async fn session_directory(client: &reqwest::Client, url: &str) -> Vec<Directory
 /// same "no worktree attributed" message as a session that genuinely holds
 /// none — two different facts, one message, and the operator cannot tell a typo
 /// from an empty session. Resolution goes through the one canonical
-/// [`resolve_target`] (id-exact → name-exact → unambiguous prefix), the same
+/// [`resolve_unique`] (id-exact → name-exact → unambiguous prefix), the same
 /// precedence `stop`, `resume` and `events` already use.
 /// What: the matched row's UUID. A UUID the daemon no longer lists passes
 /// through unchanged, because an ENDED session's leftovers are still attributed
@@ -184,9 +204,11 @@ async fn session_directory(client: &reqwest::Client, url: &str) -> Vec<Directory
 /// holds-nothing arm in [`session_report`].
 /// Test: `a_friendly_name_resolves_to_its_session_uuid`,
 /// `an_ended_sessions_uuid_resolves_without_the_daemon_listing_it`,
-/// `an_unknown_name_is_a_distinct_error`.
+/// `an_unknown_name_is_a_distinct_error`,
+/// `a_shared_name_attributes_to_the_live_session_14104`.
 fn resolve_session_id(directory: &[DirectoryRow], id_or_name: &str) -> anyhow::Result<String> {
-    if let Some(row) = resolve_target(directory, id_or_name) {
+    // #14104: a tombstone keeps its name; several live holders are an error.
+    if let Some(row) = resolve_unique(directory, id_or_name).map_err(anyhow::Error::msg)? {
         return Ok(row.id.clone());
     }
     if uuid::Uuid::parse_str(id_or_name).is_ok() {

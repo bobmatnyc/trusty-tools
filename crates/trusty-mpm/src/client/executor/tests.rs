@@ -491,20 +491,22 @@ fn resolve_session_exact_and_prefix() {
     ];
     // Exact friendly-name match.
     assert_eq!(
-        resolve_session(&rows, "frontend").as_deref(),
+        resolve_session(&rows, "frontend").unwrap().as_deref(),
         Some("frontend")
     );
     // Prefix match.
     assert_eq!(
-        resolve_session(&rows, "tmpm-blue").as_deref(),
+        resolve_session(&rows, "tmpm-blue").unwrap().as_deref(),
         Some("tmpm-blue-fox")
     );
     // Exact id match resolves to the friendly name.
     assert_eq!(
-        resolve_session(&rows, &uuid::Uuid::nil().to_string()).as_deref(),
+        resolve_session(&rows, &uuid::Uuid::nil().to_string())
+            .unwrap()
+            .as_deref(),
         Some("tmpm-blue-fox")
     );
-    assert!(resolve_session(&rows, "no-such").is_none());
+    assert!(resolve_session(&rows, "no-such").unwrap().is_none());
 }
 
 #[test]

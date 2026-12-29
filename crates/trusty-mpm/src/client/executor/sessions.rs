@@ -12,7 +12,7 @@
 
 use super::CommandExecutor;
 use crate::client::http_client::SessionRow;
-use crate::client::resolver::resolve_target;
+use crate::client::resolver::resolve_unique;
 use crate::client::result::{
     CommandResult, DecisionCounts, DiscoveredProjectSummary, RecommendationSummary, SessionSummary,
     TmuxSessionSummary,
@@ -102,7 +102,12 @@ impl CommandExecutor {
             Ok(managed) => managed,
             Err(e) => return CommandResult::Error(format!("daemon unreachable: {e}")),
         };
-        if let Some(found) = resolve_target(&managed, session_id) {
+        // #14104: never answer one of several live holders of a name.
+        let found = match resolve_unique(&managed, session_id) {
+            Ok(found) => found,
+            Err(why) => return CommandResult::Error(why),
+        };
+        if let Some(found) = found {
             // Managed match: answer in a single managed round-trip. The project
             // `GET /sessions` fetch below is intentionally NOT reached here.
             let answer = decide_answer(approved, found.proposed_default.as_deref());
@@ -312,8 +317,10 @@ impl CommandExecutor {
             Ok(rows) => rows,
             Err(e) => return CommandResult::Error(format!("daemon unreachable: {e}")),
         };
-        let Some(target) = resolve_session(&rows, session) else {
-            return CommandResult::Error(format!("session {session} not found"));
+        let target = match resolve_session(&rows, session) {
+            Ok(Some(target)) => target,
+            Ok(None) => return CommandResult::Error(format!("session {session} not found")),
+            Err(why) => return CommandResult::Error(why), // #14104
         };
         match self.client().send_session_command(&target, prompt).await {
             Ok(Some(output)) => CommandResult::CommandSent {
@@ -412,13 +419,14 @@ impl CommandExecutor {
 ///
 /// Why: `/send` accepts a fuzzy session reference; resolving it against the live
 /// session list keeps the daemon call unambiguous. This is now a thin wrapper
-/// over the canonical [`resolve_target`] resolver so the project-session and
+/// over the canonical [`resolve_unique`] resolver so the project-session and
 /// managed paths share one precedence definition.
-/// What: delegates to [`resolve_target`] (id-exact, name-exact, unambiguous
+/// What: delegates to [`resolve_unique`] (id-exact, name-exact, unambiguous
 /// prefix) and maps the matched row to its path-segment target via [`target_of`].
+/// `Err` says that several live sessions share the name (#14104).
 /// Test: `resolve_session_exact_and_prefix`.
-pub(crate) fn resolve_session(rows: &[SessionRow], query: &str) -> Option<String> {
-    resolve_target(rows, query).map(target_of)
+pub(crate) fn resolve_session(rows: &[SessionRow], query: &str) -> Result<Option<String>, String> {
+    Ok(resolve_unique(rows, query)?.map(target_of))
 }
 
 /// The path-segment target for a session: its friendly name when set, else its id.
