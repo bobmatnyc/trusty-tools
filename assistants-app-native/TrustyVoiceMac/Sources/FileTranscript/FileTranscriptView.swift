@@ -7,12 +7,15 @@ import SwiftUI
 /// Test: by hand on a Mac; its state in `FileTranscriptModelTests`.
 public struct FileTranscriptView: View {
     private let model: FileTranscriptModel
-    private let choose: @MainActor () -> Void
+    private let title: String?
+    private let choose: (@MainActor () -> Void)?
     private enum Focus: Hashable { case name, label(Int) }
     @FocusState private var focus: Focus?
 
-    public init(model: FileTranscriptModel, choose: @escaping @MainActor () -> Void) {
+    /// A recorded meeting gives a `title` and no `choose`: there is no file to open here.
+    public init(model: FileTranscriptModel, title: String? = nil, choose: (@MainActor () -> Void)?) {
         self.model = model
+        self.title = title
         self.choose = choose
     }
 
@@ -33,7 +36,7 @@ public struct FileTranscriptView: View {
     private var header: some View {
         HStack {
             VStack(alignment: .leading, spacing: 2) {
-                Text(model.file?.lastPathComponent ?? "No recording").font(.headline).lineLimit(1).truncationMode(.middle)
+                Text(title ?? model.file?.lastPathComponent ?? "No recording").font(.headline).lineLimit(1).truncationMode(.middle)
                 if case .done(let transcript) = model.state, !transcript.turns.isEmpty {
                     Text("Labelled after the recording").foregroundStyle(.secondary)
                 }
@@ -43,7 +46,7 @@ public struct FileTranscriptView: View {
                 Button(model.copied == .all ? "Copied" : "Copy All") { model.copyAll() }
                     .accessibilityLabel(model.copied == .all ? "Copied the whole transcript" : "Copy the whole transcript")
             }
-            Button("Open a recording…", action: choose)
+            if let choose { Button("Open a recording…", action: choose) }
         }
     }
 
@@ -52,7 +55,7 @@ public struct FileTranscriptView: View {
         case .empty:
             line("Open a sound file from this Mac. Trusty Voice records nothing here, and nothing leaves this Mac.")
         case .cancelled:
-            line("Cancelled. The temporary copy is deleted.")
+            line(choose == nil ? "Cancelled. The recording is kept." : "Cancelled. The temporary copy is deleted.")
             if model.file != nil { Button("Start Again") { model.again() } }
         case .working(let step):
             progress(step)
