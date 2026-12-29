@@ -111,6 +111,12 @@ pub(super) fn opens_block(line: &str) -> bool {
     line.starts_with(['⏺', '●', '❯', '!', '∷'])
 }
 
+/// The width of the widest row.
+pub(super) fn widest(rows: &[String]) -> usize {
+    let widths = rows.iter().map(|r| r.chars().count());
+    widths.max().unwrap_or(0)
+}
+
 /// The non-blank rows of `lines`.
 pub(super) fn filled(lines: &[String]) -> impl DoubleEndedIterator<Item = &str> {
     lines

@@ -18,7 +18,7 @@ pub const QUESTION_MAX_CHARS: usize = 200;
 
 /// Key hints that mark a waiting menu wherever they stand in a row, in small
 /// letters: versions differ in their capitals.
-const MENU_HINTS: [&str; 3] = ["esc to cancel", "enter to confirm", "enter to select"];
+pub(super) const MENU_HINTS: [&str; 3] = ["esc to cancel", "enter to confirm", "enter to select"];
 
 /// Endings of a one-line yes/no prompt.
 const YES_NO_ENDINGS: [&str; 6] = [
@@ -33,9 +33,6 @@ const YES_NO_ENDINGS: [&str; 6] = [
 /// Rows between the options and the key hints of a live menu.
 const NOTE_ROWS: usize = 3;
 
-/// Rows the key hints of a dialog can take in a narrow pane.
-const HINT_ROWS: usize = 3;
-
 /// Rows a question can take, the rows it may continue from included.
 const QUESTION_ROWS: usize = 20;
 
@@ -44,9 +41,9 @@ const MENU_ROWS: usize = 40;
 
 /// A live menu.
 pub(super) struct Menu<'a> {
-    rows: &'a [String],
+    pub(super) rows: &'a [String],
     /// Row of the first option.
-    first: usize,
+    pub(super) first: usize,
 }
 
 /// The option number of a row such as ` ❯ 1. Yes`, and whether `❯` marks it.
@@ -66,7 +63,7 @@ fn text_column(row: &str) -> usize {
 }
 
 /// The first and last option row of the lowest numbered menu.
-fn numbered_options(rows: &[String]) -> Option<(usize, usize)> {
+pub(super) fn numbered_options(rows: &[String]) -> Option<(usize, usize)> {
     let marked = rows
         .iter()
         .rposition(|r| option_number(r).is_some_and(|(m, _)| m))?;
@@ -116,7 +113,7 @@ fn hinted_options(rows: &[String]) -> Option<(usize, usize)> {
 /// The first and last option row of the lowest menu without numbers: a `❯` row
 /// and its neighbours, whose text starts in the same column. A row that starts
 /// further right belongs to the option above it.
-fn plain_options(rows: &[String]) -> Option<(usize, usize)> {
+pub(super) fn plain_options(rows: &[String]) -> Option<(usize, usize)> {
     let marked = rows.iter().rposition(|r| {
         r.trim_start()
             .strip_prefix('❯')
@@ -170,90 +167,8 @@ pub(super) fn open_menu(rows: &[String]) -> Option<Menu<'_>> {
     }
 }
 
-/// The dialog the screen ends with, whatever it asks (#14600).
-///
-/// Why: Claude Code draws every dialog in one frame, in the place of the input
-/// box, so a dialog that nobody has seen yet is known by its frame.
-/// What: only for a screen without an open input box. A rule in column 0 starts
-/// the dialog, its rows are indented, and it ends with key hints that name
-/// `esc` ([`names_key`]); a second rule may close it. It waits for a choice when
-/// a `❯` marks a row or a hint names `enter` or `space`; a view that `esc` only
-/// closes gives `None`. When the rule is off the top of the capture, every row
-/// must be indented and a `❯` is needed. A transcript row in the dialog, or
-/// anything under the hints, means quoted text or old scrollback.
-/// Test: `a_dialog_is_known_by_its_frame`, `a_quoted_dialog_is_not_blocked`,
-/// `a_view_without_a_choice_is_unknown`.
-pub(super) fn open_dialog(rows: &[String]) -> Option<Menu<'_>> {
-    let is_top = |r: &String| r.starts_with('─') && is_rule(r);
-    let filled_to = |rows: &[String]| Some(rows.iter().rposition(|r| !r.trim().is_empty())? + 1);
-    let mut end = filled_to(rows)?;
-    if is_top(&rows[end - 1]) {
-        end = filled_to(&rows[..end - 1])?;
-    }
-    let rows = &rows[..end];
-    let top = rows.iter().rposition(is_top);
-    let start = top.map_or(0, |i| i + 1);
-    let dialog = &rows[start..];
-    let own = |r: &String| r.is_empty() || r.starts_with(' ') || is_divider(r);
-    if !dialog.last()?.starts_with(' ')
-        || dialog.iter().any(|r| opens_block(r))
-        || !names_key(dialog, &["esc"])
-    {
-        return None;
-    }
-    let marked = dialog.iter().rposition(|r| {
-        r.trim_start()
-            .strip_prefix('❯')
-            .is_some_and(|t| !t.trim().is_empty())
-    });
-    let Some(marked) = marked else {
-        // Without an option, the last row of the hints stands for it.
-        let waits = top.is_some() && names_key(dialog, &["enter", "space"]);
-        return waits.then_some(Menu {
-            rows,
-            first: end - 1,
-        });
-    };
-    if top.is_none() && !dialog.iter().all(own) {
-        return None;
-    }
-    let options = [numbered_options(rows), plain_options(rows)];
-    let first = options
-        .into_iter()
-        .flatten()
-        .map(|(first, _)| first)
-        .find(|first| *first >= start);
-    Some(Menu {
-        rows,
-        first: first.unwrap_or(start + marked),
-    })
-}
-
-/// Whether the key hints that end `rows` say what one of `keys` does: `esc to
-/// cancel`, `enter to confirm`. Hints are parted by ` · ` and can wrap. `esc to
-/// interrupt` and `esc to stop` belong to a running turn.
-fn names_key(rows: &[String], keys: &[&str]) -> bool {
-    let last = rows.iter().rev().take_while(|r| !r.trim().is_empty());
-    let last = last.count().min(HINT_ROWS);
-    (1..=last).any(|n| {
-        let hints: Vec<&str> = rows[rows.len() - n..].iter().map(|r| r.trim()).collect();
-        hints.join(" ").to_lowercase().split(" · ").any(|hint| {
-            let words: Vec<&str> = hint.split_whitespace().collect();
-            match words[..] {
-                // More words are output under the hints, or a sentence.
-                ["esc", "to", "go", "back"] => keys.contains(&"esc"),
-                ["esc", "to", does] => {
-                    keys.contains(&"esc") && !matches!(does, "interrupt" | "stop")
-                }
-                [key, "to", _, ..] => key != "esc" && keys.contains(&key),
-                _ => false,
-            }
-        })
-    })
-}
-
 /// What stands under the options of a menu that can be live.
-enum Footer {
+pub(super) enum Footer {
     /// Key hints (`Esc to cancel`), the last thing on the screen.
     KeyHints,
     /// Nothing.
@@ -267,7 +182,7 @@ enum Footer {
 impl Footer {
     /// The footer under the option at `last`, or `None` when other output
     /// stands there. The last option's description does not count.
-    fn of(rows: &[String], last: usize) -> Option<Self> {
+    pub(super) fn of(rows: &[String], last: usize) -> Option<Self> {
         let column = text_column(&rows[last]);
         let under = &rows[last + 1..];
         let described = under
@@ -350,7 +265,7 @@ pub(super) fn without_agent_list(rows: &[String]) -> Option<Vec<String>> {
 }
 
 /// Whether `text` names a key: `Esc`, `↑/↓`, `ctrl-g`, `shift+tab`.
-fn is_key(text: &str) -> bool {
+pub(super) fn is_key(text: &str) -> bool {
     let key = text.to_lowercase();
     let modifiers = ["ctrl", "shift", "alt", "cmd", "option", "meta"];
     ["esc", "enter", "tab", "space", "return", "↑/↓", "↑↓", "←/→"].contains(&key.as_str())
@@ -381,6 +296,12 @@ impl Menu<'_> {
         circled(&self.rows[self.first]).is_some()
     }
 
+    /// Whether the dialog is quoted: Claude Code draws the rule that tops one in
+    /// column 0, and shows a reply or an output indented.
+    pub fn is_quoted(&self) -> bool {
+        self.has_top_rule() && self.rows[self.start() - 1].starts_with(' ')
+    }
+
     /// The rows of the dialog above its options. It starts at a rule or at the
     /// transcript block above it.
     fn above(&self) -> &[String] {
@@ -401,12 +322,14 @@ impl Menu<'_> {
         start > 0 && is_rule(&self.rows[start - 1])
     }
 
-    /// The question: the nearest paragraph above the options that holds a `?`,
-    /// else the title of the dialog, else the nearest paragraph.
+    /// The question: the nearest paragraph above the options that ends with a
+    /// `?`, else the title of the dialog, else the nearest paragraph.
     ///
     /// What: a blank row, a dashed row and the edge of a part quoted with `│`
-    /// part paragraphs. A row as far right as the options' text is an item of
-    /// the list (`/rewind` lists old prompts), not a question.
+    /// part paragraphs. Text that the dialog shows is not its question: what
+    /// stands between dashed rows, is quoted further up, or starts right of the
+    /// title. Nor is an item of the list, a row as far right as the options'
+    /// text (`/rewind` lists old prompts).
     /// Test: `the_question_of_a_dialog_is_its_question_or_its_title`.
     pub fn question(&self) -> Option<String> {
         let is_gap = |r: &str| r.trim().is_empty() || is_divider(r);
@@ -418,13 +341,14 @@ impl Menu<'_> {
         } else {
             text_column(option)
         };
+        let start = self.start();
         let mut paragraphs = Vec::new();
         let mut end = self.first;
-        for i in (self.start()..self.first).rev() {
+        for i in (start..self.first).rev() {
             let row = &self.rows[i];
             if is_gap(row) {
                 end = i;
-            } else if i == self.start()
+            } else if i == start
                 || is_gap(&self.rows[i - 1])
                 || is_bar(&self.rows[i - 1]) != is_bar(row)
             {
@@ -434,14 +358,22 @@ impl Menu<'_> {
                 end = i;
             }
         }
-        let asks = |p: &&Range<usize>| self.rows[(*p).clone()].iter().any(|r| r.contains('?'));
-        let found = paragraphs
-            .iter()
-            .find(asks)
-            .or_else(|| match self.has_top_rule() {
-                true => paragraphs.last(),
-                false => paragraphs.first(),
-            })?;
+        let title = paragraphs.last().filter(|_| self.has_top_rule());
+        let left = title.map_or(usize::MAX, |p| text_column(&self.rows[p.start]));
+        // Between two dashed rows.
+        let shown = |p: &Range<usize>| {
+            let dashed = |rows: &[String]| rows.iter().any(|r| is_divider(r));
+            dashed(&self.rows[start..p.start]) && dashed(&self.rows[p.end..self.first])
+        };
+        let asks = |(at, p): &(usize, &Range<usize>)| {
+            let head = &self.rows[p.start];
+            self.rows[p.end - 1].ends_with('?')
+                && !shown(p)
+                && (*at == 0 || !is_bar(head))
+                && text_column(head) <= left
+        };
+        let own = paragraphs.iter().enumerate().find(asks).map(|(_, p)| p);
+        let found = own.or(title).or(paragraphs.first())?;
         clean_rows(self.rows, found.clone())
     }
 }

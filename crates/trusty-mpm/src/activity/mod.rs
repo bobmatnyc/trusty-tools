@@ -18,6 +18,7 @@
 
 pub mod cache;
 pub mod classifier;
+mod dialog;
 pub mod monitor;
 // #14600: the supervisor sweep's fixed rules; no model.
 mod prompt;
