@@ -1,0 +1,20 @@
+❯ /theme
+
+────────────────────────────────────────────────────────────────────────────────
+  Theme
+  Choose the text style that looks best with your terminal
+
+      Auto (match terminal)
+  ❯ ✔ Dark mode
+      Light mode
+      New custom theme…
+
+  ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+   1  function greet() {
+   2 -  console.log("Hello?");
+   2 +  console.log("Hi?");
+   3  }
+  ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+   Syntax theme: Plain (ctrl+t to disable)
+
+  ↑/↓ to navigate · enter to select · esc to cancel

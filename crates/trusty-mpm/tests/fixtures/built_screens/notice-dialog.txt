@@ -1,0 +1,18 @@
+⏺ I watered the beds.
+
+❯ and the herbs too, please
+
+────────────────────────────────────────────────────────────
+  This garden is looked after by another person
+
+  Opened by   Rosa
+  You are     Emil
+
+  ❯ Close the gate
+    Change person
+    Copy the plan to Emil and go on
+    Go on, and don't ask again for Rosa → Emil
+
+
+  enter to confirm · esc to exit
+──────────────────────────────────────────────── garden-02 ─

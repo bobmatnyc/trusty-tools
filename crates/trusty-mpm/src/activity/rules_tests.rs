@@ -47,6 +47,18 @@ macro_rules! real {
     };
 }
 
+/// BUILT: `tests/fixtures/built_screens/<name>.txt`, screens with invented text.
+/// Their layout is that of real screens that the rules missed on 2026-12-29.
+macro_rules! built {
+    ($name:literal) => {
+        include_str!(concat!(
+            "../../tests/fixtures/built_screens/",
+            $name,
+            ".txt"
+        ))
+    };
+}
+
 /// REAL: a Bash permission dialog.
 const PERMISSION: &str = real!("permission-1");
 
@@ -220,7 +232,121 @@ fn other_open_menus_are_blocked() {
     }
 }
 
+/// Every dialog that Claude Code draws in the place of the input box: a long
+/// permission dialog that a named rule closes, the same with its top off the
+/// screen, a notice with choices, a list with tabs, a list with a preview, a
+/// list with one row marked, and a slider without a marker. #14600
+#[test]
+fn a_dialog_is_known_by_its_frame() {
+    // The rule that starts this one is off the top of the capture.
+    let cut = built!("permission-long-cut");
+    assert_eq!(state(cut), ActivityState::BlockedOnPermission);
+    for screen in [
+        built!("permission-long"),
+        built!("notice-dialog"),
+        built!("list-dialog"),
+        built!("preview-dialog"),
+        built!("rewind-dialog"),
+        built!("slider-dialog"),
+    ] {
+        assert_eq!(
+            state(screen),
+            ActivityState::BlockedOnPermission,
+            "{screen}"
+        );
+        // A running turn, an old box and an old dialog above change nothing.
+        let old = boxed("⏺ Hi.\n\n✻ Doing… (28s)", BYPASS) + PERMISSION;
+        let after = format!("{old}\n⏺ Hi.\n\n✻ Doing… (28s)\n\n{screen}");
+        assert_eq!(state(&after), ActivityState::BlockedOnPermission, "{after}");
+    }
+}
+
+/// The stored text names what is asked, and never a row of the list.
+#[test]
+fn the_question_of_a_dialog_is_its_question_or_its_title() {
+    for (screen, asked) in [
+        (built!("permission-long"), "Do you want to proceed?"),
+        (built!("permission-long-cut"), "Do you want to proceed?"),
+        (built!("question-at-divider"), "Do you want to proceed?"),
+        (
+            built!("notice-dialog"),
+            "This garden is looked after by another person",
+        ),
+        (
+            built!("list-dialog"),
+            "Permissions Recently blocked Allow Ask Deny Workspace",
+        ),
+        (
+            built!("preview-dialog"),
+            "Theme Choose the text style that looks best with your terminal",
+        ),
+        (built!("rewind-dialog"), "Rewind"),
+        (built!("slider-dialog"), "Effort"),
+    ] {
+        assert_eq!(question(screen).as_deref(), Some(asked), "{screen}");
+    }
+}
+
+/// The same dialogs quoted: in a reply, in the output of a tool, and in a shell
+/// after the program has ended.
+#[test]
+fn a_quoted_dialog_is_not_blocked() {
+    for dialog in [
+        built!("permission-long-cut"),
+        built!("notice-dialog"),
+        built!("list-dialog"),
+        built!("slider-dialog"),
+    ] {
+        let indent = |by: &str| dialog.replace('\n', &format!("\n{by}"));
+        let reply = boxed(&format!("⏺ The pane showed:\n\n  {}", indent("  ")), BYPASS);
+        assert_eq!(state(&reply), ActivityState::Done, "{reply}");
+        let output = format!("⏺ Bash(cat pane.txt)\n  ⎿  {}", indent("     "));
+        assert_eq!(state(&boxed(&output, BYPASS)), ActivityState::Done);
+        let running = boxed(&format!("{output}\n\n✻ Doing… (28s)"), BYPASS);
+        assert_eq!(state(&running), ActivityState::Working, "{running}");
+        // Without the box, as while a screen is drawn.
+        assert_eq!(state(&output), ActivityState::Unknown, "{output}");
+        let shell = format!("{dialog}\nuser@host garden % \n");
+        assert_eq!(state(&shell), ActivityState::Unknown, "{shell}");
+    }
+}
+
+/// A view that only `esc` closes asks for no choice, and key hints of a running
+/// turn are no dialog.
+#[test]
+fn a_view_without_a_choice_is_unknown() {
+    assert_eq!(state(built!("viewer")), ActivityState::Unknown);
+    let turn = built!("viewer").replace("esc to close", "enter to send · esc to interrupt");
+    assert_eq!(state(&turn), ActivityState::Unknown);
+}
+
 // ── Working ──────────────────────────────────────────────────────────────────
+
+/// BUILT. By the definitions, a hint on how to look at agents or tasks is no
+/// running work; and a turn whose cancel was asked for runs while its timer does.
+#[test]
+fn a_hint_without_a_count_is_not_working_and_a_timer_is() {
+    let done = "⏺ Hi.\n\n✻ Cooked for 1s · done 10:24 PM";
+    for hint in [
+        "← for agents",
+        "↓ to manage",
+        "/tasks to view agents",
+        "← 9 agents",
+    ] {
+        let footer = format!("  ⏸ manual mode on · {hint}");
+        assert_eq!(state(&boxed(done, &footer)), ActivityState::Done, "{hint}");
+        assert_eq!(state(&boxed("", &footer)), ActivityState::Idle, "{hint}");
+    }
+    let cancel = "❯ go\n  ⎿  Interrupted\n\n✻ Interrupting… (12s)";
+    assert_eq!(state(&boxed(cancel, BYPASS)), ActivityState::Working);
+    let tcode = real!("tcode-3");
+    let live = tcode
+        .lines()
+        .find(|r| r.starts_with("» "))
+        .expect("live row");
+    let cancel = tcode.replace(live, &format!("[tcode] cancelling…\n\n{live}"));
+    assert_eq!(state(&cancel), ActivityState::Working);
+}
 
 /// REAL: this project's own `tm-dogfood` pane, 2026-12-28, during a turn.
 #[test]
@@ -517,8 +643,11 @@ fn a_real_error_notice_is_errored() {
     let narrow =
         real!("error-3").replace(" the selected model\n  (", " the\n  selected\n  model\n  (");
     assert_eq!(state(&narrow), ActivityState::Errored);
-    // BUILT: a notice with another text can be anything.
+    // BUILT: a notice with another text can be anything, unless the box offers
+    // to try again.
     let other = real!("error-2").replace("API Error: Connection refused", "Something new");
+    assert_eq!(state(&other), ActivityState::Errored);
+    let other = other.replace("❯ Send a message to try again", "❯ ");
     assert_eq!(state(&other), ActivityState::Unknown);
 }
 
@@ -1055,6 +1184,73 @@ fn a_wrapped_token_is_never_in_the_question() {
             }
         }
     }
+}
+
+/// BUILT. By the definitions, the output of a slash command is no turn: alone it
+/// is idle, and else the turn above it decides.
+#[test]
+fn the_output_of_a_slash_command_is_no_turn() {
+    let output = "❯ /model\n  ⎿  Kept model as Haiku 5.5\n\n❯ /theme\n  ⎿  Theme picker dismissed";
+    assert_eq!(state(&boxed(output, BYPASS)), ActivityState::Idle);
+    for (turn, want) in [
+        (
+            "⏺ Hi.\n\n✻ Cooked for 1s · done 10:24 PM",
+            ActivityState::Done,
+        ),
+        ("∷ API Error: Connection refused", ActivityState::Errored),
+        (
+            "⏺ Hi.\n\n✻ Cooked for 1s · done 10:24 PM · 1 shell still running",
+            ActivityState::Working,
+        ),
+    ] {
+        let screen = boxed(&format!("❯ go\n\n{turn}\n\n{output}"), BYPASS);
+        assert_eq!(state(&screen), want, "{screen}");
+    }
+    // A command that started a turn, and a prompt that starts with a path.
+    let review = "❯ /review 7\n  ⎿  Interrupted · What should Claude do instead?";
+    assert_eq!(state(&boxed(review, BYPASS)), ActivityState::Done);
+    let path = "⏺ Hi.\n\n❯ /srv/garden/beds.txt is wrong\n  ⎿  read beds.txt";
+    assert_eq!(state(&boxed(path, BYPASS)), ActivityState::Idle);
+}
+
+/// BUILT. A notice of a hook after a reply is no error when the finished row
+/// follows, which Claude Code does not draw after a turn that failed.
+#[test]
+fn a_notice_before_the_finished_row_is_done() {
+    let hook = "⏺ Hi.\n\n∷ Ran 4 stop hooks (ctrl+o to expand)\n  ⎿  Stop hook failed\n     \
+                /bin/sh: helper: command not found";
+    assert_eq!(state(&boxed(hook, BYPASS)), ActivityState::Unknown);
+    let done = format!("{hook}\n\n✻ Cooked for 1s · done 10:24 PM");
+    assert_eq!(state(&boxed(&done, BYPASS)), ActivityState::Done);
+}
+
+/// BUILT. An error notice with an unknown text: the empty box offers to try
+/// again. The same words in a draft after a reply are no error.
+#[test]
+fn a_notice_with_an_offer_to_try_again_is_errored() {
+    let offer = |body: &str| boxed(body, BYPASS).replace("❯ \n", "❯ Send a message to try again\n");
+    let notice = "❯ go\n\n∷ Request timed out. A proxy may hold responses.";
+    assert_eq!(state(&offer(notice)), ActivityState::Errored);
+    assert_eq!(state(&boxed(notice, BYPASS)), ActivityState::Unknown);
+    assert_eq!(state(&offer("⏺ Hi.")), ActivityState::Done);
+}
+
+/// BUILT. `/help` of `tcode` prints a list and starts no turn.
+#[test]
+fn tcode_help_is_no_turn() {
+    let help = "❯ /help\n\n[tcode] Available commands:  /help — Show available commands\n\
+                Expand or collapse the newest tool-call card";
+    let done = tcode_at_rest(&format!("⏺ tcode · Hi.\n\n{help}"));
+    assert_eq!(state(&done), ActivityState::Done);
+    let failed = tcode_at_rest(&format!("⏺ connection refused\n\n{help}"));
+    assert_eq!(state(&failed), ActivityState::Errored);
+    let alone = tcode_at_rest(help).replace("❯ go\n", "");
+    assert_eq!(state(&alone), ActivityState::Idle);
+    // A cancel that was asked for, with and without its end.
+    let cancelled = tcode_at_rest("[tcode] cancelling…\n\n[tcode] cancelled");
+    assert_eq!(state(&cancelled), ActivityState::Done);
+    let open = tcode_at_rest("[tcode] cancelling…");
+    assert_eq!(state(&open), ActivityState::Unknown);
 }
 
 /// The token's first half is off the top of the capture.

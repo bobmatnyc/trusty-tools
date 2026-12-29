@@ -1,0 +1,9 @@
+❯ /status
+
+────────────────────────────────────────────────────────────
+  Status   Config   Usage
+
+  Version  2.1.358
+  Folder   /srv/garden
+
+  esc to close
