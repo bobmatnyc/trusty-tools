@@ -250,6 +250,70 @@ fn background_agents_are_working() {
     assert_eq!(state(&boxed(body, footer)), ActivityState::Working);
 }
 
+/// A shell and a monitor that go on after the turn, wide and narrow; and the
+/// first screen again after its shell has ended. Claude Code then takes the
+/// count out of the finished row and out of the footer. #14600
+#[test]
+fn a_real_shell_or_monitor_is_working_until_it_has_ended() {
+    for screen in [
+        real!("background-shell-1"),
+        real!("background-shell-2"),
+        real!("monitor-1"),
+        real!("monitor-2"),
+    ] {
+        assert_eq!(state(screen), ActivityState::Working, "{screen}");
+    }
+    assert_eq!(state(real!("background-shell-3")), ActivityState::Done);
+}
+
+/// BUILT from the forms of the captures: a finished row that wraps, more than
+/// one kind, and the footer in another mode.
+#[test]
+fn a_running_shell_or_monitor_is_working_after_a_finished_turn() {
+    let done = "⏺ started\n\n✻ Cooked for 1s · done 10:24 PM";
+    for running in [
+        " · 1 monitor still running",
+        " · 1 shell,\n  2 monitors still running",
+        " · 1 shell, 2 monitors still\n  running",
+    ] {
+        let screen = boxed(&format!("{done}{running}"), BYPASS);
+        assert_eq!(state(&screen), ActivityState::Working, "{running}");
+    }
+    for running in ["1 shell", "2 monitors", "1 shell, 2 monitors"] {
+        let footer = format!("  ⏸ plan mode on (shift+tab to cycle) · {running} · ← 9 agents");
+        let screen = boxed(done, &footer);
+        assert_eq!(state(&screen), ActivityState::Working, "{running}");
+    }
+    // Words that are no display of the program: a reply, a tool's output, an
+    // earlier turn, and a status line of the user.
+    let earlier = "✻ Cooked for 1s · done 10:20 PM · 1 shell still running";
+    for body in [
+        format!("⏺ The monitor says 1 shell still running.\n\n  {earlier}\n\n{done}"),
+        format!("⏺ Bash(cat log)\n  ⎿  {earlier}\n     ⏸ manual mode on · 1 shell\n\n{done}"),
+        format!("⏺ Hi.\n\n{earlier}\n\n❯ go\n\n{done}"),
+    ] {
+        assert_eq!(state(&boxed(&body, BYPASS)), ActivityState::Done, "{body}");
+    }
+    let status_line = format!("  api · 1 shell · 2 monitors\n{BYPASS}");
+    assert_eq!(state(&boxed(done, &status_line)), ActivityState::Done);
+}
+
+/// The capture, then BUILT from it: a retry without the `esc to interrupt` hint,
+/// which a narrow pane can cut off. The turn still runs.
+#[test]
+fn an_automatic_retry_is_working() {
+    assert_eq!(state(real!("error-4")), ActivityState::Working);
+    for row in [
+        "✻ Connection refused — a firewall or proxy may be blocking it (ECONNREFUSED) · \
+         retrying in 2s ·\n  attempt 4/10",
+        "✻ Connection refused (ECONNREFUSED) ·\n  retrying in 2s · attempt 4/10",
+        "✻ Waiting for API response · will retry in 5s",
+    ] {
+        let screen = boxed(&format!("❯ say ok\n\n{row}"), BYPASS);
+        assert_eq!(state(&screen), ActivityState::Working, "{row}");
+    }
+}
+
 /// The agent list as captured: wide and narrow, and with the cursor on the
 /// first and on the second agent. The rest of the screen decides.
 #[test]
@@ -441,9 +505,10 @@ fn an_error_with_an_open_menu_is_blocked() {
 // ── Done and idle ────────────────────────────────────────────────────────────
 
 /// REAL: `trusty-architect/tests/fixtures/idle-pane-labeled-rule.txt`, a pane
-/// after a finished turn, cut to its last rows; the box holds a suggestion.
+/// after a finished turn, cut to its last rows; the box holds a suggestion. A
+/// shell and two monitors still run, so the session works until they end.
 #[test]
-fn finished_turn_is_done() {
+fn finished_turn_is_done_when_nothing_runs_in_the_background() {
     let screen = format!(
         "\u{1b}[38;5;114m⏺\u{1b}[39m \u{1b}[1mBash\u{1b}[0m(sleep 40; tmux capture-pane -p -…)
 \u{1b}[38;5;246m  ⎿  Running in the background (↓ to manage)\u{1b}[39m
@@ -461,7 +526,25 @@ fn finished_turn_is_done() {
   \u{1b}[38;5;211m⏵⏵ bypass permissions on\u{1b}[39m · 1 shell, 2 monitors · ← 3 agents
 "
     );
-    assert_eq!(state(&screen), ActivityState::Done);
+    // Two displays of the shell and the monitors, and each is enough alone.
+    assert_eq!(state(&screen), ActivityState::Working);
+    let row = screen.replace(" · 1 shell, 2 monitors · ", " · ");
+    let footer = screen.replace(" · 1 shell, 2 monitors still running", "");
+    assert_eq!(state(&row), ActivityState::Working);
+    assert_eq!(state(&footer), ActivityState::Working);
+    let ended = row.replace(" · 1 shell, 2 monitors still running", "");
+    assert_eq!(state(&ended), ActivityState::Done);
+}
+
+/// BUILT. A cancelled turn has ended. The row under the prompt or the stopped
+/// command is as in the capture `question-multi-1`.
+#[test]
+fn a_cancelled_turn_is_done() {
+    let row = "  ⎿  Interrupted · What should Claude do instead?";
+    for head in ["❯ hello", "⏺ Bash(sleep 60)"] {
+        let screen = boxed(&format!("{head}\n{row}"), BYPASS);
+        assert_eq!(state(&screen), ActivityState::Done, "{head}");
+    }
 }
 
 /// A finished turn that ends in a question in plain text. Nothing waits for a
@@ -521,12 +604,18 @@ fn old_screens_in_the_scrollback_change_no_verdict() {
         real!("agents-selected-2"),
         real!("agents-unselected-1"),
         real!("agents-unselected-2"),
+        real!("background-shell-1"),
+        real!("background-shell-2"),
+        real!("background-shell-3"),
         real!("error-1"),
         real!("error-2"),
         real!("error-3"),
+        real!("error-4"),
         real!("idle-1"),
         real!("idle-2"),
         real!("idle-3"),
+        real!("monitor-1"),
+        real!("monitor-2"),
         real!("permission-1"),
         real!("permission-2"),
         real!("permission-3"),
@@ -803,6 +892,7 @@ fn known_tcode_rows_after_a_turn_are_done() {
     for chat in [
         "⏺ tcode · Hi.",
         "⏺ tcode · Hi.\n\n[tcode] cancelled",
+        "[tcode] cancelled",
         "⏺ tcode ·\n   ⬡ code\n   let x = 1;",
         "⏺ Ran 12 commands (3 failed)  (ctrl+o to\nexpand)",
         open,
@@ -810,8 +900,6 @@ fn known_tcode_rows_after_a_turn_are_done() {
     ] {
         assert_eq!(state(&tcode_at_rest(chat)), ActivityState::Done, "{chat}");
     }
-    let cancelled = tcode_at_rest("[tcode] cancelled");
-    assert_eq!(state(&cancelled), ActivityState::Idle);
 }
 
 /// BUILT from the capture `tcode-3`. A long draft hides the busy label of the
