@@ -196,6 +196,7 @@ class DesktopDictation {
             guard let self else { return }
             let shown = (notes + [note]).compactMap { $0 }.joined(separator: " ")
             if recorded === words {
+                recorded = nil // `cancel` drops a recording with its waiting message; this one still has to send it.
                 cancel()
                 issue = shown.isEmpty ? nil : shown
             } else if !shown.isEmpty { issue = shown }
