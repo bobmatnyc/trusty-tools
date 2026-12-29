@@ -24,6 +24,8 @@ enum MarinProblem: LocalizedError, Equatable {
         case let problem as MarinProblem: problem
         // `ChatError`: the key of the session cannot sign.
         case is LinkError, is ChatError: .notConnected
+        // Refused before the signature: the sign-in is over.
+        case is SignInExpiry: .sessionEnded
         case is URLError: .unreachable
         default: .broken
         }

@@ -124,6 +124,28 @@ struct MarinClientTests {
         #expect(rig.mac.requests.count == count)
     }
 
+    /// The wall clock moves by `shift` seconds: past the twelve hours, or back.
+    @Test(arguments: [SignInWindow.cap, -SignInWindow.wallTolerance - 1])
+    func aSignInThatIsOverSendsNoAnswerAndAsksForTheUnlock(shift: TimeInterval) async throws {
+        let wall = OSAllocatedUnfairLock(initialState: Date(timeIntervalSince1970: 1_000_000))
+        let rig = Rig(clock: SignInClock(continuous: { 0 }, wall: { wall.withLock { $0 } }))
+        await rig.pair()
+        try #require(rig.link.phase == .ready)
+        rig.mac[path] = .pieces(Self.ndjson, [sound([0, 64]), done], ends: true)
+        rig.mac[preparePath] = .json(204, "")
+        let open = await speak(rig)
+        #expect(open.value == nil && open.samples == [0.5])
+        let count = rig.mac.requests.count
+        wall.withLock { $0 += shift }
+        await rig.link.warmVoice()
+        let over = await speak(rig)
+        #expect(over.value.map { MarinProblem($0) } == .sessionEnded)
+        #expect(over.samples.isEmpty)
+        #expect(rig.mac.requests.count == count)
+        #expect(rig.link.phase == .locked)
+        #expect(rig.link.issue == .expired)
+    }
+
     enum Closing: CaseIterable { case cancelled, locked, unpaired }
 
     @Test(arguments: Closing.allCases) func theRequestIsClosedAtOnce(by closing: Closing) async throws {
