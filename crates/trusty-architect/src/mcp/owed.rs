@@ -15,13 +15,16 @@
 //! text, or the next `Task:`. Any other text is no mark, such as `| done so far`
 //! or `| standing | done`. A progress line with a `| pct:` under 100 is none
 //! either: its `done:` names the part that is done.
+//! When a task moved to another owner ([`super::owners`]), what its earlier
+//! owners asked counts as asked by the new one, so the outcome is owed once.
 //! A record that cannot be read is reported in the block, never read as empty.
 //! Test: `tests/codex_owed.rs`, `tests/codex_wake.rs`.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use super::codex::is_thread_id;
 use super::id_ok;
+use super::owners::Owners;
 use super::verbs::{stored_replies_where, unix_ts};
 use super::wake::check_task_id;
 use crate::classify::alerts::iso;
@@ -80,6 +83,30 @@ impl Tasks {
             .map(|r| r.task.as_str())
             .collect()
     }
+
+    /// Each row under the thread that gets its outcome now (#14516, criterion 10).
+    /// Test: `an_owed_outcome_goes_once_to_the_new_owner`.
+    fn redirected(mut self, owners: &Owners) -> Self {
+        for r in &mut self.rows {
+            let to = owners.receiver(&r.task, &r.thread);
+            if to != r.thread {
+                r.thread = to.to_owned();
+            }
+        }
+        self
+    }
+}
+
+/// The tasks on record for message `mid`; a row that cannot be read is an
+/// error, for it could be one of them.
+/// Test: `a_reply_without_a_task_goes_to_the_new_owner_too`.
+pub(super) fn tasks_on_record(inbox: &Inbox, mid: &str) -> Result<BTreeSet<String>, String> {
+    let tasks = load(inbox)?;
+    if tasks.bad > 0 {
+        return Err(format!("{TASKS} has {} unreadable rows", tasks.bad));
+    }
+    let of = tasks.rows.into_iter().filter(|r| r.id == mid);
+    Ok(of.map(|r| r.task).collect())
 }
 
 /// The record; empty only when the file does not exist.
@@ -154,7 +181,7 @@ pub(super) fn linked(
     task: Option<&str>,
     others: &[(String, String)],
 ) -> Result<Option<String>, String> {
-    let tasks = load(inbox)?;
+    let tasks = load(inbox)?.redirected(&Owners::load(inbox)?);
     let mut mine = tasks.of(mid, thread);
     mine.extend(task);
     let hit = others
@@ -229,6 +256,7 @@ fn owed(inbox: &Inbox, queue: &std::io::Result<Queue>) -> Result<Vec<String>, St
     if tasks.rows.is_empty() {
         return Ok(notes);
     }
+    let tasks = tasks.redirected(&Owners::load(inbox)?);
     let queue = queue
         .as_ref()
         .map_err(|e| format!("pm-messages.jsonl cannot be read: {e}"))?;

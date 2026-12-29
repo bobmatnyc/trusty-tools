@@ -29,6 +29,10 @@
 //! | `failed`, 2 tries | the same, twice | queues nothing, ever |
 //! | `failed`, no `form` | a row of the Python sender, for which a non-zero exit is `failed` too | queues nothing, ever |
 //!
+//! A reply about a task that moved away from the thread that asked goes to the
+//! task's owner ([`super::owners::target`]); its claim keeps task and generation.
+//! The event id stays, so what was sent before the move is not sent again.
+//!
 //! A non-zero exit does not prove that nothing was queued, so only a command
 //! that never started is tried again. No state expires and no ack is read.
 //! Rows `done:<task>:<thread>` are claims of the version that sent one pointer
@@ -48,6 +52,7 @@ use super::Deps;
 use super::codex::is_thread_id;
 use super::frame::{Event, full, pointer, pointer_reason};
 use super::owed::{linked, record_task};
+use super::owners::{Target, target};
 use super::verbs::{reply, stored_replies, stored_replies_where};
 use crate::inbox::cursor::{Inbox, text_lines};
 use crate::ledger::store::{lock, write_atomic};
@@ -63,10 +68,10 @@ use crate::writers::{Outcome, outcome};
 const QUEUE_TIMEOUT: Duration = Duration::from_secs(20);
 /// How long to wait for another writer: longer than two holders' queue runs.
 #[cfg(not(test))]
-const LOCK_WAIT: Duration = Duration::from_secs(60);
+pub(super) const LOCK_WAIT: Duration = Duration::from_secs(60);
 /// The unit test of an expired wait must not take a minute.
 #[cfg(test)]
-const LOCK_WAIT: Duration = Duration::from_millis(200);
+pub(super) const LOCK_WAIT: Duration = Duration::from_millis(200);
 /// The first attempt and the one retry after a command that could not start.
 const MAX_TRIES: i64 = 2;
 
@@ -171,8 +176,8 @@ pub fn reply_and_send(
 }
 
 /// The thread a message came from.
-struct Asked {
-    thread: String,
+pub(super) struct Asked {
+    pub(super) thread: String,
     /// Linked with the Python sender's `record`, not by the server: the row has a `ts`.
     by_hand: bool,
 }
@@ -182,7 +187,7 @@ struct Asked {
 /// Two threads, or a thread that is no uuid, are an error, not a guess.
 /// Test: `two_threads_for_one_message_get_nothing`,
 /// `without_a_thread_or_the_switch_the_reply_is_stored_and_nothing_is_queued`.
-fn recorded_thread(inbox: &Inbox, mid: &str) -> Result<Option<Asked>, String> {
+pub(super) fn recorded_thread(inbox: &Inbox, mid: &str) -> Result<Option<Asked>, String> {
     let bytes = match std::fs::read(inbox.path("codex-threads.jsonl")) {
         Ok(b) => b,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -217,7 +222,7 @@ fn recorded_thread(inbox: &Inbox, mid: &str) -> Result<Option<Asked>, String> {
 
 /// The outbox, `{}` only when the file does not exist. Anything but an object
 /// of objects is an error: read as empty, it would wake every thread again.
-fn load_outbox(inbox: &Inbox) -> Result<PyValue, String> {
+pub(super) fn load_outbox(inbox: &Inbox) -> Result<PyValue, String> {
     let bad = |why: String| format!("codex-outbox.json {why}; repair it, then run this again");
     let bytes = match std::fs::read(inbox.path("codex-outbox.json")) {
         Ok(b) => b,
@@ -264,8 +269,8 @@ fn tries_used(outbox: &PyValue, event: &str) -> Result<i64, String> {
 }
 
 /// Why: one text for two linked messages must enter the thread once.
-/// What: the event under which this text may have reached `thread` for a
-/// message linked with `mid`. Only a claim that never started (`failed`, with a
+/// What: the event under which this text may have reached one of `threads`, the
+/// receiver first and then the thread that asked, for a message linked with `mid`. Only a claim that never started (`failed`, with a
 /// `form`) shows that it did not; a claim that cannot be read is an error.
 /// A `done:` claim is left out: its pointer named no text.
 /// Test: `linked_messages_get_one_text_once`,
@@ -277,12 +282,12 @@ fn reached_when_linked(
     inbox: &Inbox,
     outbox: &PyValue,
     mid: &str,
-    thread: &str,
+    threads: [&str; 2],
     task: Option<&str>,
     body: &str,
 ) -> Result<Option<String>, String> {
     // A claim without a thread could be for this one.
-    let here = |row: &PyValue| as_str(get(row, "thread")).is_none_or(|t| t == thread);
+    let here = |row: &PyValue| as_str(get(row, "thread")).is_none_or(|t| threads.contains(&t));
     let others: HashSet<&str> = pairs(outbox)
         .unwrap_or_default()
         .iter()
@@ -319,7 +324,7 @@ fn reached_when_linked(
     if same.is_empty() {
         return Ok(None);
     }
-    linked(inbox, mid, thread, task, &same).map_err(|why| {
+    linked(inbox, mid, threads[0], task, &same).map_err(|why| {
         let (_, event) = &same[0];
         format!(
             "{event} has the same text and may be about the same task, but {why}; repair it, then run this again"
@@ -443,7 +448,6 @@ fn wake(
         return Err("codex-push.on is absent, so waking is off".to_owned());
     }
     let asked = asked?.ok_or_else(|| format!("no Codex thread is recorded for {mid}"))?;
-    let thread = asked.thread;
 
     let replies = stored_replies(&inbox.path("mcp-replies.jsonl"), mid)?;
     // Every row that holds this text: --force, or two processes at once, stores it again.
@@ -470,18 +474,25 @@ fn wake(
     let _held = lock(&inbox.path("codex-push.lock"), Some(LOCK_WAIT))
         .map_err(|e| format!("codex-push.lock: {e}; run this again"))?;
     let mut outbox = load_outbox(inbox)?;
+    let task = opts.done.or(opts.task);
+    // #14516: under the lock, so no handoff comes between this and the queue call.
+    let Target {
+        thread,
+        moved,
+        owned,
+    } = target(inbox, mid, &asked.thread, task)?;
     // #14516: a claim on any of the rows is a claim on the text; one that never
     // started is taken up again under its own event id.
     let mut used = 0;
     for row in &same {
-        covered_by_done_claim(&outbox, mid, &thread, row.1.0)?;
+        covered_by_done_claim(&outbox, mid, &asked.thread, row.1.0)?;
         let n = tries_used(&outbox, &row.0)?;
         if n > used {
             (chosen, used) = (row, n);
         }
     }
-    let task = opts.done.or(opts.task);
-    if let Some(event) = reached_when_linked(inbox, &outbox, mid, &thread, task, body)? {
+    let threads = [thread.as_str(), asked.thread.as_str()];
+    if let Some(event) = reached_when_linked(inbox, &outbox, mid, threads, task, body)? {
         return Ok(Some(format!(
             "closed {mid} without a second send: {event} carried the same text for the same task to this thread"
         )));
@@ -496,7 +507,7 @@ fn wake(
     };
     let reason = if opts.pointer {
         Some("as asked")
-    } else if asked.by_hand {
+    } else if asked.by_hand && !moved {
         Some("the thread was linked by hand")
     } else {
         pointer_reason(stored)
@@ -509,7 +520,7 @@ fn wake(
     let now = d.clock.now_unix();
     let mut save = |state: &str| {
         // `created` is for the Python sender, which reads it in every row.
-        let row = dict(vec![
+        let mut row = vec![
             ("id", text(mid)),
             ("thread", text(&thread)),
             ("created", PyValue::Float(now)),
@@ -517,8 +528,12 @@ fn wake(
             ("state", text(state)),
             ("last", PyValue::Float(now)),
             ("form", text(form)),
-        ]);
-        set(&mut outbox, event, row);
+        ];
+        if let Some((task, generation)) = &owned {
+            row.push(("task", text(task)));
+            row.push(("generation", PyValue::Int(PyInt::Small(*generation))));
+        }
+        set(&mut outbox, event, dict(row));
         write_atomic(
             &inbox.path("codex-outbox.json"),
             dumps(&outbox, Some(1), true),
@@ -531,6 +546,7 @@ fn wake(
     let (state, why) = queue(&argv);
     let saved = save(state);
     let mut line = match state {
+        "queued" if moved => format!("queued {event} {shape}, to the new owner of its task"),
         "queued" => format!("queued {event} {shape}"),
         "unknown" => {
             format!("unknown for {event}: {why}; it may have arrived, so it is never repeated")

@@ -30,7 +30,9 @@ use std::time::{Duration, Instant};
 use super::{
     Deps, Fault, MAX_STATUS_BYTES, MAX_TEXT, MAX_WAIT, NOT_OWNER, POLL_SECS, STATUS_TIMEOUT,
     codex::{Ack, record_event_ack, record_thread},
-    has_ctrl, id_ok, sender_ok,
+    has_ctrl, id_ok,
+    owners::{check_ack, generation_arg},
+    sender_ok,
     verify::{Cause, Claim, verdict},
 };
 use crate::classify::alerts::iso;
@@ -324,7 +326,8 @@ fn wait_secs(v: &PyValue) -> Result<f64, ToolFail> {
 /// deadline (`now + min(wait, 120)`) passes, sleeping 2 s between reads.
 /// Returns the text, with an [`Ack`] when it holds replies. With `ack`, the
 /// event id of a stored reply to this message, it records the ack and answers
-/// at once, without the replies; any other `ack` is refused.
+/// at once, without the replies; any other `ack` is refused, and so is one of
+/// an older generation of the task ([`super::owners`]).
 /// Test: `an_ack_is_recorded_and_answered_without_the_body`,
 /// `an_ack_for_another_message_or_an_unknown_event_is_refused`, `an_ack_never_waits`, the `serve-get-reply-*` recordings, `get_reply_waits_then_reports_pending`,
 /// `get_reply_records_how_many_replies_it_returned`.
@@ -357,6 +360,9 @@ pub fn get_reply(
                 ));
             }
         };
+        // #14516: a thread that lost the task cannot confirm its outcome.
+        check_ack(inbox, mid, event, generation_arg(args)?)
+            .map_err(|why| ToolFail::Refused(format!("{why}; nothing was recorded")))?;
         record_event_ack(inbox, mid, event).map_err(ToolFail::Os)?;
         return Ok((format!("acknowledged {event}"), None));
     }

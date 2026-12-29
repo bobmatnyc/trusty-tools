@@ -10,7 +10,7 @@
   "files": {},
   "reads": [],
   "stdout": "",
-  "stderr": "usage: architect-mcp.py [-h] {serve,reply,show,list,ack} ...\narchitect-mcp.py: error: argument cmd: invalid choice: 'bogus' (choose from 'serve', 'reply', 'show', 'list', 'ack')\n",
+  "stderr": "usage: architect-mcp.py [-h]\n                        {serve,reply,show,list,ack,owner,handoff,import,run-check,run-clear}\n                        ...\narchitect-mcp.py: error: argument cmd: invalid choice: 'bogus' (choose from 'serve', 'reply', 'show', 'list', 'ack', 'owner', 'handoff', 'import', 'run-check', 'run-clear')\n",
   "exit": 2,
   "writes": {},
   "clock": 1795784400
