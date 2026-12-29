@@ -13,12 +13,16 @@ from __future__ import annotations
 
 import os
 import signal
+import threading
 import time
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from . import signers
 from .nodes import LINK_MODELS
 from .rundir import now_iso
+
+if TYPE_CHECKING:
+    from .agent import Agent
 
 TERM_WAIT_S = 10.0          # the signer itself waits up to 5 s for calls in flight (tc_signer.STOP_GRACE)
 KILL_WAIT_S = 5.0
@@ -65,6 +69,14 @@ def end(state: dict[str, Any], by: str) -> None:
         "proof": detail if gone else None, "why": None if gone else detail,
         "log_stop": signers.last_stop(state) if gone else None}
     state["signer"] = signers.signer_state(state)
+
+
+def start(agent: "Agent") -> threading.Thread:
+    """`end` for the agent, on a thread: it may take 15 s, and a verb waits 30 s for the agent's last steps in all."""
+    thread = threading.Thread(target=agent.attempt, daemon=True,
+                              args=("end the signer", lambda: end(agent.state, "tc-run agent")))
+    thread.start()
+    return thread
 
 
 def _wait(state: dict[str, Any], wait_s: float) -> tuple[str, str]:

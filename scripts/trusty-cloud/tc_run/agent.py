@@ -239,8 +239,7 @@ class Agent:
             return
         what = {4: " (tunnel down)", 5: " (idle timeout: a silent call was cut)"}.get(code, "") \
             if name == "forwarder" else ""
-        pid = (self.tunnel if name == "tunnel" else self.forwarder).pid
-        self.auto_stop(name, f"{name} ssh (pid {pid}) exited with code {code}{what}")
+        self.auto_stop(name, f"{name} ssh (pid {self.gate.procs[name].pid}) exited with code {code}{what}")
 
     def watch_signer(self) -> None:
         """The signer (same host, its JSON log) stops, refuses on budget/deadline, or dies: the end of a running task."""
@@ -441,11 +440,7 @@ class Agent:
         Test: `tests.test_stop_paths.BootStopTest`.
         """
         self.gate.close()                       # closed already; from here this thread may use the node
-        # #14626: the work is saved and the node is clean, so the signer is of no more use. On a thread: it may take 15 s,
-        # and a verb waits 30 s for this agent.
-        signer = threading.Thread(target=self.attempt, daemon=True,
-                                  args=("end the signer", lambda: signer_end.end(self.state, "tc-run agent")))
-        signer.start()
+        signer = signer_end.start(self)         # #14626: the work is saved and the node is clean
         if self.pipe is not None:
             self.pipe.end(FINISH_WAIT_S)
         self.gate.end("serve")
@@ -557,8 +552,7 @@ class Agent:
                 last_write = time.monotonic()
         self.finish()
         sock.close()
-        if self.rd.ctl_sock.exists():
-            self.rd.ctl_sock.unlink()
+        self.rd.ctl_sock.unlink(missing_ok=True)
         return 0
 
 

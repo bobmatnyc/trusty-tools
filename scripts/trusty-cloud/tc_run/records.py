@@ -171,6 +171,21 @@ def end_signer(rd: RunDir, verb: str) -> tuple[dict[str, Any], bool] | None:
         os.close(fd)
 
 
+def end_signers(runs: list[RunDir], verb: str) -> bool:
+    """#14626: `end_signer` for `cleanup --all`: whether each run's signer is proven ended; names each that is not."""
+    good = True
+    for rd in runs:
+        try:
+            held = end_signer(rd, verb)
+        except (OSError, ValueError, KeyError) as exc:          # the other runs' signers must still end
+            good = _warn(f"{rd.path.name}: its signer was not looked at: {exc}")
+            continue
+        if held and held[0]["signer"] != "ended":
+            print(f"{rd.path.name} signer={held[0]['signer']}\nfully_decommissioned=no: {signer_why(held[0])}")
+        good = good and (held is None or held[1] and held[0]["signer"] == "ended")
+    return good
+
+
 def signer_why(state: dict[str, Any]) -> str:
     """Why the signer is not proven ended."""
     why = (state.get("signer_end") or {}).get("why")

@@ -507,16 +507,7 @@ def cmd_cleanup(args: argparse.Namespace) -> int:
                         or not state.get("stop") and recovery.unsaved(state, rd)) and state.get("node") == "evo":
                     ops.cleanup(state, rd, make_node(state, rd), state["run_id"])
                     rd.save(state)
-        for rd in runs:                 # #14626: last, as in every other end of a run
-            try:
-                held = records.end_signer(rd, args.verb)
-            except (OSError, ValueError, KeyError) as exc:      # the other runs' signers must still end
-                failed = True
-                print(f"tc-run: {rd.path.name}: its signer was not looked at: {exc}", file=sys.stderr)
-                continue
-            if held and held[0]["signer"] != "ended":
-                print(f"{rd.path.name} signer={held[0]['signer']}\nfully_decommissioned=no: {records.signer_why(held[0])}")
-            failed = failed or bool(held) and not (held[1] and held[0]["signer"] == "ended")
+        failed = not records.end_signers(runs, args.verb)       # #14626: last, as in every other end of a run
         for rd in runs:
             if rd.path.name not in known and (text := recovery.text(records.load(rd)[0])):
                 failed = True
