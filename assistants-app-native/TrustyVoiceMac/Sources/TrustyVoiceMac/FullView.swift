@@ -1,5 +1,6 @@
 import FileTranscript
 import MeetingTester
+import SoundScope
 import SwiftUI
 import VoiceMacCore
 
@@ -13,11 +14,12 @@ struct FullView: View {
     let beta: BetaTesters
     let openRecording: @MainActor () -> Void
     let openSettings: @MainActor (SystemPermissions.Page) -> Void
+    @State private var isVisible = true
 
     var body: some View {
         GeometryReader { window in
             VStack(alignment: .leading, spacing: 0) {
-                Trace(app: app, isRound: false)
+                Trace(app: app, isRound: false, isVisible: isVisible)
                     .frame(maxWidth: .infinity)
                     .frame(height: FullLayout.waveHeight)
                     .padding(.horizontal, FullLayout.waveEdge)
@@ -35,6 +37,7 @@ struct FullView: View {
         }
         // Room for the title and all parts in the toolbar.
         .frame(minWidth: 720, minHeight: FullLayout.windowHeight)
+        .onWindowVisibility { isVisible = $0 }
         .toolbar {
             ToolbarItem(placement: .principal) {
                 Picker("Part", selection: Binding(get: { app.section }, set: { app.choose($0) })) {

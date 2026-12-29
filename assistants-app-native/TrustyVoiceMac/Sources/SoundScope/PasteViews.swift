@@ -8,12 +8,13 @@ import VoiceMacCore
 public struct PasteBand: View {
     private let roll: PasteRoll
     private let form: StandingWave.Form
+    private let isVisible: Bool
     @Environment(\.accessibilityReduceMotion) private var isCalm
-    @State private var isVisible = true
 
-    public init(roll: PasteRoll, form: StandingWave.Form) {
+    public init(roll: PasteRoll, form: StandingWave.Form, isVisible: Bool) {
         self.roll = roll
         self.form = form
+        self.isVisible = isVisible
     }
 
     public var body: some View {
@@ -26,7 +27,6 @@ public struct PasteBand: View {
                 }
             }
         }
-        .background(WindowWatcher { isVisible = $0 })
         // One fixed label, not a new one for each picture.
         .accessibilityElement(children: .ignore)
         .accessibilityAddTraits(.isImage)

@@ -1,3 +1,4 @@
+import SoundScope
 import SwiftUI
 import VoiceMacCore
 
@@ -9,6 +10,7 @@ struct MiniView: View {
     static let foldSeconds = 0.28
     let app: DictationController
     @Environment(\.accessibilityReduceMotion) private var isCalm
+    @State private var isVisible = true
 
     var body: some View {
         ZStack {
@@ -16,7 +18,7 @@ struct MiniView: View {
             if app.isFaceOpen {
                 Group {
                     words.at(FaceLayout.words)
-                    Trace(app: app, isRound: true).at(FaceLayout.trace)
+                    Trace(app: app, isRound: true, isVisible: isVisible).at(FaceLayout.trace)
                         .frame(width: FacePlace.diameter, height: FacePlace.diameter)
                         .clipShape(Circle().inset(by: FacePlace.diameter / 2 - FaceLayout.traceRadius))
                 }
@@ -34,6 +36,7 @@ struct MiniView: View {
         .geometryGroup()
         .frame(minHeight: 0, maxHeight: .infinity, alignment: .bottom)
         .environment(\.colorScheme, .dark)
+        .onWindowVisibility { isVisible = $0 }
         // This window is never the active one, so each click on it is a first click.
         .allowsWindowActivationEvents()
     }

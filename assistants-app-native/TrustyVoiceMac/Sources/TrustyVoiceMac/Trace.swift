@@ -6,25 +6,29 @@ import VoiceMacCore
 /// What: a dome for the upper half of Mini and a line for Full, both as wide as their place; broken when nothing is
 /// recorded. In Mini the colours are always the bright ones, on glass with a shadow. In Full the line lies on the window
 /// itself, so its colours follow light and dark mode. While a text is pasted, level lines rise there instead.
+/// The wave and the lines take turns, and in Mini this view goes with the face. So Mini and Full, which stay, watch the window.
 /// Test: by hand on a Mac.
 struct Trace: View {
     let app: DictationController
     let isRound: Bool
+    /// Whether any part of the window can be seen.
+    let isVisible: Bool
     @Environment(\.accessibilityReduceMotion) private var isCalm
 
     var body: some View {
-        Group {
+        ZStack {
+            let isSeen = isVisible && app.showsBand(isRound: isRound)
             if case .pasting(let roll) = isCalm ? app.calmBand : app.band {
                 if isRound {
-                    PasteBand(roll: roll, form: .dome).environment(\.colorScheme, .dark)
+                    PasteBand(roll: roll, form: .dome, isVisible: isSeen).environment(\.colorScheme, .dark)
                 } else {
-                    PasteBand(roll: roll, form: .line)
+                    PasteBand(roll: roll, form: .line, isVisible: isSeen)
                 }
             } else if isRound {
-                ScopeTrace(model: app.scope, isRecording: app.phase == .recording)
+                ScopeTrace(model: app.scope, isRecording: app.phase == .recording, isVisible: isSeen)
                     .environment(\.colorScheme, .dark)
             } else {
-                ScopeWave(model: app.scope, isRecording: app.phase == .recording)
+                ScopeWave(model: app.scope, isRecording: app.phase == .recording, isVisible: isSeen)
             }
         }
         // Dragging the face goes through it.

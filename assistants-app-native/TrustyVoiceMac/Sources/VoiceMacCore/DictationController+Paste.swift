@@ -15,8 +15,12 @@ extension DictationController {
     /// For Reduce Motion: there is nothing to rise out.
     public var calmBand: Band { !isPasting && phase != .recording ? .idle : band }
 
-    /// For VoiceOver: one of the two views says it, the one that is on the screen.
-    public func announcesPaste(isRound: Bool) -> Bool { isPasting && (isRound ? isMiniVisible : isFullVisible) }
+    /// Which of the two views is on the screen. The other one draws nothing: its window may never have been seen, and then
+    /// macOS cannot tell that it is hidden.
+    public func showsBand(isRound: Bool) -> Bool { isRound ? isMiniVisible : isFullVisible }
+
+    /// For VoiceOver: one of the two views says it.
+    public func announcesPaste(isRound: Bool) -> Bool { isPasting && showsBand(isRound: isRound) }
 
     /// Waits for nothing: a new recording can start at once, and its start takes the lines away.
     func endPaste(arrived: Bool) {
