@@ -275,10 +275,12 @@ class EndReportTest(RealSigner, NodeCase):
                 self.assert_decommissioned(proc)
 
     def test_an_unknown_signer_keeps_the_run_from_reading_fully_decommissioned(self):
-        (self.tmp / "signer.jsonl").write_text('{"event": "start", "upstream_fake": true}\n')
         self.launch()
         self.assertTrue(wait_until(lambda: self.agent.state.get("tunnel_pid")))
-        code, out, _ = self.verb("stop", self.rd.path.name)         # this case's log has no pid
+        (self.tmp / "old.jsonl").write_text('{"event": "start", "upstream_fake": true}\n')
+        del self.agent.state["signer_process"]                      # as in a run directory of an older tc-run, whose
+        self.agent.state["signer_log"] = str(self.tmp / "old.jsonl")        # log has no pid; `start` refuses such a one now
+        code, out, _ = self.verb("stop", self.rd.path.name)
         self.assertEqual(code, 1, "#14626: a script must notice")
         self.assertIn("signer=unknown (", out)
         self.assertIn("fully_decommissioned=no", out)
@@ -444,9 +446,10 @@ class StartRefusalTest(RealSigner, NodeCase):
 
     def test_a_mock_start_and_a_rehearsal_are_unchanged(self):
         self.signer(self.a)
-        self.b.write_text('{"event": "start", "upstream_fake": true, "port": 9}\n')
-        self.assertTrue(self.register(self.b, "fake-upstream").exists())
-        self.assertTrue(self.register(self.b, "mock").exists())
+        self.own_signer()                               # with a fake upstream
+        self.mine.add(self.signer_made.pid)
+        self.assertTrue(self.register(self.tmp / "signer.jsonl", "fake-upstream").exists())
+        self.assertTrue(self.register(self.tmp / "signer.jsonl", "mock").exists())
 
 
 class CallerContractTest(RealSigner, NodeCase):
