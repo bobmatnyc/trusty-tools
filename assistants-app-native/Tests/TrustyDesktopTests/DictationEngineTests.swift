@@ -11,10 +11,11 @@ import XCTest
         let cases: [(SpeechModelState, String)] = [
             (.notDownloaded, "Sample model is not downloaded yet. You can download it in Settings."),
             (.downloading(0.42), "Sample model is still downloading (42 %)."),
-            (.released, "Sample model is still being prepared."),
+            (.released, "Sample model is not in memory right now. It loads when you dictate."),
             (.preparing, "Sample model is still being prepared."),
             (.damaged, "Sample model is damaged. Download it again in Settings."),
-            (.failed("The disk is full."), "Sample model does not work: The disk is full.")
+            (.unknown, "Sample model is still being checked."),
+            (.failed("The disk is full.", downloaded: false), "Sample model does not work: The disk is full.")
         ]
         for (state, reason) in cases {
             model.state = state
@@ -37,7 +38,7 @@ import XCTest
         mic.cancel()
     }
 
-    /// The shipped app has no model yet.
+    /// A test run is not the app, so it has no model.
     func testWithoutAModelNothingNewShows() {
         XCTAssertNil(SpeechModels.builtIn)
         let mic = DesktopDictation()
@@ -61,7 +62,8 @@ import XCTest
         let size = Int64(460_000_000).formatted(.byteCount(style: .file))
         let cases: [(SpeechModelState, DictationSettings.Step)] = [
             (.notDownloaded, .download("Download (\(size))")), (.damaged, .download("Download again (\(size))")),
-            (.failed("Offline."), .download("Try again (\(size))")),
+            (.failed("Offline.", downloaded: false), .download("Try again (\(size))")),
+            (.failed("Not loaded.", downloaded: true), .prepare("Try again")), (.unknown, .nothing),
             (.downloading(0.5), .cancel(part: 0.5, "50 % of \(size)")),
             (.preparing, .wait), (.released, .nothing), (.ready, .nothing)
         ]

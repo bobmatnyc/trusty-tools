@@ -8,17 +8,18 @@ struct DictationSettings: View {
 
     /// The one step that the state of the model allows.
     enum Step: Equatable {
-        case download(String), cancel(part: Double, String), wait, nothing
+        case download(String), prepare(String), cancel(part: Double, String), wait, nothing
 
         init(_ state: SpeechModelState, bytes: Int64) {
             let size = bytes.formatted(.byteCount(style: .file))
             self = switch state {
             case .notDownloaded: .download("Download (\(size))")
             case .damaged: .download("Download again (\(size))")
-            case .failed: .download("Try again (\(size))")
+            case .failed(_, downloaded: false): .download("Try again (\(size))")
+            case .failed(_, downloaded: true): .prepare("Try again")
             case .downloading(let part): .cancel(part: min(1, max(0, part)), "\(DictationEngine.percent(part)) of \(size)")
             case .preparing: .wait
-            case .released, .ready: .nothing
+            case .unknown, .released, .ready: .nothing
             }
         }
     }
@@ -33,6 +34,8 @@ struct DictationSettings: View {
                 switch Step(model.state, bytes: model.downloadBytes) {
                 case .download(let title):
                     Button(title) { model.download() }
+                case .prepare(let title):
+                    Button(title) { model.prepare() }
                 case .cancel(let part, let progress):
                     ProgressView(value: part) { Text("Downloading \(model.name)") } currentValueLabel: { Text(progress) }
                     Button("Cancel download") { model.cancelDownload() }
@@ -41,6 +44,7 @@ struct DictationSettings: View {
                 case .nothing:
                     EmptyView()
                 }
+                Text(model.about).font(.callout).foregroundStyle(Foundry.secondary)
             } header: { SettingHeader(title: "Speech recognition", scope: .thisMac) }
         }
     }

@@ -46,7 +46,9 @@ needed `NSContactsUsageDescription`. It signs without the hardened runtime; with
 `com.apple.security.personal-information.addressbook`. The iPhone and iPad app
 has none of this.
 
-Swift package tests: `swift test` in this directory.
+Swift package tests: `swift test` in this directory. The macOS app needs Swift 6.2
+or newer for `TrustyVoiceParakeet`, and the first build fetches FluidAudio from
+GitHub. The speech model itself is downloaded only by a click in the settings.
 
 iPhone tests (`TrustyMobileTests`) run on a simulator, ad-hoc signed. An
 unsigned build (`CODE_SIGNING_ALLOWED=NO`) has no keychain entitlement, so the

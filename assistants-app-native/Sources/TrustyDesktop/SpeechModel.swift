@@ -1,8 +1,12 @@
 import Foundation
+import LocalSpeech
 import Observation
+import TrustyVoiceParakeet
 
 /// What a speech model on this Mac can do right now.
 enum SpeechModelState: Equatable, Sendable {
+    /// Nobody has looked at the files yet.
+    case unknown
     case notDownloaded
     /// 0...1.
     case downloading(Double)
@@ -13,8 +17,9 @@ enum SpeechModelState: Equatable, Sendable {
     case ready
     /// The files on this Mac are not the expected ones. `download()` replaces them.
     case damaged
-    /// A download or a preparation ended with this reason, a sentence for the user.
-    case failed(String)
+    /// A download or a preparation ended with this reason, for the user. `downloaded`: the files are here, so
+    /// `prepare()` is the next try, not a new download.
+    case failed(String, downloaded: Bool)
 }
 
 /// Why: dictation can use a speech model that runs on this Mac; the package with the model is connected
@@ -26,6 +31,8 @@ enum SpeechModelState: Equatable, Sendable {
 @MainActor protocol SpeechModel: AnyObject, Observable, Sendable {
     /// Shown to the user, such as "Sample model".
     var name: String { get }
+    /// For the settings: its languages, its makers and its license.
+    var about: String { get }
     /// The size of the download.
     var downloadBytes: Int64 { get }
     /// Observable, so that settings and the microphone button follow it.
@@ -36,7 +43,8 @@ enum SpeechModelState: Equatable, Sendable {
     func download()
     /// Back to `notDownloaded`; the partial files are deleted.
     func cancelDownload()
-    /// From `released`: `preparing`, then `ready`, `damaged` or `failed`. The app calls it when the chat opens.
+    /// From `released`, and from `failed` with the files here: `preparing`, then `ready`, `damaged`, `failed`, or
+    /// `notDownloaded` when files are gone. The app calls it when the chat opens.
     func prepare()
     /// Gives the memory back. The files stay.
     func release()
@@ -47,7 +55,18 @@ enum SpeechModelState: Equatable, Sendable {
 }
 
 /// The one place that says which speech model this build has.
+/// Test: `testOnlyTheAppHasAModelFolder`.
 @MainActor enum SpeechModels {
-    /// #14631: none yet, so dictation works with Apple's recognition as before.
-    static let builtIn: (any SpeechModel)? = nil
+    /// One for the whole app, because two engines must not share a folder (#14631).
+    static let builtIn: (any SpeechModel)? = folder(info: Bundle.main.infoDictionary).map { folder in
+        let model = LocalSpeechModel(engine: ModelEngine.parakeet(in: folder))
+        model.start()
+        return model
+    }
+
+    /// For all models of the app. Nil outside the app bundle, so that a test run never sees the user's files.
+    nonisolated static func folder(info: [String: Any]?) -> URL? {
+        guard info?["TAAppIDPrefix"] is String, let id = info?["CFBundleIdentifier"] as? String, !id.isEmpty else { return nil }
+        return URL.applicationSupportDirectory.appending(path: id + "/Models", directoryHint: .isDirectory)
+    }
 }

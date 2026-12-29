@@ -7,6 +7,7 @@ import XCTest
 /// A speech model without files or a network. `answer` nil holds each recording until `finish`.
 @MainActor @Observable final class FakeSpeechModel: SpeechModel {
     let name = "Sample model"
+    let about = "Sample language."
     let downloadBytes: Int64 = 460_000_000
     var state = SpeechModelState.ready
     @ObservationIgnored var answer: Result<String, ChatError>? = .success("spoken words")

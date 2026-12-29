@@ -86,6 +86,8 @@ final class SessionGate {
     private(set) var draftBox = DraftBox()
     /// #14631: with the drafts, so that Send after a lock still waits for words that a model is making.
     private(set) var dictations = ThreadDictations()
+    /// #14631: nil in a build without a model.
+    let modelMemory: ModelMemory?
     /// The enrolled public key that `draftBox` and the conversation cache belong to.
     private var draftOwner: String?
     private let clock: SignInClock
@@ -101,8 +103,9 @@ final class SessionGate {
         return nil
     }
 
-    init(clock: SignInClock = .live, record: SignInRecord? = nil) {
+    init(clock: SignInClock = .live, record: SignInRecord? = nil, model: (any SpeechModel)? = SpeechModels.builtIn) {
         self.clock = clock
+        modelMemory = model.map { ModelMemory($0) }
         self.record = record ?? SignInRecord(clock: clock)
     }
 
@@ -123,6 +126,11 @@ final class SessionGate {
         }
         store = ChatStore(api: ChatAPI(session: session), cache: owner.map { ConversationCache(identity: $0) }, draftBox: draftBox)
     }
+
+    /// Every few seconds, also behind a lock: gives the memory of an unused speech model back.
+    /// Test: `testTheGateReleasesTheModelOnlyWhenNoConversationDictates`.
+    func checkModel() { modelMemory?.check(busy: dictations.busy) }
+    func appIsActive() { modelMemory?.prepare() }
 
     /// A timer calls it from the start on, so an idle window also locks; every signature checks on its own.
     /// While locked, it deletes saved conversations whose sign-in is too old.
@@ -240,11 +248,13 @@ struct SessionView: View {
             while !Task.isCancelled {
                 update.check()
                 gate.checkExpiry()
+                gate.checkModel()
                 do { try await Task.sleep(for: .seconds(3)) } catch { return }
             }
         }
         .task { await gate.unlock() }
         .onDisappear { gate.lock() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in gate.appIsActive() }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.willSleepNotification)) { _ in gate.lock() }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.sessionDidResignActiveNotification)) { _ in gate.lock() }
         .onReceive(DistributedNotificationCenter.default().publisher(for: Notification.Name("com.apple.screenIsLocked"))) { _ in gate.lock() }

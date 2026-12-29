@@ -15,11 +15,13 @@ enum DictationEngine: Equatable, Sendable {
         guard let model else { return .apple(reason: nil) }
         let reason: String? = switch model.state {
         case .ready: nil
+        case .unknown: "\(model.name) is still being checked."
         case .notDownloaded: "\(model.name) is not downloaded yet. You can download it in Settings."
         case .downloading(let part): "\(model.name) is still downloading (\(percent(part)))."
-        case .released, .preparing: "\(model.name) is still being prepared."
+        case .released: "\(model.name) is not in memory right now. It loads when you dictate."
+        case .preparing: "\(model.name) is still being prepared."
         case .damaged: "\(model.name) is damaged. Download it again in Settings."
-        case .failed(let problem): "\(model.name) does not work: \(problem)"
+        case .failed(let problem, _): "\(model.name) does not work: \(problem)"
         }
         return if let reason { .apple(reason: reason) } else { .model(model.name) }
     }
