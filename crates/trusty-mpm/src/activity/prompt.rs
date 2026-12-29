@@ -89,6 +89,27 @@ fn numbered_options(rows: &[String]) -> Option<(usize, usize)> {
     (first < last).then_some((first, last))
 }
 
+/// The first and last option row of the dialog the screen ends with, whatever
+/// row its cursor is on.
+///
+/// Why: a multi-select question has a row without a number under its options,
+/// and the cursor can stand there (#14600).
+/// What: under the lowest rule, the numbered rows count from 1 without a gap,
+/// and under the last one stand key hints, the last thing on the screen.
+/// Test: `a_multi_select_with_the_cursor_on_submit_is_blocked`.
+fn hinted_options(rows: &[String]) -> Option<(usize, usize)> {
+    let start = rows.iter().rposition(|r| is_rule(r))? + 1;
+    let numbered: Vec<(usize, u32)> = (start..rows.len())
+        .filter_map(|i| option_number(&rows[i]).map(|(_, n)| (i, n)))
+        .collect();
+    if !numbered.iter().zip(1..).all(|((_, n), want)| *n == want) {
+        return None;
+    }
+    let (first, last) = (numbered.first()?.0, numbered.last()?.0);
+    (first < last && matches!(Footer::of(rows, last), Some(Footer::KeyHints)))
+        .then_some((first, last))
+}
+
 /// The first and last option row of the lowest menu without numbers: a `❯` row
 /// and its neighbours, whose text starts in the same column. A row that starts
 /// further right belongs to the option above it.
@@ -115,9 +136,13 @@ fn plain_options(rows: &[String]) -> Option<(usize, usize)> {
 /// only what [`Footer::of`] accepts. More output, a shell prompt or an input
 /// box under the options means that they are quoted text. Options without
 /// numbers also need a key hint, or a `?` above them with an indented marker or
-/// circles: a `❯` in column 0 also starts what the user sent. `rows` come
+/// circles: a `❯` in column 0 also starts what the user sent. A numbered dialog
+/// with key hints needs no marker on an option ([`hinted_options`]). `rows` come
 /// without the agent list ([`without_agent_list`]).
 pub(super) fn open_menu(rows: &[String]) -> Option<Menu<'_>> {
+    if let Some((first, _)) = hinted_options(rows) {
+        return Some(Menu { rows, first });
+    }
     let plain = plain_options(rows);
     // A numbered menu with a menu without numbers under it is old scrollback.
     let numbered =
