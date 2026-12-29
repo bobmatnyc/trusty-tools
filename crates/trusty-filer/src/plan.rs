@@ -64,7 +64,7 @@ fn plan_organize(facts: &Facts<'_>, job: &Organize) -> Result<Plan, FilerError> 
     let mut seen = HashSet::new();
     for source in &sources {
         let mut stays = Vec::new();
-        for file in walk(facts, source, &home, &mut stays)? {
+        for file in walk(facts, source, &home, &mut stays) {
             // One source may lie in another; the first one named decides.
             if seen.insert(file.path.clone()) {
                 match want(&rules, file, &target) {

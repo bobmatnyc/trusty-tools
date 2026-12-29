@@ -23,15 +23,16 @@ pub(crate) struct Found {
 /// `walkdir` opens a folder before its filter runs, and opening one that is
 /// only in the cloud downloads its listing.
 /// What: adds each entry that stays to `skipped`. A folder that stays is not
-/// entered. Only an unanswered volume, cloud or package check is an error.
+/// entered, and a subfolder with an unanswered volume, cloud or package check
+/// stays.
 /// Test: `protected_entries_are_skipped_with_a_reason`,
-/// `a_check_without_an_answer_refuses_the_plan`.
+/// `an_unreadable_subfolder_is_skipped_and_the_rest_planned`.
 pub(crate) fn walk(
     facts: &Facts<'_>,
     source: &Path,
     home: &Place,
     skipped: &mut Vec<Skip>,
-) -> Result<Vec<Found>, FilerError> {
+) -> Vec<Found> {
     let mut found = Vec::new();
     let mut pending = vec![(source.to_path_buf(), String::new())];
     while let Some((dir, prefix)) = pending.pop() {
@@ -58,7 +59,7 @@ pub(crate) fn walk(
                     continue;
                 }
             };
-            if let Some(reason) = judge(facts, &path, &meta, home)? {
+            if let Some(reason) = judge(facts, &path, &meta, home) {
                 skipped.push(skip(&path, reason));
                 continue;
             }
@@ -80,7 +81,7 @@ pub(crate) fn walk(
         }
         pending.extend(folders.into_iter().rev());
     }
-    Ok(found)
+    found
 }
 
 type Listed = (PathBuf, std::io::Result<Metadata>);
@@ -98,41 +99,48 @@ fn list(dir: &Path) -> std::io::Result<Vec<Listed>> {
 
 /// Why an entry stays, or `None`. The cloud-only test comes before anything
 /// that would open the entry.
-fn judge(
-    facts: &Facts<'_>,
-    path: &Path,
-    meta: &Metadata,
-    home: &Place,
-) -> Result<Option<SkipReason>, FilerError> {
+fn judge(facts: &Facts<'_>, path: &Path, meta: &Metadata, home: &Place) -> Option<SkipReason> {
     let Some(name) = file_name(path) else {
-        return Ok(Some(SkipReason::NameNotUtf8));
+        return Some(SkipReason::NameNotUtf8);
     };
     if is_dot_name(name) || has_hidden_flag(meta) {
-        return Ok(Some(SkipReason::Hidden));
+        return Some(SkipReason::Hidden);
     }
     if meta.file_type().is_symlink() {
-        return Ok(Some(SkipReason::Symlink));
+        return Some(SkipReason::Symlink);
     }
     if facts.host.is_dataless(path, meta) {
-        return Ok(Some(SkipReason::Dataless));
+        return Some(SkipReason::Dataless);
     }
     if meta.is_dir() {
-        if facts.is_package(path)? {
-            return Ok(Some(SkipReason::Package));
-        }
-        let place = facts.place(path)?;
-        return Ok(if place.volume != home.volume {
-            Some(SkipReason::OtherVolume)
-        } else if place.cloud != home.cloud {
-            Some(SkipReason::CloudEdge)
-        } else {
-            None
+        return judge_folder(facts, path, home).unwrap_or_else(|e| {
+            Some(SkipReason::Unreadable {
+                detail: e.to_string(),
+            })
         });
     }
-    Ok(if !meta.is_file() {
+    if !meta.is_file() {
         Some(SkipReason::NotAFile)
     } else if is_readme(name) {
         Some(SkipReason::Readme)
+    } else {
+        None
+    }
+}
+
+fn judge_folder(
+    facts: &Facts<'_>,
+    path: &Path,
+    home: &Place,
+) -> Result<Option<SkipReason>, FilerError> {
+    if facts.is_package(path)? {
+        return Ok(Some(SkipReason::Package));
+    }
+    let place = facts.place(path)?;
+    Ok(if place.volume != home.volume {
+        Some(SkipReason::OtherVolume)
+    } else if place.cloud != home.cloud {
+        Some(SkipReason::CloudEdge)
     } else {
         None
     })

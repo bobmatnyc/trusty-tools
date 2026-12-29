@@ -51,7 +51,7 @@ fn a_destination_folder_that_is_a_symlink_is_taken() {
 fn a_check_without_an_answer_refuses_the_plan() {
     let tree = Tree::new(&[("in/deep/a.pdf", "x"), ("out/b", "")]);
     let job = tree.job_between(&["in"], "out", &[by_extension("pdf", "Docs")]);
-    for place in ["in", "in/deep", "out"] {
+    for place in ["in", "out"] {
         let host = Fake {
             volumes: vec![(tree.at(place), Err("no answer".into()))],
             ..Fake::default()
@@ -62,6 +62,45 @@ fn a_check_without_an_answer_refuses_the_plan() {
             ..Fake::default()
         };
         assert_refused(plan_on(&host, &tree.scope(), &job), "cloud check failed");
+    }
+}
+
+#[test]
+fn an_unreadable_subfolder_is_skipped_and_the_rest_planned() {
+    let tree = Tree::new(&[("a.pdf", "x"), ("shut/b.pdf", "y")]);
+    let rules = [by_extension("pdf", "Docs")];
+    let set = |mode| {
+        std::fs::set_permissions(tree.at("shut"), PermissionsExt::from_mode(mode)).unwrap();
+    };
+    set(0o000);
+    let whole = plan_on(&Fake::default(), &tree.scope(), &tree.job(&rules));
+    let named = plan_on(
+        &Fake::default(),
+        &tree.scope(),
+        &tree.job_between(&["shut"], "", &rules),
+    );
+    set(0o755);
+    assert!(named.is_err(), "a folder the user named: {named:?}");
+
+    // The same for a volume or cloud check without an answer.
+    let volume = Fake {
+        volumes: vec![(tree.at("shut"), Err("no answer".into()))],
+        ..Fake::default()
+    };
+    let cloud = Fake {
+        cloud_error: Some(tree.at("shut")),
+        ..Fake::default()
+    };
+    let mut plans = vec![whole.unwrap()];
+    for host in [volume, cloud] {
+        plans.push(plan_on(&host, &tree.scope(), &tree.job(&rules)).unwrap());
+    }
+    for plan in plans {
+        assert_eq!(moves(&tree, &plan), [pair("a.pdf", "Docs/a.pdf")]);
+        assert!(matches!(
+            tree.reason(&plan, "shut"),
+            Some(SkipReason::Unreadable { .. })
+        ));
     }
 }
 
