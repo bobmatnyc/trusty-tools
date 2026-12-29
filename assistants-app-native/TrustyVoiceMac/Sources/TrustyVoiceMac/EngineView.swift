@@ -3,7 +3,7 @@ import VoiceMacCore
 
 /// Why: the user compares engines, and decides themselves about a large download.
 /// What: the engine as segments, which open no menu, and below it only what the chosen engine needs now.
-/// Test: physical, checks 18 to 24 of the checks page; its rules in `EngineTests`.
+/// Test: by hand on a Mac; its rules in `EngineTests`.
 struct EngineView: View {
     let app: DictationController
 

@@ -6,7 +6,7 @@ import VoiceMacCore
 /// Why: text goes only into the field that had the focus at the start, and never into a password field.
 /// What: reads the focused element through Accessibility, and in the window of this app through AppKit, because the
 /// app would wait for its own answer. The same element keeps the same `id`.
-/// Test: physical, checks 1 to 6, 25 to 27 and N3 to N6 of the checks page; `FakeMac` stands in for it in tests.
+/// Test: by hand on a Mac; `FakeMac` stands in for it in tests.
 @MainActor final class AccessibilityFocus: FocusReader {
     private var known: [(element: AXUIElement, id: Int)] = []
     private var nextID = 0

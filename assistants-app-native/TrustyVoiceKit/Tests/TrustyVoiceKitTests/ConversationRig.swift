@@ -14,9 +14,10 @@ final class ConversationRig: @unchecked Sendable {
     /// The part requested last, also after `forget`.
     private var lastPart: UUID?
 
-    init(turnSilence: Duration = VoiceConversation.defaultTurnSilence, phrase: WakePhrase? = nil) {
+    init(turnSilence: Duration = VoiceConversation.defaultTurnSilence, phrase: WakePhrase? = nil,
+         keepsReply: @escaping @Sendable (String) -> Bool = { _ in false }) {
         core = ConversationCore(now: .zero, sampleRate: 10, recognizer: recognizer, turnSilence: turnSilence,
-                                phrase: phrase, latency: { [weak self] in self?.latency ?? VoiceLatency() }) { [weak self] id, event in
+                                phrase: phrase, keepsReply: keepsReply, latency: { [weak self] in self?.latency ?? VoiceLatency() }) { [weak self] id, event in
             guard let self else { return }
             core.recognized(id, event, at: now)
             collect()

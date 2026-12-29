@@ -27,14 +27,17 @@ private struct HeardSound {
     private let read: SoundReader
     private let log: any EventLog
     private let maximumSamples: Int
+    private let knowsLanguage: Bool
     /// Changes with each begin and cancel.
     private var session = 0
     private var hearing: Task<HeardSound, Never>?
     private var recognizing: Task<Recognition, any Error>?
 
-    public init(store: ModelStore, recognizer: any Recognizer, log: any EventLog,
+    /// `knowsLanguage` is false when the model does not know the language of the Mac.
+    public init(store: ModelStore, recognizer: any Recognizer, log: any EventLog, knowsLanguage: Bool = true,
                 maximumSamples: Int = maximumMinutes * 60 * 16_000, read: @escaping SoundReader) {
         self.maximumSamples = maximumSamples
+        self.knowsLanguage = knowsLanguage
         self.store = store
         engine = ModelEngine(store: store, recognizer: recognizer)
         self.log = log
@@ -46,6 +49,7 @@ private struct HeardSound {
     public func removeLeftovers() async { await store.removeLeftovers() }
 
     public func model() async -> SpeechModel {
+        guard knowsLanguage else { return .unsupported }
         await engine.refresh()
         return switch engine.state {
         case .ready: .ready
@@ -92,7 +96,9 @@ private struct HeardSound {
         guard session == mine else { return Transcript(text: "", isComplete: false) }
         recognizing = nil
         do {
-            return Transcript(text: try result.get().text, isComplete: heard.isComplete, isTooLong: heard.isTooLong)
+            let found = try result.get()
+            return Transcript(text: found.text, isComplete: heard.isComplete, isTooLong: heard.isTooLong,
+                              isUncertain: found.isUncertain, mayMissWords: found.mayMissWords)
         } catch {
             log.note(.recognitionFailed(code: (error as NSError).code))
             return Transcript(text: "", isComplete: false)
@@ -112,4 +118,27 @@ private struct HeardSound {
         recognizing?.cancel()
         recognizing = nil
     }
+}
+
+extension ModelTranscriber {
+    /// Without a manifest, which refuses a wrong list of files, the engine says so. It never becomes another engine.
+    public static func engine(with manifest: ModelManifest?, in directory: URL, recognizer: any Recognizer, log: any EventLog,
+                              knowsLanguage: Bool, read: @escaping SoundReader) -> any Transcriber {
+        guard let manifest else { return EngineWithoutFiles() }
+        return ModelTranscriber(store: ModelStore(manifest, in: directory, host: HuggingFaceHost()), recognizer: recognizer,
+                                log: log, knowsLanguage: knowsLanguage, read: read)
+    }
+}
+
+/// `prepare` is the first thing the app asks of a chosen engine, so its error is what the user reads.
+/// Test: `aWrongListOfFilesIsSaidAndUsesNoOtherEngine`
+@MainActor final class EngineWithoutFiles: Transcriber {
+    struct Failure: Error {}
+
+    func model() async -> SpeechModel { .needsPreparing }
+    func download(_ progress: @escaping @MainActor (Double) -> Void) async throws { throw Failure() }
+    func prepare() async throws { throw Failure() }
+    func begin(_ sound: any Sound, broke: @escaping @MainActor () -> Void) async throws { throw Failure() }
+    func finish() async -> Transcript { Transcript(text: "", isComplete: false) }
+    @discardableResult func cancel() -> Task<Void, Never> { Task {} }
 }

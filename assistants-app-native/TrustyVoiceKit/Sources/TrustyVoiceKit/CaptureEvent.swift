@@ -53,7 +53,7 @@ public enum CaptureEvent: Sendable, Equatable {
     /// The interruption is over. Capture stays paused; the caller decides whether to resume.
     case interruptionEnded(shouldResume: Bool)
     /// The audio route changed. Capture continues unless another event says otherwise.
-    case routeChanged(AVAudioSession.RouteChangeReason)
+    case routeChanged(AudioRouteChange)
     /// Capture restarted on the input: after its hardware was reconfigured, or in `StreamingCapture.resume()`, where
     /// it ends the pause of every `interruptionBegan` before it. Audio may have a gap here.
     case inputRestarted

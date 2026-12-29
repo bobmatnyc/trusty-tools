@@ -21,7 +21,9 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use crate::core::savings::{AppendOnce, SavingsRow, TECHNIQUE_SUMMARIZER, append_row, now_ts};
+use crate::core::savings::{
+    AppendOnce, SavingsRow, TECHNIQUE_SUMMARIZER, append_row, cost_unknown_phrase, now_ts,
+};
 
 /// The `form` of a read that returned the whole document unchanged.
 pub const FORM_FULL: &str = "full";
@@ -232,6 +234,7 @@ pub fn read_row(m: &ReadMeasure<'_>) -> Result<SummarizerRow, SummarizerRowError
                 "read: full {full} tok - returned {returned} tok, priced at ${rate} per Mtok input"
             ),
             model_source: m.model_source.to_string(),
+            ..SavingsRow::default()
         },
         kind: SummarizerKind::Read,
         doc_version: m.doc_version.to_string(),
@@ -274,6 +277,7 @@ pub fn build_row(m: &BuildMeasure<'_>) -> Result<SummarizerRow, SummarizerRowErr
                 m.input_tokens, m.output_tokens
             ),
             model_source: m.model_source.to_string(),
+            ..SavingsRow::default()
         },
         kind: SummarizerKind::Build,
         doc_version: m.doc_version.to_string(),
@@ -399,6 +403,8 @@ fn foldable(row: &SummarizerRow) -> bool {
     let tokens = row.row.tokens_saved;
     let usd = row.row.cost_saved_usd;
     usd.is_finite()
+        // #11034: a row with an unknown cost states no amount.
+        && (!row.row.cost_unknown || usd == 0.0)
         && match row.kind {
             SummarizerKind::Read => {
                 READ_FORMS.contains(&row.form.as_str())
@@ -467,6 +473,9 @@ pub struct SummarizerNet {
     pub pass_through_reads: u64,
     /// Build rows folded.
     pub builds: u64,
+    /// Folded rows with an unknown cost (#11034). Above zero, every `*_usd`
+    /// figure here covers the priced rows only.
+    pub cost_unknown_rows: u64,
     /// Whether any folded row is an estimate.
     pub estimated: bool,
 }
@@ -506,6 +515,7 @@ impl SummarizerNet {
         self.net_tokens = self.net_tokens.saturating_add(tokens);
         self.net_usd += usd;
         self.estimated |= row.estimated;
+        self.cost_unknown_rows += u64::from(row.row.cost_unknown);
     }
 }
 
@@ -624,12 +634,27 @@ fn usd(value: f64) -> String {
     }
 }
 
+/// The money part of a net figure, never a $0 that stands for an unknown cost.
+///
+/// What: `$X`; `$X, incomplete: cost unknown for N rows` when some rows have no
+/// price; `cost unknown for N rows` when none has one (#11034).
+/// Test: `unpriced_summarizer_rows_keep_tokens_and_never_read_as_zero_dollars`.
+fn money_phrase(net: &SummarizerNet) -> String {
+    let unknown = cost_unknown_phrase(net.cost_unknown_rows, "row");
+    match net.cost_unknown_rows {
+        0 => usd(net.net_usd),
+        n if n == net.rows() => unknown,
+        _ => format!("{}, incomplete: {unknown}", usd(net.net_usd)),
+    }
+}
+
 /// `net +N tok ($X)`, or `net -N tok (-$X), a loss` when the net is negative.
 fn net_phrase(net: &SummarizerNet) -> String {
+    let money = money_phrase(net);
     if net.net_tokens < 0 {
-        format!("net {} tok ({}), a loss", net.net_tokens, usd(net.net_usd))
+        format!("net {} tok ({money}), a loss", net.net_tokens)
     } else {
-        format!("net +{} tok ({})", net.net_tokens, usd(net.net_usd))
+        format!("net +{} tok ({money})", net.net_tokens)
     }
 }
 

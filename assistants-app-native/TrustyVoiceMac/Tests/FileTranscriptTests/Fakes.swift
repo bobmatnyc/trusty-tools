@@ -10,6 +10,8 @@ func voice(_ speaker: String, _ start: Double, _ end: Double) -> SpeakerSegment 
 @MainActor final class FakeWords: WordSource {
     var state = WordAvailability.ready
     var result: Result<[TimedWord], any Error> = .success([word("Hello", 0, 1), word(" there", 1, 2), word(" Hi", 2, 3)])
+    /// Words of one file, by its name; `result` for the others.
+    var byName: [String: [TimedWord]] = [:]
     var downloadFails = false
     /// A run waits until `release`; a cancel does not end it, as with an engine that computes.
     var hangs = false
@@ -45,6 +47,7 @@ func voice(_ speaker: String, _ start: Double, _ end: Double) -> SpeakerSegment 
         report = progress
         if hangs { await withCheckedContinuation { held.append($0) } }
         try Task.checkCancellation()
+        if case .success = result, let words = byName[file.lastPathComponent] { return words }
         return try result.get()
     }
 }

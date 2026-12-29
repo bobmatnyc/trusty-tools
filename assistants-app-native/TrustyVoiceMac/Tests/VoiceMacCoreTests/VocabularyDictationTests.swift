@@ -36,6 +36,18 @@ import Testing
         #expect(rig.app.phase == .held("a Kat", .stoppedEarly))
     }
 
+    /// Whisper is not sure of it, so it waits in the pane.
+    @Test func anUncertainTextHasTheRightSpellingToo() async {
+        rig.app.chooseEngine(.whisper)
+        await rig.app.settle()
+        rig.whisper.transcript = Transcript(text: "a cat", isComplete: true, isUncertain: true)
+        await rig.record()
+        await rig.optionW()
+        #expect(rig.app.phase == .held("a Kat", .uncertain))
+        #expect(rig.app.lastText == "a Kat")
+        #expect(rig.mac.presses == 0)
+    }
+
     @Test func aPasswordFieldGetsNothingAndTheLogHasNoWord() async {
         rig.mac.fields[1]?.isSecure = true
         await rig.record()

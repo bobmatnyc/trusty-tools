@@ -48,6 +48,13 @@ impl DaemonState {
         std::sync::Arc::clone(&self.disk.worktree_ingest)
     }
 
+    /// The daemon's one savings trend aggregate (#11038).
+    pub(crate) fn savings_trend(
+        &self,
+    ) -> std::sync::Arc<crate::core::savings_trend::SavingsTrendCache> {
+        std::sync::Arc::clone(&self.disk.savings_trend)
+    }
+
     // ---- circuit breakers ----------------------------------------------
 
     /// Get a snapshot of an agent's circuit breaker, creating a closed one if

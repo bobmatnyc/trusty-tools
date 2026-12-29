@@ -18,7 +18,9 @@ use std::path::Path;
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 
-use crate::core::savings::{BYTES_PER_TOKEN, TECHNIQUE_COMPRESS, savings_log_in};
+use crate::core::savings::{
+    BYTES_PER_TOKEN, TECHNIQUE_COMPRESS, cost_unknown_phrase, savings_log_in,
+};
 use crate::core::savings_opportunity::{
     OPPORTUNITY_DROP_COUNTER_CAP_BYTES, OpportunityRow, opportunity_dir_in,
 };
@@ -80,7 +82,7 @@ impl GroupStats {
     ///
     /// #10973: the ledger counts text before compression and the hook counts it
     /// after, so compressed can exceed seen; that is no share. Nor is there one
-    /// per subagent, where the ledger rows have no names and the seen rows do.
+    /// per subagent, where a seen row can have a name its ledger row lacks.
     /// Test: `a_share_above_100_percent_is_unknown`.
     pub(crate) fn settle(&mut self, by: GroupBy) {
         self.tokens_seen = to_tokens(self.bytes_seen);
@@ -145,6 +147,11 @@ pub struct DayReport {
     pub compress_sessions: usize,
     /// Distinct sessions in the opportunity ledger.
     pub opportunity_sessions: usize,
+    /// `compress` rows whose cost is unknown (#11034); their tokens are counted.
+    pub cost_unknown_rows: u64,
+    /// `compress` rows that do not say what they saved (#11038); they add 0 to
+    /// `tokens_saved`, so above 0 that figure is a minimum.
+    pub unknown_saved_rows: u64,
     /// Figures per group label.
     pub groups: BTreeMap<String, GroupStats>,
 }
@@ -183,23 +190,41 @@ pub struct StatusReport {
 }
 
 /// A savings row read leniently: every field an old row may lack defaults.
+///
+/// #11038: the trend aggregate (`savings_trend`) reads rows through it too.
 #[derive(Debug, Deserialize)]
-struct LedgerRow {
+pub(crate) struct LedgerRow {
     #[serde(default)]
-    ts: String,
+    pub(crate) ts: String,
     #[serde(default)]
     session_id: String,
     #[serde(default)]
-    technique: String,
+    pub(crate) technique: String,
+    /// #11038: which product wrote the row; rows before #11034 have none.
     #[serde(default)]
-    tokens_saved: i64,
+    pub(crate) surface: Option<String>,
+    /// #11038: `None` when the row does not say, by absence or `null`.
     #[serde(default)]
-    tokens_before: u64,
+    tokens_saved: Option<i64>,
+    #[serde(default)]
+    pub(crate) tokens_before: u64,
     #[serde(default)]
     tool_type: Option<String>,
-    /// #10973: the subagent's name; no writer sets it yet.
+    /// #10973: the subagent's name, or `main`; set by `tm compress` since #11034.
     #[serde(default)]
     agent: Option<String>,
+    #[serde(default)]
+    cost_unknown: bool,
+}
+
+impl LedgerRow {
+    /// Tokens the row saved; `None` is unknown (#11038). A negative figure
+    /// counts as 0.
+    ///
+    /// Test: `unknown_savings_are_null_with_a_count`.
+    pub(crate) fn saved(&self) -> Option<u64> {
+        self.tokens_saved.map(|n| u64::try_from(n).unwrap_or(0))
+    }
 }
 
 /// The file's text, empty when it does not exist; any other failure goes to
@@ -216,7 +241,7 @@ fn read_ledger(path: &Path, errors: &mut Vec<String>) -> String {
 }
 
 /// The `days` newest UTC dates ending at `today`, newest first.
-fn window(today: NaiveDate, days: u32) -> Vec<String> {
+pub(crate) fn window(today: NaiveDate, days: u32) -> Vec<String> {
     (0..days.max(1))
         .filter_map(|i| today.checked_sub_days(chrono::Days::new(u64::from(i))))
         .map(|d| d.format("%Y-%m-%d").to_string())
@@ -244,7 +269,8 @@ fn ledger_group(by: GroupBy, row: &LedgerRow) -> String {
             .tool_type
             .clone()
             .unwrap_or_else(|| UNATTRIBUTED.to_string()),
-        // #10973: `tm compress` runs in the call's shell and learns no name.
+        // #11034: the hook hands `tm compress` the name; an older row, or a
+        // call the hook did not name, has none.
         GroupBy::Subagent => row
             .agent
             .clone()
@@ -274,7 +300,8 @@ fn ledger_group(by: GroupBy, row: &LedgerRow) -> String {
 /// `a_ledger_row_that_names_its_subagent_shows_a_real_zero`,
 /// `by_tool_a_subagent_response_counts_once`,
 /// `a_cut_day_reports_the_share_it_dropped`,
-/// `a_full_drop_counter_reads_as_at_least`.
+/// `a_full_drop_counter_reads_as_at_least`,
+/// `rows_with_unknown_savings_are_counted_and_named`.
 pub fn fold_status(root: &Path, by: GroupBy, days: u32, today: NaiveDate) -> StatusReport {
     let mut reports: Vec<DayReport> = window(today, days)
         .into_iter()
@@ -343,10 +370,13 @@ pub fn fold_status(root: &Path, by: GroupBy, days: u32, today: NaiveDate) -> Sta
         if row.tool_type.is_none() {
             unattributed_rows += 1;
         }
+        reports[i].cost_unknown_rows += u64::from(row.cost_unknown); // #11034
         let g = reports[i].groups.entry(ledger_group(by, &row)).or_default();
-        let saved = u64::try_from(row.tokens_saved).unwrap_or(0);
-        g.add_ledger(1, row.tokens_before, saved);
+        // #11038: a `null` figure no longer drops the whole row; it is counted.
+        let saved = row.saved();
+        g.add_ledger(1, row.tokens_before, saved.unwrap_or(0));
         g.session_ids.insert(row.session_id.clone());
+        reports[i].unknown_saved_rows += u64::from(saved.is_none());
         compress_sessions[i].insert(row.session_id);
     }
 
@@ -386,10 +416,12 @@ fn to_tokens(bytes: u64) -> u64 {
 /// then one line per group with the five figures and the skip-reason split.
 /// #10973: a cut day also names the share it lost, and its seen and would-save
 /// figures print as `>=`, its share as `<=`. A figure that is `None` prints as
-/// `unknown`, and notes below say why.
+/// `unknown`, and notes below say why. Rows with an unknown cost (#11034) or
+/// unknown savings (#11038) each get a line with their count.
 /// Test: `render_labels_upper_bound_and_undercount`,
 /// `savings_no_row_assigns_to_a_subagent_are_unknown_not_zero`,
-/// `a_cut_day_reports_the_share_it_dropped`.
+/// `a_cut_day_reports_the_share_it_dropped`,
+/// `rows_with_unknown_savings_are_counted_and_named`.
 pub fn render_text(report: &StatusReport) -> String {
     use std::fmt::Write;
     let by = match report.by {
@@ -425,6 +457,23 @@ pub fn render_text(report: &StatusReport) -> String {
                 out,
                 "  PARTIAL: {share} of the day's opportunity rows are missing; \
                  seen and would-save count stored rows only"
+            );
+        }
+        // #11034: the tokens below include these rows; no money is claimed.
+        if day.cost_unknown_rows > 0 {
+            let _ = writeln!(
+                out,
+                "  {}; tokens are counted",
+                cost_unknown_phrase(day.cost_unknown_rows, "compress row")
+            );
+        }
+        // #11038: without this line the 0 they add would read as measured.
+        if day.unknown_saved_rows > 0 {
+            let n = day.unknown_saved_rows;
+            let plural = if n == 1 { "" } else { "s" };
+            let _ = writeln!(
+                out,
+                "  saved tokens unknown for {n} compress row{plural}; counted as 0 below"
             );
         }
         if day.groups.is_empty() {

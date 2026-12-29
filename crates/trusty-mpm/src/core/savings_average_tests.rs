@@ -31,6 +31,7 @@ fn pct_row(session: &str, tokens_saved: i64, tokens_before: u64) -> String {
         cost_saved_usd: 0.01,
         basis: "fixture".to_string(),
         model_source: crate::core::session_model::MODEL_SOURCE_LAUNCH_CONFIG.to_string(),
+        ..SavingsRow::default()
     })
     .expect("serialize")
 }

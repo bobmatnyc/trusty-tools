@@ -38,10 +38,12 @@ public enum FileState: Equatable, Sendable {
     public private(set) var hasClearedNames = false
 
     @ObservationIgnored private let sound: SoundCopy
-    @ObservationIgnored private let words: any WordSource
-    @ObservationIgnored private let speakers: any SpeakerSource
+    @ObservationIgnored let words: any WordSource
+    @ObservationIgnored let speakers: any SpeakerSource
     @ObservationIgnored private let copyText: CopyText
     @ObservationIgnored private var run = 0
+    /// Set when `file` is a track of a recorded meeting.
+    @ObservationIgnored private var meeting: MeetingTracks?
     @ObservationIgnored private var work: Task<Void, Never>?
     @ObservationIgnored private var downloadWork: Task<Void, Never>?
     @ObservationIgnored private var temporary: URL?
@@ -73,8 +75,20 @@ public enum FileState: Equatable, Sendable {
             hasClearedNames = true
         }
         stop()
+        meeting = nil
         file = url
         begin(url)
+    }
+
+    /// The tracks of a recorded meeting. They are read where they lie, and nothing is written.
+    public func openMeeting(_ tracks: MeetingTracks) {
+        guard let first = tracks.others ?? tracks.you else { return }
+        // As in `open`: no name goes over to another run.
+        if first != file { hasClearedNames = false } else if case .done(let old) = state, old.hasNames { hasClearedNames = true }
+        stop()
+        meeting = tracks
+        file = first
+        begin(first)
     }
 
     /// Returns at once: an engine that still computes has no say any more.
@@ -89,7 +103,10 @@ public enum FileState: Equatable, Sendable {
 
     public func again() {
         switch state {
-        case .cancelled, .failed: if let file { open(file) }
+        case .cancelled, .failed:
+            guard let file else { return }
+            stop()
+            begin(file)
         case .empty, .working, .needsAppleFiles, .downloading, .done: break
         }
     }
@@ -97,6 +114,7 @@ public enum FileState: Equatable, Sendable {
     /// The window closes, and the transcript is gone.
     public func close() {
         stop()
+        meeting = nil
         file = nil
         hasClearedNames = false
         state = .empty
@@ -198,7 +216,8 @@ public enum FileState: Equatable, Sendable {
             await earlier?.value
             guard id == run else { return }
             do {
-                let transcript = try await transcribe(url, id)
+                let transcript: FileTranscript
+                if let meeting { transcript = try await transcribe(meeting, id) } else { transcript = try await transcribe(url, id) }
                 if id == run { state = .done(transcript) }
             } catch {
                 guard id == run else { return }
@@ -250,7 +269,7 @@ public enum FileState: Equatable, Sendable {
         return transcript
     }
 
-    private func check(_ id: Int) throws {
+    func check(_ id: Int) throws {
         if id != run { throw CancellationError() }
     }
 
@@ -261,7 +280,8 @@ public enum FileState: Equatable, Sendable {
     }
 
     /// Ends when the words are complete, however often a dictation came between.
-    private func wordsAfterDictation(in copy: URL, _ id: Int) async throws -> [TimedWord] {
+    /// `from` and `share`: the part of the word step that this sound is.
+    func wordsAfterDictation(in copy: URL, _ id: Int, from: Double = 0, share: Double = 1) async throws -> [TimedWord] {
         while true {
             while dictationUsesApple {
                 show(.waiting, id)
@@ -269,7 +289,7 @@ public enum FileState: Equatable, Sendable {
                 try check(id)
             }
             show(.words(0), id)
-            let report = report(id) { .words($0) }
+            let report = report(id) { .words(from + $0 * share) }
             let task = Task(priority: .utility) { [words] in try await words.words(in: copy, progress: report) }
             wordWork = task
             let result = await task.result
@@ -281,12 +301,12 @@ public enum FileState: Equatable, Sendable {
         }
     }
 
-    private func report(_ id: Int, _ step: @escaping @Sendable (Double) -> FileStep) -> @Sendable (Double) -> Void {
+    func report(_ id: Int, _ step: @escaping @Sendable (Double) -> FileStep) -> @Sendable (Double) -> Void {
         { [weak self] part in Task { @MainActor in self?.show(step(part), id) } }
     }
 
     /// Reports can arrive late and in another order, so within a step the part only grows.
-    private func show(_ step: FileStep, _ id: Int) {
+    func show(_ step: FileStep, _ id: Int) {
         guard id == run, case .working(let old) = state else { return }
         switch (old, step) {
         case (.reading(let before), .reading(let now)) where now > before: break

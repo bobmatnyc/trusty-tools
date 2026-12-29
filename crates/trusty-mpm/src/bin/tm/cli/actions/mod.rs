@@ -65,6 +65,8 @@ mod pr;
 mod presence;
 mod project;
 mod projects;
+// #10973: moved from `cli/mod.rs` (SLOC cap).
+mod reinstall;
 mod repair;
 // `tm rules check`: the signed-approval gate.
 mod rules;
@@ -125,6 +127,7 @@ pub(crate) use project::ProjectAction;
 pub(crate) use projects::{
     ClearableConfigField, ConfigAction, ProjectsAction, SettableConfigField,
 };
+pub(crate) use reinstall::ReinstallArgs;
 pub(crate) use repair::RepairAction;
 pub(crate) use rules::{RulesAction, RulesCheckArgs, RulesTextArgs};
 pub(crate) use savings::{SavingsAction, SavingsGroupArg, SavingsRecordKind};

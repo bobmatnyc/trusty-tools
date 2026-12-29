@@ -23,8 +23,8 @@ package struct ScopeDrawing: View {
 
     package var body: some View {
         Canvas { context, size in
-            guard isRecording else { return drawIdle(in: context, Geometry(size)) }
-            draw(in: context, Geometry(size))
+            guard isRecording else { return drawIdle(in: context, Geometry(size, form)) }
+            draw(in: context, Geometry(size, form))
         }
     }
 
@@ -97,13 +97,18 @@ private struct Geometry {
     static let margin: CGFloat = 4
 
     let size: CGSize
+    /// Left and right of the line.
+    private let side: CGFloat
 
-    init(_ size: CGSize) { self.size = size }
+    init(_ size: CGSize, _ form: StandingWave.Form) {
+        self.size = size
+        side = CGFloat(StandingWave.sideMargin(form))
+    }
 
     func points(_ heights: [Double], _ swing: Double) -> [CGPoint] {
-        let width = max(size.width - 2 * Self.margin, 0), room = max(size.height / 2 - Self.margin, 0)
+        let width = max(size.width - 2 * side, 0), room = max(size.height / 2 - Self.margin, 0)
         return heights.indices.map { (index: Int) -> CGPoint in
-            CGPoint(x: Self.margin + width * CGFloat(index) / CGFloat(Self.places - 1),
+            CGPoint(x: side + width * CGFloat(index) / CGFloat(Self.places - 1),
                     y: size.height / 2 - CGFloat(heights[index] * swing) * room)
         }
     }

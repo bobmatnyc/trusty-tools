@@ -6,7 +6,7 @@ import VoiceMacCore
 /// Why: the face floats over the app that the user types in and must never take its keyboard.
 /// What: a borderless panel that is never the key window and never activates this app. Outside the circle it is
 /// transparent, and macOS gives clicks there to the window behind it. It keeps its place over a restart.
-/// Test: physical, checks M1 to M3 of the checks page; `FacePlaceTests`.
+/// Test: by hand on a Mac; `FacePlaceTests`.
 @MainActor final class MiniWindow: NSObject, NSWindowDelegate {
     private final class Panel: NSPanel {
         override var canBecomeKey: Bool { false }

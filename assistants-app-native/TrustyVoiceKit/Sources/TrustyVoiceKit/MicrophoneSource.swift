@@ -39,7 +39,7 @@ final class MicrophoneSource: CaptureSource, @unchecked Sendable {
     }
 
     func start(_ receive: @escaping @Sendable (SourceEvent) -> Void) throws {
-        try policy.activate(AVAudioSession.sharedInstance())
+        try policy.activateShared()
         let engine = AVAudioEngine()
         self.engine = engine
         self.receive = receive
@@ -58,7 +58,7 @@ final class MicrophoneSource: CaptureSource, @unchecked Sendable {
         guard let engine, let receive else { throw Failure.notStarted }
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
-        try policy.activate(AVAudioSession.sharedInstance())
+        try policy.activateShared()
         try run(engine, receive)
     }
 
@@ -77,7 +77,7 @@ final class MicrophoneSource: CaptureSource, @unchecked Sendable {
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
         self.engine = nil
-        try policy.release(AVAudioSession.sharedInstance())
+        try policy.releaseShared()
     }
 
     private func run(_ engine: AVAudioEngine, _ receive: @escaping @Sendable (SourceEvent) -> Void) throws {

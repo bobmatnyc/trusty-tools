@@ -4,7 +4,7 @@ import VoiceMacCore
 /// Why: a circle has no room for sentences and lists.
 /// What: what the round face cannot say: notices, kept text, the shortcut editor, the engine and past texts. The
 /// background is plain, because this is text; the buttons are glass.
-/// Test: physical, the checks page; its state is tested in `DictationControllerTests` and `ViewModeTests`.
+/// Test: by hand on a Mac; its state is tested in `DictationControllerTests` and `ViewModeTests`.
 struct PaneView: View {
     let app: DictationController
     let openRecording: @MainActor () -> Void
@@ -51,10 +51,12 @@ struct PaneView: View {
 
 /// Why: Mini and Full say the same about a dictation.
 /// What: one plain line for the state with the buttons that help, or the shortcut editor. Nothing while all is well.
-/// Test: physical, the checks page.
+/// Test: by hand on a Mac.
 struct SessionNotes: View {
     let app: DictationController
     let openSettings: @MainActor (SystemPermissions.Page) -> Void
+    /// Of a kept text, which scrolls. Full makes it lower when it needs the room.
+    var textHeight: CGFloat = 64
 
     var body: some View {
         content
@@ -84,7 +86,7 @@ struct SessionNotes: View {
             line(reason.line)
             if reason == .noField, let missing = app.missingField { line(missing.line).foregroundStyle(.secondary) }
             ScrollView { Text(text).textSelection(.disabled).frame(maxWidth: .infinity, alignment: .leading) }
-                .frame(height: 64)
+                .frame(height: textHeight)
             HStack {
                 Button("Copy") { app.copyHeldText() }
                 Button("Discard") { app.dismiss() }

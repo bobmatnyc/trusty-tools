@@ -5,7 +5,7 @@ enum SourceEvent: @unchecked Sendable {
     case buffer(AVAudioPCMBuffer)
     case interruptionBegan
     case interruptionEnded(shouldResume: Bool)
-    case routeChanged(AVAudioSession.RouteChangeReason)
+    case routeChanged(AudioRouteChange)
     /// The input stopped because its hardware format changed; `restart()` recovers it.
     case configurationChanged
     case mediaServicesReset

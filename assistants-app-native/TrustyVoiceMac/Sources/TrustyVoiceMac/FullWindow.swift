@@ -8,23 +8,27 @@ import VoiceMacCore
 /// What: it opens without the keyboard while a dictation runs, so the target field keeps it. When it closes, macOS gives
 /// the keyboard back to the app before. A click into it makes it active; `TextInsertion` then keeps the text. It follows no
 /// change of the app in front; it only tells when it is in the Dock, hidden or on another Space, and when it is back.
-/// Test: physical, checks M3 and M4 of the checks page; the rules in `ViewModeTests`.
+/// Test: by hand on a Mac; the rules in `ViewModeTests`.
 @MainActor final class FullWindow: NSObject, NSWindowDelegate {
     private let app: DictationController
     private let file: FileTranscriptModel
     private let presence: Presence
+    /// Shows a running meeting while this window is not seen.
+    let meetingPanel: MeetingPanel
     private let window: NSWindow
     private var lastRequest = 0
     /// As this class left it. The window itself also counts as not visible while the user hides the app.
     private var isOpen = false
 
-    init(app: DictationController, file: FileTranscriptModel, presence: Presence,
+    init(app: DictationController, file: FileTranscriptModel, beta: BetaTesters, presence: Presence,
          openRecording: @escaping @MainActor () -> Void,
          openSettings: @escaping @MainActor (SystemPermissions.Page) -> Void) {
         self.app = app
         self.file = file
         self.presence = presence
-        let content = NSHostingController(rootView: FullView(app: app, file: file, openRecording: openRecording, openSettings: openSettings))
+        meetingPanel = MeetingPanel(app: app, meeting: beta.meeting)
+        let content = NSHostingController(rootView: FullView(app: app, file: file, beta: beta, openRecording: openRecording,
+                                                                openSettings: openSettings))
         content.sizingOptions = [.minSize]
         content.sceneBridgingOptions = [.toolbars]
         window = NSWindow(contentViewController: content)
@@ -113,7 +117,7 @@ import VoiceMacCore
     /// Read from macOS each time, because a message can come late.
     @objc private func tellPlace() {
         app.fullIs(inDock: window.isMiniaturized, hidden: NSApplication.shared.isHidden, onThisSpace: window.isOnActiveSpace,
-                   hasKeyboard: window.isKeyWindow)
+                   hasKeyboard: window.isKeyWindow, covered: !window.occlusionState.contains(.visible))
     }
 
     func windowDidMiniaturize(_ notification: Notification) { tellPlace() }
