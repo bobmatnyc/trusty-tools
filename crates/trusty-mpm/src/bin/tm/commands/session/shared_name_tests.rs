@@ -57,7 +57,6 @@ async fn daemon_listing(
             })
         })
         .collect();
-    let managed_list = serde_json::json!({ "sessions": rows }).to_string();
     let project_rows: Vec<_> = project
         .iter()
         .map(|(id, name)| {
@@ -66,8 +65,17 @@ async fn daemon_listing(
             })
         })
         .collect();
+    daemon_rows(&rows, &project_rows).await
+}
+
+/// Serve these managed and project rows as the daemon's two lists.
+async fn daemon_rows(
+    managed: &[serde_json::Value],
+    project: &[serde_json::Value],
+) -> (trusty_mpm::client::DaemonClient, Hits) {
     let no_project = project.is_empty();
-    let project_list = serde_json::json!({ "sessions": project_rows }).to_string();
+    let managed_list = serde_json::json!({ "sessions": managed }).to_string();
+    let project_list = serde_json::json!({ "sessions": project }).to_string();
     // One body that satisfies the send, activity, output, pause and rename replies.
     let reply = serde_json::json!({
         "id": LIVE, "name": NAME, "sent": true, "tmux_name": NAME, "output": "ran",
@@ -482,6 +490,106 @@ async fn stop_names_a_stopped_record_and_the_live_project_session_14104() {
             assert!(err.contains(id), "{err}");
         }
         assert!(err.contains(&format!("use its id {PROJECT}")), "{err}");
+        assert!(acted(&hits).is_empty(), "{:?}", acted(&hits));
+    }
+}
+
+/// A managed row of [`NAME`] with the displayed and the stored `state`, on the
+/// tmux server `socket` (`Null` is the default server).
+fn managed_on(id: &str, state: (&str, &str), socket: serde_json::Value) -> serde_json::Value {
+    serde_json::json!({
+        "id": id, "name": NAME, "state": state.0, "persisted_state": state.1,
+        "tmux_socket": socket
+    })
+}
+
+/// The live-looking project row of [`NAME`]; the daemon leaves the socket out
+/// for the default server.
+fn project_on(socket: Option<&str>) -> serde_json::Value {
+    let mut row = serde_json::json!({
+        "id": PROJECT, "workdir": "", "status": "Active", "tmux_name": NAME
+    });
+    if let Some(socket) = socket {
+        row["tmux_socket"] = socket.into();
+    }
+    row
+}
+
+/// The daemon registers the pane of a managed session as a project row too.
+/// After claude exits, the managed record is stopped, and that row still reads
+/// Active. On one tmux server the two are one session: `stop` asks the managed
+/// record to end its pane, and nothing else, as before #14104.
+#[tokio::test]
+async fn stop_of_a_stopped_record_goes_past_its_twin_on_one_server_14104() {
+    for state in [
+        ("stopped", "stopped"),
+        ("stopped", "active"),
+        ("errored", "errored"),
+    ] {
+        for socket in [None, Some("/tmp/tmux-1/tm-ws-a")] {
+            let managed = managed_on(STOPPED, state, socket.into());
+            let (daemon, hits) = daemon_rows(&[managed], &[project_on(socket)]).await;
+            let result = session(&daemon, stop(NAME)).await;
+            assert_eq!(
+                acted(&hits),
+                vec![format!(
+                    "POST /api/v1/sessions/managed/{STOPPED}/runtime-stop"
+                )],
+                "{state:?} {socket:?}: {result:?}"
+            );
+            result.expect("the managed stop");
+        }
+    }
+}
+
+/// On different tmux servers the two are different sessions, and an older
+/// daemon does not name the managed one's server: a refusal with both ids.
+#[tokio::test]
+async fn stop_refuses_a_live_project_session_on_another_or_unknown_server_14104() {
+    let (a, b) = ("/tmp/tmux-1/tm-ws-a", "/tmp/tmux-1/tm-ws-b");
+    let stopped = ("stopped", "stopped");
+    let mut unknown = managed_on(STOPPED, stopped, ().into());
+    unknown.as_object_mut().expect("row").remove("tmux_socket");
+    for (managed, project, why) in [
+        (managed_on(STOPPED, stopped, a.into()), None, "different"),
+        (
+            managed_on(STOPPED, stopped, ().into()),
+            Some(a),
+            "different",
+        ),
+        (managed_on(STOPPED, stopped, a.into()), Some(b), "different"),
+        (unknown, None, "does not say"),
+    ] {
+        let (daemon, hits) = daemon_rows(&[managed], &[project_on(project)]).await;
+        let err = error_of(&daemon, stop(NAME)).await;
+        assert!(err.contains(STOPPED) && err.contains(PROJECT), "{err}");
+        assert!(err.contains(why), "{err}");
+        assert!(acted(&hits).is_empty(), "{:?}", acted(&hits));
+    }
+}
+
+/// A project delete decommissions every managed record of the name that is not
+/// stored as stopped, so the project id is advised only when all are.
+#[tokio::test]
+async fn stop_advises_an_id_only_when_no_record_can_be_lost_14104() {
+    let row = |id, state| managed_on(id, state, "/tmp/tmux-1/tm-ws-a".into());
+    let stopped = row(STOPPED, ("stopped", "stopped"));
+    let mut unsaid = row(STOPPED, ("stopped", "stopped"));
+    unsaid
+        .as_object_mut()
+        .expect("row")
+        .remove("persisted_state");
+    for (managed, advised) in [
+        (vec![stopped.clone()], true),
+        (vec![row(STOPPED, ("errored", "errored"))], false),
+        (vec![row(STOPPED, ("stopped", "active"))], false),
+        (vec![unsaid], false),
+        (vec![stopped, row(LIVE_2, ("errored", "errored"))], false),
+    ] {
+        let (daemon, hits) = daemon_rows(&managed, &[project_on(None)]).await;
+        let err = error_of(&daemon, stop(NAME)).await;
+        assert!(err.contains(STOPPED) && err.contains(PROJECT), "{err}");
+        assert_eq!(err.contains("use its id"), advised, "{managed:?}: {err}");
         assert!(acted(&hits).is_empty(), "{:?}", acted(&hits));
     }
 }
