@@ -14,7 +14,7 @@ use super::prompt::{
     clean_question, clean_rows, is_counted_agent, may_ask, open_menu, open_yes_no,
     without_agent_list,
 };
-use super::screen::{Frame, Program, filled, is_rule, lines_of, opens_block};
+use super::screen::{Frame, Program, filled, is_banner, is_rule, lines_of, opens_block};
 
 /// What the rules read on one screen.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -257,15 +257,13 @@ fn ends_in_reply(above: &[String]) -> bool {
 
 // ── tcode ────────────────────────────────────────────────────────────────────
 
-/// How `tcode` ends a failed run (`tui_client/session_events.rs`).
-const TCODE_FAILED: &str = "⏺ error: the run ended with status";
-
 /// The state of a `tcode` TUI screen.
 ///
 /// Screen element, from `trusty-code-tui`: an open permission panel
 /// ([`tcode_permission`]); `[thinking...]` or `[cancelling...]` at the right of
-/// the input row, or its `Ctrl-C to cancel` hint; else nothing runs, and the
-/// last block above the box is the end of a failed run or a reply.
+/// the input row, its `Ctrl-C to cancel` hint, or the live turn row, which
+/// stays when a long draft hides the first two; else nothing runs, and
+/// [`tcode_at_rest`] reads the end of the transcript.
 fn tcode_verdict(frame: &Frame<'_>) -> ScreenVerdict {
     if let Some(header) = tcode_permission(frame.above) {
         return ScreenVerdict::blocked(clean_question(header));
@@ -275,18 +273,72 @@ fn tcode_verdict(frame: &Frame<'_>) -> ScreenVerdict {
             || r.ends_with("[cancelling...]")
             || r.contains("> Ctrl-C to cancel")
     });
-    if busy {
+    if busy || has_live_row(frame.above) {
         ActivityState::Working.into()
-    } else if filled(frame.above)
-        .rfind(|r| opens_block(r))
-        .is_some_and(|r| r.starts_with(TCODE_FAILED))
-    {
-        ActivityState::Errored.into()
-    } else if ends_in_reply(frame.above) {
-        ActivityState::Done.into()
     } else {
-        ActivityState::Idle.into()
+        tcode_at_rest(frame.above).into()
     }
+}
+
+/// Whether `tcode` shows a running turn right above the box: `» <step> · 00:07`,
+/// then the `Queue a message` row and the indented queue
+/// (`widgets/turn_rows.rs`).
+fn has_live_row(above: &[String]) -> bool {
+    let mut rows = filled(above).rev().skip_while(|r| r.starts_with("  "));
+    rows.next()
+        .is_some_and(|r| r.starts_with("Queue a message"))
+        && rows.next().is_some_and(|r| r.starts_with("» "))
+}
+
+/// The state of a `tcode` session in which no turn runs.
+///
+/// Why: a failure must never read as done or idle, and its text can be anything
+/// (#14600).
+/// What: from the last row up to the last reply or prompt. `tcode` writes
+/// `⏺ tcode · ` before a reply and only `⏺ ` before the text that ends a failed
+/// turn (`widgets/scrollback.rs`), so a block without the label is an error,
+/// unless it is a tool group. An unknown `[tcode]` notice, or a transcript with
+/// its last block out of view, is `Unknown`.
+/// Test: `a_failed_tcode_turn_is_errored_whatever_its_text`,
+/// `an_unknown_tcode_notice_is_unknown`, `known_tcode_rows_after_a_turn_are_done`.
+fn tcode_at_rest(above: &[String]) -> ActivityState {
+    let (mut unknown, mut done, mut complete) = (false, false, false);
+    for row in filled(above).rev() {
+        if let Some(notice) = row.strip_prefix("[tcode] ") {
+            let connected = notice.starts_with("connected to ");
+            complete |= connected;
+            unknown |= !(connected || notice.starts_with("permission: ") || notice == "cancelled");
+        } else if is_tool_group(row) {
+            done = true;
+        } else if row.starts_with('⏺') {
+            if !row.starts_with("⏺ tcode ·") {
+                return ActivityState::Errored;
+            }
+            (done, complete) = (true, true);
+            break;
+        } else if row.starts_with('❯') || is_banner(row) {
+            complete = true;
+            break;
+        }
+    }
+    if unknown || !complete {
+        ActivityState::Unknown
+    } else if done {
+        ActivityState::Done
+    } else {
+        ActivityState::Idle
+    }
+}
+
+/// Whether `row` is a `tcode` tool group: `⏺ Ran 4 commands (1 failed)`, or
+/// `Running` (`turn_view/model.rs`). Other words after the count are a reply.
+fn is_tool_group(row: &str) -> bool {
+    let mut words = row.split_whitespace();
+    words.next() == Some("⏺")
+        && matches!(words.next(), Some("Ran" | "Running"))
+        && words.next().is_some_and(|n| n.parse::<usize>().is_ok())
+        && matches!(words.next(), Some("command" | "commands"))
+        && words.next().is_none_or(|w| w.starts_with('('))
 }
 
 /// The text of an open `tcode` permission panel: `<agent> wants to run <tool>`.

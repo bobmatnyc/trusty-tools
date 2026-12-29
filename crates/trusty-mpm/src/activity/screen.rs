@@ -87,7 +87,7 @@ fn input_row(line: &str) -> Option<Program> {
 
 /// Whether `line` is the first row a program draws when it starts: the logo with
 /// `Claude Code v…`, or the frame with `tcode v…`. Quoted text is indented.
-fn is_banner(line: &str) -> bool {
+pub(super) fn is_banner(line: &str) -> bool {
     (line.starts_with(" ▐▛") && line.contains("Claude Code v")) || line.starts_with("╭─── tcode v")
 }
 

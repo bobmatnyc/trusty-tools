@@ -259,6 +259,7 @@ const ALLOWED: &[&str] = &[
     "super::screen::Frame",
     "super::screen::Program",
     "super::screen::filled",
+    "super::screen::is_banner",
     "super::screen::is_rule",
     "super::screen::lines_of",
     "super::screen::opens_block",
