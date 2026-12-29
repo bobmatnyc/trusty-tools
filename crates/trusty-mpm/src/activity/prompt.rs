@@ -233,17 +233,19 @@ pub(super) fn open_dialog(rows: &[String]) -> Option<Menu<'_>> {
 /// cancel`, `enter to confirm`. Hints are parted by ` · ` and can wrap. `esc to
 /// interrupt` and `esc to stop` belong to a running turn.
 fn names_key(rows: &[String], keys: &[&str]) -> bool {
-    (1..=HINT_ROWS.min(rows.len())).any(|n| {
+    let last = rows.iter().rev().take_while(|r| !r.trim().is_empty());
+    let last = last.count().min(HINT_ROWS);
+    (1..=last).any(|n| {
         let hints: Vec<&str> = rows[rows.len() - n..].iter().map(|r| r.trim()).collect();
         hints.join(" ").to_lowercase().split(" · ").any(|hint| {
             let words: Vec<&str> = hint.split_whitespace().collect();
             match words[..] {
-                // `esc to go back` is the longest; more words are a sentence.
-                [key, "to", does, ..] => {
-                    keys.contains(&key)
-                        && (key != "esc" || words.len() <= 4)
-                        && !matches!(does, "interrupt" | "stop")
+                // More words are output under the hints, or a sentence.
+                ["esc", "to", "go", "back"] => keys.contains(&"esc"),
+                ["esc", "to", does] => {
+                    keys.contains(&"esc") && !matches!(does, "interrupt" | "stop")
                 }
+                [key, "to", _, ..] => key != "esc" && keys.contains(&key),
                 _ => false,
             }
         })
