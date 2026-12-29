@@ -104,11 +104,10 @@ pub(crate) async fn live_records(
 /// same name; `stop` then reported success while that session kept running.
 /// What: an exact id or a live managed holder of the exact name decides alone.
 /// Otherwise the project list is read too, as `info` does: a project session
-/// of exactly that name beats a managed prefix match. A live one beside a
-/// managed record that is not live is an error naming both. It is not deleted
-/// by name, because the two rows can describe one tmux session and the delete
-/// decommissions a managed record that is not stored as stopped.
-/// Test: `stop_names_a_stopped_record_and_the_live_project_session_14104`,
+/// of exactly that name beats a managed prefix match, and a live one beside a
+/// managed record that is not live goes through [`refuse_other_server`].
+/// Test: `stop_of_a_stopped_record_goes_past_its_twin_on_one_server_14104`,
+/// `stop_names_a_stopped_record_and_the_live_project_session_14104`,
 /// `an_exact_project_name_beats_a_managed_prefix_match_14104`,
 /// `stop_by_shared_name_reaches_the_one_stopped_record_14104`.
 pub(crate) async fn stop_target(
@@ -130,19 +129,64 @@ pub(crate) async fn stop_target(
         }
         project.retain(|r| r.liveness == Liveness::Live);
         if !project.is_empty() {
-            let dead: Vec<&str> = holders.iter().map(|m| m.id.as_str()).collect();
-            let live: Vec<&str> = project.iter().map(|r| r.id.as_str()).collect();
-            anyhow::bail!(
-                "session name '{id_or_name}' is ambiguous: managed session {} is not live, project session {} is; nothing was done; to stop the live one, use its id {}",
-                dead.join(", "),
-                live.join(", "),
-                live.join(" or ")
-            );
+            let managed = managed_rows(daemon, id_or_name).await?;
+            refuse_other_server(&managed, &project, id_or_name)?;
         }
     }
     resolve_unique(&managed, id_or_name)
         .map(|found| found.map(|m| m.id.clone()))
         .map_err(anyhow::Error::msg)
+}
+
+/// `Err` unless the live `project` rows of a name are on the tmux server of the
+/// managed records of that name that are not live (#14104).
+///
+/// Why: at its start the daemon registers a managed session's pane as a project
+/// row too. After claude exits, that row still reads Active, but on one server
+/// the two are one tmux session, and the managed stop ends it.
+/// What: compares `tmux_socket`; a project row without it is on the default
+/// server. A managed row without it comes from an older daemon: its server is
+/// unknown, and a guess could leave the live session running, so that is an
+/// error too. The text advises the project id only when every managed record is
+/// stored as stopped, because the project delete decommissions the others.
+/// Test: `stop_of_a_stopped_record_goes_past_its_twin_on_one_server_14104`,
+/// `stop_refuses_a_live_project_session_on_another_or_unknown_server_14104`,
+/// `stop_advises_an_id_only_when_no_record_can_be_lost_14104`.
+fn refuse_other_server(managed: &[Row], project: &[Row], name: &str) -> anyhow::Result<()> {
+    fn socket(row: &Row) -> Option<&str> {
+        row.raw.get("tmux_socket").and_then(|v| v.as_str())
+    }
+    let holders: Vec<&Row> = managed
+        .iter()
+        .filter(|r| r.name == name && r.liveness != Liveness::Terminal)
+        .collect();
+    let known = holders.iter().all(|r| r.raw.get("tmux_socket").is_some());
+    let one_server = holders
+        .iter()
+        .all(|h| project.iter().all(|p| socket(h) == socket(p)));
+    if known && one_server {
+        return Ok(());
+    }
+    let why = if known {
+        "they are on different tmux servers"
+    } else {
+        "the daemon does not say on which tmux server the managed session is"
+    };
+    let dead: Vec<&str> = holders.iter().map(|r| r.id.as_str()).collect();
+    let live: Vec<&str> = project.iter().map(|r| r.id.as_str()).collect();
+    let all_stored_stopped = holders
+        .iter()
+        .all(|r| r.raw.get("persisted_state").and_then(|v| v.as_str()) == Some("stopped"));
+    let advice = if all_stored_stopped {
+        format!("; to stop the live one, use its id {}", live.join(" or "))
+    } else {
+        String::new()
+    };
+    anyhow::bail!(
+        "session name '{name}' is ambiguous: managed session {} is not live, project session {} is; {why}; nothing was done{advice}",
+        dead.join(", "),
+        live.join(", ")
+    )
 }
 
 /// Classify `id_or_name` against `managed` by the shared precedence.
