@@ -37,7 +37,7 @@ check() {
 REPO="$WORK/repo"
 mkdir -p "$REPO/scripts/lib" "$REPO/crates/trusty-publish-guard" "$WORK/bin"
 cp "$SRC/check-version-parity.sh" "$REPO/scripts/"
-cp "$SRC/lib/run_or_cargo.sh" "$SRC/lib/install_paths.py" "$REPO/scripts/lib/"
+cp "$SRC/lib/run_or_cargo.sh" "$SRC/lib/install_paths.py" "$SRC/lib/require_full.sh" "$REPO/scripts/lib/"
 printf '[package]\nname = "trusty-publish-guard"\nversion = "0.1.1"\n\n[dependencies]\nserde = { version = "1" }\n' \
   > "$REPO/crates/trusty-publish-guard/Cargo.toml"
 

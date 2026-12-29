@@ -107,6 +107,52 @@ worktree has its own index, staging area, and workspace. Commits and branches
 in one worktree are fully orthogonal to commits in the main checkout or other
 worktrees — they share only the object database and refs.
 
+## Sparse Worktrees
+
+A sparse worktree leaves files out to save disk: 47 MiB instead of 265 MiB with
+the list below. Use one only for text edits under `docs/`, `website/` or
+`content/`, with CI as the check. Never use one for Rust, `scripts/`, release
+work or a repo-wide search.
+
+```bash
+git fetch origin
+git worktree add --no-checkout -b <branch> <path> origin/main
+git -C <path> sparse-checkout set --cone .claude .github scripts docs website content
+git -C <path> checkout
+```
+
+Gates refuse there: they exit non-zero before any work, because a gate that reads
+only the files present can pass wrongly (#14249). These refuse:
+
+- every `scripts/check*` gate, except the seven below;
+- the test selection and the test gate plan;
+- the release scripts `bump-version.sh`, `package_content.sh`,
+  `preflight-publish.sh`, `publish-dry-run-order.sh` and `release-gate.sh`;
+- `ci-crate-relevance.sh`, `member-gate-lints.sh` and
+  `test_trusty_common_lanes.sh`.
+
+These do not refuse:
+
+- `check_bundle_pr_current.sh` and `check_changelog_fragment.sh`, which judge
+  commits or the index;
+- `check_fastembed_cache.sh`, `check_issue_labels.py`,
+  `check_ort_runtime_load.sh` and `check_owner_scenarios.py`, which read only the
+  paths given to them;
+- `check_test_count.sh`, which runs the command given to it;
+- the `check_adr.sh` copy in the `tm-adr` skill, which runs in projects without
+  the rule. `scripts/check_adr.sh` refuses;
+- the self-tests, and every other script that does not call one that refuses, for
+  example `assemble-changelog.sh`;
+- a direct `cargo` command;
+- `rg` and `grep`, which miss absent files without a message.
+  `git grep <pattern> origin/main` searches everything.
+
+Make the worktree full with `git -C <path> sparse-checkout disable`. The rule is
+[`scripts/lib/require_full.sh`](../../scripts/lib/require_full.sh); every new
+`scripts/check*` gate runs it. `scripts/check_require_full_selftest.sh` holds the
+list of exceptions and fails for a new gate without the rule. A new gate with
+another name must be added to its `ALSO` list by hand.
+
 ## Worktree Cleanup
 
 `git worktree remove --force <path>` deletes the worktree directory but never

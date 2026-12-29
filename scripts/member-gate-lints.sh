@@ -60,6 +60,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+bash "$SCRIPT_DIR/lib/require_full.sh" "$ROOT" || exit 2 # #14249
 
 # #12452, #12542: the CI-only checks a member gate runs. One row per check,
 # `|`-separated: <min-rung>|<interpreter>|<script under scripts/>|<scope>|<CI step>

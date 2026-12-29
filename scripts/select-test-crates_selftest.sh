@@ -48,6 +48,8 @@ assert_eq() {
 
 WORK="$(mktemp -d)" || exit 1
 trap 'rm -rf "${WORK}"' EXIT
+# Edited copies of the selector run from ${WORK}, and each needs the rule (#14249).
+mkdir "${WORK}/lib" && cp "${REPO_ROOT}/scripts/lib/require_full.sh" "${WORK}/lib/" || exit 1
 
 FIXTURE="${WORK}/fixture"
 STUB_DIR="${WORK}/stub"
