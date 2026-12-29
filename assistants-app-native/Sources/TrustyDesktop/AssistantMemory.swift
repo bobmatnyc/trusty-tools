@@ -67,7 +67,7 @@ enum MemoryPage: Equatable {
         self = list.drawers.isEmpty && !list.truncated ? .empty : .listed(list.drawers, truncated: list.truncated)
     }
 
-    @MainActor static func load(_ read: () async throws -> MemoryList) async -> MemoryPage? {
+    @MainActor static func load(_ read: @MainActor () async throws -> MemoryList) async -> MemoryPage? {
         do {
             let list = try await read()
             return Task.isCancelled ? nil : MemoryPage(list)
@@ -114,7 +114,9 @@ struct MemoryBrowser: View {
     @State private var open: MemoryRow?
 
     var body: some View {
-        Group {
+        // #14672: one container, so the read runs once per assistant; on a Group the task
+        // attached to each branch and restarted the read at every state change.
+        VStack(spacing: 0) {
             if let open {
                 MemoryDrawerView(api: api, name: name, row: open) { self.open = nil }
             } else {
@@ -139,7 +141,7 @@ struct MemoryBrowser: View {
                     }.assetList()
                 }
             }
-        }.task(id: attempt) {
+        }.task(id: [name, String(attempt)]) {
             page = .loading
             if let next = await MemoryPage.load({ try await api.memory(name) }) { page = next }
         }

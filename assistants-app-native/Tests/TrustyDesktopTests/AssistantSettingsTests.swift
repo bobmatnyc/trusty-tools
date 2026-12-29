@@ -1,3 +1,5 @@
+import AppKit
+import SwiftUI
 import XCTest
 @testable import TrustyDesktop
 
@@ -53,6 +55,14 @@ private final class OfflineTransport: URLProtocol, @unchecked Sendable {
     override func startLoading() { client?.urlProtocol(self, didFailWithError: URLError(.cannotConnectToHost)) }
 }
 
+/// Never answers, as a service that has not replied yet.
+private final class UnansweredTransport: URLProtocol, @unchecked Sendable {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {}
+    override func stopLoading() {}
+}
+
 /// #14672: Settings > Assistants lists every assistant and each section says what it read.
 @MainActor final class AssistantSettingsTests: XCTestCase {
     private static func session(_ transport: URLProtocol.Type) -> NativeSession {
@@ -80,6 +90,20 @@ private final class OfflineTransport: URLProtocol, @unchecked Sendable {
                                                         error: store.directoryError) else {
             return XCTFail("A failed directory read showed as empty")
         }
+    }
+
+    /// A load cancelled before any answer (the refresh restarts it) is still loading, not empty.
+    func testACancelledDirectoryLoadIsStillLoading() async {
+        let session = Self.session(UnansweredTransport.self)
+        defer { session.close() }
+        let store = ChatStore(api: .init(session: session))
+        let load = Task { await store.loadDirectory() }
+        load.cancel()
+        await load.value
+        XCTAssertFalse(store.loaded, "a cancelled load counted as an answer")
+        XCTAssertNil(store.directoryError)
+        XCTAssertEqual(AssistantDirectoryState.of(assistants: store.assistants, loaded: store.loaded,
+                                                  error: store.directoryError), .loading)
     }
 
     func testSectionsSayWhyTheyAreUnavailable() {
@@ -140,6 +164,28 @@ private final class OfflineTransport: URLProtocol, @unchecked Sendable {
             XCTAssertTrue(issue?.contains(words) == true, kind)
         }
         XCTAssertTrue(ChatAPI.settingsIssue(["izzie", "memory"], status: 404, data: Data())?.contains("Update") == true)
+    }
+
+    /// The page reads memory once: showing the answer must not start another read.
+    /// A view test: the loop was in how SwiftUI attached `.task` to each branch of a `Group`.
+    func testMemoryPageReadsOnceAndKeepsItsAnswer() async throws {
+        _ = NSApplication.shared
+        MemoryTransport.reset()
+        let session = Self.session(MemoryTransport.self)
+        defer { session.close() }
+        let host = NSHostingView(rootView: MemoryBrowser(api: ChatAPI(session: session), name: "izzie")
+            .frame(width: 500, height: 400))
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 500, height: 400),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = host
+        window.alphaValue = 0
+        window.orderBack(nil)
+        defer { window.orderOut(nil); window.contentView = nil }
+        for _ in 0..<25 {
+            try await Task.sleep(for: .milliseconds(20))
+            host.layoutSubtreeIfNeeded()
+        }
+        XCTAssertEqual(MemoryTransport.seen, ["GET /api/console/assistants/izzie/memory"])
     }
 
     /// Viewing reads memory with the two GETs alone: no request writes configuration.
