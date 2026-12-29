@@ -46,10 +46,36 @@ on where the file lies, so without this a second run could move it again.
 - Refused: network volumes, volumes without a known exclusive rename, moves
   across volumes, and moves across the edge of a cloud-synced folder.
 - A move inside one synced folder is allowed. The plan carries a warning.
+- A subfolder that cannot be read or checked is skipped with its reason. A
+  source or target folder with that problem refuses the plan.
 - A receipt file must be outside the job's folders and must not exist yet.
+
+## Which folders count as cloud-synced
+
+A file does not leave or enter a recognized folder. These are recognized:
+
+- iCloud Drive (`Library/Mobile Documents`), and `Desktop` and `Documents` when
+  iCloud Drive holds a folder of that name.
+- Every folder in `Library/CloudStorage` (current Dropbox, Google Drive,
+  OneDrive and Box clients).
+- On macOS, a folder that carries the iCloud or File Provider mark.
+- A folder named `Dropbox`, `Google Drive`, `My Drive`, `OneDrive` or
+  `Box Sync`, wherever it lies, also with an account after the name, such as
+  `Dropbox (Work)` or `OneDrive - Work`.
+- A folder that holds `.dropbox.cache`, `.tmp.drivedownload` or
+  `.tmp.driveupload`, which the Dropbox and Google Drive clients create.
+
+These are not recognized, so files can leave them without a warning:
+
+- A synced folder with another name and none of these work folders: a renamed
+  OneDrive or Box folder, and a folder named only `Box`.
+- A folder elsewhere that Google Drive backs up or mirrors by the user's choice.
+- Every other sync tool, such as Syncthing, Nextcloud, Resilio or Git-based ones.
+
+Do not name such a folder as a source or grant it when its files must stay.
 
 ## Platforms
 
 The crate supports macOS and Linux. On Linux no file counts as cloud-only, and
-a cloud folder is recognized by its path alone. Accepted volumes are APFS and
+a cloud folder is recognized by its path, name or work folder only. Accepted volumes are APFS and
 HFS+ on macOS, and ext, XFS, Btrfs, tmpfs, F2FS and overlay on Linux.

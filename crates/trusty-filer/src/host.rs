@@ -12,6 +12,7 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use crate::error::is_not_found;
+use crate::names::fold_key;
 use rustix::fs::{CWD, RenameFlags, renameat_with, statfs};
 
 /// What kind of volume a folder is on.
@@ -94,6 +95,12 @@ impl Host for Os {
     fn cloud_root(&self, dir: &Path) -> Result<Option<PathBuf>, String> {
         for folder in dir.ancestors() {
             if is_cloud_folder_by_path(folder)? || has_cloud_mark(folder)? {
+                return Ok(Some(folder.to_path_buf()));
+            }
+        }
+        // Second, since a provider folder can hold a `My Drive` of its own.
+        for folder in dir.ancestors() {
+            if is_legacy_sync_folder(folder)? {
                 return Ok(Some(folder.to_path_buf()));
             }
         }
@@ -202,6 +209,44 @@ fn is_cloud_folder_by_path(folder: &Path) -> Result<bool, String> {
     probe(&Os, parent, &twin)
         .map(|found| found != Probe::Absent)
         .map_err(|e| format!("cannot look for the iCloud copy of {name}: {e}"))
+}
+
+/// Recognizes a folder that a sync client keeps outside `Library/CloudStorage`.
+///
+/// Why: such a folder has no mark of the system, and a file moved out of it
+/// disappears on every device.
+/// What: by the client's usual folder name, also with an account after it, or
+/// by a work folder the client keeps inside. The README lists both.
+/// Test: `legacy_sync_folders_are_recognized`,
+/// `files_do_not_leave_a_legacy_sync_folder`.
+fn is_legacy_sync_folder(folder: &Path) -> Result<bool, String> {
+    const NAMES: [&str; 5] = [
+        "dropbox",
+        "google drive",
+        "my drive",
+        "onedrive",
+        "box sync",
+    ];
+    const INSIDE: [&str; 3] = [".dropbox.cache", ".tmp.drivedownload", ".tmp.driveupload"];
+    let name = folder.file_name().and_then(|n| n.to_str()).map(fold_key);
+    let by_name = name.is_some_and(|name| {
+        NAMES.iter().any(|known| {
+            name.strip_prefix(known).is_some_and(|account| {
+                account.is_empty() || account.starts_with(" (") || account.starts_with(" - ")
+            })
+        })
+    });
+    if by_name {
+        return Ok(true);
+    }
+    for inside in INSIDE {
+        let found = probe(&Os, folder, &[inside])
+            .map_err(|e| format!("cannot look into {}: {e}", folder.display()))?;
+        if found != Probe::Absent {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// The marks that iCloud and File Provider put on a synced folder.

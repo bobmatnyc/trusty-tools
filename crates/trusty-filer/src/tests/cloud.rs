@@ -92,3 +92,56 @@ fn load_and_undo_do_not_enter_an_evicted_folder() {
     drop(closed);
     assert_eq!(tree.state()["Docs/New/a.pdf"], "1");
 }
+
+#[test]
+fn legacy_sync_folders_are_recognized() {
+    let home = Tree::new(&[
+        ("Dropbox/sub/x", ""),
+        ("Dropbox (Work)/x", ""),
+        ("Google Drive/x", ""),
+        ("My Drive/x", ""),
+        ("OneDrive - Work/x", ""),
+        ("moved/.dropbox.cache/x", ""),
+        ("moved/sub/x", ""),
+        ("mirror/.tmp.driveupload/x", ""),
+        ("Library/CloudStorage/GoogleDrive-me/My Drive/x", ""),
+        ("Dropbox notes/x", ""),
+        ("Documents/x", ""),
+    ]);
+    let provider = "Library/CloudStorage/GoogleDrive-me";
+    for (dir, root) in [
+        ("Dropbox/sub", Some("Dropbox")),
+        ("Dropbox (Work)", Some("Dropbox (Work)")),
+        ("Google Drive", Some("Google Drive")),
+        ("My Drive", Some("My Drive")),
+        ("OneDrive - Work", Some("OneDrive - Work")),
+        ("moved/sub", Some("moved")),
+        ("mirror", Some("mirror")),
+        (
+            "Library/CloudStorage/GoogleDrive-me/My Drive",
+            Some(provider),
+        ),
+        ("Dropbox notes", None),
+        ("Documents", None),
+    ] {
+        let found = Os.cloud_root(&home.at(dir)).unwrap();
+        assert_eq!(found, root.map(|r| home.at(r)), "{dir}");
+    }
+}
+
+#[test]
+fn files_do_not_leave_a_legacy_sync_folder() {
+    let home = Tree::new(&[("Dropbox/in/a.pdf", "1"), ("b.pdf", "2")]);
+    let rules = [by_extension("pdf", "Docs")];
+    let out = home.job_between(&["Dropbox/in"], "", &rules);
+    assert_refused(crate::plan(&home.scope(), &out), "cloud-synced");
+
+    let around = crate::plan(&home.scope(), &home.job(&rules)).unwrap();
+    assert_eq!(moves(&home, &around), [pair("b.pdf", "Docs/b.pdf")]);
+    let reason = home.reason(&around, "Dropbox");
+    assert_eq!(reason, Some(&SkipReason::CloudEdge));
+
+    let inside = home.job_between(&["Dropbox/in"], "Dropbox", &rules);
+    let inside = crate::plan(&home.scope(), &inside).unwrap();
+    assert_eq!((inside.ops.len(), inside.warnings.len()), (2, 1));
+}
