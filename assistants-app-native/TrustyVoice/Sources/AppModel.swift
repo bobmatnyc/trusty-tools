@@ -1,0 +1,121 @@
+import Foundation
+import Observation
+import TrustyVoiceKit
+
+/// Why: the package allows one user of the microphone at a time, and the app has three modes.
+/// What: all modes. A start of dictation or conversation first stops the other, a change of the tab stops the
+/// one that it hides, and both stop when the app leaves the screen. A meeting goes on in all these cases. While
+/// it runs, the other two do not start; its own start stops them.
+/// Creating it opens nothing and asks for no permission.
+/// Test: `AppModelTests`
+@MainActor @Observable
+final class AppModel {
+    enum Mode { case dictation, conversation, meetings }
+
+    /// The tab on the screen. In a hidden tab only a meeting goes on; its bar is above all tabs.
+    var mode = Mode.dictation {
+        didSet {
+            guard mode != oldValue else { return }
+            // The line about the audio device belongs to the mode that listened. A meeting still listens.
+            if !meeting.microphone.state.isRunning { route.forgetChange() }
+            Task {
+                switch oldValue {
+                case .dictation: await dictation.stop(because: "another tab was opened")
+                case .conversation: await conversation.stop(because: "another tab was opened")
+                case .meetings: break
+                }
+            }
+        }
+    }
+    /// The language in which the app listens and speaks.
+    let language: String
+    let dictation: DictationModel
+    let conversation: ConversationModel
+    let meeting: MeetingModel
+    let route: AudioRoute
+    let log = AudioLog()
+
+    init(dictation: any DictationService, conversation: any ConversationService,
+         replies: any ReplySource, meeting: MeetingModel, route: AudioRoute, language: String) {
+        self.language = language
+        self.dictation = DictationModel(service: dictation)
+        self.conversation = ConversationModel(service: conversation, replies: replies)
+        self.meeting = meeting
+        self.route = route
+        self.dictation.microphone.beforeStart = { [conversation = self.conversation] in
+            meeting.stopPlaying()
+            await conversation.stop(because: "dictation was started")
+        }
+        self.conversation.microphone.beforeStart = { [dictation = self.dictation] in
+            meeting.stopPlaying()
+            await dictation.stop(because: "a conversation was started")
+        }
+        meeting.microphone.beforeStart = { [dictation = self.dictation, conversation = self.conversation] in
+            meeting.stopPlaying()
+            await dictation.stop(because: "a meeting was started")
+            await conversation.stop(because: "a meeting was started")
+        }
+        let runs = [self.dictation.microphone, self.conversation.microphone, meeting.microphone]
+        for run in runs.prefix(2) {
+            run.refusal = { meeting.microphone.state.isRunning ? MeetingIsRunning() : nil }
+        }
+        meeting.mayPlay = { !runs.contains { $0.state.isRunning } }
+        for run in runs {
+            run.whenChanged = { route.follow($0) }
+            run.whenReleased = { for other in runs where other !== run { other.clearDoubt() } }
+        }
+        meeting.microphone.whenChanged = { [weak self] state in
+            route.follow(state)
+            // A meeting can end while another tab is open.
+            if !state.isRunning, self?.mode != .meetings { route.forgetChange() }
+        }
+        route.note = { [log] in log.note($0, names: $1) }
+        for (run, name) in zip(runs, ["Dictation", "Conversation", "Meeting"]) {
+            run.note = { [log] in log.note("\(name). \($0)") }
+        }
+    }
+
+    /// Speech is recognised on the device only.
+    convenience init(locale: Locale = SpeechLanguage.current(), replies: any ReplySource = LocalReplySource()) {
+        let store = MeetingStore()
+        let recognizer = AppleSpeechRecognizer(locale: locale).onDeviceOnly()
+        self.init(dictation: Dictation(recognizer: recognizer),
+                  conversation: VoiceConversation(recognizer: recognizer, speech: AppleSpeechSource(locale: locale),
+                                                  turnSilence: ConversationModel.turnSilence),
+                  replies: replies,
+                  meeting: MeetingModel(service: MeetingRecorder(store: store), store: store, player: FilePlayer()),
+                  route: AudioRoute(), language: SpeechLanguage.name(of: locale))
+    }
+
+    /// The one state that the screen shows for the whole app.
+    var microphone: MicrophoneState {
+        let states = [dictation.microphone.state, conversation.microphone.state, meeting.microphone.state]
+        for state in [MicrophoneState.open, .closing, .opening, .paused, .uncertain] where states.contains(state) { return state }
+        return .closed
+    }
+
+    /// The microphone is on, but nothing except the wake phrase counts.
+    var isWaiting: Bool { microphone == .open && conversation.activity == .waiting }
+
+    /// The messages of all modes, the newest first, for one place that no scrolling moves.
+    var notices: [Notice] {
+        (dictation.notices + conversation.notices + meeting.notices).sorted { $0.date > $1.date }
+    }
+
+    func dismiss(_ notice: Notice) {
+        dictation.dismiss(notice)
+        conversation.dismiss(notice)
+        meeting.dismiss(notice)
+    }
+
+    /// Only a meeting goes on in the background.
+    func leaveScreen() async {
+        meeting.stopPlaying()
+        await dictation.stop(because: "the app left the screen")
+        await conversation.leaveScreen()
+    }
+}
+
+struct MeetingIsRunning: LocalizedError {
+    var errorDescription: String? { "A meeting is being recorded. Stop it before you start something else." }
+}

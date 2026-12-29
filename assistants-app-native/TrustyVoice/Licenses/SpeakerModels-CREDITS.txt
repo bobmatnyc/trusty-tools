@@ -1,0 +1,54 @@
+The speaker models in this app are "Speaker Diarization Core ML" by Fluid Inference:
+https://huggingface.co/FluidInference/speaker-diarization-coreml
+(revision df2625ac79a7ac6b65ad868fee6d80f320da4232)
+
+They derive from "Community-1" by pyannote:
+https://huggingface.co/pyannote/speaker-diarization-community-1
+
+Credits: pyannote (speaker segmentation and the pipeline), WeSpeaker (speaker embedding), BUT Speech@FIT, Brno University of Technology (PLDA parameters), and Fluid Inference (conversion to Core ML).
+
+License: Creative Commons Attribution 4.0 International (CC BY 4.0)
+https://creativecommons.org/licenses/by/4.0/
+
+Changes: the files are modified versions. Fluid Inference converted the original PyTorch models to Core ML; its notice below lists the changes. This app uses its files Segmentation, FBank, Embedding, PldaRho and plda-parameters.json without further changes.
+
+No warranty: the models are offered as they are, without warranties of any kind. See the disclaimer of warranties in section 5 of the license below.
+
+None of the authors named here endorses this app.
+
+## Citations
+
+### Speaker segmentation
+
+```bibtex
+@inproceedings{Plaquet23,
+  author={Alexis Plaquet and Hervé Bredin},
+  title={{Powerset multi-class cross entropy loss for neural speaker diarization}},
+  year=2023,
+  booktitle={Proc. INTERSPEECH 2023},
+}
+```
+
+### Speaker embedding
+
+```bibtex
+@inproceedings{Wang2023,
+  title={Wespeaker: A research and production oriented speaker embedding learning toolkit},
+  author={Wang, Hongji and Liang, Chengdong and Wang, Shuai and Chen, Zhengyang and Zhang, Binbin and Xiang, Xu and Deng, Yanlei and Qian, Yanmin},
+  booktitle={ICASSP 2023, IEEE International Conference on Acoustics, Speech and Signal Processing (ICASSP)},
+  pages={1--5},
+  year={2023},
+  organization={IEEE}
+}
+```
+
+### Speaker clustering
+
+```bibtex
+@article{Landini2022,
+  author={Landini, Federico and Profant, J{\'a}n and Diez, Mireia and Burget, Luk{\'a}{\v{s}}},
+  title={{Bayesian HMM clustering of x-vector sequences (VBx) in speaker diarization: theory, implementation and analysis on standard tasks}},
+  year={2022},
+  journal={Computer Speech & Language},
+}
+```
