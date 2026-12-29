@@ -159,20 +159,33 @@ fn is_working(frame: &Frame<'_>) -> bool {
         })
 }
 
-/// A shell or a monitor of the session still runs after the turn (#14600).
+/// What Claude Code 2.1.358 counts in its footer, in the singular.
+const BACKGROUND_KINDS: [&str; 7] = [
+    "shell",
+    "monitor",
+    "Artifact comment monitor",
+    "MCP task",
+    "background agent",
+    "background dynamic workflow",
+    "cloud dynamic workflow",
+];
+
+/// Background work of the session still runs after the turn (#14600).
 ///
 /// Screen element: the end of the finished status row (`Cooked for 1s · done
 /// 10:24 PM · 1 shell still running`), or a count of its own in Claude Code's
 /// footer row, which starts with the mode (`⏸ manual mode on · 1 shell · …`).
+/// The footer count of other sessions, `← 9 agents`, is not one.
 /// Both are gone when the last one has ended.
-/// Test: `a_running_shell_or_monitor_is_working_after_a_finished_turn`.
+/// Test: `a_running_shell_or_monitor_is_working_after_a_finished_turn`,
+/// `a_footer_count_of_mixed_kinds_is_working`.
 fn has_background_count(frame: &Frame<'_>) -> bool {
     let counts = |part: &str| part.starts_with(|c: char| c.is_ascii_digit());
     let is_count = |part: &str| {
         part.split(", ").all(|one| {
             one.split_once(' ').is_some_and(|(n, kind)| {
-                n.parse::<usize>().is_ok()
-                    && matches!(kind, "shell" | "shells" | "monitor" | "monitors")
+                let kind = kind.strip_suffix('s').unwrap_or(kind);
+                n.parse::<usize>().is_ok() && BACKGROUND_KINDS.contains(&kind)
             })
         })
     };
