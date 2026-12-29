@@ -151,7 +151,7 @@ extension FluidVoiceVectors: VoiceEmbedder {}
 
     // MARK: Look
 
-    /// "Look for Known Voices". Without a stored voice nothing is turned into numbers.
+    /// "Look for Known Voices". Without a stored voice it makes no numbers.
     public func look() async {
         guard store.hasVoices, !isBusy, let file = text.voiceTrack, let shown = transcript else { return }
         guard let mark = embedder.mark else { return say(Self.noModel) }
