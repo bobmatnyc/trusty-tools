@@ -31,14 +31,13 @@ enum License: String, CaseIterable, Identifiable {
 }
 
 struct LicensesView: View {
-    let log: AudioLog
     static let privacyText = "Your speech is recognized on this device. The app has no account. It sends the text of a turn only if you paired it with your own Mac, and only to that Mac. If you turn on the Marin voice, your Mac sends the text of the answers to OpenAI, which makes the voice; your own voice stays on this device. The app saves sound only when you record a meeting, and that stays on this device until you delete it. A transcript is made only when you ask for it, on this device, and is deleted with its recording. The models that tell speakers apart are part of the app. iOS downloads speech files from Apple only after you tap Download."
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 Text(Self.privacyText)
-                NavigationLink { AudioLogView(log: log) } label: { Label("Audio log", systemImage: "list.bullet.rectangle") }
+                NavigationLink(value: AppModel.Page.audioLog) { Label("Audio log", systemImage: "list.bullet.rectangle") }
                 ForEach(License.allCases) { license in
                     Text(license.title).font(.headline).accessibilityAddTraits(.isHeader)
                     Text(license.text ?? "This license text is missing from the app.").font(.footnote)
