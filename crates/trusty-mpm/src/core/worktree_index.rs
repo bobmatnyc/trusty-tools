@@ -1,34 +1,25 @@
-//! Worktree helpers shared by the trusty-search registration paths.
+//! The worktree test shared by the trusty-search paths, and the first index of
+//! a session worktree.
 //!
 //! Why: #5060 registered every new worktree with trusty-search at CREATION
-//! time. #10534 removed that path (owner ruling 2026-11-28): a worktree gets
-//! an index only when a session launches in it
-//! (`core::session_launch::register_project_index`), and the trusty-search
-//! 30-day rule evicts it once idle. Two helpers from that module are still
-//! used by the launch path and the residency route, so they stay here.
+//! time, and #10534 removed that path (owner ruling 2026-11-28). #14528 made a
+//! session start load-only and gave back one case: a worktree tm makes FOR A
+//! SESSION gets its index built once, when it is made. No other worktree does:
+//! not an agent worktree, not a plain `git worktree add`. The trusty-search
+//! 30-day rule evicts an idle index.
 //!
-//! What: [`spawn_detached`], the one place the never-block guarantee for a
-//! background registration lives, and [`is_git_worktree`], the worktree vs
-//! plain-clone test.
+//! What: [`is_git_worktree`], the worktree vs plain-clone test the residency
+//! route uses, and [`build_session_worktree_index`], called only by
+//! `inproject::create_session_worktree_recorded`.
 //!
 //! Test: `worktree_index_tests.rs`.
 
 use std::path::Path;
 
-/// Run `work` on a detached OS thread and return without waiting for it.
-///
-/// Why: the one place the never-block guarantee is enforced, and the only
-/// place it can be TESTED. `trusty_common::search_index` refuses daemon writes
-/// from a test process (#4255), so real registration work finishes in
-/// microseconds under the harness and a `.join()` would pass a timing
-/// assertion unnoticed. Routing through a helper whose work the test supplies
-/// lets the test make that work slow on purpose, so a join fails loudly.
-/// What: `std::thread::spawn` with the handle dropped. Dropping a `JoinHandle`
-/// detaches the thread rather than waiting on it.
-/// Test: `spawn_detached_returns_before_work_finishes`.
-pub(super) fn spawn_detached<F: FnOnce() + Send + 'static>(work: F) {
-    std::thread::spawn(work);
-}
+use trusty_common::search_index::{
+    IndexOptions, IndexRegistration, ProjectIndexState, ensure_project_indexed_reporting_as,
+    open_project_index,
+};
 
 /// Is `path` the root of a git WORKTREE (as opposed to a plain clone)?
 ///
@@ -40,6 +31,41 @@ pub(super) fn spawn_detached<F: FnOnce() + Send + 'static>(work: F) {
 /// Test: `is_git_worktree_matches_git_on_disk_shapes`.
 pub fn is_git_worktree(path: &Path) -> bool {
     path.join(".git").is_file()
+}
+
+/// Create the index of a new session worktree and queue its first build
+/// (#14528).
+///
+/// Why: a session start only opens an index, so without this a session in a
+/// fresh worktree has none.
+/// What: opens the index at `worktree` first. Only when the daemon has none
+/// does it create one, without the vector lane as for every worktree, and
+/// queue one build. Answers what is wrong, or `None`; it never fails the
+/// worktree. A build that is accepted and then fails leaves an empty index,
+/// which the session start reports with the command that builds it. A test
+/// process sends nothing.
+/// Test: `a_session_worktree_gets_one_first_build_14528`,
+/// `a_worktree_whose_index_exists_is_not_built_again_14528`.
+pub(crate) fn build_session_worktree_index(worktree: &Path) -> Option<String> {
+    let missing = |why: String| {
+        let at = worktree.display();
+        Some(format!(
+            "{at} has no search index: {why}; run `trusty-search index {at}` to build it"
+        ))
+    };
+    let found = open_project_index(worktree);
+    match &found.state {
+        ProjectIndexState::NotIndexed | ProjectIndexState::NotListed => {}
+        ProjectIndexState::Unavailable(why) if found.index_id.is_none() => {
+            return missing(why.clone());
+        }
+        _ => return found.problem(),
+    }
+    let made = ensure_project_indexed_reporting_as(worktree, None, IndexOptions::default());
+    match made.registration {
+        IndexRegistration::Confirmed | IndexRegistration::SkippedUnderTest => None,
+        other => missing(format!("trusty-search did not confirm it ({other:?})")),
+    }
 }
 
 #[cfg(test)]

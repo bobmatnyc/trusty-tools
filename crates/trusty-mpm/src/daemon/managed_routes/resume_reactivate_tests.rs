@@ -18,10 +18,10 @@ use chrono::Utc;
 use crate::daemon::state::DaemonState;
 use crate::project::Project;
 use crate::session_manager::index_restore::tests::{
-    Parked, stateful_search, unpark_without_reindex, unreadable_map,
+    Parked, open_still_loading, stateful_search, unreadable_map,
 };
-use crate::session_manager::index_restore::{METHOD_MAP, METHOD_UNPARK};
-use crate::session_manager::index_shutdown::tests::{Answer, Rig, healthy_memory, rig};
+use crate::session_manager::index_restore::{METHOD_MAP, METHOD_OPEN};
+use crate::session_manager::index_shutdown::tests::{Rig, healthy_memory, rig};
 use crate::session_manager::{
     ManagedError, ManagedSessionId, ManagedSessionState, ManagedTmuxDriver, SessionRecord,
 };
@@ -222,7 +222,7 @@ async fn an_operator_resume_reactivates_the_bound_decommissioned_project() {
         "the resume left the decommission park in place: {:?}",
         rig.methods()
     );
-    assert!(rig.methods().contains(&format!("search:{METHOD_UNPARK}")));
+    assert!(rig.methods().contains(&format!("search:{METHOD_OPEN}")));
 }
 
 /// #11983 criterion 1: a decommissioned project the resumed session does not
@@ -350,56 +350,40 @@ async fn a_failed_launch_on_operator_resume_leaves_the_project_decommissioned() 
     );
 }
 
-/// Resume a stopped session against a trusty-search answering `search`, whose
-/// restore fails. The launch went through; answers the route's error.
+/// Why: #14528 rule 1 — an index that still loads, or a project map that cannot
+/// be read, must not fail or abort a resume; #14185 — it must be reported.
+/// What: the runtime is launched, the project reactivated and the warning kept.
+/// Test: this function IS the test. On the old code both arms answer an error.
 #[cfg(unix)]
-async fn resume_with_failed_restore(search: Answer) -> String {
+#[serial_test::serial]
+#[tokio::test]
+async fn a_resume_goes_on_whatever_the_index_state_and_reports_it_14528() {
     let _claude = crate::test_support::fake_claude_on_path(); // #7862
-    let dir = tempfile::tempdir().expect("tempdir");
-    let (state, id) = bound_session(dir.path()).await;
-    let mgr = state.session_manager().await;
-    mgr.stop(&id).await.expect("stop");
-    let registry = state.project_registry().await;
-    registry
-        .mark_decommissioned("widget", Utc::now())
-        .await
-        .expect("decommission");
-    let search = rig(search, healthy_memory()).await;
-    let _ = mgr.index_restore_socket.set(search.search_socket());
+    for (want, search) in [
+        ("widget-idx", open_still_loading()),
+        (METHOD_MAP, unreadable_map()),
+    ] {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let (state, id) = bound_session(dir.path()).await;
+        let mgr = state.session_manager().await;
+        mgr.stop(&id).await.expect("stop");
+        let registry = state.project_registry().await;
+        registry
+            .mark_decommissioned("widget", Utc::now())
+            .await
+            .expect("decommission");
+        let search = rig(search, healthy_memory()).await;
+        let _ = mgr.index_restore_socket.set(search.search_socket());
 
-    let err = resume(&state, &id)
-        .await
-        .expect_err("a failed restore is the resume's error")
-        .to_string();
+        if let Err(e) = resume(&state, &id).await {
+            panic!("{want}: the resume must go on: {e}");
+        }
 
-    let now = mgr.get(&id).await.expect("record").state;
-    assert_eq!(now, ManagedSessionState::Active, "{err}");
-    // The route reactivates the project only once every launch gate passed.
-    let widget = registry.get("widget").await.expect("row");
-    assert!(!widget.is_decommissioned(), "no launch: {err}");
-    err
-}
-
-/// Why: #14185 — an unpark that queued no reindex was a silent success.
-/// What: with no promise either, it is the resume's error naming the index,
-/// and the runtime is launched and keeps running.
-/// Test: this function IS the test.
-#[cfg(unix)]
-#[serial_test::serial]
-#[tokio::test]
-async fn a_resume_whose_unpark_queued_no_reindex_runs_and_answers_the_error_14185() {
-    let loading = serde_json::json!({ "error": "index_loading" });
-    let err = resume_with_failed_restore(unpark_without_reindex(503, loading)).await;
-    assert!(err.contains("widget-idx"), "{err}");
-}
-
-/// Why: #14185 guard — a project map that cannot be read must not prevent or
-/// abort the launch.
-/// Test: this function IS the test.
-#[cfg(unix)]
-#[serial_test::serial]
-#[tokio::test]
-async fn a_resume_with_an_unreadable_map_runs_and_answers_the_error_14185() {
-    let err = resume_with_failed_restore(unreadable_map()).await;
-    assert!(err.contains(METHOD_MAP), "{err}");
+        let now = mgr.get(&id).await.expect("record").state;
+        assert_eq!(now, ManagedSessionState::Active, "{want}");
+        let widget = registry.get("widget").await.expect("row");
+        assert!(!widget.is_decommissioned(), "{want}: no launch");
+        let told = mgr.index_warning(&id).unwrap_or_default();
+        assert!(told.contains(want), "{want}: {told}");
+    }
 }

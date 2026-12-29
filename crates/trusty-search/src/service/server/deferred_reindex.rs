@@ -289,7 +289,7 @@ pub(super) async fn attempt(
     drop(handle);
     *owed = None;
     let Err((status, body)) =
-        super::reindex_handlers::reindex_report(state, &index_id.0, None).await
+        super::reindex_handlers::reindex_for(state, &index_id.0, "deferred-after-load").await
     else {
         return Step::Done;
     };

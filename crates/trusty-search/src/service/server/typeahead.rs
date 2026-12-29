@@ -124,6 +124,8 @@ pub(crate) async fn typeahead_report(
     let index_id = IndexId::new(id.to_string());
     // #14545: loads a parked index, so a repeated call succeeds.
     let handle = super::index_resolve::index_for_read(state, &index_id).await?;
+    // #14528: a real use; an index that was only opened starts watching.
+    super::project_open::settle_opened(state, &handle).await;
 
     // Build the SearchQuery. Lexical mode skips the ONNX embedding call
     // entirely; blended runs the hybrid pipeline.

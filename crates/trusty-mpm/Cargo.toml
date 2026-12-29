@@ -422,8 +422,8 @@ trusty-common = { workspace = true, features = [
     # `inference-client`; listing it explicitly documents the direct dependency so
     # a future config-cli change can't silently drop the manager's inference core.
     "inference-client",
-    # Shared best-effort trusty-search index register+reindex helper
-    # (`search_index::register_project_index` → `trusty_common::search_index`).
+    # Shared trusty-search index helpers: the load-only open and the create
+    # (`session_launch::search_index` → `trusty_common::search_index`).
     # Promoted out of trusty-mpm so trusty-code can reuse the ONE implementation.
     "search-index",
     # #3304: the shared router-wide same-origin write guard

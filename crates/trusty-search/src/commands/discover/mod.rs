@@ -192,7 +192,8 @@ pub async fn auto_discover_and_index() {
                     // starving a concurrent user-initiated `trusty-search index`.
                     let params = serde_json::json!({
                         "index_id": name,
-                        "body": { "background": true },
+                        // #14528: named in the daemon's accepted-reindex log line.
+                        "body": { "background": true, "caller": "trusty-search-discover" },
                     });
                     match client.call(METHOD_INDEX_REINDEX, params).await {
                         Ok(_) => indexed += 1,

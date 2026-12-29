@@ -588,7 +588,7 @@ pub(super) async fn commit_staged_corpus_swap(
         Ok(p) => p,
         Err(e) => {
             tracing::warn!(
-                "force reindex: cannot resolve live corpus path for '{}' ({e:#}) — \
+                "staged reindex: cannot resolve live corpus path for '{}' ({e:#}) — \
                  staged corpus left at {}",
                 index_id.0,
                 tmp_path.display()
@@ -651,8 +651,9 @@ pub(super) async fn commit_staged_corpus_swap(
             indexer.clear_promotion_deferred();
             indexer.set_corpus_store(std::sync::Arc::new(store));
             drop(indexer);
+            // #14528: every staged run swaps, so the text must not say "force".
             tracing::info!(
-                "force reindex: atomically swapped rebuilt corpus into {} for '{}'",
+                "staged reindex: atomically swapped rebuilt corpus into {} for '{}'",
                 live_path.display(),
                 index_id.0
             );
@@ -759,11 +760,11 @@ pub(super) async fn abort_staged_corpus_swap(
         match removed {
             Ok(Ok(())) => {}
             Ok(Err(e)) => tracing::warn!(
-                "force reindex: could not delete staging corpus {} for '{index_id_for_msg}': {e}",
+                "staged reindex: could not delete staging corpus {} for '{index_id_for_msg}': {e}",
                 tmp_path.display()
             ),
             Err(join_err) => tracing::warn!(
-                "force reindex: staging-corpus delete task panicked for '{index_id_for_msg}': \
+                "staged reindex: staging-corpus delete task panicked for '{index_id_for_msg}': \
                  {join_err}"
             ),
         }
@@ -787,7 +788,7 @@ pub(super) async fn abort_staged_corpus_swap(
         }
         Err(e) => {
             tracing::warn!(
-                "force reindex: cannot resolve live corpus path for '{index_id_inner}' \
+                "staged reindex: cannot resolve live corpus path for '{index_id_inner}' \
                  ({e}) — index left without a durable corpus until next restart"
             );
             Ok(None)
@@ -801,7 +802,7 @@ pub(super) async fn abort_staged_corpus_swap(
                 .await
                 .set_corpus_store(std::sync::Arc::new(store));
             tracing::warn!(
-                "force reindex: aborted — discarded staging corpus and restored the \
+                "staged reindex: aborted — discarded staging corpus and restored the \
                  original durable corpus for '{}'",
                 index_id.0
             );

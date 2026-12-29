@@ -125,15 +125,19 @@ impl RuntimeRelauncher for DaemonRelauncher {
 /// Why: an auto-resume has no caller to hand an error to, and an `Err` from
 /// the relaunch errors a session whose runtime may be fine. #11230's closure
 /// condition: the failure is a warning and the session stays running.
-/// What: `Err(msg)` (the message names the still-parked index and the unpark
-/// command) is logged at WARN; any `Ok` state is left to `restore_for_session`.
-/// Test: `a_failed_unpark_on_auto_resume_is_warned_and_the_launch_still_runs`.
+/// What: `Err(msg)` and any state with a warning (#14528; the text names the
+/// index and what is wrong) are logged at WARN.
+/// Test: `a_failed_open_on_auto_resume_is_warned_and_the_launch_still_runs`.
 fn warn_unrestored(
     record: &SessionRecord,
     project: &str,
     restored: Result<crate::session_manager::index_restore::RestoreState, String>,
 ) {
-    if let Err(msg) = restored {
+    let told = match restored {
+        Ok(state) => state.warning(),
+        Err(msg) => Some(msg),
+    };
+    if let Some(msg) = told {
         // #11969: the warning names the project as well as the index.
         tracing::warn!(id = %record.id, project = %project, "auto-resume: {msg}");
     }
@@ -147,7 +151,7 @@ fn warn_unrestored(
 /// (`project::resolve_session_project`), else the name derived from
 /// `record.repo_url`, else its redacted URL, else `"<unbound>"`.
 /// Test: `a_failed_reactivation_on_auto_resume_is_warned_and_the_launch_still_runs`,
-/// `a_failed_unpark_on_auto_resume_is_warned_and_the_launch_still_runs`.
+/// `a_failed_open_on_auto_resume_is_warned_and_the_launch_still_runs`.
 async fn project_label(
     registry: &crate::project::ProjectRegistry,
     record: &SessionRecord,

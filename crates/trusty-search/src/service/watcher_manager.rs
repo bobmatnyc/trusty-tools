@@ -186,6 +186,16 @@ impl WatcherManager {
         self.sync_roots_with(handle, classify_root).await;
     }
 
+    /// Whether this daemon ever watches `handle`: `false` for a serve-only
+    /// index and under `TRUSTY_DISABLE_WATCHER=1`.
+    ///
+    /// Why: [`Self::needs_root_resync`] stays `true` in both cases, so a caller
+    /// that waits for it to clear would wait forever (#14528).
+    /// Test: `a_serve_only_index_is_never_watchable_14528`.
+    pub(crate) fn can_watch(&self, handle: &IndexHandle) -> bool {
+        !handle.serve_only && !watcher_disabled()
+    }
+
     /// [`Self::spawn_for_index`] with every root's mount kind injected
     /// (#3408), so tests need no real network mount. Bypasses the opt-out.
     #[cfg(test)]

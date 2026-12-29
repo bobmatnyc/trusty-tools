@@ -795,6 +795,8 @@ pub(crate) async fn search_report(
                 "search_handler: routed a declared semantic lane to the repo's vector-carrying facet"
             );
             routed_from = Some(index_id.0.clone());
+            // #14528: the facet that answers is in use too.
+            super::project_open::settle_opened(state, &served_handle).await;
             stages_snapshot = served_handle.stages.read().await.clone();
             index_id = served_id;
             handle = served_handle;

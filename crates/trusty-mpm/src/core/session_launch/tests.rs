@@ -4,7 +4,7 @@
 use super::entry::{
     isolated_framework_paths, prepare_isolated_session_in, prepare_isolated_session_scoped,
 };
-use super::search_index::register_project_index;
+use super::search_index::open_session_index;
 use super::settings::{
     clean_global_trusty_memory_hooks, deploy_output_style, is_stale_bare_statusline_command,
     is_stale_statusline_command, preseed_workspace_trust, resolve_palace_slug,
@@ -20,7 +20,7 @@ use tempfile::tempdir;
 /// removes it) in `Drop`, making cleanup panic-safe.
 /// What: on construction it snapshots the current value and sets the new one;
 /// on drop it restores the snapshot (or removes the var if it was unset).
-/// Test: used by `register_project_index_returns_derived_id`; correctness is
+/// Test: used by `a_session_start_with_no_daemon_pins_nothing`; correctness is
 /// observable via that serial test passing without leaking the override env var.
 ///
 /// `pub(super)` (issue #2914 split): also used by the sibling
@@ -1558,24 +1558,18 @@ fn remove_global_hooks_tolerates_missing_file() {
 // trusty-search index pin (#1373)
 // ──────────────────────────────────────────────
 
-/// Nothing registered means nothing to pin (#5091; was
-/// `register_project_index_returns_derived_id`).
+/// With no daemon there is no index to pin (#5091).
 ///
-/// Why: this test used to assert the opposite — that with no daemon the id came
-/// back anyway "so the stub can be pinned". That is the defect #5091 reports:
-/// `.mcp.json` then pins `trusty-search serve --index <id>` for an index nothing
-/// created, and every `search` in that session answers `404 unknown index` while
-/// the `search` health check stays green. The launch caller already handles
-/// `None` by writing the unpinned stub, so the honest outcome costs nothing.
-/// What: points the data dir at an empty temp dir so no `http_addr` file exists
-/// and no POST is issued, then asserts `register_project_index` returns `None`
-/// while the shared reporting entry point still derives the git-root basename
-/// from a nested directory — the derivation this test has always covered.
+/// Why: a pin for an index nothing confirmed answers every `search` in that
+/// session with `404 unknown index` while the health check stays green.
+/// What: points the data dir at an empty temp dir, then asserts
+/// `open_session_index` returns `None` while the shared reporting entry point
+/// still derives the git-root basename from a nested directory.
 /// `#[serial]` because the override env var is process-global.
 /// Test: this test.
 #[test]
 #[serial_test::serial]
-fn register_project_index_withholds_id_when_registration_is_unconfirmed() {
+fn a_session_start_with_no_daemon_pins_nothing() {
     let data_dir = tempdir().unwrap();
     // Panic-safe restore: the guard restores/removes the override env var in its
     // `Drop`, so a panic in the assertions below never leaks it to sibling
@@ -1602,15 +1596,14 @@ fn register_project_index_withholds_id_when_registration_is_unconfirmed() {
         "id is the git-root basename"
     );
     assert_eq!(
-        register_project_index(&nested),
+        open_session_index(&nested),
         None,
-        "no registration was confirmed, so the stub must not be pinned (#5091)"
+        "no index was confirmed, so none may be pinned (#5091)"
     );
 }
 
-// Issue #2914 regression (`register_project_index_never_bypasses_sensitive_path_denylist`)
-// split into `tests_search_index.rs` to keep this file under the 1500-SLOC
-// test-file cap — mirrors the `tests_roster.rs` / `tests_scaffold_gitignore.rs`
+// The load-only session start (#14528) is tested in `tests_search_index.rs`, to
+// keep this file under the test-file cap — mirrors the `tests_roster.rs` / `tests_scaffold_gitignore.rs`
 // split pattern above.
 
 // ── index_is_fresh (#1908) ────────────────────────────────────────────────────

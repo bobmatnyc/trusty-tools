@@ -305,11 +305,13 @@ pub(crate) async fn index_chunks_report(
     // #7677: the indexer normalizes the prefix against its own `root_path`, so
     // the handler forwards the caller's string verbatim.
     let scope = params.path_prefix.as_deref();
-    let indexer = handle.indexer.read().await;
-    // #10533: a page read is use; the residency grace period reads this clock.
-    indexer.touch_activity();
-    // #10534: and the retention clock reads the persisted stamp.
+    // #10534: a page read is use; the retention clock reads the persisted stamp.
+    // #14528: before the guard below. The first use of an opened index reads the
+    // indexer too, and a second read behind a waiting writer never returns.
     super::query_stamp::record_query_stamp(state, &index_id).await;
+    let indexer = handle.indexer.read().await;
+    // #10533: and the residency grace period reads this clock.
+    indexer.touch_activity();
 
     // Cursor mode (issue #1325): opt-in by sending the `after` param at all —
     // even an empty string, which means "start from the first chunk". The
@@ -733,6 +735,8 @@ pub(crate) async fn call_chain_report(
     // a migration the entry point would read as `404 entry point not found`,
     // so this refuses it too.
     let handle = super::index_resolve::index_for_read(state, &index_id).await?;
+    // #14528: a real use; an index that was only opened starts watching.
+    super::project_open::settle_opened(state, &handle).await;
 
     // Issue #313: skip_kg indexes have no symbol graph — return a structured
     // 503 so callers can distinguish "KG disabled" from "no symbols found".

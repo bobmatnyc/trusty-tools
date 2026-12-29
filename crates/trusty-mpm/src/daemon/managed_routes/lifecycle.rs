@@ -315,7 +315,8 @@ pub async fn spawn_managed(
     // runs, but the project still reads decommissioned.
     let registry = state.project_registry().await;
     reactivate_project(&registry, &record).await?;
-    // #10989: undo a decommission park of this project's index; a failure is named.
+    // #10989: undo a decommission park of this project's index. #14528: it is
+    // opened without a reindex, and its state never fails the spawn.
     state
         .session_manager()
         .await
@@ -898,11 +899,18 @@ pub(super) async fn spawn_managed_inproject(
 
     // #3822: explicit spawn-time project registration — the one-shot boot
     // pass never sees a session created after the registry's first touch.
-    state
+    let registered = state
         .project_registry()
         .await
         .register_from_session(&record)
         .await;
+    // #14528: only a project this spawn newly registered gets a first index.
+    if let Some(name) = registered
+        && let Err(why) =
+            crate::daemon::search_project_ensure::spawn_for_new_row(state.framework_root(), &name)
+    {
+        warn!(project = %name, "#14528: no search index was asked for: {why}");
+    }
 
     // Front gate with the original repo_url so GitHub identity is parseable.
     if let Some(record) =
@@ -1140,8 +1148,9 @@ pub async fn resume_managed(
         .await
         .map_err(ResumeManagedError::from)?;
     mgr.note_operator_resume(id).await;
-    // #10989 F3: unpark a decommission park before the launch; a failure is
-    // this resume's error once the runtime is up, as on the spawn path.
+    // #10989 F3: undo a decommission park before the launch. #14528: the index
+    // is opened without a reindex; only an unread project registry is this
+    // resume's error, once the runtime is up, as on the spawn path.
     let registry = state.project_registry().await;
     let restored = mgr.restore_parked_index(&registry, &record).await;
 

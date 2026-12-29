@@ -69,6 +69,14 @@ pub(super) async fn run_reindex(
 ) {
     use std::sync::atomic::Ordering;
     let staging_name = claim.staging_file_name();
+    // #14528: one line per accepted reindex, naming who asked. No root path.
+    tracing::info!(
+        index_id = %handle.id.0,
+        caller = claim.caller(),
+        origin = claim.run().origin,
+        force,
+        "reindex accepted"
+    );
 
     let cleanup_id = handle.id.clone();
 

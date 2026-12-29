@@ -176,6 +176,23 @@ pub async fn build_indexer_with_persisted_state(
     build_indexer_from_entry(&entry, embedder).await
 }
 
+/// What a load may start in the background (#14528).
+///
+/// Why: a session start opens its index. The repairs a load starts — the vector
+/// graph compaction, the embedder-mismatch rebuild, the embed backfill — are
+/// index work the session did not ask for.
+/// What: `Full` starts them, as every load did before. `OpenOnly` starts none;
+/// `lazy_restore` records them on `SearchAppState::opened_idle` and the first
+/// real use starts them (`service::server::project_open::settle_opened`).
+/// Test: `opening_an_index_with_a_vector_gap_queues_no_embedding`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LoadMode {
+    /// Load, then start every repair the index is due.
+    Full,
+    /// Load only.
+    OpenOnly,
+}
+
 /// Build a `CodeIndexer` from a `PersistedIndex`, routing storage to colocated
 /// or legacy global paths based on `entry.colocated`.
 ///
@@ -194,13 +211,25 @@ pub async fn build_indexer_from_entry(
     entry: &PersistedIndex,
     embedder: &Arc<dyn Embedder>,
 ) -> Result<CodeIndexer> {
+    build_indexer_from_entry_as(entry, embedder, LoadMode::Full).await
+}
+
+/// [`build_indexer_from_entry`] with an explicit [`LoadMode`] (#14528).
+///
+/// What: `OpenOnly` skips the snapshot compaction and the automatic-rebuild
+/// queue. A blocking embedder mismatch still blocks the vector lane.
+/// Test: `opening_an_index_with_a_vector_gap_queues_no_embedding`.
+pub(crate) async fn build_indexer_from_entry_as(
+    entry: &PersistedIndex,
+    embedder: &Arc<dyn Embedder>,
+    mode: LoadMode,
+) -> Result<CodeIndexer> {
     let index_id = &entry.id;
     let root_path = entry.root_path.clone();
     let dim = embedder.dimension();
     let (store, hnsw_load_failed): (Arc<dyn VectorStore>, bool) =
         build_store_for_entry(entry, dim).await?;
     // #8438: the layout is decided here, once, from the registry entry.
-    let heal_target = Arc::clone(&store);
     let mut indexer = CodeIndexer::new(index_id, root_path)
         .with_components(Arc::clone(embedder), store)
         .with_storage_layout(StorageLayout::for_entry(entry));
@@ -307,10 +336,13 @@ pub async fn build_indexer_from_entry(
     // #9450: a pre-#9450 or churn-due snapshot is compacted once, in the
     // background. Not for a quarantined index, which writes nothing (#4226).
     if !indexer.corpus_open_failed {
-        heal_target.spawn_heal_on_load(index_id.clone(), indexer.reindex_staging_probe());
+        // #14528: an open-only load leaves both repairs to the first real use.
+        if mode == LoadMode::Full {
+            indexer.spawn_heal_on_load();
+        }
         // #10664 D3b: a model or dimension mismatch blocks the vector lane and
         // queues the automatic rebuild; anything else WARNs or stays silent.
-        if indexer.report_embedder_identity_at_load().await {
+        if indexer.report_embedder_identity_at_load().await && mode == LoadMode::Full {
             crate::service::auto_rebuild::enqueue(&crate::core::registry::IndexId::new(
                 &indexer.index_id,
             ));

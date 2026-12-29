@@ -148,12 +148,17 @@ impl CodeIndexer {
 /// index ready while its word index is still being rebuilt.
 /// What: waits for the lane the indexer already has; it makes none. The lock is
 /// not held while waiting. `Ok` at once with the in-memory engine, which
-/// `warm_corpus` fills, and for an index without a durable corpus. The caller
-/// owns any deadline.
-/// Test: `service::server::tests_14194_joint`.
+/// `warm_corpus` fills, and for an index without a durable corpus. `Err` when a
+/// park took the corpus out after it was warmed. The caller owns any deadline.
+/// Test: `service::server::tests_14194_joint`,
+/// `a_warm_of_an_unloaded_index_does_not_report_its_words_ready_14528`.
 pub(crate) async fn warm_words(indexer: &RwLock<CodeIndexer>) -> Result<(), String> {
     let lane = {
         let guard = indexer.read().await;
+        // #14528: an unloaded index has no corpus to wait on and cannot answer.
+        guard
+            .refuse_if_corpus_unloaded()
+            .map_err(|e| e.to_string())?;
         guard.lexical.clone().filter(|_| guard.corpus.is_some())
     };
     match lane {

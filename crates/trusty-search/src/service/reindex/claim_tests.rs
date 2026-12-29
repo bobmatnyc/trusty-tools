@@ -203,3 +203,29 @@ async fn a_reindex_whose_guard_is_poisoned_is_refused_and_queues_nothing() {
     assert_eq!(body["queued"], false);
     assert!(state.reindex_progress.get(&IndexId::new(id)).is_none());
 }
+
+/// Why (#14528): the caller is client input that reaches the log.
+/// What: a plain name is kept; a path, a token-like string, a line break, an
+/// empty or an over-long name reads `unknown`; a run nobody named reads its
+/// origin.
+/// Test: this function IS the test.
+#[test]
+#[serial_test::parallel]
+fn a_caller_name_is_logged_only_when_it_is_a_plain_name() {
+    let named = |caller: Option<&str>| {
+        try_claim_reindex(&IndexId::new("claim-14528-caller"), "http", false)
+            .expect("claim")
+            .with_caller(caller)
+            .caller()
+            .to_string()
+    };
+    assert_eq!(named(Some("trusty-search-cli")), "trusty-search-cli");
+    let long = "a".repeat(49);
+    for bad in ["", "/Users/x", "a b", "a\nb", "key=value", long.as_str()] {
+        assert_eq!(named(Some(bad)), "unknown", "{bad:?}");
+    }
+    assert_eq!(named(None), "unknown");
+    let internal =
+        try_claim_reindex(&IndexId::new("claim-14528-origin"), "reconcile", false).expect("claim");
+    assert_eq!(internal.caller(), "reconcile");
+}

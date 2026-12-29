@@ -595,6 +595,10 @@ pub struct SearchAppState {
     /// pull ticker, read by the residency sweep to pin members and park
     /// non-members after the grace period.
     pub residency_pins: Arc<super::residency_pins::ResidencyPins>,
+    /// Indexes a session start opened and nothing has used yet (#14528), with
+    /// the repairs and the watcher that open did not start. The first real use
+    /// starts them, and the row goes when they are started; see [`super::project_open::settle_opened`].
+    pub(crate) opened_idle: Arc<DashMap<crate::core::registry::IndexId, super::OwedAfterOpen>>,
 }
 
 /// Per-boot summary of warm-boot index loading, surfaced on `GET /health`.

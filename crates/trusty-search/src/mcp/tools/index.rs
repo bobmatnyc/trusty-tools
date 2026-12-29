@@ -403,7 +403,8 @@ pub(super) async fn dispatch_index_tool(
                 Err(e) => return Some(Err(e)),
             };
             // Accept optional root_path override (mirrors the request body).
-            let mut body = serde_json::json!({});
+            // #14528: `caller` is the name the daemon logs for this run.
+            let mut body = serde_json::json!({ "caller": "trusty-search-mcp" });
             if let Some(rp) = args.get("root_path").and_then(Value::as_str) {
                 body["root_path"] = Value::String(rp.to_string());
             }

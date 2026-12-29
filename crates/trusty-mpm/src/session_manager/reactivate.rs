@@ -173,7 +173,7 @@ impl SessionManager {
     /// `Active` since, so a later reactivate or resume owns it. A rename or a
     /// decision that restamps `last_activity_at` does not end the attempt.
     /// The answer says which happened ([`Reverted`]).
-    /// Test: `a_failed_unpark_rolls_the_reactivate_back_to_stopped`,
+    /// Test:
     /// `revert_reactivation_never_undoes_a_later_reactivate_12019`,
     /// `revert_reactivation_rolls_back_after_a_pending_decision_restamp_12019`,
     /// `a_failed_project_reactivation_rolls_the_reactivate_back`,
