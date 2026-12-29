@@ -157,7 +157,7 @@ test("the banner shows while the agent works and leaves when its grant ends", as
   assert.deepEqual(plain(f.injected.map(i => [i.tab, i.files])), [[7, ["indicator_content.js"]]]);
   const shown = f.marks.find(m => m.action === "show");
   assert.deepEqual({...shown}, {tab:7, document:"doc-7", type:"trusty-control-indicator", action:"show", claim:grant,
-    workflow:"agent", ttl_ms:60000, concealed:false});
+    workflow:"agent", ttl_ms:60000, concealed:false, cancel:true});
   // A screenshot is taken with the marks hidden, and they show again after it.
   const concealed = viewable(f);
   const shot = await f.command("page_screenshot", {grant, tab:7, document:"doc-7"});
@@ -370,7 +370,7 @@ const said = host => host.shadow.children[1].children[0].drawn.map(([text]) => t
 
 test("the content banner sits in a closed shadow root and only its button takes pointer events", () => {
   const page = contentPage();
-  const show = {action:"show", claim:"g-1", workflow:"agent", ttl_ms:60000};
+  const show = {action:"show", claim:"g-1", workflow:"agent", ttl_ms:60000, cancel:true};
   assert.deepEqual(plain(page.send(show)), {shown:true});
   const [host] = page.hosts();
   assert.match(host.style.cssText, /pointer-events: none !important/);
@@ -405,6 +405,46 @@ test("the content banner sits in a closed shadow root and only its button takes 
   assert.equal(page.hosts().length, 0);
 });
 
+// #14662: after an upgrade with Chrome closed, the 0.13.1 worker injects this file and cannot take a cancel. Its show
+//   message, as the indicator.js of tag trusty-browser-v0.13.1 sends it on that tag's tests/js/fixture.mjs.
+const SHOW_0_13_1 = {type:"trusty-control-indicator", action:"show", claim:"g-000000000001", workflow:"agent",
+  ttl_ms:60000, concealed:false};
+
+test("a worker that does not say it can cancel gets the marks without the button, and they stay at rest", () => {
+  for (const show of [SHOW_0_13_1, {...SHOW_0_13_1, cancel:false}, {...SHOW_0_13_1, cancel:"true"}]) {
+    const page = contentPage(), {claim} = show;
+    let tests = 0;
+    page.document.elementFromPoint = () => { tests += 1; return page.document.body; };
+    assert.deepEqual(plain(page.send(show)), {shown:true});
+    const [host] = page.hosts(), banner = host.shadow.children[1];
+    assert.deepEqual(banner.children.map(c => c.tagName), ["canvas"]);
+    assert.equal(said(host), "trusty-browser · An agent is working in this tab");
+    assert.match(host.style.cssText, /box-shadow: inset 0 0 28px/);
+    assert.doesNotMatch(JSON.stringify(outside(host)), /pointer-events: auto/);
+    // No look, no window listener, no hit test, and nothing for the page checks to look past.
+    assert.deepEqual([page.looks.size, page.early.size, page.ctx.trustyOverlay ?? null], [0, 0, null]);
+    // A dialog of the page, the next op and the agent's click on the banner leave the marks where they are.
+    let appended = 0;
+    const append = page.document.documentElement.append;
+    page.document.documentElement.append = function (...kids) { appended += 1; append.apply(this, kids); };
+    const dialog = page.node("dialog");
+    page.document.body.append(dialog);
+    page.open(dialog, true);
+    page.send(show);
+    page.send({action:"point", claim, x:410, y:18});
+    assert.deepEqual([page.hosts()[0] === host, dialog.children.length, banner.className, appended, tests],
+      [true, 0, "banner", 0, 0]);
+    // Marks the page removed come back with the next op, in the document, as before.
+    host.remove();
+    assert.deepEqual(plain(page.send(show)), {shown:true});
+    assert.deepEqual([page.hosts().length, dialog.children.length, appended], [1, 0, 1]);
+    page.send({action:"conceal", on:true});
+    assert.deepEqual(host.style.props.display, ["none", "important"]);
+    page.send({action:"clear", claim});
+    assert.equal(page.hosts().length, 0);
+  }
+});
+
 test("each click and type-into shows the pointer at its point before the input", async () => {
   const f = await codeFixture();
   const {grant} = await connectGrant(f);
@@ -437,7 +477,7 @@ test("each click and type-into shows the pointer at its point before the input",
 
 test("the content pointer marks the point for a second and only under the shown claim", () => {
   const page = contentPage();
-  page.send({action:"show", claim:"g-1", workflow:"agent", ttl_ms:60000});
+  page.send({action:"show", claim:"g-1", workflow:"agent", ttl_ms:60000, cancel:true});
   const root = page.hosts()[0].shadow, timer = page.timers.size;
   assert.deepEqual(plain(page.send({action:"point", claim:"g-2", x:5, y:6})), {shown:false});
   assert.deepEqual(plain(page.send({action:"point", claim:"g-1", x:150, y:80})), {shown:true});
@@ -513,7 +553,7 @@ test("long and odd names are cut and stay plain text", () => {
   assert.deepEqual(parts("<b onclick=x>", "עברית"), ["<b onclick=x>", "עברית"]);
 });
 
-const SHOW = {action:"show", claim:"g-1", workflow:"agent", ttl_ms:60000};
+const SHOW = {action:"show", claim:"g-1", workflow:"agent", ttl_ms:60000, cancel:true};
 const event = more => ({clientX:410, clientY:18, preventDefault() { this.prevented = true; }, stopPropagation(){}, ...more});
 
 test("only a trusted click on the button sends the cancel", () => {

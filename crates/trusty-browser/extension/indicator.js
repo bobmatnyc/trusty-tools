@@ -48,8 +48,9 @@ globalThis.TrustyControlIndicator = (() => {
       if (state.again && previous?.claim !== state.claim) return;
       if (previous && (previous.documentId !== documentId || previous.claim !== state.claim))
         await remove(tabId, previous.claim);
+      // #14662: `cancel` says that this worker takes the banner's "trusty-cancel".
       const ack = await bounded(chrome.tabs.sendMessage(tabId, {type:"trusty-control-indicator", action:"show",
-        claim:state.claim,workflow:state.workflow,ttl_ms:state.ttl_ms,concealed:concealing.has(tabId),...names.get(tabId)}, {documentId}));
+        claim:state.claim,workflow:state.workflow,ttl_ms:state.ttl_ms,concealed:concealing.has(tabId),cancel:true,...names.get(tabId)}, {documentId}));
       if (!ack?.shown) throw new Error("IndicatorUnavailable");
       clearTimeout(previous?.timer);
       const timer = setTimeout(() => clear(tabId, state.claim).catch(() => {}), state.ttl_ms);
