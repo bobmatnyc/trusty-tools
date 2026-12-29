@@ -550,7 +550,10 @@ class AwsNode(Node):
 
 
 def ps(*args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(["ps", "-ww", *args], capture_output=True, text=True, timeout=10)
+    # #14626: a start time is compared and recorded, so it is in UTC and in English whoever asks.
+    env = {k: v for k, v in os.environ.items() if k != "LC_ALL"}
+    env.update(TZ="UTC0", LC_TIME="C", **({"LC_CTYPE": os.environ["LC_ALL"]} if os.environ.get("LC_ALL") else {}))
+    return subprocess.run(["ps", "-ww", *args], capture_output=True, text=True, timeout=10, env=env)
 
 
 def not_this_runs_tunnel(pid: int, evo_dir: str | None) -> str | None:

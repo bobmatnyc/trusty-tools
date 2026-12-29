@@ -32,7 +32,7 @@ import time
 import traceback
 from typing import Any, Callable
 
-from . import ctl, metrics, ops, records, recovery, stops
+from . import ctl, metrics, ops, records, recovery, signer_end, stops
 from .completion import Completion
 from .gate import LINKS, Gate, RunEnding
 from .guard import CODER_MODE, mode_problem
@@ -436,11 +436,16 @@ class Agent:
     def finish(self) -> None:
         """#14192: the agent's last steps, on the main thread, after the stop and boot have ended.
 
-        End tcode's pipe, record what it still sent, wait for the workers. The stop listed the containers while a
+        End the signer and tcode's pipe, record what it still sent, wait for the workers. The stop listed the containers while a
         command it cut, or a worker, may still have been making one: then remove and list again.
         Test: `tests.test_stop_paths.BootStopTest`.
         """
         self.gate.close()                       # closed already; from here this thread may use the node
+        # #14626: the work is saved and the node is clean, so the signer is of no more use. On a thread: it may take 15 s,
+        # and a verb waits 30 s for this agent.
+        signer = threading.Thread(target=self.attempt, daemon=True,
+                                  args=("end the signer", lambda: signer_end.end(self.state, "tc-run agent")))
+        signer.start()
         if self.pipe is not None:
             self.pipe.end(FINISH_WAIT_S)
         self.gate.end("serve")
@@ -455,6 +460,7 @@ class Agent:
         proved = (self.state.get("cleanup") or {}).get("result") != "unproven"      # else the node does not answer
         if proved and (busy or self.gate.killed or not self.booted):
             self.attempt("remove the containers again", lambda: stops.settle(self, *stops.remove_all(self)))
+        signer.join()                           # bounded by itself; the last save has its end and its final account
         self.seal(busy)
 
     def seal(self, busy: bool) -> None:

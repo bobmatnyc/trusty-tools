@@ -42,7 +42,7 @@ from . import completion, ctl, guard, metrics, ops, records, recovery
 from .args import DEFAULT_SIGNER_PORT, MAX_DEADLINE_MIN, parser as _parser
 from .nodes import EvoNode, LINK_MODELS, NodeError, check_evo_start, make_node
 from .rundir import RunDir, new_run_id, now_iso, pid_alive, runs_root
-from .signers import last_start, other_signers
+from .signers import identify, last_start, other_signers
 
 TC_RUN = Path(__file__).resolve().parent.parent / "tc-run"
 
@@ -153,6 +153,10 @@ def check_signer_free(state: dict[str, Any]) -> None:
             other = json.loads(path.read_text())
         except (OSError, ValueError):
             continue
+        mine, its = state.get("signer_process") or {}, other.get("signer_process") or {}
+        if mine.get("started") and (mine["pid"], mine["started"]) == (its.get("pid"), its.get("started")):
+            raise UsageError(f"the signer (pid {mine['pid']}) belongs to run {other.get('run_id')}, whose verbs end it: "
+                             "start one signer per run")        # #14626
         live = not other.get("stop") and not other.get("teardown") and \
             (other.get("agent_pid") is None or pid_alive(other.get("agent_pid")))
         if live and other.get("model") in LINK_MODELS and (
@@ -185,6 +189,8 @@ def register(args: argparse.Namespace) -> tuple[str, RunDir, dict[str, Any]]:
     run_id, rd = claim_run_dir()
     try:
         state = new_state(args, run_id)
+        if state["model"] in LINK_MODELS and state["signer_log"]:
+            state["signer_process"] = identify(state)           # #14626: the one process this run may end
         rd.save(state)
         check_signer_free(state)        # after the save, so two starts at once see each other (both refuse)
     except BaseException:
@@ -501,6 +507,16 @@ def cmd_cleanup(args: argparse.Namespace) -> int:
                         or not state.get("stop") and recovery.unsaved(state, rd)) and state.get("node") == "evo":
                     ops.cleanup(state, rd, make_node(state, rd), state["run_id"])
                     rd.save(state)
+        for rd in runs:                 # #14626: last, as in every other end of a run
+            try:
+                held = records.end_signer(rd, args.verb)
+            except (OSError, ValueError, KeyError) as exc:      # the other runs' signers must still end
+                failed = True
+                print(f"tc-run: {rd.path.name}: its signer was not looked at: {exc}", file=sys.stderr)
+                continue
+            if held and held[0]["signer"] != "ended":
+                print(f"{rd.path.name} signer={held[0]['signer']}\nfully_decommissioned=no: {records.signer_why(held[0])}")
+            failed = failed or bool(held) and not (held[1] and held[0]["signer"] == "ended")
         for rd in runs:
             if rd.path.name not in known and (text := recovery.text(records.load(rd)[0])):
                 failed = True
