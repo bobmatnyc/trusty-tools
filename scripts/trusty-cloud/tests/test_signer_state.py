@@ -300,7 +300,7 @@ class StartRefusalTest(RealSigner, NodeCase):
             """The real list, without the signers of tests that run at the same time."""
             proc = real(*args)
             rows = [r for r in proc.stdout.splitlines(True) if "tc_signer" not in r or int(r.split()[0]) in self.mine]
-            proc.stdout = "".join(rows + self.extra)
+            proc.stdout = "".join(rows + (self.extra if "-ax" in args else []))      # `-p <pid>` lists that one only
             return proc
 
         patch = mock.patch.object(nodes, "ps", ps)
