@@ -704,6 +704,11 @@ trusty-architect-mcp reply <id> <text> [--force] [--done <task id>] [--task <tas
 trusty-architect-mcp show <id>
 trusty-architect-mcp list [--unread] [--kind KIND] [--older-than MIN]
 trusty-architect-mcp ack <id> [<id> ...] --note NOTE
+trusty-architect-mcp owner <task id>
+trusty-architect-mcp handoff <task id> <thread id> --generation <current generation>
+trusty-architect-mcp import <task id> <thread id> --since <date or time>
+trusty-architect-mcp run-check <task id> --thread <thread id> --due <planned time>
+trusty-architect-mcp run-clear <missed run id>
 ```
 
 - Tools: `architect_send` (one line in `inbox/pm-messages.jsonl`, the full
@@ -765,6 +770,31 @@ trusty-architect-mcp ack <id> [<id> ...] --note NOTE
   that event in every state. A `done:<task>:<thread>` row stops the replies to
   its message that were stored no later than the claim, unless its state is
   `failed`; it stops no later reply.
+- One owner (#14516): `inbox/codex-owners.json` maps a task id to `{thread,
+  generation, since, earlier}`; `earlier` lists the former owners with
+  `generation`, `since` and `until`. The file is replaced whole under
+  `inbox/codex-push.lock`, so a crash leaves the old record or the new one, and
+  nothing removes an entry. A record that cannot be read or understood is an
+  error, exit 1, never "no owner".
+  - `owner` and the tool `architect_task_owner` print `<task>: owner <thread>,
+    generation <n>, since <start>` or `<task>: no owner`, exit 0.
+  - The tool `architect_claim_task` claims for the thread in the call's
+    `_meta.threadId`. The first claim gets generation 1; the owner gets the same
+    answer again; another thread is refused.
+  - `handoff` moves a task to another thread at the next generation. The
+    generation given is the one the task has now, so the same command again
+    moves nothing. It is no tool of the server, nor is `import`, which records
+    an assignment kept by hand at generation 1 when no owner is on record.
+  - Only a thread with a row of the server in `inbox/codex-threads.jsonl` can
+    own a task; a row linked by hand does not count.
+  - After a handoff a reply to a message of an earlier owner goes to the new
+    owner, and the hook still shows what is owed. An event sent before is not
+    sent again. A thread that asked and never owned the task gets its own reply.
+    An `ack` of an older generation is refused; `generation` with `ack` is optional.
+- Missed runs (#14516): `run-check` ends with exit 0 only when the thread owns the
+  task. Else it ends with exit 1 and a message on stderr and adds `{id, task,
+  due, thread, reason, ts}` to `inbox/codex-missed-runs.jsonl`, once for each
+  task, planned time and thread. The hook block shows each until `run-clear`.
 - Task ids are `zz-T0x@0101` or `T93`, matched exactly. A ledger id without its
   stamp is refused before anything is written, because ledger ids are reused.
 - The checkout is `ARCHITECT_PROJECT_DIR`, else the nearest `ARCHITECT.md` at

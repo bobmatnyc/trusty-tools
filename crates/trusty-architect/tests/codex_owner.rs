@@ -1090,12 +1090,12 @@ fn the_hook_block_grows_linearly_with_the_missed_runs() {
             let (id, task) = (format!("{i:012x}"), format!("z{i:06}-T0x@0101"));
             let run = json!({"id": id, "task": task, "due": DUE, "thread": A, "reason": "none"});
             runs += &format!("{run}\n");
-            if i % (n / 10) != 0 {
-                runs += &format!("{}\n", json!({"id": id, "cleared": DUE}));
-            } else {
+            if i.is_multiple_of(n / 10) {
                 let said = format!("Task: {task} | done");
                 let report = json!({"ts": DUE, "kind": "fyi", "text": said});
                 queue += &format!("{report}\n");
+            } else {
+                runs += &format!("{}\n", json!({"id": id, "cleared": DUE}));
             }
             tasks += &format!("{}\n", json!({"id": id, "thread": A, "task": task}));
             let first = json!({"thread": A, "generation": 1, "since": SINCE, "until": SINCE});
