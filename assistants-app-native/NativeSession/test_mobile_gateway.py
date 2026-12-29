@@ -324,7 +324,7 @@ class MobilePairing(GatewayHarness):
 
     def test_speech_controls_need_a_signed_current_session(self):
         path = "/api/speech/controls"
-        known = {"pause_ms": [0, 1000], "tone": ["today", "warm", "calm", "cheerful", "serious"]}
+        known = {"pace": [0.8, 1.2], "pause_ms": [0, 1000], "tone": ["today", "warm", "calm", "cheerful", "serious"]}
         self.assertEqual(self.request("GET", path), (401, None))
         self.enroll()
         session = self.unlock()

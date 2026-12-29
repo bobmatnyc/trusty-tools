@@ -47,11 +47,13 @@ optional; without `controls` the speech is the same as before.
 
 | Control | Values | Effect |
 |---|---|---|
+| `pace` | 0.80 to 1.20, steps of 0.05 | Playback speed, set once at the provider before the first passage |
 | `pause_ms` | 0, 250, 500, 750, 1000 | Silence, as normal `audio` lines, after paragraphs and after sentences whose end is certain |
 | `tone` | `today`, `warm`, `calm`, `cheerful`, `serious` | One fixed sentence added to the provider's instructions; not certain to be heard |
 
 An unknown control or a bad value gets a 400 and the reason `bad_controls`,
-before any speech work. `GET /api/speech/controls`, signed, names the
+before any speech work. If the provider does not confirm the pace, the request
+fails with the reason `pace_refused`. `GET /api/speech/controls`, signed, names the
 controls this service knows; an older service answers 404.
 
 ## Owner token (#13070)

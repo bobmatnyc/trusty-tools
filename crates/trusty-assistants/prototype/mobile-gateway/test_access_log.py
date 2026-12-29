@@ -254,7 +254,7 @@ class SpeechEndTest(GatewayCase):
 
     def test_speech_controls_need_a_signed_current_session(self) -> None:
         path = "/api/speech/controls"
-        known = {"pause_ms": [0, 1000], "tone": ["today", "warm", "calm", "cheerful", "serious"]}
+        known = {"pace": [0.8, 1.2], "pause_ms": [0, 1000], "tone": ["today", "warm", "calm", "cheerful", "serious"]}
         self.assertEqual(self.call("GET", path)[0], 401)
         handle = self.pair()
         self.assertEqual(self.call("GET", path, headers={"X-TA-Session": handle})[0], 401)

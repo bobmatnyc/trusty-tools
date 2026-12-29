@@ -88,6 +88,7 @@ def relayed(value):
     handler = MagicMock(connection=ours, wfile=io.BytesIO())
     handler.server.prepared_voice.take.return_value = (relay, MagicMock())
     with ours, theirs, relay, peer:
+        peer.settimeout(2)  # a refused request never reaches the worker
         peer.sendall(marin_speech.line({"audio": "AAA="}) + marin_speech.line({"done": True}))
         # The scripted answer ends the request; sending is first in line because the socket is writable.
         marin_speech.serve(handler, json.dumps(value).encode())
@@ -128,12 +129,58 @@ class Controls(unittest.TestCase):
            '{"tone": "angry-7f3a"}', '{"tone": "Warm"}', '{"tone": ""}', '{"tone": null}', '{"tone": ["warm"]}',
            '{"tone": {}}', '{"tone": 1}', '{"pause_ms": true}', '{"pause_ms": false}', '{"pause_ms": NaN}',
            '{"pause_ms": Infinity}', '{"pause_ms": "500"}', '{"pause_ms": null}', '{"pause_ms": -250}',
-           '{"pause_ms": 300}', '{"pause_ms": 1250}', '{"pause_ms": [500]}', '{"instructions": "Shout."}')
+           '{"pause_ms": 300}', '{"pause_ms": 1250}', '{"pause_ms": [500]}', '{"instructions": "Shout."}',
+           '{"pace": true}', '{"pace": NaN}', '{"pace": Infinity}', '{"pace": -Infinity}', '{"pace": "1.1"}',
+           '{"pace": null}', '{"pace": 0.79}', '{"pace": 0.75}', '{"pace": 1.21}', '{"pace": 1.25}', '{"pace": 1.12}',
+           '{"pace": 0}', '{"pace": -1}', '{"pace": 1e999}', '{"pace": 1' + "0" * 400 + '}', '{"pace": [1.1]}')
 
     def test_invalid_controls_are_refused_before_any_worker(self):
         for controls in self.BAD:
             with self.subTest(controls=controls):
                 self.refused(f'{{"text": {json.dumps(TEXT)}, "controls": {controls}}}'.encode())
+
+
+class PaceProvider(Provider):
+    """Answers a session update with `answers`, or by confirming it."""
+
+    def __init__(self, answers=None):
+        super().__init__()
+        self.answers = answers
+
+    def answer(self, value):
+        if value["type"] == "session.update":
+            self.events += [{"type": "session.updated", "session": value["session"]}] if self.answers is None else self.answers
+        else:
+            super().answer(value)
+
+
+class Pace(unittest.TestCase):
+    def test_pace_is_set_once_before_the_first_passage(self):
+        ws = PaceProvider()
+        self.assertEqual(heard(marin_speech.render(ws, TEXT, {"pace": 1.1})), ["voice", "voice"])
+        self.assertEqual(json.loads(ws.sent[0]), {
+            "type": "session.update", "session": {"type": "realtime", "audio": {"output": {"speed": 1.1}}}})
+        self.assertEqual(ws.sent[1:], TODAY)
+
+    def test_an_unconfirmed_pace_is_never_spoken(self):
+        def updated(output):
+            return {"type": "session.updated", "session": {"audio": {"output": output}}}
+
+        for answer in ({"type": "error", "error": {"message": "x"}}, updated({"speed": 1.0}), updated({}),
+                       updated({"speed": None}), updated(None), {"type": "session.updated"}):
+            with self.subTest(answer=answer):
+                ws = PaceProvider([{"type": "other.event"}, answer])
+                with self.assertRaises(marin_speech.SpeechFailure) as failure:
+                    list(marin_speech.render(ws, TEXT, {"pace": 0.8}))
+                self.assertEqual(failure.exception.reason, "pace_refused")
+                self.assertEqual(ws.requests(), [])
+        self.assertEqual(marin_speech.WorkerError("pace_refused").reason, "pace_refused")
+
+    def test_steps_reach_the_worker_and_the_default_does_not(self):
+        for sent, kept in ((0.8, 0.8), (1.2, 1.2), (0.95, 0.95), (1.1500000000000001, 1.15), (1.2000000000000002, 1.2)):
+            self.assertEqual(json.loads(relayed({"text": TEXT, "controls": {"pace": sent}}))["controls"], {"pace": kept})
+        for default in (1, 1.0):
+            self.assertEqual(relayed({"text": TEXT, "controls": {"pace": default}}), marin_speech.line({"text": TEXT}))
 
 
 class Tone(unittest.TestCase):
@@ -253,10 +300,12 @@ class Comparison(unittest.TestCase):
     """No setting weakens the comparison of the spoken words with the text."""
 
     def test_other_words_are_refused_with_every_setting(self):
-        for controls in ({}, {"tone": "cheerful"}, {"pause_ms": 1000}, {"pause_ms": 250, "tone": "warm"}):
+        for controls in ({}, {"tone": "cheerful"}, {"pause_ms": 1000}, {"pause_ms": 250, "tone": "warm"},
+                         {"pace": 0.8}, {"pace": 1.2, "pause_ms": 250, "tone": "warm"}):
             for text in ("It costs $5.", "Ask Catherine first."):
                 with self.subTest(controls=controls, text=text):
-                    ws = Provider({text: 2})
+                    ws = PaceProvider()
+                    ws.wrong = {text: 2}
                     with self.assertRaises(marin_speech.SpeechRefused):
                         self.assertEqual(list(marin_speech.render(ws, text, controls)), [])
                     self.assertEqual(len(ws.requests()), 2)

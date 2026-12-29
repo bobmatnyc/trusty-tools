@@ -35,6 +35,10 @@ TONES = {
     "cheerful": " Use a bright and cheerful voice.",
     "serious": " Use a serious and factual voice.",
 }
+PACE = (0.8, 1.2)  # in steps of 0.05; 1.0 is today's speech
+# From the provider's reference, see the app contract "Marin controls", provider facts. The reference does not name
+# MODEL for this field; a check with the real provider must confirm it.
+SPEED_FIELD = ("session", "audio", "output", "speed")
 PAUSES = (0, 250, 500, 750, 1000)  # milliseconds of silence between sentences
 # Common abbreviations of four or more letters: the "." after them may not end a sentence.
 ABBREVIATIONS = frozenset("""
@@ -242,12 +246,37 @@ def controlled_passages(text, pause):
 
 # The controls that differ from today's speech, or ValueError.
 def checked_controls(value):
-    if not isinstance(value, dict) or value.keys() - {"pause_ms", "tone"}:
+    if not isinstance(value, dict) or value.keys() - {"pace", "pause_ms", "tone"}:
         raise ValueError("Unknown control")
     pause, tone = value.get("pause_ms", 0), value.get("tone", "today")
     if type(pause) is not int or pause not in PAUSES or not isinstance(tone, str) or tone not in TONES:
         raise ValueError("Invalid control")
-    return ({"pause_ms": pause} if pause else {}) | ({"tone": tone} if tone != "today" else {})
+    pace = value.get("pace", 1)
+    # The first test also stops NaN and infinity; the tolerance is for the float noise of a slider.
+    if type(pace) not in (int, float) or not 0 < pace < 2 or abs(pace * 20 - round(pace * 20)) > 1e-6:
+        raise ValueError("Invalid pace")
+    pace = round(pace * 20) / 20
+    if not PACE[0] <= pace <= PACE[1]:
+        raise ValueError("Invalid pace")
+    return ({"pace": pace} if pace != 1 else {}) | ({"pause_ms": pause} if pause else {}) | ({"tone": tone} if tone != "today" else {})
+
+
+# Why: speech at another pace than the chosen one must not pass in silence.
+# What: sets the session's speed and waits until the provider confirms that value; anything else is `pace_refused`.
+# Test: `test_pace_is_set_once_before_the_first_passage`, `test_an_unconfirmed_pace_is_never_spoken`
+def set_pace(ws, pace):
+    update = pace
+    for name in reversed(SPEED_FIELD):
+        update = {name: update}
+    update["session"]["type"] = "realtime"
+    ws.send(json.dumps({"type": "session.update", **update}))
+    event, deadline = {}, time.monotonic() + 10
+    while event.get("type") not in ("session.updated", "error"):
+        event = json.loads(ws.recv(timeout=max(0, deadline - time.monotonic())))
+    for name in SPEED_FIELD:
+        event = event.get(name) if isinstance(event, dict) else None
+    if type(event) not in (int, float) or abs(event - pace) > 1e-6:
+        raise SpeechFailure("The provider did not set the pace", "pace_refused")
 
 
 def audio_frames(audio):
@@ -266,6 +295,8 @@ def audio_frames(audio):
 def render(ws, text, controls=None):
     controls = controls or {}
     pause, instructions = controls.get("pause_ms", 0), INSTRUCTIONS + TONES[controls.get("tone", "today")]
+    if "pace" in controls:
+        set_pace(ws, controls["pace"])
     produced, skipped, paused = False, 0, False
     for new_part, passage in controlled_passages(text, pause):
         paused = paused or new_part
@@ -412,7 +443,7 @@ class ClientClosed(Exception):
     """The client went away; not a server fault."""
 
 
-REASONS = ("refused", "timed_out", "provider_error", "empty_audio", "cut_stream", "other")
+REASONS = ("refused", "timed_out", "provider_error", "empty_audio", "cut_stream", "pace_refused", "other")
 
 
 class WorkerError(OSError):
@@ -446,7 +477,7 @@ def send_error(handler, code, message):
 
 # What the app asks before it offers the controls; an older service answers 404.
 def send_controls(handler):
-    send_json(handler, 200, {"pause_ms": [PAUSES[0], PAUSES[-1]], "tone": list(TONES)})
+    send_json(handler, 200, {"pace": PACE, "pause_ms": [PAUSES[0], PAUSES[-1]], "tone": list(TONES)})
 
 
 def send_json(handler, code, value):
