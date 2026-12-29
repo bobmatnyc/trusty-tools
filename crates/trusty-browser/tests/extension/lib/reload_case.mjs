@@ -34,6 +34,7 @@ export async function staged(t, {serve, requests = [], ...options}, body) {
       return body({step, run, url});
     }, {serve, ...options});
   } catch (error) {
+    t.diagnostic(`server: ${requests.join(", ")}`);
     throw new Error(`step "${now}": ${over ? `the case took more than ${CASE} ms: ` : ""}${error.message}`);
   } finally { clearTimeout(limit); }
 }
@@ -41,7 +42,8 @@ export async function staged(t, {serve, requests = [], ...options}, body) {
 // One read with reload of `tab`. `hook({method, send, ...})` stands in for a debugger command and answers for it; it can
 //   act between the command and its answer. The read gives its check 5 s in all, so a hook's waits are short.
 // Answers {before, after}: the document at each end, null when the page did not answer; the reply; whether the debugger
-//   was still attached 2 s after it; the commands sent; the trace; and `fault`, what went wrong in the hook.
+//   was still attached 2 s after it; the commands sent; the trace; and `fault`, what went wrong in the hook, or in a
+//   command unless the hook marked its error `expected`. The read itself gets every error.
 export const read = (hook = "null") => `async ({tab, window_ms = 300, act = null}) => {
   const api = chrome.debugger, real = api.sendCommand, began = performance.now(), sent = [];
   const trace = globalThis.__trace = [], rest = ms => new Promise(done => setTimeout(done, ms));
@@ -73,8 +75,8 @@ export const read = (hook = "null") => `async ({tab, window_ms = 300, act = null
     note("> " + method);
     const send = () => real.call(api, target, method, ...more);
     if (!hook) return send();
-    try { return await hook({method, send, act, tab, trace, note, until, inPage}); } catch (error) {
-      fault ??= method + ": " + error.message;
+    try { return await hook({method, params:more[0], send, act, tab, trace, note, until, inPage}); } catch (error) {
+      if (!error.expected) fault ??= method + ": " + error.message;
       throw error;
     }
   };
@@ -157,11 +159,35 @@ export const OVERTAKEN = `async ({method, send, trace, note, until, inPage}) => 
   return answer;
 }`;
 
+// The page asks for /from-worker, which its service worker answers with "worker", and the server otherwise.
+export const FROM_WORKER = `async () => (await (await fetch("/from-worker")).text()).slice(0, 6)`;
+
 // The user presses Cancel in the step in which Page.reload goes out.
-export const CANCELS = `async ({method, send, note, tab}) => {
-  if (method !== "Page.reload") return send();
-  const answer = send();
-  TrustyCancel.cancel(tab, {x:-1000, y:-1000});
-  note("Cancel");
-  return answer;
-}`;
+// Why: 800 ms after a Cancel the read waits for no answer any more. It sends the commands that undo its work and
+//   detaches; Chrome runs them or drops their effect with the attachment, and rejects each one it has not answered yet.
+// What: such a rejection is `expected`: this message alone, after the Cancel alone, and only for the four that the page's process answers.
+//   `act.busy` makes sure of that order: the page is busy from before the detach until after it, so its process
+//   answers nothing. The page asks its service worker before that, while the read keeps the worker out.
+export const CANCELS = `(() => {
+  const UNDOES = ["Network.setBypassServiceWorker", "Runtime.disable", "Network.disable", "Page.disable"];
+  let cancelled = false;
+  return async ({method, params, send, act, note, tab, inPage}) => {
+    if (cancelled) {
+      try { return await send(); } catch (error) {
+        error.expected = error.message === "Detached while handling command." && UNDOES.includes(method) && !params?.bypass;
+        if (error.expected) note("cut off by the detach: " + method);
+        throw error;
+      }
+    }
+    if (method !== "Page.reload") return send();
+    if (act?.busy) {
+      note("/from-worker during the check: " + (await inPage(${FROM_WORKER})).result);
+      await inPage(() => { setTimeout(() => { for (const end = performance.now() + 2000; performance.now() < end;); }, 100); });
+    }
+    const answer = send();
+    TrustyCancel.cancel(tab, {x:-1000, y:-1000});
+    cancelled = true;
+    note("Cancel");
+    return answer;
+  };
+})()`;

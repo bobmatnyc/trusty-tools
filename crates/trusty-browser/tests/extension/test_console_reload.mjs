@@ -7,7 +7,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {OPEN} from "./lib/chromium.mjs";
-import {CANCELS, LEAVES, OVERTAKEN, WHILE_ARMED, read, staged} from "./lib/reload_case.mjs";
+import {CANCELS, FROM_WORKER, LEAVES, OVERTAKEN, WHILE_ARMED, read, staged} from "./lib/reload_case.mjs";
 
 const SLOW = 3000; // ms the server takes for a reload of /slow; the read waits 5 s.
 // Logs the number of this load of the tab before anything else.
@@ -26,6 +26,10 @@ const PAGES = {
     document.open(); document.write("<p>written</p>"); document.close();
   }, 0), {once:true});</script>`,
 };
+// A service worker that takes the open page at once and answers /from-worker alone.
+const WORKER = `addEventListener("install", () => skipWaiting());
+addEventListener("activate", e => e.waitUntil(clients.claim()));
+addEventListener("fetch", e => { if (new URL(e.request.url).pathname === "/from-worker") e.respondWith(new Response("worker")); });`;
 // The server, what it received as "METHOD /path", and `hold`: called for /next, which is answered when it resolves.
 function site() {
   const requests = [], one = {requests, hold:async () => {}, count:line => requests.filter(r => r === line).length};
@@ -35,7 +39,11 @@ function site() {
     req.resume();
     const again = one.count(`${req.method} ${pathname}`) > 1;
     const send = () => { res.writeHead(200, {"Content-Type":"text/html; charset=utf-8"}); res.end(PAGES[pathname] ?? `${COUNTS}<p>${pathname}</p>`); };
-    if (pathname === "/away" && again) { // Another origin of the same server.
+    if (pathname === "/sw.js") {
+      res.writeHead(200, {"Content-Type":"text/javascript"});
+      res.end(WORKER);
+    } else if (pathname === "/from-worker") res.end("server");
+    else if (pathname === "/away" && again) { // Another origin of the same server.
       res.writeHead(302, {Location:`http://localhost:${req.socket.localPort}/landed`});
       res.end();
     } else if (pathname === "/slow" && again) setTimeout(send, SLOW);
@@ -150,36 +158,55 @@ test("a page that leaves as the reload goes out is not answered for, though Chro
   });
 });
 
-test("Cancel right after the reload went out never sends a submitted form again, and the page stays", {timeout:120000}, t => {
-  const one = site();
-  return staged(t, one, async ({step, url}) => {
-    const {tab} = await step("open the form", OPEN, url + "form");
-    await step("send the form and wait for its result", `async tab => {
-      const trace = globalThis.__trace = [];
-      await chrome.scripting.executeScript({target:{tabId:tab}, func:() => { setTimeout(() => document.getElementById("f").requestSubmit(), 0); }});
-      for (const end = Date.now() + 10000; Date.now() < end; await new Promise(done => setTimeout(done, 100))) {
-        const [at] = await chrome.scripting.executeScript({target:{tabId:tab}, func:() => location.pathname + " " + document.readyState}).catch(() => [{}]);
-        if (at.result !== trace.at(-1)) trace.push(at.result);
-        if (at.result === "/done complete") return;
+test("Cancel right after the reload went out never sends a submitted form again, and the page stays", {timeout:240000}, async t => {
+  for (const busy of [false, true]) {
+    const name = busy ? "Cancel, page busy at the detach" : "Cancel", one = site();
+    await staged(t, one, async ({step, url}) => {
+      const {tab} = await step("open the form", OPEN, url + "form");
+      await step("send the form and wait for its result", `async tab => {
+        const trace = globalThis.__trace = [];
+        await chrome.scripting.executeScript({target:{tabId:tab}, func:() => { setTimeout(() => document.getElementById("f").requestSubmit(), 0); }});
+        for (const end = Date.now() + 10000; Date.now() < end; await new Promise(done => setTimeout(done, 100))) {
+          const [at] = await chrome.scripting.executeScript({target:{tabId:tab}, func:() => location.pathname + " " + document.readyState}).catch(() => [{}]);
+          if (at.result !== trace.at(-1)) trace.push(at.result);
+          if (at.result === "/done complete") return;
+        }
+        throw new Error("the form's result never loaded");
+      }`, tab);
+      assert.equal(one.count("POST /done"), 1, "the form was not sent once before the read");
+      const ask = `async tab => (await chrome.scripting.executeScript({target:{tabId:tab}, world:"MAIN", func:${FROM_WORKER}}))[0].result`;
+      if (busy) {
+        await step("the page gets a service worker", `async tab => {
+          await chrome.scripting.executeScript({target:{tabId:tab}, world:"MAIN", func:async () => {
+            const taken = new Promise(done => navigator.serviceWorker.addEventListener("controllerchange", done, {once:true}));
+            await navigator.serviceWorker.register("/sw.js");
+            await taken;
+          }});
+        }`, tab);
+        assert.equal(await step("ask the service worker before the read", ask, tab), "worker");
       }
-      throw new Error("the form's result never loaded");
-    }`, tab);
-    assert.equal(one.count("POST /done"), 1, "the form was not sent once before the read");
-    const seen = await step("read, with Cancel after Page.reload", read(CANCELS), {tab});
-    show(t, "Cancel", seen);
-    assert.deepEqual([seen.reply.error, seen.reply.reason], ["OutcomeUnknown", "user_cancelled"], why(seen));
-    assert.equal(seen.sent.filter(m => m === "Page.reload").length, 1, why(seen));
-    // A request the page makes now reaches the server after one that a late reload would have made.
-    await step("the page answers and its tab is idle", `async tab => {
-      await chrome.scripting.executeScript({target:{tabId:tab}, func:async () => { await fetch("/later"); }});
-      for (const end = Date.now() + 5000; (await chrome.tabs.get(tab)).status !== "complete"; await new Promise(done => setTimeout(done, 50))) {
-        if (Date.now() > end) throw new Error("the tab is still loading");
+      const seen = await step(`read, ${name}`, read(CANCELS), {tab, act:{busy}});
+      show(t, name, seen);
+      assert.deepEqual([seen.reply.error, seen.reply.reason], ["OutcomeUnknown", "user_cancelled"], why(seen));
+      assert.equal(seen.sent.filter(m => m === "Page.reload").length, 1, why(seen));
+      // A request the page makes now reaches the server after one that a late reload would have made.
+      await step("the page answers and its tab is idle", `async tab => {
+        await chrome.scripting.executeScript({target:{tabId:tab}, func:async () => { await fetch("/later"); }});
+        for (const end = Date.now() + 5000; (await chrome.tabs.get(tab)).status !== "complete"; await new Promise(done => setTimeout(done, 50))) {
+          if (Date.now() > end) throw new Error("the tab is still loading");
+        }
+      }`, tab);
+      if (busy) {
+        // Chrome did not answer the restore of the bypass before the detach, and the tab still has its service worker back.
+        assert.ok(seen.trace.some(line => line.endsWith("cut off by the detach: Network.setBypassServiceWorker")), why(seen));
+        assert.ok(seen.trace.some(line => line.endsWith("/from-worker during the check: server")), why(seen));
+        assert.equal(await step("ask the service worker after the read", ask, tab), "worker", why(seen));
       }
-    }`, tab);
-    assert.equal(one.count("GET /later"), 1, `the page's request did not arrive: ${one.requests}`);
-    assert.equal(one.count("POST /done"), 1, `the form was sent again; ${why(seen)}`);
-    assert.deepEqual([seen.after, seen.path], [seen.before, "/done"], why(seen));
-  });
+      assert.equal(one.count("GET /later"), 1, `the page's request did not arrive: ${one.requests}`);
+      assert.equal(one.count("POST /done"), 1, `the form was sent again; ${why(seen)}`);
+      assert.deepEqual([seen.after, seen.path], [seen.before, "/done"], why(seen));
+    });
+  }
 });
 
 test("a reload that ends on another origin shows the new document, or says DocumentChanged when it may not be read", {timeout:240000}, async t => {
