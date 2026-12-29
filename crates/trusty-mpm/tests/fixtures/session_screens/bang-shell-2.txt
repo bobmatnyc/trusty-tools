@@ -1,0 +1,50 @@
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Haiku 5.5 · Claude Basic
+ ▝▝   ▝▝   /private/tmp/pm-a2.qaWGZE/demo-notes
+
+  ✉ You've got mail · a letter from the Claude Code team · /letter to open
+
+❯ Reply with one word: ok
+
+⏺ ok
+
+✻ Worked for 0s · done 12:00 AM
+
+!  sleep 90
+  ⎿  (Bash completed with no output)
+
+⏺ The sleep 90 finished with no output and no errors.
+
+✻ Worked for 1m 31s · done 12:01 AM
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on · ? for shortcuts · ← 2 agents
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

@@ -367,11 +367,106 @@ fn a_view_beside_an_open_input_box_decides_nothing() {
         let running = boxed("⏺ Hi.\n\n✻ Doing… (28s)", &below);
         assert_eq!(state(&running), ActivityState::Working, "{running}");
     }
-    let choice = format!("{BYPASS}\n\n{list}  enter to confirm · esc to close");
-    assert_eq!(
-        state(&boxed(done, &choice)),
-        ActivityState::BlockedOnPermission
-    );
+    // With a rule of its own under the box, the box may be open or old.
+    let ruled = boxed(done, BYPASS) + &format!("\n{RULE}\n{list}  enter to view · esc to close\n");
+    assert_eq!(state(&ruled), ActivityState::Unknown);
+}
+
+/// A list or a slider beside an open input box that takes a choice, in any
+/// words, never lets the rest of the screen decide.
+#[test]
+fn a_choice_beside_an_open_input_box_is_never_settled() {
+    let list = "  Work\n\n  ❯ water the beds\n    level of the tank\n\n";
+    let slider = "  Work\n\n  low ───▲─── high\n\n";
+    for above in [
+        "",
+        "⏺ Hi.\n\n✻ Cooked for 1s · done 10:24 PM",
+        "⏺ Hi.\n\n✻ Doing… (28s)",
+    ] {
+        for hints in [
+            "enter to confirm · esc to close",
+            "enter to apply · esc to close",
+            "return to use it · esc to go back",
+            "space to toggle · esc to close",
+        ] {
+            let screen = boxed(above, &format!("{BYPASS}\n\n{list}  {hints}"));
+            assert_eq!(
+                state(&screen),
+                ActivityState::BlockedOnPermission,
+                "{screen}"
+            );
+            let ruled = boxed(above, BYPASS) + &format!("\n{RULE}\n{list}  {hints}\n");
+            assert_eq!(state(&ruled), ActivityState::BlockedOnPermission, "{ruled}");
+            let arrows = format!("{BYPASS}\n\n{list}  ↓ to navigate · {hints}");
+            assert_eq!(
+                state(&boxed(above, &arrows)),
+                ActivityState::Unknown,
+                "{arrows}"
+            );
+            let slider = format!("{BYPASS}\n\n{slider}  {hints}");
+            assert_eq!(
+                state(&boxed(above, &slider)),
+                ActivityState::Unknown,
+                "{slider}"
+            );
+        }
+    }
+    // A hint of the input box itself.
+    let footer = format!("{BYPASS}\n  enter to send");
+    let working = boxed("⏺ Hi.\n\n✻ Doing… (28s)", &footer);
+    assert_eq!(state(&working), ActivityState::Working);
+}
+
+/// BUILT, NOT REAL: no capture of the transcript view (`ctrl+o`) exists. Its
+/// footer starts with a text from the program's strings; the hints after it are
+/// invented. By the definitions the conversation decides, and the view is never
+/// blocked.
+#[test]
+fn the_transcript_view_is_never_blocked() {
+    let prompt = "❯ go\n\n⏺ Bash(ls)\n  ⎿  beds";
+    for (end, want) in [
+        ("✻ Doing… (28s)", ActivityState::Working),
+        (
+            "⏺ Hi.\n\n✻ Cooked for 1s · done 10:24 PM · 1 shell still running",
+            ActivityState::Working,
+        ),
+        (
+            "⏺ Hi.\n\n✻ Cooked for 1s · done 10:24 PM",
+            ActivityState::Done,
+        ),
+        ("❯ go on\n  ⎿  Interrupted", ActivityState::Done),
+        (
+            "❯ go on\n\n∷ API Error: Connection refused",
+            ActivityState::Errored,
+        ),
+        ("⏺ Hi.", ActivityState::Unknown),
+        (
+            "❯ /theme\n  ⎿  Theme picker dismissed",
+            ActivityState::Unknown,
+        ),
+        ("❯ go on", ActivityState::Unknown),
+        (
+            "⏺ It asks:\n\n  ❯ 1. Yes\n    2. No",
+            ActivityState::Unknown,
+        ),
+    ] {
+        for footer in [
+            "  Showing detailed transcript · ctrl+o to toggle\n",
+            "  Showing detailed transcript\n\n  v to edit · enter to open · esc to close\n",
+            "  Showing detailed transcript · ctrl+o to toggle\n────────────────── garden ─\n",
+        ] {
+            for rule in [RULE, ""] {
+                let screen = format!("{prompt}\n\n{end}\n\n{rule}\n{footer}");
+                assert_eq!(state(&screen), want, "{screen}");
+            }
+        }
+    }
+    // The words in a reply over an open box, and in a shell.
+    let words = "  Showing detailed transcript · ctrl+o to toggle";
+    let reply = boxed(&format!("⏺ The footer says:\n\n{words}"), BYPASS);
+    assert_eq!(state(&reply), ActivityState::Done);
+    let shell = format!("⏺ Hi.\n\n✻ Cooked for 1s\n\n{RULE}\n{words}\nuser@host % \n");
+    assert_eq!(state(&shell), ActivityState::Unknown);
 }
 
 /// The key hints of a dialog count in any wording; other text does not.
@@ -1293,6 +1388,20 @@ fn the_output_of_a_slash_command_is_no_turn() {
     assert_eq!(state(&boxed(review, BYPASS)), ActivityState::Done);
     let path = "⏺ Hi.\n\n❯ /srv/garden/beds.txt is wrong\n  ⎿  read beds.txt";
     assert_eq!(state(&boxed(path, BYPASS)), ActivityState::Idle);
+}
+
+/// REAL: a `!` command that runs after an ended turn (1), or with no ended turn
+/// on the screen (3), and the first one after it ended and Claude Code took a
+/// turn of its own (2). No capture shows a command that ends without such a turn.
+#[test]
+fn a_real_shell_command_is_working_until_it_has_ended() {
+    for screen in [real!("bang-shell-1"), real!("bang-shell-3")] {
+        assert_eq!(state(screen), ActivityState::Working, "{screen}");
+        // BUILT: the rows under the command alone, without the footer's hint.
+        let rows = screen.replace("esc to interrupt", "? for shortcuts");
+        assert_eq!(state(&rows), ActivityState::Working, "{rows}");
+    }
+    assert_eq!(state(real!("bang-shell-2")), ActivityState::Done);
 }
 
 /// BUILT. By the definitions, the output of a `!` command is no turn: the turn
