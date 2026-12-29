@@ -8,8 +8,9 @@ What: `run_calls` runs each call group from the data file in its own thread.
     rpc        one JSON-RPC line on a unix socket; only what rpc_allowed lists.
                A trusty CLI is never run: it starts a daemon that is down. A
                connect starts nothing, so a stopped daemon is `unreachable`.
-    footprint  pid from launchd, then phys_footprint, which counts compressed
-               memory, from footprint(1)
+    footprint  pid from launchd, then the physical footprint, which counts
+               compressed memory, from perf_proc_footprint.py. Never from
+               footprint(1), which can pause the daemon it reads
     text_int   argv, stdout is one whole number
   A reason never quotes a daemon's text, which may hold a private path.
 Test: scripts/tests/test_perf_health_checks.py
@@ -25,6 +26,8 @@ import subprocess
 import threading
 import time
 from pathlib import Path
+
+import perf_proc_footprint
 
 REPO = Path(__file__).resolve().parents[2]
 _LIVE = set()
@@ -176,17 +179,15 @@ def _rpc(call, timeout_s):
 
 
 def _footprint(call, timeout_s):
-    until = time.monotonic() + timeout_s
     listing = run_program(call.get("pid_argv") or ["launchctl", "list", call["label"]], timeout_s)
     pid = re.search(r'"PID"\s*=\s*(\d+);', listing)
     if not pid:
         raise CallError("unreachable", f"{call['label']}: launchd shows no running process")
-    argv = call.get("argv") or ["footprint", "-f", "bytes", "--noCategories", "-p"]
-    text = run_program(argv + [pid.group(1)], max(0.01, until - time.monotonic()))
-    size = re.search(r"^\s*phys_footprint:\s*(\d+) B\s*$", text, re.M)
-    if not size or int(size.group(1)) == 0:
-        raise CallError("malformed", "footprint: no phys_footprint figure")
-    return {"bytes": int(size.group(1))}
+    # A read that raises is this call's failure (_run_one).
+    size = perf_proc_footprint.system_reader()(int(pid.group(1))).footprint
+    if not size:
+        raise CallError("malformed", "footprint: the process counter reads 0")
+    return {"bytes": size}
 
 
 def _text_int(call, timeout_s):

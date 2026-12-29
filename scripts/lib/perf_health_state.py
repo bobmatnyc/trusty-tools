@@ -179,4 +179,5 @@ def read_pause(folder, state, now, max_s):
         return False, {"status": "fail", "code": "pause-too-long",
                        "detail": f"paused {iso(state['pause_since'])} to {iso(until)}, limit "
                                  f"{max_s / 3600:g} h, checks run; clear it with resume"}
-    return True, {"status": "ok", "code": "", "detail": f"paused until {iso(until)}: {reason}"}
+    # The reason stays in the pause file: a recovery alert quotes this detail (#14231).
+    return True, {"status": "ok", "code": "", "detail": f"paused until {iso(until)}"}

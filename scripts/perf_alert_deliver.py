@@ -9,7 +9,7 @@ change "bad" or "recovered", text) and runs, for each id not yet delivered,
 with ARCHITECT_INBOX_DIR set. "bad" is a blocker, "recovered" an fyi; the line
 ends in `[<id>]`. `<state-dir>/alerts-sent.jsonl` gets {id, state: "sending"}
 before a send and {id, state: "sent"} after exit 0. Any other exit leaves the
-line due for the next run.
+line due for the next run, and later lines of the same check wait behind it.
 A kill between the send and its record leaves "sending". The next run then
 looks for `[<id>]` in the inbox's pm-messages.jsonl: found means delivered,
 not found means it is sent again. So this errs towards sending twice, and only
@@ -17,7 +17,8 @@ when that file was rotated or removed in between.
 Usage: perf_alert_deliver.py --state-dir DIR --bin FILE --inbox DIR
 Exit: 0 nothing left due, 10 a line of the due file is unreadable, 20 failed
 (missing binary or inbox, or a send failed). The last stdout line says why.
-Test: `perf_timer_selftest.sh` (fake binary only).
+Test: `perf_timer_selftest.sh` and scripts/tests/test_perf_health_checks.py
+(fake binary only).
 """
 from __future__ import annotations
 
@@ -102,7 +103,10 @@ def main() -> int:
     messages = Path(args.inbox) / "pm-messages.jsonl"
     env = dict(os.environ, ARCHITECT_INBOX_DIR=args.inbox)
     sent, failures = 0, []
+    held: set[str] = set()  # checks with an unsent line; a later one must not overtake it
     for ident, row in todo.items():
+        if str(row.get("check")) in held:
+            continue
         tag = "[%s]" % ident
         if states.get(ident) == "sending" and any(tag in line for line in read_lines(messages)):
             record(sent_path, ident, "sent")
@@ -115,12 +119,14 @@ def main() -> int:
                                  env=env, capture_output=True, text=True, timeout=SEND_TIMEOUT_S)
         except subprocess.TimeoutExpired:
             failures.append("timeout after %ds" % SEND_TIMEOUT_S)
-            break
+            held.add(str(row.get("check")))
+            continue
         except OSError as exc:
             failures.append(type(exc).__name__)
             break
         if run.returncode != 0:
             failures.append("exit %d %s" % (run.returncode, " ".join(run.stderr.split())[:200]))
+            held.add(str(row.get("check")))
             continue
         record(sent_path, ident, "sent")
         sent += 1

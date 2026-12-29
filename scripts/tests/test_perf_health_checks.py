@@ -24,7 +24,9 @@ SCRIPTS = Path(__file__).resolve().parents[1]
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(SCRIPTS))
 
+import perf_alert_deliver as deliver  # noqa: E402
 import perf_health_checks as engine  # noqa: E402
+import perf_proc_footprint as counters  # noqa: E402
 
 rules, store = engine.rules, engine.store
 DATA = json.loads((SCRIPTS / "perf_health_data.json").read_text())
@@ -32,6 +34,7 @@ START, TICK, GIB = 1_800_000_000, 900, 1 << 30
 EXPECT = {c["id"]: c["expect"] for c in DATA["checks"] if c["type"] == "query"}
 
 
+PIDS = {42: "search.footprint", 43: "memory.footprint"}
 QUERY_IDS = {c["params"]["body"]["text"]: c["id"] for c in DATA["calls"]
              if c.get("method") == "search.query"}
 
@@ -136,10 +139,13 @@ class World(unittest.TestCase):
             if call["kind"] == "rpc":
                 call["socket"] = str(self.root / "s")
             elif call["kind"] == "footprint":
-                call["pid_argv"] = ["echo", '"PID" = 42;']
-                call["argv"] = ["sh", "-c", f"cat {path}"]
+                call["pid_argv"] = ["echo", '"PID" = %d;' % (42 if "search" in path else 43)]
             else:
                 call["argv"] = ["cat", path]
+        fake = unittest.mock.patch.object(counters, "system_reader", lambda: lambda pid: counters.Counters(
+            0, 1, self.files[PIDS[pid]], 1))
+        fake.start()
+        self.addCleanup(fake.stop)
         self.assertEqual(self.main("init"), 0)
 
     def main(self, command, *more):
@@ -168,8 +174,6 @@ class World(unittest.TestCase):
 
     def write(self):
         for name, reply in self.files.items():
-            if name.endswith("footprint"):
-                reply = f"    phys_footprint: {reply} B\n    phys_footprint_peak: 1 B"
             (self.root / name).write_text(str(reply))
         (self.root / "data.json").write_text(json.dumps(self.data))
 
@@ -474,6 +478,17 @@ class Checks(World):
         self.case(self.call("memory.footprint"), "pid_argv", ["echo", "{}"],
                   "memory.footprint", "unreachable")
 
+    def test_a_footprint_that_cannot_be_read_is_a_failure(self):
+        self.case(self.files, "memory.footprint", 0, "memory.footprint", "malformed")
+        self.setUp()
+        self.case(self.call("memory.footprint"), "pid_argv", ["echo", '"PID" = 99;'],
+                  "memory.footprint", "call-failed")
+
+    def test_a_footprint_is_read_without_the_tool_that_pauses(self):
+        with unittest.mock.patch.object(engine.calls_mod, "run_program", return_value='"PID" = 43;') as run:
+            got = engine.calls_mod.KINDS["footprint"]({"label": "x"}, 30)
+        self.assertEqual((got, [c.args[0][0] for c in run.call_args_list]), ({"bytes": GIB}, ["launchctl"]))
+
     def test_no_recall_is_sent_or_accepted(self):
         self.tick()
         self.assertEqual(set(self.server.seen), {
@@ -711,7 +726,7 @@ class Pause(World):
         self.pause()
         self.assertEqual((self.tick(4), self.due()), (10, []))
         self.assertEqual(self.server.seen, [], "no call is made while paused")
-        self.assertIn("bench", self.entry("engine.pause")["detail"])
+        self.assertIn("bench", (self.state / store.PAUSE).read_text())
         self.assertIn("paused until", self.line)
         self.assertEqual((self.tick(2), self.due()), (11, [("search.exact", "bad")]))
         self.assertFalse((self.state / store.PAUSE).exists())
@@ -747,12 +762,37 @@ class Pause(World):
                                  (11, [("engine.pause", "bad")]))
                 self.assertEqual(self.entry("search.exact")["last_run"], self.now - TICK)
 
+    def test_no_alert_quotes_the_reason_of_a_pause(self):
+        self.now = time.time()
+        reason = "upgrade of trusty-memory and trusty-search"
+        for minutes, change in (("300", "bad"), ("30", "recovered")):
+            self.assertEqual(self.main("pause", "--minutes", minutes, "--reason", reason), 0)
+            self.tick(step=1)
+            self.assertNotIn("upgrade", (self.state / store.ALERTS).read_text())
+            self.assertEqual(self.due(), [("engine.pause", change)])
+            self.assertEqual(json.loads((self.state / store.PAUSE).read_text())["reason"], reason)
+
     def test_the_pause_command(self):
         self.now = time.time()
         self.set_at("search.exact", "meta.last_indexed", store.iso(self.now))
         self.assertEqual(self.main("pause", "--minutes", "30", "--reason", "bench"), 0)
         self.assertEqual(self.tick(), 10)
         self.assertIn("paused until", self.line)
+
+
+class Delivery(unittest.TestCase):
+    def test_messages_of_one_check_arrive_in_order(self):
+        good = subprocess.CompletedProcess([], 0)
+        for failure in (subprocess.CompletedProcess([], 2, "", "no"), subprocess.TimeoutExpired("x", 1)):
+            with self.subTest(failure), tempfile.TemporaryDirectory() as tmp:
+                Path(tmp, store.ALERTS).write_text("".join(json.dumps(
+                    {"id": i, "check": i[0], "change": "bad", "text": "x"}) + "\n" for i in ("a1", "a2", "b1")))
+                argv = ["x", "--state-dir", tmp, "--bin", "/bin/sh", "--inbox", tmp]
+                with unittest.mock.patch.object(sys, "argv", argv), unittest.mock.patch.object(
+                        deliver.subprocess, "run", side_effect=[failure, good, good, good]) as run:
+                    self.assertEqual([deliver.main(), deliver.main()], [20, 0])
+                self.assertEqual([c.args[0][-1][-4:] for c in run.call_args_list],
+                                 ["[a1]", "[b1]", "[a1]", "[a2]"])
 
 
 if __name__ == "__main__":

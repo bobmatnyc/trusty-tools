@@ -19,7 +19,7 @@
 | `scripts/perf_alert_deliver.py` | Sends due alerts to the Architect inbox, once each |
 | `scripts/lib/perf_timer_routines.sh` | R1, R2, R2b, R3 |
 | `scripts/perf_proc_mem_sample.py` | R1 sampler |
-| `scripts/lib/perf_proc_footprint.py` | Physical footprint of a process, for R1 |
+| `scripts/lib/perf_proc_footprint.py` | Physical footprint of a process, for R1 and the health checks |
 | `scripts/perf_timer_selftest.sh` | Self-test (temp dirs and stubs only) |
 | `scripts/perf_timer_install.sh` | Installs the copy launchd runs and renders the plist |
 | `scripts/perf_timer_install_selftest.sh` | Installer self-test |
@@ -47,7 +47,7 @@ Before R2, once a day, the timer updates its checkout (limit 600 s): `git fetch`
 
 `status.json` holds `stale-results`: `alert` when the newest result (`ok`, `warn` or `alert`) of `health-checks` or `proc-mem` is older than 60 minutes, or that of a daily run (`sampler-memory`, `sampler-search`, `drift-daily`, `timer-checkout`) older than 36 hours.
 
-One line goes to the Architect inbox per change of state (`trusty-architect-inbox notify`, kind `blocker` when something goes bad, `fyi` when it recovers), never per tick. Sources: the health checks, an overdue result, drift recall or degraded answers past the limit, a dirty checkout, and health checks that are missing or fail. An alert names at most one product. When the health checks do not run, or `health-checks` or `proc-mem` is overdue, Trusty Memory and Trusty Search each get their own alert and their own recovery. Alerts about the timer itself (a dirty or overdue checkout, the state file or the pause of the health checks) name neither. All go through `timer-state/health/alerts-due.jsonl`. A failed send stays due for the next tick. After a kill between a send and its record, the next run looks for the alert's id in the inbox file and sends again only if it is not there. `alert-delivery` in `status.json` is `failed` when a send fails or the command or the inbox location is missing.
+One line goes to the Architect inbox per change of state (`trusty-architect-inbox notify`, kind `blocker` when something goes bad, `fyi` when it recovers), never per tick. Sources: the health checks, an overdue result, drift recall or degraded answers past the limit, a dirty checkout, and health checks that are missing or fail. An alert names at most one product. When the health checks do not run, or `health-checks` or `proc-mem` is overdue, Trusty Memory and Trusty Search each get their own alert and their own recovery. Alerts about the timer itself (a dirty or overdue checkout, the state file or the pause of the health checks) name neither. The reason given to `pause` stays in `pause.json` and reaches no alert. All go through `timer-state/health/alerts-due.jsonl`. A failed send stays due for the next tick; later messages of the same check wait behind it, those of other checks do not. After a kill between a send and its record, the next run looks for the alert's id in the inbox file and sends again only if it is not there. `alert-delivery` in `status.json` is `failed` when a send fails or the command or the inbox location is missing.
 
 ## Health checks
 
@@ -91,7 +91,7 @@ R3 also appends to `~/.trusty-tools/drift/mem-search/runs.jsonl`.
 
 ## Process footprint history
 
-R1 also reads the physical footprint and its lifetime peak of every trusty process, through `scripts/lib/perf_proc_footprint.py` (`proc_pid_rusage`, `proc_pidinfo`; the processes are not paused). RSS counts shared pages, so it cannot show the growth of one process. No rule reads these values yet.
+R1 also reads the physical footprint and its lifetime peak of every trusty process, through `scripts/lib/perf_proc_footprint.py` (`proc_pid_rusage`, `proc_pidinfo`; the processes are not paused). RSS counts shared pages, so it cannot show the growth of one process. No R1 rule reads these values yet. The health checks grade the two daemons by the same counter (`search.footprint`, `memory.footprint`) and never run `footprint(1)`, which can pause the process it reads.
 
 - `proc-mem/<YYYY-MM>.ndjson`: a process row has `footprint_kb` and `footprint_peak_kb`; a shim total row has the sum in `footprint_kb`.
 - `proc-mem/shims-<YYYY-MM-DD>.ndjson` (UTC day; newest 14 files kept): one row per shim process per tick, with `ts`, `role`, `pid`, `start_s` (epoch seconds), `ppid`, `footprint_kb`, `footprint_peak_kb` and `rss_kb`. Follow one shim by `pid` plus `start_s`, because pids are reused.
