@@ -270,13 +270,15 @@ fn tries_used(outbox: &PyValue, event: &str) -> Result<i64, String> {
 
 /// Why: one text for two linked messages must enter the thread once.
 /// What: the event under which this text may have reached one of `threads`, the
-/// receiver first and then the thread that asked, for a message linked with `mid`. Only a claim that never started (`failed`, with a
-/// `form`) shows that it did not; a claim that cannot be read is an error.
+/// receiver first and then the thread that asked, for a message linked with
+/// `mid`. Only a claim that never started (`failed`, with a `form`) shows that
+/// it did not; a claim that cannot be read is an error.
 /// A `done:` claim is left out: its pointer named no text.
 /// Test: `linked_messages_get_one_text_once`,
 /// `two_linked_messages_at_once_make_one_queue_call`,
 /// `what_is_not_the_same_linked_result_is_still_sent`,
 /// `a_linked_text_that_may_have_arrived_is_not_sent_again`,
+/// `what_the_earlier_owner_got_is_not_sent_again`,
 /// `an_unreadable_task_record_sends_no_second_copy_and_keeps_the_reply`.
 fn reached_when_linked(
     inbox: &Inbox,

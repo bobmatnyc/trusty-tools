@@ -13,7 +13,7 @@
 //! No file means that no task has an owner. A file that cannot be read, or that
 //! holds one entry this build does not understand, is an error for every task,
 //! never "no owner".
-//! Test: `tests/codex_owner.rs`, `tests/codex_owner_crash.rs`.
+//! Test: `tests/codex_owner.rs`.
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -127,7 +127,7 @@ impl Owners {
         for (task, v) in rows {
             let owner = check_task_id("", task).ok().and_then(|()| Owner::parse(v));
             let owner = owner
-                .ok_or_else(|| bad("is malformed: an entry is no ownership record".to_owned()))?;
+                .ok_or_else(|| bad("is malformed: an entry cannot be understood".to_owned()))?;
             by_task.insert(task.clone(), owner);
         }
         Ok(Self { raw, by_task })
@@ -264,8 +264,9 @@ fn claim(
     // A generation above 1 without a record means that the record was lost.
     let at = current.map_or(1, |o| o.generation);
     if let Some(g) = generation.filter(|g| *g != at) {
+        let is = current.map_or("a first claim makes", |_| "the current one is");
         return Err(format!(
-            "generation {g} is not the current generation of {task}, which is {at}; nothing was changed"
+            "generation {g} is not valid for {task}: {is} generation {at}; nothing was changed"
         ));
     }
     if current.is_some() {
