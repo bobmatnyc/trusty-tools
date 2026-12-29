@@ -10,7 +10,7 @@ use std::ops::Range;
 
 use trusty_common::credentials::shape_redact::redact;
 
-use super::screen::{filled, is_rule, opens_block};
+use super::screen::{filled, is_divider, is_rule, opens_block};
 use crate::session_manager::box_residual::strip_controls;
 
 /// Longest stored question, in characters.
@@ -32,6 +32,9 @@ const YES_NO_ENDINGS: [&str; 6] = [
 
 /// Rows between the options and the key hints of a live menu.
 const NOTE_ROWS: usize = 3;
+
+/// Rows the key hints of a dialog can take in a narrow pane.
+const HINT_ROWS: usize = 3;
 
 /// Rows a question can take, the rows it may continue from included.
 const QUESTION_ROWS: usize = 20;
@@ -165,6 +168,86 @@ pub(super) fn open_menu(rows: &[String]) -> Option<Menu<'_>> {
         Footer::Empty => asks().then_some(menu),
         Footer::Unknown => (menu.has_top_rule() && asks()).then_some(menu),
     }
+}
+
+/// The dialog the screen ends with, whatever it asks (#14600).
+///
+/// Why: Claude Code draws every dialog in one frame, in the place of the input
+/// box, so a dialog that nobody has seen yet is known by its frame.
+/// What: only for a screen without an open input box. A rule in column 0 starts
+/// the dialog, its rows are indented, and it ends with key hints that name
+/// `esc` ([`names_key`]); a second rule may close it. It waits for a choice when
+/// a `❯` marks a row or a hint names `enter` or `space`; a view that `esc` only
+/// closes gives `None`. When the rule is off the top of the capture, every row
+/// must be indented and a `❯` is needed. A transcript row in the dialog, or
+/// anything under the hints, means quoted text or old scrollback.
+/// Test: `a_dialog_is_known_by_its_frame`, `a_quoted_dialog_is_not_blocked`,
+/// `a_view_without_a_choice_is_unknown`.
+pub(super) fn open_dialog(rows: &[String]) -> Option<Menu<'_>> {
+    let is_top = |r: &String| r.starts_with('─') && is_rule(r);
+    let filled_to = |rows: &[String]| Some(rows.iter().rposition(|r| !r.trim().is_empty())? + 1);
+    let mut end = filled_to(rows)?;
+    if is_top(&rows[end - 1]) {
+        end = filled_to(&rows[..end - 1])?;
+    }
+    let rows = &rows[..end];
+    let top = rows.iter().rposition(is_top);
+    let start = top.map_or(0, |i| i + 1);
+    let dialog = &rows[start..];
+    let own = |r: &String| r.is_empty() || r.starts_with(' ') || is_divider(r);
+    if !dialog.last()?.starts_with(' ')
+        || dialog.iter().any(|r| opens_block(r))
+        || !names_key(dialog, &["esc"])
+    {
+        return None;
+    }
+    let marked = dialog.iter().rposition(|r| {
+        r.trim_start()
+            .strip_prefix('❯')
+            .is_some_and(|t| !t.trim().is_empty())
+    });
+    let Some(marked) = marked else {
+        // Without an option, the last row of the hints stands for it.
+        let waits = top.is_some() && names_key(dialog, &["enter", "space"]);
+        return waits.then_some(Menu {
+            rows,
+            first: end - 1,
+        });
+    };
+    if top.is_none() && !dialog.iter().all(own) {
+        return None;
+    }
+    let options = [numbered_options(rows), plain_options(rows)];
+    let first = options
+        .into_iter()
+        .flatten()
+        .map(|(first, _)| first)
+        .find(|first| *first >= start);
+    Some(Menu {
+        rows,
+        first: first.unwrap_or(start + marked),
+    })
+}
+
+/// Whether the key hints that end `rows` say what one of `keys` does: `esc to
+/// cancel`, `enter to confirm`. Hints are parted by ` · ` and can wrap. `esc to
+/// interrupt` and `esc to stop` belong to a running turn.
+fn names_key(rows: &[String], keys: &[&str]) -> bool {
+    (1..=HINT_ROWS.min(rows.len())).any(|n| {
+        let hints: Vec<&str> = rows[rows.len() - n..].iter().map(|r| r.trim()).collect();
+        hints.join(" ").to_lowercase().split(" · ").any(|hint| {
+            let words: Vec<&str> = hint.split_whitespace().collect();
+            match words[..] {
+                // `esc to go back` is the longest; more words are a sentence.
+                [key, "to", does, ..] => {
+                    keys.contains(&key)
+                        && (key != "esc" || words.len() <= 4)
+                        && !matches!(does, "interrupt" | "stop")
+                }
+                _ => false,
+            }
+        })
+    })
 }
 
 /// What stands under the options of a menu that can be live.
@@ -317,22 +400,46 @@ impl Menu<'_> {
     }
 
     /// The question: the nearest paragraph above the options that holds a `?`,
-    /// else the nearest paragraph.
+    /// else the title of the dialog, else the nearest paragraph.
+    ///
+    /// What: a blank row, a dashed row and the edge of a part quoted with `│`
+    /// part paragraphs. A row as far right as the options' text is an item of
+    /// the list (`/rewind` lists old prompts), not a question.
+    /// Test: `the_question_of_a_dialog_is_its_question_or_its_title`.
     pub fn question(&self) -> Option<String> {
+        let is_gap = |r: &str| r.trim().is_empty() || is_divider(r);
+        let is_bar = |r: &str| r.trim_start().starts_with('│');
+        let option = &self.rows[self.first];
+        // A dialog without a marked row has no options to compare with.
+        let column = if self.first + 1 == self.rows.len() {
+            usize::MAX
+        } else {
+            text_column(option)
+        };
         let mut paragraphs = Vec::new();
         let mut end = self.first;
         for i in (self.start()..self.first).rev() {
-            if self.rows[i].trim().is_empty() {
+            let row = &self.rows[i];
+            if is_gap(row) {
                 end = i;
-            } else if i == self.start() || self.rows[i - 1].trim().is_empty() {
-                paragraphs.push(i..end);
+            } else if i == self.start()
+                || is_gap(&self.rows[i - 1])
+                || is_bar(&self.rows[i - 1]) != is_bar(row)
+            {
+                if text_column(row) < column {
+                    paragraphs.push(i..end);
+                }
+                end = i;
             }
         }
         let asks = |p: &&Range<usize>| self.rows[(*p).clone()].iter().any(|r| r.contains('?'));
         let found = paragraphs
             .iter()
             .find(asks)
-            .or_else(|| paragraphs.first())?;
+            .or_else(|| match self.has_top_rule() {
+                true => paragraphs.last(),
+                false => paragraphs.first(),
+            })?;
         clean_rows(self.rows, found.clone())
     }
 }
@@ -380,7 +487,8 @@ pub(super) fn may_ask(rows: &[String]) -> bool {
 /// `a_wrapped_question_without_a_token_is_kept`.
 pub(super) fn clean_rows(rows: &[String], at: Range<usize>) -> Option<String> {
     let mut from = at.start;
-    while from > 0 && !rows[from - 1].trim().is_empty() && !is_rule(&rows[from - 1]) {
+    let parts = |r: &str| r.trim().is_empty() || is_rule(r) || is_divider(r);
+    while from > 0 && !parts(&rows[from - 1]) {
         from -= 1;
         // A secret goes on over a row only when that row is one word.
         if rows[from].trim().contains(char::is_whitespace) {

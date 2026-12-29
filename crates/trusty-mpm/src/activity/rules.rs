@@ -11,7 +11,7 @@
 
 use super::cache::ActivityState;
 use super::prompt::{
-    clean_question, clean_rows, is_counted_agent, may_ask, open_menu, open_yes_no,
+    clean_question, clean_rows, is_counted_agent, may_ask, open_dialog, open_menu, open_yes_no,
     without_agent_list,
 };
 use super::screen::{Frame, Program, filled, is_banner, is_rule, lines_of, opens_block};
@@ -47,10 +47,11 @@ impl ScreenVerdict {
 ///
 /// Why: see the module doc.
 /// What: `None` for a blank capture. It counts as a failed capture, not as a
-/// screen without a prompt: the caller changes neither flag nor count. Otherwise the first match of: an open prompt
-/// where one can be live (under the input box, or anywhere without a box),
-/// then, with an input box open, working, errored, done, idle. A row under the
-/// box that may ask something, or a screen without a box, is `Unknown`.
+/// screen without a prompt: the caller changes neither flag nor count. Otherwise
+/// the first match of: an open prompt where one can be live (under the input
+/// box, or anywhere without a box), then, with an input box open, working,
+/// errored, done, idle. A row under the box that may ask something, or a screen
+/// with neither a box nor a known dialog, is `Unknown`.
 /// Test: `rules_tests.rs`.
 pub fn classify_screen(capture: &str) -> Option<ScreenVerdict> {
     let lines = lines_of(capture);
@@ -73,7 +74,10 @@ pub fn classify_screen(capture: &str) -> Option<ScreenVerdict> {
         return Some(ScreenVerdict::blocked(clean_rows(live, row..row + 1)));
     }
     let Some(frame) = frame else {
-        return Some(ActivityState::Unknown.into());
+        return Some(match open_dialog(live) {
+            Some(dialog) => ScreenVerdict::blocked(dialog.question()),
+            None => ActivityState::Unknown.into(),
+        });
     };
     if may_ask(live) {
         return Some(ActivityState::Unknown.into());
@@ -86,13 +90,24 @@ pub fn classify_screen(capture: &str) -> Option<ScreenVerdict> {
 
 /// The state of a Claude Code screen whose input box is open.
 fn claude_state(frame: &Frame<'_>) -> ActivityState {
+    let frame = &Frame {
+        program: frame.program,
+        above: without_command_output(frame.above),
+        input: frame.input,
+        below: frame.below,
+    };
     if is_working(frame) || has_running_agent(frame.below) || has_background_count(frame) {
         ActivityState::Working
     } else if let Some(notice) = last_notice(frame.above) {
-        // A notice with an unknown text may report an error or not.
-        if is_notice(&notice) || NOTICES.iter().any(|n| notice.starts_with(n)) {
+        let known = is_notice(&notice) || NOTICES.iter().any(|n| notice.starts_with(n));
+        if known || offers_retry(frame.input) {
             ActivityState::Errored
+        } else if has_finished_row(frame.above) {
+            // Claude Code draws no finished row after a turn that failed, so
+            // the notice reports something else, such as a failed hook.
+            ActivityState::Done
         } else {
+            // A notice with an unknown text may report an error or not.
             ActivityState::Unknown
         }
     } else if ends_in_error(frame.above) {
@@ -103,6 +118,43 @@ fn claude_state(frame: &Frame<'_>) -> ActivityState {
         // An open box and no reply on the screen: nothing was asked yet.
         ActivityState::Idle
     }
+}
+
+/// The transcript without the output of slash commands at its end (#14600).
+///
+/// Why: such output is no turn, so the turn above it decides.
+/// Screen element: `❯ /theme` with its `⎿` rows. A block with a status row, an
+/// error or `Interrupted` belongs to a command that started a turn.
+/// Test: `the_output_of_a_slash_command_is_no_turn`.
+fn without_command_output(mut above: &[String]) -> &[String] {
+    while let Some(at) = above.iter().rposition(|r| opens_block(r)) {
+        let block = &above[at..];
+        let output: Vec<&str> = block
+            .iter()
+            .filter_map(|r| r.trim_start().strip_prefix('⎿'))
+            .map(str::trim_start)
+            .collect();
+        let of_a_turn = |t: &&str| t.starts_with("Interrupted") || is_notice(t);
+        if !is_slash_command(&block[0])
+            || output.is_empty()
+            || output.iter().any(of_a_turn)
+            || block.iter().any(|r| status_text(r).is_some())
+        {
+            break;
+        }
+        above = &above[..at];
+    }
+    above
+}
+
+/// Whether a row is a sent slash command: `❯ /model opus`, not `❯ /srv/a.txt`.
+fn is_slash_command(row: &str) -> bool {
+    row.strip_prefix("❯ /")
+        .and_then(|t| t.split_whitespace().next())
+        .is_some_and(|name| {
+            name.chars()
+                .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | ':'))
+        })
 }
 
 // ── Working ──────────────────────────────────────────────────────────────────
@@ -224,6 +276,15 @@ const ERROR_NOTICES: [&str; 7] = [
 /// count in a notice only.
 const NOTICES: [&str; 2] = ["Login expired", "There's an issue with the selected model"];
 
+/// Whether the empty input box offers to try again, as it does after a turn that
+/// ended in an error: `❯ Send a message to try again`.
+fn offers_retry(input: &[String]) -> bool {
+    input.first().is_some_and(|r| {
+        let text = r.trim_start_matches('❯').trim_start();
+        text.starts_with("Send a message to try")
+    })
+}
+
 /// The text of the notice that ended the last turn, its rows joined.
 ///
 /// Screen element: the last transcript block starts with `∷`, which Claude Code
@@ -296,6 +357,11 @@ fn is_command(head: &str) -> bool {
 
 // ── Done ─────────────────────────────────────────────────────────────────────
 
+/// The finished status row of the last turn: `✻ Cooked for 41s · done …`.
+fn has_finished_row(above: &[String]) -> bool {
+    last_status(above).is_some_and(|s| is_finished(&s))
+}
+
 /// The last turn has ended.
 ///
 /// Screen element: the finished status row (`✻ Cooked for 41s · done …`), a
@@ -303,7 +369,7 @@ fn is_command(head: &str) -> bool {
 /// person cancelled under the last prompt (`⎿  Interrupted · What should …`).
 fn has_ended_turn(above: &[String]) -> bool {
     let rows: Vec<&str> = filled(above).collect();
-    last_status(above).is_some_and(|s| is_finished(&s))
+    has_finished_row(above)
         || rows.iter().rposition(|r| opens_block(r)).is_some_and(|at| {
             rows[at].starts_with(['⏺', '●'])
                 || rows[at..].iter().any(|r| {
@@ -356,20 +422,28 @@ fn has_live_row(above: &[String]) -> bool {
 /// What: from the last row up to the last reply or prompt. `tcode` writes
 /// `⏺ tcode · ` before a reply and only `⏺ ` before the text that ends a failed
 /// turn (`widgets/scrollback.rs`), so a block without the label is an error,
-/// unless it is a tool group. An unknown `[tcode]` notice, or a transcript with
-/// its last block out of view, is `Unknown`.
+/// unless it is a tool group. `/help` and its list are no turn. An unknown
+/// `[tcode]` notice, a cancel without its end, or a transcript with its last
+/// block out of view, is `Unknown`.
 /// Test: `a_failed_tcode_turn_is_errored_whatever_its_text`,
-/// `an_unknown_tcode_notice_is_unknown`, `known_tcode_rows_after_a_turn_are_done`.
+/// `an_unknown_tcode_notice_is_unknown`, `known_tcode_rows_after_a_turn_are_done`,
+/// `tcode_help_is_no_turn`.
 fn tcode_at_rest(above: &[String]) -> ActivityState {
-    let (mut unknown, mut done, mut complete) = (false, false, false);
+    let (mut unknown, mut done, mut complete, mut cancelled) = (false, false, false, false);
     for row in filled(above).rev() {
         if let Some(notice) = row.strip_prefix("[tcode] ") {
             let connected = notice.starts_with("connected to ");
             complete |= connected;
             // A cancelled turn has ended.
-            let cancelled = notice == "cancelled";
+            cancelled |= notice == "cancelled";
             done |= cancelled;
-            unknown |= !(connected || cancelled || notice.starts_with("permission: "));
+            let cancel = notice == "cancelled"
+                || notice == "cancelling…"
+                || notice.starts_with("still cancelling");
+            unknown |= !(connected
+                || (cancel && cancelled)
+                || notice.starts_with("permission: ")
+                || notice.starts_with("Available commands:"));
         } else if is_tool_group(row) {
             done = true;
         } else if row.starts_with('⏺') {
@@ -378,6 +452,8 @@ fn tcode_at_rest(above: &[String]) -> ActivityState {
             }
             (done, complete) = (true, true);
             break;
+        } else if row == "❯ /help" {
+            complete = true;
         } else if row.starts_with('❯') || is_banner(row) {
             complete = true;
             break;

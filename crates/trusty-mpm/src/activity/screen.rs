@@ -98,6 +98,12 @@ pub(super) fn is_rule(line: &str) -> bool {
     line.chars().take_while(|c| *c == '─').count() >= 10 && line.ends_with('─')
 }
 
+/// Whether `line` is a dashed `╌╌╌╌` row, which parts the sections of a dialog.
+pub(super) fn is_divider(line: &str) -> bool {
+    let line = line.trim();
+    line.chars().count() >= 10 && line.chars().all(|c| c == '╌')
+}
+
 /// Whether `line` opens a transcript block: a reply or tool call (`⏺`/`●`), what
 /// the user sent (`❯`, `!`), or a notice of Claude Code itself (`∷`). Block text
 /// and quoted text are indented.
