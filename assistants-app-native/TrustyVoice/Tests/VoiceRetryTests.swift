@@ -28,7 +28,7 @@ struct VoiceRetryTests {
     private func listening() async throws -> ConversationModel {
         let defaults = try #require(UserDefaults(suiteName: suite))
         let model = ConversationModel(service: service, replies: replies,
-                                      voice: AnswerVoice(apple: FakeApple(), marin: { _, _ in }), defaults: defaults)
+                                      voice: AnswerVoice(apple: FakeApple(), marin: { _, _, _ in }), defaults: defaults)
         model.marin.isOn = true
         model.start()
         try await open(model, starts: 1)
@@ -188,7 +188,7 @@ struct VoiceRetryTests {
         let store = temporaryStore(), defaults = try #require(UserDefaults(suiteName: suite))
         try store.confirmNotice()
         let app = AppModel(dictation: dictation, conversation: service, replies: replies,
-                           voice: AnswerVoice(apple: FakeApple(), marin: { _, _ in }),
+                           voice: AnswerVoice(apple: FakeApple(), marin: { _, _, _ in }),
                            meeting: MeetingModel(service: meeting, store: store, player: FakePlayer()),
                            route: AudioRoute(center: NotificationCenter(), read: { "Input: A. Output: B." }), language: "German",
                            defaults: defaults)

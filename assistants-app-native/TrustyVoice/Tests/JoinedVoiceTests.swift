@@ -121,9 +121,10 @@ struct JoinedVoiceTests {
     private var sound: Data { line(#"{"audio":"\#(Data([0, 64, 0, 192]).base64EncodedString())"}"#) }
 
     /// Starts, says one turn and returns while the answer is on its way to the voice.
-    private func ask(_ rig: Rig, answer: String, from replies: (any ReplySource)? = nil) async throws -> ConversationModel {
+    private func ask(_ rig: Rig, answer: String, from replies: (any ReplySource)? = nil,
+                     controls: MarinControls = .today) async throws -> ConversationModel {
         let defaults = try #require(UserDefaults(suiteName: suite))
-        let voice = AnswerVoice(apple: apple, link: rig.link)
+        let voice = AnswerVoice(apple: apple, link: rig.link, controls: { controls })
         let conversation = VoiceConversation(recognizer: recognizer, speech: voice, audio: audio,
                                              clock: SystemDictationClock(), turnSilence: .milliseconds(100))
         let model = ConversationModel(service: conversation, replies: replies ?? OneAnswer(text: answer), voice: voice,
@@ -236,6 +237,26 @@ struct JoinedVoiceTests {
         audio.speakUp(false)
         #expect(await soon { model.messages.count + model.drafts.count > 2 }, "the words become a turn")
         await end(model)
+    }
+
+    /// The second turn would wait for the same question again. A question that comes late is waited for.
+    @Test func laterTurnsDoNotAskAMacThatDidNotAnswer() async throws {
+        let rig = try await Rig.paired(), question = "/api/speech/controls"
+        rig.mac[question] = .json(503, "")
+        rig.mac[path] = .pieces("application/x-ndjson", [sound, line(#"{"done":true}"#)], ends: true)
+        let model = try await ask(rig, answer: "One.", controls: MarinControls(pace: 110))
+        #expect(await soon { rig.mac.count(path) == 1 && isOver(model) })
+        let card = Draft(text: "again")
+        model.drafts = [card]
+        await model.send(card.id)
+        #expect(await soon { rig.mac.count(path) == 2 && isOver(model) })
+        let end = ContinuousClock.now + .milliseconds(500)
+        while rig.mac.count(question) == 1, ContinuousClock.now < end { await Task.yield() }
+        #expect(rig.mac.count(question) == 1)
+        let bodies = rig.mac.requests.filter { $0.path == path }.map(\.body), today = try MarinClient.body(for: "One.")
+        #expect(bodies == [today, today])
+        #expect(model.notices.isEmpty)
+        await self.end(model)
     }
 
     enum Ending: CaseIterable { case signIn, gateway }

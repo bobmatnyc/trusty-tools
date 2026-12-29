@@ -249,7 +249,7 @@ struct AnswerVoiceTests {
     private let apple = FakeApple()
 
     private func make(_ marin: FakeMarin, patience: Duration = .seconds(6)) -> AnswerVoice {
-        AnswerVoice(apple: apple, marin: { try await marin.speak($0, $1) }, prepare: { marin.warm() },
+        AnswerVoice(apple: apple, marin: { try await marin.speak($0, $2) }, prepare: { marin.warm() },
                     patience: patience, retryPause: .milliseconds(10))
     }
     private func answer(_ voice: AnswerVoice, _ text: String) async throws -> Ended<(any Error)?> {
@@ -362,7 +362,7 @@ struct MarinConversationTests {
 
     private func listening(_ marin: FakeMarin, isOn: Bool? = true) async throws -> (ConversationModel, AnswerVoice) {
         let defaults = try #require(UserDefaults(suiteName: suite))
-        let voice = AnswerVoice(apple: apple, marin: { try await marin.speak($0, $1) }, prepare: { marin.warm() })
+        let voice = AnswerVoice(apple: apple, marin: { try await marin.speak($0, $2) }, prepare: { marin.warm() })
         let model = ConversationModel(service: service, replies: replies, voice: voice, defaults: defaults)
         if let isOn { model.marin.isOn = isOn }
         model.start()

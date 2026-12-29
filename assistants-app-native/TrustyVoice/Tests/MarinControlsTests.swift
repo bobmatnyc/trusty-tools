@@ -114,7 +114,7 @@ struct MarinControlsTests {
         for _ in 0..<2 { try await rig.link.speak("Hello.", with: changed) { _ in } }
         #expect(rig.mac.count(offerPath) == 1)
         rig.mac[offerPath] = .json(200, all)
-        rig.link.askVoiceOffer()
+        rig.link.askVoiceOffer(again: true)
         let known = VoiceOffer.known(try Self.decoded(all))
         #expect(await soon { rig.link.voiceOffer == known })
     }
@@ -122,13 +122,26 @@ struct MarinControlsTests {
     /// The limit for the first sound counts from before the question to the Mac, and a cancel ends the wait.
     @Test func theLimitForTheFirstSoundCoversTheQuestion() async throws {
         let rig = try await self.rig(offer: .silence), link = rig.link, controls = changed, apple = FakeApple()
-        let voice = AnswerVoice(apple: apple, marin: { try await link.speak($0, with: controls, receive: $1) }, patience: .milliseconds(200))
+        let voice = AnswerVoice(apple: apple, marin: { try await link.speak($0, with: controls, receive: $2) }, patience: .milliseconds(200))
         _ = try voice.takes("Hello.", isAllowed: true, stillAllowed: { true })
         let start = ContinuousClock.now
         await #expect(throws: MarinProblem.late) { for try await _ in voice.audio(for: "Hello.") {} }
         #expect(ContinuousClock.now - start < .milliseconds(2_500), "it did not wait for the Mac's answer")
         #expect(rig.mac.count(offerPath) == 1 && rig.mac.count(path) == 0)
         #expect(apple.spoken.isEmpty)
+    }
+
+    /// The Mac names the settings only after a second. The text may not leave when the switch goes off meanwhile.
+    @Test func nothingIsSentWhenTheSwitchGoesOffDuringTheQuestion() async throws {
+        let rig = try await self.rig(offer: .late(200, all)), isOn = OSAllocatedUnfairLock(initialState: true), controls = changed
+        let voice = AnswerVoice(apple: FakeApple(), link: rig.link, controls: { controls })
+        _ = try voice.takes("Hello.", isAllowed: true, stillAllowed: { isOn.withLock { $0 } })
+        let reading = Task { for try await _ in voice.audio(for: "Hello.") {} }
+        #expect(await soon { rig.mac.count(offerPath) == 1 })
+        isOn.withLock { $0 = false }
+        let result = await reading.result
+        #expect(throws: MarinProblem.turnedOff) { try result.get() }
+        #expect(rig.mac.count(path) == 0)
     }
 
     /// The question is sent with the turn, before there is an answer.
@@ -198,6 +211,12 @@ struct MarinControlsTests {
         #expect(MarinControlsSections.line(isUnlocked: true, offer: .unknown) == "Asking your Mac which settings it knows.")
         #expect(MarinControlsSections.line(isUnlocked: true, offer: known) == nil)
         #expect(MarinControlsSections.line(isUnlocked: false, offer: known) == "Unlock your Mac to change the voice settings.")
+    }
+
+    @Test func aSavedValueThatTheMacDoesNotOfferIsNamed() {
+        #expect(MarinControlsSections.note("120 %", isNamed: true, isSent: false) == "Your Mac does not offer your saved value, 120 %, so it is not used.")
+        #expect(MarinControlsSections.note("120 %", isNamed: false, isSent: false) == "Your Mac does not offer this setting.")
+        #expect(MarinControlsSections.note("110 %", isNamed: true, isSent: true) == nil)
     }
 
     @Test func theLabelsAreExact() {

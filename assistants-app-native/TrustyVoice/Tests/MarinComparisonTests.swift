@@ -1,3 +1,4 @@
+import AVFAudio
 import Foundation
 import os
 import Testing
@@ -6,12 +7,15 @@ import TrustyVoiceKit
 
 /// Notes each request. While `isHeld`, none ends before it is cancelled.
 private final class FakeVoice: Sendable {
-    private struct State { var asked: [MarinControls] = []; var texts: Set<String> = []; var isHeld = false; var cancelled = 0; var problem: MarinProblem? }
+    private struct State { var asked: [MarinControls] = []; var texts: Set<String> = []; var isHeld = false; var cancelled = 0; var problem: MarinProblem?; var isEndless = false; var seconds = 0 }
     private let state = OSAllocatedUnfairLock(initialState: State())
     var asked: [MarinControls] { state.withLock { $0.asked } }
     var texts: Set<String> { state.withLock { $0.texts } }
     var cancelled: Int { state.withLock { $0.cancelled } }
     func hold(_ isHeld: Bool) { state.withLock { $0.isHeld = isHeld } }
+    /// Seconds of sound that were sent while `runOn` was set.
+    var seconds: Int { state.withLock { $0.seconds } }
+    func runOn() { state.withLock { $0.isEndless = true } }
     func fail(_ problem: MarinProblem?) { state.withLock { $0.problem = problem } }
 
     func speak(_ text: String, _ controls: MarinControls, _ receive: MarinClient.Receive) async throws {
@@ -26,6 +30,12 @@ private final class FakeVoice: Sendable {
             }
         }
         if let problem = state.withLock({ $0.problem }) { throw problem }
+        // Bounded, so that a missing limit fails and does not hang.
+        while state.withLock({ $0.isEndless && $0.seconds < 90 }) {
+            try Task.checkCancellation()
+            state.withLock { $0.seconds += 1 }
+            receive([Float](repeating: 0.1, count: 24_000))
+        }
         receive([0.5, -0.5])
     }
 }
@@ -34,10 +44,11 @@ private final class FakeVoice: Sendable {
 @MainActor @Suite(.timeLimit(.minutes(1)))
 struct MarinComparisonTests {
     private let voice = FakeVoice(), player = FakePlayer(), changed = MarinControls(pace: 90, tone: .calm)
+    private let folder = URL.temporaryDirectory.appending(path: "comparison-" + UUID().uuidString, directoryHint: .isDirectory)
     private let comparison: MarinComparison
 
     init() {
-        comparison = MarinComparison(speak: { [voice] in try await voice.speak($0, $1, $2) }, player: player)
+        comparison = MarinComparison(speak: { [voice] in try await voice.speak($0, $1, $3) }, player: player, folder: folder)
         comparison.isAllowed = { true }
     }
 
@@ -110,13 +121,23 @@ struct MarinComparisonTests {
         #expect(comparison.step == .idle)
     }
 
-    @Test func withoutADifferenceOrTheYesNothingIsSent() async throws {
+    /// A refusal is made at once: a start that is not refused is `loading` when it returns.
+    @Test func withoutADifferenceNothingIsSent() async {
         comparison.start(.today)
+        #expect(comparison.step == .idle)
+        await settle()
+        #expect(voice.asked.isEmpty)
+    }
+
+    @Test func withoutTheYesNothingIsSent() async {
         comparison.isAllowed = { false }
         comparison.start(changed)
+        #expect(comparison.step == .idle)
         await settle()
-        #expect(voice.asked.isEmpty && comparison.step == .idle)
-        // The yes is taken back during the first request.
+        #expect(voice.asked.isEmpty)
+    }
+
+    @Test func aYesTakenBackStopsTheSecondRequest() async throws {
         let isOn = Box(true)
         comparison.isAllowed = { isOn.value }
         voice.hold(true)
@@ -126,6 +147,36 @@ struct MarinComparisonTests {
         voice.hold(false)
         #expect(await soon { comparison.step == .idle })
         #expect(voice.asked.count == 1 && player.files.isEmpty)
+    }
+
+    // MARK: The sounds
+
+    @Test func aFailedWriteLeavesNothing() async throws {
+        let written = Box(false)
+        let comparison = MarinComparison(speak: { [voice] in try await voice.speak($0, $1, $3) }, player: player, folder: folder) { _, url in
+            try Data([1]).write(to: url)
+            written.value = true
+            throw Refusal()
+        }
+        comparison.isAllowed = { true }
+        comparison.start(changed)
+        #expect(await soon { comparison.problem == "Refused" })
+        #expect(written.value && !exists(folder) && player.files.isEmpty)
+    }
+
+    @Test func whatACrashLeftIsDeletedAtTheNextStart() throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data([1]).write(to: folder.appending(path: "old.caf"))
+        _ = MarinComparison(player: player, folder: folder)
+        #expect(!exists(folder))
+    }
+
+    @Test func aSoundOverAMinuteEndsTheRequest() async throws {
+        voice.runOn()
+        comparison.start(changed)
+        #expect(await soon { comparison.problem == MarinProblem.broken.localizedDescription })
+        #expect(voice.seconds == 61)
+        #expect(comparison.step == .idle && voice.asked.count == 1 && player.files.isEmpty)
     }
 
     // MARK: In the app
@@ -164,7 +215,8 @@ struct MarinComparisonTests {
     /// Over the real link: the voice requests, the question for the settings and nothing else. A lock ends it.
     @Test func overTheLinkItMakesTwoVoiceRequestsAndNoTurn() async throws {
         let rig = try await Rig.paired(), link = rig.link, before = rig.mac.requests.count
-        let comparison = MarinComparison(speak: { try await link.speak($0, with: $1, receive: $2) }, player: player)
+        let comparison = MarinComparison(speak: { try await link.speak($0, with: $1, receive: $3, isAllowed: $2) }, player: player,
+                                         folder: folder)
         comparison.isAllowed = { true }
         rig.mac["/api/speech/controls"] = .json(200, #"{"pace":[0.8,1.2],"tone":["today","calm"]}"#)
         rig.mac["/api/speech"] = .pieces("application/x-ndjson", [Data("{\"audio\":\"AEA=\"}\n{\"done\":true}\n".utf8)], ends: true)
@@ -186,5 +238,21 @@ struct MarinComparisonTests {
         comparison.start(changed)
         #expect(await soon { comparison.problem == MarinProblem.notConnected.localizedDescription })
         #expect(rig.mac.count("/api/speech") == 3)
+    }
+
+    /// As in the app, over the real link: the Mac names the settings only after a second.
+    @Test func aYesTakenBackDuringTheQuestionSendsNoSettings() async throws {
+        let rig = try await Rig.paired(), link = rig.link, isOn = Box(true)
+        let comparison = MarinComparison(speak: { try await link.speak($0, with: $1, receive: $3, isAllowed: $2) }, player: player,
+                                         folder: folder)
+        comparison.isAllowed = { isOn.value }
+        rig.mac["/api/speech/controls"] = .late(200, #"{"pace":[0.8,1.2]}"#)
+        rig.mac["/api/speech"] = .pieces("application/x-ndjson", [Data("{\"audio\":\"AEA=\"}\n{\"done\":true}\n".utf8)], ends: true)
+        comparison.start(changed)
+        #expect(await soon { rig.mac.count("/api/speech/controls") == 1 })
+        isOn.value = false
+        #expect(await soon { comparison.step == .idle })
+        #expect(comparison.problem == MarinProblem.turnedOff.localizedDescription)
+        #expect(rig.mac.count("/api/speech") == 1, "only the phrase as today")
     }
 }
