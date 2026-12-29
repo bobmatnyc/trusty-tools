@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import Testing
+import VoiceMacCore
 @testable import FileTranscript
 @testable import MeetingTester
 

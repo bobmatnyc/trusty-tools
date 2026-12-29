@@ -3,15 +3,18 @@ import Foundation
 import LocalSpeechFakes
 import Testing
 
+/// Its file cannot be deleted. Outside the main actor, as in the app: the closure belongs to no actor.
+private func soundWithItsName(in folder: URL) throws -> RollingSound {
+    try RollingSound(in: folder) { _ in throw CocoaError(.fileWriteNoPermission) }
+}
+
 /// The disk fails, not the engine.
 @MainActor struct RollingSoundFaultTests {
     @Test func withoutASafeFileNothingIsRecorded() async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: "RollingSoundFaultTests-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
-        let recording = TestRecording(RollingLoopTests.script, seconds: 24) {
-            try RollingSound(in: folder) { _ in throw CocoaError(.fileWriteNoPermission) }
-        }
+        let recording = TestRecording(RollingLoopTests.script, seconds: 24) { try soundWithItsName(in: folder) }
         recording.start()
         recording.speak(to: 24)
         recording.loop.stop()
