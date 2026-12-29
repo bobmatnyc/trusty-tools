@@ -140,6 +140,37 @@ func sound(_ seconds: Double, _ level: Float) -> [Float] {
         #expect(rig.mac.fields[1]?.text == text)
     }
 
+    /// A long stretch without a pause does not hide that a part is quiet.
+    @Test func eachRuleThatMakesATextUncertainHasItsName() async throws {
+        let withPause = sound(2, 0.1) + sound(1, 0) + sound(2, 0.1)
+        let cases: [(samples: [Float], part: SpokenPart, doubts: Set<Doubt>)] = [
+            (sound(2, 0.1), SpokenPart(" Yes.", from: 0, to: 2), []),
+            (sound(2, 0.015), SpokenPart(" Yes.", from: 0, to: 2), [.quietRecording]),
+            (sound(2, 0.3) + sound(2, 0.015), SpokenPart(" Yes.", from: 2.1, to: 4), [.quietPart]),
+            (withPause, SpokenPart(" Yes.", from: 2.3, to: 2.3), [.quietPartWithoutEnd]),
+            (withPause, SpokenPart(" Yes.", from: .nan, to: 1), [.partWithoutPlace]),
+            (sound(2, 0.1), SpokenPart(" (Yes.)", from: 0, to: 2), [.roundBrackets]),
+            (sound(31, 0.1), SpokenPart(" Yes.", from: 0, to: 31), [.noPause]),
+            (sound(20, 0.3) + sound(11, 0.015), SpokenPart(" Yes.", from: 21, to: 31), [.noPause, .quietPart])
+        ]
+        for (samples, part, doubts) in cases {
+            recognizer.found = [part]
+            let found = try await recognizer.recognition(of: samples)
+            #expect(found.doubts == doubts)
+            #expect(found.isUncertain == !doubts.isEmpty)
+            #expect(found.mayMissWords == doubts.contains(.noPause))
+        }
+    }
+
+    /// The way from the recognizer to the log, and what the app holds stays the same.
+    @Test func theLogNamesEachReasonOfAnUncertainText() async throws {
+        let rig = try await dictate(sound(20, 0.3) + sound(11, 0.015), SpokenPart(" secret", from: 21, to: 31))
+        #expect(rig.app.phase == .held("secret", .noPause))
+        #expect(rig.mac.presses == 0)
+        #expect(rig.log.events == [.started, .stopped, .held(.noPause), .doubt(.noPause), .doubt(.quietPart)])
+        #expect(!String(describing: rig.log.events).contains("secret"))
+    }
+
     /// Whisper may give a part that ends after the sound, or no parts at all.
     @Test func partsOutsideTheSoundAreSafe() async throws {
         #expect(try await recognizer.text(of: []) == "")
@@ -151,7 +182,7 @@ func sound(_ seconds: Double, _ level: Float) -> [Float] {
         for (start, end) in [(Double.nan, 2.0), (2, .nan), (.infinity, .infinity), (-.infinity, 2), (2, .infinity),
                              (2, 1.5), (1e300, 1e300)] {
             recognizer.found = [SpokenPart(" Yes.", from: start, to: end)]
-            #expect(try await recognizer.recognition(of: samples) == Recognition("Yes.", isUncertain: true))
+            #expect(try await recognizer.recognition(of: samples) == Recognition("Yes.", isUncertain: true, doubts: [.partWithoutPlace]))
             recognizer.found = [SpokenPart(" No.", from: 1.5, to: 1.5), SpokenPart(" Yes.", from: start, to: end)]
             #expect(try await recognizer.text(of: samples).hasSuffix("Yes."))
         }

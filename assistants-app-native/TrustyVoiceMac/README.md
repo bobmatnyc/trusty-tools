@@ -256,6 +256,9 @@ It stays on this Mac then, so Universal Clipboard no longer offers it to other d
 
 Sleep, a dark or locked screen or another user ends the recording. The text waits in the pane.
 
+The log of macOS, subsystem `io.trusty.voice.mac`, category `dictation`, says why a text was kept: also the cause of a missing
+field, each rule that made a text uncertain, and a press of the shortcut that did nothing. It has fixed names and numbers only.
+
 ## The wave
 
 `ScopeTrace` is the picture of the sound for the upper half of Mini; `ScopeWave` is the wide one. Both read `DictationController.scope`.

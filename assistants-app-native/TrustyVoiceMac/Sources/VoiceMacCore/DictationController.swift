@@ -1,4 +1,5 @@
 import Foundation
+import LocalSpeech
 import Observation
 
 public enum Notice: Equatable, Sendable {
@@ -179,8 +180,13 @@ public enum Phase: Equatable, Sendable {
         switch phase {
         case .idle, .notice: start()
         case .recording: stop(early: false)
-        case .held: isBlockedByHeldText = true
-        case .starting, .preparing, .transcribing, .inserting: break
+        case .held:
+            isBlockedByHeldText = true
+            ports.log.note(.ignoredPress(.textKept))
+        case .starting: ports.log.note(.ignoredPress(.starting))
+        case .preparing: ports.log.note(.ignoredPress(.preparing))
+        case .transcribing: ports.log.note(.ignoredPress(.writing))
+        case .inserting: ports.log.note(.ignoredPress(.inserting))
         }
     }
 
@@ -430,7 +436,10 @@ public enum Phase: Equatable, Sendable {
         if isSecure(ports.focus.focusedField()) { isPrivate = true }
         guard !transcript.isUncertain else {
             if !isPrivate { remember(text, seconds) }
-            return hold(text, transcript.mayMissWords ? .noPause : .uncertain)
+            hold(text, transcript.mayMissWords ? .noPause : .uncertain)
+            // In the order of the names, because a set has none.
+            for doubt in Doubt.allCases where transcript.doubts.contains(doubt) { ports.log.note(.doubt(doubt)) }
+            return
         }
         phase = .inserting
         let isLate = field == nil && missingField != .lateAfterInput && missingField != .otherApp
@@ -438,7 +447,13 @@ public enum Phase: Equatable, Sendable {
         let reason = await insertion.insert(text, into: field)
         if reason != .noField { missingField = nil } else if isLate { missingField = .tooLate }
         if !isPrivate, reason != .secureField { remember(text, seconds) }
-        if let reason { return hold(text, reason) }
+        if let reason {
+            hold(text, reason)
+            if reason == .noField {
+                ports.log.note(.noField(missingField?.cause ?? (field == nil ? .noElement : .noLongerEditable)))
+            }
+            return
+        }
         ports.log.note(.inserted)
         phase = .idle
     }

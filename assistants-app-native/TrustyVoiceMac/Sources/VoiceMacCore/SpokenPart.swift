@@ -33,7 +33,9 @@ extension PartRecognizer {
         let sound = Loudness(samples)
         guard !sound.isSilent else { return Recognition("") }
         let windows = SoundWindows(samples)
-        var text = "", isUncertain = !sound.hasSpeech || windows.hasLongStretch
+        var text = "", doubts: Set<Doubt> = []
+        if !sound.hasSpeech { doubts.insert(.quietRecording) }
+        if windows.hasLongStretch { doubts.insert(.noPause) }
         // A part without words must not end the search for the sound of the part before it.
         let found = try await parts(of: samples, edges: windows.edges)
             .map { (part: $0, words: Words($0.text)) }.filter { !$0.words.text.isEmpty }
@@ -41,11 +43,12 @@ extension PartRecognizer {
             let next = index + 1 < found.count ? found[index + 1].part : nil
             guard !sound.isSilent(from: part, to: next) else { continue }
             text += words.text
-            if !sound.supports(part) || words.isInRoundBrackets { isUncertain = true }
+            if let doubt = sound.doubt(about: part) { doubts.insert(doubt) }
+            if words.isInRoundBrackets { doubts.insert(.roundBrackets) }
         }
         text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        return Recognition(text, isUncertain: isUncertain && !text.isEmpty,
-                           mayMissWords: windows.hasLongStretch && !text.isEmpty)
+        guard !text.isEmpty else { return Recognition("") }
+        return Recognition(text, isUncertain: !doubts.isEmpty, mayMissWords: windows.hasLongStretch, doubts: doubts)
     }
 }
 
@@ -107,10 +110,11 @@ struct Loudness {
         return first < end && pieces[first..<end].allSatisfy { $0 <= Self.silence }
     }
 
-    /// False when the place is quieter than speech, and less than a tenth of the loudest sound.
-    func supports(_ part: SpokenPart) -> Bool {
-        guard let place = place(of: part) else { return false }
-        return pieces[place].contains { $0 >= min(Self.speech, loudest / 10) }
+    /// A doubt when the place is quieter than speech, and less than a tenth of the loudest sound.
+    func doubt(about part: SpokenPart) -> Doubt? {
+        guard let place = place(of: part) else { return .partWithoutPlace }
+        if pieces[place].contains(where: { $0 >= min(Self.speech, loudest / 10) }) { return nil }
+        return part.start == part.end ? .quietPartWithoutEnd : .quietPart
     }
 
     /// Nil when the times are not finite, reversed or after the sound.

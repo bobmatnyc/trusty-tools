@@ -35,7 +35,7 @@ The name and the size for a settings page need no engine, start nothing and look
 - Two processes must not share a folder. There is no lock yet: a look, a check, a download or a removal in one would delete
   files of the other.
 - Sums, loading and recognition never run on the main thread.
-- `ModelFile.source` and the flags of `Recognition` are for Whisper, which Trusty Voice for the Mac runs with the same `ModelEngine`.
+- `ModelFile.source` and the flags and doubts of `Recognition` are for Whisper, which Trusty Voice for the Mac runs with the same `ModelEngine`.
 - Trusty Voice for the Mac needs the trait Diarizer of FluidAudio and names it itself. Both packages must name the same revision.
 
 ## Tests

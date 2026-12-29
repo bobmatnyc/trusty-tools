@@ -1,4 +1,5 @@
 import Foundation
+import LocalSpeech
 
 /// Why: the rules are tested without a real keyboard, microphone, clipboard or permission.
 /// What: every system part the app uses, as the smallest protocol the rules need.
@@ -102,13 +103,16 @@ public struct Transcript: Equatable, Sendable {
     public let isUncertain: Bool
     /// The engine may have lost a word of an uncertain text.
     public let mayMissWords: Bool
+    /// Each reason why it is uncertain, for the log only.
+    public let doubts: Set<Doubt>
     public init(text: String, isComplete: Bool, isTooLong: Bool = false, isUncertain: Bool = false,
-                mayMissWords: Bool = false) {
+                mayMissWords: Bool = false, doubts: Set<Doubt> = []) {
         self.text = text
         self.isComplete = isComplete
         self.isTooLong = isTooLong
         self.isUncertain = isUncertain
         self.mayMissWords = mayMissWords
+        self.doubts = doubts
     }
 }
 
@@ -150,12 +154,21 @@ extension Transcriber {
 public enum LogEvent: Equatable, Sendable {
     case started, stopped, cancelled, inserted, unconfirmed, nothingHeard
     case held(Reason)
+    /// After `held(.noField)`.
+    case noField(NoFieldCause)
+    /// After `held(.uncertain)` and `held(.noPause)`, one for each reason.
+    case doubt(Doubt)
+    /// The shortcut or the button did nothing.
+    case ignoredPress(IgnoredPress)
     case shortcutRefused, shortcutChanged
     case microphoneFailed(code: Int), recognitionFailed(code: Int), downloadFailed(code: Int)
     case prepareFailed(code: Int), removeFailed(code: Int)
     /// Calls from other apps are then all refused.
     case scriptDictionaryMissing
 }
+
+/// What the app was busy with. `textKept`: the user has to copy or discard a text first.
+public enum IgnoredPress: Sendable { case textKept, starting, preparing, writing, inserting }
 
 @MainActor public protocol EventLog: AnyObject {
     func note(_ event: LogEvent)

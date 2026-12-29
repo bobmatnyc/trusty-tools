@@ -284,6 +284,35 @@ import Testing
         #expect(!String(describing: rig.log.events).contains("secret"))
     }
 
+    @Test func theLogNamesEachIgnoredPress() async {
+        rig.keys.press(13, .option)
+        rig.keys.press(13, .option)
+        await rig.app.settle()
+        rig.mac.whenPressed = { [rig] in rig.keys.press(13, .option) }
+        rig.keys.press(13, .option)
+        rig.keys.press(13, .option)
+        await rig.app.settle()
+        #expect(rig.log.events == [.ignoredPress(.starting), .started, .stopped, .ignoredPress(.writing),
+                                   .ignoredPress(.inserting), .inserted])
+        rig.log.events = []
+        await rig.record()
+        rig.mac.focused = 2
+        await rig.optionW()
+        await rig.optionW()
+        #expect(rig.log.events == [.started, .stopped, .held(.focusMoved), .ignoredPress(.textKept)])
+    }
+
+    @Test func theLogNamesAPressWhileTheEngineIsPrepared() async {
+        rig.transcriber.state = .needsPreparing
+        rig.transcriber.prepareHangs = true
+        rig.keys.press(13, .option)
+        await rig.wait { rig.app.phase == .preparing }
+        rig.keys.press(13, .option)
+        #expect(rig.log.events == [.ignoredPress(.preparing)])
+        rig.transcriber.releaseModel()
+        await rig.app.settle()
+    }
+
     @Test func everyReasonSaysWhereTheTextIs() {
         let reasons: [Reason] = [.accessibilityMissing, .noField, .focusMoved, .secureField, .clipboardUnreadable,
                                  .pasteFailed, .unconfirmed, .stoppedEarly, .tooLong, .uncertain, .noPause]
