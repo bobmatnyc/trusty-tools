@@ -272,3 +272,24 @@ fn apply_moves_the_files_and_keeps_their_dates() {
         .unwrap();
     assert_eq!(date, UNIX_EPOCH + Duration::from_secs(MARCH));
 }
+
+#[test]
+fn a_failed_journal_write_leaves_a_receipt_that_loads() {
+    // Line 0 is the start, then two lines per step, and line 9 is the end.
+    for n in 1..=9 {
+        let (tree, plan) = two();
+        let before = tree.state();
+        let host = Fake {
+            torn_line: Some(n),
+            ..Fake::default()
+        };
+        let receipt = apply_on(&host, &tree.scope(), &plan, &tree.receipt()).unwrap();
+        let failure = receipt.failure.as_ref().unwrap();
+        assert!(failure.message.contains("disk full"), "{failure:?}");
+        let loaded = Receipt::load(&tree.scope(), &tree.receipt()).unwrap();
+        assert_eq!(loaded.steps, receipt.steps, "line {n}");
+        let report = undo_on(&Fake::default(), &tree.scope(), &loaded).unwrap();
+        assert!(report.is_complete(), "line {n}: {report:?}");
+        assert_eq!(tree.state(), before, "line {n}");
+    }
+}

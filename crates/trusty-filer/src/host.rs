@@ -6,8 +6,8 @@
 //! the cause, and every caller refuses on it.
 //! Test: `src/tests/` implements the trait over [`Os`].
 
-use std::fs::Metadata;
-use std::io;
+use std::fs::{File, Metadata};
+use std::io::{self, Write};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
@@ -31,7 +31,7 @@ pub(crate) struct Volume {
     pub kind: VolumeKind,
 }
 
-/// The questions and the one change that tests replace.
+/// The questions and the two changes that tests replace.
 pub(crate) trait Host {
     /// The volume that holds the folder `dir`.
     fn volume(&self, dir: &Path) -> Result<Volume, String>;
@@ -43,6 +43,8 @@ pub(crate) trait Host {
     fn has_bundle_bit(&self, dir: &Path) -> Result<bool, String>;
     /// Moves `from` to `to`, and fails when `to` exists.
     fn rename(&self, from: &Path, to: &Path) -> io::Result<()>;
+    /// Writes a line of the receipt file. An error can leave a part of it.
+    fn append(&self, file: &mut File, line: &[u8]) -> io::Result<()>;
 }
 
 /// What a look below a folder found.
@@ -130,6 +132,10 @@ impl Host for Os {
 
     fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
         renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE).map_err(io::Error::from)
+    }
+
+    fn append(&self, file: &mut File, line: &[u8]) -> io::Result<()> {
+        file.write_all(line)
     }
 }
 

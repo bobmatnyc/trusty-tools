@@ -7,13 +7,13 @@
 //! and `done` per step and one `end`. The first and the last line are synced
 //! to disk. The others reach the operating system at once, which a crash of
 //! the process survives; after a power loss the files themselves show what
-//! happened.
+//! happened, or the step is unclear.
 //! Test: `a_crash_after_the_move_is_read_as_done`,
 //! `a_crash_before_the_move_is_read_as_not_started`.
 
 use std::borrow::Cow;
 use std::fs::{File, OpenOptions};
-use std::io::{self, Write};
+use std::io::{self, Seek, SeekFrom};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
@@ -259,15 +259,18 @@ enum Line<'a> {
 }
 
 /// The receipt file while `apply` runs.
-pub(crate) struct Journal {
+pub(crate) struct Journal<'a> {
+    host: &'a dyn Host,
     file: File,
+    /// The length of the complete lines.
+    good: u64,
 }
 
-impl Journal {
+impl<'a> Journal<'a> {
     /// Creates the file with all steps in it. Refuses an existing file and a
     /// place in the job's folders, where the next plan would sort the receipt.
     pub(crate) fn create(
-        host: &dyn Host,
+        host: &'a dyn Host,
         path: &Path,
         folders: &[PathBuf],
         ops: &[Op],
@@ -293,7 +296,11 @@ impl Journal {
                 io::ErrorKind::AlreadyExists => refuse("the file exists"),
                 _ => FilerError::io(path, e),
             })?;
-        let mut journal = Self { file };
+        let mut journal = Self {
+            host,
+            file,
+            good: 0,
+        };
         journal
             .write(&Line::Start {
                 format: RECEIPT_FORMAT,
@@ -318,9 +325,18 @@ impl Journal {
         self.file.sync_all()
     }
 
+    /// Writes one line after the last complete one.
+    ///
+    /// Why: a full disk can leave half a line, and the next line joined to it
+    /// would make the whole receipt unreadable.
+    /// Test: `a_failed_journal_write_leaves_a_receipt_that_loads`.
     fn write(&mut self, line: &Line<'_>) -> io::Result<()> {
         let mut bytes = serde_json::to_vec(line)?;
         bytes.push(b'\n');
-        self.file.write_all(&bytes)
+        self.file.set_len(self.good)?;
+        self.file.seek(SeekFrom::Start(self.good))?;
+        self.host.append(&mut self.file, &bytes)?;
+        self.good += bytes.len() as u64;
+        Ok(())
     }
 }

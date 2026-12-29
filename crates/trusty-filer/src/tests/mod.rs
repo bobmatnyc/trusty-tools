@@ -11,8 +11,8 @@ mod undo;
 
 use std::cell::Cell;
 use std::collections::BTreeMap;
-use std::fs::Metadata;
-use std::io;
+use std::fs::{File, Metadata};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
 
@@ -40,6 +40,9 @@ struct Fake {
     /// Runs after the rename.
     after_rename: Option<OnRename>,
     renames: Cell<usize>,
+    /// The number, from 0, of the receipt line that is cut in half and fails.
+    torn_line: Option<usize>,
+    lines: Cell<usize>,
 }
 
 impl Host for Fake {
@@ -80,6 +83,16 @@ impl Host for Fake {
             Some(hook) => hook(n, from, to),
             None => Ok(()),
         }
+    }
+
+    fn append(&self, file: &mut File, line: &[u8]) -> io::Result<()> {
+        let n = self.lines.get();
+        self.lines.set(n + 1);
+        if self.torn_line == Some(n) {
+            file.write_all(&line[..line.len() / 2])?;
+            return Err(io::Error::other("disk full"));
+        }
+        Os.append(file, line)
     }
 }
 
