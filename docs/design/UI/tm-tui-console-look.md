@@ -59,7 +59,7 @@ Sections, top to bottom, mirroring `ConsoleTab.svelte`: header, MACHINE STATUS, 
   Console   0.12.6   RUNNING      1.1   96 MiB   ▂▂▁▂▂▃▂▂▁▂▂▂       ▂▂▂▂▂▂▂▂▂▂▂▂
   Memory    0.9.2    READY        0.2  310 MiB   ▁▁▁▁▂▁▁▁▁▁▁▁       ▄▄▄▄▄▅▅▅▅▅▅▅
   MPM       1.12.1   RUNNING      2.3  140 MiB   ▂▃▂▂▅▃▂▂▃▂▂▃       ▃▃▃▃▃▃▃▃▃▃▃▃
- [↑↓] select  [Enter] open  [a] architect  [q] quit
+ [Enter] open  [i] info  [a] architect  [v] live  [s] savings  [q] quit
 ```
 
 - Cards: `Block` with a border-strong title, a bold value line, a muted meta line, and a
@@ -100,6 +100,15 @@ context %, waiting-on), the session's running agents indented below it as a tree
 task text and elapsed time. It redraws on the poll tick; a collapsed session shows only its
 row. This is a `List` of styled `Line`s, list-only (Dc4): no graph widget and no chart.
 
+### Savings view
+
+Opened with `s` from Home (#11038). It shows the 14-day compression trend of the console's
+Savings page: the window totals, one row of bars, and a table with one row per day. It reads the
+daemon's `savings_trend` tool, never the ledger. The badge word names each state (`UNAVAILABLE`,
+`COMPRESSION OFF`, `NO ROWS`), so it reads without colour. A narrow panel drops the
+`Tokens compressed` column, and `…` replaces a figure that does not fit; a low one drops the
+oldest days and says how many.
+
 ## 5. Data source per panel
 
 | Panel | UDS method | Status |
@@ -113,6 +122,7 @@ row. This is a `List` of styled `Line`s, list-only (Dc4): no graph widget and no
 | Live: sessions | `mpm.sessions.list` or `mpm.managed.fleet` | Exists |
 | Live: agents per session | `mpm.delegation.list` (`Delegation { session, agent, task, status, created_at }`) | Exists; confirm the TUI-callable shape in S4 |
 | Live: current step per session | `mpm.managed.activity` (`state`, `summary`) | Exists; polled for the selected session only today |
+| Savings view | `mpm.mcp.dispatch` carrying `savings_trend` with `days: 14` | Exists (#11038) |
 | Events / bus health pill | `events.health` | Exists (#10905, merged); shown as the events pill |
 
 Gaps, each filed as its own issue:
