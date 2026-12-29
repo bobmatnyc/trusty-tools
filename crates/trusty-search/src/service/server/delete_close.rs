@@ -236,3 +236,23 @@ pub(super) fn close_after_writer_drains(index_id: IndexId, handle: Option<Arc<In
         }
     });
 }
+
+/// Stop the word index of a deleted index before its files are removed.
+///
+/// Why: the files live in the data dir. A park detaches the handle the delete
+/// would close them through, so its word index could write them back after the
+/// delete answered `data_deleted: true`.
+/// What: retires the lane, by id, and waits [`CLOSE_BUDGET`] for its writers.
+/// `Err` says that word files may remain, and where.
+/// Test: `a_delete_during_a_rolled_back_park_leaves_no_word_files`,
+/// `a_delete_with_a_busy_word_writer_says_the_data_is_not_gone`.
+pub(super) async fn retire_word_index(index_id: &str) -> anyhow::Result<()> {
+    let dir = crate::service::persistence::index_data_dir_path(index_id)?;
+    if crate::core::lexical::retire_word_index(&dir, index_id, CLOSE_BUDGET).await {
+        return Ok(());
+    }
+    anyhow::bail!(
+        "word index files under {} were still being written after {CLOSE_BUDGET:?} and may remain",
+        dir.join("lexical").display()
+    )
+}

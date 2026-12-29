@@ -37,6 +37,7 @@ pub(crate) use lane::TANTIVY_IDS;
 pub use lane::{LaneState, LaneStatus, LexicalLane, WordAnswer};
 #[cfg(test)]
 pub(crate) use lane_open::hold_rebuilds;
+pub(crate) use owner::retire as retire_word_index;
 
 /// Changed chunk id -> new document text, or `None` when it was deleted.
 pub(crate) type Changes = BTreeMap<String, Option<String>>;

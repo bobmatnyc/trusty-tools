@@ -13,7 +13,7 @@
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, Weak};
 use std::time::{Duration, Instant};
 
@@ -107,6 +107,8 @@ pub struct LexicalLane {
     /// one lock per directory in this process, whichever lane uses it.
     pub(super) dir_lock: Arc<Mutex<()>>,
     pub(super) flush_now: AtomicBool,
+    /// The index was deleted with its data: this lane never opens again.
+    retired: AtomicBool,
     unsaved: Mutex<Unsaved>,
     /// Held while a worker of this lane has the corpus store open.
     pub(super) reading: Mutex<()>,
@@ -135,6 +137,7 @@ impl LexicalLane {
             engine: RwLock::new(None),
             state: watch::Sender::new(LaneState::Closed),
             flush_now: AtomicBool::new(false),
+            retired: AtomicBool::new(false),
             unsaved: Mutex::default(),
             reading: Mutex::default(),
             #[cfg(test)]
@@ -192,6 +195,9 @@ impl LexicalLane {
     pub fn attach(self: &Arc<Self>, corpus: &Arc<CorpusStore>) {
         // #14194: a relocated index gets a new lane while the old one still
         // serves. The old one stops first; `dir_lock` waits for its last flush.
+        if self.retired.load(Ordering::SeqCst) {
+            return;
+        }
         super::owner::claim(self, true);
         corpus.bind_lexical(Arc::clone(self));
         let followed = corpus.with_change_state(|now| {
@@ -238,7 +244,8 @@ impl LexicalLane {
     pub(super) fn reopen(self: &Arc<Self>, inner: &mut Inner, rebuild: bool) {
         self.close(inner);
         // #14194: never beside another lane that has the directory now.
-        if !super::owner::claim(self, false) {
+        // Read under `inner`, which [`Self::retire`] takes after it sets it.
+        if self.retired.load(Ordering::SeqCst) || !super::owner::claim(self, false) {
             return;
         }
         self.state.send_replace(LaneState::Opening);
@@ -509,6 +516,13 @@ impl LexicalLane {
         self.close(&mut inner);
         drop(inner);
         super::owner::release(self);
+    }
+
+    /// Close for good. A handle that a park detached can attach a corpus again
+    /// after its index was deleted, and must not write the files back.
+    pub(super) fn retire(&self) {
+        self.retired.store(true, Ordering::SeqCst);
+        self.discard();
     }
 
     /// The files must not be made, for `reason`: no query and no write tries

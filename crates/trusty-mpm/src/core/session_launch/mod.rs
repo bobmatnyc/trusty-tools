@@ -399,8 +399,25 @@ pub struct PrepReport {
     /// Test: `prepare_session_reports_a_quarantined_agent_as_a_launch_notice`,
     /// `prepare_session_on_a_clean_project_reports_no_asset_notice`.
     pub asset_notices: Vec<String>,
+    /// A line to print that is no finding: the word search of the project's
+    /// index is still loading (#14528). The CLI paths print it through
+    /// [`Self::printed_notices`]; no path logs it at `warn`.
+    pub search_info: Option<String>,
     /// The session profile this preparation resolved and wrote for (#8453).
     pub profile: crate::core::session_profile::SessionProfile,
+}
+
+impl PrepReport {
+    /// The lines a CLI launch prints: the findings, then `search_info`.
+    ///
+    /// Test: the line itself in `a_loading_word_search_is_told_and_never_warned_14528`;
+    /// the joining here has no test.
+    #[must_use]
+    pub fn printed_notices(&self) -> Vec<String> {
+        let mut lines = self.asset_notices.clone();
+        lines.extend(self.search_info.clone());
+        lines
+    }
 }
 
 pub use prep_error::PrepError;
@@ -827,8 +844,11 @@ pub(super) fn prepare_session_inner(
     // `mcp_session_env` applies. An index that is not ready is a launch notice
     // (#14185); the session starts anyway.
     let mut search_notice = None;
+    let mut search_info = None;
     if plan.inject_trusty_search {
-        search_notice = search_index::open_session_index_reporting(project_dir).problem;
+        let index = search_index::open_session_index_reporting(project_dir);
+        search_notice = index.problem;
+        search_info = index.notice;
     } else {
         tracing::debug!("manifest disables the trusty-search project index");
     }
@@ -1024,6 +1044,7 @@ pub(super) fn prepare_session_inner(
         catchup_context,
         roster_errors,
         asset_notices,
+        search_info,
         profile,
     })
 }

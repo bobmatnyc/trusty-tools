@@ -9,13 +9,15 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use super::search::DeleteIndexParams;
+use super::search::{unregister_index, DeleteIndexParams};
 use super::state::SearchAppState;
 use super::test_support::delete_answer;
 use super::tests_13216::{hits, mock_state, park, staged_swap_index};
 use super::tests_components::IsolatedDataDir;
+use crate::core::corpus::CorpusStore;
 use crate::core::lexical::{hold_rebuilds, LexicalLane, TANTIVY_IDS};
-use crate::core::registry::IndexId;
+use crate::core::registry::{IndexHandle, IndexId};
+use crate::service::persistence::PersistedIndex;
 
 /// Wait until the word index of `name` is ready; return its status fields.
 pub(super) async fn ready(state: &Arc<SearchAppState>, name: &str) -> serde_json::Value {
@@ -296,4 +298,81 @@ async fn memory_mode_reports_itself_and_makes_no_files() {
         .join(name)
         .join("lexical")
         .exists());
+}
+
+/// A Tantivy index as a park leaves it while its corpus close waits: out of the
+/// registry, cold, its store taken, the old handle still held by the park.
+async fn detached_by_a_park(
+    state: &Arc<SearchAppState>,
+    name: &str,
+    entry: PersistedIndex,
+    handle: &IndexHandle,
+) -> Arc<CorpusStore> {
+    state.cold_store.register_cold_entries(vec![entry]);
+    let _ = state.registry.remove_and_get(&IndexId::new(name));
+    let store = handle.indexer.write().await.take_corpus_store();
+    store.expect("setup: a corpus")
+}
+
+/// Why: the delete cannot see the handle a park detached. The park's rollback
+/// then wrote the word files back after `data_deleted: true`.
+/// What: a rebuild is held, so no word index is open when the rollback attaches.
+/// Test: this test.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn a_delete_during_a_rolled_back_park_leaves_no_word_files() {
+    let data = IsolatedDataDir::new();
+    let name = "word-delete-park-14194";
+    TANTIVY_IDS.lock().unwrap().push(name.to_string());
+    let state = mock_state().await;
+    let (_root, entry, handle) = staged_swap_index(&state, name).await;
+    ready(&state, name).await;
+    let lane = handle.indexer.read().await.lexical_lane().cloned().unwrap();
+    let queue = tokio::task::spawn_blocking(hold_rebuilds).await.unwrap();
+    lane.rebuild_now();
+    let store = detached_by_a_park(&state, name, entry, &handle).await;
+
+    let outcome = unregister_index(&state, name, true, None, None).await;
+    assert!(outcome.data_deleted, "{:?}", outcome.error);
+    drop(queue);
+    // The park's rollback.
+    let _ = handle.indexer.write().await.swap_corpus_store(store);
+    let _ = lane.settled().await;
+    let dir = data.path().join("indexes").join(name).join("lexical");
+    assert!(!dir.exists(), "word files are back: {}", dir.display());
+}
+
+/// Why: `data_deleted` must not be said while a writer may leave files.
+/// What: a rebuild holds the directory past the delete's wait.
+/// Test: this test.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn a_delete_with_a_busy_word_writer_says_the_data_is_not_gone() {
+    let _data = IsolatedDataDir::new();
+    let name = "word-delete-busy-14194";
+    TANTIVY_IDS.lock().unwrap().push(name.to_string());
+    let state = mock_state().await;
+    let (_root, entry, handle) = staged_swap_index(&state, name).await;
+    ready(&state, name).await;
+    let lane = handle.indexer.read().await.lexical_lane().cloned().unwrap();
+    let (entered, is_entered) = std::sync::mpsc::channel();
+    let (free, wait) = std::sync::mpsc::channel::<()>();
+    lane.on_page_read(move || {
+        let _ = entered.send(());
+        let _ = wait.recv();
+    });
+    lane.rebuild_now();
+    tokio::task::spawn_blocking(move || is_entered.recv())
+        .await
+        .unwrap()
+        .expect("the rebuild reads a page");
+    // The rebuild holds the store for this page, so it stays in the indexer.
+    state.cold_store.register_cold_entries(vec![entry]);
+    let _ = state.registry.remove_and_get(&IndexId::new(name));
+
+    let outcome = unregister_index(&state, name, true, None, None).await;
+    assert!(!outcome.data_deleted, "a writer was still busy");
+    let error = outcome.error.unwrap_or_default();
+    assert!(error.contains("word index files"), "{error}");
+    drop(free);
 }

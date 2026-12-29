@@ -600,7 +600,12 @@ pub(super) async fn unregister_index(
                 Some(h) => crate::service::storage_layout::layout_of(h).await,
                 None => entry_layout.unwrap_or_default(),
             };
-            match layout.remove_storage(id, root_path_for_cleanup.as_deref()) {
+            // #14194: first, so nothing writes word files back afterwards.
+            let words = super::delete_close::retire_word_index(id).await;
+            match layout
+                .remove_storage(id, root_path_for_cleanup.as_deref())
+                .and(words)
+            {
                 // #3049: this is the only assignment of `data_deleted` —
                 // the response field can no longer disagree with the disk.
                 Ok(()) => data_deleted = true,

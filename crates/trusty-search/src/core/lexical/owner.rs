@@ -12,6 +12,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::time::Duration;
 
 use sha2::{Digest, Sha256};
 
@@ -68,6 +69,28 @@ pub(super) fn release(lane: &LexicalLane) {
     if owners.get(&lane.dir).is_some_and(own) {
         owners.remove(&lane.dir);
     }
+}
+
+/// Close for good the lane that owns the word files of `index_id` under `data`,
+/// and wait, at most `bound`, for whoever writes them. `false` when a writer was
+/// still busy then.
+///
+/// Test: `a_delete_during_a_rolled_back_park_leaves_no_word_files`,
+/// `a_delete_with_a_busy_word_writer_says_the_data_is_not_gone`.
+pub(crate) async fn retire(data: &Path, index_id: &str, bound: Duration) -> bool {
+    let dir = word_dir(data, index_id);
+    let lock = dir_lock(&dir);
+    let owner = {
+        let owners = OWNERS.lock().unwrap_or_else(PoisonError::into_inner);
+        owners.get(&dir).and_then(Weak::upgrade)
+    };
+    if let Some(lane) = owner {
+        lane.retire();
+    }
+    let quiet = tokio::task::spawn_blocking(move || {
+        drop(lock.lock().unwrap_or_else(PoisonError::into_inner));
+    });
+    matches!(tokio::time::timeout(bound, quiet).await, Ok(Ok(())))
 }
 
 #[cfg(test)]

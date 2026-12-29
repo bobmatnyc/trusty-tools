@@ -135,33 +135,37 @@ fn each_index_state_is_reported_and_nothing_is_queued() {
 }
 
 /// Why: #14528 — an open can answer while the Tantivy files are still opened or
-/// rebuilt; the daemon's `status` reads `ready` then.
-/// What: one row per word state; the id stays pinned in every one.
+/// rebuilt. That is told without a warning; only a fault or a give-up warns.
+/// What: one row per word state; the id stays pinned in every one, and a stale
+/// index still warns while its words load.
 /// Test: this test.
 #[test]
-fn an_open_is_not_ready_before_its_word_search_14528() {
+fn a_loading_word_search_is_told_and_a_fault_is_warned_14528() {
     let tmp = tempfile::tempdir().expect("root");
     let root = tmp.path().to_path_buf();
+    // (engine, word state, hours old, ready, told, warned)
     let rows = [
-        ("tantivy", Some("ready"), true),
-        ("tantivy", Some("opening"), false),
-        ("tantivy", Some("rebuilding"), false),
-        ("tantivy", Some("failed"), false),
-        ("tantivy", Some("closed"), false),
-        ("tantivy", None, false),
-        ("memory", None, true),
+        ("tantivy", Some("ready"), 1, true, false, false),
+        ("memory", None, 1, true, false, false),
+        ("tantivy", Some("opening"), 1, false, true, false),
+        ("tantivy", Some("rebuilding"), 1, false, true, false),
+        ("tantivy", Some("opening"), 72, false, false, true),
+        ("tantivy", Some("failed"), 1, false, false, true),
+        ("tantivy", Some("closed"), 1, false, false, true),
+        ("tantivy", None, 1, false, false, true),
     ];
-    for (engine, words, ready) in rows {
-        let mut body = status(9, "ready", 1);
+    for (engine, words, hours, ready, told, warned) in rows {
+        let mut body = status(9, "ready", hours);
         body["lexical_engine"] = json!(engine);
         if let Some(words) = words {
             body["lexical_state"] = json!(words);
         }
         let reply = opened(&root, body);
         let (report, _) = open_against(&root, move |_| Ok(reply.clone()));
-        let case = format!("{engine} {words:?}: {report:?}");
+        let case = format!("{engine} {words:?} {hours} h: {report:?}");
         assert_eq!(report.state == ProjectIndexState::Ready, ready, "{case}");
-        assert_eq!(report.problem().is_none(), ready, "{case}");
+        assert_eq!(report.notice().is_some(), told, "{case}");
+        assert_eq!(report.problem().is_some(), warned, "{case}");
         assert_eq!(report.index_id.as_deref(), Some("demo"), "{case}");
     }
 }
