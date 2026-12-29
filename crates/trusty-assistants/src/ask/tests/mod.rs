@@ -114,6 +114,8 @@ mod approval_prompt_tests;
 mod approval_item_tests;
 // #12975: an owner chat turn and the write-approval gate (2b slice A).
 pub(crate) mod chat_owner_presence_tests;
+// #13321: a chat yes after unlock grants the PR-1 kinds with no prompt.
+mod chat_yes_tests;
 // #12795: `save_markdown` with `replace` revises a saved file in place.
 mod revise_saved_tests;
 // #12795: approval-gated category saves and revision restores.

@@ -106,9 +106,9 @@ pub enum AskOrigin {
     // #12975: made only by `AskRequest::channel_origin`, from a protocol 5
     // `chat` request carrying `owner_channel: true`; never parsed from a
     // request's own `origin` ([`wire_origin`]).
-    /// The console's verified owner: an owner channel whose every grant but a
-    /// memory change's (#13600) needs a fresh presence proof at this Mac
-    /// (`super::approval`).
+    /// The console's verified owner: an owner channel. #13321: its yes grants
+    /// the kinds of `super::approval::presence::CHAT_YES_KINDS` with no
+    /// prompt; any other kind needs a fresh presence proof at this Mac.
     ChatOwner,
     // #12797: posted by the plan runner when a keyed handoff finishes; its
     // text is the target's output, so the turn reads only.

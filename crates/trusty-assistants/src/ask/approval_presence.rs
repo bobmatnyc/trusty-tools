@@ -12,8 +12,9 @@
 //! store lock again: `proof::verify` must pass against the stored proposal
 //! at the clock now (120 s lifetime), the proof must name this id and
 //! instance, and the turn must still run. Every failure is
-//! [`Refused::Presence`] and consumes nothing. #13600: [`needed`] names the
-//! one kind a typed yes grants without this step, a memory change.
+//! [`Refused::Presence`] and consumes nothing. #13600, #13321: [`needed`] is
+//! false for the kinds an owner chat yes grants without this step
+//! ([`CHAT_YES_KINDS`]), so today the step runs only for a kind not listed.
 //! Production uses `LivePresence`: the LocalAuthentication prompt, the
 //! process's account, the Keychain key read without a dialog, urandom
 //! nonces and the system clock. Tests install a fake per instance home
@@ -28,8 +29,13 @@ use std::sync::Arc;
 
 use super::prompt::stored_line;
 use super::{ApprovalCtx, Entry, Refused};
+use crate::ask::invite::KIND_INVITE_PRIVATE_COPY;
+use crate::ask::mail::SEND_MAIL_KIND;
 use crate::ask::memory_change::CHANGE_KIND;
+use crate::ask::owner_event::KIND_OWNER_EVENT_RESCHEDULE;
+use crate::ask::save_markdown::gated::{KIND_PROJECT_SAVE, KIND_RESTORE};
 use crate::ask::tools::approved_write::ACTION_AUDIENCE;
+use crate::ask::workspace_edit::{KIND_DOC_APPEND, KIND_DOC_REPLACE, KIND_SHEET_WRITE};
 use crate::assistants::AssistantInstanceId;
 use crate::handoff::approval_gate::GateError;
 use crate::handoff::architect;
@@ -45,7 +51,7 @@ const ACTION_DOMAIN: &str = "trusty-assistants.write-approval\n";
 /// What: `seal` asks for presence and seals the proof of `binding`; `key`
 /// is the key proofs are sealed with; `now` is Unix seconds at the check
 /// under the store lock.
-/// Test: `crate::ask::tests::chat_owner_presence_tests::a_chat_owner_yes_with_touch_id_approves_once`.
+/// Test: `crate::ask::tests::chat_owner_presence_tests::a_consumed_id_cannot_be_granted_again`.
 pub(crate) trait ActionPresence: Send + Sync {
     /// Ask the owner at this Mac to approve `request` as action `id` of
     /// `assistant`, then seal the proof of `binding`.
@@ -134,12 +140,33 @@ pub(crate) fn binding<'a>(sender: &'a str, kind: &'a str, text: &'a str) -> Bind
     }
 }
 
+/// The stored kinds an owner chat yes grants with no presence step.
+///
+/// Why: #13321: after the app is
+/// unlocked, the owner's chat yes is enough for a mail, an invite copy, a
+/// calendar event, a file save and a Workspace edit; #13600 a memory change.
+/// What: exact kind names. Handoffs and `pa-` actions use other stores and
+/// keep `ta approve` (PR 2).
+/// Test: `crate::ask::tests::chat_yes_tests::only_the_listed_kinds_skip_presence`.
+pub(crate) const CHAT_YES_KINDS: &[&str] = &[
+    SEND_MAIL_KIND,
+    KIND_INVITE_PRIVATE_COPY,
+    KIND_OWNER_EVENT_RESCHEDULE,
+    KIND_PROJECT_SAVE,
+    KIND_RESTORE,
+    KIND_DOC_APPEND,
+    KIND_DOC_REPLACE,
+    KIND_SHEET_WRITE,
+    CHANGE_KIND,
+];
+
 /// Whether an owner chat grant of an action of `kind`, the kind of the stored
-/// proposal, needs presence: every kind but [`CHANGE_KIND`] (#13600), so a
-/// new kind needs it.
-/// Test: `crate::ask::tests::chat_owner_presence_tests::every_kind_but_a_memory_change_needs_presence`.
+/// proposal, needs presence: every kind not in [`CHAT_YES_KINDS`] (#13600,
+/// #13321), so a new kind needs it.
+/// Test: `crate::ask::tests::chat_yes_tests::only_the_listed_kinds_skip_presence`,
+/// `crate::ask::tests::chat_owner_presence_tests::an_unlisted_kind_needs_presence`.
 pub(super) fn needed(kind: &str) -> bool {
-    kind != CHANGE_KIND
+    !CHAT_YES_KINDS.contains(&kind)
 }
 
 /// The proof sender of `ctx`'s instance, as `ta approve` names it.
@@ -160,8 +187,7 @@ fn sender(ctx: &ApprovalCtx) -> Result<String, String> {
 /// binding of `entry`'s [`ActionFacts::text`]. Every
 /// gate failure (SSH, no account, declined or timed out, unavailable, a
 /// missing key, a nonce or seal failure) is [`Refused::Presence`].
-/// Test: `crate::ask::tests::chat_owner_presence_tests::a_declined_presence_sends_nothing_and_consumes_nothing`,
-/// `crate::ask::tests::chat_owner_presence_tests::the_prompt_text_comes_from_the_stored_action`,
+/// Test: `crate::ask::tests::chat_owner_presence_tests::the_prompt_text_comes_from_the_stored_action`,
 /// `crate::ask::tests::chat_owner_presence_tests::every_failed_presence_outcome_refuses_and_consumes_nothing`.
 pub(super) fn seal(ctx: &ApprovalCtx, id: &str, entry: &Entry) -> Result<ApprovalProof, Refused> {
     let refused = |reason: String| Refused::Presence {
