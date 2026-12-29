@@ -151,13 +151,15 @@ It records a meeting and writes the text after the user presses Stop. It is in F
 
 In the text of a meeting the user can tick “Remember for future meetings” for a named speaker, after that person agreed.
 The app then asks, and stores a list of numbers made from the voice, the name and the date. It only suggests: in a later
-meeting “Look for Known Voices” asks “Sounds like …?”, and nothing is named without a click. No voice is turned into
-numbers before one of these two clicks, and no sound is stored.
+meeting “Look for Known Voices” asks “Sounds like …?”, and nothing is named without a click. No voice is compared with a
+stored one, and no numbers are stored, before one of these two clicks. No sound is stored.
 
 - The file is `~/Library/Application Support/io.trusty.voice.mac/Voices/voices.sealed`, sealed with AES-GCM and excluded
   from the backup. Its key comes from a Secure Enclave key in the login keychain, so it opens on this Mac only. Without
   such a key nothing is stored.
-- Each delete writes the file under a new key. “Delete All Voices…” removes the file and the key.
+- Each delete writes the file under a new key and destroys every other key; what a crash left goes at the next start.
+  A disk snapshot can still hold an old file together with its key item. “Delete All Voices…” removes the file and the
+  keys.
 - The limits are in `VoiceRules`: similarity 0.70, a margin of 0.15 and 60 s of own speech. They are careful guesses,
   not proven error rates. `VoiceRules.looksOnlyAfterClick` is the switch for looking without a click.
 - When the speaker model changes, the stored numbers are deleted; names and dates stay.
