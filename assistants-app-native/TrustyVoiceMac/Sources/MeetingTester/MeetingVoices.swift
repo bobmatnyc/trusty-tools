@@ -146,7 +146,8 @@ extension FluidVoiceVectors: VoiceEmbedder {}
         defer { isBusy = false }
         do {
             let all = pieces.flatMap { $0 }
-            let parts = all.isEmpty ? [] : try await embedder.vectors(in: file, pieces: all)
+            var parts: [[Float]] = []
+            if !all.isEmpty { parts = try await embedder.vectors(in: file, pieces: all) }
             guard asked == text.textNumber, before == deletions else { return }
             guard parts.count == all.count else {
                 message = Self.notCompared

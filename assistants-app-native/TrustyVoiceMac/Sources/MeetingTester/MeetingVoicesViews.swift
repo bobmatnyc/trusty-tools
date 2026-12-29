@@ -78,7 +78,7 @@ struct RememberedVoicesView: View {
     }
 
     private var title: String {
-        if case .person(let name) = deletion { "Delete \(name)?" } else { "Delete all voices?" }
+        if case .person(let name)? = deletion { "Delete \(name)?" } else { "Delete all voices?" }
     }
 
     private func row(_ person: StoredVoice) -> some View {
@@ -108,11 +108,17 @@ struct RememberedVoicesView: View {
             Button("\(asked.name) Said Yes: \(asked.replaces ? "Replace" : "Remember")") { Task { await voices.remember(asked) } }
             Button("Cancel", role: .cancel) {}
         } message: { asked in
-            Text((asked.replaces
-                  ? "A voice for \(asked.name) is already saved. Replace it? For another person, use another name. " : "")
-                 + "Do this only after you asked \(asked.name) and \(asked.name) said yes. Numbers made from \(asked.name)\u{2019}s "
-                 + "voice are saved on this Mac, encrypted, with the name and today\u{2019}s date. They are not sent anywhere or "
-                 + "backed up. You can delete them at any time.")
+            Text(consent(asked))
         }
     }
+}
+
+/// What the user confirms. It is shown before each storing.
+private func consent(_ asked: MeetingVoices.Question) -> String {
+    let name = asked.name
+    var text = asked.replaces ? "A voice for \(name) is already saved. Replace it? For another person, use another name. " : ""
+    text += "Do this only after you asked \(name) and \(name) said yes. "
+    text += "Numbers made from \(name)\u{2019}s voice are saved on this Mac, encrypted, with the name and today\u{2019}s date. "
+    text += "They are not sent anywhere or backed up. You can delete them at any time."
+    return text
 }
