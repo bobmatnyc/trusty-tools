@@ -288,3 +288,52 @@ async fn abandoned_work_stops_at_the_next_step_boundary() {
         "the abandoned work must never reach the store walk"
     );
 }
+
+/// Why (#14646, fail-open): a `list_palaces` error used to become an empty
+/// list with the phase marked finished, so the reply said `palace_count: 0`
+/// with zero totals and no `partial` — the same reply as an empty store.
+/// What: points the data root at a symlink to itself, which no process can
+/// list (`ELOOP`, root included). The reply must be partial, name the listing
+/// in `missing_phases`, and carry null palace figures, never zeros.
+/// Test: this is the test.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_listing_error_is_partial_not_an_empty_store() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let data_root = tmp.path().join("loop");
+    std::os::unix::fs::symlink(&data_root, &data_root).expect("self-referential symlink");
+    let state = crate::AppState::new(data_root);
+
+    let metrics = reply_within_bound(
+        &state,
+        Plan {
+            deadline: DEADLINE,
+            row_walk: counting_walk(&counter()),
+            store_walk: counting_walk(&counter()),
+        },
+    )
+    .await;
+
+    assert_eq!(
+        metrics["partial"], true,
+        "a failed listing is not complete: {metrics}"
+    );
+    assert_eq!(
+        metrics["missing_phases"],
+        json!(["list_palaces", "palace_counts", "row_usage", "store_walk"])
+    );
+    for field in [
+        "palace_count",
+        "counted_palace_count",
+        "cached_palace_count",
+        "total_drawers",
+        "disk_bytes",
+    ] {
+        assert!(
+            metrics[field].is_null(),
+            "{field} must be null after a listing error, never 0: {}",
+            metrics[field]
+        );
+    }
+    assert_eq!(metrics["palaces"], json!([]));
+}

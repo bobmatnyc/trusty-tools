@@ -2,9 +2,10 @@
 //!
 //! Why: the console gives up on this call at 30 s, and the daemon had no
 //! total bound, so one blocked step held the reply past the console's limit.
-//! This file uses only API that existed before the fix, so it runs against the
-//! base commit: there the call does not return and the test fails at its
-//! bound; after the fix it answers at the 20 s production deadline.
+//! This file uses only `pub` API that exists at the base commit
+//! `0abdf89bc5`, so it builds and runs there: the call does not return and
+//! the test fails at its 27 s bound. After the fix it answers at the 20 s
+//! production deadline.
 //! What: holds every resident palace's drawer lock for writing, which blocks
 //! the count step on its first palace, then calls the public handler. The
 //! reply must be partial, with every figure that depends on the counts null and
@@ -35,7 +36,8 @@ const REPLY_BOUND: Duration = Duration::from_secs(27);
 async fn a_blocked_count_answers_partial_within_the_deadline() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let data_root = tmp.path().to_path_buf();
-    let registry = PalaceRegistry::with_max_open(ESTATE + 4);
+    // `new()` holds 64 handles, so all 25 palaces stay resident.
+    let registry = PalaceRegistry::new();
     let mut handles = Vec::with_capacity(ESTATE);
     for i in 0..ESTATE {
         let id = format!("held-{i:02}");

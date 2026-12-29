@@ -291,7 +291,9 @@ pub(super) async fn collect(state: &AppState, plan: Plan) -> Collected {
                 &shared,
                 &mut own,
             );
-            if own.len() < Phase::ALL.len() {
+            // #14646: only work the caller stopped is abandoned; a listing
+            // error also ends the work early, and its own warn says why.
+            if shared.is_stopped() && own.len() < Phase::ALL.len() {
                 tracing::warn!(
                     "console_metrics: abandoned collection ended {:.1} s after it began; {}",
                     began.elapsed().as_secs_f64(),
@@ -314,7 +316,8 @@ pub(super) async fn collect(state: &AppState, plan: Plan) -> Collected {
 /// What: each phase records its start, does its work, and commits its figure
 /// with its duration; `own` gets the same durations, for the abandoned-work
 /// log. The count loop and the row loop check the stop flag before each palace
-/// and each row.
+/// and each row. A listing error ends the work with the listing unfinished.
+/// Test: `a_listing_error_is_partial_not_an_empty_store`.
 fn run_phases(
     registry: &PalaceRegistry,
     data_root: &Path,
@@ -337,13 +340,16 @@ fn run_phases(
     if !shared.begin(Phase::ListPalaces, since) {
         return;
     }
-    let palaces = Arc::new(match PalaceRegistry::list_palaces(data_root) {
-        Ok(v) => v,
+    // #14646: a listing that failed is not an empty store. The phase stays
+    // unfinished, so the palace figures read null and the reply is partial;
+    // the count and row phases have nothing to work on and do not run.
+    let palaces = match PalaceRegistry::list_palaces(data_root) {
+        Ok(v) => Arc::new(v),
         Err(e) => {
-            tracing::warn!("console_metrics: list_palaces failed: {e:#}");
-            Vec::new()
+            tracing::warn!("console_metrics: list_palaces failed, palace figures unknown: {e:#}");
+            return;
         }
-    });
+    };
     own.push((Phase::ListPalaces, since.elapsed()));
     let listed = Arc::clone(&palaces);
     if !shared.finish(Phase::ListPalaces, since, |c| c.palaces = Some(listed)) {
