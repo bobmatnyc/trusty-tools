@@ -14,9 +14,9 @@ public struct Segment: Equatable, Sendable, Identifiable {
     }
 }
 
-/// The better text of one or more segments. The app replaces them together, or not at all when the user edited one.
+/// The better text of one or more segments. The app replaces all of them with this one text, or none when the user edited one.
 public struct FinalGroup: Equatable, Sendable {
-    /// Each confirmed segment is in exactly one group, in order.
+    /// One or more, one after the other. Each confirmed id is in exactly one group, and the groups are in order.
     public let liveIDs: [Int]
     /// The start of the first segment and the end of the last one.
     public let start: Double
@@ -57,7 +57,9 @@ public enum TranscriptEvent: Equatable, Sendable {
 /// What: one recording at a time. A second `start` cancels the first recording.
 /// Test: `RollingLoopTests`; `FakeRollingTranscriber` stands in for it.
 @MainActor public protocol RollingTranscriber {
-    /// 16 kHz, mono, -1...1. The end of `audio` counts as a `stop`. When nobody reads the events any more, it is a `cancel`.
+    /// 16 kHz, mono, -1...1. The end of `audio` counts as a `stop`. After each end nothing takes sound any more, and `audio`
+    /// is terminated: its `onTermination` comes. When the task that reads the events is cancelled, it is a `cancel`. A
+    /// reader that only breaks off or drops the stream is not: the app calls `cancel` itself.
     func start(_ audio: AsyncStream<[Float]>) -> AsyncStream<TranscriptEvent>
     /// Uses all sound given so far; the last words come as an `update`, then `final`. Does nothing after the end.
     func stop()

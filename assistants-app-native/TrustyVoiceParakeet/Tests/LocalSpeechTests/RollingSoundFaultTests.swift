@@ -19,22 +19,35 @@ import Testing
         let code = CocoaError.Code.fileWriteNoPermission.rawValue
         #expect(recording.events == [.started(engine: "Fake", model: "Fake 1", language: "en"), .failed(.engine(code: code))])
         #expect(recording.engine.passes.isEmpty)
+        await eventually { recording.isMicrophoneOver }
+        #expect(recording.isMicrophoneOver, "the app must not collect sound that nobody takes")
         // The fake delete left it there, without any sound.
         let left = try #require(try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).first)
         #expect(try Data(contentsOf: left).isEmpty)
     }
 
-    /// The disk is full in the middle: from then on the same file can only be read, so each write fails.
-    @Test func aFailedWriteEndsWithoutFinalAndKeepsTheConfirmed() async throws {
-        let file = FileManager.default.temporaryDirectory.appending(path: "RollingSoundFaultTests-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: file) }
-        try Data().write(to: file)
-        let both = open(file.path, O_RDWR), reading = open(file.path, O_RDONLY)
-        try #require(both >= 0 && reading >= 0)
-        defer { close(reading) }
-        let recording = TestRecording(RollingLoopTests.script, seconds: 24) {
-            RollingSound(file: FileHandle(fileDescriptor: both, closeOnDealloc: true))
+    /// A file for the sound. After `fill` it can only be read, so each write fails, as on a full disk.
+    @MainActor private final class Disk {
+        private let file = FileManager.default.temporaryDirectory.appending(path: "RollingSoundFaultTests-\(UUID().uuidString)")
+        private let both: Int32, reading: Int32
+
+        init() throws {
+            try Data().write(to: file)
+            both = open(file.path, O_RDWR)
+            reading = open(file.path, O_RDONLY)
+            try #require(both >= 0 && reading >= 0)
         }
+        deinit {
+            close(reading)
+            try? FileManager.default.removeItem(at: file)
+        }
+        func sound() -> RollingSound { RollingSound(file: FileHandle(fileDescriptor: both, closeOnDealloc: true)) }
+        func fill() throws { try #require(dup2(reading, both) == both) }
+    }
+
+    /// Up to the first sentence, which is confirmed.
+    private func firstSentence(on disk: Disk) async -> TestRecording {
+        let recording = TestRecording(RollingLoopTests.script, seconds: 24) { disk.sound() }
         recording.start()
         for second in 1...9 {
             recording.speak(to: Double(second))
@@ -42,12 +55,37 @@ import Testing
         }
         await eventually { !recording.confirmed.isEmpty }
         #expect(recording.text == RollingLoopTests.sentence)
-        try #require(dup2(reading, both) == both)
+        return recording
+    }
+
+    /// Also during a hold, which may last an hour: the user is told now, not then.
+    @Test(arguments: [false, true]) func aFailedWriteEndsWithoutFinalAndKeepsTheConfirmed(isHeld: Bool) async throws {
+        let disk = try Disk(), recording = await firstSentence(on: disk)
+        if isHeld {
+            recording.loop.isHeld = true
+            // Enough for a pass, so that the loop waits for the end of the hold.
+            recording.speak(to: 12)
+            try await Task.sleep(for: .milliseconds(200))
+        }
+        try disk.fill()
         recording.speak(to: 24)
-        recording.loop.stop()
         await recording.ended()
+        #expect(recording.hasEnded)
         guard case .failed(.engine)? = recording.events.last else { Issue.record("the full disk is not said"); return }
         #expect(recording.finals.isEmpty)
         #expect(recording.text == RollingLoopTests.sentence)
+        await eventually { recording.isMicrophoneOver }
+        #expect(recording.isMicrophoneOver, "the app must not collect sound that nobody takes")
+        withExtendedLifetime(disk) {}
+    }
+
+    @Test(arguments: [false, true]) func aStopAndACancelEndTheSoundOfTheAppToo(isCancel: Bool) async {
+        let recording = TestRecording(RollingLoopTests.script, seconds: 24)
+        recording.start()
+        recording.speak(to: 3)
+        if isCancel { recording.loop.cancel() } else { recording.loop.stop() }
+        await recording.ended()
+        await eventually { recording.isMicrophoneOver }
+        #expect(recording.isMicrophoneOver)
     }
 }

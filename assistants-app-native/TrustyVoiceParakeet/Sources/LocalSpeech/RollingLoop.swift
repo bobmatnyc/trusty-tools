@@ -14,6 +14,8 @@ import Foundation
         var reading: Task<Void, Never>?
         var work: Task<Void, Never>?
         var isOver = false
+        /// The sound could not be written.
+        var fault: (any Error)?
 
         init(_ events: AsyncStream<TranscriptEvent>.Continuation) { self.events = events }
     }
@@ -28,7 +30,7 @@ import Foundation
     private var isUsingModel = false
     /// A hold of this length gives the model back. In the background its memory could cost the app its life.
     var patience = Duration.seconds(10)
-    private var losingPatience: Task<Void, Never>?
+    private(set) var losingPatience: Task<Void, Never>?
     private var session: Session?
     /// Ends with the last pass, also after a `cancel`.
     private var computing: Task<Void, Never>?
@@ -125,9 +127,14 @@ import Foundation
         }
         do {
             let sound = try makeSound()
-            new.reading = Task.detached(priority: .userInitiated) { await sound.take(audio) }
+            new.reading = Task.detached(priority: .userInitiated) { [weak self, weak new] in
+                await sound.take(audio) { [weak self, weak new] error in await self?.lostSound(error, in: new) }
+            }
             new.work = Task { await run(new, sound) }
         } catch {
+            // Only a cancelled reader ends the stream of the app. Without one it would collect the sound for ever.
+            let reader: Task<Void, Never> = Task.detached { for await _ in audio {} }
+            reader.cancel()
             end(new, .failed(TranscriptEvent.Failure(error)))
         }
         return stream
@@ -151,8 +158,15 @@ import Foundation
         waiting.forEach { $0.resume() }
     }
 
-    private func untilLetGo() async throws {
+    /// A hold does not keep this back.
+    private func lostSound(_ error: any Error, in session: Session?) {
+        session?.fault = error
+        wake()
+    }
+
+    private func untilLetGo(_ session: Session) async throws {
         while isHeld {
+            if let fault = session.fault { throw fault }
             try Task.checkCancellation()
             await withCheckedContinuation { waiting.append($0) }
         }
@@ -194,7 +208,7 @@ import Foundation
         do {
             while !isLast {
                 _ = try await sound.wait(for: heard + Int(rules.step * Double(RollingRules.rate)))
-                try await untilLetGo()
+                try await untilLetGo(session)
                 // With all sound that came during a hold.
                 let now = try await sound.wait(for: 0)
                 let fixed: [RollingWord]
@@ -205,7 +219,7 @@ import Foundation
                     let window = try retry.window(self.window(from: words.start, in: now.count))
                     heard = window.samples.upperBound
                     // The user keeps the text of the pass before.
-                    guard let new = try await pass(window.samples, of: sound, &retry) else { continue }
+                    guard let new = try await pass(window.samples, of: sound, &retry, session) else { continue }
                     isLast = now.isEnded && heard == now.count
                     fixed = words.take(new, upTo: seconds(heard), isLast: isLast, isShortened: window.isShortened)
                 }
@@ -231,7 +245,7 @@ import Foundation
         var words = RollingWords(rules), retry = RollingRetry(), found: [RollingWord] = [], isLast = count == 0
         while !isLast {
             let window = try retry.window(self.window(from: words.start, in: count))
-            guard let new = try await pass(window.samples, of: sound, &retry) else { continue }
+            guard let new = try await pass(window.samples, of: sound, &retry, session) else { continue }
             isLast = window.samples.upperBound == count
             found += words.take(new, upTo: seconds(window.samples.upperBound), isLast: isLast, isShortened: window.isShortened)
         }
@@ -251,11 +265,12 @@ import Foundation
     private func seconds(_ samples: Int) -> Double { Double(samples) / Double(RollingRules.rate) }
 
     /// Nil when it failed and another window may work.
-    private func pass(_ window: Range<Int>, of sound: RollingSound, _ retry: inout RollingRetry) async throws -> [RollingWord]? {
+    private func pass(_ window: Range<Int>, of sound: RollingSound, _ retry: inout RollingRetry,
+                      _ session: Session) async throws -> [RollingWord]? {
         while true {
             // First the pass before it, which may be one of a cancelled recording: a hold can begin meanwhile.
             await computing?.value
-            try await untilLetGo()
+            try await untilLetGo(session)
             let before = holds
             do {
                 let words = try await self.words(in: window, of: sound)

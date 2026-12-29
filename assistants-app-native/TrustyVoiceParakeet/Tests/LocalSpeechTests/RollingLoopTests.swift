@@ -16,6 +16,10 @@ import Testing
     /// The number of the last `start`: a reader of an old one must not write any more.
     private var starts = 0
     private var microphone: AsyncStream<[Float]>.Continuation?
+    /// Kept, as an app can do: a stream that nobody has any more could end by itself.
+    private var audio: AsyncStream<[Float]>?
+    /// `onTermination` of the microphone came, and it takes no more sound.
+    private(set) var isMicrophoneOver = false
 
     init(_ script: [FakeTimedRecognizer.Word], seconds: Double, silence: [Range<Double>] = [],
          makeSound: @escaping () throws -> RollingSound = { try RollingSound() }) {
@@ -38,13 +42,21 @@ import Testing
     func start() {
         let (audio, microphone) = AsyncStream.makeStream(of: [Float].self)
         self.microphone = microphone
-        (events, hasEnded, spoken) = ([], false, 0)
+        self.audio = audio
+        (events, hasEnded, spoken, isMicrophoneOver) = ([], false, 0, false)
         starts += 1
-        let mine = starts, stream = loop.start(audio)
+        let mine = starts
+        microphone.onTermination = { [weak self] _ in Task { @MainActor [weak self] in self?.microphoneEnded(mine) } }
+        let stream = loop.start(audio)
         Task {
             for await event in stream where starts == mine { events.append(event) }
             if starts == mine { hasEnded = true }
         }
+    }
+
+    private func microphoneEnded(_ start: Int) {
+        guard start == starts, let microphone, case .terminated = microphone.yield([0]) else { return }
+        isMicrophoneOver = true
     }
 
     /// In pieces of a tenth of a second, as a microphone does.

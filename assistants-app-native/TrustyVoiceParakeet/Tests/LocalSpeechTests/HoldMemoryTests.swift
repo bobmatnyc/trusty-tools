@@ -55,12 +55,12 @@ import Testing
 
     @Test func aShortHoldKeepsTheModel() async throws {
         try await firstSentence()
-        loop.patience = .seconds(1)
+        loop.patience = .seconds(60)
         loop.isHeld = true
-        await rest()
+        let clock = try #require(loop.losingPatience)
+        #expect(!clock.isCancelled)
         loop.isHeld = false
-        // Longer than the patience: the end of the hold has stopped the clock.
-        try await Task.sleep(for: .seconds(1))
+        #expect(clock.isCancelled, "or it takes the model away after the hold")
         #expect(engine.isLoaded && engine.loads == 1)
         await speakAndStop()
         #expect(engine.loads == 1 && recording.text == RollingLoopTests.all)

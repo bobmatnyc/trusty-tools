@@ -2,7 +2,8 @@ import LocalSpeech
 
 /// Why: a transcription screen is tested without sound, time or a model.
 /// What: a `RollingTranscriber` that says what the test tells it. It keeps the rules of the real one: growing ids, times
-/// that do not overlap, one end, and nothing after it.
+/// that do not overlap, one end, and nothing after it. The end of the sound is a stop, a cancelled reader of the events is a
+/// cancel, and each end ends the stream of the app.
 /// Test: `FakeRollingTranscriberTests`
 @MainActor public final class FakeRollingTranscriber: HoldableTranscriber {
     /// The better texts for `stop`, by the ids of their segments. Other segments get an empty text, "no replacement".
@@ -22,14 +23,16 @@ import LocalSpeech
     public private(set) var memoryFrees = 0
     private var isStopping = false
     public private(set) var starts = 0
+    /// Calls of the app only. The end of the sound and a cancelled reader do the same and are not counted.
     public private(set) var stops = 0
     public private(set) var cancels = 0
     /// Of the running recording, or of the last one.
     public private(set) var confirmed: [Segment] = []
-    /// The microphone of the app, for a test that reads it. Nothing here does.
+    /// What came from the microphone of the app, in the same pieces and with the same end, for a test that reads it.
     public private(set) var audio: AsyncStream<[Float]>?
     public var isRunning: Bool { events != nil }
     private var events: AsyncStream<TranscriptEvent>.Continuation?
+    private var listening: Task<Void, Never>?
 
     public init() {}
 
@@ -37,9 +40,20 @@ import LocalSpeech
         end(.cancelled)
         starts += 1
         confirmed = []
-        self.audio = audio
+        let mine = starts
+        let (copy, sound) = AsyncStream.makeStream(of: [Float].self)
+        self.audio = copy
+        listening = Task { [weak self] in
+            for await samples in audio { sound.yield(samples) }
+            sound.finish()
+            if !Task.isCancelled { self?.soundEnded(mine) }
+        }
         let (stream, events) = AsyncStream.makeStream(of: TranscriptEvent.self)
         self.events = events
+        events.onTermination = { [weak self] reason in
+            guard case .cancelled = reason else { return }
+            Task { @MainActor [weak self] in self?.readerLeft(mine) }
+        }
         events.yield(.started(engine: "Fake", model: "Fake 1", language: "en"))
         return stream
     }
@@ -68,8 +82,20 @@ import LocalSpeech
     public func stop() {
         guard isRunning, !isStopping else { return }
         stops += 1
+        useAllSound()
+    }
+
+    private func useAllSound() {
         isStopping = true
         if !holdsFinal, !isHeld { finish() }
+    }
+
+    private func soundEnded(_ start: Int) {
+        if start == starts, isRunning, !isStopping { useAllSound() }
+    }
+
+    private func readerLeft(_ start: Int) {
+        if start == starts { end(.cancelled) }
     }
 
     public func cancel() {
@@ -83,6 +109,8 @@ import LocalSpeech
         events?.finish()
         events = nil
         isStopping = false
+        listening?.cancel()
+        listening = nil
     }
 
     private func groups() -> [FinalGroup] {

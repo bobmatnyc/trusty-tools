@@ -57,4 +57,56 @@ import Testing
         #expect(await all(second) == [Self.started, .final([])])
         #expect(fake.starts == 2)
     }
+
+    @Test func theEndOfTheSoundIsAStop() async throws {
+        let (audio, microphone) = AsyncStream.makeStream(of: [Float].self)
+        let stream = fake.start(audio)
+        fake.confirm("one")
+        microphone.yield([0.5])
+        var heard: [Float] = []
+        for await samples in try #require(fake.audio) {
+            heard = samples
+            break
+        }
+        #expect(heard == [0.5])
+        #expect(fake.isRunning)
+        microphone.finish()
+        await eventually { !fake.isRunning }
+        #expect(!fake.isRunning && fake.stops == 0)
+        fake.fail(.modelMissing)
+        guard case .final? = await all(stream).last else { Issue.record("no final after the end of the sound"); return }
+    }
+
+    @Test func aCancelledReaderIsACancel() async {
+        let (audio, microphone) = AsyncStream.makeStream(of: [Float].self)
+        let stream = fake.start(audio)
+        let reader = Task { for await _ in stream {} }
+        reader.cancel()
+        await eventually { !fake.isRunning }
+        #expect(!fake.isRunning && fake.cancels == 0)
+        #expect(await takesNoMore(microphone))
+        withExtendedLifetime(audio) {}
+    }
+
+    /// Else an app would collect sound with the real one and not see it in its tests.
+    @Test(arguments: ["stop", "cancel", "fail"]) func eachEndEndsTheSoundOfTheApp(end: String) async {
+        let (audio, microphone) = AsyncStream.makeStream(of: [Float].self)
+        let stream = fake.start(audio)
+        switch end {
+        case "stop": fake.stop()
+        case "cancel": fake.cancel()
+        default: fake.fail(.modelMissing)
+        }
+        #expect(await takesNoMore(microphone))
+        withExtendedLifetime((audio, stream)) {}
+    }
+
+    private func takesNoMore(_ microphone: AsyncStream<[Float]>.Continuation) async -> Bool {
+        var isOver = false
+        await eventually {
+            if case .terminated = microphone.yield([0]) { isOver = true }
+            return isOver
+        }
+        return isOver
+    }
 }

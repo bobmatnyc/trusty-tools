@@ -38,8 +38,9 @@ actor RollingSound {
         file = opened
     }
 
-    /// Returns when the stream ends. What the stream still holds after a cancel is written too.
-    func take(_ audio: AsyncStream<[Float]>) async {
+    /// Returns when the stream ends. What the stream still holds after a cancel is written too. After a failed write, which
+    /// `failed` tells, it goes on reading and keeps nothing: a stream that nobody reads collects the sound in memory.
+    func take(_ audio: AsyncStream<[Float]>, failed: @Sendable (any Error) async -> Void = { _ in }) async {
         do {
             for await samples in audio {
                 try file.seekToEnd()
@@ -47,9 +48,16 @@ actor RollingSound {
                 count += samples.count
                 wake()
             }
+            finish(nil)
         } catch {
-            fault = error
+            finish(error)
+            await failed(error)
+            for await _ in audio {}
         }
+    }
+
+    private func finish(_ error: (any Error)?) {
+        fault = error
         isEnded = true
         wake()
     }

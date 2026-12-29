@@ -27,8 +27,12 @@ loop.isHeld = isInBackground || isHot             // no pass while it is true; t
 for await event in loop.start(microphone) { }     // 16 kHz, mono; loop.stop() leads to .final, loop.cancel() to .cancelled
 ```
 
-`TranscriptEvent` says what each event means. The model stays loaded until the recording ends, also when the app
-calls `release`. A dictation at the same time waits for its turn. Only `remove` takes the model away, and the transcription fails.
+`TranscriptEvent` says what each event means. One group of `.final` can replace several segments with one text; every id is in
+exactly one group, in order. A cancelled task that reads the events is a `cancel`. One that only breaks off is not, so call
+`cancel()`. After each end `microphone` is terminated and takes no more sound.
+
+The model stays loaded until the recording ends, also when the app calls `release`. A dictation at the same time waits for its
+turn. Only `remove` takes the model away, and the transcription fails.
 A hold of ten seconds gives the model back too, about 800 MB, and it is loaded again after the hold. When iOS says that memory is
 short, set `isHeld` and call `freeMemory()`: then it goes at once.
 
