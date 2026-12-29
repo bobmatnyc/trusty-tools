@@ -47,6 +47,12 @@ struct RememberedVoicesView: View {
     private enum Deletion: Equatable { case person(String), all }
     @State private var deletion: Deletion?
 
+    // Without it the private state would make the initializer private.
+    init(voices: MeetingVoices, people: [StoredVoice]) {
+        self.voices = voices
+        self.people = people
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Button("Done") { voices.hideList() }
