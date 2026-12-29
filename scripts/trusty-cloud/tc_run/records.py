@@ -172,7 +172,9 @@ def end_signer(rd: RunDir, verb: str) -> tuple[dict[str, Any], bool] | None:
     if signer_end.ended(state):
         return state, True
     try:
-        fd = hold_if_agent_gone(rd, state, LOCK_WAIT_S)
+        # With no pid on record an agent may be starting; the verb has waited 30 s for that already (`_wait_agent_gone`).
+        wait_s = LOCK_WAIT_S if state.get("agent_pid") else 1.0
+        fd = hold_if_agent_gone(rd, state, wait_s)
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         raise NotLooked(exc) from exc
     if fd is None:
@@ -180,7 +182,8 @@ def end_signer(rd: RunDir, verb: str) -> tuple[dict[str, Any], bool] | None:
             if verb == "finalize":
                 return None
             raise NotLooked("the run's agent may still live")
-        raise NotLooked(f"another verb holds the run's lock for more than {LOCK_WAIT_S:g} s; run `tc-run {verb}` again")
+        raise NotLooked(f"another verb, or an agent that is starting, holds the run's lock for more than {wait_s:g} s; "
+                        f"run `tc-run {verb}` again")
     try:                                        # the lock also keeps two verbs from ending it at once
         state = rd.load()
         if not state.get("agent_pid"):
