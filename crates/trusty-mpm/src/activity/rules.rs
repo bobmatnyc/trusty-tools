@@ -199,7 +199,7 @@ fn results(block: &[String]) -> impl Iterator<Item = &str> {
 /// background)`, as under a running tool call.
 fn shell_is_running(block: &[String]) -> bool {
     block[0].starts_with('!')
-        && filled(block).last().is_some_and(|r| {
+        && filled(block).next_back().is_some_and(|r| {
             r.ends_with(" to run in background)")
                 || r.strip_prefix("  ⎿")
                     .is_some_and(|t| t.trim_start().starts_with("Running…"))
