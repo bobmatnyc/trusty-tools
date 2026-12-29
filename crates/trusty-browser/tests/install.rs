@@ -78,7 +78,7 @@ const PY_SIGNATURE: &str = "d2544c740b32cff7d25f3594ccfa88643eda6b5d56cfa22aef97
 /// wires in, and which cancel.js and worker.js end as they end a capture; reload_gate.js holds the checked
 /// reload of netcapture.js, moved, which the console read uses too;
 /// #14652: pages_read.js lists a file input that is not shown, and pages.js refuses it for all but page_upload.
-const EMBEDDED_SIGNATURE: &str = "374e64544628327a05d78744f7990130064127f8bf6f4b0a5f4c2a7e9c419f12";
+const EMBEDDED_SIGNATURE: &str = "2f3d366f0a4cbd4ee466bbf50ac8b6c95c552c9420d6740c6981a597338869a0";
 /// The state path of the Python capture (`tests/fixtures/install/*`).
 const PY_STATE: &str = "/private/tmp/p4-cap/home/.trusty/browser";
 const PY_EXE: &str = "/tmp/tb-venv-p1/bin/python3";

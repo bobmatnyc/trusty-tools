@@ -289,8 +289,9 @@ globalThis.TrustyPageRead = (() => {
       }
       return "";
     }
-    // The nearest container of `el`, or null. #14652: a file input that is not shown takes the nearest shown one, so
-    // no reply gives a ref to, or matches the text of, a hidden container.
+    // The nearest container of `el`, or null. #14652: a file input that is not shown (unshown) takes the nearest one
+    // that `shown` accepts, so its `in` and text match skip a container that is not rendered or is invisible. A
+    // zero-size container counts as shown, and a zero-size file input keeps its nearest container, as before.
     function boxOf(el) {
       let box = el.parentElement?.closest(ANY_CONTAINER);
       if (unshown(el)) while (box && !shown(box)) box = box.parentElement?.closest(ANY_CONTAINER);
