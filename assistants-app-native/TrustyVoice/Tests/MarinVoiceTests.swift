@@ -438,6 +438,29 @@ struct MarinConversationTests {
         await end(model)
     }
 
+    /// The user speaks while the Apple voice finishes the last answer. Listening ends after that turn, not in it.
+    @Test func wordsAfterAnEndedSessionBecomeACard() async throws {
+        let (model, voice) = try await listening(FakeMarin([.fail(.sessionEnded)]))
+        say("one")
+        try await until { service.spoken == ["re: one"] && !model.isAnswering }
+        _ = await read(voice.audio(for: "re: one"))
+        service.stream.send(.speaking)
+        try await until { model.activity == .speaking && !model.notices.isEmpty }
+        for event in [.replyEnded(.init(end: .interruptedByUser)), .listening, .text("two")] as [ConversationEvent] { service.stream.send(event) }
+        try await until { model.liveText == "two" }
+        for _ in 0..<50 { await Task.yield() }
+        #expect(model.microphone.state == .open)
+        say("two")
+        let limit = ContinuousClock.now + .seconds(10)
+        while model.microphone.state.isRunning, ContinuousClock.now < limit { await Task.yield() }
+        #expect(model.microphone.state == .closed)
+        #expect(model.drafts.map(\.text) == ["two"])
+        #expect(model.drafts.map(\.wasSent) == [false])
+        #expect(replies.sent == ["one"])
+        #expect(model.notices.count == 1)
+        await end(model)
+    }
+
     @Test func aBrokenAnswerGetsALineAndNoCopyOfItsText() async throws {
         let (model, _) = try await listening(FakeMarin([.sound([1])]))
         func fail(_ words: String, _ error: any Error) async throws {

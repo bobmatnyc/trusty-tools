@@ -47,7 +47,7 @@ struct Message: Identifiable, Equatable {
 /// `waiting` once the turn before it is answered and that reply is over, and only while the package's run goes on.
 /// The end of a run turns what still waits into cards. Stop and `answerLimit` give up on an answer: the turn
 /// becomes a card, and an answer that comes later is ignored. A `ReplyFailure` decides what the card says and
-/// whether listening ends. It also ends when the pairing does.
+/// whether listening ends. It also ends when the pairing does, and after an answer whose voice found the session ended.
 /// New speech replaces an answer that has not begun to play: it is shown and not spoken. The next turn still leaves
 /// only after that answer, because the Mac would run both turns and could take them in the other order.
 /// A `SpokenApproval` before that answer is no reply to it: it becomes a card and replaces nothing. The package follows
@@ -102,6 +102,8 @@ final class ConversationModel {
     @ObservationIgnored private let defaults: UserDefaults
     /// The voice has a reply, and its `replyEnded` has not come.
     private var isReplying = false
+    /// The voice found that the session with the Mac has ended, so this run can send nothing more.
+    @ObservationIgnored private var isSessionOver = false
     /// Counts the starts. A reply is never spoken in a later run than the one of its turn.
     @ObservationIgnored private var run = 0
     @ObservationIgnored private var answering: Task<Void, Never>?
@@ -137,6 +139,7 @@ final class ConversationModel {
         notices = []
         run += 1
         beganWithWait = phrase != nil
+        isSessionOver = false
         microphone.start(prepare: { [weak self, replies, run] in
                              try await replies.prepare()
                              self?.endWithoutPairing(in: run)
@@ -276,6 +279,13 @@ final class ConversationModel {
         let text = "An Apple voice speaks this answer. \(problem.localizedDescription)"
         notices.removeAll { $0.text == text }
         notices.append(Notice(text))
+        if problem == .sessionEnded { isSessionOver = true; endWithoutSession() }
+    }
+
+    /// Ends the run as Stop does, once the last answer is over. `fellBack` has shown the message.
+    private func endWithoutSession() {
+        guard isSessionOver, !isReplying, microphone.state.isRunning else { return }
+        Task { await stop(because: "the session with the Mac has ended") }
     }
 
     /// The whole answer is one part, so its text is no message.
@@ -355,6 +365,8 @@ final class ConversationModel {
             activity = .listening
         case .text(let words):
             liveText = words
+            // The words were taken back, so no turn follows.
+            if words.isEmpty { endWithoutSession() }
         case .turn(let turn):
             liveText = ""
             var draft = Draft(text: turn.text, mayBeEcho: turn.mayBeEcho, repeatsReply: turn.repeatsReply,
@@ -364,6 +376,7 @@ final class ConversationModel {
                 hold(draft)
                 return
             }
+            if isSessionOver, !isReplying { hold(draft); endWithoutSession(); return }
             // After a stop the package can still deliver a turn.
             guard draft.isCertain, microphone.state == .open else { hold(draft); return }
             waiting.append(draft)
@@ -391,7 +404,9 @@ final class ConversationModel {
             // When the conversation is over, `ended` follows, and what waits is not sent.
             guard outcome.end != .conversationEnded else { return }
             isReplying = false
-            answerNext()
+            // After these two ends the words of the user follow. Their turn becomes a card and ends the run.
+            if outcome.end != .interruptedByUser, outcome.end != .replaced { endWithoutSession() }
+            if !isSessionOver { answerNext() }
         case .recognitionFailed(let error):
             notices.append(Notice(error))
         case .ended(let outcome):

@@ -33,11 +33,20 @@ private final class QuietAudio: VoiceAudio {
         var room: Task<Void, Never>?
         var played: [[Float]] = []
         var holds = false
+        var held: [@Sendable (Bool) -> Void] = []
     }
     private let state = OSAllocatedUnfairLock(initialState: State())
     let latency = VoiceLatency()
     var played: [Float] { state.withLock { $0.played.flatMap { $0 } } }
     func hold() { state.withLock { $0.holds = true } }
+    /// What was held has now been played to its end.
+    func release() {
+        let held = state.withLock { state in
+            defer { (state.holds, state.held) = (false, []) }
+            return state.held
+        }
+        for done in held { done(true) }
+    }
 
     func requestAccess() async -> Bool { true }
     func start() async throws -> AsyncStream<DictationAudioEvent> {
@@ -67,6 +76,7 @@ private final class QuietAudio: VoiceAudio {
     func play(_ samples: [Float], done: @escaping @Sendable (Bool) -> Void) throws {
         let holds = state.withLock { state in
             state.played.append(samples)
+            if state.holds { state.held.append(done) }
             return state.holds
         }
         if !holds { done(true) }
@@ -82,6 +92,18 @@ private struct OneAnswer: ReplySource {
     func reply(to text: String) async throws -> Reply { Reply(text: self.text) }
 }
 
+/// The assistant's answer from the fake Mac. Runs `then` before the voice gets it.
+private struct AnswerThen: ReplySource {
+    let source: AssistantReplies
+    let then: @Sendable () -> Void
+    var notice: String { source.notice }
+    func reply(to text: String) async throws -> Reply {
+        let reply = try await source.reply(to: text)
+        then()
+        return reply
+    }
+}
+
 /// The parts that the other tests take one by one, joined: the screen's model, the package's conversation, the voice, the
 /// signed request and the reading of its answer. Only the microphone, the player, the recognizer and the Mac are fakes.
 @MainActor @Suite(.timeLimit(.minutes(1)))
@@ -94,12 +116,12 @@ struct JoinedVoiceTests {
     private var sound: Data { line(#"{"audio":"\#(Data([0, 64, 0, 192]).base64EncodedString())"}"#) }
 
     /// Starts, says one turn and returns while the answer is on its way to the voice.
-    private func ask(_ rig: Rig, answer: String) async throws -> ConversationModel {
+    private func ask(_ rig: Rig, answer: String, from replies: (any ReplySource)? = nil) async throws -> ConversationModel {
         let defaults = try #require(UserDefaults(suiteName: suite))
         let voice = AnswerVoice(apple: apple, link: rig.link)
         let conversation = VoiceConversation(recognizer: recognizer, speech: voice, audio: audio,
                                              clock: SystemDictationClock(), turnSilence: .milliseconds(100))
-        let model = ConversationModel(service: conversation, replies: OneAnswer(text: answer), voice: voice,
+        let model = ConversationModel(service: conversation, replies: replies ?? OneAnswer(text: answer), voice: voice,
                                       defaults: defaults)
         model.marin.isOn = true
         model.start()
@@ -159,6 +181,41 @@ struct JoinedVoiceTests {
         #expect(apple.spoken.isEmpty)
         #expect(model.notices.isEmpty)
         await end(model)
+    }
+
+    enum Ending: CaseIterable { case signIn, gateway }
+
+    /// The Mac still gave the answer. Then the sign-in is over, or the gateway refuses the request for the voice.
+    @Test(arguments: Ending.allCases) func anEndedSessionClosesTheMicrophoneAfterTheAnswer(ending: Ending) async throws {
+        let wall = OSAllocatedUnfairLock(initialState: Date(timeIntervalSince1970: 1_000_000))
+        let rig = Rig(clock: SignInClock(continuous: { 0 }, wall: { wall.withLock { $0 } }))
+        await rig.pair()
+        try #require(rig.link.phase == .ready)
+        rig.mac[path] = .json(401, "")
+        // The request that gets a connection ready goes its own way, so it does not count.
+        func sent() -> [String] { rig.mac.requests.map(\.path).filter { $0 != "/api/speech/prepare" } }
+        audio.hold()
+        let model = try await ask(rig, answer: "It is noon.", from: AnswerThen(source: AssistantReplies(link: rig.link)) {
+            if ending == .signIn { wall.withLock { $0 += SignInWindow.cap } }
+        })
+        try await until { model.activity == .speaking && !model.notices.isEmpty }
+        #expect(model.microphone.state == .open, "the Apple voice still speaks")
+        #expect(rig.link.phase == .locked)
+        let before = sent()
+        #expect(before.filter { $0 == path }.count == (ending == .gateway ? 1 : 0))
+        audio.release()
+        // Not `until`: a missing end fails the test and does not hang.
+        let end = ContinuousClock.now + .seconds(10)
+        while model.microphone.state.isRunning, ContinuousClock.now < end { await Task.yield() }
+        #expect(model.microphone.state == .closed)
+        recognizer.say("more")
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(sent() == before)
+        #expect(rig.mac.count(FakeMac.turnPath) == 1)
+        #expect(apple.spoken == ["It is noon."])
+        #expect(model.notices.map(\.text) == ["An Apple voice speaks this answer. The session with your Mac has ended. Tap Unlock to start a new one."])
+        #expect(model.drafts.isEmpty)
+        await self.end(model)
     }
 
     /// The end of the session closes the request, and that is no failure of the Mac.

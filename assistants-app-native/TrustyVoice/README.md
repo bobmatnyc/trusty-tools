@@ -73,7 +73,7 @@ rsvg-convert -w 1024 -h 1024 ../Artwork/trusty-voice.svg \
 - When no answer comes, the turn becomes a card. The card says "Sent, but no answer came" if the turn was sent or may
   have been, otherwise "Not sent". It is not sent again by itself.
 - A paired Mac that is locked is unlocked at Start, before the microphone opens. If that fails, it stays closed.
-- When the link to the Mac is locked or lost, listening ends with one message. The turns that wait stay as cards.
+- When a turn finds the link to the Mac locked or lost, listening ends with one message. The turns that wait stay as cards.
 - Without a paired Mac the screen says how to pair, and "Pair with your Mac" takes the place of Start and Start waiting.
   The microphone stays closed, and the app never answers with your own words.
 - When the pairing is removed during a conversation or a wait, listening ends with one message. The words stay.
@@ -98,7 +98,8 @@ rsvg-convert -w 1024 -h 1024 ../Artwork/trusty-voice.svg \
 - After the first sound the voice does not change. If the sound breaks off or has a gap, a line under the answer says "Part was
   not spoken. Read it above."
 - Stop, an interruption or a replaced answer closes the request. The next one starts only after that.
-- If the Mac has ended the session, the app locks and asks you to tap Unlock.
+- If the session with the Mac has ended, the app locks, and an Apple voice speaks the answer. Then listening ends, and the
+  message asks you to tap Unlock. Words that you say before that become a card.
 - An answer over 9000 bytes of text, about ten minutes of speech, goes whole to the Apple voice, with a message. The reason
   is the cost of the voice, and the memory: the sound of ten minutes takes about 58 MB.
 - When the app is locked or leaves the screen while an answer is prepared, nobody speaks it. Its text stays.
