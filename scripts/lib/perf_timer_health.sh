@@ -4,7 +4,7 @@
 # Search health checks, and R1; their repeat during a long tick; and the
 # delivery of alerts to the Architect inbox (#14231)
 #
-# What: alert_state, deliver_alerts, check_stale, health_init,
+# What: alert_state, alert_products, deliver_alerts, check_stale, health_init,
 #   health_first_wait, run_health, tick_checks,
 #   ticker_start, ticker_stop.
 #   launchd never starts a second instance of a running job, so while R2, R2b
@@ -38,6 +38,15 @@ alert_state() {
 	if [ -z "$a_old" ] || [ -z "$a_line" ] || ! printf '%s%s\n' "$a_cut" "$a_line" >>"$a_due"; then
 		log error "alert $1 $a_change not queued; retried at the next check"
 	fi
+}
+
+# alert_products CHECK bad|good TEXT: one alert for each product, for a fault
+# that hides both. An alert names one product only (#14231), so TEXT never
+# quotes another program's output, which can name either.
+alert_products() {
+	for a_product in memory:Memory search:Search; do
+		alert_state "$1-${a_product%:*}" "$2" "Trusty ${a_product#*:}: $3"
+	done
 }
 
 # Send what is due. INBOX_DIR and INBOX_BIN: see perf_timer.sh's header.
@@ -76,11 +85,13 @@ check_stale() {
 			continue
 		fi
 		s_age=$((s_now - s_last))
+		s_alert=alert_state
+		case "$s_tool" in health-checks | proc-mem) s_alert=alert_products ;; esac
 		if [ "$s_age" -le "$s_max" ]; then
-			alert_state "stale-$s_tool" good "$s_tool has a new result"
+			"$s_alert" "stale-$s_tool" good "$s_tool has a new result"
 			continue
 		fi
-		alert_state "stale-$s_tool" bad "$s_tool: no result for $((s_age / 60)) min (limit $((s_max / 60)))"
+		"$s_alert" "stale-$s_tool" bad "$s_tool: no result for $((s_age / 60)) min (limit $((s_max / 60)))"
 		late="$late $s_tool: no result for $((s_age / 60)) min (limit $((s_max / 60)));"
 		if [ "$s_tool" = drift-daily ] && [ -s "$STATE/r2b-busy" ]; then
 			late="$late last busy reason:$(sed -n 2p "$STATE/r2b-busy")"
@@ -132,7 +143,7 @@ run_health() {
 		fi
 		log error "health checks not run: missing $h_script"
 		write_status health-checks failed "missing: $h_script" timer-health
-		alert_state health-run bad "health checks did not run: the script is missing from the timer checkout"
+		alert_products health-run bad "health checks did not run: the script is missing from the timer checkout"
 		return 0
 	fi
 	mkdir -p "$STATE/health"
@@ -150,8 +161,8 @@ run_health() {
 	*) write_status health-checks failed "rc=$h_rc $h_sum" timer-health ;;
 	esac
 	case "$h_rc" in
-	0 | 10 | 11) alert_state health-run good "health checks run again" ;;
-	*) alert_state health-run bad "health checks failed: rc=$h_rc $h_sum" ;;
+	0 | 10 | 11) alert_products health-run good "health checks run again" ;;
+	*) alert_products health-run bad "health checks failed (rc=$h_rc), reason: health-checks in status.json" ;;
 	esac
 }
 

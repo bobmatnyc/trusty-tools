@@ -790,7 +790,7 @@ PYSTUB
 	check "health: that tick is recorded as skipped" rec_has "health-checks --verdict skipped --reason waiting for the first update"
 	check "health: the next tick runs the updated script" rec_has "health-checks --verdict ok --reason sum"
 	hc_first hc-stays no
-	check "health: a script still missing after the update is an alert" test "$(due_checks)" = "health-run bad;"
+	check "health: a script still missing after the update is an alert" test "$(due_checks)" = "health-run-memory bad;health-run-search bad;"
 	hc_setup hung "time.sleep(60)"
 	hc_run
 	check "health: a hung script is bounded and failed" rec_has "health-checks --verdict failed --reason exceeded the 3s limit"
@@ -890,28 +890,46 @@ INBOXEOF
 	inbox_setup in-once ""
 	inbox_run
 	inbox_run
-	check "inbox: a missing health script is one blocker in two ticks" test "$(calls)" = \
-		"notify --kind blocker --session tm-performance-monitoring perf-monitoring bad: health checks did not run: the script is missing from the timer checkout [timer-health-run-bad-N]"
+	# One message per product, and none that names both (#14231).
+	health_calls() { # $1 kind, $2 change, $3 text: the message for each product
+		for p in memory:Memory search:Search; do
+			echo "notify --kind $1 --session tm-performance-monitoring perf-monitoring $2: Trusty ${p#*:}: $3 [timer-health-run-${p%:*}-$2-N]"
+		done
+	}
+	# shellcheck disable=SC2329 # called through check()
+	names_both() { grep -i memory "$1" | grep -iq search; }
+	# shellcheck disable=SC2329 # called through check()
+	one_product_each() { [ -s "$1" ] && ! names_both "$1"; }
+	check "inbox: a missing health script is one blocker per product in two ticks" test "$(calls)" = \
+		"$(health_calls blocker bad "health checks did not run: the script is missing from the timer checkout")"
 	printf 'import sys\nsys.exit(0)\n' >"$bb/wt/scripts/perf_health_checks.py"
 	inbox_run
 	inbox_run
-	check "inbox: the recovery is one fyi" test "$(calls | tail -n +2)" = \
-		"notify --kind fyi --session tm-performance-monitoring perf-monitoring recovered: health checks run again [timer-health-run-recovered-N]"
+	check "inbox: the recovery is one fyi per product" test "$(calls | tail -n +3)" = \
+		"$(health_calls fyi recovered "health checks run again")"
+	check "inbox: no message names both products" one_product_each "$bb/calls"
 	printf '%s\n' '{"id":"hc-7","ts":"t","check":"search-exact","change":"bad","text":"two\nlines"}' >>"$bb/$due"
 	inbox_run
 	inbox_run
 	check "inbox: a line from the health checks is sent once, on one line" \
-		test "$(calls | tail -n +3)" = "notify --kind blocker --session tm-performance-monitoring perf-monitoring bad: two lines [hc-N]"
+		test "$(calls | tail -n +5)" = "notify --kind blocker --session tm-performance-monitoring perf-monitoring bad: two lines [hc-N]"
+
+	# A failed run whose own reason names a check of each product.
+	inbox_setup in-both "print('perf-health failed: search.exact and memory.reply'); sys.exit(20)"
+	inbox_run
+	check "inbox: a failed run is one message per product" test "$(calls)" = \
+		"$(health_calls blocker bad "health checks failed (rc=20), reason: health-checks in status.json")"
+	check "inbox: a failed run's messages each name one product" one_product_each "$bb/calls"
 
 	inbox_setup in-retry ""
 	echo 2 >"$bb/inbox-rc"
 	inbox_run
-	check "inbox: a refused send is failed in the status" rec_has "alert-delivery --verdict failed --reason rc=20 send failed: exit 2 append failed; 0 sent, 1 due"
+	check "inbox: a refused send is failed in the status" rec_has "alert-delivery --verdict failed --reason rc=20 send failed: exit 2 append failed; 0 sent, 2 due"
 	rm -f "$bb/inbox-rc"
 	inbox_run
 	inbox_run
-	check "inbox: it is retried on the next tick and then not again" calls_are 2
-	check "inbox: delivery is ok afterwards" rec_has "alert-delivery --verdict ok --reason 1 sent, 0 due"
+	check "inbox: it is retried on the next tick and then not again" calls_are 4
+	check "inbox: delivery is ok afterwards" rec_has "alert-delivery --verdict ok --reason 2 sent, 0 due"
 
 	inbox_setup in-kill ""
 	touch "$bb/kill-after"
@@ -920,14 +938,14 @@ INBOXEOF
 		test "$(tail -n 1 "$bb/perf/timer-state/health/alerts-sent.jsonl" | jq -r .state)" = sending
 	rm -f "$bb/kill-after"
 	inbox_run
-	check "inbox kill: it is not sent again" calls_are 1
+	check "inbox kill: it is not sent again, the other one is sent" calls_are 2
 
 	inbox_setup in-config ""
 	inbox_run ARCHITECT_INBOX_DIR=
 	check "inbox: no location is a failure in the status" rec_has "alert-delivery --verdict failed --reason rc=20 inbox location missing"
 	echo "$bb/inbox" >"$bb/perf/architect-inbox-dir"
 	inbox_run ARCHITECT_INBOX_DIR=
-	check "inbox: the location file is used" calls_are 1
+	check "inbox: the location file is used" calls_are 2
 	inbox_run ARCHITECT_INBOX_BIN= R3_BIN_DIR="$bb"
 	check "inbox: no command is a failure in the status" rec_has "alert-delivery --verdict failed --reason rc=20 inbox command missing"
 
@@ -941,7 +959,9 @@ INBOXEOF
 		test "$(drift_due)" = "drift-recall bad;drift-degraded bad;drift-recall recovered;"
 	check "alerts: overdue results queued bad and recovered" \
 		test "$(jq -r '"\(.check) \(.change)"' "$STATE/health/alerts-due.jsonl" | tr '\n' ';')" = \
-		"stale-health-checks bad;stale-health-checks recovered;stale-drift-daily bad;stale-drift-daily recovered;"
+		"stale-health-checks-memory bad;stale-health-checks-search bad;stale-health-checks-memory recovered;stale-health-checks-search recovered;stale-drift-daily bad;stale-drift-daily recovered;"
+	check "alerts: an overdue result of both products names one in each alert" \
+		one_product_each "$STATE/health/alerts-due.jsonl"
 
 	# Two writers append at once, after a line cut by a kill.
 	rm -f "$STATE/health/alerts-due.jsonl"

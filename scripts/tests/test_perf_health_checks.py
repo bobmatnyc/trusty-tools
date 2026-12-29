@@ -190,6 +190,8 @@ class World(unittest.TestCase):
         for row in fresh:
             self.assertEqual(sorted(row), ["change", "check", "id", "text", "ts"])
             self.assertNotIn("\n", row["text"])
+            named = [p for p in ("memory", "search") if p in json.dumps(row).lower()]
+            self.assertLess(len(named), 2, f"one alert names both products: {row}")
         return [(r["check"], r["change"]) for r in fresh]
 
     def entry(self, name):
@@ -563,6 +565,20 @@ class AlertRule(World):
         self.wrong(False)
         self.assertEqual((self.tick(2), self.due()), (0, [("search.exact", "recovered")]))
 
+    def test_the_summary_has_one_field_for_each_product(self):
+        self.tick()
+        self.wrong()
+        self.files["memory.footprint"] = 4 * GIB
+        self.assertEqual(self.tick(2), 11)
+        self.assertIn(", memory: 1 bad (memory.footprint over-limit) 0 warn, "
+                      "search: 1 bad (search.exact wrong-answer) 0 warn, engine: 0 bad 0 warn, ", self.line)
+        self.assertEqual(self.due(), [("search.exact", "bad"), ("memory.footprint", "bad")])
+
+    def test_a_check_belongs_to_one_product(self):
+        self.data["checks"][1]["id"] = "both.exact"
+        with self.assertRaises(rules.DataError):
+            rules.validate(self.data)
+
     def test_an_alert_says_what_was_measured_and_the_limit(self):
         self.tick()
         self.wrong()
@@ -572,7 +588,7 @@ class AlertRule(World):
         self.assertEqual(row, {
             "id": f"search.exact|bad|{START + 2 * TICK}", "ts": store.iso(START + 2 * TICK),
             "check": "search.exact", "change": "bad",
-            "text": f"search.exact is bad since {store.iso(START + TICK)}: {EXPECT['search.exact']}"
+            "text": f"search.exact is bad since {store.iso(START + TICK)}: bm25_index.rs"
                     " not in the 2 results, limit rank 3 (load L15 26.0)"})
         self.assertTrue(all(e["load"] == self.load for e in json.loads(
             (self.state / store.STATE).read_text())["checks"].values()))

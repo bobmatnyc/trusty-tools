@@ -14,7 +14,8 @@
 #   (alert-delivery), then R1. launchd starts no second instance of a running
 #   job, so while the longer routines run a background subshell of the tick
 #   repeats the tick checks every TICK_S (900).
-#   Alert delivery: one line per change of state, never per tick, from
+#   Alert delivery: one line per change of state, never per tick, naming at
+#   most one product (a fault that hides both gives one line for each), from
 #   timer-state/health/alerts-due.jsonl (see perf_alert_deliver.py) through
 #   `trusty-architect-inbox notify`. The command is ARCHITECT_INBOX_BIN, else
 #   R3_BIN_DIR/trusty-architect-inbox (a dry run has no default). The inbox

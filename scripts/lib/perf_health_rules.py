@@ -53,9 +53,10 @@ def _reply(spec, calls, ctx):
 
 def _query(spec, calls, ctx):
     rows = calls[spec["calls"][0]]["data"]["results"]
-    if not rows:
-        return outcome("fail", "empty", f"no results, expected {spec['expect']}")
     want, found = spec["expect"], None
+    shown = want.rpartition("/")[2]  # a path can name the other product's crate (#14231)
+    if not rows:
+        return outcome("fail", "empty", f"no results, expected {shown}")
     for rank, row in enumerate(rows, 1):
         text = str(row.get(spec["field"]) or "")
         # A digit after the literal would be another issue number.
@@ -65,7 +66,7 @@ def _query(spec, calls, ctx):
             found = rank
             break
     place = f"at rank {found}" if found else f"not in the {len(rows)} results"
-    text = f"{want} {place}, limit rank {spec['top']}"
+    text = f"{shown} {place}, limit rank {spec['top']}"
     if found and found <= spec["top"]:
         return outcome("ok", detail=text)
     return outcome("fail", "wrong-answer", text)
@@ -245,7 +246,8 @@ def _validate_call(call):
 def _validate_check(spec, call_ids, replies):
     _need(isinstance(spec, dict) and isinstance(spec.get("id"), str), "a check lacks an id")
     name = spec["id"]
-    _need(not name.startswith("engine."), f"check {name}: engine. is reserved")
+    # One check, one product, so one alert names one product (#14231). engine. is the script's own.
+    _need(name.startswith(("memory.", "search.")), f"check {name}: must start with memory. or search.")
     _need(spec.get("type") in GRADERS, f"check {name}: unknown type")
     used = spec.get("calls")
     _need(isinstance(used, list) and used and set(used) <= call_ids, f"check {name}: unknown call")

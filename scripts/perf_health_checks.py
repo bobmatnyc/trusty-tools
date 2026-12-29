@@ -83,8 +83,12 @@ def _summary(state, live, paused, data, load, seconds):
 
     def named(ids):
         return "" if not ids else " (" + ", ".join(f"{i} {entries[i]['code']}" for i in ids) + ")"
-    parts = [f"{len(entries)} checks", f"{len(bad)} bad{named(bad)}",
-             f"{len(weak + changing)} warn{named(weak + changing)}",
+
+    def field(product):
+        failed, warned = ([i for i in ids if i.startswith(product + ".")]
+                          for ids in (bad, weak + changing))
+        return f"{product}: {len(failed)} bad{named(failed)} {len(warned)} warn{named(warned)}"
+    parts = [f"{len(entries)} checks", field("memory"), field("search"), field("engine"),
              f"{sum(e['state'] == 'known' for e in entries.values())} known",
              f"{sum(e['result'] == 'ungraded' for e in entries.values())} ungraded",
              f"{len(data['not_checked'])} not checked", f"{len(state['outbox'])} alerts written",
