@@ -149,7 +149,8 @@ It records a meeting and writes the text after the user presses Stop. It is in F
   the user's account and excluded from backup, until the user deletes it in the list.
 - The text made after Stop is saved in the folder of its recording, as `transcript.json`, with the times and the speaker
   numbers, for the same account only. “Delete…” removes the sound and the text together. It is written whole or not at
-  all. After a restart “Show Text” opens it without a new recognition. If it cannot be read, the app says so and offers
+  all. After a restart “Show Text” opens it without a new recognition. It holds the id of its recording;
+  the text of another one, a link and a file above 20 MB are not read. If it cannot be read, the app says so and offers
   “Make Text”. If it cannot be saved, the app says so and the text stays on the screen.
 - The names that the user gives the speakers are not in the file; they last while the text is open. So a deleted voice
   leaves no label there, but a name that somebody said in the meeting stays in its text.

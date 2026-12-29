@@ -1,3 +1,4 @@
+import Darwin
 import FileTranscript
 import Foundation
 
@@ -36,6 +37,9 @@ struct MeetingStore: Sendable {
     private static let text = "transcript.json"
     /// The text until it is complete. It never counts.
     private static let newText = "transcript-new.json"
+    /// One text. Three hours of normal speech, about 30,000 words, need less than 1 MB. If two people speak without a pause,
+    /// twice as fast, and every word is a turn of its own, it is about 15 MB.
+    static let maximumTextBytes = 20_000_000
     let root: URL
 
     static let live = MeetingStore(root: .applicationSupportDirectory.appending(path: "io.trusty.voice.mac/Meetings",
@@ -112,9 +116,11 @@ struct MeetingStore: Sendable {
     /// Replaces the text of a recording in one step. After an error or a crash the one from before is there, or none. It
     /// fails without the directory, so a text never comes back after its recording was deleted.
     func save(_ transcript: FileTranscript, of id: SavedMeeting.ID) throws {
-        let data = try transcript.saved(), files = FileManager.default
+        let data = try transcript.saved(of: id), files = FileManager.default
         let directory = root.appending(path: id, directoryHint: .isDirectory)
         let new = directory.appending(path: Self.newText), path = new.path(percentEncoded: false)
+        // It could not be read again.
+        guard data.count <= Self.maximumTextBytes else { throw CocoaError(.fileWriteUnknown) }
         do {
             try? files.removeItem(at: new)
             guard files.createFile(atPath: path, contents: nil, attributes: [.posixPermissions: 0o600]) else {
@@ -136,9 +142,28 @@ struct MeetingStore: Sendable {
 
     func hasText(_ id: SavedMeeting.ID) -> Bool { FileManager.default.fileExists(atPath: textFile(id).path(percentEncoded: false)) }
 
-    /// Nil when there is none, or when it is damaged. It changes nothing.
+    /// Nil when there is none, or when it cannot be read or belongs to another recording. It changes nothing.
     func text(of id: SavedMeeting.ID) -> FileTranscript? {
-        (try? Data(contentsOf: textFile(id))).flatMap { FileTranscript(saved: $0) }
+        textData(id).flatMap { FileTranscript(saved: $0, of: id) }
+    }
+
+    /// Only a regular file in the directory itself, up to the limit. A link is not followed, also not in the place of the
+    /// directory. The app waits for this, so a named pipe must not hold it: `O_NONBLOCK`.
+    private func textData(_ id: SavedMeeting.ID) -> Data? {
+        // A slash at the end would follow a link.
+        let directory = open(root.appending(path: id, directoryHint: .notDirectory).path(percentEncoded: false),
+                             O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard directory >= 0 else { return nil }
+        defer { close(directory) }
+        let file = openat(directory, Self.text, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard file >= 0 else { return nil }
+        let handle = FileHandle(fileDescriptor: file, closeOnDealloc: false)
+        defer { try? handle.close() }
+        var about = stat()
+        guard fstat(file, &about) == 0, about.st_mode & S_IFMT == S_IFREG else { return nil }
+        // Not the size from `fstat`: the file could grow meanwhile.
+        guard let data = try? handle.read(upToCount: Self.maximumTextBytes + 1), data.count <= Self.maximumTextBytes else { return nil }
+        return data
     }
 
     private func textFile(_ id: SavedMeeting.ID) -> URL {

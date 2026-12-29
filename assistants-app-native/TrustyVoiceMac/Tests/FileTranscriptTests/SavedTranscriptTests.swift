@@ -16,45 +16,54 @@ import Testing
 
     @Test func aSavedTextComesBackAsItWas() throws {
         let before = transcript
-        let data = try before.saved()
-        let after = try #require(FileTranscript(saved: data))
+        let data = try before.saved(of: "7")
+        let after = try #require(FileTranscript(saved: data, of: "7"))
         #expect(after == before)
         #expect(after.turns.map(\.label) == ["You", "Speaker 1", "Speaker 2", "Speaker not known"])
         #expect(after.turns.map(\.isOverlap) == [true, true, false, false])
         #expect(!after.speech.isEmpty, "a voice can still be remembered or compared")
         let unlabelled = FileTranscript(you: [], others: [word("Hello", 1, 2)], segments: nil)
-        let unlabelledData = try unlabelled.saved()
-        let read = try #require(FileTranscript(saved: unlabelledData))
+        let unlabelledData = try unlabelled.saved(of: "7")
+        let read = try #require(FileTranscript(saved: unlabelledData, of: "7"))
         #expect(read.speakerNote != nil && read == unlabelled)
     }
 
     @Test func aNameIsNotInTheFile() throws {
         var named = transcript
         named.rename(1, to: "Zoraida")
-        let data = try named.saved()
+        let data = try named.saved(of: "7")
         #expect(!String(decoding: data, as: UTF8.self).contains("Zoraida"))
-        #expect(FileTranscript(saved: data) == transcript)
+        #expect(FileTranscript(saved: data, of: "7") == transcript)
     }
 
     @Test func aPieceOfAFileIsNoText() throws {
-        let data = try transcript.saved()
-        for count in 0..<data.count { #expect(FileTranscript(saved: data.prefix(count)) == nil) }
+        let data = try transcript.saved(of: "7")
+        for count in 0..<data.count { #expect(FileTranscript(saved: data.prefix(count), of: "7") == nil) }
     }
 
     @Test(arguments: [
-        #"{"version":2,"turns":[{"start":0,"end":1,"text":"a","isOverlap":false}],"overlaps":[],"hasSpeakers":true,"speech":{}}"#,
-        #"{"version":1,"turns":[],"overlaps":[],"hasSpeakers":true,"speech":{}}"#,
-        #"{"version":1,"turns":[{"start":-1,"end":1,"text":"a","isOverlap":false}],"overlaps":[],"hasSpeakers":true,"speech":{}}"#,
-        #"{"version":1,"turns":[{"start":0,"end":1e300,"text":"a","isOverlap":false}],"overlaps":[],"hasSpeakers":true,"speech":{}}"#,
-        #"{"version":1,"turns":[{"speaker":-1,"start":0,"end":1,"text":"a","isOverlap":false}],"overlaps":[],"hasSpeakers":true,"speech":{}}"#,
-        #"{"version":1,"turns":[{"start":0,"end":1,"text":"a","isOverlap":false}],"overlaps":[],"hasSpeakers":true,"speech":{"1":[[0,1e300]]}}"#
+        #"{"version":2,"recording":"7","turns":[{"start":0,"end":1,"text":"a","isOverlap":false}],"overlaps":[],"hasSpeakers":true,"speech":{}}"#,
+        #"{"version":1,"recording":"7","turns":[],"overlaps":[],"hasSpeakers":true,"speech":{}}"#,
+        #"{"version":1,"recording":"7","turns":[{"start":-1,"end":1,"text":"a","isOverlap":false}],"overlaps":[],"hasSpeakers":true,"speech":{}}"#,
+        #"{"version":1,"recording":"7","turns":[{"start":0,"end":1e300,"text":"a","isOverlap":false}],"overlaps":[],"hasSpeakers":true,"speech":{}}"#,
+        #"{"version":1,"recording":"7","turns":[{"speaker":-1,"start":0,"end":1,"text":"a","isOverlap":false}],"overlaps":[],"hasSpeakers":true,"speech":{}}"#,
+        #"{"version":1,"recording":"7","turns":[{"start":0,"end":1,"text":"a","isOverlap":false}],"overlaps":[],"hasSpeakers":true,"speech":{"1":[[0,1e300]]}}"#
     ]) func whatCannotBeShownIsNoText(file: String) {
-        #expect(FileTranscript(saved: Data(file.utf8)) == nil)
+        #expect(FileTranscript(saved: Data(file.utf8), of: "7") == nil)
+    }
+
+    @Test func theFileSaysWhichRecordingItBelongsTo() throws {
+        let data = try transcript.saved(of: "7")
+        #expect(FileTranscript(saved: data, of: "8") == nil)
+        let good = #"{"version":1,"recording":"7","turns":[{"start":0,"end":1,"text":"a","isOverlap":false}],"overlaps":[],"hasSpeakers":true,"speech":{}}"#
+        let without = good.replacingOccurrences(of: #""recording":"7","#, with: "")
+        #expect(FileTranscript(saved: Data(good.utf8), of: "7") != nil)
+        #expect(FileTranscript(saved: Data(without.utf8), of: "7") == nil)
     }
 
     @Test func aTextThatCouldNotBeReadAgainIsAnError() {
         let wrong = FileTranscript(you: [word("Hello", -2, -1)], others: [], segments: [])
-        #expect(throws: FileTranscript.CannotBeSaved.self) { try wrong.saved() }
+        #expect(throws: FileTranscript.CannotBeSaved.self) { try wrong.saved(of: "7") }
     }
 
     @Test func onlyACompleteMeetingTextIsGivenOut() async throws {

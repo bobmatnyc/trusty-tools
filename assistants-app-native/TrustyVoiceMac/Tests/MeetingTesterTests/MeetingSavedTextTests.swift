@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import Testing
 @testable import FileTranscript
@@ -58,11 +59,74 @@ struct MeetingTextFileTests {
         let (store, directory, id) = try recording()
         defer { try? FileManager.default.removeItem(at: store.root) }
         let half = directory.appending(path: "transcript-new.json")
-        try made("One").saved().write(to: half)
+        try made("One").saved(of: id).write(to: half)
         #expect(!store.hasText(id) && store.text(of: id) == nil)
         try store.update(directory) { $0.end = .stopped }
         _ = store.recover()
         #expect(names(in: directory) == ["about.json"])
+    }
+
+    @Test func noLinkIsFollowed() throws {
+        let (store, directory, id) = try recording()
+        let files = FileManager.default, elsewhere = newFolder()
+        defer {
+            try? files.removeItem(at: store.root)
+            try? files.removeItem(at: elsewhere)
+        }
+        try store.save(made("One"), of: id)
+        let file = directory.appending(path: "transcript.json"), moved = directory.appending(path: "moved.json")
+        try files.moveItem(at: file, to: moved)
+        try files.createSymbolicLink(at: file, withDestinationURL: moved)
+        #expect(store.hasText(id) && store.text(of: id) == nil, "in the place of the file")
+        try files.removeItem(at: file)
+        try files.moveItem(at: moved, to: file)
+        #expect(store.text(of: id) == made("One"))
+        try files.moveItem(at: directory, to: elsewhere)
+        let link = store.root.appending(path: id, directoryHint: .notDirectory)
+        try files.createSymbolicLink(at: link, withDestinationURL: elsewhere)
+        #expect(store.hasText(id) && store.text(of: id) == nil, "in the place of the directory")
+    }
+
+    /// Spaces at the end change nothing in the text, so only the limit refuses it.
+    @Test func aFileAboveTheLimitIsNotRead() throws {
+        let (store, directory, id) = try recording()
+        defer { try? FileManager.default.removeItem(at: store.root) }
+        var data = try made("One").saved(of: id)
+        data.append(Data(repeating: 0x20, count: MeetingStore.maximumTextBytes - data.count))
+        let file = directory.appending(path: "transcript.json")
+        try data.write(to: file)
+        #expect(store.text(of: id) == made("One"))
+        data.append(0x20)
+        try data.write(to: file)
+        #expect(store.text(of: id) == nil)
+        let long = made(String(repeating: "a", count: MeetingStore.maximumTextBytes))
+        #expect(throws: (any Error).self) { try store.save(long, of: id) }
+    }
+
+    @Test func aNamedPipeNeitherHoldsTheAppNorGivesAText() async throws {
+        let (store, directory, id) = try recording()
+        defer { try? FileManager.default.removeItem(at: store.root) }
+        let path = directory.appending(path: "transcript.json").path(percentEncoded: false)
+        try #require(mkfifo(path, 0o600) == 0)
+        // Opens only when a reader waits, and so also frees it. Without `O_NONBLOCK` that is the app.
+        let wasHeld = Task.detached {
+            try? await Task.sleep(for: .seconds(1))
+            let writer = open(path, O_WRONLY | O_NONBLOCK)
+            if writer >= 0 { close(writer) }
+            return writer >= 0
+        }
+        let empty = store.text(of: id)
+        #expect(empty == nil)
+        let held = await wasHeld.value
+        #expect(!held)
+        // A whole text waits in the pipe, and its writer is gone.
+        let reader = open(path, O_RDONLY | O_NONBLOCK)
+        defer { close(reader) }
+        let writer = try FileHandle(forWritingTo: URL(filePath: path))
+        try writer.write(contentsOf: made("One").saved(of: id))
+        try writer.close()
+        let full = store.text(of: id)
+        #expect(full == nil)
     }
 
     @Test func aTextNeverComesBackAfterItsRecordingWasDeleted() throws {
@@ -141,6 +205,27 @@ struct MeetingTextFileTests {
         later.makeText(meeting)
         #expect(later.isTextShown && later.textOf == meeting.id && later.message == nil)
         let soundAfter = try meeting.tracks.map { try Data(contentsOf: $0) }
+        #expect(soundAfter == sound)
+    }
+
+    @Test func theTextOfAnotherRecordingIsNotShown() async throws {
+        let rig = rig()
+        await rig.recordOne()
+        try await finishText(rig)
+        let first = try #require(rig.recorder.meetings.first)
+        await rig.recordOne()
+        let second = try #require(rig.recorder.meetings.first { $0.id != first.id })
+        let copy = second.directory.appending(path: "transcript.json")
+        try FileManager.default.copyItem(at: first.directory.appending(path: "transcript.json"), to: copy)
+        let sound = try second.tracks.map { try Data(contentsOf: $0) }
+        let later = await restarted(rig)
+        later.showText(second)
+        #expect(later.message == .textUnreadable && !later.isTextShown && later.textOf == nil)
+        #expect(later.text.state == .empty && later.text.voiceTrack == nil, "no voice is compared")
+        #expect(later.withText == [first.id], "the row offers Make Text again")
+        later.makeText(second)
+        #expect(later.textOf == second.id)
+        let soundAfter = try second.tracks.map { try Data(contentsOf: $0) }
         #expect(soundAfter == sound)
     }
 
