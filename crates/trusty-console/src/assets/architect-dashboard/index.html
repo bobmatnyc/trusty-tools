@@ -262,7 +262,7 @@ details[open] > summary > .chev::before { content: "▾"; }
 
 /* Answer flow */
 .detail { margin: 0; color: var(--ink-1); white-space: pre-wrap; overflow-wrap: anywhere; }
-.detail a { color: var(--accent); }
+.detail a, .pane-lines a { color: var(--accent); }
 .opts { display: grid; gap: 8px; }
 .opt { display: grid; gap: 2px; text-align: left; width: 100%; font: inherit; color: var(--ink-1); background: var(--surface-1); border: 1px solid var(--line); border-radius: var(--r-md); padding: 9px 12px; cursor: pointer; }
 .opt:hover { border-color: var(--accent); }
@@ -2863,8 +2863,9 @@ html.lib-strip.rd-open body { padding-right: 0; }
     const m = /^http:\/\/127\.0\.0\.1:7890\/(\S*)$/.exec(txt(url).trim());
     return m ? [{ label: "localhost", href: "http://127.0.0.1:7890/" + m[1] }].concat(CFG.tailnet ? [{ label: "tailnet", href: CFG.tailnet.replace(/\/$/, "") + "/" + m[1] }] : []) : null;
   }
-  /* Resolves one link: an item id on the page, a missing item id, an https url, a local/briefs path, or a grouped link. Anything else is dropped. */
+  /* Resolves one link: a plain URL string, an item id on the page, a missing item id, an https url, a local/briefs path, or a grouped link. Anything else is dropped. */
   function linkTarget(l, ids) {
+    if (typeof l === "string") return urlTarget({ url: l });   /* #14611: the schema allows a plain URL string */
     if (!l || typeof l !== "object") return null;
     const label = txt(l.label), id = txt(l.item).trim();
     if (id) return { kind: ids.has(id) ? "item" : "missing", item: id, label: label || id };
@@ -3989,7 +3990,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
     return m;
   }
   /* BEGIN paneTail */
-  /* #11065: last pane lines from GET /api/pane, fetched only on open or Refresh; textContent only, kept in memory only. */
+  /* #11065: last pane lines from GET /api/pane, fetched only on open or Refresh; text nodes and ticket links only, kept in memory only. */
   function paneAge(at, now) {
     const t = Date.parse(txt(at)); if (!isFinite(t)) return "capture time unknown";
     const s = Math.max(0, Math.round((now - t) / 1000));
@@ -4021,28 +4022,164 @@ html.lib-strip.rd-open body { padding-right: 0; }
     if (!j || !Array.isArray(j.lines)) return { state: "error", why: "http", status: r.status };
     return { state: "ok", lines: j.lines.map(txt), at: txt(j.captured_at), truncated: !!j.truncated };
   }
+  /* BEGIN ticketRefs */
+  /* #14611: GitHub ticket references in the pane lines and a decision's detail text become links. A wrong link is worse than none,
+     so an unknown or ambiguous repo stays text. The text is untrusted: anchors are built from DOM nodes and every href starts with https://github.com/. */
+  const TK_OWNER = "[A-Za-z0-9][A-Za-z0-9_-]{0,38}", TK_REPO = "[A-Za-z0-9_.-]{1,100}", TK_NUM = "[1-9]\\d{0,8}";
+  const TK_CUT = "(?:[\\p{L}\\p{N}\\p{M}_\\u2026]|\\.\\.|\\.\\d)";   /* after a number: it is cut short or part of a longer token */
+  const TK_URL = new RegExp("^https:\\/\\/github\\.com\\/(" + TK_OWNER + ")\\/(" + TK_REPO + ")\\/(?:issues|pull)\\/(" + TK_NUM + ")(?!" + TK_CUT + ")"
+    + "((?:\\/[\\w-]+)*\\/?(?:[?#][^\\s<>()\"'\\x60\\[\\]{}|*\\u2026]*)?)(?<![.,;:!?#])(?=$|[\\s<>()\"'\\x60\\[\\]{}|*,;:!?]|\\.(?![\\p{L}\\p{N}.]))", "u");
+  const TK_URL_CUT = new RegExp("^https:\\/\\/github\\.com\\/[^\\/\\s]+\\/[^\\/\\s]+\\/(?:issues|pull)\\/\\d+(?!\\d)" + TK_CUT, "u");
+  /* One pass over a line: any URL (nothing inside one is a reference), else "#N" with an optional owner/repo directly before it. */
+  const TK_SCAN = new RegExp("https?:\\/\\/[^\\s<>()\"'\\x60]+|(?<![\\p{L}\\p{N}_&#\\/\\\\.@$%-])(?:([A-Za-z0-9_.-]+\\/[A-Za-z0-9_.-]+))?#(\\d+)(?!" + TK_CUT + ")", "gu");
+  const TK_BEFORE = /(?:^|[^\p{L}\p{N}_.\/@-])([\w.-]+(?:\/[\w.-]+)?)[\x60*"']{0,3}\s+(?:(?:issue|ticket|pr)\s+)?[\x60*"']{0,3}$/iu;
+  const TK_BOARD = /(?:^|[^\p{L}\p{N}_.\/-])projects?[\x60*"']{0,3}\s+[\x60*"']{0,3}$/iu;   /* "Project #45" is a GitHub project board */
+  const TK_HOOK = /says:|trusty-mpm:|pm-guard/;   /* tm hook lines cite trusty-tools issues */
+  function ticketRepo(owner, repo) {   /* "owner/repo" when both parts are valid GitHub names, else "" */
+    const s = txt(owner) + "/" + txt(repo);
+    return new RegExp("^" + TK_OWNER + "\\/" + TK_REPO + "$").test(s) && !/\/\.{1,2}$/.test(s) ? s : "";
+  }
+  /* The GET /api/projects body -> {names, live}: lowercased alias, repo name and owner/repo, and tmux session name, each to the set of repos it
+     can mean. "" in a set is a project with no GitHub repo, or an archived one: it makes a name ambiguous and never links. */
+  function ticketIndex(d) {
+    const ix = { names: new Map(), live: new Map() }, canon = new Map(), list = (x) => (Array.isArray(x) ? x.filter((p) => p && typeof p === "object") : []);
+    const put = (m, k, v) => { const n = txt(k).trim().toLowerCase(); if (!n) return; if (!m.has(n)) m.set(n, new Set()); m.get(n).add(v); };
+    list(d && d.projects).forEach((p) => {
+      const r = ticketRepo(p.owner, p.repo), low = r.toLowerCase(); if (r && !canon.has(low)) canon.set(low, r);
+      const v = r ? canon.get(low) : "";
+      [p.id, p.session_alias, p.repo, v].forEach((n) => put(ix.names, n, v));
+      list(p.sessions).forEach((s) => put(ix.live, s.name, v));
+    });
+    list(d && d.archived).forEach((a) => { const v = canon.get(ticketRepo(a.owner, a.repo).toLowerCase()) || ""; [a.id, a.repo].forEach((n) => put(ix.names, n, v)); });
+    return ix;
+  }
+  const ticketOnly = (set) => (set && set.size === 1 ? Array.from(set)[0] : "");
+  /* The repo a bare #N means: the project's by name and the live session's by its panes; when both are known they must agree. */
+  function ticketHome(ix, project, session) {
+    const key = (v) => txt(v).trim().toLowerCase(), a = ix.names.get(key(project)), b = ix.live.get(key(session));
+    return a && b ? ticketOnly(new Set(Array.from(a).filter((r) => b.has(r)))) : ticketOnly(a || b);
+  }
+  /* Issue and PR URLs anywhere in the stored item -> Map number -> owner/repo, "" when they name two repos for one number. */
+  function ticketUrls(it) {
+    const out = new Map(), re = new RegExp("https:\\/\\/github\\.com\\/(" + TK_OWNER + ")\\/(" + TK_REPO + ")\\/(?:issues|pull)\\/(" + TK_NUM + ")(?!" + TK_CUT + "|%)", "gu");
+    for (const m of (JSON.stringify(it || null) || "").matchAll(re)) {
+      const r = ticketRepo(m[1], m[2]), was = out.get(m[3]);
+      out.set(m[3], was === undefined || was.toLowerCase() === r.toLowerCase() ? r : "");
+    }
+    return out;
+  }
+  /* Pure. One line -> [{start, end, hash, title, href}] in order; {start, end, cut: true} is a ticket URL whose number is cut short.
+     ctx = {ix, urls, home}; hook: a tm hook line in a pane, where a bare #N never links. */
+  function ticketRefs(line, ctx, hook) {
+    const out = [];
+    for (const m of line.matchAll(TK_SCAN)) {
+      const at = m.index, rest = line.slice(at), n = m[2];
+      if (!n) {
+        const u = TK_URL.exec(rest), repo = u && ticketRepo(u[1], u[2]);
+        if (repo) out.push({ start: at, end: at + u[0].length, hash: at, title: repo + "#" + u[3], href: u[0] });
+        else if (TK_URL_CUT.test(rest)) out.push({ start: at, end: at + m[0].length, cut: true });
+        continue;
+      }
+      if (!/^[1-9]\d{0,8}$/.test(n)) continue;
+      const before = line.slice(0, at), w = m[1] ? null : TK_BEFORE.exec(before), word = w && !/^(?:issue|ticket|pr)$/i.test(w[1]) ? w[1].toLowerCase() : "";
+      let repo = "";
+      if (m[1]) repo = ticketOnly(ctx.ix.names.get(m[1].toLowerCase()));   /* rule 2: owner/repo#N, a registered repo only */
+      else if (TK_BOARD.test(before)) continue;
+      else if (word && (ctx.ix.names.has(word) || word.indexOf("/") > 0)) repo = ticketOnly(ctx.ix.names.get(word));   /* rule 3: a named project; an ambiguous one never falls back */
+      else if (hook) continue;
+      else repo = ctx.urls && ctx.urls.has(n) ? ctx.urls.get(n) : ctx.home;   /* rules 4 and 5 */
+      if (repo) out.push({ start: at, end: at + m[0].length, hash: at + m[0].length - n.length - 1, title: repo + "#" + n, href: "https://github.com/" + repo + "/issues/" + n });
+    }
+    return out;
+  }
+  function ticketDress(a, ref) {   /* the click stays on the link: it reaches no row, summary or answer handler */
+    a.href = ref.href; a.target = "_blank"; a.rel = "noopener noreferrer"; a.title = ref.title;
+    a.addEventListener("click", (ev) => { ev.stopPropagation(); });
+    return a;
+  }
+  /* Pane lines -> strings and anchors for one <pre>. A hook message the terminal UI wrapped runs on over the more deeply indented lines below it. */
+  function ticketNodes(lines, ctx) {
+    const out = []; let buf = "", hookAt = -1;
+    lines.forEach((line, i) => {
+      const pad = /^\s*/.exec(line)[0].length;
+      if (TK_HOOK.test(line)) hookAt = pad;
+      else if (hookAt >= 0 && (pad <= hookAt || pad === line.length)) hookAt = -1;
+      let at = 0; if (i) buf += "\n";
+      ticketRefs(line, ctx, hookAt >= 0).forEach((r) => {
+        if (r.cut || (r.end === line.length && r.hash === r.start && line.charAt(r.start) === "h" && /^\s*\d/.test(lines[i + 1] || ""))) return;   /* a URL wrapped inside its number */
+        buf += line.slice(at, r.start); if (buf) out.push(buf);
+        out.push(ticketDress(el("a", null, line.slice(r.start, r.end)), r)); buf = ""; at = r.end;
+      });
+      buf += line.slice(at);
+    });
+    if (buf) out.push(buf);
+    return out;
+  }
+  /* Links the ticket references in a rendered detail paragraph p, after the shared helpers made their own links. The match reads the paragraph's
+     whole text, so "widgets #5" keeps its meaning when "widgets" is already a session link; only text outside links, code and buttons changes. */
+  function ticketDetail(p, ctx, cutEnd) {
+    const segs = []; let all = "";
+    (function walk(node, free, link) {
+      Array.from(node.childNodes).forEach((c) => {
+        if (c.nodeType === 3) { segs.push({ node: c, start: all.length, text: c.data, free: free, link: link }); all += c.data; return; }
+        const tag = txt(c.tagName).toLowerCase();
+        if (tag === "button" || (c.getAttribute && c.getAttribute("role") === "button")) return;   /* "Copy", "more", "Read" are not part of the text */
+        if (tag === "div") all += "\n";
+        walk(c, free && tag !== "a" && tag !== "code", tag === "a" ? c : link);
+        if (tag === "div") all += "\n";
+      });
+    })(p, true, null);
+    const lost = (r) => cutEnd && all.slice(r.end) === " \u2026";   /* the excerpt cut this one short */
+    const refs = []; let base = 0;
+    all.split("\n").forEach((line) => { ticketRefs(line, ctx, false).forEach((r) => refs.push(Object.assign({}, r, { start: base + r.start, end: base + r.end, hash: base + (r.hash || 0) }))); base += line.length + 1; });
+    segs.forEach((s) => {
+      const end = s.start + s.text.length;
+      if (s.link) {   /* a URL the shared helpers linked: a ticket gets its title, one with a cut number becomes text */
+        const r = refs.find((x) => x.start === s.start && x.end >= end && s.text.indexOf("https://github.com/") === 0);
+        if (r && (r.cut || lost(r))) s.link.replaceWith(s.text); else if (r && r.end === end) ticketDress(s.link, r);
+        return;
+      }
+      if (!s.free) return;
+      const mine = refs.filter((r) => !r.cut && r.hash >= s.start && r.hash < end && r.end <= end && !lost(r));
+      if (!mine.length) return;
+      const nodes = []; let at = s.start;
+      mine.forEach((r) => {
+        const from = Math.max(r.start, s.start);
+        if (from > at) nodes.push(all.slice(at, from));
+        nodes.push(ticketDress(el("a", null, all.slice(from, r.end)), r)); at = r.end;
+      });
+      if (at < end) nodes.push(all.slice(at, end));
+      s.node.replaceWith(...nodes);
+    });
+    return p;
+  }
+  let ticketIx = ticketIndex(null);   /* empty until GET /api/projects answers: only full URLs and numbers the item's own URLs name link */
+  const ticketCtx = (it, project, session) => ({ ix: ticketIx, urls: it ? ticketUrls(it) : null, home: ticketHome(ticketIx, project, session) });
+  /* END ticketRefs */
   const paneViews = new Set();
   /* One output box; `gen` drops a response that arrives after the box moved on to another session (or a newer Refresh). */
-  function paneView() {
+  /* ctxOf(name) -> the ticketRefs context for that session's lines (#14611). */
+  function paneView(ctxOf) {
     const box = el("div", "pane-out"), head = el("div", "pane-head");
     const nameEl = el("span", "pane-name"), age = el("span", "pane-age"), trunc = el("span", "chip pane-trunc", "truncated");
     const btn = el("button", "tap btn ghost pane-refresh", "Refresh"); btn.type = "button";
     const msg = el("p", "pane-msg"); msg.setAttribute("role", "status"); msg.setAttribute("aria-live", "polite");
     const pre = el("pre", "pane-lines"); pre.tabIndex = 0;
     head.append(nameEl, age, trunc, btn); box.append(head, msg, pre);
-    const v = { box: box, name: "", gen: 0, at: "", loaded: false, msg: msg, pre: pre, age: age, trunc: trunc, btn: btn };
+    const v = { box: box, name: "", gen: 0, at: "", loaded: false, msg: msg, pre: pre, age: age, trunc: trunc, btn: btn, lines: [] };
     const paint = (state, text) => { msg.dataset.state = state; msg.textContent = text; };
+    v.relink = () => { pre.replaceChildren(...ticketNodes(v.lines, ctxOf ? ctxOf(v.name) : ticketCtx(null, "", v.name))); };
     v.tick = (now) => { age.textContent = v.at ? paneAge(v.at, now) : ""; };
     v.show = (name) => {
       const g = ++v.gen; v.name = name; v.at = ""; v.loaded = true;
-      nameEl.textContent = name; pre.textContent = ""; age.textContent = ""; trunc.hidden = true; btn.hidden = !name;
+      nameEl.textContent = name; v.lines = []; v.relink(); age.textContent = ""; trunc.hidden = true; btn.hidden = !name;
       if (!name) { btn.disabled = false; paint("none", "No live pane for this session."); return Promise.resolve(); }
       btn.disabled = true; paint("loading", "Loading…");
       return paneFetch(name).then((res) => {
         if (g !== v.gen) return;
         btn.disabled = false;
         if (res.state === "ok") {
-          v.at = res.at; pre.textContent = res.lines.join("\n"); trunc.hidden = !res.truncated; v.tick(Date.now());
+          v.at = res.at; v.lines = res.lines; v.relink(); trunc.hidden = !res.truncated; v.tick(Date.now());
           paint("ok", res.lines.length ? "" : "The pane is empty.");
         } else if (res.state === "none") paint("none", "No live pane: " + name + " is not running.");
         else paint("error", res.why === "network" ? "Network error: the pane did not load." : res.why === "timeout" ? "The pane did not answer in time. Try Refresh." : res.why === "capture" ? "The pane could not be captured. Try Refresh." : "The pane did not load (HTTP " + res.status + ").");
@@ -4059,13 +4196,15 @@ html.lib-strip.rd-open body { padding-right: 0; }
     if ((typeof SESSION !== "undefined" && SESSION) || !txt(it && it.session).trim()) return null;
     const name = paneName(it.session, fleet, sessions), key = it.id + "\u0000" + name;
     let st = paneRows.get(key); if (!st) { st = { open: false, view: null }; paneRows.set(key, st); }
+    st.item = it;   /* the newest copy: a kept view reads its project and URLs */
+    if (st.view) st.view.relink();
     const d = el("details", "pane-last");
     d.appendChild(el("summary", null, "Last output"));
     if (st.open && st.view) { d.appendChild(st.view.box); d.open = true; }
     d.addEventListener("toggle", () => {
       st.open = d.open;
       if (!d.open) return;
-      if (!st.view) st.view = paneView();
+      if (!st.view) st.view = paneView((n) => ticketCtx(st.item, st.item.project, n));
       if (st.view.box.parentNode !== d) d.appendChild(st.view.box);
       if (!st.view.loaded || st.view.msg.dataset.state === "error") st.view.show(name);   // #11065: reopening retries a failed capture
     });
@@ -4076,7 +4215,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
     const d = el("details", "sub pane-ctl"), s = el("summary");
     const ch = el("span", "chev"); ch.setAttribute("aria-hidden", "true");
     s.append(ch, el("h3", null, "Show session")); d.appendChild(s);
-    const row = el("div", "pane-pick"), sel = el("select", "ctl"), go = el("button", "tap btn", "Show"), v = paneView();
+    const row = el("div", "pane-pick"), sel = el("select", "ctl"), go = el("button", "tap btn", "Show"), v = paneView((n) => ticketCtx(null, (sessions.find((x) => x && txt(x.name) === n) || {}).project, n));
     sel.id = "pane-pick"; sel.setAttribute("aria-label", "Session to show"); go.type = "button";
     row.append(sel, go); d.append(row, v.box);
     go.addEventListener("click", () => { if (sel.value) v.show(sel.value); });
@@ -4384,11 +4523,20 @@ html.lib-strip.rd-open body { padding-right: 0; }
 
   function errBox(it) { const e = el("div", "err"); e.id = "err-" + it.id; e.setAttribute("role", "status"); return e; }
 
+  /* BEGIN decisionDetail */
+  /* #14611: the detail paragraph of a decision row. The shared helpers render it as for any field; ticket references are linked after that, here only. */
+  function decisionDetail(it) {
+    const p = longField(el("p", "detail"), it.detail, { title: txt(it.title) || it.id, doc: it.doc, arch: isArchItem(it) });
+    const full = txt(it.detail).trim(), kept = isLong(full) ? excerptOf(full).replace(/ \u2026$/, "") : full;
+    const cutEnd = /^(?:[\p{L}\p{N}_\u2026]|\.\.)/u.test(full.slice(kept.length));   /* the excerpt ends inside a number or on a cut one */
+    return ticketDetail(p, ticketCtx(it, it.project, paneName(it.session, null, sessions)), cutEnd);
+  }
+  /* END decisionDetail */
   function renderQuestion(it) {
     const [card, body] = shell(it, it.due ? "urgent" : "");
     body.appendChild(metaRow(it));
     { const lo = lastOutput(it); if (lo) body.appendChild(lo); }   // #11065: the session's last pane lines, on open only
-    if (it.detail) body.appendChild(longField(el("p", "detail"), it.detail, { title: txt(it.title) || it.id, doc: it.doc, arch: isArchItem(it) }));
+    if (it.detail) body.appendChild(decisionDetail(it));
     const tools = el("div", "act-tools"); tools.setAttribute("role", "group"); tools.setAttribute("aria-label", "More actions for " + it.id);
     briefControl(body, it, tools);
     planExtras(body, it);
@@ -6407,7 +6555,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
     const want = (name, key, fn) => { if (!defer) listSkip.build(name, key, !data, fn); };   /* keys are recorded on every build, so a later data refresh compares with what is shown */
     const keepRows = new Map(refRows);   /* a skipped list keeps its rows, so its in-page links still resolve */
     buildRefs();
-    want("asks", J(items, questions, goals, sessions, fleet, prog), renderAsks);
+    want("asks", J(items, questions, goals, sessions, fleet, prog, ticketSig), renderAsks);   /* #14611: detail text links again once the projects load */
     want("questions", J(items, questions, goals, sessions, prog), renderQuestions);
     if (!SESSION) {   /* before goals, so goal rows know which session names have rows */
       want("sessions", J(sessions, fleet, goals, ledgerKey(), items, prog, wtMap, wtEntries, wtState), renderSessions);
@@ -6430,6 +6578,15 @@ html.lib-strip.rd-open body { padding-right: 0; }
     }
   }
 
+  /* #14611: called by projectsNav after each good GET /api/projects; a failed load keeps the last answer. */
+  let ticketSig = "";
+  window.onProjects = (d) => {
+    ticketIx = ticketIndex(d);
+    const sig = JSON.stringify([ticketIx.names, ticketIx.live].map((m) => Array.from(m, (e) => [e[0], Array.from(e[1])])));
+    if (sig === ticketSig) return;
+    ticketSig = sig; paneViews.forEach((v) => v.relink());
+    if (db) render(true);
+  };
   window.onLedgers = (view, error) => { ledger = { state: view ? "ok" : "failed", view: view, error: error || "" }; if (db) render(true); };   /* #14005: called by ilLedgers after each GET /api/il */
 
   function offline(msg) {
@@ -8409,7 +8566,7 @@ function dailyCheckView(c) {
       if (!r.ok) throw new Error(r.status === 404 ? "this dashboard server predates the Projects route; it needs a restart" : "HTTP " + r.status);
       const d = await r.json();
       if (!d || !Array.isArray(d.projects)) throw new Error("unexpected reply (no projects list): this dashboard server predates the Projects route; it needs a restart");
-      data = d; at = Date.now(); render();
+      data = d; at = Date.now(); render(); setTimeout(() => { if (window.onProjects) window.onProjects(d); }, 0);   /* #14611: its own task, so a paint error there is no failed load here */
     } catch (e) { fail(e.message); detail(); }
     busy = false;
     if (again) { again = false; load(); }   /* #10896: a load asked for during this one (after a Watch write) runs once more */
