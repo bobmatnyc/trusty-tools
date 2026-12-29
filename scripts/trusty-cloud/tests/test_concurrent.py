@@ -259,7 +259,8 @@ class ConcurrentRunsTest(unittest.TestCase):
                         self.assertEqual(stops.end_run(agent, step.split()[1], "test")["cleanup"], "clean")
                     else:
                         rc = cli.main([step.split()[1], ids[target]])
-                        self.assertEqual(rc, 0, sink.getvalue()[-2000:])
+                        self.assertEqual(rc, 1, sink.getvalue()[-2000:])        # #14479: the task's work is lost
+                        self.assertEqual(rd.load()["cleanup"]["result"], "clean")
                 self.assert_only(ids, target, step, mark)
                 for i in range(N):
                     if i != target:
