@@ -15,7 +15,9 @@
 //! deadline and never starts a second walk.
 //! Test: `a_slow_store_walk_yields_a_partial_reply_within_the_deadline`,
 //! `a_call_while_one_runs_starts_no_second_walk`,
-//! `abandoned_work_stops_at_the_next_step_boundary` (`collect_tests.rs`), and
+//! `abandoned_work_stops_at_the_next_step_boundary`,
+//! `the_log_names_the_slot_wait`, `the_log_names_the_blocking_queue_wait`
+//! (`collect_tests.rs`), and
 //! `a_blocked_count_answers_partial_within_the_deadline` (integration).
 //!
 //! # What the deadline cannot stop
@@ -171,6 +173,9 @@ pub(super) struct Collected {
     pub(super) disk_bytes: Option<u64>,
     finished: Vec<(Phase, Duration)>,
     running: Option<(Phase, Instant)>,
+    // #14646: time the work sat in the blocking-pool queue; `None` until the
+    // work started.
+    queue_wait: Option<Duration>,
 }
 
 impl Collected {
@@ -244,10 +249,12 @@ impl Shared {
 /// the blocking pool and waits for them, both inside one deadline. On the
 /// deadline it stops the work and returns what finished. A call that cannot get
 /// the slot in time returns an empty [`Collected`], every phase missing. Logs
-/// each phase's duration at `warn` for a partial or slow call.
+/// the slot wait, the blocking-pool queue wait and each phase's duration at
+/// `warn` for a partial or slow call; the busy-slot answer logs its slot wait.
 /// Test: `a_slow_store_walk_yields_a_partial_reply_within_the_deadline`,
 /// `a_call_while_one_runs_starts_no_second_walk`,
-/// `abandoned_work_stops_at_the_next_step_boundary`.
+/// `abandoned_work_stops_at_the_next_step_boundary`,
+/// `the_log_names_the_slot_wait`, `the_log_names_the_blocking_queue_wait`.
 pub(super) async fn collect(state: &AppState, plan: Plan) -> Collected {
     let started = Instant::now();
     let deadline = tokio::time::Instant::now() + plan.deadline;
@@ -258,16 +265,21 @@ pub(super) async fn collect(state: &AppState, plan: Plan) -> Collected {
         // Nothing closes the semaphore, so `Ok(Err(_))` cannot happen; both
         // arms mean "no slot", and neither may start a second walk.
         Ok(Err(_)) | Err(_) => {
+            // #14646: the whole wait was the slot wait; name it as that field.
             tracing::warn!(
-                "console_metrics: an earlier collection was still running after {:.1} s; \
-                 answering with no figures",
+                "console_metrics: an earlier collection was still running; \
+                 answering with no figures; slot_wait {:.2} s",
                 started.elapsed().as_secs_f64()
             );
             return Collected::default();
         }
     };
+    // #14646: the slot wait and the queue wait are logged next to the phases,
+    // so the total adds up.
+    let slot_wait = started.elapsed();
 
     let shared = Arc::new(Shared::default());
+    let spawned = Instant::now();
     let worker = {
         let shared = Arc::clone(&shared);
         let registry = Arc::clone(&state.registry);
@@ -281,6 +293,9 @@ pub(super) async fn collect(state: &AppState, plan: Plan) -> Collected {
             // The slot is held until the work really ends, not until the call
             // stops waiting for it.
             let _permit = permit;
+            // #14646: once stopped, the call has logged the wait as unfinished.
+            let queue_wait = spawned.elapsed();
+            shared.commit(|c| c.queue_wait = Some(queue_wait));
             let began = Instant::now();
             let mut own = Vec::new();
             run_phases(
@@ -307,7 +322,7 @@ pub(super) async fn collect(state: &AppState, plan: Plan) -> Collected {
         tracing::error!("console_metrics: collection task failed: {e}");
     }
     let collected = shared.stop_and_take();
-    log_call(started.elapsed(), &collected);
+    log_call(started.elapsed(), slot_wait, spawned, &collected);
     collected
 }
 
@@ -407,10 +422,29 @@ fn run_phases(
     shared.finish(Phase::StoreWalk, since, |c| c.disk_bytes = Some(disk_bytes));
 }
 
-/// Log one call: `warn` with every phase when it is partial or slow.
-fn log_call(elapsed: Duration, collected: &Collected) {
+/// Log one call: `warn` with both waits and every phase when it is partial or
+/// slow.
+///
+/// What: the line reads `slot_wait`, then `queue_wait` (or how long the work
+/// had been queued when it never started), then the five phases, so the total
+/// is their sum plus a small rest. `spawned` is when the work was handed to
+/// the blocking pool.
+/// Test: `the_log_names_the_slot_wait`, `the_log_names_the_blocking_queue_wait`.
+fn log_call(elapsed: Duration, slot_wait: Duration, spawned: Instant, collected: &Collected) {
     let missing = collected.missing();
-    let line = phase_line(&collected.finished, collected.running);
+    // #14646: the two waits before the first phase, in the phases' format.
+    let queue = match collected.queue_wait {
+        Some(took) => format!("queue_wait {:.2} s", took.as_secs_f64()),
+        None => format!(
+            "queue_wait unfinished after {:.2} s",
+            spawned.elapsed().as_secs_f64()
+        ),
+    };
+    let line = format!(
+        "slot_wait {:.2} s, {queue}, {}",
+        slot_wait.as_secs_f64(),
+        phase_line(&collected.finished, collected.running)
+    );
     if !missing.is_empty() {
         let names: Vec<&str> = missing.iter().map(|p| p.name()).collect();
         tracing::warn!(

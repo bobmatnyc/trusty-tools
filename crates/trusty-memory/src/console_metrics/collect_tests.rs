@@ -20,6 +20,7 @@ use super::collect::{Plan, Walk};
 use super::console_metrics_with;
 use crate::engine::PalaceRegistry;
 use crate::engine::palace::{Palace, PalaceId};
+use crate::service::core_tests::LogCapture;
 
 /// Palaces to seed: more than one report's worth of rows.
 const ESTATE: usize = 25;
@@ -33,6 +34,9 @@ const REPLY_BOUND: Duration = Duration::from_secs(15);
 
 /// Longest a gated walk blocks if a test never opens its gate.
 const GATE_BOUND: Duration = Duration::from_secs(60);
+
+/// The wait a log test injects before the slot or the blocking thread frees.
+const INJECTED: Duration = Duration::from_secs(1);
 
 /// A walk that blocks until the test opens it.
 struct Gate {
@@ -336,4 +340,150 @@ async fn a_listing_error_is_partial_not_an_empty_store() {
         );
     }
     assert_eq!(metrics["palaces"], json!([]));
+}
+
+/// The seconds a log line gives for the field `name`, written `name 1.23 s`.
+/// `None` when the line has no such field or the wait never finished.
+fn wait_secs(line: &str, name: &str) -> Option<f64> {
+    let rest = line.split(&format!("{name} ")).nth(1)?;
+    rest.split_whitespace().next()?.parse().ok()
+}
+
+/// Why (#14646): a slow call's log gave the total and the five phases, but
+/// not the time spent waiting for the single-flight slot, so a total built
+/// mostly of that wait could not be explained.
+/// What: a first call leaves its store walk blocked and so holds the slot. A
+/// second call gets no slot: its warn line must name `slot_wait` of at least
+/// the whole deadline. A third call's slot frees [`INJECTED`] after it begins
+/// and its own store walk blocks: its partial line must name `slot_wait` of at
+/// least [`INJECTED`], next to `queue_wait`.
+/// Test: this is the test.
+#[tokio::test]
+async fn the_log_names_the_slot_wait() {
+    let (log, _guard) = LogCapture::install();
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let state = seeded_state(tmp.path());
+    let held = Gate::new();
+    let _release_held = OpenOnDrop(Arc::clone(&held));
+    let own = Gate::new();
+    let _release_own = OpenOnDrop(Arc::clone(&own));
+    let blocked_at = |gate: &Arc<Gate>| Plan {
+        deadline: DEADLINE,
+        row_walk: counting_walk(&counter()),
+        store_walk: gated_walk(gate, &counter()),
+    };
+
+    let first = reply_within_bound(&state, blocked_at(&held)).await;
+    assert_eq!(first["missing_phases"], json!(["store_walk"]), "{first}");
+
+    let _ = reply_within_bound(&state, blocked_at(&held)).await;
+    let busy = log.lines_naming("still running");
+    assert_eq!(busy.len(), 1, "one busy-slot line: {busy:?}");
+    let waited = wait_secs(&busy[0], "slot_wait")
+        .unwrap_or_else(|| panic!("the busy-slot line names no slot_wait: {}", busy[0]));
+    assert!(
+        waited >= DEADLINE.as_secs_f64(),
+        "slot_wait {waited} s is under the {DEADLINE:?} the call waited: {}",
+        busy[0]
+    );
+
+    // The opener first runs once the call below waits for the slot, so the
+    // slot frees at least INJECTED after that call began.
+    let opener = {
+        let held = Arc::clone(&held);
+        tokio::spawn(async move {
+            tokio::time::sleep(INJECTED).await;
+            held.open();
+        })
+    };
+    let third = reply_within_bound(&state, blocked_at(&own)).await;
+    opener.await.expect("opener task");
+    assert_eq!(third["missing_phases"], json!(["store_walk"]), "{third}");
+    let partial = log.lines_naming("answered partial");
+    assert_eq!(partial.len(), 2, "the first and third calls: {partial:?}");
+    let waited = wait_secs(&partial[1], "slot_wait")
+        .unwrap_or_else(|| panic!("the partial line names no slot_wait: {}", partial[1]));
+    assert!(
+        waited >= INJECTED.as_secs_f64(),
+        "slot_wait {waited} s is under the injected {INJECTED:?}: {}",
+        partial[1]
+    );
+    assert!(
+        wait_secs(&partial[1], "queue_wait").is_some(),
+        "the partial line names no queue_wait: {}",
+        partial[1]
+    );
+}
+
+/// Why (#14646): the time between `spawn_blocking` and the work starting was
+/// in no log field, so a call stuck behind a full blocking pool read as a slow
+/// phase or as nothing.
+/// What: a runtime with one blocking thread, held by a task that frees it
+/// [`INJECTED`] after the call hands its work over. The call's store walk
+/// blocks, so it answers partial: its line must name `queue_wait` of at least
+/// [`INJECTED`], next to `slot_wait`.
+/// Test: this is the test.
+#[test]
+fn the_log_names_the_blocking_queue_wait() {
+    let (log, _guard) = LogCapture::install();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .max_blocking_threads(1)
+        .enable_all()
+        .build()
+        .expect("runtime");
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let state = seeded_state(tmp.path());
+    let busy = Gate::new();
+    let _release_busy = OpenOnDrop(Arc::clone(&busy));
+    let walk = Gate::new();
+    let _release_walk = OpenOnDrop(Arc::clone(&walk));
+
+    let metrics = runtime.block_on(async {
+        let blocker = {
+            let busy = Arc::clone(&busy);
+            tokio::task::spawn_blocking(move || busy.wait())
+        };
+        // The opener first runs once the call below waits for its work, which
+        // is after the work was handed to the pool.
+        let opener = {
+            let busy = Arc::clone(&busy);
+            tokio::spawn(async move {
+                tokio::time::sleep(INJECTED).await;
+                busy.open();
+            })
+        };
+        let metrics = reply_within_bound(
+            &state,
+            Plan {
+                deadline: DEADLINE,
+                row_walk: counting_walk(&counter()),
+                store_walk: gated_walk(&walk, &counter()),
+            },
+        )
+        .await;
+        opener.await.expect("opener task");
+        blocker.await.expect("blocker task");
+        metrics
+    });
+    walk.open();
+
+    assert_eq!(
+        metrics["missing_phases"],
+        json!(["store_walk"]),
+        "{metrics}"
+    );
+    let partial = log.lines_naming("answered partial");
+    assert_eq!(partial.len(), 1, "{partial:?}");
+    let queued = wait_secs(&partial[0], "queue_wait")
+        .unwrap_or_else(|| panic!("the partial line names no queue_wait: {}", partial[0]));
+    assert!(
+        queued >= INJECTED.as_secs_f64(),
+        "queue_wait {queued} s is under the injected {INJECTED:?}: {}",
+        partial[0]
+    );
+    assert!(
+        wait_secs(&partial[0], "slot_wait").is_some(),
+        "the partial line names no slot_wait: {}",
+        partial[0]
+    );
 }
