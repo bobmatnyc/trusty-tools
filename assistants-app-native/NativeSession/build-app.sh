@@ -44,6 +44,8 @@ NativeSession/build-icon.sh "$contents/Resources/TrustyRobot.icns"
 cp Artwork/TrustyAssistants.icns "$contents/Resources/"
 mkdir -p "$contents/Resources/Fonts"
 cp Sources/TrustyDesktop/Resources/Fonts/* "$contents/Resources/Fonts/"
+# Links to the texts of another app: -L copies the texts. A missing one ends the build.
+cp -L TrustyVoiceParakeet/Licenses/{CC-BY-4.0,FluidAudio-LICENSE,Parakeet-CREDITS,fastcluster-LICENSE}.txt "$contents/Resources/"
 cp NativeSession/{gateway,marin_speech,spoken_numbers,upstream_peer}.py "$contents/Resources/"
 cp .build/release/TrustyDesktop "$contents/MacOS/TrustyAssistants.next"
 mv "$contents/MacOS/TrustyAssistants.next" "$contents/MacOS/TrustyAssistants"

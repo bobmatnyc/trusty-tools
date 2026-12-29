@@ -413,7 +413,7 @@ final class ChatStore {
             }
             threads.removeAll { $0.key == key }
             threads.insert(summary, at: 0)
-            if voiceText == nil, drafts[key] == original { drafts[key] = "" }
+            if voiceText == nil { draftBox.accepted(original, of: key) }
             let sentIDs = Set(files.map(\.id))
             attachments[key]?.removeAll { sentIDs.contains($0.id) }
             if posting == nil { draftBox.imports(key).notice = nil }

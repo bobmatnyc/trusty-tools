@@ -93,6 +93,7 @@ struct WorkspaceSettings: View {
                 Section {
                     ConversationTextSize()
                 } header: { SettingHeader(title: "Text size", scope: .thisMac) }
+                DictationSettings() // #14631
                 #endif
                 Section {
                     if let service {
