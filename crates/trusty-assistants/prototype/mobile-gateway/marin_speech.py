@@ -441,7 +441,16 @@ def response(handler, code, message, reason="other", characters=0):
 
 
 def send_error(handler, code, message):
-    body = line({"error": message})
+    send_json(handler, code, {"error": message})
+
+
+# What the app asks before it offers the controls; an older service answers 404.
+def send_controls(handler):
+    send_json(handler, 200, {"pause_ms": [PAUSES[0], PAUSES[-1]], "tone": list(TONES)})
+
+
+def send_json(handler, code, value):
+    body = line(value)
     handler.send_response(code)
     handler.send_header("Content-Type", "application/json")
     handler.send_header("Cache-Control", "no-store")

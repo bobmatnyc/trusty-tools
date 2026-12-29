@@ -282,6 +282,8 @@ class FieldTest(GatewayCase):
             ("GET", "/api/threads?token=abc"): ("other", None),
             ("PUT", "/api/assistants"): ("other", None),
             ("POST", "/api/speech"): ("/api/speech", "speech"),
+            ("GET", "/api/speech/controls"): ("/api/speech/controls", "read"),
+            ("POST", "/api/speech/controls"): ("other", None),
         }
         for (method, path), expected in cases.items():
             self.assertEqual(access_log.route(method, path), expected, path)

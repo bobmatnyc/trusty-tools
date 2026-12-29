@@ -40,6 +40,20 @@ stderr, without text: `refused` (with `skipped=n`), `provider_error`,
 `empty_audio`, `cut_stream`, `timed_out`, `client_closed`, `worker_failed`
 and others.
 
+### Voice controls
+
+`POST /api/speech` takes `{"text": "...", "controls": {...}}`. Each control is
+optional; without `controls` the speech is the same as before.
+
+| Control | Values | Effect |
+|---|---|---|
+| `pause_ms` | 0, 250, 500, 750, 1000 | Silence, as normal `audio` lines, after paragraphs and after sentences whose end is certain |
+| `tone` | `today`, `warm`, `calm`, `cheerful`, `serious` | One fixed sentence added to the provider's instructions; not certain to be heard |
+
+An unknown control or a bad value gets a 400 and the reason `bad_controls`,
+before any speech work. `GET /api/speech/controls`, signed, names the
+controls this service knows; an older service answers 404.
+
 ## Owner token (#13070)
 
 The gateway adds `X-TA-Owner-Token` to every request it forwards to the chat

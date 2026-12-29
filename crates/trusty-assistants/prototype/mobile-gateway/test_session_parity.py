@@ -172,7 +172,8 @@ class SessionParity(unittest.TestCase):
                 self.assertEqual(getattr(native, name), getattr(prototype, name))
         for name in ("passages", "speech_passages", "ungrouped", "certain_form", "same_reading", "render",
                      "worker", "log_end", "send_frame", "serve", "response", "without_quotes", "pause_parts",
-                     "controlled_passages", "checked_controls", "audio_frames"):
+                     "controlled_passages", "checked_controls", "audio_frames",
+                     "send_controls", "send_json", "send_error"):
             with self.subTest(function=name):
                 self.assertEqual(shape(getattr(native, name).__code__), shape(getattr(prototype, name).__code__))
 
