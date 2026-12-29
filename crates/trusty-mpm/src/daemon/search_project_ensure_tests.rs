@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use serde_json::json;
 
-use super::{EnsureOutcome, ensure_call, plan};
+use super::{EnsureOutcome, ensure_call, plan, problem, settled};
 use crate::project::Project;
 use crate::uds_mock::{self, MockFuture, RpcError};
 
@@ -131,4 +131,57 @@ fn plan_is_empty_without_a_key_or_a_checkout() {
         None,
         "no checkout"
     );
+}
+
+/// Why: #14185 — a daemon that found the index but queued no reindex answers a
+/// result, not an error, and registration logged it as ensured. Every failed
+/// outcome must reach the caller.
+/// Test: this test.
+#[tokio::test]
+async fn a_refused_reindex_is_a_problem_the_caller_sees_14185() {
+    let daemon = uds_mock::spawn(|_, _| -> MockFuture {
+        Box::pin(async {
+            Ok(json!({
+                "index_id": "demo", "created": true, "reindex_queued": false,
+                "reindex_error": { "status": 409, "body": { "error": "index_held" } },
+            }))
+        })
+    })
+    .await;
+    let out = ensure_call(daemon.socket(), "o/demo", "demo", Path::new("/w/demo"), T).await;
+    let told = problem(&out).expect("a problem");
+    assert!(
+        told.contains("demo") && told.contains("index_held"),
+        "{told}"
+    );
+
+    let refused = EnsureOutcome::Refused {
+        code: -32012,
+        message: "ensure_unpark_failed".into(),
+        overlapping_index_id: None,
+    };
+    let told = problem(&refused).expect("a problem");
+    assert!(told.contains("ensure_unpark_failed"), "{told}");
+    let down = EnsureOutcome::Unreachable("no socket".into());
+    assert!(problem(&down).is_some_and(|p| p.contains("no socket")));
+    let ensured = EnsureOutcome::Ensured {
+        index_id: "demo".into(),
+        created: false,
+    };
+    assert_eq!(problem(&ensured), None);
+}
+
+/// Why: #14185 — registration must not wait out a slow daemon, and must not
+/// read "no answer yet" as success.
+/// Test: this test.
+#[tokio::test]
+async fn an_ensure_that_does_not_settle_is_reported_unconfirmed_14185() {
+    let stuck = tokio::spawn(std::future::pending::<EnsureOutcome>());
+    let told = settled(Some(stuck), Duration::ZERO).await.expect("told");
+    assert!(told.contains("has not confirmed"), "{told}");
+
+    let done = tokio::spawn(async { EnsureOutcome::Unreachable("down".into()) });
+    let told = settled(Some(done), T).await.expect("told");
+    assert!(told.contains("down"), "{told}");
+    assert_eq!(settled(None, T).await, None, "nothing was sent");
 }

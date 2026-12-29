@@ -34,12 +34,30 @@ sys.path.insert(0, str(HERE))
 from pinned import pin_known_hosts  # noqa: E402
 from tc_run import cli, ctl, nodes  # noqa: E402
 from tc_run.agent import Agent  # noqa: E402
-from tc_run.rundir import RunDir, pid_alive  # noqa: E402
+from tc_run.rundir import RunDir, pid_alive, write_atomic  # noqa: E402
 from test_stops import StopCase, git  # noqa: E402
 
 WAIT_S = 150.0          # a bound for a loaded host, never an expected duration; below the 300 s boot waits for `ping`
 TEST_STEP_S = 60        # the slow test step; a stop that waited for it would take this long
 TC_RUN = HERE.parent / "tc-run"
+
+
+# #14479: the real agent, which waits between its lock and its control socket: until `go` exists, for ever, or it dies there.
+GAP_AGENT = """
+import os, sys, time
+sys.path.insert(0, sys.argv[1])
+from tc_run import agent, ctl
+real = ctl.listen
+def listen(path):
+    (path.parent / "in-gap").touch()
+    while not (path.parent / "go").exists():
+        time.sleep(0.02)
+    if (path.parent / "go").read_text() == "die":
+        os._exit(9)
+    return real(path)
+ctl.listen = listen
+sys.exit(agent.run(sys.argv[2]))
+"""
 
 
 def setUpModule():
@@ -285,7 +303,8 @@ class KillTest(RealAgentCase):
                         self.assertIn(self.verb("cleanup", run_id)[0], (1,), "it still fails")
                         (self.evo / "fail").unlink()
                         code, out, err = self.verb("cleanup", run_id)
-                        self.assertEqual((code, "cleanup:clean" in out), (0, True), out + err)
+                        # #14479: a killed agent saved no work
+                        self.assertEqual((code, "cleanup:clean" in out), (int(agent == "killed"), True), out + err)
                         self.assertEqual(self.rd.load()["cleanup"]["result"], "clean")
                         self.assert_nothing_left()
 
@@ -329,7 +348,7 @@ class KillTest(RealAgentCase):
                 self.assertTrue(pid_alive(self.state["tunnel_pid"]), "nothing could end the tunnel")
                 code, out, err = self.verb(verb, self.state["run_id"])
                 self.assertFalse(pid_alive(self.state["tunnel_pid"]), "the verb returned before the tunnel's end")
-                self.assertEqual(code, 0, out + err)
+                self.assertEqual((code, "work=FAILED: " in out), (1, True), out + err)      # #14479: its work is lost
                 self.assert_nothing_left()
                 state = self.rd.load()
                 self.assertEqual((state["stop"]["by"], state["cleanup"]["result"]), ("operator", "clean"))
@@ -362,17 +381,17 @@ class NotGoneTest(RealAgentCase):
     def ending(self, verb, run_id):
         return [*verb, *([] if "--all" in verb else [run_id])]
 
-    def start_with(self, order):
+    def start_with(self, order, *extra):
         """`tc-run start` in this process; `order(launch, rd)` runs where it would start the agent."""
         real = subprocess.Popen
 
         def popen(argv, **kw):
             if "_agent" not in argv:
                 return real(argv, **kw)
-            return order(lambda: real(argv, **kw), RunDir(Path(argv[-1])))
+            return order(lambda other=None: real(other or argv, **kw), RunDir(Path(argv[-1])))
 
         with mock.patch.object(cli.subprocess, "Popen", popen):
-            return self.verb(*self.start_args("--wait-s", "60"))
+            return self.verb(*self.start_args("--wait-s", "60", *extra))
 
     def test_a_run_ended_before_its_agent_has_the_lock_never_starts(self):
         for verb in self.ENDING:
@@ -429,6 +448,69 @@ class NotGoneTest(RealAgentCase):
                 self.assertEqual(agents[0].wait(WAIT_S), 0)
                 if (self.evo / "steps").exists():
                     self.assert_nothing_left()
+
+    def in_gap(self, verb, then):
+        """`verb` while the agent has its lock and no socket; 1 s later `then` goes to the agent. Its answer and time."""
+        shutil.rmtree(self.runs, True)
+        self.new_node()
+        said = []
+
+        def order(launch, rd):
+            self.rd = rd
+            agent = launch([sys.executable, "-c", GAP_AGENT, str(HERE.parent), str(rd.path)])
+            self.addCleanup(agent.wait)
+            self.addCleanup(agent.kill)
+            self.assertTrue(wait_until((rd.path / "in-gap").exists))
+            if then is not None:
+                later = threading.Timer(1, lambda: write_atomic(rd.path / "go", then.encode()))
+                later.start()
+                self.addCleanup(later.join)
+            began = time.monotonic()
+            said.append((*self.verb(*self.ending(verb, rd.path.name)), time.monotonic() - began))
+            if then is None:
+                agent.kill()
+            self.agent_exit = agent.wait(WAIT_S)
+            return agent
+
+        self.start_with(order)
+        return said[0]
+
+    def test_a_stop_between_the_agents_lock_and_its_socket_is_not_lost(self):
+        for verb in self.ENDING:
+            with self.subTest(verb=verb):
+                code, out, err, took = self.in_gap(verb, "open")
+                self.assertEqual((code, "clean" in out, "unproven" in out), (0, True, False), out + err)
+                self.assertEqual((self.rd.load()["stop"]["by"], self.agent_exit), ("operator", 0))
+                self.assertLess(took, 25)
+                self.assert_nothing_left()
+
+    def test_an_agent_that_never_opens_its_socket_is_not_clean_and_the_wait_is_bounded(self):
+        for verb in self.ENDING:
+            with self.subTest(verb=verb):
+                code, out, err, took = self.in_gap(verb, None)
+                self.assertEqual((code, ":clean" in out), (1, False), out + err)
+                self.assertIn("unproven: the run's agent has not ended", out)
+                self.assertTrue(28 < took < 45, took)
+
+    def test_an_agent_that_dies_before_its_socket_ends_the_wait(self):
+        """Then the verb itself removes and lists; it says `clean` for what the node answered, and for nothing else."""
+        for verb in self.ENDING:
+            for answers in (True, False):
+                with self.subTest(verb=verb, node_answers=answers):
+                    if not answers:
+                        real = self.new_node
+                        self.new_node = lambda real=real: (real(), (self.evo / "fail").write_text("docker"))
+                        self.addCleanup(setattr, self, "new_node", real)
+                    code, out, err, took = self.in_gap(verb, "die")
+                    if not answers:
+                        self.new_node = real
+                    self.assertEqual(self.agent_exit, 9)
+                    self.assertLess(took, 15, "it waited for a dead agent")
+                    self.assertEqual((":clean" in out, bool(re.search(":(unproven|failed)", out))), (answers, not answers), out + err)
+                    if answers or verb != ("stop",):            # `stop` exits 0 when only the node does not answer (#14140)
+                        self.assertEqual(code == 0, answers, out + err)
+                    listed = [x for x in (self.evo / "steps").read_text().splitlines() if "docker" in x and " ps " in x]
+                    self.assertEqual(bool(listed), True, "no listing")
 
     def test_no_verb_says_clean_while_a_hung_agent_lives(self):
         """All four at once: each waits 30 s for the agent."""
@@ -502,7 +584,7 @@ class NotGoneTest(RealAgentCase):
                 self.assertTrue(verb == ("stop",) or code == 1, out)
                 self.assertTrue(pid_alive(tunnel))
                 code, out, err = self.verb(*self.ending(("teardown",) if verb == ("stop",) else verb, run_id))
-                self.assertEqual((code, ":clean" in out), (0, True), out + err)
+                self.assertEqual((code, ":clean" in out, "work=FAILED: " in out), (1, True, True), out + err)
                 self.gone(tunnel)
                 self.assert_nothing_left()
 
@@ -533,7 +615,7 @@ class TunnelProofTest(RealAgentCase):
 
     def assert_a_later_verb_is_clean(self, verb):
         code, out, err = self.end(("teardown",) if verb == ("stop",) else verb)
-        self.assertEqual((code, ":clean" in out), (0, True), out + err)
+        self.assertEqual((code, ":clean" in out, "work=FAILED: " in out), (1, True, True), out + err)      # #14479
         self.gone(self.state["tunnel_pid"])
         self.assert_nothing_left()
 
@@ -613,8 +695,9 @@ class TunnelProofTest(RealAgentCase):
                     self.rd.save(state)
                     code, out, err = self.end(verb)
                     self.assertNotIn("unproven", out, err)
+                    self.assertEqual((code, "work=FAILED: " in out), (1, True), out + err)        # #14479
                     if evo_dir == "kept" or verb == ("cleanup", "--all"):   # else its folder is left, and named
-                        self.assertEqual((code, ":clean" in out), (0, True), out + err)
+                        self.assertIn(":clean", out, err)
                     self.assertIsNone(foreign.poll(), "it is not the tunnel")
 
 
@@ -661,11 +744,8 @@ class LockHeldTest(StopCase):
         self.assertNotEqual(getattr(answers[0], "get", lambda _: None)("ok"), True)
 
     def test_every_stop_cause_cuts_the_link_while_a_finalize_runs(self):
-        def signer_stop(_):
-            with open(self.signer_log, "a", encoding="utf-8") as log:
-                log.write('{"event": "stop", "reason": "deadline"}\n')
-
-        for by, fire in (("operator", lambda a: a.handle({"op": "stop"})), ("signer", signer_stop),
+        # The signer's end is no cause here: no task runs (`test_completion.IdleSignerTest`).
+        for by, fire in (("operator", lambda a: a.handle({"op": "stop"})),
                          ("deadline", lambda a: a.enforce_deadline()), ("node", lambda a: a.on_eof(3)),
                          ("forwarder", lambda a: a.forwarder.kill()),
                          ("events", lambda a: a.lose_events(ValueError("x")))):

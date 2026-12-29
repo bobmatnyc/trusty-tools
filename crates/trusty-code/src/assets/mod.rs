@@ -368,6 +368,8 @@ pub const MPM_SKILL_NAMES: &[&str] = &[
     "tm-circuit-breaker",
     "tm-cli-operations",
     "tm-delegation-patterns",
+    // #14047: the PM card's Design-First section loads it.
+    "tm-epic",
     "tm-git-file-tracking",
     // #12707: the shared bodies load it as `Skill(skill="tm-prose-style")`.
     "tm-prose-style",

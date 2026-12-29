@@ -81,6 +81,8 @@ private final class SettingsTransport: URLProtocol, @unchecked Sendable {
         ("sign-ins", "AssistantSignIns(api:", ["WorkspaceSettings.swift"]),
         ("usage costs", "DesktopUsage(api:", ["WorkspaceSettings.swift"]),
         ("usage costs button", "showingUsage = true", ["WorkspaceSettings.swift"]),
+        ("contacts", "ContactsSheet(sync:", ["WorkspaceSettings.swift"]),
+        ("contacts button", "showingContacts = true", ["WorkspaceSettings.swift"]),
         ("text size", "ConversationTextSize()", ["WorkspaceSettings.swift"]),
         ("text size, with the View menu", "@AppStorage(\"conversationTextStep\") private var step", ["SettingsGear.swift", "TrustyDesktop.swift"]),
         ("paired devices", "PairedDevicesView(api:", ["WorkspaceSettings.swift"]),

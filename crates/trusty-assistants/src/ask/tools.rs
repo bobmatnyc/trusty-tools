@@ -67,6 +67,7 @@ use self::google_create::{GMAIL_DRAFT_TOOL_NAME, register_google_creates};
 use self::handoff_status_tool::HandoffStatusTool;
 use super::about_me::{AboutMe, AboutTurn, is_read_class};
 use super::agenda_tool::register_agenda;
+use super::architect_messages;
 use super::archive_eligibility::facts_records::facts_for;
 use super::availability_tool::register_availability;
 use super::bound_account::forced_account;
@@ -90,6 +91,7 @@ use super::slack_channels::SlackReadScope;
 use super::slack_read::{self, SLACK_READ_TOOLS, SLACK_SERVER};
 use super::tasks::{TASKS_TOOL_NAME, register_tasks};
 use super::threads::Origin;
+use super::time_overlap::register_time_overlap;
 use super::web_search::WebSearchTool;
 use super::workspace_edit::{WORKSPACE_EDIT_TOOL_NAME, register_workspace_edit_approved};
 use super::write_grants::WriteGrants;
@@ -526,6 +528,8 @@ pub(crate) fn build_registry_with(
         registry.register(Arc::new(ProposeHandoffTool::new(home.clone(), user_home)));
         // #12797: reads a keyed handoff's state; owner turns only, like the proposal.
         registry.register(Arc::new(HandoffStatusTool::new(home.clone())));
+        // #14492: only in a home that switched them on, on the owner's own ask.
+        architect_messages::register(&mut registry, home, turn.architect.as_ref());
     }
     // #12453: read-only trusty-websearch; adds Brave when a `brave` key resolves.
     // #12453 F2: unlisted in the class table, so `reads_only` cuts it.
@@ -534,6 +538,8 @@ pub(crate) fn build_registry_with(
     register_conflicts(&mut registry, home);
     // #13773: the free-slot read; unconditional, never behind `grants.allows`.
     register_availability(&mut registry, home);
+    // #13773: overlap and duration of typed times; pure, so unconditional.
+    register_time_overlap(&mut registry);
     // #12974: `meeting_invite_find` and the approval-gated private copy.
     register_invite_tools(&mut registry, home);
     // #12921: the own-write tools only where this instance's `[grants]` opts in.

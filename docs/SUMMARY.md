@@ -62,3 +62,4 @@
 - [Port Assignments](./architecture/port-assignments.md)
 - [Audit Instructions](./guides/audit-instructions.md)
 - [Documentation Inventory — 2026-09-02](./audits/2026-09-02-documentation-inventory.md)
+- [Console Read Security Review — 2026-12-27](./audits/2026-12-27-trusty-browser-console-read-security-review.md)

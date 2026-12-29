@@ -136,6 +136,7 @@ async fn run(harness: &ReplayHarness) -> (Result<ReplayVerdict, ReplayError>, us
     let case = ReplayCase {
         index: 0,
         needs: Vec::new(),
+        expect: None,
     };
     let verdict = harness.replay(&case, &stores).await;
     (verdict, stores.0.load(Ordering::SeqCst))

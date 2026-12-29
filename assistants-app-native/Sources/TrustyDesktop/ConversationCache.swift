@@ -16,29 +16,74 @@ actor ConversationCache {
     private let folder: URL
     private let draftFolder: URL
     private let account: String
-    private var key: SymmetricKey?
+    nonisolated let unsentFile: URL
+    /// One key for every file, from a test.
+    private let givenKey: SymmetricKey?
+    private var keys: [String: SymmetricKey] = [:]
     private var versions: [String: UInt64] = [:]
     // #13218: read() and save() swallow errors; this makes them visible.
     private static let log = Logger(subsystem: LocalIdentifiers.service("conversation-cache"), category: "ConversationCache")
 
-    init(identity: String, root: URL = .cachesDirectory, key: SymmetricKey? = nil, draftRoot: URL = .applicationSupportDirectory) {
-        account = Self.digest("TA-local:47617/" + identity)
-        folder = root.appending(path: "TrustyConversationCache/v1/" + account)
+    typealias KeychainRead = @Sendable (CFDictionary, UnsafeMutablePointer<CFTypeRef?>?) -> OSStatus
+    private let readKeychain: KeychainRead
+
+    init(identity: String, root: URL = .cachesDirectory, key: SymmetricKey? = nil, draftRoot: URL = .applicationSupportDirectory,
+         readKeychain: @escaping KeychainRead = { SecItemCopyMatching($0, $1) }) {
+        self.readKeychain = readKeychain
+        account = Self.account(identity)
+        folder = Self.folder(account, in: root)
         draftFolder = draftRoot.appending(path: "Trusty Workspace Drafts/v1").appending(path: account)
-        self.key = key
+        unsentFile = Self.unsentFile(in: draftRoot)
+        givenKey = key
+    }
+
+    private static func account(_ identity: String) -> String { digest("TA-local:47617/" + identity) }
+    private static func folder(_ account: String, in root: URL) -> URL { root.appending(path: "TrustyConversationCache/v1/" + account) }
+
+    private static func keyItem(_ name: String) -> [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword,
+         kSecAttrService as String: LocalIdentifiers.service("conversation-cache"),
+         kSecAttrAccount as String: name]
+    }
+
+    /// The conversations have a key of their own, so the sign-in cap can end them and leave the owner's drafts (#13125).
+    private static func transcripts(_ account: String) -> String { account + "/transcripts" }
+
+    /// Why: at the sign-in cap the saved conversations must become unreadable, not only hidden (#13125 B-3).
+    /// What: deletes the files of every identity under `root` and each one's transcript key, so a cache made later
+    /// cannot open them. Each step runs also when the other fails. Files of the build before #13125, which open with
+    /// the drafts key, are in the same folders. Drafts and the unsent message (#14459) are the owner's own words and stay.
+    /// Test: `testCapDeletesTranscriptKeyAndKeepsTheOwnersWords`, `testConversationsOfTheOlderBuildAreDeletedOnce`.
+    static func discardTranscripts(root: URL = .cachesDirectory) {
+        // No folder means that nothing is saved.
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder("", in: root).path)) ?? []
+        for name in names {
+            let status = SecItemDelete(keyItem(transcripts(name)) as CFDictionary)
+            if status != errSecSuccess, status != errSecItemNotFound {
+                log.error("transcript key not deleted: \(status, privacy: .public)")
+            }
+            do { try FileManager.default.removeItem(at: folder(name, in: root)) }
+            catch let error as CocoaError where error.code == .fileNoSuchFile {}
+            catch {
+                let e = error as NSError
+                log.error("transcripts not deleted: \(e.domain, privacy: .public) \(e.code, privacy: .public)")
+            }
+        }
     }
 
     private static func digest(_ string: String) -> String {
         SHA256.hash(data: Data(string.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
-    private func encryptionKey() throws -> SymmetricKey {
-        if let key { return key }
-        let item: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
-                                  kSecAttrService as String: LocalIdentifiers.service("conversation-cache"),
-                                  kSecAttrAccount as String: account]
+    /// The key of the drafts and the unsent message.
+    private func encryptionKey() throws -> SymmetricKey { try encryptionKey(account) }
+    private func transcriptKey() throws -> SymmetricKey { try encryptionKey(Self.transcripts(account)) }
+
+    private func encryptionKey(_ name: String) throws -> SymmetricKey {
+        if let key = givenKey ?? keys[name] { return key }
+        let item = Self.keyItem(name)
         var result: CFTypeRef?
-        let status = SecItemCopyMatching(item.merging([kSecReturnData as String: true]) { $1 } as CFDictionary, &result)
+        let status = readKeychain(item.merging([kSecReturnData as String: true]) { $1 } as CFDictionary, &result)
         let material: SymmetricKey
         if status == errSecSuccess, let data = result as? Data {
             material = SymmetricKey(data: data)
@@ -48,7 +93,7 @@ actor ConversationCache {
                                            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly]) { $1 }
             guard SecItemAdd(attributes as CFDictionary, nil) == errSecSuccess else { throw CocoaError(.fileWriteNoPermission) }
         } else { throw CocoaError(.fileReadNoPermission) }
-        key = material
+        keys[name] = material
         return material
     }
 
@@ -87,6 +132,48 @@ actor ConversationCache {
         versions[key] = revision
     }
 
+    /// The one message that waits on the device while a shortcut runs (#14459).
+    struct Unsent: Codable, Equatable { let key: ThreadKey; let text: String }
+
+    /// The file was read and the key was there, but the content does not open. Any other error can pass.
+    struct BadUnsent: Error {}
+
+    /// One place for every account, so it can be emptied without knowing whose text it holds.
+    static func unsentFile(in root: URL = .applicationSupportDirectory) -> URL { root.appending(path: "Trusty Unsent Message/v1") }
+
+    static func removeUnsent(at place: URL = ConversationCache.unsentFile()) throws {
+        do { try FileManager.default.removeItem(at: place) }
+        catch let error as CocoaError where error.code == .fileNoSuchFile {}
+    }
+
+    func keepUnsent(_ unsent: Unsent) throws {
+        // The account is part of the seal, so no other account opens it.
+        let sealed = try AES.GCM.seal(JSONEncoder().encode(unsent), using: encryptionKey(), authenticating: Data(account.utf8))
+        guard let bytes = sealed.combined else { throw CocoaError(.fileWriteUnknown) }
+        // The folder leaves the backup before the file is there.
+        var folder = unsentFile.deletingLastPathComponent(), values = URLResourceValues()
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        values.isExcludedFromBackup = true
+        try folder.setResourceValues(values)
+        #if os(iOS)
+        try bytes.write(to: unsentFile, options: [.atomic, .completeFileProtection])
+        #else
+        try bytes.write(to: unsentFile, options: .atomic)
+        #endif
+    }
+
+    /// nil when there is none. Throws `BadUnsent` only when no later try can help.
+    func readUnsent() throws -> Unsent? {
+        let bytes: Data
+        do { bytes = try Data(contentsOf: unsentFile) }
+        catch let error as CocoaError where error.code == .fileReadNoSuchFile { return nil }
+        let secret = try encryptionKey()
+        do {
+            let plain = try AES.GCM.open(AES.GCM.SealedBox(combined: bytes), using: secret, authenticating: Data(account.utf8))
+            return try JSONDecoder().decode(Unsent.self, from: plain)
+        } catch { throw BadUnsent() }
+    }
+
     private func file(_ thread: ThreadKey?) -> String {
         guard let thread else { return "index" }
         return Self.digest(thread.assistant + "\u{0}" + thread.thread)
@@ -95,7 +182,7 @@ actor ConversationCache {
     func read<T: Decodable & Sendable>(_ type: T.Type, thread: ThreadKey? = nil) -> T? {
         do {
             let data = try Data(contentsOf: folder.appending(path: file(thread)))
-            let plain = try AES.GCM.open(AES.GCM.SealedBox(combined: data), using: encryptionKey())
+            let plain = try AES.GCM.open(AES.GCM.SealedBox(combined: data), using: transcriptKey())
             return try JSONDecoder().decode(type, from: plain)
         } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
             return nil
@@ -113,7 +200,7 @@ actor ConversationCache {
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             let data = try JSONEncoder().encode(value)
-            let sealed = try AES.GCM.seal(data, using: encryptionKey())
+            let sealed = try AES.GCM.seal(data, using: transcriptKey())
             try sealed.combined?.write(to: folder.appending(path: name), options: .atomic)
             versions[name] = version
         } catch {

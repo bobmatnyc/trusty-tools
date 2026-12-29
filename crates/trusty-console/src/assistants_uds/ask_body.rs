@@ -33,7 +33,8 @@ pub(super) struct AskBody {
     pub(super) client_surface: Option<String>,
     #[serde(default)]
     pub(super) reply_feedback: Vec<(String, bool)>,
-    /// #13525: `"digest"` or absent; any other value is refused, never forwarded.
+    /// #13525 `"digest"`, #14459 `"shortcut_result"` or absent; any other value
+    /// is refused, never forwarded. Both only take rights away from the turn.
     #[serde(default)]
     pub(super) kind: Option<String>,
     /// #14330: the message's files, as upload names in the thread's store.
@@ -214,12 +215,16 @@ pub(super) fn parse_question(
             ),
         ));
     }
-    // #13525: the page may ask for a digest turn and nothing else.
-    if parsed.kind.as_deref().is_some_and(|k| k != "digest") {
+    // #13525, #14459: only the two kinds that hold a turn back.
+    if parsed
+        .kind
+        .as_deref()
+        .is_some_and(|k| !matches!(k, "digest" | "shortcut_result"))
+    {
         return Err((
             StatusCode::BAD_REQUEST,
             "bad_kind",
-            "kind must be \"digest\" or absent".into(),
+            "kind must be \"digest\", \"shortcut_result\" or absent".into(),
         ));
     }
     // #14330: files need the thread that holds them and a plain ask.

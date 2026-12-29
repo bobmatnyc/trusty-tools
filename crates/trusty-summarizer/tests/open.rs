@@ -565,6 +565,8 @@ fn cli_open_serves_small_text_without_a_warm_server_and_refuses_outside_roots() 
             .env("TRUSTY_SUMMARIZER_CONFIG", tmp.path().join("config.toml"))
             .env("TRUSTY_SUMMARIZER_CACHE_DIR", tmp.path().join("cache"))
             .env("TRUSTY_SUMMARIZER_RUNTIME_DIR", &runtime)
+            // #13629: no session, so no row reaches the operator's ledger.
+            .env_remove(trusty_summarizer::savings::SESSION_ENV)
             .env(
                 "TRUSTY_SUMMARIZER_USAGE_LOG",
                 tmp.path().join("usage.jsonl"),

@@ -527,7 +527,6 @@ crates/trusty-mpm/src/bin/tm/cli/actions/session.rs	BRIEF_PATH	1
 crates/trusty-mpm/src/bin/tm/cli/actions/slack.rs	HOSTNAME	2
 crates/trusty-mpm/src/bin/tm/cli/actions/telegram.rs	HOSTNAME	1
 crates/trusty-mpm/src/bin/tm/cli/mod.rs	EMAIL	1
-crates/trusty-mpm/src/bin/tm/cli/mod.rs	RULING_DATED	1
 crates/trusty-mpm/src/bin/tm/commands/build_lease.rs	RULING_DATED	2
 crates/trusty-mpm/src/bin/tm/commands/build_lease_target.rs	RULING_DATED	1
 crates/trusty-mpm/src/bin/tm/commands/daemon_run.rs	HOSTNAME	3

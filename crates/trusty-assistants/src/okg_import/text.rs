@@ -13,7 +13,11 @@
 
 use std::sync::LazyLock;
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD_NO_PAD;
+use encoding_rs::Encoding;
 use regex::Regex;
+use trusty_okf::import::sent_mail::names::unquote;
 
 use crate::ask::archive_eligibility::html_text;
 
@@ -107,6 +111,9 @@ static REPLY_START: LazyLock<Regex> = LazyLock::new(|| {
 /// A reply line without a verb: a date, then an address in brackets.
 static BY_DATE: LazyLock<Regex> =
     LazyLock::new(|| regex(r"\d{1,2}.{0,80}<[^<>\s]+@[^<>\s]+>\s*:\s*$"));
+
+/// One encoded word of a header: charset, form and content (RFC 2047).
+static ENCODED: LazyLock<Regex> = LazyLock::new(|| regex(r"=\?([^?]*)\?([bBqQ])\?(.*?)\?="));
 
 /// Any run of white space.
 static SPACE: LazyLock<Regex> = LazyLock::new(|| regex(r"\s+"));
@@ -288,31 +295,115 @@ fn parts(header: &str) -> Vec<&str> {
 }
 
 /// The people one part names: a name with its address, a bare address, or
-/// every address found when the part has another form.
+/// every address found when the part has another form. Quotes around an
+/// address are not part of it. #14461
 fn read(part: &str) -> Vec<(String, String)> {
     let part = part.trim();
     if let Some(open) = part.rfind('<')
         && let Some(close) = part[open..].find('>')
     {
-        let address = part[open + 1..open + close].trim();
+        let address = unquote(&part[open + 1..open + close]);
         if WHOLE_ADDRESS.is_match(address) {
             return vec![(name_of(&part[..open]), address.to_lowercase())];
         }
     }
-    if WHOLE_ADDRESS.is_match(part) {
-        return vec![(String::new(), part.to_lowercase())];
+    let bare = unquote(part);
+    if WHOLE_ADDRESS.is_match(bare) {
+        return vec![(String::new(), bare.to_lowercase())];
     }
     ADDRESS
         .find_iter(part)
-        .map(|m| (String::new(), m.as_str().to_lowercase()))
+        .map(|m| (String::new(), unquote(m.as_str()).to_lowercase()))
         .collect()
 }
 
-/// A display name without its quotes; empty when it is still encoded.
-fn name_of(raw: &str) -> String {
-    if raw.contains("=?") {
+/// A display name, decoded and without its quotes; empty when there is none.
+///
+/// Fail-Open Check: a name that cannot be decoded is no name. The person then
+/// keeps the mark for an unknown name, which is what a reader sees, and the
+/// run goes on; no other text takes the place of the name.
+/// Test: `super::tests::text_tests::the_shared_name_cases_hold`,
+/// `super::tests::text_tests::a_name_that_cannot_be_decoded_is_no_name`.
+pub(super) fn name_of(raw: &str) -> String {
+    let Some(name) = decoded(&raw.replace('\\', "")) else {
+        return String::new();
+    };
+    let name = line(&name);
+    let name = unquote(&name);
+    if name.trim_matches(['"', '\'', '`', ' ']).is_empty() {
         return String::new();
     }
-    let name = raw.replace('\\', "");
-    line(name.trim_matches(|c: char| c.is_whitespace() || matches!(c, '"' | '\'')))
+    name.to_string()
+}
+
+/// `raw` with its encoded words as text; `None` when one cannot be decoded.
+///
+/// What: neighbours of one charset are decoded together, because a letter can
+/// be split over two of them; the white space between two encoded words is
+/// not part of the text.
+fn decoded(raw: &str) -> Option<String> {
+    let mut out = String::new();
+    let mut open: Option<(&'static Encoding, Vec<u8>)> = None;
+    let mut end = 0;
+    for word in ENCODED.captures_iter(raw) {
+        let whole = word.get(0)?;
+        let between = &raw[end..whole.start()];
+        end = whole.end();
+        let charset = Encoding::for_label_no_replacement(word[1].as_bytes())?;
+        let bytes = match &word[2] {
+            "b" | "B" => {
+                let content = word[3].trim_end_matches('=');
+                STANDARD_NO_PAD.decode(content).ok()?
+            }
+            _ => unescaped(&word[3]),
+        };
+        if let Some((before, all)) = &mut open
+            && between.trim().is_empty()
+            && *before == charset
+        {
+            all.extend(bytes);
+            continue;
+        }
+        if let Some((before, all)) = open.replace((charset, bytes)) {
+            out.push_str(&text_of(before, &all)?);
+        }
+        if !between.trim().is_empty() {
+            out.push_str(between);
+        }
+    }
+    if let Some((charset, all)) = open {
+        out.push_str(&text_of(charset, &all)?);
+    }
+    out.push_str(&raw[end..]);
+    // What still looks encoded has another form than the standard's.
+    (!out.contains("=?")).then_some(out)
+}
+
+/// `bytes` in `charset` as text; `None` when they are not in it.
+fn text_of(charset: &'static Encoding, bytes: &[u8]) -> Option<String> {
+    let text = charset.decode_without_bom_handling_and_without_replacement(bytes)?;
+    Some(text.into_owned())
+}
+
+/// The bytes of a word in the "Q" form: `_` is a space and `=41` one byte.
+fn unescaped(word: &str) -> Vec<u8> {
+    let bytes = word.as_bytes();
+    let hex = |b: &u8| char::from(*b).to_digit(16);
+    let (mut out, mut at) = (Vec::new(), 0);
+    while let Some(b) = bytes.get(at) {
+        let high = bytes.get(at + 1).and_then(hex);
+        let low = bytes.get(at + 2).and_then(hex);
+        let code = high.zip(low).filter(|_| *b == b'=');
+        match code.and_then(|(high, low)| u8::try_from(high * 16 + low).ok()) {
+            Some(byte) => {
+                out.push(byte);
+                at += 3;
+            }
+            None => {
+                out.push(if *b == b'_' { b' ' } else { *b });
+                at += 1;
+            }
+        }
+    }
+    out
 }

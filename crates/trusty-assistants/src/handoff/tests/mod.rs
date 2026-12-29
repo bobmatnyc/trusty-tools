@@ -10,7 +10,13 @@
 // #12453: approval-gated handoffs.
 mod approval_tests;
 // #12453 M22: the Architect target.
+// #14492: one post per answer, whatever happens to the reply file.
+mod architect_answers_tests;
 mod architect_tests;
+// #14492: the Architect's files, made up; the ask tests use them too.
+pub(crate) mod architect_folder_tests;
+// #14492: the record of sent messages and its listing.
+mod architect_requests_tests;
 mod args_tests;
 // #12797: `--cancel`, once, recorded before and after the call.
 mod cancel_tests;

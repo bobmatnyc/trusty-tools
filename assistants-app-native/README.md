@@ -11,6 +11,9 @@ It is not a cargo workspace member and has no `Cargo.toml`. Tracking issue:
 | `Sources/TrustyDesktop`, `Tests/TrustyDesktopTests` | macOS app, Swift package `TrustyDesktop` (`Package.swift`) |
 | `iPhone/` | iPhone views, assets and tests; built from `project.yml` |
 | `BedrockTurn/` | Swift package for Bedrock turns |
+| `TrustyVoiceKit/` | Swift package for voice capture, shared with the Trusty Voice app |
+| `TrustyVoice/` | Trusty Voice iPhone app; built from its own `project.yml` |
+| `TrustyVoiceMac/` | Mac menu bar app for dictation into the active text field |
 | `NativeSession/` | Mac session gateway scripts and `build-app.sh` |
 | `Config/` | xcconfig for local signing settings |
 
@@ -32,6 +35,15 @@ NativeSession/build-app.sh
 
 `build-app.sh` exits with an error when `TRUSTY_MAC_SIGN_IDENTITY` is unset.
 `Trusty.xcodeproj`, `Config/Local.xcconfig` and build output are gitignored.
+
+**Sync contacts** in the settings of the macOS app reads one account of Apple
+Contacts: iCloud, or On My Mac without one (`ContactAccount.chosen`). macOS asks
+at the first read and ties the answer to the bundle ID and the signing identity,
+so a build signed with another identity asks again. `build-app.sh` writes the
+needed `NSContactsUsageDescription`. It signs without the hardened runtime; with
+`--options runtime` the app also needs the entitlement
+`com.apple.security.personal-information.addressbook`. The iPhone and iPad app
+has none of this.
 
 Swift package tests: `swift test` in this directory.
 

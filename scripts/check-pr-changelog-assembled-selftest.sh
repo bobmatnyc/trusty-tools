@@ -90,9 +90,10 @@ fail_case() {
 mkrepo() {
   local name="$1" dir="$2" version="$3"
   local repo="${WORK}/${name}"
-  mkdir -p "${repo}/scripts" "${repo}/crates/${dir}/changelog.d"
+  mkdir -p "${repo}/scripts/lib" "${repo}/crates/${dir}/changelog.d"
   cp "$GATE" "${repo}/scripts/check-pr-changelog-assembled.sh"
   cp "$HELPER" "${repo}/scripts/check-changelog-assembled.sh"
+  cp "$(dirname "$HELPER")/lib/crate_lookup.sh" "${repo}/scripts/lib/"
   printf '[package]\nname = "%s"\nversion = "%s"\nedition = "2021"\n' \
     "$dir" "$version" > "${repo}/crates/${dir}/Cargo.toml"
   echo "placeholder" > "${repo}/crates/${dir}/changelog.d/README.md"

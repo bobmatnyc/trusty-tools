@@ -59,6 +59,21 @@ class EvoNodeTest(unittest.TestCase):
             self.assertIn(" ".join(flag), joined)
         self.assertEqual(docker[-1], "trusty-cloud-node:0123456789ab")
 
+    def test_every_node_kind_turns_the_periodic_compaction_off(self):
+        """`TCODE_CADENCE_TURNS=0` reaches tcode for each node kind and model."""
+        for model in ("mock", "live", "fake-upstream"):
+            with self.subTest(node="evo", model=model):
+                docker = remote(evo(model=model, signer_url="http://127.0.0.1:8787").serve_argv())
+                env = [docker[i + 1] for i, a in enumerate(docker) if a == "-e"]
+                self.assertEqual([e for e in env if e.startswith("TCODE_CADENCE")], ["TCODE_CADENCE_TURNS=0"])
+            with self.subTest(node="local", model=model), \
+                    mock.patch.dict(os.environ, {"TCODE_CADENCE_TURNS": "8", "KEPT": "yes"}):
+                node = evo(node="local", model=model)
+                self.addCleanup(node.remove)
+                env = node.serve_env() or os.environ
+                self.assertEqual(env.get("TCODE_CADENCE_TURNS"), "0")
+                self.assertEqual("KEPT" in env, model != "mock", "only a mock run's env is cut")
+
     def test_live_passes_the_signer_url_and_only_dummy_keys(self):
         docker = remote(evo(model="live", signer_url="http://172.17.0.1:8787").serve_argv())
         env = [docker[i + 1] for i, a in enumerate(docker) if a == "-e"]
@@ -176,8 +191,8 @@ class LinkTest(unittest.TestCase):
         node = live()
         node.run = lambda argv, *a, **k: calls.append(remote(argv)) or subprocess.CompletedProcess(argv, 0, b"", b"")
         node.remove()
-        self.assertEqual([c[-1] for c in calls], ["tc-r20261223-220000-abcd", "tc-r20261223-220000-abcd-fwd",
-                                                  "tc-r20261223-220000-abcd-test"])
+        self.assertEqual([c[-5:] for c in calls], [["rm", "-f", "tc-r20261223-220000-abcd", "tc-r20261223-220000-abcd-fwd",
+                                                    "tc-r20261223-220000-abcd-test"]])
 
 
 class LiveFilesTest(unittest.TestCase):
@@ -218,7 +233,7 @@ class PinnedTreeTest(unittest.TestCase):
                               capture_output=True, check=True).stdout.decode().strip()
 
     def test_tracked_files_that_match_gitignore_reach_the_tested_tree(self):
-        from tc_run import ops
+        from tc_run import ops, recovery
 
         tmp = Path(tempfile.mkdtemp(prefix="tcpin", dir="/tmp"))
         self.addCleanup(shutil.rmtree, tmp, True)
@@ -239,8 +254,7 @@ class PinnedTreeTest(unittest.TestCase):
         self.assertEqual(st["checkout_tree"], st["base_tree"], "control: the checkout is the pinned tree")
         (Path(node.workdir) / "kept.log").write_text("changed by the coder\n")
         (Path(node.workdir) / "b.txt").write_text("b\n")
-        patch = node.shell(nodes.PATCH_SCRIPT)
-        patched = node.shell(nodes.TREE_SCRIPT).decode().strip()
+        patch, patched = recovery.read(node, st, 60)
         ops.run_test_step(st, node.run_dir, node, patch)
         log = node.run_dir.test_log.read_text()
         self.assertEqual(st["test_run"]["base_tree"], st["base_tree"], log)

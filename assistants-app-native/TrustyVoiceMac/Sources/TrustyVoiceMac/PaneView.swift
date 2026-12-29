@@ -1,0 +1,162 @@
+import SwiftUI
+import VoiceMacCore
+
+/// Why: a circle has no room for sentences and lists.
+/// What: what the round face cannot say: notices, kept text, the shortcut editor, the engine and past texts. The
+/// background is plain, because this is text; the buttons are glass.
+/// Test: physical, the checks page; its state is tested in `DictationControllerTests` and `ViewModeTests`.
+struct PaneView: View {
+    let app: DictationController
+    let openRecording: @MainActor () -> Void
+    let openSettings: @MainActor (SystemPermissions.Page) -> Void
+
+    var body: some View {
+        GlassEffectContainer {
+            VStack(alignment: .leading, spacing: 10) {
+                SessionNotes(app: app, openSettings: openSettings)
+                if showsEngine, app.draft == nil {
+                    EngineView(app: app)
+                    Button("Open a recording…", action: openRecording)
+                }
+                if app.isHistoryOpen { HistoryView(app: app, height: 220).buttonStyle(.bordered) }
+                if app.phase == .idle || app.phase == .recording, app.draft == nil {
+                    HStack {
+                        Spacer()
+                        Button("Close") {
+                            app.dismiss()
+                            if app.isHistoryOpen { app.toggleHistory() }
+                        }
+                    }
+                }
+            }
+        }
+        .buttonStyle(.glass)
+        .padding(14)
+        .frame(width: 380, alignment: .leading)
+        .background(Color(nsColor: .windowBackgroundColor), in: .rect(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(.separator))
+        .fixedSize()
+        // This window is hardly ever the active one, so each click on it is a first click.
+        .allowsWindowActivationEvents()
+    }
+
+    /// These notices send the user to the engine.
+    private var showsEngine: Bool {
+        switch app.phase {
+        case .notice(.notReady), .notice(.recognitionFailed), .notice(.languageUnsupported): true
+        default: app.isPaneOpen
+        }
+    }
+}
+
+/// Why: Mini and Full say the same about a dictation.
+/// What: one plain line for the state with the buttons that help, or the shortcut editor. Nothing while all is well.
+/// Test: physical, the checks page.
+struct SessionNotes: View {
+    let app: DictationController
+    let openSettings: @MainActor (SystemPermissions.Page) -> Void
+
+    var body: some View {
+        content
+        if app.draft != nil { ShortcutEditor(app: app) } else { notes }
+    }
+
+    @ViewBuilder private var content: some View {
+        switch app.phase {
+        case .idle, .starting, .recording, .transcribing, .inserting: EmptyView()
+        case .preparing:
+            HStack {
+                ProgressView().controlSize(.small)
+                line("Wait, do not speak yet. The microphone is off.")
+                Spacer()
+                Button("Cancel") { app.cancel() }
+            }
+        case .notice(let notice):
+            line(notice.line(shortcut: app.shortcut.spoken))
+            HStack {
+                if notice == .microphoneMissing {
+                    Button("Open Microphone Settings") { openSettings(.microphone) }
+                }
+                Spacer()
+                Button("Close") { app.dismiss() }
+            }
+        case .held(let text, let reason):
+            line(reason.line)
+            if reason == .noField, let missing = app.missingField { line(missing.line).foregroundStyle(.secondary) }
+            ScrollView { Text(text).textSelection(.disabled).frame(maxWidth: .infinity, alignment: .leading) }
+                .frame(height: 64)
+            HStack {
+                Button("Copy") { app.copyHeldText() }
+                Button("Discard") { app.dismiss() }
+            }
+            if app.isBlockedByHeldText {
+                line("Copy or discard this text first.").foregroundStyle(.orange)
+            }
+        }
+    }
+
+    @ViewBuilder private var notes: some View {
+        if app.isShortcutRefused {
+            line("macOS refused \(app.shortcut.spoken): another app holds it.").foregroundStyle(.orange)
+            Button("Use \(app.suggestion.spoken)") { app.useSuggestion() }
+        } else if app.showsClashNote {
+            line(app.shortcut.clashNote)
+            HStack {
+                Button("Use \(app.suggestion.spoken)") { app.useSuggestion() }
+                Button("Keep \(app.shortcut.spoken)") { app.keepShortcut() }
+            }
+        }
+        if app.isAccessibilityMissing {
+            line("Accessibility is off, so text cannot be inserted. You can still copy it.").foregroundStyle(.orange)
+            Button("Open Accessibility Settings") { openSettings(.accessibility) }
+        }
+    }
+
+    private func line(_ text: String) -> some View {
+        Text(text).font(.callout).fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// The shortcut itself, as a button that opens the editor.
+struct ShortcutButton: View {
+    let app: DictationController
+
+    var body: some View {
+        Button { app.editShortcut() } label: {
+            Text(app.shortcut.symbols).font(.system(.body, design: .rounded).weight(.semibold))
+        }
+        .disabled(!app.canEditShortcut)
+        .help("Change the shortcut")
+        .accessibilityLabel("Shortcut \(app.shortcut.spoken). Change it.")
+    }
+}
+
+private struct ShortcutEditor: View {
+    let app: DictationController
+
+    var body: some View {
+        if let draft = app.draft {
+            Divider()
+            Text("Choose the modifiers and press a key. Your text field gets nothing now.").font(.callout)
+            HStack(spacing: 6) {
+                ForEach(Shortcut.Modifiers.all, id: \.name) { modifier, symbol, name in
+                    Toggle("\(symbol) \(name)", isOn: Binding(
+                        get: { draft.modifiers.contains(modifier) }, set: { _ in app.toggleDraftModifier(modifier) }))
+                        .toggleStyle(.button)
+                        .controlSize(.small)
+                }
+                Text(draft.keyLabel).font(.body.weight(.semibold)).frame(minWidth: 28)
+                    .padding(.vertical, 2)
+                    .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(.tint))
+                    .accessibilityLabel("Key \(draft.keyLabel)")
+            }
+            if let problem = app.draftProblem {
+                Text(problem).font(.callout).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+            }
+            HStack {
+                Button("Use \(draft.symbols)") { app.saveDraft() }.disabled(draft.problem != nil)
+                Button("Keep \(app.shortcut.symbols)") { app.cancelDraft() }
+            }
+        }
+    }
+}

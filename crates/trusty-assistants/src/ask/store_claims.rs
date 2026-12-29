@@ -342,8 +342,17 @@ pub(super) fn sentences(text: &str) -> impl Iterator<Item = Range<usize>> + '_ {
 const SAVE_TOOLS: &[&str] = &[SAVE_MARKDOWN_TOOL_NAME, MEMORY_REMEMBER_TOOL_NAME];
 
 /// Successful proposal creation is not execution of the requested change.
+///
+/// What: a held memory save (#13600) has the same status but is no proposal:
+/// its retry may have stored it, or no yes may be possible. The turn's end
+/// ([`super::memory_forget::settle`]) says what became of it, and it backs no
+/// save claim ([`stored`]).
+/// Test: `super::tests::store_claims_tests::pending_write_is_not_a_completed_action`,
+/// `super::tests::memory_source_tests::done_after_a_stored_retry_stands_alone`,
+/// `super::tests::memory_source_tests::done_after_a_held_save_is_corrected_and_awaits_nothing`.
 fn pending_write(call: &ToolCallRecord) -> bool {
     call.ok
+        && call.name != MEMORY_REMEMBER_TOOL_NAME
         && is_write_class(&call.name)
         && call.text.contains("pending_approval")
         && serde_json::from_str::<serde_json::Value>(&call.text)
@@ -360,7 +369,7 @@ fn pending_write(call: &ToolCallRecord) -> bool {
 /// `execute_in_palace` returns; an error, an empty or unparseable text, or
 /// any other status is no save. Pending proposals never count as writes.
 /// Test: `super::tests::store_claims_tests::an_error_or_unreadable_memory_write_result_is_not_a_save`.
-fn stored(call: &ToolCallRecord) -> bool {
+pub(super) fn stored(call: &ToolCallRecord) -> bool {
     if call.name != MEMORY_REMEMBER_TOOL_NAME {
         return call.ok && !pending_write(call);
     }

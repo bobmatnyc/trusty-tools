@@ -21,6 +21,12 @@ use std::sync::Mutex;
 /// `(palace, drawer id, fact_key, text)` rows of the mock daemon.
 pub(crate) type Drawers = Arc<Mutex<Vec<(String, String, Option<String>, String)>>>;
 
+/// The id the slot mock gives its drawer number `n`: a UUID, as the daemon's
+/// ids are.
+pub(crate) fn mock_id(n: usize) -> String {
+    format!("00000000-0000-4000-8000-{n:012}")
+}
+
 pub(crate) fn policy(assistant: &str) -> MemoryPolicy {
     MemoryPolicy {
         assistant_id: assistant.into(),
@@ -28,6 +34,108 @@ pub(crate) fn policy(assistant: &str) -> MemoryPolicy {
         revision: "r".into(),
         cross_palace_query: false,
         reached: None,
+    }
+}
+
+/// Save, recall, list and forget through the tools bound to `one`, in that
+/// order: whether each failed, and its text. The mock already holds one drawer
+/// of another palace, so the saved one is [`mock_id`] 101.
+async fn bound_calls() -> Vec<(&'static str, bool, String)> {
+    let mut answers = Vec::new();
+    for (name, args) in [
+        ("memory_remember", json!({ "text": "First fact" })),
+        ("memory_recall", json!({ "query": "fact" })),
+        ("memory_list", json!({})),
+        ("memory_forget", json!({ "drawer_id": mock_id(101) })),
+    ] {
+        let tool = BoundMemory {
+            name: name.into(),
+            assistant: "one".into(),
+            original: None,
+        };
+        let answer = tool.execute(args).await;
+        answers.push((name, answer.is_error(), answer.content().to_string()));
+    }
+    answers
+}
+
+/// Why: #14550 — the tools bound to an agent used a palace another home was
+/// bound to when that home has no agent config.
+/// What: the tools find everything by environment variable, so they run in a
+/// child process, against the slot mock of this one. All four work in the own
+/// palace, and beside a fault outside `[memory]`; all four are refused, with
+/// no memory text, once `home-b` claims the palace or its claim is unknown.
+#[tokio::test]
+async fn the_bound_tools_refuse_a_palace_bound_to_another_home() {
+    const CHILD: &str = "TRUSTY_MEMORY_OTHER_HOME_CHILD";
+    let Some(root) = std::env::var_os(CHILD).map(std::path::PathBuf::from) else {
+        let row = ("other".into(), "d1".into(), None, "Other fact".into());
+        let drawers: Drawers = Arc::new(Mutex::new(vec![row]));
+        let daemon = slot_daemon(Arc::clone(&drawers)).await;
+        let tmp = tempfile::tempdir().expect("tempdir");
+        // The policy store refuses a symlinked path, such as macOS `/var`.
+        let root = tmp.path().canonicalize().expect("canonical");
+        let output = tokio::process::Command::new(std::env::current_exe().expect("test binary"))
+            .args([
+                "--exact",
+                "tools::assistant_memory::m47_tests::the_bound_tools_refuse_a_palace_bound_to_another_home",
+            ])
+            .env(CHILD, &root)
+            .env("HOME", &root)
+            .env("TAGENT_CONFIG_DIR", root.join("config"))
+            .env("TAGENT_PROJECT_DIR", &root)
+            .env("TA_ASSISTANTS_DIR", root.join("assistants"))
+            .env("TRUSTY_DATA_DIR_OVERRIDE", root.join("data"))
+            .env("TRUSTY_MEMORY_SOCKET", daemon.socket())
+            .env_remove("OPEN_MPM_CONFIG_DIR")
+            .env_remove("OPEN_MPM_PROJECT_DIR")
+            .output()
+            .await
+            .expect("run the child test");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let ran = output.status.success() && stdout.contains("1 passed");
+        assert!(ran, "{stdout}\n{}", String::from_utf8_lossy(&output.stderr));
+        assert_eq!(drawers.lock().expect("lock").len(), 1, "only the other row");
+        return;
+    };
+    let agents = root.join("config");
+    std::fs::create_dir_all(&agents).expect("mkdir agents");
+    let base = "[agent]\nname='assistant'\nrole='assistant'\nmodel='fixture'\ndescription='fixture'\n[llm]\nmax_tokens=128\ntemperature=0.0\n[system_prompt]\ncontent='fixture'\n[tools]\nallow=['memory_*']\nscopes=['memory.*']\n";
+    std::fs::write(agents.join("assistant.toml"), base).expect("write base");
+    let one = base.replace("name='assistant'", "name='one'\nextends='assistant'");
+    std::fs::write(agents.join("one.toml"), one).expect("write one");
+    let home = |id: &str| {
+        let id = crate::assistants::AssistantInstanceId::new(id).expect("id");
+        let home = crate::assistants::AssistantHome::under(root.join("assistants"), id);
+        home.ensure().expect("ensure");
+        home
+    };
+    let shared = "[memory]\npalace = \"shared\"\n";
+    std::fs::write(home("one").config_path(), shared).expect("config one");
+    let other = home("home-b").config_path();
+
+    for config in ["", "[ask]\nmax_turns = \"many\"\n"] {
+        std::fs::write(&other, config).expect("config home-b");
+        let answers = bound_calls().await;
+        for (tool, failed, text) in &answers {
+            assert!(!failed, "{tool}: {text}");
+        }
+        assert!(answers[1].2.contains("First fact"), "{answers:?}");
+        assert!(answers[2].2.contains("First fact"), "{answers:?}");
+    }
+    for (config, reason) in [
+        (shared, "another assistant is bound to it"),
+        (
+            "[memory]\npalace = \"sha",
+            "assistant home-b is not known: its config.toml cannot be parsed",
+        ),
+    ] {
+        std::fs::write(&other, config).expect("config home-b");
+        for (tool, failed, text) in bound_calls().await {
+            assert!(failed, "{tool}: {text}");
+            assert!(text.contains(reason), "{tool}: {text}");
+            assert!(!text.contains("First fact"), "{tool}: {text}");
+        }
     }
 }
 
@@ -54,6 +162,9 @@ pub(crate) struct Lists {
     pub(crate) received: Arc<Mutex<Vec<Value>>>,
     /// Answer as a daemon older than `hide_retired`: no echo, ever.
     pub(crate) no_echo: bool,
+    /// The ids of retired drawers: a list with `hide_retired` leaves them out,
+    /// and a read by id shows them unmarked, as the daemon's does (#13600).
+    pub(crate) retired: Arc<Mutex<Vec<String>>>,
 }
 
 impl Lists {
@@ -83,6 +194,12 @@ pub(crate) async fn failing_forget_daemon(drawers: Drawers) -> uds_mock::MockMem
     slot_mock(drawers, Forget::Fails, Lists::default()).await
 }
 
+/// [`slot_daemon`], except that the first real removal leaves no other drawer
+/// of its palace (#13600).
+pub(crate) async fn losing_forget_daemon(drawers: Drawers) -> uds_mock::MockMemoryDaemon {
+    slot_mock(drawers, Forget::LosesTheRest, Lists::default()).await
+}
+
 /// How the slot mock answers a forget.
 #[derive(Clone, Copy, PartialEq)]
 enum Forget {
@@ -92,6 +209,9 @@ enum Forget {
     Unaudited,
     /// Removes nothing and answers an internal error.
     Fails,
+    /// Answers as [`Forget::Audited`], and every other drawer of the palace is
+    /// gone after it, as when another client removed them meanwhile.
+    LosesTheRest,
 }
 
 /// The slot mock; `forget` sets how it answers a forget, `lists` a list.
@@ -116,7 +236,7 @@ async fn slot_mock(drawers: Drawers, forget: Forget, lists: Lists) -> uds_mock::
                     if key.is_some() {
                         rows.retain(|r| !(r.0 == palace && r.2 == key));
                     }
-                    let id = format!("d{}", rows.len() + 100);
+                    let id = mock_id(rows.len() + 100);
                     let text = params["text"].as_str().unwrap_or_default().to_string();
                     rows.push((palace, id.clone(), key.clone(), text));
                     let tier = if key.is_some() { "C" } else { "E" };
@@ -128,9 +248,23 @@ async fn slot_mock(drawers: Drawers, forget: Forget, lists: Lists) -> uds_mock::
                     Ok(json!({ "palace": palace, "drawers": [] }))
                 }
                 "memory_recall" | "memory_list" => {
-                    let hits: Vec<_> = rows
+                    let hide = method == "memory_list" && params["hide_retired"] == json!(true);
+                    let retired = lists
+                        .retired
+                        .lock()
+                        .map_err(|_| RpcError::internal("poisoned"))?
+                        .clone();
+                    let held: Vec<_> = rows
                         .iter()
-                        .filter(|r| r.0 == palace)
+                        .filter(|r| r.0 == palace && !(hide && retired.contains(&r.1)))
+                        .collect();
+                    // #13600: a list shows the newest 50, as the daemon's does.
+                    let older = match method.as_str() {
+                        "memory_list" => held.len().saturating_sub(50),
+                        _ => 0,
+                    };
+                    let hits: Vec<_> = held[older..]
+                        .iter()
                         .map(|r| json!({"palace_id": r.0, "drawer_id": r.1, "content": r.3}))
                         .collect();
                     let mut out = json!({ "results": hits });
@@ -146,6 +280,18 @@ async fn slot_mock(drawers: Drawers, forget: Forget, lists: Lists) -> uds_mock::
                     }
                     Ok(out)
                 }
+                // #13438: one drawer by id, under `palace_id`; a daemon older
+                // than `hide_retired` has no such read either.
+                "memory.drawer_get" if !lists.no_echo => {
+                    let palace = params["palace_id"].as_str().unwrap_or_default();
+                    let id = params["drawer_id"].as_str().unwrap_or_default();
+                    let row = rows.iter().find(|r| r.0 == palace && r.1 == id);
+                    Ok(match row {
+                        Some(r) => json!({ "found": true, "drawer": {
+                            "drawer_id": r.1, "content": r.3, "tags": [], "fact_key": r.2 } }),
+                        None => json!({ "found": false }),
+                    })
+                }
                 "memory_forget" => {
                     let id = params["drawer_id"].as_str().unwrap_or_default();
                     if forget == Forget::Fails {
@@ -154,6 +300,9 @@ async fn slot_mock(drawers: Drawers, forget: Forget, lists: Lists) -> uds_mock::
                     let before = rows.len();
                     rows.retain(|r| !(r.0 == palace && r.1 == id));
                     let status = if rows.len() < before {
+                        if forget == Forget::LosesTheRest {
+                            rows.retain(|r| r.0 != palace);
+                        }
                         "deleted"
                     } else {
                         "not_found"

@@ -9,10 +9,11 @@ final class OKGMac: URLProtocol, @unchecked Sendable {
     struct Request: Sendable { let path: String; let fields: [String: String]; let raw: String; let headers: [String: String]
         var read: String { String(path.split(separator: "/").last ?? "") } }
     typealias Answer = @Sendable (Request) -> (status: Int, body: String)
-    private struct State: Sendable { var requests: [Request] = []; var answer: Answer? }
+    private struct State: Sendable { var requests: [Request] = []; var answer: Answer?; var exact = false }
     private static let state = OSAllocatedUnfairLock(initialState: State())
     static var requests: [Request] { state.withLock { $0.requests } }
-    static func reset(_ answer: Answer? = nil) { state.withLock { $0 = State(answer: answer) } }
+    /// `exact`: also a `show` without an id gets the answer of the test.
+    static func reset(exact: Bool = false, _ answer: Answer? = nil) { state.withLock { $0 = State(answer: answer, exact: exact) } }
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -29,7 +30,9 @@ final class OKGMac: URLProtocol, @unchecked Sendable {
         let fields = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any]
         let seen = Request(path: url.path, fields: fields?.compactMapValues { $0 as? String } ?? [:], raw: String(decoding: body, as: UTF8.self), headers: request.allHTTPHeaderFields ?? [:])
         let answer = Self.state.withLock { $0.requests.append(seen); return $0.answer } ?? Self.garden
-        let (status, text) = answer(seen)
+        var (status, text) = answer(seen)
+        // As the gateway: a `show` without an id is refused when the switch is on.
+        if status == 200, seen.read == "show", seen.raw == "{}", !Self.state.withLock({ $0.exact }) { (status, text) = Self.refusal(400, "invalid_input") }
         guard status > 0, let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil) else {
             client?.urlProtocol(self, didFailWithError: URLError(.cannotConnectToHost))
             return
@@ -477,7 +480,7 @@ private struct ExplorerSessionView<Content: View>: View {
         made.makeKeyAndVisible()
         window = made
         try await wait("the page reads the types") { !browser.types.items.isEmpty }
-        XCTAssertEqual(OKGMac.requests.map(\.path), ["/api/console/assistants/sample/okg/types"])
+        XCTAssertEqual(OKGMac.requests.map(\.path).filter { !$0.hasSuffix("/show") }, ["/api/console/assistants/sample/okg/types"])
         browser.open(try sample("people/river-stone", "River Stone"))
         let state = try entry(browser.steps.last)
         browser.query = "river"

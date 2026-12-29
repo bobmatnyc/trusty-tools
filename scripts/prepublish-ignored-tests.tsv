@@ -339,5 +339,12 @@ trusty-mpm	config_dir_deploy_12048::session_start_refuses_a_malformed_install_to
 # enters the repository, so this job cannot run it. It is a new test; no
 # existing test was newly ignored. 162 + 1 -> 163.
 #
+# PR #14122 adds one: trusty-browser
+# `the_listed_site_gets_the_header_in_a_real_browser`
+# (tests/parity_pages/headers_live.rs), `#[ignore = "needs Chromium, node and
+# the trusty-secrets and trusty-console binaries"]`. It drives a real browser
+# against a sandboxed console and secrets daemon; this job sets up none of
+# them. It is a new test; no existing test was newly ignored. 163 + 1 -> 164.
+#
 # LOWERING THIS NUMBER IS ALWAYS WELCOME. Raising it is a review decision.
-# UNSELECTED-BASELINE: 163
+# UNSELECTED-BASELINE: 164

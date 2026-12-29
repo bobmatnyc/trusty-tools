@@ -1,0 +1,203 @@
+# Trusty Voice for the Mac
+
+Dictation into the active text field with a global shortcut. A menu bar app for macOS 26.
+Speech becomes text on the Mac, with Apple's `SpeechTranscriber` or, if chosen, with Parakeet through the
+package FluidAudio. No server; dictation writes no sound file. The app also opens an existing recording and shows its text with
+speaker labels, which are an estimate.
+
+```bash
+../TrustyVoice/scripts/speaker_models.sh fetch   # once: 21.6 MB, checked; the build does not download them
+scripts/build.sh test    # builds dist/test/Trusty Voice.app; opens and installs nothing
+open "dist/test/Trusty Voice.app"   # starts it; quit an older copy first
+swift test -j 2                     # rules only, with fakes; no microphone, no key press
+scripts/remote-program.sh <tar> <sha256> <folder>   # only the program, on another Mac; it prints the build.sh line for here
+scripts/remote-test.sh <tar> <sha256>   # the same tests on another Mac
+scripts/remote-model-test.sh <tar> <sha256>   # there too, optional: Parakeet with its real model, 464 MB
+scripts/remote-speaker-test.sh <tar> <sha256>   # there too, optional: speaker labels against known turns, 78 MB
+```
+
+| Part | Contents |
+| --- | --- |
+| `Sources/VoiceMacCore` | All rules, behind protocols (`Ports.swift`) |
+| `Sources/SpeechEngines` | Parakeet through FluidAudio, and the download |
+| `Sources/EngineCheck` | A command line check of the real model; not in the app |
+| `Sources/FileTranscript` | Text and estimated speaker labels of a sound file: rules, engines behind protocols, and the view |
+| `Sources/SpeakerScore`, `Sources/SpeakerCheck` | Compares speaker labels with known turns; not in the app |
+| `Resources` | The icon and the menu mark, made by `scripts/make-icon.sh` |
+| `Sources/SoundScope`, `Sources/ScopePreview` | The round and the wide picture of the sound; a tool that draws them into files, not in the app |
+| `Sources/TrustyVoiceMac` | The real shortcut, focus, clipboard, microphone, transcriber and pane |
+
+`SpeechResampler.swift` and `TailDrain.swift` are links to `TrustyVoiceKit`. The rest of that package
+needs the iOS audio session, so it is not used here.
+
+## Mini and Full
+
+Two views of one `DictationController`, never both at once; `DictationController+Views.swift` says which one is on the
+screen, and a change touches nothing else. Mini is a round panel that is never the key window; what a circle cannot say is
+in the pane beside it. Full is an ordinary window with a toolbar. A dictation, a kept text and a message are always seen:
+
+- Full is open: it stays until the user closes it, puts it into the Dock or changes to Mini. No dictation and no other app in front
+  changes that or its place among the windows. It can be covered, so the robot in the menu bar gets a red point while it
+  records and an orange one for kept text or a message; the menu then has a line that brings Full to the front.
+- Full is in the Dock, hidden or on another Space: Mini stands in for it while something happens. The user's choice stays Full.
+- The user opens Full in a dictation: it comes without the keyboard. A click on the Dock icon always brings Full back.
+
+When Full is the active window at the stop, the target field is not, so the text is kept and not inserted. Leaving Full
+hides this app, which gives the keyboard back to the app before. `Trace.swift` is the one place that chooses the drawing of
+the sound.
+
+While nothing happens, Mini is the lower half of its circle. Its window is only that half too, so clicks above it go to the
+app behind. With the press of the shortcut the recording starts, and the face opens because of it; nothing waits for the
+window. The panels for engine, shortcut and past
+texts slide out at their own button, above the folded face or below the open one, and never cover the wave. With Reduce Motion
+all of this happens at once. The open face is moved onto the screen when its place is too near an edge.
+
+With Full the app is an ordinary one: the name menu, File with Quit, a Dock icon and a place in the app switcher. With Mini
+it is an accessory without them. `isOrdinaryApp` decides, and `Presence` tells macOS. The change can move the keyboard, so it
+waits until a dictation has ended: Full opened meanwhile gets its menu bar after the insertion, and after a
+change to Mini the Dock icon goes away then. With Full open all the time nothing changes in a dictation. An open file panel counts as Full. Command-W, X, C, V and A are hidden items in File
+(`MainMenu`); without them these keys, also the Command-V of dictation, do nothing in the text fields of this app.
+
+The whole face of Mini is one piece of Liquid Glass. `FaceGlass.clearness` is the one number for how much of the desktop
+comes through its film, 80 %. Words, symbols and the wave have a soft shadow of their own instead of a dark plate;
+`FaceGlassTests` says when that gets too weak on white. The wave runs from edge to edge, cut by the circle. In Full it lies on
+the window itself, without a ground or an edge, in darker colours in light mode. Buttons on the face are light discs, because glass on glass is
+hard to read; in Full they are glass. `FaceLayout` has the places: words and wave in the upper half, controls in the lower.
+Texts and lists have a plain ground.
+Not in this app: a conversation with the assistant, and the recording of a meeting.
+
+## Icon
+
+The drawing is `../Artwork/trusty-voice.svg`, the one of the iPhone app. After a change run `scripts/make-icon.sh`
+(needs `rsvg-convert`) and commit `Resources`; the build only copies the files, before it signs. `scripts/check-icon.sh`
+then checks the finished app, and `scripts/test-check-icon.sh` tests that check. The icon has no 1x pictures for 16 and 32
+points: with them macOS 26 draws a grey plate around it at these sizes. A Finder icon on the bundle breaks the signature.
+
+## Open a recording
+
+"Open a recording…" opens a sound file and records nothing. The turns, their numbers, the word times and the
+speaker step are the code of the iPhone app: seven files in `Sources/FileTranscript` are links to `TrustyVoice/Sources`,
+and `SpeechResampler.swift` is one to `TrustyVoiceKit`. A change there changes both apps. For the Mac, only two
+places differ: where the bundle keeps the models, and that macOS has no protection classes.
+
+- The app reads the original only. A copy, 16 kHz mono, is in the temporary folder `io.trusty.voice.mac.recordings`
+  until the run ends or is cancelled; the next start deletes what a crash left. The limit is 3 hours, about 345 MB.
+- A file that ends more than a second before its stated length keeps its text, with a line that says so.
+- The transcript is in memory until the window closes. Core ML keeps its prepared models in its cache, without sound.
+- A turn is marked "overlap" when segments of two voices intersect in it. Overlap that the model misses stays
+  unmarked. The score of the model is not shown.
+- A dictation with Apple's engine goes first: the text step of the file stops and starts again from the beginning.
+- A click on a label opens a field for a name. A name is a label by the user: it is part of the transcript in memory,
+  ends with it, and never goes over to another run. The app recognizes nobody and keeps nothing about a voice.
+- After twelve speakers the colours repeat; the labels do not.
+
+The labels are a help, not a record of who said what. Measured on an Apple M5 Pro with 10 minutes of a meeting of four
+people in one room, with the words of the reference:
+
+| Measure | Result |
+| --- | --- |
+| Words under the right speaker | 1391 of 1701, 81.8 % |
+| Real changes of speaker not shown within 1 s | 133 of 153 |
+| Shown changes without a real one within 1 s | 14 of 34 |
+| Three generated voices, 42.5 s | 2 speakers found, 67.1 % of the words right |
+| Speaker step for 3 hours of sound | 51 s, 807 MB at the peak |
+
+With the words of Apple's or Parakeet's recognition it is not measured. A name goes to all turns of a label, wrong ones too.
+
+`speaker-check` prints numbers and sets no limit. Its public sample is a part of the meeting ES2004a of the AMI
+Meeting Corpus, CC BY 4.0, https://groups.inf.ed.ac.uk/ami/corpus/. It is never in the repository or the app.
+
+## Speech engines
+
+The pane chooses between Apple, the default, and Parakeet. The app never changes the engine by itself.
+Selecting, starting and dictating download nothing; a button with the size does, for Apple's model too.
+Apple does not tell the size of its model.
+
+Parakeet is NVIDIA's TDT 0.6B v2, English only, 464 MB. `ParakeetModel.current` is the one line that
+changes it to v3 with 25 languages, 483 MB; change `Licenses/Parakeet-CREDITS.txt` and
+`THIRD_PARTY_NOTICES.md` with it. The app checks the SHA-256 of all files after the download and before
+each load. They are in `~/Library/Application Support/io.trusty.voice.mac/Models`, outside the backup.
+Parakeet keeps its sound in memory and recognizes it after Stop. A recording ends by itself after 60 minutes,
+which are 230 MB, and its text waits in the pane.
+
+For another engine, add a case to `EngineID` and to `Engines`, and a `Recognizer` with a `ModelManifest`.
+
+## Own words
+
+`Vocabulary` puts the user's spelling in place of the spoken forms that they entered, for both engines, before the insertion. The
+field, the kept text and the past texts get the same text. Nothing is guessed, and the word boosting of FluidAudio is not
+used, because it can replace words that nobody entered.
+
+- Only whole words, in any case, in one pass, the longest form first. A hyphen, an apostrophe or a dot inside a word belongs
+  to it: "cat" leaves "cat-like" and "cat.com" alone. "cat's" counts as "cat". A phrase also matches over a line break.
+- A form that has another meaning, such as "cloud" for "Claude", is replaced everywhere. The app cannot tell the two apart.
+- The list is `~/Library/Application Support/io.trusty.voice.mac/Words.json`. When it cannot be read, dictation goes on
+  without it and the file stays; "Start a New List" gives it another name and deletes nothing.
+- Texts of opened sound files are not changed.
+
+## Two apps with the same shortcut
+
+Measured on macOS 26.6 with `RegisterEventHotKey` in two processes:
+
+| First app | Second app | Answer to the second app |
+| --- | --- | --- |
+| ordinary | ordinary | accepted |
+| ordinary | exclusive | accepted |
+| exclusive | ordinary | accepted |
+| exclusive | exclusive | refused, -9878 |
+
+So an app cannot see most clashes. Trusty Voice registers exclusively. Apple's header says that only
+the exclusive owner then gets the key; an app that watches the keyboard another way still reacts.
+
+## Insertion
+
+One Command-V, never a second try. The text goes only into the field that had the focus at the start.
+The old clipboard comes back once the field changed, or after five seconds.
+It stays on this Mac then, so Universal Clipboard no longer offers it to other devices.
+
+Sleep, a dark or locked screen or another user ends the recording. The text waits in the pane.
+
+## The wave
+
+`ScopeTrace` is the picture of the sound for the upper half of Mini; `ScopeWave` is the wide one. Both read `DictationController.scope`.
+
+- The tap copies each buffer once. The recognition gets every copy. The picture has its own task and keeps two waiting
+  buffers at most, so it can miss sound but never delay it. It is not part of the recognition.
+- `SoundAnalyzer` measures 1024 samples after each 512: loudness and the shares below 500 Hz, up to 2.5 kHz and up to 8 kHz.
+- `StandingWave` makes the shape. Louder is larger, on a fixed scale up to a soft limit inside
+  the frame: speech at -42 dB fills 31 % of the height, at -34 dB 77 %, at -18 dB 94 %. Low sound is violet with few
+  wide arcs, middle sound cyan with more, high sound pink to gold with fine ripples. Room noise is a flat line.
+- It draws at most 30 times a second, and not at all in a hidden window or about 0.6 s after the last sound arrived.
+- With Reduce Motion it draws once per buffer, without swing or glow. A broken line means that nothing is recorded.
+
+`scripts/remote-scope-preview.sh <tar> <sha256> <new folder>` draws silence, room noise,
+quiet, normal and loud speech, a hum and an "s" into two PNG files.
+
+## Past transcriptions
+
+The pane lists finished dictations, also those that were not inserted. They are in memory only: at most
+50 texts and 100,000 characters. A cancelled dictation is not listed, nor one where a password field had the focus, or
+an app protected the keyboard, at the start, the stop or the insertion. Each entry shows its engine and the time from Stop to the text. "Copy Last Text" copies the newest entry.
+
+## Apps with web content
+
+They show their fields to other programs only when asked. The app's class in its Info.plist
+(`NSPrincipalClass`) decides how, so apps built like Chrome, such as Codex, need no entry in a list:
+
+| App class | How it is asked | Longest search |
+| --- | --- | --- |
+| Chrome's (`BrowserCrApplication`) | its role is read; after 0.6 s without a field `AXEnhancedUserInterface` | 4 s |
+| Electron's | `AXManualAccessibility` | 4 s |
+| this app | not at all; it reads its own window directly | 1 s |
+| any other | as Electron | 1 s |
+
+Chromium waits two seconds after `AXEnhancedUserInterface`. That switch can disturb window managers, so
+it comes second. A field that shows after the first second counts only when nobody clicked or typed since
+the start. In a window of this app that holds from the first moment, because a click there can open a name
+field. When no field is found, the pane names the case without any text of the app.
+
+## Permissions
+
+The microphone, asked at the first recording. Accessibility, which the user switches on in System Settings.
+The ad hoc signature changes with each build, so both must be allowed again after a rebuild.
+`TRUSTY_VOICE_SIGN=developer scripts/build.sh <stage>` keeps them; macOS may ask once for the key.

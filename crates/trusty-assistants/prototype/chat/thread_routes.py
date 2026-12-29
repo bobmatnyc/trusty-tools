@@ -115,7 +115,7 @@ def root_name(server: Any, root_id: Optional[str]) -> Optional[str]:
 
 
 def start_turn(server: Any, assistant: Any, body: dict[str, Any], text: str, atts: list[dict[str, Any]],
-               answers: Optional[tuple[str, str, dict[str, Any]]] = None) -> dict[str, Any]:
+               answers: Optional[tuple] = None) -> dict[str, Any]:
     """Bind a new turn to its thread, making the thread when the page names none.
 
     Why: every turn lands in one persisted thread (#12617).
@@ -185,7 +185,9 @@ def serve_get(handler: Any, assistant: Any, path: str) -> bool:
         handler._json(e.status, {"error": str(e)})
         return True
     # See #13112: the scheduled runs of the plans this thread's card made; shown, never stored.
-    scheduled = drawer_routes.scheduled_turns(handler.server.backend, assistant.id, item["id"])
+    # #14492: and the Architect's answers to a message this thread sent.
+    asked = drawer_routes.asked_architect(item["turns"])
+    scheduled = drawer_routes.scheduled_turns(handler.server.backend, assistant.id, item["id"], asked)
     handler._json(HTTPStatus.OK, {**item, "scheduled": scheduled})
     return True
 

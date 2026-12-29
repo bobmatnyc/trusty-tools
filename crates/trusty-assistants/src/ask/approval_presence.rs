@@ -12,7 +12,8 @@
 //! store lock again: `proof::verify` must pass against the stored proposal
 //! at the clock now (120 s lifetime), the proof must name this id and
 //! instance, and the turn must still run. Every failure is
-//! [`Refused::Presence`] and consumes nothing.
+//! [`Refused::Presence`] and consumes nothing. #13600: [`needed`] names the
+//! one kind a typed yes grants without this step, a memory change.
 //! Production uses `LivePresence`: the LocalAuthentication prompt, the
 //! process's account, the Keychain key read without a dialog, urandom
 //! nonces and the system clock. Tests install a fake per instance home
@@ -26,6 +27,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use super::{ApprovalCtx, Entry, Refused};
+use crate::ask::memory_change::CHANGE_KIND;
 use crate::ask::tools::approved_write::ACTION_AUDIENCE;
 use crate::assistants::AssistantInstanceId;
 use crate::handoff::approval_gate::GateError;
@@ -131,6 +133,14 @@ pub(crate) fn binding<'a>(sender: &'a str, kind: &'a str, text: &'a str) -> Bind
     }
 }
 
+/// Whether an owner chat grant of an action of `kind`, the kind of the stored
+/// proposal, needs presence: every kind but [`CHANGE_KIND`] (#13600), so a
+/// new kind needs it.
+/// Test: `crate::ask::tests::chat_owner_presence_tests::every_kind_but_a_memory_change_needs_presence`.
+pub(super) fn needed(kind: &str) -> bool {
+    kind != CHANGE_KIND
+}
+
 /// The proof sender of `ctx`'s instance, as `ta approve` names it.
 fn sender(ctx: &ApprovalCtx) -> Result<String, String> {
     match AssistantInstanceId::new(&ctx.instance) {
@@ -141,7 +151,8 @@ fn sender(ctx: &ApprovalCtx) -> Result<String, String> {
 
 /// Ask for presence at this Mac for proposal `id`, then seal its proof.
 ///
-/// Why: #12975 — an owner chat yes grants only with the owner at the Mac.
+/// Why: #12975 — an owner chat yes to a kind that is [`needed`] grants only
+/// with the owner at the Mac.
 /// What: runs without the store lock. Shows the stored display as the
 /// prompt and seals the binding of `entry`'s [`ActionFacts::text`]. Every
 /// gate failure (SSH, no account, declined or timed out, unavailable, a

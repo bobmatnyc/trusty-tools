@@ -115,6 +115,11 @@ impl Sandbox {
         self.root.join("servers.toml")
     }
 
+    /// Where the resolved MCP server list stands while it is read (#14169).
+    pub(super) fn resolved_toml(&self) -> PathBuf {
+        self.root.join("resolved-servers.toml")
+    }
+
     /// Delete the whole sandbox.
     pub(super) fn remove(mut self) -> Result<(), ReplayError> {
         fs::remove_dir_all(&self.root).map_err(failed(&self.root))?;

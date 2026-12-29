@@ -21,7 +21,7 @@ and the literal dummy keys `tc-dummy`; the signer outside the container signs.
 #14140: the coding container and the sidecar run under a hard limit set here
 (`TC_DEADLINE_S`, `timeout -k`), so they end and `--rm` removes them with no
 Studio action when the Studio loses the node; the driver's own stop comes
-`driver_lead_s` earlier so the patch is saved first. `--model fake-upstream`
+`driver_lead_s` earlier so the patch is saved first; `recovery` has the script that reads it. `--model fake-upstream`
 opens the same link as `live` (the signer forwards to a loopback fake).
 Live on the remote node (#14140) `EvoNode` also owns the signer link: a per-run directory
 `$HOME/tc-runs/<run-id>/` on the node, the Studio-side `ssh -N -R` tunnel to its
@@ -46,13 +46,14 @@ from pathlib import Path
 from typing import Any
 
 from . import gate
-from .guard import NO_CREDENTIAL_ENV
+from .guard import NO_CREDENTIAL_ENV, PM_HISTORY_ENV
 from .rundir import RunDir, remaining_s
 
 RUN_LABEL = "trusty-cloud.run"
 LINK_MODELS = ("live", "fake-upstream")   # #14140: both open the tunnel and the forwarder sidecar
 NODE_CMD_TIMEOUT_S = 60.0                 # one short node command (rm, ls, patch) over ssh
 KILL_GRACE_S = 10                         # `timeout -k`: SIGKILL this long after the SIGTERM at the deadline
+LIMIT_EXIT = 124                          # the test container's exit code when its own limit ended the test
 DRIVER_LEAD_S = 60                        # the driver stops this long before the container's own limit
 DEADLINE_ENV, GRACE_ENV = "TC_DEADLINE_S", "TC_KILL_GRACE_S"
 DUMMY_KEY = "tc-dummy"
@@ -83,10 +84,6 @@ CHECKOUT_SCRIPT = (
     "git -c user.name=tc-run -c user.email=tc-run@invalid -c commit.gpgsign=false "
     "commit -q --no-verify -m 'tc-run base'; git write-tree"
 )
-# The coder's change, untracked files included, against the base commit.
-PATCH_SCRIPT = "set -e; cd {w}; git add -A; git diff --cached --binary HEAD"
-# The tree id of base plus that change.
-TREE_SCRIPT = "set -e; cd {w}; git add -A; git write-tree"
 # The separate test step: stdin is a tar of `src/` (the pinned SHA) and
 # `patch.diff`. It rebuilds the tree, prints both tree ids, runs $TC_TEST.
 # #14139: `-f`, since a tracked file that matches .gitignore is in the pinned tree.
@@ -100,10 +97,21 @@ TEST_SCRIPT = (
     'set +e; sh -c "$TC_TEST" 2>&1; rc=$?; echo "TC_TEST_EXIT=$rc"; '
     'cd /; rm -rf "$d"; exit 0'
 )
+# #14479: the test container's own limit, around the script: `$1` s of grace after `$2` s. The outer `sh` is the container's
+# first process, so its end ends every process in there; `timeout` is not the first, as one without GNU's extra process
+# could then not kill it. The script itself always ends with 0 once the test has ended.
+TEST_LIMIT = (
+    'b=$(date +%s); timeout -k "$1" "$2" sh -c "$0"; r=$?; '
+    f'[ $r = 0 ] || [ $(($(date +%s) - b)) -lt "$2" ] || r={LIMIT_EXIT}; exit $r'
+)
 
 
 class NodeError(Exception):
     """A node command that failed."""
+
+
+class TooLate(NodeError):
+    """#14479: the test was not started, as the run's deadline has passed."""
 
 
 def node_host() -> str:
@@ -241,18 +249,19 @@ class Node:
                           env=self.serve_env(), cwd=self.serve_cwd())
 
     def run(self, argv: list[str], stdin: bytes | None = None, timeout: float = 600,
-            env: dict[str, str] | None = None, check: bool = True) -> subprocess.CompletedProcess[bytes]:
+            env: dict[str, str] | None = None, check: bool = True,
+            limit: int | None = None) -> subprocess.CompletedProcess[bytes]:
         """Run one node command to completion."""
         full_env = None if env is None else {**os.environ, **env}
-        proc = self.gate.run(argv, stdin, timeout, full_env)
+        proc = self.gate.run(argv, stdin, timeout, full_env, limit)
         if check and proc.returncode != 0:
             tail = proc.stderr.decode(errors="replace")[-400:].strip()
             raise NodeError(f"{argv[0]} exited {proc.returncode}: {tail}")
         return proc
 
-    def shell(self, script: str, stdin: bytes | None = None, timeout: float = 600) -> bytes:
+    def shell(self, script: str, stdin: bytes | None = None, timeout: float = 600, limit: int | None = None) -> bytes:
         """Run `script` in the coding container's work directory; return stdout."""
-        return self.run(self.exec_argv(script.format(w=shlex.quote(self.workdir))), stdin, timeout).stdout
+        return self.run(self.exec_argv(script.format(w=shlex.quote(self.workdir))), stdin, timeout, limit=limit).stdout
 
     def run_test(self, test_input: bytes, command: str, timeout: float) -> subprocess.CompletedProcess[bytes]:
         """Run the separate test step; its stdout is the test log."""
@@ -441,7 +450,7 @@ class EvoNode(Node):
     def serve_argv(self) -> list[str]:
         return self._ssh(self._docker(
             "run", "-i", "--rm", "--name", self.container, "--label", f"{RUN_LABEL}={self.run_id}",
-            *self._limits(), *self.model_env(),
+            *self._limits(), *self.model_env(), *(w for k, v in PM_HISTORY_ENV.items() for w in ("-e", f"{k}={v}")),
             "-e", f"{DEADLINE_ENV}={container_deadline_s(self.state)}", "-e", f"{GRACE_ENV}={KILL_GRACE_S}",
             self.state["image"]))
 
@@ -457,7 +466,14 @@ class EvoNode(Node):
                             "the test runs only in a --test-image container; start a new run with --test-image")
 
     def test_argv(self) -> tuple[list[str], dict[str, str]]:
+        """#14479: the container ends by itself at the run's deadline; `TooLate` when less than 2 s are left before it.
+        Test: `tests.test_test_limit.TestLimitTest`.
+        """
         self.check_test()
+        left = container_deadline_s(self.state)
+        if left <= 1:                           # also any time after it
+            raise TooLate("the test was not started: the run's deadline has passed; test patch.diff by hand, "
+                          "see README.md, 'Test a saved patch by hand'")
         # The command reaches the remote side as an env assignment; ssh does
         # not forward local env, so it is part of the quoted remote string.
         cmd = shlex.quote(self.state["test"])
@@ -465,7 +481,7 @@ class EvoNode(Node):
             "run", "-i", "--rm", "--name", f"{self.container}-test",
             "--label", f"{RUN_LABEL}={self.run_id}",
             *self._limits(),  # #14140: the test container ran unlimited without them
-            "-e", "TC_TEST", self.state["test_image"], "sh", "-c", TEST_SCRIPT))
+            "-e", "TC_TEST", self.state["test_image"], "sh", "-c", TEST_LIMIT, TEST_SCRIPT, str(KILL_GRACE_S), str(left)))
         return self._ssh(f"TC_TEST={cmd} {remote}"), {}
 
     def sample(self) -> dict[str, Any] | None:
@@ -481,9 +497,13 @@ class EvoNode(Node):
         return parse_sample(proc.stdout.decode(errors="replace"))
 
     def remove(self) -> None:
-        """Remove the three containers by name. A TimeoutExpired propagates: the caller marks cleanup unproven."""
-        for name in (self.container, f"{self.container}-fwd", f"{self.container}-test"):
-            self.run(self._ssh(self._docker("rm", "-f", name)), timeout=NODE_CMD_TIMEOUT_S, check=False)
+        """Remove the three containers by name. A TimeoutExpired propagates: the caller marks cleanup unproven.
+
+        #14479: one command, as each costs a connection and the time before the deadline is short; docker goes on after
+        a name that it does not find.
+        """
+        names = (self.container, f"{self.container}-fwd", f"{self.container}-test")
+        self.run(self._ssh(self._docker("rm", "-f", *names)), timeout=NODE_CMD_TIMEOUT_S, check=False)
 
     def leftovers(self) -> list[str]:
         return self.labelled(self.run_id)

@@ -19,7 +19,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from .guard import local_mock_env
+from .guard import PM_HISTORY_ENV, local_mock_env
 from .nodes import TEST_SCRIPT, Node, NodeError
 from .rundir import pid_alive
 
@@ -50,9 +50,9 @@ class LocalNode(Node):
             home = self.state["local_home"] = tempfile.mkdtemp(prefix="tc-mock-home-", dir="/tmp")
         return home
 
-    def serve_env(self) -> dict[str, str] | None:
+    def serve_env(self) -> dict[str, str]:
         if self.state.get("model") != "mock":
-            return None
+            return {**os.environ, **PM_HISTORY_ENV}
         return local_mock_env(os.environ, self.mock_home(), self.state["mock_mode"], self.mock_record_path)
 
     def serve_cwd(self) -> str | None:

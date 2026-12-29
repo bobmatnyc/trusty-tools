@@ -3,12 +3,31 @@ import SwiftUI
 /// Unsent text and files, by thread.
 ///
 /// Why: the phone and the Mac drop their `ChatStore` when they lock; unsent words must outlive that.
-/// What: one in-memory box that a new store can take over. Nothing here is written to disk.
+/// What: one in-memory box that a new store can take over. Nothing here is written to disk;
+/// only `ShortcutRunner` leaves a sealed copy of one text while a shortcut runs (#14459).
 /// Files still being prepared finish here too, in their own thread (#14350).
 /// Test: `testDraftsOutliveTheirStore`, `testLockKeepsUnsentWordsAndFilesForTheSameEnrollmentOnly`.
 @MainActor @Observable
 final class DraftBox {
-    var drafts: [ThreadKey: String] = [:]
+    var drafts: [ThreadKey: String] = [:] {
+        didSet { if let kept, drafts[kept.key] != kept.text { dropKept(kept.key) } }
+    }
+    /// The text of which a sealed copy is on the device, and what deletes that copy (#14459).
+    @ObservationIgnored var kept: (key: ThreadKey, text: String, drop: @MainActor () -> Void)?
+    /// The text on its way to the Mac. It is still in `drafts` until the receipt, and must not be kept.
+    @ObservationIgnored var sending: [ThreadKey: String] = [:]
+    func sends(_ text: String, of key: ThreadKey) {
+        sending[key] = text
+        dropKept(key)
+    }
+    /// The text is sent or no longer the same: an old copy must not bring it back.
+    private func dropKept(_ key: ThreadKey) {
+        guard let kept, kept.key == key else { return }
+        self.kept = nil
+        kept.drop()
+    }
+    /// Turns that the Mac stored and never started. Here, so that a lock does not turn them into waiting ones (#13125).
+    @ObservationIgnored var unopened: [ThreadKey: Set<String>] = [:]
     var attachments: [ThreadKey: [DraftAttachment]] = [:]
     /// The caret or selection to restore when a thread's box is built again.
     @ObservationIgnored var selections: [ThreadKey: NSRange] = [:]
@@ -44,11 +63,29 @@ final class DraftBox {
         queues.removeValue(forKey: key)?.cancelAll()
         drafts[key] = nil
         attachments[key] = nil
+        unopened[key] = nil
     }
 
     /// Adds spoken words after any text already in the thread's box.
     func append(_ words: String, to key: ThreadKey) {
         drafts[key] = VoiceDelivery.appending(words, to: drafts[key, default: ""])
+    }
+}
+
+/// The store's view of its box.
+extension ChatStore {
+    var drafts: [ThreadKey: String] {
+        get { draftBox.drafts }
+        set { draftBox.drafts = newValue }
+    }
+    var attachments: [ThreadKey: [DraftAttachment]] {
+        get { draftBox.attachments }
+        set { draftBox.attachments = newValue }
+    }
+
+    func addAttachments(_ files: [DraftAttachment], to key: ThreadKey) {
+        guard !files.isEmpty else { return }
+        errors[key] = draftBox.add(files, to: key)
     }
 }
 

@@ -14,6 +14,8 @@ struct OKGExplorer: View {
     let close: () -> Void
     @State private var browser: OKGBrowser
     @State private var inactive = false
+    @State private var allowed = OKGAllowed()
+    @State private var checks = 0
     @Environment(\.dynamicTypeSize) private var textSize
 
     init(assistants: [String], browser: OKGBrowser, back: @escaping () -> Void, close: @escaping () -> Void) {
@@ -27,7 +29,7 @@ struct OKGExplorer: View {
         ZStack {
             Foundry.canvas.ignoresSafeArea()
             // Taken away, not popped: a page that slides out would still show its title.
-            if !browser.ended { columns.opacity(inactive ? 0 : 1).accessibilityHidden(inactive) }
+            if !browser.ended { columns.task(id: checks) { await allowed.check(browser.api, assistants) }.opacity(inactive ? 0 : 1).accessibilityHidden(inactive) }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in inactive = true }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in inactive = false }
@@ -52,7 +54,7 @@ struct OKGExplorer: View {
     }
 
     private func home(done: (() -> Void)?) -> some View {
-        OKGHome(browser: browser, assistants: assistants.filter(ChatAPI.offersOKG), choose: choose)
+        OKGHome(browser: browser, assistants: allowed.names, notice: allowed.notice(browser.assistant, of: assistants), choose: choose) { checks += 1 }
             .modifier(OKGSurface(title: "OKG Explorer", done: done))
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Settings", action: back) } }
             .navigationDestination(for: OKGStep.self) { page($0, done: done) }
@@ -73,8 +75,8 @@ struct OKGExplorer: View {
 
     @ViewBuilder private func page(_ step: OKGStep, done: (() -> Void)?) -> some View {
         switch step {
-        case .type(let state): OKGTypePage(browser: browser, state: state).modifier(OKGSurface(title: OKGTypePage.title(state.type), done: done))
-        case .entry(let state): OKGEntryPage(browser: browser, state: state).modifier(OKGSurface(title: state.title, done: done))
+        case .type(let state): OKGTypePage(browser: browser, state: state).modifier(OKGSurface(title: browser.refusal.problem == nil ? OKGTypePage.title(state.type) : "Entries", done: done))
+        case .entry(let state): OKGEntryPage(browser: browser, state: state).modifier(OKGSurface(title: OKGEntryPage.title(browser, state), done: done))
         }
     }
 
@@ -97,8 +99,11 @@ private struct OKGSurface: ViewModifier {
 /// The search field over the types, the entries that fit while typing, or the results.
 private struct OKGHome: View {
     @Bindable var browser: OKGBrowser
+    /// Only those the Mac allows.
     let assistants: [String]
+    let notice: OKGAllowed.Notice?
     let choose: (String) -> Void
+    let check: () -> Void
     @FocusState private var typing: Bool
 
     var body: some View {
@@ -106,28 +111,43 @@ private struct OKGHome: View {
             if ChatAPI.offersOKG(browser.assistant) { field }
             List {
                 if !ChatAPI.offersOKG(browser.assistant) {
-                    Section { OKGNotice(title: "Not available for \(browser.assistant)", detail: "Choose another assistant.") }
+                    said
                     picker
                 } else if browser.results.asked {
-                    Section("Results") {
-                        OKGRows(list: browser.results, waiting: "Searching…", empty: "Nothing was found. Try other words.") { hit in
-                            OKGEntryRow(browser: browser, entry: hit.entry, passage: hit.passage)
+                    OKGUnlessRefused(browser: browser, list: browser.results) {
+                        Section("Results") {
+                            OKGRows(list: browser.results, waiting: "Searching…", empty: "Nothing was found. Try other words.") { hit in
+                                OKGEntryRow(browser: browser, entry: hit.entry, passage: hit.passage)
+                            }
                         }
                     }
                 } else if browser.suggestions.asked {
                     Section {
                         Button("Search everything for “\(browser.words ?? "")”", systemImage: "text.magnifyingglass", action: search)
                     }
-                    Section("Titles") {
-                        OKGRows(list: browser.suggestions, waiting: "Looking for titles…", empty: "No title starts like this.") { entry in
-                            OKGEntryRow(browser: browser, entry: entry)
+                    OKGUnlessRefused(browser: browser, list: browser.suggestions) {
+                        Section("Titles") {
+                            OKGRows(list: browser.suggestions, waiting: "Looking for titles…", empty: "No title starts like this.") { entry in
+                                OKGEntryRow(browser: browser, entry: entry)
+                            }
                         }
                     }
                 } else {
+                    // The types say the same with their own "Try again".
+                    if browser.types.problem == nil, browser.refusal.problem == nil { said }
                     picker
-                    types
+                    OKGUnlessRefused(browser: browser, list: browser.types, asked: check) { types }
                 }
             }.scrollDismissesKeyboard(.immediately)
+        }
+    }
+
+    @ViewBuilder private var said: some View {
+        switch notice {
+        case .checking: ProgressView("Asking your Mac…")
+        case .chooseAnother: Section { OKGNotice(title: "Not available for \(browser.assistant)", detail: "Choose another assistant.") }
+        case .problem(let problem): Section { OKGNotice(problem: problem, again: check) }
+        case nil: EmptyView()
         }
     }
 
@@ -178,7 +198,7 @@ private struct OKGHome: View {
                     typeRow("All entries", symbol: "list.bullet", count: found.reduce(0) { $0 + $1.count }, type: nil)
                 }
             }
-            OKGListEnd(list: list, waiting: "Loading types…", empty: "\(browser.assistant) has no knowledge yet.")
+            OKGListEnd(list: list, asked: check, waiting: "Loading types…", empty: "\(browser.assistant) has no knowledge yet.")
         } header: { Text("Browse") } footer: {
             if list.skipped > 0 { Text(list.skipped == 1 ? "1 file can’t be shown." : "\(list.skipped) files can’t be shown.") }
         }
@@ -207,11 +227,29 @@ private struct OKGTypePage: View {
 
     var body: some View {
         List {
-            Section {
-                OKGRows(list: state.list, waiting: "Loading entries…", empty: "There are no entries here.") { entry in
-                    OKGEntryRow(browser: browser, entry: entry)
+            OKGUnlessRefused(browser: browser, list: state.list) {
+                Section {
+                    OKGRows(list: state.list, waiting: "Loading entries…", empty: "There are no entries here.") { entry in
+                        OKGEntryRow(browser: browser, entry: entry)
+                    }
                 }
             }
+        }
+    }
+}
+
+/// #14439: the rows of a list, or only the refusal; see `OKGBrowser.instead`.
+private struct OKGUnlessRefused<Item: Decodable & Sendable, Rows: View>: View {
+    let browser: OKGBrowser
+    let list: OKGList<Item>
+    var asked: () -> Void = {}
+    @ViewBuilder let rows: () -> Rows
+
+    var body: some View {
+        switch browser.instead(of: list) {
+        case nil: rows()
+        case .loading: ProgressView("Asking your Mac…")
+        case .refused(let problem): OKGNotice(problem: problem) { list.again(); asked() }
         }
     }
 }
@@ -243,12 +281,13 @@ private struct OKGRows<Item: Decodable & Sendable, Row: View>: View {
 /// The state of a list in words: loading, a problem, empty, or that there is more.
 struct OKGListEnd<Item: Decodable & Sendable>: View {
     let list: OKGList<Item>
+    var asked: () -> Void = {}
     let waiting: String
     let empty: String
 
     var body: some View {
         switch list.state {
-        case .problem(let problem): OKGNotice(problem: problem) { list.again() }
+        case .problem(let problem): OKGNotice(problem: problem) { list.again(); asked() }
         case .loading: ProgressView(list.items.isEmpty ? waiting : "Loading…")
         case .empty: Text(empty).foregroundStyle(Foundry.secondary)
         case .waiting, .complete: EmptyView()
