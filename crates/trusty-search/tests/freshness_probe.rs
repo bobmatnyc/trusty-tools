@@ -24,7 +24,7 @@
 //! `TRUSTY_SEARCH_BENCH_ENVELOPE` is set: dimension `indexing`, unit `ms`.
 //! Run with:
 //! ```bash
-//! TRUSTY_SEARCH_BENCH_SOCKET=<sandbox dir>/data/trusty-search.sock \
+//! TRUSTY_SEARCH_BENCH_SOCKET=<sandbox dir>/data/trusty-search/trusty-search.sock \
 //! TRUSTY_SEARCH_BENCH_INDEX=<index id> \
 //! TRUSTY_SEARCH_TEST_CORPUS_ROOT=<marked corpus copy, not under /tmp> \
 //! TRUSTY_SEARCH_BENCH_ENVELOPE=<absolute path> \

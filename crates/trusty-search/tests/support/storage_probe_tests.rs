@@ -174,7 +174,7 @@ fn sandbox_pid_requires_the_pidfile_and_a_matching_argv() {
     let pidfile = sandbox.path().join(SANDBOX_PID_FILE);
 
     let error = sandbox_pid(&sandbox.path().join("trusty-search.sock"))
-        .expect_err("a socket outside <sandbox>/data is refused");
+        .expect_err("a socket outside <sandbox>/data/trusty-search is refused");
     assert!(error.contains("not in a sandbox"), "{error}");
     let error = sandbox_pid(&socket).expect_err("no pid file");
     assert!(error.contains("no sandbox pid file"), "{error}");
