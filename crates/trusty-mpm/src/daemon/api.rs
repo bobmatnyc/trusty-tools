@@ -754,12 +754,11 @@ pub async fn get_session(
 /// then ends what belongs to that entry (#14627). A live entry's tmux session
 /// is killed and its managed record on the same server decommissioned. A
 /// stopped entry ends only a leftover pane that is provably its own; a tmux
-/// session left running is named in `runtime_left_running`. Both teardown
-/// steps are best-effort:
-/// the session may already be gone, so a kill/decommission failure is logged
-/// (to stderr via `tracing` — never stdout, which carries MCP framing) and does
-/// NOT fail the HTTP response. The registry removal having succeeded is the
-/// contract the caller relies on.
+/// session left running is named in `runtime_left_running`.
+/// A live entry whose session may still run after the kill is kept, and the
+/// answer is a 500 that says why. A session that is already gone is a success.
+/// A decommission failure is logged (to stderr via `tracing` — never stdout,
+/// which carries MCP framing) and does NOT fail the HTTP response.
 /// Test: `remove_session_by_name_removes_legacy_registry_record`,
 /// `remove_session_unknown_name_is_404` — `full_user_cycle` asserts the tmux
 /// session is gone after DELETE when tmux is available.
@@ -771,6 +770,7 @@ pub async fn get_session(
     responses(
         (status = 200, description = "Session removed; `runtime_left_running` names a tmux session of its name that was not ended"),
         (status = 404, description = "No session with that id or name"),
+        (status = 500, description = "The session may still run and the row is kept; the error says why"),
     )
 )]
 pub async fn remove_session(

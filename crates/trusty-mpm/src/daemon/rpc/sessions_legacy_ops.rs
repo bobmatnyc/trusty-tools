@@ -25,7 +25,7 @@
 //! ## Best-effort steps are best-effort on BOTH transports
 //!
 //! Three routes here do work that is deliberately allowed to fail without
-//! failing the call: the tmux kill and managed-store reconcile behind
+//! failing the call: the managed-store reconcile behind
 //! [`remove_session`], the pause-file write behind [`pause_session`], and the
 //! tmux `send-keys` behind [`send_command`] (which reports a failed send as
 //! `sent: false`, #10101). Each is handled exactly where it always was —
@@ -280,13 +280,12 @@ pub fn get_session(state: &Arc<DaemonState>, id: &str) -> Result<Session, Daemon
 /// `mpm.sessions.delete`).
 ///
 /// What: removes the row, then `rpc::session_delete` ends what belongs to
-/// it. A tmux session of the name that was not ended is named in
-/// `runtime_left_running` (#14627).
+/// it. Another session of the name, or a leftover pane that was not proven the
+/// row's, is named in `runtime_left_running` (#14627).
 ///
-/// Why the teardown is best-effort: the registry removal having succeeded is the
-/// contract the caller relies on, and the tmux host may already be gone. The
-/// kill and the managed-store reconcile are logged and swallowed — on BOTH
-/// transports, because they are swallowed here rather than in either handler.
+/// Why the managed-store reconcile is best-effort: the row's removal is the
+/// contract the caller relies on. A failure is logged and swallowed on BOTH
+/// transports, because it is swallowed here rather than in either handler.
 ///
 /// Why `key` rather than a UUID: `stop` accepts the friendly `tm-<adj>-<noun>`
 /// name the daemon prints on start, exactly as pause / resume / command /
@@ -296,7 +295,9 @@ pub fn get_session(state: &Arc<DaemonState>, id: &str) -> Result<Session, Daemon
 ///
 /// [`DaemonError::SessionNotFound`] when neither the UUID nor the friendly name
 /// resolves; [`DaemonError::Unprocessable`] when several live sessions share the
-/// name, before anything is removed or decommissioned (#14104).
+/// name, before anything is removed or decommissioned (#14104);
+/// [`DaemonError::TmuxUnavailable`] when a live row's session may still run after
+/// the kill: the row is kept, because it leads to that session (#14627).
 ///
 /// Test: `remove_session_by_name_removes_legacy_registry_record`,
 /// `remove_session_by_id_still_removes_legacy_registry_record`,
@@ -310,14 +311,8 @@ pub async fn remove_session(
     // used to fail `parse_id` here and surface as a 400 while `session info`
     // resolved the same name.
     let target = SessionService::new(state).resolve(key)?;
-    let removed = state
-        .remove_session(target.id)
-        .ok_or_else(|| DaemonError::SessionNotFound {
-            id: key.to_string(),
-        })?;
-
     // #14627: only what belongs to this row, never a session of the same name.
-    let runtime_left_running = super::session_delete::end_runtime(state, &removed).await;
+    let runtime_left_running = super::session_delete::delete_row(state, &target).await?;
 
     Ok(RemoveSessionResponse {
         removed: key.to_string(),

@@ -23,8 +23,8 @@
 //!
 //! # The #1454 phantom, and why this path does not reconcile
 //!
-//! `rpc::sessions_legacy_ops::remove_session` decommissions any managed record
-//! sharing the deleted entry's tmux name, because that path KILLS the tmux host
+//! `rpc::sessions_legacy_ops::remove_session` decommissions the live managed
+//! twin of a live entry it deletes (#14627), because that path KILLS the tmux host
 //! and so creates the dead-host condition a managed record would be left
 //! pointing at. This path never kills a host and refuses a live one, so it only
 //! ever deletes a record whose host was already gone — the phantom is

@@ -568,8 +568,8 @@ async fn stop_refuses_a_live_project_session_on_another_or_unknown_server_14104(
     }
 }
 
-/// A project delete decommissions every managed record of the name that is not
-/// stored as stopped, so the project id is advised only when all are.
+/// A project delete may decommission a managed record of the name that is not
+/// stored as stopped (#14627), so the project id is advised only when all are.
 #[tokio::test]
 async fn stop_advises_an_id_only_when_no_record_can_be_lost_14104() {
     let row = |id, state| managed_on(id, state, "/tmp/tmux-1/tm-ws-a".into());

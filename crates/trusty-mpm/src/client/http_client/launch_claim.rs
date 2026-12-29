@@ -192,7 +192,7 @@ fn same_dir(a: &str, b: &Path) -> bool {
 
 /// Whether a holder's tmux session runs, as far as a probe can tell.
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Liveness {
+pub(crate) enum Liveness {
     /// `has-session` succeeded.
     Running,
     /// tmux reported no such session or no server.
@@ -207,9 +207,10 @@ enum Liveness {
 /// 1 with tmux's no-session or no-server wording is [`Liveness::Gone`]. A
 /// socket that names no server here, a spawn failure or any other answer is
 /// [`Liveness::Unknown`], so no caller adopts or offers `--force` on a guess.
+/// #14627: also the daemon's probe after a failed kill of a project session.
 /// Test: `a_live_or_unknown_legacy_holder_is_warned_before_force_12210`,
 /// `launch_refusal_delete_hint_runs_verbatim_12210`.
-fn liveness(socket: Option<&Path>, name: &str) -> Liveness {
+pub(crate) fn liveness(socket: Option<&Path>, name: &str) -> Liveness {
     let dir = crate::core::tmux_server::ambient_socket_dir();
     let server = match crate::core::tmux_server::server_of_socket(socket, &dir) {
         Ok(server) => server,

@@ -228,30 +228,38 @@ impl TmuxService {
     /// default server is never torn down in its place.
     /// Test: `a_kill_for_an_unreachable_socket_touches_no_server_10101`.
     pub fn kill_best_effort_on(tmux_name: &str, socket: Option<&Path>) {
-        let dir = crate::core::tmux_server::ambient_socket_dir();
-        let server = match crate::core::tmux_server::server_of_socket(socket, &dir) {
-            Ok(server) => server,
-            Err(e) => {
-                tracing::warn!("#10101: kill for {tmux_name} skipped — {e}");
-                return;
-            }
-        };
-        match TmuxDriver::discover() {
-            Ok(driver) => {
-                let driver = match server.as_deref() {
-                    Some(server) => driver.on_server(server),
-                    None => driver,
-                };
-                if let Err(e) = driver.kill_session(tmux_name) {
-                    tracing::warn!(
-                        "tmux kill_session failed for {tmux_name} (may already be gone): {e}"
-                    );
-                }
-            }
-            Err(_) => {
-                tracing::info!("tmux unavailable; kill for {tmux_name} skipped");
-            }
+        if let Err(e) = Self::kill_on(tmux_name, socket) {
+            tracing::warn!("tmux kill for {tmux_name} failed (may already be gone): {e}");
         }
+    }
+
+    /// Kill session `tmux_name` on the server listening on `socket`, or say why
+    /// it was not killed (#14627).
+    ///
+    /// What: `Ok` also when this daemon has no tmux at all (no binary, or
+    /// access refused, #5784): it then reaches no session it could have
+    /// registered.
+    ///
+    /// # Errors
+    ///
+    /// The reason, when the socket names no server in this process's socket
+    /// directory, the Architect floor refuses the name, or tmux fails. The
+    /// session may be gone or still run.
+    ///
+    /// Test: `delete_of_a_live_row_whose_kill_fails_is_no_success_14627`,
+    /// `a_delete_the_host_floor_refuses_is_no_success_14627`.
+    pub(crate) fn kill_on(tmux_name: &str, socket: Option<&Path>) -> Result<(), String> {
+        let dir = crate::core::tmux_server::ambient_socket_dir();
+        let server = crate::core::tmux_server::server_of_socket(socket, &dir)?;
+        let Ok(driver) = TmuxDriver::discover() else {
+            tracing::info!("tmux unavailable; kill for {tmux_name} skipped");
+            return Ok(());
+        };
+        let driver = match server.as_deref() {
+            Some(server) => driver.on_server(server),
+            None => driver,
+        };
+        driver.kill_session(tmux_name).map_err(|e| e.to_string())
     }
 
     /// List every tmux session on the host, origin-tagged.
