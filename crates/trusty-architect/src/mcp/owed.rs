@@ -10,9 +10,11 @@
 //! ignores it. [`linked`] says whether two messages share a thread and a task.
 //! [`owed_lines`] is the hook's block: for each thread, the `reply` command that
 //! the newest marked PM report on its task still asks for.
-//! The mark is `Task: <id> | done`, `| failed` or `| blocked`, with nothing after
-//! it in the line but a full stop or the next `Task:`. Any other text, such as a
-//! progress line or `Task: <id> | standing | done`, is no mark.
+//! The mark is `Task: <id> | done`, `| failed` or `| blocked`. After the state
+//! word stands the line end, a full stop that ends the line, a colon and any
+//! text, or the next `Task:`. Any other text is no mark, such as `| done so far`
+//! or `| standing | done`. A progress line with a `| pct:` under 100 is none
+//! either: its `done:` names the part that is done.
 //! A record that cannot be read is reported in the block, never read as empty.
 //! Test: `tests/codex_owed.rs`, `tests/codex_wake.rs`.
 
@@ -185,7 +187,16 @@ fn task_parts(text: &str) -> impl Iterator<Item = &str> {
 fn mark(part: &str) -> Option<(&str, &'static str)> {
     let (task, state) = part.split_once('|')?;
     let state = state.trim();
-    let state = state.strip_suffix('.').unwrap_or(state);
+    let (state, said) = state
+        .split_once(':')
+        .unwrap_or((state.strip_suffix('.').unwrap_or(state), ""));
+    // #14516: `done: … | est: … | remaining: … | pct: 50` reports progress.
+    let mut pct = said
+        .split('|')
+        .filter_map(|f| f.trim().strip_prefix("pct:"));
+    if pct.any(|p| p.trim().trim_end_matches('.') != "100") {
+        return None;
+    }
     let state = ["done", "failed", "blocked"]
         .into_iter()
         .find(|s| *s == state)?;

@@ -737,9 +737,11 @@ trusty-architect-mcp ack <id> [<id> ...] --note NOTE
 - Owed replies: the hook block (`trusty-architect-inbox inject`) lists, for each
   thread and task on record, the `reply` command still owed after the newest PM
   report with a mark: `Task: <id> | done`, `| failed` or `| blocked`, the id
-  exactly as recorded, at the end of the line, before a full stop or before the
-  next `Task:`. The message kind does not count. On a standing task a PM writes
-  no mark, or `Task: <id> | standing | done`, which is none. A reply clears a
+  exactly as recorded. After the state word stands the line end, a full stop that
+  ends the line, a colon and any text (`| done: what was done`), or the next
+  `Task:`. Nothing else is a mark: not `| done so far`, not a progress line with
+  a `| pct:` under 100. The message kind does not count. On a standing task a PM
+  writes no mark, or `| standing | done`, which is none. A reply clears a
   message when its time is later than the report's (whole seconds); an ack does
   not. A file or row that cannot be read is a line of its own in the block.
 - The message holds the text in full, every line quoted with `> `, between a

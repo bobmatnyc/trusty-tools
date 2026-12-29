@@ -163,11 +163,16 @@ fn only_an_explicit_mark_is_owed() {
         format!("Task: {TASK} done"),
         format!("Task: {TASK} | done: tests | est: 2h | remaining: 1h | pct: 50"),
         format!("Task: {TASK} | done with part 1"),
+        format!("Task: {TASK} | done so far"),
+        format!("Task: {TASK} | done so far: the tests"),
+        format!("Task: {TASK} | done 3 of 5"),
+        format!("Task: {TASK} | nearly done: the tests"),
         format!("Task: {TASK} | progress"),
         format!("Task: {TASK} | not done"),
         // A standing task.
         format!("Task: {TASK} | standing"),
         format!("Task: {TASK} | standing | done"),
+        format!("Task: {TASK} | standing | done: the daily run"),
         // Ledger ids are reused: another stamp, or none, is another task.
         "Task: zz-T0x@0202 | done".to_owned(),
         "Task: zz-T0x | done".to_owned(),
@@ -194,19 +199,32 @@ fn only_an_explicit_mark_is_owed() {
     assert!(rig.commands().is_empty());
     rig.append(QUEUE, &mcp("tm-example"));
     assert_eq!(rig.commands(), [owed(&rig, "done", MID, TASK)]);
-    // Each state, with a full stop, and two marks in one line; the newest counts.
+    // Each state, with a full stop; the newest counts.
     for state in ["failed", "blocked", "done"] {
         rig.report(6, &format!("Stopped.\nTask: {TASK} | {state}."));
         assert_eq!(rig.commands(), [owed(&rig, state, MID, TASK)]);
     }
-    rig.report(7, &format!("Task: {TASK} | failed. Task: T93 | done"));
-    assert_eq!(
-        rig.commands(),
-        [
-            owed(&rig, "failed", MID, TASK),
-            owed(&rig, "done", MID2, "T93")
-        ]
+    // The same with what was done, which may hold colons, bars and full stops.
+    for state in ["failed", "blocked", "done"] {
+        rig.report(6, &format!("Task: {TASK} | {state}: 3 of 5. See: a | b"));
+        assert_eq!(rig.commands(), [owed(&rig, state, MID, TASK)]);
+    }
+    rig.report(
+        6,
+        &format!("Task: {TASK} | done: all | est: 2h | remaining: 0h | pct: 100"),
     );
+    assert_eq!(rig.commands(), [owed(&rig, "done", MID, TASK)]);
+    // Two marks in one line count each on its own, bare or with text.
+    for (first, second) in [("failed.", "done"), ("failed: no disk.", "done: merged")] {
+        rig.report(7, &format!("Task: {TASK} | {first} Task: T93 | {second}"));
+        assert_eq!(
+            rig.commands(),
+            [
+                owed(&rig, "failed", MID, TASK),
+                owed(&rig, "done", MID2, "T93")
+            ]
+        );
+    }
 }
 
 #[test]
