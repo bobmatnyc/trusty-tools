@@ -86,7 +86,7 @@ pub fn classify_screen(capture: &str) -> Option<ScreenVerdict> {
 
 /// The state of a Claude Code screen whose input box is open.
 fn claude_state(frame: &Frame<'_>) -> ActivityState {
-    if is_working(frame) || has_running_agent(frame.below) {
+    if is_working(frame) || has_running_agent(frame.below) || has_background_count(frame) {
         ActivityState::Working
     } else if let Some(notice) = last_notice(frame.above) {
         // A notice with an unknown text may report an error or not.
@@ -97,7 +97,7 @@ fn claude_state(frame: &Frame<'_>) -> ActivityState {
         }
     } else if ends_in_error(frame.above) {
         ActivityState::Errored
-    } else if ends_in_reply(frame.above) {
+    } else if has_ended_turn(frame.above) {
         ActivityState::Done
     } else {
         // An open box and no reply on the screen: nothing was asked yet.
@@ -114,12 +114,21 @@ fn status_text(row: &str) -> Option<&str> {
         .strip_prefix(' ')
 }
 
-/// The status row of the last turn: the lowest one, with no later block.
-fn last_status(above: &[String]) -> Option<&str> {
-    filled(above)
-        .rev()
-        .take_while(|r| !opens_block(r))
-        .find_map(status_text)
+/// The status row of the last turn: the lowest one, with no later block. A row
+/// that wraps goes on until a blank row or a `⎿` row.
+fn last_status(above: &[String]) -> Option<String> {
+    let at = above
+        .iter()
+        .rposition(|r| opens_block(r) || status_text(r).is_some())?;
+    let mut text = status_text(&above[at])?.to_owned();
+    for row in above[at + 1..].iter().map(|r| r.trim()) {
+        if row.is_empty() || row.starts_with('⎿') {
+            break;
+        }
+        text.push(' ');
+        text.push_str(row);
+    }
+    Some(text)
 }
 
 /// Whether a status row reports a finished turn: `Cooked for 41s · done …`.
@@ -136,15 +145,45 @@ fn is_finished(status: &str) -> bool {
 /// A turn is running.
 ///
 /// Screen element: `esc to interrupt` in the footer under the box; or the
-/// status row above it with its `…` (`Deliberating… (11s · …)`), or
+/// status row above it with its `…` (`Deliberating… (11s · …)`), with the next
+/// try of a failed request (`… · retrying in 2s · attempt 4/10`), or with
 /// `Waiting for 2 background agents to finish`.
 fn is_working(frame: &Frame<'_>) -> bool {
     filled(frame.below).any(|r| r.contains("esc to interrupt"))
         || last_status(frame.above).is_some_and(|s| {
-            !is_finished(s)
+            !is_finished(&s)
                 && (s.contains('…')
+                    || s.contains(" · retrying")
+                    || s.contains(" · will retry in ")
                     || (s.starts_with("Waiting for ") && s.contains(" background agent")))
         })
+}
+
+/// A shell or a monitor of the session still runs after the turn (#14600).
+///
+/// Screen element: the end of the finished status row (`Cooked for 1s · done
+/// 10:24 PM · 1 shell still running`), or a count of its own in Claude Code's
+/// footer row, which starts with the mode (`⏸ manual mode on · 1 shell · …`).
+/// Both are gone when the last one has ended.
+/// Test: `a_running_shell_or_monitor_is_working_after_a_finished_turn`.
+fn has_background_count(frame: &Frame<'_>) -> bool {
+    let counts = |part: &str| part.starts_with(|c: char| c.is_ascii_digit());
+    let is_count = |part: &str| {
+        part.split(", ").all(|one| {
+            one.split_once(' ').is_some_and(|(n, kind)| {
+                n.parse::<usize>().is_ok()
+                    && matches!(kind, "shell" | "shells" | "monitor" | "monitors")
+            })
+        })
+    };
+    last_status(frame.above).is_some_and(|s| {
+        is_finished(&s)
+            && s.rsplit(" · ")
+                .next()
+                .is_some_and(|end| counts(end) && end.ends_with(" still running"))
+    }) || filled(frame.below).any(|r| {
+        r.trim_start().starts_with(['⏸', '⏵']) && r.split(" · ").any(|p| is_count(p.trim()))
+    })
 }
 
 /// A background agent is running.
@@ -244,15 +283,22 @@ fn is_command(head: &str) -> bool {
 
 // ── Done ─────────────────────────────────────────────────────────────────────
 
-/// The last turn ended with a reply.
+/// The last turn has ended.
 ///
-/// Screen element: the finished status row (`✻ Cooked for 41s · done …`), or a
-/// `⏺` block that is the last one on the screen.
-fn ends_in_reply(above: &[String]) -> bool {
-    last_status(above).is_some_and(is_finished)
-        || filled(above)
-            .rfind(|r| opens_block(r))
-            .is_some_and(|r| r.starts_with(['⏺', '●']))
+/// Screen element: the finished status row (`✻ Cooked for 41s · done …`), a
+/// `⏺` block that is the last one on the screen, or the row of a turn that the
+/// person cancelled under the last prompt (`⎿  Interrupted · What should …`).
+fn has_ended_turn(above: &[String]) -> bool {
+    let rows: Vec<&str> = filled(above).collect();
+    last_status(above).is_some_and(|s| is_finished(&s))
+        || rows.iter().rposition(|r| opens_block(r)).is_some_and(|at| {
+            rows[at].starts_with(['⏺', '●'])
+                || rows[at..].iter().any(|r| {
+                    r.trim_start()
+                        .strip_prefix('⎿')
+                        .is_some_and(|t| t.trim_start().starts_with("Interrupted"))
+                })
+        })
 }
 
 // ── tcode ────────────────────────────────────────────────────────────────────
@@ -307,7 +353,10 @@ fn tcode_at_rest(above: &[String]) -> ActivityState {
         if let Some(notice) = row.strip_prefix("[tcode] ") {
             let connected = notice.starts_with("connected to ");
             complete |= connected;
-            unknown |= !(connected || notice.starts_with("permission: ") || notice == "cancelled");
+            // A cancelled turn has ended.
+            let cancelled = notice == "cancelled";
+            done |= cancelled;
+            unknown |= !(connected || cancelled || notice.starts_with("permission: "));
         } else if is_tool_group(row) {
             done = true;
         } else if row.starts_with('⏺') {
