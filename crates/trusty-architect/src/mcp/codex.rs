@@ -1,13 +1,15 @@
 //! The two Codex records of the message server (#14516).
 //!
-//! Why: `reply --done` wakes the Codex thread that asked ([`super::wake`]), so
-//! it needs to know which thread that was; only this server sees it, and only
+//! Why: `reply` sends its text to the Codex thread that asked ([`super::wake`]),
+//! so it needs to know which thread that was; only this server sees it, and only
 //! it sees that a reply was read. The server itself never queues anything
 //! into a thread, and no wake depends on a read reply.
 //! What: [`record_thread`] appends `{id, thread}` to `codex-threads.jsonl`;
 //! [`record_ack`] appends `{id, replies}` to `codex-acks.jsonl`. Neither
 //! returns an error, so neither can refuse a message or lose a reply: a
 //! record that was due and not written is one line on the server's stderr.
+//! [`record_event_ack`] appends `{id, event}` there for a thread that already
+//! has the text; that call has nothing else to deliver, so it does fail.
 //! Test: `mcp/codex_tests.rs`.
 
 use std::io::Write;
@@ -111,4 +113,13 @@ pub fn record_ack(inbox: &Inbox, ack: &Ack, err: &mut dyn Write) {
             ack.id
         );
     }
+}
+
+/// Why: a thread that got a reply in full can confirm it without fetching it again.
+/// What: appends `{id, event}` to `codex-acks.jsonl`; `Err` is the `OSError` text.
+/// Test: `an_ack_is_recorded_and_answered_without_the_body`,
+/// `an_ack_that_cannot_be_written_is_reported`.
+pub fn record_event_ack(inbox: &Inbox, id: &str, event: &str) -> Result<(), String> {
+    let row = dict(vec![("id", text(id)), ("event", text(event))]);
+    append(&inbox.path("codex-acks.jsonl"), &row).map(drop)
 }

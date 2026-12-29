@@ -1,0 +1,121 @@
+name: TrustyVoice
+options:
+  deploymentTarget:
+    iOS: "18.0"
+packages:
+  TrustyVoiceKit:
+    path: ../TrustyVoiceKit
+  FluidAudio:
+    url: https://github.com/FluidInference/FluidAudio
+    exactVersion: 0.18.8
+    # Without the default traits, which add text-to-speech and a prebuilt binary.
+    traits: [Diarizer]
+targets:
+  TrustyVoice:
+    type: application
+    platform: iOS
+    sources:
+      - Sources
+      # Pairing, request signing and sign-in window of Trusty Assistants, unchanged. NativeSession.swift says what they need.
+      - ../iPhone/Views/MobilePairing.swift
+      - ../Sources/TrustyDesktop/RequestSigning.swift
+      - ../Sources/TrustyDesktop/SignInWindow.swift
+      - ../Sources/TrustyDesktop/LocalIdentifiers.swift
+      - Assets.xcassets
+      - path: PrivacyInfo.xcprivacy
+        buildPhase: resources
+      # Shown on the licenses screen.
+      - path: ../TrustyVoiceKit/LICENSE
+        buildPhase: resources
+      - path: ../TrustyVoiceKit/LICENSE-muesli-ios
+        buildPhase: resources
+      - path: Licenses
+        buildPhase: resources
+      # Not in git: scripts/speaker_models.sh fetch. Copied as it is; optional only for xcodegen, not for the build.
+      - path: SpeakerModels
+        type: folder
+        buildPhase: resources
+        optional: true
+      - path: SpeakerModels.sha256
+        buildPhase: resources
+    preBuildScripts:
+      - name: Check the speaker models
+        script: '"${SRCROOT}/scripts/speaker_models.sh" check'
+        basedOnDependencyAnalysis: false
+    dependencies:
+      - package: TrustyVoiceKit
+      - package: FluidAudio
+    configFiles:
+      Debug: Config/Shared.xcconfig
+      Release: Config/Shared.xcconfig
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(TV_BUNDLE_ID)
+        PRODUCT_NAME: TrustyVoice
+        CODE_SIGN_STYLE: Automatic
+        MARKETING_VERSION: "0.1"
+        CURRENT_PROJECT_VERSION: 4
+        SWIFT_VERSION: "6.0"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        # The background mode for a meeting recording and the name of the Keychain item.
+        INFOPLIST_FILE: Config/Info.plist
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_CFBundleDisplayName: Trusty Voice
+        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.productivity
+        # Only HTTPS and signatures of the system.
+        INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
+        INFOPLIST_KEY_NSMicrophoneUsageDescription: Trusty Voice listens only after you start it. Dictation and conversation sound is not saved. Meeting recordings stay on this device until you delete them.
+        INFOPLIST_KEY_NSSpeechRecognitionUsageDescription: Trusty Voice turns your speech into text on this device. It does not send the sound to a server.
+        INFOPLIST_KEY_NSCameraUsageDescription: Trusty Voice uses the camera only to scan the pairing code of your Mac. It saves no picture.
+        INFOPLIST_KEY_NSFaceIDUsageDescription: Trusty Voice asks for Face ID before it connects to your paired Mac.
+  TrustyVoiceTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - Tests
+    dependencies:
+      - target: TrustyVoice
+    configFiles:
+      Debug: Config/Shared.xcconfig
+      Release: Config/Shared.xcconfig
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(TV_BUNDLE_ID).tests
+        SWIFT_VERSION: "6.0"
+        GENERATE_INFOPLIST_FILE: YES
+  TrustyVoiceUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - UITests
+    dependencies:
+      - target: TrustyVoice
+    configFiles:
+      Debug: Config/Shared.xcconfig
+      Release: Config/Shared.xcconfig
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(TV_BUNDLE_ID).uitests
+        SWIFT_VERSION: "6.0"
+        GENERATE_INFOPLIST_FILE: YES
+schemes:
+  TrustyVoice:
+    build:
+      targets:
+        TrustyVoice: all
+    test:
+      targets:
+        - TrustyVoiceTests
+  # Apart from the other tests: it needs a fresh install and a microphone.
+  TrustyVoiceUI:
+    build:
+      targets:
+        TrustyVoice: [test]
+        TrustyVoiceUITests: [test]
+    test:
+      targets:
+        - TrustyVoiceUITests

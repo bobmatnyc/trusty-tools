@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Xcode merges this into the Info.plist that it generates from project.yml. A list has no build setting there. -->
+<plist version="1.0">
+<dict>
+	<!-- Read by LocalIdentifiers.swift, so that the pairing has a Keychain name of this app. -->
+	<key>TAServiceIDPrefix</key>
+	<string>$(TV_BUNDLE_ID)</string>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>audio</string>
+	</array>
+</dict>
+</plist>

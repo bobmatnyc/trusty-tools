@@ -1,0 +1,3 @@
+Security
+
+- An assistant saves at once only what the owner typed in the current message ([#13600](https://github.com/bobmatnyc/trusty-tools/issues/13600)). The text must be an exact part of that message, of two words or more, outside quotes, in one line of at most 400 characters. Any other text, such as text from a mail, a web page, an earlier turn, a paste or the model itself, is shown exactly and saved only after a typed yes, which stores the text that was shown. A save and a forget of one turn are one question, and nothing is forgotten unless every save of it was stored. In a task or thread conversation, where no yes can follow, such text is not saved and the reply points to the chat. Attached files work as before.

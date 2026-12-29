@@ -72,10 +72,17 @@ async fn daemon(kind: Kind, rows: Vec<Row>) -> (MockMemoryDaemon, Rows, Calls) {
     let (rows, calls): (Rows, Calls) = (Arc::new(Mutex::new(rows)), Arc::default());
     let (held, seen) = (Arc::clone(&rows), Arc::clone(&calls));
     let daemon = uds_mock::spawn(move |method: &str, params: Value| {
-        seen.lock()
-            .expect("calls")
-            .push((method.to_string(), params.clone()));
-        let reply = answer(kind, &mut held.lock().expect("rows"), method, &params);
+        // #13892: asked before each call; the counts below are of the calls.
+        let listing = method == "palace_list";
+        if !listing {
+            seen.lock()
+                .expect("calls")
+                .push((method.to_string(), params.clone()));
+        }
+        let reply = match listing {
+            true => Ok(json!({ "palaces": [PALACE] })),
+            false => answer(kind, &mut held.lock().expect("rows"), method, &params),
+        };
         Box::pin(async move { reply })
     })
     .await;

@@ -412,6 +412,65 @@ fn a_lock_not_taken_in_time_queues_nothing_and_keeps_the_reply() {
     );
     assert!(!calls.exists() && !rig.path("codex-outbox.json").exists());
     drop(held);
-    assert!(reply().ends_with("codex wake: queued for zz-T0x@0101\n"));
+    assert!(reply().ends_with(&format!("codex wake: queued {mid}-1 in full\n")));
     assert_eq!(lines(&calls), 1);
+}
+
+fn ack_params(id: &str, ack: &Value) -> Value {
+    json!({"name": "architect_get_reply", "arguments": {"id": id, "ack": ack}})
+}
+
+#[test]
+fn an_ack_is_recorded_and_answered_without_the_body() {
+    let rig = Rig::new(true);
+    rig.add_reply(NO_ID, "first answer");
+    rig.add_reply(NO_ID, "second answer");
+    let event = format!("{NO_ID}-2");
+    assert_eq!(
+        rig.call(&ack_params(NO_ID, &json!(event))),
+        (format!("acknowledged {event}"), false, String::new())
+    );
+    let row = format!("{{\"id\": \"{NO_ID}\", \"event\": \"{event}\"}}\n");
+    assert_eq!(rig.text(ACKS), row);
+    // A null `ack` is the old call, body and old record included.
+    assert_eq!(
+        rig.call(&ack_params(NO_ID, &Value::Null)),
+        rig.call(&get_params(NO_ID))
+    );
+    assert_eq!(rig.text(ACKS), row + &ack_row(NO_ID, 2).repeat(2));
+}
+
+#[test]
+fn an_ack_for_another_message_or_an_unknown_event_is_refused() {
+    let rig = Rig::new(true);
+    rig.add_reply(NO_ID, "first answer");
+    rig.add_reply("ba9876543210", "for someone else");
+    for bad in [
+        json!("ba9876543210-1"),
+        json!(format!("{NO_ID}-0")),
+        json!(format!("{NO_ID}-2")),
+        json!(format!("{NO_ID}-01")),
+        json!(format!("{NO_ID}-1\n")),
+        json!(NO_ID),
+        json!(""),
+        json!(1),
+        json!(true),
+    ] {
+        let (text, is_error, _) = rig.call(&ack_params(NO_ID, &bad));
+        assert!(
+            is_error && text.starts_with("refused: ack must be ") && !text.contains("answer"),
+            "{bad}: {text}"
+        );
+    }
+    assert_eq!(rig.text(ACKS), "");
+    assert!(!rig.call(&ack_params(NO_ID, &json!(format!("{NO_ID}-1")))).1);
+}
+
+#[test]
+fn an_ack_that_cannot_be_written_is_reported() {
+    let rig = Rig::new(true);
+    rig.add_reply(NO_ID, "first answer");
+    std::fs::create_dir(rig.path(ACKS)).unwrap();
+    let (text, is_error, _) = rig.call(&ack_params(NO_ID, &json!(format!("{NO_ID}-1"))));
+    assert!(is_error && text.starts_with("failed: "), "{text}");
 }

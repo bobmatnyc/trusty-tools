@@ -792,6 +792,26 @@ async fn one_approval_checks_presence_exactly_once() {
     assert_eq!(architect.seen().len(), 1);
 }
 
+/// Why: the owner approves a handoff by its target and its task.
+/// What: the prompt of a stored proposal names the target, then the whole
+/// task on one line; the text sent is not changed.
+/// Test: itself.
+#[tokio::test]
+async fn the_handoff_prompt_names_the_target_and_the_task() {
+    let (_root, home) = home();
+    propose(&home, None, Target::Architect, Some("k"), BODY)
+        .await
+        .expect("propose");
+    let (architect, gate) = (FakeArchitect::default(), TestGate::granted());
+    approve_with(&home, &architect, &gate)
+        .await
+        .expect("approve");
+    let task = r#""add a retry to the fetcher\u{a}and log each attempt""#;
+    let want = format!("approve request `k`: Hand off to architect: {task}");
+    assert_eq!(gate.asked(), vec![want]);
+    assert_eq!(architect.seen().len(), 1);
+}
+
 /// Why: owner ruling — a replay of an already-dispatched key and an
 /// already-decided proposal dispatch nothing, so they ask for no presence.
 /// Fails if either early return moves behind the gate.

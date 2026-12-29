@@ -163,12 +163,14 @@ private final class SilentMac: URLProtocol, @unchecked Sendable {
         let key = ThreadKey(assistant: "offline-test", thread: "held")
         await gate.unlock()
         gate.store?.drafts[key] = "Held"
-        gate.deviceLocked() // #13125: a short trip to the background is no lock any more.
+        gate.lock() // #13125: a short trip to the background or a device lock is no lock of the app any more.
+        gate.enteredBackground()
         XCTAssertNil(gate.store, "nothing to show or read while locked")
         XCTAssertNil(gate.localCache)
         await gate.unlock()
         XCTAssertEqual(gate.store?.drafts[key], "Held")
-        gate.deviceLocked()
+        gate.lock()
+        gate.enteredBackground()
         pair = try pairing()
         await gate.unlock()
         XCTAssertNotNil(gate.store)
@@ -210,7 +212,8 @@ private final class SilentMac: URLProtocol, @unchecked Sendable {
         await gate.unlock()
         XCTAssertNotNil(gate.store)
         XCTAssertTrue(FileManager.default.fileExists(atPath: place.path), "the same pairing after a new start")
-        gate.deviceLocked()
+        gate.lock()
+        gate.enteredBackground()
         pair = try pairing()
         await gate.unlock()
         XCTAssertFalse(FileManager.default.fileExists(atPath: place.path), "another pairing")
