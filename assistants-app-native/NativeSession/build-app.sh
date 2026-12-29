@@ -49,6 +49,8 @@ if [ -n "$passkey_domain" ] && [ ! -f "$profile" ]; then
   echo "error: TA_PASSKEY_DOMAIN is set, so TRUSTY_MAC_PROVISIONING_PROFILE must name the app's .provisionprofile." >&2
   exit 1
 fi
+# The Prod host (#14728): Config/Local.xcconfig or TA_PROD_HOST. Empty: the app offers Dev only.
+prod_host=$(/opt/homebrew/bin/python3 -I NativeSession/local_ids.py TA_PROD_HOST)
 # Publish only a complete, verified bundle. Keep staging on the same volume.
 staging=$(mktemp -d "./.trusty-build.XXXXXXXX")
 trap 'rm -rf "$staging"' EXIT
@@ -75,6 +77,9 @@ plutil -insert CFBundleIdentifier -string "$app_ids.nativeprototype" "$contents/
 plutil -insert TAAppIDPrefix -string "$app_ids" "$contents/Info.plist"
 plutil -insert TAServiceIDPrefix -string "$service_ids" "$contents/Info.plist"
 plutil -insert TAPasskeyDomain -string "$passkey_domain" "$contents/Info.plist"
+if [ -n "$prod_host" ]; then
+  plutil -insert TAProdHost -string "$prod_host" "$contents/Info.plist"
+fi
 plutil -insert TrustyBuildID -string "$(uuidgen)" "$contents/Info.plist"
 swift NativeSession/enroll.swift > "$contents/Resources/enrollment.json.next"
 mv "$contents/Resources/enrollment.json.next" "$contents/Resources/enrollment.json"

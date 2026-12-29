@@ -22,3 +22,8 @@ DEVELOPMENT_TEAM = YOUR_TEAM_ID
 // passkeys off. Setting it on the Mac app also needs
 // TRUSTY_MAC_PROVISIONING_PROFILE (see NativeSession/build-app.sh).
 // TA_PASSKEY_DOMAIN = passkeys.example.test
+
+// The Mac app's Prod host name, without https:// (xcconfig reads // as a
+// comment). NativeSession/build-app.sh puts it in the TAProdHost Info.plist
+// key. Unset, or left at this placeholder, the app offers Dev only. #14728
+// TA_PROD_HOST = prod.example.invalid

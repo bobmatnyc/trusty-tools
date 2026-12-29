@@ -63,6 +63,27 @@ NativeSession/build-app.sh --install             # build, then install
 - The chat server, console and gateway are not updated. A newer app can need
   newer ones.
 
+**Dev and Prod** (#14728): the toolbar of the macOS app switches between Dev, the
+local service on this Mac, and Prod, the production host over the private network. The
+window title names the choice, and the choice is kept across restarts. A switch
+locks the session and is refused while a request runs or a draft is unsent.
+
+- The Prod host comes from local config only: set `TA_PROD_HOST` (a host name,
+  no `https://`) in the untracked `Config/Local.xcconfig`, and `build-app.sh`
+  writes it to the `TAProdHost` Info.plist key. Without it, choosing Prod shows
+  that Prod is not configured and the app stays on Dev.
+- Prod uses only that origin (`ServiceTarget.prodOrigin(info:)`). A failure,
+  such as HTTP 502 or a TLS error, is shown and Dev is not tried.
+- To pair, create an invitation on the production host with
+  `mobile_gateway.py invite --origin <the Prod URL>`, paste the `trustypair://`
+  link in the app and unlock. The Mac makes a Secure Enclave key bound to Touch
+  ID, enrolls, and waits until the host approves the device with Touch ID.
+  The protocol is the iPhone's (`PairingWire.swift`).
+- Prod keeps its caches and drafts in `Trusty Prod` folders and its Keychain
+  items under `prod.` service names. Dev keeps the names of earlier builds.
+- Prod does not renew its gateway handle yet: after an hour a request gets a
+  401 and the app locks, so unlock again.
+
 **Sync contacts** in the settings of the macOS app reads one account of Apple
 Contacts: iCloud, or On My Mac without one (`ContactAccount.chosen`). macOS asks
 at the first read and ties the answer to the bundle ID and the signing identity,

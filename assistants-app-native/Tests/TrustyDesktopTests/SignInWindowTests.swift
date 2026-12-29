@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import Security
 import XCTest
 import os
 @testable import TrustyDesktop
@@ -328,9 +329,87 @@ final class SignInRecordTests: XCTestCase {
                              configuration: config, authority: SignInAuthority(clock: time.clock))
     }
 
-    /// A gate that keeps its hands off this Mac's own saved conversations.
+    /// Both services keep their files under `root` and no Prod pairing, so a gate keeps its hands off this Mac's own
+    /// saved conversations.
+    private func rooted(_ root: URL, prodOrigin: URL? = nil) -> ServiceConnect {
+        ServiceConnect(storage: { ServiceStorage($0, caches: root, support: root) }, prodOrigin: prodOrigin,
+                       prod: { storage, origin in ProdSignIn(origin: origin, store: .unavailable, unsentFile: storage.unsentFile) })
+    }
+
     private func macGate(_ time: FakeSignInClock, in root: URL) -> SessionGate {
-        SessionGate(clock: time.clock, record: SignInRecord(clock: time.clock, root: root))
+        SessionGate(clock: time.clock, record: SignInRecord(clock: time.clock, root: root), connect: rooted(root))
+    }
+
+    /// The service not chosen has no session, but its saved conversations and their key still go twelve hours after
+    /// its own sign-in, locked or not; the chosen service keeps a fresh one (#14728). Needs the Keychain (#13218).
+    func testTheCapAlsoDeletesTheOtherServicesConversations() async throws {
+        let time = FakeSignInClock(), root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let suite = "cap-other-service-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let connect = rooted(root, prodOrigin: URL(string: "https://prod.example.invalid"))
+        let account = "cap-" + UUID().uuidString
+        func storage(_ target: ServiceTarget) -> ServiceStorage { connect.storage(target) }
+        func file(_ target: ServiceTarget) -> URL {
+            storage(target).cacheRoot.appending(path: "TrustyConversationCache/v1/\(account)/index")
+        }
+        func key(_ target: ServiceTarget) -> [String: Any] {
+            [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: storage(target).cacheService,
+             kSecAttrAccount as String: account + "/transcripts"]
+        }
+        defer { for target in ServiceTarget.allCases { SecItemDelete(key(target) as CFDictionary) } }
+        func save(_ target: ServiceTarget) throws {
+            try FileManager.default.createDirectory(at: file(target).deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data("Held".utf8).write(to: file(target))
+            SecItemDelete(key(target) as CFDictionary)
+            let added = SecItemAdd(key(target).merging([kSecValueData as String: Data(count: 32)]) { $1 } as CFDictionary, nil)
+            XCTAssertEqual(added, errSecSuccess, "the transcript key of \(target)")
+        }
+        func kept(_ target: ServiceTarget) -> Bool {
+            let hasFile = FileManager.default.fileExists(atPath: file(target).path)
+            let hasKey = SecItemCopyMatching(key(target) as CFDictionary, nil) == errSecSuccess
+            XCTAssertEqual(hasFile, hasKey, "the files and the key of \(target) go together")
+            return hasFile && hasKey
+        }
+        func gate(on target: ServiceTarget) -> SessionGate {
+            target.store(in: defaults)
+            return SessionGate(clock: time.clock, model: nil, defaults: defaults, connect: connect)
+        }
+
+        // On Dev, locked: Prod's sign-in is twelve hours old.
+        storage(.prod).record(clock: time.clock).signedIn()
+        try save(.prod)
+        time.advance(SignInWindow.cap)
+        storage(.dev).record(clock: time.clock).signedIn()
+        try save(.dev)
+        let dev = gate(on: .dev)
+        XCTAssertEqual(dev.target, .dev)
+        dev.checkExpiry()
+        XCTAssertFalse(kept(.prod), "Prod's old conversations go while the app is on Dev")
+        XCTAssertTrue(kept(.dev))
+
+        // On Prod, locked: now Dev's sign-in is twelve hours old.
+        time.advance(SignInWindow.cap)
+        storage(.prod).record(clock: time.clock).signedIn()
+        try save(.prod)
+        let prod = gate(on: .prod)
+        XCTAssertEqual(prod.target, .prod)
+        prod.checkExpiry()
+        XCTAssertFalse(kept(.dev), "Dev's old conversations go while the app is on Prod")
+        XCTAssertTrue(kept(.prod))
+
+        // On Dev with an open session: the session stays and Prod's old conversations go.
+        time.advance(SignInWindow.cap)
+        storage(.dev).record(clock: time.clock).signedIn()
+        try save(.dev)
+        let open = gate(on: .dev)
+        open.start(session(time), owner: nil)
+        defer { open.lock() }
+        open.checkExpiry()
+        XCTAssertNotNil(open.store)
+        XCTAssertFalse(kept(.prod), "Prod's old conversations go while Dev is unlocked")
+        XCTAssertTrue(kept(.dev))
     }
 
     func testMacDeletesSavedConversationsWhileLocked() async throws {
