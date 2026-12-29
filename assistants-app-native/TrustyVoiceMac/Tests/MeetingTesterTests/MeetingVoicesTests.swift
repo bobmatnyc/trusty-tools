@@ -223,6 +223,8 @@ import Testing
         rig.keys.refuses = true
         rig.embedder.during = { rig.startOpening() }
         await rig.remember(1)
+        // And the text of that recording is made.
+        await rig.open()
         #expect(rig.voices.message == MeetingVoices.notSaved)
     }
 
