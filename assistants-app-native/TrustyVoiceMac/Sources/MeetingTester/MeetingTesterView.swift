@@ -87,6 +87,11 @@ public struct MeetingTesterView: View {
             Text(clock(model.seconds)).font(.largeTitle).monospacedDigit()
             ForEach(model.warnings, id: \.self) { line($0.line).foregroundStyle(.orange) }
             Button("Stop") { model.stop() }
+            // Below Stop, so that a small window cuts the preview and never Stop.
+            if model.isPreviewShown {
+                Divider()
+                MeetingPreviewView(preview: model.preview)
+            }
         case .stopping: ProgressView("Closing the recording")
         }
     }
