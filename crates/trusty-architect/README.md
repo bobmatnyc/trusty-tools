@@ -383,6 +383,11 @@ Departures from the Python:
   only a digest record logged after the clear counts. The script compares
   the minute-resolution log stamp with the clear's second-resolution stamp
   as strings, so the checkpoint's record in the same minute passed.
+- Gate 7 (rate limit) counts every live row that reached the `/clear` step,
+  whatever its exit code; the script counts only exit 0, so a cycle that
+  keeps failing after `/clear` is never limited (#13289). A row that stopped
+  earlier (step `start`, `gates`, `snapshot`, `checkpoint` or `regate`) is
+  not counted.
 - Each silent fallback warns once (`ctx-cycle: warning: ...`): an
   unreadable `ctx-cycle.jsonl`, IL log or transcript, and lines that are
   not JSON objects. The ctx-watch readers warn as in ctx-watch.

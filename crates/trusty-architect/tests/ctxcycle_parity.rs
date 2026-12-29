@@ -904,3 +904,92 @@ fn gate7_fails_closed_at_the_regate_before_clear() {
         out.stdout
     );
 }
+
+/// Why: #13289: gate 7 counted only exit-0 rows, so a cycle that kept
+/// failing after `/clear` never reached the rate limit.
+/// What: two equal rows inside the hour, per (step, exit): a live row at any
+/// step from `clear` on, or with no step, fails gate 7 whatever its exit.
+/// A row at an earlier step (where the script and the port raise exit 6), a
+/// dry run and another session's row do not count.
+/// Test: this test.
+#[test]
+fn gate7_counts_every_live_row_that_reached_the_clear_step() {
+    let cases = [
+        ("tm-x", true, Some("verify-clear"), 6, true),
+        ("tm-x", true, Some("verify-resume"), 6, true),
+        ("tm-x", true, None, 6, true),
+        ("tm-x", true, Some("clear"), 8, true),
+        ("tm-x", true, Some("verify-clear"), 5, true),
+        ("tm-x", true, Some("resume"), 3, true),
+        ("tm-x", true, Some("verify-resume"), 7, true),
+        ("tm-x", true, Some("done"), 0, true),
+        ("tm-x", true, Some("start"), 2, false),
+        ("tm-x", true, Some("gates"), 3, false),
+        ("tm-x", true, Some("snapshot"), 6, false),
+        ("tm-x", true, Some("checkpoint"), 6, false),
+        ("tm-x", true, Some("regate"), 3, false),
+        ("tm-x", false, Some("dry-run"), 0, false),
+        ("tm-y", true, Some("verify-clear"), 6, false),
+    ];
+    let mut wrong = Vec::new();
+    for (session, live, step, exit, counted) in cases {
+        let mut row = serde_json::json!({"ts": "2026-10-17T05:50:00Z", "session": session,
+            "signal": "S1", "live": live, "gates": "pass", "exit": exit});
+        if let Some(s) = step {
+            row["step"] = s.into();
+        }
+        let (_dir, world) = build(&case_named("dry-run-default"), 1_792_216_800.0);
+        world.write("cycle.jsonl", &format!("{row}\n{row}\n"), false);
+        let out = replay(
+            &world,
+            &live_argv()[..3],
+            &Keys(&world),
+            None,
+            Some(Path::new(CK)),
+        );
+        let want = if counted {
+            (
+                3,
+                "EXIT 3 tm-x S1 dry-run: gate failed: 7 rate-limit: 2 clears in 60 min, 2 in 24 h\n",
+            )
+        } else {
+            (0, "OK tm-x S1 dry-run: dry-run\n")
+        };
+        if (out.code, out.stdout.as_str()) != want {
+            wrong.push(format!("{row}: exit {} {}", out.code, out.stdout));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Why: #13289: the runaway case end to end, on the row the port writes.
+/// What: a live cycle types `/clear`, then its resume is not verified (exit
+/// 7); the next live cycle stops at gate 7 and types nothing.
+/// Test: this test.
+#[test]
+fn gate7_stops_the_cycle_after_one_that_cleared_and_failed() {
+    let (_dir, world) = build(&case_named("resume-unverified"), 1_792_216_800.0);
+    let go = || {
+        replay(
+            &world,
+            &live_argv(),
+            &Keys(&world),
+            None,
+            Some(Path::new(CK)),
+        )
+    };
+    let first = go();
+    assert_eq!(first.code, 7, "{}{}", first.stdout, first.stderr);
+    let keys = sent_keys(&world);
+    assert!(keys > 0, "the first cycle types /clear");
+    let second = go();
+    assert_eq!(sent_keys(&world), keys, "{}", second.stdout);
+    assert_eq!(second.code, 3, "{}", second.stdout);
+    assert!(
+        second
+            .stdout
+            .contains("7 rate-limit: 1 clears in 60 min, 1 in 24 h"),
+        "{}",
+        second.stdout
+    );
+}

@@ -25,7 +25,9 @@
 //! (`ctx-cycle: warning: ...`); a crash is one `ctx-cycle: <Class>: <text>`
 //! line, exit 1; a failed tmux call's message carries its exit code, not
 //! tmux's stderr; gate 7 fails closed on an unreadable `ctx-cycle.jsonl` or
-//! a live clear row whose `ts` does not parse (the script counts neither).
+//! a live clear row whose `ts` does not parse (the script counts neither);
+//! #13289: gate 7 counts every live row that reached the `/clear` step (the
+//! script counts only exit 0).
 //! Test: `tests/ctxcycle_parity.rs`, `tests/session_dry_run.rs`.
 
 mod args;
