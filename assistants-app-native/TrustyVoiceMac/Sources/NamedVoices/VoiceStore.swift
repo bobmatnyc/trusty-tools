@@ -21,9 +21,10 @@ public struct StoredVoice: Codable, Equatable, Sendable {
 
 public enum VoiceStoreError: Error { case damaged }
 
-/// Why: a voice tells who a person is, so it lies sealed on this Mac only and goes away completely on delete.
+/// Why: a voice tells who a person is, so it lies sealed on this Mac only, and a delete takes its key away.
 /// What: one file with all people, sealed with AES-GCM. Its first 36 bytes name the key. Each write has a new key, and
-/// the old one is destroyed, so a copy of an old file cannot be opened. Without people there is no file and no key.
+/// then every other key is destroyed; `tidy` does what a crash left undone. A disk snapshot can still hold an old file
+/// together with its key item. Without people there is no file and no key.
 /// Only the user can read the folder, and it is excluded from the backup. No weaker key is ever used instead.
 /// Test: `VoiceStoreTests`
 public struct VoiceStore: Sendable {
@@ -58,35 +59,59 @@ public struct VoiceStore: Sendable {
     /// Replaces all people. An empty list removes the file and every key.
     public func write(_ voices: [StoredVoice]) throws {
         guard !voices.isEmpty else { return try deleteAll() }
-        let old = oldID
+        // Before the key, so that a key never exists without the folder that `tidy` looks for.
+        try prepare()
         let new = try keys.makeKey()
         do {
             guard let box = try AES.GCM.seal(JSONEncoder().encode(voices), using: new.key).combined else {
                 throw VoiceStoreError.damaged
             }
-            try prepare()
-            let next = directory.appending(path: "voices.next")
             try (Data(new.id.utf8) + box).write(to: next)
             try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: next.path(percentEncoded: false))
             guard rename(next.path(percentEncoded: false), file.path(percentEncoded: false)) == 0 else {
-                try? FileManager.default.removeItem(at: next)
                 throw CocoaError(.fileWriteUnknown)
             }
         } catch {
+            try? FileManager.default.removeItem(at: next)
             try? keys.destroy(new.id)
             throw error
         }
-        // The old file is gone already; a key that stays opens nothing here.
-        if let old { try? keys.destroy(old) }
+        // The old file is gone. A key that cannot be destroyed now goes with the next write or `tidy`.
+        destroyKeys(except: new.id)
     }
 
     /// Needs no readable file, so it also works when the key is lost.
     public func deleteAll() throws {
+        try removeNext()
         if hasVoices { try FileManager.default.removeItem(at: file) }
         try keys.destroyAll()
     }
 
-    private var oldID: String? {
+    /// At the start: removes what a crash left. It opens no key. Without a folder nothing was ever stored.
+    public func tidy() {
+        guard FileManager.default.fileExists(atPath: directory.path(percentEncoded: false)) else { return }
+        try? removeNext()
+        guard hasVoices else {
+            try? keys.destroyAll()
+            return
+        }
+        // Only when the key of the file is there for sure: a damaged file destroys nothing.
+        if let id = fileID, (try? keys.ids())?.contains(id) == true { destroyKeys(except: id) }
+    }
+
+    private var next: URL { directory.appending(path: "voices.next") }
+
+    private func removeNext() throws {
+        if FileManager.default.fileExists(atPath: next.path(percentEncoded: false)) {
+            try FileManager.default.removeItem(at: next)
+        }
+    }
+
+    private func destroyKeys(except kept: String) {
+        for id in (try? keys.ids()) ?? [] where id != kept { try? keys.destroy(id) }
+    }
+
+    private var fileID: String? {
         guard let data = try? Data(contentsOf: file), data.count > Self.idBytes else { return nil }
         return String(data: data.prefix(Self.idBytes), encoding: .utf8)
     }

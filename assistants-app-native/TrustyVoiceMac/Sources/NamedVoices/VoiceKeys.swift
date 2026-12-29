@@ -9,6 +9,8 @@ public protocol VoiceKeys: Sendable {
     /// A new key, kept under a new id.
     func makeKey() throws -> (id: String, key: SymmetricKey)
     func destroy(_ id: String) throws
+    /// The ids of all keys that are kept.
+    func ids() throws -> [String]
     func destroyAll() throws
 }
 
@@ -59,6 +61,19 @@ public struct EnclaveKeys: VoiceKeys {
     public func destroy(_ id: String) throws { try Self.remove(Self.query(id)) }
 
     public func destroyAll() throws { try Self.remove(Self.query(nil)) }
+
+    /// Only the ids, not the keys.
+    public func ids() throws -> [String] {
+        var query = Self.query(nil)
+        query[kSecReturnAttributes as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitAll
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        if status == errSecItemNotFound { return [] }
+        guard status == errSecSuccess else { throw VoiceKeyError.keychain(status) }
+        guard let items = result as? [[String: Any]] else { throw VoiceKeyError.damaged }
+        return items.compactMap { $0[kSecAttrAccount as String] as? String }
+    }
 
     private static func query(_ id: String?) -> [String: Any] {
         var query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service]

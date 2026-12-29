@@ -12,8 +12,8 @@ public protocol VoiceEmbedder: Sendable {
 
 extension FluidVoiceVectors: VoiceEmbedder {}
 
-/// Why: the app only suggests a name. Nothing is stored before the user confirms that the person agreed, and no voice
-/// is turned into numbers without a click.
+/// Why: the app only suggests a name. Nothing is stored before the user confirms that the person agreed. No voice is
+/// compared with a stored one, and no numbers are stored, before a click.
 /// What: for the text of the meeting part: remember a named speaker, look for stored voices, accept or refuse a
 /// suggestion, and delete. Suggestions, refusals and vectors of a meeting are in memory only and belong to one text.
 /// Test: `MeetingVoicesTests`
@@ -23,6 +23,16 @@ extension FluidVoiceVectors: VoiceEmbedder {}
     public static let notSaved = "The voice was not saved, because this Mac could not keep it safely."
     public static let notCompared = "The voices could not be compared."
     public static let notDeleted = "It could not be deleted."
+    public static let notMade = "The voice was not saved, because its numbers could not be made."
+    public static let noModel = "Voices cannot be compared, because the speaker model of this app cannot be checked."
+
+    /// What stands above the text of a meeting.
+    public struct TextLines: Equatable, Sendable {
+        /// "Look for Known Voices" and "Remembered Voices…": only with a stored voice.
+        public let offersLook: Bool
+        /// Also without a stored voice: a failed first "Remember" must be said.
+        public let message: String?
+    }
 
     /// The question before a voice is stored.
     public struct Question: Equatable, Sendable {
@@ -35,7 +45,8 @@ extension FluidVoiceVectors: VoiceEmbedder {}
 
     public private(set) var hasVoices: Bool
     public private(set) var isBusy = false
-    public private(set) var message: String?
+    /// The last message, with the text in which it was said.
+    private var said: (line: String, textNumber: Int)?
     public var question: Question?
     /// The stored people, while the list is shown.
     public private(set) var list: [StoredVoice]?
@@ -58,8 +69,20 @@ extension FluidVoiceVectors: VoiceEmbedder {}
         self.embedder = embedder
         self.looksOnlyAfterClick = looksOnlyAfterClick
         self.now = now
+        // What a crash left goes now.
+        store.tidy()
         hasVoices = store.hasVoices
     }
+
+    /// Nil once another text is open.
+    public var message: String? {
+        guard let said, said.textNumber == text.textNumber else { return nil }
+        return said.line
+    }
+
+    public var textLines: TextLines { TextLines(offersLook: hasVoices, message: message) }
+
+    private func say(_ line: String?) { said = line.map { (line: $0, textNumber: text.textNumber) } }
 
     public convenience init(text: FileTranscriptModel) {
         self.init(text: text, store: .live, embedder: FluidVoiceVectors())
@@ -98,17 +121,17 @@ extension FluidVoiceVectors: VoiceEmbedder {}
     public func remember(_ asked: Question) async {
         question = nil
         guard !isBusy, asked.textNumber == text.textNumber, name(of: asked.speaker) == asked.name,
-              canRemember(asked.speaker), let file = text.voiceTrack, let mark = embedder.mark else { return }
+              canRemember(asked.speaker), let file = text.voiceTrack else { return }
+        guard let mark = embedder.mark else { return say(Self.noModel) }
         let pieces = VoiceRules.pieces(of: transcript?.speech[asked.speaker] ?? [])
         let before = deletions
         isBusy = true
         defer { isBusy = false }
+        // An error of the model says nothing about the store.
+        let parts: [[Float]]
+        do { parts = try await embedder.vectors(in: file, pieces: pieces) } catch { return say(Self.notMade) }
+        guard parts.count == pieces.count, let numbers = VoiceRules.mean(parts, of: pieces) else { return say(Self.notMade) }
         do {
-            let parts = try await embedder.vectors(in: file, pieces: pieces)
-            guard parts.count == pieces.count, let numbers = VoiceRules.mean(parts, of: pieces) else {
-                message = Self.notCompared
-                return
-            }
             // A delete while the numbers were made counts more.
             guard before == deletions else { return }
             var people = try store.read()
@@ -118,11 +141,11 @@ extension FluidVoiceVectors: VoiceEmbedder {}
             people.append(StoredVoice(name: asked.name, numbers: numbers, mark: mark, dates: earlier + [date]))
             try store.write(people)
             hasVoices = store.hasVoices
-            message = nil
+            say(nil)
             belong(to: text.textNumber)
             if asked.textNumber == text.textNumber { remembered[asked.speaker] = (asked.name, date) }
         } catch {
-            message = Self.notSaved
+            say(Self.notSaved)
         }
     }
 
@@ -130,13 +153,14 @@ extension FluidVoiceVectors: VoiceEmbedder {}
 
     /// "Look for Known Voices". Without a stored voice nothing is turned into numbers.
     public func look() async {
-        guard store.hasVoices, !isBusy, let file = text.voiceTrack, let shown = transcript, let mark = embedder.mark else { return }
+        guard store.hasVoices, !isBusy, let file = text.voiceTrack, let shown = transcript else { return }
+        guard let mark = embedder.mark else { return say(Self.noModel) }
         guard let people = open() else { return }
         let usable = people.filter { $0.mark == mark && $0.numbers != nil }
         belong(to: text.textNumber)
         suggested = [:]
         guard !usable.isEmpty else {
-            message = Self.nothingFound
+            say(Self.nothingFound)
             return
         }
         let speakers = shown.speech.filter { VoiceRules.hasEnoughSpeech($0.value) }.keys.sorted()
@@ -150,7 +174,7 @@ extension FluidVoiceVectors: VoiceEmbedder {}
             if !all.isEmpty { parts = try await embedder.vectors(in: file, pieces: all) }
             guard asked == text.textNumber, before == deletions else { return }
             guard parts.count == all.count else {
-                message = Self.notCompared
+                say(Self.notCompared)
                 return
             }
             var rest = parts[...], scores: [Int: [String: Float]] = [:]
@@ -166,9 +190,9 @@ extension FluidVoiceVectors: VoiceEmbedder {}
             }
             let taken = Set((transcript?.turns ?? []).compactMap { $0.name?.lowercased() })
             suggested = VoiceRules.suggestions(for: scores, taken: taken)
-            message = suggested.isEmpty ? Self.nothingFound : nil
+            say(suggested.isEmpty ? Self.nothingFound : nil)
         } catch {
-            message = Self.notCompared
+            say(Self.notCompared)
         }
     }
 
@@ -197,7 +221,7 @@ extension FluidVoiceVectors: VoiceEmbedder {}
         do {
             try store.write(try store.read().filter { $0.name != name })
         } catch {
-            message = Self.notDeleted
+            say(Self.notDeleted)
             return
         }
         forget([name])
@@ -210,7 +234,7 @@ extension FluidVoiceVectors: VoiceEmbedder {}
         names += remembered.values.map { $0.name }
         names += suggested.values
         do { try store.deleteAll() } catch {
-            message = Self.notDeleted
+            say(Self.notDeleted)
             return
         }
         forget(names)
@@ -221,7 +245,7 @@ extension FluidVoiceVectors: VoiceEmbedder {}
         deletions += 1
         hasVoices = store.hasVoices
         question = nil
-        message = nil
+        say(nil)
         for name in names {
             suggested = suggested.filter { !Self.same($0.value, name) }
             remembered = remembered.filter { !Self.same($0.value.name, name) }
@@ -238,10 +262,10 @@ extension FluidVoiceVectors: VoiceEmbedder {}
                 for index in people.indices where people[index].mark != mark { people[index].numbers = nil }
                 try store.write(people)
             }
-            message = nil
+            say(nil)
             return people
         } catch {
-            message = Self.unreadable
+            say(Self.unreadable)
             return nil
         }
     }

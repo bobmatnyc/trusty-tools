@@ -56,6 +56,8 @@ public struct MeetingTesterView: View {
                 }
                 if voices.hasVoices { Button("Remembered Voices…") { voices.showList() } }
             }
+            // The user can go back while a voice is still being remembered; what came of it is said here too.
+            if let message = voices.textLines.message { line(message).foregroundStyle(.secondary) }
         case .choosing(let apps):
             line("Which app is the meeting in? Apps that use the microphone now are listed.")
             ForEach(apps) { app in Button(app.name) { model.pick(app) } }
@@ -131,7 +133,7 @@ public struct MeetingTesterView: View {
             Text("The text is not saved. Copy what you want to keep.").foregroundStyle(.secondary)
         }
         if let message = model.message { line(message.line).foregroundStyle(.orange) }
-        if voices.hasVoices { knownVoices }
+        aboveTheText
         FileTranscriptView(model: model.text, title: model.meetings.first { $0.id == model.textOf }.map { name($0) },
                            below: { AnyView(SpeakerVoiceRow(voices: voices, turn: $0)) }, choose: nil)
             .task(id: isTextDone) { await voices.textIsReady() }
@@ -139,13 +141,19 @@ public struct MeetingTesterView: View {
 
     private var isTextDone: Bool { if case .done = model.text.state { true } else { false } }
 
-    @ViewBuilder private var knownVoices: some View {
-        HStack {
-            Button("Look for Known Voices") { Task { await voices.look() } }.disabled(!isTextDone || voices.isBusy)
-            Button("Remembered Voices…") { voices.showList() }
-            if voices.isBusy { ProgressView().controlSize(.small) }
+    /// The message stands here also without a stored voice; `textLines` decides.
+    @ViewBuilder private var aboveTheText: some View {
+        let shown = voices.textLines
+        if shown.offersLook || voices.isBusy {
+            HStack {
+                if shown.offersLook {
+                    Button("Look for Known Voices") { Task { await voices.look() } }.disabled(!isTextDone || voices.isBusy)
+                    Button("Remembered Voices…") { voices.showList() }
+                }
+                if voices.isBusy { ProgressView().controlSize(.small) }
+            }
         }
-        if let message = voices.message { line(message).foregroundStyle(.secondary) }
+        if let message = shown.message { line(message).foregroundStyle(.secondary) }
     }
 
     private func name(_ meeting: SavedMeeting) -> String {
