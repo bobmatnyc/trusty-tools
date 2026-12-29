@@ -289,8 +289,15 @@ globalThis.TrustyPageRead = (() => {
       }
       return "";
     }
+    // The nearest container of `el`, or null. #14652: a file input that is not shown takes the nearest shown one, so
+    // no reply gives a ref to, or matches the text of, a hidden container.
+    function boxOf(el) {
+      let box = el.parentElement?.closest(ANY_CONTAINER);
+      if (unshown(el)) while (box && !shown(box)) box = box.parentElement?.closest(ANY_CONTAINER);
+      return box ?? null;
+    }
     function container(el) {
-      const box = el.parentElement?.closest(ANY_CONTAINER);
+      const box = boxOf(el);
       if (!box) return null;
       const [kind] = CONTAINERS.find(([, css]) => box.matches(css));
       return {role:kind, name:containerName(box, kind), ref:refOf(box)};
@@ -299,9 +306,11 @@ globalThis.TrustyPageRead = (() => {
     // What: matches the reported elements under `within_ref` (descendants only; StaleElement when it does not
     //   resolve) by exact `role`, and case-insensitive substrings of `name` and of `text` (the element's own
     //   text or its container's). Returns at most `limit` matches in document order (#14652: file inputs
-    //   that are not shown come last), each with `in`, its nearest container, and `truncated` when more matched. #12776: with `role` or `name`, a shown container is a
-    //   candidate too and, reported or not, is matched as one: its role is its own role attribute, else its
+    //   that are not shown come last), each with `in`, its nearest container, and `truncated` when more matched.
+    //   #12776: with `role` or `name`, a shown container is a candidate too and, reported or not, is matched as one: its role is its own role attribute, else its
     //   kind, and `role` matches either; its name is its label, else its first heading, legend or caption.
+    //   #14652: a file input without a box (see unboxed) also matches "file" as `role`, `name` or `text`: it often has
+    //   no label, and its name stays as it is, since the ref's signature holds it.
     function find() {
       const fold = value => clean(value).toLowerCase();
       const scope = options.within_ref == null ? null : resolve(options.within_ref);
@@ -318,10 +327,13 @@ globalThis.TrustyPageRead = (() => {
         const kind = kindOf(el), role = kind ? el.getAttribute("role") || kind : roleOf(el);
         // A row's own text is what `text` matches, never its name here, or name=Delete would return every row.
         const name = kind ? containerName(el, kind === "row" ? "" : kind) : null;
-        if (options.role != null && role !== options.role && kind !== options.role) continue;
-        if (options.name != null && !fold(name ?? accessibleName(el)).includes(fold(options.name))) continue;
-        const box = el.parentElement?.closest(ANY_CONTAINER);
-        if (options.text != null && ![el, box].some(n => n && fold(redacted(n)).includes(fold(options.text)))) continue;
+        const asFile = term => fold(term) === "file" && unboxed(el) !== null;
+        if (options.role != null && role !== options.role && kind !== options.role && !asFile(options.role)) continue;
+        if (options.name != null && !fold(name ?? accessibleName(el)).includes(fold(options.name)) &&
+            !asFile(options.name)) continue;
+        const box = boxOf(el);
+        if (options.text != null && !asFile(options.text) &&
+            ![el, box].some(n => n && fold(redacted(n)).includes(fold(options.text)))) continue;
         if (result.matches.length === options.limit) { result.truncated = true; break; }
         const entry = {...describe(el), in:container(el)};
         // A reported container keeps describe's hint; an unreported one was never a clickable.
@@ -334,6 +346,8 @@ globalThis.TrustyPageRead = (() => {
     const shown = el => el.getClientRects().length > 0 &&
       el.ownerDocument.defaultView.getComputedStyle(el).visibility === "visible";
     // #14652: a file input not shown ranks last: find lists it last, bounds cut it first, viewport_only omits it.
+    // In a hidden same-origin frame none is listed (walk skips that frame). A permitted cross-origin frame cannot tell
+    // that its <iframe> is hidden, so its file inputs are listed.
     const unshown = el => isFile(el) && !shown(el);
     const listed = el => isFile(el) || shown(el);
     // #11290: `root` (itself included) and everything under it in document order, descending into each open

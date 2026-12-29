@@ -7,7 +7,8 @@ and reads, uploads to and acts on each file input. window.events logs what the p
 Run: python3 -m pytest crates/trusty-browser/tests/extension/test_hidden_file_input.py
 Test: `test_read_and_find_list_each_hidden_file_input`, `test_no_other_hidden_element_is_listed`,
 `test_viewport_only_leaves_out_a_file_input_that_is_not_shown`, `test_upload_sets_files_and_fires_input_and_change`,
-`test_a_disabled_hidden_file_input_is_refused`, `test_no_other_action_works_on_a_hidden_file_input`.
+`test_a_disabled_hidden_file_input_is_refused`, `test_no_other_action_works_on_a_hidden_file_input`,
+`test_an_unlabelled_hidden_file_input_is_found_as_a_file`, `test_a_hidden_container_is_neither_returned_nor_matched`.
 """
 
 import base64
@@ -106,3 +107,21 @@ def test_no_other_action_works_on_a_hidden_file_input(tab, name):
     }""", [entries[name]["ref"], entries["Upload"]["ref"]])
     assert got == ["Obscured"] * 5 + ["NotEditable"]
     assert tab.evaluate("() => window.events") == []
+
+
+@pytest.mark.parametrize("terms", [{"role": "file"}, {"name": "file"}, {"text": "file"}])
+def test_an_unlabelled_hidden_file_input_is_found_as_a_file(tab, terms):
+    tab.evaluate("""() => { document.body.innerHTML = "<input type=text>".repeat(12) +
+      "<button>Upload</button><input type=file style='display:none'><input type=file>"; }""")
+    found = tab.evaluate("terms => TrustyPageRead.pageFind(terms)", terms)
+    assert [(m["type"], m.get("hidden")) for m in found["matches"]] == [("file", "display")]
+    assert found["truncated"] is False
+
+
+def test_a_hidden_container_is_neither_returned_nor_matched(tab):
+    tab.evaluate("""() => { document.body.innerHTML = "<ul aria-label=Files><li>List words" +
+      "<form style='display:none' aria-label='Hidden form'>Form words<input type=file></form></li></ul>"; }""")
+    find = "terms => TrustyPageRead.pageFind(terms).matches.filter(m => m.tag === 'input').map(m => m.in?.name)"
+    assert tab.evaluate(find, {"role": "file"}) == ["Files"]
+    assert tab.evaluate(find, {"text": "Form words"}) == []
+    assert tab.evaluate(find, {"text": "List words"}) == ["Files"]

@@ -16,8 +16,9 @@ const NONE = {left:0, right:0, top:0, bottom:0, width:0, height:0};
 const CSS = {visibility:"visible", opacity:"1", clip:"auto", clipPath:"none", cursor:"auto", position:"static",
   overflowX:"visible", overflowY:"visible", paddingLeft:"0", paddingTop:"0"};
 
-// A document of `specs`: {tag, type, name, state, at, disabled, multiple, shadow, frame}. `state` is "display",
-// "visibility" or "size", as a browser reports such an element; `shadow` and `frame` hold a nested list.
+// A document of `specs`: {tag, type, name, state, at, disabled, multiple, shadow, frame, text, inside}. `state` is "display",
+// "visibility" or "size", as a browser reports such an element; `shadow` and `frame` hold a nested list;
+// `inside` is the index of the parent, `text` the innerText.
 function page(specs) {
   const css = el => ({...CSS, visibility:el.state === "visibility" ? "hidden" : "visible"});
   const view = {getComputedStyle:css, frameElement:null, innerWidth:800, innerHeight:600};
@@ -27,7 +28,7 @@ function page(specs) {
     constructor(spec, root, doc) {
       Object.assign(this, {tag:"input", type:null, name:"", state:null, at:BOX, disabled:false, multiple:false}, spec);
       Object.assign(this, {nodeType:1, localName:this.tag, isConnected:true, ownerDocument:doc, root, labels:[],
-        innerText:"", textContent:"", isContentEditable:false, events:[], files:[], parentElement:null, shadowRoot:null,
+        innerText:spec.text ?? "", textContent:spec.text ?? "", isContentEditable:false, events:[], files:[], parentElement:null, shadowRoot:null,
         attrs:{"aria-label":this.name, type:this.type}, form:{elements:[], requestSubmit:() => { this.submitted = true; }}});
       els.push(this);
       if (spec.shadow) this.shadowRoot = tree(spec.shadow, {host:this}, doc);
@@ -44,9 +45,16 @@ function page(specs) {
       return this.state === "display" ? NONE : this.state === "size" ? {...this.at, right:10, bottom:10, width:0, height:0}
         : this.at;
     }
-    // Of the selectors asked, only the reported-element one matches, and never an input[type=hidden].
-    matches(selector) { return selector.startsWith("a[href]") && this.type !== "hidden" && this.tag !== "div" && this.tag !== "iframe"; }
-    closest() { return null; }
+    // The reported-element selector matches each control but an input[type=hidden]; a container one, its tag.
+    matches(selector) {
+      return selector.startsWith("a[href]") ? this.type !== "hidden" && !["div", "iframe", "form", "ul"].includes(this.tag)
+        : selector.split(",").includes(this.tag);
+    }
+    closest(selector) {
+      for (let el = this; el; el = el.parentElement) if (el.matches(selector)) return el;
+      return null;
+    }
+    querySelector() { return null; }
     querySelectorAll() { return []; }
     contains(node) { return node === this; }
     scrollIntoView() {}
@@ -55,6 +63,7 @@ function page(specs) {
   }
   function tree(list, root, doc) {
     const own = list.map(spec => new El(spec, root, doc));
+    for (const [i, spec] of list.entries()) if (spec.inside !== undefined) own[i].parentElement = own[spec.inside];
     root.querySelectorAll = () => own;
     root.elementFromPoint = (x, y) => own.find(el => !el.state && x > el.at.left && x < el.at.right && y > el.at.top &&
       y < el.at.bottom) ?? doc.body;
@@ -70,7 +79,9 @@ function page(specs) {
     MouseEvent:Event, PointerEvent:Event, KeyboardEvent:Event, DragEvent:Event, InputEvent:Event});
   for (const source of [readJs, pagesJs]) vm.runInContext(source, ctx);
   const by = name => els.find(el => el.name === name);
-  return {by, read:(options = {}) => plain(ctx.TrustyPageRead.pageRead(512, options)),
+  // Every element a ref was given to.
+  const handed = () => [...ctx.__trustyBrowserRefs.refs.values()].map(entry => entry.el.deref());
+  return {by, handed, read:(options = {}) => plain(ctx.TrustyPageRead.pageRead(512, options)),
     find:terms => plain(ctx.TrustyPageRead.pageFind(terms)), pages:ctx.TrustyPages};
 }
 const names = list => list.map(e => e.name);
@@ -173,6 +184,56 @@ test("press and hover still act on a shown file input and on another element tha
     assert.equal(p.pages.pagePress(refs[name], "Escape", []).ok, true, name);
     assert.ok(p.by(name).events.includes("keydown"), name);
   }
+});
+
+test("page_find finds a hidden file input without a label as a file", () => {
+  for (const state of REASONS) {
+    const p = page([{tag:"button", name:"Upload"}, file("", state), file("", null)]);
+    const {ref, role} = p.read().elements[1];
+    assert.equal(role, "textbox"); // The entry, and so the ref's signature, is unchanged.
+    for (const terms of [{role:"file"}, {name:"file"}, {name:" File "}, {text:"file"}, {role:"file", name:"file", text:"file"}])
+      assert.deepEqual(p.find(terms).matches.map(m => m.ref), [ref], state + JSON.stringify(terms));
+    for (const terms of [{name:"profile"}, {name:"i"}, {text:"upload"}, {role:"button", name:"file"}])
+      assert.deepEqual(p.find(terms).matches, [], state + JSON.stringify(terms));
+  }
+  // A shown one, and another hidden element, match by their own role and name only.
+  const plainPage = page([file("", null), {type:"text", name:"", state:"display"}]);
+  for (const terms of [{role:"file"}, {name:"file"}, {text:"file"}]) assert.deepEqual(plainPage.find(terms).matches, []);
+});
+
+test("page_find finds a hidden file input past more shown fields than the limit", () => {
+  const p = page([...Array.from({length:12}, (_, i) => ({type:"text", name:"t" + i})), file("", "display")]);
+  const crowded = p.find({role:"textbox"});
+  assert.deepEqual([crowded.matches.length, crowded.truncated], [10, true]);
+  for (const terms of [{role:"file"}, {name:"file"}, {text:"file"}]) {
+    const {matches, truncated} = p.find(terms);
+    assert.deepEqual([matches.map(m => m.hidden), truncated], [["display"], false], JSON.stringify(terms));
+  }
+});
+
+test("a hidden container of a hidden file input is neither returned nor matched", () => {
+  const form = (state, more = {}) => ({tag:"form", name:"Hidden form", state, text:"form words", ...more});
+  for (const state of ["display", "visibility"]) {
+    const alone = page([form(state), file("", state, {inside:0})]);
+    const outer = page([{tag:"ul", name:"Files", text:"list words"}, form(state, {inside:0}), file("", state, {inside:1})]);
+    assert.equal(alone.find({role:"textbox"}).matches[0].in, null, state);
+    assert.deepEqual(alone.find({text:"form words"}).matches, [], state);
+    const box = outer.find({role:"textbox"}).matches[0].in;
+    assert.deepEqual([box.role, box.name], ["list", "Files"], state);
+    assert.deepEqual(outer.find({text:"form words"}).matches, [], state);
+    assert.equal(outer.find({text:"list words"}).matches.length, 1, state);
+    // No ref the page handed out, in a read or a find, names the hidden form.
+    for (const p of [alone, outer]) {
+      p.read({include_text:true});
+      p.find({role:"textbox"});
+      p.find({role:"form"});
+      assert.ok(!p.handed().some(el => el.tag === "form"), state);
+    }
+  }
+  // A shown field keeps a container that has no box of its own (display:contents).
+  const p = page([form("display"), {type:"text", name:"t", inside:0}]);
+  assert.equal(p.find({role:"textbox"}).matches[0].in.name, "Hidden form");
+  assert.equal(p.find({text:"form words"}).matches.length, 1);
 });
 
 // The page function's refusal reaches the agent by name, not as an OutcomeUnknown.
