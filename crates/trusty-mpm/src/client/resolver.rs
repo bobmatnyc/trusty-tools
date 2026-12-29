@@ -505,4 +505,18 @@ mod tests {
         assert!(matches!(resolve_unique(&rows, "ap"), Ok(None)));
         assert!(matches!(resolve_unique(&rows, "live-1"), Ok(Some(_))));
     }
+
+    /// #14104: "use a full id" is said of live rows only; a delete by the id of
+    /// a stopped row can end another session of that name.
+    #[test]
+    fn a_refusal_of_stopped_rows_does_not_tell_to_use_an_id_14104() {
+        let rows = shared(&[
+            ("off-1", "stopped", "stopped"),
+            ("off-2", "stopped", "stopped"),
+        ]);
+        let why = resolve_unique(&rows, "api").expect_err("two stopped holders");
+        assert!(why.contains("off-1, off-2"), "{why}");
+        assert!(why.contains("none of them is live"), "{why}");
+        assert!(!why.contains("use a full id"), "{why}");
+    }
 }

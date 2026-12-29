@@ -24,6 +24,9 @@ const STOPPED: &str = "77777777-0000-4000-8000-000000000001";
 const LIVE: &str = "3eca6d59-0000-4000-8000-000000000001";
 const LIVE_2: &str = "3eca6d59-0000-4000-8000-000000000002";
 
+/// The live project session.
+const PROJECT: &str = "22222222-0000-4000-8000-000000000001";
+
 const DECOMMISSIONED: (&str, &str) = (TOMBSTONE, "decommissioned");
 
 /// Every request the stub served, as `"<METHOD> <path>"`.
@@ -35,23 +38,35 @@ async fn daemon_with(
     managed: &[(&str, &str)],
     project: bool,
 ) -> (trusty_mpm::client::DaemonClient, Hits) {
+    let managed: Vec<_> = managed.iter().map(|(id, s)| (*id, NAME, *s)).collect();
+    let project: &[_] = if project { &[(PROJECT, NAME)] } else { &[] };
+    daemon_listing(&managed, project).await
+}
+
+/// Serve managed records `(id, name, state)` and live project sessions
+/// `(id, name)`; without a project session its routes answer 404.
+async fn daemon_listing(
+    managed: &[(&str, &str, &str)],
+    project: &[(&str, &str)],
+) -> (trusty_mpm::client::DaemonClient, Hits) {
     let rows: Vec<_> = managed
         .iter()
-        .map(|(id, state)| {
+        .map(|(id, name, state)| {
             serde_json::json!({
-                "id": id, "name": NAME, "state": state, "persisted_state": state
+                "id": id, "name": name, "state": state, "persisted_state": state
             })
         })
         .collect();
     let managed_list = serde_json::json!({ "sessions": rows }).to_string();
-    let project_rows = if project {
-        vec![serde_json::json!({
-            "id": "22222222-0000-4000-8000-000000000001", "workdir": "/work",
-            "status": "Active", "tmux_name": NAME
-        })]
-    } else {
-        Vec::new()
-    };
+    let project_rows: Vec<_> = project
+        .iter()
+        .map(|(id, name)| {
+            serde_json::json!({
+                "id": id, "workdir": "/work", "status": "Active", "tmux_name": name
+            })
+        })
+        .collect();
+    let no_project = project.is_empty();
     let project_list = serde_json::json!({ "sessions": project_rows }).to_string();
     // One body that satisfies the send, activity, output, pause and rename replies.
     let reply = serde_json::json!({
@@ -73,7 +88,7 @@ async fn daemon_with(
             ("GET", p) if p.starts_with("/api/v1/") && p.ends_with("01") => {
                 (StatusCode::NOT_FOUND, "no such session".to_string())
             }
-            (_, p) if p.starts_with("/sessions/") && !project => {
+            (_, p) if p.starts_with("/sessions/") && no_project => {
                 (StatusCode::NOT_FOUND, "no such session".to_string())
             }
             _ => (StatusCode::OK, reply.clone()),
@@ -326,19 +341,20 @@ async fn pause_by_shared_name_names_the_live_session_14104() {
     assert!(acted(&hits).is_empty(), "{:?}", acted(&hits));
 }
 
-/// Answer the managed list with `managed`, `DELETE /sessions/*` with `delete`,
+/// Answer the lists with `managed`, every `/sessions/*` route with `refusal`,
 /// and log every request.
 async fn daemon_answering(
     managed: (StatusCode, &'static str),
-    delete: (StatusCode, &'static str),
+    refusal: (StatusCode, &'static str),
 ) -> (trusty_mpm::client::DaemonClient, Hits) {
     let hits: Hits = Arc::default();
     let log = hits.clone();
     let app = axum::Router::new().fallback(move |method: Method, uri: Uri| {
         log.lock().unwrap().push(format!("{method} {}", uri.path()));
-        let answer = match method {
-            Method::DELETE => delete,
-            _ => managed,
+        let answer = if uri.path().starts_with("/sessions/") {
+            refusal
+        } else {
+            managed
         };
         std::future::ready(answer)
     });
@@ -379,4 +395,118 @@ async fn stop_shows_the_daemons_refusal_of_a_shared_project_name_14104() {
     let (daemon, _) = daemon_answering(list, (StatusCode::NOT_FOUND, "{}")).await;
     let err = error_of(&daemon, stop(NAME)).await;
     assert!(err.contains("no live session"), "{err}");
+}
+
+/// The verbs that skip tombstones, other than `stop`.
+fn other_live_verbs(target: &str) -> Vec<SessionAction> {
+    let mut verbs = every_verb(target);
+    verbs.retain(|v| {
+        !matches!(
+            v,
+            SessionAction::Stop { .. }
+                | SessionAction::Send { .. }
+                | SessionAction::Activity { .. }
+                | SessionAction::Info { .. }
+                | SessionAction::Output { .. }
+        )
+    });
+    verbs
+}
+
+/// Drive `action` on the name `tm-api` that only a tombstone holds, while
+/// `tm-api-2` is live in either store: a refusal, and no request.
+async fn assert_no_prefix_match(action: impl Fn() -> SessionAction) {
+    let dead = (TOMBSTONE, "tm-api", "decommissioned");
+    let managed = [dead, (LIVE, "tm-api-2", "active")];
+    let project = [(PROJECT, "tm-api-2")];
+    for (managed, project) in [(&managed[..], &project[..0]), (&managed[..1], &project[..])] {
+        let label = format!("{:?}", action());
+        let (daemon, hits) = daemon_listing(managed, project).await;
+        let err = error_of(&daemon, action()).await;
+        assert!(err.contains("no live session"), "{label}: {err}");
+        assert!(!err.contains(LIVE), "{label}: {err}");
+        assert!(acted(&hits).is_empty(), "{label}: {:?}", acted(&hits));
+    }
+}
+
+/// `stop tm-api` never stops `tm-api-2` because `tm-api` is a tombstone.
+#[tokio::test]
+async fn stop_of_a_tombstones_name_takes_no_prefix_match_14104() {
+    assert_no_prefix_match(|| stop("tm-api")).await;
+}
+
+/// The same for every other verb that skips tombstones.
+#[tokio::test]
+async fn other_verbs_on_a_tombstones_name_take_no_prefix_match_14104() {
+    let count = other_live_verbs("tm-api").len();
+    assert_eq!(count, 6, "resume, restart, rename, pause, run, events");
+    for i in 0..count {
+        assert_no_prefix_match(|| other_live_verbs("tm-api").remove(i)).await;
+    }
+}
+
+/// The live project session with exactly the name is the target, not the
+/// managed one that only shares the prefix.
+#[tokio::test]
+async fn an_exact_project_name_beats_a_managed_prefix_match_14104() {
+    let managed = [
+        (TOMBSTONE, "tm-api", "decommissioned"),
+        (LIVE, "tm-api-2", "active"),
+    ];
+    let deleted = "DELETE /sessions/tm-api";
+    for (action, managed, want) in [
+        (stop("tm-api"), &managed[..], deleted),
+        (stop("tm-api"), &managed[1..], deleted),
+        (
+            resume("tm-api"),
+            &managed[..],
+            "POST /sessions/tm-api/resume",
+        ),
+    ] {
+        let (daemon, hits) = daemon_listing(managed, &[(PROJECT, "tm-api")]).await;
+        let result = session(&daemon, action).await;
+        assert_eq!(acted(&hits), vec![want]);
+        result.expect("project session");
+    }
+}
+
+/// Stopped managed records and a live project session share the name: `stop`
+/// names them all and sends nothing, instead of reporting success.
+#[tokio::test]
+async fn stop_names_a_stopped_record_and_the_live_project_session_14104() {
+    let stopped = [(STOPPED, "stopped"), (TOMBSTONE_2, "stopped")];
+    for managed in [&stopped[..1], &stopped[..]] {
+        let (daemon, hits) = daemon_with(managed, true).await;
+        let err = error_of(&daemon, stop(NAME)).await;
+        for (id, _) in managed {
+            assert!(err.contains(id), "{err}");
+        }
+        assert!(err.contains(&format!("use its id {PROJECT}")), "{err}");
+        assert!(acted(&hits).is_empty(), "{:?}", acted(&hits));
+    }
+}
+
+/// The daemon's refusal of a shared project name keeps its ids on every verb
+/// that takes the project route.
+#[tokio::test]
+async fn project_verbs_show_the_ids_of_the_daemons_refusal_14104() {
+    let list = (StatusCode::OK, r#"{"sessions": []}"#);
+    let refusal = r#"{"error": "unprocessable: ambiguous (id-1, id-2)"}"#;
+    let mut verbs = every_verb(NAME);
+    verbs.retain(|v| {
+        matches!(
+            v,
+            SessionAction::Pause { .. }
+                | SessionAction::Resume { .. }
+                | SessionAction::Run { .. }
+                | SessionAction::Output { .. }
+        )
+    });
+    assert_eq!(verbs.len(), 4);
+    for action in verbs {
+        let label = format!("{action:?}");
+        let (daemon, _) = daemon_answering(list, (StatusCode::UNPROCESSABLE_ENTITY, refusal)).await;
+        let err = error_of(&daemon, action).await;
+        assert!(err.contains("ambiguous (id-1, id-2)"), "{label}: {err}");
+    }
 }
