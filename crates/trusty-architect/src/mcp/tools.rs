@@ -10,7 +10,8 @@
 //! heading, capped at 8 KB), [`get_reply`] (`tool_get_reply`: the rows of
 //! `mcp-replies.jsonl` for one id, polled every 2 s up to `wait_seconds`).
 //! #14516: [`send`] also records the asking Codex thread, and [`get_reply`]
-//! hands back the [`Ack`] that `serve` records ([`super::codex`]).
+//! hands back the [`Ack`] that `serve` records ([`super::codex`]); with `ack`
+//! it records that one event and returns no reply text.
 //! [`append`] is `_append`. Every failure is a [`ToolFail`]: `refused:`
 //! (`ToolError`), `failed:` (`OSError`) or a [`Fault`].
 //! Test: the `serve-send-*`, `serve-status-*` and `serve-get-reply-*`
@@ -28,7 +29,7 @@ use std::time::{Duration, Instant};
 
 use super::{
     Deps, Fault, MAX_STATUS_BYTES, MAX_TEXT, MAX_WAIT, NOT_OWNER, POLL_SECS, STATUS_TIMEOUT,
-    codex::{Ack, record_thread},
+    codex::{Ack, record_event_ack, record_thread},
     has_ctrl, id_ok, sender_ok,
     verify::{Cause, Claim, verdict},
 };
@@ -321,12 +322,16 @@ fn wait_secs(v: &PyValue) -> Result<f64, ToolFail> {
 /// What: refuses an id that is not 12 hex digits or a `wait_seconds` that is
 /// not a number `>= 0`; then reads the replies until one arrives or the
 /// deadline (`now + min(wait, 120)`) passes, sleeping 2 s between reads.
-/// Returns the text, with an [`Ack`] when it holds replies.
-/// Test: the `serve-get-reply-*` recordings, `get_reply_waits_then_reports_pending`,
+/// Returns the text, with an [`Ack`] when it holds replies. With `ack`, the
+/// event id of a stored reply to this message, it records the ack and answers
+/// at once, without the replies; any other `ack` is refused.
+/// Test: `an_ack_is_recorded_and_answered_without_the_body`,
+/// `an_ack_for_another_message_or_an_unknown_event_is_refused`, the `serve-get-reply-*` recordings, `get_reply_waits_then_reports_pending`,
 /// `get_reply_records_how_many_replies_it_returned`.
 ///
 /// # Errors
-/// [`ToolFail::Refused`] for a bad argument; a crash for an int past the float range.
+/// [`ToolFail::Refused`] for a bad argument; [`ToolFail::Os`] for an ack that
+/// cannot be written; a crash for an int past the float range.
 pub fn get_reply(
     args: &PyValue,
     d: &Deps<'_>,
@@ -341,6 +346,20 @@ pub fn get_reply(
         }
     };
     let wait = wait_secs(get(args, "wait_seconds").unwrap_or(&PyValue::Int(PyInt::Small(0))))?;
+    // #14516: a null `ack` is an absent one, as clients that fill in every property send it.
+    if let Some(ack) = get(args, "ack").filter(|a| !matches!(a, PyValue::Null)) {
+        let known = read_replies(inbox, mid).len();
+        let event = match ack {
+            PyValue::Str(s) if (1..=known).any(|n| *s == format!("{mid}-{n}")) => s,
+            _ => {
+                return Err(refused(
+                    "ack must be the event id of a reply to this message; nothing was recorded",
+                ));
+            }
+        };
+        record_event_ack(inbox, mid, event).map_err(ToolFail::Os)?;
+        return Ok((format!("acknowledged {event}"), None));
+    }
     // `min(float(wait), MAX_WAIT)` keeps the first argument unless the second is smaller (NaN stays).
     let deadline = d.clock.now_unix() + if MAX_WAIT < wait { MAX_WAIT } else { wait };
     loop {
