@@ -2,7 +2,8 @@ import SwiftUI
 
 /// Why: the user reads along while the meeting is recorded, and must not take this text for the transcript.
 /// What: the settled words, below them the open ones in grey italics, each with its track, and at most one line about a
-/// failure. It follows its end. VoiceOver reads the words only when the user goes there; only the failure is announced.
+/// failure. A button hides the words and shows them again. It follows its end. VoiceOver reads the
+/// words only when the user goes there; only the failure is announced.
 /// Test: its rules in `MeetingPreviewTests`; the look, the scrolling and VoiceOver by hand on a Mac.
 struct MeetingPreviewView: View {
     let preview: MeetingPreview
@@ -13,22 +14,23 @@ struct MeetingPreviewView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text("Preview").font(.headline).accessibilityAddTraits(.isHeader)
-                Text("Not saved. The text is made after you stop.").font(.callout).foregroundStyle(.secondary)
+                Text(preview.isHidden ? "Hidden. The recording goes on." : "Not saved. The text is made after you stop.")
+                    .font(.callout).foregroundStyle(.secondary)
                 Spacer()
-                if !scroll.follows {
-                    Button("Go to the End") {
-                        scroll.follows = true
-                        position.scrollTo(edge: .bottom)
-                    }
+                if !scroll.follows, !preview.isHidden { Button("Go to the End") { goToTheEnd() } }
+                // One button for both, so that the focus of the keyboard and of VoiceOver stays on it.
+                Button(preview.hideTitle) {
+                    preview.hideOrShow()
+                    if !preview.isHidden { goToTheEnd() }
                 }
             }
             if preview.hasStopped {
                 Text(MeetingPreview.failureLine).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
-            } else if preview.lines.isEmpty, preview.rests.isEmpty {
+            } else if !preview.isHidden, preview.lines.isEmpty, preview.rests.isEmpty {
                 Text("Words appear a few seconds after someone speaks. The first time can take longer.")
                     .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
-            words
+            if !preview.isHidden { words }
         }
         .onChange(of: preview.hasStopped) { _, hasStopped in
             if hasStopped { AccessibilityNotification.Announcement(MeetingPreview.failureLine).post() }
@@ -39,8 +41,8 @@ struct MeetingPreviewView: View {
         ScrollView {
             // Only the rows in view are made: three hours have thousands.
             LazyVStack(alignment: .leading, spacing: 8) {
-                ForEach(preview.lines) { row($0.track, Text($0.segment.text)) }
-                ForEach(preview.rests) { rest in
+                ForEach(preview.shownLines) { row($0.track, Text($0.segment.text)) }
+                ForEach(preview.shownRests) { rest in
                     row(rest.track, Text(rest.text).italic().foregroundStyle(.secondary))
                         .accessibilityElement(children: .combine)
                         .accessibilityHint("Not final")
@@ -63,6 +65,11 @@ struct MeetingPreviewView: View {
             }
             words.frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+
+    private func goToTheEnd() {
+        scroll.follows = true
+        position.scrollTo(edge: .bottom)
     }
 
     private func follow() { if scroll.follows { position.scrollTo(edge: .bottom) } }

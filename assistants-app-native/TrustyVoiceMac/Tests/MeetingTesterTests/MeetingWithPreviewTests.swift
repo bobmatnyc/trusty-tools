@@ -9,12 +9,12 @@ import Testing
 @MainActor struct MeetingWithPreviewTests {
     private let live = FakeLive()
 
-    enum Preview: CaseIterable { case absent, runs, isSlowToStart, neverReads, fails }
+    enum Preview: CaseIterable { case absent, runs, isHidden, isSlowToStart, neverReads, fails }
 
     @Test(arguments: Preview.allCases) func theFilesAndTheTextAfterStopAreTheSame(preview: Preview) async throws {
         let engine: PreviewEngine? = switch preview {
         case .absent: nil
-        case .runs, .fails: live.engine
+        case .runs, .isHidden, .fails: live.engine
         case .neverReads: PreviewEngine(isHere: { true }, makeLoop: { DeafLoop() })
         case .isSlowToStart:
             PreviewEngine(isHere: {
@@ -24,9 +24,10 @@ import Testing
         }
         let rig = Rig(live: engine)
         await rig.record()
-        if preview == .runs || preview == .fails { await rig.wait { live.loops.count == 2 } }
+        if [.runs, .isHidden, .fails].contains(preview) { await rig.wait { live.loops.count == 2 } }
         for second in 0..<20 {
             if second == 5, preview == .fails { live.me.fail(.engine(code: 28)) }
+            if second == 5, preview == .isHidden { rig.recorder.preview.hideOrShow() }
             rig.hear(.me)
             if second.isMultiple(of: 3) { rig.hear(.others, level: 0.25) }
             rig.clock += 1
