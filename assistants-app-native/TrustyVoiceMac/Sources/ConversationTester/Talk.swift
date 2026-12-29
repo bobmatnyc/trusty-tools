@@ -13,6 +13,8 @@ protocol Talk: Sendable {
     /// Silent at once, and listening again.
     func stopReading() async
     func stop() async
+    /// After an end with a `releaseError` the microphone can still be closing. Returns when it is closed.
+    func waitUntilClosed() async
 }
 
 /// Why: turns, interruption and the echo check are those of the iPhone app.
@@ -41,6 +43,7 @@ final class KitTalk: Talk {
 
     func stopReading() async { await conversation.stopReply() }
     func stop() async { await conversation.stop() }
+    func waitUntilClosed() async { await conversation.waitUntilClosed() }
 }
 
 /// Why: the kit plays the parts of a reply without a gap.

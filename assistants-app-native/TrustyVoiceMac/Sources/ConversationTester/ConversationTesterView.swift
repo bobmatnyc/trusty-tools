@@ -62,6 +62,7 @@ public struct ConversationTesterView: View {
             Button("Go On Without Interruption") { model.start(.noInterruption) }
                 .help("The app does not listen while it reads. “Stop Reading” ends the reading.")
         }
+        .disabled(model.isRunning)
     }
 
     private var texts: some View {

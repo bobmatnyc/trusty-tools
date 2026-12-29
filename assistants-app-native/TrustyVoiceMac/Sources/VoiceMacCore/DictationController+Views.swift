@@ -159,11 +159,11 @@ extension DictationController {
         if isPaneOpen { isPaneOpen = false } else { openDetails() }
     }
 
-    /// The microphone belongs to a dictation, or will in a moment.
+    /// The microphone belongs to a dictation, will in a moment, or is still closing after one.
     var isDictating: Bool {
         switch phase {
         case .starting, .preparing, .recording, .transcribing, .inserting: true
-        case .idle, .notice, .held: false
+        case .idle, .notice, .held: isMicrophoneClosing
         }
     }
 

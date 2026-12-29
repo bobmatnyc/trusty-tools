@@ -27,6 +27,24 @@ import Testing
         #expect(take() == true)
     }
 
+    /// Esc makes the app idle at once, but the microphone takes a moment, also after a stop that was already closing it.
+    @Test(arguments: [false, true]) func noTesterStartsBeforeTheMicrophoneIsClosed(isStopping: Bool) async {
+        await rig.record()
+        rig.microphone.nextStopHangs = true
+        if isStopping {
+            rig.keys.press(13, .option)
+            await rig.wait { rig.microphone.isStopping }
+        }
+        rig.app.cancel()
+        await rig.wait { rig.microphone.isStopping }
+        await rig.letOthersRun()
+        #expect(rig.app.phase == .idle)
+        #expect(take() == false && rig.app.desk.holder == nil)
+        rig.microphone.releaseStop()
+        await rig.wait { !rig.app.isMicrophoneClosing }
+        #expect(take() == true)
+    }
+
     /// The shortcut asks the tester to end. Only the next press, after the microphone is free, starts a dictation.
     @Test func theShortcutNeverStartsADictationBesideATester() async {
         #expect(take() == true)

@@ -229,6 +229,18 @@ public final class VoiceConversation: @unchecked Sendable {
         }
     }
 
+    /// Why: after two seconds `ended` and `stop()` no longer wait and report `microphoneDidNotStop`, while the audio goes on
+    /// closing. An app that shares the microphone must know when that is over.
+    /// What: returns when the audio of the last run has finished closing, at once when nothing is closing. It has no time
+    /// limit and changes nothing.
+    /// Test: `aMicrophoneThatClosesLateCanBeAwaited`
+    public func waitUntilClosed() async {
+        let closing = await withCheckedContinuation { (continuation: CheckedContinuation<Task<Void, Never>?, Never>) in
+            queue.async { [self] in continuation.resume(returning: release) }
+        }
+        await closing?.value
+    }
+
     private func onQueue<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async throws -> T {
         try await withCheckedThrowingContinuation { continuation in
             queue.async { continuation.resume(with: Result(catching: work)) }

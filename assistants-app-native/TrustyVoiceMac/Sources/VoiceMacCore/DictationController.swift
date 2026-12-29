@@ -89,6 +89,9 @@ public enum Phase: Equatable, Sendable {
     /// `inputCount` at the start and, once it came, right after the stop.
     @ObservationIgnored private var inputs: (start: Int, stop: Int?) = (0, nil)
     @ObservationIgnored private var work: Task<Void, Never>?
+    /// How many calls to close the microphone are under way.
+    @ObservationIgnored private var closings = 0
+    var isMicrophoneClosing: Bool { closings > 0 }
 
     /// The system parts, real or fake.
     public struct Ports {
@@ -191,10 +194,20 @@ public enum Phase: Equatable, Sendable {
         ports.log.note(.cancelled)
         // Not after the running piece, which may hang. Pieces of the old run look at `run` after each wait.
         // Both take their own session here, before a newer one can exist.
-        let closing = ports.microphone.stop(), ending = transcriber.cancel()
+        let closing = closeMicrophone(), ending = transcriber.cancel()
         work = Task {
             await closing.value
             await ending.value
+        }
+    }
+
+    /// The phase can change before the microphone is closed. Until then no tester gets it.
+    private func closeMicrophone() -> Task<Void, Never> {
+        closings += 1
+        let closing = ports.microphone.stop()
+        return Task {
+            await closing.value
+            closings -= 1
         }
     }
 
@@ -320,7 +333,7 @@ public enum Phase: Equatable, Sendable {
             } catch {
                 guard id == run else { return }
                 ports.log.note(.recognitionFailed(code: (error as NSError).code))
-                await ports.microphone.stop().value
+                await closeMicrophone().value
                 if id == run { phase = .notice(.recognitionFailed) }
                 return
             }
@@ -392,7 +405,7 @@ public enum Phase: Equatable, Sendable {
 
     private func deliver(_ id: Int, _ stopped: ContinuousClock.Instant) async {
         guard id == run else { return }
-        await ports.microphone.stop().value
+        await closeMicrophone().value
         guard id == run else { return }
         let transcript = await transcriber.finish()
         let seconds = stopped.duration(to: .now) / .seconds(1)

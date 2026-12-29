@@ -22,7 +22,7 @@ await conversation.stop()                      // ends everything
 - `.microphone(isOpen:)` says when the microphone opens, before the first `.listening`, and when it is
   known to be closed, before `.ended`. Show a recording sign from it. When closing fails or takes more than
   2 s, no closed report comes and the outcome in `.ended` has a `releaseError`. Keep showing then that the
-  microphone may still be on.
+  microphone may still be on. `waitUntilClosed()` returns when a late closing is over.
 - 1.35 s of silence ends a turn. `turnSilence:` sets another value; keep it under 2.5 s. Turns follow each other until the conversation ends.
 - `turn.mayBeEcho` marks words that may be the end of the reply. The package never sends or drops them.
 - `speak` takes a whole text or a stream of parts. A failed part comes as `.replyPartFailed` and the

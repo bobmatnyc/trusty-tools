@@ -11,6 +11,7 @@ private final class FakeTalk: Talk, @unchecked Sendable {
         var output: AsyncStream<ConversationEvent>.Continuation?
         var calls: [String] = []
         var texts: [String] = []
+        var holdsStart = false, holdsClose = false
     }
     private let state = OSAllocatedUnfairLock(initialState: State())
     let echo: EchoHandling
@@ -26,7 +27,12 @@ private final class FakeTalk: Talk, @unchecked Sendable {
         state.withLock { $0.output }?.finish()
     }
 
+    /// While held, `start` or `waitUntilClosed` does not go on.
+    func holdStart(_ isHeld: Bool) { state.withLock { $0.holdsStart = isHeld } }
+    func holdClose(_ isHeld: Bool) { state.withLock { $0.holdsClose = isHeld } }
+
     func start() async throws -> AsyncStream<ConversationEvent> {
+        while state.withLock({ $0.holdsStart }) { try? await Task.sleep(for: .milliseconds(1)) }
         let (stream, output) = AsyncStream.makeStream(of: ConversationEvent.self)
         state.withLock { $0.calls.append("start"); $0.output = output }
         return stream
@@ -36,6 +42,9 @@ private final class FakeTalk: Talk, @unchecked Sendable {
     }
     func stopReading() async { state.withLock { $0.calls.append("stopReading") } }
     func stop() async { state.withLock { $0.calls.append("stop") } }
+    func waitUntilClosed() async {
+        while state.withLock({ $0.holdsClose }) { try? await Task.sleep(for: .milliseconds(1)) }
+    }
 }
 
 @MainActor private final class Rig {
@@ -226,15 +235,52 @@ private final class FakeTalk: Talk, @unchecked Sendable {
         #expect(rig.model.lines.map(\.text) == ["first", "half a"] && rig.talk.texts == ["first"])
     }
 
-    @Test func aMicrophoneThatDoesNotCloseStaysShown() async {
+    /// The kit ends a conversation after two seconds, and the microphone can close later.
+    @Test func aLateClosedMicrophoneIsGivenBackThen() async {
         let rig = Rig()
         await rig.begin()
+        rig.talk.holdClose(true)
         rig.model.stop()
         rig.talk.end(ConversationOutcome(releaseError: .listening(.microphoneDidNotStop)))
-        await rig.wait { rig.model.phase == .idle }
-        #expect(rig.desk.holder == .conversation && rig.model.note?.contains("may still be on") == true)
+        await rig.wait { rig.model.note?.contains("still closing") == true }
+        #expect(rig.desk.holder == .conversation && rig.model.phase == .stopping)
         rig.model.start()
-        #expect(rig.model.phase == .idle && rig.model.note?.contains("may still be on") == true)
+        #expect(rig.talks.count == 1)
+        rig.talk.holdClose(false)
+        await rig.wait { rig.model.phase == .idle }
+        #expect(rig.desk.holder == nil && rig.model.note == nil)
+        await rig.begin()
+        #expect(rig.talks.count == 2)
+    }
+
+    /// An opening that hangs ends with both: no echo removal, and a microphone that closes late.
+    @Test func theEchoChoiceWorksAfterALateClose() async {
+        let rig = Rig()
+        rig.model.start()
+        rig.talk.holdClose(true)
+        await rig.wait { rig.talk.calls == ["start"] }
+        rig.talk.end(ConversationOutcome(error: .listening(.microphoneDidNotStart), releaseError: .listening(.microphoneDidNotStop)))
+        await rig.wait { rig.model.note?.contains("still closing") == true }
+        rig.talk.holdClose(false)
+        await rig.wait { rig.model.phase == .idle }
+        #expect(rig.model.needsEchoChoice && rig.model.note?.contains("echo removal") == true && rig.desk.holder == nil)
+        await rig.begin(.headphones)
+        #expect(rig.talk.echo == .headphones)
+    }
+
+    /// Without the second stop the microphone would open after the stop and stay open.
+    @Test func aStopBeforeTheStartIsNotLost() async {
+        let rig = Rig()
+        rig.model.start()
+        rig.talk.holdStart(true)
+        rig.model.stop()
+        await rig.wait { rig.talk.calls == ["stop"] }
+        rig.talk.holdStart(false)
+        await rig.wait { rig.talk.calls == ["stop", "start", "stop"] }
+        #expect(rig.desk.holder == .conversation)
+        rig.talk.end()
+        await rig.wait { rig.model.phase == .idle }
+        #expect(rig.desk.holder == nil)
     }
 
     @Test func aUsedMicrophoneStartsNothing() {

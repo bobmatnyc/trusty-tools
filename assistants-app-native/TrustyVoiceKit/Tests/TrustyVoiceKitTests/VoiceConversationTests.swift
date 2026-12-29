@@ -287,6 +287,28 @@ struct VoiceConversationTests {
         blocked.signal()
     }
 
+    @Test func aMicrophoneThatClosesLateCanBeAwaited() async throws {
+        let gate = Gate()
+        audio.onStop = { await gate.wait() }
+        let conversation = make()
+        await conversation.waitUntilClosed() // Nothing has run, so it returns.
+        var events = try await conversation.start().makeAsyncIterator()
+        _ = await read(&events) { $0 == .listening }
+        async let stopped = conversation.stop()
+        while audio.stops == 0 { await Task.yield() }
+        clock.advance(by: .seconds(2))
+        let outcome = await stopped
+        #expect(outcome == ConversationOutcome(error: nil, releaseError: .listening(.microphoneDidNotStop)))
+        #expect(audio.isOpen, "the run is over, the microphone is not closed")
+        let isOpen = Task { [audio] in
+            await conversation.waitUntilClosed()
+            return audio.isOpen
+        }
+        for _ in 0..<1_000 { await Task.yield() }
+        gate.open()
+        #expect(await isOpen.value == false)
+    }
+
     private final class Holder: @unchecked Sendable { var conversation: VoiceConversation? }
 
     @Test func lettingGoOnThePlayersThreadStopsThePlayerElsewhere() async throws {

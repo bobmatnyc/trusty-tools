@@ -60,7 +60,8 @@ struct ConversationLine: Identifiable, Equatable {
     /// The calls to `talk` run in the order of the clicks.
     @ObservationIgnored private var calls: Task<Void, Never>?
     @ObservationIgnored private var nextID = 0
-    @ObservationIgnored private var microphoneMayBeOpen = false
+    /// The conversation is over, but its microphone was not closed in time.
+    @ObservationIgnored private var isClosingLate = false
 
     /// `copy` puts a text on the clipboard and then calls its second argument.
     public convenience init(desk: MicrophoneDesk, copy: @escaping @MainActor (String, @escaping @MainActor () -> Void) -> Void) {
@@ -91,8 +92,7 @@ struct ConversationLine: Identifiable, Equatable {
     func start(_ echo: EchoHandling = .systemRemoval) {
         guard phase == .idle else { return }
         guard desk.take(.conversation, end: { [weak self] in self?.end($0) }) else {
-            // After a microphone that did not close, the note about that stays.
-            if desk.holder != .conversation { note = "The microphone is in use. End the \(desk.holder == .meeting ? "meeting" : "dictation") first." }
+            note = "The microphone is in use. Wait until the \(desk.holder == .meeting ? "meeting" : "dictation") has ended."
             return
         }
         phase = .starting
@@ -109,11 +109,14 @@ struct ConversationLine: Identifiable, Equatable {
         calls = nil
         Task { [weak self] in
             do {
-                for await event in try await talk.start() { self?.take(event) }
+                let events = try await talk.start()
+                // A stop that came before the start found nothing to end.
+                if self?.phase == .stopping { await talk.stop() }
+                for await event in events { self?.take(event) }
             } catch {
                 self?.take(.ended(ConversationOutcome(error: error as? ConversationError ?? .notRunning)))
             }
-            self?.closed()
+            await self?.close(talk)
         }
     }
 
@@ -179,7 +182,7 @@ struct ConversationLine: Identifiable, Equatable {
             isReading = false
             waiting = []
             if let error = outcome.error { explain(error) }
-            if outcome.releaseError != nil { microphoneMayBeOpen = true }
+            isClosingLate = outcome.releaseError != nil
         }
     }
 
@@ -238,17 +241,21 @@ struct ConversationLine: Identifiable, Equatable {
 
     // MARK: End
 
-    private func closed() {
-        phase = .idle
-        talk = nil
-        calls = nil
+    /// The desk stays taken until the microphone is closed, so the red point stays too.
+    private func close(_ talk: any Talk) async {
         isReading = false
         heard = ""
-        guard !microphoneMayBeOpen else {
-            // The desk stays taken, so the red point stays too.
-            note = "The microphone may still be on. Quit Trusty Voice to close it."
-            return
+        if isClosingLate {
+            let why = note
+            phase = .stopping
+            note = "The microphone is still closing. If this stays, quit Trusty Voice."
+            await talk.waitUntilClosed()
+            note = why
+            isClosingLate = false
         }
+        phase = .idle
+        self.talk = nil
+        calls = nil
         desk.giveBack(.conversation)
     }
 
