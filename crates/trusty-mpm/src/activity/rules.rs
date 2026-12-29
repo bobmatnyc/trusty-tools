@@ -106,6 +106,7 @@ pub fn classify_screen(capture: &str) -> Option<ScreenVerdict> {
 fn claude_state(frame: &Frame<'_>) -> ActivityState {
     let retry = offers_retry(frame.input);
     let (above, noticed) = last_turn(frame.above, retry);
+    let mistyped = is_new_session(above) && only_mistyped(&frame.above[above.len()..]);
     let frame = &Frame {
         program: frame.program,
         above,
@@ -132,7 +133,7 @@ fn claude_state(frame: &Frame<'_>) -> ActivityState {
         ActivityState::Errored
     } else if has_ended_turn(above) && !(noticed && ends_in_tool_call(above)) {
         ActivityState::Done
-    } else if noticed || last_block(above).is_some_and(|b| b[0].starts_with('!')) {
+    } else if (noticed && !mistyped) || last_block(above).is_some_and(|b| b[0].starts_with('!')) {
         // No end of the turn, or of the shell command, is on the screen.
         ActivityState::Unknown
     } else {
@@ -208,6 +209,24 @@ fn last_turn(mut above: &[String], retry: bool) -> (&[String], bool) {
         above = &above[..above.len() - block.len()];
     }
     (above, noticed)
+}
+
+/// Whether every notice in `cut` says that a typed command does not exist, which
+/// starts nothing (#14600).
+///
+/// Screen element: `∷ Unknown command: /todos`.
+/// Test: `a_mistyped_command_in_a_new_session_is_idle`.
+fn only_mistyped(cut: &[String]) -> bool {
+    cut.iter()
+        .filter(|r| r.starts_with('∷'))
+        .all(|r| r.starts_with("∷ Unknown command: /"))
+}
+
+/// Whether nothing was asked yet: no block is left, and the screen starts with
+/// the banner or shows nothing. Other rows can be the end of a reply that starts
+/// off the screen.
+fn is_new_session(above: &[String]) -> bool {
+    last_block(above).is_none() && filled(above).next().is_none_or(is_banner)
 }
 
 /// The `⎿` rows that Claude Code draws under a block. Those in the output itself
