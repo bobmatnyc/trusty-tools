@@ -682,6 +682,7 @@ SAMPEOF
 	check "wt dirty: routines move to a clean new checkout" active_is b "$sha_b"
 	echo mine >"$(active)/scripts/x"
 	dirty2="$(active)"
+	sleep 1 # a checkout's name holds the second it was built in
 	wt_run --dry-run-wt 2033-05-19
 	check "wt dirty: alert again the next day" test "$(grep -c "timer-checkout --verdict alert" "$bb/rec.txt")" = 2
 	check "wt dirty: a dirty checkout in use is replaced" active_is b "$sha_b"
