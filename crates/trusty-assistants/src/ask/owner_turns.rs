@@ -128,9 +128,10 @@ impl AskOrigin {
     ///
     /// What: [`AskOrigin::Cli`] and (#12975) [`AskOrigin::ChatOwner`].
     /// `None` (an older client, which sends no origin) and every other
-    /// value, [`AskOrigin::Chat`] included, are not. The console sends
-    /// `cli` only for its configured tailnet owner login (trusty-console
-    /// `owner_origin`, #12453), else `chat` (#13140).
+    /// value, [`AskOrigin::Chat`] included, are not. The console never
+    /// sends `cli`: it sends `chat`, plus `owner_channel` for the verified
+    /// owner login (#12975, trusty-console `owner_origin`); only the local
+    /// `ta` client sends `cli`.
     /// Test: `super::approval::tests::only_the_cli_origin_is_an_owner_channel`,
     /// `crate::ask::tests::chat_owner_presence_tests::a_chat_owner_record_counts_as_an_owner_turn`,
     /// `crate::handoff::tests::notify_tests::a_finished_turn_origin_grants_no_owner_scope`.
