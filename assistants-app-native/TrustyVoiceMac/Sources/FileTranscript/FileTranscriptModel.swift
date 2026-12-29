@@ -37,6 +37,8 @@ public enum FileState: Equatable, Sendable {
     /// The same file ran again, so its names from before are gone.
     public private(set) var hasClearedNames = false
 
+    /// Gets the text of a recorded meeting when it is complete, and never the text of an opened file.
+    @ObservationIgnored public var meetingFinished: (@MainActor (FileTranscript) -> Void)?
     @ObservationIgnored private let sound: SoundCopy
     @ObservationIgnored let words: any WordSource
     @ObservationIgnored let speakers: any SpeakerSource
@@ -91,6 +93,15 @@ public enum FileState: Equatable, Sendable {
         begin(first)
     }
 
+    /// The saved text of a recorded meeting. Nothing is recognized.
+    public func showMeeting(_ transcript: FileTranscript, of tracks: MeetingTracks) {
+        stop()
+        meeting = tracks
+        file = tracks.others ?? tracks.you
+        hasClearedNames = false
+        state = .done(transcript)
+    }
+
     /// Returns at once: an engine that still computes has no say any more.
     public func cancel() {
         switch state {
@@ -111,7 +122,7 @@ public enum FileState: Equatable, Sendable {
         }
     }
 
-    /// The window closes, and the transcript is gone.
+    /// The window closes, and the transcript is gone from the memory.
     public func close() {
         stop()
         meeting = nil
@@ -244,7 +255,9 @@ public enum FileState: Equatable, Sendable {
             do {
                 let transcript: FileTranscript
                 if let meeting { transcript = try await transcribe(meeting, id) } else { transcript = try await transcribe(url, id) }
-                if id == run { state = .done(transcript) }
+                guard id == run else { return }
+                state = .done(transcript)
+                if meeting != nil { meetingFinished?(transcript) }
             } catch {
                 guard id == run else { return }
                 state = error as? TranscriptError == .notInstalled ? .needsAppleFiles : .failed(FileProblem(error))

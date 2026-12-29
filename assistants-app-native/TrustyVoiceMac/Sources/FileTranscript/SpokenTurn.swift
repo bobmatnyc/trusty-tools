@@ -31,9 +31,10 @@ private func clockText(_ seconds: Double) -> String {
 }
 
 /// Why: the window, both copies and the check tool say the same about a file.
-/// What: the turns of one file, in memory only. The turns come from the join rules of the iPhone app; the overlap
-/// marks are added here. The score of the model is not used: nothing shows what it is worth. The names are part of
-/// the turns, so they end with them and cannot get to the voices of another run.
+/// What: the turns of one file, in memory; only those of a recorded meeting are saved (`SavedTranscript`). The turns come
+/// from the join rules of the iPhone app; the overlap marks are added here. The score of the model is not used: nothing
+/// shows what it is worth. The names are part of the turns, so they end with them and cannot get to the voices of
+/// another run.
 /// Test: `SpokenTurnTests`, `SpeakerNameTests`
 public struct FileTranscript: Equatable, Sendable {
     public private(set) var turns: [SpokenTurn]
@@ -46,6 +47,14 @@ public struct FileTranscript: Equatable, Sendable {
     public internal(set) var endsEarlyAt: Double?
     /// In a recorded meeting, for each speaker number: the times of the other track in which only that voice speaks.
     public private(set) var speech: [Int: [ClosedRange<Double>]] = [:]
+
+    /// A text that was saved.
+    init(turns: [SpokenTurn], overlaps: [ClosedRange<Double>], hasSpeakers: Bool, speech: [Int: [ClosedRange<Double>]]) {
+        self.turns = turns
+        self.overlaps = overlaps
+        self.hasSpeakers = hasSpeakers
+        self.speech = speech
+    }
 
     init(words: [TimedWord], segments: [SpeakerSegment]?) {
         let overlaps = Self.overlaps(of: segments ?? [])
