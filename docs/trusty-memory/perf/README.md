@@ -123,7 +123,7 @@ Output goes to the gitignored `.trusty-mpm/perf/memory/weekly/<UTC stamp>/` (or 
 
 ## Daily sampler (read-only, under load)
 
-`scripts/perf_sampler.sh --tool memory|search` samples a running daemon for 30 minutes (`--duration-s 1800`) every 10 s plus 0 to 5 s of jitter (`--interval-s`, minimum 10; `--jitter-s`). It serves trusty-memory and trusty-search with one envelope shape. It is the daily Mac sampler of [#10210](https://github.com/bobmatnyc/trusty-tools/issues/10210); scheduling it is phase 5.
+`scripts/perf_sampler.sh --tool memory|search` samples a running daemon for 30 minutes (`--duration-s 1800`) every 10 s plus 0 to 5 s of jitter (`--interval-s`, minimum 10; `--jitter-s`). It serves trusty-memory and trusty-search with one envelope shape. It is the daily Mac sampler of [#10210](https://github.com/bobmatnyc/trusty-tools/issues/10210). The [perf timer](../../reference/perf-monitoring-timer.md) runs it once a day per tool, at any load, with `--duration-s 1020`.
 
 ```
 scripts/perf_sampler.sh --tool memory|search [--socket PATH] [--pid PID]

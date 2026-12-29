@@ -11,9 +11,15 @@
 | `scripts/lib/perf_timer_status.sh` | Status writes, log trimming, output pruning |
 | `scripts/lib/perf_timer_wt.sh` | Daily update of the timer checkout |
 | `scripts/lib/perf_timer_health.sh` | Tick checks: overdue results, health checks, alerts; their repeat in a long tick |
+| `scripts/perf_health_checks.py` | Memory and Search health checks: the `tick`, `init`, `pause` and `resume` commands |
+| `scripts/perf_health_data.json` | The calls, checks and limits of the health checks |
+| `scripts/lib/perf_health_calls.py` | Bounded read-only calls of the health checks |
+| `scripts/lib/perf_health_rules.py` | Grading of the replies, validation of the data file |
+| `scripts/lib/perf_health_state.py` | Health state file, alert rule and pause |
 | `scripts/perf_alert_deliver.py` | Sends due alerts to the Architect inbox, once each |
 | `scripts/lib/perf_timer_routines.sh` | R1, R2, R2b, R3 |
 | `scripts/perf_proc_mem_sample.py` | R1 sampler |
+| `scripts/lib/perf_proc_footprint.py` | Physical footprint of a process, for R1 |
 | `scripts/perf_timer_selftest.sh` | Self-test (temp dirs and stubs only) |
 | `scripts/perf_timer_install.sh` | Installs the copy launchd runs and renders the plist |
 | `scripts/perf_timer_install_selftest.sh` | Installer self-test |
@@ -22,7 +28,7 @@
 ## Where the code comes from
 
 - **Install copy** (`.trusty-mpm/perf/timer-bin/`, written by `perf_timer_install.sh`): the dispatcher, `lib/`, the R1 sampler, the alert delivery and the self-test, taken from one commit; `SOURCE_COMMIT` holds its sha. launchd runs only this copy, with `PERF_REPO_ROOT` set to the main checkout. It changes only when someone reinstalls.
-- **Timer checkout** (a detached worktree of `origin/main`, updated daily: the one `.trusty-mpm/perf/timer-checkouts/current` names, else the hand-made `.trusty-mpm/perf/timer-checkout/`): `perf_health_checks.py`, the R2, R2b and R3 scripts (`perf_sampler.sh`, `drift_test_mem_search.py` and its libs), `perf_status_write.sh` and `testdata/`.
+- **Timer checkout** (a detached worktree of `origin/main`, updated daily: the one `.trusty-mpm/perf/timer-checkouts/current` names, else the hand-made `.trusty-mpm/perf/timer-checkout/`): `perf_health_checks.py` with its libs and data file, the R2, R2b and R3 scripts (`perf_sampler.sh`, `drift_test_mem_search.py` and its libs), `perf_status_write.sh` and `testdata/`.
 - **Main checkout**: the cwd of every routine and the home of `.trusty-mpm/perf/`. No timer code runs from it, except the status writer when the worktree is missing.
 
 ## Schedule and routines
@@ -41,11 +47,11 @@ Before R2, once a day, the timer updates its checkout (limit 600 s): `git fetch`
 
 `status.json` holds `stale-results`: `alert` when the newest result (`ok`, `warn` or `alert`) of `health-checks` or `proc-mem` is older than 60 minutes, or that of a daily run (`sampler-memory`, `sampler-search`, `drift-daily`, `timer-checkout`) older than 36 hours.
 
-One line goes to the Architect inbox per change of state (`trusty-architect-inbox notify`, kind `blocker` when something goes bad, `fyi` when it recovers), never per tick. Sources: the health checks, an overdue result, drift recall or degraded answers past the limit, a dirty checkout, and health checks that are missing or fail. All go through `timer-state/health/alerts-due.jsonl`. A failed send stays due for the next tick. After a kill between a send and its record, the next run looks for the alert's id in the inbox file and sends again only if it is not there. `alert-delivery` in `status.json` is `failed` when a send fails or the command or the inbox location is missing.
+One line goes to the Architect inbox per change of state (`trusty-architect-inbox notify`, kind `blocker` when something goes bad, `fyi` when it recovers), never per tick. Sources: the health checks, an overdue result, drift recall or degraded answers past the limit, a dirty checkout, and health checks that are missing or fail. An alert names at most one product. When the health checks do not run, or `health-checks` or `proc-mem` is overdue, Trusty Memory and Trusty Search each get their own alert and their own recovery. Alerts about the timer itself (a dirty or overdue checkout, the state file or the pause of the health checks) name neither. All go through `timer-state/health/alerts-due.jsonl`. A failed send stays due for the next tick. After a kill between a send and its record, the next run looks for the alert's id in the inbox file and sends again only if it is not there. `alert-delivery` in `status.json` is `failed` when a send fails or the command or the inbox location is missing.
 
 ## Health checks
 
-`scripts/perf_health_data.json` lists every call, check and limit, and what is not checked and why. The calls go to the daemon sockets. No trusty CLI is run, because the CLI starts a daemon that is down; a stopped daemon is reported as `unreachable`.
+`scripts/perf_health_data.json` lists every call, check and limit, and what is not checked and why. The calls go to the daemon sockets. No trusty CLI is run, because the CLI starts a daemon that is down; a stopped daemon is reported as `unreachable`. The summary line in `status.json` has one field each for `memory`, `search` and `engine` (the script itself).
 
 - **The checks query one Search index (`trusty-tools-4e2cf878`) every 15 minutes, so that index never becomes idle.** Anything the daemon does for an idle index does not happen to this one, and its memory is part of every Search footprint recorded here.
 - Each degraded flag of Search is its own check (`search.flag.*`), so a lasting one does not hide a new one. `results_may_be_stale` is not checked: it is true after every pull until the next reindex or reconcile.
@@ -120,7 +126,7 @@ An upgrade is step 3 alone: the next tick runs the new copy. If the timer checko
 
 ## Test
 
-`./scripts/perf_timer_selftest.sh` runs every case in temp dirs with fake clocks, stub routines and temp git repos; it starts no daemon and runs no drift test. `./scripts/perf_proc_mem_sample.py --selftest` covers the R1 parsers and rules. `./scripts/perf_timer_install_selftest.sh` installs from a temp repo and runs the copy. The dispatcher's `--dry-run-r3`, `--dry-run-r2b`, `--dry-run-r2` and `--dry-run-wt` modes run one path against a `PERF_DIR` with stubs.
+`./scripts/perf_timer_selftest.sh` runs every case in temp dirs with fake clocks, stub routines and temp git repos; it starts no daemon and runs no drift test. `python3 -m unittest discover -s scripts/tests -p 'test_perf_health_checks.py'` covers the health checks against fake daemons. `./scripts/perf_proc_mem_sample.py --selftest` covers the R1 parsers and rules. `./scripts/perf_timer_install_selftest.sh` installs from a temp repo and runs the copy. The dispatcher's `--dry-run-health`, `--dry-run-r3`, `--dry-run-r2b`, `--dry-run-r2` and `--dry-run-wt` modes run one path against a `PERF_DIR` with stubs.
 
 ## Accepted gaps
 
