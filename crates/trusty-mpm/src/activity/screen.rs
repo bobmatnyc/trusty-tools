@@ -30,7 +30,8 @@ pub(super) enum Program {
 /// A screen with an open input box.
 pub(super) struct Frame<'a> {
     pub program: Program,
-    /// The transcript and the status row, down to the box's top rule.
+    /// The transcript and the status row, from the program's start banner, when
+    /// it is on the screen, down to the box's top rule.
     pub above: &'a [String],
     /// The text rows of the box.
     pub input: &'a [String],
@@ -62,9 +63,11 @@ impl<'a> Frame<'a> {
                 return None;
             }
             let len = lines[i..].iter().position(|l| is_rule(l))?;
+            // Scrollback above the banner is from before this program started.
+            let start = lines[..i - 1].iter().rposition(|l| is_banner(l));
             Some(Self {
                 program,
-                above: &lines[..i - 1],
+                above: &lines[start.unwrap_or(0)..i - 1],
                 input: &lines[i..i + len],
                 below: &lines[i + len + 1..],
             })
@@ -82,6 +85,12 @@ fn input_row(line: &str) -> Option<Program> {
     (rest.is_empty() || rest.starts_with(' ')).then_some(Program::Tcode)
 }
 
+/// Whether `line` is the first row a program draws when it starts: the logo with
+/// `Claude Code v…`, or the frame with `tcode v…`. Quoted text is indented.
+fn is_banner(line: &str) -> bool {
+    (line.starts_with(" ▐▛") && line.contains("Claude Code v")) || line.starts_with("╭─── tcode v")
+}
+
 /// Whether `line` is a full-width `────` rule. Claude Code may write the
 /// session name into it (`──── name ─`).
 pub(super) fn is_rule(line: &str) -> bool {
@@ -89,10 +98,11 @@ pub(super) fn is_rule(line: &str) -> bool {
     line.chars().take_while(|c| *c == '─').count() >= 10 && line.ends_with('─')
 }
 
-/// Whether `line` opens a transcript block: a reply or tool call (`⏺`/`●`), or
-/// what the user sent (`❯`, `!`). Block text and quoted text are indented.
+/// Whether `line` opens a transcript block: a reply or tool call (`⏺`/`●`), what
+/// the user sent (`❯`, `!`), or a notice of Claude Code itself (`∷`). Block text
+/// and quoted text are indented.
 pub(super) fn opens_block(line: &str) -> bool {
-    line.starts_with(['⏺', '●', '❯', '!'])
+    line.starts_with(['⏺', '●', '❯', '!', '∷'])
 }
 
 /// The non-blank rows of `lines`.

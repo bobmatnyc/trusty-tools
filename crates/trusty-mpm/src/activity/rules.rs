@@ -14,7 +14,7 @@ use super::prompt::{
     clean_question, clean_rows, is_counted_agent, may_ask, open_menu, open_yes_no,
     without_agent_list,
 };
-use super::screen::{Frame, Program, filled, lines_of, opens_block};
+use super::screen::{Frame, Program, filled, is_rule, lines_of, opens_block};
 
 /// What the rules read on one screen.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -88,6 +88,13 @@ pub fn classify_screen(capture: &str) -> Option<ScreenVerdict> {
 fn claude_state(frame: &Frame<'_>) -> ActivityState {
     if is_working(frame) || has_running_agent(frame.below) {
         ActivityState::Working
+    } else if let Some(notice) = last_notice(frame.above) {
+        // A notice with an unknown text may report an error or not.
+        if is_notice(&notice) || NOTICES.iter().any(|n| notice.starts_with(n)) {
+            ActivityState::Errored
+        } else {
+            ActivityState::Unknown
+        }
     } else if ends_in_error(frame.above) {
         ActivityState::Errored
     } else if ends_in_reply(frame.above) {
@@ -161,6 +168,24 @@ const ERROR_NOTICES: [&str; 7] = [
     "Prompt is too long",
 ];
 
+/// More texts of a `∷` notice. A reply can start with the same words, so they
+/// count in a notice only.
+const NOTICES: [&str; 2] = ["Login expired", "There's an issue with the selected model"];
+
+/// The text of the notice that ended the last turn, its rows joined.
+///
+/// Screen element: the last transcript block starts with `∷`, which Claude Code
+/// draws for its own notices (`∷ API Error: Connection refused …`). Replies,
+/// tool output and quoted text never have it in column 0.
+fn last_notice(above: &[String]) -> Option<String> {
+    let rows: Vec<&str> = filled(above).filter(|r| status_text(r).is_none()).collect();
+    let head = rows.iter().rposition(|r| opens_block(r))?;
+    rows[head].strip_prefix('∷')?;
+    let text: Vec<&str> = rows[head..].iter().map(|r| r.trim()).collect();
+    let text = text.join(" ").replace('’', "'");
+    Some(text.trim_start_matches('∷').trim_start().to_owned())
+}
+
 /// Most rows a notice takes; a longer block is a reply that quotes one.
 const NOTICE_ROWS: usize = 4;
 
@@ -183,7 +208,7 @@ fn is_limit_notice(text: &str) -> bool {
 /// The last turn ended in an error or at the usage limit.
 ///
 /// Screen element: the last transcript block is the notice itself (`⏺ API
-/// Error: …`), or the notice is that block's last `⎿` row. The only `⎿` row of
+/// Error: …`; newer versions: [`last_notice`]), or the notice is that block's last `⎿` row. The only `⎿` row of
 /// a tool call or a `!` command is its output, so a notice there is quoted.
 fn ends_in_error(above: &[String]) -> bool {
     let rows: Vec<&str> = filled(above).filter(|r| status_text(r).is_none()).collect();
@@ -232,12 +257,15 @@ fn ends_in_reply(above: &[String]) -> bool {
 
 // ── tcode ────────────────────────────────────────────────────────────────────
 
+/// How `tcode` ends a failed run (`tui_client/session_events.rs`).
+const TCODE_FAILED: &str = "⏺ error: the run ended with status";
+
 /// The state of a `tcode` TUI screen.
 ///
 /// Screen element, from `trusty-code-tui`: an open permission panel
 /// ([`tcode_permission`]); `[thinking...]` or `[cancelling...]` at the right of
-/// the input row, or its `Ctrl-C to cancel` hint; else the box is open and
-/// nothing runs.
+/// the input row, or its `Ctrl-C to cancel` hint; else nothing runs, and the
+/// last block above the box is the end of a failed run or a reply.
 fn tcode_verdict(frame: &Frame<'_>) -> ScreenVerdict {
     if let Some(header) = tcode_permission(frame.above) {
         return ScreenVerdict::blocked(clean_question(header));
@@ -249,6 +277,13 @@ fn tcode_verdict(frame: &Frame<'_>) -> ScreenVerdict {
     });
     if busy {
         ActivityState::Working.into()
+    } else if filled(frame.above)
+        .rfind(|r| opens_block(r))
+        .is_some_and(|r| r.starts_with(TCODE_FAILED))
+    {
+        ActivityState::Errored.into()
+    } else if ends_in_reply(frame.above) {
+        ActivityState::Done.into()
     } else {
         ActivityState::Idle.into()
     }
@@ -257,14 +292,17 @@ fn tcode_verdict(frame: &Frame<'_>) -> ScreenVerdict {
 /// The text of an open `tcode` permission panel: `<agent> wants to run <tool>`.
 ///
 /// Screen element: the `⏸ permission` row, the `[y] allow once` key row at
-/// most three rows under it, and then only the live turn row (`» …`), which
-/// `tcode` draws between the panel and the box.
+/// most three rows under it, and then only the live turn row (`» …`) and the
+/// queue, which `tcode` draws between the panel and the box. A rule or a later
+/// transcript row under the keys means that the panel is old scrollback.
 fn tcode_permission(above: &[String]) -> Option<&str> {
     let rows: Vec<&str> = filled(above).collect();
     let keys = rows
         .iter()
         .rposition(|r| r.trim_start().starts_with("[y] allow once"))?;
-    if rows.get(keys + 1).is_some_and(|r| !r.starts_with("» ")) {
+    let under = &rows[keys + 1..];
+    let later = |r: &&str| is_rule(r) || opens_block(r) || r.starts_with("[tcode]");
+    if under.first().is_some_and(|r| !r.starts_with("» ")) || under.iter().any(later) {
         return None;
     }
     rows[keys.saturating_sub(3)..keys]

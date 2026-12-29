@@ -34,7 +34,8 @@ use crate::session_manager::{ManagedSessionState, SessionManager, SessionRecord}
 use super::blocked_flag::{self, FlagChange, UnknownStreaks};
 use super::config::SupervisorConfig;
 
-/// Screen rows one capture reads.
+/// Rows of scrollback one capture reads on top of the whole visible pane
+/// (`capture-pane -p -S -60`).
 const SCREEN_LINES: usize = 60;
 
 /// What a single fleet sweep observed and changed.
@@ -342,8 +343,7 @@ pub(super) async fn settle_failed_resume(
 /// Why: the error paths must degrade without ending the sweep, and must never
 /// clear a flag as if the prompt were gone (#14600). A blank capture counts as
 /// a failed one.
-/// What: captures the last [`SCREEN_LINES`] rows, runs [`classify_screen`] and
-/// hands the verdict to [`blocked_flag::apply`]. Returns the state and what
+/// What: captures the pane, runs [`classify_screen`] and hands the verdict to [`blocked_flag::apply`]. Returns the state and what
 /// happened to the flag. `None` — flag and unknown count untouched, or a failed
 /// write — when the capture fails, comes back blank, or the record cannot be
 /// written; each is logged.

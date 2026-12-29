@@ -16,8 +16,9 @@ use crate::session_manager::box_residual::strip_controls;
 /// Longest stored question, in characters.
 pub const QUESTION_MAX_CHARS: usize = 200;
 
-/// Key hints that mark a waiting menu wherever they stand in a row.
-const MENU_HINTS: [&str; 3] = ["Esc to cancel", "Enter to confirm", "Enter to select"];
+/// Key hints that mark a waiting menu wherever they stand in a row, in small
+/// letters: versions differ in their capitals.
+const MENU_HINTS: [&str; 3] = ["esc to cancel", "enter to confirm", "enter to select"];
 
 /// Endings of a one-line yes/no prompt.
 const YES_NO_ENDINGS: [&str; 6] = [
@@ -117,14 +118,18 @@ fn plain_options(rows: &[String]) -> Option<(usize, usize)> {
 /// circles: a `❯` in column 0 also starts what the user sent. `rows` come
 /// without the agent list ([`without_agent_list`]).
 pub(super) fn open_menu(rows: &[String]) -> Option<Menu<'_>> {
-    if let Some((first, last)) = numbered_options(rows) {
+    let plain = plain_options(rows);
+    // A numbered menu with a menu without numbers under it is old scrollback.
+    let numbered =
+        numbered_options(rows).filter(|(_, last)| plain.is_none_or(|(first, _)| first <= *last));
+    if let Some((first, last)) = numbered {
         let menu = Menu { rows, first };
         return match Footer::of(rows, last)? {
             Footer::Unknown => menu.has_top_rule().then_some(menu),
             Footer::KeyHints | Footer::Empty => Some(menu),
         };
     }
-    let (first, last) = plain_options(rows)?;
+    let (first, last) = plain?;
     let menu = Menu { rows, first };
     let asks = || {
         (rows[first].starts_with(' ') || menu.is_circled())
@@ -329,9 +334,10 @@ pub(super) fn open_yes_no(rows: &[String]) -> Option<usize> {
 pub(super) fn may_ask(rows: &[String]) -> bool {
     open_yes_no(rows).is_some()
         || filled(rows).any(|r| {
+            let row = r.to_lowercase();
             r.trim_start().starts_with('❯')
                 || r.ends_with('?')
-                || MENU_HINTS.iter().any(|h| r.contains(h))
+                || MENU_HINTS.iter().any(|h| row.contains(h))
         })
 }
 
