@@ -72,6 +72,12 @@ final class FakeConversation: ConversationService, @unchecked Sendable {
         get { waits.withLock { $0 } }
         set { waits.withLock { $0 = newValue } }
     }
+    private let holds = OSAllocatedUnfairLock(initialState: false)
+    /// While true, `speak` has the text and does not return.
+    var isSpeakHeld: Bool {
+        get { holds.withLock { $0 } }
+        set { holds.withLock { $0 = newValue } }
+    }
     // Set before use.
     var speakRefusal: (any Error)?
     init() { stream.ended = .ended(.init(error: nil, releaseError: nil)) }
@@ -90,6 +96,14 @@ final class FakeConversation: ConversationService, @unchecked Sendable {
         if isLost || isWaiting { throw ConversationError.notRunning }
         if let speakRefusal { throw speakRefusal }
         calls.withLock { $0.spoken.append(text) }
+        while isSpeakHeld { await Task.yield() }
+    }
+    private let parts = OSAllocatedUnfairLock(initialState: [String]())
+    /// The answers that came as one part. They are in `spoken` too.
+    var whole: [String] { parts.withLock { $0 } }
+    func speakWhole(_ text: String) async throws {
+        parts.withLock { $0.append(text) }
+        try await speak(text)
     }
     func stopReply() async { calls.withLock { $0.silenced += 1 } }
     func stop() async -> ConversationOutcome? {

@@ -318,6 +318,26 @@ final class AssistantLink {
         }
     }
 
+    // MARK: The voice
+
+    /// Asks the Mac for the sound of an answer. It uses the session of the turns, so a lock ends it. A session that the
+    /// Mac no longer accepts is over for the turns too: the app asks for the unlock and sends nothing more.
+    /// A request that this app closed, by a lock or by leaving the screen, throws `CancellationError`: nothing has failed.
+    func speak(_ answer: String, receive: MarinClient.Receive) async throws {
+        guard let session else { throw notConnected }
+        do { try await MarinClient(session: session).speak(answer, receive: receive) } catch {
+            // The closed connection reports it as an error of the network.
+            guard self.session === session else { throw CancellationError() }
+            if error as? MarinProblem == .sessionEnded { end(session) }
+            throw error
+        }
+    }
+
+    func warmVoice() async {
+        guard let session else { return }
+        await MarinClient(session: session).warm()
+    }
+
     private var notConnected: LinkError { phase == .unpaired ? .unpaired : .locked }
 
     private func turn(_ text: String, _ session: NativeSession) async throws -> String {

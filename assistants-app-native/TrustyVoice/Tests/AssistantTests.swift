@@ -500,22 +500,26 @@ struct SpokenApprovalTests {
 
 @MainActor @Suite(.timeLimit(.minutes(1)))
 struct AssistantRepliesTests {
-    @Test func theLocalTestAnswersOnlyWithoutAPairing() async throws {
+    @Test func theRefusalsSayWhereToGoOn() {
+        #expect(LinkError.unpaired.localizedDescription.hasPrefix("No Mac is paired, so Conversation does not listen."))
+        #expect(LinkError.approval.localizedDescription.hasPrefix("This app does not approve actions."))
+    }
+
+    @Test func theNoticeAndTheAnswersFollowTheLink() async throws {
         let rig = Rig()
         let replies = AssistantReplies(link: rig.link)
-        #expect(replies.notice == LocalReplySource().notice)
-        #expect(try await replies.reply(to: "Hello") == Reply(text: "You said: Hello", isLocalTest: true))
-        #expect(rig.mac.requests.isEmpty)
+        let unpaired = replies.notice
+        #expect(unpaired.contains("Mac"))
         await rig.pair()
         try await until { replies.notice.hasPrefix("Connected to your Mac.") }
+        try await replies.prepare()
         #expect(try await replies.reply(to: "Hello") == Reply(text: "It is noon."))
         rig.link.lock()
         try await until { replies.notice.hasPrefix("A Mac is paired but not connected.") }
         await #expect(throws: LinkError.locked) { try await replies.reply(to: "Hello") }
         rig.link.unpair()
-        try await until { replies.notice == LocalReplySource().notice }
+        try await until { replies.notice == unpaired }
         await #expect(throws: LinkError.unpaired) { try await replies.reply(to: "Hello") }
-        #expect(try await replies.reply(to: "Hello").isLocalTest, "said once")
     }
 
     @Test func anUnreadablePairingIsNotTakenForNone() async {

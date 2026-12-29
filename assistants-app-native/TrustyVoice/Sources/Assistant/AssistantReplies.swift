@@ -2,30 +2,27 @@ import Foundation
 import Observation
 import os
 
-/// Why: without a pairing the app must work as before and say so; with one it must never repeat words as an answer.
-/// What: the local test only while no Mac is paired, otherwise the assistant or an error.
-/// Test: `AssistantRepliesTests`
+/// Why: only the assistant on the paired Mac answers. The app never repeats the user's words as an answer.
+/// What: the assistant's answer or an error. Without a pairing `notice` says how to pair.
+/// Test: `AssistantRepliesTests`, `PairingGuideTests`
 final class AssistantReplies: ReplySource {
     private let link: AssistantLink
-    private let local = LocalReplySource()
-    private let text: ObservedText
-    /// The conversation counts on the Mac, so a turn must not get a local reply when the pairing is removed.
-    private let expectsMac = OSAllocatedUnfairLock(initialState: false)
+    private let phase: ObservedPhase
 
     @MainActor init(link: AssistantLink) {
         self.link = link
-        text = ObservedText(Self.notice(link.phase))
+        phase = ObservedPhase(link.phase)
         follow()
     }
 
-    var notice: String { text.value }
+    var notice: String { Self.notice(phase.value) }
+    var needsPairing: Bool { phase.value == .unpaired }
 
     /// Unlocks a paired Mac, so that no turn is spoken for nothing.
     func prepare() async throws {
-        let phase = await link.phase
-        expectsMac.withLock { $0 = phase != .unpaired }
-        switch phase {
-        case .unpaired, .ready: return
+        switch await link.phase {
+        case .ready: return
+        case .unpaired: throw LinkError.unpaired
         case .revoked: throw LinkError.revoked
         case .working: throw LinkError.connecting
         case .locked:
@@ -36,19 +33,12 @@ final class AssistantReplies: ReplySource {
     }
 
     func reply(to text: String) async throws -> Reply {
-        let isPaired = await link.phase != .unpaired
-        let expected = expectsMac.withLock { expects in
-            defer { expects = isPaired }
-            return expects
-        }
-        if isPaired { return Reply(text: try await link.ask(text)) }
-        // Said once; after that the local test goes on as without a pairing.
-        guard !expected else { throw LinkError.unpaired }
-        return try await local.reply(to: text)
+        guard await link.phase != .unpaired else { throw LinkError.unpaired }
+        return Reply(text: try await link.ask(text))
     }
 
     @MainActor private func follow() {
-        text.value = withObservationTracking { Self.notice(link.phase) } onChange: { [weak self] in
+        phase.value = withObservationTracking { link.phase } onChange: { [weak self] in
             // The change is not made yet when this is called.
             Task { @MainActor in self?.follow() }
         }
@@ -56,21 +46,22 @@ final class AssistantReplies: ReplySource {
 
     private static func notice(_ phase: AssistantLink.Phase) -> String {
         switch phase {
-        case .unpaired: LocalReplySource().notice
-        case .ready: "Connected to your Mac. The text of each turn goes to your default assistant there. Sound stays on this device."
+        case .unpaired:
+            "Conversation needs your assistant on your Mac, and no Mac is paired. On your Mac, open Paired Devices in Trusty Assistants and tap Pair device. Then tap “Pair with your Mac” below and scan the code. Until then the microphone stays off here. Dictation and meetings work without a Mac."
+        case .ready: "Connected to your Mac. The text of each turn goes to your default assistant there. The sound of your voice stays on this device."
         case .locked, .working, .revoked: "A Mac is paired but not connected. Start asks you to unlock it first."
         }
     }
 }
 
-/// `ReplySource.notice` is read without the main actor, so an `@Observable` class of the main actor cannot hold it.
-private final class ObservedText: Observable, Sendable {
+/// The properties of a `ReplySource` are read without the main actor, so an `@Observable` class of the main actor cannot hold it.
+private final class ObservedPhase: Observable, Sendable {
     private let registrar = ObservationRegistrar()
-    private let state: OSAllocatedUnfairLock<String>
+    private let state: OSAllocatedUnfairLock<AssistantLink.Phase>
 
-    init(_ value: String) { state = OSAllocatedUnfairLock(initialState: value) }
+    init(_ value: AssistantLink.Phase) { state = OSAllocatedUnfairLock(initialState: value) }
 
-    var value: String {
+    var value: AssistantLink.Phase {
         get {
             registrar.access(self, keyPath: \.value)
             return state.withLock { $0 }

@@ -36,10 +36,10 @@ final class AppModel {
     let log = AudioLog()
 
     init(dictation: any DictationService, conversation: any ConversationService,
-         replies: any ReplySource, meeting: MeetingModel, route: AudioRoute, language: String) {
+         replies: any ReplySource, voice: AnswerVoice? = nil, meeting: MeetingModel, route: AudioRoute, language: String) {
         self.language = language
         self.dictation = DictationModel(service: dictation)
-        self.conversation = ConversationModel(service: conversation, replies: replies)
+        self.conversation = ConversationModel(service: conversation, replies: replies, voice: voice)
         self.meeting = meeting
         self.route = route
         self.dictation.microphone.beforeStart = { [conversation = self.conversation] in
@@ -75,14 +75,16 @@ final class AppModel {
         }
     }
 
-    /// Speech is recognised on the device only.
-    convenience init(locale: Locale = SpeechLanguage.current(), replies: any ReplySource = LocalReplySource()) {
+    /// Speech is recognised on the device only. Without a `link` only the Apple voice speaks.
+    convenience init(locale: Locale = SpeechLanguage.current(), replies: any ReplySource, link: AssistantLink? = nil) {
         let store = MeetingStore()
         let recognizer = AppleSpeechRecognizer(locale: locale).onDeviceOnly()
+        let apple = AppleSpeechSource(locale: locale), voice = link.map { AnswerVoice(apple: apple, link: $0) }
         self.init(dictation: Dictation(recognizer: recognizer),
-                  conversation: VoiceConversation(recognizer: recognizer, speech: AppleSpeechSource(locale: locale),
-                                                  turnSilence: ConversationModel.turnSilence),
-                  replies: replies,
+                  conversation: VoiceConversation(recognizer: recognizer, speech: voice ?? apple,
+                                                  turnSilence: ConversationModel.turnSilence,
+                                                  keepsReply: { SpokenApproval.matches($0) }),
+                  replies: replies, voice: voice,
                   meeting: MeetingModel(service: MeetingRecorder(store: store), store: store, player: FilePlayer()),
                   route: AudioRoute(), language: SpeechLanguage.name(of: locale))
     }

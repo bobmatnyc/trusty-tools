@@ -10,7 +10,7 @@ struct TrustyVoiceApp: App {
     init() {
         let link = AssistantLink()
         _link = State(initialValue: link)
-        _model = State(initialValue: AppModel(replies: AssistantReplies(link: link)))
+        _model = State(initialValue: AppModel(replies: AssistantReplies(link: link), link: link))
     }
 
     var body: some Scene {
@@ -49,7 +49,7 @@ struct RootView: View {
                         DictationView(model: model.dictation)
                     }
                     Tab("Conversation", systemImage: "bubble.left.and.bubble.right", value: AppModel.Mode.conversation) {
-                        ConversationView(model: model.conversation)
+                        ConversationView(model: model.conversation, link: link)
                     }
                     Tab("Meetings", systemImage: "person.2.wave.2", value: AppModel.Mode.meetings) {
                         MeetingView(model: model.meeting, transcripts: transcripts)
@@ -58,7 +58,7 @@ struct RootView: View {
                 .navigationTitle("Trusty Voice")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
-                    NavigationLink { PairingView(link: link) } label: { Label("Your Mac", systemImage: link.symbol) }
+                    NavigationLink { PairingView(link: link, marin: model.conversation.marin) } label: { Label("Your Mac", systemImage: link.symbol) }
                         .accessibilityLabel("Your Mac: \(link.title)")
                     NavigationLink { LicensesView(log: model.log) } label: { Label("About", systemImage: "info.circle") }
                         .accessibilityLabel("About and licenses")
