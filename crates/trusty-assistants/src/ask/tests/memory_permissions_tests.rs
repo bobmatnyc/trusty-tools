@@ -112,9 +112,9 @@ async fn an_owner_turn_with_memory_write_gets_the_write_tools_and_saves() {
 }
 
 /// Why: #12453 (Architect ruling) — a manifest whose allow list has only the
-/// old `memory_write` entry keeps `memory_remember`, `memory_list` and
-/// `memory_forget` on an owner turn, as before the manifest checks; a save
-/// still passes the scope and the mutation guard and is stored.
+/// old `memory_write` entry keeps `memory_remember` and `memory_forget` on an
+/// owner turn, and `memory_list` by its read scope, as before the manifest
+/// checks; a save still passes the scope and the mutation guard and is stored.
 #[tokio::test]
 async fn the_old_memory_write_entry_keeps_remember_list_and_forget() {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -132,8 +132,10 @@ async fn the_old_memory_write_entry_keeps_remember_list_and_forget() {
     assert_eq!(texts, vec![FACT.to_string()]);
 }
 
-/// Why: G3 — with an allow list set, a memory tool it does not name is not
-/// offered even when the scope is granted; a glob names every match.
+/// Why: G3 — with an allow list set, a memory write it does not name is not
+/// offered even when the scope is granted; a glob names every match. #12453
+/// (Architect ruling): the list gates writes only, so `memory_list`, a read,
+/// stays with `memory.read` though the list does not name it.
 #[tokio::test]
 async fn a_memory_tool_missing_from_tools_allow_is_not_offered() {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -147,7 +149,7 @@ async fn a_memory_tool_missing_from_tools_allow_is_not_offered() {
     let (offered, _) = ask(&tmp, &a, CLI, false, daemon.socket(), &[]).await;
     assert!(offers(&offered, "memory_remember"), "{offered:?}");
     assert!(!offers(&offered, "memory_forget"), "{offered:?}");
-    assert!(!offers(&offered, "memory_list"), "{offered:?}");
+    assert!(offers(&offered, "memory_list"), "a read: {offered:?}");
 
     manifest(&tmp, &format!("allow=['memory_*']\n{scopes}"));
     let (offered, _) = ask(&tmp, &a, CLI, false, daemon.socket(), &[]).await;

@@ -143,11 +143,11 @@ async fn every_memory_read_is_held_to_the_own_palace() {
     assert_eq!(received(&memory.calls()), expected);
 }
 
-/// Why: #12453 G3 — the manifest's `memory.read` scope and `[tools].allow`
-/// decide which trusty-memory reads an ask offers; a bare tool name in the
-/// list names the server's read. Without `memory.read` none is offered.
+/// Why: #12453 G3 (Architect ruling) — the trusty-memory reads follow the
+/// manifest's `memory.read` scope alone: an allow list that names no read
+/// still gets every read, and without `memory.read` none is offered.
 #[tokio::test]
-async fn a_memory_read_the_manifest_does_not_grant_is_not_offered() {
+async fn memory_reads_follow_the_read_scope_not_the_allow_list() {
     let tmp = tempfile::tempdir().unwrap();
     let memory = memory_server(tmp.path());
     let servers = global(tmp.path(), &[(MEMORY, &memory.script)]);
@@ -164,14 +164,15 @@ async fn a_memory_read_the_manifest_does_not_grant_is_not_offered() {
     };
     let _seam = test_seam::install(&a, vec![dir.clone()]);
 
-    grant("allow=['memory_recall','kg_*']\nscopes=['memory.read']");
-    let expected: Vec<String> = ["kg_list_subjects", "kg_query", "memory_recall"]
+    grant("allow=['memory_remember']\nscopes=['memory.read']");
+    let mut expected: Vec<String> = PALACE_READS
         .iter()
         .map(|tool| composed_name(MEMORY, tool))
         .collect();
+    expected.sort();
     assert_eq!(ask_with(a.clone(), &servers, &[]).await, expected);
 
-    grant("allow=['memory_recall']\nscopes=['memory.write']");
+    grant("allow=['memory_remember']\nscopes=['memory.write']");
     assert!(ask_with(a, &servers, &[]).await.is_empty());
 }
 
