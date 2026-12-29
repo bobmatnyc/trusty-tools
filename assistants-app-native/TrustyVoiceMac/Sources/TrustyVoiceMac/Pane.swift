@@ -31,6 +31,7 @@ import VoiceMacCore
     /// The screen of the notice, and the last signal that was shown.
     private var noticeScreen: NSScreen?
     private var lastSignal = 0
+    private var watch: Task<Void, Never>?
 
     init(app: DictationController, face: MiniWindow, openRecording: @escaping @MainActor () -> Void,
          openSettings: @escaping @MainActor (SystemPermissions.Page) -> Void) {
@@ -73,6 +74,7 @@ import VoiceMacCore
              app.isAccessibilityMissing, app.isHistoryOpen, app.isPaneOpen, app.history.entries.count, app.engine,
              app.model, app.isPreparing, app.download?.engine, app.engineProblem, app.isHeldTextHidden, app.heldSignals,
              app.hasEarlierText, app.quitLine)
+        watchForPasswordFields()
         guard app.isDetailVisible || app.needsHeldNotice else {
             panel.takesKeys = false
             panel.orderOut(nil)
@@ -108,6 +110,29 @@ import VoiceMacCore
         if isSignal { signal(isNew: isNew) }
         // SwiftUI lays out the new state after this turn.
         Task { @MainActor [weak self] in self?.resize() }
+    }
+
+    /// While a kept text can be read over another app: at once, and then twice a second.
+    private func watchForPasswordFields() {
+        guard app.needsHeldNotice, !app.isHeldTextHidden else {
+            watch?.cancel()
+            watch = nil
+            return
+        }
+        guard watch == nil else { return }
+        lookForPasswordField()
+        watch = Task { [weak self] in
+            while true {
+                try? await Task.sleep(for: .milliseconds(500))
+                guard !Task.isCancelled, let self else { return }
+                lookForPasswordField()
+            }
+        }
+    }
+
+    private func lookForPasswordField() {
+        let session = CGSessionCopyCurrentDictionary() as? [String: Any]
+        if session?["CGSSessionScreenIsLocked"] as? Bool != true { app.lookForPasswordField() }
     }
 
     /// The user pressed the key again and nothing starts, so the notice shows once more. It says so to VoiceOver too.

@@ -36,7 +36,7 @@ struct HistoryView: View {
         return HStack(alignment: .top, spacing: 8) {
             Text(time).font(.caption).monospacedDigit().foregroundStyle(.secondary).frame(width: 58, alignment: .leading)
             VStack(alignment: .leading, spacing: 2) {
-                Text(entry.text).font(.callout).lineLimit(4)
+                Text(entry.shown).font(.callout).lineLimit(4)
                 if let kept = entry.kept {
                     Label(kept == .unconfirmed ? "May not have arrived" : "Not inserted",
                           systemImage: entry.isWaiting ? "circle.fill" : "circle")

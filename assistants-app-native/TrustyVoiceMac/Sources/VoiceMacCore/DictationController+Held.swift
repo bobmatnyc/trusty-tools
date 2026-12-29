@@ -34,6 +34,24 @@ extension DictationController {
         }
     }
 
+    /// Nil while it is hidden, in Full too.
+    public var heldTextShown: String? {
+        guard case .held(let text, _) = phase, !isHeldTextHidden else { return nil }
+        return text
+    }
+
+    /// The user can go to a password field while the notice is there. macOS does not tell, so the notice asks again and
+    /// again; not while the Mac is locked, because the login window protects the keyboard then.
+    public func lookForPasswordField() {
+        guard heldTextShown != nil, isSecure(ports.focus.focusedField()) else { return }
+        hideHeldText()
+    }
+
+    func hideHeldText() {
+        isHeldTextHidden = true
+        history.hide(heldID)
+    }
+
     /// For VoiceOver. Without the text itself, which other people could hear.
     public var heldAnnouncement: String? {
         guard case .held(_, let reason) = phase else { return nil }

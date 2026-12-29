@@ -114,7 +114,7 @@ struct FullView: View {
                     Button(app.copiedID == entry.id ? "Copied" : "Copy") { app.copyPastText(entry.id) }
                 }
                 ScrollView {
-                    Text(entry.text).font(.title3).lineSpacing(4).textSelection(.enabled)
+                    Text(entry.shown).font(.title3).lineSpacing(4).textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
             } else {

@@ -107,6 +107,41 @@ import Testing
         #expect(!rig.app.isHeldTextHidden)
     }
 
+    /// `heldTextShown` and `shown` are all that the notice, Full and the list draw.
+    @Test func aPasswordFieldThatComesLaterHidesTheTextForGood() async {
+        await keepText()
+        rig.app.lookForPasswordField()
+        #expect(rig.app.heldTextShown == "secret words" && rig.app.history.entries[0].shown == "secret words")
+        rig.mac.fields[1]?.isSecure = true
+        rig.mac.focused = 1
+        rig.app.lookForPasswordField()
+        #expect(rig.app.heldTextShown == nil && rig.app.isHeldTextHidden)
+        rig.mac.focused = nil
+        rig.app.lookForPasswordField()
+        rig.app.insertHeldText()
+        await rig.app.settle()
+        #expect(rig.app.heldTextShown == nil, "a failed Insert does not show it again")
+        #expect(!rig.app.history.entries[0].shown.contains("secret"))
+        rig.app.copyHeldText()
+        #expect(rig.mac.clipboardText == "secret words")
+        #expect(!rig.app.history.entries[0].shown.contains("secret"), "the list goes on hiding it")
+    }
+
+    @Test func aHiddenTextStaysHiddenWhenItMakesRoom() async {
+        await keepText()
+        rig.mac.fields[2]?.isSecure = true
+        rig.app.lookForPasswordField()
+        rig.mac.fields[2]?.isSecure = false
+        await rig.optionW()
+        #expect(rig.app.phase == .recording && rig.app.hasEarlierText)
+        #expect(!rig.app.history.entries[0].shown.contains("secret"))
+        rig.app.cancel()
+        await rig.app.settle()
+        rig.mac.focused = 1
+        await keepText()
+        #expect(rig.app.heldTextShown == "secret words", "a new text begins visible")
+    }
+
     @Test func aLockedMacDoesNotHideTheText() async {
         await rig.record()
         rig.mac.isKeyboardProtected = true

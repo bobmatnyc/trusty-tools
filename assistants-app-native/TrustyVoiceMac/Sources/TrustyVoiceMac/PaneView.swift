@@ -87,7 +87,7 @@ struct SessionNotes: View {
                 Spacer()
                 Button("Close") { app.dismiss() }
             }
-        case .held(let text, let reason):
+        case .held(_, let reason):
             if isNotice {
                 Label { Text(reason.title) } icon: { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange) }
                     .font(.headline)
@@ -96,11 +96,11 @@ struct SessionNotes: View {
             line(reason.line)
             if reason == .noField, let missing = app.missingField { line(missing.line).foregroundStyle(.secondary) }
             if isNotice, app.canInsertHeldText { line("To insert it now: click your text field, then Insert here.") }
-            if isNotice, app.isHeldTextHidden {
-                line("The text is not shown, because a password field is near.").foregroundStyle(.secondary)
-            } else {
+            if let text = app.heldTextShown {
                 ScrollView { Text(text).textSelection(.disabled).frame(maxWidth: .infinity, alignment: .leading) }
                     .frame(height: textHeight)
+            } else {
+                line("The text is not shown, because a password field is or was near.").foregroundStyle(.secondary)
             }
             HStack {
                 if isNotice, app.canInsertHeldText { Button("Insert") { app.insertHeldText() } }

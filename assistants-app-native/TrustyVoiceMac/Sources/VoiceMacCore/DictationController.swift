@@ -34,8 +34,8 @@ public enum Phase: Equatable, Sendable {
     public internal(set) var isBlockedByHeldText = false
     /// Counts the times that the notice of a kept text has to catch the eye: when it comes, and at each refused start or quit.
     public private(set) var heldSignals = 0
-    /// A password field was or is there, so the notice does not show the text.
-    public private(set) var isHeldTextHidden = false
+    /// A password field was or is there, so no window shows the text. It stays so until a new recording.
+    public internal(set) var isHeldTextHidden = false
 
     /// Why no field was found, while text is held for that reason.
     public internal(set) var missingField: MissingField?
@@ -297,6 +297,7 @@ public enum Phase: Equatable, Sendable {
         let field = ports.focus.focusedField()
         inputs = (ports.focus.inputCount, nil)
         missingField = nil
+        isHeldTextHidden = false
         // The search of a start that failed may still run.
         target?.cancel()
         isPrivate = isSecure(field)
@@ -305,7 +306,7 @@ public enum Phase: Equatable, Sendable {
         enqueue { [weak self] in await self?.open(id) }
     }
 
-    private func isSecure(_ field: Field?) -> Bool { field?.isSecure == true || ports.focus.isKeyboardProtected }
+    func isSecure(_ field: Field?) -> Bool { field?.isSecure == true || ports.focus.isKeyboardProtected }
 
     /// An Electron app shows its fields only when asked, and some time later. The app must stay in front.
     private func findTarget(_ field: Field?, app: Int32?) -> Task<Field?, Never> {
@@ -484,9 +485,10 @@ public enum Phase: Equatable, Sendable {
     private func hold(_ text: String, _ reason: Reason, _ id: Int?) {
         ports.log.note(reason == .unconfirmed ? .unconfirmed : .held(reason))
         isBlockedByHeldText = false
-        // Not a question of the protected keyboard: the login window has it while the Mac is locked.
-        isHeldTextHidden = isPrivate || reason == .secureField
         heldID = id
+        // Never back to false here: a failed Insert keeps a hidden text hidden. Not a question of the protected keyboard:
+        // the login window has it while the Mac is locked.
+        if isPrivate || reason == .secureField { hideHeldText() }
         history.mark(id, kept: reason)
         phase = .held(text, reason)
         heldSignals += 1
@@ -494,7 +496,7 @@ public enum Phase: Equatable, Sendable {
 
     /// The notice moves to where the user is now, which can be a password field.
     private func refuseForHeldText() {
-        if isSecure(ports.focus.focusedField()) { isHeldTextHidden = true }
+        lookForPasswordField()
         isBlockedByHeldText = true
         heldSignals += 1
     }

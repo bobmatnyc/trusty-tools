@@ -12,7 +12,11 @@ public struct PastText: Identifiable, Equatable, Sendable {
     public fileprivate(set) var kept: Reason?
     /// A new recording took the place of its notice, and the user has not copied it since.
     public fileprivate(set) var isWaiting = false
+    /// A password field was near while the text was kept. Never taken back.
+    public fileprivate(set) var isHidden = false
 
+    /// What the screen shows. Copy still gives the text.
+    public var shown: String { isHidden ? "Not shown, because a password field was near. You can copy it." : text }
     public var detail: String { "\(engine.name), \(seconds.formatted(.number.precision(.fractionLength(1)))) s" }
 }
 
@@ -42,6 +46,7 @@ public struct History: Equatable, Sendable {
     func has(_ text: String, id: Int?) -> Bool { entries.contains { $0.id == id && $0.text == text } }
 
     mutating func mark(_ id: Int?, kept: Reason?) { change(id) { $0.kept = kept } }
+    mutating func hide(_ id: Int?) { change(id) { $0.isHidden = true } }
     mutating func setWaiting(_ id: Int?, _ isWaiting: Bool) { change(id) { $0.isWaiting = isWaiting } }
 
     private mutating func change(_ id: Int?, _ change: (inout PastText) -> Void) {
