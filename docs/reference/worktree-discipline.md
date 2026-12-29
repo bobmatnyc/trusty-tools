@@ -122,14 +122,36 @@ git -C <path> checkout
 ```
 
 Gates refuse there: they exit non-zero before any work, because a gate that reads
-only the files present can pass wrongly (#14249). `check_changelog_fragment.sh`
-judges commits, so it still runs. Two cases are not refused: a direct `cargo`
-command, and `rg` or `grep`, which miss absent files without a message.
-`git grep <pattern> origin/main` searches everything.
+only the files present can pass wrongly (#14249). These refuse:
+
+- every `scripts/check*` gate, except the seven below;
+- the test selection and the test gate plan;
+- the release scripts `bump-version.sh`, `package_content.sh`,
+  `preflight-publish.sh`, `publish-dry-run-order.sh` and `release-gate.sh`;
+- `ci-crate-relevance.sh`, `member-gate-lints.sh` and
+  `test_trusty_common_lanes.sh`.
+
+These do not refuse:
+
+- `check_bundle_pr_current.sh` and `check_changelog_fragment.sh`, which judge
+  commits or the index;
+- `check_fastembed_cache.sh`, `check_issue_labels.py`,
+  `check_ort_runtime_load.sh` and `check_owner_scenarios.py`, which read only the
+  paths given to them;
+- `check_test_count.sh`, which runs the command given to it;
+- the `check_adr.sh` copy in the `tm-adr` skill, which runs in projects without
+  the rule. `scripts/check_adr.sh` refuses;
+- the self-tests, and every other script that does not call one that refuses, for
+  example `assemble-changelog.sh`;
+- a direct `cargo` command;
+- `rg` and `grep`, which miss absent files without a message.
+  `git grep <pattern> origin/main` searches everything.
 
 Make the worktree full with `git -C <path> sparse-checkout disable`. The rule is
 [`scripts/lib/require_full.sh`](../../scripts/lib/require_full.sh); every new
-`scripts/check*` gate runs it.
+`scripts/check*` gate runs it. `scripts/check_require_full_selftest.sh` holds the
+list of exceptions and fails for a new gate without the rule. A new gate with
+another name must be added to its `ALSO` list by hand.
 
 ## Worktree Cleanup
 

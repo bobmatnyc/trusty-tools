@@ -7,7 +7,8 @@
 # What: exit 0 when <dir> is in a git checkout with every tracked file present,
 #   and when <dir> is in no git checkout at all (an exported tree). Exit 2 when
 #   a tracked file is left out (the skip-worktree bit is set and the file is
-#   absent), and when git cannot read a checkout that is there.
+#   absent), when git cannot read a checkout that is there, and when
+#   GIT_INDEX_FILE names an absent file, which git reads as an empty index.
 # Usage: a gate runs it before its first work and before any cargo call:
 #     bash "$SCRIPT_DIR/lib/require_full.sh" "$REPO_ROOT" || exit 2 # #14249
 #   Python and Node gates run the same command as a subprocess. It is run, not
@@ -27,6 +28,11 @@ refuse() {
 [ -n "$dir" ] && [ -d "$dir" ] || refuse "require_full.sh: '$dir' is not a directory"
 
 if top="$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null)" && [ -n "$top" ]; then
+  # Git reads a relative GIT_INDEX_FILE from the top of the worktree.
+  if [ -n "${GIT_INDEX_FILE+set}" ] && ! (cd "$top" && [ -f "$GIT_INDEX_FILE" ]); then
+    refuse "GIT_INDEX_FILE names an index that is not there ($GIT_INDEX_FILE), so it is unknown whether files are left out" \
+      "unset GIT_INDEX_FILE, then run the check again"
+  fi
   index="$(git -C "$top" -c core.quotePath=false ls-files -v)" ||
     refuse "TOOL ERROR: git ls-files failed in $top, so it is unknown whether files are left out"
   # S (s with assume-unchanged) marks the skip-worktree bit that sparse checkout sets.

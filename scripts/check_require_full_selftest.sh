@@ -12,8 +12,11 @@
 #     2. the line cap finds an oversized file in the full worktree and refuses
 #        in the sparse one, where that file is absent;
 #     3. the test selection refuses before any cargo call;
-#     4. every scripts/check* gate, and each script in ALSO, refuses there
-#        before any cargo call, unless EXEMPT names it with a reason.
+#     4. the ADR check refuses where docs/adr is present and another decisions
+#        directory is not, and its skill copy runs as before without the rule;
+#     5. every scripts/check* gate, and each script in ALSO, refuses there
+#        before any cargo call, unless EXEMPT names it with a reason;
+#     6. the two release scripts that write files have written none.
 # Usage: bash scripts/check_require_full_selftest.sh
 # Exit: 0 when every case holds; 1 naming each case that does not.
 # Test: this file is the test; line-cap.yml runs it on every PR.
@@ -22,22 +25,23 @@ set -uo pipefail
 
 # <file>|<reason>. Only a check that reads no working-tree file belongs here.
 EXEMPT='
-check_adr.sh|byte-for-byte copy of the tm-adr skill script, which runs in projects without lib/; it fails without docs/adr
 check_bundle_pr_current.sh|reads commits only, never the working tree
 check_changelog_fragment.sh|judges the commits or the index; an absent manifest or changelog makes it fail
 check_fastembed_cache.sh|reads a model cache directory given by path
 check_issue_labels.py|reads JSON files given by path
 check_ort_runtime_load.sh|runs one binary given by path
 check_owner_scenarios.py|reads the files given by path and fails on an absent one
-check_test_count.sh|reads test output from stdin or a given file
+check_test_count.sh|runs the command it is given, or reads a given file, and counts tests in the output; it reads no file of the repository itself
 '
 # Scripts with another name that answer for the repository.
-ALSO='ci-crate-relevance.sh member-gate-lints.sh preflight-publish.sh publish-dry-run-order.sh
-release-gate.sh select-test-crates.sh test_trusty_common_lanes.sh'
+ALSO='bump-version.sh ci-crate-relevance.sh member-gate-lints.sh package_content.sh
+preflight-publish.sh publish-dry-run-order.sh release-gate.sh select-test-crates.sh test_trusty_common_lanes.sh'
 
 # args_of <file>: the arguments a gate needs to get past its usage check.
 args_of() {
   case "$1" in
+    bump-version.sh) echo "alpha patch --no-changelog" ;;
+    package_content.sh) echo "--version 1.2.3" ;;
     check-changelog-assembled.sh | check-crate-size.sh | check-tag-publish-parity.sh) echo "alpha 1.0.0" ;;
     check-tag-ancestry.sh) echo "HEAD" ;;
     check_asset_test_filter.py) echo "check" ;;
@@ -101,10 +105,15 @@ setup git -C "$FULL" add -A
 # The line cap of the fixture accepts the scripts' own size, so only big.rs can break it.
 setup bash "$FULL/scripts/check_line_cap.sh" --seed
 for ((i = 0; i < 600; i++)); do echo "pub fn f$i() {}"; done >"$FULL/crates/beta/src/big.rs"
+# One sound ADR, and a violation in the decisions directory that is left out.
+mkdir -p "$FULL/docs/adr" "$FULL/docs/beta/decisions"
+printf '# 0001. Seed\n\n- **Status:** Rejected\n\n## Context\n\nx\n\n## Decision\n\nx\n\n## Consequences\n\nx\n' \
+  >"$FULL/docs/adr/0001-seed.md"
+echo "# 0002. Not listed in a README" >"$FULL/docs/beta/decisions/0002-seed.md"
 setup git -C "$FULL" add -A
-setup git -C "$FULL" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit -q -m base
+setup git -C "$FULL" -c user.name=t -c user.email=t -c commit.gpgsign=false commit -q -m base
 setup git -C "$FULL" worktree add --detach --no-checkout "$SPARSE"
-setup git -C "$SPARSE" sparse-checkout set --cone scripts crates/alpha
+setup git -C "$SPARSE" sparse-checkout set --cone scripts crates/alpha docs/adr
 setup git -C "$SPARSE" checkout
 [ -d "$SPARSE/crates/alpha" ] && [ ! -e "$SPARSE/crates/beta" ] || { echo "FAIL - setup: the worktree is not sparse" >&2; exit 1; }
 
@@ -135,6 +144,17 @@ echo "not an index" >"$WORK/corrupt/.git/index"
 run "$WORK" bash "$RULE" "$WORK/corrupt"
 expect "rule: an unreadable index is refused" 2 "TOOL ERROR"
 
+export GIT_INDEX_FILE="$WORK/no-such-index"
+run "$SPARSE" bash "$RULE" "$SPARSE"
+expect "rule: an absent GIT_INDEX_FILE is refused" 2 "GIT_INDEX_FILE names an index that is not there"
+GIT_INDEX_FILE=""
+run "$SPARSE" bash "$RULE" "$SPARSE"
+expect "rule: an empty GIT_INDEX_FILE is refused" 2 "GIT_INDEX_FILE names an index that is not there"
+GIT_INDEX_FILE=".git/index"
+run "$FULL/crates" bash "$RULE" "$FULL"
+expect "rule: a GIT_INDEX_FILE that is there passes, as in a commit hook" 0
+unset GIT_INDEX_FILE
+
 # ---- 2. the line cap
 run "$FULL" bash scripts/check_line_cap.sh
 expect "line cap: the full worktree shows the oversized file" 1 "crates/beta/src/big.rs"
@@ -148,7 +168,33 @@ for mode in "--files crates/alpha/src/f1.rs" "--range HEAD..HEAD" "--files crate
   refused "test selection: $mode is refused"
 done
 
-# ---- 4. every gate
+# ---- 4. the ADR check
+ADR_ARGS="--no-index --require-metadata-from 0002 --extra-dirs docs/*/decisions"
+adr() { # <dir> <script>
+  set -f
+  # shellcheck disable=SC2086  # ADR_ARGS is a list of plain words
+  run "$1" bash "$2" $ADR_ARGS
+  set +f
+}
+adr "$FULL" scripts/check_adr.sh
+expect "adr: the full worktree shows the violation" 1 "docs/beta/decisions/0002-seed.md"
+adr "$SPARSE" scripts/check_adr.sh
+refused "adr: the worktree without that directory is refused"
+[ ! -e "$SPARSE/docs/beta" ] || bad "adr: docs/beta must be absent from the sparse worktree"
+# The skill copy stands in a project without the rule and is not refused.
+cp "$SCRIPTS/check_adr.sh" "$SPARSE/docs/adr/check_adr.sh"
+adr "$SPARSE" docs/adr/check_adr.sh
+expect "adr: a copy without the rule beside it runs as before" 0 "1 ADRs consistent"
+rm "$SPARSE/docs/adr/check_adr.sh"
+setup cmp "$SCRIPTS/check_adr.sh" "$SCRIPTS/../content/skills/tm-adr/scripts/check_adr.sh"
+# A cone below scripts/ keeps scripts/*.sh and leaves scripts/lib out.
+setup git -C "$SPARSE" sparse-checkout set --cone scripts/tests crates/alpha docs/adr
+[ ! -e "$SPARSE/scripts/lib" ] || bad "adr: scripts/lib must be absent for the next case"
+adr "$SPARSE" scripts/check_adr.sh
+expect "adr: a tracked rule that is left out refuses" 2 "lib/require_full.sh"
+setup git -C "$SPARSE" sparse-checkout set --cone scripts crates/alpha docs/adr
+
+# ---- 5. every gate
 for path in "$SCRIPTS"/check*; do
   f="${path##*/}"
   case "$f" in *selftest.sh | *.test.mjs) continue ;; esac
@@ -174,7 +220,11 @@ while IFS='|' read -r f _; do
   [ -z "$f" ] || [ -f "$SCRIPTS/$f" ] || bad "EXEMPT names $f, which does not exist"
 done <<<"$EXEMPT"
 
-# ---- 5. the repair that the message names
+# ---- 6. the refused release scripts wrote nothing
+left="$(git -C "$SPARSE" status --porcelain -- crates Cargo.toml Cargo.lock; ls -d "$SPARSE/target" 2>/dev/null)"
+if [ -z "$left" ]; then ok "release scripts: no file written"; else bad "release scripts wrote files" "$left"; fi
+
+# ---- 7. the repair that the message names
 setup git -C "$SPARSE" sparse-checkout disable
 run "$SPARSE" bash scripts/check_line_cap.sh
 expect "repair: after sparse-checkout disable the line cap sees the file" 1 "crates/beta/src/big.rs"
