@@ -245,17 +245,15 @@ extension FluidVoiceVectors: VoiceEmbedder {}
 
     /// Works also when the voices cannot be opened.
     public func deleteAll() {
-        var names: [String] = ((try? store.read()) ?? []).map(\.name)
-        names += remembered.values.map { $0.name }
-        names += suggested.values
         do { try store.deleteAll() } catch {
             say(Self.notDeleted)
             return
         }
-        forget(names)
+        forget(remembered.values.map { $0.name } + suggested.values)
         list = list.map { _ in [] }
     }
 
+    /// A name that the user gave a speaker stays in the text.
     private func forget(_ names: [String]) {
         deletions += 1
         hasVoices = store.hasVoices
@@ -265,7 +263,6 @@ extension FluidVoiceVectors: VoiceEmbedder {}
         for name in names {
             suggested = suggested.filter { !Self.same($0.value, name) }
             remembered = remembered.filter { !Self.same($0.value.name, name) }
-            text.removeName(name)
         }
     }
 

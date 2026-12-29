@@ -162,8 +162,9 @@ It records a meeting and writes the text after the user presses Stop. It is in F
   all. After a restart “Show Text” opens it without a new recognition. It holds the id of its recording;
   the text of another one, a link and a file above 20 MB are not read. If it cannot be read, the app says so and offers
   “Make Text”. If it cannot be saved, the app says so and the text stays on the screen.
-- The names that the user gives the speakers are not in the file; they last while the text is open. So a deleted voice
-  leaves no label there, but a name that somebody said in the meeting stays in its text.
+- The names that the user gives the speakers are saved in the same file with each change. They stay there, also after a
+  remembered voice is deleted, until the user changes them, makes the text again or deletes the recording. A text saved
+  by build 17 has no names and still opens.
 - One text is made at a time. Meanwhile the other text buttons are off, and the list says why. A recording that ends
   meanwhile gets no text by itself; its row says so until the user presses “Make Text”.
 - Only one of dictation and the two testers has the microphone. The recording goes on while Full is covered, in the
@@ -175,6 +176,8 @@ It records a meeting and writes the text after the user presses Stop. It is in F
 - With the Parakeet model on this Mac, a preview of the text shows below Stop while the meeting is recorded, whatever
   engine is chosen: “You” and “Others” in one order of time, without names, and the open words in grey italics. Parakeet
   knows English only. Without the model there is no preview, and nothing offers a download.
+- “Hide Preview” takes the words off the screen at once, for example while it is shared, and “Show Preview” brings them
+  back with what was said meanwhile. The recording goes on. Each recording begins with the preview in view.
 - The preview is in memory only and goes at Stop, without a last pass. The text after Stop is made as before and is the only
   one that stays. The preview gets a copy of the sound beside the files (`MeetingCopy`), with the same times. It runs in two
   loops with the one Parakeet of the app, so dictation and preview take turns.
@@ -200,6 +203,7 @@ is stored.
   still hold an old file together with its key item.
 - The limits are in `VoiceRules`: similarity 0.70, a margin of 0.15 and 60 s of own speech. They are careful guesses,
   not proven error rates.
+- Deleting a voice leaves its name in the meeting texts, and the question before it says so.
 - When the speaker model changes, the stored numbers are deleted; names and dates stay.
 - A new Mac cannot read the voices. An ad hoc build can bring a keychain question after each rebuild.
 

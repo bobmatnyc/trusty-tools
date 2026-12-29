@@ -19,6 +19,7 @@ public struct PreviewEngine: Sendable {
 /// What: the text of the running recording, from a copy of its sound: one loop for each track, their words in one order of
 /// time. It is in memory only and goes with the end of the recording, without a final pass. Without the model it is not
 /// there. After a failure it says so once, and does not try again before the next recording. It never calls the recorder.
+/// The user can hide the words, for example while the screen is shared; the loops go on, so nothing is missing afterwards.
 /// Test: `MeetingPreviewTests`, `MeetingWithPreviewTests`
 @MainActor @Observable public final class MeetingPreview {
     /// Words that stay as they are. A line of the other track can still come before them.
@@ -47,6 +48,8 @@ public struct PreviewEngine: Sendable {
     private(set) var lines: [Line] = []
     /// By their begin, at most one for each track.
     private(set) var rests: [Rest] = []
+    /// The user's click. Each recording begins with the words in view.
+    private(set) var isHidden = false
     private(set) var isRunning = false
     private(set) var hasStopped = false
     /// False for a meeting in person: nobody knows who speaks.
@@ -70,6 +73,13 @@ public struct PreviewEngine: Sendable {
     }
 
     var isShown: Bool { isRunning || hasStopped }
+    /// What may be on the screen; the view draws no other words.
+    var shownLines: [Line] { isHidden ? [] : lines }
+    var shownRests: [Rest] { isHidden ? [] : rests }
+    /// The title of the button, which VoiceOver reads too.
+    var hideTitle: String { isHidden ? "Show Preview" : "Hide Preview" }
+    func hideOrShow() { isHidden.toggle() }
+
     /// Its files were there until a moment ago, so what macOS says about free space may be old.
     var isFreeingSpace: Bool { stoppedAt.map { now() - $0 < Self.freeingSeconds } ?? false }
 
@@ -109,7 +119,7 @@ public struct PreviewEngine: Sendable {
     /// The recording is over, and its words leave the screen.
     func forget() {
         close()
-        (lines, rests, hasStopped, stoppedAt) = ([], [], false, nil)
+        (lines, rests, isHidden, hasStopped, stoppedAt) = ([], [], false, false, nil)
     }
 
     // MARK: Loops

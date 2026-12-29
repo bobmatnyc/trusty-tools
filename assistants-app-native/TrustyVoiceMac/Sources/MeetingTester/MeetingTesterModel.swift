@@ -40,7 +40,7 @@ import VoiceMacCore
     public private(set) var playing: SavedMeeting.ID?
     /// The recording whose text `text` holds or makes.
     public private(set) var textOf: SavedMeeting.ID?
-    /// What `text` holds is in the file beside the sound. The names in it are not.
+    /// What `text` holds, with its names, is in the file beside the sound.
     public private(set) var isTextSaved = false
     /// The recordings with a saved text.
     public private(set) var withText: Set<SavedMeeting.ID> = []
@@ -89,7 +89,7 @@ import VoiceMacCore
         self.maximumSeconds = maximumSeconds
         self.maximumPieces = maximumPieces
         self.create = create
-        text.meetingFinished = { [weak self] in self?.save($0) }
+        text.meetingChanged = { [weak self] in self?.save($0) }
         recovery = Task { await recover() }
     }
 
@@ -451,14 +451,17 @@ import VoiceMacCore
         if message == .textNotSaved || message == .textUnreadable { message = nil }
     }
 
-    /// The complete text of `textOf`. What is on the screen stays, also when this fails.
+    /// The complete text of `textOf`, or a name in it that changed. What is on the screen stays, also when this fails; the
+    /// file then has the text from before, or none.
     private func save(_ transcript: FileTranscript) {
         guard let id = textOf else { return }
         do {
             try store.save(transcript, of: id)
             isTextSaved = true
             withText.insert(id)
+            if message == .textNotSaved { message = nil }
         } catch {
+            isTextSaved = false
             message = .textNotSaved
         }
     }

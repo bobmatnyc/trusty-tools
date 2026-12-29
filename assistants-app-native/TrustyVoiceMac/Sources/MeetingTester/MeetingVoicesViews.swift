@@ -74,14 +74,8 @@ struct RememberedVoicesView: View {
             Button("Keep", role: .cancel) {}
         } message: { what in
             switch what {
-            case .person(let name):
-                Text("\(name)\u{2019}s voice numbers, name and dates are removed. \(name)\u{2019}s name leaves the open "
-                     + "text. Saved texts have numbers for the speakers, not these names. A name that somebody said in a "
-                     + "meeting stays in its text. Text that you copied stays.")
-            case .all:
-                Text("All remembered voices are removed, and their names leave the open text. Saved texts have numbers "
-                     + "for the speakers, not these names. A name that somebody said in a meeting stays in its text. "
-                     + "Recordings, their texts and copied text stay.")
+            case .person(let name): Text(whatDeletingRemoves(name))
+            case .all: Text(whatDeletingRemoves(nil))
             }
         }
     }
@@ -133,4 +127,16 @@ func consent(_ asked: MeetingVoices.Question) -> String {
     text += "Once a voice is remembered, the app compares the voices in each meeting text with the remembered voices by itself. "
     text += "It asks you before it uses a name."
     return text
+}
+
+/// What the user reads before a remembered voice is deleted; nil for all of them.
+/// Test: `theQuestionBeforeADeleteSaysThatNamesStay`
+func whatDeletingRemoves(_ name: String?) -> String {
+    let kept = " A text goes when you delete its recording. Text that you copied stays."
+    guard let name else {
+        return "All remembered voices are removed, with their names and dates. The names stay in your meeting texts, also in older "
+            + "ones." + kept
+    }
+    return "\(name)\u{2019}s voice numbers and dates are removed, and \(name) leaves this list. The name \(name) stays in your "
+        + "meeting texts, also in older ones." + kept
 }

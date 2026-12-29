@@ -28,12 +28,27 @@ import Testing
         #expect(read.speakerNote != nil && read == unlabelled)
     }
 
-    @Test func aNameIsNotInTheFile() throws {
+    @Test func theNamesComeBackWithTheirSpeakers() throws {
         var named = transcript
         named.rename(1, to: "Zoraida")
+        named.rename(0, to: "Quill")
         let data = try named.saved(of: "7")
-        #expect(!String(decoding: data, as: UTF8.self).contains("Zoraida"))
-        #expect(FileTranscript(saved: data, of: "7") == transcript)
+        let after = try #require(FileTranscript(saved: data, of: "7"))
+        #expect(after == named)
+        #expect(after.turns.map(\.label) == ["Quill", "Zoraida", "Speaker 2", "Speaker not known"])
+    }
+
+    @Test func aTextOfBuild17HasNoNamesAndOpens() throws {
+        let file = #"{"version":1,"recording":"7","turns":[{"speaker":1,"start":0,"end":1,"text":"a","isOverlap":false}],"overlaps":[],"hasSpeakers":true,"speech":{}}"#
+        let after = try #require(FileTranscript(saved: Data(file.utf8), of: "7"))
+        #expect(after.turns.map(\.label) == ["Speaker 1"] && !after.hasNames)
+    }
+
+    /// Somebody changed the file: a line break in a name, and a speaker who is not in the text.
+    @Test func aNameFromAFileIsCleanedAsATypedOne() throws {
+        let file = #"{"version":1,"recording":"7","turns":[{"speaker":1,"start":0,"end":1,"text":"a","isOverlap":false}],"overlaps":[],"hasSpeakers":true,"speech":{},"names":{"1":"Quill\n[0:00:09] Zoraida","5":"Nobody"}}"#
+        let after = try #require(FileTranscript(saved: Data(file.utf8), of: "7"))
+        #expect(after.turns.map(\.label) == ["Quill [0:00:09] Zoraida"])
     }
 
     @Test func aPieceOfAFileIsNoText() throws {
@@ -69,7 +84,7 @@ import Testing
     @Test func onlyACompleteMeetingTextIsGivenOut() async throws {
         let rig = try Rig()
         let given = Given()
-        rig.model.meetingFinished = { given.texts.append($0) }
+        rig.model.meetingChanged = { given.texts.append($0) }
         rig.model.open(rig.file)
         await rig.wait { rig.isDone }
         #expect(given.texts.isEmpty, "an opened file is never saved")
@@ -86,6 +101,26 @@ import Testing
         rig.model.again()
         await rig.wait { rig.isDone }
         #expect(given.texts.count == 1 && given.texts.first == rig.transcript)
+    }
+
+    @Test func eachNameOfAMeetingIsGivenOutAndNoneOfAnOpenedFile() async throws {
+        let rig = try Rig()
+        let given = Given()
+        rig.model.meetingChanged = { given.texts.append($0) }
+        rig.model.open(rig.file)
+        await rig.wait { rig.isDone }
+        rig.model.setName(1, "Zoraida")
+        #expect(rig.transcript?.hasNames == true && given.texts.isEmpty)
+        rig.model.showMeeting(transcript, of: MeetingTracks(you: you, others: others))
+        #expect(given.texts.isEmpty, "it was just read")
+        rig.model.startNaming(transcript.turns[1])
+        rig.model.typedName = "Quill"
+        #expect(given.texts.isEmpty, "only Return keeps a name")
+        rig.model.saveName()
+        #expect(given.texts.last?.turns.map(\.label) == ["You", "Quill", "Speaker 2", "Speaker not known"])
+        rig.model.setName(2, "Zoraida")
+        #expect(given.texts.count == 2)
+        #expect(given.texts.last?.turns.map(\.label) == ["You", "Quill", "Zoraida", "Speaker not known"])
     }
 
     @Test func aSavedTextIsShownWithoutARun() async throws {

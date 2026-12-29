@@ -69,6 +69,43 @@ import Testing
         await rig.stop()
     }
 
+    @Test func oneClickHidesTheWordsAndAnotherShowsThemAll() async {
+        let rig = await running(), preview = rig.recorder.preview
+        live.me.confirm("before", provisional: "open")
+        await rig.wait { preview.lines.count == 1 }
+        #expect(!preview.isHidden && preview.shownLines.count == 1 && preview.shownRests.count == 1, "in view at the start")
+        preview.hideOrShow()
+        #expect(preview.isHidden && preview.shownLines.isEmpty && preview.shownRests.isEmpty)
+        #expect(rig.recorder.isPreviewShown, "the button stays")
+        live.others.confirm("meanwhile")
+        await rig.wait { preview.lines.count == 2 }
+        #expect(preview.isHidden && preview.shownLines.isEmpty, "new words do not bring it back")
+        #expect(live.me.isRunning && live.others.isRunning && rig.recorder.phase == .recording(zoom))
+        preview.hideOrShow()
+        #expect(Set(preview.shownLines.map(\.segment.text)) == ["before", "meanwhile"] && preview.shownRests.count == 1)
+        await rig.stop()
+    }
+
+    @Test func theButtonSaysWhatItDoes() async {
+        let rig = await running(), preview = rig.recorder.preview
+        #expect(preview.hideTitle == "Hide Preview")
+        preview.hideOrShow()
+        #expect(preview.hideTitle == "Show Preview")
+        await rig.stop()
+    }
+
+    @Test func theNextRecordingBeginsWithTheWordsInView() async {
+        let rig = await running()
+        rig.recorder.preview.hideOrShow()
+        rig.hear(.me)
+        rig.clock += 1
+        await rig.stop()
+        await rig.record()
+        await rig.wait { rig.recorder.preview.isRunning }
+        #expect(rig.recorder.isPreviewShown && !rig.recorder.preview.isHidden)
+        await rig.stop()
+    }
+
     @Test func theOpenWordsAreApartAndInTheOrderOfTheirBegin() async {
         let rig = await running(), preview = rig.recorder.preview
         rig.clock += 10

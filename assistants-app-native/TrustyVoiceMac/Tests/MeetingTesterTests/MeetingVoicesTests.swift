@@ -100,25 +100,30 @@ import Testing
         #expect(rig.voices.message == nil)
     }
 
-    @Test func deletingAPersonRemovesNameNumbersAndLabel() async throws {
+    @Test func deletingAPersonRemovesTheVoiceAndKeepsTheLabels() async throws {
         let rig = try await VoiceRig(stored: [ben])
         rig.name(1, "Anna")
         await rig.remember(1)
         rig.name(2, "anna")
         rig.voices.delete("Anna")
         #expect(rig.saved == [ben])
-        #expect(rig.labels == ["Speaker 1", "Speaker 2", "Speaker 3"])
+        #expect(rig.labels == ["Anna", "anna", "Speaker 3"])
         #expect(rig.voices.rememberedDate(of: 1) == nil)
     }
 
-    @Test func deleteAllRemovesFileKeyAndNames() async throws {
+    @Test func deleteAllRemovesFileAndKeyAndKeepsTheLabels() async throws {
         let rig = try await VoiceRig(stored: [anna, ben])
         await rig.voices.compareIfDue()
         rig.voices.accept(1)
         rig.voices.deleteAll()
         #expect(!rig.store.hasVoices && rig.keys.keys.isEmpty && !rig.voices.hasVoices)
-        #expect(rig.labels == ["Speaker 1", "Speaker 2", "Speaker 3"])
+        #expect(rig.labels == ["Anna", "Speaker 2", "Speaker 3"])
         #expect(rig.voices.suggestion(for: 2) == nil)
+    }
+
+    @Test func theQuestionBeforeADeleteSaysThatNamesStay() {
+        #expect(whatDeletingRemoves("Quill").contains("The name Quill stays in your meeting texts, also in older ones."))
+        #expect(whatDeletingRemoves(nil).contains("The names stay in your meeting texts, also in older ones."))
     }
 
     @Test func anUnreadableFileIsNotOverwritten() async throws {
