@@ -63,6 +63,14 @@ Everything goes under `<repo>/.trusty-mpm/perf/` (excluded locally through `.git
 
 R3 also appends to `~/.trusty-tools/drift/mem-search/runs.jsonl`.
 
+## Process footprint history
+
+R1 also reads the physical footprint and its lifetime peak of every trusty process, through `scripts/lib/perf_proc_footprint.py` (`proc_pid_rusage`, `proc_pidinfo`; the processes are not paused). RSS counts shared pages, so it cannot show the growth of one process. No rule reads these values yet.
+
+- `proc-mem/<YYYY-MM>.ndjson`: a process row has `footprint_kb` and `footprint_peak_kb`; a shim total row has the sum in `footprint_kb`.
+- `proc-mem/shims-<YYYY-MM-DD>.ndjson` (UTC day; newest 14 files kept): one row per shim process per tick, with `ts`, `role`, `pid`, `start_s` (epoch seconds), `ppid`, `footprint_kb`, `footprint_peak_kb` and `rss_kb`. Follow one shim by `pid` plus `start_s`, because pids are reused.
+- A value that cannot be read is `null`. The role row counts the reasons in `footprint_missing`: `gone`, `denied`, `reused`, `no_counter`, `error`. A total with this field is the sum of the processes that were read.
+
 ## Install and upgrade
 
 1. Create the timer worktree once, from the main checkout: `git worktree add --detach .trusty-mpm/perf/timer-checkout origin/main`.
