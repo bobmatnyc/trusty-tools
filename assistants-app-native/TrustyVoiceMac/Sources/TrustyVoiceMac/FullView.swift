@@ -4,8 +4,8 @@ import VoiceMacCore
 
 /// Why: some work needs room: a longer text to read, a sound file with its speakers, the lists of past texts and of own words.
 /// What: five parts, chosen in the toolbar, which macOS draws in glass. Above them, in every part, is the running
-/// dictation. Texts have a plain background.
-/// Test: by hand on a Mac; its rules in `ViewModeTests`.
+/// dictation: the wave from edge to edge, and below it the buttons and the words. Texts have a plain background.
+/// Test: by hand on a Mac; its rules in `ViewModeTests` and `FullLayoutTests`.
 struct FullView: View {
     let app: DictationController
     let file: FileTranscriptModel
@@ -15,17 +15,23 @@ struct FullView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
+            Trace(app: app, isRound: false)
+                .frame(maxWidth: .infinity)
+                .frame(height: FullLayout.waveHeight)
+                .padding(.horizontal, FullLayout.waveEdge)
+                .padding(.vertical, FullLayout.gap)
             VStack(alignment: .leading, spacing: 10) {
-                session
+                controls
                 SessionNotes(app: app, openSettings: openSettings)
             }
             .buttonStyle(.glass)
-            .padding(16)
+            .padding(.horizontal, FullLayout.edge)
+            .padding(.bottom, FullLayout.bottom)
             Divider()
             part.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
         // Room for the title and all parts in the toolbar.
-        .frame(minWidth: 720, minHeight: 520)
+        .frame(minWidth: 720, minHeight: 560)
         .toolbar {
             ToolbarItem(placement: .principal) {
                 Picker("Part", selection: Binding(get: { app.section }, set: { app.choose($0) })) {
@@ -40,28 +46,25 @@ struct FullView: View {
         }
     }
 
-    private var session: some View {
+    /// The time is before the word, so it moves nothing when it comes.
+    private var controls: some View {
         HStack(spacing: 14) {
             GlassEffectContainer {
                 HStack(spacing: 10) {
-                    MainControl(app: app, size: 52)
+                    MainControl(app: app, size: FullLayout.controlsHeight)
                     if app.canCancel {
                         RoundButton(name: "Cancel the dictation", symbol: "xmark", size: 36) { app.cancel() }.disabled(app.draft != nil)
                     }
                 }
             }
-            Trace(app: app, isRound: false)
-                .frame(maxWidth: .infinity)
-                .frame(height: 72)
-            VStack(alignment: .trailing, spacing: 4) {
-                Label(app.statusWord, systemImage: app.isMicrophoneOpen ? "record.circle.fill" : "waveform")
-                    .foregroundStyle(app.isMicrophoneOpen ? Color.red : Color.primary)
-                Elapsed(app: app)
-                ShortcutButton(app: app)
-            }
-            .font(.callout.weight(.semibold))
-            .frame(width: 110, alignment: .trailing)
+            Spacer()
+            Elapsed(app: app)
+            Label(app.statusWord, systemImage: app.isMicrophoneOpen ? "record.circle.fill" : "waveform")
+                .foregroundStyle(app.isMicrophoneOpen ? Color.red : Color.primary)
+            ShortcutButton(app: app)
         }
+        .font(.callout.weight(.semibold))
+        .frame(height: FullLayout.controlsHeight)
     }
 
     @ViewBuilder private var part: some View {

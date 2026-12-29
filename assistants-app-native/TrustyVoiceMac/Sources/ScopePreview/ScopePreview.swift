@@ -5,7 +5,8 @@ import VoiceMacCore
 
 /// Why: the look can be judged from a picture, without a microphone, a window or a permission.
 /// What: scope-preview <folder>. Makes an "ah" from silence to loud, and a hum and an "s" at normal loudness, measures
-/// them as the app does, and writes scope-dark.png and scope-light.png. Prints the height of each. Not part of the app.
+/// them as the app does, and writes scope-dark.png and scope-light.png, with the head of Full below. Prints the height of each.
+/// Not part of the app.
 /// Test: scripts/remote-scope-preview.sh
 @main struct ScopePreview {
     private struct Failure: Error {}
@@ -80,9 +81,30 @@ private struct Sheet: View {
         VStack(spacing: 24) {
             row(0..<4)
             row(4..<sounds.count)
+            full(3, width: 720)
+            full(4, width: 1224)
         }
         .padding(24)
         .background(scheme == .dark ? Color(white: 0.13) : Color.white)
+    }
+
+    /// The head of Full in a window of this width, on the hardest ground for the wave. Buttons and words are only marked.
+    private func full(_ index: Int, width: CGFloat) -> some View {
+        let wave = FullLayout.wave(width: width), controls = FullLayout.controls(width: width)
+        return VStack(spacing: 0) {
+            drawing(sounds[index].1, .line)
+                .frame(width: wave.width, height: wave.height)
+                .padding(.vertical, FullLayout.gap)
+            HStack {
+                Circle().fill(.red).frame(width: controls.height, height: controls.height)
+                Spacer()
+                Text("Full, \(Int(width)) points: \(sounds[index].0)").foregroundStyle(scheme == .dark ? Color.white : Color.black)
+            }
+            .frame(width: controls.width, height: controls.height)
+            .padding(.bottom, FullLayout.bottom)
+        }
+        .frame(width: width, height: FullLayout.height)
+        .background(Color(white: scheme == .dark ? 0.2 : 0.92))
     }
 
     private func row(_ range: Range<Int>) -> some View {

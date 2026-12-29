@@ -12,6 +12,9 @@ public struct StandingWave: Sendable {
         case line, dome
     }
 
+    /// How far the line stays away from the left and the right edge of its frame. In Full it touches the edges of the window.
+    public static func sideMargin(_ form: Form) -> Double { form == .line ? 0 : 4 }
+
     /// How far a place, 0...1 from left to right, is from the newest sound, 0...1.
     public static func distance(at place: Double) -> Double { min(abs(2 * place - 1), 1) }
 

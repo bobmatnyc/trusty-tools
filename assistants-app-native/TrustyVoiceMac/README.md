@@ -62,7 +62,8 @@ change to Mini the Dock icon goes away then. With Full open all the time nothing
 The whole face of Mini is one piece of Liquid Glass. `FaceGlass.clearness` is the one number for how much of the desktop
 comes through its film, 80 %. Words, symbols and the wave have a soft shadow of their own instead of a dark plate;
 `FaceGlassTests` says when that gets too weak on white. The wave runs from edge to edge, cut by the circle. In Full it lies on
-the window itself, without a ground or an edge, in darker colours in light mode. Buttons on the face are light discs, because glass on glass is
+the window itself, from its left to its right edge, without a ground or a frame, in darker colours in light mode. The buttons, the
+time and the status are in a row of their own below it; `FullLayout` has these places. Buttons on the face are light discs, because glass on glass is
 hard to read; in Full they are glass. `FaceLayout` has the places: words and wave in the upper half, controls in the lower.
 Texts and lists have a plain ground.
 Not in this app: a conversation with the assistant.
