@@ -5,7 +5,7 @@ import VoiceMacCore
 /// Why: Mini and Full show the same sound, and neither knows how it is drawn.
 /// What: a dome for the upper half of Mini and a line for Full, both as wide as their place; broken when nothing is
 /// recorded. In Mini the colours are always the bright ones, on glass with a shadow. In Full the line lies on the window
-/// itself, so its colours follow light and dark mode.
+/// itself, so its colours follow light and dark mode. While a text is pasted, level lines rise there instead.
 /// Test: by hand on a Mac.
 struct Trace: View {
     let app: DictationController
@@ -13,7 +13,13 @@ struct Trace: View {
 
     var body: some View {
         Group {
-            if isRound {
+            if case .pasting(let roll) = app.band {
+                if isRound {
+                    PasteBand(roll: roll, form: .dome).environment(\.colorScheme, .dark)
+                } else {
+                    PasteBand(roll: roll, form: .line)
+                }
+            } else if isRound {
                 ScopeTrace(model: app.scope, isRecording: app.phase == .recording)
                     .environment(\.colorScheme, .dark)
             } else {
@@ -22,6 +28,9 @@ struct Trace: View {
         }
         // Dragging the face goes through it.
         .allowsHitTesting(false)
+        .onChange(of: app.isPasting) {
+            if app.announcesPaste(isRound: isRound) { AccessibilityNotification.Announcement("Pasting").post() }
+        }
     }
 }
 

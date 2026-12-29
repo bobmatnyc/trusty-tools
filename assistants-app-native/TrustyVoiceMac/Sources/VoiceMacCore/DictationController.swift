@@ -28,6 +28,8 @@ public enum Phase: Equatable, Sendable {
     public internal(set) var phase = Phase.idle {
         didSet { syncHotKeys() }
     }
+    /// The paste that runs now; see DictationController+Paste.swift.
+    public internal(set) var pasteRoll: PasteRoll?
     /// The picture of the sound for `ScopeTrace` and `ScopeWave`.
     public let scope = ScopeModel()
     /// The user's own words.
@@ -160,6 +162,7 @@ public enum Phase: Equatable, Sendable {
         isAccessibilityMissing = !ports.permissions.accessibility
         isPaneOpen = showsClashNote
         syncHotKeys()
+        insertion.pressed = { [weak self] in self?.pasteRoll = PasteRoll(began: .now) }
         desk.isDictating = { [weak self] in self?.isDictating == true }
         refreshEngine()
         // The engine that is not chosen may have left something too.
@@ -477,6 +480,7 @@ public enum Phase: Equatable, Sendable {
 
     /// After an insertion; no reason means that the text arrived. `id` is its entry in the list.
     func finish(_ text: String, _ reason: Reason?, _ id: Int?, hasField: Bool) {
+        endPaste()
         guard let reason else {
             history.mark(id, kept: nil)
             ports.log.note(.inserted)

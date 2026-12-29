@@ -97,6 +97,9 @@ public struct StandingWave: Sendable {
         return Self.quiet + (color - Self.quiet) * share
     }
 
+    /// The colours for level lines: cyan in the middle, violet outside.
+    public static func levelColor(at distance: Double) -> SIMD3<Double> { cyan + (violet - cyan) * distance }
+
     /// Steep at first, because a laptop microphone gives normal speech at only about -34 dB: that fills 0.77.
     /// Then ever flatter, so louder is still higher and nothing reaches the edge.
     static func bend(_ loudness: Double) -> Double { 0.96 * (1 - exp(-7 * min(max(loudness, 0), 1))) }

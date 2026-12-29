@@ -24,6 +24,8 @@ public enum Reason: Equatable, Sendable {
     private var waiting: (text: String, changeCount: Int, done: @MainActor () -> Void)?
     /// The Mac was locked, or the app quits, before the key press.
     private var isStopped = false
+    /// Called right after macOS took the key press, so it cannot make the paste later.
+    var pressed: @MainActor () -> Void = {}
     /// When this insertion asks no more; set by the first look without an answer.
     private var lastLook: ContinuousClock.Instant?
 
@@ -72,6 +74,7 @@ public enum Reason: Equatable, Sendable {
             restoreClipboard()
             return .pasteFailed
         }
+        pressed()
         let arrived = await waitForChange(of: target, from: last?.mark)
         restoreClipboard()
         return arrived ? nil : .unconfirmed

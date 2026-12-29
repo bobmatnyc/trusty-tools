@@ -201,7 +201,7 @@ extension DictationController {
         case .preparing: "Preparing"
         case .recording: "Recording"
         case .transcribing: "Writing"
-        case .inserting: "Inserting"
+        case .inserting: isPasting ? "Pasting" : "Inserting"
         case .notice: "Message"
         case .held: "Text kept"
         }

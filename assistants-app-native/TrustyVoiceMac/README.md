@@ -296,6 +296,10 @@ field, each rule that made a text uncertain, and a press of the shortcut that di
 - It draws at most 30 times a second, and not at all in a hidden window or about 0.6 s after the last sound arrived.
 - With Reduce Motion it draws once per buffer, without swing or glow. A broken line means that nothing is recorded.
 
+While a text is pasted, a few level lines rise in the place of the wave (`PasteBand`), and the word is "Pasting". That is from the
+moment macOS took Command-V to the end of the insertion: at least 0.2 seconds, and about five when the app never confirms the
+text. Before the key press, for a copy and for a kept text there are no lines. With Reduce Motion they stand still.
+
 `scripts/remote-scope-preview.sh <tar> <sha256> <new folder>` draws silence, room noise,
 quiet, normal and loud speech, a hum and an "s" into two PNG files.
 

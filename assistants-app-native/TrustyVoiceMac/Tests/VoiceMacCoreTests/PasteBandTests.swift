@@ -1,0 +1,165 @@
+import Foundation
+import Observation
+import Testing
+@testable import VoiceMacCore
+
+/// The lines of a paste: when they are there, and how they move.
+@MainActor struct PasteBandTests {
+    let rig = Rig()
+
+    /// True once `pasteRoll` changed, even for a moment that no test sees.
+    private final class Flag: @unchecked Sendable { var isSet = false }
+
+    private func watchForPaste() -> Flag {
+        let flag = Flag(), app = rig.app
+        withObservationTracking { _ = app.pasteRoll } onChange: { flag.isSet = true }
+        return flag
+    }
+
+    /// Stops, and returns while the app waits for the text to arrive.
+    private func pasteAndWait() async {
+        rig.pauses.isHeld = true
+        rig.keys.press(13, .option)
+        await rig.wait { rig.pauses.isWaiting }
+    }
+
+    @Test func theLinesRunFromTheKeyPressToTheEnd() async {
+        await rig.record()
+        #expect(rig.app.band == .recording)
+        var isEarly = true
+        rig.mac.whenPressed = { [rig] in isEarly = rig.app.isPasting }
+        await pasteAndWait()
+        #expect(!isEarly && rig.mac.presses == 1)
+        #expect(rig.app.isPasting && rig.app.phase == .inserting && rig.app.statusWord == "Pasting")
+        #expect(rig.app.band != .recording && rig.app.band != .idle)
+        rig.pauses.release()
+        await rig.app.settle()
+        #expect(!rig.app.isPasting && rig.app.phase == .idle && rig.app.band == .idle)
+    }
+
+    @Test func aLongLookBeforeThePasteShowsNoLines() async {
+        await rig.record()
+        let flag = watchForPaste()
+        rig.mac.emptyLooks = 1_000
+        await pasteAndWait()
+        #expect(rig.app.phase == .inserting && rig.app.band == .idle && rig.app.statusWord == "Inserting")
+        #expect(!flag.isSet && rig.mac.presses == 0)
+        rig.mac.emptyLooks = 0
+        rig.pauses.release()
+        await rig.app.settle()
+        #expect(rig.app.phase == .idle && flag.isSet)
+    }
+
+    @Test func theInsertButtonShowsThemToo() async {
+        await rig.record()
+        rig.mac.focused = 2
+        await rig.optionW()
+        #expect(rig.app.phase == .held("secret words", .focusMoved) && rig.app.band == .idle)
+        rig.pauses.isHeld = true
+        rig.app.insertHeldText()
+        await rig.wait { rig.pauses.isWaiting }
+        #expect(rig.app.isPasting)
+        rig.pauses.release()
+        await rig.app.settle()
+        #expect(!rig.app.isPasting && rig.app.phase == .idle)
+    }
+
+    @Test func aPasteThatNobodyConfirmsEndsWithTheKeptText() async {
+        rig.mac.ignoresPaste = true
+        await rig.record()
+        await pasteAndWait()
+        #expect(rig.app.isPasting)
+        rig.pauses.release()
+        await rig.app.settle()
+        #expect(rig.app.phase == .held("secret words", .unconfirmed) && rig.app.band == .idle)
+    }
+
+    @Test(arguments: [Reason.focusMoved, .noField, .secureField, .accessibilityMissing, .clipboardUnreadable, .pasteFailed, .stoppedEarly])
+    func withoutAPasteThereAreNoLinesNotForAMoment(reason: Reason) async {
+        if reason == .noField { rig.mac.focused = nil }
+        await rig.record()
+        let flag = watchForPaste()
+        switch reason {
+        case .focusMoved: rig.mac.focused = 2
+        case .secureField: rig.mac.fields[1]?.isSecure = true
+        case .accessibilityMissing: rig.permissions.accessibility = false
+        case .clipboardUnreadable: rig.mac.isReadable = false
+        case .pasteFailed: rig.mac.acceptsKey = false
+        case .stoppedEarly: rig.app.interrupt()
+        default: break
+        }
+        if reason == .stoppedEarly { await rig.app.settle() } else { await rig.optionW() }
+        #expect(rig.app.phase == .held("secret words", reason))
+        #expect(!flag.isSet && rig.app.band == .idle)
+    }
+
+    @Test func aCopyShowsNoLines() async {
+        await rig.record()
+        rig.mac.focused = 2
+        await rig.optionW()
+        let flag = watchForPaste()
+        rig.app.copyHeldText()
+        rig.app.copyLastText()
+        #expect(rig.mac.clipboardText == "secret words" && !flag.isSet && rig.app.band == .idle)
+    }
+
+    @Test(arguments: ["mini", "full", "closed", "in the Dock"]) func oneViewSaysIt(view: String) async {
+        if view == "full" || view == "in the Dock" { rig.app.switchView(to: .full) }
+        if view == "closed" { rig.app.closeView() }
+        if view == "in the Dock" { rig.app.setFullAway(true) }
+        await rig.record()
+        #expect(!rig.app.announcesPaste(isRound: true) && !rig.app.announcesPaste(isRound: false))
+        await pasteAndWait()
+        #expect(rig.app.announcesPaste(isRound: true) == (view != "full"))
+        #expect(rig.app.announcesPaste(isRound: false) == (view == "full"))
+        rig.pauses.release()
+        await rig.app.settle()
+        #expect(!rig.app.announcesPaste(isRound: true) && !rig.app.announcesPaste(isRound: false))
+    }
+
+    // MARK: The lines
+
+    /// Three seconds in small steps: many times through the loop.
+    private let times = (0...1_440).map { Double($0) / 480 }
+
+    @Test func theLinesOnlyRise() {
+        var last: [Int: Double] = [:]
+        for time in times {
+            for line in PasteLines.lines(at: time) {
+                if let before = last[line.id] { #expect(line.height > before) }
+                #expect((0..<1).contains(line.height) && (0...1).contains(line.opacity))
+                last[line.id] = line.height
+            }
+        }
+        #expect(last.count > PasteLines.count * 3)
+    }
+
+    @Test func noLineJumpsInOrOut() {
+        var before: [Int: PasteLines.Line] = [:]
+        for time in times {
+            let now = Dictionary(uniqueKeysWithValues: PasteLines.lines(at: time).map { ($0.id, $0) })
+            for line in now.values where before[line.id] == nil && time > 0 { #expect(line.height < 0.01 && line.opacity < 0.01) }
+            for line in before.values where now[line.id] == nil { #expect(line.height > 0.99 && line.opacity < 0.01) }
+            for line in now.values {
+                if let old = before[line.id] { #expect(abs(line.opacity - old.opacity) < 0.03) }
+            }
+            before = now
+        }
+    }
+
+    @Test func aFewLinesAreThereFromTheStartAndFadeAtTheTop() {
+        for time in times {
+            let seen = PasteLines.lines(at: time).filter { $0.opacity > 0.1 }
+            #expect((2...4).contains(seen.count))
+        }
+        #expect(PasteLines.opacity(at: 0) == 0 && PasteLines.opacity(at: 1) == 0 && PasteLines.opacity(at: 0.4) == 1)
+        #expect(PasteLines.opacity(at: 0.9) < PasteLines.opacity(at: 0.75))
+    }
+
+    @Test func badTimesAreHarmlessAndStillLinesLeaveTheMiddleFree() {
+        for time in [-1, .nan, .infinity, -.infinity, 1e300] { #expect(PasteLines.lines(at: time).count <= PasteLines.count + 1) }
+        #expect(PasteLines.lines(at: -1) == PasteLines.lines(at: 0))
+        #expect(PasteLines.still.count == PasteLines.count)
+        #expect(PasteLines.still.allSatisfy { abs($0.height - 0.5) > 0.12 && $0.opacity > 0.1 })
+    }
+}
