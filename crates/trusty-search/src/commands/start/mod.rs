@@ -69,6 +69,10 @@ mod tests_9169;
 #[cfg(test)]
 mod tests_12365;
 
+// #14256: a boot-parked index's status refusal names the boot rule.
+#[cfg(test)]
+mod tests_14256;
+
 // #13137: a flagged sensitive-path approval survives warm-boot restore.
 #[cfg(test)]
 mod tests_13137;
