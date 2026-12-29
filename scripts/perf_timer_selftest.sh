@@ -415,8 +415,16 @@ STUBEOF
 		cat >"$bb/sampler.sh" <<SAMPEOF
 #!/bin/sh
 t=""
-while [ \$# -gt 0 ]; do [ "\$1" = "--tool" ] && t="\$2"; shift; done
+o=""
+while [ \$# -gt 0 ]; do
+	[ "\$1" = "--tool" ] && t="\$2"
+	[ "\$1" = "--out-dir" ] && o="\$2"
+	shift
+done
 echo "\$t" >>"$bb/ran"
+mkdir -p "\$o" && echo run >>"\$o/samples.ndjson"
+[ -f "$bb/break-\$t" ] && { rm -f "$bb/perf/timer-state/r2-try-\$t"; mkdir "$bb/perf/timer-state/r2-try-\$t"; }
+[ -f "$bb/kill-\$t" ] && kill -KILL "\$(sed -n 's/^pid=//p' "$bb/perf/timer-state/tick.lock/owner")"
 rc=0
 [ -f "$bb/rc-\$t" ] && rc="\$(cat "$bb/rc-\$t")"
 exit "\$rc"
@@ -490,6 +498,119 @@ SAMPEOF
 	r2r_run 04 2033-05-18
 	check "r2 stamp failure: tool not rerun next tick" ran_tool memory 1
 	check "r2 stamp failure: r2-day stamped" test "$(cat "$bb/perf/timer-state/r2-day" 2>/dev/null)" = 2033-05-18
+
+	# #10210: rc=31 (stopped early, partial data) is retried in the window.
+	# shellcheck disable=SC2329 # called through check()
+	last_rec() { grep -- "--tool sampler-$1 " "$bb/rec.txt" 2>/dev/null | tail -n 1 | grep -q -- "$2"; }
+	# shellcheck disable=SC2329 # called through check()
+	dirs_n() { # $1 tool, $2 count: that many attempt dirs, each written once
+		[ "$(find "$bb/perf/$1/sampler" -name samples.ndjson 2>/dev/null | wc -l | tr -d ' ')" = "$2" ] &&
+			[ "$(cat "$bb/perf/$1/sampler"/*/samples.ndjson | wc -l | tr -d ' ')" = "$2" ]
+	}
+	r2r_setup partial
+	echo 31 >"$bb/rc-memory"
+	r2r_run 03 2033-05-18
+	check "r2 partial: rc=31 says stopped early, will be retried" \
+		last_rec memory "--verdict warn --reason stopped early on 2033-05-18, attempt 1; will be retried"
+	check "r2 partial: rc=31 leaves r2-day unstamped" test ! -e "$bb/perf/timer-state/r2-day"
+	r2r_run 03 2033-05-18
+	check "r2 partial: retried while the other tool is done" ran_tool memory 2
+	check "r2 partial: the done tool is not rerun" ran_tool search 1
+	check "r2 partial: no ok before a complete run" rec_count "sampler-memory --verdict ok" 0
+	rm -f "$bb/rc-memory"
+	r2r_run 04 2033-05-18
+	check "r2 partial: 31 then 0 ends ok" last_rec memory "--verdict ok"
+	check "r2 partial: 31 then 0 stamps r2-day" test -s "$bb/perf/timer-state/r2-day"
+	r2r_run 05 2033-05-18
+	r2r_run 07 2033-05-18
+	check "r2 partial: no run and no final status after ok" ran_tool memory 3
+	check "r2 partial: ok stays the last status" last_rec memory "--verdict ok"
+	check "r2 partial: one output dir per attempt" dirs_n memory 3
+
+	r2r_setup partialclose
+	r2r_run 23 2033-05-17
+	echo 31 >"$bb/rc-memory"
+	echo 30 >"$bb/rc-search"
+	r2r_run 03 2033-05-18
+	r2r_run 06 2033-05-18
+	echo 30 >"$bb/rc-memory"
+	r2r_run 06 2033-05-18
+	r2r_run 07 2033-05-18
+	r2r_run 08 2033-05-18
+	check "r2 partial close: tried on every tick in the window only" ran_tool memory 3
+	check "r2 partial close: one final warn with attempts and partial count" \
+		rec_count "sampler-memory --verdict warn --reason window closed without a complete run on 2033-05-18; attempts: 3, with partial data: 2; last stop reason: sampler stop L1 > 8" 1
+	check "r2 partial close: no-sample day is skipped, not warn" \
+		rec_count "sampler-search --verdict skipped --reason window closed without a run on 2033-05-18; attempts: 3, no sample recorded" 1
+	check "r2 partial close: never ok" rec_count "sampler-.* --verdict ok" 0
+	r2r_run 03 2033-05-19
+	r2r_run 07 2033-05-19
+	check "r2 partial close: the next day counts from 1" last_rec memory "2033-05-19; attempts: 1, no sample"
+
+	r2r_setup partialday1
+	echo 31 >"$bb/rc-memory"
+	r2r_run 06 2033-05-18
+	r2r_run 07 2033-05-18
+	check "r2 partial close: reported on the install day too" last_rec memory "window closed without a complete run"
+
+	# #10210: the stub writes a sample, then kills the dispatcher mid-run.
+	r2r_setup killedbusy
+	touch "$bb/kill-memory"
+	r2r_run 03 2033-05-18
+	rm -f "$bb/kill-memory"
+	echo 30 >"$bb/rc-memory"
+	r2r_run 04 2033-05-18
+	r2r_run 07 2033-05-18
+	check "r2 killed then 30: the killed attempt left samples" dirs_n memory 2
+	check "r2 killed then 30: failed, result unknown" \
+		last_rec memory "--verdict failed .*attempts: 2, with partial data: 0, result unknown (possibly partial data): 1; last stop reason: sampler stop"
+	check "r2 killed then 30: not skipped, no false no-sample claim" rec_count "sampler-memory .*\(skipped\|no sample\)" 0
+
+	r2r_setup killedlast
+	echo 30 >"$bb/rc-memory"
+	r2r_run 03 2033-05-18
+	touch "$bb/kill-memory"
+	r2r_run 04 2033-05-18
+	r2r_run 07 2033-05-18
+	check "r2 killed last: failed, result unknown" \
+		last_rec memory "--verdict failed .*result unknown (possibly partial data): 1; last stop reason: no result recorded for attempt 2"
+	check "r2 killed last: claims neither no sample nor busy" rec_count "sampler-memory .*\(no sample\|busy\)" 0
+
+	r2r_setup donefail
+	mkdir -p "$bb/perf/timer-state/r2-done-memory"
+	echo 31 >"$bb/rc-search"
+	r2r_run 03 2033-05-18
+	r2r_run 04 2033-05-18
+	check "r2 done stamp failure: tool not rerun" ran_tool memory 1
+	check "r2 done stamp failure: the other tool is still retried" ran_tool search 2
+	r2r_run 07 2033-05-18
+	check "r2 done stamp failure: no false final status" last_rec memory "--verdict ok"
+
+	r2r_setup tryfail
+	mkdir -p "$bb/perf/timer-state/r2-try-memory"
+	r2r_run 03 2033-05-18
+	r2r_run 04 2033-05-18
+	check "r2 try write failure: sampler not run" ran_tool memory 0
+	check "r2 try write failure: failed status, once" \
+		rec_count "sampler-memory --verdict failed --reason not run: timer-state/r2-try-memory write failed" 1
+
+	r2r_setup trylost
+	echo 31 >"$bb/rc-memory"
+	touch "$bb/break-memory"
+	r2r_run 03 2033-05-18
+	r2r_run 04 2033-05-18
+	r2r_run 05 2033-05-18
+	check "r2 try write failure after rc=31: failed status" rec_has "sampler-memory --verdict failed --reason stopped early"
+	check "r2 try write failure after rc=31: no endless rerun" ran_tool memory 1
+
+	r2r_setup allfail
+	mkdir -p "$bb/perf/timer-state/r2-try-memory" "$bb/perf/timer-state/r2-done-memory" "$bb/perf/timer-state/r2-missed-memory"
+	r2r_run 23 2033-05-17
+	r2r_run 03 2033-05-18
+	r2r_run 07 2033-05-18
+	check "r2 all stamps fail: sampler not run" ran_tool memory 0
+	check "r2 all stamps fail: failed after the window" last_rec memory "--verdict failed .*r2-missed-memory write failed"
+	check "r2 all stamps fail: never ok" rec_count "sampler-memory --verdict ok" 0
 
 	# Timer-checkout cases: temp git repos (origin, a main clone, a detached
 	# worktree of origin/main); `<SUT> --dry-run-wt` / `--dry-run-r2b`, so a

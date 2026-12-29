@@ -25,7 +25,7 @@ import XCTest
             switch part {
             case .prose(let text): text
             case .question(let request): request.question
-            case .unanswerable(let text): text
+            case .unanswerable(let text), .unrunnable(let text): text
             case .arriving: ReplyPart.arrivingText
             case .unreadable: ReplyPart.unreadableText
             }

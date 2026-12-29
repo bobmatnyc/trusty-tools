@@ -126,7 +126,7 @@ holds a value.
 | `calls[].cache_read_tokens`, `.cache_write_tokens` | tokens | E `cache_read_tokens`, `cache_write_tokens`; S | yes |
 | `calls[].latency_ms` | ms | E `latency_ms` | yes |
 | `calls[].result` | `ok`, `failed` | E `result`; S `status` | yes |
-| `cost.pm_usd`, `cost.coder_usd` | USD | D from T tokens and the price table (`perf/pricing.rs`) | yes |
+| `cost.pm_usd`, `cost.coder_usd` | USD | S matched with E by token counts; with no signer log, D from T tokens and the price table (`perf/pricing.rs`) | yes |
 | `cost.model_usd` | USD | S, sum of `cost_usd` | yes |
 | `cost.compute_usd` | USD | D, instance seconds times price | yes |
 | `cost.known_usd` | USD, a lower bound | D, see the cost rules | only before the VM runs |
@@ -134,7 +134,7 @@ holds a value.
 | `cost.budget_usd`, `cost.budget_left_usd` = budget − total | USD | D | yes |
 | `cost.cost_basis` (of `model_usd`) | `signer`, `price-table` | D | no |
 | `cost.is_worst_case` | bool; S `cost_is_worst_case`, true if any call | S | yes |
-| `cost.is_final` (false while compute is an estimate) | bool | D | no |
+| `cost.is_final` (false while compute is an estimate or a call may be open at the signer) | bool | D | no |
 | `test.command`, `test.exit_code` (last run) | string, int | D runs the test itself | yes |
 | `teardown.result` | `clean`, `leftovers`, `failed` | D | yes |
 | `teardown.leftover` | list of strings; `[]` only after a check found nothing | D | yes |
@@ -148,11 +148,18 @@ holds a value.
 - `total_usd` = `model_usd` + `compute_usd`, and is `"unknown"` while either
   part is.
 - `known_usd` is the sum of the cost parts measured so far: `compute_usd` when
-  known, plus `model_usd` when known, or else the known ones of `pm_usd` and
-  `coder_usd`. It is a lower bound. It is never `"unknown"` once the VM runs.
+  known, plus `model_usd` when known, or else what the signer has logged so far
+  without worst cases (with no signer log: the known ones of `pm_usd` and
+  `coder_usd`). It is a lower bound. It is never `"unknown"` once the VM runs.
   The page shows it as "at least $X" while `total_usd` is `"unknown"`.
 - `pm_usd` + `coder_usd` is a split by role and need not equal `model_usd`:
   the signer also sees failed calls and retries.
+- The signer log has no role. `pm_usd` and `coder_usd` are given when every call
+  that cost something matches a `tcode` event by its token counts, and are
+  `"unknown"` otherwise, never `0` (#14193).
+- With a signer, `model_usd` and the cost per role are `"unknown"` and `is_final`
+  is false until the signer has stopped with no call in flight and a spend equal
+  to the sum of its calls. A retried call can be open without a `tcode` event.
 - When `is_worst_case` is true, `model_usd` and `total_usd` are upper bounds and
   `budget_left_usd` is a lower bound.
 - With no signer log, `cost_basis` is `price-table` and `model_usd` =

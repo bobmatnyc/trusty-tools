@@ -3,7 +3,7 @@
 Why: the phone browses, searches and opens entries and changes nothing, so these reads need
 their own exact routes, as the settings reads in phone_reads.py.
 What: ``matches`` names the six requests. ``serve`` checks the phone's signed session and the
-device's switch (okg_switch.py), sends one fixed local request with a new body and answers with
+device's switch for this assistant (okg_switch.py), sends one fixed local request with a new body and answers with
 a new object built from named fields. Each refusal is a fixed text; nothing of an upstream
 error is passed on. The values themselves (length, page size, cursor) are the console's to
 check. The owner token is for writes and is never read or sent here.
@@ -34,7 +34,7 @@ SOURCE_FIELDS = ("source_id", "kind", "timestamp", "trust")
 # revision of a mail is its message id; ``source_fields`` holds set-aside values under any name.
 HIDDEN_PROPERTIES = {"sources", "resource", "source_item_id", "source_path", "drive_file_id", "url", "thread_id",
                      "source_revision", "source_fields"}
-SWITCHED_OFF = (403, "okg_off", "On your Mac, open Paired Devices and allow this device to read knowledge.")
+SWITCHED_OFF = (403, "okg_off", "On your Mac, open Paired Devices and allow this device to read this assistant.")
 OUTDATED = (503, "outdated", "Update Trusty Assistants on your Mac.")
 # (status, kind) of the console's refusals the phone can act on: (status, kind, text) for the phone.
 REFUSALS = {
@@ -163,18 +163,19 @@ def answer(chat_port, path, body):
 
 
 def switched_on(handler):
-    """Whether the device of this request's session may read the trees."""
+    """Whether the device of this request's session may read the assistant of its path (#14438)."""
     sessions = handler.server.sessions
     with sessions.lock:
         row = sessions.sessions.get(handler.headers.get("X-TA-Session", ""))
-    return row is not None and okg_switch.allowed(sessions.store, row["key"])
+    return row is not None and okg_switch.allowed(
+        sessions.store, row["key"], ROUTE.fullmatch(handler.path)[1])
 
 
 def serve(handler):
     """Answer one matched request on ``mobile_gateway.MobileGateway``.
 
     What: the refusals of ``phone_reads.admit``; then 403 ``okg_off`` for a device whose switch
-    is off, before the body is looked at; 400 for a body this read does not take. The switch and
+    for this assistant is off, before the body is looked at; 400 for a body this read does not take. The switch and
     the session are checked again after the upstream read.
     Test: ``test_okg_reads.RefusalTests``, ``test_okg_reads.UpstreamTests``.
     """

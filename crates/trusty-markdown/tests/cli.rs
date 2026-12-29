@@ -199,3 +199,21 @@ fn the_memory_limit_reaches_the_worker_and_names_itself() {
     let out = run(&["-", "--memory-limit-mb", "0"], &w, None);
     assert_eq!(out.status.code(), Some(2), "a usage error");
 }
+
+/// #14378: HTML past the depth limit exits 1 and names the limit.
+#[cfg(unix)]
+#[test]
+fn html_over_the_depth_limit_exits_1_and_names_the_limit() {
+    let out = run(
+        &["-", "--format", "html"],
+        &common::stand_in(),
+        Some(b"deep"),
+    );
+    let error = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{error}");
+    assert!(out.stdout.is_empty(), "{:?}", out.stdout);
+    assert!(
+        error.starts_with("trusty-markdown: error: depth_limit: ") && error.contains("1024 levels"),
+        "{error}"
+    );
+}

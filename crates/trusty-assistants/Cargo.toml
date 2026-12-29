@@ -95,12 +95,16 @@ redb = { workspace = true }
 usearch = "2.25"
 fastembed = "5.13"
 walkdir = "2.5"
+# #13766: find one document as trusty-search's own walk would, stopping there.
+ignore = { workspace = true }
 fs4 = "1.0"
 regex = "1"
 dirs = "5"
 sha2 = "0.10"
 # #13772: decodes a Gmail message body for the code facts source.
 base64 = { workspace = true }
+# #14461: the charsets of encoded names in mail headers; already in Cargo.lock.
+encoding_rs = "0.8"
 # #13004: HMAC-SHA256 seal of the approval proof; the workspace pin trusty-mpm uses.
 hmac = { workspace = true }
 tempfile = "3"
@@ -119,6 +123,8 @@ notify = { workspace = true }
 # trusty-code-tui; crossterm is reached through `ratatui::crossterm`.
 ratatui = { workspace = true }
 unicode-width = { workspace = true }
+# #14482: folder names of a Drive compare in one Unicode form (NFC).
+unicode-normalization = { workspace = true }
 
 # Stable plugin surface shared with external agent crates. Defined in its own
 # crate (rather than in trusty-agents/lib.rs) to break the trusty-agents ↔ agent-plugin

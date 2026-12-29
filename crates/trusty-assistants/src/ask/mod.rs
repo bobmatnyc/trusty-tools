@@ -108,6 +108,8 @@ mod check_turn;
 // #12800: how an answer proposes a routine check.
 mod check_proposal;
 mod code_command;
+// #14492: messages to the Architect on the owner's request, and their state.
+pub mod architect_messages;
 pub mod config;
 pub mod conflicts;
 // #12881: a coverage total ("3 of 3 sources") stands only when a source states it.
@@ -158,7 +160,9 @@ pub mod memory_read;
 pub(crate) mod own_hits;
 // #12453 M47: own-palace memory writes on an owner-channel ask.
 pub mod memory_write;
-// #13152: forget queued per turn; several drawers ask first.
+// #13600: a memory change the owner has read and said yes to.
+mod memory_change;
+// #13152: forget queued per turn; the owner is asked at its end.
 mod memory_forget;
 // #12881: a relayed task's status comes only from the source.
 pub mod relayed_status;
@@ -178,6 +182,9 @@ pub mod save_markdown;
 mod store_claims;
 // #13309: no match or count claim stands without a successful read.
 mod count_claims;
+// #13309: a source request no call served gets one line.
+mod source_calls;
+mod source_tools;
 // #12453: what a local Trusty service is, its live health, what this assistant may do.
 mod service_directory;
 // #12453: Slack read tools without direct messages.
@@ -197,6 +204,8 @@ mod step_timing;
 pub mod tasks;
 // #12453 M23: origin-labelled threads.
 pub mod threads;
+// #13773: overlap and duration minutes for typed times; pure, reads nothing.
+pub mod time_overlap;
 // #13322: outside tool results reach the model inside the untrusted fence.
 pub mod tool_fence;
 pub mod tools;
@@ -249,6 +258,7 @@ pub use propose_handoff::{PROPOSE_HANDOFF_TOOL_NAME, ProposeHandoffTool};
 pub use recall::recall_block;
 pub use reply_drafts::{AskOutcome, ReplyDraft}; // #13525: the reply's drafts.
 pub use save_markdown::{FilesSession, SAVE_MARKDOWN_TOOL_NAME, SaveMarkdownTool};
+use shared_mcp::McpSource; // #13773: moved for the SLOC cap.
 pub use shared_mcp::SharedMcp;
 pub use threads::{Origin, ThreadRef, ThreadStore};
 pub use tools::{
@@ -284,15 +294,6 @@ pub async fn ask(
         .with_origin(Some(origin))
         .ask(question)
         .await
-}
-
-/// Where the MCP server list comes from.
-#[derive(Debug, Clone)]
-enum McpSource {
-    /// The operator's `servers.toml`; loads nothing under a test harness.
-    Live,
-    /// An explicit `servers.toml`, for tests.
-    At(PathBuf),
 }
 
 /// One instance's ask engine.
@@ -333,6 +334,8 @@ pub struct AskEngine {
     account_binding: Option<gw_scope::SharedBinding>,
     /// #12453 M1.4: route `lemonade/` asks to `[ask] base_url` (real client only).
     lemonade: bool,
+    /// #14492: the way to the Architect; `None` is the real one.
+    architect: Option<Arc<crate::handoff::architect_requests::ArchitectPort>>,
     /// #12518: the usage log path, so a per-ask adapter is logged too.
     usage_log: Option<PathBuf>,
 }
@@ -356,6 +359,7 @@ impl AskEngine {
             client_surface: None,
             account_binding: None,
             lemonade: false,
+            architect: None,
             usage_log: None,
         }
     }
@@ -569,8 +573,8 @@ impl AskEngine {
         }
         // #12453: checked before any read, so a bad key changes nothing.
         check_thread_key(self.thread_key.as_deref(), self.thread.is_some())?;
-        // #13350: an owner's `decline <key>` reply is recorded; no model runs.
-        if let Some(r) = crate::handoff::decline_reply(&self.home, self.origin, question).await {
+        // #13350, #13600: a typed decline, or a yes to a memory change; no model runs.
+        if let Some(r) = self.answered_without_model(question, &asked_at).await {
             // #14330: no model ran, so no attached file was read.
             let files = !self.attachments.is_empty();
             return r.map(|answer| (attachments_input::unread(answer, files), vec![], vec![]));
@@ -741,7 +745,7 @@ impl AskEngine {
         // See #12453: every gworkspace call runs as the bound account.
         // #12945: through the gate, with this ask's facts for `about_me`.
         // #12832: `save_markdown` writes into this thread's own file store.
-        let tools = self.ask_tools(&mcp, &limits);
+        let tools = self.ask_tools(&mcp, &limits, question);
         // #11650: a dead or broken MCP server must not be silent.
         // See #12453: moved into `AskTools::log` for the SLOC cap.
         tools.log(self.home.id());
@@ -757,7 +761,7 @@ impl AskEngine {
         // #13322: fenced outside the call log, so recorded call text stays raw.
         let registry = tool_fence::fenced(live_state::logged_into(tools.registry, calls.clone()));
         // #14330: outermost, so a withheld write is no call of the turn.
-        let registry = attachments_writes::withheld(registry, &self.home, attached);
+        let registry = self.guard_writes(registry, question, attached);
         // See #12453: `/code`, `/code-status` and (#14110) a clock offset need no model.
         if let Some(done) =
             code_command::turn(self, question, window, &registry, &calls, slack_offered).await

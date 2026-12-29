@@ -44,6 +44,8 @@ impl Env {
         c.current_dir(self.tmp.path())
             .env_remove("TRUSTY_SUMMARIZER_CONFIG")
             .env_remove("TRUSTY_SUMMARIZER_CACHE_DIR")
+            // #13629: no session, so no row reaches the operator's ledger.
+            .env_remove(trusty_summarizer::savings::SESSION_ENV)
             .env("TRUSTY_SUMMARIZER_RUNTIME_DIR", self.path("run"))
             .env("TRUSTY_SUMMARIZER_MISS_LOG", self.log())
             .arg("--config")

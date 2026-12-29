@@ -54,12 +54,16 @@ pub mod decline;
 // #13317: the Google writes' per-call keys, defaults and account check.
 #[path = "approved_write/google.rs"]
 pub mod google;
+// The title of an event or task that a proposed write names only by its id.
+#[path = "approved_write/named_item.rs"]
+pub mod named_item;
 #[path = "approved_write/runner.rs"]
 pub mod runner;
 #[path = "approved_write/store.rs"]
 pub mod store;
 
 pub use classes::{WRITE_CLASSES_TABLE, WriteClass, WriteClasses, class_now, class_now_for};
+pub use named_item::ItemReader;
 pub use runner::{ActionRunner, LiveRunner};
 pub use store::{
     ACTION_AUDIENCE, ActionError, ActionOutcome, ActionStep, PENDING_ACTIONS_FILE, StoredAction,
@@ -117,6 +121,20 @@ pub fn wrap_with_facts(
     binding: SharedBinding,
     facts: SharedFacts,
 ) -> ToolRegistry {
+    wrap_with_items(registry, home, session, binding, facts, None)
+}
+
+/// [`wrap_with_facts`] with `items`, the reader of the event or task that a
+/// proposed write names only by its id; without one, no title is recorded.
+/// Test: `crate::ask::tests::approval_item_tests::a_deletion_shows_what_was_read`.
+pub fn wrap_with_items(
+    registry: ToolRegistry,
+    home: &AssistantHome,
+    session: &str,
+    binding: SharedBinding,
+    facts: SharedFacts,
+    items: Option<Arc<ItemReader>>,
+) -> ToolRegistry {
     let names: Vec<String> = registry
         .schemas()
         .iter()
@@ -139,6 +157,7 @@ pub fn wrap_with_facts(
                 session: session.to_string(),
                 binding: Arc::clone(&binding),
                 facts: Arc::clone(&facts),
+                items: items.clone(),
             }));
         }
     }
@@ -155,6 +174,8 @@ pub struct ApprovedWriteTool {
     binding: SharedBinding,
     /// #13772: the code-built message facts archive and label calls use.
     facts: SharedFacts,
+    /// Reads the title a proposal records; see [`wrap_with_items`].
+    items: Option<Arc<ItemReader>>,
 }
 
 #[async_trait]
@@ -246,6 +267,11 @@ impl ApprovedWriteTool {
                 "this ask did not come from the owner's channel; nothing was proposed",
             );
         }
+        // Read by code as the bound account, never taken from the call's text.
+        let facts_check = match (&self.items, facts_check) {
+            (Some(items), None) => items.read(&self.name, &args, account.as_deref()).await,
+            (_, check) => check,
+        };
         let home = self.home.clone();
         let request = store::ProposeRequest {
             tool: self.name.clone(),
@@ -277,16 +303,21 @@ impl ApprovedWriteTool {
                 "note":"Manual review required. Nothing archived. Show the owner each message's sender and subject exactly as listed in `messages`; the Touch ID prompt and the review list the same. Do not claim the messages are safe to archive. Approval applies only to this exact selection."
             }).to_string());
         }
-        ToolResult::ok(
-            json!({
-                "status": "pending_approval",
-                "id": action.id,
-                "tool": self.name,
-                "approve": approve,
-                "note": "Nothing was run. The owner approves this exact call with Touch ID by \
-                         running the `approve` line; changed arguments need a new proposal.",
-            })
-            .to_string(),
-        )
+        let mut answer = json!({
+            "status": "pending_approval",
+            "id": action.id,
+            "tool": self.name,
+            "approve": approve,
+            "note": "Nothing was run. The owner approves this exact call with Touch ID by \
+                     running the `approve` line; changed arguments need a new proposal.",
+        });
+        if let Some(item) = named_item::proposal_item(&self.home, &action) {
+            answer["item"] = item;
+            answer["show"] = json!(
+                "Name the event or task to the owner by the title in `item`, exactly as given. \
+                 If `item` has `applies_to`, say it directly after the action."
+            );
+        }
+        ToolResult::ok(answer.to_string())
     }
 }

@@ -226,7 +226,8 @@ class MockEnvTest(unittest.TestCase):
         flags = [w for prev, w in zip(words, words[1:]) if prev == "-e"]
         self.assertTrue(all("=" in f for f in flags), f"a bare -e NAME copies the remote env: {flags}")
         names = {f.split("=", 1)[0] for f in flags}
-        self.assertEqual(names, {"TCODE_MOCK_LLM", "TCODE_MOCK_RECORD", "TC_DEADLINE_S", "TC_KILL_GRACE_S",
+        self.assertEqual(names, {"TCODE_MOCK_LLM", "TCODE_MOCK_RECORD", "TCODE_CADENCE_TURNS",
+                                 "TC_DEADLINE_S", "TC_KILL_GRACE_S",
                                  *EMPTY_CHAIN})
         for name, value in EMPTY_CHAIN.items():
             self.assertIn(f"{name}={value}", flags)

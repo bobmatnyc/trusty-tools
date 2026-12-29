@@ -27,6 +27,7 @@ fn s(name: &str, task: Option<&str>, source_id: Option<&str>) -> ManagedSessionS
         source_id: source_id.map(str::to_string),
         task: task.map(str::to_string),
         cwd: None,
+        conversation_lost: None,
         claude_session_id: None,
         deliverable_id: None,
         pane_id: None,
@@ -40,6 +41,7 @@ fn s(name: &str, task: Option<&str>, source_id: Option<&str>) -> ManagedSessionS
         auto_resume_parked: None,
         kind: None,
         parent_session_id: None,
+        search_index_warning: None,
     }
 }
 

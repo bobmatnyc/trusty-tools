@@ -72,6 +72,8 @@ mod quarantine;
 // #10209: writes and a rehydrate's scan-then-publish never interleave.
 mod rehydrate_fence;
 mod search;
+// #12809: dated test reports count half for conceptual queries.
+pub(crate) mod test_report;
 // #9459: a corpus closed for a normal stop refuses later writes.
 mod shutdown_detach;
 // #7920: chunks.json empty/foreign-over-populated overwrite guard.
@@ -85,7 +87,7 @@ pub(crate) use warm::warm_corpus;
 
 pub(crate) use ingest::deferred::VectorCoverage;
 /// #10294: the per-wave deferred-embed driver `service::reindex` runs.
-pub(crate) use ingest::deferred_stream::run_deferred_embed;
+pub(crate) use ingest::deferred_stream::{finish_vector_build, run_deferred_embed};
 /// Re-export for `EmbedPool::with_autotune`'s inflight-aware worker floor
 /// (issue #3748 PR #3784 review finding 3) — see
 /// `ingest::embed::resolve_embed_inflight`'s doc comment.

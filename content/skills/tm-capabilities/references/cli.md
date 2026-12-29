@@ -2,7 +2,7 @@
 
 Generated from `Cli::command()` (clap's command-tree introspection) — every `tm <command>` and its nested subcommands, verbatim. Source: `crates/trusty-mpm/src/bin/tm/cli/mod.rs` (top-level `Command` enum) plus one action enum per group under `cli/actions/*.rs`. Regenerate with `tm generate capabilities`.
 
-81 top-level commands.
+82 top-level commands.
 
 - `__run-finished` — Internal: record a finished one-shot run; typed by the `tcode` launch line, not by hand (#13833)
 - `agent` — Inspect the deployed agent roster's declared skills (DOC-42, issue #2889)
@@ -127,6 +127,7 @@ Generated from `Cli::command()` (clap's command-tree introspection) — every `t
     - `sync` — Regenerate a tracker's `phases` block from its live child issues
   - `injection-report` — Print the prompt-injection scan's positives, grouped by issue and rule
   - `next` — List the ready issues to take next, ranked by goal, priority and age
+  - `owner` — Say who owns an issue: free, mine, owned or unclear (read-only, #8250)
   - `repair` — Resolve a mid-transition issue carrying multiple state labels
   - `seed-config` — Write the default lifecycle model and the `agents.ticketing` block to the user config path
   - `seed-labels` — Create any missing labels (states + extra families) in the repo
@@ -237,6 +238,9 @@ Generated from `Cli::command()` (clap's command-tree introspection) — every `t
   - `session-store` — Recover a corrupt managed-session store (`sessions.json`)
 - `restart` — Stop the running daemon and start a fresh one
 - `rm` — Remove a managed alias: deregister and delete its project dir (DOC-24)
+- `rules` — Check a business-rule change against a signed approval (no daemon)
+  - `approval-text` — Print the approval of every rule change between the pin and a commit
+  - `check` — Compare a candidate commit with the signed baseline and rules
 - `run` — Start a session for a GitHub repo (`<owner>/<repo>`) or a managed alias
 - `savings` — Tool-output savings read side (#11033)
   - `record` — Record one Trusty Summarizer measurement on the savings ledger

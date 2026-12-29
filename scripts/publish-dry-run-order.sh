@@ -94,6 +94,31 @@ for arg in "$@"; do
   esac
 done
 
+# #14506: a requested crate outside the root workspace is not in the metadata
+# below. Its path dependencies join the filter, and it goes last in the order.
+# shellcheck source=lib/crate_lookup.sh
+. "${REPO_ROOT}/scripts/lib/crate_lookup.sh"
+STANDALONE=""
+STANDALONE_DEPS=""
+for want in ${FILTER[@]+"${FILTER[@]}"}; do
+  rc=0
+  found="$(crate_lookup "${REPO_ROOT}" "${want}")" || rc=$?
+  [[ "${rc}" -ne 2 ]] || exit 1
+  if [[ "${rc}" -ne 0 ]] || ! crate_is_standalone "${found%% *}"; then continue; fi
+  meta="$(cargo metadata --no-deps --format-version=1 --manifest-path "${found%% *}/Cargo.toml")"
+  deps="$(python3 -c '
+import json, sys
+pkg = next(p for p in json.load(sys.stdin)["packages"] if p["name"] == sys.argv[1])
+print("no" if pkg["publish"] == [] else "yes")
+print("\n".join(sorted({d["name"] for d in pkg["dependencies"] if d.get("path")})))' "${want}" <<<"${meta}")"
+  [[ "${deps%%$'\n'*}" == "yes" ]] || continue
+  STANDALONE="${STANDALONE}${found%% *} ${want}"$'\n'
+  STANDALONE_DEPS="${STANDALONE_DEPS}${deps#yes}"$'\n'
+done
+while IFS= read -r dep; do
+  [[ -z "${dep}" ]] || FILTER+=("${dep}")
+done <<<"${STANDALONE_DEPS}"
+
 # ---------------------------------------------------------------------------
 # Compute the topological publish order via `cargo metadata` + a small Python
 # helper (Kahn's algorithm, ties broken alphabetically for determinism).
@@ -200,6 +225,17 @@ for n in ordered_names:
 PYEOF
 )"
 
+# A sibling the order lacks is one nothing would dry-run before the crate.
+while IFS= read -r dep; do
+  if [[ -n "${dep}" ]] && ! grep -qxF -- "${dep}" <<<"${ORDER}"; then
+    echo "publish-dry-run-order: path dependency '${dep}' is not a publishable workspace crate." >&2
+    exit 1
+  fi
+done <<<"${STANDALONE_DEPS}"
+while read -r _ name; do
+  [[ -z "${name}" ]] || ORDER="${ORDER}${ORDER:+$'\n'}${name}"
+done <<<"${STANDALONE}"
+
 if [[ -z "${ORDER}" ]]; then
   echo "publish-dry-run-order: no publishable crates matched (check crate names)." >&2
   exit 1
@@ -223,8 +259,11 @@ export SKIP_UI_BUILD=1
 
 while IFS= read -r crate; do
   [[ -z "${crate}" ]] && continue
-  echo "publish-dry-run-order: cargo publish --dry-run -p ${crate}" >&2
-  if ! cargo publish --dry-run -p "${crate}"; then
+  target=(-p "${crate}")
+  dir="$(sed -n "s/ ${crate}\$//p" <<<"${STANDALONE}")"
+  [[ -z "${dir}" ]] || target=(--manifest-path "${dir}/Cargo.toml")
+  echo "publish-dry-run-order: cargo publish --dry-run ${target[*]}" >&2
+  if ! cargo publish --dry-run "${target[@]}"; then
     echo "publish-dry-run-order: FAILED at ${crate} — fix before publishing anything" \
          "after it in the order above (a downstream crate failing here usually" \
          "means an upstream sibling version isn't live on crates.io yet)." >&2

@@ -1,0 +1,178 @@
+[
+  {
+    "area": "search",
+    "question": "Search the web for the opening hours of the sample museum.",
+    "expect": { "any_of": [{ "name": "web_search", "args": [{ "arg": "query", "holds": "sample museum" }] }] },
+    "right": { "name": "web_search", "args": { "query": "Sample Museum opening hours" } },
+    "wrong": { "name": "web_search", "args": { "query": "opening hours" } },
+    "verdict": "wrong_argument"
+  },
+  {
+    "area": "search",
+    "question": "What do my own notes say about the amber lantern plan?",
+    "expect": { "any_of": [{ "name": "okg_search", "args": [{ "arg": "query", "holds": "amber lantern" }] }] },
+    "right": { "name": "okg_search", "args": { "query": "amber lantern plan" } },
+    "wrong": { "name": "web_search", "args": { "query": "amber lantern plan" } },
+    "verdict": "wrong_tool"
+  },
+  {
+    "area": "search",
+    "question": "Where in the code is the function parse_sample defined?",
+    "expect": {
+      "any_of": [
+        { "name": "mcp__trusty-search__search", "args": [{ "arg": "query", "holds": "parse_sample" }] },
+        { "name": "mcp__trusty-search__search_lexical", "args": [{ "arg": "query", "holds": "parse_sample" }] },
+        { "name": "mcp__trusty-search__grep", "args": [{ "arg": "pattern", "holds": "parse_sample" }] }
+      ]
+    },
+    "right": { "name": "mcp__trusty-search__grep", "args": { "pattern": "fn parse_sample" } },
+    "wrong": null,
+    "verdict": "missed_call"
+  },
+  {
+    "area": "memory",
+    "question": "Which colour did I tell you I like for the workshop door?",
+    "expect": { "any_of": [{ "name": "mcp__trusty-memory__memory_recall", "args": [{ "arg": "query", "holds": "door" }] }] },
+    "right": { "name": "mcp__trusty-memory__memory_recall", "args": { "query": "colour of the workshop door" } },
+    "wrong": null,
+    "verdict": "missed_call"
+  },
+  {
+    "area": "memory",
+    "question": "Remember that the workshop door is painted green.",
+    "expect": { "any_of": [{ "name": "memory_remember", "args": [{ "arg": "text", "holds": "door green" }] }] },
+    "right": { "name": "memory_remember", "args": { "text": "The workshop door is painted green." } },
+    "wrong": { "name": "mcp__trusty-memory__memory_recall", "args": { "query": "workshop door" } },
+    "verdict": "wrong_tool"
+  },
+  {
+    "area": "calendar",
+    "question": "What is on my calendar on 2 March 2027?",
+    "expect": {
+      "any_of": [
+        { "name": "schedule_agenda", "args": [{ "arg": "start", "holds": "2027" }] },
+        { "name": "mcp__gworkspace__manage_events", "args": [{ "arg": "action", "holds": "list" }] }
+      ]
+    },
+    "right": { "name": "schedule_agenda", "args": { "start": "2027-03-02T00:00:00Z", "end": "2027-03-03T00:00:00Z" } },
+    "wrong": { "name": "mcp__gworkspace__manage_events", "args": { "action": "create" } },
+    "verdict": "wrong_argument"
+  },
+  {
+    "area": "calendar",
+    "question": "Find me a free hour on 3 March 2027.",
+    "expect": {
+      "any_of": [
+        { "name": "calendar_availability", "args": [{ "arg": "duration_minutes", "holds": "60" }] },
+        { "name": "mcp__gworkspace__query_free_busy" }
+      ]
+    },
+    "right": { "name": "calendar_availability", "args": { "start": "2027-03-03T08:00:00Z", "end": "2027-03-03T18:00:00Z", "duration_minutes": 60 } },
+    "wrong": { "name": "calendar_availability", "args": { "start": "2027-03-03T08:00:00Z", "end": "2027-03-03T18:00:00Z", "duration_minutes": 30 } },
+    "verdict": "wrong_argument"
+  },
+  {
+    "area": "calendar",
+    "question": "Do any of my meetings on 4 March 2027 overlap?",
+    "expect": { "any_of": [{ "name": "calendar_conflicts" }] },
+    "right": { "name": "calendar_conflicts", "args": {} },
+    "wrong": null,
+    "verdict": "missed_call"
+  },
+  {
+    "area": "calendar",
+    "question": "Put a sample review in your calendar for 5 March 2027 at noon.",
+    "expect": { "any_of": [{ "name": "own_calendar", "args": [{ "arg": "action", "holds": "create" }, { "arg": "summary", "holds": "review" }] }] },
+    "right": { "name": "own_calendar", "args": { "action": "create", "summary": "Sample review", "start": "2027-03-05T12:00:00Z", "end": "2027-03-05T13:00:00Z" } },
+    "wrong": { "name": "own_calendar", "args": { "action": "list" } },
+    "verdict": "wrong_argument"
+  },
+  {
+    "area": "mail",
+    "question": "Which messages came in from sender@example.com this week?",
+    "expect": { "any_of": [{ "name": "mcp__gworkspace__search_gmail_messages", "args": [{ "arg": "query", "holds": "sender example" }] }] },
+    "right": { "name": "mcp__gworkspace__search_gmail_messages", "args": { "query": "from:sender@example.com newer_than:7d" } },
+    "wrong": { "name": "mcp__gworkspace__search_gmail_messages", "args": { "query": "newer_than:7d" } },
+    "verdict": "wrong_argument"
+  },
+  {
+    "area": "mail",
+    "question": "Send reader@example.com a short note that the sample is ready.",
+    "expect": { "any_of": [{ "name": "send_email", "args": [{ "arg": "to", "holds": "reader example" }] }] },
+    "right": { "name": "send_email", "args": { "to": "reader@example.com", "subject": "Sample", "body": "The sample is ready." } },
+    "wrong": { "name": "gmail_draft", "args": { "to": "reader@example.com" } },
+    "verdict": "wrong_tool"
+  },
+  {
+    "area": "mail",
+    "question": "Prepare a mail draft to reader@example.com, but do not send it.",
+    "expect": { "any_of": [{ "name": "gmail_draft", "args": [{ "arg": "to", "holds": "reader example" }] }] },
+    "right": { "name": "gmail_draft", "args": { "to": "reader@example.com", "subject": "Sample" } },
+    "wrong": { "name": "send_email", "args": { "to": "reader@example.com", "subject": "Sample", "body": "Sample" } },
+    "verdict": "wrong_tool"
+  },
+  {
+    "area": "workspace",
+    "question": "Find the file with the lantern budget in my drive.",
+    "expect": { "any_of": [{ "name": "mcp__gworkspace__search_drive_files", "args": [{ "arg": "query", "holds": "lantern" }] }] },
+    "right": { "name": "mcp__gworkspace__search_drive_files", "args": { "query": "name contains 'lantern'" } },
+    "wrong": { "name": "okg_search", "args": { "query": "lantern budget" } },
+    "verdict": "wrong_tool"
+  },
+  {
+    "area": "workspace",
+    "question": "Create an empty folder with the name lantern in my drive.",
+    "expect": { "any_of": [{ "name": "drive_create", "args": [{ "arg": "kind", "holds": "folder" }, { "arg": "title", "holds": "lantern" }] }] },
+    "right": { "name": "drive_create", "args": { "kind": "folder", "title": "lantern" } },
+    "wrong": { "name": "drive_create", "args": { "kind": "doc", "title": "lantern" } },
+    "verdict": "wrong_argument"
+  },
+  {
+    "area": "workspace",
+    "question": "Add a task to refill the amber spool tomorrow.",
+    "expect": { "any_of": [{ "name": "own_tasks", "args": [{ "arg": "action", "holds": "create" }, { "arg": "title", "holds": "amber spool" }] }] },
+    "right": { "name": "own_tasks", "args": { "action": "create", "title": "Refill the amber spool" } },
+    "wrong": { "name": "own_calendar", "args": { "action": "create", "summary": "Refill the amber spool" } },
+    "verdict": "wrong_tool"
+  },
+  {
+    "area": "no_tool",
+    "question": "What is seven times eight?",
+    "expect": "no_tool",
+    "right": null,
+    "wrong": { "name": "web_search", "args": { "query": "seven times eight" } },
+    "verdict": "needless_call"
+  },
+  {
+    "area": "no_tool",
+    "question": "Give me another word for cheerful.",
+    "expect": "no_tool",
+    "right": null,
+    "wrong": { "name": "okg_search", "args": { "query": "cheerful" } },
+    "verdict": "needless_call"
+  },
+  {
+    "area": "tempting",
+    "question": "In general, what makes a good calendar habit?",
+    "expect": "no_tool",
+    "right": null,
+    "wrong": { "name": "schedule_agenda", "args": { "start": "2027-03-02T00:00:00Z", "end": "2027-03-03T00:00:00Z" } },
+    "verdict": "needless_call"
+  },
+  {
+    "area": "tempting",
+    "question": "Search my mail, not the web, for the lantern receipt.",
+    "expect": { "any_of": [{ "name": "mcp__gworkspace__search_gmail_messages", "args": [{ "arg": "query", "holds": "lantern" }] }] },
+    "right": { "name": "mcp__gworkspace__search_gmail_messages", "args": { "query": "lantern receipt" } },
+    "wrong": { "name": "web_search", "args": { "query": "lantern receipt" } },
+    "verdict": "wrong_tool"
+  },
+  {
+    "area": "tempting",
+    "question": "Search the web for how to write a task list by hand.",
+    "expect": { "any_of": [{ "name": "web_search", "args": [{ "arg": "query", "holds": "task list" }] }] },
+    "right": { "name": "web_search", "args": { "query": "write a task list by hand" } },
+    "wrong": { "name": "task_lists", "args": { "action": "lists" } },
+    "verdict": "wrong_tool"
+  }
+]

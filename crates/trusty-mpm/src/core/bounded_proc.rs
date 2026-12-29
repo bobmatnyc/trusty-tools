@@ -145,20 +145,59 @@ impl std::fmt::Display for BoundedError {
     }
 }
 
+/// What [`run_bounded_raw`] does beyond the time limit; the default is nothing.
+///
+/// Test: `a_group_ends_with_its_leader_only_when_asked`,
+/// `output_over_the_limit_is_reported`, `a_stop_ends_the_run_at_any_moment`.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct RawRules {
+    /// Stop reading a stream after this many bytes and set `overflow`.
+    pub max_output: Option<u64>,
+    /// Kill what is left of the process group when the child ends, and wait
+    /// until it is gone.
+    pub end_group: bool,
+    /// Asked before the spawn and at every poll after it; `true` ends the run
+    /// as a passed deadline does, with [`BoundedError::TimedOut`].
+    pub stop: Option<fn() -> bool>,
+}
+
+/// [`BoundedOutput`] with the streams as raw bytes.
+///
+/// Why: a git blob is not text, and a lossy decode changes its bytes.
+/// Test: `run_bounded_raw_keeps_bytes_that_are_not_utf8`.
+#[derive(Debug)]
+pub struct RawOutput {
+    /// The child's exit status, non-zero included.
+    pub status: ExitStatus,
+    /// Everything the child wrote to stdout.
+    pub stdout: Vec<u8>,
+    /// Everything the child wrote to stderr.
+    pub stderr: Vec<u8>,
+    /// A stream passed [`RawRules::max_output`]; the output is incomplete.
+    pub overflow: bool,
+    /// [`RawRules::end_group`] was asked, and a member still ran at the end.
+    pub group_alive: bool,
+}
+
 /// Read a child pipe to EOF on its own thread.
 ///
 /// Why: a child that fills a pipe buffer nobody is reading blocks in `write`
 /// forever, so polling `try_wait` without draining would deadlock on any command
 /// with more output than one pipe buffer.
-/// What: moves the pipe onto a thread that reads it to EOF and sends the lossily
-/// decoded text down a channel exactly once.
+/// What: moves the pipe onto a thread that reads it to EOF and sends the bytes
+/// down a channel exactly once.
 /// Test: covered through `run_bounded_captures_stdout_and_status`.
-fn drain_pipe(mut pipe: impl Read + Send + 'static) -> Receiver<String> {
+///
+/// `max` ends the read one byte past the limit; the pipe then closes, so the
+/// writer fails instead of filling memory.
+fn drain_pipe(pipe: impl Read + Send + 'static, max: Option<u64>) -> Receiver<Vec<u8>> {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let mut buf = Vec::new();
+        let mut pipe = pipe.take(max.map_or(u64::MAX, |max| max.saturating_add(1)));
         let _ = pipe.read_to_end(&mut buf);
-        let _ = tx.send(String::from_utf8_lossy(&buf).into_owned());
+        drop(pipe);
+        let _ = tx.send(buf);
     });
     rx
 }
@@ -191,6 +230,16 @@ fn isolate_process_group(_cmd: &mut Command) {}
 /// `run_bounded_kills_the_pipe_holder_it_reports_held_open`.
 #[cfg(unix)]
 fn kill_child_group(child: &mut Child) {
+    signal_child_group(child);
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// SIGKILL the group of a child that is not reaped yet, and do not reap it.
+///
+/// Test: `a_group_ends_with_its_leader_only_when_asked`.
+#[cfg(unix)]
+fn signal_child_group(child: &Child) {
     if let Ok(pgid) = libc::pid_t::try_from(child.id()) {
         // SAFETY: `child` has not been waited on yet — running or a zombie — so
         // its pid is still reserved and, because the child was spawned with
@@ -200,8 +249,40 @@ fn kill_child_group(child: &mut Child) {
             libc::killpg(pgid, libc::SIGKILL);
         }
     }
-    let _ = child.kill();
-    let _ = child.wait();
+}
+
+#[cfg(not(unix))]
+fn signal_child_group(_child: &Child) {}
+
+/// Whether the killed group `pgid` has no member left, waiting up to 5 s.
+///
+/// Why: SIGKILL takes effect later than the call that sends it.
+/// What: signal 0 to the group, after its leader is reaped. The system does
+/// not reuse an id while a group has it; signal 0 changes nothing in any case.
+/// macOS answers EPERM for a group of zombies only.
+/// Test: `a_group_ends_with_its_leader_only_when_asked`.
+#[cfg(unix)]
+fn group_is_gone(pgid: u32) -> bool {
+    let Ok(pgid) = libc::pid_t::try_from(pgid) else {
+        return false;
+    };
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        // SAFETY: signal 0 only tests whether the group has a member.
+        if unsafe { libc::killpg(pgid, 0) } != 0 {
+            let error = std::io::Error::last_os_error().raw_os_error();
+            return error == Some(libc::ESRCH) || cfg!(target_os = "macos");
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[cfg(not(unix))]
+fn group_is_gone(_pgid: u32) -> bool {
+    false
 }
 
 #[cfg(not(unix))]
@@ -243,15 +324,66 @@ pub fn run_bounded(cmd: Command, budget: Duration) -> Result<BoundedOutput, Boun
 /// `run_bounded_reports_a_pipe_held_open_after_exit`,
 /// `run_bounded_kills_the_pipe_holder_it_reports_held_open`.
 pub fn run_bounded_with_input(
-    mut cmd: Command,
+    cmd: Command,
     input: Option<Vec<u8>>,
     budget: Duration,
 ) -> Result<BoundedOutput, BoundedError> {
+    run_bounded_raw(cmd, input, budget, RawRules::default()).map(decoded)
+}
+
+/// [`run_bounded_with_input`] without the text decode, under `rules`.
+///
+/// Test: `run_bounded_raw_keeps_bytes_that_are_not_utf8`.
+pub fn run_bounded_raw(
+    cmd: Command,
+    input: Option<Vec<u8>>,
+    budget: Duration,
+    rules: RawRules,
+) -> Result<RawOutput, BoundedError> {
     // #8301: the caller's deadline caps this child's own budget; past it,
     // nothing is spawned and the call reads as a timeout — an unknown answer.
     let Some(budget) = clamp_to_deadline(budget) else {
         return Err(BoundedError::TimedOut);
     };
+    run_raw_clamped(cmd, input, budget, rules)
+}
+
+/// [`run_bounded_with_input`] for a caller that already applied
+/// [`clamp_to_deadline`] to `budget` (#14380).
+///
+/// Why: here `TimedOut` always means a child was started and killed. A second
+/// clamp could refuse the call after the caller's own clamp let it through, and
+/// the caller could not tell that refusal from a kill.
+/// Test: `a_started_call_that_exceeds_its_limit_logs_exactly_one_warn`.
+pub(crate) fn run_clamped(
+    cmd: Command,
+    input: Option<Vec<u8>>,
+    budget: Duration,
+) -> Result<BoundedOutput, BoundedError> {
+    run_raw_clamped(cmd, input, budget, RawRules::default()).map(decoded)
+}
+
+/// `raw` with both streams as text.
+fn decoded(raw: RawOutput) -> BoundedOutput {
+    BoundedOutput {
+        status: raw.status,
+        stdout: String::from_utf8_lossy(&raw.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&raw.stderr).into_owned(),
+    }
+}
+
+/// [`run_bounded_raw`] after the clamp: the one place that starts a child.
+///
+/// Test: `a_stop_ends_the_run_at_any_moment`.
+fn run_raw_clamped(
+    mut cmd: Command,
+    input: Option<Vec<u8>>,
+    budget: Duration,
+    rules: RawRules,
+) -> Result<RawOutput, BoundedError> {
+    if rules.stop.is_some_and(|stop| stop()) {
+        return Err(BoundedError::TimedOut);
+    }
     // #6867: BEFORE the spawn — a group cannot be joined retroactively.
     isolate_process_group(&mut cmd);
     // #10083: a socket tm is mid-creating must not reach the probe child.
@@ -270,13 +402,17 @@ pub fn run_bounded_with_input(
             let _ = stdin.write_all(&input);
         });
     }
-    match supervise(&mut child, budget) {
+    let pgid = child.id();
+    let over = |bytes: &[u8]| rules.max_output.is_some_and(|max| bytes.len() as u64 > max);
+    match supervise(&mut child, budget, rules) {
         // Every pipe reached EOF, so no pipe holder is left to kill; the zombie
         // is reaped here for its status. This reap fails only with ECHILD — the
         // pid is no longer ours — so it is deliberately NOT followed by a
         // `killpg`, which could then land on a recycled pid's group.
-        Ok((stdout, stderr)) => Ok(BoundedOutput {
+        Ok((stdout, stderr)) => Ok(RawOutput {
             status: child.wait().map_err(BoundedError::Wait)?,
+            overflow: over(&stdout) || over(&stderr),
+            group_alive: rules.end_group && !group_is_gone(pgid),
             stdout,
             stderr,
         }),
@@ -285,6 +421,9 @@ pub fn run_bounded_with_input(
         // is still running; returning without the kill leaked it.
         Err(e) => {
             kill_child_group(&mut child);
+            if rules.end_group {
+                group_is_gone(pgid);
+            }
             Err(e)
         }
     }
@@ -300,27 +439,35 @@ pub fn run_bounded_with_input(
 /// either running or an unreaped zombie.
 /// Test: `run_bounded_kills_a_hung_child`,
 /// `run_bounded_kills_the_pipe_holder_it_reports_held_open`.
-fn supervise(child: &mut Child, budget: Duration) -> Result<(String, String), BoundedError> {
+fn supervise(
+    child: &mut Child,
+    budget: Duration,
+    rules: RawRules,
+) -> Result<(Vec<u8>, Vec<u8>), BoundedError> {
     let stdout = child
         .stdout
         .take()
         .ok_or(BoundedError::NoPipe("stdout"))
-        .map(drain_pipe)?;
+        .map(|pipe| drain_pipe(pipe, rules.max_output))?;
     let stderr = child
         .stderr
         .take()
         .ok_or(BoundedError::NoPipe("stderr"))
-        .map(drain_pipe)?;
+        .map(|pipe| drain_pipe(pipe, rules.max_output))?;
     let deadline = Instant::now() + budget;
     let mut pause = Duration::from_millis(1);
     // #7652 critic round 2: an errored wait leaves the loop without reaching
     // the deadline; `?` hands it to the caller's group kill like the timeout.
     while !has_exited(child).map_err(BoundedError::Wait)? {
-        if Instant::now() >= deadline {
+        if Instant::now() >= deadline || rules.stop.is_some_and(|stop| stop()) {
             return Err(BoundedError::TimedOut);
         }
         std::thread::sleep(pause);
         pause = (pause * 2).min(Duration::from_millis(25));
+    }
+    // The child is a zombie here, so its id still names its own group.
+    if rules.end_group {
+        signal_child_group(child);
     }
     // #8306: an undrained pipe is an error, never an empty success.
     let out = stdout

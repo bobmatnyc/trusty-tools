@@ -391,9 +391,9 @@ pub(crate) enum SessionAction {
     /// first removes the session's project directory: only strictly inside
     /// the managed workspace root, only when no dirty or unpushed work, no
     /// running session, no live process and no Architect is in it, and only
-    /// after the typed directory name (or `--yes`) and Touch ID (or the login
-    /// password). It then marks the record deleted. `--dry-run` shows what
-    /// would be removed and removes nothing.
+    /// after the typed directory name, which is always asked, and Touch ID (or
+    /// the login password). It then marks the record deleted. `--dry-run`
+    /// shows what would be removed and removes nothing.
     /// Test: `cli_parses_session_delete`,
     /// `cli_parses_session_delete_project_dir`.
     Delete {
@@ -408,8 +408,9 @@ pub(crate) enum SessionAction {
         /// With --project-dir: show what would be removed; change nothing.
         #[arg(long, requires = "project_dir")]
         dry_run: bool,
-        /// With --project-dir: skip typing the directory name. Touch ID is
-        /// still required.
+        // #10992: kept so an existing command line still parses.
+        /// With --project-dir: accepted, but skips nothing. The directory name
+        /// must always be typed, and Touch ID is still required.
         #[arg(long, requires = "project_dir")]
         yes: bool,
     },

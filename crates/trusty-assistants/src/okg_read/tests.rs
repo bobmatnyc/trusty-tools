@@ -136,6 +136,33 @@ fn no_answer_shows_the_other_tree() {
     assert_eq!(open(&root, "beta").list(None, &all()).unwrap().total, 4);
 }
 
+/// Why (#14392): `show` gives a whole entry, so it could leak the most.
+/// What: every entry of `alpha`, three of them with an id that `beta` has
+/// too, holds nothing of `beta`; an id only `beta` has is refused, also by
+/// the way through the links in `alpha`.
+/// Test: itself.
+#[test]
+fn show_holds_nothing_of_the_other_tree() {
+    let root = two_trees();
+    let (alpha, beta) = (open(&root, "alpha"), open(&root, "beta"));
+    let listed = alpha.list(None, &all()).unwrap();
+    assert_eq!(listed.total, 5);
+    for id in ids(&listed) {
+        let shown = serde_json::to_string(&alpha.show(id, &all()).unwrap()).unwrap();
+        for foreign in ["BETAONLY", "Betatype", "orgs/zenith", "shared/", "beta"] {
+            assert!(!shown.contains(foreign), "{foreign} in {shown}");
+        }
+    }
+    let theirs = beta.show("orgs/zenith", &all()).unwrap();
+    assert!(theirs.body.text.contains("BETAONLY"));
+    for id in ["orgs/zenith", "shared/zenith", "shared/acme"] {
+        let error = alpha.show(id, &all()).err().unwrap();
+        assert!(matches!(error, OkgReadError::UnknownEntry(_)), "{id}");
+    }
+    let error = alpha.show("../beta/okg/orgs/zenith", &all()).err().unwrap();
+    assert!(matches!(error, OkgReadError::InvalidId(_)));
+}
+
 /// Why (#14392): a title only another assistant holds must not resolve.
 /// Test: itself.
 #[test]

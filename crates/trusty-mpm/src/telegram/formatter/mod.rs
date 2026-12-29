@@ -221,6 +221,7 @@ impl TelegramFormatter {
                 state,
                 runtime,
                 attach_cmd,
+                ..
             } => format!(
                 "✅ Spawned <b>{}</b> (<code>{}</code>) [{}] runtime={}\n\
                  attach: <code>{}</code>",

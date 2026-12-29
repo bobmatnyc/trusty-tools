@@ -424,7 +424,7 @@ def fleet_names(session_docs, tmux, poll_state, now=None):
     ok = tmux is not None and not getattr(tmux, "partial", False)
     known = set(tmux or ()) | (set(polled) if not ok and isinstance(polled, dict) else set())
     fleet = fleet_status(session_docs, None, known, None, now)["sessions"]
-    names = FleetNames(sorted(n for n in fleet if n != ARCHITECT))
+    names = FleetNames(sorted(n for n in fleet if n != ARCHITECT and not fleet[n].get("helper")))
     names.alive, names.tmux = [n for n in names if fleet[n]["alive"]], known if ok else None
     return names, ok
 

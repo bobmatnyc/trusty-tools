@@ -181,6 +181,10 @@ pub(crate) async fn run(
     }
     let key = Some((peer.generation.clone(), tab));
     let raw = send(core, grant, key, peer, "page_emulate", args).await?;
+    // #12983: the reset ran, but the user has the tab; the record goes at the lease's end.
+    if let Some(cancelled) = crate::refusal::cancelled_result(&raw, tab) {
+        return Err(cancelled.into());
+    }
     let result = pages::shaped(&raw, EMULATED)?;
     if reset {
         core.emulation.forget(&peer.generation, tab);

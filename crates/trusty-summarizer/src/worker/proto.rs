@@ -18,8 +18,8 @@
 //!
 //! # Versioning: the additive-field rule (#13965)
 //!
-//! [`PROTOCOL`] stays 1 while every change follows this rule; a change that
-//! breaks it bumps [`PROTOCOL`] and the `+w` part of [`CONVERTER_NAME`].
+//! [`PROTOCOL`] stays as it is while every change follows this rule; a change
+//! that breaks it bumps [`PROTOCOL`] and the `+w` part of [`CONVERTER_NAME`].
 //!
 //! 1. A new [`Request`] field has a default that means the old behaviour,
 //!    and is left off the wire at that default, so an old request line is
@@ -37,18 +37,24 @@
 //! 4. A change to what an existing request gets back, or to an existing
 //!    field's meaning, breaks the rule.
 //!
-//! Why not a bump: a 0.2.2 worker ignores an unknown request field (its
+//! Protocol 2 (#14378) is such a change under rule 4: a request for HTML
+//! nested past the converter's limit was answered with the text that was
+//! left, and is now answered with an error of kind `depth_limit`. The new
+//! number makes a host refuse a worker that still cuts such a page, and the
+//! new name keeps text cut and cached earlier from being served.
+//!
+//! Why #13965 was not a bump: a 0.2.2 worker ignores an unknown request field (its
 //! `Request` does not deny unknown fields) and would answer a Markdown
 //! request with plain text, so rules 2 and 3 are what keep that from
 //! passing as Markdown. A bump would refuse a 0.2.2 worker for plain text
 //! too, and rename every cached conversion, though plain output did not
-//! change. Test: `old_host_accepts_this_hello_and_old_worker_ignores_output`,
+//! change. Test: `protocol_1_hosts_and_workers_are_other_builds`,
 //! `tests/worker_protocol.rs`.
 
 use serde::{Deserialize, Serialize};
 
 /// The protocol version; part of [`CONVERTER_NAME`].
-pub const PROTOCOL: u32 = 1;
+pub const PROTOCOL: u32 = 2; // #14378: rule 4, see "Versioning".
 
 /// The Xberg release this build links in its worker: `1.3.10`
 /// (`workers/summarizer-convert`, MSRV 1.94). The `xberg14` feature names a
@@ -74,20 +80,20 @@ pub const BUILD_NAME: &str = "Xberg 1.4 build";
 /// The worker reports it in [`Hello`]; the host refuses a worker that
 /// reports another name.
 #[cfg(not(feature = "xberg14"))]
-pub const CONVERTER_NAME: &str = "xberg-1.3.10+w1";
+pub const CONVERTER_NAME: &str = "xberg-1.3.10+w2";
 /// The converter name; see the other build's doc above.
 #[cfg(feature = "xberg14")]
-pub const CONVERTER_NAME: &str = "xberg-1.4.0+w1";
+pub const CONVERTER_NAME: &str = "xberg-1.4.0+w2";
 
 /// The name the host records for converted text: the worker's
 /// [`CONVERTER_NAME`] plus the version of the host's clean-up of that text
 /// (`t2`: DOCX `(style_name: …)` labels removed). A new clean-up gets a new
 /// name, so text cached by an older host is not reused.
 #[cfg(not(feature = "xberg14"))]
-pub const HOST_CONVERTER_NAME: &str = "xberg-1.3.10+w1+t2";
+pub const HOST_CONVERTER_NAME: &str = "xberg-1.3.10+w2+t2";
 /// The host's converter name; see the other build's doc above.
 #[cfg(feature = "xberg14")]
-pub const HOST_CONVERTER_NAME: &str = "xberg-1.4.0+w1+t2";
+pub const HOST_CONVERTER_NAME: &str = "xberg-1.4.0+w2+t2";
 
 /// #13950: the host's name for Markdown output ([`OutputKind::Markdown`]),
 /// so Markdown never shares a cache key with plain text. `md<n>` is the version
@@ -95,10 +101,10 @@ pub const HOST_CONVERTER_NAME: &str = "xberg-1.4.0+w1+t2";
 /// leaves [`CONVERTER_NAME`], and so cached plain text, as it was.
 /// #14355: `md2`, HTML keeps the page's content.
 #[cfg(not(feature = "xberg14"))]
-pub const HOST_MARKDOWN_CONVERTER_NAME: &str = "xberg-1.3.10+w1+t2+md2";
+pub const HOST_MARKDOWN_CONVERTER_NAME: &str = "xberg-1.3.10+w2+t2+md2";
 /// The host's Markdown converter name; see the other build's doc above.
 #[cfg(feature = "xberg14")]
-pub const HOST_MARKDOWN_CONVERTER_NAME: &str = "xberg-1.4.0+w1+t2+md2";
+pub const HOST_MARKDOWN_CONVERTER_NAME: &str = "xberg-1.4.0+w2+t2+md2";
 
 /// Names the build a worker's converter name comes from, for the refusal
 /// message: `Xberg 1.3.10 build`, `Xberg 1.4 build`, or `unknown build`.
@@ -114,6 +120,10 @@ pub fn build_of(converter: &str) -> &'static str {
 
 /// The worker binary's file name (without a platform suffix).
 pub const WORKER_BIN: &str = "trusty-summarizer-convert";
+
+/// #14378: the [`Response::Error`] kind for HTML nested deeper than the
+/// converter reads; the host makes it [`crate::Error::DepthLimit`].
+pub const DEPTH_LIMIT: &str = "depth_limit";
 
 /// The worker's first line.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -289,8 +299,8 @@ mod tests {
         assert_eq!(build_of(CONVERTER_NAME), BUILD_NAME);
         assert_eq!(build_of(HOST_CONVERTER_NAME), BUILD_NAME);
         assert!(CONVERTER_NAME.contains(XBERG_VERSION));
-        assert_eq!(build_of("xberg-1.3.10+w1"), "Xberg 1.3.10 build");
-        assert_eq!(build_of("xberg-1.4.0+w1"), "Xberg 1.4 build");
+        assert_eq!(build_of("xberg-1.3.10+w2"), "Xberg 1.3.10 build");
+        assert_eq!(build_of("xberg-1.4.0+w2"), "Xberg 1.4 build");
         assert_eq!(build_of("other"), "unknown build");
     }
 
@@ -353,22 +363,22 @@ mod tests {
         }
     }
 
-    // #13965: protocol 1 stays compatible both ways, and a 0.2.2 worker
-    // ignores `output` rather than refusing it, which is why the host must
-    // check `outputs` in the hello.
+    // #14378: a 0.2.2 host and a 0.2.2 worker each see this build as another
+    // one, so neither gets the other's idea of a deeply nested page. #13965:
+    // a 0.2.2 worker ignores `output`, so only the hello can refuse it.
     #[test]
-    fn old_host_accepts_this_hello_and_old_worker_ignores_output() {
+    fn protocol_1_hosts_and_workers_are_other_builds() {
         let line = serde_json::to_string(&Hello::current()).unwrap();
-        let old: v022::Hello = serde_json::from_str(&line).unwrap();
-        assert_eq!(
-            old,
-            v022::Hello {
-                hello: WORKER_BIN.into(),
-                converter: "xberg-1.3.10+w1".into(),
-                protocol: 1,
-            },
-            "a 0.2.2 host compares the whole hello; this one must still match"
-        );
+        let seen: v022::Hello = serde_json::from_str(&line).unwrap();
+        let old = v022::Hello {
+            hello: WORKER_BIN.into(),
+            converter: "xberg-1.3.10+w1".into(),
+            protocol: 1,
+        };
+        assert_ne!(seen.converter, old.converter);
+        assert_ne!(seen.protocol, old.protocol);
+        let parsed: Hello = serde_json::from_str(&serde_json::to_string(&old).unwrap()).unwrap();
+        assert!(!parsed.same_build(), "{parsed:?}");
         let md = Request {
             id: 1,
             format: "html".into(),
@@ -378,11 +388,16 @@ mod tests {
         let line = serde_json::to_string(&md).unwrap();
         let seen: v022::Request = serde_json::from_str(&line).unwrap();
         assert_eq!((seen.id, seen.len), (1, 2), "{line}");
-        let old_hello =
-            r#"{"hello":"trusty-summarizer-convert","converter":"xberg-1.3.10+w1","protocol":1}"#;
-        let parsed: Hello = serde_json::from_str(old_hello).unwrap();
-        assert!(parsed.same_build(), "{parsed:?}");
-        assert!(parsed.outputs.is_empty());
+    }
+
+    /// The `+w` part of every name is the protocol, in both builds.
+    #[test]
+    fn converter_names_carry_the_protocol() {
+        let w = format!("+w{PROTOCOL}");
+        assert!(CONVERTER_NAME.ends_with(&w), "{CONVERTER_NAME}");
+        for name in [HOST_CONVERTER_NAME, HOST_MARKDOWN_CONVERTER_NAME] {
+            assert!(name.starts_with(CONVERTER_NAME), "{name}");
+        }
     }
 
     #[test]
@@ -403,13 +418,13 @@ mod tests {
     // hello; requests stay strict.
     #[test]
     fn unknown_outputs_in_a_hello_are_ignored() {
-        let line = r#"{"hello":"trusty-summarizer-convert","converter":"xberg-1.3.10+w1","protocol":1,"outputs":["plain","markdown","future"]}"#;
+        let line = r#"{"hello":"trusty-summarizer-convert","converter":"xberg-1.3.10+w2","protocol":2,"outputs":["plain","markdown","future"]}"#;
         let h: Hello = serde_json::from_str(line).unwrap();
         assert!(h.same_build(), "{h:?}");
         assert!(h.serves(OutputKind::Plain));
         assert!(h.serves(OutputKind::Markdown));
         assert_eq!(h.outputs, vec![OutputKind::Plain, OutputKind::Markdown]);
-        let only_future = r#"{"hello":"trusty-summarizer-convert","converter":"xberg-1.3.10+w1","protocol":1,"outputs":["future"]}"#;
+        let only_future = r#"{"hello":"trusty-summarizer-convert","converter":"xberg-1.3.10+w2","protocol":2,"outputs":["future"]}"#;
         let h: Hello = serde_json::from_str(only_future).unwrap();
         assert!(h.serves(OutputKind::Plain) && !h.serves(OutputKind::Markdown));
         let req = r#"{"id":1,"format":"html","len":2,"output":"future"}"#;

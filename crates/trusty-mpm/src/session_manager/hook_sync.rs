@@ -8,9 +8,8 @@
 //! What: two inherent methods — `SessionManager::set_claude_session_id` looks
 //! up the record, writes `claude_session_id`, and persists atomically;
 //! `SessionManager::clear_claude_session_id_if` (#4337) clears it again, but
-//! only when the stored value still matches an expected id, so a
-//! `SessionEnd` can safely un-correlate its OWN session without racing a
-//! concurrent, fresher correlation.
+//! only when the stored value still matches an expected id and is still marked
+//! ended, so it never races a concurrent, fresher correlation.
 //! Test: `claude_session_id_persists_on_session`,
 //! `clear_claude_session_id_if_clears_on_exact_match`,
 //! `clear_claude_session_id_if_leaves_a_different_id_untouched` in
@@ -28,7 +27,8 @@ impl SessionManager {
     /// conversation even after an ungraceful exit (terminal kill, tmux pane
     /// closed without `/quit`). Without this id, resume launches FRESH — #6765
     /// removed the `--continue` fallback.
-    /// What: looks up the record, sets `claude_session_id`, and persists.
+    /// What: looks up the record, sets `claude_session_id`, clears its `ended`
+    /// mark but not its `lost` one (#14511), and persists.
     /// No tmux I/O — the hook handler calls this after correlating the
     /// `SessionStart` event to the right managed session.
     /// Test: `claude_session_id_persists_on_session` in `super::tests`.
@@ -39,25 +39,25 @@ impl SessionManager {
     ) -> Result<(), ManagedError> {
         let mut r = self.get(id).await?;
         r.claude_session_id = Some(claude_session_id.to_owned());
+        r.conversation.ended = false; // #14511: this conversation runs now
         self.store.write().await.upsert(r).await.map_err(Into::into)
     }
 
     /// Clear a managed record's `claude_session_id`, but ONLY if it still
-    /// equals `expected` (#4337).
+    /// equals `expected` (#4337) and is still marked ended (#14511).
     ///
-    /// Why: `SessionEnd` is Claude Code's own signal that `expected`'s
-    /// conversation has ended, so the id is guaranteed stale from that point
-    /// on — leaving it in place would let a later `SessionStart` from an
-    /// unrelated process (or a stale resume) be silently compared against a
-    /// dead id forever, permanently blocking re-correlation. Clearing it here
-    /// lets the NEXT `SessionStart` for this record's cwd freely take the
-    /// "no existing id" branch in `daemon::api::session_start_correlation`.
-    /// The exact-match guard prevents clobbering a FRESHER id that a
-    /// concurrent, later `SessionStart` may have already written between the
-    /// caller's own match check and this call.
-    /// What: no-op (`Ok(())`) when the record is missing, already `None`, or
-    /// holds a DIFFERENT id than `expected`. Test:
+    /// Why (#14511): `SessionEnd` marks the id ended, so a relaunch after a
+    /// lost server can resume it. An ended conversation is forgotten instead
+    /// when its pane is still there, or when its successor cannot be attributed
+    /// to this record; otherwise the old one would be resumed in its place
+    /// (`daemon::api::session_start_correlation`).
+    /// The caller decides from a snapshot. A concurrent `SessionStart` may
+    /// store a FRESHER id, and a relaunch may take the same one up again, so
+    /// both conditions are checked under the guard that writes.
+    /// What: no-op (`Ok(())`) when the record stores no id, a DIFFERENT id than
+    /// `expected`, or one not marked ended. Test:
     /// `clear_claude_session_id_if_clears_on_exact_match`,
+    /// `clear_claude_session_id_if_leaves_a_running_conversation_14511`,
     /// `clear_claude_session_id_if_leaves_a_different_id_untouched` in
     /// `super::tests`.
     pub async fn clear_claude_session_id_if(
@@ -65,11 +65,14 @@ impl SessionManager {
         id: &ManagedSessionId,
         expected: &str,
     ) -> Result<(), ManagedError> {
-        let mut r = self.get(id).await?;
-        if r.claude_session_id.as_deref() != Some(expected) {
+        // #14511: read, check and write under one guard.
+        let mut store = self.store.write().await;
+        let mut r = store.get(id).await?;
+        if r.claude_session_id.as_deref() != Some(expected) || !r.conversation.ended {
             return Ok(());
         }
         r.claude_session_id = None;
-        self.store.write().await.upsert(r).await.map_err(Into::into)
+        r.conversation.ended = false;
+        store.upsert(r).await.map_err(Into::into)
     }
 }

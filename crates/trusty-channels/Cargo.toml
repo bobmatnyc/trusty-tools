@@ -70,6 +70,11 @@ required-features = ["unrouted-slack-mcp"]
 name = "permalinks_http"
 required-features = ["unrouted-slack-mcp"]
 
+# #12800: `serve --read-details` and `--no-rate-limit-retry`.
+[[test]]
+name = "slack_check_reads_http"
+required-features = ["unrouted-slack-mcp"]
+
 [dependencies]
 # #8454 S2b: crate-config locates the host config.yaml.
 trusty-common = { workspace = true, features = ["credentials", "crate-config"] }

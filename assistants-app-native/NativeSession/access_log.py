@@ -49,6 +49,7 @@ _ROUTES = [
     ("POST", r"/mobile/session", "/mobile/session", "session"),
     ("POST", r"/mobile/renew", "/mobile/renew", "renew"),
     ("POST", r"/api/speech", "/api/speech", "speech"),
+    ("GET", r"/api/speech/controls", "/api/speech/controls", "read"),
     ("GET", r"/api/assistants", "/api/assistants", "read"),
     ("GET", r"/api/threads", "/api/threads", "read"),
     # #14339: the phone's settings reads; usage is a POST that changes nothing.
@@ -64,7 +65,7 @@ _ROUTES = [
     ("POST", rf"/api/assistants/({_SEG})/threads", "/api/assistants/{a}/threads", "thread_write"),
     ("POST", rf"/api/assistants/({_SEG})/threads/thr_[0-9a-f]{{16}}/(name|project|delete|feedback)",
      "/api/assistants/{a}/threads/{thread}/{op}", "thread_write"),
-    ("POST", rf"/api/assistants/({_SEG})/threads/thr_[0-9a-f]{{16}}/turns/turn_[0-9a-f]{{16}}/request/(answer|dismiss)",
+    ("POST", rf"/api/assistants/({_SEG})/threads/thr_[0-9a-f]{{16}}/turns/turn_[0-9a-f]{{16}}/request/(answer|dismiss|claim|release|resend)",
      "/api/assistants/{a}/threads/{thread}/turns/{turn}/request/{op}", "thread_write"),  # #14331
     ("POST", rf"/api/assistants/({_SEG})/chat/turn", "/api/assistants/{a}/chat/turn", "turn"),
     ("POST", rf"/api/assistants/({_SEG})/chat/cancel/turn_[0-9a-f]{{16}}",

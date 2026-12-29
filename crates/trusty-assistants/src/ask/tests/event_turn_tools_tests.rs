@@ -63,6 +63,8 @@ pub(super) const UNGRANTED: &[&str] = &[
     SERVICE_DIRECTORY_TOOL_NAME,
     // #13437: the read-only native task lists.
     TASK_LISTS_TOOL_NAME,
+    // #13773: overlap and duration minutes; pure, registered with no grant.
+    crate::ask::time_overlap::TIME_OVERLAP_TOOL_NAME,
     WEB_SEARCH_TOOL_NAME,
 ];
 
@@ -95,6 +97,8 @@ pub(super) const READS: &[&str] = &[
     SERVICE_DIRECTORY_TOOL_NAME,
     // #13437: read class, so an event turn keeps it.
     TASK_LISTS_TOOL_NAME,
+    // #13773: overlap and duration minutes; pure, registered with no grant.
+    crate::ask::time_overlap::TIME_OVERLAP_TOOL_NAME,
 ];
 
 /// `names`, owned and sorted.

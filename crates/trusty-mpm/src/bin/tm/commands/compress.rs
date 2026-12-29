@@ -182,7 +182,7 @@ fn parse_exit_sentinel(line: &str) -> Option<i32> {
 /// this function installs its own stderr-writing subscriber via
 /// `try_init()` — idempotent, safe to call from every invocation including
 /// under `cargo test`.
-pub(crate) async fn run_compress(tool: &str) -> anyhow::Result<i32> {
+pub(crate) async fn run_compress(tool: &str, agent: Option<&str>) -> anyhow::Result<i32> {
     init_stats_log_subscriber();
 
     let mut stdin_text = String::new();
@@ -190,7 +190,7 @@ pub(crate) async fn run_compress(tool: &str) -> anyhow::Result<i32> {
     // #7384: the wrapped command's status rides in on a trailing sentinel line;
     // strip it here so it never reaches the caller's output.
     let (input, exit) = split_exit_sentinel(&stdin_text);
-    compress_and_emit(tool, input, exit).await?;
+    compress_and_emit(tool, input, exit, agent).await?;
     // #11572: the wrapped command's status, so a failure stays a failure.
     Ok(exit.unwrap_or(0))
 }
@@ -200,13 +200,15 @@ pub(crate) async fn run_compress(tool: &str) -> anyhow::Result<i32> {
 /// Why (#10973): the stdin filter above and the run mode in
 /// `commands::compress_run` must record and print a run identically.
 /// What: the body [`run_compress`] documents, after its stdin read. `exit` is
-/// the wrapped command's status for the stats line, when known.
+/// the wrapped command's status for the stats line, when known. `agent` is the
+/// `--agent` value for the savings row (#11034).
 /// Test: `run_compress_shrinks_repetitive_cargo_test_output`, and
 /// `tm_compress_run_mode_compresses_and_keeps_the_exit_status`.
 pub(crate) async fn compress_and_emit(
     tool: &str,
     input: &str,
     exit: Option<i32>,
+    agent: Option<&str>,
 ) -> anyhow::Result<()> {
     let started = std::time::Instant::now();
     let (compressed, path) = compress_with_raw_fallback(default_rtk_resolver(), tool, input).await;
@@ -229,7 +231,7 @@ pub(crate) async fn compress_and_emit(
     .await;
     // The 💸 statusline segment folds this technique too, so the same run that
     // writes the telemetry record also writes one savings row.
-    record_compress_savings(tool, input.len(), compressed.len(), path.as_str());
+    record_compress_savings(tool, input.len(), compressed.len(), path.as_str(), agent);
 
     // Explicit `.flush()` (trusty-review finding, PR #1968): `write_all`
     // hands the bytes to Tokio's stdout writer but does not itself guarantee
@@ -309,6 +311,7 @@ fn record_compress_savings(
     bytes_before: usize,
     bytes_after: usize,
     compression_path: &str,
+    agent: Option<&str>,
 ) {
     let root = match crate::commands::managed_root::resolve_managed_paths(None) {
         Ok(paths) => Some(paths.root),
@@ -327,6 +330,7 @@ fn record_compress_savings(
         bytes_before,
         bytes_after,
         compression_path,
+        agent,
     );
 }
 
@@ -352,6 +356,7 @@ fn record_compress_savings_with(
     bytes_before: usize,
     bytes_after: usize,
     compression_path: &str,
+    agent: Option<&str>,
 ) {
     let Some(session_id) = session_id.map(str::trim).filter(|id| !id.is_empty()) else {
         tracing::debug!("no claude session id: writing no compress savings row");
@@ -374,6 +379,7 @@ fn record_compress_savings_with(
         bytes_before,
         bytes_after,
         compression_path,
+        agent,
     );
 }
 
@@ -828,9 +834,18 @@ mod tests {
                 10_000,
                 1_000,
                 "native",
+                None,
             );
         }
-        record_compress_savings_with(None, Some("c1"), "cargo test", 10_000, 1_000, "native");
+        record_compress_savings_with(
+            None,
+            Some("c1"),
+            "cargo test",
+            10_000,
+            1_000,
+            "native",
+            None,
+        );
         assert!(
             !root.path().join("usage").exists(),
             "no session id, or no root, must write nothing at all"
@@ -851,6 +866,7 @@ mod tests {
             10_000,
             1_000,
             "native",
+            None,
         );
 
         let ledger = trusty_mpm::core::savings::savings_log_in(root.path());
@@ -874,6 +890,7 @@ mod tests {
             before,
             after,
             "native",
+            None,
         );
         let payload = serde_json::json!({
             "tool_name": "Bash",

@@ -540,6 +540,8 @@ tracing-subscriber.workspace = true
 colored.workspace = true
 sysinfo.workspace = true
 libc.workspace = true
+# The rule gate compares paths as a file system that ignores case does.
+unicode-normalization.workspace = true
 unicode-width.workspace = true
 # Portable executable lookup on PATH (replaces the non-portable `which` shell-out
 # in the tcode runtime adapter's availability probe — see #1213).

@@ -86,32 +86,54 @@ pub fn framed(value: &Json, shape: Shape) -> Result<Json, Refusal> {
     Ok(value.clone())
 }
 
-/// Why a `page_read` of a hidden tab forced no frame (#12440): the `reason` of [`NOT_PAINTED`].
+/// Why a tab gave no frame (#12440): the `reason` of [`NOT_PAINTED`]. A
+/// `page_screenshot` names `timed_out` or `capture_failed` (#14415).
 pub const UNPAINTED: &[&str] = &["debugger_busy", "timed_out", "capture_failed"];
 
-/// The refusal of a `page_read` of a hidden tab that could not force a frame (#12440).
+/// The refusal of a `page_read` of a hidden tab that could not force a frame
+/// (#12440), and of a `page_screenshot` that got no image (#14415).
 pub const NOT_PAINTED: &str = "NotPainted";
 
-/// The `next` step of a [`NOT_PAINTED`] refusal.
+/// The `next` step of a `page_read`'s [`NOT_PAINTED`] refusal.
 pub const PAINT_NEXT: &str = "Call page_read again; the frame may land on a later read. \
 If it still refuses, bring the tab to the front with browser_switch, then read";
 
+/// The `next` step of a `page_screenshot` that Chrome refused or answered
+/// without an image: [`NOT_PAINTED`] with reason `capture_failed` (#14415).
+pub const SHOT_FAILED_NEXT: &str = "The browser is still connected, but Chrome gave no image of \
+the tab. Call page_screenshot again; if it still refuses, bring the tab to the front with \
+browser_switch, then take the screenshot";
+
+/// The `next` step of a `page_screenshot`'s other [`NOT_PAINTED`] refusals (#14415).
+pub const SHOT_NEXT: &str = "The browser is still connected, but the tab gave no image in time. \
+Call page_screenshot again; if it still refuses, bring the tab to the front with browser_switch, \
+then take the screenshot";
+
 /// Why: a hidden tab that drew no frame may still show a streamed page's
 /// loading fallback, so its read must never answer ok (#12440).
-/// What: the [`NOT_PAINTED`] refusal naming `reason` and [`PAINT_NEXT`].
-pub fn not_painted(reason: &str) -> Refusal {
+/// What: the [`NOT_PAINTED`] refusal of `op` naming `reason` and
+/// [`PAINT_NEXT`], or for `page_screenshot` [`SHOT_FAILED_NEXT`] after a
+/// `capture_failed` and else [`SHOT_NEXT`] (#14415).
+/// Test: `a_screenshot_refusal_names_a_next_step_for_its_reason`.
+pub fn not_painted(op: &str, reason: &str) -> Refusal {
+    // #14415: "read again" is no remedy for a screenshot.
+    let next = match (op, reason) {
+        ("page_screenshot", "capture_failed") => SHOT_FAILED_NEXT,
+        ("page_screenshot", _) => SHOT_NEXT,
+        _ => PAINT_NEXT,
+    };
     Refusal::new(NOT_PAINTED)
         .with("reason", reason)
-        .with("next", PAINT_NEXT)
+        .with("next", next)
 }
 
 /// Why: a worker's [`NOT_PAINTED`] refusal names its `reason`, which
 /// `REFUSAL_FIELDS` does not relay, and no `next` step (#12440).
 /// What: a [`NOT_PAINTED`] refusal from the worker's reply `observed` is
-/// rebuilt by [`not_painted`] with the reply's `reason` when it is one of
+/// rebuilt by [`not_painted`] for `op` with the reply's `reason` when it is one of
 /// [`UNPAINTED`], else with `unknown`; any other refusal passes unchanged.
 /// Test: `a_worker_not_painted_refusal_names_its_reason_and_next_step`.
-pub fn with_paint_reason(refusal: Refusal, observed: &Json) -> Refusal {
+pub fn with_paint_reason(op: &str, refusal: Refusal, observed: &Json) -> Refusal {
     if refusal.code != NOT_PAINTED {
         return refusal;
     }
@@ -120,7 +142,7 @@ pub fn with_paint_reason(refusal: Refusal, observed: &Json) -> Refusal {
         .filter(|r| UNPAINTED.contains(r))
         .unwrap_or("unknown");
     let tab = refusal.details.into_iter().filter(|(k, _)| k == "tab");
-    let mut out = not_painted(reason);
+    let mut out = not_painted(op, reason);
     out.details.splice(0..0, tab);
     out
 }
@@ -139,7 +161,7 @@ pub fn painted(raw: &Json, read: bool) -> Result<Json, Refusal> {
         return Ok(raw.clone());
     };
     match note.as_str().filter(|r| UNPAINTED.contains(r)) {
-        Some(reason) => Err(not_painted(reason)),
+        Some(reason) => Err(not_painted("page_read", reason)),
         None => Err(refused()),
     }
 }
@@ -280,7 +302,7 @@ mod tests {
         for reason in UNPAINTED {
             let noted = parse(&format!(r#"{{{READ},"unpainted":"{reason}"}}"#));
             let refusal = painted(&noted, true).expect_err(reason);
-            assert_eq!(refusal, not_painted(reason));
+            assert_eq!(refusal, not_painted("page_read", reason));
             let reply = refusal.response().dumps(false).expect("dumps");
             assert!(!reply.contains("Admin"), "{reply}");
         }
@@ -299,7 +321,7 @@ mod tests {
     fn a_worker_not_painted_refusal_names_its_reason_and_next_step() {
         let worker = Refusal::new(NOT_PAINTED).with("tab", 7_i64);
         let reply = parse(r#"{"ok":false,"error":"NotPainted","tab":7,"reason":"timed_out"}"#);
-        let out = with_paint_reason(worker.clone(), &reply);
+        let out = with_paint_reason("page_read", worker.clone(), &reply);
         assert_eq!(
             out.response().dumps(false).expect("dumps"),
             format!(
@@ -307,13 +329,35 @@ mod tests {
             )
         );
         let odd = parse(r#"{"ok":false,"error":"NotPainted","tab":7,"reason":"https://x.test/"}"#);
-        let out = with_paint_reason(worker, &odd);
+        let out = with_paint_reason("page_read", worker, &odd);
         assert_eq!(
             out.details[1],
             ("reason".to_string(), Json::from("unknown"))
         );
         let other = Refusal::new("StaleElement").with("tab", 7_i64);
-        assert_eq!(with_paint_reason(other.clone(), &odd), other);
+        assert_eq!(with_paint_reason("page_read", other.clone(), &odd), other);
+    }
+
+    // #14415: a capture Chrome refused is not told as a slow one, and neither is told to read again.
+    #[test]
+    fn a_screenshot_refusal_names_a_next_step_for_its_reason() {
+        for (reason, next) in [
+            ("timed_out", SHOT_NEXT),
+            ("capture_failed", SHOT_FAILED_NEXT),
+        ] {
+            let worker = Refusal::new(NOT_PAINTED).with("tab", 7_i64);
+            let reply = parse(&format!(
+                r#"{{"ok":false,"error":"NotPainted","tab":7,"reason":"{reason}"}}"#
+            ));
+            let out = with_paint_reason("page_screenshot", worker, &reply);
+            assert_eq!(
+                out.response().dumps(false).expect("dumps"),
+                format!(
+                    r#"{{"ok":false,"error":"NotPainted","tab":7,"reason":"{reason}","next":"{next}"}}"#
+                )
+            );
+        }
+        assert!(!SHOT_FAILED_NEXT.contains("in time"));
     }
 
     // #11808: a frame action's result keeps its op shape and names one child.

@@ -5,7 +5,7 @@ What: `run.json` starts with `records.state` `open`; only the agent's last save 
 agent holds an exclusive `flock` on the run directory for its whole life (`hold`); the kernel frees it however the
 agent ends. `load` reads `run.json` for a verb: `open` with the agent gone means incomplete, so it ends the run's
 tunnel, fails a task that still says `running`, and rewrites `run.json` and both metrics files. `report` runs after
-every verb: the note on stderr, and exit 1 when the mark is not on disk.
+every verb: the note on stderr, and exit 1 when the mark is not on disk or (#14479) the work was lost.
 Test: `tests.test_record_seal`, `tests.test_dead_agent`.
 """
 # #14192: incomplete records.
@@ -13,12 +13,13 @@ Test: `tests.test_record_seal`, `tests.test_dead_agent`.
 from __future__ import annotations
 
 import fcntl
+import json
 import os
 import sys
 import time
 from typing import Any
 
-from . import metrics, nodes, ops
+from . import metrics, nodes, ops, recovery
 from .rundir import RunDir, pid_alive
 from .signers import signer_state
 
@@ -56,6 +57,14 @@ def hold_if_agent_gone(rd: RunDir, state: dict[str, Any]) -> int | None:
         return hold(rd, 5.0)                    # another verb may be marking the run
     shown = "" if state.get("agent_lock") else nodes.ps("-o", "command=", "-p", str(state["agent_pid"])).stdout
     return hold(rd) if state.get("agent_lock") or shown and rd.path.name not in shown else None
+
+
+def agent_lives(rd: RunDir) -> bool:
+    """Whether an agent of this run may still live. Reads only: unlike `agent_gone`, it keeps no run from starting."""
+    fd = hold_if_agent_gone(rd, rd.load())
+    if fd is not None:
+        os.close(fd)
+    return fd is None
 
 
 def agent_gone(rd: RunDir, state: dict[str, Any]) -> bool:
@@ -143,12 +152,21 @@ def report(rd: RunDir, verb: str) -> int:
     why = metrics.incomplete(state)
     if why:
         _warn(f"records incomplete: {why}; calls, latency, tokens and cost are unknown")
-    signer = signer_state(state) if verb in ("status", "stop", "teardown", "cleanup") else None
+    checks = verb in ("status", "stop", "teardown", "cleanup")
+    lost = recovery.text(state) if checks or verb == "finalize" else None
+    if lost:                                    # #14479: `status` only reports, so its exit code stays
+        print(f"work={lost}")
+    signer = signer_state(state) if checks else None
     if signer:
         print(f"signer={signer}")
         if signer != "ended" and state.get("cleanup"):
             print("fully_decommissioned=no: the signer is not proven ended "
                   "(a spent budget signs nothing, but lives until its deadline)")
+    if signer == "ended" and saved and rd.metrics.exists() and not agent_lives(rd):
+        # #14193: a call that the stop cut is logged after the run's last write; now the signer's account is final.
+        new = metrics.build(state, rd.read_events(), ops.load_transcript(rd))["cost"]
+        if new != json.loads(rd.metrics.read_text()).get("cost"):
+            saved = _save(rd, state)
     if why and saved and not (rd.path / "metrics.json").exists() and agent_gone(rd, state):
         saved = _save(rd, state)                # the verb's own mark could not replace the figures
-    return 0 if saved else 1
+    return 0 if saved and (not lost or verb == "status") else 1

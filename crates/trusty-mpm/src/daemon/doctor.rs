@@ -512,7 +512,7 @@ use doctor_sidecars::{check_memory, check_search};
 /// the one tm-managed `CLAUDE_CONFIG_DIR` tier and nowhere else, so
 /// `check_agents`/`check_agent_skills` probe `paths.agent_deploy_dir()`, which
 /// is the same directory whether or not a `project_dir` was supplied.
-/// Test: `run_doctor_produces_eighty_eight_checks`,
+/// Test: `run_doctor_produces_eighty_nine_checks`,
 /// `agents_check_probes_the_managed_config_tier_not_the_workspace`.
 pub async fn run_doctor(
     project_dir: Option<&Path>,
@@ -719,7 +719,9 @@ pub(crate) async fn run_doctor_with_claims(
         check_search_index_health(),
         super::doctor_events::check_events(&home),
         check_worktrees(repos_root, worktree_counts),
-        bounded("worktree_disk", check_worktree_disk(repos_root, active)),
+        // #14380: bounds itself at ROW_BUDGET; a second timer here could answer
+        // first, with a row that does not say the scan is incomplete.
+        check_worktree_disk(repos_root, active),
         check_disk_usage(repos_root, &home),
         check_rust_build_env_async(project_dir, &home),
         bounded("gh_account", check_gh_account()),
@@ -916,7 +918,8 @@ pub(crate) async fn run_doctor_with_claims(
         // #8926: only trusty-console may listen on TCP (ADR-0032). Read-only.
         checks.push(super::doctor_tcp_listeners::check_tcp_listeners());
         // #12849: the console launchd job; `--fix` enables and loads it.
-        checks.push(subprocess.console_launchd);
+        // #13141: then the assistants' plan runner job. Read-only.
+        checks.extend(subprocess.launchd_jobs);
         // #6529: every tmux pane holds a pseudo-terminal and macOS caps the total,
         // so a session leak becomes a bare ENXIO on the next spawn with nothing
         // naming the cause. Read-only — it counts device nodes and reaps nothing.
@@ -1101,7 +1104,7 @@ fn replace_row(
 /// managed Claude config dir, then calls
 /// [`doctor_auto_memory::check_auto_memory`].
 /// Test: the three verdicts are covered directly in `doctor_auto_memory_tests`;
-/// this wiring is covered by `run_doctor_produces_eighty_eight_checks`.
+/// this wiring is covered by `run_doctor_produces_eighty_nine_checks`.
 async fn auto_memory_row(
     project_dir: Option<&Path>,
     home: &Path,

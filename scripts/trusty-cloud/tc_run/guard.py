@@ -24,6 +24,7 @@ Test: `tests.test_mock_guard`,
 
 from __future__ import annotations
 
+import json
 import re
 import subprocess
 from pathlib import Path
@@ -42,6 +43,10 @@ MOCK_MODES = ("echo", "echo-fanout", "echo-recall", "echo-search", "echo-soak", 
 VERSION_LINE = re.compile(r"(?m)^tcode (\S+) \(([0-9a-f]{7,40}) (\S+)\)$")
 NO_CREDENTIAL_ENV = {"AWS_EC2_METADATA_DISABLED": "true", "AWS_CONFIG_FILE": "/dev/null",
                      "AWS_SHARED_CREDENTIALS_FILE": "/dev/null"}
+# `0` turns off tcode's compaction of the PM history every 8 PM turns; its two size limits stay. `tcode serve` reads
+# it per task, and it wins over the target repository's settings.json.
+PM_HISTORY_ENV = {"TCODE_CADENCE_TURNS": "0"}
+CODER_MODE = "micro"
 PASS_ENV = ("PATH", "LANG", "TERM", "TZ", "TMPDIR", "USER", "LOGNAME", "SHELL")
 
 
@@ -107,6 +112,22 @@ def check_node(node: Any, mode: str) -> str:
 
 
 def local_mock_env(environ: Mapping[str, str], home: str, mode: str, record: str) -> dict[str, str]:
-    """The whole env of a local mock tcode: `PASS_ENV` and `LC_*` only, the empty chain, the mode."""
+    """The whole env of a local mock tcode: `PASS_ENV` and `LC_*` only, `PM_HISTORY_ENV`, the empty chain, the mode."""
     env = {k: v for k, v in environ.items() if k in PASS_ENV or k.startswith("LC_")}
-    return {**env, "HOME": home, **NO_CREDENTIAL_ENV, "TCODE_MOCK_LLM": mode, "TCODE_MOCK_RECORD": record}
+    return {**env, "HOME": home, **PM_HISTORY_ENV, **NO_CREDENTIAL_ENV, "TCODE_MOCK_LLM": mode,
+            "TCODE_MOCK_RECORD": record}
+
+
+def mode_problem(reply: Any) -> str | None:
+    """Why: a tcode from before `coder_mode` ignores the field and runs its delegates in the normal mode.
+    What: `None` when the `task.run` reply's `coder_mode` is exactly `CODER_MODE`; else what was asked and what came
+    back. tcode sends `"micro"` or null there.
+    Test: `tests.test_flow.FlowTest.test_a_first_reply_that_does_not_confirm_micro_fails_the_start_and_ends_the_run`.
+    """
+    fields = reply if isinstance(reply, dict) else {}
+    got = fields.get("coder_mode")
+    if got == CODER_MODE:
+        return None
+    back = f"coder_mode {json.dumps(got)}" if "coder_mode" in fields else "no coder_mode"
+    return (f'task.run asked for coder_mode "{CODER_MODE}", but the reply had {back}: '
+            "this tcode does not confirm that its delegated agents run in that mode")

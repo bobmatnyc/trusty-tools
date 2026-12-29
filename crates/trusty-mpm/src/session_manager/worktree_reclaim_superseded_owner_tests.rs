@@ -83,6 +83,7 @@ pub(super) fn pm_record(tmux_name: &str, current: &str) -> SessionRecord {
         ephemeral: false,
         workspace_owned: false,
         source_id: None,
+        conversation: Default::default(),
         claude_session_id: Some(current.to_owned()),
         scrollback_path: None,
         last_cwd: None,

@@ -21,6 +21,7 @@ sys.dont_write_bytecode = True
 # The app starts this script in isolated Python mode.
 sys.path.append(str(Path(__file__).resolve().parent))
 import marin_speech
+import upstream_peer
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes
@@ -141,15 +142,18 @@ upload_route = re.compile(r"/api/assistants/([A-Za-z0-9_-]{1,64})/chat/attach/([
 # #14331: the owner may answer or dismiss an assistant's question from the Mac and from a paired phone.
 routes = {
     "GET": re.compile(rf"/api/(assistants|threads|assistants/{segment}/(projects|threads/{segment}|chat/stream/{segment}))"),
-    "POST": re.compile(rf"/api/assistants/{segment}/(threads|threads/thr_[0-9a-f]{{16}}/(name|project|delete|feedback|turns/turn_[0-9a-f]{{16}}/request/(answer|dismiss))|chat/turn|chat/cancel/turn_[0-9a-f]{{16}}|chat/turn/turn_[0-9a-f]{{16}}/bedrock-result)"),
+    "POST": re.compile(rf"/api/assistants/{segment}/(threads|threads/thr_[0-9a-f]{{16}}/(name|project|delete|feedback|turns/turn_[0-9a-f]{{16}}/request/(answer|dismiss|claim|release|resend))|chat/turn|chat/cancel/turn_[0-9a-f]{{16}}|chat/turn/turn_[0-9a-f]{{16}}/bedrock-result)"),
 }
 
 config_instance = r"(?!settings/)[A-Za-z0-9_-]{1,64}"
 config_prefix = "/api/console/assistants/"
+# #14462: the owner's Apple contacts, for the console on this Mac. The phone service never serves these.
+contacts_route = re.compile(config_prefix + r"settings/contacts/(state|preview|apply|undo)")
+CONTACTS_LIMIT = 8 * 1024 * 1024
 config_routes = {
     "GET": re.compile(config_prefix + rf"(settings/(profile|projects)|{config_instance}/(project|search-indexes|skills|sign-ins))"),
     "PUT": re.compile(config_prefix + config_instance + "/project"),
-    "POST": re.compile(config_prefix + "settings/projects"),
+    "POST": re.compile(config_prefix + r"settings/(projects|contacts/(state|preview|apply|undo))"),
     "PATCH": re.compile(config_prefix + r"settings/(profile|projects)"),
 }
 
@@ -217,7 +221,7 @@ def administer_device(operation, body):
     """Use the installed pairing service's local control interface."""
     fields = json.loads(body)
     required = {"status": set(), "invite": set(), "approve": {"id"}, "revoke": {"id"},
-                "workspace": {"id", "enabled"}, "okg": {"id", "enabled"}}[operation]
+                "workspace": {"id", "enabled"}, "okg": {"id", "assistant", "enabled"}}[operation]
     if not isinstance(fields, dict) or fields.keys() != required:
         raise ValueError("Invalid pairing request")
     args = [operation]
@@ -225,7 +229,11 @@ def administer_device(operation, body):
         if not isinstance(fields["id"], str) or not re.fullmatch(r"[a-f0-9]{64}", fields["id"]):
             raise ValueError("Invalid device ID")
         args.append(fields["id"])
-    if operation in ("workspace", "okg"):  # #14392: okg is the switch for the knowledge trees
+    if operation == "okg":  # #14438: the switch for one assistant's knowledge tree
+        if not isinstance(fields["assistant"], str) or not re.fullmatch(config_instance, fields["assistant"]):
+            raise ValueError("Invalid assistant name")
+        args.append(fields["assistant"])
+    if operation in ("workspace", "okg"):
         if not isinstance(fields["enabled"], bool):
             raise ValueError("Expected a boolean")
         args.append("on" if fields["enabled"] else "off")
@@ -241,7 +249,7 @@ def administer_device(operation, body):
     response = json.loads(result.stdout)
     if operation == "status":
         # The control interface also returns public keys; the UI needs fingerprints only.
-        return {group: [{key: item[key] for key in ("id", "fingerprint", "workspace", "okg") if key in item}
+        return {group: [{key: item[key] for key in ("id", "fingerprint", "workspace", "okg_assistants") if key in item}
                         for item in response[group]] for group in ("devices", "pending")}
     if operation == "invite":
         return {"url": response["url"], "expires": response["expires"]}
@@ -277,6 +285,15 @@ class Gateway(BaseHTTPRequestHandler):
     def workspace_allowed(self):
         return not getattr(self.server, "phone_grant", None)
 
+    def verified(self, upstream):
+        """Connect ``upstream``; whether ta-chat holds the other end (#14093).
+
+        ``auto_open`` is off, so the request goes out on the checked connection or not at all.
+        """
+        upstream.connect()
+        upstream.auto_open = 0
+        return upstream_peer.trusted(upstream.sock)
+
     def forward(self):
         if self.command == "GET" and self.path == "/pairing" and getattr(self.server, "phone_grant", None):
             data = json.dumps(self.server.phone_grant).encode()
@@ -305,7 +322,7 @@ class Gateway(BaseHTTPRequestHandler):
             length = int(self.headers.get("Content-Length", "0"))
             limit = self.speech_limit if speech else (5 * 1024 * 1024 if upload else 1024 * 1024)
             if config:
-                limit = 65536
+                limit = CONTACTS_LIMIT if contacts_route.fullmatch(self.path) else 65536
                 if length > limit:
                     return self.send_error(413)
                 if self.command == "GET" and length:
@@ -429,11 +446,14 @@ class Gateway(BaseHTTPRequestHandler):
                 if token is None:
                     self.log_fail = "owner_token"
                     return self.send_error(503, "Owner token unavailable")
+                if not self.verified(upstream):
+                    self.log_fail = "owner_upstream"
+                    return self.send_error(503, "Owner token unavailable")
                 headers[OWNER_TOKEN_HEADER] = token
             elif ((method == "POST" or stream) and not config and port == 47617
                     and getattr(self.server, "owner_admin", False) and loopback):
                 token = owner_token(getattr(self.server, "mac_owner_file", None))
-                if token is not None:
+                if token is not None and self.verified(upstream):
                     headers[OWNER_TOKEN_HEADER] = token
             upstream.request(method, path, body=body or None, headers=headers)
             reply = upstream.getresponse()

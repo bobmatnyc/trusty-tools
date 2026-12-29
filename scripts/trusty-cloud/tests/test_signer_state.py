@@ -148,7 +148,9 @@ class EndReportTest(RealSigner, NodeCase):
         """The two steps that count: `teardown`, then, once the operator ended the signer, `status`."""
         dead = proc.poll() is not None
         code, out, err = self.verb("teardown", self.rd.path.name)
-        self.assertEqual((code, "teardown:clean" in out, "fully_decommissioned=no" in out), (0, True, not dead), out + err)
+        lost = "work" in self.rd.load()         # #14479: the agent was killed, so nobody saved the task's work
+        self.assertEqual((code, "teardown:failed cleanup:clean" in out if lost else "teardown:clean" in out,
+                          "fully_decommissioned=no" in out), (int(lost), True, not dead), out + err)
         self.assert_nothing_left()
         proc.terminate()
         proc.wait(WAIT_S)
@@ -278,6 +280,7 @@ class EndReportTest(RealSigner, NodeCase):
                 _, out, _ = self.verb(verb, self.state["run_id"])
                 self.assertIn("; no tunnel on this host reaches it)\nfully_decommissioned=no", out)
                 self.assertIn("; no tunnel on this host reaches it)", self.rd.load()["signer"])
+                self.assertIn("work", self.rd.load())
                 self.assert_nothing_left()
                 self.assert_decommissioned(proc)
 

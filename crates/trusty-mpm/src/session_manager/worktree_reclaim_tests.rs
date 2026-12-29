@@ -876,11 +876,12 @@ fn survey_lists_an_agent_held_candidate_in_exactly_one_place() {
         pr: merged(6507),
         verdict,
     };
-    let survey = ReclaimSurvey::from_candidates(vec![
+    let rows = vec![
         candidate(&harness_held, harness_verdict),
         candidate(&registry_held, registry_verdict),
         candidate(&dirty_tree, dirty_verdict),
-    ]);
+    ];
+    let survey = ReclaimSurvey::from_candidates(rows, true);
 
     let lines_for = |list: &[String], path: &Path| {
         let prefix = format!("{}: ", path.display());

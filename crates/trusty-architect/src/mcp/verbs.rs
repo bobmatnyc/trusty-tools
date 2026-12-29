@@ -45,10 +45,17 @@ fn field(v: &PyValue, k: &str) -> String {
     get(v, k).map_or_else(|| "None".to_owned(), py_str)
 }
 
-/// `_reply_texts(mid)`: every reply text already written for `mid`, oldest
-/// first, each `str(r.get("text") or "")`. `Err` is the crash text of an
-/// unreadable file.
-fn reply_texts(path: &Path, mid: &str) -> Result<Vec<String>, String> {
+/// `strptime` of a row's `ts` in the UTC stamp shape, as seconds since the epoch.
+fn unix_ts(ts: Option<&PyValue>) -> Option<f64> {
+    crate::pystrptime::strptime(as_str(ts)?, "%Y-%m-%dT%H:%M:%SZ")
+        .map(|(micros, _)| micros as f64 / 1e6)
+}
+
+/// Every reply already written for `mid`, oldest first: when (`None` for a
+/// `ts` that is missing or malformed) and `str(r.get("text") or "")`. `Err` is
+/// the crash text of an unreadable file.
+// #14516: a reply's position here is the `n` of its event id.
+pub(super) fn stored_replies(path: &Path, mid: &str) -> Result<Vec<(Option<f64>, String)>, String> {
     let bytes = match std::fs::read(path) {
         Ok(b) => b,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -62,9 +69,10 @@ fn reply_texts(path: &Path, mid: &str) -> Result<Vec<String>, String> {
         .filter_map(|l| loads(l).ok())
         .filter(|v| matches!(get(v, "id"), Some(PyValue::Str(s)) if s == mid))
         .map(|v| {
-            get(&v, "text")
+            let t = get(&v, "text")
                 .filter(|t| truthy(t))
-                .map_or_else(String::new, py_str)
+                .map_or_else(String::new, py_str);
+            (unix_ts(get(&v, "ts")), t)
         })
         .collect())
 }
@@ -90,12 +98,12 @@ pub fn reply(mid: &str, body: &str, force: bool, d: &Deps<'_>, inbox: &Inbox) ->
     // #13503: a second reply is a follow-up, not a refusal (Architect
     // ed5ef9b910, IN0077); only the same text again is a no-op. The file is
     // read even with --force, as the script does, so a bad file still crashes.
-    let earlier = match reply_texts(&replies, mid) {
+    let earlier = match stored_replies(&replies, mid) {
         Ok(earlier) => earlier,
         Err(crash) => return exit_msg(crash),
     };
     let want = strip(body);
-    if !force && earlier.iter().any(|t| strip(t) == want) {
+    if !force && earlier.iter().any(|(_, t)| strip(t) == want) {
         return printed(format!(
             "already replied {mid}: identical text, nothing written"
         ));
@@ -204,11 +212,7 @@ fn orig_kinds(inbox: &Inbox) -> Vec<(String, PyValue)> {
 
 /// `pm_cursor._age(m, now)` in seconds: 0 for a missing or unparsable `ts`.
 fn age(m: &Message, now: f64) -> f64 {
-    match m.field("ts") {
-        Some(PyValue::Str(ts)) => crate::pystrptime::strptime(ts, "%Y-%m-%dT%H:%M:%SZ")
-            .map_or(0.0, |(micros, _)| now - micros as f64 / 1e6),
-        _ => 0.0,
-    }
+    unix_ts(m.field("ts")).map_or(0.0, |ts| now - ts)
 }
 
 /// Why: `list_cmd(unread, kind, older_than)`; the Architect's view of the MCP channel.
