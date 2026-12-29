@@ -275,6 +275,70 @@ fn waiting_for_background_workflows_is_working() {
     }
 }
 
+/// BUILT: the footer count with the other kinds that Claude Code 2.1.358 names
+/// beside shells and monitors, on a screen without a finished row.
+#[test]
+fn a_footer_count_of_mixed_kinds_is_working() {
+    for running in [
+        "1 shell, 1 monitor",
+        "1 shell, 1 background agent",
+        "2 shells, 1 MCP task, 3 monitors",
+        "1 background dynamic workflow",
+        "1 monitor, 2 cloud dynamic workflows",
+        "1 shell, 1 Artifact comment monitor",
+    ] {
+        let footer = format!("  ⏸ manual mode on · {running} · ← 9 agents · ↓ to manage");
+        let screen = boxed("⏺ started", &footer);
+        assert_eq!(state(&screen), ActivityState::Working, "{running}");
+    }
+    for other in ["2 files", "1 shell, 2 files", "shell", "no shells"] {
+        let screen = boxed("⏺ started", &format!("  ⏸ manual mode on · {other}"));
+        assert_eq!(state(&screen), ActivityState::Done, "{other}");
+    }
+}
+
+/// The order of the definitions: blocked, working, errored, done, idle. Each
+/// screen shows its state and every later one.
+#[test]
+fn the_first_state_in_the_order_wins() {
+    let ended = "❯ hello\n\n⏺ Hi.\n\n✻ Cooked for 1s · done 10:20 PM";
+    let failed = format!("{ended}\n\n❯ go\n\n∷ API Error: Connection refused");
+    let shell = "  ⏸ manual mode on · 1 shell · ← 9 agents";
+    let working = boxed(&failed, shell);
+    let blocked = format!("{working}\n{PERMISSION}");
+    assert_eq!(state(&blocked), ActivityState::BlockedOnPermission);
+    assert_eq!(state(&working), ActivityState::Working);
+    let row = format!("{failed}\n\n✻ Cooked for 1s · done 10:24 PM · 1 shell still running");
+    assert_eq!(state(&boxed(&row, BYPASS)), ActivityState::Working);
+    assert_eq!(state(&boxed(&failed, BYPASS)), ActivityState::Errored);
+    let finished = format!("{failed}\n\n✻ Cooked for 1s · done 10:24 PM");
+    assert_eq!(state(&boxed(&finished, BYPASS)), ActivityState::Errored);
+    assert_eq!(state(&boxed(ended, BYPASS)), ActivityState::Done);
+}
+
+/// The same order in `tcode`.
+#[test]
+fn the_first_state_in_the_order_wins_in_tcode() {
+    let failed = "⏺ tcode · Hi.\n\n❯ go\n\n⏺ connection refused";
+    let permission = real!("tcode-2");
+    let prompt = "❯ add a greeting note";
+    assert!(permission.contains(prompt));
+    let blocked = permission.replace(prompt, &format!("{failed}\n\n{prompt}"));
+    assert_eq!(state(&blocked), ActivityState::BlockedOnPermission);
+    let working =
+        tcode_at_rest(failed).replace("Ask anything, or /help for commands", "[thinking...]");
+    assert_eq!(state(&working), ActivityState::Working);
+    for chat in [failed.to_owned(), format!("{failed}\n\n[tcode] cancelled")] {
+        assert_eq!(
+            state(&tcode_at_rest(&chat)),
+            ActivityState::Errored,
+            "{chat}"
+        );
+    }
+    let done = tcode_at_rest("⏺ tcode · Hi.");
+    assert_eq!(state(&done), ActivityState::Done);
+}
+
 /// BUILT from the forms of the captures: a finished row that wraps, more than
 /// one kind, and the footer in another mode.
 #[test]
