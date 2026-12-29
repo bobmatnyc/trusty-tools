@@ -101,28 +101,32 @@ fn to_last_hint(rows: &[String]) -> Option<(&[String], Option<usize>)> {
     Some((rows, rows.iter().rposition(is_top)))
 }
 
-/// The conversation in Claude Code's transcript view (`ctrl+o`), or `None` when
-/// another screen is shown (#14600).
+/// Claude Code's transcript view (`ctrl+o`): whether its footer says that a turn
+/// runs, and the conversation above it. `None` when another screen is shown
+/// (#14600).
 ///
-/// Why: the view has a rule and key hints as a dialog has, but it is the
-/// conversation in another form, so it is never blocked.
+/// Why: the view takes the place of the input box, but it is the conversation in
+/// another form, so it is never blocked.
 /// What: known by its own footer only, so that the same words in the
-/// conversation hide no dialog. `Showing detailed transcript` is the first row
-/// under the lowest rule in column 0, the closing rule left out, and nothing
-/// under it offers a choice: no `❯` and no hint like `enter to apply`. No real
-/// screen was at hand; the text is from the program's strings.
-/// Test: `the_transcript_view_is_never_blocked`,
+/// conversation hide no dialog: the last filled row, right under a plain rule as
+/// wide as the screen's widest row. It starts with `working · ` while a turn
+/// runs. A form that no capture shows is not known.
+/// Test: `a_real_transcript_view_is_done_or_working`,
+/// `the_transcript_view_is_never_blocked`,
 /// `the_words_of_the_transcript_view_hide_no_dialog`.
-pub(super) fn transcript_view(rows: &[String]) -> Option<&[String]> {
-    let (rows, top) = to_last_hint(rows)?;
-    let top = top?;
-    let mut footer = filled(&rows[top + 1..]);
-    let is_footer = footer.next().is_some_and(|r| {
-        r.starts_with(' ') && r.trim_start().starts_with("Showing detailed transcript")
-    });
-    let own = |r: &str| r.starts_with(' ') && !r.trim_start().starts_with('❯');
-    let hints = key_hints(&rows[top + 1..], widest(&rows[top..=top]));
-    (is_footer && footer.all(own) && !takes_choice(&hints)).then(|| &rows[..top])
+pub(super) fn transcript_view(rows: &[String]) -> Option<(bool, &[String])> {
+    let last = rows.iter().rposition(|r| !r.trim().is_empty())?;
+    let top = last.checked_sub(1)?;
+    let rule = &rows[top];
+    if !is_rule(rule) || rule.chars().any(|c| c != '─') || rule.chars().count() < widest(rows) {
+        return None;
+    }
+    let footer = rows[last].strip_prefix("  ")?;
+    let running = footer.strip_prefix("working · ");
+    let words = running.unwrap_or(footer);
+    words
+        .starts_with("Showing detailed transcript")
+        .then_some((running.is_some(), &rows[..top]))
 }
 
 /// The first and last option of the lowest menu that starts at or under `start`.

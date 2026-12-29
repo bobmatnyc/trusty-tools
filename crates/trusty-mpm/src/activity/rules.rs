@@ -66,7 +66,10 @@ pub fn classify_screen(capture: &str) -> Option<ScreenVerdict> {
         if frame.program == Program::Claude && is_view(live, widest(&lines)) {
             return Some(claude_state(frame).into());
         }
-    } else if let Some(conversation) = transcript_view(live) {
+    } else if let Some((running, conversation)) = transcript_view(live) {
+        if running {
+            return Some(ActivityState::Working.into());
+        }
         return Some(transcript_state(conversation).into());
     } else if is_view_under_box(live) {
         return Some(ActivityState::Unknown.into());
@@ -138,8 +141,9 @@ fn claude_state(frame: &Frame<'_>) -> ActivityState {
     }
 }
 
-/// The state of the conversation in the transcript view. The view has no input
-/// box, so only a turn that visibly runs, failed or ended gives a state.
+/// The state of the conversation in the transcript view when its footer names no
+/// running turn. The view has no input box, so only a turn that visibly runs,
+/// failed or ended gives a state.
 fn transcript_state(above: &[String]) -> ActivityState {
     let (turn, _) = last_turn(above, false);
     let interrupted = |b: &[String]| results(b).any(|t| t.starts_with("Interrupted"));
