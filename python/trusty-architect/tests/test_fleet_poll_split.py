@@ -22,7 +22,7 @@ MOVED = {
              "QUIET_SESSIONS_FILE", "TM_BIN"],
     "_io": ["TmuxError", "log", "tmux", "socket_dir", "workspace_servers", "list_panes", "is_architect_pane", "_rows", "capture",
             "capture_pane", "send_to_architect", "read_events", "swap_used_mb", "host_alerts",
-            "dashboard_live_row", "write_dashboard", "EXITED_ROW"],   # #13273
+            "dashboard_live_row", "merge_live_row", "write_dashboard", "EXITED_ROW"],   # #13273
     "_alerts": ["resolve_context_bar", "self_ctx_alerts", "il_cron_alerts", "ctx_watch_alerts"],
     "_watchdog": ["run_architect_relaunch", "architect_busy", "architect_transcript_mtime", "watchdog_alerts"],
     "_wake": ["_norm", "_box_full_text", "_own_pointer", "wake", "dispatch_wake", "self_clear_running"],

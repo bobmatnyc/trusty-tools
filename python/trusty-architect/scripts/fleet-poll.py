@@ -138,6 +138,7 @@ read_events, swap_used_mb, host_alerts = _io.read_events, _io.swap_used_mb, _io.
 swap_probe, _swap_counters, _memory_pressure = _io.swap_probe, _io._swap_counters, _io._memory_pressure
 acquire_poll_lock = _io.acquire_poll_lock
 dashboard_live_row, write_dashboard, EXITED_ROW = _io.dashboard_live_row, _io.write_dashboard, _io.EXITED_ROW  # #13273
+merge_live_row = _io.merge_live_row  # #13273
 resolve_context_bar, self_ctx_alerts = _alerts.resolve_context_bar, _alerts.self_ctx_alerts
 il_cron_alerts, ctx_watch_alerts = _alerts.il_cron_alerts, _alerts.ctx_watch_alerts
 owner_answer_alerts, ANSWER_KINDS = _alerts.owner_answer_alerts, _alerts.ANSWER_KINDS
@@ -165,14 +166,15 @@ def cycle(state, dry_run=False, now=None):
     bar = resolve_context_bar(dry_run)
     watched = [p for p in panes
                if p["session"].startswith("tm-") and p["session"] not in SKIP_SESSIONS]
-    candidates, infos, current, live = [], [], {}, {}
+    # #13273: dash_rows, not `live`: `live` below is the set of watched pane keys.
+    candidates, infos, current, dash_rows = [], [], {}, {}
     for p in watched:
         s, pid = p["session"], p["pane"]
         current[s] = pid
         pane_st = state["panes"].setdefault(f"{s}|{pid}", {})
         if p["cmd"] in SHELLS or p["cmd"].startswith("-"):
             pane_st["idle_since"] = None
-            live[s] = dict(EXITED_ROW)  # #13273: the dashboard shows the exited pane
+            merge_live_row(dash_rows, s, dict(EXITED_ROW))  # #13273: one row per session, all its panes merged
             if not quiet_sessions.is_test_fixture_session(s):
                 candidates.append(alert("exited", f"shell-{p['cmd']}",
                                         f"pane runs {p['cmd']}, not Claude", s, pid, now))
@@ -184,7 +186,7 @@ def cycle(state, dry_run=False, now=None):
             continue
         infos.append((s, info))
         found = evaluate(info, pane_st, now, s, pid, bar)
-        live[s] = dashboard_live_row(info, pane_st, now)  # #13273: after evaluate(), which sets idle_since
+        merge_live_row(dash_rows, s, dashboard_live_row(info, pane_st, now))  # #13273: after evaluate(), which sets idle_since
         candidates += found
         if dry_run:
             print(f"  {s} {pid} cmd={p['cmd']} box={info['box']} agents={info['agents']} "
@@ -248,7 +250,7 @@ def cycle(state, dry_run=False, now=None):
     # #10599 PR-1's slot (prototype :2000): never type into the box twice in a cycle.
     if not result.startswith("sent"):
         watch_phrase = f"{watch_phrase} {self_refresh_step(state, panes, now, dry_run)}".rstrip()
-    write_dashboard(live, now, dry_run)  # #13273: both dashboard files, every cycle; a failure is logged as an ERROR line
+    write_dashboard(dash_rows, now, dry_run)  # #13273: both dashboard files, every cycle; a failure is logged as an ERROR line
     held_phrase = f" held={len(on_hold)} ({hold['reason']})" if hold["held"] else ""
     info_phrase = f" info=[{'; '.join(info)}]" if info else ""
     log(f"panes={len(watched)} new={len(new)} suppressed={suppressed}{held_phrase}{info_phrase} "
