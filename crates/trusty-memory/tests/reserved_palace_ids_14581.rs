@@ -338,3 +338,19 @@ async fn health_names_the_palace_a_nested_root_leaves_out() {
     let detail = health["detail"].as_str().expect("detail");
     assert!(detail.contains("\"palaces\" is not served"), "{detail}");
 }
+
+/// Why (#14581): a nested root leaves out every palace beside it in the data
+/// folder, and health must name them, not report `ok`.
+/// Test: itself.
+#[tokio::test]
+async fn health_names_the_palaces_beside_a_nested_root() {
+    let data = TempDir::new().expect("data");
+    seed_on_disk(&data.path().join("palaces"), "work-new");
+    seed_on_disk(data.path(), "work-alpha");
+    let state = restarted(data.path());
+    assert_eq!(listed(&state).await, ["work-new"]);
+    let health = health_of(&state).await;
+    assert_eq!(health["status"], "degraded", "{health}");
+    let detail = health["detail"].as_str().expect("detail");
+    assert!(detail.contains("not served: work-alpha"), "{detail}");
+}

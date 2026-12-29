@@ -420,7 +420,8 @@ pub struct StalledLockHealth {
 /// `health_probe_cleans_up_on_recall_miss`,
 /// `health_reports_drawer_degraded_palace`,
 /// `health_drawer_degraded_check_opens_no_palace`,
-/// `health_is_degraded_while_palaces_are_not_served`.
+/// `health_is_degraded_while_palaces_are_not_served`,
+/// `a_degraded_health_keeps_its_detail_and_names_palaces_not_served`.
 pub async fn health(state: &AppState, query: HealthQuery) -> Result<serde_json::Value, ApiError> {
     let (rss_mb, cpu_pct) = {
         let mut metrics = state.sys_metrics.lock().await;
@@ -650,12 +651,14 @@ pub async fn health(state: &AppState, query: HealthQuery) -> Result<serde_json::
         (status, detail)
     };
 
-    // #14581: palaces the root in use leaves out are not an `ok` install. The
-    // check probes one or two files unless such a palace exists.
+    // #14581: palaces the root in use leaves out are not an `ok` install. A
+    // `degraded` or `wedged` status keeps its own detail and gains this text.
     let layout_problem = trusty_common::palace_reserved::palace_layout_problem(&state.data_root);
-    let (status, detail) = match layout_problem {
-        Some(problem) if status == "ok" => ("degraded".to_string(), Some(problem)),
-        _ => (status, detail),
+    let (status, detail) = match (layout_problem, detail) {
+        (Some(problem), _) if status == "ok" => ("degraded".to_string(), Some(problem)),
+        (Some(problem), Some(detail)) => (status, Some(format!("{detail}; {problem}"))),
+        (Some(problem), None) => (status, Some(problem)),
+        (None, detail) => (status, detail),
     };
 
     to_value(HealthResponse {

@@ -1467,25 +1467,24 @@ async fn delete_palace_refuses_while_other_palaces_lie_inside() {
 }
 
 /// Why (#14581): a folder that cannot be listed may hold palaces.
+/// What: a folder inside whose `palace.json` link points at itself makes the
+/// listing fail for every user, root included (a mode bit does not stop root).
 /// Test: itself.
 #[cfg(unix)]
 #[tokio::test]
 async fn delete_palace_refuses_a_folder_it_cannot_list() {
-    use std::os::unix::fs::PermissionsExt;
     let (svc, state) = service();
     svc.create_palace(palace_body("unlisted"), ActivitySource::Http)
         .await
         .expect("create");
     let dir = state.data_root.join("unlisted");
-    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o300)).expect("chmod");
-    let readable = std::fs::read_dir(&dir).is_ok(); // root ignores the mode
-    if !readable {
-        let result = svc.delete_palace("unlisted", true).await;
-        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).expect("chmod");
-        assert!(
-            matches!(result, Err(ServiceError::Internal(_))),
-            "{result:?}"
-        );
-        assert!(dir.join("palace.json").exists());
-    }
+    let looped = dir.join("looped");
+    std::fs::create_dir(&looped).expect("mkdir");
+    std::os::unix::fs::symlink("palace.json", looped.join("palace.json")).expect("symlink");
+    let result = svc.delete_palace("unlisted", true).await;
+    assert!(
+        matches!(result, Err(ServiceError::Internal(_))),
+        "{result:?}"
+    );
+    assert!(dir.join("palace.json").exists());
 }

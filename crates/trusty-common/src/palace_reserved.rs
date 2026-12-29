@@ -119,6 +119,8 @@ pub(crate) fn palaces_dir_is_a_palace(data_dir: &Path) -> bool {
     if !matches!(folder.join(PALACE_JSON).try_exists(), Ok(true)) {
         return false;
     }
+    // #14581: a listing error keeps the nested root; `palace_layout_problem`
+    // then reports it as "could not check".
     let beside = palace_ids_in(data_dir)
         .is_ok_and(|ids| ids.iter().any(|id| !id.eq_ignore_ascii_case(PALACES_DIR)));
     beside || palace_ids_in(&folder).is_ok_and(|ids| ids.is_empty())
@@ -130,11 +132,14 @@ pub(crate) fn palaces_dir_is_a_palace(data_dir: &Path) -> bool {
 /// with the service, so palaces can lie on both levels while only one level is
 /// served. Health and the log say so instead of reporting a short list as good.
 /// What: `None` when every palace is served. Otherwise one text that names the
-/// palaces left out and the way back; also when the check itself failed. Costs
-/// one or two file probes on an install without such a palace.
+/// palaces left out and the way back; also when the check itself failed. A
+/// nested root (`<data>/palaces`) leaves out every palace in `<data>`, so that
+/// folder is listed too; a flat root costs one or two file probes.
 /// Test: `the_layout_text_names_palaces_inside_the_folder`,
 /// `the_layout_text_names_a_palace_the_nested_root_leaves_out`,
+/// `a_nested_root_names_every_palace_beside_it`,
 /// `the_layout_check_reports_its_own_failure`,
+/// `a_nested_root_that_cannot_list_its_data_folder_could_not_check`,
 /// `a_layout_that_serves_every_palace_has_no_problem`.
 pub fn palace_layout_problem(registry_dir: &Path) -> Option<String> {
     match layout_problem(registry_dir) {
@@ -147,17 +152,20 @@ pub fn palace_layout_problem(registry_dir: &Path) -> Option<String> {
 }
 
 fn layout_problem(registry_dir: &Path) -> io::Result<Option<String>> {
-    let root = registry_dir.display();
     let nested = registry_dir.file_name().is_some_and(|n| n == PALACES_DIR);
-    if nested && registry_dir.join(PALACE_JSON).try_exists()? {
-        return Ok(Some(format!(
-            "the palace \"{PALACES_DIR}\" is not served: its files lie directly in {root}, \
-             beside the folders of the other palaces. Nothing was moved or deleted. To serve \
-             it: stop trusty-memory, make the folder {root}/{PALACES_DIR}, move {PALACE_JSON} \
-             and the palace's own files (identity.txt, *.redb except activity.redb) from {root} \
-             into it, then start trusty-memory"
-        )));
+    if let Some(data_dir) = registry_dir.parent().filter(|_| nested) {
+        // #14581: a nested root leaves out every palace in the data folder, not
+        // only `palaces`; a listing that fails is "could not check", never none.
+        let left_out = palace_ids_in(data_dir)?;
+        if !left_out.is_empty() {
+            return Ok(Some(left_out_of_nested_root(
+                registry_dir,
+                data_dir,
+                &left_out,
+            )));
+        }
     }
+    let root = registry_dir.display();
     let folder = registry_dir.join(PALACES_DIR);
     if !folder.is_dir() || !folder.join(PALACE_JSON).try_exists()? {
         return Ok(None);
@@ -176,6 +184,46 @@ fn layout_problem(registry_dir: &Path) -> io::Result<Option<String>> {
         folder.display(),
         hidden.join(", ")
     )))
+}
+
+/// The text for the palaces in `data_dir` that the nested root `registry_dir`
+/// leaves out (#14581).
+///
+/// What: `palaces` in `left_out` is the palace whose files lie in the root
+/// itself; every other id is a palace folder beside the root. One sentence
+/// group for each kind, joined by `; `.
+/// Test: `the_layout_text_names_a_palace_the_nested_root_leaves_out`,
+/// `a_nested_root_names_every_palace_beside_it`.
+fn left_out_of_nested_root(registry_dir: &Path, data_dir: &Path, left_out: &[String]) -> String {
+    let root = registry_dir.display();
+    let mut parts = Vec::new();
+    if left_out.iter().any(|id| id == PALACES_DIR) {
+        parts.push(format!(
+            "the palace \"{PALACES_DIR}\" is not served: its files lie directly in {root}, \
+             beside the folders of the other palaces. Nothing was moved or deleted. To serve \
+             it: stop trusty-memory, make the folder {root}/{PALACES_DIR}, move {PALACE_JSON} \
+             and the palace's own files (identity.txt, *.redb except activity.redb) from {root} \
+             into it, then start trusty-memory"
+        ));
+    }
+    let beside: Vec<&str> = left_out
+        .iter()
+        .map(String::as_str)
+        .filter(|id| *id != PALACES_DIR)
+        .collect();
+    if !beside.is_empty() {
+        parts.push(format!(
+            "{} palace(s) in {} are not served: {}. They lie beside {root}, the palace root in \
+             use. Nothing was moved or deleted. To serve them: stop trusty-memory, move each of \
+             these folders into {root}, then start trusty-memory. Where a palace with the same \
+             id is already in {root}, move the folder outside the data folder instead; two \
+             palaces cannot share an id",
+            beside.len(),
+            data_dir.display(),
+            beside.join(", ")
+        ));
+    }
+    parts.join("; ")
 }
 
 #[cfg(test)]

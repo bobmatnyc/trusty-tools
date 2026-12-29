@@ -211,22 +211,22 @@ fn an_empty_palace_that_holds_palaces_is_never_listed() {
     assert!(report.unreadable[0].1.contains("inner"));
 }
 
+/// What: a folder inside whose `palace.json` link points at itself makes the
+/// listing fail for every user, root included (a mode bit does not stop root).
 /// Test: itself.
 #[cfg(unix)]
 #[test]
 fn an_empty_palace_that_cannot_be_listed_is_unreadable() {
-    use std::os::unix::fs::PermissionsExt;
     let tmp = tempfile::tempdir().expect("tempdir");
     let root = tmp.path();
     let now = chrono::Utc::now().timestamp();
     let dir = seed_palace(root, "outer", &[]);
+    let looped = dir.join("looped");
+    std::fs::create_dir(&looped).expect("mkdir");
+    std::os::unix::fs::symlink("palace.json", looped.join("palace.json")).expect("symlink");
     backdate(&dir, now, 90);
-    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o300)).expect("chmod");
-    let readable = std::fs::read_dir(&dir).is_ok(); // root ignores the mode
     let report = scan(root, now).expect("scan");
-    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).expect("chmod");
-    if !readable {
-        assert_eq!(count(&report, ReclaimClass::EmptyPalace), 0);
-        assert_eq!(report.unreadable.len(), 1, "{:?}", report.unreadable);
-    }
+    assert_eq!(count(&report, ReclaimClass::EmptyPalace), 0);
+    assert_eq!(report.unreadable.len(), 1, "{:?}", report.unreadable);
+    assert_eq!(report.unreadable[0].0, "outer", "{:?}", report.unreadable);
 }

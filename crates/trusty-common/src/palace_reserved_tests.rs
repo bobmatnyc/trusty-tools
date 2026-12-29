@@ -180,3 +180,42 @@ fn the_layout_check_reports_its_own_failure() {
     let text = palace_layout_problem(tmp.path()).expect("a problem");
     assert!(text.starts_with("could not check"), "{text}");
 }
+
+/// Why (#14581): a nested root leaves out every palace in the data folder, not
+/// only one with the id `palaces`.
+/// Test: itself.
+#[test]
+fn a_nested_root_names_every_palace_beside_it() {
+    let tmp = tempdir().unwrap();
+    let nested = tmp.path().join(PALACES_DIR);
+    seed(&nested, "work-new");
+    seed(tmp.path(), "work-alpha");
+    seed(tmp.path(), "work-beta");
+    assert_eq!(palace_registry_dir_from(tmp.path().into()), nested);
+    let text = palace_layout_problem(&nested).expect("a problem");
+    assert!(text.contains("not served: work-alpha, work-beta"), "{text}");
+    assert!(text.contains("stop trusty-memory, move"), "{text}");
+    assert!(!text.contains("\"palaces\" is not served"), "{text}");
+}
+
+/// Why (#14581): when the data folder cannot be listed, the root choice keeps
+/// the nested root, so the layout check must say it could not check, never
+/// name `palaces` alone as if the rest were served.
+/// What: a palace folder whose `palace.json` link points at itself makes the
+/// listing fail for every user, root included.
+/// Test: itself.
+#[cfg(unix)]
+#[test]
+fn a_nested_root_that_cannot_list_its_data_folder_could_not_check() {
+    let tmp = tempdir().unwrap();
+    let nested = tmp.path().join(PALACES_DIR);
+    seed(tmp.path(), PALACES_DIR);
+    seed(&nested, "work-new");
+    seed(tmp.path(), "work-alpha");
+    let looped = tmp.path().join("work-beta");
+    std::fs::create_dir(&looped).unwrap();
+    std::os::unix::fs::symlink(PALACE_JSON, looped.join(PALACE_JSON)).unwrap();
+    assert_eq!(palace_registry_dir_from(tmp.path().into()), nested);
+    let text = palace_layout_problem(&nested).expect("a problem");
+    assert!(text.starts_with("could not check"), "{text}");
+}

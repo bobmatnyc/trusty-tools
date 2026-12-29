@@ -720,23 +720,24 @@ fn rename_palace_refuses_a_source_that_holds_palaces() {
 }
 
 /// Why (#14581): a source folder that cannot be listed may hold palaces.
+/// What: a folder inside whose `palace.json` link points at itself makes the
+/// listing fail for every user, root included (a mode bit does not stop root).
 /// Test: itself.
 #[cfg(unix)]
 #[test]
 fn rename_palace_refuses_a_source_it_cannot_list() {
-    use std::os::unix::fs::PermissionsExt;
     let tmp = tempdir().unwrap();
     let root = tmp.path();
     let reg = PalaceRegistry::new();
     drop(create(&reg, root, "old-p"));
-    let dir = root.join("old-p");
-    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o300)).unwrap();
-    let readable = std::fs::read_dir(&dir).is_ok(); // root ignores the mode
-    let result = reg.rename_palace(root, "old-p", "new-p", &opts());
-    if !readable {
-        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
-        let err = result.unwrap_err();
-        assert!(matches!(err, PalaceRenameError::Io { .. }), "{err:?}");
-        assert!(aliases(root).is_empty());
-    }
+    let looped = root.join("old-p/looped");
+    std::fs::create_dir(&looped).unwrap();
+    std::os::unix::fs::symlink("palace.json", looped.join("palace.json")).unwrap();
+    let err = reg
+        .rename_palace(root, "old-p", "new-p", &opts())
+        .unwrap_err();
+    assert!(matches!(err, PalaceRenameError::Io { .. }), "{err:?}");
+    assert!(root.join("old-p/palace.json").exists());
+    assert!(!root.join("new-p").exists());
+    assert!(aliases(root).is_empty());
 }
