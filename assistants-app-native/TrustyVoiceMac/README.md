@@ -46,7 +46,7 @@ in the pane beside it. Full is an ordinary window with a toolbar. A dictation, a
 
 A kept text has a notice of its own: the pane, in the upper middle of the screen that the user works on, over every app, also one
 that fills the screen. It is there whenever Full does not have the keyboard, so also over an open Full. It says that the text was not
-inserted, why, and what to do, and stays until Insert, Copy or Discard. Insert puts the text into the field that has the focus
+inserted, why, and what to do, and stays until Insert, Copy, Discard or a new recording. Insert puts the text into the field that has the focus
 at the click; it is not offered when the text may have arrived. The notice never takes the keyboard, and no key belongs to
 it. When a password field is or was near, it does not show the text. A refused start or quit brings it to the user again.
 
@@ -286,6 +286,11 @@ quiet, normal and loud speech, a hum and an "s" into two PNG files.
 The pane lists finished dictations, also those that were not inserted. They are in memory only: at most
 50 texts and 100,000 characters. A cancelled dictation is not listed, nor one where a password field had the focus, or
 an app protected the keyboard, at the start, the stop or the insertion. Each entry shows its engine and the time from Stop to the text. "Copy Last Text" copies the newest entry.
+
+The shortcut starts a new recording while a kept text waits, if that text is in this list at that moment. If it is not,
+because a password field was near or the user removed it, nothing starts and the notice says so. The Start button and the menu always
+ask for the kept text first. The list marks each text that was not inserted. One that made room for a new recording has an orange point
+until it is copied or removed: the limits of the list do not touch it, and a quit asks for it. Nothing inserts it later.
 
 ## Apps with web content
 

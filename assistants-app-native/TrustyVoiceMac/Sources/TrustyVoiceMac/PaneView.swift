@@ -110,6 +110,13 @@ struct SessionNotes: View {
             if let blocked = isNotice ? app.blockedLine : app.isBlockedByHeldText ? "Copy or discard this text first." : nil {
                 line(blocked).foregroundStyle(.orange)
             }
+            if app.isHeldTextSaved {
+                line("Or press \(app.shortcut.spoken) to speak again. This text stays in Past Transcriptions.").foregroundStyle(.secondary)
+            }
+            if app.hasEarlierText {
+                line("An earlier text was not inserted either. It is in Past Transcriptions; the buttons here do not concern it.")
+                    .foregroundStyle(.secondary)
+            }
         }
     }
 

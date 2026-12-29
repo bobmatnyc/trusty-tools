@@ -30,7 +30,7 @@ extension DictationController {
             let reason = await insertion.insert(text, into: field)
             isInsertingHeldText = false
             if reason == .noField { missingField = field.map { MissingField.notEditable(role: $0.role) } ?? MissingField.noElement }
-            finish(text, reason, hasField: field != nil)
+            finish(text, reason, heldID, hasField: field != nil)
         }
     }
 
@@ -42,6 +42,39 @@ extension DictationController {
 
     /// Why a start did nothing.
     public var blockedLine: String? {
-        isBlockedByHeldText ? "This text waits first: \(canInsertHeldText ? "insert, copy" : "copy") or discard it." : nil
+        guard isBlockedByHeldText else { return nil }
+        let why = isHeldTextSaved ? "" : ", because it is not in Past Transcriptions"
+        return "This text waits first\(why): \(canInsertHeldText ? "insert, copy" : "copy") or discard it."
+    }
+
+    /// Looked up in the list at each call. The user can empty the list, and a text near a password field is never in it.
+    public var isHeldTextSaved: Bool {
+        guard case .held(let text, _) = phase else { return false }
+        return history.has(text, id: heldID)
+    }
+
+    /// The shortcut. A kept text that is safe in the list makes room for a new recording; any other one waits first, as
+    /// with the buttons and the menu. The new recording gets its own target, and nothing inserts the old text later.
+    func pressShortcut() {
+        guard draft == nil, desk.holder == nil, isHeldTextSaved else { return toggle() }
+        history.setWaiting(heldID, true)
+        heldID = nil
+        isQuitRefused = false
+        isBlockedByHeldText = false
+        start()
+    }
+
+    /// Another kept text whose notice made room, and which the user has not copied since.
+    public var hasEarlierText: Bool { history.entries.contains { $0.isWaiting } }
+
+    /// The list goes with the app, so a quit asks for such a text too.
+    func refusesQuitForEarlierText() -> Bool {
+        isQuitRefused = hasEarlierText
+        if isQuitRefused { openHistory() }
+        return isQuitRefused
+    }
+
+    public var quitLine: String? {
+        isQuitRefused && hasEarlierText ? "Before you quit, copy or remove the texts with an orange point: they were not inserted." : nil
     }
 }

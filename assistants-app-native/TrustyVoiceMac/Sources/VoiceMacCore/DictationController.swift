@@ -90,6 +90,10 @@ public enum Phase: Equatable, Sendable {
     @ObservationIgnored var downloadRun = 0
     @ObservationIgnored private var run = 0
     @ObservationIgnored var isInsertingHeldText = false
+    /// The entry of the kept text in the list. Nil when it was not put there.
+    var heldID: Int?
+    /// A quit was refused because of an earlier text in the list.
+    var isQuitRefused = false
     /// The sound, the recognition or the user's session ended by itself, so the text is not inserted.
     @ObservationIgnored private var brokeEarly = false
     /// A password field had the focus at the start, the stop or the insertion, so the text is not kept.
@@ -183,7 +187,7 @@ public enum Phase: Equatable, Sendable {
         }
     }
 
-    /// The shortcut, the Stop button and the menu.
+    /// The buttons and the menu, and the shortcut but for a kept text; see `pressShortcut`.
     public func toggle() {
         guard draft == nil else { return }
         guard desk.holder == nil else { return desk.askToEnd(.shortcut) }
@@ -255,6 +259,7 @@ public enum Phase: Equatable, Sendable {
         }
         // It would be lost before the key press. In a moment it is in the field or kept again.
         if isInsertingHeldText { return false }
+        if refusesQuitForEarlierText() { return false }
         desk.askToEnd(.quit)
         cancel()
         downloadWork?.cancel()
@@ -282,7 +287,7 @@ public enum Phase: Equatable, Sendable {
 
     // MARK: Recording
 
-    private func start() {
+    func start() {
         run += 1
         let id = run
         isPaneOpen = false
@@ -442,13 +447,11 @@ public enum Phase: Equatable, Sendable {
         }
         if field?.isSecure == true { isPrivate = true }
         guard transcript.isComplete, !brokeEarly else {
-            if !isPrivate { remember(text, seconds) }
-            return hold(text, transcript.isTooLong ? .tooLong : .stoppedEarly)
+            return hold(text, transcript.isTooLong ? .tooLong : .stoppedEarly, isPrivate ? nil : remember(text, seconds))
         }
         if isSecure(ports.focus.focusedField()) { isPrivate = true }
         guard !transcript.isUncertain else {
-            if !isPrivate { remember(text, seconds) }
-            hold(text, transcript.mayMissWords ? .noPause : .uncertain)
+            hold(text, transcript.mayMissWords ? .noPause : .uncertain, isPrivate ? nil : remember(text, seconds))
             // In the order of the names, because a set has none.
             for doubt in Doubt.allCases where transcript.doubts.contains(doubt) { ports.log.note(.doubt(doubt)) }
             return
@@ -458,30 +461,33 @@ public enum Phase: Equatable, Sendable {
             && ports.focus.focusedField()?.isEditable == true
         let reason = await insertion.insert(text, into: field)
         if reason != .noField { missingField = nil } else if isLate { missingField = .tooLate }
-        if !isPrivate, reason != .secureField { remember(text, seconds) }
-        finish(text, reason, hasField: field != nil)
+        let id = isPrivate || reason == .secureField ? nil : remember(text, seconds)
+        finish(text, reason, id, hasField: field != nil)
     }
 
-    /// After an insertion; nil means that the text arrived.
-    func finish(_ text: String, _ reason: Reason?, hasField: Bool) {
+    /// After an insertion; no reason means that the text arrived. `id` is its entry in the list.
+    func finish(_ text: String, _ reason: Reason?, _ id: Int?, hasField: Bool) {
         guard let reason else {
+            history.mark(id, kept: nil)
             ports.log.note(.inserted)
             phase = .idle
             return
         }
-        hold(text, reason)
+        hold(text, reason, id)
         if reason == .noField { ports.log.note(.noField(missingField?.cause ?? (hasField ? .noLongerEditable : .noElement))) }
     }
 
-    private func remember(_ text: String, _ seconds: Double) {
+    private func remember(_ text: String, _ seconds: Double) -> Int {
         history.add(text, at: .now, engine: engine, seconds: seconds)
     }
 
-    private func hold(_ text: String, _ reason: Reason) {
+    private func hold(_ text: String, _ reason: Reason, _ id: Int?) {
         ports.log.note(reason == .unconfirmed ? .unconfirmed : .held(reason))
         isBlockedByHeldText = false
         // Not a question of the protected keyboard: the login window has it while the Mac is locked.
         isHeldTextHidden = isPrivate || reason == .secureField
+        heldID = id
+        history.mark(id, kept: reason)
         phase = .held(text, reason)
         heldSignals += 1
     }

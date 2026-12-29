@@ -100,7 +100,7 @@ extension DictationController {
     }
 
     private func registerToggle(_ key: Shortcut) -> Bool {
-        ports.hotKeys.register(.toggle, keyCode: key.keyCode, modifiers: key.modifiers) { [weak self] in self?.toggle() }
+        ports.hotKeys.register(.toggle, keyCode: key.keyCode, modifiers: key.modifiers) { [weak self] in self?.pressShortcut() }
     }
 
     /// Why: which keys belong to the app follows from its state, in one place.

@@ -117,7 +117,9 @@ import Testing
         await rig.record()
         rig.mac.focused = 2
         await rig.optionW()
-        await rig.optionW()
+        // The Start button and the menu; the shortcut is in `NewRecordingTests`.
+        rig.app.toggle()
+        await rig.app.settle()
         #expect(rig.app.isBlockedByHeldText)
         #expect(!rig.app.prepareToQuit())
         #expect(rig.microphone.starts == 1)
@@ -335,6 +337,7 @@ import Testing
         await rig.record()
         rig.mac.focused = 2
         await rig.optionW()
+        rig.app.clearHistory()
         await rig.optionW()
         #expect(rig.log.events == [.started, .stopped, .held(.focusMoved), .ignoredPress(.textKept)])
     }

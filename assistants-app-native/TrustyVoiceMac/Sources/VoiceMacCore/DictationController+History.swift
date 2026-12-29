@@ -22,7 +22,10 @@ extension DictationController {
     public func copyPastText(_ id: Int) {
         guard let entry = history.entries.first(where: { $0.id == id }) else { return }
         if phase != .inserting { copiedID = nil }
-        copy(entry.text) { [weak self] in self?.copiedID = id }
+        copy(entry.text) { [weak self] in
+            self?.copiedID = id
+            self?.history.setWaiting(id, false)
+        }
     }
 
     /// For every text that the user copies. `done` is called once the text is on the clipboard.
