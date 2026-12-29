@@ -2,10 +2,11 @@
 
 ✻ Brewed for 2s · done 9:46 AM
 
-────────────────────────────────────────────────────────────
+────────────────────────────────────────────────
   Rewind
 
-  Restore the code and/or conversation to the point before…
+  Restore the code and/or conversation to the
+  point before…
 
     How many beds do we have?
     No code changes
@@ -14,5 +15,5 @@
 
 
 
-  ↑/↓ to navigate · enter to continue · esc
-  to cancel
+  ↑/↓ to navigate · enter to continue ·
+  esc to cancel

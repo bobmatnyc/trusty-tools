@@ -1,0 +1,13 @@
+────────────────────────────────────────────────────────────
+  Pick a note
+
+  │ Shall we plant leeks?
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+  Where is the hose?
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+      What about the shed?
+
+  ❯ Note one
+    Note two
+
+  enter to confirm · press esc to leave it as it is

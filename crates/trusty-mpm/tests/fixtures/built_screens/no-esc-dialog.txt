@@ -1,0 +1,9 @@
+❯ /export
+
+────────────────────────────────────────────────────────────
+  Export the plan
+
+  ❯ To the clipboard
+    To a file
+
+  tab to switch · return to confirm

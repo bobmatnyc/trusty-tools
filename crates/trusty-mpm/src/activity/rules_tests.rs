@@ -250,6 +250,10 @@ fn a_dialog_is_known_by_its_frame() {
         built!("preview-dialog"),
         built!("rewind-dialog"),
         built!("slider-dialog"),
+        built!("list-to-view"),
+        built!("no-esc-dialog"),
+        built!("no-hints-dialog"),
+        built!("question-in-preview"),
     ] {
         assert_eq!(
             state(screen),
@@ -284,6 +288,10 @@ fn the_question_of_a_dialog_is_its_question_or_its_title() {
         ),
         (built!("rewind-dialog"), "Rewind"),
         (built!("slider-dialog"), "Effort"),
+        // A `?` in what the dialog shows is not its question.
+        (built!("list-to-view"), "Background work"),
+        (built!("question-in-preview"), "Pick a note"),
+        (built!("viewer"), "Status Config Usage"),
     ] {
         assert_eq!(question(screen).as_deref(), Some(asked), "{screen}");
     }
@@ -298,6 +306,10 @@ fn a_quoted_dialog_is_not_blocked() {
         built!("notice-dialog"),
         built!("list-dialog"),
         built!("slider-dialog"),
+        built!("list-to-view"),
+        built!("no-esc-dialog"),
+        built!("no-hints-dialog"),
+        built!("viewer"),
     ] {
         let indent = |by: &str| dialog.replace('\n', &format!("\n{by}"));
         let reply = boxed(&format!("⏺ The pane showed:\n\n  {}", indent("  ")), BYPASS);
@@ -315,13 +327,71 @@ fn a_quoted_dialog_is_not_blocked() {
     }
 }
 
-/// A view that only `esc` closes asks for no choice, and key hints of a running
-/// turn are no dialog.
+/// By the definitions, a view that only `esc` closes is blocked when it takes the
+/// place of the input box. Every sign that this is not certain gives `Unknown`:
+/// a pager, a diff, an ended program, a rule that is not Claude Code's, no title,
+/// a running turn, or an input box right above.
 #[test]
-fn a_view_without_a_choice_is_unknown() {
-    assert_eq!(state(built!("viewer")), ActivityState::Unknown);
-    let turn = built!("viewer").replace("esc to close", "enter to send · esc to interrupt");
-    assert_eq!(state(&turn), ActivityState::Unknown);
+fn a_view_in_the_place_of_the_input_box_is_blocked() {
+    let view = built!("viewer");
+    assert_eq!(state(view), ActivityState::BlockedOnPermission);
+    let from_rule = &view[view.find('─').expect("the rule")..];
+    let diff: String = view.lines().map(|r| format!("+{r}\n")).collect();
+    let context: String = view.lines().map(|r| format!(" {r}\n")).collect();
+    for screen in [
+        format!("{view}(END)\n"),
+        format!("{view}:\n"),
+        diff,
+        context,
+        format!("{view}\nResume this session with:\nclaude --resume garden\nuser@host % \n"),
+        format!("Some output\n{from_rule}"),
+        view.replace("Folder ", &format!("Folder {}", "wide ".repeat(12))),
+        format!("{RULE}\n  esc to close\n"),
+        view.replace("esc to close", "enter to send · esc to interrupt"),
+        boxed("⏺ Hi.", BYPASS) + "\n" + from_rule,
+    ] {
+        assert_eq!(state(&screen), ActivityState::Unknown, "{screen}");
+    }
+}
+
+/// With the input box still open, a view or a list to look at decides nothing.
+/// A list that takes a choice still waits.
+#[test]
+fn a_view_beside_an_open_input_box_decides_nothing() {
+    let done = "⏺ Hi.\n\n✻ Cooked for 1s · done 10:24 PM";
+    let list = "  Work\n\n  ❯ water the beds\n    level of the tank\n\n";
+    for hints in ["enter to view · esc to close", "esc to go back"] {
+        let below = format!("{BYPASS}\n\n{list}  {hints}");
+        assert_eq!(state(&boxed(done, &below)), ActivityState::Done, "{below}");
+        assert_eq!(state(&boxed("", &below)), ActivityState::Idle, "{below}");
+        let running = boxed("⏺ Hi.\n\n✻ Doing… (28s)", &below);
+        assert_eq!(state(&running), ActivityState::Working, "{running}");
+    }
+    let choice = format!("{BYPASS}\n\n{list}  enter to confirm · esc to close");
+    assert_eq!(
+        state(&boxed(done, &choice)),
+        ActivityState::BlockedOnPermission
+    );
+}
+
+/// The key hints of a dialog count in any wording; other text does not.
+#[test]
+fn key_hints_of_any_wording_are_read() {
+    let ending = |hints: &str| state(&built!("viewer").replace("esc to close", hints));
+    for hints in [
+        "esc to skip this step for now",
+        "←/esc to go back to the list",
+        "press esc to leave it as it is",
+        "ctrl+x x to close · esc to go back",
+        "f/s to copy · escape to leave",
+        "space to toggle",
+        "esc then enter to open and answer",
+    ] {
+        assert_eq!(ending(hints), ActivityState::BlockedOnPermission, "{hints}");
+    }
+    for text in ["nothing to see here", "a word", "ctrl+o to toggle", "ok"] {
+        assert_eq!(ending(text), ActivityState::Unknown, "{text}");
+    }
 }
 
 // ── Working ──────────────────────────────────────────────────────────────────
@@ -1071,9 +1141,17 @@ fn an_unknown_tcode_notice_is_unknown() {
     for notice in [
         "[tcode] Connection lost: connection failed: refused; reconnecting…",
         "[tcode] error: run failed: no such model",
+        "[tcode] cancel failed: refused. The turn is still assumed to be running",
         "[tcode] something new",
     ] {
         for before in ["", "⏺ tcode · Hi.\n\n", "⏺ Ran 1 command\n\n"] {
+            // By the definitions, a notice that names no failure decides
+            // nothing under a reply that has ended.
+            if notice.ends_with("new") && before.contains("Hi.") {
+                let chat = format!("{before}{notice}");
+                assert_eq!(state(&tcode_at_rest(&chat)), ActivityState::Done);
+                continue;
+            }
             let chat = format!("{before}{notice}");
             assert_eq!(
                 state(&tcode_at_rest(&chat)),
@@ -1217,14 +1295,79 @@ fn the_output_of_a_slash_command_is_no_turn() {
     assert_eq!(state(&boxed(path, BYPASS)), ActivityState::Idle);
 }
 
-/// BUILT. A notice of a hook after a reply is no error when the finished row
-/// follows, which Claude Code does not draw after a turn that failed.
+/// BUILT. By the definitions, the output of a `!` command is no turn: the turn
+/// above it decides, and without one the screen is idle. A command that still
+/// runs is work.
 #[test]
-fn a_notice_before_the_finished_row_is_done() {
-    let hook = "⏺ Hi.\n\n∷ Ran 4 stop hooks (ctrl+o to expand)\n  ⎿  Stop hook failed\n     \
+fn the_output_of_a_shell_command_is_no_turn() {
+    let output = "! ls beds\n  ⎿  bed-01.txt\n     bed-02.txt";
+    let done = "❯ go\n\n⏺ Hi.\n\n✻ Cooked for 1s · done 10:24 PM";
+    let under = |turn: &str, shell: &str| state(&boxed(&format!("{turn}\n\n{shell}"), BYPASS));
+    let error = "❯ go\n\n∷ API Error: Connection refused";
+    let quoted = "! cat log\n  ⎿  API Error: 529 Overloaded";
+    for (turn, shell, want) in [
+        (done, output, ActivityState::Done),
+        ("❯ go\n\n⏺ Hi.", output, ActivityState::Done),
+        (error, output, ActivityState::Errored),
+        ("", output, ActivityState::Idle),
+        (done, quoted, ActivityState::Done),
+        ("", quoted, ActivityState::Idle),
+        (done, "! sleep 60\n  ⎿  Running…", ActivityState::Working),
+        (
+            error,
+            "! make\n  ⎿  one\n     … +3 lines (5s)\n     (ctrl+b to run in background)",
+            ActivityState::Working,
+        ),
+        // Neither output nor `Running…` yet.
+        (done, "! sleep 60", ActivityState::Unknown),
+        // Claude Code answers the output with a turn.
+        (
+            "",
+            "! ls\n  ⎿  a\n\n⏺ One file.\n\n✻ Cooked for 1s · done 10:24 PM",
+            ActivityState::Done,
+        ),
+        (
+            done,
+            "! ls\n  ⎿  a\n  ⎿  API Error: 529 Overloaded",
+            ActivityState::Errored,
+        ),
+    ] {
+        assert_eq!(under(turn, shell), want, "{turn}\n{shell}");
+    }
+}
+
+/// BUILT. By the definitions, a notice with an unknown text, such as one of a
+/// hook, decides nothing: the reply above it does. Without a visible end the
+/// screen is unknown.
+#[test]
+fn an_unknown_notice_under_a_reply_decides_nothing() {
+    let hook = "∷ Ran 4 stop hooks (ctrl+o to expand)\n  ⎿  Stop hook failed\n     \
                 /bin/sh: helper: command not found";
-    assert_eq!(state(&boxed(hook, BYPASS)), ActivityState::Unknown);
-    let done = format!("{hook}\n\n✻ Cooked for 1s · done 10:24 PM");
+    let finished = "✻ Cooked for 1s · done 10:24 PM";
+    for (above, want) in [
+        ("⏺ Hi.", ActivityState::Done),
+        (
+            "⏺ Hi.\n\n✻ Cooked for 1s · done 10:24 PM",
+            ActivityState::Done,
+        ),
+        (
+            "⏺ Hi.\n\n✻ Cooked for 1s · done 10:24 PM · 1 shell still running",
+            ActivityState::Working,
+        ),
+        ("⏺ API Error: Request timed out.", ActivityState::Errored),
+        ("∷ API Error: Connection refused", ActivityState::Errored),
+        ("  ⎿  Interrupted", ActivityState::Done),
+        ("⏺ Bash(ls)\n  ⎿  beds", ActivityState::Unknown),
+        ("⏺ Read 2 files (ctrl+o to expand)", ActivityState::Unknown),
+        ("", ActivityState::Unknown),
+    ] {
+        let screen = boxed(&format!("❯ go\n\n{above}\n\n{hook}"), BYPASS);
+        assert_eq!(state(&screen), want, "{screen}");
+    }
+    let screen = |footer: &str| state(&boxed(&format!("⏺ Hi.\n\n{hook}"), footer));
+    let counted = "  ⏸ manual mode on · 1 shell · ? for shortcuts";
+    assert_eq!(screen(counted), ActivityState::Working);
+    let done = format!("⏺ Hi.\n\n{hook}\n\n{finished}");
     assert_eq!(state(&boxed(&done, BYPASS)), ActivityState::Done);
 }
 
