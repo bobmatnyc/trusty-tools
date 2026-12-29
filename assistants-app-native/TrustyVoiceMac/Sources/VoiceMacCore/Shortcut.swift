@@ -53,13 +53,15 @@ public struct Shortcut: Codable, Equatable, Sendable {
 }
 
 /// Why: the choice survives a relaunch.
-/// Test: `aChosenShortcutIsUsedAfterARelaunch`, `savedSettingsAreReadBack`, `theEngineIsReadBack`
+/// Test: `aChosenShortcutIsUsedAfterARelaunch`, `savedSettingsAreReadBack`, `theEngineIsReadBack`, `theClearnessIsReadBack`
 @MainActor public protocol SettingsStore: AnyObject {
     var shortcut: Shortcut { get set }
     /// The user has answered the note about Superwhisper.
     var clashNoteAnswered: Bool { get set }
     var engine: EngineID { get set }
     var viewMode: ViewMode { get set }
+    /// How clear Mini is; nil until the user chooses.
+    var clearness: Double? { get set }
 }
 
 @MainActor public final class DefaultsStore: SettingsStore {
@@ -94,5 +96,12 @@ public struct Shortcut: Codable, Equatable, Sendable {
     public var viewMode: ViewMode {
         get { defaults.string(forKey: "viewMode").flatMap(ViewMode.init) ?? .mini }
         set { defaults.set(newValue.rawValue, forKey: "viewMode") }
+    }
+
+    public var clearness: Double? {
+        get { defaults.object(forKey: "clearness") as? Double }
+        set {
+            if let newValue { defaults.set(newValue, forKey: "clearness") } else { defaults.removeObject(forKey: "clearness") }
+        }
     }
 }

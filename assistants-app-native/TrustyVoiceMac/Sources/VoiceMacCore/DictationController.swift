@@ -32,6 +32,8 @@ public enum Phase: Equatable, Sendable {
     public internal(set) var pasteRoll: PasteRoll?
     /// The picture of the sound for `ScopeTrace` and `ScopeWave`.
     public let scope = ScopeModel()
+    /// How clear the glass of Mini is; see DictationController+Look.swift.
+    public internal(set) var clearness: Double
     /// The user's own words.
     public let words: VocabularyModel
     /// Set when a new recording was refused because of held text.
@@ -159,6 +161,7 @@ public enum Phase: Equatable, Sendable {
         shortcut = ports.store.shortcut
         engine = ports.store.engine
         viewMode = ports.store.viewMode
+        clearness = FaceGlass.allowed(ports.store.clearness)
         showsClashNote = !ports.store.clashNoteAnswered && ports.store.shortcut == .optionW
         isAccessibilityMissing = !ports.permissions.accessibility
         isPaneOpen = showsClashNote

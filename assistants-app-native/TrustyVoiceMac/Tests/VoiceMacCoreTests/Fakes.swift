@@ -256,6 +256,7 @@ struct FakeError: Error {}
     var clashNoteAnswered = true
     var engine = EngineID.apple
     var viewMode = ViewMode.mini
+    var clearness: Double?
 }
 
 @MainActor final class FakeLog: EventLog {

@@ -2,13 +2,33 @@ import Foundation
 
 /// Why: glass must be seen as glass, and the words on it must be read on every desktop.
 /// What: how much of the desktop comes through the face, 0...1, before the glass of macOS does its own part. A clearer or
-/// darker face needs only another `clearness`. What must be read brings its own soft shadow instead of a dark plate; the
+/// darker face needs only another `clearness`, which the user can choose in `clearnessRange`. What must be read brings its own soft shadow instead of a dark plate; the
 /// tests say when that gets too weak on white.
-/// Test: `FaceGlassTests`
+/// Test: `FaceGlassTests`, `FaceClearnessTests`
 public enum FaceGlass {
+    /// Until the user chooses another one.
     public static let clearness = 0.8
+    /// Above it the wave is too weak on a white desktop; below it the glass is no longer seen as glass.
+    public static let clearnessRange = 0.2...0.88
     /// For Increase Contrast.
     public static let clearnessWithMoreContrast = 0.12
+    /// For each value that was saved or chosen, also a broken one.
+    public static func allowed(_ clearness: Double?) -> Double {
+        guard let clearness, clearness.isFinite else { return Self.clearness }
+        return min(max(clearness, clearnessRange.lowerBound), clearnessRange.upperBound)
+    }
+
+    /// How dark the film is, 0...1; nil when the face is solid. The two settings of macOS count more than the user's choice here.
+    public static func film(_ clearness: Double, isSolid: Bool, hasMoreContrast: Bool) -> Double? {
+        isSolid ? nil : 1 - (hasMoreContrast ? clearnessWithMoreContrast : allowed(clearness))
+    }
+
+    /// Why the slider changes nothing now, or nil.
+    public static func overrideLine(isSolid: Bool, hasMoreContrast: Bool) -> String? {
+        if isSolid { return "Reduce Transparency is on in System Settings, so Mini is solid." }
+        return hasMoreContrast ? "Increase Contrast is on in System Settings, so Mini is dark." : nil
+    }
+
     /// All words are white, in each state.
     public static let wordLight = 1.0
     /// Red, green and blue of the sign before "Recording"; a stronger red is too dark for a white desktop.

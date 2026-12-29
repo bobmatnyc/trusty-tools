@@ -62,7 +62,7 @@ struct MiniView: View {
     }
 
     private var face: some View {
-        FaceGround(isRecording: isRecording, isOpen: app.isFaceOpen)
+        FaceGround(isRecording: isRecording, isOpen: app.isFaceOpen, clearness: app.clearness)
             .contentShape(FaceShape(openness: app.isFaceOpen ? 1 : 0))
             .gesture(WindowDragGesture())
     }
@@ -93,76 +93,14 @@ struct MiniView: View {
     }
 }
 
-/// The circle, or its lower half with round corners, and all between.
-private struct FaceShape: Shape {
-    /// 0 is folded, 1 is the whole circle.
-    var openness: Double
-    var animatableData: Double {
-        get { openness }
-        set { openness = newValue }
-    }
-
-    func path(in rect: CGRect) -> Path {
-        let radius = min(rect.width, rect.height) / 2, part = min(max(openness, 0), 1)
-        guard part < 0.999 else { return Path(ellipseIn: rect) }
-        func point(_ angle: Double) -> CGPoint { CGPoint(x: rect.midX + cos(angle) * radius, y: rect.midY + sin(angle) * radius) }
-        // Where the upper edge meets the circle at the right; angles go down from there.
-        let edge = -asin(part), right = point(edge), left = point(.pi - edge)
-        let bend = 0.16 * (1 - part), start = edge + bend, end = .pi - edge - bend
-        let inset = min(22, (right.x - left.x) / 2)
-        var path = Path()
-        path.addLines((0...120).map { point(start + (end - start) * Double($0) / 120) })
-        path.addQuadCurve(to: CGPoint(x: left.x + inset, y: left.y), control: left)
-        path.addLine(to: CGPoint(x: right.x - inset, y: right.y))
-        path.addQuadCurve(to: point(start), control: right)
-        path.closeSubpath()
-        return path
-    }
-}
-
-/// Why: the whole face is one piece of Liquid Glass, and the desktop shows through it.
-/// What: the glass of macOS, a weak dark film, and a thin bright edge. Words, symbols and the wave bring their own shadow.
-/// With Increase Contrast the film is strong and the edge white; with Reduce Transparency the face is solid.
-/// Test: by hand on a Mac; its numbers in `FaceGlassTests`.
-private struct FaceGround: View {
-    let isRecording: Bool
-    let isOpen: Bool
-    @Environment(\.colorSchemeContrast) private var contrast
-    @Environment(\.accessibilityReduceTransparency) private var isSolid
-
-    var body: some View {
-        let shape = FaceShape(openness: isOpen ? 1 : 0), hasMoreContrast = contrast == .increased
-        ZStack {
-            if isSolid {
-                shape.fill(Color(white: 0.06))
-            } else {
-                Color.clear.glassEffect(.regular, in: shape)
-                shape.fill(.black.opacity(1 - (hasMoreContrast ? FaceGlass.clearnessWithMoreContrast : FaceGlass.clearness)))
-            }
-            // Inside the shape, because the window ends at its edge.
-            shape.stroke(edge(hasMoreContrast), lineWidth: 2 * edgeWidth(hasMoreContrast)).clipShape(shape)
-        }
-    }
-
-    private func edgeWidth(_ hasMoreContrast: Bool) -> CGFloat {
-        if isRecording { return FaceLayout.recordingEdge }
-        return hasMoreContrast ? 2 : 1
-    }
-
-    private func edge(_ hasMoreContrast: Bool) -> AnyShapeStyle {
-        if isRecording { return AnyShapeStyle(Color.red) }
-        if hasMoreContrast { return AnyShapeStyle(Color.white) }
-        return AnyShapeStyle(LinearGradient(colors: [.white.opacity(0.75), .white.opacity(0.15), .white.opacity(0.45)],
-                                            startPoint: .topLeading, endPoint: .bottomTrailing))
-    }
-}
-
 private extension View {
     /// `place` is measured from the middle of the face.
     func at(_ place: CGRect) -> some View {
         frame(width: place.width, height: place.height).offset(x: place.midX, y: place.midY)
     }
+}
 
+extension View {
     /// Keeps white words and symbols clear where the desktop behind the glass is white.
     func shadowOnGlass() -> some View {
         shadow(color: .black.opacity(FaceGlass.shadow), radius: FaceGlass.shadowRadii.close)

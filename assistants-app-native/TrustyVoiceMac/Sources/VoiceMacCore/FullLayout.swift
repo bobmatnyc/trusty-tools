@@ -38,6 +38,11 @@ public enum FullLayout {
     /// What is left for the part below the line when the messages take the most.
     public static func partHeight(window: CGFloat) -> CGFloat { window - height - messagesHeight - 1 }
 
+    /// The slider for the glass of Mini beside two small faces.
+    public static let appearanceHeight: CGFloat = 78
+    /// The width of such a face.
+    public static let sampleFace: CGFloat = 60
+
     /// The Beta section with the longest notice before a meeting and its buttons: an estimate, on the high side.
     /// A running recording with its warnings and Stop needs less.
     public static let noticeHeight: CGFloat = 317

@@ -108,6 +108,7 @@ struct FullView: View {
     private var typing: some View {
         VStack(alignment: .leading, spacing: 10) {
             EngineView(app: app)
+            AppearanceView(app: app)
             Divider()
             if let entry = app.history.entries.first {
                 HStack {

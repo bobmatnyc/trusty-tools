@@ -68,8 +68,10 @@ waits until a dictation has ended: Full opened meanwhile gets its menu bar after
 change to Mini the Dock icon goes away then. With Full open all the time nothing changes in a dictation. An open file panel counts as Full. Command-W, X, C, V and A are hidden items in File
 (`MainMenu`); without them these keys, also the Command-V of dictation, do nothing in the text fields of this app.
 
-The whole face of Mini is one piece of Liquid Glass. `FaceGlass.clearness` is the one number for how much of the desktop
-comes through its film, 80 %. Words, symbols and the wave have a soft shadow of their own instead of a dark plate;
+The whole face of Mini is one piece of Liquid Glass. The user chooses how much of the desktop comes through its film: in Full,
+Dictation, Appearance. The slider goes from 20 to 88 percent, because above that the wave is too weak on white; Reset gives 80
+(`FaceGlass.clearness`). Two small faces beside it show the result, folded and while recording. Reduce Transparency and Increase
+Contrast count more than the slider. `FacePictureTests` draws the face at four values, as `PastePictureTests` does. Words, symbols and the wave have a soft shadow of their own instead of a dark plate;
 `FaceGlassTests` says when that gets too weak on white. The wave runs from edge to edge, cut by the circle. In Full it lies on
 the window itself, from its left to its right edge, without a ground or a frame, in darker colours in light mode. The buttons, the
 time and the status are in a row of their own below it; `FullLayout` has these places. Messages and

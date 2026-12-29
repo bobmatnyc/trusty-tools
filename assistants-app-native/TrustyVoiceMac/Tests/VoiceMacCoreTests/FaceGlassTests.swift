@@ -13,10 +13,12 @@ struct FaceGlassTests {
     private func contrast(_ one: Double, _ other: Double) -> Double { (max(one, other) + 0.05) / (min(one, other) + 0.05) }
     /// Black, white and all between, as in a busy picture.
     private let desktops = (0...10).map { Double($0) / 10 }
+    /// What the user can choose, with both ends and the default.
+    private let choices = [FaceGlass.clearnessRange.lowerBound, 0.4, 0.6, FaceGlass.clearness, FaceGlass.clearnessRange.upperBound]
 
     @Test func wordsAndSymbolsAreClearOnEachDesktop() {
-        for desktop in desktops {
-            let film = desktop * FaceGlass.clearness, shade = 1 - FaceGlass.shadowAtTheEdge
+        for (desktop, clearness) in desktops.flatMap({ desktop in choices.map { (desktop, $0) } }) {
+            let film = desktop * clearness, shade = 1 - FaceGlass.shadowAtTheEdge
             let face = film * shade, button = (film + (1 - film) * FaceGlass.buttonLight) * shade
             let word = FaceGlass.wordLight, symbol = FaceGlass.recordingSymbol
             #expect(contrast(light(word, word, word), light(face, face, face)) >= 4.5, "also the word Recording")
@@ -27,8 +29,8 @@ struct FaceGlassTests {
 
     /// Also the large hourglass while the app starts or writes.
     @Test func aSymbolThatIsOffIsStillSeenOnEachDesktop() {
-        for desktop in desktops {
-            let film = desktop * FaceGlass.clearness, left = FaceGlass.disabledSymbol
+        for (desktop, clearness) in desktops.flatMap({ desktop in choices.map { (desktop, $0) } }) {
+            let film = desktop * clearness, left = FaceGlass.disabledSymbol
             let button = film + (1 - film) * FaceGlass.buttonLight
             let symbol = button + (1 - button) * left, ground = button * (1 - FaceGlass.shadowAtTheEdge * left)
             #expect(contrast(light(symbol, symbol, symbol), light(ground, ground, ground)) >= 3)
@@ -38,8 +40,8 @@ struct FaceGlassTests {
 
     /// The colours of low, middle and high sound; the wave has a white line on top as well.
     @Test func theWaveIsClearOnEachDesktop() {
-        for desktop in desktops {
-            let ground = desktop * FaceGlass.clearness * (1 - FaceGlass.waveShadowInTheMiddle), dark = light(ground, ground, ground)
+        for (desktop, clearness) in desktops.flatMap({ desktop in choices.map { (desktop, $0) } }) {
+            let ground = desktop * clearness * (1 - FaceGlass.waveShadowInTheMiddle), dark = light(ground, ground, ground)
             #expect(contrast(light(0, 0.74, 0.92), dark) >= 3)
             #expect(contrast(light(1, 0.3, 0.62), dark) >= 3)
             #expect(contrast(light(0.72, 0.72, 0.72), dark) >= 4.5, "the white line at its weakest")

@@ -35,6 +35,14 @@ struct FullLayoutTests {
         #expect(FileTranscriptView.minHeight + padding + chooser + back + message <= room, "the text of a meeting")
     }
 
+    /// The engine, Appearance open with its title, and the headline of the last text, between their gaps and two lines.
+    @Test func theAppearanceFitsBelowAKeptText() {
+        let rows: [CGFloat] = [28, 20 + FullLayout.appearanceHeight, 1, 20], padding: CGFloat = 32
+        let used = padding + rows.reduce(0, +) + CGFloat(rows.count) * 10
+        #expect(used + 15 <= FullLayout.partHeight(window: FullLayout.windowHeight), "and one line of the text itself")
+        #expect(FullLayout.sampleFace + 8 <= FullLayout.appearanceHeight)
+    }
+
     /// The reason, one more line about the field, the text and its buttons.
     @Test func aKeptTextAndItsButtonsAreSeenWithoutScrolling() {
         let rows: [CGFloat] = [15, 30, 64, 28]
