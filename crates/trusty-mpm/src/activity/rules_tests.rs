@@ -452,13 +452,14 @@ fn the_transcript_view_is_never_blocked() {
     ] {
         for footer in [
             "  Showing detailed transcript · ctrl+o to toggle\n",
-            "  Showing detailed transcript\n\n  v to edit · enter to open · esc to close\n",
+            "  Showing detailed transcript\n\n  v to edit · esc to close\n",
             "  Showing detailed transcript · ctrl+o to toggle\n────────────────── garden ─\n",
         ] {
-            for rule in [RULE, ""] {
-                let screen = format!("{prompt}\n\n{end}\n\n{rule}\n{footer}");
-                assert_eq!(state(&screen), want, "{screen}");
-            }
+            let screen = format!("{prompt}\n\n{end}\n\n{RULE}\n{footer}");
+            assert_eq!(state(&screen), want, "{screen}");
+            // Without its rule the footer is not known for certain.
+            let bare = format!("{prompt}\n\n{end}\n\n{footer}");
+            assert_eq!(state(&bare), ActivityState::Unknown, "{bare}");
         }
     }
     // The words in a reply over an open box, and in a shell.
@@ -1388,6 +1389,66 @@ fn the_output_of_a_slash_command_is_no_turn() {
     assert_eq!(state(&boxed(review, BYPASS)), ActivityState::Done);
     let path = "⏺ Hi.\n\n❯ /srv/garden/beds.txt is wrong\n  ⎿  read beds.txt";
     assert_eq!(state(&boxed(path, BYPASS)), ActivityState::Idle);
+}
+
+/// The same words in the conversation right above a dialog, or in what the dialog
+/// shows, hide no prompt.
+#[test]
+fn the_words_of_the_transcript_view_hide_no_dialog() {
+    let words = "  Showing detailed transcript";
+    for dialog in [
+        PERMISSION,
+        CHOICE,
+        real!("permission-3"),
+        real!("question-multi-4"),
+        real!("plan-1"),
+        real!("yesno-1"),
+        built!("notice-dialog"),
+        built!("list-dialog"),
+        built!("slider-dialog"),
+        built!("list-to-view"),
+        built!("permission-long"),
+    ] {
+        let rows: Vec<&str> = dialog.lines().collect();
+        let top = rows
+            .iter()
+            .rposition(|r| r.starts_with('─') && !r.contains("garden"));
+        let top = top.expect("the rule that starts the dialog");
+        let options = rows[top..]
+            .iter()
+            .position(|r| r.trim_start().starts_with('❯'));
+        // Right above the rule, as the first row under it, and right above the
+        // options.
+        for at in [top, top + 1, top + options.unwrap_or(1)] {
+            let mut rows = rows.clone();
+            rows.insert(at, words);
+            let screen = rows.join("\n") + "\n";
+            assert_eq!(
+                state(&screen),
+                ActivityState::BlockedOnPermission,
+                "{screen}"
+            );
+        }
+        // Above the blank row that parts the conversation from the dialog.
+        let above = format!(
+            "⏺ The footer says:\n\n{words}\n\n{}\n",
+            rows[top..].join("\n")
+        );
+        assert_eq!(state(&above), ActivityState::BlockedOnPermission, "{above}");
+    }
+    // Above and inside the permission panel of `tcode`.
+    let panel: Vec<&str> = real!("tcode-2").lines().collect();
+    let header = panel.iter().position(|r| r.starts_with("⏸ permission "));
+    let header = header.expect("the panel's first row");
+    for at in header..header + 4 {
+        let mut rows = panel.clone();
+        rows.insert(at, words);
+        let screen = rows.join("\n") + "\n";
+        assert_eq!(question(&screen).as_deref(), Some("pm wants to run bash"));
+    }
+    // Inside a dialog whose rule is off the top of the capture.
+    let cut = format!("{words}\n{}", built!("permission-long-cut"));
+    assert_eq!(state(&cut), ActivityState::BlockedOnPermission);
 }
 
 /// REAL: a `!` command that runs after an ended turn (1), or with no ended turn
