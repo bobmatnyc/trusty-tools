@@ -44,6 +44,8 @@ import VoiceMacCore
     public private(set) var isTextSaved = false
     /// The recordings with a saved text.
     public private(set) var withText: Set<SavedMeeting.ID> = []
+    /// The recordings that ended while the text of another one was being made, until the user makes theirs.
+    public private(set) var textNotStarted: Set<SavedMeeting.ID> = []
     /// The text is in front of the list.
     public var isTextShown = false
     /// The recording that the user is asked about.
@@ -289,7 +291,11 @@ import VoiceMacCore
             phase = .idle
             // The text comes by itself.
             if reason != .quit, let meeting = meetings.first(where: { $0.id == session?.directory.lastPathComponent }) {
-                makeText(meeting)
+                if !isMakingText(ofAnotherThan: meeting) {
+                    makeText(meeting)
+                } else if self.tracks(in: meeting) != MeetingTracks(you: nil, others: nil) {
+                    textNotStarted.insert(meeting.id)
+                }
             }
         }
     }
@@ -396,11 +402,20 @@ import VoiceMacCore
 
     // MARK: Text
 
+    /// Only one text can be made at a time, and a new one would stop it.
+    public var isMakingText: Bool {
+        switch text.state {
+        case .working, .downloading: textOf != nil
+        case .empty, .cancelled, .needsAppleFiles, .done, .failed: false
+        }
+    }
+    public func isMakingText(ofAnotherThan meeting: SavedMeeting) -> Bool { isMakingText && textOf != meeting.id }
+
     /// The microphone track is the user; the other track is split into speakers. In a meeting in person the microphone
     /// track is split. A track that gave no sound is left out.
     /// A saved text stays until the new one is complete.
     public func makeText(_ meeting: SavedMeeting) {
-        guard meetings.contains(meeting) else { return }
+        guard meetings.contains(meeting), !isMakingText(ofAnotherThan: meeting) else { return }
         let tracks = self.tracks(in: meeting)
         guard tracks.you != nil || tracks.others != nil else { return }
         hold(meeting, isSaved: false)
@@ -409,7 +424,7 @@ import VoiceMacCore
 
     /// The text that is open or being made, or else the saved one. Nothing is recognized.
     public func showText(_ meeting: SavedMeeting) {
-        guard meetings.contains(meeting) else { return }
+        guard meetings.contains(meeting), !isMakingText(ofAnotherThan: meeting) else { return }
         let isOpen = switch text.state {
         case .working, .needsAppleFiles, .downloading, .done: textOf == meeting.id
         case .empty, .cancelled, .failed: false
@@ -432,6 +447,7 @@ import VoiceMacCore
         textOf = meeting.id
         isTextShown = true
         isTextSaved = isSaved
+        textNotStarted.remove(meeting.id)
         if message == .textNotSaved || message == .textUnreadable { message = nil }
     }
 

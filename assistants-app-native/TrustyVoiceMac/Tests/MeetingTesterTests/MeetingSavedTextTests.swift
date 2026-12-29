@@ -168,6 +168,32 @@ struct MeetingTextFileTests {
         #expect(rig.recorder.text.state == .done(old) && rig.recorder.isTextSaved)
     }
 
+    @Test func nothingStopsATextThatIsBeingMade() async throws {
+        let rig = rig()
+        await rig.recordOne()
+        let first = try #require(rig.recorder.meetings.first)
+        // The word step waits until the dictation ends.
+        rig.recorder.text.dictation(usesApple: true)
+        rig.recorder.text.openMeeting(MeetingTracks(you: rig.texts.last?.you, others: nil))
+        await rig.wait { rig.recorder.text.state == .working(.waiting) }
+        await rig.recordOne()
+        let second = try #require(rig.recorder.meetings.first { $0.id != first.id })
+        #expect(rig.texts.count == 1 && rig.recorder.textOf == first.id, "the end of a recording")
+        #expect(rig.recorder.textNotStarted == [second.id])
+        rig.recorder.makeText(second)
+        #expect(rig.texts.count == 1 && rig.recorder.textOf == first.id, "Make Text")
+        try rig.store.save(made("Second"), of: second.id)
+        await rig.recorder.reload()
+        rig.recorder.showText(second)
+        #expect(rig.recorder.text.state == .working(.waiting) && rig.recorder.textOf == first.id, "Show Text")
+        #expect(rig.recorder.isMakingText(ofAnotherThan: second) && !rig.recorder.isMakingText(ofAnotherThan: first))
+        rig.recorder.text.dictation(usesApple: false)
+        await rig.wait { isDone(rig.recorder) }
+        #expect(rig.recorder.withText == [first.id, second.id])
+        rig.recorder.showText(second)
+        #expect(rig.recorder.text.state == .done(made("Second")) && rig.recorder.textNotStarted.isEmpty)
+    }
+
     @Test func deleteTakesTheTextToo() async throws {
         let rig = rig()
         await rig.recordOne()

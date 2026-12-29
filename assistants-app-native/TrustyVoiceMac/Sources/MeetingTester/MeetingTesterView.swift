@@ -103,6 +103,10 @@ public struct MeetingTesterView: View {
             Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([model.folder]) }
                 .disabled(model.meetings.isEmpty)
         }
+        if model.isMakingText {
+            line("A text is being made. The other texts can be opened or made when it is ready, or when you cancel it under Show Text.")
+                .foregroundStyle(.secondary)
+        }
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 10) {
                 ForEach(model.meetings) { row($0) }
@@ -116,6 +120,9 @@ public struct MeetingTesterView: View {
                 Text(name(meeting))
                 Text(clock(meeting.seconds)).font(.callout).foregroundStyle(.secondary).monospacedDigit()
                 if let end = meeting.end?.line { line(end).font(.callout).foregroundStyle(.secondary) }
+                if model.textNotStarted.contains(meeting.id) {
+                    line("It has no text yet, because another text was being made.").font(.callout).foregroundStyle(.orange)
+                }
             }
             Spacer()
             if model.playing == meeting.id {
@@ -124,9 +131,9 @@ public struct MeetingTesterView: View {
                 Button("Play") { model.play(meeting) }
             }
             if model.textOf == meeting.id || model.withText.contains(meeting.id) {
-                Button("Show Text") { model.showText(meeting) }
+                Button("Show Text") { model.showText(meeting) }.disabled(model.isMakingText(ofAnotherThan: meeting))
             } else {
-                Button("Make Text") { model.makeText(meeting) }
+                Button("Make Text") { model.makeText(meeting) }.disabled(model.isMakingText(ofAnotherThan: meeting))
             }
             Button("Delete…", role: .destructive) { model.toDelete = meeting }
         }
@@ -141,7 +148,8 @@ public struct MeetingTesterView: View {
             }
         }
         if case .done = model.text.state {
-            line(model.isTextSaved ? "The text is saved beside the recording and is deleted with it. Names are not saved."
+            line(model.isTextSaved ? "The text is saved beside the recording and is deleted with it. "
+                + "The names that you give the speakers are not saved."
                 : "This text is not saved. Copy what you want to keep.").foregroundStyle(.secondary)
         }
         if let message = model.message { line(message.line).foregroundStyle(.orange) }
