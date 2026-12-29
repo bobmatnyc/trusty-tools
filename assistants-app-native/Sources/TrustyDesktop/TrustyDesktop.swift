@@ -232,7 +232,7 @@ struct DesktopView: View {
                                         dictatingThread = nil
                                     }
                                 },
-                                parkDictation: { dictations.park($0, for: thread.key) },
+                                dictationShown: { dictations.keep($0, for: thread.key, shown: $1) },
                                 selection: store.draftBox.selection(thread.key), expanded: $editorOpen,
                                 dictation: dictations[thread.key] ?? DesktopDictation(),
                                 dialogueMicrophone: makeDialogueMicrophone())

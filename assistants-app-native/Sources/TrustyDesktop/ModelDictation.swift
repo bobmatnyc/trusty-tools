@@ -56,75 +56,26 @@ struct TooSlow: Error {}
     throw CancellationError()
 }
 
-/// Why: a recognition can take longer than its composer is on screen; its words still belong into the box
-/// of their own conversation (#14631).
-/// What: one recording on its way to text. It lives until its words are delivered, also when the view is
-/// closed, the conversation is changed or a new dictation begins. When the model fails, Apple hears the same
-/// samples. A waiting message goes out after the words, or is held back with a reason.
+/// The words of one complete recording. When the model fails, Apple hears the same samples (#14631).
 /// Test: `ModelDictationTests`.
-@MainActor final class RecordedWords {
-    typealias Recognition = @MainActor ([Float]) async throws -> String
+@MainActor struct ModelRecognition {
+    typealias Recognize = @MainActor ([Float]) async throws -> String
+    let model: any SpeechModel
+    let apple: Recognize
+    /// For each of the two, on top of the length of the recording.
+    let limit: Duration
 
-    private let deliver: (String) -> Void
-    /// Sends the message that waits for these words.
-    private var waiting: (() -> Void)?
-    private var sendLimit: Task<Void, Never>?
-    private var dropped = false
-    private(set) var task: Task<Void, Never>?
-
-    init(deliver: @escaping (String) -> Void) { self.deliver = deliver }
-
-    /// `ended` runs before the words are delivered, with what the user must know. The words of `earlier`, an
-    /// older recording of the same box, come first. `heard`: there was a voice, so no words are worth a note.
-    func start(_ samples: [Float], heard: Bool, model: any SpeechModel, apple: @escaping Recognition, limits: DictationLimits,
-               after earlier: Task<Void, Never>?, ended: @escaping (_ note: String?) -> Void) {
-        task = Task {
-            let (words, note) = await Self.recognize(samples, heard: heard, model: model, apple: apple, limits: limits)
-            await earlier?.value
-            guard !dropped else { return }
-            sendLimit?.cancel()
-            let held = words == nil && waiting != nil
-            ended(held ? (note ?? "") + " The message was not sent." : note)
-            if let words, !words.isEmpty { deliver(words) }
-            let message = waiting
-            waiting = nil
-            if words != nil { message?() }
-        }
-    }
-
-    /// Runs `action` after the words. When they take longer than `limit`, `late` runs in its place, and the
-    /// words still come into the box.
-    func send(within limit: Duration, _ action: @escaping () -> Void, late: @escaping () -> Void) {
-        waiting = action
-        guard sendLimit == nil else { return }
-        sendLimit = Task {
-            do { try await Task.sleep(for: limit) } catch { return }
-            waiting = nil
-            sendLimit = nil
-            late()
-        }
-    }
-
-    /// The words are not wanted any more.
-    func drop() {
-        dropped = true
-        waiting = nil
-        sendLimit?.cancel()
-        task?.cancel()
-    }
-
-    /// The words, nil when both engines failed.
-    private static func recognize(_ samples: [Float], heard: Bool, model: any SpeechModel, apple: @escaping Recognition,
-                                  limits: DictationLimits) async -> (words: String?, note: String?) {
+    /// `heard`: there was a voice, so an empty text is worth a note.
+    func outcome(of samples: [Float], heard: Bool) async -> RecordingOutcome {
         guard !samples.isEmpty else { return ("", nil) }
-        let limit = limits.recognition + .seconds(Double(samples.count) / SampleCollector.rate)
+        let allowed = limit + .seconds(Double(samples.count) / SampleCollector.rate)
         func trimmed(_ text: String) -> String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
-        if let words = try? await withinLimit(limit, { try await model.transcribe(samples) }) {
+        if let words = try? await withinLimit(allowed, { try await model.transcribe(samples) }) {
             let text = trimmed(words)
             return (text, text.isEmpty && heard ? "No words were recognized." : nil)
         }
         guard !Task.isCancelled else { return (nil, nil) }
-        if let words = try? await withinLimit(limit, { try await apple(samples) }), !trimmed(words).isEmpty {
+        if let words = try? await withinLimit(allowed, { try await apple(samples) }), !trimmed(words).isEmpty {
             return (trimmed(words), "\(model.name) failed, so \(DictationEngine.appleName) wrote this text. Please check it.")
         }
         return (nil, "Dictation failed: neither \(model.name) nor \(DictationEngine.appleName) recognized the recording. Please say it again.")

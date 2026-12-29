@@ -7,7 +7,7 @@ import XCTest
 @MainActor final class ModelDictationTests: XCTestCase {
     private let one = ThreadKey(assistant: "sample", thread: "one")
     private let two = ThreadKey(assistant: "sample", thread: "two")
-    private var session: NativeSession!
+    private var gate: SessionGate!
     private var store: ChatStore!
     private var model: FakeSpeechModel!
     private var window: NSWindow!
@@ -19,14 +19,9 @@ import XCTest
     override func setUp() async throws {
         _ = NSApplication.shared
         CountingTransport.turns = 0
-        let config = URLSessionConfiguration.ephemeral
-        config.protocolClasses = [CountingTransport.self]
-        session = NativeSession(port: 1, signer: .init(), challenge: "dictation", process: Process(),
-                                input: Pipe().fileHandleForWriting, configuration: config)
-        store = ChatStore(api: .init(session: session))
-        store.messages = [one: [], two: []]
+        gate = SessionGate()
+        try unlock()
         store.drafts = [one: "Typed", two: "Other"]
-        store.selection = one
         model = FakeSpeechModel()
     }
 
@@ -34,11 +29,21 @@ import XCTest
         model.finishAll()
         window?.contentView = nil
         window?.orderOut(nil)
-        session.close()
+        gate.lock()
+    }
+
+    private func unlock() throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [CountingTransport.self]
+        gate.start(NativeSession(port: 1, signer: .init(), challenge: "dictation", process: Process(),
+                                 input: Pipe().fileHandleForWriting, configuration: config), owner: "sample-key")
+        store = try XCTUnwrap(gate.store)
+        store.messages = [one: [], two: []]
+        store.selection = one
     }
 
     private func mount() async throws {
-        let view = DictationThreads(store: store, dictations: ThreadDictations()) { [self] in
+        let view = DictationThreads(gate: gate) { [self] in
             let mic = FedDictation(model: model)
             mic.limits = limits
             mic.appleWords = { [weak self] samples in
@@ -101,6 +106,7 @@ import XCTest
         try pressMicrophone()
         let mic = try shownMic()
         XCTAssertTrue(mic.speechEngine.usesModel)
+        XCTAssertEqual(mic.caption?.hasSuffix("Dictating with Sample model."), true)
         try mic.hearVoice()
         return mic
     }
@@ -277,6 +283,105 @@ import XCTest
         XCTAssertEqual(store.drafts[one], "Typed")
         try await Task.sleep(for: .milliseconds(200))
         XCTAssertEqual(CountingTransport.turns, 0)
+    }
+
+    func testAFailedEarlierRecordingHoldsTheMessageBackAndIsNamed() async throws {
+        appleAnswer = .failure(ChatError("Made-up failure."))
+        let mic = try await recognize()
+        try pressMicrophone()
+        try mic.hearVoice()
+        model.answer = .success("second words")
+        try pressReturn()
+        try await until("the model has both") { model.heard.count == 2 }
+        model.fail()
+        try await until("the second words are in the box") { store.drafts[one] == "Typed second words" }
+        XCTAssertEqual(mic.caption?.hasPrefix("Dictation failed"), true)
+        XCTAssertEqual(mic.caption?.hasSuffix(DictationQueue.heldNote), true)
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(CountingTransport.turns, 0)
+        try pressReturn()
+        try await until("sent on the next press") { sent(one) == ["Typed second words"] }
+        XCTAssertNil(mic.caption)
+    }
+
+    func testTheNoteOfAnEarlierRecordingStaysAfterTheNextOne() async throws {
+        let mic = try await recognize()
+        try pressMicrophone()
+        try mic.hearVoice()
+        model.answer = .success("second words")
+        model.fail()
+        try await until("Apple stood in for the first") { store.drafts[one] == "Typed apple words" }
+        try pressMicrophone()
+        try await until("both are there") { store.drafts[one] == "Typed apple words second words" }
+        XCTAssertEqual(mic.caption, "Sample model failed, so Apple speech recognition wrote this text. Please check it.")
+    }
+
+    func testABrokenMicrophoneLeavesTheEarlierRecordingInCharge() async throws {
+        let mic = try await recognize()
+        mic.brokenMicrophone = true
+        try pressMicrophone()
+        XCTAssertTrue(mic.recognizing)
+        XCTAssertEqual(mic.caption, "No microphone. Recognizing…")
+        store.selection = two
+        try await settle()
+        store.selection = one
+        try await settle()
+        XCTAssertTrue(try shownMic() === mic, "the running dictation was kept")
+        try pressReturn()
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(CountingTransport.turns, 0, "the message waits")
+        model.finish("first words")
+        try await until("sent with the words") { sent(one) == ["Typed first words"] }
+    }
+
+    func testAppleWordsWaitForAnEarlierRecordingOfTheModel() async throws {
+        let mic = try await recognize()
+        model.state = .preparing
+        try pressMicrophone()
+        XCTAssertFalse(mic.speechEngine.usesModel)
+        mic.receiveManual("second words", final: false)
+        try pressReturn()
+        mic.receiveManual("second words", final: true)
+        XCTAssertTrue(mic.recognizing)
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(store.drafts[one], "Typed")
+        XCTAssertEqual(CountingTransport.turns, 0)
+        model.finish("first words")
+        try await until("one message, in order") { sent(one) == ["Typed first words second words"] }
+        XCTAssertEqual(CountingTransport.turns, 1)
+    }
+
+    func testARunningDictationBlocksARelaunch() async throws {
+        store.drafts = [:]
+        model.answer = nil
+        try await mount()
+        XCTAssertNil(gate.unsentWork)
+        _ = try await record()
+        let reason = "Finish your dictation before relaunching."
+        XCTAssertEqual(gate.unsentWork, reason, "it records")
+        store.selection = two
+        try await until("the model has the recording") { model.heard.count == 1 }
+        XCTAssertEqual(gate.unsentWork, reason, "in another conversation")
+        gate.lock()
+        try await settle()
+        XCTAssertEqual(gate.unsentWork, reason, "behind the lock")
+        model.finish("spoken words")
+        try await until("now the draft blocks it") { gate.unsentWork == "Send or clear your drafts before relaunching." }
+    }
+
+    func testALockKeepsTheRecognitionAndSendWaitsForItAfterwards() async throws {
+        let mic = try await recognize()
+        gate.lock()
+        try await settle()
+        try unlock()
+        try await settle()
+        XCTAssertTrue(try shownMic() === mic, "the running dictation is on screen again")
+        try pressReturn()
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(CountingTransport.turns, 0, "the message waits")
+        model.finish("spoken words")
+        try await until("sent on the new session") { sent(one) == ["Typed spoken words"] }
+        XCTAssertEqual(CountingTransport.turns, 1)
     }
 
     func testAModelThatNeverAnswersIsGivenUp() async throws {

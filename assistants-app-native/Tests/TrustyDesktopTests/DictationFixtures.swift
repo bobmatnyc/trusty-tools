@@ -27,6 +27,7 @@ import XCTest
 
     /// Answers the oldest held recording.
     func finish(_ words: String) { held.removeFirst().resume(returning: words) }
+    func fail() { held.removeFirst().resume(throwing: ChatError("Made-up failure.")) }
     func finishAll() {
         for one in held { one.resume(throwing: CancellationError()) }
         held = []
@@ -36,11 +37,13 @@ import XCTest
 /// The real dictation, fed with samples in place of a microphone and without permission prompts.
 @MainActor final class FedDictation: DesktopDictation {
     var format = SampleCollector.format
+    var brokenMicrophone = false
     private var feed: AVAudioNodeTapBlock?
 
     override func toggle(keep: @escaping (String) -> Void) {
         if active, !recognizing { return finishManualInput() }
         beginMessage(keep: keep)
+        if brokenMicrophone { return fail("No microphone.") }
         guard speechEngine.usesModel else { return }
         do { try openInput() } catch { XCTFail("\(error)") }
     }
@@ -98,20 +101,19 @@ final class CountingTransport: URLProtocol, @unchecked Sendable {
     override func stopLoading() {}
 }
 
-/// The composer of the selected conversation on a real store, wired as `DesktopView` does.
+/// The composer of the selected conversation while the gate is open, wired as `SessionView` and `DesktopView` do.
 struct DictationThreads: View {
-    let store: ChatStore
-    let dictations: ThreadDictations
+    let gate: SessionGate
     let fresh: @MainActor () -> DesktopDictation
     var body: some View {
-        if let key = store.selection {
+        if let store = gate.store, let key = store.selection {
             DesktopComposer(draft: Binding(get: { store.drafts[key, default: ""] }, set: { store.drafts[key] = $0 }),
                             pointSize: 16,
                             action: ComposerAction(phase: store.phase[key], stopping: false, canSend: !store.drafts[key, default: ""].isEmpty),
                             accent: .orange, send: { Task { await store.send(key) } }, stop: {},
                             sendVoice: { XCTFail("sent as voice: " + $0) },
-                            parkDictation: { dictations.park($0, for: key) },
-                            dictation: dictations[key] ?? fresh()).id(key).frame(width: 700)
+                            dictationShown: { gate.dictations.keep($0, for: key, shown: $1) },
+                            dictation: gate.dictations[key] ?? fresh()).id(key).frame(width: 700)
         }
     }
 }

@@ -91,6 +91,16 @@ final class SessionGate {
     private let clock: SignInClock
     private let record: SignInRecord
 
+    /// What a relaunch would lose, also behind a lock (#13703).
+    var unsentWork: String? {
+        if dictations.busy { return "Finish your dictation before relaunching." } // #14631
+        if draftBox.importing || draftBox.drafts.values.contains(where: { !$0.isEmpty })
+            || draftBox.attachments.values.contains(where: { !$0.isEmpty }) {
+            return "Send or clear your drafts before relaunching."
+        }
+        return nil
+    }
+
     init(clock: SignInClock = .live, record: SignInRecord? = nil) {
         self.clock = clock
         self.record = record ?? SignInRecord(clock: clock)
@@ -186,12 +196,7 @@ struct SessionView: View {
         if let store = gate.store, store.creating || !store.busy.isEmpty {
             return "Wait for active requests to finish before relaunching."
         }
-        // #13703: drafts held behind a lock are also lost by a relaunch.
-        if gate.draftBox.importing || gate.draftBox.drafts.values.contains(where: { !$0.isEmpty })
-            || gate.draftBox.attachments.values.contains(where: { !$0.isEmpty }) {
-            return "Send or clear your drafts before relaunching."
-        }
-        return nil
+        return gate.unsentWork
     }
 
     var body: some View {

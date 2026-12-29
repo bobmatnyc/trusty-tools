@@ -7,6 +7,7 @@ import XCTest
     func testTheModelIsChosenOnlyWhenItIsReadyAndTheReasonIsPlain() {
         let model = FakeSpeechModel()
         XCTAssertEqual(DictationEngine.choose(for: model), .model("Sample model"))
+        XCTAssertEqual(DictationEngine.choose(for: model).notice, "Dictating with Sample model.")
         let cases: [(SpeechModelState, String)] = [
             (.notDownloaded, "Sample model is not downloaded yet. You can download it in Settings."),
             (.downloading(0.42), "Sample model is still downloading (42 %)."),
@@ -93,7 +94,7 @@ import XCTest
         XCTAssertTrue(names.contains("DesktopDictation.swift"))
         // The two places that keep a running recognition with its conversation, also through a lock.
         for (name, wiring) in [("TrustyDesktop.swift", "dictation: dictations[thread.key] ??"),
-                               ("TrustyDesktop.swift", "dictations.park($0, for: thread.key)"),
+                               ("TrustyDesktop.swift", "dictations.keep($0, for: thread.key, shown: $1)"),
                                ("NativeSession.swift", "dictations: gate.dictations")] {
             XCTAssertTrue(try String(contentsOf: folder.appending(path: name), encoding: .utf8).contains(wiring), wiring)
         }

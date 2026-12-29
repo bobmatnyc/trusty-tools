@@ -1,14 +1,20 @@
-/// Why: the composer of a conversation goes away with a change of the conversation, but a model can still be
-/// making its words. When the user comes back, Send must wait for them (#14631).
-/// What: keeps such a dictation for its conversation until its next composer has gone too.
-/// Test: `testComingBackShowsTheRunningRecognitionAndSendWaitsForIt`.
-@MainActor final class ThreadDictations {
-    private var parked: [ThreadKey: DesktopDictation] = [:]
+import Observation
 
-    /// Called when a composer goes away. Nothing is kept of a dictation that has ended.
-    func park(_ dictation: DesktopDictation, for key: ThreadKey) {
-        parked[key] = dictation.recognizing ? dictation : nil
+/// Why: the composer of a conversation goes away with a change of the conversation, but a model can still be
+/// making its words. When the user comes back, Send must wait for them, and a relaunch would lose them (#14631).
+/// What: the dictation of each composer on screen, and of each closed one until its words are delivered. An ended
+/// one stays until its conversation is opened again, so that its notes are seen.
+/// Test: `testComingBackShowsTheRunningRecognitionAndSendWaitsForIt`, `testARunningDictationBlocksARelaunch`.
+@MainActor @Observable final class ThreadDictations {
+    private var kept: [ThreadKey: DesktopDictation] = [:]
+
+    /// True while words are still on their way into any box.
+    var busy: Bool { kept.values.contains { $0.active } }
+
+    func keep(_ dictation: DesktopDictation, for key: ThreadKey, shown: Bool) {
+        if shown || dictation.active { kept[key] = dictation }
+        else if kept[key] === dictation { kept[key] = nil }
     }
 
-    subscript(key: ThreadKey) -> DesktopDictation? { parked[key] }
+    subscript(key: ThreadKey) -> DesktopDictation? { kept[key] }
 }

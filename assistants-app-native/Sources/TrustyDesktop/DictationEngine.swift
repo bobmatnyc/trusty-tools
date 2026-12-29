@@ -38,8 +38,11 @@ enum DictationEngine: Equatable, Sendable {
     /// Why the model is not used.
     var reason: String? { if case .apple(let reason) = self { reason } else { nil } }
 
-    /// Shown while Apple listens in place of the model.
-    var notice: String? { reason.map { "Using \(Self.appleName). " + $0 } }
+    /// Shown during a dictation: the engine, and why it is not the model.
+    var notice: String? {
+        if let reason { return "Using \(Self.appleName). \(reason)" }
+        return usesModel ? "Dictating with \(name)." : nil
+    }
 
     /// `action` with the engine, for the microphone button.
     func label(_ action: String) -> String { shown ? "\(action) (\(name))" : action }
@@ -55,13 +58,17 @@ enum DictationEngine: Equatable, Sendable {
 extension DesktopDictation {
     var buttonHelp: String {
         if recognizing { return speechEngine.label("Recognizing… Press to dictate more") }
-        return speechEngine.label(active ? "Finish dictation" : "Dictate into the message box")
+        return speechEngine.label(listening ? "Finish dictation" : "Dictate into the message box")
     }
 
     var buttonLabel: String { starting ? speechEngine.label("Starting microphone, press to cancel") : buttonHelp }
 
-    /// The line above the message box.
+    /// The line above the message box: what went wrong, then what goes on now.
     var caption: String? {
-        issue ?? (recognizing ? "Recognizing…" : active ? speechEngine.notice : nil)
+        var lines = [issue].compactMap { $0 } + queue.notes
+        if queue.late { lines.append(DictationLimits.sendingNote) }
+        if listening, let notice = speechEngine.notice { lines.append(notice) }
+        if recognizing, !queue.late { lines.append("Recognizing…") }
+        return lines.isEmpty ? nil : lines.joined(separator: " ")
     }
 }

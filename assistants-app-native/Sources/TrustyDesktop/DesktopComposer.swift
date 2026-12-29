@@ -56,8 +56,8 @@ struct DesktopComposer: View {
     var speech: ReplySpeech?
     var sendVoice: (String) -> Void = { _ in }
     var dictationChanged: (Bool) -> Void = { _ in }
-    /// #14631: takes a dictation whose words are still being made when this view closes.
-    var parkDictation: (DesktopDictation) -> Void = { _ in }
+    /// #14631: this view shows the dictation, or has closed; its last words may still be on their way.
+    var dictationShown: (DesktopDictation, Bool) -> Void = { _, _ in }
     var selection: Binding<NSRange?> = .constant(nil)
     /// True while the larger centred editor is open; `ComposerStage` places it.
     var expanded: Binding<Bool> = .constant(false)
@@ -127,8 +127,8 @@ struct DesktopComposer: View {
         .onChange(of: handsFree.wrappedValue) { _, on in if on { dictation.finishNow() } }
         .onChange(of: dictation.active) { _, active in dictationChanged(active) }
         .onExitCommand(perform: canCancelListening || expanded.wrappedValue ? { _ = escape() } : nil)
-        .onAppear { dictation.prepareModel() }
-        .onDisappear { dictation.finishNow(); parkDictation(dictation); dictationChanged(false) }
+        .onAppear { dictationShown(dictation, true); dictation.prepareModel() }
+        .onDisappear { dictation.finishNow(); dictationShown(dictation, false); dictationChanged(false) }
     }
 
     private var voicePlaceholder: String {
@@ -141,12 +141,12 @@ struct DesktopComposer: View {
     }
 
     private var canCancelListening: Bool {
-        (dictation.active && !dictation.recognizing) || (handsFree.wrappedValue && !muted.wrappedValue && !speaking && speech?.activeID == nil)
+        dictation.listening || (handsFree.wrappedValue && !muted.wrappedValue && !speaking && speech?.activeID == nil)
     }
 
     private func cancelListening() -> Bool {
         guard canCancelListening else { return false }
-        if dictation.active, !dictation.recognizing { dictation.finishNow() }
+        if dictation.listening { dictation.finishNow() }
         else { cancelFromEditor.send() }
         return true
     }
