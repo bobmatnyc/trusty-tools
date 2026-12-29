@@ -131,6 +131,8 @@ impl CodeIndexer {
     /// `a_failed_load_ends_when_the_corpus_reads_again`.
     pub(crate) fn mark_corpus_load_failed(&self, detail: String) {
         self.corpus_read_fault.record(detail);
+        // The load stopped before it loaded the symbol graph.
+        self.mark_symbol_graph_lost();
         // Flags and generation change together, as for an eviction (#3683).
         let mut generation = self
             .rehydrate_generation

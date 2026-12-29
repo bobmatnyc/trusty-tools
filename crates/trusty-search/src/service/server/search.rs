@@ -823,6 +823,9 @@ pub(crate) async fn search_report(
     // #7675: `search_with_outcome` also carries the exact-match verdict, which
     // is what lets a caller see whether a literal floor or the semantic lanes
     // decided the top hit. Published as `meta.exact_match_floor` below.
+    // #5917: read before the search, so a graph loaded during it is not trusted.
+    let graph_lost = query.stage == Some(crate::core::indexer::SearchStage::Graph)
+        && indexer.symbol_graph_lost();
     let outcome = indexer.search_with_outcome(&query).await.map_err(|e| {
         // #5917: a durable-corpus read failure is not an internal error, and a
         // body naming neither the index nor the fault is what let this state
@@ -868,6 +871,10 @@ pub(crate) async fn search_report(
             }),
         )
     })?;
+    if graph_lost {
+        let (status, body) = super::degraded::graph_not_loaded_response(&index_id.0);
+        return Err((status, body.0));
+    }
     let crate::core::indexer::SearchOutcome {
         mut results,
         mut dropped,

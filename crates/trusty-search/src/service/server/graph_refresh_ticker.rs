@@ -19,6 +19,8 @@ use std::time::{Duration, Instant};
 
 use super::state::SearchAppState;
 use crate::core::indexer::graph_refresh::{GRAPH_REFRESH_MAX_WAIT, GRAPH_REFRESH_QUIET};
+use crate::core::indexer::CodeIndexer;
+use crate::core::registry::{IndexHandle, StageStatus};
 
 /// How often the ticker looks for a stale graph.
 const TICK: Duration = Duration::from_secs(1);
@@ -75,20 +77,39 @@ pub(super) async fn run_graph_refresh_tick(
         let Some(handle) = state.registry.get(&id) else {
             continue;
         };
-        let stale = handle
+        let due = handle
             .indexer
             .try_read()
-            .is_ok_and(|indexer| indexer.symbol_graph_is_stale());
-        if !stale {
+            .is_ok_and(|indexer| indexer.symbol_graph_is_stale() || indexer.symbol_graph_lost());
+        if !due {
             continue;
         }
         let _teardown_guard = crate::service::reindex::acquire_index_teardown_read(&id).await;
         let indexer = handle.indexer.read().await;
-        if indexer.refresh_symbol_graph_if_due(quiet, max_wait).await {
+        let restored = restore_lost_graph(&handle, &indexer).await;
+        if indexer.refresh_symbol_graph_if_due(quiet, max_wait).await || restored {
             rebuilt += 1;
         }
     }
     rebuilt
+}
+
+/// Load a graph a failed corpus load lost, and mark its stage ready (#5917).
+///
+/// What: [`CodeIndexer::restore_lost_symbol_graph`], then moves a graph stage
+/// the failed load left `Pending` to `Ready` when the graph holds nodes.
+/// Test: `a_graph_search_is_refused_until_the_lost_graph_is_loaded`.
+pub(super) async fn restore_lost_graph(handle: &IndexHandle, indexer: &CodeIndexer) -> bool {
+    if !indexer.restore_lost_symbol_graph().await {
+        return false;
+    }
+    if indexer.snapshot_symbol_graph().await.node_count() > 0 {
+        let mut stages = handle.stages.write().await;
+        if stages.graph.status == StageStatus::Pending {
+            stages.graph.status = StageStatus::Ready;
+        }
+    }
+    true
 }
 
 /// Whether a rebuild tick at `now` may trim the heap (#10159).

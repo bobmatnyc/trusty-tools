@@ -728,8 +728,6 @@ pub(crate) async fn call_chain_report(
     let teardown_guard = crate::service::reindex::acquire_index_teardown_read(&index_id).await;
     let (graph, chunks) = {
         let indexer = handle.indexer.read().await;
-        // #8959: a call chain reads its own writes; pending ones are flushed.
-        let graph = indexer.fresh_symbol_graph().await;
         // #5917: the entry point is resolved against this snapshot, so an
         // unreadable corpus rendered as `404 entry point not found` — a real
         // symbol reported nonexistent, which reads as an answer about the code.
@@ -737,6 +735,14 @@ pub(crate) async fn call_chain_report(
             let (status, body) = corpus_backed_read_error(&index_id.0, &e);
             (status, body.0)
         })?;
+        // #5917: after the snapshot, whose reload brings the maps back.
+        super::graph_refresh_ticker::restore_lost_graph(&handle, &indexer).await;
+        if indexer.symbol_graph_lost() {
+            let (status, body) = super::degraded::graph_not_loaded_response(&index_id.0);
+            return Err((status, body.0));
+        }
+        // #8959: a call chain reads its own writes; pending ones are flushed.
+        let graph = indexer.fresh_symbol_graph().await;
         (graph, chunks)
     };
     drop(teardown_guard);
