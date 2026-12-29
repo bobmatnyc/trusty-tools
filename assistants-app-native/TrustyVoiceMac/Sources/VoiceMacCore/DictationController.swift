@@ -28,7 +28,7 @@ public enum Phase: Equatable, Sendable {
     public internal(set) var phase = Phase.idle {
         didSet { syncHotKeys() }
     }
-    /// The paste that runs now; see DictationController+Paste.swift.
+    /// The paste that runs now, or has just ended; see DictationController+Paste.swift.
     public internal(set) var pasteRoll: PasteRoll?
     /// The picture of the sound for `ScopeTrace` and `ScopeWave`.
     public let scope = ScopeModel()
@@ -93,6 +93,7 @@ public enum Phase: Equatable, Sendable {
     @ObservationIgnored var downloadWork: Task<Void, Never>?
     @ObservationIgnored var downloadRun = 0
     @ObservationIgnored private var run = 0
+    @ObservationIgnored var pasteEnd: Task<Void, Never>?
     @ObservationIgnored var isInsertingHeldText = false
     /// The user wanted to quit meanwhile.
     @ObservationIgnored var isQuitAsked = false
@@ -286,6 +287,7 @@ public enum Phase: Equatable, Sendable {
             if work == current { work = nil }
         }
         await engineWork?.value
+        await pasteEnd?.value
     }
 
     func enqueue(_ piece: @escaping @MainActor () async -> Void) {
@@ -303,6 +305,7 @@ public enum Phase: Equatable, Sendable {
         let id = run
         isPaneOpen = false
         brokeEarly = false
+        if pasteRoll != nil { pasteRoll = nil }
         scope.clear()
         // Read before anything can move the focus.
         let field = ports.focus.focusedField()
@@ -480,7 +483,7 @@ public enum Phase: Equatable, Sendable {
 
     /// After an insertion; no reason means that the text arrived. `id` is its entry in the list.
     func finish(_ text: String, _ reason: Reason?, _ id: Int?, hasField: Bool) {
-        endPaste()
+        endPaste(arrived: reason == nil)
         guard let reason else {
             history.mark(id, kept: nil)
             ports.log.note(.inserted)

@@ -3,7 +3,7 @@ import VoiceMacCore
 
 /// Why: a paste is seen in the place of the wave.
 /// What: the rising lines, at most 60 pictures a second and only in a window that can be seen. With Reduce Motion the lines
-/// stand still, with the word "Pasting". The view is there only while the paste runs, so nothing goes on after it.
+/// stand still, with the word "Pasting". The view is there only while the paste runs and its last lines rise out.
 /// Test: by hand on a Mac, and `PastePictureTests`; the lines are tested in `PasteBandTests`.
 public struct PasteBand: View {
     private let roll: PasteRoll
@@ -30,7 +30,7 @@ public struct PasteBand: View {
         // One fixed label, not a new one for each picture.
         .accessibilityElement(children: .ignore)
         .accessibilityAddTraits(.isImage)
-        .accessibilityLabel("Pasting")
+        .accessibilityLabel(roll.ended == nil ? "Pasting" : "Not recording.")
     }
 }
 
@@ -50,7 +50,9 @@ package struct PasteDrawing: View {
         self.date = date
     }
 
-    private var lines: [PasteLines.Line] { isCalm ? PasteLines.still : PasteLines.lines(at: date.timeIntervalSince(roll.began)) }
+    private var lines: [PasteLines.Line] {
+        isCalm ? PasteLines.still : PasteLines.lines(at: date.timeIntervalSince(roll.began), endedAt: roll.ended?.timeIntervalSince(roll.began))
+    }
 
     package var body: some View {
         ZStack {

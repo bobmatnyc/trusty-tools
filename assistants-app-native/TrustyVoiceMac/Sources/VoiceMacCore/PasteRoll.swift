@@ -3,8 +3,13 @@ import Foundation
 /// A paste that macOS has accepted. `DictationController.pasteRoll` has it from the key press to the end of the insertion.
 public struct PasteRoll: Equatable, Sendable {
     public let began: Date
+    /// The text arrived then. The lines that are in the band still rise out of it; nothing is pasted any more.
+    public let ended: Date?
 
-    public init(began: Date) { self.began = began }
+    public init(began: Date, ended: Date? = nil) {
+        self.began = began
+        self.ended = ended
+    }
 }
 
 /// What the band of the wave shows, in Mini and in Full.
@@ -30,14 +35,17 @@ public enum PasteLines {
     /// Seconds from the lower to the upper edge.
     static let rise = 0.8
     private static let spacing = rise / Double(count)
+    /// How long the last lines are seen after the paste. A paste can take only 0.2 seconds, too short to be seen well.
+    static let tail = 0.5
 
-    /// `time`: seconds since the key press.
-    public static func lines(at time: Double) -> [Line] {
+    /// `time`: seconds since the key press. After `end` no line comes any more, and all of them fade.
+    public static func lines(at time: Double, endedAt end: Double? = nil) -> [Line] {
         let time = time.isFinite ? min(max(time, 0), 1e6) : 0, newest = Int(time / spacing)
+        let rest = end.map { min(max(1 - (time - $0) / tail, 0), 1) } ?? 1
         return ((newest - count)...newest).compactMap { (id: Int) -> Line? in
             let height = (time - Double(id) * spacing) / rise
-            guard height >= 0, height < 1 else { return nil }
-            return Line(id: id, height: height, opacity: opacity(at: height))
+            guard height >= 0, height < 1, rest > 0, Double(id) * spacing <= end ?? .infinity else { return nil }
+            return Line(id: id, height: height, opacity: opacity(at: height) * rest)
         }
     }
 

@@ -299,6 +299,7 @@ field, each rule that made a text uncertain, and a press of the shortcut that di
 While a text is pasted, a few level lines rise in the place of the wave (`PasteBand`), and the word is "Pasting". That is from the
 moment macOS took Command-V to the end of the insertion: at least 0.2 seconds, and about five when the app never confirms the
 text. Before the key press, for a copy and for a kept text there are no lines. With Reduce Motion they stand still.
+When the text arrived the app is idle at once, and the last lines rise out within half a second. A new recording ends that.
 
 `scripts/remote-scope-preview.sh <tar> <sha256> <new folder>` draws silence, room noise,
 quiet, normal and loud speech, a hum and an "s" into two PNG files.

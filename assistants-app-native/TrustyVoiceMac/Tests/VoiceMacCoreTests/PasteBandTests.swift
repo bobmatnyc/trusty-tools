@@ -30,11 +30,50 @@ import Testing
         rig.mac.whenPressed = { [rig] in isEarly = rig.app.isPasting }
         await pasteAndWait()
         #expect(!isEarly && rig.mac.presses == 1)
+        #expect(rig.app.calmBand == rig.app.band)
         #expect(rig.app.isPasting && rig.app.phase == .inserting && rig.app.statusWord == "Pasting")
         #expect(rig.app.band != .recording && rig.app.band != .idle)
         rig.pauses.release()
         await rig.app.settle()
         #expect(!rig.app.isPasting && rig.app.phase == .idle && rig.app.band == .idle)
+    }
+
+    /// Goes on to the next pause and stays there.
+    private func step() async {
+        rig.pauses.release()
+        rig.pauses.isHeld = true
+        await rig.wait { rig.pauses.isWaiting }
+    }
+
+    /// The text arrived, and the last lines are there.
+    private func pasteUntilTheLastLines() async {
+        await rig.record()
+        await pasteAndWait()
+        await step()
+        #expect(rig.app.isPasting, "the clipboard has to wait for the app")
+        await step()
+    }
+
+    @Test func theLastLinesRiseOutOfAnIdleApp() async {
+        await pasteUntilTheLastLines()
+        #expect(rig.app.phase == .idle && rig.app.mainButton == .start && rig.app.statusWord == "Ready")
+        #expect(!rig.app.isPasting && rig.app.pasteRoll?.ended != nil)
+        #expect(rig.app.band != .idle && rig.app.calmBand == .idle)
+        rig.pauses.release()
+        await rig.app.settle()
+        #expect(rig.app.pasteRoll == nil && rig.app.band == .idle)
+    }
+
+    @Test func aNewRecordingEndsTheLastLinesAtOnce() async {
+        await pasteUntilTheLastLines()
+        rig.keys.press(13, .option)
+        #expect(rig.app.phase == .starting && rig.app.pasteRoll == nil && rig.app.band == .idle)
+        // The end of the old lines says nothing about newer ones.
+        let newer = PasteRoll(began: .distantPast)
+        rig.app.pasteRoll = newer
+        rig.pauses.release()
+        await rig.app.settle()
+        #expect(rig.app.pasteRoll == newer && rig.app.phase == .recording)
     }
 
     @Test func aLongLookBeforeThePasteShowsNoLines() async {
@@ -72,6 +111,7 @@ import Testing
         rig.pauses.release()
         await rig.app.settle()
         #expect(rig.app.phase == .held("secret words", .unconfirmed) && rig.app.band == .idle)
+        #expect(rig.app.pasteEnd == nil, "no last lines, which would look like a success")
     }
 
     @Test(arguments: [Reason.focusMoved, .noField, .secureField, .accessibilityMissing, .clipboardUnreadable, .pasteFailed, .stoppedEarly])
@@ -154,6 +194,24 @@ import Testing
         }
         #expect(PasteLines.opacity(at: 0) == 0 && PasteLines.opacity(at: 1) == 0 && PasteLines.opacity(at: 0.4) == 1)
         #expect(PasteLines.opacity(at: 0.9) < PasteLines.opacity(at: 0.75))
+    }
+
+    @Test(arguments: [0.2, 0.33, 5]) func afterTheEndNoLineComesAndAllFade(end: Double) {
+        let atTheEnd = PasteLines.lines(at: end)
+        #expect(PasteLines.lines(at: end, endedAt: end) == atTheEnd, "no jump")
+        var before = atTheEnd
+        for step in 1...60 {
+            let now = PasteLines.lines(at: end + Double(step) / 120, endedAt: end)
+            for line in now {
+                let old = before.first { $0.id == line.id }
+                #expect(old != nil, "it was there at the end")
+                #expect(line.height > (old?.height ?? 1), "it rises")
+                #expect(line.opacity <= PasteLines.opacity(at: line.height))
+            }
+            before = now
+        }
+        let left = PasteLines.lines(at: end + PasteLines.tail, endedAt: end).map(\.opacity).max() ?? 0
+        #expect(left < 1e-6)
     }
 
     @Test func badTimesAreHarmlessAndStillLinesLeaveTheMiddleFree() {

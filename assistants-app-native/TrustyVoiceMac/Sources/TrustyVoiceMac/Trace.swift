@@ -10,10 +10,11 @@ import VoiceMacCore
 struct Trace: View {
     let app: DictationController
     let isRound: Bool
+    @Environment(\.accessibilityReduceMotion) private var isCalm
 
     var body: some View {
         Group {
-            if case .pasting(let roll) = app.band {
+            if case .pasting(let roll) = isCalm ? app.calmBand : app.band {
                 if isRound {
                     PasteBand(roll: roll, form: .dome).environment(\.colorScheme, .dark)
                 } else {
