@@ -110,6 +110,8 @@ mod search_scope_tests;
 mod chat_read_only_tests;
 // The line the presence dialog shows for each kind of write action.
 mod approval_prompt_tests;
+// The present title of an event or task that a proposed write names by its id.
+mod approval_item_tests;
 // #12975: an owner chat turn and the write-approval gate (2b slice A).
 pub(crate) mod chat_owner_presence_tests;
 // #12795: `save_markdown` with `replace` revises a saved file in place.

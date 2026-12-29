@@ -9,16 +9,16 @@
 //! fit is counted in words. An action whose facts cannot be read has no line.
 //! Test: `crate::ask::tests::approval_prompt_tests` — the whole module.
 
-use chrono::{DateTime, NaiveDate, Timelike};
 use serde_json::Value;
 
-use super::{escaped, payload_hash};
-use crate::ask::calendar::{self, CALENDAR_TOOL_NAME, CalendarRequest};
+use super::payload_hash;
+use crate::ask::calendar::CALENDAR_TOOL_NAME;
 use crate::ask::invite::KIND_INVITE_PRIVATE_COPY;
 use crate::ask::mail::SEND_MAIL_KIND;
 use crate::ask::owner_event::KIND_OWNER_EVENT_RESCHEDULE;
 use crate::ask::save_markdown::gated::{KIND_PROJECT_SAVE, KIND_RESTORE};
 use crate::ask::tasks::TASKS_TOOL_NAME;
+use crate::ask::tools::approved_write::named_item::NamedItem;
 use crate::ask::tools::google_create::{
     DRIVE_CREATE_TOOL_NAME, GMAIL_DRAFT_TOOL_NAME, NewFile, parse_create, parse_draft,
 };
@@ -26,6 +26,17 @@ use crate::ask::workspace_edit::{
     self, EditRequest, KIND_DOC_APPEND, KIND_DOC_REPLACE, KIND_SHEET_WRITE,
     WORKSPACE_EDIT_TOOL_NAME,
 };
+
+// The calendar lines, and how one value, a list and a time are shown, live
+// beside this file (SLOC cap).
+#[path = "approval_prompt/event.rs"]
+mod event;
+use event::calendar_line;
+pub(crate) use event::series_start;
+#[path = "approval_prompt/wording.rs"]
+mod wording;
+pub(crate) use wording::{codes, span};
+use wording::{count, fit, is_cut, list, plain, plural, width};
 
 /// The most characters of a line; the dialog cuts a longer one.
 pub(crate) const LIMIT: usize = 120;
@@ -79,6 +90,13 @@ pub(crate) fn handoff_line(target: &str, task: &str) -> String {
 /// `crate::ask::tests::approval_prompt_tests::a_field_the_line_does_not_show_is_counted`,
 /// `crate::ask::tests::approval_prompt_tests::unreadable_facts_give_no_line`.
 pub(crate) fn prompt_line(kind: &str, facts: &Value) -> Line {
+    named_line(kind, facts, None)
+}
+
+/// [`prompt_line`] with `item`, what code read of the event or task that
+/// `facts` name only by its id; `None` when nothing is recorded.
+/// Test: `crate::ask::tests::approval_item_tests` — the whole module.
+pub(crate) fn named_line(kind: &str, facts: &Value, item: Option<&NamedItem>) -> Line {
     match kind {
         SEND_MAIL_KIND => {
             let who = [people(facts, "to")?, people(facts, "cc")?].concat();
@@ -95,7 +113,7 @@ pub(crate) fn prompt_line(kind: &str, facts: &Value) -> Line {
             let left = unshown(facts, &["to", "cc", "bcc", "subject", "body"]);
             mail_line("Draft a mail to ", &who, subject, &draft.body, left)
         }
-        CALENDAR_TOOL_NAME => calendar_line(facts),
+        CALENDAR_TOOL_NAME => calendar_line(facts, item),
         KIND_OWNER_EVENT_RESCHEDULE => {
             let when = span(text(facts, "start")?, text(facts, "end")?)?;
             let was = span(text(facts, "current_start")?, text(facts, "current_end")?)?;
@@ -191,7 +209,7 @@ pub(crate) fn prompt_line(kind: &str, facts: &Value) -> Line {
             let place = " in the saved files of ";
             Ok(placed(&lead, place, text(facts, "session")?, "", left))
         }
-        TASKS_TOOL_NAME => task_line(facts),
+        TASKS_TOOL_NAME => task_line(facts, item),
         other => {
             let lead = format!("Run {}: ", fit(other, FIELD, false));
             Ok(fields_line(&lead, facts, &[], ""))
@@ -322,67 +340,21 @@ fn share(who: &[Item], noun: &str, name: Option<&str>, kept: usize, room: usize)
     [names, name]
 }
 
-/// The line of an `own_calendar` write: title, time, guests, and a count of
-/// the other fields it sets. It says when no title is recorded, unless a guest
-/// needs that room.
-/// Test: `crate::ask::tests::approval_prompt_tests::a_changed_event_shows_its_guest`,
-/// `crate::ask::tests::approval_prompt_tests::a_write_that_gives_no_title_says_so`.
-fn calendar_line(args: &Value) -> Line {
-    let (id, fields) = match calendar::parse_request(args)? {
-        CalendarRequest::Create { fields } => (None, fields),
-        CalendarRequest::Update { event_id, fields } => (Some(event_id), fields),
-        CalendarRequest::Delete { event_id } => {
-            let rest = more(unshown(args, &["event_id"]));
-            let tail = format!(" (its title, time and guests are not recorded){rest}");
-            return Ok(around("Delete calendar event id ", &event_id, &tail));
-        }
-        CalendarRequest::List { .. } => return Err("the action is not a write".into()),
-    };
-    let event = fields.get("event").or_else(|| fields.get("updates"));
-    let title = event.and_then(|e| e.get("summary")).and_then(Value::as_str);
-    let moved = match (fields.get("start_time"), fields.get("end_time")) {
-        (Some(_), Some(_)) => Some(span(
-            text(&fields, "start_time")?,
-            text(&fields, "end_time")?,
-        )?),
-        _ => None,
-    };
-    let mut guests = people(&fields, "attendees")?;
-    // An event id counts here unless the line shows it.
-    let mut left = unshown(args, &["summary", "start", "end", "attendees"]);
-    let when = format!(", {}", moved.as_deref().unwrap_or("time unchanged"));
-    let (lead, name, kept, note) = match (&id, title) {
-        (None, Some(title)) => ("Create event ", title, MIN_CUT, ""),
-        (Some(_), Some(title)) => ("Change event to ", title, MIN_CUT, ""),
-        (Some(id), None) => {
-            left = left.saturating_sub(1);
-            ("Change event id ", id.as_str(), SHORT_ID, NO_TITLE)
-        }
-        (None, None) => return Err("its title could not be read".into()),
-    };
-    if guests.is_empty() {
-        let unset = id.as_ref().map_or("none", |_| "unchanged");
-        guests.push((String::new(), unset.to_string()));
+/// Why the line of an item named by its id shows no title.
+fn no_title(item: Option<&NamedItem>) -> &'static str {
+    match item {
+        None => NO_TITLE,
+        Some(item) if item.failed => "; title could not be read",
+        Some(_) => "; no title",
     }
-    let middle = format!("{when}; guests ");
-    let shown = |rest: &str| {
-        let room = LIMIT.saturating_sub(width(lead) + width(&middle) + width(rest));
-        share(&guests, "guest", Some(name), kept, room)
-    };
-    let mut rest = format!("{}{note}", more(left));
-    let [mut names, mut name] = shown(&rest);
-    if !note.is_empty() && is_cut(&names) {
-        // The note gives way to the guests; the line still says "event id".
-        rest = more(left);
-        [names, name] = shown(&rest);
-    }
-    Ok(format!("{lead}{name}{middle}{names}{rest}"))
 }
 
-/// The line of an `own_tasks` write. It says when no title is recorded; the
-/// arguments that a complete or a delete does not use are only counted.
-/// Test: `crate::ask::tests::approval_prompt_tests::a_write_that_gives_no_title_says_so`.
-fn task_line(facts: &Value) -> Line {
+/// The line of an `own_tasks` write. A delete shows the title read as `item`;
+/// with none the line says why. The arguments that a complete or a delete
+/// does not use are only counted.
+/// Test: `crate::ask::tests::approval_prompt_tests::a_write_that_gives_no_title_says_so`,
+/// `crate::ask::tests::approval_item_tests::a_deletion_shows_what_was_read`.
+fn task_line(facts: &Value, item: Option<&NamedItem>) -> Line {
     let unused = ["title", "notes", "due"];
     let (lead, hidden) = match facts.get("action").and_then(Value::as_str) {
         Some("create") => ("Create a task: ", &unused[..0]),
@@ -395,7 +367,10 @@ fn task_line(facts: &Value) -> Line {
     let titled = hidden.is_empty() && title.is_some_and(|title| !title.trim().is_empty());
     let set = |key: &&&str| facts.get(**key).is_some_and(|value| !value.is_null());
     let count = more(hidden.iter().filter(set).count());
-    let tail = format!("{count}{}", if titled { "" } else { NO_TITLE });
+    if let Some(title) = item.and_then(|item| item.title.as_deref()) {
+        return Ok(around(&format!("{lead}title "), title, &count));
+    }
+    let tail = format!("{count}{}", if titled { "" } else { no_title(item) });
     let hidden = [&["action"][..], hidden].concat();
     Ok(fields_line(lead, facts, &hidden, &tail))
 }
@@ -487,158 +462,4 @@ fn addresses(key: &str, all: &str) -> Vec<Item> {
         .filter(|address| !address.is_empty())
         .map(|address| (label.clone(), address.to_string()))
         .collect()
-}
-
-/// As many of `items` as fit in `max`, in order, then how many more there
-/// are; when not even the first fits, it is cut. The first always shows.
-/// Test: `crate::ask::tests::approval_prompt_tests::a_long_line_counts_what_it_leaves_out`.
-fn list(items: &[Item], max: usize, noun: &str, each: usize) -> String {
-    let Some((label, first)) = items.first() else {
-        return format!("no {noun}s");
-    };
-    let more = |left: usize| match left {
-        0 => String::new(),
-        n => format!(" and {n} more {noun}{}", plural(n)),
-    };
-    // Never more items than the line has characters.
-    let first_items = items.iter().take(LIMIT);
-    let shown: Vec<String> = first_items
-        .map(|(label, value)| format!("{label}{}", fit(value, each, false)))
-        .collect();
-    let line = |n: usize| format!("{}{}", shown[..n].join(", "), more(items.len() - n));
-    let mut lines = (1..=shown.len()).rev().map(line);
-    let whole = lines.find(|line| width(line) <= max);
-    whole.unwrap_or_else(|| {
-        let tail = match items.len() - 1 {
-            // The line says before the names that they are people.
-            n if n > 0 && each == LIMIT => format!(" and {n} more"),
-            n => more(n),
-        };
-        let room = max.saturating_sub(width(label) + width(&tail)).min(each);
-        let mut shown = fit(first, room, false);
-        if room < FIELD && is_cut(&shown) {
-            // More of the value instead of the count of its characters.
-            shown = fit(first, room.min(MIN_CUT - 1), false);
-        }
-        format!("{label}{shown}{tail}")
-    })
-}
-
-/// `value` as shown, in quotes when `quote` or when it is not one plain word,
-/// cut to `max` characters with the count of the characters left out; below
-/// [`MIN_CUT`] an ellipsis alone marks the cut.
-///
-/// What: every character is shown as [`codes`] shows it, and a code is never
-/// split. The result is longer than `max` only when `max` is too small for
-/// the mark itself.
-/// Test: `crate::ask::tests::approval_prompt_tests::a_long_line_counts_what_it_leaves_out`,
-/// `crate::ask::tests::approval_prompt_tests::hidden_characters_and_breaks_are_shown_as_codes`.
-fn fit(value: &str, max: usize, quote: bool) -> String {
-    let mark = if quote || value.is_empty() || !value.chars().all(plain) {
-        "\""
-    } else {
-        ""
-    };
-    let whole = format!("{mark}{}{mark}", codes(value));
-    if width(&whole) <= max {
-        return whole;
-    }
-    let total = value.chars().count();
-    let cut = |kept: usize| {
-        let head: String = value.chars().take(kept).collect();
-        let head = format!("{mark}{}\u{2026}{mark}", codes(&head));
-        if max < MIN_CUT {
-            return head;
-        }
-        format!("{head} (+{})", count(total - kept, "character"))
-    };
-    let mut best = cut(0);
-    for kept in 1..total.min(max) {
-        let longer = cut(kept);
-        if width(&longer) > max {
-            break;
-        }
-        best = longer;
-    }
-    best
-}
-
-/// Whether the text `shown` carries the mark of a cut.
-fn is_cut(shown: &str) -> bool {
-    shown.contains('\u{2026}')
-}
-
-/// Whether `c` may stand in a value shown without quotes.
-fn plain(c: char) -> bool {
-    c.is_ascii_alphanumeric() || "@.-_+:/".contains(c)
-}
-
-/// `value` with hidden characters as the chat shows them ([`escaped`]), and
-/// as a code too: each line break, tab or space other than U+0020, each
-/// double quote or its look-alike, and each backslash. So a value stays one
-/// line, only its own quotes end it, and a backslash always starts a code.
-/// Test: `crate::ask::tests::approval_prompt_tests::quotes_and_backslashes_are_shown_as_codes`.
-fn codes(value: &str) -> String {
-    let coded = |c: char| match u32::from(c) {
-        // The double quotes U+201C to U+201F, the double prime and the
-        // full-width quote.
-        0x201C..=0x201F | 0x2033 | 0xFF02 => true,
-        _ => c == '"' || c == '\\' || (c != ' ' && c.is_whitespace()),
-    };
-    value
-        .chars()
-        .map(|c| {
-            if coded(c) {
-                format!("\\u{{{:x}}}", u32::from(c))
-            } else {
-                escaped(&c.to_string())
-            }
-        })
-        .collect()
-}
-
-/// `start` to `end`, RFC 3339 times or whole days, as the owner reads them:
-/// the end in the offset of the start, its date only when it differs.
-/// Test: `crate::ask::tests::approval_prompt_tests::a_time_shows_its_date_and_offset`.
-fn span(start: &str, end: &str) -> Line {
-    let day = |raw: &str| NaiveDate::parse_from_str(raw, "%Y-%m-%d").ok();
-    if let (Some(from), Some(until)) = (day(start), day(end)) {
-        return Ok(format!("all day from {from} until {until}"));
-    }
-    let time = |raw: &str| {
-        DateTime::parse_from_rfc3339(raw).map_err(|_| "its time could not be read".to_string())
-    };
-    let from = time(start)?;
-    let to = time(end)?.with_timezone(from.offset());
-    let clock = if from.second() == 0 && to.second() == 0 {
-        "%H:%M"
-    } else {
-        "%H:%M:%S"
-    };
-    let dated = format!("%Y-%m-%d {clock}");
-    let until = if from.date_naive() == to.date_naive() {
-        clock
-    } else {
-        dated.as_str()
-    };
-    Ok(format!(
-        "{} to {} ({})",
-        from.format(&dated),
-        to.format(until),
-        from.offset()
-    ))
-}
-
-/// `n` and `noun`, in the plural unless `n` is 1.
-fn count(n: usize, noun: &str) -> String {
-    format!("{n} {noun}{}", plural(n))
-}
-
-fn plural(n: usize) -> &'static str {
-    if n == 1 { "" } else { "s" }
-}
-
-/// The characters `text` takes in the dialog.
-fn width(text: &str) -> usize {
-    text.chars().count()
 }
