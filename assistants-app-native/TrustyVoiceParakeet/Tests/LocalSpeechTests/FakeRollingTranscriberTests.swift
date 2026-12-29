@@ -88,6 +88,19 @@ import Testing
         withExtendedLifetime(audio) {}
     }
 
+    /// The last pass of the real one can take minutes.
+    @Test func aStopEndsTheSoundBeforeTheFinal() async {
+        fake.holdsFinal = true
+        let (audio, microphone) = AsyncStream.makeStream(of: [Float].self)
+        let stream = fake.start(audio)
+        fake.stop()
+        #expect(await takesNoMore(microphone))
+        #expect(fake.isRunning)
+        fake.finish()
+        guard case .final? = await all(stream).last else { Issue.record("no final"); return }
+        withExtendedLifetime(audio) {}
+    }
+
     /// Else an app would collect sound with the real one and not see it in its tests.
     @Test(arguments: ["stop", "cancel", "fail"]) func eachEndEndsTheSoundOfTheApp(end: String) async {
         let (audio, microphone) = AsyncStream.makeStream(of: [Float].self)

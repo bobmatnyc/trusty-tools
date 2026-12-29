@@ -28,8 +28,12 @@ for await event in loop.start(microphone) { }     // 16 kHz, mono; loop.stop() l
 ```
 
 `TranscriptEvent` says what each event means. One group of `.final` can replace several segments with one text; every id is in
-exactly one group, in order. A cancelled task that reads the events is a `cancel`. One that only breaks off is not, so call
-`cancel()`. After each end `microphone` is terminated and takes no more sound.
+exactly one group, in order. Changes are not marked, and no word is lost or doubled: each word of the last pass is in exactly one
+group.
+
+A cancelled task that reads the events is a `cancel` for certain. A reader that only breaks off ends nothing while somebody has the
+stream, and what happens when nobody has it any more is not promised. So call `cancel()`. After `stop()` and after each end
+`microphone` is terminated and takes no more sound.
 
 The model stays loaded until the recording ends, also when the app calls `release`. A dictation at the same time waits for its
 turn. Only `remove` takes the model away, and the transcription fails.

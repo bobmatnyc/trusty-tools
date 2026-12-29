@@ -3,7 +3,7 @@ import LocalSpeech
 /// Why: a transcription screen is tested without sound, time or a model.
 /// What: a `RollingTranscriber` that says what the test tells it. It keeps the rules of the real one: growing ids, times
 /// that do not overlap, one end, and nothing after it. The end of the sound is a stop, a cancelled reader of the events is a
-/// cancel, and each end ends the stream of the app.
+/// cancel, and a stop and each end terminate the stream of the app.
 /// Test: `FakeRollingTranscriberTests`
 @MainActor public final class FakeRollingTranscriber: HoldableTranscriber {
     /// The better texts for `stop`, by the ids of their segments. Other segments get an empty text, "no replacement".
@@ -87,6 +87,8 @@ import LocalSpeech
 
     private func useAllSound() {
         isStopping = true
+        // From here on the microphone of the app takes nothing more, also while `final` is not there yet.
+        listening?.cancel()
         if !holdsFinal, !isHeld { finish() }
     }
 

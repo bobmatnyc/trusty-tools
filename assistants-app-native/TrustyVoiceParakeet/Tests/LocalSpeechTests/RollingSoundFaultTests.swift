@@ -65,7 +65,8 @@ import Testing
             recording.loop.isHeld = true
             // Enough for a pass, so that the loop waits for the end of the hold.
             recording.speak(to: 12)
-            try await Task.sleep(for: .milliseconds(200))
+            await eventually { recording.loop.isWaiting }
+            #expect(recording.loop.isWaiting)
         }
         try disk.fill()
         recording.speak(to: 24)

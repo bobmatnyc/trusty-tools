@@ -38,6 +38,8 @@ import Foundation
     /// Goes up with each hold, so that a pass knows of one that is over again.
     private var holds = 0
     private var waiting: [CheckedContinuation<Void, Never>] = []
+    /// A recording waits for the end of a hold. For a test.
+    var isWaiting: Bool { !waiting.isEmpty }
 
     public var isHeld = false {
         didSet {
