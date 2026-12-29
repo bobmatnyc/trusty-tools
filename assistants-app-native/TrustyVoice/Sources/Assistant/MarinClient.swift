@@ -41,6 +41,7 @@ enum MarinProblem: LocalizedError, Equatable {
 /// Test: `MarinClientTests`, `MarinControlsTests`
 struct MarinClient: Sendable {
     typealias Receive = @Sendable ([Float]) -> Void
+    typealias Allowed = @Sendable () async -> Bool
 
     /// UTF-8 bytes of an answer, about ten minutes of speech at 15 letters a second. Marin costs money for each minute, and
     /// the package holds the whole sound of a part in memory: about 58 MB for ten minutes. In JSON a byte becomes at

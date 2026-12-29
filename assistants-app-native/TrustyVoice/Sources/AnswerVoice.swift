@@ -61,7 +61,8 @@ final class AnswerVoice: SpeechSource {
     struct NotSpoken: LocalizedError {
         var errorDescription: String? { "The voice made no sound." }
     }
-    typealias Marin = @Sendable (String, @escaping MarinClient.Receive) async throws -> Void
+    /// Gets the text, whether the user still allows it, and where the sound goes.
+    typealias Marin = @Sendable (String, @escaping MarinClient.Allowed, @escaping MarinClient.Receive) async throws -> Void
 
     /// The longest wait for Marin's first sound. It rests on few measurements, so change it only here.
     static let patience = Duration.seconds(6)
@@ -80,7 +81,7 @@ final class AnswerVoice: SpeechSource {
     }
     private struct State {
         var speaker = Speaker.nobody
-        var stillAllowed: @Sendable () async -> Bool = { false }
+        var stillAllowed: MarinClient.Allowed = { false }
         var request: Task<Void, any Error>?
     }
     private let state = OSAllocatedUnfairLock(initialState: State())
@@ -96,7 +97,7 @@ final class AnswerVoice: SpeechSource {
 
     /// `controls` is read for each request.
     convenience init(apple: any SpeechSource, link: AssistantLink, controls: @escaping @Sendable () -> MarinControls = { .today }) {
-        self.init(apple: apple, marin: { try await link.speak($0, with: controls(), receive: $1) }, prepare: {
+        self.init(apple: apple, marin: { try await link.speak($0, with: controls(), receive: $2, isAllowed: $1) }, prepare: {
             // Before the answer is there, so that its voice need not wait.
             if controls() != .today { await link.askVoiceOffer() }
             await link.warmVoice()
@@ -108,7 +109,7 @@ final class AnswerVoice: SpeechSource {
 
     /// Call it before the parts of an answer. True: Marin speaks it, and it must come as one part. False: the user chose
     /// the Apple voice, which takes it sentence by sentence. Throws `MarinProblem.tooLong`: no voice may get it.
-    /// `stillAllowed` is asked again before a second request.
+    /// `stillAllowed` is asked again before a second request and after a wait for the Mac's settings.
     func takes(_ text: String, isAllowed: Bool, stillAllowed: @escaping @Sendable () async -> Bool) throws -> Bool {
         // So a text that does not fit leaves no voice behind.
         state.withLock { $0.speaker = .nobody }
@@ -181,10 +182,10 @@ final class AnswerVoice: SpeechSource {
                 earlier?.cancel()
                 _ = await earlier?.result
                 try Task.checkCancellation()
-                do { try await marin(text, receive) } catch MarinProblem.busy {
+                do { try await marin(text, stillAllowed, receive) } catch MarinProblem.busy {
                     try await Task.sleep(for: retryPause)
                     guard await stillAllowed() else { throw MarinProblem.turnedOff }
-                    try await marin(text, receive)
+                    try await marin(text, stillAllowed, receive)
                 }
             }
             state.request = task

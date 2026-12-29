@@ -114,7 +114,7 @@ struct PairingView: View {
             } header: { Text("Voice of the answers") } footer: { Text(MarinSetting.text + " A change counts from the next answer on.") }
             if marin.isOn, link.phase != .unpaired { MarinControlsSections(link: link, marin: marin, comparison: comparison) }
         }
-        .task(id: canAsk) { if canAsk { link.askVoiceOffer() } }
+        .task(id: canAsk) { if canAsk { link.askVoiceOffer(again: true) } }
         .onChange(of: canAsk) { _, canAsk in if !canAsk { comparison.stop() } }
         .navigationTitle("Your Mac")
         .navigationBarTitleDisplayMode(.inline)

@@ -329,10 +329,16 @@ final class AssistantLink {
     /// Asks the Mac for the sound of an answer. It uses the session of the turns, so a lock ends it. A session that the
     /// Mac no longer accepts, or whose sign-in window ended, is over for the turns too: the app asks for the unlock and sends nothing more.
     /// A request that this app closed, by a lock or by leaving the screen, throws `CancellationError`: nothing has failed.
-    /// Of `controls` only what the Mac named is sent.
-    func speak(_ answer: String, with controls: MarinControls = .today, receive: MarinClient.Receive) async throws {
+    /// Of `controls` only what the Mac named is sent. The Mac may need a while to name it, so `isAllowed`, the user's yes to
+    /// Marin, is read after that wait.
+    func speak(_ answer: String, with controls: MarinControls = .today, receive: MarinClient.Receive,
+               isAllowed: MarinClient.Allowed = { true }) async throws {
         guard let session else { throw notConnected }
-        let sent = try await controls == .today ? controls : limited(controls, session)
+        var sent = MarinControls.today
+        if controls != .today {
+            sent = try await limited(controls, session)
+            guard await isAllowed() else { throw MarinProblem.turnedOff }
+        }
         do { try await MarinClient(session: session).speak(answer, controls: sent, receive: receive) } catch {
             // The closed connection reports it as an error of the network.
             guard self.session === session else { throw CancellationError() }
@@ -347,10 +353,16 @@ final class AssistantLink {
     }
 
     /// Why: an old voice service ignores the settings without a word, so nothing is sent before it has named them.
-    /// What: asks once in a session, and again only when no usable answer came. Without a need for it nobody asks.
-    /// Test: `theMacIsAskedOnceInASession`, `withNothingChangedNothingIsAsked`
-    func askVoiceOffer() {
-        guard let session, offerRequest == nil, voiceOffer == .unknown || voiceOffer == .silent else { return }
+    /// What: asks once in a session. After no usable answer only a call with `again` asks once more, which the page "Your
+    /// Mac" makes when it opens; a turn does not, because its answer would wait. Without a need for it nobody asks.
+    /// Test: `theMacIsAskedOnceInASession`, `laterTurnsDoNotAskAMacThatDidNotAnswer`, `withNothingChangedNothingIsAsked`
+    func askVoiceOffer(again: Bool = false) {
+        let mayAsk = switch voiceOffer {
+        case .unknown: true
+        case .silent: again
+        case .tooOld, .known: false
+        }
+        guard let session, offerRequest == nil, mayAsk else { return }
         offerRequest = Task {
             let answer = await MarinClient(session: session).offer()
             guard self.session === session else { return }
@@ -362,7 +374,7 @@ final class AssistantLink {
     /// Waits for the Mac's answer; a cancel ends the wait at once.
     private func limited(_ controls: MarinControls, _ session: NativeSession) async throws -> MarinControls {
         if voiceOffer == .unknown { askVoiceOffer() }
-        while offerRequest != nil { try await Task.sleep(for: .milliseconds(20)) }
+        while voiceOffer == .unknown, offerRequest != nil { try await Task.sleep(for: .milliseconds(20)) }
         guard self.session === session else { throw CancellationError() }
         if case .known(let offer) = voiceOffer { return controls.limited(to: offer) }
         return .today

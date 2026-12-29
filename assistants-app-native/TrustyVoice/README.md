@@ -98,10 +98,12 @@ rsvg-convert -w 1024 -h 1024 ../Artwork/trusty-voice.svg \
 - The Mac's voice service must know the settings. The app asks it (`GET /api/speech/controls`) when a changed setting or the
   page first needs it in a session, and sends only what the Mac named. When the service is too old or does not answer, the settings are off, a line
   says why, and Marin speaks as before. To update the service, run its installer on the Mac again (see
-  [Mac service](../iPhone/README.md#mac-service)). The page asks again after a missing answer.
+  [Mac service](../iPhone/README.md#mac-service)). After a missing answer only opening the page asks again.
+  A saved value that the Mac does not offer is named on the page and not sent.
 - **Compare** plays one fixed phrase twice: as today, then with your settings. Both sounds are loaded first. It makes two voice
   requests, no turn, and does not open the microphone. It needs your yes to Marin and the unlock, and it ends with Stop, when
-  you leave the page, when something starts to listen, or with a lock. The sounds are deleted at its end.
+  you leave the page, when something starts to listen, or with a lock. The sounds are deleted at its end,
+  and after a crash at the next start of the app. A sound longer than 60 s ends it.
 - **One request for each answer** (`POST /api/speech`), signed as the turns are. When a turn is sent, the app also asks the Mac to
   get a connection ready (`/api/speech/prepare`, without any text); the Mac drops it after 30 s.
 - The screen says that the answer is being prepared until the first sound. New words replace it as before.

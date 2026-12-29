@@ -2,8 +2,8 @@ import SwiftUI
 
 /// Why: some settings are set exactly and others only asked for, and the user must see which is which.
 /// What: the settings of the Marin voice, the comparison and the reset, as sections of the page "Your Mac". A setting that
-/// the Mac did not name is off, and a line says why.
-/// Test: `eachStateOfTheMacHasItsLine`, `theLabelsAreExact`; the look and VoiceOver need a device.
+/// the Mac did not name is off, and a line says why. A saved value that the Mac does not offer is not shown as active.
+/// Test: `eachStateOfTheMacHasItsLine`, `aSavedValueThatTheMacDoesNotOfferIsNamed`, `theLabelsAreExact`; the look and VoiceOver need a device.
 struct MarinControlsSections: View {
     static let exactly = "Set exactly", asked = "Asked of Marin, not certain"
     static let paceText = "Faster or slower playback of the finished sound. It does not change how Marin composes a sentence."
@@ -19,6 +19,14 @@ struct MarinControlsSections: View {
     private var isIdle: Bool { comparison.step == .idle }
     /// What the Mac would get now.
     private var sent: MarinControls { offer.map(marin.controls.limited) ?? .today }
+    /// While the settings are off, the saved values.
+    private var shown: MarinControls { offer.map(marin.controls.limited) ?? marin.controls }
+
+    /// `saved` is the value in words. Nil when it is the one that counts.
+    static func note(_ saved: String, isNamed: Bool, isSent: Bool) -> String? {
+        if !isNamed { return "Your Mac does not offer this setting." }
+        return isSent ? nil : "Your Mac does not offer your saved value, \(saved), so it is not used."
+    }
 
     /// Why the settings are off. Nil when the Mac has named what it knows.
     static func line(isUnlocked: Bool, offer: VoiceOffer) -> String? {
@@ -42,12 +50,12 @@ struct MarinControlsSections: View {
             Text("Pace: \(Self.paceText)\nExtra pause: silence that your Mac adds between sentences.")
         }
         Section {
-            Picker("Tone", selection: $marin.controls.tone) {
+            Picker("Tone", selection: Binding(get: { shown.tone }, set: { marin.controls.tone = $0 })) {
                 ForEach(tones, id: \.self) { Text($0.title).tag($0) }
             }
             .disabled(offer?.tones.isEmpty ?? true || !isIdle)
             .accessibilityHint("Marin is asked for it and may not follow")
-            if offer?.tones.isEmpty == true { notOffered }
+            note(marin.controls.tone.title, isNamed: offer?.tones.isEmpty != true, isSent: shown.tone == marin.controls.tone)
         } header: { Text(Self.asked) } footer: {
             Text("Your Mac asks Marin for this tone. She may not follow it.")
         }
@@ -56,33 +64,31 @@ struct MarinControlsSections: View {
 
     /// All while the control is off, so that the saved one shows.
     private var tones: [MarinControls.Tone] {
-        MarinControls.Tone.allCases.filter { tone in
-            tone == .today || tone == marin.controls.tone || offer?.tones.contains(tone) ?? true
-        }
+        MarinControls.Tone.allCases.filter { $0 == .today || offer?.tones.contains($0) ?? true }
     }
 
     private var pace: some View {
         VStack(alignment: .leading) {
-            Stepper(value: $marin.controls.pace, in: offer?.pace ?? MarinControls.paces, step: MarinControls.paceStep) {
-                value("Pace", "\(marin.controls.pace) %")
+            Stepper(value: Binding(get: { shown.pace }, set: { marin.controls.pace = $0 }), in: offer?.pace ?? MarinControls.paces, step: MarinControls.paceStep) {
+                value("Pace", "\(shown.pace) %")
             }
             .disabled(offer?.pace == nil || !isIdle)
             .accessibilityLabel("Pace")
-            .accessibilityValue("\(marin.controls.pace) percent")
+            .accessibilityValue("\(shown.pace) percent")
             .accessibilityHint("Faster or slower playback of the finished sound")
-            if let offer, offer.pace == nil { notOffered }
+            note("\(marin.controls.pace) %", isNamed: offer == nil || offer?.pace != nil, isSent: shown.pace == marin.controls.pace)
         }
     }
 
     private var pause: some View {
         VStack(alignment: .leading) {
-            Stepper(value: $marin.controls.pauseMs, in: offer?.pauseMs ?? MarinControls.pauses, step: MarinControls.pauseStep) {
-                value("Extra pause", "\(marin.controls.pauseMs) ms")
+            Stepper(value: Binding(get: { shown.pauseMs }, set: { marin.controls.pauseMs = $0 }), in: offer?.pauseMs ?? MarinControls.pauses, step: MarinControls.pauseStep) {
+                value("Extra pause", "\(shown.pauseMs) ms")
             }
             .disabled(offer?.pauseMs == nil || !isIdle)
             .accessibilityLabel("Extra pause between sentences")
-            .accessibilityValue("\(marin.controls.pauseMs) milliseconds")
-            if let offer, offer.pauseMs == nil { notOffered }
+            .accessibilityValue("\(shown.pauseMs) milliseconds")
+            note("\(marin.controls.pauseMs) ms", isNamed: offer == nil || offer?.pauseMs != nil, isSent: shown.pauseMs == marin.controls.pauseMs)
         }
     }
 
@@ -94,7 +100,9 @@ struct MarinControlsSections: View {
         }
     }
 
-    private var notOffered: some View { Text("Your Mac does not offer this setting.").font(.footnote) }
+    @ViewBuilder private func note(_ saved: String, isNamed: Bool, isSent: Bool) -> some View {
+        if let text = Self.note(saved, isNamed: isNamed, isSent: isSent) { Text(text).font(.footnote) }
+    }
 
     private var compare: some View {
         Section {

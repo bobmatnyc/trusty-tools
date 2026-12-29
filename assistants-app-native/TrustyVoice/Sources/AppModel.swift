@@ -104,7 +104,7 @@ final class AppModel {
                   meeting: MeetingModel(service: MeetingRecorder(store: store), store: store, player: FilePlayer()),
                   route: AudioRoute(), language: SpeechLanguage.name(of: locale),
                   comparison: link.map { link in
-                      MarinComparison(speak: { try await link.speak($0, with: $1, receive: $2) })
+                      MarinComparison(speak: { try await link.speak($0, with: $1, receive: $3, isAllowed: $2) })
                   })
     }
 
