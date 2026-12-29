@@ -9,8 +9,6 @@ public enum VoiceRules {
     public static let margin: Float = 0.15
     /// Careful guess, not a proven error rate. Own speech needed to remember a voice and to ask about one.
     public static let speechNeeded = 60.0
-    /// Voices of people who did not consent may not be compared by themselves, so voices are compared after a click only.
-    public static let looksOnlyAfterClick = true
     /// A shorter piece says little about a voice.
     static let shortestPiece = 1.0
     /// The window of the model.

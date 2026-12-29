@@ -1,4 +1,5 @@
 import CryptoKit
+import Darwin
 import Foundation
 
 /// One remembered person. No sound is kept.
@@ -68,6 +69,8 @@ public struct VoiceStore: Sendable {
             }
             try (Data(new.id.utf8) + box).write(to: next)
             try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: next.path(percentEncoded: false))
+            // On the disk before it takes the old file's place: a power cut leaves the old file or the new one.
+            guard Self.flush(next) else { throw CocoaError(.fileWriteUnknown) }
             guard rename(next.path(percentEncoded: false), file.path(percentEncoded: false)) == 0 else {
                 throw CocoaError(.fileWriteUnknown)
             }
@@ -76,8 +79,8 @@ public struct VoiceStore: Sendable {
             try? keys.destroy(new.id)
             throw error
         }
-        // The old file is gone. A key that cannot be destroyed now goes with the next write or `tidy`.
-        destroyKeys(except: new.id)
+        // The old keys go only when the new name is on the disk too. What stays goes with the next write or `tidy`.
+        if Self.flush(directory) { destroyKeys(except: new.id) }
     }
 
     /// Needs no readable file, so it also works when the key is lost.
@@ -85,6 +88,8 @@ public struct VoiceStore: Sendable {
         try removeNext()
         if hasVoices { try FileManager.default.removeItem(at: file) }
         try keys.destroyAll()
+        // Without the folder a later start asks the Keychain nothing.
+        rmdir(directory.path(percentEncoded: false))
     }
 
     /// At the start: removes what a crash left. It opens no key. Without a folder nothing was ever stored.
@@ -92,11 +97,19 @@ public struct VoiceStore: Sendable {
         guard FileManager.default.fileExists(atPath: directory.path(percentEncoded: false)) else { return }
         try? removeNext()
         guard hasVoices else {
-            try? keys.destroyAll()
+            if (try? keys.destroyAll()) != nil { rmdir(directory.path(percentEncoded: false)) }
             return
         }
         // Only when the key of the file is there for sure: a damaged file destroys nothing.
         if let id = fileID, (try? keys.ids())?.contains(id) == true { destroyKeys(except: id) }
+    }
+
+    /// To the disk itself, not only into the drive's cache.
+    private static func flush(_ url: URL) -> Bool {
+        let descriptor = open(url.path(percentEncoded: false), O_RDONLY)
+        guard descriptor >= 0 else { return false }
+        defer { close(descriptor) }
+        return fcntl(descriptor, F_FULLFSYNC) == 0 || fsync(descriptor) == 0
     }
 
     private var next: URL { directory.appending(path: "voices.next") }

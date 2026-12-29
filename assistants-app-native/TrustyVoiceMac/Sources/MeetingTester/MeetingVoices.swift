@@ -12,13 +12,12 @@ public protocol VoiceEmbedder: Sendable {
 
 extension FluidVoiceVectors: VoiceEmbedder {}
 
-/// Why: the app only suggests a name. Nothing is stored before the user confirms that the person agreed. No voice is
-/// compared with a stored one, and no numbers are stored, before a click.
-/// What: for the text of the meeting part: remember a named speaker, look for stored voices, accept or refuse a
+/// Why: the app only suggests a name. Nothing is stored before the user confirms that the person agreed. Numbers are
+/// stored only after that click. With a stored voice, each ready text of a meeting is compared by itself.
+/// What: for the text of the meeting part: remember a named speaker, compare a ready text with the stored voices, accept or refuse a
 /// suggestion, and delete. Suggestions, refusals and vectors of a meeting are in memory only and belong to one text.
 /// Test: `MeetingVoicesTests`
 @MainActor @Observable public final class MeetingVoices {
-    public static let nothingFound = "No known voice was suggested."
     public static let unreadable = "The remembered voices cannot be opened."
     public static let notSaved = "The voice was not saved, because this Mac could not keep it safely."
     public static let notCompared = "The voices could not be compared."
@@ -28,8 +27,8 @@ extension FluidVoiceVectors: VoiceEmbedder {}
 
     /// What stands above the text of a meeting.
     public struct TextLines: Equatable, Sendable {
-        /// "Look for Known Voices" and "Remembered Voices…": only with a stored voice.
-        public let offersLook: Bool
+        /// "Remembered Voices…": only with a stored voice.
+        public let offersList: Bool
         /// Also without a stored voice: a failed first "Remember" must be said.
         public let message: String?
     }
@@ -45,7 +44,11 @@ extension FluidVoiceVectors: VoiceEmbedder {}
 
     public private(set) var hasVoices: Bool
     public private(set) var isBusy = false
-    /// The last message, with the text in which it was said.
+    /// A failure of "Remember". It stays until the next "Remember" or delete, also when another text is open by then.
+    private var failure: String?
+    /// The text that was compared. Each text is compared once, so that a "No" stays.
+    private var comparedIn: Int?
+    /// The last other message, with the text in which it was said.
     private var said: (line: String, textNumber: Int)?
     public var question: Question?
     /// The stored people, while the list is shown.
@@ -60,27 +63,26 @@ extension FluidVoiceVectors: VoiceEmbedder {}
     @ObservationIgnored private let store: VoiceStore
     @ObservationIgnored private let embedder: any VoiceEmbedder
     @ObservationIgnored private let now: () -> Date
-    @ObservationIgnored let looksOnlyAfterClick: Bool
 
     init(text: FileTranscriptModel, store: VoiceStore, embedder: any VoiceEmbedder,
-         looksOnlyAfterClick: Bool = VoiceRules.looksOnlyAfterClick, now: @escaping () -> Date = Date.init) {
+         now: @escaping () -> Date = Date.init) {
         self.text = text
         self.store = store
         self.embedder = embedder
-        self.looksOnlyAfterClick = looksOnlyAfterClick
         self.now = now
         // What a crash left goes now.
         store.tidy()
         hasVoices = store.hasVoices
     }
 
-    /// Nil once another text is open.
+    /// Without a failure of "Remember", nil once another text is open.
     public var message: String? {
+        if let failure { return failure }
         guard let said, said.textNumber == text.textNumber else { return nil }
         return said.line
     }
 
-    public var textLines: TextLines { TextLines(offersLook: hasVoices, message: message) }
+    public var textLines: TextLines { TextLines(offersList: hasVoices, message: message) }
 
     private func say(_ line: String?) { said = line.map { (line: $0, textNumber: text.textNumber) } }
 
@@ -112,7 +114,9 @@ extension FluidVoiceVectors: VoiceEmbedder {}
 
     /// A tick in the box. It stores nothing; it asks.
     public func askToRemember(_ speaker: Int) {
-        guard let name = name(of: speaker), canRemember(speaker), !isBusy, let people = open() else { return }
+        guard let name = name(of: speaker), canRemember(speaker), !isBusy else { return }
+        failure = nil
+        guard let people = open() else { return }
         question = Question(speaker: speaker, name: name, replaces: people.contains { Self.same($0.name, name) },
                             textNumber: text.textNumber)
     }
@@ -122,15 +126,15 @@ extension FluidVoiceVectors: VoiceEmbedder {}
         question = nil
         guard !isBusy, asked.textNumber == text.textNumber, name(of: asked.speaker) == asked.name,
               canRemember(asked.speaker), let file = text.voiceTrack else { return }
-        guard let mark = embedder.mark else { return say(Self.noModel) }
+        guard let mark = embedder.mark else { return failure = Self.noModel }
         let pieces = VoiceRules.pieces(of: transcript?.speech[asked.speaker] ?? [])
         let before = deletions
         isBusy = true
         defer { isBusy = false }
         // An error of the model says nothing about the store.
         let parts: [[Float]]
-        do { parts = try await embedder.vectors(in: file, pieces: pieces) } catch { return say(Self.notMade) }
-        guard parts.count == pieces.count, let numbers = VoiceRules.mean(parts, of: pieces) else { return say(Self.notMade) }
+        do { parts = try await embedder.vectors(in: file, pieces: pieces) } catch { return failure = Self.notMade }
+        guard parts.count == pieces.count, let numbers = VoiceRules.mean(parts, of: pieces) else { return failure = Self.notMade }
         do {
             // A delete while the numbers were made counts more.
             guard before == deletions else { return }
@@ -141,28 +145,33 @@ extension FluidVoiceVectors: VoiceEmbedder {}
             people.append(StoredVoice(name: asked.name, numbers: numbers, mark: mark, dates: earlier + [date]))
             try store.write(people)
             hasVoices = store.hasVoices
-            say(nil)
             belong(to: text.textNumber)
             if asked.textNumber == text.textNumber { remembered[asked.speaker] = (asked.name, date) }
         } catch {
-            say(Self.notSaved)
+            failure = Self.notSaved
         }
     }
 
-    // MARK: Look
+    // MARK: Compare
 
-    /// "Look for Known Voices". Without a stored voice it makes no numbers.
-    public func look() async {
-        guard store.hasVoices, !isBusy, let file = text.voiceTrack, let shown = transcript else { return }
+    /// The text that waits to be compared: it is ready, a voice is stored and nothing else runs. The view starts
+    /// `compareIfDue` when this gets a value.
+    public var dueText: Int? {
+        guard hasVoices, !isBusy, transcript != nil, text.voiceTrack != nil, comparedIn != text.textNumber else { return nil }
+        return text.textNumber
+    }
+
+    /// Compares the voices of a ready text with the stored ones, and names nothing. Without a stored voice it makes
+    /// no numbers and asks the Keychain nothing.
+    public func compareIfDue() async {
+        guard let due = dueText, let file = text.voiceTrack, let shown = transcript else { return }
+        comparedIn = due
         guard let mark = embedder.mark else { return say(Self.noModel) }
         guard let people = open() else { return }
         let usable = people.filter { $0.mark == mark && $0.numbers != nil }
         belong(to: text.textNumber)
         suggested = [:]
-        guard !usable.isEmpty else {
-            say(Self.nothingFound)
-            return
-        }
+        guard !usable.isEmpty else { return }
         let speakers = shown.speech.filter { VoiceRules.hasEnoughSpeech($0.value) }.keys.sorted()
         let pieces = speakers.map { VoiceRules.pieces(of: shown.speech[$0] ?? []) }
         let asked = text.textNumber, before = deletions
@@ -190,15 +199,11 @@ extension FluidVoiceVectors: VoiceEmbedder {}
             }
             let taken = Set((transcript?.turns ?? []).compactMap { $0.name?.lowercased() })
             suggested = VoiceRules.suggestions(for: scores, taken: taken)
-            say(suggested.isEmpty ? Self.nothingFound : nil)
         } catch {
+            // An error of an earlier text is not said in this one.
+            guard asked == text.textNumber, before == deletions else { return }
             say(Self.notCompared)
         }
-    }
-
-    /// A text is there. Looks by itself only when the switch says so.
-    public func textIsReady() async {
-        if !looksOnlyAfterClick { await look() }
     }
 
     /// "Yes": names this text only, and stores nothing.
@@ -245,6 +250,7 @@ extension FluidVoiceVectors: VoiceEmbedder {}
         deletions += 1
         hasVoices = store.hasVoices
         question = nil
+        failure = nil
         say(nil)
         for name in names {
             suggested = suggested.filter { !Self.same($0.value, name) }

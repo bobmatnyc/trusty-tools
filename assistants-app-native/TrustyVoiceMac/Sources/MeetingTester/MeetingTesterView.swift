@@ -136,20 +136,18 @@ public struct MeetingTesterView: View {
         aboveTheText
         FileTranscriptView(model: model.text, title: model.meetings.first { $0.id == model.textOf }.map { name($0) },
                            below: { AnyView(SpeakerVoiceRow(voices: voices, turn: $0)) }, choose: nil)
-            .task(id: isTextDone) { await voices.textIsReady() }
+            .onChange(of: voices.dueText, initial: true) { _, due in
+                // A task of its own: a change of the view must not cancel the comparing.
+                if due != nil { Task { await voices.compareIfDue() } }
+            }
     }
-
-    private var isTextDone: Bool { if case .done = model.text.state { true } else { false } }
 
     /// The message stands here also without a stored voice; `textLines` decides.
     @ViewBuilder private var aboveTheText: some View {
         let shown = voices.textLines
-        if shown.offersLook || voices.isBusy {
+        if shown.offersList || voices.isBusy {
             HStack {
-                if shown.offersLook {
-                    Button("Look for Known Voices") { Task { await voices.look() } }.disabled(!isTextDone || voices.isBusy)
-                    Button("Remembered Voices…") { voices.showList() }
-                }
+                if shown.offersList { Button("Remembered Voices…") { voices.showList() } }
                 if voices.isBusy { ProgressView().controlSize(.small) }
             }
         }
