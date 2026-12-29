@@ -1,0 +1,2 @@
+Fixed
+- Architect poller: every poll cycle now writes `inbox/dashboard-live.json` (each `tm-*` pane's state and idle minutes) and `inbox/dashboard-feed.json` (built from that same map by `dashboard_feed.build_feed`), each through a temp file and a rename, so the dashboard lists sessions and their worktrees from the poller again. A failed write or feed build is logged to `poll.log` as a `dashboard ERROR` line and the other file is still written; `--dry-run` writes neither ([#13273](https://github.com/bobmatnyc/trusty-tools/issues/13273))

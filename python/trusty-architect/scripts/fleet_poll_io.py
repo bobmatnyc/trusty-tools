@@ -3,10 +3,12 @@
 Why: fleet-poll.py sat at the 500-SLOC cap; its I/O half moves here unchanged.
 What: TmuxError, log, tmux, socket_dir, workspace_servers, list_panes, is_architect_pane, capture, capture_pane,
 send_to_architect, read_events, swap_used_mb, swap_probe (used, swap-in/out, OS memory pressure; ar-T8a), host_alerts
-and acquire_poll_lock. Every name these
+and acquire_poll_lock; #13273: dashboard_live_row and write_dashboard, the cycle's inbox/dashboard-live.json and
+inbox/dashboard-feed.json writes. Every name these
 functions use from the poller (settings, sibling functions) is read through `P`, the late-bound view fleet-poll.py passes to
 bind(), so rebinding `fleet-poll.tmux` or `fleet-poll.LOG` still steers them, as before the split.
-Test: tests/test_fleet_poll.py, tests/test_fleet_poll_workspace_servers.py (through fleet-poll.py)
+Test: tests/test_fleet_poll.py, tests/test_fleet_poll_workspace_servers.py, tests/test_fleet_poll_dashboard.py
+(through fleet-poll.py)
 """
 import errno
 import fcntl
@@ -19,6 +21,7 @@ import subprocess
 import sys
 import time
 
+HERE = os.path.dirname(os.path.abspath(__file__))
 P = None  # fleet-poll.py's late-bound view; set by bind()
 
 
@@ -274,3 +277,59 @@ def host_alerts(now):
         if a:
             out.append(a)
     return out
+
+
+# #13273: the two files dashboard_harness lists sessions from; the bundled poller wrote neither.
+DASHBOARD_LIVE, DASHBOARD_FEED = "dashboard-live.json", "dashboard-feed.json"
+EXITED_ROW = {"state": "exited", "idle_min": 0}
+
+
+def dashboard_live_row(info, pane_st, now):
+    """#13273: one dashboard-live.json row, in dashboard_feed.py's --live form, from a pane parse_pane classified.
+    waiting: a dialog or a question; working: busy; else idle, with whole minutes since evaluate()'s idle_since.
+    Test: test_a_cycle_writes_both_dashboard_files"""
+    state = "waiting" if info.get("dialog") or info.get("question") else "working" if info.get("busy") else "idle"
+    since = pane_st.get("idle_since")
+    idle_min = int((now - since) // 60) if state == "idle" and since is not None else 0
+    return {"state": state, "idle_min": max(idle_min, 0)}
+
+
+def _feed_module():
+    """dashboard_feed, imported from this directory (python3 -I drops it from sys.path)."""
+    if HERE not in sys.path:
+        sys.path.insert(0, HERE)
+    import dashboard_feed
+    return dashboard_feed
+
+
+def write_dashboard(live, now, dry_run=False):
+    """Why: the dashboard lists only the sessions named in inbox/dashboard-live.json or inbox/dashboard-feed.json, and
+    the bundled poller wrote neither, so a fresh install showed no sessions or worktrees (#13273).
+    What: builds the feed from `live` with dashboard_feed.build_feed, so the feed's live_state and idle_min are this
+    cycle's, then writes `live` to dashboard-live.json and the feed to dashboard-feed.json in pm_intake.inbox(), each
+    with dashboard_feed.write_feed (a temp file, then os.replace). Each failure (the feed build, either write) is logged
+    as `dashboard ERROR <file>: ...` and returned; one file's failure never skips the other's write. dry_run writes
+    nothing. Returns the list of error texts, empty when both files were written.
+    Test: test_a_cycle_writes_both_dashboard_files, test_a_dashboard_write_failure_is_logged_not_swallowed,
+    test_a_feed_build_failure_is_logged_and_the_live_file_still_written"""
+    if dry_run:
+        return []
+    inbox, errors = P.pm_intake.inbox(), []
+    try:
+        df = _feed_module()
+    except ImportError as e:   # the writer lives there too: neither file can be written
+        errors = [f"{name}: write ImportError: {e}" for name in (DASHBOARD_LIVE, DASHBOARD_FEED)]
+    else:
+        docs = {DASHBOARD_LIVE: live}
+        try:
+            docs[DASHBOARD_FEED] = df.build_feed(now, live=live)
+        except Exception as e:  # reported below; a feed bug must not stop the cycle or its state save
+            errors.append(f"{DASHBOARD_FEED}: build {type(e).__name__}: {e}")
+        for name, doc in docs.items():
+            try:
+                df.write_feed(doc, os.path.join(inbox, name))
+            except (OSError, TypeError, ValueError) as e:
+                errors.append(f"{name}: write {type(e).__name__}: {e}")
+    for err in errors:
+        P.log(f"dashboard ERROR {err}")
+    return errors
