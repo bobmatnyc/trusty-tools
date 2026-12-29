@@ -12,7 +12,8 @@ final class MarinSetting {
     nonisolated static let key = "speaksWithMarin"
     static let title = "Use the Marin voice?"
     static let text = "Marin is an AI voice from OpenAI, not a person. To make it, your Mac sends the text of your assistant's answers to OpenAI. "
-        + "Your own voice stays on this device. Without Marin an Apple voice on this device speaks. You can change this under Your Mac."
+        + "Your own voice stays on this device. If you choose the Apple voice, it speaks on this device instead. "
+        + "The app never changes the voice by itself. You can change it under Your Mac."
     static let yes = "Use Marin"
     static let no = "Use the Apple voice"
 
@@ -34,25 +35,25 @@ final class MarinSetting {
     }
 }
 
-/// Why: an answer must be heard, also when Marin is away, but never twice and never in two voices at once.
-/// What: the one voice of the conversation. An answer that `takes` accepted comes as one part and is one request to
-/// Marin. Without a sound from her within `patience` the Apple voice speaks all of it, and `fellBack` hears why.
-/// A request that the app itself closed throws `CancellationError`, and nobody speaks.
-/// After her first sound the Apple voice stays silent, and an end that is not whole throws `PartNotSpoken`. All
-/// other parts go to the Apple voice. The end of the reading closes the request, and the next request starts only after that,
-/// because the Mac has two places for all devices.
+/// Why: the user chose the voice, so no other one may speak in its place, and no answer may be heard twice.
+/// What: the one voice of the conversation, as the user chose it for the answer in `takes`. For Marin the answer comes
+/// as one part and is one request. Without a sound from her within `patience` it ends with a `MarinProblem`, and nothing
+/// speaks. A request that the app itself closed throws `CancellationError`. An end after her first sound that is not whole
+/// throws `PartNotSpoken`. A part that nobody chose a voice for is silent too. The end of the reading closes the request,
+/// and the next request starts only after that, because the Mac has two places for all devices.
 /// Test: `AnswerVoiceTests`
 final class AnswerVoice: SpeechSource {
     /// Some of the answer was heard, and the rest will not be.
     struct PartNotSpoken: LocalizedError {
         var errorDescription: String? { Message.partNote }
     }
-    /// Neither voice made a sound.
+    /// The part is not the answer that the app announced.
     struct NotSpoken: LocalizedError {
         var errorDescription: String? { "The voice made no sound." }
     }
     typealias Marin = @Sendable (String, @escaping MarinClient.Receive) async throws -> Void
 
+    /// The longest wait for Marin's first sound. It rests on few measurements, so change it only here.
     static let patience = Duration.seconds(6)
     /// Both voices make 24 kHz.
     let sampleRate = 24_000.0
@@ -62,10 +63,14 @@ final class AnswerVoice: SpeechSource {
     private let patience: Duration
     private let retryPause: Duration
 
+    private enum Speaker: Equatable {
+        case nobody, apple
+        /// Only for a part that is exactly this text, and only once.
+        case marin(String)
+    }
     private struct State {
-        var expected: String?
+        var speaker = Speaker.nobody
         var request: Task<Void, any Error>?
-        var fellBack: @Sendable (MarinProblem) -> Void = { _ in }
     }
     private let state = OSAllocatedUnfairLock(initialState: State())
 
@@ -82,39 +87,33 @@ final class AnswerVoice: SpeechSource {
         self.init(apple: apple, marin: { try await link.speak($0, receive: $1) }, prepare: { await link.warmVoice() })
     }
 
-    func whenFallingBack(_ report: @escaping @Sendable (MarinProblem) -> Void) { state.withLock { $0.fellBack = report } }
-
     /// Call it when a turn is sent: her first sound then comes sooner.
     func warm() { Task { await prepare() } }
 
-    /// Whether Marin gets the next part, if it is exactly this text. Else speak it sentence by sentence.
-    func takes(_ text: String, isAllowed: Bool) -> Bool {
-        guard isAllowed else {
-            state.withLock { $0.expected = nil }
-            return false
-        }
-        let fits = (try? MarinClient.body(for: text)) != nil
-        let report = state.withLock { state in
-            state.expected = fits ? text : nil
-            return state.fellBack
-        }
-        if !fits { report(.tooLong) }
-        return fits
+    /// Call it before the parts of an answer. True: Marin speaks it, and it must come as one part. False: the user chose
+    /// the Apple voice, which takes it sentence by sentence. Throws `MarinProblem.tooLong`: no voice may get it.
+    func takes(_ text: String, isAllowed: Bool) throws -> Bool {
+        // So a text that does not fit leaves no voice behind.
+        state.withLock { $0.speaker = .nobody }
+        if isAllowed { _ = try MarinClient.body(for: text) }
+        state.withLock { $0.speaker = isAllowed ? .marin(text) : .apple }
+        return isAllowed
     }
 
     func audio(for text: String) -> AsyncThrowingStream<[Float], any Error> {
-        let isMarins = state.withLock { state in
-            defer { state.expected = nil }
-            return state.expected == text
+        let speaker = state.withLock { state in
+            defer { if state.speaker != .apple { state.speaker = .nobody } }
+            return state.speaker
         }
-        guard isMarins else { return apple.audio(for: text) }
+        if speaker == .apple { return apple.audio(for: text) }
+        guard speaker == .marin(text) else { return AsyncThrowingStream { $0.finish(throwing: NotSpoken()) } }
         let (stream, output) = AsyncThrowingStream.makeStream(of: [Float].self, throwing: (any Error).self)
         let work = Task { await speak(text, output) }
         output.onTermination = { _ in work.cancel() }
         return stream
     }
 
-    /// Whether her sound may still come. Whoever changes it first decides which voice speaks.
+    /// Whether her sound may still come. Whoever changes it first decides whether she is heard.
     private enum Gate { case waiting, open, shut }
 
     private func speak(_ text: String, _ output: AsyncThrowingStream<[Float], any Error>.Continuation) async {
@@ -146,11 +145,11 @@ final class AnswerVoice: SpeechSource {
         switch (last, result) {
         case (.open, .success): output.finish()
         case (.open, .failure): output.finish(throwing: PartNotSpoken())
-        case (.shut, _): await speakWithApple(text, because: .late, output)
+        case (.shut, _): output.finish(throwing: MarinProblem.late)
         // The app ended the session: it is locked, or it left the screen.
         case (.waiting, .failure(let error as CancellationError)): output.finish(throwing: error)
-        case (.waiting, .success): await speakWithApple(text, because: .broken, output)
-        case (.waiting, .failure(let error)): await speakWithApple(text, because: MarinProblem(error), output)
+        case (.waiting, .success): output.finish(throwing: MarinProblem.broken)
+        case (.waiting, .failure(let error)): output.finish(throwing: MarinProblem(error))
         }
     }
 
@@ -169,29 +168,5 @@ final class AnswerVoice: SpeechSource {
             state.request = task
             return task
         }
-    }
-
-    private func speakWithApple(_ text: String, because problem: MarinProblem,
-                                _ output: AsyncThrowingStream<[Float], any Error>.Continuation) async {
-        state.withLock { $0.fellBack }(problem)
-        var sentences = SpokenText(), wasHeard = false, failure: (any Error)?
-        for sentence in sentences.take(text, isFinal: true) where sentence.contains(where: { $0.isLetter || $0.isNumber }) {
-            var hasSound = false
-            do {
-                for try await samples in apple.audio(for: sentence) where !samples.isEmpty {
-                    hasSound = true
-                    output.yield(samples)
-                }
-                if !hasSound { failure = NotSpoken() }
-            } catch { failure = error }
-            wasHeard = wasHeard || hasSound
-            guard !Task.isCancelled else { return output.finish() }
-            if failure as? SpeechSourceError == .noVoice { break }
-        }
-        guard let failure else { return output.finish() }
-        if wasHeard { return output.finish(throwing: PartNotSpoken()) }
-        // A time-out has its own meaning in the package.
-        let hasTimedOut = failure as? SpeechSourceError == .timedOut
-        output.finish(throwing: hasTimedOut ? NotSpoken() : failure)
     }
 }

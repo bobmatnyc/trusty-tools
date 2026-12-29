@@ -14,7 +14,7 @@ struct ConversationView: View {
             VStack(alignment: .leading, spacing: 16) {
                 if isPaired {
                     Label(model.replyNotice, systemImage: "info.circle").font(.footnote)
-                    VoiceLine(usesMarin: model.marin.isOn)
+                    VoiceLine(usesMarin: model.speaksWithMarin)
                 }
                 ForEach(model.messages) { MessageRow(message: $0) }
                 ForEach($model.drafts) { $draft in

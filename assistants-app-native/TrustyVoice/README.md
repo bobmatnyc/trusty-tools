@@ -74,11 +74,12 @@ rsvg-convert -w 1024 -h 1024 ../Artwork/trusty-voice.svg \
   have been, otherwise "Not sent". It is not sent again by itself.
 - A paired Mac that is locked is unlocked at Start, before the microphone opens. If that fails, it stays closed.
 - When a turn finds the link to the Mac locked or lost, listening ends with one message. The turns that wait stay as cards.
+- A lock closes the microphone at once, also while nobody speaks and during a wait. One message says why, and the words stay.
 - Without a paired Mac the screen says how to pair, and "Pair with your Mac" takes the place of Start and Start waiting.
   The microphone stays closed, and the app never answers with your own words.
 - When the pairing is removed during a conversation or a wait, listening ends with one message. The words stay.
 - Answers are spoken by Marin, an AI voice from OpenAI, if you said yes to it. See [The Marin voice](#the-marin-voice).
-- Without Marin the best Apple voice that is installed for your region speaks: Premium, then Enhanced, then the default.
+- If you choose the Apple voice, the best one that is installed for your region speaks: Premium, then Enhanced, then the default.
   Without one, another region of the language is used (not for Chinese). Without any, answers stay text.
   The screen names it. The app downloads no voice; iOS Settings > Accessibility > Read & Speak > Voices does (Spoken
   Content before iOS 26). A voice that was removed gives way to the next best one.
@@ -93,15 +94,19 @@ rsvg-convert -w 1024 -h 1024 ../Artwork/trusty-voice.svg \
 - **One request for each answer** (`POST /api/speech`), signed as the turns are. When a turn is sent, the app also asks the Mac to
   get a connection ready (`/api/speech/prepare`, without any text); the Mac drops it after 30 s.
 - The screen says that the answer is being prepared until the first sound. New words replace it as before.
-- An Apple voice speaks the whole answer, and a message says why, when there is an error or no sound within 6 s. The Mac makes
-  two spoken answers at a time for all devices; when it is busy, the app tries once more within the 6 s.
-- After the first sound the voice does not change. If the sound breaks off or has a gap, a line under the answer says "Part was
-  not spoken. Read it above."
+- **After your yes only Marin speaks.** The app never changes to an Apple voice by itself. The line on the Conversation
+  screen names the voice.
+- When there is an error or no sound within 6 s (`AnswerVoice.patience`), nothing speaks. A message says why and offers
+  "Retry", the text stays, and listening goes on. Retry makes one request for the voice; the assistant gets no new turn.
+  Nothing repeats by itself, and a new question takes the place of the answer.
+- The Mac makes two spoken answers at a time for all devices; when it is busy, the app tries once more within the 6 s.
+- If the sound breaks off or has a gap, a line under the answer says "Part was not spoken. Read it above." When the sound is over,
+  a message offers "Play from the start".
 - Stop, an interruption or a replaced answer closes the request. The next one starts only after that.
-- If the session with the Mac has ended, the app locks, and an Apple voice speaks the answer. Then listening ends, and the
-  message asks you to tap Unlock. Words that you say before that become a card.
-- An answer over 9000 bytes of text, about ten minutes of speech, goes whole to the Apple voice, with a message. The reason
-  is the cost of the voice, and the memory: the sound of ten minutes takes about 58 MB.
+- If the session with the Mac has ended, the app locks and listening ends. Retry then asks for the unlock, starts the
+  conversation again and plays the answer. Words that you were saying become a card.
+- An answer over 9000 bytes of text, about ten minutes of speech, is not spoken. The message asks you to read it, without a
+  Retry. The reason is the cost of the voice, and the memory: the sound of ten minutes takes about 58 MB.
 - When the app is locked or leaves the screen while an answer is prepared, nobody speaks it. Its text stays.
 
 ## Wake phrase

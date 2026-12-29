@@ -1,8 +1,8 @@
 import Foundation
 
-/// Why: the user must know why the Apple voice speaks. No case holds a word of an answer, an address or a text of the Mac.
+/// Why: the user must know why an answer was not spoken. No case holds a word of an answer, an address or a text of the Mac.
 /// What: why Marin made no sound for an answer.
-/// Test: `eachFailureWithoutSoundGivesTheAppleVoice`
+/// Test: `eachFailureWithoutSoundIsSilentAndSaysWhy`
 enum MarinProblem: LocalizedError, Equatable {
     case tooLong, busy, late, sessionEnded, notConnected, unreachable, refused, broken
 
@@ -11,7 +11,7 @@ enum MarinProblem: LocalizedError, Equatable {
         case .tooLong: "This answer is too long for Marin."
         case .busy: "Your Mac is busy with other spoken answers."
         case .late: "Marin made no sound in time."
-        case .sessionEnded: "The session with your Mac has ended. Tap Unlock to start a new one."
+        case .sessionEnded: "The session with your Mac has ended. Retry unlocks it and starts the conversation again."
         case .notConnected: "The app is not connected to your Mac."
         case .unreachable: "Your Mac cannot be reached."
         case .refused: "Your Mac could not get the Marin voice."

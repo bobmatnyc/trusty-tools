@@ -47,14 +47,16 @@ struct Message: Identifiable, Equatable {
 /// `waiting` once the turn before it is answered and that reply is over, and only while the package's run goes on.
 /// The end of a run turns what still waits into cards. Stop and `answerLimit` give up on an answer: the turn
 /// becomes a card, and an answer that comes later is ignored. A `ReplyFailure` decides what the card says and
-/// whether listening ends. It also ends when the pairing does, and after an answer whose voice found the session ended.
+/// whether listening ends. It also ends as soon as the link to the Mac is lost, by a lock, a removed pairing or an ended session.
+/// An answer that Marin did not speak, or not to its end, stays as text with a message. Only a tap on its button gives
+/// it to the voice again; the assistant gets no new turn. New speech takes its place.
 /// New speech replaces an answer that has not begun to play: it is shown and not spoken. The next turn still leaves
 /// only after that answer, because the Mac would run both turns and could take them in the other order.
 /// A `SpokenApproval` before that answer is no reply to it: it becomes a card and replaces nothing. The package follows
 /// the same rule (`keepsReply`), because it ends a reply before the app sees the words.
 /// A run may first wait for the wake phrase. One tap starts one wait: after the end of the wait, or of the
 /// conversation that follows it, the microphone stays closed until the next tap.
-/// Test: `ConversationModelTests`, `ReplacedAnswerTests`, `WakeModelTests`;
+/// Test: `ConversationModelTests`, `ReplacedAnswerTests`, `VoiceRetryTests`, `WakeModelTests`;
 /// `eachCertainTurnIsSentOnceAndNoOther` proves the sending rule.
 @MainActor @Observable
 final class ConversationModel {
@@ -89,7 +91,7 @@ final class ConversationModel {
     private(set) var isAnswering = false
     private(set) var notices: [Notice] = []
     /// Whether Marin is the voice that speaks now, or that would speak the next answer.
-    var speaksWithMarin: Bool { marin.isOn }
+    var speaksWithMarin: Bool { isReplying ? whole != nil : marin.isOn }
     let microphone = MicrophoneRun()
     var replyNotice: String { replies.notice }
     /// The voice has the answer, and its first sound has not come.
@@ -99,14 +101,18 @@ final class ConversationModel {
     /// Whether Marin speaks. A change counts from the next answer on.
     let marin: MarinSetting
     @ObservationIgnored private let voice: AnswerVoice?
-    /// The voice has the last answer as one part.
-    @ObservationIgnored private var isWhole = false
+    /// The last answer that the voice got, if Marin got it: as one part.
+    private var whole: Message.ID?
+    /// What to say about that answer once it is over. Its sound before a break still plays.
+    @ObservationIgnored private var failure: Notice?
+    /// The answer that the voice gets as soon as this run listens.
+    @ObservationIgnored private var toRepeat: Message.ID?
     @ObservationIgnored private let limit: Duration
     @ObservationIgnored private let defaults: UserDefaults
     /// The voice has a reply, and its `replyEnded` has not come.
     private var isReplying = false
-    /// The voice found that the session with the Mac has ended, so this run can send nothing more.
-    @ObservationIgnored private var isSessionOver = false
+    /// The link to the Mac is lost, so this run ends, and its message is there or follows.
+    @ObservationIgnored private var isEnding = false
     /// Counts the starts. A reply is never spoken in a later run than the one of its turn.
     @ObservationIgnored private var run = 0
     @ObservationIgnored private var answering: Task<Void, Never>?
@@ -124,7 +130,6 @@ final class ConversationModel {
         limit = answerLimit
         self.defaults = defaults
         usesWakePhrase = defaults.bool(forKey: Self.wakePhraseKey)
-        voice?.whenFallingBack { [weak self] problem in Task { @MainActor in self?.fellBack(problem) } }
     }
 
     // MARK: Taps
@@ -137,15 +142,16 @@ final class ConversationModel {
         start(waitingFor: Self.wakePhrase)
     }
 
-    private func start(waitingFor phrase: WakePhrase?) {
+    private func start(waitingFor phrase: WakePhrase?, repeating answer: Message.ID? = nil) {
         guard !microphone.state.isRunning else { return }
+        toRepeat = answer
         notices = []
         run += 1
         beganWithWait = phrase != nil
-        isSessionOver = false
+        isEnding = false
         microphone.start(prepare: { [weak self, replies, run] in
                              try await replies.prepare()
-                             self?.endWithoutPairing(in: run)
+                             self?.endWithoutLink(in: run)
                          },
                          open: { [service] in try await service.start(waitingFor: phrase) },
                          stop: { [service] in _ = await service.stop() },
@@ -153,21 +159,32 @@ final class ConversationModel {
                          failed: { [weak self] in self?.failed($0) })
     }
 
-    /// Why: after the pairing is removed nobody can answer, so neither listening nor a wait for the phrase may go on.
+    /// Why: without the link nobody can answer, so neither listening nor a wait for the phrase may go on, also while
+    /// nobody speaks.
     /// What: ends run `run` as Stop does, with one message. Until then it looks again at each change.
-    private func endWithoutPairing(in run: Int) {
-        guard run == self.run, microphone.state.isRunning else { return }
-        let isOver = withObservationTracking { replies.lost == .unpaired } onChange: { [weak self] in
+    private func endWithoutLink(in run: Int) {
+        guard run == self.run, microphone.state.isRunning, !isEnding else { return }
+        let lost = withObservationTracking { replies.lost } onChange: { [weak self] in
             // The change is not made yet when this is called.
-            Task { @MainActor in self?.endWithoutPairing(in: run) }
+            Task { @MainActor in self?.endWithoutLink(in: run) }
         }
-        guard isOver else { return }
-        Task {
-            await stop(because: "the pairing with the Mac was removed")
-            let notice = Notice(LinkError.unpaired)
-            // A turn may have found out first.
-            if run == self.run, !notices.contains(where: { $0.text == notice.text }) { notices.append(notice) }
-        }
+        guard let lost else { return }
+        let message: Notice? = if lost == .expired, hasSilentAnswer, let whole {
+            // The request for the voice found out, and its own end can come later.
+            Self.silent(MarinProblem.sessionEnded.localizedDescription, whole, restarts: true)
+        } else if asked != nil {
+            // The Mac has a turn. Its failure follows and says what became of it.
+            nil
+        } else if lost == .locked { Notice(Self.lockedText) } else { Notice(lost) }
+        end(message)
+    }
+
+    private func end(_ message: Notice?) {
+        guard !isEnding, microphone.state.isRunning else { return }
+        isEnding = true
+        if let message { show(message) }
+        holdWaiting()
+        Task { await microphone.stop(because: "the connection to the Mac was lost or locked") }
     }
 
     func stop(because cause: String = "Stop was tapped") async {
@@ -187,14 +204,34 @@ final class ConversationModel {
 
     func stopReply() async { await service.stopReply() }
 
-    /// The voice gets the answer of `notice` once more.
-    func speakAgain(_ notice: Notice) async {}
+    /// The voice gets the answer of `notice` once more. The assistant gets nothing.
+    func speakAgain(_ notice: Notice) async {
+        guard let again = notices.first(where: { $0.id == notice.id })?.again,
+              let index = messages.firstIndex(where: { $0.id == again.answer }) else { return }
+        if again.restarts { return start(waitingFor: nil, repeating: again.answer) }
+        guard microphone.state == .open, !isReplying, !isAnswering, waiting.isEmpty else { return }
+        dismiss(notice)
+        messages[index].isPartlySpoken = false
+        await speak(messages[index], in: run)
+    }
+
+    /// The user went on, or the run is over.
+    private func dropAgain(isReplaced: Bool) {
+        for index in notices.indices {
+            guard let again = notices[index].again else { continue }
+            if isReplaced, !again.wasHeard, let answer = messages.firstIndex(where: { $0.id == again.answer }) {
+                messages[answer].isReplaced = true
+            }
+            if isReplaced || !again.restarts { notices[index].again = nil }
+        }
+    }
 
     /// Sends one card after the turns that already wait. A reply that is still being spoken makes room.
     func send(_ id: Draft.ID) async {
         guard let index = drafts.firstIndex(where: { $0.id == id }), drafts[index].canSend else { return }
         var card = drafts.remove(at: index)
         card.wasTapped = true
+        dropAgain(isReplaced: true)
         waiting.append(card)
         if microphone.state == .open, !isAnswering { await service.stopReply() }
         answerNext()
@@ -245,68 +282,73 @@ final class ConversationModel {
         }
         asked = nil
         switch answer {
-        case .failure(let error): await failed(turn, error)
+        case .failure(let error): await failed(turn, error, in: run)
         case .success(let reply):
             let isReplaced = waiting.contains { !$0.wasTapped }
-            messages.append(Message(author: .reply, text: reply.text, isReplaced: isReplaced))
-            if !isReplaced { await speak(reply.text, in: run) }
+            let message = Message(author: .reply, text: reply.text, isReplaced: isReplaced)
+            messages.append(message)
+            if !isReplaced { await speak(message, in: run) }
         }
     }
 
-    private func failed(_ turn: Draft, _ error: any Error) async {
+    private func failed(_ turn: Draft, _ error: any Error, in run: Int) async {
         let failure = error as? any ReplyFailure
         holdUnanswered(turn, wasSent: failure?.wasSent ?? true, refusal: failure?.refusal)
         if failure?.refusal == nil { notices.append(Notice(error)) }
         guard failure?.endsListening == true else { return }
         holdWaiting()
-        guard microphone.state.isRunning else { return }
+        guard run == self.run, microphone.state.isRunning else { return }
+        isEnding = true
         // In its own task: the stop cancels this one. `isAnswering` stays set until the stop, so no turn is sent.
         await Task { await stop(because: "the connection to the Mac was lost or locked") }.value
     }
 
-    private func speak(_ reply: String, in run: Int) async {
-        guard run == self.run, microphone.state == .open else { return }
+    private func speak(_ answer: Message, in run: Int) async {
+        guard run == self.run, microphone.state == .open, !isEnding else { return }
+        do { whole = try voice?.takes(answer.text, isAllowed: marin.isOn) == true ? answer.id : nil } catch {
+            return show(Notice("\(error.localizedDescription) \(Self.readIt)"))
+        }
         // Before the call: `replyEnded` can come before `speak` returns.
         isReplying = true
-        isWhole = voice?.takes(reply, isAllowed: marin.isOn) == true
+        failure = nil
         do {
-            if isWhole { try await service.speakWhole(reply) } else { try await service.speak(reply) }
+            if whole != nil { try await service.speakWhole(answer.text) } else { try await service.speak(answer.text) }
             // A turn that came during the call could not end the reply yet.
             if isReplying, messages.last?.isReplaced == true { await service.stopReply() }
         } catch {
             if run == self.run { isReplying = false }
             // After a stop in the meantime the reply is on the screen.
-            if error as? ConversationError != .notRunning { notices.append(Notice(error)) }
+            guard error as? ConversationError != .notRunning else { return }
+            var message = Notice(error)
+            message.again = whole.map { Again(answer: $0) }
+            notices.append(message)
         }
     }
 
     /// The newest message is enough: with a bad connection it would come with each answer.
-    private func fellBack(_ problem: MarinProblem) {
-        let text = "An Apple voice speaks this answer. \(problem.localizedDescription)"
-        notices.removeAll { $0.text == text }
-        notices.append(Notice(text))
-        if problem == .sessionEnded { isSessionOver = true; endWithoutSession() }
+    private func show(_ message: Notice) {
+        notices.removeAll { $0.text == message.text }
+        notices.append(message)
     }
 
-    /// Ends the run as Stop does, once the last answer is over. `fellBack` has shown the message.
-    private func endWithoutSession() {
-        guard isSessionOver, !isReplying, microphone.state.isRunning else { return }
-        Task { await stop(because: "the session with the Mac has ended") }
+    private static let readIt = "Read it on the screen."
+
+    private static func silent(_ reason: String, _ answer: Message.ID, restarts: Bool = false) -> Notice {
+        Notice("Marin did not speak this answer. \(reason)", again: Again(answer: answer, restarts: restarts))
     }
 
-    /// The whole answer is one part, so its text is no message.
-    private func partFailed(_ reason: SpeechPartFailure.Reason) {
-        // The app closed the request itself.
-        if case .failed(let cause) = reason, cause == .init(CancellationError()) { return }
-        let wasHeard = switch reason {
-        case .failed(let cause): cause == .init(AnswerVoice.PartNotSpoken())
-        case .timedOut: !hasSilentAnswer
-        case .noAudio: false
-        }
-        if wasHeard, let index = messages.lastIndex(where: { $0.author == .reply }) {
-            messages[index].isPartlySpoken = true
-        } else {
-            notices.append(Notice("The answer was not spoken: \(Self.reason(reason))"))
+    /// Why Marin did not speak answer `id`, or not to its end. Nil when the app closed the request itself.
+    private func message(about id: Message.ID, _ reason: SpeechPartFailure.Reason) -> Notice? {
+        let stopped = Notice("The voice stopped before the end of this answer.", again: Again(answer: id, wasHeard: true))
+        switch reason {
+        case .noAudio: return Self.silent(AnswerVoice.NotSpoken().localizedDescription, id)
+        case .timedOut: return hasSilentAnswer ? Self.silent(MarinProblem.late.localizedDescription, id) : stopped
+        case .failed(let cause):
+            if cause == .init(CancellationError()) { return nil }
+            if cause == .init(AnswerVoice.PartNotSpoken()) { return stopped }
+            // Without a button, because it cannot succeed.
+            if cause == .init(MarinProblem.tooLong) { return Notice("\(cause.message) \(Self.readIt)") }
+            return Self.silent(cause.message, id, restarts: cause == .init(MarinProblem.sessionEnded))
         }
     }
 
@@ -369,10 +411,11 @@ final class ConversationModel {
             activity = .waiting
         case .listening:
             activity = .listening
+            guard let id = toRepeat, let answer = messages.first(where: { $0.id == id }) else { break }
+            toRepeat = nil
+            Task { [run] in await speak(answer, in: run) }
         case .text(let words):
             liveText = words
-            // The words were taken back, so no turn follows.
-            if words.isEmpty { endWithoutSession() }
         case .turn(let turn):
             liveText = ""
             var draft = Draft(text: turn.text, mayBeEcho: turn.mayBeEcho, repeatsReply: turn.repeatsReply,
@@ -382,9 +425,9 @@ final class ConversationModel {
                 hold(draft)
                 return
             }
-            if isSessionOver, !isReplying { hold(draft); endWithoutSession(); return }
             // After a stop the package can still deliver a turn.
-            guard draft.isCertain, microphone.state == .open else { hold(draft); return }
+            guard draft.isCertain, microphone.state == .open, !isEnding else { hold(draft); return }
+            dropAgain(isReplaced: true)
             waiting.append(draft)
             // The package ends the reply itself, unless it got it after the turn.
             if hasSilentAnswer {
@@ -401,18 +444,29 @@ final class ConversationModel {
         case .replyPaused:
             activity = .replyPaused
         case .replyPartFailed(let failure):
-            if isWhole { partFailed(failure.reason); break }
+            if let whole {
+                self.failure = message(about: whole, failure.reason)
+                if self.failure?.again?.wasHeard == true, let index = messages.firstIndex(where: { $0.id == whole }) {
+                    messages[index].isPartlySpoken = true
+                }
+                break
+            }
             notices.append(Notice("Not spoken: “\(failure.text)” (\(Self.reason(failure.reason)))"))
         case .replyEnded(let outcome):
+            let wasHeard = !hasSilentAnswer
             if activity != .idle { activity = .listening }
             if outcome.end == .replaced { replaceAnswer() }
-            if let text = Self.message(outcome.end) { notices.append(Notice(text)) }
+            if let text = Self.message(outcome.end) {
+                notices.append(Notice(text, again: whole.map { Again(answer: $0, wasHeard: wasHeard) }))
+            }
             // When the conversation is over, `ended` follows, and what waits is not sent.
             guard outcome.end != .conversationEnded else { return }
             isReplying = false
-            // After these two ends the words of the user follow. Their turn becomes a card and ends the run.
-            if outcome.end != .interruptedByUser, outcome.end != .replaced { endWithoutSession() }
-            if !isSessionOver { answerNext() }
+            // After any other end the user went on or stopped the answer.
+            if outcome.end == .finished, let failure, !isEnding {
+                if failure.again?.restarts == true { end(failure) } else { show(failure) }
+            }
+            if !isEnding { answerNext() }
         case .recognitionFailed(let error):
             notices.append(Notice(error))
         case .ended(let outcome):
@@ -425,13 +479,18 @@ final class ConversationModel {
 
     private func failed(_ error: any Error) {
         finish()
-        notices.append(Notice(error))
+        var message = Notice(error)
+        // The answer still waits for the voice.
+        message.again = toRepeat.map { Again(answer: $0, restarts: true) }
+        notices.append(message)
     }
 
     /// Turns that wait, and words that never became a turn, stay as cards.
     private func finish() {
         activity = .idle
         isReplying = false
+        // A tap would open the microphone, and after a Stop nobody expects that.
+        dropAgain(isReplaced: false)
         holdWaiting()
         if !liveText.isEmpty { hold(Draft(text: liveText, isComplete: false)) }
         liveText = ""

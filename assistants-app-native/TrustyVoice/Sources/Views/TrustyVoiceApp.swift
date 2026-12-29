@@ -39,10 +39,12 @@ struct RootView: View {
             MicrophoneBar(state: model.microphone, isWaiting: model.isWaiting, route: model.route, language: model.language)
             MeetingBar(model: model.meeting)
             if model.mode == .conversation { AssistantBar(link: link, showsIssue: model.conversation.notices.isEmpty) }
-            NoticeArea(notices: (model.notices + transcripts.notices).sorted { $0.date > $1.date }) {
-                model.dismiss($0)
-                transcripts.dismiss($0)
-            }
+            NoticeArea(notices: (model.notices + transcripts.notices).sorted { $0.date > $1.date },
+                       speakAgain: { notice in Task { await model.conversation.speakAgain(notice) } },
+                       dismiss: {
+                           model.dismiss($0)
+                           transcripts.dismiss($0)
+                       })
             NavigationStack {
                 TabView(selection: $model.mode) {
                     Tab("Dictation", systemImage: "text.cursor", value: AppModel.Mode.dictation) {

@@ -81,6 +81,7 @@ struct MicrophoneButton: View {
 /// Many or long messages scroll in their own area, so that they never fill the screen.
 struct NoticeArea: View {
     let notices: [Notice]
+    let speakAgain: @MainActor (Notice) -> Void
     let dismiss: @MainActor (Notice) -> Void
     @Environment(\.verticalSizeClass) private var height
     @State private var contentHeight: CGFloat = 0
@@ -90,7 +91,7 @@ struct NoticeArea: View {
             if notices.count > 1 { Text("\(notices.count) messages").font(.footnote) }
             if !notices.isEmpty {
                 ScrollView {
-                    VStack { NoticeList(notices: notices, dismiss: dismiss) }
+                    VStack { NoticeList(notices: notices, speakAgain: speakAgain, dismiss: dismiss) }
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
                 }
                 .frame(height: min(contentHeight, height == .compact ? 110 : 240))
@@ -98,7 +99,8 @@ struct NoticeArea: View {
         }
         .padding(.horizontal)
         .onChange(of: notices) { old, new in
-            let added = new.filter { !old.contains($0) }.map(\.text)
+            // By `id`: a message that loses its button is not new.
+            let added = new.filter { notice in !old.contains { $0.id == notice.id } }.map(\.text)
             guard !added.isEmpty else { return }
             // High, so that the state of the microphone, which changes at the same time, does not cut it off.
             var text = AttributedString(added.joined(separator: " "))
@@ -110,6 +112,7 @@ struct NoticeArea: View {
 
 private struct NoticeList: View {
     let notices: [Notice]
+    let speakAgain: @MainActor (Notice) -> Void
     let dismiss: @MainActor (Notice) -> Void
     @Environment(\.openURL) private var openURL
 
@@ -121,6 +124,7 @@ private struct NoticeList: View {
                     if notice.needsSettings, let settings = URL(string: UIApplication.openSettingsURLString) {
                         Button("Open Settings") { openURL(settings) }
                     }
+                    if let again = notice.again { Button(again.title) { speakAgain(notice) } }
                     Button("Dismiss") { dismiss(notice) }
                         .accessibilityLabel("Dismiss: \(notice.text)")
                 }
