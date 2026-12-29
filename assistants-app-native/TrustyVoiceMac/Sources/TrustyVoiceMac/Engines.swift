@@ -1,4 +1,5 @@
 import Foundation
+import MeetingTester
 import SpeechEngines
 import VoiceMacCore
 
@@ -22,6 +23,16 @@ import VoiceMacCore
         case .parakeet: parakeet
         case .whisper: whisper
         }
+    }
+
+    /// The preview of a meeting is always Parakeet's, whatever engine the user chose. It never downloads the model.
+    var live: PreviewEngine {
+        PreviewEngine(isHere: { [parakeet] in
+            switch await parakeet.model() {
+            case .ready, .needsPreparing: true
+            case .needsDownload, .unsupported: false
+            }
+        }, makeLoop: { [parakeet] in parakeet.parakeetLoop() })
     }
 
     /// The live sound as 16 kHz mono.

@@ -49,7 +49,7 @@ import VoiceMacCore
         self.mini = mini
         draftKeys = DraftKeys(app: app)
         pane = Pane(app: app, face: mini, openRecording: { recording.choose() }) { [permissions] in permissions.openSettings($0) }
-        full = FullWindow(app: app, file: recording.model, beta: BetaTesters(app: app), presence: presence,
+        full = FullWindow(app: app, file: recording.model, beta: BetaTesters(app: app, live: engines.live), presence: presence,
                           openRecording: { recording.choose() }) { [permissions] in
             permissions.openSettings($0)
         }

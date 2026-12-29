@@ -3,7 +3,7 @@ import LocalSpeech
 import Observation
 
 /// The engine of the preview, real or fake.
-public struct PreviewEngine {
+public struct PreviewEngine: Sendable {
     /// The model is on this Mac. Loads and downloads nothing.
     let isHere: @MainActor () async -> Bool
     /// A new loop for one track. All of them have the one model of the app.

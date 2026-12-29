@@ -153,7 +153,15 @@ It records a meeting and writes the text after the user presses Stop. It is in F
 - A limit of 3 hours. A start needs 1.2 GB free.
 - While a meeting runs and Full is not seen, a small panel with a red point, the time and Stop stays on every desktop,
   also over an app that fills the screen. It takes no keyboard and can be moved.
-- There is no text during the meeting.
+- With the Parakeet model on this Mac, a preview of the text shows below Stop while the meeting is recorded, whatever
+  engine is chosen: “You” and “Others” in one order of time, without names, and the open words in grey italics. Parakeet
+  knows English only. Without the model there is no preview, and nothing offers a download.
+- The preview is in memory only and goes at Stop, without a last pass. The text after Stop is made as before and is the only
+  one that stays. The preview gets a copy of the sound beside the files (`MeetingCopy`), with the same times. It runs in two
+  loops with the one Parakeet of the app, so dictation and preview take turns.
+- Its sound lies in temporary files without a name, 230 MB an hour for each track, which macOS frees at the end, also after a
+  crash. It needs 2.6 GB free for two tracks and 1.9 GB for one. Below 1 GB it ends before the recording has to.
+- A failed preview says “Live text stopped. The recording goes on.”, and starts again only with the next recording.
 
 ### Remembered voices
 
