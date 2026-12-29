@@ -96,15 +96,20 @@ fn socket() -> Result<PathBuf, SettingsError> {
 /// # Errors
 ///
 /// [`SettingsError::PalaceRefused`], also when a binding or the alias file
-/// cannot be read.
+/// cannot be read; [`SettingsError::Unavailable`] when the daemon does not say
+/// which folder it serves (#13892).
 /// Test: `tests::a_shared_palace_is_accepted_and_nothing_is_written`,
 /// `tests::another_assistants_palace_is_refused`,
 /// `tests::a_palace_bound_to_a_home_without_an_agent_config_is_refused`,
 /// `tests::an_alias_bound_to_a_home_without_an_agent_config_is_refused`,
 /// `tests::another_homes_unreadable_binding_is_refused`,
 /// `tests::the_own_palace_is_served_beside_a_home_without_a_palace`,
+/// `crate::assistants::memory_policy::alias_tests::the_sharing_check_uses_the_folder_the_daemon_names`,
+/// `crate::assistants::memory_policy::alias_tests::a_daemon_that_names_no_folder_refuses`,
 /// `tests::the_supervisors_palace_is_refused_by_name_and_by_alias`.
 pub(crate) fn own_palace(dirs: &[PathBuf], home: &AssistantHome) -> Result<String, SettingsError> {
+    // #13892: the checks below resolve names by the daemon's own folder.
+    memory_policy::palace_registry().map_err(|_| unavailable())?;
     let own = checked_palace_in(dirs, home).map_err(|_| SettingsError::PalaceRefused(NOT_OWN))?;
     let names = [own.name.as_str(), own.reached.as_str()];
     match memory_policy::is_bound_elsewhere(dirs, home, &names) {

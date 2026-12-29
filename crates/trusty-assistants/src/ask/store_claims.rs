@@ -366,7 +366,7 @@ fn pending_write(call: &ToolCallRecord) -> bool {
 /// was saved, and an unreadable record must never count as a save.
 /// What: a `memory_remember` record backs a save only when `ok` and its text
 /// parses as JSON whose `result.status` is `"stored"`, the daemon answer
-/// `execute_in_palace` returns; an error, an empty or unparseable text, or
+/// `try_in_palace` returns; an error, an empty or unparseable text, or
 /// any other status is no save. Pending proposals never count as writes.
 /// Test: `super::tests::store_claims_tests::an_error_or_unreadable_memory_write_result_is_not_a_save`.
 pub(super) fn stored(call: &ToolCallRecord) -> bool {

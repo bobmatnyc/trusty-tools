@@ -502,7 +502,7 @@ pub(crate) fn build_registry_with(
     // #12945: `about_me` names the palace the memory reads are held to.
     let palace = own.as_ref().ok().map(|own| own.name.clone());
     // #12453 M47: the memory writes use the palace the reads are held to.
-    let own_for_writes = own.clone().map(|own| own.name);
+    let own_for_writes = own.clone(); // #13892: with the checked id.
     // #13538: the instance's `[slack_read]` channel list holds the Slack reads.
     let slack = SlackReadScope::for_home(home);
     let (mut registry, excluded) = read_only_view_with_slack(

@@ -5,10 +5,11 @@ use super::memory::{
 };
 use super::{AssistantHome, AssistantInstanceId};
 use crate::knowledge::{KnowledgeError, Result, persistence};
+use crate::memory::checked_rpc;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
-use trusty_common::palace_alias::{palace_registry_dir_from, try_alias_target_if_absent};
+use trusty_common::palace_alias::try_alias_target_if_absent;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct MemoryPolicy {
@@ -20,6 +21,7 @@ pub struct MemoryPolicy {
     /// The palace id `ensure_unshared` approved for `namespace` when this
     /// policy was resolved (#13550). Never stored: an alias can move. `None`
     /// on a policy no check produced; its recalls accept `namespace` only.
+    /// #13892: a save, list or forget is sent to this id.
     #[serde(skip)]
     pub reached: Option<String>,
 }
@@ -154,18 +156,47 @@ fn resolve_at(
     Ok(policy)
 }
 
-/// The directory holding the palaces and aliases of the daemon the reads dial.
+/// The directory holding the palaces and aliases of the daemon the reads dial,
+/// as that daemon names it.
 ///
-/// What: the daemon's socket sits in its data directory, so this is that
-/// directory, or its `palaces/`. Creates nothing (#11667).
-/// Test: `alias_tests::the_aliases_are_those_of_the_daemon_the_reads_dial`,
+/// Why: #13892 — a socket need not sit beside the data its daemon serves.
+/// What: [`served_registry`] of the dialed socket; without an answer the check
+/// that asks refuses. Creates nothing (#11667). A test process that names no
+/// live daemon uses the socket's own folder, so no test asks the user's.
+/// Test: `alias_tests::the_sharing_check_uses_the_folder_the_daemon_names`,
 /// `alias_tests::an_unresolvable_data_directory_refuses`.
-fn palace_registry() -> anyhow::Result<PathBuf> {
+pub(crate) fn palace_registry() -> anyhow::Result<PathBuf> {
     let socket = trusty_common::memory_rpc::resolve_memory_dial_socket()?;
-    let data_dir = socket
-        .parent()
-        .ok_or_else(|| anyhow::anyhow!("the memory socket has no parent directory"))?;
-    Ok(palace_registry_dir_from(data_dir.to_path_buf()))
+    #[cfg(test)]
+    if std::env::var_os("TRUSTY_MEMORY_SOCKET").is_none() || !socket.exists() {
+        let data_dir = socket.parent().expect("a socket has a folder");
+        return Ok(trusty_common::palace_alias::palace_registry_dir_from(
+            data_dir.to_path_buf(),
+        ));
+    }
+    served_registry(&socket)
+}
+
+/// The palace folder the daemon at `socket` reports in `memory.config`.
+///
+/// What: an absolute path of a folder that exists here; a failed call or any
+/// other answer is an error. The callers are sync and may run inside a
+/// runtime, so the call runs on a thread of its own.
+/// Test: `alias_tests::a_daemon_that_names_no_folder_refuses`.
+fn served_registry(socket: &Path) -> anyhow::Result<PathBuf> {
+    let ask = || -> anyhow::Result<serde_json::Value> {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        let none = serde_json::json!({});
+        runtime.block_on(checked_rpc::call(socket, "memory.config", none))
+    };
+    let config = std::thread::scope(|scope| scope.spawn(ask).join())
+        .map_err(|_| anyhow::anyhow!("the memory service could not be asked for its folder"))??;
+    let folder = config["data_root"].as_str().map(PathBuf::from);
+    folder
+        .filter(|folder| folder.is_absolute() && folder.is_dir())
+        .ok_or_else(|| anyhow::anyhow!("the memory service named no palace folder"))
 }
 
 /// The id of the palace a request for `palace` reaches, by the daemon's rule.
@@ -339,9 +370,10 @@ pub(crate) fn is_bound_elsewhere(
 /// namespace, any `[[stores]] palace`, its `[memory] palace` (#12453 M47), or,
 /// with no binding palace, its derived name that names or reaches the palace
 /// `namespace` names or reaches ([`same_palace`]) is an error. #13550: a name
-/// may be a palace alias, so ids are resolved from the daemon's alias file,
-/// with no daemon call; when they cannot be, the palace is refused. The
-/// returned id is the one compared, for the recall filter to hold answers to.
+/// may be a palace alias, so ids are resolved from the alias file in the folder
+/// the daemon names (#13892); when they cannot be, the palace is refused. The
+/// returned id is the one compared, for the recall filter to hold answers to
+/// and for the calls that are sent by id.
 /// Test: `policy_persists_legacy_binding_and_rejects_stale_revision`,
 /// `a_claim_beside_a_fault_in_the_same_config_is_seen`,
 /// `alias_tests::two_names_reaching_one_palace_are_refused_by_every_caller`,
