@@ -1,5 +1,7 @@
 import Foundation
 import FileTranscript
+import Foundation
+import Observation
 import Testing
 @testable import MeetingTester
 @testable import VoiceMacCore
@@ -299,6 +301,22 @@ import Testing
         let meeting = try #require(rig.recorder.meetings.first)
         #expect(meeting.inPerson && meeting.tracks == [MeetingStore.file(.me, in: meeting.directory)])
         #expect(rig.texts == [MeetingTracks(you: nil, others: meeting.tracks.first)])
+    }
+}
+
+@MainActor @Observable final class FakeDictation { var usesApple = true }
+
+@MainActor struct MeetingTextTests {
+    @Test func theTextWaitsWhileADictationUsesApplesRecognition() async {
+        let rig = Rig(words: [GivenWord(text: "Hello", start: 0, end: 1)]), dictation = FakeDictation()
+        rig.recorder.follow { dictation.usesApple }
+        rig.recorder.text.openMeeting(MeetingTracks(you: URL(filePath: "/meeting/me.wav"), others: nil))
+        await rig.wait { rig.recorder.text.state == .working(.waiting) }
+        #expect(rig.recorder.text.state == .working(.waiting))
+        dictation.usesApple = false
+        await rig.wait { if case .done = rig.recorder.text.state { true } else { false } }
+        guard case .done(let transcript) = rig.recorder.text.state else { return #expect(Bool(false), "no text") }
+        #expect(transcript.turns.map(\.label) == ["You"])
     }
 }
 

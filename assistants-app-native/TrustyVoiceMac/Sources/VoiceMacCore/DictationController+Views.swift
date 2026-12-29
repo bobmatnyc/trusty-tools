@@ -56,6 +56,10 @@ extension DictationController {
         }
     }
 
+    /// A running meeting gets a small panel while Full is not seen, because the menu bar with its red point can be hidden
+    /// by an app that fills the screen. Test: `MeetingPanelTests`
+    public var needsMeetingPanel: Bool { desk.holder == .meeting && !(isFullVisible && !isFullCovered) }
+
     /// The menu bar, the Dock and the app switcher belong to Full. The file panel is the first step to it: an app that is
     /// in front already may show its menu bar only after another app was in front.
     public var needsMenuBar: Bool { isFullOpen || isChoosingFile }
@@ -91,7 +95,8 @@ extension DictationController {
     /// Where the window of Full is now. On another Space it is away too: beside an app that fills the screen there is no menu
     /// bar with a red point. While the user edits the shortcut in it and it still has the keyboard, a look at another Space does not
     /// count; when it loses the keyboard, the edit ends as with every other app in front.
-    public func fullIs(inDock: Bool, hidden: Bool, onThisSpace: Bool, hasKeyboard: Bool) {
+    public func fullIs(inDock: Bool, hidden: Bool, onThisSpace: Bool, hasKeyboard: Bool, covered: Bool = false) {
+        isFullCovered = covered
         setFullAway(inDock || hidden || !onThisSpace && !(draft != nil && hasKeyboard))
     }
 

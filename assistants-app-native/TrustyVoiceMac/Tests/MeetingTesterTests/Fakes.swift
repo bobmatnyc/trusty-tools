@@ -90,9 +90,10 @@ func newFolder() -> URL { URL.temporaryDirectory.appending(path: "meeting-\(UUID
     private(set) var texts: [MeetingTracks] = [], closed: [URL] = []
 
     init(maximumSeconds: Double = 10_800, maximumPieces: Int = 4_000,
-         create: @escaping @Sendable (URL) throws -> any ChunkFile = { try WaveFile(creating: $0) }) {
+         create: @escaping @Sendable (URL) throws -> any ChunkFile = { try WaveFile(creating: $0) },
+         words: [GivenWord] = []) {
         let none = newFolder()
-        let text = FileTranscriptModel(checkIn: none, models: none, checksums: none, locale: .current, given: [])
+        let text = FileTranscriptModel(checkIn: none, models: none, checksums: none, locale: .current, given: words)
         recorder = MeetingTesterModel(desk: desk, ports: MeetingPorts(
             capture: capture, player: player, microphoneIsAllowed: { [unowned self] in isAllowed },
             freeBytes: { [unowned self] in space }, now: { [unowned self] in clock },

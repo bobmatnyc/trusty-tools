@@ -97,7 +97,7 @@ import VoiceMacCore
         if NSPasteboard.general.setString(string, forType: .string) { done() }
     }
 
-    private func follow(_ usesApple: @escaping @MainActor () -> Bool) {
+    func follow(_ usesApple: @escaping @MainActor () -> Bool) {
         withObservationTracking { text.dictation(usesApple: usesApple()) } onChange: { [weak self] in
             Task { @MainActor in self?.follow(usesApple) }
         }

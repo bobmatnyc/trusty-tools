@@ -64,6 +64,8 @@ public enum Phase: Equatable, Sendable {
     public internal(set) var isViewOpen = true
     /// Full is open, but in the Dock, hidden or on another Space.
     public internal(set) var isFullAway = false
+    /// Other windows cover all of Full.
+    public internal(set) var isFullCovered = false
     /// The file panel is open. What it chooses is shown in Full.
     public var isChoosingFile = false
     /// The testers of the Beta section take the microphone here.

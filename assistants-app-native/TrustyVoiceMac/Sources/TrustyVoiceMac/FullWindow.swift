@@ -13,6 +13,8 @@ import VoiceMacCore
     private let app: DictationController
     private let file: FileTranscriptModel
     private let presence: Presence
+    /// Shows a running meeting while this window is not seen.
+    let meetingPanel: MeetingPanel
     private let window: NSWindow
     private var lastRequest = 0
     /// As this class left it. The window itself also counts as not visible while the user hides the app.
@@ -24,6 +26,7 @@ import VoiceMacCore
         self.app = app
         self.file = file
         self.presence = presence
+        meetingPanel = MeetingPanel(app: app, meeting: beta.meeting)
         let content = NSHostingController(rootView: FullView(app: app, file: file, beta: beta, openRecording: openRecording,
                                                                 openSettings: openSettings))
         content.sizingOptions = [.minSize]
@@ -114,7 +117,7 @@ import VoiceMacCore
     /// Read from macOS each time, because a message can come late.
     @objc private func tellPlace() {
         app.fullIs(inDock: window.isMiniaturized, hidden: NSApplication.shared.isHidden, onThisSpace: window.isOnActiveSpace,
-                   hasKeyboard: window.isKeyWindow)
+                   hasKeyboard: window.isKeyWindow, covered: !window.occlusionState.contains(.visible))
     }
 
     func windowDidMiniaturize(_ notification: Notification) { tellPlace() }

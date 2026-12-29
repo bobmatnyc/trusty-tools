@@ -139,6 +139,8 @@ It records a meeting and writes the text after the user presses Stop. It is in F
   Dock or on another desktop, and the robot in the menu bar has its red point. Closing Full, changing to Mini, sleep, a
   dark or locked screen and quitting close the files at once.
 - A limit of 3 hours. A start needs 1.2 GB free.
+- While a meeting runs and Full is not seen, a small panel with a red point, the time and Stop stays on every desktop,
+  also over an app that fills the screen. It takes no keyboard and can be moved.
 - There is no text during the meeting.
 
 ## Speech engines
