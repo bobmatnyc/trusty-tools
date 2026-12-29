@@ -124,10 +124,11 @@ mod tests {
             disk_bytes >= 40_000,
             "disk_bytes must cover the fixture file, got {disk_bytes}"
         );
-        let usage = sample_ram();
 
+        // #14646: only macOS reads the sample, so it is taken inside the cfg.
         #[cfg(target_os = "macos")]
         {
+            let usage = sample_ram();
             let ram = usage.ram_bytes.expect("macOS reports a footprint");
             assert!(ram > 1024 * 1024, "a live process holds more than 1 MB");
             assert!(
