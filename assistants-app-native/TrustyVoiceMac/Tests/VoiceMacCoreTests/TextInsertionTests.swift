@@ -84,7 +84,8 @@ import Testing
     @Test(arguments: [false, true]) func anotherFieldAfterAFailedLookIsHeld(isLast: Bool) async {
         let target = mac.focusedField()
         leaveLooksEmpty(1, isLast: isLast)
-        #expect(await insert(into: target, inEachPause: { [mac] in mac.focused = 2 }) == .focusMoved)
+        let reason = await insert(into: target, inEachPause: { [mac] in mac.focused = 2 })
+        #expect(reason == .focusMoved)
         #expect(mac.looks == (isLast ? 3 : 2), "the other field ends the search")
         #expect(mac.presses == 0)
         #expect(mac.hasOldClipboard)
@@ -94,7 +95,8 @@ import Testing
         let target = mac.focusedField()
         mac.fields[2]?.isSecure = true
         leaveLooksEmpty(1, isLast: isLast)
-        #expect(await insert(into: target, inEachPause: { [mac] in mac.focused = 2 }) == .secureField)
+        let reason = await insert(into: target, inEachPause: { [mac] in mac.focused = 2 })
+        #expect(reason == .secureField)
         #expect(mac.presses == 0)
         #expect(mac.hasOldClipboard)
     }
@@ -125,7 +127,8 @@ import Testing
     @Test func theAppIsAskedForOneSecondOnly() async {
         let target = mac.focusedField()
         leaveLooksEmpty(1_000, isLast: false)
-        #expect(await insert(into: target, inEachPause: { [clock] in clock.now += .milliseconds(400) }) == .focusMoved)
+        let reason = await insert(into: target, inEachPause: { [clock] in clock.now += .milliseconds(400) })
+        #expect(reason == .focusMoved)
         #expect(mac.looks == 3, "at 0, 0.4 and 0.8 s")
         #expect(mac.presses == 0)
     }
@@ -134,7 +137,8 @@ import Testing
         let target = mac.focusedField()
         leaveLooksEmpty(2, isLast: false)
         mac.whenWritten = { [mac] in mac.emptyLooks = 1_000 }
-        #expect(await insert(into: target, inEachPause: { [clock] in clock.now += .milliseconds(400) }) == .focusMoved)
+        let reason = await insert(into: target, inEachPause: { [clock] in clock.now += .milliseconds(400) })
+        #expect(reason == .focusMoved)
         #expect(mac.looks == 4, "the first one was answered at 0.8 s, so the last one is not repeated at 1.2 s")
         #expect(mac.presses == 0)
         #expect(mac.hasOldClipboard)
