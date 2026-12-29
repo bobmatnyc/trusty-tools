@@ -38,8 +38,8 @@ final class FakeEmbedder: VoiceEmbedder, @unchecked Sendable {
 
     func vectors(in file: URL, pieces: [ClosedRange<Double>]) async throws -> [[Float]] {
         calls.append(pieces)
-        if fails { throw ModelFailed() }
         await during?()
+        if fails { throw ModelFailed() }
         return pieces.map { lists[$0.lowerBound < 75 ? 0 : $0.lowerBound < 155 ? 1 : 2] }
     }
 }
@@ -48,20 +48,33 @@ final class TesterKeys: VoiceKeys, @unchecked Sendable {
     struct Refused: Error {}
     var keys: [String: SymmetricKey] = [:]
     var refuses = false
+    /// Every call, as the Keychain would be asked.
+    private(set) var touched = 0
 
     func key(_ id: String) throws -> SymmetricKey {
+        touched += 1
         guard !refuses, let key = keys[id] else { throw Refused() }
         return key
     }
     func makeKey() throws -> (id: String, key: SymmetricKey) {
+        touched += 1
         guard !refuses else { throw Refused() }
         let id = UUID().uuidString, key = SymmetricKey(size: .bits256)
         keys[id] = key
         return (id, key)
     }
-    func destroy(_ id: String) throws { keys[id] = nil }
-    func ids() throws -> [String] { Array(keys.keys) }
-    func destroyAll() throws { keys = [:] }
+    func destroy(_ id: String) throws {
+        touched += 1
+        keys[id] = nil
+    }
+    func ids() throws -> [String] {
+        touched += 1
+        return Array(keys.keys)
+    }
+    func destroyAll() throws {
+        touched += 1
+        keys = [:]
+    }
 }
 
 /// The text of one made-up meeting, with a voice store of its own.
@@ -73,19 +86,23 @@ final class TesterKeys: VoiceKeys, @unchecked Sendable {
     let store: VoiceStore
     let voices: MeetingVoices
 
-    init(stored: [StoredVoice] = [], looksOnlyAfterClick: Bool = true) async throws {
+    init(stored: [StoredVoice] = []) async throws {
         text = FileTranscriptModel(sound: SoundCopy(directory: folder.appending(path: "copies", directoryHint: .isDirectory)),
                                    words: MadeWords(), speakers: MadeSpeakers()) { _, done in done() }
         store = VoiceStore(directory: folder.appending(path: "Voices", directoryHint: .isDirectory), keys: keys)
         try store.write(stored)
-        voices = MeetingVoices(text: text, store: store, embedder: embedder, looksOnlyAfterClick: looksOnlyAfterClick,
-                               now: { VoiceRig.day })
+        voices = MeetingVoices(text: text, store: store, embedder: embedder, now: { VoiceRig.day })
         await open()
     }
     deinit { try? FileManager.default.removeItem(at: folder) }
 
-    func open() async {
+    /// A new run of the text; it is not ready at once.
+    func startOpening() {
         text.openMeeting(MeetingTracks(you: folder.appending(path: "me.wav"), others: folder.appending(path: "others.wav")))
+    }
+
+    func open() async {
+        startOpening()
         for _ in 0..<5_000 where transcript == nil { try? await Task.sleep(for: .milliseconds(1)) }
     }
 

@@ -71,6 +71,7 @@ struct VoiceStoreTests {
         try store.write([anna])
         try store.write([])
         #expect(!store.hasVoices && keys.keys.isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: store.directory.path(percentEncoded: false)))
     }
 
     @Test func aRefusedKeyStoresNothing() throws {

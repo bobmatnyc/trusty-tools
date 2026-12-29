@@ -9,13 +9,14 @@ import Testing
 @MainActor struct MeetingVoicesTests {
     private let anna = person("Anna", [1, 0, 0]), ben = person("Ben", [0, 1, 0])
 
-    @Test func nothingIsComparedOrStoredBeforeTheFirstConfirm() async throws {
+    @Test func withNoStoredVoiceNothingIsComparedAndNoKeyIsAsked() async throws {
         let rig = try await VoiceRig()
         #expect(rig.labels == ["Speaker 1", "Speaker 2", "Speaker 3"])
         rig.name(1, "Anna")
-        await rig.voices.textIsReady()
-        await rig.voices.look()
-        #expect(rig.embedder.calls.isEmpty && rig.voices.message == nil)
+        let before = rig.keys.touched
+        #expect(rig.voices.dueText == nil)
+        await rig.voices.compareIfDue()
+        #expect(rig.embedder.calls.isEmpty && rig.voices.message == nil && rig.keys.touched == before)
         #expect(!rig.voices.hasVoices && !rig.store.hasVoices && rig.keys.keys.isEmpty)
     }
 
@@ -38,9 +39,10 @@ import Testing
         #expect(rig.voices.question?.replaces == true, "storing again is asked again")
     }
 
-    @Test func lookingSuggestsAndNamesNothing() async throws {
+    @Test func aReadyTextIsComparedByItselfAndNamesNothing() async throws {
         let rig = try await VoiceRig(stored: [anna, ben])
-        await rig.voices.look()
+        #expect(rig.voices.dueText != nil)
+        await rig.voices.compareIfDue()
         #expect(rig.voices.suggestion(for: 1) == "Anna" && rig.voices.suggestion(for: 2) == "Ben")
         #expect(rig.voices.suggestion(for: 3) == nil)
         #expect(rig.labels == ["Speaker 1", "Speaker 2", "Speaker 3"])
@@ -49,7 +51,7 @@ import Testing
 
     @Test func yesNamesThisTextAndStoresNothing() async throws {
         let rig = try await VoiceRig(stored: [anna])
-        await rig.voices.look()
+        await rig.voices.compareIfDue()
         #expect(rig.voices.suggestion(for: 1) == "Anna")
         let before = try Data(contentsOf: rig.store.directory.appending(path: "voices.sealed"))
         rig.voices.accept(1)
@@ -60,7 +62,7 @@ import Testing
 
     @Test func noTakesTheQuestionAway() async throws {
         let rig = try await VoiceRig(stored: [anna])
-        await rig.voices.look()
+        await rig.voices.compareIfDue()
         #expect(rig.voices.suggestion(for: 1) == "Anna")
         rig.voices.refuse(1)
         #expect(rig.voices.suggestion(for: 1) == nil)
@@ -74,18 +76,18 @@ import Testing
         rig.voices.askToRemember(3)
         #expect(rig.voices.question == nil)
         await rig.open()
-        await rig.voices.look()
+        await rig.voices.compareIfDue()
         #expect(rig.voices.suggestion(for: 3) == nil)
         #expect(rig.embedder.calls.flatMap { $0 }.allSatisfy { $0.lowerBound < 155 })
     }
 
     @Test func numbersOfAnotherModelAreNotComparedAndAreDeleted() async throws {
         let rig = try await VoiceRig(stored: [person("Anna", [1, 0, 0], mark: "old")])
-        await rig.voices.look()
+        await rig.voices.compareIfDue()
         #expect(rig.voices.suggestion(for: 1) == nil && rig.embedder.calls.isEmpty)
         #expect(rig.saved.map(\.name) == ["Anna"] && rig.saved.first?.numbers == nil)
         #expect(rig.saved.first?.dates.count == 1)
-        #expect(rig.voices.message == MeetingVoices.nothingFound)
+        #expect(rig.voices.message == nil)
     }
 
     @Test func deletingAPersonRemovesNameNumbersAndLabel() async throws {
@@ -101,7 +103,7 @@ import Testing
 
     @Test func deleteAllRemovesFileKeyAndNames() async throws {
         let rig = try await VoiceRig(stored: [anna, ben])
-        await rig.voices.look()
+        await rig.voices.compareIfDue()
         rig.voices.accept(1)
         rig.voices.deleteAll()
         #expect(!rig.store.hasVoices && rig.keys.keys.isEmpty && !rig.voices.hasVoices)
@@ -117,7 +119,7 @@ import Testing
         rig.keys.refuses = true
         rig.voices.askToRemember(1)
         #expect(rig.voices.question == nil && rig.voices.message == MeetingVoices.unreadable)
-        await rig.voices.look()
+        await rig.voices.compareIfDue()
         #expect(rig.voices.message == MeetingVoices.unreadable && rig.embedder.calls.isEmpty)
         #expect(try Data(contentsOf: file) == before)
     }
@@ -131,14 +133,24 @@ import Testing
         #expect(rig.voices.rememberedDate(of: 1) == nil)
     }
 
-    @Test func onlyAClickLooksUnlessTheSwitchSaysOtherwise() async throws {
-        #expect(VoiceRules.looksOnlyAfterClick)
-        let waiting = try await VoiceRig(stored: [anna])
-        await waiting.voices.textIsReady()
-        #expect(waiting.embedder.calls.isEmpty && waiting.voices.suggestion(for: 1) == nil)
-        let looking = try await VoiceRig(stored: [anna], looksOnlyAfterClick: false)
-        await looking.voices.textIsReady()
-        #expect(looking.voices.suggestion(for: 1) == "Anna")
+    @Test func eachTextIsComparedOnceAndANewOneAgain() async throws {
+        let rig = try await VoiceRig(stored: [anna])
+        await rig.voices.compareIfDue()
+        rig.voices.refuse(1)
+        #expect(rig.voices.dueText == nil)
+        await rig.voices.compareIfDue()
+        #expect(rig.voices.suggestion(for: 1) == nil && rig.embedder.calls.count == 1)
+        await rig.open()
+        await rig.voices.compareIfDue()
+        #expect(rig.voices.suggestion(for: 1) == "Anna")
+    }
+
+    @Test func aTextWaitsWhileAVoiceIsRememberedAndIsComparedAfter() async throws {
+        let rig = try await VoiceRig(stored: [ben])
+        rig.name(1, "Anna")
+        rig.embedder.during = { #expect(rig.voices.dueText == nil && rig.voices.isBusy) }
+        await rig.remember(1)
+        #expect(rig.voices.dueText != nil)
     }
 
     @Test func aDeleteWhileTheNumbersAreMadeWins() async throws {
@@ -151,7 +163,7 @@ import Testing
 
     @Test func aNewTextHasNoQuestionFromTheOldOne() async throws {
         let rig = try await VoiceRig(stored: [anna])
-        await rig.voices.look()
+        await rig.voices.compareIfDue()
         #expect(rig.voices.suggestion(for: 1) == "Anna")
         await rig.open()
         #expect(rig.voices.suggestion(for: 1) == nil)
@@ -162,19 +174,24 @@ import Testing
         rig.name(1, "Anna")
         rig.keys.refuses = true
         await rig.remember(1)
-        #expect(rig.voices.textLines == MeetingVoices.TextLines(offersLook: false, message: MeetingVoices.notSaved))
+        #expect(rig.voices.textLines == MeetingVoices.TextLines(offersList: false, message: MeetingVoices.notSaved))
     }
 
-    @Test func withoutAModelMarkRememberAndLookSayIt() async throws {
+    @Test func withoutAModelMarkRememberSaysIt() async throws {
         let rig = try await VoiceRig(stored: [ben])
         rig.name(1, "Anna")
         rig.embedder.mark = nil
         await rig.remember(1)
         #expect(rig.voices.message == MeetingVoices.noModel && rig.saved == [ben])
+    }
+
+    @Test func withoutAModelMarkComparingSaysItForThatText() async throws {
+        let rig = try await VoiceRig(stored: [ben])
+        rig.embedder.mark = nil
+        await rig.voices.compareIfDue()
+        #expect(rig.voices.message == MeetingVoices.noModel && rig.embedder.calls.isEmpty)
         await rig.open()
         #expect(rig.voices.message == nil)
-        await rig.voices.look()
-        #expect(rig.voices.message == MeetingVoices.noModel && rig.embedder.calls.isEmpty)
     }
 
     @Test func aFailureOfTheModelIsNotBlamedOnTheStore() async throws {
@@ -185,12 +202,36 @@ import Testing
         #expect(rig.voices.message == MeetingVoices.notMade && !rig.store.hasVoices)
     }
 
-    @Test func nothingFoundDoesNotStayForAnotherText() async throws {
+    @Test func aMissingSuggestionSaysNothing() async throws {
         let rig = try await VoiceRig(stored: [person("Dana", [0.5, 0.5, 0.5])])
-        await rig.voices.look()
-        #expect(rig.voices.message == MeetingVoices.nothingFound)
-        await rig.open()
-        #expect(rig.voices.message == nil)
+        await rig.voices.compareIfDue()
+        #expect(rig.embedder.calls.count == 1 && rig.voices.message == nil)
+        #expect(rig.voices.suggestion(for: 1) == nil)
+    }
+
+    @Test func anErrorThatComesAfterAnotherTextOpenedIsNotSaidThere() async throws {
+        let rig = try await VoiceRig(stored: [anna])
+        rig.embedder.fails = true
+        rig.embedder.during = { rig.startOpening() }
+        await rig.voices.compareIfDue()
+        #expect(rig.embedder.calls.count == 1 && rig.voices.message == nil)
+    }
+
+    @Test func aFailureOfRememberIsSeenAlthoughAnotherTextOpened() async throws {
+        let rig = try await VoiceRig()
+        rig.name(1, "Anna")
+        rig.keys.refuses = true
+        rig.embedder.during = { rig.startOpening() }
+        await rig.remember(1)
+        #expect(rig.voices.message == MeetingVoices.notSaved)
+    }
+
+    @Test func afterDeleteAllTheStartAsksNoKey() async throws {
+        let rig = try await VoiceRig(stored: [ben])
+        rig.voices.deleteAll()
+        let before = rig.keys.touched
+        _ = MeetingVoices(text: rig.text, store: rig.store, embedder: rig.embedder)
+        #expect(rig.keys.touched == before)
     }
 
     @Test func theStartOfTheTesterRemovesALeftKey() async throws {
