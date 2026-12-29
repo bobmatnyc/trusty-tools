@@ -134,13 +134,22 @@ FORMS = {
     "age key": ("AGE-SEC" + "RET-KEY-1" + "Q7" * 29, "age-sec" + "ret-key-1" + "q7" * 29, "AGE-SEC" + "RET-KEY-PQ-1" + "Q7" * 40),
     "`:` or `=`": (*(f"{label}: {HUNTER}" for label in LABELS), *(f"{label.upper()}S={HUNTER}" for label in LABELS), *(f"db{label}s = {HUNTER}" for label in LABELS),
                    *(f"my_{label.title()} := '{HUNTER}'" for label in LABELS)),
-    "a bracket or a quote may stand": (f"config['pass" + f"word'] = '{HUNTER}'", f'env["API_TOK' + f'EN"]: {HUNTER}', f"`pass" + f"word`: {HUNTER}"),
+    "also in bold or italics": ("Pass" + f"word: **{HUNTER}**", "- **Pass" + f"word**: **{HUNTER}**", "API_" + f"KEY = *{HUNTER}*",
+                               "pass" + f"word:\n* {HUNTER}", "**Tok" + f"en:** **{HUNTER}**"),
+    "also with a backslash before it": ('curl -d "{\\"pass' + f'word\\": \\"{HUNTER}\\"}}"', "{\\'api_" + f"key\\': \\'{HUNTER}\\'}}",
+                                       '"{\\"Author' + f'ization\\": \\"Bearer {HUNTER}\\"}}"'),
+    "a bracket or a quote": (f"config['pass" + f"word'] = '{HUNTER}'", f'env["API_TOK' + f'EN"]: {HUNTER}', f"`pass" + f"word`: {HUNTER}"),
     "the next one that is not empty": (*(f"{label}:\n\n\n  {HUNTER}" for label in LABELS), *(f"{label}s =\n{HUNTER}" for label in LABELS)),
     "whose name holds a label": (
         *(f"tool --{label} {HUNTER}" for label in LABELS), *(f"tool --{label}s '{HUNTER}'" for label in LABELS), *(f"--{label}={HUNTER}" for label in LABELS),
         *(f"--{label}s={HUNTER}" for label in LABELS), *(f"x --db{label}   {HUNTER}" for label in LABELS), *(f"x --my-{label}-2 {HUNTER}" for label in LABELS),
         *(f"--db{label}={HUNTER}" for label in LABELS), *(f"--my-{label}-2={HUNTER}" for label in LABELS), "--access" + f"Token {HUNTER}", "--api" + f"key {HUNTER}",
         "--access" + f"Token={HUNTER}", "-pass" + f"word {HUNTER}", "--pass" + f"word \\\n  {HUNTER}", "`--api_" + f"key {HUNTER}`"),
+    "letters, digits, `-`, `_` and `.`": (
+        "--auth.tok" + f"en {HUNTER}", "--db.pass" + f"word '{HUNTER}'", "--auth.tok" + f"en-x={HUNTER}", "-db.pass" + f"word.main {HUNTER}",
+        "--auth.tok" + f"en=-{HUNTER}"),
+    "directly after `=`": ("--dbTok" + f"enValue=-{HUNTER}", "--pass" + f"word=--{HUNTER}", "-tok" + f"en=-{HUNTER}"),
+    "`--max-tokens 100`": ("--max-tok" + "ens 100", "--max-tok" + "ens=100"),
     "in the `value:` next to a `name:`": (
         "- name: DB_PASS" + f"WORD\n  value: {HUNTER}", "- name: 'API_" + f"KEY_2'\n\n  value: '{HUNTER}'", '{"name": "API_' + f'KEY", "value": "{HUNTER}"}}',
         '{"name": "API_' + f'KEY", "type": "x", "value": "{HUNTER}"}}', '{"value": "' + HUNTER + '", "name": "API_' + 'KEY"}',
@@ -348,7 +357,8 @@ class RefusalTest(TemplateCase):
     def test_the_forms_that_the_readme_allows_and_options_without_a_value_pass(self):
         for text in ("ssh://git" + AT + "host.invalid/x", URL + "git" + AT + "host.invalid/x", "docker run -u 1000:1000 x", '-v "$PWD":/work', "pass" + "word: ****",
                      "\u26a0\ufe0f", "/home/agent/x", "Use `--pass" + "word`, or --tok" + "en, or --api-key.", "tool --show-keys --all", "tool --keys", "(--tokens)",
-                     "--pass" + "word -", "A well-known-key point.", "- name: build\n  value: 3", "sort -u names.txt", "-user x"):
+                     "--pass" + "word -", "A well-known-key point.", "- name: build\n  value: 3", '-v \\"$PWD\\":/work', "Use --max-tok" + "ens. Then go on.",
+                     "See --auth.tok" + "en. Then go on.", "--auth.tok" + "en --all", "--config.file x", "sort -u names.txt", "-user x"):
             with self.subTest(text=ascii(text)):
                 self.assertIsNone(template.problem(text))
 
@@ -443,10 +453,11 @@ class RefusalTest(TemplateCase):
 
     def test_a_large_file_of_near_misses_is_read_fast(self):
         parts = ("key", "://", "~", "sk-", "git@", "://git@", "-u ", "-u", "-u`", "-u a", "--", "--a-", "--pass", "name: ", "name:", "value:", "value:\n", "name: a", "name: key ", "value: a ", "name: key\n", "-key", "--key ", "-key-", "'", "a:", "-u'", "eyJa", "eyJ.", "-", "- ",
-                 "#", "=", ":", "*", "\n", " ", "\u00a0", "/", ".", "a", "eyJ", "/home/", "/home/agent/", "/users/", "authorization:", "?", "&x-a", '"', "$HOME", "0", "\ufdfa", "\u0301")
-        heads = ("", "key", "://", "git@", "-u", "--", "--pass", "name:", "value:", "name: a", "authorization:", "/home/agent/", "?", "eyJ", "--key", "-u'", "value: a", "name: key ")
+                 "--a.", ".-", "-.", "--key.", "--key=", "--key=-", "key: *", "key:* ", "key\\", "key\\\":", "* ", "\\", "authorization\\", "#", "=", ":", "*", "\n", " ", "\u00a0", "/", ".", "a", "eyJ", "/home/", "/home/agent/", "/users/", "authorization:", "?", "&x-a", '"', "$HOME", "0", "\ufdfa", "\u0301")
+        heads = ("", "key", "://", "git@", "-u", "--", "--pass", "name:", "value:", "name: a", "authorization:", "/home/agent/", "?", "eyJ", "--key", "--.", "--key.", "--key=", "key:", "key\\", "authorization\\", "-u'", "value: a", "name: key ")
         texts = [head + part * (32700 // len(part.encode())) for part in parts for head in heads]
-        texts += ["-----BEGIN " + "A" * 32000, "://" + "a" * 32000 + " ", "/home/agent/" + "a/" * 16000 + ".", "key:" + "*" * 16000 + " " * 16000 + "*"]
+        texts += ["-----BEGIN " + "A" * 32000, "://" + "a" * 32000 + " ", "/home/agent/" + "a/" * 16000 + ".", "key:" + "*" * 16000 + " " * 16000 + "*",
+                  "key:" + "* " * 16000]
         slowest = 0.0
         for text in texts:
             text = text.encode()[:32768].decode("utf-8", "ignore")

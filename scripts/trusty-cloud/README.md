@@ -108,6 +108,9 @@ recorded, e.g. on a full disk (`stop.by` is `events`).
 `teardown` and `cleanup` of a live run go through it too (`stop.by` is `operator`). With no live agent, `stop`, `teardown`
 and `cleanup` share `ops.end_without_agent`: end the run's own tunnel and wait for its end, remove, list, record the stop.
 
+A model call that is already open when a run stops may still be billed. The first step of a stop cuts the link to the signer, and
+after that no new call gets through.
+
 Every process of a run starts through one gate (`tc_run/gate.py`). A stop closes it first: the tunnel and the forwarder
 end, a node command that boot, checkout or `finalize` has open is killed, and nothing new can start. A `finalize` cut
 this way records no test result. When a command was cut, or boot had not ended, the agent removes and lists the
@@ -270,10 +273,11 @@ looked up, and no template is used without the option.
   private key or an age key;
 - a file has a value beside a secret's label. The labels are `key`, `token`, `secret`, `password`, `passwd`, `pwd`, `passphrase`
   and `credential`, also as the end of a longer word, and each with an `s`. The value may follow `:` or `=`, on that line or
-  the next one that is not empty; a bracket or a quote may stand between the label and that sign. Stars alone are no value, and
-  `"$PWD":/work` is allowed;
+  the next one that is not empty, also in bold or italics. Between the label and that sign, a bracket or a quote may stand, also with a
+  backslash before it. Stars alone are no value, and `"$PWD":/work` is allowed;
 - a file has an option whose name holds a label anywhere, such as `--password x`, `-token x` or `--dbTokens=x`, with a value after
-  a blank or `=`. A value that starts with `-` after a blank is read as the next option;
+  a blank or `=`. The name may have letters, digits, `-`, `_` and `.`. After a blank, what starts with `-` is read as the next
+  option; directly after `=` it is a value;
 - a file has a value in the `value:` next to a `name:` that holds a label. Both may be in either order, on one line or on two with only
   empty lines between;
 - a file has a sign-in: text before `@` in the host part of a URL (`git@` alone is allowed, as in `ssh://git@host`), `Authorization: Bearer` or
@@ -283,7 +287,8 @@ looked up, and no template is used without the option.
   `/home/agent`, a path from `/home/agent` with `..` in it, `/root/`, `/var/root`, `~/`, `$HOME/`, `%USERPROFILE%` or
   `C:\Users\`.
 
-These patterns also refuse harmless text of the same form, such as `Key: use tabs`: reword it.
+These patterns also refuse harmless text of the same form, such as `Key: use tabs`, a list with stars after `Keys:`, or the option
+`--max-tokens 100`: reword it.
 
 The refusal names the file, the rule and the line, never the text. This list is partial, and other forms pass: an unlabelled
 random string, a label with more words before the value (`API_KEY_PROD=`, "the password is"), a key of a service that is not named

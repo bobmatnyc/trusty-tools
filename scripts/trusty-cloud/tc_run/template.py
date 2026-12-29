@@ -44,7 +44,7 @@ CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]|\r(?!\n)")
 VARIATION = re.compile("[\ufe00-\ufe0f\U000e0100-\U000e01ef]")      # they only pick the look of the character before
 SHOWN_NAME = re.compile(r"[A-Za-z0-9._-]{1,40}")
 # `"$PWD":/work` is the shell's own variable in a mount, not a password.
-LABEL = r"(?:key|token|secret|password|passwd|pwd(?!(?<=\$pwd)[\"']?:/)|passphrase|credential)"
+LABEL = r"(?:key|token|secret|password|passwd|pwd(?!(?<=\$pwd)\\?[\"']?:/)|passphrase|credential)"
 # A name and its value in two fields, as in a YAML or JSON list of variables, on one line or on two with only blank ones between.
 NAMED = rf"name[\"']?\s*:\s*[\"']?(?=[\w.-]*{LABEL})"
 VALUED = r"value[\"']?\s*:\s*\S"
@@ -70,11 +70,13 @@ RULES = [
     # `git@host` alone is no sign-in; one more `@` before the path is.
     ("url-sign-in", re.compile(r":(?:\\?/){2}(?!git@[^\s/@]*(?![^\s/]))[^\s/]*@|git@[^\s/@]+@")),
     ("url-signature", re.compile(r"(?i)[?&;](?:x-[a-z]{1,8}-)?sig(?:nature)?=[^\s&]")),
-    ("authorization", re.compile(r"(?i)authorization[\"'`*\])]*\s*[:=,][\"'`*\s]*(?:bearer|basic)\s+\S")),
-    ("secret-assignment", re.compile(rf"(?i){LABEL}s?[\"'`*\])]*\s*[:=][=>]?\**\s*[^\s*]")),
+    ("authorization", re.compile(r"(?i)authorization[\"'`*\])\\]*\s*[:=,][\"'`*\s\\]*(?:bearer|basic)\s+\S")),
+    ("secret-assignment", re.compile(rf"(?i){LABEL}s?[\"'`*\])\\]*\s*[:=][=>]?[\s*]*[^\s*]")),
     # `(?>...)`: only the first of a line is tried, else a line of many would take the square of its length.
     ("secret-name-and-value", re.compile(rf"(?im)^(?>[^\n]*?{NAMED}){NEXT}{VALUED}|^(?>[^\n]*?{VALUED}){NEXT}{NAMED}")),
-    ("secret-option", re.compile(rf"(?i)(?<![\w-])--?(?=[\w-]*{LABEL})[\w-]++[\s=]++(?!-)\S"
+    # A name with dots is a second form: one form for both would start again at each `-` after a dot. A last dot ends a sentence.
+    ("secret-option", re.compile(rf"(?i)(?:(?<![\w-])--?(?=[\w-]*{LABEL})[\w-]++|(?<![\w.-])--?(?=[\w.-]*{LABEL})[\w.-]++(?<!\.))"
+                                 r"[\s=]++(?:(?<==)|(?!-))\S"
                                  r"|(?<![\w-])(?:-[a-z]{0,8}u|--(?:proxy-)?user)[\s=]*+(?![\"']?[0-9]+:[0-9]+(?![^\s\"'`,)]))"
                                  r"(?:\"[^\"\n:]{0,256}\"?|'[^'\n:]{0,256}'?|[^\s:`]{0,256}):[^\s:]")),
     ("private-path", re.compile(r"(?i)/users/+[^/\s]|/home/+(?!(?-i:agent)(?![\w.-]))[^/\s]|/var/+root(?![\w-])|(?<![\w.})-])/root/"
