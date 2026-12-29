@@ -1063,6 +1063,7 @@ fn ls_test_session(
         source_id: source_id.map(str::to_owned),
         task: task.map(str::to_owned),
         cwd: None,
+        conversation_lost: None,
         claude_session_id: None,
         deliverable_id: None,
         pane_id: None,

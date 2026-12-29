@@ -36,15 +36,17 @@
 //! `an_expanded_output_writes_no_row`,
 //! `the_basis_names_the_compression_path`,
 //! `no_row_without_a_session_id`,
-//! `no_row_when_the_session_model_cannot_be_priced`,
+//! `every_compress_row_carries_the_tm_surface`,
 //! `a_ledger_write_failure_does_not_fail_the_compression`.
 
 use std::path::Path;
 
-use crate::core::savings::{BYTES_PER_TOKEN, SavingsRow, TECHNIQUE_COMPRESS, append_row, now_ts};
+use crate::core::savings::{
+    BYTES_PER_TOKEN, SURFACE_TM, SavingsRow, TECHNIQUE_COMPRESS, append_row, now_ts,
+};
 use crate::core::savings_divert::{MIN_COST_SAVED_USD, ParentModel, resolve_session_price};
 use crate::core::savings_opportunity::{
-    OPPORTUNITY_DAY_CAP_BYTES, OPPORTUNITY_KEEP_DAYS, TOOL_TYPE_BASH, TaggedSavingsRow,
+    MAIN_AGENT, OPPORTUNITY_DAY_CAP_BYTES, OPPORTUNITY_KEEP_DAYS, TOOL_TYPE_BASH, TaggedSavingsRow,
     append_day_line,
 };
 
@@ -55,9 +57,9 @@ use crate::core::savings_opportunity::{
 /// which runs are worth a row. Taking the framework `root` as an argument (not
 /// resolving it here) keeps this writer and the statusline reader on the SAME
 /// root, the way [`crate::core::savings_divert::record_divert`] does.
-/// What: declines on an empty `session_id`, an unpriceable session model, or a
-/// non-positive byte delta; otherwise appends — tagged `tool_type: bash` and
-/// `tool_name` (#10973) — to
+/// What: declines on an empty `session_id` or a non-positive byte delta;
+/// otherwise appends — tagged `tool_type: bash`, `tool_name` (#10973) and, when
+/// known, `agent` (#11034, see [`row_agent`]) — to
 /// [`crate::core::savings::savings_log_in`]. Every failure is a log line and a
 /// return — never an error to the caller.
 /// Test: `a_compress_run_appends_exactly_one_row`, `passthrough_output_writes_no_row`.
@@ -68,44 +70,62 @@ pub fn record_compress(
     bytes_before: usize,
     bytes_after: usize,
     compression_path: &str,
+    agent: Option<&str>,
 ) {
-    record_compress_with(
+    record_tagged_with(
         root,
         session_id,
-        tool_name,
-        bytes_before,
-        bytes_after,
+        (tool_name, agent, None),
+        (bytes_before, bytes_after),
         compression_path,
         || resolve_session_price(root, session_id),
     );
 }
 
-/// [`record_compress`] with the price lookup injected.
+/// Longest agent name a row of either ledger stores (#10973, #11034).
+const AGENT_NAME_MAX: usize = 64;
+
+/// `raw` as the agent name a row may store, or `None` when it is unusable.
 ///
-/// Why: the decline branches and the fail-open write branch are assertable from
-/// a tempdir this way, with no configured model and no process-wide env
-/// mutation (#5544).
-/// What: see [`record_compress`]. `price` resolves the session's model, its
-/// USD-per-million input rate, and which source named it.
-/// Test: `no_row_without_a_session_id`,
-/// `a_ledger_write_failure_does_not_fail_the_compression`.
-fn record_compress_with(
-    root: &Path,
-    session_id: &str,
-    tool_name: &str,
-    bytes_before: usize,
-    bytes_after: usize,
-    compression_path: &str,
-    price: impl FnOnce() -> Option<ParentModel>,
-) {
-    record_tagged_with(
-        root,
-        session_id,
-        (tool_name, None),
-        (bytes_before, bytes_after),
-        compression_path,
-        price,
-    );
+/// Why (#11034): the name comes from outside and crosses a shell command, so an
+/// odd one must read as unknown and never fail a call.
+/// What: trimmed and cut to [`AGENT_NAME_MAX`] characters. `None` when empty,
+/// or when any character is not an ASCII letter, a digit, a space or one of
+/// `. _ : / -`.
+/// Test: `row_agent_bounds_the_name_and_refuses_odd_characters`.
+pub fn row_agent(raw: &str) -> Option<String> {
+    let safe = |c: char| c.is_ascii_alphanumeric() || " ._:/-".contains(c);
+    let name = raw.trim();
+    if name.is_empty() || !name.chars().all(safe) {
+        return None;
+    }
+    // ASCII only, so a character is a byte.
+    let name = &name[..name.len().min(AGENT_NAME_MAX)];
+    Some(name.trim_end().to_string())
+}
+
+/// The agent a hook payload's call ran in: the one naming rule for both the
+/// savings and the opportunity ledger (#11034, #10973).
+///
+/// Why: Claude Code sends `agent_id` only for a call inside a subagent, so its
+/// absence marks the main session. `agent_type` alone does not: a main session
+/// started with `--agent pm` carries one too, and it is still the main session.
+/// What: no `agent_id` and `may_be_main` → [`MAIN_AGENT`]. Otherwise
+/// `agent_type` through [`row_agent`], or `None` when the payload does not
+/// settle it. A subagent itself named `main` is `None`, never the main session.
+/// `may_be_main` is false where a missing `agent_id` proves nothing: in a
+/// process tm spawned as a sub-agent, or on an event other than a tool call.
+/// Test: `only_a_call_without_an_agent_id_is_the_main_session`,
+/// `an_opportunity_row_names_its_caller_as_a_compress_row_does`.
+pub fn caller_agent(payload: &serde_json::Value, may_be_main: bool) -> Option<String> {
+    let no_id = match payload.get("agent_id") {
+        None | Some(serde_json::Value::Null) => true,
+        Some(id) => id.as_str() == Some(""),
+    };
+    if no_id && may_be_main {
+        return Some(MAIN_AGENT.to_string());
+    }
+    row_agent(payload.get("agent_type")?.as_str()?).filter(|name| name != MAIN_AGENT)
 }
 
 /// One step of a chained Bash call, for the row that step writes (#11507).
@@ -129,27 +149,29 @@ pub fn record_compress_step(
     (bytes_before, bytes_after): (usize, usize),
     compression_path: &str,
     chain: ChainTag<'_>,
+    agent: Option<&str>,
 ) {
     record_tagged_with(
         root,
         session_id,
-        (tool_name, Some(chain)),
+        (tool_name, agent, Some(chain)),
         (bytes_before, bytes_after),
         compression_path,
         || resolve_session_price(root, session_id),
     );
 }
 
-/// [`record_compress_with`] carrying the #11507 chain tag, when there is one.
+/// [`record_compress`] with the price lookup injected, carrying the agent
+/// (#11034) and the #11507 chain tag, when there is one.
 ///
 /// Test: `a_chain_step_row_carries_its_tool_and_the_chain_fields`.
 pub(crate) fn record_tagged_with(
     root: &Path,
     session_id: &str,
-    (tool_name, chain): (&str, Option<ChainTag<'_>>),
+    (tool_name, agent, chain): (&str, Option<&str>, Option<ChainTag<'_>>),
     (bytes_before, bytes_after): (usize, usize),
     compression_path: &str,
-    price: impl FnOnce() -> Option<ParentModel>,
+    price: impl FnOnce() -> ParentModel,
 ) {
     if session_id.trim().is_empty() {
         tracing::debug!("no session id: writing no compress savings row");
@@ -185,6 +207,7 @@ pub(crate) fn record_tagged_with(
         row: &row,
         tool_type: TOOL_TYPE_BASH,
         tool_name,
+        agent: agent.and_then(row_agent),
         chain_shape: chain.map(|c| c.shape),
         steps: chain.map(|c| c.steps),
     };
@@ -197,20 +220,6 @@ pub(crate) fn record_tagged_with(
     }
 }
 
-/// Build the row, or decline to.
-///
-/// Why: separating the arithmetic from the IO makes every decline a unit test
-/// rather than a filesystem assertion, and it is where the "never fabricate a
-/// positive" rule lives for this technique.
-/// What: before-tokens FLOOR and after-tokens CEIL, so rounding can only
-/// understate the saving — the same divisor and the same direction the divert
-/// producer uses, so the two techniques' figures stay comparable. Declines when
-/// the compressed output is not smaller than the input (the passthrough case),
-/// when the session's model cannot be priced, or when the priced delta rounds
-/// below [`MIN_COST_SAVED_USD`].
-/// Test: `a_hand_computed_byte_delta_matches_the_row`,
-/// `passthrough_output_writes_no_row`, `an_expanded_output_writes_no_row`,
-/// `no_row_when_the_session_model_cannot_be_priced`.
 /// The directory of day files a zero-gain compress decline is appended to (#11560).
 ///
 /// What: `<root>/usage/compress-declines/<YYYY-MM-DD>.jsonl`, bounded like the
@@ -273,12 +282,26 @@ pub fn compress_gains(bytes_before: usize, bytes_after: usize) -> bool {
     before_tokens > after_tokens
 }
 
+/// Build the row, or decline to.
+///
+/// Why: separating the arithmetic from the IO makes every decline a unit test
+/// rather than a filesystem assertion, and it is where the "never fabricate a
+/// positive" rule lives for this technique.
+/// What: before-tokens FLOOR and after-tokens CEIL, so rounding can only
+/// understate the saving — the same divisor and the same direction the divert
+/// producer uses, so the two techniques' figures stay comparable. Declines when
+/// the compressed output is not smaller than the input (the passthrough case),
+/// or when the priced delta rounds below [`MIN_COST_SAVED_USD`]. #11034: with
+/// no certain price for the model the row is marked `cost_unknown`.
+/// Test: `a_hand_computed_byte_delta_matches_the_row`,
+/// `passthrough_output_writes_no_row`, `an_expanded_output_writes_no_row`,
+/// `a_session_without_one_certain_price_keeps_its_tokens_with_the_cost_unknown`.
 fn compress_row(
     session_id: &str,
     bytes_before: usize,
     bytes_after: usize,
     compression_path: &str,
-    price: impl FnOnce() -> Option<ParentModel>,
+    price: impl FnOnce() -> ParentModel,
 ) -> Option<SavingsRow> {
     let before_tokens = (bytes_before as f64 / BYTES_PER_TOKEN).floor() as i64;
     let after_tokens = (bytes_after as f64 / BYTES_PER_TOKEN).ceil() as i64;
@@ -296,27 +319,33 @@ fn compress_row(
         );
         return None;
     }
-    let Some(ParentModel {
+    let ParentModel {
         id: model,
         input_per_million,
         source,
-    }) = price()
-    else {
-        tracing::warn!(
-            session_id,
-            "the session's model is unknown or unpriceable; writing no compress savings row"
-        );
-        return None;
+    } = price();
+    let (cost_saved_usd, priced) = match input_per_million {
+        Some(rate) => {
+            let cost = (tokens_saved as f64 / 1_000_000.0) * rate;
+            if !cost.is_finite() || cost < MIN_COST_SAVED_USD {
+                tracing::debug!(
+                    session_id,
+                    tokens_saved,
+                    "the priced delta rounds to nothing; writing no savings row"
+                );
+                return None;
+            }
+            (
+                cost,
+                format!("priced at {model} ({source}) input ${rate}/Mtok"),
+            )
+        }
+        // #11034: the tokens are real; the money is not known, so not claimed.
+        None => (
+            0.0,
+            format!("saving not priced: no certain price for {model} ({source})"),
+        ),
     };
-    let cost_saved_usd = (tokens_saved as f64 / 1_000_000.0) * input_per_million;
-    if !cost_saved_usd.is_finite() || cost_saved_usd < MIN_COST_SAVED_USD {
-        tracing::debug!(
-            session_id,
-            tokens_saved,
-            "the priced delta rounds to nothing; writing no savings row"
-        );
-        return None;
-    }
     Some(SavingsRow {
         ts: now_ts(),
         session_id: session_id.to_string(),
@@ -329,10 +358,11 @@ fn compress_row(
         cost_saved_usd,
         basis: format!(
             "output {before_tokens} tok - compressed {after_tokens} tok, \
-             at {BYTES_PER_TOKEN} B/token, via {compression_path}, priced at \
-             {model} ({source}) input ${input_per_million}/Mtok"
+             at {BYTES_PER_TOKEN} B/token, via {compression_path}, {priced}"
         ),
         model_source: source.to_string(),
+        surface: SURFACE_TM.to_string(),
+        cost_unknown: input_per_million.is_none(),
     })
 }
 

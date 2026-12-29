@@ -17,12 +17,12 @@ use crate::core::savings::{fold_session, savings_log_in};
 
 /// A price stand-in: Sonnet's published input rate, as the shared table carries
 /// it. Used so the arithmetic below is hand-checkable.
-fn sonnet_price() -> Option<ParentModel> {
-    Some(ParentModel {
+fn sonnet_price() -> ParentModel {
+    ParentModel {
         id: "claude-sonnet-4-6".to_string(),
-        input_per_million: 3.0,
+        input_per_million: Some(3.0),
         source: MODEL_SOURCE_STATUSLINE,
-    })
+    }
 }
 
 /// The real price lookup, pinned to a Fable parent session.
@@ -30,18 +30,17 @@ fn sonnet_price() -> Option<ParentModel> {
 /// Why (#6972): this is `resolve_session_price`'s tail with the model fixed
 /// instead of resolved from the three sources, so the test exercises the shared
 /// table rather than a stand-in. Before #6972 the table returned `None` for this
-/// slug and the closure declined, which is exactly what the test below rejects.
+/// slug, which is exactly what the test below rejects.
 /// What: `claude-fable-5-1` and its table input rate, attributed to the
 /// statusline record — the source a real Fable session prices from.
 /// Test: `a_fable_parent_session_produces_a_priced_row`.
-fn fable_price() -> Option<ParentModel> {
+fn fable_price() -> ParentModel {
     let model = "claude-fable-5-1".to_string();
-    let pricing = trusty_common::inference::pricing(&model)?;
-    Some(ParentModel {
-        input_per_million: pricing.input,
+    ParentModel {
+        input_per_million: trusty_common::inference::pricing(&model).map(|p| p.input),
         id: model,
         source: MODEL_SOURCE_STATUSLINE,
-    })
+    }
 }
 
 /// Why (#6959 acceptance criterion 1): the hand-computed delta is the whole
@@ -100,22 +99,16 @@ fn divert_row_carries_the_named_technique() {
     assert_eq!(row.technique, "divert");
 }
 
-/// Why (#6959): a model the shared table does not know must decline the row,
-/// never substitute a guessed rate. A fabricated price is worse than no figure —
-/// it is a figure the operator would act on.
+/// Why (#6959): a saving priced at nothing, less the worker's cost, is a loss.
 /// Test: itself.
 #[test]
-fn no_row_when_the_parent_model_cannot_be_priced() {
+fn no_row_at_a_zero_rate() {
     assert!(
-        divert_row("sess-a", 400_000, 4_000, 0.02, || None).is_none(),
-        "an unpriceable parent model must write no row"
-    );
-    assert!(
-        divert_row("sess-a", 400_000, 4_000, 0.02, || Some(ParentModel {
+        divert_row("sess-a", 400_000, 4_000, 0.02, || ParentModel {
             id: "m".to_string(),
-            input_per_million: 0.0,
+            input_per_million: Some(0.0),
             source: MODEL_SOURCE_CONFIG_FALLBACK,
-        }))
+        })
         .is_none(),
         "a zero rate must write no row"
     );
@@ -260,20 +253,17 @@ fn a_ledger_write_failure_does_not_fail_the_diversion() {
 #[test]
 fn resolve_session_price_agrees_with_the_shared_table() {
     let dir = tempfile::tempdir().expect("temp dir");
-    // A machine configured for a model outside the table resolves to `None`,
-    // which declines the row — the documented behaviour, not a test failure.
-    if let Some(parent) = resolve_session_price(dir.path(), "sess-a") {
-        let table = trusty_common::inference::pricing(&parent.id)
-            .expect("the resolved model must be one the table knows");
-        assert_eq!(
-            parent.input_per_million, table.input,
-            "the rate must be the table's input rate"
-        );
-        assert!(
-            parent.input_per_million > 0.0,
-            "a priced model must have a positive input rate"
-        );
-    }
+    // #11034: a machine configured for a model outside the table has no rate.
+    let parent = resolve_session_price(dir.path(), "sess-a");
+    let table = trusty_common::inference::pricing(&parent.id).map(|p| p.input);
+    assert_eq!(
+        parent.input_per_million, table,
+        "the rate must be the table's input rate"
+    );
+    assert!(
+        table.is_none_or(|rate| rate > 0.0),
+        "a priced model must have a positive input rate"
+    );
 }
 
 /// Why (#6972): this is the precedence the issue is about, driven with every
@@ -368,12 +358,10 @@ fn the_config_chain_is_the_last_resort() {
 /// Test: itself.
 #[test]
 fn divert_row_names_the_model_source() {
-    let guessed = divert_row("sess-a", 400_000, 4_000, 0.02, || {
-        Some(ParentModel {
-            id: "claude-sonnet-4-6".to_string(),
-            input_per_million: 3.0,
-            source: MODEL_SOURCE_CONFIG_FALLBACK,
-        })
+    let guessed = divert_row("sess-a", 400_000, 4_000, 0.02, || ParentModel {
+        id: "claude-sonnet-4-6".to_string(),
+        input_per_million: Some(3.0),
+        source: MODEL_SOURCE_CONFIG_FALLBACK,
     })
     .expect("a row");
     assert_eq!(guessed.model_source, MODEL_SOURCE_CONFIG_FALLBACK);
@@ -400,9 +388,9 @@ fn a_recorded_opus_session_prices_its_diversion_at_opus() {
     let dir = tempfile::tempdir().expect("temp dir");
     crate::core::session_model::record_session_model(dir.path(), "sess-a", "claude-opus-4-5");
 
-    let parent = resolve_session_price(dir.path(), "sess-a").expect("opus must price");
+    let parent = resolve_session_price(dir.path(), "sess-a");
     assert_eq!(parent.id, "claude-opus-4-5");
-    assert_eq!(parent.input_per_million, 5.0);
+    assert_eq!(parent.input_per_million, Some(5.0));
     assert_eq!(parent.source, MODEL_SOURCE_STATUSLINE);
 
     record_divert(dir.path(), "sess-a", 400_000, 4_000, 0.02);
@@ -415,19 +403,18 @@ fn a_recorded_opus_session_prices_its_diversion_at_opus() {
     );
 }
 
-/// Why (#13818): a Claude version outside the price table took its family's old
-/// price, and the ledger stored it as a measured saving. Haiku 5.5 has two
-/// prices by prompt size, which a savings row does not know, so it writes none.
-/// What: both producers that share `resolve_session_price` leave no ledger.
+/// #11034 AC4 (was #13818's "writes no row"): a session on a model with no
+/// certain price keeps its token counts, marks the cost unknown, and no reader
+/// counts the cost as 0 or drops the tokens.
+/// What: both producers that share `resolve_session_price` write a marked row
+/// through the real price table; the folds, the status JSON and text read it.
 /// Test: itself.
 #[test]
-fn a_session_without_one_certain_price_writes_no_row() {
+fn a_session_without_one_certain_price_keeps_its_tokens_with_the_cost_unknown() {
     for model in ["claude-opus-5-7", "claude-haiku-5-5"] {
         let dir = tempfile::tempdir().expect("temp dir");
         crate::core::session_model::record_session_model(dir.path(), "sess-a", model);
-
-        assert_eq!(resolve_session_price(dir.path(), "sess-a"), None, "{model}");
-        record_divert(dir.path(), "sess-a", 400_000, 4_000, 0.0);
+        record_divert(dir.path(), "sess-a", 400_000, 4_000, 0.02);
         crate::core::savings_compress::record_compress(
             dir.path(),
             "sess-a",
@@ -435,9 +422,65 @@ fn a_session_without_one_certain_price_writes_no_row() {
             400_000,
             4_000,
             "native_fallback",
+            None,
         );
-        assert!(!savings_log_in(dir.path()).exists(), "{model} wrote a row");
+
+        let ledger = savings_log_in(dir.path());
+        let text = std::fs::read_to_string(&ledger).expect("both producers write a row");
+        assert_eq!(text.lines().count(), 2, "{model}: {text}");
+        for line in text.lines() {
+            let row: serde_json::Value = serde_json::from_str(line).expect("json");
+            assert_eq!(row["tokens_saved"], 99_000, "{line}");
+            assert_eq!(row["tokens_before"], 100_000, "{line}");
+            assert_eq!(row["cost_unknown"], true, "{line}");
+            assert_eq!(row["cost_saved_usd"], 0.0, "no money is claimed: {line}");
+            assert_eq!(row["model_source"], MODEL_SOURCE_STATUSLINE, "{line}");
+            assert!(row["basis"].as_str().is_some_and(|b| b.contains(model)));
+        }
+        let total = fold_session(&ledger, "sess-a");
+        assert_eq!((total.rows, total.tokens_saved), (2, 198_000), "{model}");
+        assert_eq!(total.percent_saved(None), Some(99));
+
+        let report = crate::core::savings_status::fold_status(
+            dir.path(),
+            crate::core::savings_status::GroupBy::Tool,
+            2,
+            chrono::Utc::now().date_naive(),
+        );
+        let json = serde_json::to_value(&report).expect("json");
+        let days = json["days"].as_array().expect("days");
+        let unknown: u64 = days
+            .iter()
+            .filter_map(|d| d["cost_unknown_rows"].as_u64())
+            .sum();
+        assert_eq!(unknown, 1, "the one compress row: {json}");
+        let shown = crate::core::savings_status::render_text(&report);
+        assert!(shown.contains("cost unknown for 1 compress row"), "{shown}");
+        assert!(!shown.contains('$'), "no money figure: {shown}");
     }
+}
+
+/// #11034: the worker's own bill is known while the saving's price is not. The
+/// row says so in its basis and claims no money; a bill that is not an amount
+/// still writes no row.
+/// Test: itself.
+#[test]
+fn an_unpriced_diversion_names_the_worker_cost_and_claims_no_saving() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    crate::core::session_model::record_session_model(dir.path(), "sess-a", "claude-opus-5-7");
+    for broken in [f64::NAN, f64::INFINITY, -0.5] {
+        record_divert(dir.path(), "sess-a", 400_000, 4_000, broken);
+    }
+    record_divert(dir.path(), "sess-a", 400_000, 4_000, 0.02);
+
+    let text = std::fs::read_to_string(savings_log_in(dir.path())).expect("one row");
+    assert_eq!(text.lines().count(), 1, "{text}");
+    let row: serde_json::Value = serde_json::from_str(text.trim()).expect("json");
+    assert_eq!(row["cost_saved_usd"], 0.0);
+    assert_eq!(row["cost_unknown"], true);
+    let basis = row["basis"].as_str().expect("basis");
+    assert!(basis.contains("worker cost $0.020000"), "{basis}");
+    assert!(basis.contains("saving not priced"), "{basis}");
 }
 
 /// Why (#13629): a model the table does not know must never price at zero, and

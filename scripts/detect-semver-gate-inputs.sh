@@ -95,6 +95,7 @@ is_gate_input() {
     scripts/detect-semver-gate-inputs.sh) return 0 ;;
     scripts/lib/rustdoc_walk.py) return 0 ;;
     scripts/lib/build_accel.sh) return 0 ;;
+    scripts/lib/crate_lookup.sh) return 0 ;;
     scripts/build_accel_selftest.sh) return 0 ;;
     scripts/semver-checks-crate-exclusions.tsv) return 0 ;;
     scripts/semver-checks-feature-exclusions.tsv) return 0 ;;

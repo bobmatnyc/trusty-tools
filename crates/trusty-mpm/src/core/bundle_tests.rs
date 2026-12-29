@@ -35,6 +35,10 @@ mod milestone_order;
 #[path = "bundle_scratch_git_tests.rs"]
 mod scratch_git;
 
+// #13814: the cleanup rule reaches every agent.
+#[path = "bundle_cleanup_rule_tests.rs"]
+mod cleanup_rule;
+
 /// A skill file's text from the checkout's content (#9012: skills are runtime
 /// content, no longer compiled-in constants).
 fn skill_text(path: &str) -> &'static str {

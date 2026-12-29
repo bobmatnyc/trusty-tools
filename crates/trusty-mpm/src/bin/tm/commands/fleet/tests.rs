@@ -117,7 +117,8 @@ fn cli_parses_fleet_relaunch() {
     assert!(matches!(
         cli.command.unwrap(),
         Command::Fleet {
-            action: FleetAction::Relaunch { dir: None, session: Some(s) }
+            // #14511: a person's relaunch is never the daemon's automatic one.
+            action: FleetAction::Relaunch { dir: None, session: Some(s), after_server_loss: false }
         } if s == "tm-sup"
     ));
 }

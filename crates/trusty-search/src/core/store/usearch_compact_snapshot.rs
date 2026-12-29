@@ -21,7 +21,9 @@
 use anyhow::{anyhow, Result};
 use usearch::{Index, ScalarKind};
 
-use super::usearch_requant::{add_parallel, new_rebuild_index, rebuild_threads, RebuildFault};
+use super::usearch_requant::{
+    add_parallel, new_rebuild_index, rebuild_threads, BuildCounts, RebuildFault,
+};
 use super::usearch_store::UsearchStore;
 
 /// Size of one piece of the vector copy: 64 MiB, rounded down to whole rows.
@@ -169,25 +171,25 @@ fn extract_vectors(
 }
 
 /// Build a fresh graph from `snapshot` at its precision, holding no store
-/// lock; returns it and the count of keys the copy had no vector for.
+/// lock; returns it, the keys the copy had no vector for and those left stranded.
 /// `fault` runs before each add (#9450 crash-safety tests).
 pub(super) async fn build_from_snapshot(
     snapshot: VectorSnapshot,
     label: String,
     path: String,
     fault: RebuildFault,
-) -> Result<(Index, usize)> {
-    tokio::task::spawn_blocking(move || -> Result<(Index, usize)> {
+) -> Result<(Index, BuildCounts)> {
+    tokio::task::spawn_blocking(move || -> Result<(Index, BuildCounts)> {
         let (n, dim) = (snapshot.keys.len(), snapshot.dim);
         let rebuilt = new_rebuild_index(dim, snapshot.kind, n, &label)?;
-        let missing = add_parallel(&rebuilt, n, dim, &label, &path, &fault, &|i, buffer| {
+        let counts = add_parallel(&rebuilt, n, dim, &label, &path, &fault, &|i, buffer| {
             if !snapshot.present[i] {
                 return Ok(None);
             }
             buffer.copy_from_slice(snapshot.row(i));
             Ok(Some(snapshot.keys[i]))
         })?;
-        Ok((rebuilt, missing))
+        Ok((rebuilt, counts))
     })
     .await
     .map_err(|e| anyhow!("usearch compaction build task panicked: {e}"))?

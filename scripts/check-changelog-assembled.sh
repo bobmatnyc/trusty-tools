@@ -62,7 +62,8 @@
 #                        will actually ship.
 #   --repo <dir>         operate on a different repo root (self-test only).
 #
-# Exit codes: 0 = the assembler ran for this version — safe on this axis.
+# Exit codes: 0 = the assembler ran for this version — safe on this axis, or
+#   a `SKIP:` line: the crate is outside crates/ and keeps no changelog.
 #   1 = at least one finding (STRANDED-FRAGMENTS and/or NO-SECTION) — do NOT
 #   tag or publish. 2 = usage error.
 #
@@ -117,42 +118,27 @@ set -- $POSITIONAL
 CRATE_INPUT="$1"
 VERSION_ARG="${2:-}"
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 if [ -n "$REPO_ARG" ]; then
   REPO_ROOT="$(cd "$REPO_ARG" && pwd)"
 else
-  SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
   REPO_ROOT="$(git -C "$SCRIPT_DIR" rev-parse --show-toplevel)"
 fi
 cd "$REPO_ROOT"
 
-# resolve_crate_dir: accept either the crates.io package name or the crates/
-# directory name. A deliberate standalone copy of preflight-publish.sh's and
-# check-tag-publish-parity.sh's resolver — each of these scripts must run
-# independently from any cwd with no sourcing contract between them, and the
-# logic is two lines over a manifest glob.
-resolve_crate_dir() {
-  local input="$1" manifest dir
-  if [ -f "${REPO_ROOT}/crates/${input}/Cargo.toml" ]; then
-    echo "$input"
-    return 0
-  fi
-  for manifest in "${REPO_ROOT}"/crates/*/Cargo.toml; do
-    [ -f "$manifest" ] || continue
-    if grep -qE "^name[[:space:]]*=[[:space:]]*\"${input}\"" "$manifest"; then
-      dir="$(basename "$(dirname "$manifest")")"
-      echo "$dir"
-      return 0
-    fi
-  done
-  return 1
-}
+# #14506: name or directory -> crate directory, shared by every release check.
+# shellcheck source=lib/crate_lookup.sh
+. "${SCRIPT_DIR}/lib/crate_lookup.sh"
 
-CRATE_DIR=""
-if ! CRATE_DIR="$(resolve_crate_dir "$CRATE_INPUT")"; then
+LOOKUP_RC=0
+FOUND="$(crate_lookup "$REPO_ROOT" "$CRATE_INPUT")" || LOOKUP_RC=$?
+if [ "$LOOKUP_RC" -eq 1 ]; then
   echo "check-changelog-assembled: ERROR: no crate found matching '${CRATE_INPUT}'" >&2
-  exit 2
 fi
-CRATE_PATH="${REPO_ROOT}/crates/${CRATE_DIR}"
+[ "$LOOKUP_RC" -eq 0 ] || exit 2
+CRATE_REL="${FOUND%% *}"
+CRATE_DIR="${FOUND#* }"
+CRATE_PATH="${REPO_ROOT}/${CRATE_REL}"
 MANIFEST="${CRATE_PATH}/Cargo.toml"
 
 PKG_NAME="$(grep -m1 -E '^name[[:space:]]*=[[:space:]]*"' "$MANIFEST" \
@@ -188,6 +174,14 @@ fi
 
 echo "check-changelog-assembled: crate=${CRATE_DIR} package=${PKG_NAME} version=${VERSION}" >&2
 
+# #14506: bump-version.sh and assemble-changelog.sh serve crates/ only. A crate
+# outside it with neither file has no changelog to assemble; one that has either
+# is checked like any other. A crate under crates/ is always checked.
+if crate_is_standalone "$CRATE_REL" && [ ! -e "${CRATE_PATH}/CHANGELOG.md" ] && [ ! -e "${CRATE_PATH}/changelog.d" ]; then
+  echo "SKIP: ${PKG_NAME} is outside crates/ and keeps no changelog; nothing to assemble." >&2
+  exit 0
+fi
+
 FINDINGS=0
 
 # ---------------------------------------------------------------------------
@@ -205,7 +199,7 @@ fi
 
 if [ -n "$STRANDED" ]; then
   FINDINGS=$((FINDINGS + 1))
-  echo "FAIL: STRANDED-FRAGMENTS — crates/${CRATE_DIR}/changelog.d/ still holds" >&2
+  echo "FAIL: STRANDED-FRAGMENTS — ${CRATE_REL}/changelog.d/ still holds" >&2
   echo "      fragment(s) that ${PKG_NAME} ${VERSION} was supposed to consume:" >&2
   printf '%s\n' "$STRANDED" | sed "s#^${CRATE_PATH}/#         #" >&2
   echo "      A successful 'scripts/assemble-changelog.sh ${CRATE_DIR} <version>' run" >&2
@@ -219,7 +213,7 @@ if [ -n "$STRANDED" ]; then
   echo "      Already at the version you intend to ship? Assemble directly:" >&2
   echo "        scripts/assemble-changelog.sh ${CRATE_DIR} ${VERSION}" >&2
 else
-  echo "PASS: no stranded fragments in crates/${CRATE_DIR}/changelog.d/." >&2
+  echo "PASS: no stranded fragments in ${CRATE_REL}/changelog.d/." >&2
 fi
 
 # ---------------------------------------------------------------------------
@@ -231,11 +225,11 @@ fi
 CHANGELOG="${CRATE_PATH}/CHANGELOG.md"
 if [ ! -f "$CHANGELOG" ]; then
   FINDINGS=$((FINDINGS + 1))
-  echo "FAIL: NO-SECTION — crates/${CRATE_DIR}/CHANGELOG.md does not exist." >&2
+  echo "FAIL: NO-SECTION — ${CRATE_REL}/CHANGELOG.md does not exist." >&2
   echo "      There is nowhere a '## [${VERSION}]' section could have been written." >&2
 elif ! grep -qE "^## \[${VERSION//./\\.}\]" "$CHANGELOG"; then
   FINDINGS=$((FINDINGS + 1))
-  echo "FAIL: NO-SECTION — crates/${CRATE_DIR}/CHANGELOG.md has no '## [${VERSION}]'" >&2
+  echo "FAIL: NO-SECTION — ${CRATE_REL}/CHANGELOG.md has no '## [${VERSION}]'" >&2
   echo "      heading. The assembler is the only writer of that heading" >&2
   echo "      (scripts/assemble-changelog.sh); its absence means either it never" >&2
   echo "      ran for this version, or Cargo.toml's version was hand-edited after" >&2
@@ -245,7 +239,7 @@ elif ! grep -qE "^## \[${VERSION//./\\.}\]" "$CHANGELOG"; then
   echo "      Already at the version you intend to ship? Assemble directly:" >&2
   echo "        scripts/assemble-changelog.sh ${CRATE_DIR} ${VERSION}" >&2
 else
-  echo "PASS: crates/${CRATE_DIR}/CHANGELOG.md has a '## [${VERSION}]' section." >&2
+  echo "PASS: ${CRATE_REL}/CHANGELOG.md has a '## [${VERSION}]' section." >&2
 fi
 
 if [ "$FINDINGS" -gt 0 ]; then

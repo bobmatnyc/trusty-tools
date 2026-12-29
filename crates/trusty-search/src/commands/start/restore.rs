@@ -338,7 +338,9 @@ pub(super) async fn restore_indexes(
             "warm-boot: parking {indexes_lazy}/{total_discovered} index(es) in cold store \
              (lazy-load on first query, issue #993)"
         );
-        state.cold_store.register_cold_entries(cold_entries);
+        state
+            .cold_store
+            .register_boot_cold_entries(cold_entries, max_age, now_unix);
     }
 
     // ── Restore: eager entries only ──────────────────────────────────────────

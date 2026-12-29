@@ -24,7 +24,7 @@ import time
 from datetime import datetime, timezone
 
 from dashboard_harness_base import (
-    ACTIVITY_S, IDLE_PARK_MIN, SLOW_TOKENS_1H, WINDOW_S, _iso, ask_tmux, encode_cwd, fold_worktree, is_alive, one_line, tail_json, tmux_sessions)
+    ACTIVITY_S, IDLE_PARK_MIN, SLOW_TOKENS_1H, WINDOW_S, _iso, ask_tmux, encode_cwd, fold_worktree, is_alive, one_line, pane_rows, tail_json, tmux_sessions)
 
 
 def collect_messages(inbox, now):
@@ -176,10 +176,13 @@ def pane_cwds(run=subprocess.run):
     return out
 
 
-def server_cwds(run=subprocess.run):
+def server_cwds(run=subprocess.run, shown=None):
     """([pane_cwds of each tmux server on its own], whether every server's answer was read), so one name on two servers keeps both
-    directories (#14005). An answer with a row without a tab was not read."""
-    texts = ask_tmux(["list-panes", "-a", "-F", "#{session_name}\t#{window_active}#{pane_active}\t#{pane_current_path}"], run)
+    directories (#14005). An answer with a row without a tab was not read. `shown`, when a dict, gets {server: pane_rows}, in the same order (#14244)."""
+    asked = []
+    texts = ask_tmux(["list-panes", "-a", "-F", "#{session_name}\t#{window_active}#{pane_active}\t#{pane_current_path}"], run, asked)
+    if shown is not None:
+        shown.update((w, pane_rows(t)) for w, t in zip(asked, texts))
     return [_active_paths(t or "") for t in texts], all(t is not None and all("\t" in line for line in t.splitlines()) for t in texts)
 
 

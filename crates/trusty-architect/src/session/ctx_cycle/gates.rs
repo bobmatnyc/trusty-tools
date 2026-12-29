@@ -21,6 +21,9 @@ const VAGUE: [&str; 10] = [
 /// Pane reads per gate check, and the seconds between them.
 const TURN_CHECKS: usize = 3;
 const TURN_GAP: u64 = 5;
+/// The row steps `cli::steps` sets before its `clear` step. #13289: gate 7
+/// counts any other step, so a missing or unknown one fails closed.
+pub(super) const BEFORE_CLEAR: [&str; 5] = ["start", "gates", "snapshot", "checkpoint", "regate"];
 
 /// One gate's result.
 #[derive(Debug, Clone, PartialEq)]
@@ -155,17 +158,23 @@ fn listed(v: Option<&Json>, x: &str) -> Result<bool, Fail> {
     }
 }
 
-/// Gate 7, `rate-limit`: this session's live exit-0 clears in the last hour and day.
+/// Gate 7, `rate-limit`: this session's live cycles that reached the `/clear`
+/// step in the last hour and day.
 ///
 /// Why: #12289 D6: the script read an unreadable log as no clears and a row
 /// whose `ts` does not parse as 1970, so both passed the limit (fail open).
+/// #13289: departure: the script counts only exit 0, so a cycle that keeps
+/// failing after `/clear` never reaches the limit there.
 /// What: counts the rows of `ctx-cycle.jsonl` for `name` with `live` true
-/// and `exit` 0 against `rate_per_hour` and `rate_per_day`. A read error
+/// and a `step` not in [`BEFORE_CLEAR`], whatever the `exit`, against
+/// `rate_per_hour` and `rate_per_day`. A read error
 /// other than NotFound (warned once), or any such row without a parsable
 /// `ts`, fails the gate. A line that is not a JSON object is still skipped.
 /// Test: `gate7_fails_closed_on_an_unreadable_cycle_log`,
 /// `gate7_fails_closed_on_a_live_row_without_a_parsable_ts`,
-/// `gate7_fails_closed_at_the_regate_before_clear`.
+/// `gate7_fails_closed_at_the_regate_before_clear`,
+/// `gate7_counts_every_live_row_that_reached_the_clear_step`,
+/// `gate7_stops_the_cycle_after_one_that_cleared_and_failed`.
 fn rate_limit(cx: &Cx<'_>, name: &str, th: &Thresholds, now: f64) -> Result<Gate, Fail> {
     let fail = |detail: String| -> Result<Gate, Fail> { Ok(gate(7, "rate-limit", false, detail)) };
     let rows = match cx.try_read_jsonl(&cx.p.jsonl) {
@@ -182,7 +191,10 @@ fn rate_limit(cx: &Cx<'_>, name: &str, th: &Thresholds, now: f64) -> Result<Gate
     for r in rows.iter().filter(|r| {
         r.get("session").and_then(Json::as_str) == Some(name)
             && r.get("live").is_some_and(Json::truthy)
-            && r.get("exit").and_then(crate::ctxwatch::num) == Some(0.0)
+            && !r
+                .get("step")
+                .and_then(Json::as_str)
+                .is_some_and(|s| BEFORE_CLEAR.contains(&s))
     }) {
         match parse_iso_value(r.get("ts")) {
             Some(t) => stamps.push(t),

@@ -5,7 +5,7 @@
 //   data), so this file buffers it and hands it over under the 1 MiB frame.
 // What: `capture` checks the lease's document, takes the tab's debugger turn (TrustyEmulation.claim, which refuses
 //   DebuggerBusy rather than hang), enables Network on the tab and, through Target.setAutoAttach {flatten:true}, on
-//   every child iframe and worker session, optionally reloads, and records until `until` (idle, the top load, or
+//   every child iframe and worker session, optionally reloads (#14546: never a form result), and records until `until` (idle, the top load, or
 //   the window). Every entry is redacted here first, by the rules src/pages_netcap_names.rs and
 //   src/pages_netcap_scan.rs mirror: denied headers masked; URLs keep IDs, dates and slugs and lose secret-named
 //   query and path-parameter values, JWTs and opaque tokens; only JSON bodies are kept (others are "not_json"),
@@ -15,12 +15,13 @@
 //   attachment another command replaced ends the capture as `debugger_lost`. The finally block disables what it
 //   enabled, detaches the child sessions and ends the turn on every exit path. `fetch` hands the buffer over in
 //   batches, and an entry over one batch in `part` slices; the broker redacts each entry again before it writes.
-//   Top-level code touches no `chrome` API.
+//   Needs reload_gate.js, when it captures. Top-level code touches no `chrome` API.
 //   #14102: the exact values of active extra request headers are masked first (header_masks.js), since a rule
-//   here can cut a value and nobody recognises the rest.
-// Test: tests/js/netcapture.test.mjs; #14102: tests/extension/test_header_masks.mjs.
+//   here can cut a value and nobody recognises the rest. secret_text.js holds the shapes masked in free text.
+// Test: tests/js/netcapture.test.mjs; #14102: tests/extension/test_header_masks.mjs; text: tests/js/secret_text.test.mjs.
 globalThis.TrustyNetCapture = (() => {
   const {watch, none} = globalThis.TrustyHeaderMasks;
+  const {unmasked, edit, changes, cover, joined, each, keyedSpans, pem, otherUrls, prefixed, cards, coded, opaque, longHex, common} = globalThis.TrustySecretText;
   const MASK = "[REDACTED]";
   // #13580 R5: a kept body is at most 2 MiB; raw text over SCAN_CAP is dropped unscanned (R2).
   const MAX_WINDOW = 60000, MAX_BODY = 2 * 1024 * 1024, MAX_ENTRIES = 2000, MAX_FILTER = 512;
@@ -34,6 +35,10 @@ globalThis.TrustyNetCapture = (() => {
   const PART = 150000, MAX_PART = 12 * 1024 * 1024;
   // `until:"idle"` ends after this long with no request in flight; body reads get at most BODY_WAIT after the end.
   const IDLE_MS = 1000, BODY_WAIT = 3000, STEP = 100;
+  // #12983: how long the teardown of a stopped capture may wait in all. It is longer than emulation.js RESET_WAIT, so
+  //   the next command does not share an attachment that a reset is about to detach, and with the END_WAITs of a
+  //   header release it stays inside TURN_WAIT.
+  const STOP_WAIT = 800;
   // A finished capture the broker never fetched is dropped after KEEP_MS.
   const KEEP_MS = 120000;
   const UNTIL = ["idle", "navigation", "window"];
@@ -43,9 +48,23 @@ globalThis.TrustyNetCapture = (() => {
   //   first or last segment; a WEAK name's value only when it is not a plain word (R6).
   const PARTS = ["token", "secret", "passw", "passphrase", "auth", "session", "sessid", "connectsid", "csrf", "xsrf",
     "cookie", "apikey", "credential", "privatekey", "jwt", "signature", "ticket", "saml", "relaystate", "bearer", "totp",
-    "hmac", "pswd", "pword", "codeverifier", "assertion"];
-  const SHORT = ["pw", "pin", "sid", "otp", "psk", "tkn", "pass", "pwd", "sess", "mfa", "sig", "sso", "refresh"];
+    "hmac", "pswd", "pword", "codeverifier", "assertion", "securitycode",
+    "verificationvalue"];
+  const SHORT = ["pw", "pin", "sid", "otp", "psk", "tkn", "pass", "pwd", "sess", "mfa", "sig", "sso", "refresh",
+    "cvc", "cvc2", "cvv", "cvv2", "csc"];
   const WEAK = ["key", "code", "access"];
+  // #14496: card names. WHOLE: strong only as the whole normalized name. A CARD word and one of CARD_FIELDS closing
+  //   a name is strong (`cc-exp`, `billingCardNumber`, `card[number]`); a CARD_FIELDS name alone is strong only
+  //   directly in a card object: its key closes with a CARD word and one of CARD_HOLDS, or one of its own keys is
+  //   exactly one of CARD_CODES, normalized.
+  const WHOLE = ["pan", "primaryaccountnumber"];
+  const CARD = ["card", "cards", "cc", "creditcard", "debitcard", "bankcard", "paymentcard"];
+  const CARD_FIELDS = ["number", "no", "num", "pan", "cvc", "cvc2", "cvv", "cvv2", "csc", "validthru",
+    "exp", "expdate", "expmonth", "expyear", "expmm", "expyy", "expire", "expiredate", "expires",
+    "expiry", "expirydate", "expirymonth", "expiryyear",
+    "expiration", "expirationdate", "expirationmonth", "expirationyear"];
+  const CARD_HOLDS = ["", "s", "detail", "details", "info", "data"];
+  const CARD_CODES = ["cvc", "cvc2", "cvv", "cvv2", "csc", "securitycode", "verificationvalue"];
   // #13580 R4: a pair object's name fields and value fields; JSON inside a string is masked to STRING_DEPTH layers.
   const NAME_FIELDS = ["name", "key", "id", "field", "param", "setting", "label", "header", "k"];
   const VALUE_FIELDS = ["value", "val", "v", "data", "text", "content"];
@@ -61,6 +80,8 @@ globalThis.TrustyNetCapture = (() => {
   const XSSI = /^\s*\)\]\}'[^\n]*\n?/;
   // `name=value` or `name: value`, the name starting a word; whether it is a secret is decided per match.
   const KEYED = /(?<![A-Za-z0-9_.-])([A-Za-z0-9_.-]+)(["']?\s*[:=]\s*["']?)([^&;,"'}\]\s]+)/g;
+  // #14496: the same for a bracketed name (`card[number]=`, `card%5Bnumber%5D=`), of at most 4 brackets (R2).
+  const BRACKETED = /(?<![A-Za-z0-9_.-])([A-Za-z0-9_.-]+(?:(?:\[|%5[Bb])[A-Za-z0-9_.-]*(?:\]|%5[Dd])){1,4})(["']?\s*[:=]\s*["']?)([^&;,"'}\]\s]+)/g;
   const SCHEME = /\b(bearer|basic) +([^\s"',;]+)/gi;
   const flag = v => typeof v === "boolean";
   const spec = {
@@ -79,7 +100,7 @@ globalThis.TrustyNetCapture = (() => {
   const wire = text => bytes(text) + 5 * (text.match(/[<>&\u2028\u2029]/g)?.length ?? 0);
   const handle = () => [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, "0")).join("");
   // handle -> {grant, tab, entries, timer} of each finished capture; run -> {grant, tab, stopped} of each running one.
-  const held = new Map(), running = new Set();
+  const held = new Map(), running = new Set(), open = new Set();
 
   const normalize = name => String(name).replace(/[^A-Za-z0-9]/g, "").toLowerCase();
   const segments = name => String(name).replace(/([a-z0-9])(?=[A-Z])/g, "$1 ").split(/[^A-Za-z0-9]+/)
@@ -88,17 +109,26 @@ globalThis.TrustyNetCapture = (() => {
     const s = segments(name);
     return set.includes(norm) || set.includes(s[0]) || set.includes(s[s.length - 1]);
   };
-  // "strong", "weak" or null (#13580 R3).
-  function nameClass(name) {
+  // Do the last segments of `name` (at most 3, digits-only ones left out) join to a CARD word followed by one of `set`? (#14496)
+  function cardTail(name, set) {
+    const s = segments(name).filter(x => !/^[0-9]+$/.test(x)).slice(-3);
+    return s.some((_, i) => {
+      const tail = s.slice(i).join("");
+      return CARD.some(c => tail.startsWith(c) && set.includes(tail.slice(c.length)));
+    });
+  }
+  // "strong", "weak" or null (#13580 R3). #14496: `card` when the name sits directly in a card object.
+  function nameClass(name, card = false) {
     const norm = normalize(name);
     if (!norm) return null;
-    if (PARTS.some(p => norm.includes(p)) || shortMatch(name, norm, SHORT)) return "strong";
+    if (PARTS.some(p => norm.includes(p)) || shortMatch(name, norm, SHORT) || WHOLE.includes(norm) ||
+      cardTail(name, CARD_FIELDS) || (card && CARD_FIELDS.includes(norm))) return "strong";
     return shortMatch(name, norm, WEAK) ? "weak" : null;
   }
   const plain = v => /^[A-Za-z0-9_.-]{1,15}$/.test(v) && /[A-Za-z]/.test(v);
   const masksText = (name, value) => { const c = nameClass(name); return c === "strong" || (c === "weak" && !plain(value)); };
-  const secretJson = (name, value) => {
-    const c = nameClass(name);
+  const secretJson = (name, value, card) => {
+    const c = nameClass(name, card);
     return c === "strong" || (c === "weak" && typeof value === "string" && !plain(value));
   };
   const headerDenied = name => {
@@ -109,35 +139,109 @@ globalThis.TrustyNetCapture = (() => {
   const tokenish = text => JWT_WHOLE.test(text) || (text.length >= 32 && /^[A-Za-z0-9_-]+$/.test(text) &&
     /[0-9]/.test(text) && /[A-Z]/.test(text) && /[a-z]/.test(text));
   const decode = t => t.replace(/\+/g, " ").replace(/%([0-9a-fA-F]{2})/g, (_, h) => String.fromCharCode(parseInt(h, 16)));
-  // `name=value` with the value masked when the decoded name is secret or the value token-shaped or holding a JWT.
-  function maskPair(pair) {
-    const eq = pair.indexOf("=");
-    if (eq < 0) return tokenish(decode(pair)) ? MASK : pair;
-    if (eq === pair.length - 1) return pair;
-    const name = pair.slice(0, eq), value = decode(pair.slice(eq + 1));
-    return masksText(decode(name), value) || tokenish(value) || JWT_ONE.test(value) ? `${name}=${MASK}` : pair;
+  // The finders below answer edits (secret_text.js). The masked part of `name=value` at `at`: the value when the decoded
+  //   name is secret or the value token-shaped or holding a JWT, or a bare token-shaped word; null when it is kept.
+  function pairEdit(pair, at) {
+    const eq = pair.indexOf("="), end = at + pair.length;
+    if (eq < 0) return tokenish(decode(pair)) ? [at, end] : null;
+    if (eq === pair.length - 1) return null;
+    const value = decode(pair.slice(eq + 1));
+    return masksText(decode(pair.slice(0, eq)), value) || tokenish(value) || JWT_ONE.test(value) ? [at + eq + 1, end] : null;
   }
   // Drops user info and the fragment; masks secret query and `;name=value` values and token-shaped path segments
-  //   and bare query words; keeps IDs, dates and slugs. `:path` (no scheme) is masked the same way.
-  function maskUrl(url) {
-    let text = String(url).split("#")[0];
-    text = text.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/?#]*@/i, "$1");
-    const at = text.indexOf("?");
-    const base = at < 0 ? text : text.slice(0, at);
-    const m = /^([a-z][a-z0-9+.-]*:\/\/[^/]*)([\s\S]*)$/i.exec(base);
-    const path = (m ? m[2] : base).split("/").map(seg => {
-      const [first, ...params] = seg.split(";");
-      return [tokenish(decode(first)) ? MASK : first, ...params.map(maskPair)].join(";");
-    }).join("/");
-    const masked = (m ? m[1] : "") + path;
-    return at < 0 ? masked : `${masked}?${text.slice(at + 1).split("&").map(maskPair).join("&")}`;
+  //   and bare query words; keeps IDs, dates and slugs. `:path` (no scheme) is masked the same way. `scheme` answers
+  //   where the host starts, or -1.
+  const urlParts = scheme => url => {
+    const edits = [], hash = url.indexOf("#"), end = hash < 0 ? url.length : hash;
+    const mark = url.slice(0, end).indexOf("?"), base = url.slice(0, mark < 0 ? end : mark), host = scheme(base);
+    let at = 0;
+    if (host >= 0) {
+      const slash = base.indexOf("/", host), user = base.lastIndexOf("@", slash < 0 ? base.length : slash - 1);
+      if (user >= host) edits.push([host, user + 1, ""]);
+      at = slash < 0 ? base.length : slash;
+    }
+    const pair = text => {
+      const found = pairEdit(text, at);
+      if (found) edits.push(found);
+      at += text.length + 1;
+    };
+    for (const segment of base.slice(at).split("/")) {
+      const [first, ...params] = segment.split(";");
+      if (tokenish(decode(first))) edits.push([at, at + first.length]);
+      at += first.length + 1;
+      params.forEach(pair);
+    }
+    if (mark >= 0) {
+      at = mark + 1;
+      url.slice(at, end).split("&").forEach(pair);
+    }
+    if (hash >= 0) edits.push([hash, url.length, ""]);
+    return edits;
+  };
+  const parts = urlParts(base => /^[a-z][a-z0-9+.-]*:\/\//i.exec(base)?.[0].length ?? -1);
+  // The same as the broker reads it (redact_url).
+  const brokerParts = urlParts(base => { const at = base.indexOf("://"); return at < 0 ? -1 : at + 3; });
+  const run = (state, finders) => finders.reduce(edit, state);
+  // Last, tokens with a provider's prefix and hex over 40 characters anywhere in it.
+  const URL_RULES = [parts, prefixed, longHex];
+  // A URL also loses what the rules before #13580's text patterns hide in the two layers together (see OLDER).
+  const maskUrl = url => { url = String(url); return cover(run(unmasked(url), URL_RULES), run(unmasked(url), [parts, brokerParts, common])).out; };
+  // Each URL that `re` finds in a text, by `rules`.
+  const urls = (re, rules) => text => [...text.matchAll(re)].flatMap(({0:url, index}) =>
+    changes(run(unmasked(url), rules), url.length).map(([from, to, instead]) => [index + from, index + to, instead]));
+  const jwts = each(JWT);
+  // One word after a credential scheme, `name=value` or a bracketed name. A value already masked is left alone, so
+  //   `password=[REDACTED]` gains no stray `]` (R8).
+  const credentials = text => [...text.matchAll(SCHEME)].map(m => [m.index + m[0].length - m[2].length, m.index + m[0].length]);
+  // The same with every blank but the first, as the rule wrote it before.
+  const schemes = text => [...text.matchAll(SCHEME)].map(m => [m.index + m[1].length + 1, m.index + m[0].length]);
+  const words = re => text => [...text.matchAll(re)].map(m => [m.index + m[0].length - m[3].length, m.index + m[0].length, m])
+    .filter(([from, , m]) => !text.startsWith(MASK, from) && masksText(decode(m[1]), m[3])).map(([from, to]) => [from, to]);
+  const keyed = words(KEYED), bracketed = words(BRACKETED);
+  // The values of secret names: those secret_text.js finds and those one-word rules, all in the same text, so that no
+  //   finder hides a name from another. JWTs too, so that a value that starts with one is read to its end.
+  const named = text => joined(text, [keyedSpans, jwts, credentials, keyed, bracketed].flatMap(find => find(text)));
+  // The rules of secret_text.js around this file's own. Names come before shapes, since a shape can mask a part of a
+  //   value and end it early.
+  const RULES = [pem, urls(URL_IN_TEXT, URL_RULES), named, otherUrls, prefixed, coded, opaque, cards];
+  // The value after a name and a separator, or after a credential scheme, as the broker's scrub_keyed reads one word.
+  const BROKER_NAME = /[\w.-]+/g, BROKER_BRACKETS = /(?:(?:\[|%5b)[\w.-]*(?:\]|%5d)){1,4}/iy, BROKER_END = /[&;,"'}\] \n\r\t]/g;
+  const BROKER_SEP = /["']?[\t\n\f\r ]*[:=][\t\n\f\r ]*["']?/y;
+  function brokerWords(text) {
+    const edits = [], after = (re, at) => { re.lastIndex = at; return re.test(text) ? re.lastIndex : -1; };
+    let hit;
+    BROKER_NAME.lastIndex = 0;
+    while ((hit = BROKER_NAME.exec(text))) {
+      let name = hit[0], end = BROKER_NAME.lastIndex;
+      const whole = after(BROKER_BRACKETS, end);
+      if (whole > end && after(BROKER_SEP, whole) >= 0) {
+        const full = decode(text.slice(hit.index, whole));
+        if (nameClass(full)) [name, end] = [full, whole];
+      }
+      BROKER_NAME.lastIndex = end;
+      const scheme = /^(?:bearer|basic)$/i.test(name), from = scheme ? (text[end] === " " ? end + 1 : -1) : after(BROKER_SEP, end);
+      if (from < 0 || !(scheme || nameClass(name))) continue;
+      if (text.startsWith(MASK, from)) { BROKER_NAME.lastIndex = from + MASK.length; continue; }
+      BROKER_END.lastIndex = from;
+      const to = BROKER_END.exec(text)?.index ?? text.length;
+      if (to > from && (scheme || masksText(name, text.slice(from, to)))) edits.push([from, to]);
+      BROKER_NAME.lastIndex = to;
+    }
+    return edits;
   }
-  // URLs masked, JWTs masked, then credential schemes and keyed secrets. #13580 R8: a value already masked (the
-  //   JWT pass ran first) is left alone, so `password=[REDACTED]` gains no stray `]`.
-  const scrubText = text => String(text).replace(URL_IN_TEXT, u => maskUrl(u)).replace(JWT, MASK)
-    .replace(SCHEME, (_, scheme) => `${scheme} ${MASK}`)
-    .replace(KEYED, (all, key, sep, value, at, whole) =>
-      (whole.startsWith(MASK, at + key.length + sep.length) || !masksText(key, value) ? all : `${key}${sep}${MASK}`));
+  // The rules of both layers before those patterns, in their order. They read the original text on their own, and
+  //   scrubText hides what they hide too, so no mask of RULES changes what they find. The broker only adds masks.
+  //   `BROKER` reads a URL to the characters Rust counts as white space.
+  const BROKER_URL = /\b(?:https?|wss?):\/\/[^\t-\r \x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000"'<>`\\]+/gi;
+  const BROKER = [urls(BROKER_URL, [brokerParts]), jwts, brokerWords, common];
+  const OLDER = [urls(URL_IN_TEXT, [parts]), jwts, schemes, keyed, bracketed, ...BROKER];
+  const scrub = text => cover(run(unmasked(text), RULES), run(unmasked(text), OLDER));
+  const scrubText = text => scrub(String(text)).out;
+  // What the broker's older rules answer; the shared table holds both layers to it.
+  const brokerText = text => run(unmasked(text), BROKER).out;
+  // A text that only the broker masked before, which read its first `max` characters.
+  const scrubField = (text, max = text.length) => cover(scrub(text), run(unmasked(text.slice(0, max)), BROKER)).out;
+  const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
   function maskHeaders(headers, masks = none) {
     if (!headers || typeof headers !== "object") return null;
     const out = {};
@@ -149,24 +253,41 @@ globalThis.TrustyNetCapture = (() => {
   }
   const tooDeep = (v, depth) => depth > MAX_DEPTH ||
     (v !== null && typeof v === "object" && Object.values(v).some(x => tooDeep(x, depth + 1)));
+  // Members of the objects in the JSON `text`, counted by the colons outside its strings.
+  function members(text) {
+    let n = 0;
+    for (let i = 0; i < text.length; i++) {
+      const c = text[i];
+      if (c === ":") n++;
+      else if (c === "\"") while (text[++i] !== "\"") if (text[i] === "\\") i++;
+    }
+    return n;
+  }
+  const membersOf = v => v === null || typeof v !== "object" ? 0
+    : Object.values(v).reduce((n, x) => n + membersOf(x), Array.isArray(v) ? 0 : Object.keys(v).length);
+  // Did parsing the valid JSON `text` to `parsed` drop a value? Of a repeated key only the last value is kept.
+  const lossy = (text, parsed) => members(text) !== membersOf(parsed);
   // #13580 R3, R4, R6: secret-named values, a pair's value beside a secret name, the second of a [name, value]
   //   array, and secrets inside JSON strings are masked; `st.hits` counts them. GraphQL variables are no exception.
-  function maskJson(value, depth, st) {
+  //   #14496: `card` when `value` is a card object, a list of them, or JSON text of either; an object with a security code
+  //   key of its own is one too, in any key order.
+  function maskJson(value, depth, st, card = false) {
     if (Array.isArray(value)) {
-      if (value.length === 2 && typeof value[0] === "string" && secretJson(value[0], value[1])) {
+      if (value.length === 2 && typeof value[0] === "string" && secretJson(value[0], value[1], card)) {
         st.hits += 1;
         return [value[0], MASK];
       }
-      return value.map(v => maskJson(v, depth, st));
+      return value.map(v => maskJson(v, depth, st, card));
     }
     if (value && typeof value === "object") {
       const entries = Object.entries(value);
+      card ||= entries.some(([k]) => CARD_CODES.includes(normalize(k)));
       const named = entries.find(([k, v]) => NAME_FIELDS.includes(k.toLowerCase()) && typeof v === "string" &&
-        nameClass(v))?.[1];
+        nameClass(v, card))?.[1];
       return Object.fromEntries(entries.map(([k, v]) => {
-        const beside = named !== undefined && VALUE_FIELDS.includes(k.toLowerCase()) && secretJson(named, v);
-        if (secretJson(k, v) || beside) { st.hits += 1; return [k, MASK]; }
-        return [k, maskJson(v, depth, st)];
+        const beside = named !== undefined && VALUE_FIELDS.includes(k.toLowerCase()) && secretJson(named, v, card);
+        if (secretJson(k, v, card) || beside) { st.hits += 1; return [k, MASK]; }
+        return [k, maskJson(v, depth, st, cardTail(k, CARD_HOLDS))];
       }));
     }
     if (typeof value !== "string") return value;
@@ -174,12 +295,13 @@ globalThis.TrustyNetCapture = (() => {
       let inner;
       try { inner = JSON.parse(value); } catch { inner = null; }
       if (inner !== null && typeof inner === "object" && !tooDeep(inner, 1)) {
-        const sub = {hits:0}, out = maskJson(inner, depth - 1, sub);
+        const sub = {hits:lossy(value, inner) ? 1 : 0}, out = maskJson(inner, depth - 1, sub, card);
         st.hits += sub.hits;
         return sub.hits > 0 ? JSON.stringify(out) : value;
       }
     }
-    const out = scrubText(value);
+    // A UUID alone is an ID (R6).
+    const out = UUID.test(value) ? value : scrubText(value);
     if (out !== value) st.hits += 1;
     return out;
   }
@@ -190,10 +312,10 @@ globalThis.TrustyNetCapture = (() => {
     return extra === undefined && tok(kind) && tok(sub) &&
       ((kind === "application" && sub === "json") || (sub.length > 5 && sub.endsWith("+json")));
   }
-  // #14102: `masks` hides the active header values first, in the parsed body. A value found only in the raw text
-  //   (a repeated key, which parsing drops) makes the parsed body replace the text.
+  // #14102: `masks` hides the active header values first, in the parsed body. The text is
+  //   kept as sent only when nothing was masked and parsing dropped nothing (a repeated key keeps its last value).
   // {body} redacted, or {skipped}: "not_json" (R1), "too_large" (R2 unscanned, or R5 after masking, never cut) or
-  //   "unparsed" (#13580 S10: a JSON body that does not parse within MAX_DEPTH). Unmasked, the text is kept as sent.
+  //   "unparsed" (#13580 S10: a JSON body that does not parse within MAX_DEPTH).
   function maskBody(text, mime, max = MAX_BODY, masks = none) {
     if (!jsonMime(mime)) return {skipped:"not_json"};
     text = String(text);
@@ -203,7 +325,7 @@ globalThis.TrustyNetCapture = (() => {
     let parsed;
     try { parsed = JSON.parse(inner); } catch { return {skipped:"unparsed"}; }
     if (tooDeep(parsed, 1)) return {skipped:"unparsed"};
-    const st = {hits:0};
+    const st = {hits:lossy(inner, parsed) ? 1 : 0};
     if (!masks.empty()) {
       parsed = masks.json(parsed, STRING_DEPTH, tooDeep, st);
       if (st.hits === 0 && masks.text(inner) !== inner) st.hits += 1;
@@ -216,13 +338,22 @@ globalThis.TrustyNetCapture = (() => {
   // #13580 C4: Chrome fires no onDetach when this extension detaches a tab itself (another command's claim clearing
   //   what it took for a leftover, an emulation reset), so a running capture watches our own detaches of its tab.
   //   #13580 fix3: the watch is put back to Chrome's own detach once no capture runs.
+  //   #14546: a detach lets a held request go, so a reload not judged yet is stopped first.
   function watchDetach() {
     const api = chrome.debugger;
     if (api.detach?.netcapWatched) return;
     const real = api.detach;
     const watched = function (target, ...rest) {
-      for (const run of running) if (run.tab === target?.tabId) run.lost = true;
-      return real.call(this, target, ...rest);
+      const mine = [...running].filter(run => run.tab === target?.tabId), leave = () => real.call(this, target, ...rest);
+      const halts = mine.map(run => {
+        run.lose();
+        const halt = run.halt?.();
+        return halt && Promise.race([halt, run.late]);
+      }).filter(Boolean);
+      if (halts.length === 0) return leave();
+      const left = within(Promise.all(halts), 1000).then(leave);
+      for (const run of mine) run.left = left.catch(() => {});
+      return left;
     };
     Object.assign(watched, {netcapWatched:true, netcapReal:real});
     api.detach = watched;
@@ -235,9 +366,9 @@ globalThis.TrustyNetCapture = (() => {
   // One entry as the contract shapes it, from what the events recorded.
   // #14102: `masks` runs before maskUrl and maskHeaders, on every text the page or its server controls.
   function shaped(e, masks) {
-    const hide = v => typeof v === "string" ? masks.text(v) : null;
+    const mime = v => typeof v === "string" ? masks.text(v) : null, hide = v => typeof v === "string" ? scrubField(masks.text(v)) : null;
     return {target:e.target, method:e.method, url:maskUrl(masks.text(e.url)), resource_type:e.resource_type ?? null,
-      status:e.status ?? null, status_text:hide(e.status_text), mime_type:hide(e.mime_type),
+      status:e.status ?? null, status_text:hide(e.status_text), mime_type:mime(e.mime_type),
       request_headers:maskHeaders(e.request_headers, masks), response_headers:maskHeaders(e.response_headers, masks),
       request_body:e.request_body ?? null, response_body:e.response_body ?? null, body_skipped:e.body_skipped ?? null,
       body_truncated:Boolean(e.body_truncated), encoded_bytes:Number.isInteger(e.encoded_bytes) ? e.encoded_bytes : null,
@@ -272,15 +403,52 @@ globalThis.TrustyNetCapture = (() => {
         exception:exceptionClass(error)}); // #14034: the class token only, never the message.
     }
   }
+  // Why: Chrome can leave every debugger command of a capture unanswered (a page script that never ends), and the
+  //   tab's next command waits only TURN_WAIT for its turn (#12983).
+  // What: a run is in `open` from before its turn until after it, so a stop finds it in every phase. `over` resolves
+  //   at the stop, or when the attachment is lost, and ends each wait before the teardown; `late` resolves STOP_WAIT
+  //   after the stop and ends every wait of the teardown together. Each command still goes out, in its order, before
+  //   the turn is free. The stop of a load goes first, at the stop itself.
+  // Test: tests/js/netcapture_stop.test.mjs; real Chromium in tests/extension/test_capture_stop_live.mjs.
+  function opened(req) {
+    let over, late;
+    const run = {grant:req.grant, tab:req.tab, stopped:false, lost:false,
+      over:new Promise(done => { over = done; }), late:new Promise(done => { late = done; }),
+      lose() { run.lost = true; over(); },
+      stop() {
+        if (run.stopped) return;
+        run.stopped = true;
+        run.halt?.();
+        over();
+        setTimeout(late, STOP_WAIT);
+      }};
+    return run;
+  }
   async function record(req, deps, at) {
+    const run = opened(req);
+    open.add(run);
+    try { return await recorded(run, req, deps, at); } finally { open.delete(run); }
+  }
+  async function recorded(run, req, deps, at) {
     const changed = now => refuse("DocumentChanged", {tab:req.tab, access:now.access, document:now.document});
-    if (req.document === null) throw changed(await deps.probe(req.tab));
-    const first = await deps.probe(req.tab);
+    const cancelled = () => refuse("BrowserDisconnected", {tab:req.tab, reason:"capture_cancelled", site:"netcapture.cancel"});
+    // #12983: stopped before its turn, it ends at once and never asks for the debugger.
+    const probe = async () => {
+      const seen = await Promise.race([deps.probe(req.tab), run.over]);
+      if (run.stopped || deps.stopped?.()) throw cancelled();
+      return seen;
+    };
+    if (req.document === null) throw changed(await probe());
+    const first = await probe();
     if (!first.access || first.document !== req.document) throw changed(first);
     if (req.include_bodies && req.url_filter === null) throw refuse("InvalidRequest");
     at("claim");
-    const turn = await deps.claim(req.tab);
-    const run = {grant:req.grant, tab:req.tab, stopped:false, lost:false};
+    let turn;
+    try { turn = await deps.claim(req.tab, run.over); } catch (error) { throw run.stopped ? cancelled() : error; }
+    if (run.stopped || deps.stopped?.()) { // #12983: stopped while it attached.
+      await turn.release(turn.own);
+      throw cancelled();
+    }
     const masks = watch(); // #14102: this capture's header values, kept until it ends.
     const tabId = req.tab, sessions = new Map(), byKey = new Map(), early = new Map(), entries = [], pending = [];
     const state = {dropped:0, budget:0, base:null, last:Date.now(), loaded:false, detached:false, page:false,
@@ -295,6 +463,10 @@ globalThis.TrustyNetCapture = (() => {
         return chrome.debugger.sendCommand(sessionId ? {tabId, sessionId} : {tabId}, method, params);
       } catch (error) { return Promise.reject(error); }
     };
+    // #14546: the checked reload, in reload_gate.js.
+    const gate = globalThis.TrustyReloadGate.create({tabId, run, state, headers:deps.headers, word:"capture"});
+    // Each wait of the teardown; all of them end together STOP_WAIT after a stop.
+    const bounded = (promise, ms) => Promise.race([within(promise, ms), run.late]);
     const filtered = url => req.url_filter !== null && !url.split(/[?#]/)[0].includes(req.url_filter);
     const since = t => (state.base === null ? 0 : (t - state.base) * 1000);
     // #14034: a filtered or over-cap request is stored as null; only a recorded entry can be in flight.
@@ -335,7 +507,9 @@ globalThis.TrustyNetCapture = (() => {
       byKey.set(key, e);
     }
     function onEvent(source, method, p = {}) {
-      if (source.tabId !== tabId || run.stopped) return;
+      if (source.tabId !== tabId) return;
+      if (gate.on) gate.gated(source.sessionId, method, p); // #14546: a stopped capture still aborts its reload.
+      if (run.stopped) return;
       const sid = source.sessionId ?? "";
       if (method === "Target.attachedToTarget") {
         const kind = TARGETS[p.targetInfo?.type];
@@ -373,7 +547,7 @@ globalThis.TrustyNetCapture = (() => {
         Object.assign(e, {encoded_bytes:p.encodedDataLength, duration:(p.timestamp - e.t0) * 1000, done:true});
         body(e, sid || undefined, p.requestId);
       } else if (method === "Network.loadingFailed") {
-        Object.assign(e, {failed:masks.text(p.errorText ?? "failed").slice(0, 128), duration:(p.timestamp - e.t0) * 1000,
+        Object.assign(e, {failed:scrubField(masks.text(p.errorText ?? "failed"), 128).slice(0, 128), duration:(p.timestamp - e.t0) * 1000,
           done:true});
       }
     }
@@ -385,24 +559,32 @@ globalThis.TrustyNetCapture = (() => {
       watchDetach();
       chrome.debugger.onEvent.addListener(onEvent);
       chrome.debugger.onDetach.addListener(onDetach);
-      at("enable");
-      await cdp("Network.enable", {});
-      await within(deps.bypass(tabId).catch(() => {}), 1000); // #14102: after every Network.enable.
-      if (req.reload || req.until === "navigation") { at("page_enable"); await cdp("Page.enable", {}); state.page = true; }
-      at("auto_attach");
-      await cdp("Target.setAutoAttach", {autoAttach:true, waitForDebuggerOnStart:false, flatten:true});
-      if (req.reload) { at("reload"); state.loaded = false; await cdp("Page.reload", {ignoreCache:false}); }
+      // #12983: a stop ends the wait for each of these, and the ones after it are not sent.
+      const step = async (name, send) => {
+        if (run.stopped || run.lost) return;
+        at(name);
+        await Promise.race([send(), run.over]);
+      };
+      await step("enable", () => cdp("Network.enable", {}));
+      await step("enable", () => within(deps.bypass(tabId).catch(() => {}), 1000)); // #14102: after every Network.enable.
+      if (req.reload || req.until === "navigation") {
+        await step("page_enable", () => { state.page = true; return cdp("Page.enable", {}); });
+      }
+      await step("auto_attach", () => cdp("Target.setAutoAttach", {autoAttach:true, waitForDebuggerOnStart:false, flatten:true}));
+      if (req.reload) await step("arm", gate.arm);
+      if (req.reload && !run.stopped && !run.lost && !state.detached) { at("reload"); state.loaded = false; gate.reload(); }
+      if (gate.sent) await gate.judged(); // #14546: not the command's reply, which a dialog can hold.
       at("record");
       for (;;) {
         const now = Date.now();
         if (now >= deadline || run.stopped || state.detached || run.lost) break;
         if (req.until === "navigation" && state.loaded) break;
         if (req.until === "idle" && !inFlight() && now - state.last >= IDLE_MS) break;
-        await new Promise(done => setTimeout(done, STEP));
+        await within(run.over, STEP);
       }
       state.ended = true;
       at("bodies");
-      await within(Promise.allSettled(pending), BODY_WAIT);
+      await Promise.race([within(Promise.allSettled(pending), BODY_WAIT), run.over]);
       state.closed = true;
       for (const e of reads) unread(e);
     } finally {
@@ -415,11 +597,12 @@ globalThis.TrustyNetCapture = (() => {
         unwatchDetach();
         // #13580 C4: an attachment another command replaced is not ours to tear down or detach.
         if (!state.detached && !run.lost) {
-          const quiet = p => within(p.catch(() => {}), 1000);
+          const quiet = p => bounded(p.catch(() => {}), 1000);
           await Promise.all([...sessions.keys()].map(async sessionId => {
             await quiet(cdp("Network.disable", {}, sessionId));
             await quiet(cdp("Target.detachFromTarget", {sessionId}));
           }));
+          if (gate.armed) await gate.ungate(); // #14546
           await quiet(cdp("Target.setAutoAttach", {autoAttach:false, waitForDebuggerOnStart:false, flatten:true}));
           // #14102: active header rules keep Network on, and their service-worker bypass with it.
           if (!deps.headers(tabId)) await quiet(cdp("Network.disable", {}));
@@ -427,13 +610,15 @@ globalThis.TrustyNetCapture = (() => {
           if (state.page) await quiet(cdp("Page.disable", {}));
         }
       } catch (error) { at("teardown"); throw error; } finally {
+        gate.end();
+        await within(run.left, 1500); // #14546: the turn's next user attaches after this detach, not before it.
         masks.end(); // #14102: no later value; the ones seen still mask the entries below.
         await turn.release(turn.own && !run.lost);
       }
     }
     if (state.detached) throw refuse("BrowserDisconnected", {tab:tabId, reason:"debugger_detached", site:"netcapture.detach"});
     if (run.lost) throw refuse("BrowserDisconnected", {tab:tabId, reason:"debugger_lost", site:"netcapture.lost"});
-    if (run.stopped) throw refuse("BrowserDisconnected", {tab:tabId, reason:"capture_cancelled", site:"netcapture.cancel"});
+    if (run.stopped) throw cancelled();
     at("shape");
     const out = entries.map(e => shaped(e, masks));
     const id = handle();
@@ -480,14 +665,19 @@ globalThis.TrustyNetCapture = (() => {
   }
 
   function drop(keep) {
-    for (const run of running) if (keep(run)) run.stopped = true;
+    for (const run of open) if (keep(run)) run.stop();
     for (const [id, kept] of held) if (keep(kept)) { clearTimeout(kept.timer); held.delete(id); }
   }
   return {
-    spec, fetchSpec, capture, fetch, maskUrl, maskHeaders, maskBody, headerDenied, nameClass, jsonMime, scrubText,
+    spec, fetchSpec, capture, fetch, maskUrl, maskHeaders, maskBody, headerDenied, nameClass, jsonMime, scrubText, brokerText,
     exceptionClass, // #14034: pages.js names a read op's worker_exception class with it.
+    // #11213: console_read.js stops as a capture does, and learns of our own detaches of its tab the same way.
+    opened,
+    follow(run) { running.add(run); watchDetach(); },
+    unfollow(run) { running.delete(run); unwatchDetach(); },
     // #13580: a capture, and any buffer it left, ends with its grant and with the native link (worker.js).
     async cancelGrant(grant) { drop(r => r.grant === grant); },
     async cancelAll() { drop(() => true); },
+    async cancelTab(tab) { drop(r => r.tab === tab); }, // #12983: the user's Cancel.
   };
 })();

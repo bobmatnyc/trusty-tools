@@ -27,7 +27,7 @@ use trusty_mpm::session_manager::{ManagedSessionId, SessionKind};
 
 use super::super::session_name::{self, SessionNames};
 use super::super::{Step, inside_claude, register};
-use super::{LIVE, LaunchClaim, Ops, RelaunchReport, bind_new, relaunch};
+use super::{LIVE, LaunchClaim, Ops, RelaunchReport, bind_new, launch, relaunch};
 
 /// Bring up the stopped record that holds the Architect's session name in
 /// `dir`, or refuse (#12839).
@@ -130,14 +130,15 @@ fn start_architect(
 /// do what `tm fleet relaunch` does, through one path.
 /// What: refuses inside a Claude Code session (#10033); the names are
 /// `session`, else the recorded ones (#9092); runs [`relaunch`] on
-/// [`LIVE`], sends its registration ([`register::register`]) and prints the
-/// report.
+/// `ops` ([`LIVE`], or [`super::AFTER_LOSS`] for the daemon, #14511), sends its
+/// registration ([`register::register`]) and prints the report.
 /// Test: `fleet_relaunch_starts_a_stopped_architect_and_registers_its_record_12839`,
 /// `fleet_relaunch_restarts_the_architect_and_rebinds_it`.
 pub(crate) async fn relaunch_printed(
     home: &Path,
     dir: Option<&str>,
     session: Option<&str>,
+    ops: Ops,
 ) -> anyhow::Result<()> {
     // #10033: refuse inside a Claude Code session before anything is read,
     // so a bypass of the pm-guard's text floor cannot relaunch.
@@ -148,7 +149,7 @@ pub(crate) async fn relaunch_printed(
         None => session_name::recorded_names(home).map_err(anyhow::Error::msg)?,
     };
     let dir = super::super::resolve_dir(dir, home)?;
-    let mut report = relaunch(&dir, home, &names, LIVE)?;
+    let mut report = relaunch(&dir, home, &names, ops)?;
     if let Some(reg) = report.registration.take() {
         report.steps.push(register::register(&reg).await);
     }
@@ -165,8 +166,53 @@ pub(crate) type ArchitectFuture = Pin<Box<dyn Future<Output = anyhow::Result<()>
 pub(crate) fn resume_architect(dir: String, session: String) -> ArchitectFuture {
     Box::pin(async move {
         let home = dirs::home_dir().context("cannot resolve the home directory")?;
-        relaunch_printed(&home, Some(&dir), Some(&session)).await
+        relaunch_printed(&home, Some(&dir), Some(&session), LIVE).await
     })
+}
+
+/// [`launch::start`] for the daemon's run after a lost tmux server (#14511).
+///
+/// Why: nobody asked for this launch, so it must not start a second
+/// Architect, and its failure must not cost the saved conversation, which
+/// [`launch::start`] clears when a resume fails.
+/// What: refuses while a launch record names a live Architect `claude`, on
+/// any tmux server, or does not read. When no bound `claude` came up it puts
+/// the conversation record back as it was.
+/// Test: `a_failed_architect_restart_keeps_the_conversation_14511`.
+pub(super) fn start_after_loss(
+    dir: &Path,
+    home: &Path,
+    session: &str,
+) -> anyhow::Result<launch::Launched> {
+    let root = trusty_mpm::core::config_base::framework_root_under(home);
+    let live = trusty_mpm::core::architect_launch::live_architect_lineage(&root)
+        .map_err(|why| anyhow!("the launch records could not be read: {why}"))?;
+    if let Some(pid) = live.first() {
+        bail!("an Architect `claude` (pid {pid}) still runs");
+    }
+    let path = trusty_mpm::core::architect_conversation::conversation_path(&root);
+    // The copy keeps the record's private file mode; only `*.architect` is read there.
+    let kept = path.with_extension("architect-conversation-kept");
+    match std::fs::copy(&path, &kept) {
+        Ok(_) => {}
+        // Nothing to lose.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return launch::start(dir, home, session);
+        }
+        Err(e) => bail!(
+            "the saved conversation {} cannot be kept: {e}",
+            path.display()
+        ),
+    }
+    let launched = launch::start(dir, home, session);
+    if matches!(&launched, Ok((Ok(_), _))) {
+        // A copy left behind is overwritten by the next run.
+        let _ = std::fs::remove_file(&kept);
+        return launched;
+    }
+    std::fs::rename(&kept, &path)
+        .with_context(|| format!("the saved conversation is still in {}", kept.display()))?;
+    launched.context("the saved conversation was put back, so `tm fleet relaunch` resumes it")
 }
 
 /// [`trusty_mpm::client::DaemonClient::claim_launch_name`] on the daemon (#12839).

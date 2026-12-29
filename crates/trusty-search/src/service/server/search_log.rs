@@ -15,6 +15,7 @@ use std::time::Instant;
 
 use serde::Serialize;
 
+use super::state::SearchAppState;
 use crate::core::indexer::{query_timings, SearchTimings};
 use crate::core::registry::IndexId;
 
@@ -91,6 +92,36 @@ pub(super) fn log_search(
         hnsw_promoted = s.hnsw_promoted,
         "search"
     );
+}
+
+/// Log the time from the first query on a parked index to its first complete
+/// reply (#14256).
+///
+/// Why: the first query on a parked index can answer `index_loading`, so no
+/// single search line holds the wait the caller saw.
+/// What: on a complete reply for an index `ColdIndexStore::note_first_query`
+/// recorded, one line per park with `first_query_to_complete_ms`; silent
+/// otherwise. `requested` is the id the caller asked for, before any facet
+/// routing.
+/// Test: `the_first_complete_reply_logs_its_time_from_the_first_query`.
+pub(super) fn log_first_complete(
+    state: &SearchAppState,
+    requested: &str,
+    results: usize,
+    complete: bool,
+) {
+    if !complete {
+        return;
+    }
+    let first = state.cold_store.take_first_query(&IndexId::new(requested));
+    if let Some(first) = first {
+        tracing::info!(
+            index_id = %requested,
+            first_query_to_complete_ms = ms_since(first),
+            results,
+            "first complete reply since the index was parked"
+        );
+    }
 }
 
 /// The `info` line every `search_all` fan-out writes (#10195).

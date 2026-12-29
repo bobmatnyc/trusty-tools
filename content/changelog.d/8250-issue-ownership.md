@@ -1,0 +1,2 @@
+Added
+- The `tm-ticketing` skill gains the "Issue ownership" rule: check who owns an issue before a dispatch, claim, start or resume, and again before each push or new PR. Another owner or an unclear answer means start and push nothing, and report. The rule gives the claim line with a short session id, a handoff line, the order for two claims at the same time, and the stale-claim test. The agents, the PM workflow section and the other skills point to it ([#8250](https://github.com/bobmatnyc/trusty-tools/issues/8250)).

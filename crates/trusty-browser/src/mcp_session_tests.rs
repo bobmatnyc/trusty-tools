@@ -38,6 +38,7 @@ fn reply_for(op: &str, attaches: &Mutex<usize>, listing: Listing) -> String {
             Listing::Ended => UNLISTED.to_owned(),
             Listing::Refused => REFUSED.to_owned(),
         },
+        "describe" => REFUSED.to_owned(),
         _ => TABS.to_owned(),
     }
 }
@@ -56,7 +57,13 @@ fn serve(mut conn: UnixStream, n: usize, seen: &Seen, attaches: &Mutex<usize>, l
         let op = request.get("op").and_then(Json::as_str).unwrap_or("");
         let op = op.to_owned();
         let reply = reply_for(&op, attaches, listing);
-        seen.lock().expect("lock").push((n, op));
+        // #12983: a `describe` is logged whole.
+        let logged = if op == "describe" {
+            request.dumps(false).expect("dumps")
+        } else {
+            op
+        };
+        seen.lock().expect("lock").push((n, logged));
         let mut out = (reply.len() as u32).to_ne_bytes().to_vec();
         out.extend_from_slice(reply.as_bytes());
         if conn.write_all(&out).is_err() {
@@ -133,6 +140,34 @@ fn a_failed_grant_probe_keeps_the_held_connection() {
     assert_eq!(names, ["attach", "profiles", "tabs"]);
     // The op still runs on the held connection.
     assert_eq!(seen[2].0, seen[0].0, "{seen:?}");
+}
+
+/// #12983: the names go out after every attach, a reconnect included; an older
+/// broker refuses the op, and the session works all the same.
+#[test]
+fn each_attach_describes_the_client_and_folder_and_a_refusal_changes_nothing() {
+    let (_dir, path, seen) = broker(Listing::Ended);
+    let mut session = CodeSession::new(path.clone()).described(Some("shop".to_owned()));
+    session.client(&"n".repeat(300));
+    for grant in ["g-1", "g-2"] {
+        let reply = session.connect(None).expect("attach");
+        assert_eq!(reply.get("grant").and_then(Json::as_str), Some(grant));
+        session.call("tabs", Vec::new()).expect("tabs");
+    }
+    let log = seen.lock().expect("lock").clone();
+    let names: Vec<&str> = log.iter().map(|(_, op)| op.as_str()).collect();
+    let sent = format!(
+        r#"{{"op":"describe","client":"{}","project":"shop"}}"#,
+        "n".repeat(256)
+    );
+    let one = ["attach", &sent, "tabs"];
+    assert_eq!(names, [&one[..], &["profiles"], &one[..]].concat());
+    // Without names, as every session before, nothing more is sent.
+    let mut plain = CodeSession::new(path);
+    plain.connect(None).expect("attach");
+    plain.call("tabs", Vec::new()).expect("tabs");
+    let names: Vec<String> = ops(&seen).into_iter().map(|(_, op)| op).skip(7).collect();
+    assert_eq!(names, ["attach", "tabs"]);
 }
 
 /// #14102: four reads at the vault client's own bound, then the worker's waits.

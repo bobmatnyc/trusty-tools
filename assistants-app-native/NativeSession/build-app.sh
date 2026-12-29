@@ -1,6 +1,35 @@
 #!/bin/bash
+# Build and sign the Mac app. With --install as first argument, a successful
+# build is then given to scripts/install-ta-mac-app.sh with the other arguments.
 set -eu
 cd "$(dirname "$0")/.."
+install=0
+if [ "${1:-}" = "--install" ]; then
+  install=1
+  shift
+fi
+# What the app is compiled and copied from, the local packages of Package.swift
+# included. The selftest of the install script fails for a package not named here.
+sources=(Sources Artwork NativeSession 'Package*.swift' 'TrustyVoiceParakeet/Package*.swift'
+  TrustyVoiceParakeet/Sources TrustyVoiceParakeet/Licenses TrustyVoice/Licenses
+  ':(exclude)NativeSession/__pycache__')
+# Files that no commit has: changes in the checkout, and in the folders above
+# also ignored files, which the build would take all the same.
+foreign_files() {
+  git status --porcelain --untracked-files=all && git ls-files --others -- "${sources[@]}"
+}
+# The commit that this checkout equals, or nothing.
+source_commit() {
+  local files
+  files=$(foreign_files) || return 0
+  if [ -z "$files" ]; then git rev-parse --verify HEAD || true; fi
+}
+commit=$(source_commit)
+if [ "$install" = 1 ] && [ -z "$commit" ]; then
+  echo "error: --install needs a checkout without uncommitted changes, and no ignored files among the sources:" >&2
+  foreign_files >&2 || true
+  exit 1
+fi
 signer=${TRUSTY_MAC_SIGN_IDENTITY:-}
 if [ -z "$signer" ]; then
   echo "error: TRUSTY_MAC_SIGN_IDENTITY is not set." >&2
@@ -27,6 +56,7 @@ cat > "$contents/Info.plist" <<'PLIST'
 <key>CFBundleDisplayName</key><string>Trusty Native</string>
 <key>CFBundleName</key><string>Trusty Native</string>
 <key>CFBundlePackageType</key><string>APPL</string>
+<key>NSContactsUsageDescription</key><string>Sync contacts reads the names, email addresses, phone numbers, companies and job titles of one account into your assistant’s knowledge on this Mac. It runs only when you tap it.</string>
 <key>NSMicrophoneUsageDescription</key><string>Dictate messages and listen locally for Hey Trusty while wake-word standby is on.</string>
 <key>NSSpeechRecognitionUsageDescription</key><string>Transcribe your speech into an editable chat draft. Audio may be processed by Apple when on-device recognition is unavailable.</string>
 <key>CFBundleVersion</key><string>1</string>
@@ -43,9 +73,15 @@ NativeSession/build-icon.sh "$contents/Resources/TrustyRobot.icns"
 cp Artwork/TrustyAssistants.icns "$contents/Resources/"
 mkdir -p "$contents/Resources/Fonts"
 cp Sources/TrustyDesktop/Resources/Fonts/* "$contents/Resources/Fonts/"
-cp NativeSession/{gateway,marin_speech,spoken_numbers}.py "$contents/Resources/"
+# Links to the texts of another app: -L copies the texts. A missing one ends the build.
+cp -L TrustyVoiceParakeet/Licenses/{CC-BY-4.0,FluidAudio-LICENSE,Parakeet-CREDITS,fastcluster-LICENSE}.txt "$contents/Resources/"
+cp NativeSession/{gateway,marin_speech,speech_pauses,spoken_numbers,upstream_peer}.py "$contents/Resources/"
 cp .build/release/TrustyDesktop "$contents/MacOS/TrustyAssistants.next"
 mv "$contents/MacOS/TrustyAssistants.next" "$contents/MacOS/TrustyAssistants"
+# Record the commit only when the checkout was the same before and after the build.
+if [ -n "$commit" ] && [ "$(source_commit)" = "$commit" ]; then
+  plutil -insert TrustySourceCommit -string "$commit" "$contents/Info.plist"
+fi
 codesign --force --sign "$signer" "$candidate"
 codesign --verify --strict "$candidate"
 /opt/homebrew/bin/python3 - "$candidate" "$app" <<'PYTHON'
@@ -63,3 +99,6 @@ if os.path.exists(destination):
 else:
     os.rename(source, destination)
 PYTHON
+if [ "$install" = 1 ]; then
+  ../scripts/install-ta-mac-app.sh --source "$PWD/$app" "$@"
+fi

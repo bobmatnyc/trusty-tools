@@ -47,6 +47,8 @@ spec_refs:
 | **trusty-memory** (claim drawers, this spec) | "Did a sibling session *say* it was starting work here, as of when it wrote that?" | **Advisory** — a hint, never ground truth | No (point-in-time write, hook-recalled) |
 | **event bus** (#3168 BUS-7) | "What is happening across sessions *right now*?" | Authoritative for live events it carries | Yes |
 
+**Who owns an issue** is decided by the "Issue ownership" section of `content/skills/tm-ticketing.md`, not by a label, a session name or a claim drawer (#8250).
+
 **Normative rules:**
 
 1. A claim drawer (§3) is **never** sufficient reason to skip a git/GitHub check. A reader that finds a claim MUST verify it against live git/GitHub state before treating it as still valid (§3.3 — stale-claim semantics).

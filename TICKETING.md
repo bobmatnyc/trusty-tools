@@ -190,7 +190,7 @@ at migration and deleted after one release soak.
 |---|---|---|---|
 | Backlog | Issue created | auto-add workflow, ticketing agent | none |
 | Groomed | Selected for work | ticketing agent, on PM instruction | selecting session in a comment |
-| In development | Engineer session claimed it | PM at dispatch | claim comment, session and date |
+| In development | Engineer session claimed it | PM at dispatch | claim comment: session, short id and date |
 | Development complete | PR open, `Refs #N` | `tm pr open` | PR link |
 | Merged | PR squash-merged | version-control, after a `MERGED` read | squash SHA, main CI run |
 | Deployed | Runs in an installed binary | live-verifying session | what was run, what it printed |
@@ -237,7 +237,7 @@ component and priority labels stay. Target commands: `tm issue transition N <Sta
 
 | Event | Comment posted | It carries |
 |---|---|---|
-| In development (claim at dispatch) | yes | `Claimed by session <name>, <YYYY-MM-DD> — <what is in flight>.` |
+| In development (claim at dispatch) | yes | The claim line in ["Issue ownership"](content/skills/tm-ticketing.md#issue-ownership) |
 | Development complete | yes | The PR link |
 | Merged | yes | The squash SHA, and the post-merge CI run on main |
 | Deployed | yes | What was run against the installed binary and what it printed |
@@ -285,9 +285,8 @@ Every issue body and every comment ends with the attribution line below.
 | `coverage` | every open issue belongs to an epic or to a `Backlog · <area>` milestone |
 
 **Claim reclaim.** Another session takes a claimed issue only when the claim is
-provably stale: the named session is gone AND nothing referencing the issue —
-branch push, PR, comment — has moved since the claim. Either alone is not
-enough.
+provably stale. What stale means, and the check before every claim, start,
+resume and push: ["Issue ownership"](content/skills/tm-ticketing.md#issue-ownership).
 
 ## Epics — trackers and phase issues
 

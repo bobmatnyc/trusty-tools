@@ -2922,6 +2922,14 @@ jobs:
       - name: Tag/publish parity self-test
         run: bash scripts/check-tag-publish-parity-selftest.sh
 
+      # #14506: the release checks on a crate outside crates/. The cases read
+      # real `cargo metadata --no-deps`; nothing is built or uploaded.
+      - name: Install Rust toolchain (1.94)
+        uses: dtolnay/rust-toolchain@1.94
+
+      - name: Release-check self-test for a crate outside crates/
+        run: bash scripts/release_crate_lookup_selftest.sh
+
   check5-decision:
     name: CHECK 5 decision self-test (0 compared must never print PASS)
     runs-on: ubuntu-latest
@@ -2941,6 +2949,11 @@ jobs:
 
       - name: Preflight CHECK 8 decision self-test
         run: bash scripts/preflight-check8-selftest.sh
+
+      # #14243: the release and content workflows stop without green evidence at
+      # the exact commit. Fixtures and workflow wiring; no network.
+      - name: Release evidence self-test (#14243)
+        run: bash scripts/check-release-evidence-selftest.sh
 
       - name: Preflight CHECK 2 identity self-test (#10587)
         run: bash scripts/preflight-check2-selftest.sh

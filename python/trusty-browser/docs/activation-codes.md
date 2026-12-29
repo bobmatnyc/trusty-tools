@@ -159,8 +159,11 @@ gone. A connected profile types into every field on every site, password,
 new-password and one-time-code fields included, with no popup click. A field
 is secret when its computed `type` is `password`, or any `autocomplete` token
 (case-insensitive) on the field or its editing host is `current-password`,
-`new-password` or `one-time-code`. `page_read` and `page_find` never report a
-secret field's `value`, and no name, `text` match or `include_text` text
+`new-password`, `one-time-code`, `cc-number`, `cc-csc`, `cc-exp`,
+`cc-exp-month` or `cc-exp-year` (#14496). `page_read` and `page_find` never
+report a secret field's `value`; a secret `select` lists its options with none
+marked `selected`, and `page_select` on it answers `value` null and no
+`changed`. Also, no name, `text` match or `include_text` text
 carries a secret field's content. No line, reply or refusal carries typed
 text; a `TextDropped` that reached a secret field has an empty `entered`. No
 socket answers `typing_grant`, `typing_grants`, `revoke_typing_grant` or

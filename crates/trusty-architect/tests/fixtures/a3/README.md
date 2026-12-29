@@ -67,6 +67,14 @@ the prototype's behaviour, it holds the ruled argv and phrase, and
   otherwise nothing (the prototype submits on a substring match). Scenarios
   `message_plus_extra_text`, `draft_then_message_*`.
 
+- #14264: a pointer still in the box after Enter, on ten reads one second
+  apart, is `failed` and stays pending (the prototype reads once and says
+  `sent ... (still in box after Enter)`, which drops the wake). Scenario
+  `still_in_box_after_enter`. Its rows in `wake.jsonl`, `wake_rulings.jsonl`
+  and `corpus_a3.json` come from the recorded prototype row and the ruling in
+  `regen_a3.py`: the prototype directory was not at hand, and the bundled
+  scripts cannot stand in for it.
+
 One more difference is normalised in `tests/parity_wake.rs`, not ruled: the
 port types `send-keys -t P -l -- MSG` (A3a plan finding 4); the prototype
 types `-l MSG`. The replay drops that `--` and nothing else.

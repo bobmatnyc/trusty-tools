@@ -48,6 +48,7 @@ fn tombstoned(tmux_name: &str, workspace: &Path) -> SessionRecord {
         ephemeral: false,
         workspace_owned: false,
         source_id: None,
+        conversation: Default::default(),
         claude_session_id: None,
         scrollback_path: None,
         last_cwd: None,

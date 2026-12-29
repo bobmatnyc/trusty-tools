@@ -130,6 +130,7 @@ pub(crate) fn record_to_summary(r: &SessionRecord) -> SessionSummary {
         task: Some(r.task.clone()),
         cwd: Some(r.cwd.to_string_lossy().to_string()),
         claude_session_id: r.claude_session_id.clone(),
+        conversation_lost: r.conversation.lost.clone(), // #14511
         deliverable_id: r.deliverable_id.map(|id| id.to_string()),
         pane_id: r.pane_id.clone(),
         injection_status: injection_status_wire(r.injection_status),
@@ -389,6 +390,7 @@ pub(super) fn tombstone_summary(slot: u32) -> SessionSummary {
         source_id: None,
         task: None,
         cwd: None,
+        conversation_lost: None,
         claude_session_id: None,
         deliverable_id: None,
         pane_id: None,

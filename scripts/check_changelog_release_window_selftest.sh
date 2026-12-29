@@ -89,6 +89,7 @@ cp "$SCRIPT_DIR/check_changelog_fragment.sh" "$REPO/scripts/"
 cp "$SCRIPT_DIR/assemble-changelog.sh" "$REPO/scripts/"
 cp "$SCRIPT_DIR/check-changelog-assembled.sh" "$REPO/scripts/"
 cp "$SCRIPT_DIR/lib/source_class.sh" "$REPO/scripts/lib/"
+cp "$SCRIPT_DIR/lib/crate_lookup.sh" "$REPO/scripts/lib/"
 
 CRATE="$REPO/crates/crate-a"
 mkdir -p "$CRATE/src" "$CRATE/changelog.d"

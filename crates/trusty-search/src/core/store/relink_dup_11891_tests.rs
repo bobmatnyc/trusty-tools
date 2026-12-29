@@ -59,8 +59,9 @@ fn duplicate_ties_are_reachable_and_real_strands_still_relink() {
         "the churn must strand at least one distinct vector"
     );
 
-    let relinked =
-        relink_stranded(&index, n, BLOBS.dim, 4, "dup test", "test", &read).expect("relink");
+    let relinked = relink_stranded(&index, n, BLOBS.dim, 4, "dup test", "test", &read)
+        .expect("relink")
+        .relinked;
     let after = find_stranded(&index, n, BLOBS.dim, 4, &read).expect("find");
     let dups_after = after.iter().filter(|&&(_, k)| is_dup(k)).count();
     assert!(

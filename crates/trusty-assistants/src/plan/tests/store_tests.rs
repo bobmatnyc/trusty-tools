@@ -8,11 +8,14 @@ use std::sync::Arc;
 use chrono::{DateTime, Utc, Weekday};
 use chrono_tz::Tz;
 
+use super::tick_tests::FakePoster;
 use super::{local, utc};
 use crate::handoff::ledger::LockedJsonl;
 use crate::plan::PlanError;
+use crate::plan::check::CheckSpec;
 use crate::plan::rule::{Rule, parse_clock};
-use crate::plan::store::{NewPlan, PlanFold, PlanRecord, PlanState, PlanStore};
+use crate::plan::store::{NewPlan, Plan, PlanFold, PlanRecord, PlanState, PlanStore};
+use crate::plan::tick::tick_store;
 
 fn store() -> (tempfile::TempDir, PlanStore) {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -357,14 +360,294 @@ async fn concurrent_linked_adds_make_one_plan() {
     assert_eq!(lines(&store), 1);
 }
 
-// See #13284: without a thread link, two identical adds stay two plans.
+// See #13284: without a thread link, the same create twice makes one plan.
 #[tokio::test]
-async fn an_unlinked_repeat_makes_two_plans() {
+async fn a_repeated_unlinked_add_returns_the_first_plan() {
     let (_dir, store) = store();
     let first = store.add(daily("brief", "09:00"), now()).await.expect("1");
-    let second = store.add(daily("brief", "09:00"), now()).await.expect("2");
-    assert_ne!(second.id, first.id);
+    let later = utc("2027-01-01T00:05:00Z");
+    let second = store.add(daily("brief", "09:00"), later).await.expect("2");
+    assert_eq!(second, first);
+    assert_eq!(store.fold().await.expect("fold").live().count(), 1);
+    assert_eq!(lines(&store), 1);
+}
+
+// See #13284: racing creates without a thread link make one plan.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn concurrent_unlinked_adds_make_one_plan() {
+    let (_dir, store) = store();
+    let path = Arc::new(store.path().to_path_buf());
+    let tasks: Vec<_> = (0..8)
+        .map(|_| {
+            let path = Arc::clone(&path);
+            tokio::spawn(async move {
+                let mine = PlanStore::at(path.as_path());
+                mine.add(daily("brief", "09:00"), now())
+                    .await
+                    .expect("add")
+                    .id
+            })
+        })
+        .collect();
+    let mut ids = HashSet::new();
+    for task in tasks {
+        ids.insert(task.await.expect("join"));
+    }
+    assert_eq!(ids.len(), 1, "{ids:?}");
+    assert_eq!(lines(&store), 1);
+}
+
+// See #13284: each field that changes what fires, or when, makes a new plan.
+#[tokio::test]
+async fn a_different_create_makes_its_own_plan() {
+    let (_dir, store) = store();
+    let base = || daily("brief", "09:00");
+    let other_thread = NewPlan {
+        origin_thread: Some("thr_other".to_string()),
+        ..base()
+    };
+    let variants = [
+        base(),
+        NewPlan {
+            instruction: "something else".to_string(),
+            ..base()
+        },
+        NewPlan {
+            rule: daily("brief", "10:00").rule,
+            ..base()
+        },
+        NewPlan {
+            tz: Tz::America__New_York,
+            ..base()
+        },
+        NewPlan {
+            assistant: "demo-b".to_string(),
+            ..base()
+        },
+        NewPlan {
+            monitor: true,
+            ..base()
+        },
+        linked("brief"),
+        NewPlan {
+            monitor: true,
+            ..linked("brief")
+        },
+        NewPlan {
+            title: "another title".to_string(),
+            ..base()
+        },
+        other_thread,
+    ];
+    let mut ids = HashSet::new();
+    for new in variants.clone() {
+        ids.insert(store.add(new, now()).await.expect("add").id);
+    }
+    assert_eq!(ids.len(), variants.len(), "{ids:?}");
+
+    // Each repeats onto itself, so no plan's thread was changed.
+    for new in variants.clone() {
+        let thread = new.origin_thread.clone();
+        let again = store.add(new, now()).await.expect("again");
+        assert!(ids.contains(&again.id), "{again:?}");
+        assert_eq!(again.origin_thread, thread);
+    }
+    // A check is its own plan, and so is another selection.
+    let spec = |labels: &[&str]| {
+        let labels = labels.iter().map(|l| (*l).to_string()).collect();
+        CheckSpec::email("work", labels).expect("spec")
+    };
+    let check = store.add_check(base(), spec(&[]), now()).await.expect("c");
+    assert!(!ids.contains(&check.id));
+    let news = store.add_check(base(), spec(&["News"]), now()).await;
+    assert_ne!(news.expect("news").id, check.id);
+    let again = store.add_check(base(), spec(&[]), now()).await;
+    assert_eq!(again.expect("again").id, check.id);
+    assert_eq!(lines(&store), variants.len() + 2);
+}
+
+// See #13284: the title is part of the text that fires, with or without a thread.
+#[tokio::test]
+async fn a_create_with_another_title_makes_its_own_plan() {
+    let (_dir, store) = store();
+    for base in [daily("brief", "09:00"), linked("brief")] {
+        let retitled = NewPlan {
+            title: "another title".to_string(),
+            ..base.clone()
+        };
+        let first = store.add(base.clone(), now()).await.expect("add");
+        let second = store.add(retitled.clone(), now()).await.expect("retitled");
+        assert_ne!(second.id, first.id);
+        assert_eq!(second.title, "another title");
+        for (new, want) in [(base, &first), (retitled, &second)] {
+            let again = store.add(new, now()).await.expect("again");
+            assert_eq!(again.id, want.id);
+        }
+    }
+    assert_eq!(lines(&store), 4);
+}
+
+/// The refusal of a create whose only equal plan, `id`, is paused.
+fn assert_paused_refusal(result: Result<Plan, PlanError>, id: &str) {
+    let refused = result.expect_err("a paused plan is no answer");
+    assert!(refused.is_refusal(), "{refused:?}");
+    let why = refused.to_string();
+    assert!(why.contains(id) && why.contains("is paused"), "{why}");
+}
+
+// See #13284: a paused plan never fires, so a create must not report it.
+#[tokio::test]
+async fn a_repeat_of_a_paused_plan_is_refused_with_its_id() {
+    for base in [daily("brief", "09:00"), linked("brief")] {
+        let (_dir, store) = store();
+        let first = store.add(base.clone(), now()).await.expect("add");
+        store.pause(&first.id, now()).await.expect("pause");
+        assert_paused_refusal(store.add(base.clone(), now()).await, &first.id);
+        assert_eq!(lines(&store), 2, "created and paused only");
+        let fold = store.fold().await.expect("fold");
+        assert_eq!(fold.live().count(), 1);
+        let state = fold.get(&first.id).map(|p| p.state);
+        assert_eq!(state, Some(PlanState::Paused), "not resumed");
+
+        // Once resumed it answers again.
+        store.resume(&first.id, now()).await.expect("resume");
+        let again = store.add(base, now()).await.expect("resumed");
+        assert_eq!(again.id, first.id);
+    }
+    let (_dir, store) = store();
+    let spec = || CheckSpec::email("work", Vec::new()).expect("spec");
+    let first = store
+        .add_check(daily("brief", "09:00"), spec(), now())
+        .await;
+    let first = first.expect("add");
+    store.pause(&first.id, now()).await.expect("pause");
+    let again = store
+        .add_check(daily("brief", "09:00"), spec(), now())
+        .await;
+    assert_paused_refusal(again, &first.id);
+}
+
+// See #13284: stored duplicates, the lower id paused: the active one answers.
+#[tokio::test]
+async fn an_active_plan_answers_before_a_paused_one() {
+    let thread = r#""tz":"UTC","origin_thread":"thr_0123456789abcdef","#;
+    for link in [None, Some("thr_0123456789abcdef".to_string())] {
+        let (_dir, store) = store();
+        let created = match link {
+            Some(_) => OLD_CREATED.replace(r#""tz":"UTC","#, thread),
+            None => OLD_CREATED.to_string(),
+        };
+        let twin = created.replace("a1b2c3d4e5f6", "f6e5d4c3b2a1");
+        std::fs::create_dir_all(store.path().parent().expect("parent")).expect("mkdir");
+        std::fs::write(store.path(), format!("{created}\n{twin}\n")).expect("write");
+        store.pause("a1b2c3d4e5f6", now()).await.expect("pause");
+        let new = NewPlan {
+            title: "t".to_string(),
+            instruction: "i".to_string(),
+            rule: Rule::Hourly,
+            origin_thread: link,
+            ..daily("t", "09:00")
+        };
+        let same = store.add(new, now()).await.expect("add");
+        assert_eq!(same.id, "f6e5d4c3b2a1");
+        assert_eq!(lines(&store), 3);
+    }
+}
+
+// See #13284: only an active plan answers a repeated create.
+#[tokio::test]
+async fn only_an_active_plan_answers_a_repeat() {
+    let due = utc("2027-01-02T09:00:00Z");
+    let once = || NewPlan {
+        rule: Rule::Once {
+            at: local(2027, 1, 2, 9, 0),
+        },
+        ..daily("brief", "09:00")
+    };
+    let poster = FakePoster::default();
+
+    // A recurring plan that has fired is still active, so it answers.
+    let (_dir, recurring) = store();
+    let first = recurring.add(daily("brief", "09:00"), now()).await;
+    let first = first.expect("add");
+    let slot = utc("2027-01-01T09:00:00Z");
+    tick_store(&recurring, &poster, slot).await.expect("tick");
+    let again = recurring.add(daily("brief", "09:00"), slot).await;
+    assert_eq!(again.expect("fired").id, first.id);
+    recurring.pause(&first.id, slot).await.expect("pause");
+    let again = recurring.add(daily("brief", "09:00"), slot).await;
+    assert_paused_refusal(again, &first.id);
+    recurring.delete(&first.id, slot).await.expect("delete");
+    let again = recurring.add(daily("brief", "09:00"), slot).await;
+    assert_ne!(again.expect("deleted").id, first.id);
+
+    // A `once` that has fired is complete and does not answer. `now()` is
+    // before the slot only to get past the past-time refusal.
+    let (_dir, done) = store();
+    let first = done.add(once(), now()).await.expect("add");
+    tick_store(&done, &poster, due).await.expect("tick");
+    let again = done.add(once(), now()).await.expect("complete");
+    assert_ne!(again.id, first.id);
+
+    // Nor does a missed one.
+    let (_dir, late) = store();
+    let first = late.add(once(), now()).await.expect("add");
+    late.pause(&first.id, now()).await.expect("pause");
+    let resumed = late.resume(&first.id, utc("2027-01-05T00:00:00Z")).await;
+    assert_eq!(resumed.expect("resume").state, PlanState::Missed);
+    let again = late.add(once(), now()).await.expect("missed");
+    assert_ne!(again.id, first.id);
+}
+
+// See #13284: duplicates an older build stored load and stay as they are.
+#[tokio::test]
+async fn stored_duplicates_load_and_are_left_alone() {
+    let (_dir, store) = store();
+    std::fs::create_dir_all(store.path().parent().expect("parent")).expect("mkdir");
+    let twin = OLD_CREATED.replace("a1b2c3d4e5f6", "f6e5d4c3b2a1");
+    let text = format!("{OLD_CREATED}\n{twin}\n");
+    std::fs::write(store.path(), &text).expect("write");
+    let new = NewPlan {
+        title: "t".to_string(),
+        instruction: "i".to_string(),
+        rule: Rule::Hourly,
+        ..daily("t", "09:00")
+    };
+    let same = store.add(new, now()).await.expect("add");
+    assert_eq!(same.id, "a1b2c3d4e5f6");
     assert_eq!(store.fold().await.expect("fold").live().count(), 2);
+    assert_eq!(std::fs::read_to_string(store.path()).expect("read"), text);
+}
+
+// See #13284: an unreadable store reports no plan, not even a matching one.
+#[tokio::test]
+async fn an_add_to_an_unreadable_store_is_an_error() {
+    let (_dir, store) = store();
+    std::fs::create_dir_all(store.path().parent().expect("parent")).expect("mkdir");
+    let text = format!("{OLD_CREATED}\nnot json\n{OLD_CREATED}\n");
+    std::fs::write(store.path(), &text).expect("write");
+    let result = store.add(daily("brief", "09:00"), now()).await;
+    assert!(matches!(result, Err(PlanError::Store(_))), "{result:?}");
+    assert_eq!(std::fs::read_to_string(store.path()).expect("read"), text);
+}
+
+// See #13284: while another writer holds the lock, a repeat gets no answer;
+// once it is free, the answer is the first plan.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_repeat_waits_for_a_locked_store() {
+    let (_dir, store) = store();
+    let first = store.add(daily("brief", "09:00"), now()).await.expect("1");
+    let held = LockedJsonl::<PlanRecord>::open(store.path())
+        .await
+        .expect("lock");
+    let mine = store.clone();
+    let repeat = tokio::spawn(async move { mine.add(daily("brief", "09:00"), now()).await });
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert!(!repeat.is_finished(), "no answer while the store is locked");
+    drop(held);
+    let second = repeat.await.expect("join").expect("add");
+    assert_eq!(second.id, first.id);
+    assert_eq!(lines(&store), 1);
 }
 
 // See #13284: a deleted plan is not live, so the same add makes a new one.

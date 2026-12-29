@@ -10,12 +10,17 @@
 //! one of [`PARTS`], or when the whole name or its first or last segment is
 //! one of [`SHORT`]; [`Class::Weak`] when the same holds for [`WEAK`]. A strong
 //! name's value is always masked; a weak name's only when [`plain`] fails.
+//! #14496: payment card names are strong too: [`WHOLE`] names, and a [`CARD`]
+//! word with a [`CARD_FIELDS`] word closing the name (`cc-exp`, `card[number]`).
+//! A bare `number` or `exp` is strong only directly in a card object
+//! ([`class_in`], [`card_object`], [`card_code`]).
 //! `extension/netcapture.js` mirrors every rule here.
 //! Test: `secret_names_are_normalized_and_short_names_match_whole_segments`,
+//! `the_shared_name_table_gives_the_listed_answers`,
 //! `weak_names_keep_plain_words_and_mask_opaque_values` in `src/pages_netcap_tests.rs`.
 
 /// A normalized name containing one of these holds a secret.
-const PARTS: [&str; 26] = [
+const PARTS: [&str; 28] = [
     "token",
     "secret",
     "passw",
@@ -42,13 +47,70 @@ const PARTS: [&str; 26] = [
     "pword",
     "codeverifier",
     "assertion",
+    "securitycode",
+    "verificationvalue",
 ];
 /// Short secret names: a match only as the whole normalized name or its first or last segment.
-const SHORT: [&str; 13] = [
+const SHORT: [&str; 18] = [
     "pw", "pin", "sid", "otp", "psk", "tkn", "pass", "pwd", "sess", "mfa", "sig", "sso", "refresh",
+    "cvc", "cvc2", "cvv", "cvv2", "csc",
 ];
 /// Names that are secrets only when their value is not a [`plain`] word (R6).
 const WEAK: [&str; 3] = ["key", "code", "access"];
+/// #14496: strong only as the whole normalized name (`pan` is a part of many plain words).
+const WHOLE: [&str; 2] = ["pan", "primaryaccountnumber"];
+/// #14496: the words that name a payment card.
+const CARD: [&str; 7] = [
+    "card",
+    "cards",
+    "cc",
+    "creditcard",
+    "debitcard",
+    "bankcard",
+    "paymentcard",
+];
+/// #14496: a card's number, security code and expiry: strong after a [`CARD`] word or directly in a card object.
+const CARD_FIELDS: [&str; 27] = [
+    "number",
+    "no",
+    "num",
+    "pan",
+    "cvc",
+    "cvc2",
+    "cvv",
+    "cvv2",
+    "csc",
+    "validthru",
+    "exp",
+    "expdate",
+    "expmonth",
+    "expyear",
+    "expmm",
+    "expyy",
+    "expire",
+    "expiredate",
+    "expires",
+    "expiry",
+    "expirydate",
+    "expirymonth",
+    "expiryyear",
+    "expiration",
+    "expirationdate",
+    "expirationmonth",
+    "expirationyear",
+];
+/// #14496: what may follow a [`CARD`] word in the key of a card object or of a list of them.
+const CARD_HOLDS: [&str; 6] = ["", "s", "detail", "details", "info", "data"];
+/// #14496: an object with one of these as a key of its own, normalized, is a card object.
+const CARD_CODES: [&str; 7] = [
+    "cvc",
+    "cvc2",
+    "cvv",
+    "cvv2",
+    "csc",
+    "securitycode",
+    "verificationvalue",
+];
 /// Longest weak-name value kept as a plain word.
 const PLAIN_MAX: usize = 15;
 
@@ -99,6 +161,45 @@ fn short_match(name: &str, norm: &str, set: &[&str]) -> bool {
         || segs.last().is_some_and(|s| set.contains(&s.as_str()))
 }
 
+/// Do the last segments of `name` (at most 3, digits-only ones left out) join to a
+/// [`CARD`] word followed by one of `set`?
+fn card_tail(name: &str, set: &[&str]) -> bool {
+    let mut segs = segments(name);
+    segs.retain(|s| !s.bytes().all(|b| b.is_ascii_digit()));
+    let last = &segs[segs.len().saturating_sub(3)..];
+    (0..last.len()).any(|i| {
+        let tail = last[i..].concat();
+        CARD.iter()
+            .any(|c| tail.strip_prefix(c).is_some_and(|rest| set.contains(&rest)))
+    })
+}
+
+/// Does the JSON key `name` hold a card object, or a list of them (`card`, `creditCard`, `card_details`, `cards`)?
+///
+/// Test: `the_shared_name_table_gives_the_listed_answers`.
+pub fn card_object(name: &str) -> bool {
+    card_tail(name, &CARD_HOLDS)
+}
+
+/// Is the JSON key `name` exactly one of [`CARD_CODES`]? Then the object holding it is a card object.
+///
+/// Test: `the_shared_name_table_gives_the_listed_answers`.
+pub fn card_code(name: &str) -> bool {
+    CARD_CODES.contains(&normalize(name).as_str())
+}
+
+/// [`class`] of a name; with `card`, of a name directly in a card object, where a bare
+/// [`CARD_FIELDS`] name (`number`, `exp_month`) is strong too (#14496).
+///
+/// Test: `the_shared_name_table_gives_the_listed_answers`.
+pub fn class_in(name: &str, card: bool) -> Option<Class> {
+    if card && CARD_FIELDS.contains(&normalize(name).as_str()) {
+        Some(Class::Strong)
+    } else {
+        class(name)
+    }
+}
+
 /// Does `name` mark a secret, and how strongly? `None` for an ordinary name.
 ///
 /// Test: `secret_names_are_normalized_and_short_names_match_whole_segments`.
@@ -107,7 +208,11 @@ pub fn class(name: &str) -> Option<Class> {
     if norm.is_empty() {
         return None;
     }
-    if PARTS.iter().any(|p| norm.contains(p)) || short_match(name, &norm, &SHORT) {
+    if PARTS.iter().any(|p| norm.contains(p))
+        || short_match(name, &norm, &SHORT)
+        || WHOLE.contains(&norm.as_str())
+        || card_tail(name, &CARD_FIELDS)
+    {
         Some(Class::Strong)
     } else if short_match(name, &norm, &WEAK) {
         Some(Class::Weak)

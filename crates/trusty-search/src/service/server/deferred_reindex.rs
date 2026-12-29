@@ -128,9 +128,13 @@ pub(super) async fn loaded_or_deferred(
     }
     body["reindex_deferred"] = promised.into();
     if !promised && !matches!(change, Change::Reindex) {
-        body["message"] = "the write or removal was not applied and must be repeated once the \
-                           index has loaded"
-            .into();
+        // #14256: the refusal's own message names the cause; keep it.
+        let cause = body["message"].as_str().unwrap_or_default();
+        let message = format!(
+            "the write or removal was not applied and must be repeated once the index has \
+             loaded. {cause}"
+        );
+        body["message"] = message.into();
     }
     Err((status, body))
 }

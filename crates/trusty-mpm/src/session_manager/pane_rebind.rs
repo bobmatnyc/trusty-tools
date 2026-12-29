@@ -455,7 +455,8 @@ impl SessionManager {
     /// pane's current path lies under the record's `cwd` or
     /// `workspace_path` (#9313); otherwise `NoMatch`. A record on the live
     /// server is left alone, so a same-server pane change is the manual
-    /// verb's decision. The live server is read once per pass. Every tmux or
+    /// verb's decision. So is the Architect's while its automatic restart is
+    /// open (#14511). The live server is read once per pass. Every tmux or
     /// store failure is logged and leaves that record unchanged. Returns
     /// every record it examined as stale, with its outcome.
     /// Test: `exactly_one_pane_under_the_name_rebinds_a_stale_server_record`,
@@ -466,6 +467,7 @@ impl SessionManager {
     /// `a_pane_in_another_project_is_not_rebound_automatically`,
     /// `boot_reconcile_rebinds_and_lists_the_session_active_without_a_launch_or_kill`,
     /// `the_automatic_rebind_skips_a_record_its_front_gate_denied`,
+    /// `the_automatic_rebind_waits_for_an_open_architect_restart_14511`,
     /// `rebind_still_moves_a_record_whose_front_gate_approved`.
     pub async fn rebind_stale_panes(&self) -> Vec<(ManagedSessionId, RebindOutcome)> {
         let live: HashSet<String> = match self.tmux.list_sessions() {
@@ -491,6 +493,10 @@ impl SessionManager {
                 continue;
             }
             if live_server.as_deref() == Some(recorded) {
+                continue;
+            }
+            // #14511: a launch that is still under way may yet kill its session.
+            if self.architect_restart_open(&record) {
                 continue;
             }
             let outcome = match self.stale_outcome(&record, &mut live_server).await {

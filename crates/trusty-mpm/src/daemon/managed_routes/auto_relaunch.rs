@@ -100,6 +100,10 @@ impl RuntimeRelauncher for DaemonRelauncher {
         let adapter =
             crate::runtime::build_launch_adapter(record, tmux.clone(), state.framework_root())
                 .await;
+        // #14511: a relaunch that cannot resume says so on the record.
+        let claude_id = record.claude_session_id.as_deref();
+        mgr.note_relaunch(record, state.framework_root(), &workspace, claude_id)
+            .await;
         // #8983: the resumed claude may rebind its session id; a failed
         // launch, or a refused pane (#9101), revokes the grant.
         let granted = state.grant_resume_of(record);

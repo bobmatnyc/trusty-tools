@@ -15,6 +15,7 @@ use serde_json::{json, Value};
 
 use super::args::{next_cursor, opt_i64, opt_str, require_str};
 use super::clean::{clean_channels, clean_user, clean_users};
+use super::details::add_channel_details;
 use super::{CONVERSATIONS_LIST, USERS_INFO, USERS_LIST};
 use crate::slack::api::client::BaseClient;
 use crate::slack::api::error::SlackError;
@@ -49,7 +50,7 @@ const MISSING_SCOPE: &str = "missing_scope";
 /// `{count, channels:[{id, name, is_private, is_member}], types, next_cursor}` with
 /// escaped names; `types` is the set actually listed, which the caller sends
 /// back with `cursor` to continue the same listing. `next_cursor` is `null`
-/// on the last page.
+/// on the last page. [`super::details`] adds more under `--read-details`.
 /// Test: `tests/slack_list_http.rs::list_channels_pages_with_cursor`,
 /// `::list_channels_default_types_include_private_and_explicit_types_win`,
 /// `::list_channels_default_falls_back_to_public_on_missing_scope`,
@@ -79,13 +80,19 @@ pub(super) async fn list_channels(
         }
         other => other?,
     };
-    let channels = clean_channels(&resp);
-    Ok(json!({
+    let mut channels = clean_channels(&resp);
+    // #12800: archived flags and the own identity only under `serve --read-details`.
+    let own = add_channel_details(client, &resp, &mut channels).await?;
+    let mut out = json!({
         "count": channels.len(),
         "channels": channels,
         "types": types,
         "next_cursor": next_cursor(&resp),
-    }))
+    });
+    if let Some(own) = own {
+        out["self"] = own;
+    }
+    Ok(out)
 }
 
 /// List workspace users via `users.list`.

@@ -12,7 +12,7 @@
 //! `TRUSTY_SEARCH_BENCH_ENVELOPE` is set: dimension `storage`, unit `bytes`.
 //! Run with:
 //! ```bash
-//! TRUSTY_SEARCH_BENCH_SOCKET=<sandbox dir>/data/trusty-search.sock \
+//! TRUSTY_SEARCH_BENCH_SOCKET=<sandbox dir>/data/trusty-search/trusty-search.sock \
 //! TRUSTY_SEARCH_BENCH_INDEX=<index id> \
 //! TRUSTY_SEARCH_TEST_CORPUS_ROOT=<marked corpus copy> \
 //! TRUSTY_SEARCH_BENCH_ENVELOPE=<absolute path> \

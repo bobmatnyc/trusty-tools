@@ -41,7 +41,7 @@ fn boot_env(data: &Path) -> ([EnvGuard; 2], [EnvGuard; 2]) {
 }
 
 /// An allowlist under `dir` approving `roots` (#767).
-fn approving(dir: &Path, roots: &[&Path]) -> crate::allowlist::AllowlistPaths {
+pub(super) fn approving(dir: &Path, roots: &[&Path]) -> crate::allowlist::AllowlistPaths {
     let paths = crate::allowlist::AllowlistPaths::default()
         .with_allowlist(dir.join("allowlist.toml"))
         .with_project_paths(dir.join("no-projects.json"));

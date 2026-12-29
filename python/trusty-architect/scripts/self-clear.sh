@@ -14,9 +14,12 @@ while [ $# -gt 0 ]; do case "$1" in
 log(){ echo "$(date -u +%H:%M:%SZ) self-refresh $1" | tee -a "$ROOT/inbox/self-clear.log"; }
 t=${T:-"=$S:"}
 # #10628: the target is a %N pane id (the poller's --target) or the exact =session: default. Anything else is refused,
-# so the one tmux -t below never prefix-matches another session (#8443).
+# so no tmux -t below ever prefix-matches another session (#8443).
 [[ $t =~ ^%[0-9]+$ || $t =~ ^=.+:$ ]] || { echo "self-clear.sh: target '$t' is not a %N pane id or =session:" >&2; exit 64; }
-tx(){ local verb=$1; shift; tmux -S "$SOCK" "$verb" -t "$t" "$@"; }
+tx(){ local verb=$1; shift
+  # #14264: copy mode runs typed keys as commands and opens prompts, so keys leave it in the same tmux call.
+  if [ "$verb" = send-keys ]; then tmux -S "$SOCK" copy-mode -q -t "$t" \; send-keys -t "$t" "$@"
+  else tmux -S "$SOCK" "$verb" -t "$t" "$@"; fi; }
 # #10599: pane ids are reissued after a tmux server restart, so the pane must still be in $S before every key
 # and at the start of every idle wait (the poller's send_to_architect checks the same way). Else: send nothing.
 own(){ local s; s=$(tx display-message -p '#{session_name}' 2>/dev/null) && [ "$s" = "$S" ] && return 0
@@ -29,12 +32,16 @@ idle(){ local ok=0 i ta fresh=$1; own; for i in $(seq 1 360); do
   ta=$?
   if [ "$ta" = 10 ] && { [ "$fresh" = fresh ] || python3 "$ROOT/scripts/architect-idle.py" >/dev/null; } && { [ "$box" = empty ] || [ "$box" = suggestion ]; }; then ok=$((ok+1)); else ok=0; fi
   [ $ok -ge 3 ] && return 0; sleep "${SELF_CLEAR_POLL:-5}"; done; return 1; }
-send(){ own; tx send-keys -l "$1"; sleep "${SELF_CLEAR_ECHO:-1.5}"
+send(){ own; tx send-keys -l "$1" || { log "tmux refused the text; not delivered"; return 1; }; sleep "${SELF_CLEAR_ECHO:-1.5}"
   # The slash-command menu appends its description after the typed text, and input-state shows only the first
   # pane row (cut at 100 chars), so match the first 60 characters as a prefix.
   local p="${1:0:60}"
   case "$(python3 "$ROOT/scripts/input-state.py" "$t" | cut -d' ' -f2-)" in "typed | $p"*) ;; *) log "echo mismatch for $p"; return 1;; esac
-  own; tx send-keys Enter; }
+  own; tx send-keys Enter || { log "tmux refused Enter; not delivered"; return 1; }
+  # #14264: send-keys exits 0 even into a dead pane; the text must leave the box.
+  for _ in 1 2 3; do sleep "${SELF_CLEAR_ECHO:-1.5}"
+    case "$(python3 "$ROOT/scripts/input-state.py" "$t" | cut -d' ' -f2-)" in "typed | $p"*|missing*|"") ;; *) return 0;; esac; done
+  log "text not taken after Enter; not delivered: $p"; return 1; }
 # #10599: the one readiness check. Only exit 0 permits a clear. 1 not ready, 2 IL missing or unreadable, any other code refuses.
 il_ready(){ python3 "$ROOT/scripts/datg.py" --project "$ROOT/local/il" ready; }
 il_ok(){ local out rc line; out=$(il_ready 2>&1); rc=$?
