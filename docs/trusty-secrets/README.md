@@ -32,7 +32,7 @@ The crate README is the entry point for usage:
 ## Install
 
 ```bash
-cargo install trusty-secrets --version 0.9.5 --locked
+cargo install trusty-secrets --locked
 ```
 
 Requirement: git 2.26 or later, to read a project's `origin`.
