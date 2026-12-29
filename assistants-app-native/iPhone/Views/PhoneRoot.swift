@@ -7,6 +7,7 @@ struct PhoneRoot: View {
     @State private var gate = PhoneGate()
     /// #14459: outlives the lock that the jump into Shortcuts causes.
     @State private var shortcuts = ShortcutRunner()
+    @State private var answer: Task<Void, Never>?
     @State private var confirmingForget = false
     @Environment(\.scenePhase) private var phase
     var body: some View {
@@ -69,11 +70,14 @@ struct PhoneRoot: View {
         .confirmationDialog("Forget this Mac?", isPresented: $confirmingForget) {
             Button("Forget Mac", role: .destructive) { gate.forget(); shortcuts.forget() }
         } message: { Text("You’ll need a new pairing code. You can also revoke this device from your Mac.") }
+        .modifier(SessionGuard(gate: gate)) // #13125: away time, device lock and the cover
         .onChange(of: phase, initial: true) { _, next in
-            if next == .background { gate.enteredBackground(); shortcuts.enteredBackground() }
+            if next == .background { answer?.cancel(); shortcuts.enteredBackground() }
             if next == .active {
                 shortcuts.read()
                 Task { await shortcuts.putBack(in: gate.store) }
+                // #13125: a short trip keeps the workspace, whose own wait ran before it.
+                if gate.store != nil { answer = Task { await shortcuts.awaitAnswer() } }
                 Task { await gate.unlock() }
             }
         }
@@ -95,6 +99,7 @@ private struct PhoneWorkspace: View {
             PhoneChat(store: store, assets: assets, settings: settings, picture: gate.picture, voiceChat: voiceChat)
         }
         .modifier(ShortcutDelivery(runner: shortcuts, store: store))
+        .modifier(VoiceEnds(voiceChat: voiceChat))
     }
 }
 

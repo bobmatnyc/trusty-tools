@@ -42,3 +42,64 @@ dependencies (those carry their own licence metadata). One entry per source.
   > WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
   > ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
   > OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+## Muesli for iOS
+
+- Used in: `assistants-app-native/TrustyVoiceKit/Sources/TrustyVoiceKit/`
+  (`StreamingCapture.swift`, `SpeechResampler.swift`, `MicrophoneSource.swift`,
+  `AudioSessionPolicy.swift`)
+- Source: https://github.com/Muesli-HQ/muesli-ios,
+  commit `38739a0b0f5b5e5948e3a42165dad27b900fb09a`
+- Licence: MIT, Copyright (c) 2026 Pranav Hari, full text in
+  `assistants-app-native/TrustyVoiceKit/LICENSE-muesli-ios`
+- Changes: capture extracted from the app's recorder and rewritten as an
+  event stream; file writing, diagnostics and app types removed.
+
+## FluidAudio, fastcluster and VBx
+
+- Used in: `assistants-app-native/TrustyVoice`,
+  `assistants-app-native/TrustyVoiceMac` and the package
+  `assistants-app-native/TrustyVoiceParakeet`, as a Swift package that is
+  linked into each app. Only its licence texts are in this repository. An app
+  with TrustyVoiceParakeet alone has no code derived from VBx.
+- Source: https://github.com/FluidInference/FluidAudio, version 0.18.8,
+  commit `7e73ea3099706a21cf06e478c4440d1e9cdd0830`
+- Licence: Apache-2.0, full text in
+  `assistants-app-native/TrustyVoice/Licenses/FluidAudio-LICENSE.txt`
+- It contains fastcluster (https://github.com/fastcluster/fastcluster),
+  BSD-2-Clause, Copyright 2011 Daniel Müllner and Google Inc., full text in
+  `Licenses/fastcluster-LICENSE.txt` there, and code derived from VBx
+  (https://github.com/BUTSpeechFIT/VBx), Apache-2.0, Copyright 2021-2024
+  BUT Speech@FIT, full text in `Licenses/VBx-LICENSE.txt` there.
+- Changes: none.
+
+## Parakeet TDT 0.6B V2 Core ML
+
+- Used in: `assistants-app-native/TrustyVoiceMac`, through the package
+  `assistants-app-native/TrustyVoiceParakeet`. The model is neither in this
+  repository nor in the app; the app downloads it after a click.
+- Source: https://huggingface.co/FluidInference/parakeet-tdt-0.6b-v2-coreml,
+  revision `ee09c569f73759e6d44c9bd16766f477b2b36d39`
+- Credits: NVIDIA (https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2) and
+  Fluid Inference
+- Licence: CC-BY-4.0 (https://creativecommons.org/licenses/by/4.0/), credits in
+  `assistants-app-native/TrustyVoiceParakeet/Licenses/Parakeet-CREDITS.txt`, full
+  text in `assistants-app-native/TrustyVoice/Licenses/SpeakerModels-LICENSE.txt`.
+  The model comes without warranties; see section 5 of the licence.
+- Changes: Fluid Inference converted the original model to Core ML; no further
+  changes here.
+
+## Speaker Diarization Core ML (Community-1)
+
+- Used in: the Trusty Voice apps for iPhone and Mac, which contain the models.
+  They are not in this repository; `assistants-app-native/TrustyVoice/scripts/speaker_models.sh`
+  fetches them.
+- Source: https://huggingface.co/FluidInference/speaker-diarization-coreml,
+  revision `df2625ac79a7ac6b65ad868fee6d80f320da4232`
+- Credits: pyannote, WeSpeaker, BUT Speech@FIT and Fluid Inference
+- Licence: CC-BY-4.0 (https://creativecommons.org/licenses/by/4.0/), full text,
+  notice and citations in `assistants-app-native/TrustyVoice/Licenses/`
+  (`SpeakerModels-LICENSE.txt`, `-NOTICE.txt`, `-CREDITS.txt`). The models come
+  without warranties; see section 5 of the licence.
+- Changes: Fluid Inference converted the original PyTorch models to Core ML;
+  no further changes here.

@@ -6,14 +6,18 @@ directories; `pids` gets a line (pid, time) per process, `steps` a line per comm
 ends or `rm -f` kills it; killing the ssh alone does not end it, as on a real node. `hold` ("before <text>" or
 "after <text>") blocks the first command that holds the text there, after making `held`, until `go` exists. With `late`, the coding
 container first shows up after the next listing. With `stuck`, `rm -f` removes nothing and
-exits 1. `volume` is a volume with the run's label. A command
-that holds the text in `fail` does nothing and exits 255.
+exits 1. `patch` holds the coder's change; with `cut`, half of the answer that carries it is lost, though the command
+exits 0. With `flood`, that answer goes on for 400 MB, and `flooded` says how many bytes of it were taken. `volume` is a volume with the run's label. A command
+that holds the text in `fail` does nothing and exits 255. Each line of `slow`
+("<seconds> <text>") delays the commands that hold its text; the first line that fits counts. `gone` gets a line (time, name)
+per container at the moment `rm -f` has killed it: the node's own word for when it ended.
 Test: used by `tests.test_stop_paths`.
 """
 # #14192: a fake node with state.
 
 import contextlib
 import fcntl
+import hashlib
 import json
 import os
 import shlex
@@ -26,7 +30,8 @@ from pathlib import Path
 ROOT = Path(os.environ["FAKE_NODE"])
 FORWARDER = "import time; print('{\"event\": \"start\", \"port\": 1}', flush=True); time.sleep(600)"
 
-TEST_STEP = ["sh", "-c", 'cat > /dev/null; sh -c "$TC_TEST" < /dev/null; echo "TC_TEST_EXIT=$?"']
+# In place of the driver's own script, which needs a repository; what the driver puts around it runs as it is (#14479).
+TEST_STEP = 'cat > /dev/null; sh -c "$TC_TEST" < /dev/null; echo "TC_TEST_EXIT=$?"'
 
 
 @contextlib.contextmanager
@@ -56,7 +61,9 @@ def hold(text, side):
 def run_container(words):
     name = words[words.index("--name") + 1]
     forwarder = name.endswith("-fwd")
-    argv = [sys.executable, "-c", FORWARDER] if forwarder else TEST_STEP if name.endswith("-test") \
+    test = name.endswith("-test")
+    argv = [sys.executable, "-c", FORWARDER] if forwarder \
+        else [sys.executable, __file__, "test-container", *(TEST_STEP if "TC_TESTED_TREE" in w else w for w in words[words.index("sh"):])] if test \
         else json.loads(os.environ["FAKE_NODE_SERVE"])
     # Docker's daemon knows a container before it runs: no command sees a running one that is not listed (the lock),
     # and a SIGTERM to this ssh waits until it is.
@@ -64,8 +71,8 @@ def run_container(words):
     signal.signal(signal.SIGTERM, lambda *_: ended.append(1))
     with node() as state:
         # The test step's output comes through this process, so that killing this ssh ends its output, as a real ssh.
-        child = subprocess.Popen(argv, start_new_session=True, stdout=subprocess.PIPE if argv is TEST_STEP else None,
-                                 stderr=subprocess.DEVNULL if argv is TEST_STEP else None)
+        child = subprocess.Popen(argv, start_new_session=True, stdout=subprocess.PIPE if test else None,
+                                 stderr=subprocess.DEVNULL if test else None)
         note_pid(child.pid)
         state["late" if (ROOT / "late").exists() and not forwarder else "containers"][name] = child.pid
     signal.signal(signal.SIGTERM, signal.SIG_DFL)
@@ -79,19 +86,54 @@ def run_container(words):
     return code
 
 
+def flood():
+    sent = 0
+    signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+    while sent < 400_000_000:
+        sent += os.write(1, b"+a very large change\n" * 3000)
+        (ROOT / "flooded.new").write_text(str(sent))
+        os.replace(ROOT / "flooded.new", ROOT / "flooded")
+
+
+def send_patch():
+    if (ROOT / "flood").exists():
+        return flood()
+    patch = (ROOT / "patch").read_bytes() if (ROOT / "patch").exists() else b"diff\n"
+    blob = hashlib.sha1(b"blob %d\0" % len(patch) + patch).hexdigest()
+    answer = patch + f"\nTC_PATCH {'1' * 40} {blob}\n".encode()
+    sys.stdout.buffer.write(answer[:len(answer) // 2] if (ROOT / "cut").exists() else answer)
+    sys.stdout.flush()
+
+
+def end_session(first, but=0):
+    """A container ends as a whole, whatever process group its processes are in: here they share a session."""
+    for pid in map(int, subprocess.run(["ps", "-axo", "pid="], capture_output=True, text=True).stdout.split()):
+        with contextlib.suppress(ProcessLookupError, PermissionError):      # macOS: EPERM for a zombie's
+            if pid != but and os.getsid(pid) == first:
+                os.kill(pid, signal.SIGKILL)
+
+
+def test_container(argv):
+    """#14479: the end of a container's first process ends every process in it (Linux, pid_namespaces(7)), ssh or not."""
+    code = subprocess.run(argv).returncode
+    end_session(os.getpid(), but=os.getpid())
+    return code
+
+
 def docker(words):
     if words[0] == "run":
         return run_container(words)
     if words[0] == "exec":
         sys.stdin.buffer.read()
-        print("0" * 40)
+        print("0" * 40) if "TC_PATCH" not in words[-1] else send_patch()
     with node() as state:
         if words[:2] == ["rm", "-f"] and not (ROOT / "stuck").exists():
             for name in words[2:]:
                 pid = state["containers"].pop(name, None)
                 if pid:
-                    with contextlib.suppress(ProcessLookupError, PermissionError):      # macOS: EPERM for a zombie's
-                        os.killpg(pid, signal.SIGKILL)                                  # a container ends as a whole
+                    end_session(pid)
+                    with open(ROOT / "gone", "a") as gone:
+                        gone.write(f"{time.time()} {name}\n")
         if words[0] == "rm" and (ROOT / "stuck").exists():
             print("Error response from daemon: cannot remove", file=sys.stderr)
             return 1
@@ -139,11 +181,14 @@ def main(argv):
     text = "tunnel" if "-N" in argv else argv[-1]
     note_pid(os.getpid())
     with open(ROOT / "steps", "a") as steps:
-        steps.write(f"{count} {text[:110]}\n")
+        steps.write(f"{count} {text[:600]}\n")
     hold(text, "before")
     if (ROOT / "fail").exists() and (ROOT / "fail").read_text() in text:
         print(f"fake node: {text[:40]} failed", file=sys.stderr)
         return 255
+    if (ROOT / "slow").exists():
+        delays = [line.split(" ", 1) for line in (ROOT / "slow").read_text().splitlines()]
+        time.sleep(next((float(seconds) for seconds, slow in delays if slow in text), 0))
     if text == "tunnel":
         hold(text, "after")
         os.execv("/usr/bin/perl", ["ssh", "-e", "sleep 600", "--", *argv])      # `ps` must show an ssh, as for a real one
@@ -153,4 +198,4 @@ def main(argv):
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    sys.exit(test_container(sys.argv[2:]) if sys.argv[1] == "test-container" else main(sys.argv[1:]))

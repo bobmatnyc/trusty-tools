@@ -30,6 +30,8 @@ mod clock_offset_tests;
 mod config_tests;
 // #12881: a coverage total must be stated by a source read in the ask.
 mod coverage_totals_tests;
+// #13773: a tool that reads nothing backs no claim in any answer guard.
+mod reads_nothing_tests;
 // #12453 M39: an instance-scoped connector (`trusty-things`).
 mod connector_scope_tests;
 // #13350: the owner's chat reply that declines a handoff proposal.
@@ -56,10 +58,19 @@ mod mail_tests;
 mod memory_read_tests;
 // #12453 M47: own-palace memory writes on an owner-channel ask.
 mod memory_write_tests;
+// #13600: a memory change waits for the owner's yes, and the engine runs it.
+mod memory_change_tests;
+// #13600: only the owner's typed words are saved without his yes.
+mod memory_source_tests;
 // #13152: a forget matching several drawers asks first.
 mod memory_forget_tests;
+// #13892: a save, a list and a forget reach the palace that was checked.
+mod memory_hold_tests;
 // #14051: the write-only prompts room is never listed on the ask's reads.
 mod prompts_room_tests;
+// #14324: the daemon leaves that room out, over the real MCP client.
+#[cfg(unix)]
+mod exclude_room_tests;
 // #13178: no save claim stands without a successful write tool call.
 mod store_claims_tests;
 // #12453: the instance's `[mcp]` table in an ask.
@@ -97,6 +108,8 @@ mod save_markdown_tests;
 mod search_scope_tests;
 // #13461: a non-owner console (`chat`) turn reads only.
 mod chat_read_only_tests;
+// The line the presence dialog shows for each kind of write action.
+mod approval_prompt_tests;
 // #12975: an owner chat turn and the write-approval gate (2b slice A).
 pub(crate) mod chat_owner_presence_tests;
 // #12795: `save_markdown` with `replace` revises a saved file in place.
@@ -152,6 +165,10 @@ mod turn_log_tests;
 mod source_calls_tests;
 // #13309: the 2026-12-21 false-match and restated-count cases.
 mod unbacked_claim_cases_tests;
+// #14561: a typed decline with the chat window's notes, and its lookalikes.
+mod window_decline_tests;
+// #14560: a typed yes with the chat window's notes, and its lookalikes.
+mod window_yes_tests;
 // #12453: the read-only web search, HTTP stubbed on loopback.
 mod web_search_tests;
 // #12832: the writing flow: search by title, multi-word search, handoff replies.

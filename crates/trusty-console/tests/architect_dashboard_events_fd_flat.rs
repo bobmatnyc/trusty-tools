@@ -6,6 +6,10 @@
 
 #![cfg(feature = "architect-dashboard")]
 
+// #14582: own HOME and PATH, set before any test runs.
+#[path = "support/isolation.rs"]
+mod isolation;
+
 #[path = "support/architect_events.rs"]
 mod support;
 

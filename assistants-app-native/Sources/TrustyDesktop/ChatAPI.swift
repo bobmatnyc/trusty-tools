@@ -144,6 +144,8 @@ struct ChatError: LocalizedError {
 
 struct ChatAPI {
     let session: NativeSession
+    /// The waits between the tries to open one reply stream.
+    var streamPauses: [Duration] = [.milliseconds(500), .seconds(1), .seconds(2)]
     struct Agents: Decodable {
         let `default`: String
         let label: String?
@@ -349,10 +351,10 @@ struct ChatAPI {
         var request = URLRequest(url: endpoint, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 300)
         request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
         request.setValue("1", forHTTPHeaderField: "X-TA-Progress")
-        let (bytes, response) = try await session.transport.bytes(for: session.signed(request))
-        guard let http = response as? HTTPURLResponse, http.statusCode == 200,
-              http.mimeType == "text/event-stream" else { throw ChatError("TA could not open the reply stream.") }
+        let opened = try await openStream(request)
+        // Also for a stream that the Mac gave out before: the turn started.
         await update("connected", Event(text: nil, error: nil, name: nil, state: nil))
+        guard let bytes = opened else { throw LostStream() }
         // TA emits one JSON data line per named event.
         var kind = ""
         for try await line in bytes.lines {
@@ -366,7 +368,7 @@ struct ChatAPI {
                 kind = ""
             }
         }
-        throw ChatError("The reply stream ended early. Reload the conversation to check its saved reply.")
+        throw LostStream()
     }
 }
 
@@ -378,6 +380,7 @@ extension ChatAPI {
         _ = try? await session.transport.data(for: signed)
     }
 
+    /// Throws after the last audio when the server left a part out, as when it breaks off (#14217).
     /// Decode audio on the transport executor. Only playback and its controls need the main actor.
     func speak(_ text: String, receive: @MainActor @Sendable (Data) async throws -> Void) async throws {
         var request = URLRequest(url: session.base.appending(path: "speech"),
@@ -387,19 +390,40 @@ extension ChatAPI {
         request.httpBody = try JSONEncoder().encode(["text": text])
         let (bytes, response) = try await session.transport.bytes(for: session.signed(request))
         guard let http = response as? HTTPURLResponse else { throw ChatError("Couldn’t connect to voice playback.") }
-        struct Frame: Decodable { let audio: Data?; let done: Bool?; let error: String? }
+        struct Frame: Decodable { let audio: Data?; let done: Bool?; let error: String?; let skipped: Int? }
         try await withTaskCancellationHandler {
+            var leftOut = false
             for try await line in bytes.lines where !line.isEmpty {
                 try Task.checkCancellation()
                 let frame = try JSONDecoder().decode(Frame.self, from: Data(line.utf8))
                 if let error = frame.error { throw ChatError(error) }
                 guard http.statusCode == 200, http.mimeType == "application/x-ndjson" else { throw ChatError("Voice playback is unavailable.") }
                 if let audio = frame.audio { try await receive(audio) }
-                if frame.done == true { return }
+                if frame.skipped != nil { leftOut = true } // The passages after it still come.
+                if frame.done == true {
+                    if leftOut { throw ChatError(UnspokenReply.part) }
+                    return
+                }
             }
             throw ChatError("The voice stream ended early. Try reading the reply again.")
         } onCancel: {
             bytes.task.cancel()
         }
+    }
+}
+
+/// Why: #14217: one part that fails must not end a spoken reply, and a server that is away must not get one try per part.
+/// What: the rule and the messages that the iPhone and the Mac share. A part that gave some audio is no failure here.
+/// Test: `PhoneSpeechOutputTests`, `ReplySpeechTests`.
+enum UnspokenReply {
+    /// This many parts in a row without any audio end the reply.
+    static let failureLimit = 3
+    static let part = "Part of this reply was not spoken. The full text is in the chat."
+    /// Speech gave up: `begun` tells whether any of the reply was spoken. Of a speech error only the first sentence
+    /// shows; the second one is advice for a single request, such as "Try again shortly."
+    static func rest(begun: Bool, _ problem: any Error) -> String {
+        var reason = problem.localizedDescription
+        if problem is ChatError, let end = reason.range(of: ". ") { reason = String(reason[..<end.lowerBound]) + "." }
+        return (begun ? "The rest of this reply was not spoken. " : "This reply was not spoken. ") + reason
     }
 }

@@ -76,6 +76,7 @@ fn session(source_id: &str) -> ManagedSessionSummary {
         source_id: Some(source_id.to_string()),
         task: None,
         cwd: None,
+        conversation_lost: None,
         claude_session_id: None,
         deliverable_id: None,
         pane_id: None,

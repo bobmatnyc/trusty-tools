@@ -509,7 +509,7 @@ impl AskEngine {
         turn: owner_turns::AskTurn,
         calls: &[ToolCallRecord],
     ) -> Result<String, AskError> {
-        // #13152: settled first, so a "forget all of them" proposal shows below.
+        // #13152: settled first, so the question about a forget shows below.
         let answer = memory_forget::settle(answer, &self.home, &turn, calls).await;
         // See #12453: fail closed; the owner never approves an unseen action.
         let home = self.home.path().to_path_buf();

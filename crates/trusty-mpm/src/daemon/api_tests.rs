@@ -2415,40 +2415,62 @@ async fn session_start_hook_re_correlates_a_stale_id() {
 }
 
 #[tokio::test]
-async fn session_end_hook_clears_claude_session_id() {
-    // Why (#4337): SessionEnd is Claude Code's own signal that this
-    // conversation ended — the daemon must clear claude_session_id so a
-    // LATER, unrelated SessionStart is never compared against a dead id
-    // (which the stale-id re-sync gate could otherwise keep refusing forever
-    // if that dead id happened to still resolve on disk).
-    let ws = std::path::PathBuf::from("/tmp/test-ws-session-end-clears-id");
+#[serial]
+async fn session_end_hook_keeps_the_id_until_the_next_start_replaces_it() {
+    // Was `session_end_hook_clears_claude_session_id` (#4337). #14511 changes
+    // the rule: a killed tmux server also ends in a SessionEnd, so clearing the
+    // id there made every relaunch blank. The id now stays, marked ended, for a
+    // relaunch to resume. #4337's purpose still holds: the next SessionStart
+    // (here after a `/clear`) replaces it, although the old transcript still
+    // resolves on disk and would otherwise block the new id.
+    let home = HomeGuard::set();
+    let ws = std::path::PathBuf::from("/tmp/test-ws-session-end-keeps-id");
     let (state, managed_id, _) = make_state_with_active_managed(ws.clone()).await;
+    let mgr = state.session_manager().await;
 
-    let claude_id = "550e8400-e29b-41d4-a716-446655440040";
-    {
-        let mgr = state.session_manager().await;
-        mgr.set_claude_session_id(&managed_id, claude_id)
-            .await
-            .expect("set claude_session_id");
-    }
+    let old_id = "550e8400-e29b-41d4-a716-446655440040";
+    mgr.set_claude_session_id(&managed_id, old_id)
+        .await
+        .expect("set claude_session_id");
+    seed_fake_transcript(home.path(), &ws, old_id);
 
     let post = HookPost {
-        session_id: claude_id.to_string(),
+        session_id: old_id.to_string(),
         event: HookEvent::SessionEnd,
         payload: serde_json::json!({}),
     };
     let _ = ingest_hook(State(Arc::clone(&state)), Json(post))
         .await
         .expect("ingest_hook(SessionEnd) must succeed");
-
-    let mgr = state.session_manager().await;
-    let record = mgr
-        .get(&managed_id)
-        .await
-        .expect("get managed session after SessionEnd");
+    let record = mgr.get(&managed_id).await.expect("after SessionEnd");
     assert_eq!(
-        record.claude_session_id, None,
-        "SessionEnd must clear claude_session_id (#4337)"
+        record.claude_session_id.as_deref(),
+        Some(old_id),
+        "SessionEnd must keep the id for a relaunch to resume (#14511)"
+    );
+
+    // `/clear` leaves `claude` running, so the record is still Active.
+    mgr.set_workspace(
+        &managed_id,
+        ws.clone(),
+        crate::session_manager::ManagedSessionState::Active,
+    )
+    .await
+    .expect("set Active");
+    let new_id = "550e8400-e29b-41d4-a716-446655440041";
+    let post = HookPost {
+        session_id: new_id.to_string(),
+        event: HookEvent::SessionStart,
+        payload: serde_json::json!({ "cwd": ws.to_str().unwrap(), "source": "clear" }),
+    };
+    let _ = ingest_hook(State(Arc::clone(&state)), Json(post))
+        .await
+        .expect("ingest_hook(SessionStart) must succeed");
+    let record = mgr.get(&managed_id).await.expect("after SessionStart");
+    assert_eq!(
+        record.claude_session_id.as_deref(),
+        Some(new_id),
+        "the next SessionStart must replace an ended id (#4337)"
     );
 }
 
@@ -2504,14 +2526,17 @@ async fn an_http_session_end_leaves_the_sessions_delegations_live_8980() {
 }
 
 #[tokio::test]
+#[serial]
 async fn session_start_hook_ordering_race_self_heals_via_session_end() {
     // Why (#4337, critic finding 3): if a subagent's SessionStart wins the
     // race and lands FIRST — the record has no claude_session_id yet, so its
     // id is (unavoidably) taken as the first correlation — the wrong id must
     // not stay locked in forever. Once that SAME subagent's own SessionEnd
-    // later fires, the record must self-heal back to `None` (a safe state
-    // that falls back to `--continue` on the next resume), rather than
-    // permanently squatting on a subagent's transcript.
+    // later fires, the record must accept the PM's id, rather than permanently
+    // squatting on a subagent's transcript. #14511: the ended id is kept until
+    // that next SessionStart, where it used to be cleared at once; a SessionEnd
+    // from a killed server looks the same and must keep the id.
+    let home = HomeGuard::set();
     let ws = std::path::PathBuf::from("/tmp/test-ws-ordering-race-self-heal");
     let (state, managed_id, _) = make_state_with_active_managed(ws.clone()).await;
 
@@ -2535,6 +2560,9 @@ async fn session_start_hook_ordering_race_self_heals_via_session_end() {
         );
     }
 
+    // Its transcript still resolves, so only the SessionEnd can free the record.
+    seed_fake_transcript(home.path(), &ws, subagent_claude_id);
+
     // The subagent's own SessionEnd later fires — the record must self-heal.
     let post = HookPost {
         session_id: subagent_claude_id.to_string(),
@@ -2546,10 +2574,27 @@ async fn session_start_hook_ordering_race_self_heals_via_session_end() {
         .expect("subagent SessionEnd must succeed");
 
     let mgr = state.session_manager().await;
+    mgr.set_workspace(
+        &managed_id,
+        ws.clone(),
+        crate::session_manager::ManagedSessionState::Active,
+    )
+    .await
+    .expect("the PM's claude still runs in the pane");
+    let pm_claude_id = "550e8400-e29b-41d4-a716-446655440051";
+    let post = HookPost {
+        session_id: pm_claude_id.to_string(),
+        event: HookEvent::SessionStart,
+        payload: serde_json::json!({ "cwd": ws.to_str().unwrap() }),
+    };
+    let _ = ingest_hook(State(Arc::clone(&state)), Json(post))
+        .await
+        .expect("PM SessionStart must succeed");
     let record = mgr.get(&managed_id).await.expect("get after self-heal");
     assert_eq!(
-        record.claude_session_id, None,
-        "a race-won wrong id must self-heal to None once its own session ends, not stay \
+        record.claude_session_id.as_deref(),
+        Some(pm_claude_id),
+        "a race-won wrong id must give way once its own session ends, not stay \
          locked in forever (#4337)"
     );
 }

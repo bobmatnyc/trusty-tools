@@ -3,7 +3,7 @@ name: tm-issues-prune
 description: Prune, organize, prioritize, and suggest next tasks from a project's GitHub issue backlog — natural-language PM delegation pattern (gh-first, JIRA deferred)
 user-invocable: true
 metadata:
-  version: "1.3.0"
+  version: "1.3.1"
 category: pm-workflow
 tags: [tickets, github, backlog, pm-required, triage, prioritization]
 effort: medium
@@ -280,7 +280,8 @@ tm issue next --repo OWNER/REPO --goal G01 --limit 5 --json # for scripts
 - **Re-read before claiming.** The list can be up to 10 minutes old. Before
   claiming the one issue you pick, re-read it (`gh issue view <n> --json
   state,assignees` and its board Status) and drop it if it closed, gained
-  another assignee, or left a ready Status. `--refresh` skips the cache.
+  another assignee, or left a ready Status. Then check who owns it:
+  `tm-ticketing`, "Issue ownership". `--refresh` skips the cache.
 - Adversarially review a taken issue before working it, as before.
 
 Mapping and override file: `docs/reference/issue-next.md` in trusty-tools.

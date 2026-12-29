@@ -285,6 +285,12 @@ package to its manifest, source, and documentation, use the
 `tctl install tga` still installs `tga`; `tctl install` does not take
 `trusty-audit` by name.
 
+## In Preview
+
+**Trusty Voice** lets you speak instead of typing. It is an early preview, and
+you cannot get it yet. Read
+[what it does today and what is planned](https://trustytools.dev/articles/trusty-voice).
+
 ## Architecture
 
 ```

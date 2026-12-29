@@ -14,16 +14,19 @@ use usearch::Index;
 /// Map the snapshot at `path` into `index`, or return why it cannot be opened.
 ///
 /// Why: see the module doc.
-/// What: a refused file leaves `index` untouched. An error from usearch itself
-/// (a corrupt file) still leaves it emptied (#14338).
+/// What: a refused file leaves `index` untouched, and `emptied` does not run.
+/// When usearch itself fails (a corrupt file), `index` is empty and `emptied`
+/// runs, so the caller can settle that state (#14338).
 /// Precondition: the caller holds the write lock of `index`.
 /// Test: `super::fd0_14484_tests::a_failed_demotion_keeps_descriptor_0`,
 /// `super::fd0_14484_tests::a_failed_load_keeps_descriptor_0`,
-/// `super::fd0_14484_tests::a_failed_adoption_keeps_descriptor_0`.
-pub(super) fn view_snapshot(index: &Index, path: &str) -> Result<()> {
+/// `super::fd0_14484_tests::a_failed_adoption_keeps_descriptor_0`,
+/// `super::lost_graph_14338_tests::a_refused_snapshot_never_marks_an_empty_graph_lost`.
+pub(super) fn view_snapshot(index: &Index, path: &str, emptied: impl FnOnce()) -> Result<()> {
     // #14484: a gap remains: usearch's own open or mapping can still fail after this check.
     check_openable(path)?;
-    Ok(index.view(path)?)
+    index.view(path).inspect_err(|_| emptied())?;
+    Ok(())
 }
 
 /// `Ok` when `path` is a regular file with content that opens for reading.

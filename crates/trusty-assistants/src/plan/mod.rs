@@ -86,6 +86,11 @@ pub enum PlanError {
     /// The assistant id names no instance home; the text names the path.
     #[error("{0}")]
     UnknownAssistant(String),
+    /// #13284: a create equals only a paused plan, so no plan was added.
+    #[error(
+        "no plan added: plan `{0}` is the same and is paused; resume it with `ta plan resume {0}`, or delete it and add again"
+    )]
+    PausedDuplicate(String),
     /// No live plan has this id.
     #[error("unknown plan `{0}`")]
     UnknownPlan(String),

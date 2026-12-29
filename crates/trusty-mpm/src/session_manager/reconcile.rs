@@ -488,6 +488,7 @@ impl SessionManager {
                 workspace_owned: false,
                 // External sessions have no tracked source project.
                 source_id: None,
+                conversation: Default::default(),
                 claude_session_id: None,
                 scrollback_path: None,
                 last_cwd: None,

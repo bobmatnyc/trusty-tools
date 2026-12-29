@@ -38,7 +38,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from . import completion, ctl, guard, metrics, ops, records
+from . import completion, ctl, guard, metrics, ops, records, recovery
 from .args import DEFAULT_SIGNER_PORT, MAX_DEADLINE_MIN, parser as _parser
 from .nodes import EvoNode, LINK_MODELS, NodeError, check_evo_start, make_node
 from .rundir import RunDir, new_run_id, now_iso, pid_alive, runs_root
@@ -114,7 +114,7 @@ def new_state(args: argparse.Namespace, run_id: str) -> dict[str, Any]:
         "container": f"tc-{run_id}", "session_id": None, "accepted": None,
         "times": {"started": now_iso(), "checkout_done": None, "ended": None},
         "tasks": [], "node_status": "provisioning", "node_error": None, "stats": {"samples": 0},
-        "patch": None, "test_run": None, "teardown": None, "finalized_at": None, "agent_pid": None,
+        "patch": None, "copy": None, "copy_error": None, "test_run": None, "teardown": None, "finalized_at": None, "agent_pid": None,
         "records": {"format": records.FORMAT, "state": "open"},     # #14192: only the agent's last save says complete
     }
     node = make_node(state, RunDir(Path("/nonexistent")))  # AwsNode raises here
@@ -320,28 +320,32 @@ def cmd_cancel(args: argparse.Namespace) -> int:
 def cmd_stop(args: argparse.Namespace) -> int:
     """End the run and wait for its agent's end. With no live agent, remove what carries the run's name in-process."""
     rd, record = _existing(args.run_id), None
-    if ctl.reachable(rd.ctl_sock):
+    up = _agent_up(rd)
+    if up:
         record = _ask(rd, "stop")["result"]
         for error in record.get("errors") or []:            # e.g. the agent could not save run.json
             print(f"tc-run: {error}", file=sys.stderr)
-    if not _wait_agent_gone(rd, cut=True):
+    if not _wait_agent_gone(rd, cut=True, asked=up):
         return 1
     state, _ = records.load(rd)
     if not state.get("stop"):
         if record:                                          # #14192: only the agent's answer has it
             state["stop"] = record
             ops.record_cleanup(state, record["cleanup"], "stop")
+            recovery.settle(state, rd)
         else:
             node = make_node(state, rd)
             cleanup, _, _, _ = ops.end_without_agent(state, node, "stop", node.remove, node.leftovers)
             state["node_status"] = "decommissioning" if cleanup != "unproven" else "failed"
             if cleanup == "unproven":                       # #14140: as end_run, metrics.json schema 1
                 state["teardown"] = {"result": "failed", "leftover": None, "at": state["stop"]["at"]}
+            recovery.settle(state, rd, "its agent was gone")
         rd.save(state)
         metrics.write(rd, state, rd.read_events(), ops.load_transcript(rd))
     lost = (state.get("cleanup") or {}).get("result") != "clean" and ops.end_tunnel(state)
     record, left = state["stop"], (state.get("cleanup") or {}).get("detail") or lost
-    print(f"stopped:{record['by']} patch_saved:{json.dumps(bool(record.get('patch_saved')))} "
+    empty = record.get("patch_saved") and (state.get("patch") or {}).get("bytes") == 0
+    print(f"stopped:{record['by']} patch_saved:{json.dumps(bool(record.get('patch_saved')))}{' (no changes)' if empty else ''} "
           f"cleanup:{'unproven' if lost else record.get('cleanup')}" + (f": {left}" if left else ""))
     return 1 if lost else 0
 
@@ -357,7 +361,7 @@ def cmd_finalize(args: argparse.Namespace) -> int:
     rd = _existing(args.run_id)
     if not rd.load().get("stop") and ctl.reachable(rd.ctl_sock):
         print(_ask(rd, "finalize")["message"])
-        return 0
+        return _no_patch(rd.load())                         # the agent saved it before it answered
     if not _wait_agent_gone(rd):                            # #14192: it still writes run.json
         return 1
     state, _ = records.load(rd)
@@ -365,10 +369,17 @@ def cmd_finalize(args: argparse.Namespace) -> int:
     rd.save(state)
     print(msg)
     if ops.untested(state):                                 # #14187: e.g. the node does not answer; a later try can
-        last = (rd.test_log.read_text(errors="replace").strip().splitlines() or ["test.log is empty"])[-1]
-        print(f"tc-run: the test step gave no exit code: {last}", file=sys.stderr)
+        print(f"tc-run: the test step gave no exit code: {msg.partition('test exit unknown: ')[2]}", file=sys.stderr)
         return 1
-    return 0
+    return _no_patch(state)
+
+
+def _no_patch(state: dict[str, Any]) -> int:
+    """#14479: the exit code of a `finalize`: 1, and why, when it could not read the patch."""
+    if (state.get("patch") or {}).get("bytes") is not None:
+        return 0
+    print(f"tc-run: no patch was read: {(state.get('patch') or {}).get('error')}", file=sys.stderr)
+    return 1
 
 
 def _patch_held(rd: RunDir) -> str | None:
@@ -408,12 +419,24 @@ def cmd_status(args: argparse.Namespace) -> int:
     return 0
 
 
-def _wait_agent_gone(rd: RunDir, cut: bool = False) -> bool:
-    """Up to 30 s for an agent that is ending; whether it is gone. One that has not started never will.
-
-    When it lives on, the verb must not write run.json, as the agent does; `cut` ends its tunnel.
+def _agent_up(rd: RunDir) -> bool:
+    """#14479: whether the agent takes requests, after up to 30 s: it has its lock before its socket, and a stop in between
+    was lost. An agent that is gone ends the wait, and one that has not started never will.
+    Test: `tests.test_stop_paths.NotGoneTest.test_a_stop_between_the_agents_lock_and_its_socket_is_not_lost`.
     """
     limit = time.monotonic() + 30
+    while not (up := ctl.reachable(rd.ctl_sock)) and time.monotonic() < limit and not records.agent_gone(rd, rd.load()):
+        time.sleep(0.2)
+    return up
+
+
+def _wait_agent_gone(rd: RunDir, cut: bool = False, asked: bool = True) -> bool:
+    """Up to 30 s for an agent that is ending; whether it is gone. One that has not started never will.
+
+    When it lives on, the verb must not write run.json, as the agent does; `cut` ends its tunnel. Without `asked`,
+    `_agent_up` has waited already.
+    """
+    limit = time.monotonic() + (30 if asked else 0)
     while not records.agent_gone(rd, rd.load()):
         if time.monotonic() >= limit:
             lost = cut and ops.end_tunnel(rd.load())
@@ -425,9 +448,10 @@ def _wait_agent_gone(rd: RunDir, cut: bool = False) -> bool:
 
 def cmd_teardown(args: argparse.Namespace) -> int:
     rd = _existing(args.run_id)
-    if ctl.reachable(rd.ctl_sock):
+    up = _agent_up(rd)
+    if up:
         ctl.request(rd.ctl_sock, "shutdown")
-    if not _wait_agent_gone(rd, cut=True):
+    if not _wait_agent_gone(rd, cut=True, asked=up):
         return 1
     state, _ = records.load(rd)
     msg = ops.teardown(state, rd, make_node(state, rd))
@@ -441,19 +465,21 @@ def _end_live(rd: RunDir) -> bool:
 
     A stop that fails is reported and the removal goes on: the containers must go in any case.
     """
+    up = _agent_up(rd)
     try:
-        if ctl.reachable(rd.ctl_sock):
+        if up:
             _ask(rd, "stop")
     except (UsageError, OSError, ValueError) as exc:
         print(f"tc-run: {rd.path.name}: the agent did not stop: {exc}", file=sys.stderr)
-    return _wait_agent_gone(rd, cut=True)
+    return _wait_agent_gone(rd, cut=True, asked=up)
 
 
 def cmd_cleanup(args: argparse.Namespace) -> int:
     """#14140: remove by the run label; prove it with a second listing; record it in each run it settles."""
     runs: list[RunDir] = []
-    gone, lost = True, None             # every agent; why a tunnel may still live
+    gone, lost, failed = True, None, False      # every agent; why a tunnel may still live; work was lost
     if args.all:
+        known = set()                   # runs whose lost work a verb has reported already
         node = EvoNode({"run_id": "all", "node": "evo", "model": "mock"}, RunDir(Path("/nonexistent")))
         runs = [RunDir(p) for p in sorted(runs_root().glob("*")) if (p / "run.json").exists()]
         for rd in runs:
@@ -462,6 +488,8 @@ def cmd_cleanup(args: argparse.Namespace) -> int:
             except ValueError as exc:
                 print(f"tc-run: {rd.path.name}: run.json not read: {exc}", file=sys.stderr)
                 continue
+            if state.get("work"):
+                known.add(rd.path.name)
             if state.get("node") == "evo":
                 gone = _end_live(rd) and gone
                 lost = ops.end_tunnel(state) or lost
@@ -469,9 +497,14 @@ def cmd_cleanup(args: argparse.Namespace) -> int:
         if result == "clean" and gone and not lost:           # nothing of any run is left on the node, so every run not proven clean is settled
             for rd in runs:
                 state, _ = records.load(rd)
-                if (state.get("cleanup") or {}).get("result") in ("unproven", "leftovers") and state.get("node") == "evo":
+                if ((state.get("cleanup") or {}).get("result") in ("unproven", "leftovers")
+                        or not state.get("stop") and recovery.unsaved(state, rd)) and state.get("node") == "evo":
                     ops.cleanup(state, rd, make_node(state, rd), state["run_id"])
                     rd.save(state)
+        for rd in runs:
+            if rd.path.name not in known and (text := recovery.text(records.load(rd)[0])):
+                failed = True
+                print(f"{rd.path.name} work={text}")
     else:
         rd = RunDir.for_id(args.run_id)
         if rd.exists():
@@ -488,7 +521,7 @@ def cmd_cleanup(args: argparse.Namespace) -> int:
     print(f"removed: {', '.join(removed) or 'none'}")
     print(f"left: {'unknown' if left is None else (', '.join(left) or 'none')}")
     print(f"cleanup:{result}" + (f": {detail}" if result == "unproven" else ""))
-    return 0 if result == "clean" else 1
+    return 0 if result == "clean" and not failed else 1
 
 
 VERBS = {"start": cmd_start, "watch": cmd_watch, "send": cmd_send, "cancel": cmd_cancel, "stop": cmd_stop,

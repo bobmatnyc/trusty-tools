@@ -48,6 +48,7 @@ use super::shared_mcp::LoadedMcp;
 use super::skills::catalog::NATIVE_TOOLS;
 use super::tasks::TASKS_TOOL_NAME;
 use super::threads::Origin;
+use super::time_overlap::TIME_OVERLAP_TOOL_NAME;
 use super::tools::google_create::{DRIVE_CREATE_TOOL_NAME, GMAIL_DRAFT_TOOL_NAME};
 use super::tools::handoff_status_tool::HANDOFF_STATUS_TOOL_NAME;
 use super::tools::{AskTools, build_registry_with, is_read_only};
@@ -497,6 +498,8 @@ fn listed_class(name: &str) -> Option<&'static str> {
         | CONFLICTS_TOOL_NAME
         // #13773: free slots, read-only.
         | AVAILABILITY_TOOL_NAME
+        // #13773: overlap and duration minutes; computes only, reads nothing.
+        | TIME_OVERLAP_TOOL_NAME
         // #13783: the joined agenda, read-only.
         | AGENDA_TOOL_NAME
         | MEMORY_LIST_TOOL_NAME

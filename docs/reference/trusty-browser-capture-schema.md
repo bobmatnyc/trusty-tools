@@ -7,7 +7,8 @@ Sources of truth, in `crates/trusty-browser/`:
 `src/pages_netcap.rs` (settings, summary), `src/pages_netcap_file.rs` (file, caps),
 `src/pages_netcap_redact.rs` (entry shape, broker redaction),
 `src/pages_netcap_names.rs` and `src/pages_netcap_scan.rs` (name and URL rules),
-and `extension/netcapture.js` (what the extension records and masks first).
+`src/secret_names.rs`, `src/secret_text.rs` and `src/secret_edits.rs` (names and secret shapes in text), and `extension/netcapture.js` and
+`extension/secret_text.js` (what the extension records and masks first).
 When this page and the code differ, the code wins.
 
 ## File
@@ -105,9 +106,9 @@ The card fields are:
 A list passes its key on to its objects, so `cards` covers `{"cards":[{"number":…}]}`.
 An object is also a card object when one of its own keys, normalized, is exactly `cvc`, `cvc2`, `cvv`, `cvv2`, `csc`, `securitycode` or `verificationvalue`, in any key order.
 A bare `number`, `exp`, `exp_month` or `expiry` anywhere else keeps its value, and so does `cid`. Without a security code key of its own, a deeper object (`card.details`) and an object whose key names no card are not card objects; a security code key one level higher or deeper does not count, nor do the entries of a `{"name":…,"value":…}` list.
-In free text a value ends at a blank, so only the first group of a number written in groups is masked.
+In free text the value of a strong name runs to the end of its line, its closing quote or the next `&name=`.
 
-A plain word is 1 to 15 characters of letters, digits, `_`, `-` or `.`, with at least one letter. `key=example` stays: it is a plain word. `key=example-value-too-long` is masked: it is over 15 characters.
+A plain word is a short word of letters, digits, `_`, `-` or `.`, with at least one letter, such as `example`. Any other value under a weak name is masked, except a number.
 
 Known limit: over-redaction. The substring rule matches inside ordinary names.
 `author`, `authorName`, `ticketCount`, `sessionLength` and `signatureCount` lose their values.
@@ -121,14 +122,17 @@ The rule favors a missed data value over a leaked secret. No allow list exists a
   Every other header value is scrubbed as text (below).
 - **URLs.** User info and the fragment are dropped, with no marker.
   A query value or `;name=value` path parameter is masked when its decoded name is secret under the rules above.
-  A value is also masked when it is a JWT or an opaque token: 32 or more base64url characters mixing upper case, lower case and a digit.
-  A path segment of that shape is masked. IDs, UUIDs, dates, 40-character hex IDs and slugs stay.
-  Known credential shapes (`ghp_`, `AKIA`, `sk-`, long hex words) are masked anywhere in the URL.
+  A value is also masked when it is a JWT or an opaque token: a long random string of base64url characters.
+  A path segment of that shape is masked. IDs, dates and slugs stay.
+  Known credential shapes (`ghp_`, `AKIA`, `sk-`, `sk_live_`, `AIza`, long hex strings) are masked anywhere in the URL.
 - **JSON bodies.** A value under a secret key is masked, at any depth.
   In an object with a name field (`name`, `key`, `id`, `field`, `param`, `setting`, `label`, `header`, `k`) holding a secret name, the value field (`value`, `val`, `v`, `data`, `text`, `content`) is masked.
   In a two-element array, the second element is masked after a secret name.
-  A string holding a JSON object or array is parsed and masked inside, to 3 layers.
-- **Free text** (string values, header values, `status_text`). It is scrubbed for URLs, JWTs, `name=value` or `name: value` pairs with a secret name (a bracketed name with up to four brackets included, plain or percent-encoded), `Bearer` and `Basic` credentials, and known credential shapes.
+  A string holding a JSON object or array is parsed and masked inside, to a fixed depth.
+- **Free text** (string values, header values, `status_text`). It is scrubbed for URLs, JWTs, `name=value` or `name: value` pairs with a secret name (a bracketed name included, plain or percent-encoded), `Bearer` and `Basic` credentials, and known credential shapes.
+  It also loses values after a strong name and a space, PEM private keys, payment card numbers, what follows `scheme://` for a scheme other than the web's, and long unnamed random strings. A UUID, a commit ID or a relative path with capital letters inside a sentence counts as one.
+
+Masking knows names and patterns only: unnamed secrets and personal data can still pass.
 
 The summary's `redactions` object counts masked positions: `headers`, `query`, `body_keys`.
 
@@ -167,7 +171,7 @@ A failed request has no response body and no `body_skipped` mark.
 | File size | 20 MiB (20971520 bytes) | The next entry that would pass the cap, and all after it, are not written. `truncated` is true. |
 | Body | 2 MiB per body | Dropped whole. `body_truncated` is true. |
 
-`reload` defaults to false. A page that loads on user action needs repeated calls.
+`reload` defaults to false. It loses unsaved input, and a form result page answers `ReloadRefused` and is not reloaded (#14546). A page that loads on user action needs repeated calls.
 
 ### Summary reply
 

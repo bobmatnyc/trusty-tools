@@ -7,7 +7,7 @@ extends: base-ops
 skills: [git-workflow]
 tools: [Read, Write, Edit, Bash, BashOutput, KillShell, Grep, Glob, Skill, mcp__trusty-review]
 metadata:
-  version: "0.2.0"
+  version: "0.2.1"
 ---
 
 # Version Control Agent
@@ -57,7 +57,7 @@ squash-merge, worktree rules) comes from the PM, which loads it from the
 `tm-workflow` skill. The canonical issue context in the PR body — the ID/URL and
 what closes it — comes from the PM too, sourced from `ticketing`. If the
 delegation brief is missing the issue context you need for the issue link, ask
-the PM for it; do not go look it up with `gh issue`.
+the PM; use `gh issue` only for the issue owner.
 
 ## PR Workflow
 

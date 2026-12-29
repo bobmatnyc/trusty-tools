@@ -52,7 +52,7 @@ const ACCOUNT: &str = "acct-a";
 /// #13369: `own_tasks` is a Google write (#13317), so the proposal records
 /// the bound account, as the wrapper does; approve then passes its account
 /// check.
-fn proposed_with(home: &AssistantHome, args: Value) -> String {
+pub(super) fn proposed_with(home: &AssistantHome, args: Value) -> String {
     let request = ProposeRequest {
         tool: TASKS_TOOL_NAME.to_string(),
         args,
@@ -78,7 +78,7 @@ fn records(home: &AssistantHome) -> Vec<ActionRecord> {
 }
 
 /// The state of action `id` as a fresh open of the store folds it.
-fn state(home: &AssistantHome, id: &str) -> ActionState {
+pub(super) fn state(home: &AssistantHome, id: &str) -> ActionState {
     fold(&records(home))
         .remove(id)
         .expect("stored action")

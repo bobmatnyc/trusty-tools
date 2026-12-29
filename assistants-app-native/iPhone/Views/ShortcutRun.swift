@@ -178,6 +178,8 @@ import SwiftUI
         guard let url = Self.link(name: name, text: offer.text, code: code) else { return Self.tooLong }
         starting = true
         defer { starting = false }
+        // #14218: at the tap, so that a conversation sends nothing during the claim. `keep` judges the answer.
+        _ = await store.endListening?()
         let asked = saved.asked
         saved.asked = turn
         guard kept({ $0.asked = asked }) == nil else { return Self.notSaved }
@@ -290,6 +292,11 @@ import SwiftUI
         store.draftBox.kept = nil
         let free = await restore(in: store)
         while !store.closed {
+            // #14218: words spoken after this copy would delete it. The owner may have started to dictate during the claim.
+            guard await store.endListening?() ?? true else {
+                dropCopy()
+                return false
+            }
             let text = store.drafts[key, default: ""]
             guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, store.draftBox.sending[key] != text else {
                 dropCopy()

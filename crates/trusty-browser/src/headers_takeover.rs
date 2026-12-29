@@ -83,7 +83,7 @@ impl ActiveHeaders {
                 entry.stage = Stage::Taken;
             }
         }
-        self.send_clear(&owner, worker).await
+        self.send_clear(&owner, worker).await.map(drop)
     }
 
     /// The tab holds no rule: a clear was confirmed, or the tab is gone.

@@ -91,6 +91,7 @@ use super::slack_channels::SlackReadScope;
 use super::slack_read::{self, SLACK_READ_TOOLS, SLACK_SERVER};
 use super::tasks::{TASKS_TOOL_NAME, register_tasks};
 use super::threads::Origin;
+use super::time_overlap::register_time_overlap;
 use super::web_search::WebSearchTool;
 use super::workspace_edit::{WORKSPACE_EDIT_TOOL_NAME, register_workspace_edit_approved};
 use super::write_grants::WriteGrants;
@@ -501,7 +502,7 @@ pub(crate) fn build_registry_with(
     // #12945: `about_me` names the palace the memory reads are held to.
     let palace = own.as_ref().ok().map(|own| own.name.clone());
     // #12453 M47: the memory writes use the palace the reads are held to.
-    let own_for_writes = own.clone().map(|own| own.name);
+    let own_for_writes = own.clone(); // #13892: with the checked id.
     // #13538: the instance's `[slack_read]` channel list holds the Slack reads.
     let slack = SlackReadScope::for_home(home);
     let (mut registry, excluded) = read_only_view_with_slack(
@@ -537,6 +538,8 @@ pub(crate) fn build_registry_with(
     register_conflicts(&mut registry, home);
     // #13773: the free-slot read; unconditional, never behind `grants.allows`.
     register_availability(&mut registry, home);
+    // #13773: overlap and duration of typed times; pure, so unconditional.
+    register_time_overlap(&mut registry);
     // #12974: `meeting_invite_find` and the approval-gated private copy.
     register_invite_tools(&mut registry, home);
     // #12921: the own-write tools only where this instance's `[grants]` opts in.

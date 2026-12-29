@@ -13,9 +13,9 @@ yourself — never ask the user to relay it.
    content plus `runtime_active`, `pending_decision`, and `state` — its merged
    commits, its running agent and elapsed time, its queued work, and its open
    questions, without asking it anything.
-2. **Claim the work on the issue before you start.** Assign yourself, or comment
-   the claim. A claim on the tracker survives a relaunch and both sessions
-   already read it; a pane message survives neither.
+2. **Check who owns the issue, then claim it, before you start.** The rule:
+   `tm-ticketing`, "Issue ownership". A claim on the tracker survives a relaunch
+   and both sessions already read it; a pane message survives neither.
 3. **Verify every `session_send`.** It types characters into a pane; it does not
    deliver a message. A long single-line message landed as a bracketed paste
    (`[Pasted text #1][Pasted text #2]`) and the submit never fired — the text sat

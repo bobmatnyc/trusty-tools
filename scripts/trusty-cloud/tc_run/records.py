@@ -5,7 +5,7 @@ What: `run.json` starts with `records.state` `open`; only the agent's last save 
 agent holds an exclusive `flock` on the run directory for its whole life (`hold`); the kernel frees it however the
 agent ends. `load` reads `run.json` for a verb: `open` with the agent gone means incomplete, so it ends the run's
 tunnel, fails a task that still says `running`, and rewrites `run.json` and both metrics files. `report` runs after
-every verb: the note on stderr, and exit 1 when the mark is not on disk.
+every verb: the note on stderr, and exit 1 when the mark is not on disk or (#14479) the work was lost.
 Test: `tests.test_record_seal`, `tests.test_dead_agent`.
 """
 # #14192: incomplete records.
@@ -19,7 +19,7 @@ import sys
 import time
 from typing import Any
 
-from . import metrics, nodes, ops
+from . import metrics, nodes, ops, recovery
 from .rundir import RunDir, pid_alive
 from .signers import signer_state
 
@@ -152,7 +152,11 @@ def report(rd: RunDir, verb: str) -> int:
     why = metrics.incomplete(state)
     if why:
         _warn(f"records incomplete: {why}; calls, latency, tokens and cost are unknown")
-    signer = signer_state(state) if verb in ("status", "stop", "teardown", "cleanup") else None
+    checks = verb in ("status", "stop", "teardown", "cleanup")
+    lost = recovery.text(state) if checks or verb == "finalize" else None
+    if lost:                                    # #14479: `status` only reports, so its exit code stays
+        print(f"work={lost}")
+    signer = signer_state(state) if checks else None
     if signer:
         print(f"signer={signer}")
         if signer != "ended" and state.get("cleanup"):
@@ -165,4 +169,4 @@ def report(rd: RunDir, verb: str) -> int:
             saved = _save(rd, state)
     if why and saved and not (rd.path / "metrics.json").exists() and agent_gone(rd, state):
         saved = _save(rd, state)                # the verb's own mark could not replace the figures
-    return 0 if saved else 1
+    return 0 if saved and (not lost or verb == "status") else 1

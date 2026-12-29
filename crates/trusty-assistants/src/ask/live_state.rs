@@ -33,7 +33,10 @@
 //! the instructions. Replayed turns, the recall block and `okg_search` results
 //! are history, not live state, so an id they hold is marked unverified.
 //! Logs carry tool names and outcomes only, plus the gworkspace account name a
-//! call ran as (#13138), never arguments or result text.
+//! call ran as (#13138), never arguments or result text. #13773: the one
+//! exception is a [`DETAIL_LOGGED_TOOLS`] tool, whose arguments are only
+//! validated times: [`tool_call_detail_line`] adds its arguments (on success)
+//! and its result.
 //! Test: `super::tests::live_state_tests`, `super::tests::live_state_unit_tests`.
 
 use std::ops::Range;
@@ -49,6 +52,7 @@ use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 
 use super::owner_turns::owner_question;
 use super::source_labels::names_live_source;
+use super::time_overlap::TIME_OVERLAP_TOOL_NAME;
 
 /// The server logged for a tool the ask engine provides itself.
 pub const BUILTIN_SERVER: &str = "ta";
@@ -159,6 +163,32 @@ pub fn tool_call_log_line(name: &str, server: &str, ok: bool, account: Option<&s
     }
 }
 
+/// Tools whose call logs a second line with its arguments and result.
+///
+/// Why: #13773 — an installed check must show that minutes came from code,
+/// and the name-and-outcome line cannot. What: only tools whose arguments
+/// and results hold no message body, title or secret: `time_overlap` takes
+/// times alone, refuses any other key before it runs, and its errors echo
+/// neither a typed value nor an unknown key.
+pub const DETAIL_LOGGED_TOOLS: &[&str] = &[TIME_OVERLAP_TOOL_NAME];
+
+/// The detail line for a [`DETAIL_LOGGED_TOOLS`] call, else `None`. The
+/// arguments are logged only when the call succeeded, so a refused call's
+/// unvalidated text is never logged; newlines are flattened to one line.
+/// Test: `super::tests::live_state_tests::a_time_overlap_call_logs_its_arguments_and_result`,
+/// `super::tests::live_state_unit_tests::only_a_detail_logged_tool_gets_a_detail_line`.
+pub fn tool_call_detail_line(name: &str, args: &Value, ok: bool, result: &str) -> Option<String> {
+    if !DETAIL_LOGGED_TOOLS.contains(&name) {
+        return None;
+    }
+    let result = result.replace(['\n', '\r'], " ");
+    Some(if ok {
+        format!("ask: tool call detail name={name} args={args} result={result}")
+    } else {
+        format!("ask: tool call detail name={name} result={result}")
+    })
+}
+
 tokio::task_local! {
     /// #13138: the account the tool call in this scope ran as, set by
     /// [`note_call_account`] inside one [`LoggedTool`] call.
@@ -195,6 +225,10 @@ impl ToolExecutor for LoggedTool {
     }
 
     async fn execute(&self, args: Value) -> ToolResult {
+        // #13773: kept only for a detail-logged tool; no other call clones its args.
+        let detail_args = DETAIL_LOGGED_TOOLS
+            .contains(&self.name.as_str())
+            .then(|| args.clone());
         // #13138: the scoped account the call ran as, noted inside the dispatch.
         let call = CALL_ACCOUNT.scope(std::cell::RefCell::new(None), async {
             let result = self.inner.dispatch(&self.name, args).await;
@@ -215,6 +249,12 @@ impl ToolExecutor for LoggedTool {
         }
         let line = tool_call_log_line(&self.name, &self.server, ok, account.as_deref());
         tracing::info!("{line}");
+        // #13773: the wider tool log, for the detail-logged tools only.
+        if let Some(args) = detail_args
+            && let Some(detail) = tool_call_detail_line(&self.name, &args, ok, result.content())
+        {
+            tracing::info!("{detail}");
+        }
         self.calls.push(ToolCallRecord {
             name: self.name.clone(),
             server: self.server.clone(),

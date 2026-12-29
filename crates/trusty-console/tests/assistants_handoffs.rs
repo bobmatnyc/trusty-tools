@@ -8,6 +8,10 @@
 //! it through `AppState::with_assistants_root`, served behind the loopback guard.
 //! Test: this file IS the test.
 
+// #14582: own HOME and PATH, set before any test runs.
+#[path = "support/isolation.rs"]
+mod isolation;
+
 use std::path::Path;
 
 use axum::body::Body;

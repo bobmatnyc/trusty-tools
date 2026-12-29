@@ -2950,6 +2950,11 @@ jobs:
       - name: Preflight CHECK 8 decision self-test
         run: bash scripts/preflight-check8-selftest.sh
 
+      # #14243: the release and content workflows stop without green evidence at
+      # the exact commit. Fixtures and workflow wiring; no network.
+      - name: Release evidence self-test (#14243)
+        run: bash scripts/check-release-evidence-selftest.sh
+
       - name: Preflight CHECK 2 identity self-test (#10587)
         run: bash scripts/preflight-check2-selftest.sh
 

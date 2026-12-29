@@ -324,6 +324,76 @@ import XCTest
         XCTAssertFalse(stored)
     }
 
+    // MARK: 6b. Live listening (#14218)
+
+    private func wait(_ ready: () -> Bool) async throws {
+        for _ in 0..<800 where !ready() { try await Task.sleep(for: .milliseconds(5)) }
+    }
+
+    /// Run is tapped twice while the app hears "call the garage". `want`: the whole copy, and later the message box.
+    private func checkARunWhileListening(typed: String?, dialogue: Bool, _ want: String) async throws {
+        let microphone = MadeUpMicrophone(), chat = PhoneVoiceChat(voice: PhoneVoice(microphone: microphone))
+        store.drafts[key] = typed
+        chat.attach(store: store, key: key)
+        if dialogue { chat.voice.toggleDialogue() } else { chat.voice.dictate() }
+        try await wait { microphone.opened == 1 }
+        microphone.hear(1)
+        try await wait { chat.voice.listening }
+        XCTAssertTrue(chat.voice.listening)
+        chat.voice.simulateRecognition(["call the"], mode: dialogue ? .awake : .dictation)
+        var atTheJump: PhoneVoice.Mode?
+        atJump = { atTheJump = chat.voice.mode }
+        let running = Task { try await tap() }
+        try await wait { chat.voice.awaitsLastResult }
+        let second = try await tap()
+        chat.voice.simulateLastResult("call the garage")
+        let note = try await running.value
+        let unsent = try await cache.readUnsent()
+        XCTAssertEqual(unsent, ConversationCache.Unsent(key: key, text: want), "typed and spoken words are in the copy")
+        XCTAssertEqual(atTheJump, .off, "nothing listens at the jump")
+        XCTAssertNil(note)
+        XCTAssertNil(second)
+        XCTAssertEqual(jumps.count, 1)
+        XCTAssertEqual(ShortcutMac.posts("claim").count, 1)
+        // The jump locks the app, and the chat goes from the screen.
+        runner.enteredBackground()
+        chat.disconnect()
+        XCTAssertEqual(store.drafts[key], want, "once each")
+        XCTAssertTrue(stored, "the copy outlives the end of the chat")
+        XCTAssertFalse(ShortcutMac.state.withLockUnchecked { $0.calls.contains { $0.path.hasSuffix("/chat/turn") } }, "nothing is sent")
+        await restart()
+        await runner.putBack(in: store)
+        XCTAssertEqual(store.drafts[key], want)
+    }
+
+    func testARunDuringDictationKeepsTypedAndSpokenWords() async throws {
+        try await checkARunWhileListening(typed: "Typed", dialogue: false, "Typed call the garage")
+    }
+
+    func testARunDuringDictationKeepsSpokenWordsAlone() async throws {
+        try await checkARunWhileListening(typed: nil, dialogue: false, "call the garage")
+    }
+
+    func testARunDuringAConversationKeepsItsWordsAndSendsNothing() async throws {
+        try await checkARunWhileListening(typed: "Typed", dialogue: true, "Typed call the garage")
+    }
+
+    /// The Mac may still refuse the turn; its words would then change the draft and delete the copy.
+    func testAConversationTurnWithoutAnAnswerStopsTheRun() async throws {
+        ShortcutMac.set { $0.mode = .stuckTurn }
+        let chat = PhoneVoiceChat(voice: PhoneVoice(microphone: MadeUpMicrophone()))
+        store.drafts[key] = "Typed"
+        chat.attach(store: store, key: key)
+        chat.voice.simulateRecognition(["call the garage"], mode: .awake)
+        chat.voice.simulateTurnEnd()
+        try await wait { store.busy.contains(key) }
+        let note = try await tap()
+        XCTAssertEqual(note, ShortcutRunner.unkept)
+        XCTAssertEqual(jumps.count, 0)
+        XCTAssertFalse(stored)
+        chat.disconnect()
+    }
+
     // MARK: 7. Only for its account (forgetting and pairing: `OfflineUnlockTests`)
 
     /// The same key on purpose: the account itself must keep the text away.

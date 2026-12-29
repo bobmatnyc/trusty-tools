@@ -1,0 +1,115 @@
+import Foundation
+import LocalSpeech
+
+/// Hands one recording to `take`, as 16 kHz mono, until the microphone stops or `take` says false.
+/// The answer is false when the sound ended by an error.
+public typealias SoundReader = @Sendable (_ sound: any Sound, _ take: ([Float]) -> Bool) async -> Bool
+
+/// What one recording left in memory.
+private struct HeardSound {
+    var samples: [Float] = []
+    var isComplete = true
+    var isTooLong = false
+}
+
+/// Why: Core ML can neither be stopped nor hurried, but Cancel must answer at once.
+/// What: a `Transcriber` for a model in files. `ModelEngine` loads it; this keeps the sound while the user
+/// speaks and recognizes it after Stop. A result whose session has ended is dropped.
+/// Test: `ModelTranscriberTests`
+@MainActor public final class ModelTranscriber: Transcriber {
+    enum Failure: Error { case notPrepared }
+
+    /// The sound stays in memory until Stop, so a forgotten recording must end: 60 minutes are 230 MB.
+    public nonisolated static let maximumMinutes = 60
+
+    private let store: ModelStore
+    private let engine: ModelEngine
+    private let read: SoundReader
+    private let log: any EventLog
+    private let maximumSamples: Int
+    /// Changes with each begin and cancel.
+    private var session = 0
+    private var hearing: Task<HeardSound, Never>?
+    private var recognizing: Task<Recognition, any Error>?
+
+    public init(store: ModelStore, recognizer: any Recognizer, log: any EventLog,
+                maximumSamples: Int = maximumMinutes * 60 * 16_000, read: @escaping SoundReader) {
+        self.maximumSamples = maximumSamples
+        self.store = store
+        engine = ModelEngine(store: store, recognizer: recognizer)
+        self.log = log
+        self.read = read
+    }
+
+    public var removableBytes: Int64? { store.manifest.bytes }
+
+    public func removeLeftovers() async { await store.removeLeftovers() }
+
+    public func model() async -> SpeechModel {
+        await engine.refresh()
+        return switch engine.state {
+        case .ready: .ready
+        case .downloaded, .preparing: .needsPreparing
+        default: .needsDownload(bytes: store.manifest.bytes)
+        }
+    }
+
+    /// Straight from the store: the controller shows the progress, and a new download may start while a cancelled one ends.
+    public func download(_ progress: @escaping @MainActor (Double) -> Void) async throws {
+        try await store.download { fraction in Task { @MainActor in progress(fraction) } }
+    }
+
+    public func prepare() async throws { try await engine.prepare() }
+
+    public func unload() { engine.release() }
+
+    public func remove() async throws { try await engine.remove() }
+
+    public func begin(_ sound: any Sound, broke: @escaping @MainActor () -> Void) async throws {
+        end()
+        guard engine.state == .ready else { throw Failure.notPrepared }
+        hearing = Task.detached(priority: .userInitiated) { [read, maximumSamples] in
+            var heard = HeardSound()
+            let hasEnded = await read(sound) { new in
+                heard.samples += new.prefix(max(maximumSamples - heard.samples.count, 0))
+                heard.isTooLong = heard.samples.count >= maximumSamples
+                return !heard.isTooLong
+            }
+            heard.isComplete = hasEnded && !heard.isTooLong
+            if !heard.isComplete, !Task.isCancelled { await broke() }
+            return heard
+        }
+    }
+
+    public func finish() async -> Transcript {
+        let mine = session
+        guard let heard = await hearing?.value, session == mine else { return Transcript(text: "", isComplete: false) }
+        hearing = nil
+        guard !heard.samples.isEmpty else { return Transcript(text: "", isComplete: heard.isComplete) }
+        let task = Task { [engine] in try await engine.recognition(of: heard.samples) }
+        recognizing = task
+        let result = await task.result
+        guard session == mine else { return Transcript(text: "", isComplete: false) }
+        recognizing = nil
+        do {
+            return Transcript(text: try result.get().text, isComplete: heard.isComplete, isTooLong: heard.isTooLong)
+        } catch {
+            log.note(.recognitionFailed(code: (error as NSError).code))
+            return Transcript(text: "", isComplete: false)
+        }
+    }
+
+    /// Does not wait for Core ML, which may compute a little longer.
+    @discardableResult public func cancel() -> Task<Void, Never> {
+        end()
+        return Task {}
+    }
+
+    private func end() {
+        session += 1
+        hearing?.cancel()
+        hearing = nil
+        recognizing?.cancel()
+        recognizing = nil
+    }
+}

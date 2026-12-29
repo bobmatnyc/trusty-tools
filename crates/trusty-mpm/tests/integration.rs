@@ -103,6 +103,8 @@ mod tm_architect_verbs;
 mod tm_architect_drift_11773;
 // #8436: `tm fleet init|status` through the binary.
 mod tm_fleet;
+// #14511: the Architect comes back after its tmux server is lost.
+mod tm_fleet_architect_restart_14511;
 mod tm_guided_default_explicit_url;
 mod tm_hook_delegation_payload;
 // #11821 P6b: `tm paths set` refuses a Claude Code session; `show` on a broken file.

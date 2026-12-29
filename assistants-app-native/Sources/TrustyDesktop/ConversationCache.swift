@@ -17,7 +17,9 @@ actor ConversationCache {
     private let draftFolder: URL
     private let account: String
     nonisolated let unsentFile: URL
-    private var key: SymmetricKey?
+    /// One key for every file, from a test.
+    private let givenKey: SymmetricKey?
+    private var keys: [String: SymmetricKey] = [:]
     private var versions: [String: UInt64] = [:]
     // #13218: read() and save() swallow errors; this makes them visible.
     private static let log = Logger(subsystem: LocalIdentifiers.service("conversation-cache"), category: "ConversationCache")
@@ -28,22 +30,58 @@ actor ConversationCache {
     init(identity: String, root: URL = .cachesDirectory, key: SymmetricKey? = nil, draftRoot: URL = .applicationSupportDirectory,
          readKeychain: @escaping KeychainRead = { SecItemCopyMatching($0, $1) }) {
         self.readKeychain = readKeychain
-        account = Self.digest("TA-local:47617/" + identity)
-        folder = root.appending(path: "TrustyConversationCache/v1/" + account)
+        account = Self.account(identity)
+        folder = Self.folder(account, in: root)
         draftFolder = draftRoot.appending(path: "Trusty Workspace Drafts/v1").appending(path: account)
         unsentFile = Self.unsentFile(in: draftRoot)
-        self.key = key
+        givenKey = key
+    }
+
+    private static func account(_ identity: String) -> String { digest("TA-local:47617/" + identity) }
+    private static func folder(_ account: String, in root: URL) -> URL { root.appending(path: "TrustyConversationCache/v1/" + account) }
+
+    private static func keyItem(_ name: String) -> [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword,
+         kSecAttrService as String: LocalIdentifiers.service("conversation-cache"),
+         kSecAttrAccount as String: name]
+    }
+
+    /// The conversations have a key of their own, so the sign-in cap can end them and leave the owner's drafts (#13125).
+    private static func transcripts(_ account: String) -> String { account + "/transcripts" }
+
+    /// Why: at the sign-in cap the saved conversations must become unreadable, not only hidden (#13125 B-3).
+    /// What: deletes the files of every identity under `root` and each one's transcript key, so a cache made later
+    /// cannot open them. Each step runs also when the other fails. Files of the build before #13125, which open with
+    /// the drafts key, are in the same folders. Drafts and the unsent message (#14459) are the owner's own words and stay.
+    /// Test: `testCapDeletesTranscriptKeyAndKeepsTheOwnersWords`, `testConversationsOfTheOlderBuildAreDeletedOnce`.
+    static func discardTranscripts(root: URL = .cachesDirectory) {
+        // No folder means that nothing is saved.
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder("", in: root).path)) ?? []
+        for name in names {
+            let status = SecItemDelete(keyItem(transcripts(name)) as CFDictionary)
+            if status != errSecSuccess, status != errSecItemNotFound {
+                log.error("transcript key not deleted: \(status, privacy: .public)")
+            }
+            do { try FileManager.default.removeItem(at: folder(name, in: root)) }
+            catch let error as CocoaError where error.code == .fileNoSuchFile {}
+            catch {
+                let e = error as NSError
+                log.error("transcripts not deleted: \(e.domain, privacy: .public) \(e.code, privacy: .public)")
+            }
+        }
     }
 
     private static func digest(_ string: String) -> String {
         SHA256.hash(data: Data(string.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
-    private func encryptionKey() throws -> SymmetricKey {
-        if let key { return key }
-        let item: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
-                                  kSecAttrService as String: LocalIdentifiers.service("conversation-cache"),
-                                  kSecAttrAccount as String: account]
+    /// The key of the drafts and the unsent message.
+    private func encryptionKey() throws -> SymmetricKey { try encryptionKey(account) }
+    private func transcriptKey() throws -> SymmetricKey { try encryptionKey(Self.transcripts(account)) }
+
+    private func encryptionKey(_ name: String) throws -> SymmetricKey {
+        if let key = givenKey ?? keys[name] { return key }
+        let item = Self.keyItem(name)
         var result: CFTypeRef?
         let status = readKeychain(item.merging([kSecReturnData as String: true]) { $1 } as CFDictionary, &result)
         let material: SymmetricKey
@@ -55,7 +93,7 @@ actor ConversationCache {
                                            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly]) { $1 }
             guard SecItemAdd(attributes as CFDictionary, nil) == errSecSuccess else { throw CocoaError(.fileWriteNoPermission) }
         } else { throw CocoaError(.fileReadNoPermission) }
-        key = material
+        keys[name] = material
         return material
     }
 
@@ -144,7 +182,7 @@ actor ConversationCache {
     func read<T: Decodable & Sendable>(_ type: T.Type, thread: ThreadKey? = nil) -> T? {
         do {
             let data = try Data(contentsOf: folder.appending(path: file(thread)))
-            let plain = try AES.GCM.open(AES.GCM.SealedBox(combined: data), using: encryptionKey())
+            let plain = try AES.GCM.open(AES.GCM.SealedBox(combined: data), using: transcriptKey())
             return try JSONDecoder().decode(type, from: plain)
         } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
             return nil
@@ -162,7 +200,7 @@ actor ConversationCache {
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             let data = try JSONEncoder().encode(value)
-            let sealed = try AES.GCM.seal(data, using: encryptionKey())
+            let sealed = try AES.GCM.seal(data, using: transcriptKey())
             try sealed.combined?.write(to: folder.appending(path: name), options: .atomic)
             versions[name] = version
         } catch {

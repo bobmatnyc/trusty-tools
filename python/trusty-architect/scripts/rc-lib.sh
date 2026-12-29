@@ -22,11 +22,17 @@ RC_IS="$SUPERVISOR_DIR/scripts/input-state.py"
 RC_URL=""; RC_FAIL=""
 
 _rc_tmux() { tmux ${TMUX_SOCKET:+-S "$TMUX_SOCKET"} "$@"; }
-# #8443: the one tmux -t in this file. $t must be a %N pane id or the exact =session: form.
+# #8443: every tmux -t in this file. $t must be a %N pane id or the exact =session: form.
 # Any other form is refused before tmux runs, so no target can prefix-match another session.
 _rc_tx() {
   [[ $t =~ ^%[0-9]+$ || $t =~ ^=.+:$ ]] || { echo "rc-lib.sh: target '$t' is not a %N pane id or =session:" >&2; return 64; }
-  local verb=$1; shift; _rc_tmux "$verb" -t "$t" "$@"
+  local verb=$1; shift; local last=${!#}
+  # #14264: copy mode runs typed keys as commands and opens prompts, so keys leave it in the same tmux call.
+  # tmux drops the last character of an argument that ends in a semicolon, unless a backslash is before it.
+  if [ "$verb" = send-keys ]; then
+    case "$last" in *\;) set -- "${@:1:$#-1}" "${last%;}\\;" ;; esac
+    _rc_tmux copy-mode -q -t "$t" \; send-keys -t "$t" "$@"
+  else _rc_tmux "$verb" -t "$t" "$@"; fi
 }
 _rc_cap() { _rc_tx capture-pane -p -J -S -200; }
 _rc_url() { _rc_cap | grep -o 'https://claude.ai/code/session_[A-Za-z0-9]*' | tail -1; }
@@ -55,15 +61,29 @@ _rc_box_is_ours() {
   [ -z "$rem" ]
 }
 
+# Press Enter and check that the box no longer starts with the typed text $2 (default $1, the name for the log).
+# send-keys exits 0 even into a dead pane, and a menu column can follow text that is still there (#14264).
+_rc_submit() {
+  local i typed="typed | ${2:-$1}"
+  _rc_tx send-keys Enter || { log "NOT-DELIVERED: $1 (tmux refused Enter)"; return 1; }
+  for i in 1 2 3; do
+    sleep "${RC_ECHO_SLEEP:-1}"
+    case "$(_rc_box)" in "$typed"*) ;; missing*|"") log "NOT-DELIVERED: $1 (pane not readable after Enter)"; return 1 ;; *) return 0 ;; esac
+  done
+  log "NOT-DELIVERED: $1 (still in the box after Enter)"
+  return 1
+}
+
 # Type $1, wait for the prompt to echo it, then press Enter separately. On a
 # failed echo, clear the box with C-u only when it holds nothing but our own
 # text, so a retry never stacks a second copy and a user draft is never touched.
+# #14264: returns 1 and logs NOT-DELIVERED when tmux refuses a send or $1 is still in the box after Enter.
 rc_send_cmd() {
-  _rc_tx send-keys -l "$1"
+  _rc_tx send-keys -l "$1" || { log "NOT-DELIVERED: $1 (tmux refused the text)"; return 1; }
   local i
   for i in $(seq 1 "${RC_ECHO_TRIES:-20}"); do
     sleep "${RC_ECHO_SLEEP:-1}"
-    _rc_echoed "$1" && { _rc_tx send-keys Enter; return 0; }
+    _rc_echoed "$1" && { _rc_submit "$1"; return; }
   done
   log "NOT-ECHOED: $1 (input: $(_rc_box))"
   _rc_box_is_ours "$1" && _rc_tx send-keys C-u

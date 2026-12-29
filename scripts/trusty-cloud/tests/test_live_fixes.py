@@ -318,7 +318,8 @@ class UnreachableEvoTests(unittest.TestCase):
         out = io.StringIO()
         with redirect_stdout(out), mock.patch("sys.stderr", io.StringIO()):
             rc = cli.main(["stop", RUN_ID])
-        self.assertEqual(rc, 0, out.getvalue())
+        self.assertEqual(rc, 1, out.getvalue())                  # #14479: the task's work is lost
+        self.assertIn("work=FAILED: ", out.getvalue())
         on_disk = json.loads(rd.run_json.read_text())
         self.assertEqual(on_disk["stop"]["cleanup"], "unproven")
         self.assertEqual(on_disk["teardown"]["result"], "failed")
@@ -434,7 +435,7 @@ class UnreachableEvoTests(unittest.TestCase):
         self.evo_has((f"tc-{RUN_ID}", RUN_ID), (f"tc-{RUN_ID}-fwd", RUN_ID), (f"tc-{other}", other))
         os.environ["FAKE_SSH_MODE"] = "evo"
         rc, out = self.cleanup(RUN_ID)
-        self.assertEqual(rc, 0, out)
+        self.assertEqual((rc, "work=FAILED: " in out), (1, True), out)      # #14479: the task's work is lost
         self.assertIn(f"removed: container tc-{RUN_ID}, container tc-{RUN_ID}-fwd", out)
         self.assertIn("left: none", out)
         self.assertIn("cleanup:clean", out)
@@ -445,8 +446,8 @@ class UnreachableEvoTests(unittest.TestCase):
         self.assertEqual(on_disk["cleanup"]["by"], "tc-run cleanup")
         self.assertEqual(on_disk["stop"]["cleanup"], "unproven", "the stop record keeps what was known then")
         doc = json.loads(agent.rd.metrics.read_text())
-        self.assertEqual(doc["teardown"], {"result": "clean", "leftover": []})
-        self.assertEqual(doc["run"]["node"]["status"], "decommissioned")
+        self.assertEqual(doc["teardown"], {"result": "failed", "leftover": "unknown"})
+        self.assertEqual(doc["run"]["node"]["status"], "failed")
 
     def test_cleanup_all_removes_every_labelled_leftover_and_marks_unproven_runs_clean(self):
         agent, _ = self.stop_unreachable("down")

@@ -15,6 +15,10 @@
 //! from racing a sibling. Every assertion the two routes owe is made inside it.
 //! Test: this file IS the test.
 
+// #14582: own HOME and PATH, set before any test runs.
+#[path = "support/isolation.rs"]
+mod isolation;
+
 use std::fs;
 
 use axum::body::Body;
