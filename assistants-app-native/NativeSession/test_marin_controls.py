@@ -251,6 +251,13 @@ class Pause(unittest.TestCase):
         A 5" pipe is here. He said "We walk home. Then we eat." once
         „We walk home. Then we eat.“ he said
         «We walk home. Then we eat.» he said
+        ‹We walk home. Then we eat.› he said
+        ›We walk home. Then we eat.‹ he said
+        ‚We walk home. Then we eat.‘ he said
+        ‚We walk home.\n\nThen we eat.’ he said
+        「We walk home. Then we eat.」 he said
+        『We walk home. Then we eat.』 he said
+        Ask Revd. Smith and Proc. Royal and Mgmt. Board and Phys. Review and Suppl. Notes
         Back in the '90s we walked home. Then we ate.
     """
 
@@ -275,6 +282,18 @@ class Pause(unittest.TestCase):
         list(marin_speech.render(ws, text, {"pause_ms": 250}))
         self.assertEqual(marin_speech.spoken_words(" ".join(part for part, _ in ws.requests())),
                          marin_speech.spoken_words(text))
+
+    def test_the_number_of_pauses_is_bounded_and_nothing_is_lost(self):
+        for text in ("a\n\n" * 21845, "Then we walk. " * 4681):
+            with self.subTest(text=text[:12]):
+                today, ws = Provider(), Provider()
+                list(marin_speech.render(today, text))
+                stream = heard(marin_speech.render(ws, text, {"pause_ms": 1000}))
+                self.assertEqual([part for part in stream if part != "voice"], [48000] * 200)
+                self.assertLessEqual(len(ws.sent), len(today.sent) + 200)
+                self.assertLess(len(ws.sent), 600)
+                self.assertEqual(marin_speech.spoken_words(" ".join(part for part, _ in ws.requests())),
+                                 marin_speech.spoken_words(text))
 
     def test_a_part_without_words_makes_no_second_pause(self):
         self.assertEqual(heard(marin_speech.render(Provider(), "One.\n\n***\n\nTwo.", {"pause_ms": 250})),

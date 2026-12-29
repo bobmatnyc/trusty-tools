@@ -6,11 +6,15 @@ ABBREVIATIONS = frozenset("""
     appt approx ariz asst assn assoc atty benj bldg blvd brig bros calif capt cert chap chas cmdr colo comdr conn
     corp dept dist elec engr esqs estd excl figs gens geog govt hosp incl inst intl lieut mass messrs mich minn misc
     miss natl nebr okla penn pres prof profs prov regt reps resp robt secs secy sens sept supp supt temp tenn thos
-    thur thurs treas tues univ vols wash weds""".split())
+    thur thurs treas tues univ vols wash weds mgmt phys proc revd suppl""".split())
+OTHER_QUOTES = re.compile("[‹›‚‛‟「」『』]")  # a text with one of these has no pause
+MAX_PAUSES = 200  # each pause costs a provider request and adds silence
 
 
 def without_quotes(text):
-    """`text` with each quote overwritten by "#", at the same length; "" if the quote marks do not pair."""
+    """`text` with each quote overwritten by "#", at the same length; "" if the marks do not pair or are not known here."""
+    if OTHER_QUOTES.search(text):
+        return ""
     pieces, end, start = [], 0, None
     for mark in re.finditer('["“”„«»]', text):
         before, after = text[max(mark.start() - 1, 0):mark.start()], text[mark.end():mark.end() + 1]
@@ -32,7 +36,9 @@ def without_quotes(text):
 # Why: silence inside a number, a name or a quote would change how the reply is understood.
 # What: cuts `text` after a paragraph, and after "." or "?" behind a word of four letters that is no listed
 # abbreviation, before a capital letter. In doubt there is no cut. "!" is no place: it can belong to a name.
-# Test: `test_safe_places`, `test_no_pause_in_doubt`, `test_every_word_is_kept_in_order`
+# After `MAX_PAUSES` cuts the rest is one part, which `passages` splits as it does without a pause.
+# Test: `test_safe_places`, `test_no_pause_in_doubt`, `test_the_number_of_pauses_is_bounded_and_nothing_is_lost`,
+# `test_every_word_is_kept_in_order`
 def pause_parts(text):
     parts, start = [], 0
     for place in re.finditer(r"\n\s*\n|(?<![\w.@/\\])([^\W\d_]{4,})[.?]\s+(?=(\S))", without_quotes(text)):
@@ -41,4 +47,6 @@ def pause_parts(text):
             continue
         parts.append(text[start:place.end()].strip())
         start = place.end()
+        if len(parts) == MAX_PAUSES:
+            break
     return [part for part in [*parts, text[start:].strip()] if part]
