@@ -1,3 +1,3 @@
 Fixed
 - `cargo install <crate> --version X` now takes a build lease: `tm build-lease` no longer refuses it with exit 64, and the PreToolUse hook leases it. `cargo --version`, `cargo install --help` and `cargo install --list` still take none ([#14268](https://github.com/bobmatnyc/trusty-tools/issues/14268))
-- Behaviour change: where the pm-guard hook is on, `cargo install <crate> --version X` now waits for a build lease, as other builds do. If no build slot is free within `lease_wait_secs` (90 s by default), the install does not run ([#14268](https://github.com/bobmatnyc/trusty-tools/issues/14268))
+- Behaviour change: where the pm-guard hook is on, `cargo install <crate> --version X` now waits for a build lease, as other builds do. If no build slot is free within `lease_wait_secs` (90 s by default), or within half a foreground call's own timeout if that is shorter, the install does not run ([#14268](https://github.com/bobmatnyc/trusty-tools/issues/14268))
