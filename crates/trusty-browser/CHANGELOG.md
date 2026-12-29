@@ -10,7 +10,7 @@ Unreleased changes live as fragments in `changelog.d/`.
 
 ## [0.14.0] — 2026-12-29
 
-To upgrade, install the new version and run `trusty-browser install-service`. A paired extension then reloads itself once, so you do not reload it for each change below. Click **Reload** on `chrome://extensions` only if the popup still names the older version or says "Out of date", or if the profile is not paired. See "Upgrade" in the README.
+To upgrade, install the new version and run `trusty-browser install-service`. A paired extension then reloads itself once, so you do not reload it for each change below. Click **Reload** on `chrome://extensions` if the popup still names the older version or says "Out of date", if the profile is not paired, or if Chrome was closed during the upgrade (see "Known limits"). Then click **Connect**. See "Upgrade" in the README.
 
 ### Added
 
@@ -35,12 +35,17 @@ To upgrade, install the new version and run `trusty-browser install-service`. A 
 - A `page_screenshot` that gets no image in time now refuses `NotPainted`, with `reason` `timed_out` and a `next` step, and keeps the lease; it used to answer `BrowserDisconnected` while the browser was connected, and dropped the lease. The extension also bounds the whole operation at 7 s, so a slow page or debugger attach gets the same refusal before the broker stops waiting. A capture that Chrome refuses or answers without an image, and a page whose size it cannot read, refuse `NotPainted` with `reason` `capture_failed` in the same way, or `TabNotFound` when the tab is gone and `DocumentChanged` when the page moved on (Refs #14415).
 - The first `page_click_at` or `page_type_at` after the first `page_screenshot` is no longer refused `StaleCapture` because Chrome's debugging bar made the page lower. After its own debugger attach, a screenshot waits until the page size holds, at most 0.8 s, and a coordinate action whose page size differs waits the same way before it compares. A real size change is still refused (#14448).
 - `page_capture_network` with `reload=true` no longer reloads a page in a way that can send a submitted form again (#14546). The extension checks the reload's own request before it leaves the browser: a GET is loaded and recorded from its first request, anything else is aborted and answers `ReloadRefused` with `cause: form_result`. A page that asks before it is left is kept and answers `unsaved_input`, with its dialog closed, and a reload that cannot be checked is stopped and answers `unconfirmed`. The extension also stops the load before it detaches from the tab itself. If the user cancels Chrome's debugging bar before the check, the form can still be sent again. Each refusal has a `next` step. The reload now loads the page past its service worker.
+- The popup says when Chrome still runs the older extension code after an upgrade and asks for the **Reload**; it used to report the expected build (#14662).
 
 ### Changed
 
 - `page_capture_network` masks text in JSON strings, header values and status text by one shared set of names and patterns, in the extension and again in the broker. The tool help and the README state the general limit: unnamed secrets and personal data can still pass (#13580).
 - Extend the protected name list of `page_capture_network`: names for payment card number (`cc-number`, `cardNumber`, `card_no`, `pan`), security code (`cvc`, `cvv`, `csc`, `securityCode`) and expiry (`cc-exp`, `cardExpiry`), and bracketed forms such as `card[number]`. `number`, `exp`, `exp_month` and similar names are covered directly in a card object: one under a `card` key, or one with a security code key such as `cvc` of its own. Masking has a general limit: unnamed or transformed values can still pass (#14496).
 - Extend the protected field list: fields with the `autocomplete` token `cc-number`, `cc-csc`, `cc-exp`, `cc-exp-month` or `cc-exp-year` are treated like password fields by the tools that read and fill page fields. `page_select` on a protected `<select>` answers `value: null` without `changed`, as `page_type` does for a protected value field (#14496).
+
+### Known limits
+
+- If Chrome is closed during the upgrade, it shows extension 0.2.4 at its next start. The popup then says that Chrome still runs the older code and asks for the **Reload**. Until you click **Reload** and then **Connect**, Chrome runs the extension code of the earlier version. The new functions, such as `page_headers`, `page_replace_text` and the **Cancel** button, and the extended protection of page fields start after that.
 
 ## [0.13.1] — 2026-12-18
 

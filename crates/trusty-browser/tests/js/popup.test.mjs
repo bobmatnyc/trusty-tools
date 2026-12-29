@@ -4,6 +4,8 @@ import {readFile} from "node:fs/promises";
 import test from "node:test";
 import vm from "node:vm";
 
+import {codeFixture, connectGrant} from "./fixture.mjs";
+
 const source = await readFile(new URL("../../extension/setup.js", import.meta.url), "utf8");
 
 function element() {
@@ -207,11 +209,16 @@ test("the page puts the badge and account above the buttons and carries no Forge
 const LOADED = "9.9.9+deadbeefdeadbeef";
 const CURRENT = /is the build the Trusty Browser service expects/;
 const MISMATCH = /service expects build/;
-// A popup whose manifest carries `versionName` (omitted when undefined) and whose worker answers `status`.
+// #14662: the text for a worker that runs other code than the files the popup came from.
+const OLDER = "Chrome still runs the older Trusty Browser extension code."
+  + " Reload Trusty Browser at chrome://extensions, then click Connect.";
+const CODE_ID = source.match(/^const CODE_ID = "([0-9a-f]{16})";$/m)?.[1];
+// A popup whose manifest carries `versionName` (omitted when undefined) and whose worker answers `status`; the
+//   worker runs the popup's own code unless `status` says otherwise.
 async function buildPopup(versionName, status) {
   const shown = {...structuredClone(manifest), version:"9.9.9"};
   if (versionName !== undefined) shown.version_name = versionName;
-  const ctx = popup({runtime:{getManifest:() => structuredClone(shown), sendMessage:async () => ({ok:true, ...status})},
+  const ctx = popup({runtime:{getManifest:() => structuredClone(shown), sendMessage:async () => ({ok:true, code:CODE_ID, ...status})},
     permissions:{contains:async () => true}});
   await settle();
   return ctx;
@@ -245,7 +252,7 @@ test("a connected popup whose loaded build differs names the loaded and the expe
 test("an unknown expected or loaded build makes no claim of current or of a mismatch", async () => {
   const cases = {
     "not connected": [LOADED, {connected:null, expected_assets:"deadbeefdeadbeef"}],
-    "an older worker without the field": [LOADED, {connected:"g-1"}],
+    "an answer without the field": [LOADED, {connected:"g-1"}],
     "an acknowledgement without assets": [LOADED, {connected:"g-1", expected_assets:null}],
     "a version_name without a stamp": ["9.9.9", {connected:"g-1", expected_assets:"deadbeefdeadbeef"}],
     "no version_name": [undefined, {connected:"g-1", expected_assets:"deadbeefdeadbeef"}],
@@ -267,10 +274,88 @@ test("without a version_name the popup shows the manifest version and nothing ab
 
 test("a failed status read still shows the loaded version and no build claim", async () => {
   const ctx = popup({runtime:{getManifest:() => ({...structuredClone(manifest), version_name:LOADED}),
-    sendMessage:async () => ({ok:false, error:"AuditUnavailable"})}, permissions:{contains:async () => true}});
+    sendMessage:async () => ({ok:false, error:"AuditUnavailable", code:CODE_ID})}, permissions:{contains:async () => true}});
   await settle();
   assert.equal(ctx.el("version").textContent, "Extension " + LOADED);
   assert.equal(buildText(ctx), "");
+});
+
+// #14662: Chrome closed during an upgrade shows the new manifest at its next start and runs the old worker code.
+// The `status` answers of the real 0.13.1 worker (extension 0.2.3): worker.js, codes.js and tests/js/fixture.mjs of
+//   tag trusty-browser-v0.13.1, with the stamp of the live upgrade run in the manifest and the acknowledgement.
+const UPGRADED = "0.2.4+f3262872a616acc0";
+const ANSWERS_0_13_1 = {
+  connected:{ok:true, email:"qa@example.org", profile:"example", connected:"g-000000000001", expected_assets:"f3262872a616acc0"},
+  "not connected":{ok:true, email:"qa@example.org", profile:"example", connected:null, expected_assets:"f3262872a616acc0"},
+  "not paired":{ok:true, email:"qa@example.org", profile:null, connected:null, expected_assets:null},
+  "broker away":{ok:false, error:"Enrollment disconnected"},
+};
+const answering = (versionName, answer) => popup({runtime:{
+  getManifest:() => ({...structuredClone(manifest), version_name:versionName}), sendMessage:answer},
+permissions:{contains:async () => true}});
+
+test("the real 0.13.1 worker's answers make the popup say that Chrome runs the older code", async () => {
+  for (const [name, answer] of Object.entries(ANSWERS_0_13_1)) {
+    const ctx = answering(UPGRADED, async () => structuredClone(answer));
+    await settle();
+    assert.equal(buildText(ctx), OLDER, name);
+    assert.equal(ctx.el("version").textContent, "Extension " + UPGRADED, name);
+  }
+});
+
+test("a worker of any other build is older code, and the Out of date text keeps its place", async () => {
+  for (const code of ["0123456789abcdef", null, "", 7]) {
+    const ctx = await buildPopup(LOADED, {connected:"g-1", expected_assets:"deadbeefdeadbeef", code});
+    assert.equal(buildText(ctx), OLDER, String(code));
+  }
+  const stale = await buildPopup(LOADED, {connected:"g-1", expected_assets:"0123456789abcdef", code:undefined});
+  assert.match(buildText(stale), MISMATCH);
+});
+
+test("the older-code text stays after Disconnect and after a refused Connect", async () => {
+  const ctx = answering(UPGRADED, async ({type}) => type === "connect" ? {ok:false, error:"Unauthorized"}
+    : type === "status" ? structuredClone(ANSWERS_0_13_1.connected) : {ok:true, revoked:1});
+  await settle();
+  await ctx.el("disconnect").on.click();
+  assert.deepEqual([ctx.el("badge").textContent, buildText(ctx)], ["Not connected", OLDER]);
+  await clickConnect(ctx);
+  assert.deepEqual([ctx.el("status").textContent, buildText(ctx)], ["Unauthorized", OLDER]);
+});
+
+test("the current worker never reads as older code, whatever its link and the broker do", async () => {
+  const STAMP = "f3262872a616acc0", OTHER = "0123456789abcdef";
+  // The popup on the worker that worker.js of this tree runs; the build text it shows.
+  const seen = async (f, versionName = UPGRADED) => {
+    const ctx = answering(versionName, f.popup);
+    // The fake worker's answer needs several rounds; an unanswered popup would prove nothing.
+    for (let i = 0; i < 10 && !ctx.el("version").textContent; i++) await settle();
+    assert.equal(ctx.el("version").textContent, "Extension " + versionName);
+    return [buildText(ctx), ctx];
+  };
+  const starting = await codeFixture({stamp:STAMP, ack:false});
+  assert.equal((await seen(starting))[0], "", "no handshake yet");
+  await starting.handshake(undefined, {assets:STAMP});
+  assert.equal((await seen(starting))[0], "", "not connected");
+  await connectGrant(starting);
+  assert.match((await seen(starting))[0], CURRENT, "connected");
+  assert.equal((await seen(starting, "0.2.4"))[0], "", "a manifest without a stamp");
+  const [, open] = await seen(starting);
+  await open.el("disconnect").on.click();
+  assert.deepEqual([open.el("badge").textContent, buildText(open)], ["Not connected", ""], "after Disconnect");
+  assert.equal((await seen(await codeFixture({stamp:STAMP, local:{}})))[0], "", "not paired");
+  const away = await codeFixture({stamp:STAMP});
+  away.setBroker(() => "disconnect");
+  assert.equal((await seen(away))[0], "", "broker away");
+  const other = await codeFixture({stamp:STAMP, ack:false});
+  await other.handshake(undefined, {assets:OTHER});
+  await connectGrant(other);
+  assert.match((await seen(other))[0], MISMATCH, "a broker of another version");
+  const silent = answering(UPGRADED, () => new Promise(() => {}));
+  await settle();
+  assert.equal(buildText(silent), "", "no answer yet");
+  const none = answering(UPGRADED, async () => undefined);
+  await settle();
+  assert.equal(buildText(none), "", "no reply");
 });
 
 test("the version lines are plain text after the controls, wrap inside the popup, and are not #status", () => {

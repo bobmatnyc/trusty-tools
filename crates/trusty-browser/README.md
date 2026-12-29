@@ -48,6 +48,9 @@ signature.
 
 ### Upgrade
 
+Keep Chrome running during the upgrade if you can. If Chrome was closed, click
+**Reload** and then **Connect** in each profile, whatever the popup says.
+
 Run these outside any Cargo workspace:
 
 ```sh
@@ -64,7 +67,14 @@ trusty-browser install-service
 - Then open the popup, which names the loaded extension build. Click **Reload**
   for Trusty Browser on `chrome://extensions` if it still names the older
   version or says "Out of date", or if the profile is not paired, because an
-  unpaired extension does not connect.
+  unpaired extension does not connect. After a manual **Reload**, click
+  **Connect** in the popup.
+- After an upgrade with Chrome closed, Chrome shows the new version. The popup
+  then says that Chrome still runs the older code and asks for the **Reload**.
+  Until you click **Reload** and then **Connect**, Chrome runs the extension code
+  of the earlier version. The new functions, such as `page_headers`,
+  `page_replace_text` and the **Cancel** button, and the extended protection of
+  page fields start after that.
 - Restart your MCP client. A running client keeps the older `trusty-browser-mcp`
   and does not show the new tools.
 
