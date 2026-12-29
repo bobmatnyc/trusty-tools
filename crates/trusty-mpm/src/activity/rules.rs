@@ -597,8 +597,8 @@ fn is_tool_group(row: &str) -> bool {
 
 /// The text of an open `tcode` permission panel: `<agent> wants to run <tool>`.
 ///
-/// Screen element: the `⏸ permission` row, the `[y] allow once` key row at
-/// most three rows under it, and then only the live turn row (`» …`) and the
+/// Screen element: the `⏸ permission` row, only indented rows under it down to
+/// the `[y] allow once` key row, and then only the live turn row (`» …`) and the
 /// queue, which `tcode` draws between the panel and the box. A rule or a later
 /// transcript row under the keys means that the panel is old scrollback.
 fn tcode_permission(above: &[String]) -> Option<&str> {
@@ -611,9 +611,8 @@ fn tcode_permission(above: &[String]) -> Option<&str> {
     if under.first().is_some_and(|r| !r.starts_with("» ")) || under.iter().any(later) {
         return None;
     }
-    rows[keys.saturating_sub(3)..keys]
-        .iter()
-        .find_map(|r| r.strip_prefix("⏸ permission "))
+    let header = rows[..keys].iter().rfind(|r| !r.starts_with(' '))?;
+    header.strip_prefix("⏸ permission ")
 }
 
 #[cfg(test)]

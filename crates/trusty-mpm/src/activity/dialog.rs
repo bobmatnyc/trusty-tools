@@ -17,12 +17,12 @@ const HINT_ROWS: usize = 3;
 /// Why: Claude Code draws every dialog in one frame, in the place of the input
 /// box, so a dialog that nobody has seen yet is known by its frame.
 /// What: only for a screen without an open input box. The frame: a rule in
-/// column 0 under a blank row, then only indented rows (or a dashed row), none
-/// wider than the rule; a second rule may close it. The dialog waits for a
-/// person when a `❯` marks a row and key hints or the options end it, or when,
-/// under a title, the hints name `enter`, `space` or `esc`. With the rule off
-/// the top of the capture, a `❯` and an `esc` hint are needed, and no indented
-/// rule may stand in it, which a quoted dialog has. Other output
+/// column 0, then only indented rows (or a dashed row), none wider than the
+/// rule; a second rule may close it. The dialog waits for a person when a `❯`
+/// marks a row and key hints or the options end it, or when, under a title, the
+/// hints name `enter` or `space`, or name `esc` with a blank row above the rule.
+/// With the rule off the top of the capture, a `❯` and an `esc` hint are needed,
+/// and no indented rule may stand in it, which a quoted dialog has. Other output
 /// under the hints means a quoted dialog. A dialog that only shows something,
 /// right under an input box that may still be open, gives `None`.
 /// Test: `a_dialog_is_known_by_its_frame`, `a_quoted_dialog_is_not_blocked`,
@@ -38,7 +38,7 @@ pub(super) fn open_dialog(rows: &[String]) -> Option<Menu<'_>> {
     let mut width = widest(dialog);
     if let Some(top) = top {
         let rule = widest(&rows[top..start]);
-        if width > rule || (top > 0 && !rows[top - 1].trim().is_empty()) {
+        if width > rule {
             return None;
         }
         width = rule;
@@ -68,7 +68,9 @@ pub(super) fn open_dialog(rows: &[String]) -> Option<Menu<'_>> {
         // of the hints stands for it.
         let last_gap = dialog.iter().rposition(|r| r.trim().is_empty())?;
         let titled = filled(&dialog[..last_gap]).next().is_some();
-        return (titled && (chooses || names(&["esc"]))).then_some(Menu {
+        let parted = top == 0 || rows[top - 1].trim().is_empty();
+        let view = parted && names(&["esc"]);
+        return (titled && (chooses || view)).then_some(Menu {
             rows,
             first: rows.len() - 1,
         });
@@ -104,21 +106,23 @@ fn to_last_hint(rows: &[String]) -> Option<(&[String], Option<usize>)> {
 ///
 /// Why: the view has a rule and key hints as a dialog has, but it is the
 /// conversation in another form, so it is never blocked.
-/// What: no real screen was at hand. The program's strings hold `Showing
-/// detailed transcript`, the start of its last rows.
-/// Test: `the_transcript_view_is_never_blocked`.
+/// What: known by its own footer only, so that the same words in the
+/// conversation hide no dialog. `Showing detailed transcript` is the first row
+/// under the lowest rule in column 0, the closing rule left out, and nothing
+/// under it offers a choice: no `❯` and no hint like `enter to apply`. No real
+/// screen was at hand; the text is from the program's strings.
+/// Test: `the_transcript_view_is_never_blocked`,
+/// `the_words_of_the_transcript_view_hide_no_dialog`.
 pub(super) fn transcript_view(rows: &[String]) -> Option<&[String]> {
-    let is_footer = |r: &String| {
+    let (rows, top) = to_last_hint(rows)?;
+    let top = top?;
+    let mut footer = filled(&rows[top + 1..]);
+    let is_footer = footer.next().is_some_and(|r| {
         r.starts_with(' ') && r.trim_start().starts_with("Showing detailed transcript")
-    };
-    let at = rows.iter().rposition(is_footer)?;
-    let own = |r: &String| r.is_empty() || r.starts_with(' ') || is_rule(r);
-    if !rows[at..].iter().all(own) {
-        return None;
-    }
-    let above = &rows[..at];
-    let end = above.iter().rposition(|r| !r.is_empty() && !is_rule(r));
-    Some(&above[..end.map_or(0, |i| i + 1)])
+    });
+    let own = |r: &str| r.starts_with(' ') && !r.trim_start().starts_with('❯');
+    let hints = key_hints(&rows[top + 1..], widest(&rows[top..=top]));
+    (is_footer && footer.all(own) && !takes_choice(&hints)).then(|| &rows[..top])
 }
 
 /// The first and last option of the lowest menu that starts at or under `start`.
