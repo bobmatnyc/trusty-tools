@@ -38,6 +38,21 @@ private final class HandleStub: URLProtocol, @unchecked Sendable {
     override func stopLoading() {}
 }
 
+/// Notes the path of every request that reaches it and answers 200.
+private final class PathLog: URLProtocol, @unchecked Sendable {
+    static let paths = OSAllocatedUnfairLock<[String]>(initialState: [])
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        Self.paths.withLock { $0.append(request.url?.path ?? "") }
+        client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!,
+                            cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data("{}".utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
+}
+
 final class SignInWindowTests: XCTestCase {
     func testCapTripsAtTwelveHoursEvenAfterActivityAtElevenFiftyNine() {
         let time = FakeSignInClock()
@@ -369,5 +384,63 @@ final class SignInRecordTests: XCTestCase {
         for _ in 0..<100 where gate.store != nil { try await Task.sleep(for: .milliseconds(5)) }
         XCTAssertNil(gate.store)
         XCTAssertNil(gate.session)
+    }
+
+    /// Why: the console has no lock state, so a locked app must hold no owner gateway and send no yes (#12975).
+    /// What: after each lock trigger the stand-in gateway process has ended, the gate holds no session or store,
+    /// the old session signs nothing, and a yes on its `ChatAPI` reaches no gateway.
+    func testEachLockEndsTheGatewayAndSendsNoYes() async throws {
+        let thread = ThreadKey(assistant: "sample", thread: "t")
+        let turnPath = "/api/assistants/sample/chat/turn"
+        let triggers: [(name: String, lock: @MainActor (SessionGate, FakeSignInClock, ChatAPI) async -> Void)] = [
+            // SessionView calls `lock()` for each of these three notices.
+            ("sleep", { gate, _, _ in gate.lock() }),
+            ("user switch", { gate, _, _ in gate.lock() }),
+            ("screen lock", { gate, _, _ in gate.lock() }),
+            ("cap at the timer", { gate, time, _ in
+                time.advance(SignInWindow.cap)
+                gate.checkExpiry()
+            }),
+            ("cap at the signature", { _, time, api in
+                time.advance(SignInWindow.cap)
+                _ = try? await api.submit("yes", to: thread)
+            }),
+        ]
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        for trigger in triggers {
+            let time = FakeSignInClock()
+            // A stand-in for gateway.py that ignores its input, so only `terminate` ends it.
+            let gateway = Process()
+            gateway.executableURL = URL(fileURLWithPath: "/bin/sleep")
+            gateway.arguments = ["600"]
+            let input = Pipe()
+            gateway.standardInput = input
+            try gateway.run()
+            defer { if gateway.isRunning { gateway.terminate() } }
+            let config = URLSessionConfiguration.ephemeral
+            config.protocolClasses = [PathLog.self]
+            let session = NativeSession(port: 1, signer: .init(), challenge: "mac", process: gateway, input: input.fileHandleForWriting,
+                                        configuration: config, authority: SignInAuthority(clock: time.clock))
+            let gate = macGate(time, in: root)
+            gate.start(session, owner: nil)
+            let api = ChatAPI(session: session)
+            PathLog.paths.withLock { $0 = [] }
+            _ = try? await api.submit("yes", to: thread) // "{}" is no receipt, but the turn went out.
+            XCTAssertEqual(PathLog.paths.withLock { $0 }, [turnPath], "\(trigger.name): the log sees a yes before the lock")
+            PathLog.paths.withLock { $0 = [] }
+
+            await trigger.lock(gate, time, api)
+            for _ in 0..<200 where gate.store != nil || gateway.isRunning { try await Task.sleep(for: .milliseconds(5)) }
+            XCTAssertNil(gate.session, trigger.name)
+            XCTAssertNil(gate.store, trigger.name)
+            XCTAssertFalse(gateway.isRunning, "\(trigger.name): the gateway still runs after the lock")
+            XCTAssertThrowsError(try session.signed(URLRequest(url: session.base.appending(path: "assistants"))), trigger.name)
+            do {
+                _ = try await api.submit("yes", to: thread)
+                XCTFail("\(trigger.name): a yes was sent after the lock")
+            } catch {}
+            XCTAssertEqual(PathLog.paths.withLock { $0 }, [], "\(trigger.name): a request reached the gateway after the lock")
+        }
     }
 }

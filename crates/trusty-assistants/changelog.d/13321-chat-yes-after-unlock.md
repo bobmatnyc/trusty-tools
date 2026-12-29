@@ -13,3 +13,4 @@ Changed
   owner flag), and its audit line says `via="session"`. The mail question now
   names the length of the text beside the recipient and subject. Handoffs and
   `pa-` actions still need `ta approve` with Touch ID.
+- Tests pin that a locked app sends no yes.
