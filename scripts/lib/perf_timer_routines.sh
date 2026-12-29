@@ -123,7 +123,7 @@ run_r2() {
 		return 0
 	fi
 	missing=""
-	for b in jq nc awk ps lsof; do
+	for b in jq perl awk ps lsof; do
 		command -v "$b" >/dev/null 2>&1 || missing="$missing $b"
 	done
 	if [ -n "$missing" ]; then

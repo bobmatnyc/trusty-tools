@@ -14,11 +14,11 @@
 #       timeout; the whole run is bounded at R1_LIMIT_S (300).
 #   R2  scripts/perf_sampler.sh   once per local day, in the 03:00-06:59
 #       window (R2_FIRST_HOUR..R2_LAST_HOUR), as `--tool memory` then
-#       `--tool search`, each with --duration-s 1080 and a hard wall-clock
+#       `--tool search`, each with --duration-s 1020 and a hard wall-clock
 #       limit of R2_LIMIT_S (1200 s = 20 min). Over the limit the worker and
 #       its descendants are terminated (see "Bounded runs"). What R2 calls
-#       (verified at scripts/perf_sampler.sh:151-175, the `rpc` allowlist):
-#         daemon socket, JSON-RPC over `nc -U`, only these methods:
+#       (verified at scripts/perf_sampler.sh, the `rpc` allowlist):
+#         daemon socket, JSON-RPC (perl client), only these methods:
 #           memory.status, tools/call console_metrics (exact empty args),
 #           search.health, search.indexes.list {details:true}
 #         any other method returns before sending (exit 3 path).
@@ -282,7 +282,9 @@ R2_FIRST_HOUR="${R2_FIRST_HOUR:-3}"
 R2_LAST_HOUR="${R2_LAST_HOUR:-6}"
 R1_LIMIT_S="${R1_LIMIT_S:-300}"
 R2_LIMIT_S="${R2_LIMIT_S:-1200}"
-R2_DURATION_S="${R2_DURATION_S:-1080}"
+# #14646: one call may wait 60 s; 1020 + 65 leaves 115 s of R2_LIMIT_S for the
+# last sample's time outside its calls (it was 110 s with a 5 s wait).
+R2_DURATION_S="${R2_DURATION_S:-1020}"
 R3_LIMIT_S="${R3_LIMIT_S:-3600}"
 R2B_LIMIT_S="${R2B_LIMIT_S:-900}"
 # Scripts come from this worktree of origin/main, never the main checkout.
