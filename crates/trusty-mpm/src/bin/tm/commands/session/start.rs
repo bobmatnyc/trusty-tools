@@ -378,7 +378,7 @@ async fn start_session_in_place(
             }
             // #6649: one line per unclean asset kind, and nothing at all when
             // every kind is clean.
-            for notice in &report.asset_notices {
+            for notice in &report.printed_notices() {
                 println!("  assets: {notice}");
             }
         }

@@ -21,7 +21,7 @@
 
 use std::path::{Path, PathBuf};
 
-use trusty_common::search_index::unloaded_index_at;
+use trusty_common::search_index::{WordSearch, unloaded_index_at, word_search};
 
 use crate::core::doctor::{CheckStatus, DoctorCheck};
 
@@ -435,10 +435,11 @@ pub(super) async fn check_search(_home: &Path, project_dir: Option<&Path>) -> Do
                 .iter()
                 .find(|id| index_present(&body, id))
                 .map_or("<unknown>", String::as_str);
+            let (status, words) = word_search_row(&socket, found).await;
             DoctorCheck::new(
                 "search",
-                CheckStatus::Ok,
-                format!("trusty-search healthy at {at}, `{found}` index present"),
+                status,
+                format!("trusty-search healthy at {at}, `{found}` index present{words}"),
             )
         }
         Ok(body) => match unloaded_index_at(&body, &project_root(project_dir)) {
@@ -463,6 +464,31 @@ pub(super) async fn check_search(_home: &Path, project_dir: Option<&Path>) -> Do
             "search",
             CheckStatus::Warn,
             format!("trusty-search healthy at {at} but listing indexes failed: {e:#}"),
+        ),
+    }
+}
+
+/// What the `search` row adds about the word search of a loaded index.
+///
+/// Why: #14528 — loaded and still loading its words is not the same as ready.
+/// What: nothing when it answers, a neutral suffix while it loads, a warning
+/// for a fault or a status that cannot be read.
+/// Test: `search_tells_a_loading_word_search_from_a_fault_14528`.
+async fn word_search_row(socket: &Path, index_id: &str) -> (CheckStatus, String) {
+    let params = serde_json::json!({ "index_id": index_id });
+    let method = search_rpc::METHOD_INDEX_STATUS;
+    match search_rpc::call_at(socket, method, params, PROBE_TIMEOUT).await {
+        Ok(body) => match word_search(&body) {
+            WordSearch::Ready => (CheckStatus::Ok, String::new()),
+            WordSearch::Loading => (CheckStatus::Ok, ", word search is still loading".into()),
+            WordSearch::Fault(state) => (
+                CheckStatus::Warn,
+                format!(", but its word search is not available (word index {state})"),
+            ),
+        },
+        Err(e) => (
+            CheckStatus::Warn,
+            format!(", but its word search state could not be read: {e:#}"),
         ),
     }
 }

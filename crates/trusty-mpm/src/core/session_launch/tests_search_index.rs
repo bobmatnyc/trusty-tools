@@ -158,6 +158,27 @@ fn a_session_start_only_opens_its_own_index() {
     }
 }
 
+/// Why: #14528 — with Tantivy a cold start is normal, so it is told and not
+/// warned; a failed word index is warned.
+/// Test: this test.
+#[test]
+#[serial_test::serial]
+fn a_loading_word_search_is_told_and_never_warned_14528() {
+    let project = project();
+    let root = project.path();
+    for (words, told) in [("opening", true), ("failed", false)] {
+        let mut body = status(9, 1);
+        body["lexical_engine"] = json!("tantivy");
+        body["lexical_state"] = json!(words);
+        let answer = opened(root, body);
+        let _rig = Rig::new(move |_| Ok(answer.clone()));
+        let index = open_session_index_reporting(root);
+        assert_eq!(index.notice.is_some(), told, "{words}: {index:?}");
+        assert_eq!(index.problem.is_none(), told, "{words}: {index:?}");
+        assert_eq!(index.id.as_deref(), Some("demo"), "{words}");
+    }
+}
+
 /// Why: rule 1 — a session outside any project must not fall back to some
 /// index, so there is no root to ask about.
 /// Test: this test. A registered checkout with no `.git` is still a project.

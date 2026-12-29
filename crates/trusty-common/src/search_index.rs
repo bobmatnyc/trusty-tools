@@ -100,8 +100,8 @@ mod confirm;
 #[path = "search_index_open.rs"]
 mod open;
 pub use open::{
-    ProjectIndexReport, ProjectIndexState, open_project_index, open_project_index_at,
-    unloaded_index_at,
+    ProjectIndexReport, ProjectIndexState, WordSearch, open_project_index, open_project_index_at,
+    unloaded_index_at, word_search,
 };
 
 /// Overall budget for the find-or-create call (#7237).

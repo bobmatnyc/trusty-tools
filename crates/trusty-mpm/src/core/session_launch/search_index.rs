@@ -34,6 +34,8 @@ pub(super) struct LaunchIndex {
     pub(super) id: Option<String>,
     /// The launch notice when the index is missing, empty, stale or not usable.
     pub(super) problem: Option<String>,
+    /// What to say without a warning while the word search loads (#14528).
+    pub(super) notice: Option<String>,
 }
 
 /// [`open_session_index`], keeping why the index is not ready (#14185).
@@ -95,9 +97,14 @@ fn launch_outcome(report: &ProjectIndexReport) -> LaunchIndex {
     if let Some(text) = &problem {
         tracing::warn!("session start: {text}; no reindex was requested (#14528)");
     }
+    let notice = report.notice();
+    if let Some(text) = &notice {
+        tracing::info!("session start: {text} (#14528)");
+    }
     LaunchIndex {
         id: report.index_id.clone(),
         problem,
+        notice,
     }
 }
 

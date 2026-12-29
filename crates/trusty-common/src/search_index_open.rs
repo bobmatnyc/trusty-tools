@@ -54,6 +54,9 @@ pub enum ProjectIndexState {
     /// Parked for a reason a session start does not undo, and left parked; the
     /// text is the daemon's park reason.
     Parked(String),
+    /// Loaded, but its word search is still being opened or rebuilt; the other
+    /// search lanes answer meanwhile.
+    WordsLoading,
     /// Loaded, but it holds nothing; the text says why when it is known.
     Empty(String),
     /// Loaded and usable, but not known to be current; the text says why.
@@ -96,8 +99,8 @@ impl ProjectIndexReport {
         Self::new(root, index_id, ProjectIndexState::Unavailable(why))
     }
 
-    /// The text to show when the index is not ready; `None` when it is, when it
-    /// loads by itself at the first search, or when nothing was asked.
+    /// The text to warn with; `None` when the index is ready, when it or its
+    /// word search is loading by itself, or when nothing was asked.
     ///
     /// What: names the root or index, the state with its reason, and the
     /// explicit command that builds or refreshes it. It promises no repair.
@@ -113,6 +116,7 @@ impl ProjectIndexReport {
         Some(match &self.state {
             ProjectIndexState::Ready
             | ProjectIndexState::NotLoaded
+            | ProjectIndexState::WordsLoading
             | ProjectIndexState::SkippedUnderTest => return None,
             ProjectIndexState::NotIndexed => {
                 format!("{root} has no search index; {fix} to build it")
@@ -136,6 +140,23 @@ impl ProjectIndexReport {
             }
             ProjectIndexState::Unavailable(why) => format!("{index} is unavailable: {why}"),
         })
+    }
+
+    /// The text to say, without a warning, while the word search loads.
+    ///
+    /// Test: `a_loading_word_search_is_told_and_a_fault_is_warned_14528`.
+    #[must_use]
+    pub fn notice(&self) -> Option<String> {
+        if self.state != ProjectIndexState::WordsLoading {
+            return None;
+        }
+        let index = match &self.index_id {
+            Some(id) => format!("search index {id}"),
+            None => format!("the search index of {}", self.root.display()),
+        };
+        Some(format!(
+            "{index}: word search is still loading; until then a search has no word matches"
+        ))
     }
 }
 
@@ -319,13 +340,40 @@ fn kept_park_at(list: &Value, root: &Path) -> Option<(String, String)> {
     })
 }
 
+/// Whether the word search of a loaded index can answer (#14194, #14528).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WordSearch {
+    /// It answers; an engine that names no state is in memory.
+    Ready,
+    /// Its files are being opened or rebuilt.
+    Loading,
+    /// Neither: it failed, was given up, or has no readable state.
+    Fault(String),
+}
+
+/// The [`WordSearch`] of one `search.index.status` body.
+///
+/// Test: `a_loading_word_search_is_told_and_a_fault_is_warned_14528`.
+#[must_use]
+pub fn word_search(status: &Value) -> WordSearch {
+    let field = |key: &str| status.get(key).filter(|v| !v.is_null());
+    let engine = field("lexical_engine");
+    match field("lexical_state").map(Value::as_str) {
+        None if engine.is_none_or(|engine| engine == "memory") => WordSearch::Ready,
+        Some(Some("ready")) => WordSearch::Ready,
+        Some(Some("opening" | "rebuilding")) => WordSearch::Loading,
+        state => WordSearch::Fault(state.flatten().unwrap_or("state unknown").to_string()),
+    }
+}
+
 /// The state one `search.index.status` body describes (#14528).
 ///
 /// Why: Fail-Open Check — a field that is missing or malformed is a reported
-/// state, never `Ready`. An index whose word search cannot answer yet is not
-/// `Ready` either.
+/// state, never `Ready`. An index whose word search cannot answer is not
+/// `Ready` either: a fault is `Unavailable`, a load in progress is
+/// `WordsLoading` unless something else is wrong too.
 /// Test: `each_index_state_is_reported_and_nothing_is_queued`,
-/// `an_open_is_not_ready_before_its_word_search_14528`.
+/// `a_loading_word_search_is_told_and_a_fault_is_warned_14528`.
 fn classify(status: &Value) -> ProjectIndexState {
     let field = |key: &str| status.get(key).filter(|v| !v.is_null());
     if let Some(failure) = field("corpus_open_failure") {
@@ -347,15 +395,11 @@ fn classify(status: &Value) -> ProjectIndexState {
         return ProjectIndexState::Empty(why.to_string());
     }
     // #14528: the daemon can answer while the word files of #14194 are still
-    // opened or rebuilt on their own thread. A `memory` daemon names no state.
-    let words = field("lexical_state").and_then(Value::as_str);
-    let memory = field("lexical_state").is_none()
-        && field("lexical_engine").is_none_or(|engine| engine == "memory");
-    if !memory && words != Some("ready") {
+    // opened or rebuilt on their own thread.
+    let words = word_search(status);
+    if let WordSearch::Fault(state) = &words {
         return ProjectIndexState::Unavailable(format!(
-            "its word search cannot answer yet (word index {}); a search meanwhile \
-             has no word matches",
-            words.unwrap_or("state unknown")
+            "its word search is not available (word index {state}); a search has no word matches"
         ));
     }
     if !building && daemon_state != "ready" {
@@ -374,6 +418,9 @@ fn classify(status: &Value) -> ProjectIndexState {
         .num_hours();
     if hours >= STALE_AFTER_HOURS {
         return ProjectIndexState::Stale(format!("last indexed {hours} hours ago"));
+    }
+    if words == WordSearch::Loading {
+        return ProjectIndexState::WordsLoading;
     }
     tracing::debug!("search index opened, last indexed {hours} hours ago; no reindex queued");
     ProjectIndexState::Ready
