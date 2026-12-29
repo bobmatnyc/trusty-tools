@@ -50,7 +50,8 @@ NativeSession/build-app.sh --install             # build, then install
 ```
 
 - `build-app.sh` records its commit in the app only when the checkout has no
-  uncommitted changes. The script installs only a commit on `origin/main` with
+  uncommitted changes and no ignored files among the sources. A changed local
+  copy of a fetched dependency is not noticed. The script installs only a commit on `origin/main` with
   green CI. A tested branch build needs `--branch-build <full commit>`; the
   first install on a Mac needs `--first-install`.
 - Green CI does not include a build of this Swift app; no CI job compiles it.

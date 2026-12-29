@@ -11,6 +11,8 @@ on:
       - "scripts/install_ta_mac_app_selftest.sh"
       - "assistants-app-native/NativeSession/build-app.sh"
       - "assistants-app-native/.gitignore"
+      - "assistants-app-native/Package.swift"
+      - "assistants-app-native/TrustyVoiceParakeet/Package.swift"
       - ".github/workflows/mac-app-installer-selftest.yml"
 permissions:
   contents: read

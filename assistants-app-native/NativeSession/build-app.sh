@@ -8,15 +8,26 @@ if [ "${1:-}" = "--install" ]; then
   install=1
   shift
 fi
-# The commit that this checkout equals; nothing when any file differs from it.
+# What the app is compiled and copied from, the local packages of Package.swift
+# included. The selftest of the install script fails for a package not named here.
+sources=(Sources Artwork NativeSession 'Package*.swift' 'TrustyVoiceParakeet/Package*.swift'
+  TrustyVoiceParakeet/Sources TrustyVoiceParakeet/Licenses TrustyVoice/Licenses
+  ':(exclude)NativeSession/__pycache__')
+# Files that no commit has: changes in the checkout, and in the folders above
+# also ignored files, which the build would take all the same.
+foreign_files() {
+  git status --porcelain --untracked-files=all && git ls-files --others -- "${sources[@]}"
+}
+# The commit that this checkout equals, or nothing.
 source_commit() {
-  local changes
-  changes=$(git status --porcelain --untracked-files=all) || return 0
-  if [ -z "$changes" ]; then git rev-parse --verify HEAD || true; fi
+  local files
+  files=$(foreign_files) || return 0
+  if [ -z "$files" ]; then git rev-parse --verify HEAD || true; fi
 }
 commit=$(source_commit)
 if [ "$install" = 1 ] && [ -z "$commit" ]; then
-  echo "error: --install needs a checkout without uncommitted changes." >&2
+  echo "error: --install needs a checkout without uncommitted changes, and no ignored files among the sources:" >&2
+  foreign_files >&2 || true
   exit 1
 fi
 signer=${TRUSTY_MAC_SIGN_IDENTITY:-}

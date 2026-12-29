@@ -14,7 +14,8 @@
 #   Nothing outside the temp folder is written; no real app, Dock or key is used.
 #   "Red when" beside a case names the change of the script that it catches.
 # Usage: ./scripts/install_ta_mac_app_selftest.sh
-#        INSTALL_TA_MAC_APP_SUT=<copy> runs the cases against a changed copy.
+#        INSTALL_TA_MAC_APP_SUT=<copy> and BUILD_APP_SUT=<copy> run the cases
+#        against changed copies of the two scripts.
 # Exit:  0 when every case behaves (or skipped off macOS); 1 naming each failure.
 # Portability: macOS, bash 3.2.
 
@@ -116,16 +117,22 @@ exec /usr/bin/ditto "$@"
 STUB
 cat > "$STUBS/python3" <<'STUB'
 #!/bin/bash
-if [ "${3:-}" = "swap" ] && [ ! -e "$CASE_DIR/swapped" ]; then
+if { [ "${3:-}" = "swap" ] || [ "${3:-}" = "create" ]; } && [ ! -e "$CASE_DIR/swapped" ]; then
   : > "$CASE_DIR/swapped"
   case "${STUB_AT:-}" in
     before-swap) kill "-$STUB_DO" "$PPID"; exit 0 ;;
     fail-swap) exit 1 ;;
     after-swap) "$REAL_PYTHON" "$@"; kill "-$STUB_DO" "$PPID"; exit 0 ;;
-    damage) "$REAL_PYTHON" "$@"; echo x >> "$5/Resources/enrollment.json"; exit 0 ;;
+    damage) "$REAL_PYTHON" "$@"; echo x >> "${5%/Contents}/Contents/Resources/enrollment.json"; exit 0 ;;
   esac
 fi
 exec "$REAL_PYTHON" "$@"
+STUB
+# STUB_PS names the format whose list has nothing of this script in it.
+cat > "$STUBS/ps" <<'STUB'
+#!/bin/bash
+case "$*" in *"${STUB_PS:-never}"*) echo "1 /sbin/launchd"; exit 0 ;; esac
+exec /bin/ps "$@"
 STUB
 chmod +x "$STUBS"/*
 
@@ -155,8 +162,8 @@ mkapp() {
 }
 rebuild() { rm -rf -- "${B:?}"; mkapp "$B" "$@"; }
 
-checks_json() { # <gate conclusion> [<other name> <status> <conclusion>]
-  printf '{"check_runs":[{"name":"CI gate","status":"completed","conclusion":"%s","app":{"slug":"github-actions"}},' "$1"
+checks_json() { # <gate conclusion> [<other name> <status> <conclusion>]; TOTAL=<count>
+  printf '{"total_count":%s,"check_runs":[{"name":"CI gate","status":"completed","conclusion":"%s","app":{"slug":"github-actions"}},' "${TOTAL:-4}" "$1"
   printf '{"name":"Notify on red main (x)","status":"completed","conclusion":"failure","app":{"slug":"github-actions"}},'
   printf '{"name":"Review bot","status":"completed","conclusion":"failure","app":{"slug":"other"}},'
   printf '{"name":"%s","status":"%s","conclusion":%s,"app":{"slug":"github-actions"}}]}\n' \
@@ -195,6 +202,8 @@ copy_commits() {
   local copy
   for copy in "$R"/*; do plutil -extract TrustySourceCommit raw -o - "$copy/Contents/Info.plist"; done | sed 's/^0*//' | xargs
 }
+# in_place <text>: the last line names the app at the target.
+in_place() { check "ends with: IN PLACE: $1" is "$(tail -n 1 "$C/out")" "IN PLACE: $1"; }
 # holds <commit number>: the target is that complete app.
 holds() {
   check "the target verifies" complete "$T"
@@ -232,8 +241,12 @@ new_case ci-pending
 checks_json success Lint in_progress null > "$C/checks.json"
 refuses '"Lint" is in_progress/none' --source "$B"
 new_case ci-none
-echo '{"check_runs":[]}' > "$C/checks.json"
+echo '{"total_count":0,"check_runs":[]}' > "$C/checks.json"
 refuses 'no successful "CI gate"' --source "$B"
+# Red when: the total that GitHub names is not compared with the rows.
+new_case ci-list-cut
+TOTAL=5 checks_json success > "$C/checks.json"
+refuses "GitHub sent 4 of 5 checks" --source "$B"
 
 # Red when: a build without a recorded commit is accepted.
 new_case no-commit
@@ -290,6 +303,12 @@ ln -s "$C/Apps" "$C/link"
 start_app "$C/link/Trusty Native.app/Contents/MacOS/Program"
 refuses "the app is running (process $APP_PID)" --source "$B"
 
+# Red when: a list that was not read counts as "not running".
+new_case process-list-unread
+for format in command= comm=; do
+  STUB_PS="$format" refuses "the process list cannot be read" --source "$B"
+done
+
 # Red when: the second refuse_running, just before the exchange, is removed.
 new_case started-during-copy
 STUB_AT=ditto-2 STUB_DO=start-app install_build
@@ -297,6 +316,7 @@ APP_PIDS="$APP_PIDS $(cat "$C/started.pid")"
 check "exits 1" is "$RC" 1
 check "says so" says "the app is running"
 holds 1
+in_place "the old app, commit $(commit_of 1)"
 
 # Red when: the lock is not taken.
 new_case locked
@@ -326,6 +346,7 @@ new_sum="$(shasum -a 256 "$B/Contents/MacOS/Program" | cut -d ' ' -f 1)"
 install_build
 check "exits 0" is "$RC" 0
 holds 2
+in_place "the new app, commit $(commit_of 2)"
 check "keeps the bundle folder" is "$(inode "$T")" "$before"
 check "keeps the build" complete "$B"
 copy="$(echo "$R"/000001-*)"
@@ -387,10 +408,35 @@ rebuild 6
 install_build
 check "the same app counts once" is "$(copy_commits)" "4 6 5"
 
+# Red when: an error of the clean-up ends the run, or counts as success.
+new_case clean-up-fails
+for number in 2 3 4; do
+  rebuild "$number"
+  install_build
+done
+oldest="$(echo "$R"/000001-*)"
+chmod 500 "$oldest"
+rebuild 5
+install_build
+chmod 700 "$oldest"
+check "exits 3" is "$RC" 3
+check "says so" says "Installed, clean-up failed"
+holds 5
+in_place "the new app, commit $(commit_of 5)"
+newest="$(echo "$R"/000004-*)"
+chmod 500 "$newest"
+run --rollback
+chmod 700 "$newest"
+check "a rollback exits 3" is "$RC" 3
+check "a rollback says so" says "Installed, clean-up failed"
+holds 4
+in_place "the restored app, commit $(commit_of 4)"
+
 # ---- interruption ---------------------------------------------------------
 
-# Red when: the exchange is two steps, a copy is made in the target, or a
-# signal ends the run without clearing the stage.
+# Red when: the exchange is two steps, a copy is made in the target, a signal
+# ends the run without clearing the stage, or the last line does not say which
+# app is in place.
 for signal in TERM KILL; do
   for point in ditto-1 ditto-2 before-swap after-swap; do
     new_case "interrupt-$signal-$point"
@@ -399,7 +445,14 @@ for signal in TERM KILL; do
     check "the run was ended" [ "$RC" -gt 128 ]
     if [ "$point" = "after-swap" ]; then holds 2; else holds 1; fi
     check "keeps the bundle folder" is "$(inode "$T")" "$before"
-    if [ "$signal" = "TERM" ]; then check "leaves no stage" absent "$C/Apps/.ta-mac-app-stage"; fi
+    if [ "$signal" = "TERM" ]; then
+      check "leaves no stage" absent "$C/Apps/.ta-mac-app-stage"
+      if [ "$point" = "after-swap" ]; then
+        in_place "the new app, commit $(commit_of 2)"
+      else
+        in_place "the old app, commit $(commit_of 1)"
+      fi
+    fi
     install_build
     check "the next run works" is "$RC" 0
     holds 2
@@ -408,18 +461,56 @@ for signal in TERM KILL; do
   done
 done
 
+for point in ditto-1 before-swap after-swap; do
+  new_case "interrupt-first-install-$point"
+  rm -rf -- "${T:?}"
+  STUB_AT="$point" STUB_DO=TERM install_build --first-install 2> /dev/null
+  check "exits 143" is "$RC" 143
+  if [ "$point" = "after-swap" ]; then
+    holds 2
+    in_place "the new app, commit $(commit_of 2)"
+  else
+    check "installs nothing" absent "$T"
+    in_place "none, no app is installed at $T"
+  fi
+done
+for point in ditto-1 before-swap after-swap; do
+  new_case "interrupt-rollback-$point"
+  install_build
+  STUB_AT="$point" STUB_DO=TERM run --rollback 2> /dev/null
+  check "exits 143" is "$RC" 143
+  if [ "$point" = "after-swap" ]; then
+    holds 1
+    in_place "the restored app, commit $(commit_of 1)"
+  else
+    holds 2
+    in_place "the old app, commit $(commit_of 2)"
+  fi
+  check "keeps the rollback copy" is "$(copy_commits)" 1
+done
+
 new_case exchange-fails
 STUB_AT=fail-swap install_build
 check "exits 1" is "$RC" 1
-check "says so" says "The old app is unchanged"
+check "says so" says "the exchange failed"
 holds 1
+in_place "the old app, commit $(commit_of 1)"
 
 # Red when: the installed app is not verified after the exchange.
 new_case damaged-after-exchange
 STUB_AT=damage install_build
 check "exits 1" is "$RC" 1
-check "says so" says "The old app is back in place"
+check "says so" says "so the exchange was undone"
 holds 1
+in_place "the old app, commit $(commit_of 1)"
+# Red when: a first install that does not verify stays in place.
+new_case damaged-first-install
+rm -rf -- "${T:?}"
+STUB_AT=damage install_build --first-install
+check "exits 1" is "$RC" 1
+check "says so" says "so it was removed"
+check "removes the app" absent "$T"
+in_place "none, no app is installed at $T"
 
 # ---- rollback -------------------------------------------------------------
 
@@ -437,7 +528,7 @@ run --rollback
 check "exits 0" is "$RC" 0
 holds 2
 check "keeps the bundle folder" is "$(inode "$T")" "$before"
-check "asks GitHub nothing" is "$(grep -c . "$C/gh.log")" 4
+check "asks GitHub nothing" is "$(grep -c '^api' "$C/gh.log")" 4
 start_app "$T/Contents/MacOS/Program"
 refuses "the app is running" --rollback
 kill "$APP_PID"
@@ -472,7 +563,7 @@ holds 1
 # A small git checkout with the real build-app.sh. Its fixed Python path is
 # replaced, so that the case needs none of the gateway's Python packages.
 new_case build-app
-SRC="$SCRIPT_DIR/../assistants-app-native/NativeSession/build-app.sh"
+SRC="${BUILD_APP_SUT:-$SCRIPT_DIR/../assistants-app-native/NativeSession/build-app.sh}"
 N="$C/repo/assistants-app-native"
 TOOLS="$C/tools"
 mkdir -p "$TOOLS" "$C/repo/scripts" "$N/NativeSession" "$N/Artwork" "$N/Sources/TrustyDesktop/Resources/Fonts" \
@@ -550,6 +641,33 @@ build --install
 check "--install refuses changes" is "$RC" 1
 check "--install refuses before the build" absent "$C/swift.log"
 rm "$N/untracked.txt"
+# Red when: ignored files are not looked at, or everywhere.
+for file in Sources/TrustyDesktop/build/Extra.swift TrustyVoiceParakeet/Sources/LocalSpeech/build/Extra.swift \
+  Sources/TrustyDesktop/Resources/Fonts/.DS_Store Artwork/build/x TrustyVoice/Licenses/build/x; do
+  mkdir -p "$(dirname "$N/$file")"
+  : > "$N/$file"
+  check "git status does not show $file" is "$(repo_git status --porcelain)" ""
+  build
+  check "builds with $file" is "$RC" 0
+  check "records no commit with $file" no_commit
+  build --install
+  check "--install names $file" says "$file"
+  check "--install refuses $file" absent "$C/swift.log"
+  rm "$N/$file"
+done
+for file in Config/Local.xcconfig build/x DerivedData/x TrustyVoiceParakeet/.build/x NativeSession/__pycache__/x.pyc; do
+  mkdir -p "$(dirname "$N/$file")"
+  : > "$N/$file"
+done
+build
+check "allows build output and local settings outside the sources" is "$(built_commit | head -n 1)" "$HEAD_COMMIT"
+# Red when: Package.swift gets a local package that build-app.sh does not name.
+APP_DIR="$SCRIPT_DIR/../assistants-app-native"
+packages="$(sed -n 's/.*\.package(path: "\([^"]*\)".*/\1/p' "$APP_DIR/Package.swift" "$APP_DIR/TrustyVoiceParakeet/Package.swift")"
+check "finds a local package" [ -n "$packages" ]
+for package in $packages; do
+  check "build-app.sh looks at $package" grep -q " $package/Sources" "$SRC"
+done
 BUILD_DOES=edit build
 check "records no commit after a change during the build" no_commit
 

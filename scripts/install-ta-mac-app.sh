@@ -34,8 +34,10 @@
 #   --rollback             bring the last replaced app back
 #   --dry-run              do all checks, change nothing
 #
-# Exit: 0 installed, unchanged or dry run passed; 1 refused or failed, the
-#       complete old app is in place; 2 usage; 129/130/143 on a signal.
+# Exit: 0 installed, unchanged or dry run passed; 1 refused or failed; 2 usage;
+#       3 installed, but the clean-up failed; 129/130/143 ended by a signal.
+#       From the first copy on, the last line of every end names the app in
+#       place, read from the target: new, restored, old, damaged or none.
 # Portability: macOS, bash 3.2.
 
 # #7812: re-exec under bash when started from zsh.
@@ -172,29 +174,35 @@ inspect() {
   fi
 }
 
-# Refuse while any process runs from the target. A failing `ps` refuses too.
+# Refuse while any process runs from the target. A list without this script's
+# own process was not really read, so it refuses too.
 refuse_running() {
-  local listing pid path hit=""
-  listing="$(ps -axww -o pid=,command=)" && [ -n "$listing" ] || die "the process list cannot be read."
+  local listing pid path hit="" unread="the process list cannot be read, so the app may be running." seen=0
+  listing="$(ps -axww -o pid=,command=)" || die "$unread"
   while read -r pid path; do
+    if [ "$pid" = "$$" ]; then seen=1; fi
     case "$path" in *"$target/Contents/"*) hit="$hit $pid" ;; esac
-  done <<< "$listing"
+  done <<< "$listing" || die "$unread"
+  [ "$seen" = 1 ] || die "$unread"
   # The app may have been opened through another spelling of the same path.
-  listing="$(ps -axww -o pid=,comm=)" && [ -n "$listing" ] || die "the process list cannot be read."
+  seen=0
+  listing="$(ps -axww -o pid=,comm=)" || die "$unread"
   while read -r pid path; do
+    if [ "$pid" = "$$" ]; then seen=1; fi
     case "$path" in
       "$target"/*) ;; # already counted
       */Contents/MacOS/*) if [ "$path" -ef "$target/$OLD_PROGRAM" ]; then hit="$hit $pid"; fi ;;
     esac
-  done <<< "$listing"
+  done <<< "$listing" || die "$unread"
+  [ "$seen" = 1 ] || die "$unread"
   [ -z "$hit" ] || die "the app is running (process$hit).
-Nothing was changed and the build is kept at: $source_app
+It was not replaced, and the build is kept at: $source_app
 Quit the app yourself, then run the same command again."
 }
 
 # The commit must be on main at GitHub, and each check there must have passed.
 require_green_main() {
-  local commit="$1" remote slug status checks name state conclusion gate=0
+  local commit="$1" remote slug status checks kind sender name state conclusion gate=0 rows=0 total="unknown"
   command -v gh > /dev/null || die "gh is not on PATH, so the state of commit $commit cannot be checked."
   remote="$(git -C "$SCRIPT_DIR" remote get-url origin)" || die "this checkout has no remote named origin."
   slug="$(sed -nE 's#^.*github\.com[:/]([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)$#\1#p' <<< "$remote")"
@@ -209,17 +217,24 @@ require_green_main() {
 For a tested branch build, add: --branch-build $commit" ;;
   esac
   checks="$(gh api --paginate "repos/$slug/commits/$commit/check-runs?per_page=100" \
-    --jq '.check_runs[] | select(.app.slug == "github-actions") | [.name, .status, (.conclusion // "none")] | @tsv')" \
+    --jq '(["total", .total_count] | @tsv), (.check_runs[]
+      | ["row", (.app.slug // "none"), (.name // "none"), (.status // "none"), (.conclusion // "none")] | @tsv)')" \
     || die "GitHub did not list the checks of commit $commit."
-  while IFS=$'\t' read -r name state conclusion; do
+  while IFS=$'\t' read -r kind sender name state conclusion; do
+    # Each page repeats the total in its second field.
+    if [ "$kind" = "total" ]; then total="$sender"; fi
+    [ "$kind" = "row" ] || continue
+    rows=$((rows + 1))
+    [ "$sender" = "github-actions" ] || continue
     # A message sender, not a check; the job it reports has its own row.
-    case "$name" in "" | "Notify on red main"*) continue ;; esac
+    case "$name" in "Notify on red main"*) continue ;; esac
     case "$state/$conclusion" in
       completed/success) if [ "$name" = "CI gate" ]; then gate=1; fi ;;
       completed/skipped | completed/neutral) ;;
       *) die "CI of commit $commit is not green: \"$name\" is $state/$conclusion." ;;
     esac
   done <<< "$checks"
+  [ "$rows" = "$total" ] || die "GitHub sent $rows of ${total:-unknown} checks of commit $commit. Run again later."
   [ "$gate" = 1 ] || die "CI of commit $commit is not green: no successful \"CI gate\"."
 }
 
@@ -251,10 +266,12 @@ stage="$parent/.ta-mac-app-stage"
 exec 9< "$parent"
 fs_step lock || die "another install into $parent is running."
 # Left over from a run that was killed; the lock proves that it has ended.
-# Neither path is ever the only copy: the target holds a complete app.
+# Neither path is ever the only copy of an app that was installed.
 incoming="$rollback_dir/.incoming"
 clear_leftovers() { rm -rf -- "${stage:?}" "${incoming:?}"; }
-if [ "$dry_run" = 0 ]; then clear_leftovers; fi
+if [ "$dry_run" = 0 ]; then
+  clear_leftovers || die "the leftovers of an earlier run cannot be deleted: $stage, $incoming"
+fi
 
 # ---- the installed app ----------------------------------------------------
 
@@ -370,57 +387,96 @@ fi
 
 # ---- change ---------------------------------------------------------------
 
-finished=0
-cleanup() {
-  local rc=$?
-  trap - EXIT
-  clear_leftovers
-  # bash 3.2 reports 0 here after an unbound variable.
-  if [ "$rc" = 0 ] && [ "$finished" = 0 ]; then rc=1; fi
-  exit "$rc"
+# Say what is at the target now, read from the target itself.
+say_in_place() {
+  local new_name="new"
+  if [ "$rollback" = 1 ]; then new_name="restored"; fi
+  if [ ! -e "$target" ]; then
+    say "IN PLACE: none, no app is installed at $target"
+  elif ! inspect "$target"; then
+    say "IN PLACE: damaged, the app at $target is not usable: $SEEN_WHY"
+  elif [ "$SEEN_HASH" = "$NEW_HASH" ]; then
+    say "IN PLACE: the $new_name app, commit $(name_of "$SEEN_COMMIT")"
+  elif [ "$SEEN_HASH" = "$OLD_HASH" ]; then
+    say "IN PLACE: the old app, commit $(name_of "$SEEN_COMMIT")"
+  else
+    say "IN PLACE: another app, commit $(name_of "$SEEN_COMMIT")"
+  fi
 }
-trap cleanup EXIT
-trap 'echo "Interrupted. A complete app is in place." >&2; exit 129' HUP
-trap 'echo "Interrupted. A complete app is in place." >&2; exit 130' INT
-trap 'echo "Interrupted. A complete app is in place." >&2; exit 143' TERM
 
-if [ -n "$backup" ]; then
-  copy_verified "$target" "$incoming" "$OLD_HASH"
-  mv "$incoming" "$backup" || die "the rollback copy could not be stored."
+# Delete rollback copies that are no longer needed. Goes on after an error.
+prune_copies() {
+  local copy extra failed=0
+  if [ "$rollback" = 1 ]; then
+    rm -rf -- "${source_app:?}"
+    return
+  fi
   # An older copy of the same app would push a different one out of the last 3.
   while IFS= read -r copy; do
     case "$copy" in
       "" | "$backup") ;;
-      *-"$OLD_HASH") rm -rf -- "${copy:?}" ;;
+      *-"${OLD_HASH:-none}") rm -rf -- "${copy:?}" || failed=1 ;;
     esac
   done <<< "$(list_copies)"
+  extra=$(($(list_copies | wc -l) - KEEP))
+  while IFS= read -r copy; do
+    if [ "$extra" -gt 0 ] && [ -n "$copy" ]; then rm -rf -- "${copy:?}" || failed=1; fi
+    extra=$((extra - 1))
+  done <<< "$(list_copies)"
+  return "$failed"
+}
+
+finished=0 clean=1
+cleanup() {
+  local rc=$?
+  trap - EXIT
+  trap '' HUP INT TERM # the last line must be printed
+  clear_leftovers || clean=0
+  # bash 3.2 reports 0 here after an unbound variable.
+  if [ "$rc" = 0 ] && [ "$finished" = 0 ]; then rc=1; fi
+  if [ "$rc" = 0 ] && [ "$clean" = 0 ]; then rc=3; fi
+  if [ "$rc" = 0 ]; then
+    say "INSTALLED: $target"
+    say_in_place
+    exit 0
+  fi
+  if [ "$rc" = 3 ]; then
+    say "Installed, clean-up failed. Delete the folders named above yourself." >&2
+  elif [ "$clean" = 0 ]; then
+    say "The clean-up failed too." >&2
+  fi
+  say_in_place >&2
+  exit "$rc"
+}
+trap cleanup EXIT
+trap 'echo "Interrupted." >&2; exit 129' HUP
+trap 'echo "Interrupted." >&2; exit 130' INT
+trap 'echo "Interrupted." >&2; exit 143' TERM
+
+if [ -n "$backup" ]; then
+  copy_verified "$target" "$incoming" "$OLD_HASH"
+  mv "$incoming" "$backup" || die "the rollback copy could not be stored."
 fi
 
 copy_verified "$source_app" "$stage" "$NEW_HASH"
 sync
 refuse_running
 if [ "$old_present" = 1 ]; then
-  fs_step swap "$stage/Contents" "$target/Contents" || die "the exchange failed. The old app is unchanged."
+  fs_step swap "$stage/Contents" "$target/Contents" || die "the exchange failed."
 else
-  fs_step create "$stage" "$target" || die "the app could not be put in place. Nothing is installed."
+  fs_step create "$stage" "$target" || die "the app could not be put in place."
 fi
 
 if ! inspect "$target" || [ "$SEEN_HASH" != "$NEW_HASH" ]; then
-  if [ "$old_present" = 1 ] && fs_step swap "$stage/Contents" "$target/Contents"; then
-    die "the installed app did not verify. The old app is back in place."
+  if [ "$old_present" = 0 ]; then
+    # This run made the target, so nothing of the owner's is deleted.
+    rm -rf -- "${target:?}" || die "the app did not verify after the install, and it could not be removed."
+    die "the app did not verify after the install, so it was removed."
   fi
-  printf 'ERROR: the installed app does not verify: %s\n' "$target" >&2
-  exit 1
+  fs_step swap "$stage/Contents" "$target/Contents" \
+    || die "the app did not verify after the install, and the exchange back failed."
+  die "the app did not verify after the install, so the exchange was undone."
 fi
 
-if [ "$rollback" = 1 ]; then
-  rm -rf -- "${source_app:?}"
-else
-  extra=$(($(list_copies | wc -l) - KEEP))
-  while IFS= read -r copy; do
-    if [ "$extra" -gt 0 ] && [ -n "$copy" ]; then rm -rf -- "${copy:?}"; fi
-    extra=$((extra - 1))
-  done <<< "$(list_copies)"
-fi
+prune_copies || clean=0
 finished=1
-say "INSTALLED: $target"
