@@ -36,8 +36,21 @@ import VoiceMacCore
             || isKeyboardProtected
         let textRoles = [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole] as [String]
         return Field(id: id(of: element), isSecure: isSecure,
-                     isEditable: role.map(textRoles.contains) == true || canSetText(element), mark: mark(element),
+                     isEditable: role.map(textRoles.contains) == true || canSet(element, kAXSelectedTextAttribute), mark: mark(element),
                      role: role)
+    }
+
+    /// Asks the app in front only, and waits less than `focusedField`, because this runs without a wish of the user. A window of
+    /// this app gets no cue.
+    func focusedPlace() -> FocusedPlace? {
+        guard let app = frontApp(), app != getpid() else { return nil }
+        let front = AXUIElementCreateApplication(app)
+        AXUIElementSetMessagingTimeout(front, 0.2)
+        guard let place = element(front, kAXFocusedUIElementAttribute) else { return nil }
+        AXUIElementSetMessagingTimeout(place, 0.2)
+        guard let role = string(place, kAXRoleAttribute) else { return nil }
+        return FocusedPlace(role: role, isSecure: string(place, kAXSubroleAttribute) == kAXSecureTextFieldSubrole as String,
+                            canSetValue: canSet(place, kAXValueAttribute), canSetSelection: canSet(place, kAXSelectedTextAttribute))
     }
 
     /// The field for a speaker's name, or any other text field of the active window of this app.
@@ -118,9 +131,9 @@ import VoiceMacCore
         return hasher.finalize()
     }
 
-    private func canSetText(_ element: AXUIElement) -> Bool {
+    private func canSet(_ element: AXUIElement, _ name: String) -> Bool {
         var settable: DarwinBoolean = false
-        return AXUIElementIsAttributeSettable(element, kAXSelectedTextAttribute as CFString, &settable) == .success
+        return AXUIElementIsAttributeSettable(element, name as CFString, &settable) == .success
             && settable.boolValue
     }
 

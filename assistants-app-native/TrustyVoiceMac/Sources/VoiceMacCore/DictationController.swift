@@ -52,6 +52,11 @@ public enum Phase: Equatable, Sendable {
     /// The entry that was copied last, so that its button can say so.
     public internal(set) var copiedID: Int?
 
+    // The cue of the folded Mini; see DictationController+Ready.swift.
+    var placeAcceptsText = false
+    var isKeyboardProtected = false
+    @ObservationIgnored var cueWork: Task<Void, Never>?
+
     // The speech engine; see DictationController+Engine.swift.
     public internal(set) var engine: EngineID
     /// Nil until the app has looked.
@@ -183,6 +188,7 @@ public enum Phase: Equatable, Sendable {
     public func refreshPermissions() {
         let isMissing = !ports.permissions.accessibility
         if isMissing != isAccessibilityMissing { isAccessibilityMissing = isMissing }
+        refreshKeyboardProtection()
     }
 
     /// The Mac goes to sleep, or its screen is locked. The microphone must not stay open or open again
@@ -308,6 +314,7 @@ public enum Phase: Equatable, Sendable {
         let id = run
         isPaneOpen = false
         brokeEarly = false
+        forgetPlace()
         if pasteRoll != nil { pasteRoll = nil }
         scope.clear()
         // Read before anything can move the focus.

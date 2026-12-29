@@ -13,6 +13,10 @@ public enum FaceLayout {
     /// The red edge, from the edge of the face inwards.
     public static let recordingEdge: CGFloat = 4
     public static let main = CGRect(x: -30, y: 16, width: 60, height: 60)
+    /// The caret that says "Ready to dictate" on the folded face, right of the large button.
+    public static let ready = CGRect(x: 45, y: 27, width: 22, height: 22)
+    /// The rim of that cue, thinner than the red edge.
+    public static let readyEdge: CGFloat = 2.5
     public static let smallCount = 5
     private static let smallSize: Double = 36
 

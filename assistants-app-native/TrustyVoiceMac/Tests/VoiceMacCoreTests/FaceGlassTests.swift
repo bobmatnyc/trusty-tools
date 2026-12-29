@@ -38,6 +38,15 @@ struct FaceGlassTests {
         #expect(FaceGlass.disabledSymbol <= 0.7, "it must look different from a button that is on")
     }
 
+    /// Against the dark line inside it.
+    @Test func theRimOfTheReadyCueIsClearOnEachDesktop() {
+        let rim = FaceGlass.readyRim
+        for (desktop, clearness) in desktops.flatMap({ desktop in choices.map { (desktop, $0) } }) {
+            let ground = desktop * clearness * (1 - FaceGlass.readyShade)
+            #expect(contrast(light(rim.x, rim.y, rim.z), light(ground, ground, ground)) >= 3)
+        }
+    }
+
     /// The colours of low, middle and high sound; the wave has a white line on top as well.
     @Test func theWaveIsClearOnEachDesktop() {
         for (desktop, clearness) in desktops.flatMap({ desktop in choices.map { (desktop, $0) } }) {

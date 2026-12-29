@@ -15,16 +15,20 @@ import Testing
         let folder = URL(filePath: path, directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         for scheme in [ColorScheme.dark, .light] {
-            let renderer = ImageRenderer(content: Faces(isDark: scheme == .dark))
-            renderer.scale = 2
-            let image = try #require(renderer.cgImage)
-            let data = try #require(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
-            try data.write(to: folder.appending(path: "clearness-mini-\(scheme == .dark ? "dark" : "light").png"))
+            for (name, isReady) in [("clearness", false), ("ready", true)] {
+                let renderer = ImageRenderer(content: Faces(isDark: scheme == .dark, isReady: isReady))
+                renderer.scale = 2
+                let image = try #require(renderer.cgImage)
+                let data = try #require(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
+                try data.write(to: folder.appending(path: "\(name)-mini-\(scheme == .dark ? "dark" : "light").png"))
+            }
         }
     }
 
     private struct Faces: View {
         let isDark: Bool
+        /// The folded faces with the cue "Ready to dictate".
+        let isReady: Bool
 
         var body: some View {
             HStack(spacing: 16) {
@@ -49,7 +53,7 @@ import Testing
         private func face(_ clearness: Double, isRecording: Bool) -> some View {
             let trace = FaceLayout.trace, main = FaceLayout.main
             return ZStack {
-                FaceFilm(isRecording: isRecording, isOpen: isRecording, clearness: clearness)
+                FaceFilm(isRecording: isRecording, isOpen: isRecording, clearness: clearness, isReady: isReady && !isRecording)
                 if isRecording {
                     ScopeDrawing(picture: Self.voice, form: .dome, isRecording: true, isCalm: false, date: Self.voice.arrival.addingTimeInterval(0.12))
                         .frame(width: trace.width, height: trace.height)
@@ -57,6 +61,7 @@ import Testing
                         .frame(width: FacePlace.diameter, height: FacePlace.diameter)
                         .clipShape(Circle().inset(by: FacePlace.diameter / 2 - FaceLayout.traceRadius))
                 }
+                if isReady, !isRecording { ReadyCaret().offset(x: FaceLayout.ready.midX, y: FaceLayout.ready.midY) }
                 Image(systemName: isRecording ? "stop.fill" : "mic.fill").font(.system(size: 25, weight: .semibold))
                     .foregroundStyle(.white)
                     .shadow(color: .black.opacity(FaceGlass.shadow), radius: FaceGlass.shadowRadii.soft)

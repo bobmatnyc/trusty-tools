@@ -24,6 +24,7 @@ struct MiniView: View {
                 }
                 .transition(.opacity)
             }
+            if app.isReadyToDictate { ReadyCaret().at(FaceLayout.ready) }
             buttons
         }
         .frame(width: FacePlace.diameter, height: FacePlace.diameter)
@@ -62,7 +63,7 @@ struct MiniView: View {
     }
 
     private var face: some View {
-        FaceGround(isRecording: isRecording, isOpen: app.isFaceOpen, clearness: app.clearness)
+        FaceGround(isRecording: isRecording, isOpen: app.isFaceOpen, clearness: app.clearness, isReady: app.isReadyToDictate)
             .contentShape(FaceShape(openness: app.isFaceOpen ? 1 : 0))
             .gesture(WindowDragGesture())
     }

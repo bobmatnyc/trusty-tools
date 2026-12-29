@@ -12,6 +12,10 @@ public enum FaceGlass {
     public static let clearnessRange = 0.2...0.88
     /// For Increase Contrast.
     public static let clearnessWithMoreContrast = 0.12
+    /// The rim of the cue "Ready to dictate", and how much a dark line inside it takes from the face, so that it is seen on white.
+    public static let readyRim = SIMD3(0.35, 0.95, 0.85)
+    public static let readyShade = 0.55
+
     /// For each value that was saved or chosen, also a broken one.
     public static func allowed(_ clearness: Double?) -> Double {
         guard let clearness, clearness.isFinite else { return Self.clearness }

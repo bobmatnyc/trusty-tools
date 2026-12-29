@@ -24,6 +24,15 @@ struct FaceLayoutTests {
         }
     }
 
+    @Test func theCaretOfTheCueIsBesideTheButtonsOnTheFoldedFace() {
+        let caret = FaceLayout.ready
+        for control in controls {
+            #expect(hypot(caret.midX - control.midX, caret.midY - control.midY) >= (caret.width + control.width) / 2 + 4)
+        }
+        #expect(caret.minY > FaceLayout.recordingEdge && hypot(caret.maxX, caret.maxY) < radius - 6)
+        #expect(FaceLayout.readyEdge < FaceLayout.recordingEdge)
+    }
+
     @Test func allIsInsideTheCircle() {
         for control in controls { #expect(hypot(control.midX, control.midY) + control.width / 2 < radius - 6) }
         let words = FaceLayout.words

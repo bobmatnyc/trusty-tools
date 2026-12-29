@@ -79,6 +79,12 @@ a kept text come below that row and scroll above 180 points, so a sound file and
 a meeting and Stop in it are always whole: until the end of the meeting a kept text is lower and scrolls. Buttons on the face are light discs, because glass on glass is
 hard to read; in Full they are glass. `FaceLayout` has the places: words and wave in the upper half, controls in the lower.
 Texts and lists have a plain ground.
+
+While the folded Mini is idle and the focus is in a field that takes text, it has a teal rim and a small caret, "Ready to
+dictate". `FocusWatcher` hears from macOS when the focus or the app in front changes; no click, key or text is seen for it. It
+does not ask an app to show hidden fields, because that can slow a browser down. So in Codex or Chrome the cue can stay off until
+the first dictation there, which does ask. A field that is unknown, read-only or secure gets no cue, and a dictation works as without it.
+
 Not in this app: a conversation with the assistant.
 
 ## Beta: conversation

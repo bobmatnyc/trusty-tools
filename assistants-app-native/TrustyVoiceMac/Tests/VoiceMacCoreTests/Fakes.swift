@@ -39,6 +39,13 @@ import Foundation
 /// A Mac with one clipboard and some text fields.
 @MainActor final class FakeMac: FocusReader, Clipboard, PasteKey {
     struct TextField { var text = "", isSecure = false, isEditable = true, isReadable = true }
+    /// Looks for the cue; after so many of them the field shows.
+    var placeLooks = 0, placeLooksUntilShown = 0
+    func focusedPlace() -> FocusedPlace? {
+        placeLooks += 1
+        guard placeLooks > placeLooksUntilShown, let focused, let field = fields[focused] else { return nil }
+        return FocusedPlace(role: "AXTextArea", isSecure: field.isSecure, canSetValue: field.isEditable, canSetSelection: field.isEditable)
+    }
     var fields: [Int: TextField] = [1: TextField(), 2: TextField()]
     var focused: Int? = 1
     /// The fields in the windows of this app.

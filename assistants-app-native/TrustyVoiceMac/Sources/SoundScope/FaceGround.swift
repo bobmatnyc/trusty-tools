@@ -37,19 +37,21 @@ package struct FaceGround: View {
     let isOpen: Bool
     let clearness: Double
     var scale: CGFloat = 1
+    var isReady = false
     @Environment(\.accessibilityReduceTransparency) private var isSolid
 
-    package init(isRecording: Bool, isOpen: Bool, clearness: Double, scale: CGFloat = 1) {
+    package init(isRecording: Bool, isOpen: Bool, clearness: Double, scale: CGFloat = 1, isReady: Bool = false) {
         self.isRecording = isRecording
         self.isOpen = isOpen
         self.clearness = clearness
         self.scale = scale
+        self.isReady = isReady
     }
 
     package var body: some View {
         ZStack {
             if !isSolid { Color.clear.glassEffect(.regular, in: FaceShape(openness: isOpen ? 1 : 0)) }
-            FaceFilm(isRecording: isRecording, isOpen: isOpen, clearness: clearness, scale: scale)
+            FaceFilm(isRecording: isRecording, isOpen: isOpen, clearness: clearness, scale: scale, isReady: isReady)
         }
     }
 }
@@ -64,14 +66,16 @@ package struct FaceFilm: View {
     let clearness: Double
     /// Below 1 for a small picture of the face.
     var scale: CGFloat = 1
+    var isReady = false
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.accessibilityReduceTransparency) private var isSolid
 
-    package init(isRecording: Bool, isOpen: Bool, clearness: Double, scale: CGFloat = 1) {
+    package init(isRecording: Bool, isOpen: Bool, clearness: Double, scale: CGFloat = 1, isReady: Bool = false) {
         self.isRecording = isRecording
         self.isOpen = isOpen
         self.clearness = clearness
         self.scale = scale
+        self.isReady = isReady
     }
 
     package var body: some View {
@@ -82,6 +86,9 @@ package struct FaceFilm: View {
             } else {
                 shape.fill(Color(white: 0.06))
             }
+            if isReady, !isRecording {
+                shape.stroke(.black.opacity(FaceGlass.readyShade), lineWidth: 4 * scale * FaceLayout.readyEdge).clipShape(shape)
+            }
             // Inside the shape, because the window ends at its edge.
             shape.stroke(edge(hasMoreContrast), lineWidth: 2 * scale * edgeWidth(hasMoreContrast)).clipShape(shape)
         }
@@ -89,13 +96,34 @@ package struct FaceFilm: View {
 
     private func edgeWidth(_ hasMoreContrast: Bool) -> CGFloat {
         if isRecording { return FaceLayout.recordingEdge }
+        if isReady { return FaceLayout.readyEdge }
         return hasMoreContrast ? 2 : 1
     }
 
     private func edge(_ hasMoreContrast: Bool) -> AnyShapeStyle {
         if isRecording { return AnyShapeStyle(Color.red) }
+        if isReady {
+            return AnyShapeStyle(Color(red: FaceGlass.readyRim.x, green: FaceGlass.readyRim.y, blue: FaceGlass.readyRim.z))
+        }
         if hasMoreContrast { return AnyShapeStyle(Color.white) }
         return AnyShapeStyle(LinearGradient(colors: [.white.opacity(0.75), .white.opacity(0.15), .white.opacity(0.45)],
                                             startPoint: .topLeading, endPoint: .bottomTrailing))
+    }
+}
+
+/// Why: the cue "Ready to dictate" must not be only a colour.
+/// What: a text caret between letters, with the name for VoiceOver. It is no button.
+/// Test: `ReadyCueTests`, `FacePictureTests`
+package struct ReadyCaret: View {
+    package init() {}
+
+    package var body: some View {
+        Image(systemName: "character.cursor.ibeam")
+            .font(.system(size: 15, weight: .semibold))
+            .foregroundStyle(Color(white: FaceGlass.wordLight))
+            .shadow(color: .black.opacity(FaceGlass.shadow), radius: FaceGlass.shadowRadii.close)
+            .shadow(color: .black.opacity(FaceGlass.shadow), radius: FaceGlass.shadowRadii.soft)
+            .accessibilityLabel(DictationController.readyWords)
+            .allowsHitTesting(false)
     }
 }

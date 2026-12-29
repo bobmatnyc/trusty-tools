@@ -9,6 +9,7 @@ import VoiceMacCore
     private let permissions = SystemPermissions()
     private var app: DictationController?
     private var mini: MiniWindow?
+    private var focusWatcher: FocusWatcher?
     private var pane: Pane?
     private var full: FullWindow?
     private var draftKeys: DraftKeys?
@@ -47,6 +48,7 @@ import VoiceMacCore
         let presence = Presence(app: app), recording = RecordingFile(app: app, presence: presence), mini = MiniWindow(app: app)
         self.recording = recording
         self.mini = mini
+        focusWatcher = FocusWatcher(app: app)
         draftKeys = DraftKeys(app: app)
         pane = Pane(app: app, face: mini, openRecording: { recording.choose() }) { [permissions] in permissions.openSettings($0) }
         full = FullWindow(app: app, file: recording.model, beta: BetaTesters(app: app, live: engines.live), presence: presence,
