@@ -26,6 +26,7 @@ scripts/remote-speaker-test.sh <tar> <sha256>   # there too, optional: speaker l
 | `Resources` | The icon and the menu mark, made by `scripts/make-icon.sh` |
 | `Sources/SoundScope`, `Sources/ScopePreview` | The round and the wide picture of the sound; a tool that draws them into files, not in the app |
 | `Sources/ConversationTester`, `Sources/MeetingTester` | The two testers of the Beta section |
+| `Sources/NamedVoices` | Remembered voices: the rules, and the sealed file with its key |
 | `Sources/TrustyVoiceMac` | The real shortcut, focus, clipboard, microphone, transcriber and pane |
 
 `SpeechResampler.swift` and `TailDrain.swift` are links to `TrustyVoiceKit`, where they are not public. Only the conversation
@@ -145,6 +146,22 @@ It records a meeting and writes the text after the user presses Stop. It is in F
 - While a meeting runs and Full is not seen, a small panel with a red point, the time and Stop stays on every desktop,
   also over an app that fills the screen. It takes no keyboard and can be moved.
 - There is no text during the meeting.
+
+### Remembered voices
+
+In the text of a meeting the user can tick “Remember for future meetings” for a named speaker, after that person agreed.
+The app then asks, and stores a list of numbers made from the voice, the name and the date. It only suggests: in a later
+meeting “Look for Known Voices” asks “Sounds like …?”, and nothing is named without a click. No voice is turned into
+numbers before one of these two clicks, and no sound is stored.
+
+- The file is `~/Library/Application Support/io.trusty.voice.mac/Voices/voices.sealed`, sealed with AES-GCM and excluded
+  from the backup. Its key comes from a Secure Enclave key in the login keychain, so it opens on this Mac only. Without
+  such a key nothing is stored.
+- Each delete writes the file under a new key. “Delete All Voices…” removes the file and the key.
+- The limits are in `VoiceRules`: similarity 0.70, a margin of 0.15 and 60 s of own speech. They are careful guesses,
+  not proven error rates. `VoiceRules.looksOnlyAfterClick` is the switch for looking without a click.
+- When the speaker model changes, the stored numbers are deleted; names and dates stay.
+- A new Mac cannot read the voices. An ad hoc build can bring a keychain question after each rebuild.
 
 ## Speech engines
 
