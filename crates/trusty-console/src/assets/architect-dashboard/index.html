@@ -4024,7 +4024,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
   }
   /* BEGIN ticketRefs */
   /* #14611: GitHub ticket references in the pane lines and a decision's detail text become links. A wrong link is worse than none,
-     so an unknown or ambiguous repo stays text. The text is untrusted: anchors are built from DOM nodes and every href starts with https://github.com/. */
+     so an unknown or ambiguous repo stays text. The text is untrusted: anchors are built from DOM nodes and every href is an https GitHub URL. */
   const TK_OWNER = "[A-Za-z0-9][A-Za-z0-9_-]{0,38}", TK_REPO = "[A-Za-z0-9_.-]{1,100}", TK_NUM = "[1-9]\\d{0,8}";
   const TK_CUT = "(?:[\\p{L}\\p{N}\\p{M}_\\u2026]|\\.\\.|\\.\\d)";   /* after a number: it is cut short or part of a longer token */
   const TK_URL = new RegExp("^https:\\/\\/github\\.com\\/(" + TK_OWNER + ")\\/(" + TK_REPO + ")\\/(?:issues|pull)\\/(" + TK_NUM + ")(?!" + TK_CUT + ")"

@@ -141,14 +141,14 @@ class TicketCase(unittest.TestCase):
 
 class TestRules(TicketCase):
     def test_rule_1_full_url_links_to_itself_even_for_an_unregistered_repo(self):
-        urls = ["https://github.com/nobody/thing/issues/7", "https://github.com/nobody/thing/pull/8", "https://github.com/nobody/thing/pull/8/files#diff-1"]
+        urls = ["https://github.com/example/thing/issues/7", "https://github.com/example/thing/pull/8", "https://github.com/example/thing/pull/8/files#diff-1"]
         text = "see %s, (%s) and %s." % tuple(urls)
-        self.table({text: ["nobody/thing#7", "nobody/thing#8", "nobody/thing#8"]})
+        self.table({text: ["example/thing#7", "example/thing#8", "example/thing#8"]})
         got = self.out("const t = %s, d = detail(t), r = await rowPane([t]); console.log(JSON.stringify([links(d), links(pre(r))].map((l) => l.map((x) => [x[0], x[2]]))));" % json.dumps(text))
         self.assertEqual(got, [[[u, u] for u in urls]] * 2)
 
     def test_rule_2_owner_repo_links_only_when_registered(self):
-        self.table({"acme/widgets#5 and (acme/gadgets#6)": ["acme/widgets#5", "acme/Gadgets#6"], "x/y#1": [], "nobody/thing#5 is not ours": [], "acme/attic#5": [],
+        self.table({"acme/widgets#5 and (acme/gadgets#6)": ["acme/widgets#5", "acme/Gadgets#6"], "x/y#1": [], "example/thing#5 is not ours": [], "acme/attic#5": [],
                     "x/acme/widgets#5": [], "https://example.com/acme/widgets#5": []})
 
     def test_rule_3_a_named_project_links_to_its_repo(self):
@@ -158,24 +158,24 @@ class TestRules(TicketCase):
         self.assertEqual(got, ["acme/widgets#9"])   # the session alias names the project too
 
     def test_rule_3_an_ambiguous_or_unlinkable_name_never_falls_back_to_the_own_repo(self):
-        self.table({"tools #5": [], "tools issue #5": [], "localthing #5": [], "attic #5": [], "nobody/thing #5": [], "badname #5": [],
+        self.table({"tools #5": [], "tools issue #5": [], "localthing #5": [], "attic #5": [], "example/thing #5": [], "badname #5": [],
                     "tools-b #5": ["other/tools#5"]})   # the alias is unique though the repo name is not
 
     def test_rule_4_the_decisions_own_url_overrides_the_project_repo(self):
-        for o in ({"links": ["https://github.com/nobody/thing/issues/7"]}, {"links": [{"label": "x", "url": "https://github.com/nobody/thing/pull/7"}]},
-                  {"specs": [{"label": "x", "url": "https://github.com/nobody/thing/issues/7"}]}):
+        for o in ({"links": ["https://github.com/example/thing/issues/7"]}, {"links": [{"label": "x", "url": "https://github.com/example/thing/pull/7"}]},
+                  {"specs": [{"label": "x", "url": "https://github.com/example/thing/issues/7"}]}):
             got = self.out('load(); const o = %s; const r = await rowPane(["#7 and #8"], o); console.log(JSON.stringify([refsOf(detail("#7 and #8", o)), refsOf(pre(r))]));' % json.dumps(o))
-            self.assertEqual(got, [["nobody/thing#7", "acme/widgets#8"]] * 2, o)
-        got = self.out('load(); console.log(JSON.stringify(refsOf(detail("https://github.com/nobody/thing/issues/7\\nthen #7 and #70"))));')
-        self.assertEqual(got, ["nobody/thing#7", "nobody/thing#7", "acme/widgets#70"])
+            self.assertEqual(got, [["example/thing#7", "acme/widgets#8"]] * 2, o)
+        got = self.out('load(); console.log(JSON.stringify(refsOf(detail("https://github.com/example/thing/issues/7\\nthen #7 and #70"))));')
+        self.assertEqual(got, ["example/thing#7", "example/thing#7", "acme/widgets#70"])
 
     def test_rule_4_two_repos_for_one_number_is_no_link(self):
-        o = json.dumps({"links": ["https://github.com/nobody/thing/issues/7", "https://github.com/acme/widgets/issues/7", "https://github.com/Acme/Widgets/issues/8", "https://github.com/acme/widgets/pull/8"]})
+        o = json.dumps({"links": ["https://github.com/example/thing/issues/7", "https://github.com/acme/widgets/issues/7", "https://github.com/Acme/Widgets/issues/8", "https://github.com/acme/widgets/pull/8"]})
         got = self.out('load(); const o = %s; const r = await rowPane(["#7 #8 #9"], o); console.log(JSON.stringify([refsOf(detail("#7 #8 #9", o)), refsOf(pre(r))].map((l) => l.map((x) => x.toLowerCase()))));' % o)
         self.assertEqual(got, [["acme/widgets#8", "acme/widgets#9"]] * 2)
 
     def test_rule_4_does_not_reach_the_show_session_pane(self):
-        got = self.out('load(); items = [item({ links: ["https://github.com/nobody/thing/issues/7"] })]; console.log(JSON.stringify(refsOf(pre(await pagePane("tm-widgets-1", ["#7"])))));')
+        got = self.out('load(); items = [item({ links: ["https://github.com/example/thing/issues/7"] })]; console.log(JSON.stringify(refsOf(pre(await pagePane("tm-widgets-1", ["#7"])))));')
         self.assertEqual(got, ["acme/widgets#7"])
 
     def test_rule_5_a_bare_number_links_to_the_project_repo(self):
@@ -202,7 +202,7 @@ class TestNeverLinked(TicketCase):
 
     def test_other_urls_and_lookalike_hosts_get_no_ticket_link(self):
         self.table({t: [] for t in ("https://example.com/page/#12", "http://github.com/acme/widgets/issues/5", "https://github.com.evil.example/acme/widgets/issues/5",
-                                    "https://github.com@evil.example/acme/widgets/issues/5", "https://github.com/acme/../issues/5", "https://github.com/acme/widgets/issues/7/../../../evil", "https://github.com/acme/widgets/issues/7%31")})
+                                    "https://github.com@evil.example.com/acme/widgets/issues/5", "https://github.com/acme/../issues/5", "https://github.com/acme/widgets/issues/7/../evil", "https://github.com/acme/widgets/issues/7%31")})
 
     def test_markup_stays_text_beside_a_link(self):
         got = self.out('load(); const t = "<b>#5</b> <script>x</script>", d = detail(t), p = pre(await rowPane([t])); console.log(JSON.stringify([d, p].map((n) => [n.textContent === t, n.children.map((c) => c.tagName), refsOf(n)])));')
@@ -219,7 +219,7 @@ class TestNeverLinked(TicketCase):
 
     def test_hook_lines_link_no_bare_number_in_panes_only(self):
         for line in ("PreToolUse:Bash says: see #5", "trusty-mpm: denied, #5", "blocked by pm-guard (#5)"):
-            got = self.out('load(); const t = %s, o = { links: ["https://github.com/nobody/thing/issues/5"] }; const p = [t + " gadgets #6 acme/widgets#7", "#8"];'
+            got = self.out('load(); const t = %s, o = { links: ["https://github.com/example/thing/issues/5"] }; const p = [t + " gadgets #6 acme/widgets#7", "#8"];'
                            'console.log(JSON.stringify([refsOf(detail(t)), refsOf(pre(await rowPane(p, o))), refsOf(pre(await pagePane("tm-widgets-1", p)))]));' % json.dumps(line))
             self.assertEqual(got, [["acme/widgets#5"]] + [["acme/Gadgets#6", "acme/widgets#7", "acme/widgets#8"]] * 2, line)   # named references and the next line still link
 
@@ -235,7 +235,7 @@ class TestNeverLinked(TicketCase):
 class TestLinks(TicketCase):
     def test_every_ticket_link_is_a_safe_new_tab_link_and_a_click_reaches_no_row_or_answer(self):
         got = self.out('''load();
-        const it = item({ detail: "#5 https://github.com/nobody/thing/issues/6", options: [{ label: "Do #7", desc: "as in #8" }] });
+        const it = item({ detail: "#5 https://github.com/example/thing/issues/6", options: [{ label: "Do #7", desc: "as in #8" }] });
         panes[it.session] = ["#9"]; const card = renderQuestion(it), lo = card.find((n) => n.className === "pane-last")[0];
         lo.open = true; fire(lo, "toggle"); await sleep(5);
         const as = card.tags("a"), evs = as.map((a) => fire(a, "click"));
@@ -243,7 +243,7 @@ class TestLinks(TicketCase):
         fire(opt, "click");
         console.log(JSON.stringify([as.map((a) => [a.title, a.href.indexOf("https://github.com/") === 0, a.target, a.rel]), evs.map((e) => e.defaultPrevented), quiet, buttons.map((b) => b.tags("a").length), opt.textContent, answers]));''')
         ok = [True, "_blank", "noopener noreferrer"]
-        self.assertEqual(sorted(got[0]), sorted([["acme/widgets#9"] + ok, ["acme/widgets#5"] + ok, ["nobody/thing#6"] + ok]))
+        self.assertEqual(sorted(got[0]), sorted([["acme/widgets#9"] + ok, ["acme/widgets#5"] + ok, ["example/thing#6"] + ok]))
         self.assertEqual(got[1], [False] * 3)   # the browser still follows the link
         self.assertEqual(got[2], [0, 0, True])
         self.assertEqual(set(got[3]), {0})   # no link inside any button
@@ -269,12 +269,12 @@ class TestLinks(TicketCase):
 
 class TestProjectsLoad(TicketCase):
     def test_before_or_without_projects_only_urls_and_stored_urls_link(self):
-        body = '''%s const o = { links: ["https://github.com/nobody/thing/issues/7"] }, t = "#5 #7 gadgets #8 acme/widgets#9 https://github.com/acme/widgets/issues/3";
+        body = '''%s const o = { links: ["https://github.com/example/thing/issues/7"] }, t = "#5 #7 gadgets #8 acme/widgets#9 https://github.com/acme/widgets/issues/3";
         console.log(JSON.stringify([detail(t, o).textContent === t, refsOf(detail(t, o)), refsOf(pre(await rowPane([t], o))), refsOf(pre(await pagePane("tm-widgets-1", [t])))]));'''
         for setup in ("", "load({ docs: [] });", "load({ projects: [], registry_error: 'x' });", "load(null);"):
             got = self.out(body % setup)
             self.assertEqual(got[:1] + got[3:], [True, ["acme/widgets#3"]], setup)
-            self.assertEqual(got[1], ["nobody/thing#7", "acme/widgets#3"], setup)
+            self.assertEqual(got[1], ["example/thing#7", "acme/widgets#3"], setup)
             self.assertEqual(got[1], got[2], setup)
 
     def test_a_late_load_links_open_panes_and_asks_for_one_rebuild(self):
