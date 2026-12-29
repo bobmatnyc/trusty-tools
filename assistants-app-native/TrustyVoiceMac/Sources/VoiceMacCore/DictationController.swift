@@ -167,7 +167,8 @@ public enum Phase: Equatable, Sendable {
         case .starting, .preparing: cancel()
         case .recording: stop(early: true, isLocked: true)
         case .transcribing: brokeEarly = true
-        case .idle, .inserting, .notice, .held: break
+        case .inserting: insertion.stop()
+        case .idle, .notice, .held: break
         }
     }
 
@@ -239,6 +240,7 @@ public enum Phase: Equatable, Sendable {
         desk.askToEnd(.quit)
         cancel()
         downloadWork?.cancel()
+        insertion.stop()
         insertion.restoreClipboard()
         return true
     }

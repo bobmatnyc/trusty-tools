@@ -213,6 +213,22 @@ import Testing
         #expect(rig.mac.presses == 0)
     }
 
+    /// The app in front gives no answer, and the text waits for one. The key press must not come after the lock.
+    @Test func sleepOrLockWhileTheFieldIsAskedAgainKeepsTheText() async {
+        await rig.record()
+        rig.mac.emptyLooks = 5
+        rig.pauses.isHeld = true
+        rig.keys.press(13, .option)
+        await rig.wait { rig.pauses.isWaiting }
+        rig.app.interrupt()
+        rig.mac.emptyLooks = 0
+        rig.pauses.release()
+        await rig.app.settle()
+        #expect(rig.app.phase == .held("secret words", .stoppedEarly))
+        #expect(rig.mac.presses == 0)
+        #expect(rig.mac.hasOldClipboard)
+    }
+
     @Test func accessibilitySwitchedOnIsNoticed() {
         rig.permissions.accessibility = false
         rig.app.refreshPermissions()

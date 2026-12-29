@@ -250,6 +250,7 @@ the exclusive owner then gets the key; an app that watches the keyboard another 
 ## Insertion
 
 One Command-V, never a second try. The text goes only into the field that had the focus at the start.
+When the app in front does not say which field has the focus, it is asked again for up to a second before the key press.
 The old clipboard comes back once the field changed, or after five seconds.
 It stays on this Mac then, so Universal Clipboard no longer offers it to other devices.
 

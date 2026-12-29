@@ -208,6 +208,22 @@ import Testing
         #expect(rig.mac.clipboardText == "one")
     }
 
+    /// Our text is not on the clipboard yet, so nothing has to come back first.
+    @Test func aCopyWhileTheFieldIsAskedAgainIsNotLost() async {
+        await dictate("one")
+        await rig.record()
+        rig.mac.emptyLooks = 1_000
+        rig.pauses.isHeld = true
+        rig.keys.press(13, .option)
+        await rig.wait { rig.pauses.isWaiting }
+        rig.app.copyLastText()
+        rig.pauses.release()
+        await rig.app.settle()
+        #expect(rig.app.phase == .held("one", .focusMoved))
+        #expect(rig.mac.clipboardText == "one")
+        #expect(rig.app.copiedID != nil)
+    }
+
     /// The window for recordings copies through the same rule.
     @Test func anotherCopyDuringAnInsertionIsNotPastedEither() async {
         var isCopied = false

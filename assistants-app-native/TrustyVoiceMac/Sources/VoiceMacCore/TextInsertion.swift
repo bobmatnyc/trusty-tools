@@ -8,7 +8,8 @@ public enum Reason: Equatable, Sendable {
 
 /// Why: text goes in once or not at all, and the clipboard stays as it was.
 /// What: puts the text on the clipboard, presses Command-V once and puts the old content back. There
-/// is no second attempt and no other way in: a retry could insert the text twice.
+/// is no second attempt and no other way in: a retry could insert the text twice. Only the look at the field before
+/// the key press is repeated, for up to a second, while the app gives no answer.
 /// Test: `TextInsertionTests`
 @MainActor public final class TextInsertion {
     private let focus: any FocusReader
@@ -20,6 +21,10 @@ public enum Reason: Equatable, Sendable {
     private var owed: (content: ClipboardContent, changeCount: Int)?
     /// A text that the user copied meanwhile, and the change count at their click.
     private var waiting: (text: String, changeCount: Int, done: @MainActor () -> Void)?
+    /// The Mac was locked, or the app quits, before the key press.
+    private var isStopped = false
+    /// When this insertion asks no more; set by the first look without an answer.
+    private var lastLook: ContinuousClock.Instant?
 
     public init(focus: any FocusReader, clipboard: any Clipboard, pasteKey: any PasteKey,
                 permissions: any Permissions, pause: @escaping @MainActor (Duration) async -> Void) {
@@ -33,18 +38,24 @@ public enum Reason: Equatable, Sendable {
     /// Nil when the text arrived. `target` is the field that had the focus when the recording started.
     public func insert(_ text: String, into target: Field?) async -> Reason? {
         guard permissions.accessibility else { return .accessibilityMissing }
+        isStopped = false
+        lastLook = nil
         // Checked first without touching the clipboard, and again after it was written, because reading it can take time.
-        if let reason = obstacle(target, now: focus.focusedField()) { return reason }
+        let first = await look(for: target)
+        // Our text is not on the clipboard yet, so a copy that the user asked for meanwhile goes there now.
+        writeWaitingCopy(ifStill: clipboard.changeCount)
+        if let reason = obstacle(target, now: first) { return isStopped ? .stoppedEarly : reason }
         let count = clipboard.changeCount
         // A copy that another app makes now would be lost, so it ends the insertion.
         guard let old = clipboard.content(), clipboard.changeCount == count else { return .clipboardUnreadable }
         let written = clipboard.writeTransient(text)
         owed = (old, clipboard.changeCount)
         // Nothing may come between this last look at the field and the key press.
-        let now = focus.focusedField()
+        let now = await look(for: target)
         if let reason = obstacle(target, now: now) {
+            let isReplaced = now == nil && !hasOurText
             restoreClipboard()
-            return reason
+            return isStopped ? .stoppedEarly : isReplaced ? .clipboardUnreadable : reason
         }
         guard written, pasteKey.press() else {
             restoreClipboard()
@@ -55,21 +66,48 @@ public enum Reason: Equatable, Sendable {
         return arrived ? nil : .unconfirmed
     }
 
+    /// The Mac is locked or the app quits. A key that was pressed already is not taken back.
+    func stop() { isStopped = true }
+
     /// Also called when the app quits. Content that somebody else put there meanwhile stays.
     public func restoreClipboard() {
-        guard let owed else { return }
-        self.owed = nil
+        let count = clipboard.changeCount
+        if let owed, count == owed.changeCount { clipboard.restore(owed.content) }
+        owed = nil
+        writeWaitingCopy(ifStill: count)
+    }
+
+    /// A copy that somebody made after the user's click is the newer one and stays.
+    private func writeWaitingCopy(ifStill count: Int) {
         let waiting = waiting
         self.waiting = nil
-        let count = clipboard.changeCount
-        if count == owed.changeCount { clipboard.restore(owed.content) }
-        // A copy that somebody made after the user's click is the newer one and stays.
         if let waiting, count == waiting.changeCount, clipboard.write(waiting.text) { waiting.done() }
     }
 
     /// For a copy during an insertion. The last one asked for counts.
     func copyAfterwards(_ text: String, done: @escaping @MainActor () -> Void) {
         waiting = (text, clipboard.changeCount, done)
+    }
+
+    /// False when somebody else copied something after our text was put there; Command-V would paste that.
+    private var hasOurText: Bool { owed.map { $0.changeCount == clipboard.changeCount } ?? true }
+
+    /// A busy app can leave a look without an answer, which does not mean that the user went elsewhere. Any answer ends
+    /// the search, also that of another field. After a pause everything can be different, so it is checked before the look:
+    /// this returns right after the look, and the key press can follow.
+    private func look(for target: Field?) async -> Field? {
+        if let now = focus.focusedField() { return now }
+        // Without a target nothing can go in, so there is nothing to wait for.
+        guard target != nil else { return nil }
+        let end = lastLook ?? ContinuousClock.now + .seconds(1)
+        lastLook = end
+        for _ in 0..<20 {
+            await pause(.milliseconds(50))
+            // The Mac may have slept in the pause, so the clock is read after it.
+            guard !isStopped, hasOurText, ContinuousClock.now < end else { return nil }
+            if let now = focus.focusedField() { return now }
+        }
+        return nil
     }
 
     private func obstacle(_ target: Field?, now: Field?) -> Reason? {

@@ -51,6 +51,9 @@ import Foundation
     private var isRevealed = false
     /// Key presses and clicks of the user so far.
     var inputCount = 0
+    /// So many of the next looks get no answer, as from an app that is busy.
+    var emptyLooks = 0
+    var looks = 0
     var clipboard: ClipboardContent = [[("public.utf8-plain-text", Data("old".utf8)), ("public.html", Data("<b>old</b>".utf8))],
                                        [("public.png", Data([1, 2, 3]))]]
     var changeCount = 5
@@ -66,6 +69,11 @@ import Foundation
     private(set) var transient: [String] = []
 
     func focusedField() -> Field? {
+        looks += 1
+        if emptyLooks > 0 {
+            emptyLooks -= 1
+            return nil
+        }
         if isRevealed, let hidden {
             if looksUntilShown == 0 { focused = hidden } else { looksUntilShown -= 1 }
         }
@@ -256,6 +264,7 @@ struct FakeError: Error {}
 @MainActor final class FakePause {
     var isHeld = false
     private var waiting: [CheckedContinuation<Void, Never>] = []
+    var isWaiting: Bool { !waiting.isEmpty }
     func pause() async {
         if isHeld { await withCheckedContinuation { waiting.append($0) } } else { await Task.yield() }
     }
