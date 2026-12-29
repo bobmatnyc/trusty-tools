@@ -14,7 +14,7 @@ use std::io::{BufRead, Write};
 
 use super::rpc::serve;
 use super::verbs::{ack, list, show};
-use super::wake::reply_done;
+use super::wake::{Options, reply_and_send};
 use super::{Deps, Fault};
 use crate::argparse::{HELP, Nargs, Opt, Pos};
 use crate::argparse_sub::{self, Cli, Cmd, Sub};
@@ -57,11 +57,17 @@ const SUBS: [Sub; 5] = [
     },
     Sub {
         name: "reply",
-        // #14516: `--done` is the port's own; the script has no such option.
-        opts: &[HELP, flag("--force"), value("--done")],
+        // #14516: `--done`, `--task` and `--pointer` are the port's own; the script has none.
+        opts: &[
+            HELP,
+            flag("--force"),
+            value("--done"),
+            value("--task"),
+            flag("--pointer"),
+        ],
         pos: &[one("id"), one("text")],
-        usage: "usage: architect-mcp.py reply [-h] [--force] [--done DONE] id text\n",
-        help: "usage: architect-mcp.py reply [-h] [--force] [--done DONE] id text\n\npositional arguments:\n  id\n  text\n\noptions:\n  -h, --help   show this help message and exit\n  --force      allow a short reply or a second reply to the same id\n  --done DONE  the completed task id (zz-T0x@0101 or T93); wakes the asking\n               Codex thread once\n",
+        usage: "usage: architect-mcp.py reply [-h] [--force] [--done DONE] [--task TASK]\n                              [--pointer]\n                              id text\n",
+        help: "usage: architect-mcp.py reply [-h] [--force] [--done DONE] [--task TASK]\n                              [--pointer]\n                              id text\n\npositional arguments:\n  id\n  text\n\noptions:\n  -h, --help   show this help message and exit\n  --force      allow a short reply or a second reply to the same id\n  --done DONE  the completed task id (zz-T0x@0101 or T93), shown as done to\n               the asking Codex thread\n  --task TASK  the task id (zz-T0x@0101 or T93), shown to the asking Codex\n               thread\n  --pointer    send the asking Codex thread a pointer line, not the text\n",
     },
     Sub {
         name: "show",
@@ -197,8 +203,13 @@ pub fn run(
             };
         }
         1 => {
-            let done = a.values[2].as_deref();
-            reply_done(&first(0), &first(1), a.flags[1], done, d, &inbox)
+            let opts = Options {
+                force: a.flags[1],
+                done: a.values[2].as_deref(),
+                task: a.values[3].as_deref(),
+                pointer: a.flags[4],
+            };
+            reply_and_send(&first(0), &first(1), opts, d, &inbox)
         }
         2 => show(&first(0), &inbox),
         3 => {

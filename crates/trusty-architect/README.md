@@ -700,7 +700,7 @@ No network listener.
 
 ```text
 trusty-architect-mcp serve                      # JSON-RPC 2.0, one object per line, on stdio
-trusty-architect-mcp reply <id> <text> [--force] [--done <task id>]
+trusty-architect-mcp reply <id> <text> [--force] [--done <task id>] [--task <task id>] [--pointer]
 trusty-architect-mcp show <id>
 trusty-architect-mcp list [--unread] [--kind KIND] [--older-than MIN]
 trusty-architect-mcp ack <id> [<id> ...] --note NOTE
@@ -715,19 +715,36 @@ trusty-architect-mcp ack <id> [<id> ...] --note NOTE
   `inbox/codex-threads.jsonl`. Each `architect_get_reply` that delivered
   replies adds `{id, replies}` to `inbox/codex-acks.jsonl`. A failed record is
   one stderr line. The server never queues anything into a Codex thread.
-- Codex wake (#14516): `reply --done <task id>` stores the reply, then runs
-  `codex queue` once (20 s bound; `CODEX_PUSH_CMD` replaces the default
-  `/opt/homebrew/bin/codex`) with a fixed line that carries ids only, into the
-  thread recorded for the message. It needs `inbox/codex-push.on` and a
-  recorded thread; otherwise the `codex wake:` output line says why nothing
-  was sent. The claim is saved in `inbox/codex-outbox.json`, under
-  `inbox/codex-push.lock`, before the command runs. One task wakes one thread
-  once, whatever message id or process asks and however late. Only a command
-  that could not be started allows one more attempt; a non-zero exit, a timeout
-  or a crash after the claim allows none, so a wake can be lost but not
-  doubled. If a crash came before the claim, the same command again sends it. A
-  malformed outbox refuses the wake. The exit code reports the reply, not the
-  wake.
+- `architect_get_reply` with `ack: "<event id>"` adds `{id, event}` to
+  `inbox/codex-acks.jsonl` and answers without the reply text. An event id that
+  is not a stored reply to that message is refused and not recorded.
+- Codex wake (#14516): every `reply` is stored first, then sent once to the one
+  Codex thread recorded for the message, with `codex queue` (20 s bound;
+  `CODEX_PUSH_CMD` replaces the default `/opt/homebrew/bin/codex`). It needs
+  `inbox/codex-push.on`. The `codex wake:` output line says what was sent, or
+  why nothing was: no thread, two threads, the switch off, a failure. With the
+  switch off, no thread on record and no Codex option, there is no such line.
+- The message holds the text in full, every line quoted with `> `, between a
+  head line with the event id and an end line that asks for the `ack`. A pointer
+  without any of the text goes instead when the text has over 2,000 characters,
+  may hold a secret (`looks_secret`, `secret_shape`, a `Bearer` or `Basic` token,
+  a value on a name such as `"password"` or `AWS_SECRET_ACCESS_KEY`), holds
+  `$name` or a markdown link, or holds a control character (tab included), an
+  invisible or a text-direction character; when the thread was linked by hand (its row has a
+  `ts`); or with `--pointer`.
+- The event id is `<message id>-<n>`, the reply being the `n`th stored for that
+  message. It is claimed in `inbox/codex-outbox.json`, under
+  `inbox/codex-push.lock`, before the command runs. Only a command that could
+  not be started allows one more attempt; a non-zero exit, a timeout or a crash
+  after the claim allows none, so a message can be lost but not doubled. If a
+  crash came before the claim, the same command again sends it. One text to one
+  message is one event: with `--force` a repeat is stored again but not sent
+  again, while another text is an event of its own. The Python sender's `tick`
+  must stay off. A malformed outbox refuses the wake. The exit code reports the reply, not the wake.
+- Older claims stay valid. A `<message id>-<n>` row of the Python sender stops
+  that event in every state. A `done:<task>:<thread>` row stops the replies to
+  its message that were stored no later than the claim, unless its state is
+  `failed`; it stops no later reply.
 - Task ids are `zz-T0x@0101` or `T93`, matched exactly. A ledger id without its
   stamp is refused before anything is written, because ledger ids are reused.
 - The checkout is `ARCHITECT_PROJECT_DIR`, else the nearest `ARCHITECT.md` at
@@ -745,8 +762,9 @@ trusty-architect-mcp ack <id> [<id> ...] --note NOTE
   text again (stripped) writes nothing and exits 0, unless `--force` (#13503).
 - Parity: `tests/replay_architect_mcp.rs` replays 53 recordings of the frozen
   script (`tests/fixtures/replay/architect_mcp`), JSON-RPC sessions included;
-  the reply-read rows in `serve-get-reply` and `--done` in the `reply` usage
-  are the port's own (#14516).
+  the reply-read rows in `serve-get-reply`, `ack` in the tool list, and
+  `--done`, `--task` and `--pointer` in the `reply` usage are the port's own
+  (#14516).
 - Departures: a run that ends in a Python traceback (an unhashable tool name
   or kind, a non-object `params` on `tools/call`, a `wait_seconds` past the
   float range, stdin that is not UTF-8, a broken stdout) prints the
