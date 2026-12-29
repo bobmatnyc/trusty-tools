@@ -10,4 +10,14 @@ extension ModelTranscriber {
     public static func parakeet(in models: URL, log: any EventLog, read: @escaping SoundReader) -> ModelTranscriber {
         ModelTranscriber(store: .parakeet(in: models), recognizer: ParakeetRecognizer(.current), log: log, read: read)
     }
+
+    /// Writes the language of `locale`, and never translates.
+    public static func whisper(in models: URL, locale: Locale = .current, log: any EventLog,
+                               heard: (@Sendable ([Int], [SpokenPart]) -> Void)? = nil,
+                               read: @escaping SoundReader) -> any Transcriber {
+        let language = WhisperModel.language(of: locale)
+        return engine(with: WhisperModel.manifest, in: models.appending(path: "Whisper", directoryHint: .isDirectory),
+                      recognizer: WhisperRecognizer(language: language, heard: heard), log: log,
+                      knowsLanguage: language != nil, read: read)
+    }
 }

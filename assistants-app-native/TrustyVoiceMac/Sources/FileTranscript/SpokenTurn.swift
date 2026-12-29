@@ -3,7 +3,7 @@ import Foundation
 /// One turn of the transcript, as the window shows it.
 public struct SpokenTurn: Identifiable, Equatable, Sendable {
     public let id: Int
-    /// From 1, by first appearance. Nil when no voice was found for the words.
+    /// From 1, by first appearance; 0 is the user in a recorded meeting. Nil when no voice was found for the words.
     public let speaker: Int?
     /// Seconds from the start of the file.
     public let start: Double
@@ -16,7 +16,9 @@ public struct SpokenTurn: Identifiable, Equatable, Sendable {
 
     public var label: String { name ?? numberedLabel }
     /// The label without a name.
-    public var numberedLabel: String { speaker.map { "Speaker \($0)" } ?? "Speaker not known" }
+    public var numberedLabel: String { speaker.map { $0 == Self.you ? "You" : "Speaker \($0)" } ?? "Speaker not known" }
+    /// The number of the user in a recorded meeting.
+    static let you = 0
     public var time: String { clockText(start) }
 
     /// Without colours, so nothing is lost in a plain text.
@@ -51,6 +53,26 @@ public struct FileTranscript: Equatable, Sendable {
             SpokenTurn(id: index, speaker: line.speaker, start: line.start, end: line.end, text: line.text,
                        isOverlap: overlaps.contains { $0.lowerBound < line.end && $0.upperBound > line.start })
         }
+    }
+
+    /// A recorded meeting: `you` is the microphone, `others` the other track with its speakers. In a tie of the start
+    /// the user is first.
+    init(you: [TimedWord], others: [TimedWord], segments: [SpeakerSegment]?) {
+        // Every word of the user counts as one voice; without labels, the others count as one voice too.
+        let mine = you.map { SpeakerSegment(speaker: "you", start: $0.start, end: $0.end) }
+        let theirs = segments ?? others.map { SpeakerSegment(speaker: "others", start: $0.start, end: $0.end) }
+        let overlaps = Self.overlaps(of: mine + theirs)
+        self.overlaps = overlaps
+        hasSpeakers = segments != nil
+        let lines: [(speaker: Int?, line: Transcript.Line)] = Transcript(words: you, segments: nil).lines.map { (speaker: Optional(SpokenTurn.you), line: $0) }
+            + Transcript(words: others, segments: segments).lines.map { (speaker: $0.speaker, line: $0) }
+        turns = lines.enumerated()
+            .sorted { ($0.element.line.start, $0.offset) < ($1.element.line.start, $1.offset) }
+            .enumerated().map { index, found in
+                let line = found.element.line
+                return SpokenTurn(id: index, speaker: found.element.speaker, start: line.start, end: line.end, text: line.text,
+                                  isOverlap: overlaps.contains { $0.lowerBound < line.end && $0.upperBound > line.start })
+            }
     }
 
     /// Every turn of the speaker gets the name. Without a visible character the number comes back.

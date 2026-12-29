@@ -2,7 +2,7 @@
 
 Dictation into the active text field with a global shortcut. A menu bar app for macOS 26.
 Speech becomes text on the Mac, with Apple's `SpeechTranscriber` or, if chosen, with Parakeet through the
-package FluidAudio. No server; dictation writes no sound file. The app also opens an existing recording and shows its text with
+package FluidAudio or with Whisper through WhisperKit. No server; dictation writes no sound file. The app also opens an existing recording and shows its text with
 speaker labels, which are an estimate.
 
 ```bash
@@ -12,23 +12,24 @@ open "dist/test/Trusty Voice.app"   # starts it; quit an older copy first
 swift test -j 2                     # rules only, with fakes; no microphone, no key press
 scripts/remote-program.sh <tar> <sha256> <folder>   # only the program, on another Mac; it prints the build.sh line for here
 scripts/remote-test.sh <tar> <sha256>   # the same tests on another Mac; TrustyVoiceParakeet as a third word tests that package
-scripts/remote-model-test.sh <tar> <sha256>   # there too, optional: Parakeet with its real model, 464 MB
+scripts/remote-model-test.sh <tar> <sha256>   # there too, optional: Parakeet and Whisper with their real models, 1.1 GB
 scripts/remote-speaker-test.sh <tar> <sha256>   # there too, optional: speaker labels against known turns, 78 MB
 ```
 
 | Part | Contents |
 | --- | --- |
 | `Sources/VoiceMacCore` | All rules, behind protocols (`Ports.swift`) |
-| `Sources/SpeechEngines` | The engines with a model of their own. Parakeet and its download are in [TrustyVoiceParakeet](../TrustyVoiceParakeet/README.md) |
-| `Sources/EngineCheck` | A command line check of the real model; not in the app |
+| `Sources/SpeechEngines` | The engines with a model of their own: Whisper through WhisperKit, and Parakeet, which is with the download in [TrustyVoiceParakeet](../TrustyVoiceParakeet/README.md) |
+| `Sources/EngineCheck` | A command line check of the real models; not in the app |
 | `Sources/FileTranscript` | Text and estimated speaker labels of a sound file: rules, engines behind protocols, and the view |
 | `Sources/SpeakerScore`, `Sources/SpeakerCheck` | Compares speaker labels with known turns; not in the app |
 | `Resources` | The icon and the menu mark, made by `scripts/make-icon.sh` |
 | `Sources/SoundScope`, `Sources/ScopePreview` | The round and the wide picture of the sound; a tool that draws them into files, not in the app |
+| `Sources/ConversationTester`, `Sources/MeetingTester` | The two testers of the Beta section |
 | `Sources/TrustyVoiceMac` | The real shortcut, focus, clipboard, microphone, transcriber and pane |
 
-`SpeechResampler.swift` and `TailDrain.swift` are links to `TrustyVoiceKit`. The rest of that package
-needs the iOS audio session, so it is not used here.
+`SpeechResampler.swift` and `TailDrain.swift` are links to `TrustyVoiceKit`, where they are not public. Only the conversation
+tester uses that package as a package.
 
 ## Mini and Full
 
@@ -61,10 +62,29 @@ change to Mini the Dock icon goes away then. With Full open all the time nothing
 The whole face of Mini is one piece of Liquid Glass. `FaceGlass.clearness` is the one number for how much of the desktop
 comes through its film, 80 %. Words, symbols and the wave have a soft shadow of their own instead of a dark plate;
 `FaceGlassTests` says when that gets too weak on white. The wave runs from edge to edge, cut by the circle. In Full it lies on
-the window itself, without a ground or an edge, in darker colours in light mode. Buttons on the face are light discs, because glass on glass is
+the window itself, from its left to its right edge, without a ground or a frame, in darker colours in light mode. The buttons, the
+time and the status are in a row of their own below it; `FullLayout` has these places. Messages and
+a kept text come below that row and scroll above 180 points, so a sound file and the text of a meeting fit below them in the smallest window. The notice before
+a meeting and Stop in it are always whole: until the end of the meeting a kept text is lower and scrolls. Buttons on the face are light discs, because glass on glass is
 hard to read; in Full they are glass. `FaceLayout` has the places: words and wave in the upper half, controls in the lower.
 Texts and lists have a plain ground.
-Not in this app: a conversation with the assistant, and the recording of a meeting.
+Not in this app: a conversation with the assistant.
+
+## Beta: conversation
+
+Beta is a part of Full only. In "Conversation" the app reads the user's own words back; nothing writes an answer. Turns,
+interruption, the echo check and the choice of the voice are TrustyVoiceKit's, as in the iPhone app.
+
+- A pause of 1.35 seconds ends a turn. `ReadingPlan` cuts the text into pieces with varied pauses. Every word stays, in order.
+- Small sounds ("Right.", "Hmm.") are heard and never written: at most one for a text, not for each, never the same twice in a
+  row, English only, with a switch.
+- A voice pauses the reading at once, and words that are not its own end it. Typed text ends it too.
+- macOS removes the app's voice from the microphone's sound. If that does not start, the user can go on with headphones, or
+  without interruption: then the microphone's sound counts as silence while the app reads.
+- A turn that the kit marks as a possible echo, and that has at least half of its words from the reading, is shown but not read.
+- `MicrophoneDesk` gives the microphone to a dictation or to one tester. The dictation shortcut ends a conversation and starts
+  nothing; the next press dictates. Closing or leaving Full, sleep and a locked screen end it too.
+- Recognition is Apple's, on this Mac only. The texts are in memory until the next Start.
 
 ## Icon
 
@@ -107,9 +127,28 @@ With the words of Apple's or Parakeet's recognition it is not measured. A name g
 `speaker-check` prints numbers and sets no limit. Its public sample is a part of the meeting ES2004a of the AMI
 Meeting Corpus, CC BY 4.0, https://groups.inf.ed.ac.uk/ami/corpus/. It is never in the repository or the app.
 
+## Meeting tester (Beta)
+
+It records a meeting and writes the text after the user presses Stop. It is in Full only.
+
+- The user chooses the app of the meeting, or “In person”, reads the notice and presses Start. macOS is asked for the
+  microphone and for the sound of the app only then. Safari and FaceTime are not offered.
+- The microphone is one track and the sound of the app another. In the text the microphone is “You”, and the speakers
+  of the other track are told apart. In person, the speakers of the microphone are told apart. Without headphones, the
+  words of the others can appear as “You”.
+- Everything stays on this Mac. The sound lies in `~/Library/Application Support/io.trusty.voice.mac/Meetings`, only for
+  the user's account and excluded from backup, until the user deletes it in the list. The text is not saved.
+- Only one of dictation and the two testers has the microphone. The recording goes on while Full is covered, in the
+  Dock or on another desktop, and the robot in the menu bar has its red point. Closing Full, changing to Mini, sleep, a
+  dark or locked screen and quitting close the files at once.
+- A limit of 3 hours. A start needs 1.2 GB free.
+- While a meeting runs and Full is not seen, a small panel with a red point, the time and Stop stays on every desktop,
+  also over an app that fills the screen. It takes no keyboard and can be moved.
+- There is no text during the meeting.
+
 ## Speech engines
 
-The pane chooses between Apple, the default, and Parakeet. The app never changes the engine by itself.
+The pane chooses between Apple, the default, Parakeet and Whisper. Only the chosen engine is in memory. The app never changes the engine by itself.
 Selecting, starting and dictating download nothing; a button with the size does, for Apple's model too.
 Apple does not tell the size of its model.
 
@@ -117,14 +156,43 @@ Parakeet is NVIDIA's TDT 0.6B v2, English only, 464 MB. `ParakeetModel.current` 
 changes it to v3 with 25 languages, 483 MB; change `../TrustyVoiceParakeet/Licenses/Parakeet-CREDITS.txt` and
 `THIRD_PARTY_NOTICES.md` with it. The app checks the SHA-256 of all files after the download and before
 each load. They are in `~/Library/Application Support/io.trusty.voice.mac/Models`, outside the backup.
-Parakeet keeps its sound in memory and recognizes it after Stop. A recording ends by itself after 60 minutes,
+Parakeet and Whisper keep the sound in memory and recognize it after Stop. A recording ends by itself after 60 minutes,
 which are 230 MB, and its text waits in the pane.
+
+Whisper is OpenAI's large-v3-turbo in the Core ML version of Argmax, 629 MB with its tokenizer. It writes the
+language of the Mac and never translates. WhisperKit gets both from checked folders; its own loader would fetch a
+missing tokenizer from the network, so the app does not use that loader.
+
+Whisper invents sentences where nobody speaks. These rules stop them:
+
+- WhisperKit's own limits: no-speech probability 0.6, mean log probability -1.0, compression 2.4.
+- A recording in which no tenth of a second is louder than 0.003, where the wave is flat too, does not go to
+  the model. The pane says that no words were heard.
+- A part of the text is dropped when everything from its start to the start of the next part is at or below
+  0.003. If only the place that Whisper names is that quiet, the words are kept, but uncertain.
+- A part that is only "[Music]", "*sighs*", marks or dots is dropped, and "[Music]" at the start of a part.
+
+Quiet sound never deletes words, it makes the text uncertain. The text is uncertain when nothing in the
+recording is louder than 0.02 (the limit of WhisperKit's `EnergyVAD`), when a part is quieter than 0.02 and less
+than a tenth of the loudest sound, or when a part is only words in round brackets. An uncertain text is not
+inserted. It waits in the pane, complete, and the user copies it.
+
+Whisper takes 30 seconds at once, and WhisperKit's own cut between two windows can lose a word. So the app cuts a
+recording over 30 seconds itself, in the middle of a silent pause: at least 0.2 seconds at or below 0.003. It takes
+the widest pause in the second half of each window. If a pause goes on after the 30 seconds, it cuts there.
+
+Known limit: when more than 30 seconds have no such pause, because the user speaks on or the room is louder than 0.003,
+WhisperKit cuts this stretch by itself, and a word can be missing. The text is then not inserted. It waits in the
+pane, which says that words may be missing.
+
+Known limit: WhisperKit itself can skip a very unclear stretch of the sound, up to 30 seconds, and it does not
+tell the app. Such words are missing without a message.
 
 For another engine, add a case to `EngineID` and to `Engines`, and a `Recognizer` with a `ModelManifest`.
 
 ## Own words
 
-`Vocabulary` puts the user's spelling in place of the spoken forms that they entered, for both engines, before the insertion. The
+`Vocabulary` puts the user's spelling in place of the spoken forms that they entered, for each engine, before the insertion. The
 field, the kept text and the past texts get the same text. Nothing is guessed, and the word boosting of FluidAudio is not
 used, because it can replace words that nobody entered.
 
@@ -134,6 +202,14 @@ used, because it can replace words that nobody entered.
 - The list is `~/Library/Application Support/io.trusty.voice.mac/Words.json`. When it cannot be read, dictation goes on
   without it and the file stays; "Start a New List" gives it another name and deletes nothing.
 - Texts of opened sound files are not changed.
+
+## Calls from other apps
+
+`Resources/TrustyVoice.sdef` has one command, and this build refuses every call: 10001, or 10003 when the caller cannot be
+identified. It opens no file. `Sources/ScriptGate` reads from the token of macOS which program sent the event. When the
+dictionary cannot be loaded, every caller gets 10003 and the log gets the line `scriptDictionaryMissing`. The design is
+`docs/specs/trusty-voice-mac-scripting.md`. `scripts/script-gate-check.sh <tar> <sha256>` tries the gate with real programs
+on another Mac; it never starts Trusty Voice and never makes macOS ask.
 
 ## Two apps with the same shortcut
 
@@ -198,6 +274,7 @@ field. When no field is found, the pane names the case without any text of the a
 
 ## Permissions
 
-The microphone, asked at the first recording. Accessibility, which the user switches on in System Settings.
+The microphone, asked at the first recording. Speech recognition, asked at the first conversation. The sound of another
+app, asked when a meeting is first started in the Beta section. Accessibility, which the user switches on in System Settings.
 The ad hoc signature changes with each build, so both must be allowed again after a rebuild.
 `TRUSTY_VOICE_SIGN=developer scripts/build.sh <stage>` keeps them; macOS may ask once for the key.

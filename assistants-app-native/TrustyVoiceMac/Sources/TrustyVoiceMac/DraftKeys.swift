@@ -4,7 +4,7 @@ import VoiceMacCore
 /// Why: the user presses the new shortcut in the pane or in Full, and the key must do nothing else there.
 /// What: while the shortcut is edited, all keys for a window of this app end here, so none reaches a field or starts a
 /// menu command.
-/// Test: physical, check 4 of the checks page; the rules in `ShortcutEditingTests`.
+/// Test: by hand on a Mac; the rules in `ShortcutEditingTests`.
 @MainActor final class DraftKeys {
     private let app: DictationController
     private var monitor: Any?

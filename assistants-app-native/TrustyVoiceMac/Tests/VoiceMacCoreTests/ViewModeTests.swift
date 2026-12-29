@@ -391,7 +391,7 @@ import Testing
         #expect(rig.app.isFullVisible && rig.app.section == .history)
         rig.app.show(.words)
         #expect(rig.app.isFullVisible && rig.app.section == .words)
-        #expect(Set(FullSection.allCases.map(\.name)).count == 4)
+        #expect(Set(FullSection.allCases.map(\.name)).count == 5)
     }
 
     @Test func theViewIsReadBack() throws {

@@ -6,7 +6,7 @@ import VoiceMacCore
 /// What: a dome for the upper half of Mini and a line for Full, both as wide as their place; broken when nothing is
 /// recorded. In Mini the colours are always the bright ones, on glass with a shadow. In Full the line lies on the window
 /// itself, so its colours follow light and dark mode.
-/// Test: physical, checks 16, M1 and M5 of the checks page.
+/// Test: by hand on a Mac.
 struct Trace: View {
     let app: DictationController
     let isRound: Bool

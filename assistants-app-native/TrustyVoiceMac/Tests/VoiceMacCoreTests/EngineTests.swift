@@ -7,10 +7,12 @@ import Testing
     private static let size: Int64 = 464_413_247
 
     /// Parakeet in the given state, chosen in the pane.
-    private func chooseParakeet(_ state: SpeechModel = .ready) async {
-        rig.parakeet.removableBytes = Self.size
-        rig.parakeet.state = state
-        rig.app.chooseEngine(.parakeet)
+    private func chooseParakeet(_ state: SpeechModel = .ready) async { await choose(.parakeet, state) }
+
+    private func choose(_ engine: EngineID, _ state: SpeechModel = .ready) async {
+        if engine != .apple { rig.fake(engine).removableBytes = Self.size }
+        rig.fake(engine).state = state
+        rig.app.chooseEngine(engine)
         await rig.app.settle()
     }
 
@@ -83,7 +85,7 @@ import Testing
     }
 
     @Test(arguments: EngineID.allCases) func nothingIsDownloadedWithoutAClick(engine: EngineID) async {
-        let fake = engine == .apple ? rig.transcriber : rig.parakeet
+        let fake = rig.fake(engine)
         fake.state = .needsDownload(bytes: Self.size)
         rig.app.chooseEngine(engine)
         await rig.app.settle()
@@ -103,6 +105,8 @@ import Testing
         #expect(SpeechModel.needsDownload(bytes: Self.size).offer(for: .parakeet)?.button == "Download 464 MB")
         #expect(SpeechModel.needsDownload(bytes: nil).offer(for: .apple)?.line.contains("does not tell the size") == true)
         #expect(SpeechModel.ready.offer(for: .parakeet) == nil)
+        #expect(SpeechModel.needsDownload(bytes: 1).offer(for: .parakeet)?.line.contains("English only") == true)
+        #expect(SpeechModel.needsDownload(bytes: 1).offer(for: .whisper)?.line.contains("English only") == false)
     }
 
     @Test func aDownloadShowsProgressAndCanBeCancelledAndRepeated() async {
@@ -210,8 +214,8 @@ import Testing
     }
 
     @Test(arguments: EngineID.allCases) func eachEntryShowsTheEngineAndTheTime(engine: EngineID) async throws {
-        if engine == .parakeet { await chooseParakeet() }
-        let fake = engine == .apple ? rig.transcriber : rig.parakeet
+        await choose(engine)
+        let fake = rig.fake(engine)
         await rig.record()
         fake.hangs = true
         rig.keys.press(13, .option)
@@ -248,7 +252,7 @@ import Testing
 
     /// Single insertion, clipboard, moved focus, passwords and lock.
     @Test(arguments: EngineID.allCases) func theRulesHoldForEachEngine(engine: EngineID) async {
-        if engine == .parakeet { await chooseParakeet() }
+        await choose(engine)
         await rig.record()
         await rig.optionW()
         #expect(rig.mac.presses == 1)

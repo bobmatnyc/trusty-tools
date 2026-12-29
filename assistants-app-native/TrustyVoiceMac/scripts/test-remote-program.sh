@@ -9,7 +9,7 @@ work=$(cd "$(mktemp -d)" && pwd -P)
 trap 'rm -rf "${work:?}"' EXIT
 mac=$work/repo/assistants-app-native/TrustyVoiceMac
 mkdir -p "$work/bin" "$mac" "$mac/../TrustyVoice/scripts" "$mac/../TrustyVoice/Sources" "$mac/../TrustyVoice/SpeakerModels" "$mac/../TrustyVoiceKit" "$mac/../TrustyVoiceParakeet/Licenses"
-cp -R scripts Resources "$mac/"
+cp -R scripts Resources Licenses "$mac/"
 cp ../TrustyVoiceParakeet/Licenses/Parakeet-CREDITS.txt "$mac/../TrustyVoiceParakeet/Licenses/"
 cp -R ../TrustyVoice/Licenses "$mac/../TrustyVoice/Licenses"
 cp ../TrustyVoice/scripts/speaker_models.sh "$mac/../TrustyVoice/scripts/"
@@ -68,6 +68,10 @@ pack >"$work/said" 2>&1 || { cat "$work/said"; bad=1; }
 app="$mac/dist/stage/Trusty Voice.app"
 if [ ! -s "$CALLS" ] && cmp -s "$app/Contents/MacOS/TrustyVoiceMac" "$work/out/TrustyVoiceMac" && grep -q '^Icon: TrustyVoice.icns' "$work/said"
 then echo "ok: packed without a compiler"; else echo "NOT PACKED"; bad=1; fi
+credits=$(cat "$app/Contents/Resources/Credits.txt")
+for file in "$mac"/Licenses/*.txt "$mac"/../TrustyVoiceParakeet/Licenses/*.txt; do
+  if [[ $credits == *"$(cat "$file")"* ]]; then echo "ok: the app has $(basename "$file")"; else echo "NOT IN THE APP: $file"; bad=1; fi
+done
 touch "$app/old"
 signed() { env TRUSTY_VOICE_SIGN=developer "$@" "$build" stage "$work/out/TrustyVoiceMac" "$program" "$work/source.tar" "$source"; }
 stops "no developer identity" "no Apple Development identity" signed IDENTITY=

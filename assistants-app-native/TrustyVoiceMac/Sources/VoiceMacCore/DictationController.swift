@@ -64,8 +64,12 @@ public enum Phase: Equatable, Sendable {
     public internal(set) var isViewOpen = true
     /// Full is open, but in the Dock, hidden or on another Space.
     public internal(set) var isFullAway = false
+    /// Other windows cover all of Full.
+    public internal(set) var isFullCovered = false
     /// The file panel is open. What it chooses is shown in Full.
     public var isChoosingFile = false
+    /// The testers of the Beta section take the microphone here.
+    public let desk = MicrophoneDesk()
     /// Counts the wishes to have Full in front.
     public internal(set) var fullRequests = 0
     /// The start of the recording that runs or was the last one.
@@ -87,6 +91,9 @@ public enum Phase: Equatable, Sendable {
     /// `inputCount` at the start and, once it came, right after the stop.
     @ObservationIgnored private var inputs: (start: Int, stop: Int?) = (0, nil)
     @ObservationIgnored private var work: Task<Void, Never>?
+    /// How many calls to close the microphone are under way.
+    @ObservationIgnored private var closings = 0
+    var isMicrophoneClosing: Bool { closings > 0 }
 
     /// The system parts, real or fake.
     public struct Ports {
@@ -134,6 +141,7 @@ public enum Phase: Equatable, Sendable {
         isAccessibilityMissing = !ports.permissions.accessibility
         isPaneOpen = showsClashNote
         syncHotKeys()
+        desk.isDictating = { [weak self] in self?.isDictating == true }
         refreshEngine()
         // The engine that is not chosen may have left something too.
         for engine in EngineID.allCases {
@@ -154,6 +162,7 @@ public enum Phase: Equatable, Sendable {
     /// The Mac goes to sleep, or its screen is locked. The microphone must not stay open or open again
     /// later, and text must not go anywhere without the user. What they said so far stays in the pane.
     public func interrupt() {
+        desk.askToEnd(.asleep)
         switch phase {
         case .starting, .preparing: cancel()
         case .recording: stop(early: true, isLocked: true)
@@ -165,6 +174,7 @@ public enum Phase: Equatable, Sendable {
     /// The shortcut, the Stop button and the menu.
     public func toggle() {
         guard draft == nil else { return }
+        guard desk.holder == nil else { return desk.askToEnd(.shortcut) }
         switch phase {
         case .idle, .notice: start()
         case .recording: stop(early: false)
@@ -186,10 +196,20 @@ public enum Phase: Equatable, Sendable {
         ports.log.note(.cancelled)
         // Not after the running piece, which may hang. Pieces of the old run look at `run` after each wait.
         // Both take their own session here, before a newer one can exist.
-        let closing = ports.microphone.stop(), ending = transcriber.cancel()
+        let closing = closeMicrophone(), ending = transcriber.cancel()
         work = Task {
             await closing.value
             await ending.value
+        }
+    }
+
+    /// The phase can change before the microphone is closed. Until then no tester gets it.
+    private func closeMicrophone() -> Task<Void, Never> {
+        closings += 1
+        let closing = ports.microphone.stop()
+        return Task {
+            await closing.value
+            closings -= 1
         }
     }
 
@@ -216,6 +236,7 @@ public enum Phase: Equatable, Sendable {
             isBlockedByHeldText = true
             return false
         }
+        desk.askToEnd(.quit)
         cancel()
         downloadWork?.cancel()
         insertion.restoreClipboard()
@@ -314,7 +335,7 @@ public enum Phase: Equatable, Sendable {
             } catch {
                 guard id == run else { return }
                 ports.log.note(.recognitionFailed(code: (error as NSError).code))
-                await ports.microphone.stop().value
+                await closeMicrophone().value
                 if id == run { phase = .notice(.recognitionFailed) }
                 return
             }
@@ -386,7 +407,7 @@ public enum Phase: Equatable, Sendable {
 
     private func deliver(_ id: Int, _ stopped: ContinuousClock.Instant) async {
         guard id == run else { return }
-        await ports.microphone.stop().value
+        await closeMicrophone().value
         guard id == run else { return }
         let transcript = await transcriber.finish()
         let seconds = stopped.duration(to: .now) / .seconds(1)
@@ -405,6 +426,10 @@ public enum Phase: Equatable, Sendable {
             return hold(text, transcript.isTooLong ? .tooLong : .stoppedEarly)
         }
         if isSecure(ports.focus.focusedField()) { isPrivate = true }
+        guard !transcript.isUncertain else {
+            if !isPrivate { remember(text, seconds) }
+            return hold(text, transcript.mayMissWords ? .noPause : .uncertain)
+        }
         phase = .inserting
         let isLate = field == nil && missingField != .lateAfterInput && missingField != .otherApp
             && ports.focus.focusedField()?.isEditable == true

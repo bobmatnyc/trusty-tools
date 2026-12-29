@@ -92,19 +92,16 @@ struct ConversationModelTests {
     @Test func turnsAreAnsweredInOrderOneAtATime() async throws {
         replies.isHeld = true
         try await listen()
-        for words in ["one", "two", "three"] { service.stream.send(turn(words)) }
-        try await until { model.waiting.count == 2 && !replies.sent.isEmpty }
+        service.stream.send(turn("one"))
+        try await until { replies.sent == ["one"] }
         await settle()
-        #expect(replies.sent == ["one"])
         #expect(model.isAnswering)
         replies.isHeld = false
         try await until { service.spoken == ["re: one"] }
-        await settle()
-        #expect(replies.sent == ["one"], "the next turn waits until the reply was heard")
-        service.stream.send(replyEnded())
-        try await until { service.spoken == ["re: one", "re: two"] }
-        service.stream.send(replyEnded(.interruptedByUser))
-        try await until { service.spoken.count == 3 }
+        for (words, end) in [("two", .finished), ("three", .interruptedByUser)] as [(String, ReplyOutcome.End)] {
+            for event in [.speaking, replyEnded(end), .listening, turn(words)] as [ConversationEvent] { service.stream.send(event) }
+            try await until { service.spoken.last == "re: \(words)" }
+        }
         service.stream.send(replyEnded())
         await settle()
         #expect(replies.sent == ["one", "two", "three"])
@@ -268,11 +265,13 @@ struct ConversationModelTests {
     @Test func aLostDeviceDuringAReplySendsNoWaitingTurn() async throws {
         replies.isHeld = true
         try await listen()
+        service.stream.send(turn("two", echo: true))
         service.stream.send(turn("one"))
-        service.stream.send(turn("two"))
-        try await until { model.waiting.count == 1 }
+        try await until { model.drafts.count == 1 && replies.sent == ["one"] }
         replies.isHeld = false
-        try await until { service.spoken == ["re: one"] }
+        try await until { service.spoken == ["re: one"] && !model.isAnswering }
+        await model.send(model.drafts[0].id)
+        #expect(model.waiting.count == 1, "a tapped card waits until the voice is free")
         service.stream.send(replyEnded(.conversationEnded))
         await settle()
         service.stream.finish(.ended(.init(error: .listening(.audioDeviceDisconnected))))
@@ -285,17 +284,21 @@ struct ConversationModelTests {
         service.speakRefusal = Refusal()
         try await listen()
         service.stream.send(turn("one"))
+        try await until { model.notices.count == 1 && !model.isAnswering }
         service.stream.send(turn("two"))
-        try await until { replies.sent == ["one", "two"] && !model.isAnswering }
+        try await until { model.notices.count == 2 && !model.isAnswering }
+        #expect(replies.sent == ["one", "two"])
         #expect(model.drafts.isEmpty, "they were answered")
         #expect(model.notices.count == 2)
         await model.stop()
     }
 
     /// The app's own conversation; creating it opens nothing.
-    @Test func theAppWaitsLongerForTheEndOfATurn() throws {
-        let conversation = try #require(AppModel(locale: Locale(identifier: "en-US")).conversation.service as? VoiceConversation)
+    @Test func theAppSetsTheRulesOfItsConversation() throws {
+        let conversation = try #require(AppModel(locale: Locale(identifier: "en-US"), replies: replies).conversation.service as? VoiceConversation)
         #expect(conversation.turnSilence == ConversationModel.turnSilence)
+        #expect(conversation.keepsReply("Yes."), "a turn that is not sent leaves the answer alone")
+        #expect(!conversation.keepsReply("Yes, and also milk"))
         #expect(ConversationModel.turnSilence > VoiceConversation.defaultTurnSilence)
         #expect(ConversationModel.turnSilence <= .milliseconds(2_500), "the limit that the package names")
     }
@@ -370,13 +373,5 @@ struct ConversationModelTests {
         #expect(model.notices.count == 2)
         #expect(!model.isAnswering)
         #expect(model.drafts.map(\.text) == ["one"], "the words are kept")
-    }
-}
-
-struct LocalReplySourceTests {
-    @Test func itRepeatsTheTurnAndSaysThatItIsLocal() async throws {
-        let source = LocalReplySource()
-        #expect(try await source.reply(to: "one") == Reply(text: "You said: one", isLocalTest: true))
-        #expect(source.notice.hasPrefix("Local test reply"))
     }
 }

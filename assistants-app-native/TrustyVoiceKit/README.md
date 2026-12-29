@@ -3,7 +3,8 @@
 Swift package with the voice engine shared by the Trusty Voice and Trusty
 Assistants iOS apps. It does three things: a two-way voice conversation, dictation, and the streaming capture
 under them.
-iOS 18, Swift 6, no dependencies.
+iOS 18 and macOS 15, Swift 6, no dependencies. On the Mac there is no audio session: `session:` has no effect there
+(`MacAudioSession.swift`). The tests run on iOS.
 
 ## Conversation
 
@@ -21,7 +22,7 @@ await conversation.stop()                      // ends everything
 - `.microphone(isOpen:)` says when the microphone opens, before the first `.listening`, and when it is
   known to be closed, before `.ended`. Show a recording sign from it. When closing fails or takes more than
   2 s, no closed report comes and the outcome in `.ended` has a `releaseError`. Keep showing then that the
-  microphone may still be on.
+  microphone may still be on. `waitUntilClosed()` returns when a late closing is over.
 - 1.35 s of silence ends a turn. `turnSilence:` sets another value; keep it under 2.5 s. Turns follow each other until the conversation ends.
 - `turn.mayBeEcho` marks words that may be the end of the reply. The package never sends or drops them.
 - `speak` takes a whole text or a stream of parts. A failed part comes as `.replyPartFailed` and the
@@ -30,7 +31,9 @@ await conversation.stop()                      // ends everything
   first word is kept. Without them the reply goes on after 0.7 s without a voice, at the latest after 2 s.
 - A short word spoken over a reply stops it but has `mayBeEcho`, because it can be the reply itself.
   The mark goes when more words follow. An echo that the recognizer reports late can still miss the mark.
-- A reply waits for a turn that the user has begun.
+- A reply waits for a turn that the user has begun. When that turn is complete and has no mark, the reply ends with
+  `.replaced` and is never heard. A noise, or a turn that is marked or not complete, only delays it. So does a turn
+  whose words `keepsReply:` names: use it for words that your app does not answer.
 - Speech is recognised on the device only. When the device does not support the locale, the conversation
   ends at once with `.listening(.onDeviceRecognitionUnavailable)`. `allowsServerRecognition: true` lets the
   recognizer send audio to Apple's servers.
@@ -39,9 +42,13 @@ await conversation.stop()                      // ends everything
 - After cancelling the task that reads the stream, `stop()` waits until the audio is closed.
 - An interruption or a lost audio device ends the conversation with its cause. The microphone and the
   player are off then; the app calls `start()` again to go on.
+- `AppleSpeechSource` speaks with the best installed Apple voice of the user's region: Premium, then Enhanced, then the
+  default. Without a voice for that region another region of the language counts, but never for Chinese. Without any it
+  throws `.noVoice`. `AppleVoice.inUse(for:)` names the voice. Novelty and personal voices are never chosen.
 - A voice of your own implements `SpeechSource`.
 - With `session: .appOwned` the app activates `.playAndRecord` with `.voiceChat` before `start()`.
-- A conversation needs the system's echo cancellation and does not start without it.
+- A conversation needs the system's echo cancellation and does not start without it. `echo: .headphones` and
+  `echo: .noInterruption` start without it. With the second one the microphone's sound counts as silence while a reply plays.
 - Do not run it at the same time as a `Dictation` or a `StreamingCapture`.
 
 Known limit: when a reply ends without a pause, up to 0.3 s of the user's voice just before its end is not
@@ -148,7 +155,10 @@ xcodebuild test -scheme TrustyVoiceKit \
   -destination 'platform=iOS Simulator,name=iPhone 17' -derivedDataPath <dir>
 ```
 
-Everything that sounds in `VoiceEngine`, the voices of `AppleSpeechSource`, opening the microphone in `MicrophoneSource`, the permission questions and live recognition in
+`theRealVoiceEndsSoonAfterItsSound` makes the sound of three sentences with the real Apple voice and plays nothing. It fails on a system without
+an English voice.
+
+Everything that sounds in `VoiceEngine`, how the voices of `AppleSpeechSource` sound, opening the microphone in `MicrophoneSource`, the permission questions and live recognition in
 `AppleSpeechRecognizer` have no automated test. They need a real device.
 
 ## Origin

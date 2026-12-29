@@ -44,6 +44,8 @@ final class ConversationCore {
     private let turnSilence: Duration
     /// Nil when the conversation starts without one.
     let phrase: WakePhrase?
+    /// Whether a turn with these words leaves a reply that has not played alone.
+    private let keepsReply: @Sendable (String) -> Bool
     private let recognizer: any DictationRecognizer
     /// Brings a request's reports back to the queue, as calls of `recognized`.
     private let report: @Sendable (UUID, RecognitionEvent) -> Void
@@ -99,12 +101,14 @@ final class ConversationCore {
 
     init(now: Duration, sampleRate: Double, recognizer: any DictationRecognizer, earlierAudioIsOpen: Bool = false,
          turnSilence: Duration = VoiceConversation.defaultTurnSilence, phrase: WakePhrase? = nil,
+         keepsReply: @escaping @Sendable (String) -> Bool = { _ in false },
          latency: @escaping () -> VoiceLatency, report: @escaping @Sendable (UUID, RecognitionEvent) -> Void) {
         phase = .authorizing(since: now)
         self.earlierAudioIsOpen = earlierAudioIsOpen
         self.sampleRate = sampleRate
         self.turnSilence = turnSilence
         self.phrase = phrase
+        self.keepsReply = keepsReply
         self.recognizer = recognizer
         self.latency = latency
         self.report = report
@@ -366,14 +370,19 @@ final class ConversationCore {
         return voiceAt.map { now - $0 < BargeIn.silence } ?? false
     }
 
-    /// Sends the words so far, if there are any.
+    /// Sends the words so far, if there are any. A complete and certain turn ends a reply that has not played: it
+    /// answers what the user has since corrected. Its end comes first, so the caller can answer the turn at once.
+    /// With words that `keepsReply` names the reply stays and plays after the turn.
     func deliverTurn(failed: Bool = false) {
         let words = self.words
         let isComplete = if case .finishing = phase { !failed && !isUnconfirmed } else { false }
         guard !words.isEmpty else { return }
-        send(.turn(VoiceTurn(text: words, mayBeEcho: mayBeEcho,
+        let turn = VoiceTurn(text: words, mayBeEcho: mayBeEcho,
                              repeatsReply: (echo != nil || bargeIn != nil) && ReplyEcho.matches(words, reply: lastReply),
-                             isComplete: isComplete)))
+                             isComplete: isComplete)
+        let isCertain = turn.isComplete && !turn.mayBeEcho && !turn.repeatsReply
+        if isCertain, !replyIsPlaying, !keepsReply(words) { endReply(.replaced) }
+        send(.turn(turn))
         echo = nil
         bargeIn = nil
         isAddressed = false

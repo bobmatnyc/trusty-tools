@@ -40,9 +40,9 @@ extension ConversationCore {
     }
 
     /// Why: a reply that starts over the user's voice would cut the turn off.
-    /// What: the reply waits until the user's turn has ended. It waits at most 2 s for a voice that brings
-    /// no words, and 3 s for words that no longer change, as in steady noise; those words come as a turn
-    /// that is not complete.
+    /// What: the reply waits until the user's turn has ended, and a complete turn replaces it. It waits at most
+    /// 2 s for a voice that brings no words, and 3 s for words that no longer change, as in steady noise; those
+    /// words come as a turn that is not complete.
     private func playPending(at now: Duration) {
         // Only the wake phrase ends the wait.
         guard !isWaiting, let id = reply?.id, !pendingSpeech.isEmpty else { return }

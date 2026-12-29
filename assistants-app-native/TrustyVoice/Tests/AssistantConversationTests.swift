@@ -40,18 +40,12 @@ struct AssistantConversationTests {
 
     // MARK: Labels
 
-    @Test func onlyTheLocalTestIsLabelledAsOne() async throws {
-        try await listen()
-        say("one")
-        try await until { service.spoken == ["You said: one"] }
-        #expect(model.messages.map(\.author) == [.user, .localTest])
-        await model.stop()
+    @Test func theAnswerIsLabelledAsTheAssistants() async throws {
         try await pair()
         try await listen()
         say("two")
-        try await until { service.spoken.last == "It is noon." }
-        #expect(model.messages.map(\.author) == [.user, .localTest, .user, .reply])
-        #expect(Message.Author.localTest.title == "Local test reply")
+        try await until { service.spoken == ["It is noon."] }
+        #expect(model.messages.map(\.author) == [.user, .reply])
         #expect(Message.Author.reply.title == "Your assistant")
         await model.stop()
     }

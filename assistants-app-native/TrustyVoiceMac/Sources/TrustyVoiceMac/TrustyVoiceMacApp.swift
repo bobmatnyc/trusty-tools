@@ -1,9 +1,10 @@
 import AppKit
+import ScriptGate
 import VoiceMacCore
 
 /// Why: dictation belongs to no window, so with Mini the app is only an item in the menu bar.
 /// What: connects the real system parts to `DictationController`, and makes the windows for its two views.
-/// Test: physical, the checks page.
+/// Test: by hand on a Mac.
 @main @MainActor final class TrustyVoiceMacApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let permissions = SystemPermissions()
     private var app: DictationController?
@@ -23,9 +24,13 @@ import VoiceMacCore
         withExtendedLifetime(delegate) { NSApplication.shared.run() }
     }
 
+    func applicationWillFinishLaunching(_ notification: Notification) { EventGate.close() }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
+        let log = SystemLog()
+        if !EventGate.close() { log.note(.scriptDictionaryMissing) }
         guard waitForOtherCopy() else { return NSApplication.shared.terminate(nil) }
-        let log = SystemLog(), engines = Engines(log: log)
+        let engines = Engines(log: log)
         let app = DictationController(.init(
             hotKeys: HotKeyCenter(), permissions: permissions, focus: AccessibilityFocus(),
             clipboard: PasteboardClipboard(.general), pasteKey: CommandV(), microphone: MicrophoneCapture(),
@@ -44,7 +49,8 @@ import VoiceMacCore
         self.mini = mini
         draftKeys = DraftKeys(app: app)
         pane = Pane(app: app, face: mini, openRecording: { recording.choose() }) { [permissions] in permissions.openSettings($0) }
-        full = FullWindow(app: app, file: recording.model, presence: presence, openRecording: { recording.choose() }) { [permissions] in
+        full = FullWindow(app: app, file: recording.model, beta: BetaTesters(app: app), presence: presence,
+                          openRecording: { recording.choose() }) { [permissions] in
             permissions.openSettings($0)
         }
         let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -161,7 +167,8 @@ import VoiceMacCore
         }
         let isRecording = app.phase == .recording
         add(to: menu, "\(isRecording ? "Stop" : "Start") Dictation (\(app.shortcut.symbols))", #selector(toggle),
-            enabled: app.draft == nil)
+            enabled: app.draft == nil && app.desk.holder == nil)
+        if let item = full?.meetingPanel.menuItem() { menu.addItem(item) }
         add(to: menu, "Show Trusty Voice", #selector(showPane))
         add(to: menu, app.isFullVisible ? "Switch to Mini" : "Switch to Full", #selector(switchView))
         add(to: menu, "Past Transcriptions", #selector(showHistory))

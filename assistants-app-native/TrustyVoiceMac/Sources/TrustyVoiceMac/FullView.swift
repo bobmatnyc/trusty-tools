@@ -1,30 +1,40 @@
 import FileTranscript
+import MeetingTester
 import SwiftUI
 import VoiceMacCore
 
 /// Why: some work needs room: a longer text to read, a sound file with its speakers, the lists of past texts and of own words.
-/// What: four parts, chosen in the toolbar, which macOS draws in glass. Above them, in every part, is the running
-/// dictation. Texts have a plain background.
-/// Test: physical, checks M3 to M6 of the checks page; its rules in `ViewModeTests`.
+/// What: five parts, chosen in the toolbar, which macOS draws in glass. Above them, in every part, is the running
+/// dictation: the wave from edge to edge, and below it the buttons and the words. Texts have a plain background.
+/// Test: by hand on a Mac; its rules in `ViewModeTests` and `FullLayoutTests`.
 struct FullView: View {
     let app: DictationController
     let file: FileTranscriptModel
+    let beta: BetaTesters
     let openRecording: @MainActor () -> Void
     let openSettings: @MainActor (SystemPermissions.Page) -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 10) {
-                session
-                SessionNotes(app: app, openSettings: openSettings)
+        GeometryReader { window in
+            VStack(alignment: .leading, spacing: 0) {
+                Trace(app: app, isRound: false)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: FullLayout.waveHeight)
+                    .padding(.horizontal, FullLayout.waveEdge)
+                    .padding(.vertical, FullLayout.gap)
+                VStack(alignment: .leading, spacing: 0) {
+                    controls
+                    messages(window: window.size.height)
+                }
+                .buttonStyle(.glass)
+                .padding(.horizontal, FullLayout.edge)
+                .padding(.bottom, FullLayout.bottom)
+                Divider()
+                part.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
-            .buttonStyle(.glass)
-            .padding(16)
-            Divider()
-            part.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
         // Room for the title and all parts in the toolbar.
-        .frame(minWidth: 720, minHeight: 520)
+        .frame(minWidth: 720, minHeight: FullLayout.windowHeight)
         .toolbar {
             ToolbarItem(placement: .principal) {
                 Picker("Part", selection: Binding(get: { app.section }, set: { app.choose($0) })) {
@@ -39,28 +49,44 @@ struct FullView: View {
         }
     }
 
-    private var session: some View {
+    /// As high as its content, up to a limit; then it scrolls. Without a message its height is 0.
+    /// The notice before a meeting and Stop in it must be whole, so meanwhile a kept text is lower.
+    private func messages(window: CGFloat) -> some View {
+        let isMeetingFirst = app.section == .beta && beta.shown == .meeting && beta.meeting.needsRoom
+        let limit = FullLayout.messagesLimit(window: window, isMeetingFirst: isMeetingFirst,
+                                             hasMeetingMessage: beta.meeting.message != nil)
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                // Gives the room above the first message, and only then.
+                Color.clear.frame(height: 0)
+                SessionNotes(app: app, openSettings: openSettings, textHeight: FullLayout.keptTextHeight(limit: limit))
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(maxHeight: limit, alignment: .top)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// The time is before the word, so it moves nothing when it comes.
+    private var controls: some View {
         HStack(spacing: 14) {
             GlassEffectContainer {
                 HStack(spacing: 10) {
-                    MainControl(app: app, size: 52)
+                    MainControl(app: app, size: FullLayout.controlsHeight)
                     if app.canCancel {
                         RoundButton(name: "Cancel the dictation", symbol: "xmark", size: 36) { app.cancel() }.disabled(app.draft != nil)
                     }
                 }
             }
-            Trace(app: app, isRound: false)
-                .frame(maxWidth: .infinity)
-                .frame(height: 72)
-            VStack(alignment: .trailing, spacing: 4) {
-                Label(app.statusWord, systemImage: app.phase == .recording ? "record.circle.fill" : "waveform")
-                    .foregroundStyle(app.phase == .recording ? Color.red : Color.primary)
-                Elapsed(app: app)
-                ShortcutButton(app: app)
-            }
-            .font(.callout.weight(.semibold))
-            .frame(width: 110, alignment: .trailing)
+            Spacer()
+            Elapsed(app: app)
+            Label(app.statusWord, systemImage: app.isMicrophoneOpen ? "record.circle.fill" : "waveform")
+                .foregroundStyle(app.isMicrophoneOpen ? Color.red : Color.primary)
+            ShortcutButton(app: app)
         }
+        .font(.callout.weight(.semibold))
+        .frame(height: FullLayout.controlsHeight)
     }
 
     @ViewBuilder private var part: some View {
@@ -72,6 +98,7 @@ struct FullView: View {
                 .padding(16)
                 .background(Color(nsColor: .textBackgroundColor))
         case .words: WordsView(words: app.words)
+        case .beta: BetaView(testers: beta)
         }
     }
 

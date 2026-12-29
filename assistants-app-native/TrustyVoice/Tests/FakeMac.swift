@@ -12,12 +12,14 @@ final class FakeMac: Sendable {
         case json(Int, String), stream(String), fail(URLError.Code)
         /// As `json`, after 1 s.
         case late(Int, String)
+        /// Status 200 with this type, in these pieces. Without `ends` the answer stays open.
+        case pieces(String, [Data], ends: Bool)
         /// Never answers.
         case silence
     }
     /// `route` is the path with `*` for the id of the turn.
     struct Request: Sendable { let method: String; let path: String; let route: String; let turn: String?; let body: Data; let headers: [String: String] }
-    private struct State { var requests: [Request] = []; var turns = 0; var replies: [String: Reply] = [:] }
+    private struct State { var requests: [Request] = []; var turns = 0; var replies: [String: Reply] = [:]; var closed: [String] = [] }
 
     static let handle = String(repeating: "a", count: 64)
     static let thread = "thr_0123456789abcdef"
@@ -49,6 +51,8 @@ final class FakeMac: Sendable {
     }
     var requests: [Request] { state.withLock { $0.requests } }
     func count(_ path: String) -> Int { requests.filter { $0.route == path }.count }
+    /// How often the loading of this path has ended, also by a cancel.
+    func closed(_ path: String) -> Int { state.withLock { $0.closed.filter { $0 == path }.count } }
     /// The turns that a request of this route names, in their order.
     func turns(_ route: String) -> [String] { requests.filter { $0.route == route }.compactMap(\.turn) }
     func code(token: String = String(repeating: "b", count: 64)) -> String { "trustypair://pair?origin=https://\(host)&token=\(token)" }
@@ -62,7 +66,10 @@ final class FakeMac: Sendable {
     private final class Wire: URLProtocol, @unchecked Sendable {
         override class func canInit(with request: URLRequest) -> Bool { true }
         override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
-        override func stopLoading() {}
+        override func stopLoading() {
+            guard let url = request.url, let mac = FakeMac.all.withLock({ $0[url.host() ?? ""] }) else { return }
+            mac.state.withLock { $0.closed.append(url.path()) }
+        }
         override func startLoading() {
             guard let url = request.url, let mac = FakeMac.all.withLock({ $0[url.host() ?? ""] }) else {
                 client?.urlProtocol(self, didFailWithError: URLError(.cannotFindHost))
@@ -99,6 +106,11 @@ final class FakeMac: Sendable {
                     self.answer(url, status, "application/json", text.replacingOccurrences(of: "TURN", with: turn ?? ""))
                 }
             case .stream(let text): answer(200, "text/event-stream", text)
+            case .pieces(let type, let pieces, let ends):
+                let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": type])!
+                client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+                for piece in pieces { client?.urlProtocol(self, didLoad: piece) }
+                if ends { client?.urlProtocolDidFinishLoading(self) }
             }
         }
         private func answer(_ url: URL, _ status: Int, _ type: String, _ text: String) {

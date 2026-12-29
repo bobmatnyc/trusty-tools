@@ -7,7 +7,7 @@ struct LiveSound: Sound { let pieces: AsyncStream<SoundPiece> }
 /// Why: TrustyVoiceKit's capture is built on `AVAudioSession`, which macOS does not have.
 /// What: an `AVAudioEngine` with one tap and no file. It reuses the kit's `TailDrain`, so the end of
 /// the last word arrives.
-/// Test: physical, check 1 of the checks page; `FakeMicrophone` stands in for it in tests.
+/// Test: by hand on a Mac; `FakeMicrophone` stands in for it in tests.
 @MainActor final class MicrophoneCapture: Microphone {
     private var input: InputEngine?
 
