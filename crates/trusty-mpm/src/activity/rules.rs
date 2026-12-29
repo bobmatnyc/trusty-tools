@@ -155,7 +155,7 @@ fn is_working(frame: &Frame<'_>) -> bool {
                 && (s.contains('…')
                     || s.contains(" · retrying")
                     || s.contains(" · will retry in ")
-                    || (s.starts_with("Waiting for ") && s.contains(" background agent")))
+                    || (s.starts_with("Waiting for ") && s.contains(" to finish")))
         })
 }
 
