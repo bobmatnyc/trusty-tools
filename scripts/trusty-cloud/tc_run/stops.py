@@ -172,7 +172,8 @@ def save_patch(agent: "Agent", strict: bool = False) -> bool:
         return False
     write_atomic(agent.rd.patch, patch)
     with agent.lock:
-        agent.state["patch"] = {"tree": tree, "bytes": len(patch)}
+        agent.state["patch"] = recovery.patch_record(agent.state, tree, len(patch))
+        agent.attempt("save run.json", agent.save)      # #14626: at once: a kill in the test step must not hide it
     agent.completion.unsaved = None             # #14472: a stop saved it after it had cut the automatic end's try
     save_mock_requests(agent.state, agent.rd, agent.node, save_limit_s(agent, False))  # #14140: before the container goes
     return True

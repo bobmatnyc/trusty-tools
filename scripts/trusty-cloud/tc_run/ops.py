@@ -190,15 +190,17 @@ def finalize(state: dict[str, Any], run_dir: RunDir, node: Node, pipe: RpcPipe |
         raise NodeError("a task is still running; `tc-run stop` it first")
     node.check_test()
     patch: bytes | None
-    if patch_kept or (state.get("stop") or {}).get("patch_saved") and run_dir.patch.exists():
-        # #14140: the stop kept the patch before it removed the coding container.
+    kept = (state.get("stop") or {}).get("patch_saved") or pipe is None and recovery.saved(state)
+    if patch_kept or kept and run_dir.patch.exists():
+        # #14140: the stop kept the patch before it removed the coding container; #14626: or an agent that was killed then.
         patch = run_dir.patch.read_bytes()
-        state["patch"] = {"tree": (state.get("patch") or {}).get("tree"), "bytes": len(patch)}
+        state["patch"] = recovery.patch_record(state, (state.get("patch") or {}).get("tree"), len(patch))
     else:
         try:
             patch, tree = recovery.read(node, state, 600)
             write_atomic(run_dir.patch, patch)
-            state["patch"] = {"tree": tree, "bytes": len(patch)}
+            state["patch"] = recovery.patch_record(state, tree, len(patch))
+            run_dir.save(state)                         # #14626: before the test step, which can be slow
             save_mock_requests(state, run_dir, node)
         except (NodeError, subprocess.TimeoutExpired, OSError) as exc:
             patch = state["test_run"] = None        # an earlier result is of another patch
@@ -259,7 +261,7 @@ def end_without_agent(state: dict[str, Any], node: Node, by: str, remove: Callab
     state["times"]["ended"] = state["times"].get("ended") or at
     if not state.get("stop"):
         state["stop"] = {"by": "operator", "reason": f"tc-run {by.removeprefix('tc-run ')} (no agent)", "at": at,
-                         "cancel": None, "patch_saved": False, "cleanup": result}
+                         "cancel": None, "patch_saved": recovery.saved(state), "cleanup": result}
     return result, removed, left, detail
 
 
