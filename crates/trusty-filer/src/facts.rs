@@ -1,0 +1,254 @@
+//! The checks shared by plan, apply and undo.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::fs::Metadata;
+use std::io;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Component, Path, PathBuf};
+
+use trusty_common::integrity::Sha256Digest;
+
+use crate::error::FilerError;
+use crate::host::{Host, VolumeKind};
+use crate::model::{Stamp, StampKind};
+use crate::names::{has_hidden_flag, is_dot_name, is_package_name, is_skill_file};
+use crate::scope::Scope;
+
+/// Where a folder lies. Two folders with equal places allow a move.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Place {
+    pub volume: u64,
+    pub cloud: Option<PathBuf>,
+}
+
+/// Why a file has no stamp.
+#[derive(Debug)]
+pub(crate) enum NoStamp {
+    Dataless,
+    NotAFile,
+    Unreadable(String),
+}
+
+impl std::fmt::Display for NoStamp {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Dataless => f.write_str("is only in the cloud"),
+            Self::NotAFile => f.write_str("is not a regular file"),
+            Self::Unreadable(e) => write!(f, "cannot be read: {e}"),
+        }
+    }
+}
+
+/// Answers about folders, each asked once per call of plan, apply or undo.
+pub(crate) struct Facts<'a> {
+    pub host: &'a dyn Host,
+    pub scope: &'a Scope,
+    checked: RefCell<HashMap<PathBuf, Place>>,
+    protection: RefCell<HashMap<PathBuf, Option<&'static str>>>,
+}
+
+impl<'a> Facts<'a> {
+    pub(crate) fn new(host: &'a dyn Host, scope: &'a Scope) -> Self {
+        Self {
+            host,
+            scope,
+            checked: RefCell::default(),
+            protection: RefCell::default(),
+        }
+    }
+
+    /// The place of a folder; refused when it is not usable or unknown.
+    pub(crate) fn place(&self, dir: &Path) -> Result<Place, FilerError> {
+        let volume = self
+            .host
+            .volume(dir)
+            .map_err(|e| FilerError::refused(dir, format!("the volume check failed: {e}")))?;
+        if let VolumeKind::Refused(reason) = volume.kind {
+            return Err(FilerError::refused(dir, reason));
+        }
+        let cloud = self
+            .host
+            .cloud_root(dir)
+            .map_err(|e| FilerError::refused(dir, format!("the cloud check failed: {e}")))?;
+        Ok(Place {
+            volume: volume.id,
+            cloud,
+        })
+    }
+
+    /// Checks an existing folder that files leave or enter: resolved, in
+    /// scope, not protected, on a usable volume. Asks the system once.
+    pub(crate) fn folder(&self, dir: &Path) -> Result<Place, FilerError> {
+        if let Some(place) = self.checked.borrow().get(dir) {
+            return Ok(place.clone());
+        }
+        self.check_resolved(dir)?;
+        if let Some(reason) = self.protected(dir)? {
+            return Err(FilerError::refused(dir, reason));
+        }
+        let place = self.place(dir)?;
+        self.checked
+            .borrow_mut()
+            .insert(dir.to_path_buf(), place.clone());
+        Ok(place)
+    }
+
+    /// Fails unless `dir` exists, has no symlink in its path and is in scope.
+    pub(crate) fn check_resolved(&self, dir: &Path) -> Result<(), FilerError> {
+        let resolved = dir.canonicalize().map_err(|e| FilerError::io(dir, e))?;
+        self.scope.root_of(&resolved)?;
+        if resolved != dir {
+            return Err(FilerError::refused(dir, "the path goes through a symlink"));
+        }
+        Ok(())
+    }
+
+    /// Why a folder is left alone, looking at it and the folders above it.
+    ///
+    /// What: a package counts wherever it is above `dir`. Hidden folders and
+    /// skill folders count below the granted root only, since the caller
+    /// named that root; the root itself counts when it holds a `SKILL.md`.
+    fn protected(&self, dir: &Path) -> Result<Option<&'static str>, FilerError> {
+        let root = self.scope.root_of(dir)?;
+        let named_package = dir
+            .components()
+            .any(|c| matches!(c, Component::Normal(n) if n.to_str().is_some_and(is_package_name)));
+        if named_package {
+            return Ok(Some("inside a macOS package"));
+        }
+        for folder in dir.ancestors().take_while(|a| a.starts_with(root)) {
+            if let Some(reason) = self.protected_itself(folder, folder == root)? {
+                return Ok(Some(reason));
+            }
+        }
+        Ok(None)
+    }
+
+    /// The part of [`Self::protected`] about one folder, asked once.
+    fn protected_itself(
+        &self,
+        folder: &Path,
+        is_root: bool,
+    ) -> Result<Option<&'static str>, FilerError> {
+        if let Some(known) = self.protection.borrow().get(folder) {
+            return Ok(*known);
+        }
+        let meta = std::fs::symlink_metadata(folder).map_err(|e| FilerError::io(folder, e))?;
+        let dot = folder
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(is_dot_name);
+        let reason = if self.host.is_dataless(folder, &meta) {
+            Some("a folder that is only in the cloud")
+        } else if !is_root && (dot || has_hidden_flag(&meta)) {
+            Some("inside a hidden folder")
+        } else if self.is_package(folder)? {
+            Some("inside a macOS package")
+        } else if holds_skill(folder).map_err(|e| FilerError::io(folder, e))? {
+            Some("inside a skill folder")
+        } else {
+            None
+        };
+        self.protection
+            .borrow_mut()
+            .insert(folder.to_path_buf(), reason);
+        Ok(reason)
+    }
+
+    /// Whether a folder is a macOS package: by extension, by the Finder's
+    /// bundle bit, or by its `Contents/Info.plist`.
+    pub(crate) fn is_package(&self, dir: &Path) -> Result<bool, FilerError> {
+        let by_name = dir
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(is_package_name);
+        if by_name {
+            return Ok(true);
+        }
+        let bit = self
+            .host
+            .has_bundle_bit(dir)
+            .map_err(|e| FilerError::refused(dir, format!("the package check failed: {e}")))?;
+        let plist = dir.join("Contents/Info.plist");
+        Ok(bit || !is_absent(&plist).map_err(|e| FilerError::io(&plist, e))?)
+    }
+
+    /// Moves a file when nothing has the new name.
+    ///
+    /// What: the operating system makes the move and the test for the name one
+    /// action, so a file created at `to` in the meantime is never replaced.
+    /// Test: `a_destination_taken_in_a_race_is_not_overwritten`.
+    pub(crate) fn move_exclusive(&self, from: &Path, to: &Path) -> Result<(), FilerError> {
+        for parent in [from, to].into_iter().filter_map(Path::parent) {
+            self.check_resolved(parent)?;
+        }
+        // #14734: a parent folder swapped for a symlink between the check above and this rename goes unnoticed.
+        self.host
+            .rename(from, to)
+            .map_err(|e| FilerError::io(to, e))
+    }
+
+    /// Hashes a regular file.
+    ///
+    /// What: refuses a cloud-only file before it is opened, and a file that
+    /// changed while it was read.
+    /// Test: `a_dataless_file_is_skipped_and_never_read`.
+    pub(crate) fn stamp(&self, path: &Path) -> Result<Stamp, NoStamp> {
+        let unreadable = |e: io::Error| NoStamp::Unreadable(e.to_string());
+        let before = std::fs::symlink_metadata(path).map_err(unreadable)?;
+        if !before.is_file() {
+            return Err(NoStamp::NotAFile);
+        }
+        if self.host.is_dataless(path, &before) {
+            return Err(NoStamp::Dataless);
+        }
+        let digest = Sha256Digest::of_file(path).map_err(|e| NoStamp::Unreadable(e.to_string()))?;
+        let after = std::fs::symlink_metadata(path).map_err(unreadable)?;
+        if identity(&before) != identity(&after) {
+            return Err(NoStamp::Unreadable("it changed while it was read".into()));
+        }
+        Ok(Stamp {
+            kind: StampKind::File,
+            len: after.len(),
+            sha256: digest.as_hex().to_string(),
+        })
+    }
+}
+
+/// What stays equal while nobody writes a file.
+fn identity(meta: &Metadata) -> (u64, u64, u64, i64, i64) {
+    (
+        meta.dev(),
+        meta.ino(),
+        meta.len(),
+        meta.mtime(),
+        meta.mtime_nsec(),
+    )
+}
+
+/// Whether a folder holds a `SKILL.md`, in any case.
+fn holds_skill(dir: &Path) -> io::Result<bool> {
+    for entry in std::fs::read_dir(dir)? {
+        if entry?.file_name().to_str().is_some_and(is_skill_file) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Whether nothing is at `path`. An error other than "not found" is no answer.
+pub(crate) fn is_absent(path: &Path) -> io::Result<bool> {
+    match std::fs::symlink_metadata(path) {
+        Ok(_) => Ok(false),
+        Err(e)
+            if matches!(
+                e.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+            ) =>
+        {
+            Ok(true)
+        }
+        Err(e) => Err(e),
+    }
+}
