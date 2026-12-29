@@ -13,7 +13,7 @@ struct PaneView: View {
     var body: some View {
         GlassEffectContainer {
             VStack(alignment: .leading, spacing: 10) {
-                SessionNotes(app: app, openSettings: openSettings)
+                SessionNotes(app: app, openSettings: openSettings, textHeight: 96, isNotice: true)
                 if showsEngine, app.draft == nil {
                     EngineView(app: app)
                     Button("Open a recording…", action: openRecording)
@@ -34,7 +34,10 @@ struct PaneView: View {
         .padding(14)
         .frame(width: 380, alignment: .leading)
         .background(Color(nsColor: .windowBackgroundColor), in: .rect(cornerRadius: 16))
-        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(.separator))
+        .overlay {
+            let edge = RoundedRectangle(cornerRadius: 16)
+            if app.needsHeldNotice { edge.strokeBorder(.orange, lineWidth: 2) } else { edge.strokeBorder(.separator) }
+        }
         .fixedSize()
         // This window is hardly ever the active one, so each click on it is a first click.
         .allowsWindowActivationEvents()
@@ -57,6 +60,8 @@ struct SessionNotes: View {
     let openSettings: @MainActor (SystemPermissions.Page) -> Void
     /// Of a kept text, which scrolls. Full makes it lower when it needs the room.
     var textHeight: CGFloat = 64
+    /// Over another app and not in Full: there the user has to be told more, and can insert the text.
+    var isNotice = false
 
     var body: some View {
         content
@@ -83,16 +88,27 @@ struct SessionNotes: View {
                 Button("Close") { app.dismiss() }
             }
         case .held(let text, let reason):
+            if isNotice {
+                Label { Text(reason.title) } icon: { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange) }
+                    .font(.headline)
+                    .accessibilityAddTraits(.isHeader)
+            }
             line(reason.line)
             if reason == .noField, let missing = app.missingField { line(missing.line).foregroundStyle(.secondary) }
-            ScrollView { Text(text).textSelection(.disabled).frame(maxWidth: .infinity, alignment: .leading) }
-                .frame(height: textHeight)
+            if isNotice, app.canInsertHeldText { line("To insert it now: click your text field, then Insert here.") }
+            if isNotice, app.isHeldTextHidden {
+                line("The text is not shown, because a password field is near.").foregroundStyle(.secondary)
+            } else {
+                ScrollView { Text(text).textSelection(.disabled).frame(maxWidth: .infinity, alignment: .leading) }
+                    .frame(height: textHeight)
+            }
             HStack {
+                if isNotice, app.canInsertHeldText { Button("Insert") { app.insertHeldText() } }
                 Button("Copy") { app.copyHeldText() }
                 Button("Discard") { app.dismiss() }
             }
-            if app.isBlockedByHeldText {
-                line("Copy or discard this text first.").foregroundStyle(.orange)
+            if let blocked = isNotice ? app.blockedLine : app.isBlockedByHeldText ? "Copy or discard this text first." : nil {
+                line(blocked).foregroundStyle(.orange)
             }
         }
     }

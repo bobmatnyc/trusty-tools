@@ -31,10 +31,14 @@ public enum Phase: Equatable, Sendable {
     /// The user's own words.
     public let words: VocabularyModel
     /// Set when a new recording was refused because of held text.
-    public private(set) var isBlockedByHeldText = false
+    public internal(set) var isBlockedByHeldText = false
+    /// Counts the times that the notice of a kept text has to catch the eye: when it comes, and at each refused start or quit.
+    public private(set) var heldSignals = 0
+    /// A password field was or is there, so the notice does not show the text.
+    public private(set) var isHeldTextHidden = false
 
     /// Why no field was found, while text is held for that reason.
-    public private(set) var missingField: MissingField?
+    public internal(set) var missingField: MissingField?
 
     // Past dictations; see DictationController+History.swift.
     public internal(set) var history = History()
@@ -67,6 +71,7 @@ public enum Phase: Equatable, Sendable {
     public internal(set) var isFullAway = false
     /// Other windows cover all of Full.
     public internal(set) var isFullCovered = false
+    public internal(set) var fullHasKeyboard = false
     /// The file panel is open. What it chooses is shown in Full.
     public var isChoosingFile = false
     /// The testers of the Beta section take the microphone here.
@@ -84,6 +89,7 @@ public enum Phase: Equatable, Sendable {
     @ObservationIgnored var downloadWork: Task<Void, Never>?
     @ObservationIgnored var downloadRun = 0
     @ObservationIgnored private var run = 0
+    @ObservationIgnored var isInsertingHeldText = false
     /// The sound, the recognition or the user's session ended by itself, so the text is not inserted.
     @ObservationIgnored private var brokeEarly = false
     /// A password field had the focus at the start, the stop or the insertion, so the text is not kept.
@@ -185,7 +191,7 @@ public enum Phase: Equatable, Sendable {
         case .idle, .notice: start()
         case .recording: stop(early: false)
         case .held:
-            isBlockedByHeldText = true
+            refuseForHeldText()
             ports.log.note(.ignoredPress(.textKept))
         case .starting: ports.log.note(.ignoredPress(.starting))
         case .preparing: ports.log.note(.ignoredPress(.preparing))
@@ -244,9 +250,11 @@ public enum Phase: Equatable, Sendable {
     /// False while text waits that the user has not copied or discarded.
     public func prepareToQuit() -> Bool {
         if case .held = phase {
-            isBlockedByHeldText = true
+            refuseForHeldText()
             return false
         }
+        // It would be lost before the key press. In a moment it is in the field or kept again.
+        if isInsertingHeldText { return false }
         desk.askToEnd(.quit)
         cancel()
         downloadWork?.cancel()
@@ -264,7 +272,7 @@ public enum Phase: Equatable, Sendable {
         await engineWork?.value
     }
 
-    private func enqueue(_ piece: @escaping @MainActor () async -> Void) {
+    func enqueue(_ piece: @escaping @MainActor () async -> Void) {
         let previous = work
         work = Task {
             await previous?.value
@@ -451,15 +459,18 @@ public enum Phase: Equatable, Sendable {
         let reason = await insertion.insert(text, into: field)
         if reason != .noField { missingField = nil } else if isLate { missingField = .tooLate }
         if !isPrivate, reason != .secureField { remember(text, seconds) }
-        if let reason {
-            hold(text, reason)
-            if reason == .noField {
-                ports.log.note(.noField(missingField?.cause ?? (field == nil ? .noElement : .noLongerEditable)))
-            }
+        finish(text, reason, hasField: field != nil)
+    }
+
+    /// After an insertion; nil means that the text arrived.
+    func finish(_ text: String, _ reason: Reason?, hasField: Bool) {
+        guard let reason else {
+            ports.log.note(.inserted)
+            phase = .idle
             return
         }
-        ports.log.note(.inserted)
-        phase = .idle
+        hold(text, reason)
+        if reason == .noField { ports.log.note(.noField(missingField?.cause ?? (hasField ? .noLongerEditable : .noElement))) }
     }
 
     private func remember(_ text: String, _ seconds: Double) {
@@ -468,6 +479,17 @@ public enum Phase: Equatable, Sendable {
 
     private func hold(_ text: String, _ reason: Reason) {
         ports.log.note(reason == .unconfirmed ? .unconfirmed : .held(reason))
+        isBlockedByHeldText = false
+        // Not a question of the protected keyboard: the login window has it while the Mac is locked.
+        isHeldTextHidden = isPrivate || reason == .secureField
         phase = .held(text, reason)
+        heldSignals += 1
+    }
+
+    /// The notice moves to where the user is now, which can be a password field.
+    private func refuseForHeldText() {
+        if isSecure(ports.focus.focusedField()) { isHeldTextHidden = true }
+        isBlockedByHeldText = true
+        heldSignals += 1
     }
 }

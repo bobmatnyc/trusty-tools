@@ -3,6 +3,9 @@ import LocalSpeech
 /// Why: the user reads one plain line about what happened and what they can do.
 /// Test: `everyReasonSaysWhereTheTextIs`
 extension Reason {
+    /// The first thing the user reads in the notice.
+    public var title: String { self == .unconfirmed ? "Your text may not have arrived" : "Your text was not inserted" }
+
     public var line: String {
         switch self {
         case .accessibilityMissing: "Not inserted: Accessibility is off for Trusty Voice. You can copy the text."

@@ -97,6 +97,7 @@ extension DictationController {
     /// count; when it loses the keyboard, the edit ends as with every other app in front.
     public func fullIs(inDock: Bool, hidden: Bool, onThisSpace: Bool, hasKeyboard: Bool, covered: Bool = false) {
         isFullCovered = covered
+        if fullHasKeyboard != hasKeyboard { fullHasKeyboard = hasKeyboard }
         setFullAway(inDock || hidden || !onThisSpace && !(draft != nil && hasKeyboard))
     }
 
@@ -261,6 +262,11 @@ public enum FacePlace {
         origin.x = max(min(origin.x, screen.maxX - size.width), screen.minX)
         origin.y = max(min(origin.y, screen.maxY - size.height), screen.minY)
         return CGRect(origin: origin, size: size)
+    }
+
+    /// The notice of a kept text: in the upper middle of the screen that the user works on, wherever the face is.
+    public static func notice(_ size: CGSize, in screen: CGRect) -> CGRect {
+        CGRect(x: screen.midX - size.width / 2, y: max(screen.maxY - size.height - 24, screen.minY), width: size.width, height: size.height)
     }
 
     /// The pane slides from here to its place: a little nearer to the face, and behind it.

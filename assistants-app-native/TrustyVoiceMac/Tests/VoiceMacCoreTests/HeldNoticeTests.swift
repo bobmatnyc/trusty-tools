@@ -1,0 +1,151 @@
+import Foundation
+import Testing
+@testable import VoiceMacCore
+
+/// The notice of a kept text: when it is there, what it says, and what its buttons do.
+@MainActor struct HeldNoticeTests {
+    let rig = Rig()
+
+    /// The user goes to field 2 before the stop, so the text is kept.
+    private func keepText() async {
+        await rig.record()
+        rig.mac.focused = 2
+        await rig.optionW()
+        #expect(rig.app.phase == .held("secret words", .focusMoved))
+    }
+
+    private func full(onThisSpace: Bool = true, hasKeyboard: Bool = false, covered: Bool = false) {
+        rig.app.fullIs(inDock: false, hidden: false, onThisSpace: onThisSpace, hasKeyboard: hasKeyboard, covered: covered)
+    }
+
+    @Test func aKeptTextHasItsNoticeUnlessTheUserWorksInFull() async {
+        #expect(!rig.app.needsHeldNotice)
+        await keepText()
+        #expect(rig.app.needsHeldNotice, "Mini")
+        rig.app.closeView()
+        #expect(rig.app.needsHeldNotice, "no window")
+        rig.app.switchView(to: .full)
+        full(covered: true)
+        #expect(rig.app.needsHeldNotice, "Full is behind another window")
+        full()
+        #expect(rig.app.needsHeldNotice, "Full is seen, but the user types in another app")
+        full(onThisSpace: false)
+        #expect(rig.app.needsHeldNotice, "another app fills the screen")
+        full(hasKeyboard: true)
+        #expect(!rig.app.needsHeldNotice, "Full shows the text itself")
+        full()
+        rig.app.editShortcut()
+        #expect(!rig.app.needsHeldNotice, "the editor in Full needs the keyboard")
+        rig.app.cancelDraft()
+        #expect(rig.app.needsHeldNotice)
+        rig.app.dismiss()
+        #expect(!rig.app.needsHeldNotice)
+    }
+
+    @Test func theNoticeSaysWhatHappenedWithoutTheText() async throws {
+        await keepText()
+        let words = try #require(rig.app.heldAnnouncement)
+        #expect(words.hasPrefix("Your text was not inserted.") && words.contains("you moved to another field"))
+        #expect(!words.contains("secret"))
+        #expect(Reason.unconfirmed.title == "Your text may not have arrived")
+        rig.app.dismiss()
+        #expect(rig.app.heldAnnouncement == nil)
+    }
+
+    @Test func insertPutsTheTextOnceIntoTheFieldOfTheClick() async {
+        await keepText()
+        #expect(rig.app.canInsertHeldText && rig.mac.presses == 0)
+        for _ in 0..<2 { rig.app.insertHeldText() }
+        await rig.app.settle()
+        rig.app.insertHeldText()
+        await rig.app.settle()
+        #expect(rig.mac.fields[2]?.text == "secret words" && rig.mac.fields[1]?.text == "")
+        #expect(rig.mac.presses == 1 && rig.app.phase == .idle)
+        #expect(rig.mac.hasOldClipboard)
+        #expect(rig.log.events.last == .inserted)
+    }
+
+    /// The user looks first: the text may be in the field already.
+    @Test func aTextThatMayHaveArrivedIsNotInsertedAgain() async {
+        rig.mac.ignoresPaste = true
+        await rig.record()
+        await rig.optionW()
+        #expect(rig.app.phase == .held("secret words", .unconfirmed) && !rig.app.canInsertHeldText)
+        rig.app.insertHeldText()
+        await rig.app.settle()
+        #expect(rig.mac.presses == 1 && rig.app.phase == .held("secret words", .unconfirmed))
+    }
+
+    @Test func insertNeedsATextFieldWithoutAPassword() async {
+        await keepText()
+        rig.mac.focused = nil
+        rig.app.insertHeldText()
+        await rig.app.settle()
+        #expect(rig.app.phase == .held("secret words", .noField) && rig.app.missingField == .noElement)
+        rig.mac.focused = 2
+        rig.mac.fields[2]?.isSecure = true
+        rig.app.insertHeldText()
+        await rig.app.settle()
+        #expect(rig.app.phase == .held("secret words", .secureField) && rig.app.isHeldTextHidden)
+        #expect(rig.mac.presses == 0)
+    }
+
+    @Test func aTextNearAPasswordFieldIsNotShown() async {
+        await keepText()
+        #expect(!rig.app.isHeldTextHidden)
+        rig.mac.fields[2]?.isSecure = true
+        rig.app.toggle()
+        #expect(rig.app.isHeldTextHidden, "the notice comes to the user, who is in a password field now")
+        rig.app.dismiss()
+        await rig.record()
+        await rig.optionW()
+        #expect(rig.app.phase == .held("secret words", .secureField) && rig.app.isHeldTextHidden)
+        rig.app.dismiss()
+        rig.mac.fields[2]?.isSecure = false
+        rig.mac.focused = 1
+        await keepText()
+        #expect(!rig.app.isHeldTextHidden)
+    }
+
+    @Test func aLockedMacDoesNotHideTheText() async {
+        await rig.record()
+        rig.mac.isKeyboardProtected = true
+        rig.app.interrupt()
+        await rig.app.settle()
+        #expect(rig.app.phase == .held("secret words", .stoppedEarly) && !rig.app.isHeldTextHidden)
+    }
+
+    @Test func eachRefusedStartOrQuitCallsForTheEyeAgain() async {
+        await keepText()
+        let signals = rig.app.heldSignals
+        #expect(signals == 1 && rig.app.blockedLine == nil)
+        rig.app.toggle()
+        #expect(rig.app.heldSignals == 2)
+        #expect(rig.app.blockedLine == "This text waits first: insert, copy or discard it.")
+        #expect(rig.app.heldAnnouncement?.contains("waits first") == true)
+        #expect(!rig.app.prepareToQuit() && rig.app.heldSignals == 3)
+        // Return, Space and Esc belong to the app in front.
+        for key in [UInt16(36), 49, 53] { #expect(!rig.keys.press(key)) }
+        #expect(rig.mac.presses == 0 && rig.app.phase == .held("secret words", .focusMoved))
+    }
+
+    @Test func aQuitWhileAKeptTextGoesInIsRefused() async {
+        await keepText()
+        rig.pauses.isHeld = true
+        rig.app.insertHeldText()
+        await rig.wait { rig.pauses.isWaiting }
+        #expect(!rig.app.prepareToQuit())
+        rig.pauses.release()
+        await rig.app.settle()
+        #expect(rig.mac.fields[2]?.text == "secret words" && rig.app.phase == .idle)
+        #expect(rig.app.prepareToQuit())
+    }
+
+    @Test(arguments: [CGRect(x: 0, y: 0, width: 1_440, height: 875), CGRect(x: -1_920, y: 200, width: 1_920, height: 1_055),
+                      CGRect(x: 0, y: 0, width: 800, height: 200)])
+    func theNoticeIsInTheUpperMiddleOfItsScreen(screen: CGRect) {
+        let frame = FacePlace.notice(CGSize(width: 380, height: 190), in: screen)
+        #expect(screen.contains(frame) && frame.midX == screen.midX)
+        #expect(screen.maxY - frame.maxY <= 24)
+    }
+}
