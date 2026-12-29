@@ -35,10 +35,10 @@ public enum ParakeetModel: Sendable, CaseIterable {
     }
 
     private static func manifest(_ name: String, _ revision: String, _ files: [ModelFile]) -> ModelManifest {
-        // A fixed text that is always a URL.
+        // Fixed texts that are always a URL and safe paths.
         ModelManifest(id: "\(name)-\(revision.prefix(8))",
                       source: URL(string: "https://huggingface.co/FluidInference/\(name)/resolve/\(revision)/")!,
-                      files: files)
+                      files: files)!
     }
 
     private static let v2Files: [ModelFile] = [

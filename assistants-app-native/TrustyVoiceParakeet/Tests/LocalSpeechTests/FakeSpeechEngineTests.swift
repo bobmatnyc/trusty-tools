@@ -27,6 +27,11 @@ import Testing
         await eventually { engine.state == .downloading(0.5) }
         engine.cancelDownload()
         await #expect(throws: CancellationError.self) { try await download.value }
+        let second = Task { try await engine.download() }
+        await eventually { engine.state == .downloading(0.5) }
+        second.cancel()
+        await #expect(throws: CancellationError.self) { try await second.value }
+        #expect(engine.state == .notDownloaded(bytes: ParakeetModel.current.bytes))
         let load = Task { try await engine.prepare() }
         await eventually { engine.state == .preparing }
         engine.letGo()

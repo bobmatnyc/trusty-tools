@@ -8,7 +8,7 @@ no fallback to another engine.
 import LocalSpeech
 import TrustyVoiceParakeet
 
-let engine: any SpeechEngine = ModelEngine.parakeet(in: folder)
+let engine: any SpeechEngine = ModelEngine.parakeet(in: models)   // the folder for all models of the app
 await engine.refresh()                            // looks; loads and downloads nothing
 try await engine.download()                       // only after a click of the user; engine.state has the progress
 try await engine.prepare()                        // checks all files and loads; the first time can take minutes
@@ -30,7 +30,8 @@ The name and the size for a settings page need no engine, start nothing and look
 
 - Only `download` uses the network: huggingface.co and *.hf.co, without cookies or an account. Every file has a fixed SHA-256
   sum, checked after the download and before each load.
-- An app gives each engine its own folder and keeps one engine for it. `remove` deletes all of the folder.
+- An app gives the folder for all its models, for example `Application Support/<bundle id>/Models`, and keeps one engine for it.
+  Parakeet uses only `Parakeet/parakeet-tdt-0.6b-v2-coreml-ee09c569` inside, and `remove` deletes only `Parakeet`.
 - Two processes must not share a folder. There is no lock yet: a look, a check, a download or a removal in one would delete
   files of the other.
 - Sums, loading and recognition never run on the main thread.

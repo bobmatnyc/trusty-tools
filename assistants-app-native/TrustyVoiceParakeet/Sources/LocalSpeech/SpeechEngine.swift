@@ -32,12 +32,14 @@ public enum ModelState: Equatable, Sendable {
     func refresh() async
 
     /// Only after the user's click. Returns at the end. Does nothing while a download runs or when the model is there.
-    /// Throws a `ModelFailure`, `ModelProblem.damaged` or a `CancellationError`; `state` says the same.
+    /// Throws a `ModelFailure`, `ModelProblem.damaged` or a `CancellationError`; `state` says the same. During a `remove`
+    /// it throws `ModelProblem.missing`.
     func download() async throws
     /// The state is `notDownloaded` at once, and the partial files are deleted.
     func cancelDownload()
 
-    /// Loads the model. A second call waits for the first one. Throws like `download`, and `ModelProblem.missing`.
+    /// Loads the model. A second call waits for the first one. Throws like `download`, and `ModelProblem.missing` when the
+    /// files are not there, and during a `download` or a `remove`.
     /// It cannot be stopped; `release` makes it end without a loaded model.
     func prepare() async throws
     /// Gives the memory back, also when a `prepare` ends later, and after a transcription that still computes.

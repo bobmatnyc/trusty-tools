@@ -13,6 +13,7 @@ import Observation
     private let recognizer: any Recognizer
     /// False once the app released the model; a load that ends later gives its memory back.
     @ObservationIgnored private var isWanted = false
+    @ObservationIgnored private var isRemoving = false
     @ObservationIgnored private var downloading: Task<Void, any Error>?
     @ObservationIgnored private var loading: Task<Void, any Error>?
     @ObservationIgnored private var unloading: Task<Void, Never>?
@@ -59,6 +60,7 @@ import Observation
     // MARK: Files
 
     public func download() async throws {
+        guard !isRemoving else { throw ModelProblem.missing }
         guard downloading == nil, loading == nil, state != .ready else { return }
         show(.downloading(0))
         downloads += 1
@@ -101,11 +103,11 @@ import Observation
     }
 
     public func remove() async throws {
+        isRemoving = true
+        defer { isRemoving = false }
         cancelDownload()
         release()
         _ = await loading?.result
-        // A `prepare` during this wait has no files any more.
-        release()
         await unloading?.value
         do {
             try await store.remove()
@@ -118,7 +120,7 @@ import Observation
     // MARK: Memory
 
     public func prepare() async throws {
-        guard downloading == nil else { throw ModelProblem.missing }
+        guard downloading == nil, !isRemoving else { throw ModelProblem.missing }
         isWanted = true
         while state != .ready {
             guard isWanted else { throw CancellationError() }

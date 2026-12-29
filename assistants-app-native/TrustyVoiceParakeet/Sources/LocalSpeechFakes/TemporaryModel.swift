@@ -53,7 +53,7 @@ public final class TemporaryModel: Sendable {
         let files = Self.contents.sorted { $0.key < $1.key }.map {
             ModelFile($0.key, Int64($0.value.count), SHA256.hash(data: $0.value).map { String(format: "%02x", $0) }.joined())
         }
-        store = ModelStore(ModelManifest(id: "model-1", source: URL(string: "https://huggingface.co/x/resolve/1/")!, files: files),
+        store = ModelStore(ModelManifest(id: "model-1", source: URL(string: "https://huggingface.co/x/resolve/1/")!, files: files)!,
                            in: directory, host: host)
     }
     deinit { try? FileManager.default.removeItem(at: directory) }

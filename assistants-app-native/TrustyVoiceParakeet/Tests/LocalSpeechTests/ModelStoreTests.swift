@@ -35,7 +35,7 @@ struct ModelStoreTests {
     @Test func aTooLargeFileStopsTheDownload() async throws {
         await model.host.setEndless()
         let download = Task { [model] in try await model.store.download { _ in } }
-        for _ in 0..<3_000 where await !model.host.wasStopped { try await Task.sleep(for: .milliseconds(1)) }
+        await eventually { await model.host.wasStopped }
         #expect(await model.host.wasStopped)
         download.cancel()
         await #expect(throws: ModelProblem.damaged) { try await download.value }
@@ -64,7 +64,7 @@ struct ModelStoreTests {
     @Test func aCancelledDownloadLeavesNothing() async throws {
         await model.host.setHangs(true)
         let download = Task { [model] in try await model.store.download { _ in } }
-        while await model.host.urls.isEmpty { try await Task.sleep(for: .milliseconds(1)) }
+        await eventually { await !model.host.urls.isEmpty }
         #expect(await !model.store.isInstalled())
         // The look above must not delete a download that runs.
         #expect(model.names.count == 1)
@@ -117,7 +117,7 @@ struct ModelStoreTests {
         let other = URL(string: "https://huggingface.co/y/resolve/2/")!
         let host = FakeHost(["resolve/2/tokenizer.json": data])
         let manifest = ModelManifest(id: "model-2", source: URL(string: "https://huggingface.co/x/resolve/1/")!,
-                                     files: [ModelFile("tokenizer/tokenizer.json", 5, sum, from: other)])
+                                     files: [ModelFile("tokenizer/tokenizer.json", 5, sum, from: other)])!
         let store = ModelStore(manifest, in: model.directory, host: host)
         try await store.download { _ in }
         #expect(await host.urls.map(\.absoluteString) == ["https://huggingface.co/y/resolve/2/tokenizer.json"])
@@ -125,6 +125,20 @@ struct ModelStoreTests {
         #expect(try Data(contentsOf: file) == data)
         try Data("other".utf8).write(to: file)
         await #expect(throws: ModelProblem.damaged) { try await store.verified() }
+    }
+
+    @Test func aManifestThatLeavesItsFolderIsRefused() throws {
+        let source = try #require(URL(string: "https://huggingface.co/x/resolve/1/"))
+        func manifest(_ id: String, _ path: String) -> ModelManifest? {
+            ModelManifest(id: id, source: source, files: [ModelFile("vocab.json", 1, ""), ModelFile(path, 1, "")])
+        }
+        #expect(manifest("model-1", "a.mlmodelc/weights/weight..bin") != nil)
+        for path in ["", "/", "/etc/hosts", "..", "../other", "a/../../other", "a//b", "a/", "./a"] {
+            #expect(manifest("model-1", path) == nil, "path \(path)")
+        }
+        for id in ["", "/", "/tmp", ".", "..", "../Whisper", "a/b", ".partial-1"] {
+            #expect(manifest(id, "vocab.json") == nil, "id \(id)")
+        }
     }
 
     /// A settings page shows both before anything exists.

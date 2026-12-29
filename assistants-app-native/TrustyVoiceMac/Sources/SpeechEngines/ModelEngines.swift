@@ -8,7 +8,6 @@ import VoiceMacCore
 /// Test: scripts/remote-model-test.sh
 extension ModelTranscriber {
     public static func parakeet(in models: URL, log: any EventLog, read: @escaping SoundReader) -> ModelTranscriber {
-        ModelTranscriber(store: .parakeet(in: models.appending(path: "Parakeet", directoryHint: .isDirectory)),
-                         recognizer: ParakeetRecognizer(.current), log: log, read: read)
+        ModelTranscriber(store: .parakeet(in: models), recognizer: ParakeetRecognizer(.current), log: log, read: read)
     }
 }

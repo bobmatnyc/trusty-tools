@@ -15,14 +15,26 @@ import TrustyVoiceParakeet
         #expect(ParakeetRecognizer(.current).minimumSamples > 0)
     }
 
-    /// Trusty Voice for the Mac has the model in a folder with this name. Another name would download it again.
+    /// Trusty Voice for the Mac has the model at this place inside its folder for models. Another place would download it again.
+    private static let place = "Parakeet/parakeet-tdt-0.6b-v2-coreml-ee09c569"
+
     @Test func aModelThatIsThereIsFound() async throws {
-        let folder = FileManager.default.temporaryDirectory.appending(path: "ParakeetEngineTests-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: folder) }
-        try FileManager.default.createDirectory(at: folder.appending(path: "parakeet-tdt-0.6b-v2-coreml-ee09c569"),
-                                                withIntermediateDirectories: true)
-        let engine = ModelEngine.parakeet(in: folder)
+        let models = FileManager.default.temporaryDirectory.appending(path: "ParakeetEngineTests-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: models) }
+        try FileManager.default.createDirectory(at: models.appending(path: Self.place), withIntermediateDirectories: true)
+        let engine = ModelEngine.parakeet(in: models)
         await engine.refresh()
         #expect(engine.state == .downloaded)
+    }
+
+    /// The app may give a folder with other things in it.
+    @Test func aRemovalLeavesTheOtherFoldersAlone() async throws {
+        let models = FileManager.default.temporaryDirectory.appending(path: "ParakeetEngineTests-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: models) }
+        for path in [Self.place, "Whisper"] {
+            try FileManager.default.createDirectory(at: models.appending(path: path), withIntermediateDirectories: true)
+        }
+        try await ModelEngine.parakeet(in: models).remove()
+        #expect(try FileManager.default.contentsOfDirectory(atPath: models.path) == ["Whisper"])
     }
 }

@@ -46,15 +46,17 @@ public actor ParakeetRecognizer: Recognizer {
 }
 
 extension ModelStore {
-    /// `directory` belongs to Parakeet alone. The model lies in a folder inside, named after its revision.
-    public static func parakeet(in directory: URL, model: ParakeetModel = .current) -> ModelStore {
-        ModelStore(model.manifest, in: directory, host: HuggingFaceHost())
+    /// `models` is the folder for all models of the app. This uses only the folder `Parakeet` inside, with a folder in it
+    /// that is named after the revision of the model.
+    public static func parakeet(in models: URL, model: ParakeetModel = .current) -> ModelStore {
+        ModelStore(model.manifest, in: models.appending(path: "Parakeet", directoryHint: .isDirectory), host: HuggingFaceHost())
     }
 }
 
 extension ModelEngine {
-    /// Make one engine for each directory, and keep it: `remove` deletes all of the directory.
-    public static func parakeet(in directory: URL, model: ParakeetModel = .current) -> ModelEngine {
-        ModelEngine(store: .parakeet(in: directory, model: model), recognizer: ParakeetRecognizer(model))
+    /// `models` is the folder for all models of the app; `remove` deletes only the folder `Parakeet` inside. Make one
+    /// engine for each folder, and keep it.
+    public static func parakeet(in models: URL, model: ParakeetModel = .current) -> ModelEngine {
+        ModelEngine(store: .parakeet(in: models, model: model), recognizer: ParakeetRecognizer(model))
     }
 }

@@ -47,6 +47,8 @@ struct HostFault: Sendable {
         await model.host.setHangs(at: "vocab.json")
         let download = Task { try await engine.download() }
         await eventually { if case .downloading(let done) = engine.state { done > 0.9 } else { false } }
+        // The progress comes before the check of the first file, and only then the second one is asked for.
+        await eventually { await model.host.urls.count == 2 }
         return download
     }
 
@@ -140,6 +142,25 @@ struct HostFault: Sendable {
         #expect(engine.state == .ready)
     }
 
+    /// Its folder stays, but it does not count as a model.
+    @Test func aDamagedModelThatCannotBeDeletedIsNotTakenAsGood() async throws {
+        try await model.store.download { _ in }
+        try model.damageWeights()
+        let files = FileManager.default
+        try files.setAttributes([.posixPermissions: 0o500], ofItemAtPath: model.directory.path)
+        defer { try? files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: model.directory.path) }
+        await #expect(throws: ModelProblem.damaged) { try await engine.prepare() }
+        #expect(model.names == ["model-1"])
+        await #expect(throws: ModelFailure.self) { try await engine.download() }
+        #expect(engine.state != .downloaded)
+        await engine.refresh()
+        #expect(engine.state == .notDownloaded(bytes: Self.size))
+        try files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: model.directory.path)
+        try await engine.download()
+        try await engine.prepare()
+        #expect(engine.state == .ready)
+    }
+
     @Test func withoutFilesThereIsNothingToLoad() async throws {
         await #expect(throws: ModelProblem.missing) { try await engine.prepare() }
         #expect(engine.state == .notDownloaded(bytes: Self.size))
@@ -221,6 +242,25 @@ struct HostFault: Sendable {
         #expect(engine.state == .notDownloaded(bytes: Self.size))
         #expect(!recognizer.isLoaded)
         #expect(!FileManager.default.fileExists(atPath: model.directory.path))
+    }
+
+    /// The removal waits for the transcription. A load in between would end without its files.
+    @Test func aPrepareDuringARemovalIsRefused() async throws {
+        try await loaded()
+        recognizer.textHangs = true
+        let work = Task { try await engine.transcribe(Self.sound) }
+        await eventually { recognizer.isHanging }
+        let removal = Task { try await engine.remove() }
+        await eventually { engine.state == .downloaded }
+        let load = Task { try await engine.prepare() }
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(engine.state == .downloaded)
+        recognizer.release()
+        try await removal.value
+        await #expect(throws: ModelProblem.missing) { try await load.value }
+        _ = await work.result
+        #expect(engine.state == .notDownloaded(bytes: Self.size))
+        #expect(!recognizer.isLoaded && recognizer.loads == 1)
     }
 
     @Test func aFailedRemovalIsSaid() async throws {

@@ -37,7 +37,12 @@ import Observation
         downloads += 1
         let mine = downloads
         state = .downloading(0.5)
-        while hangs, downloads == mine, case .downloading = state { try await pause() }
+        do {
+            while hangs, downloads == mine, case .downloading = state { try await pause() }
+        } catch {
+            if downloads == mine { cancelDownload() }
+            throw error
+        }
         guard downloads == mine, case .downloading = state else { throw CancellationError() }
         try end(.download)
         state = .downloaded
@@ -50,7 +55,11 @@ import Observation
     public func prepare() async throws {
         prepares += 1
         state = .preparing
-        while hangs, state == .preparing { try await pause() }
+        // Like the real one, it goes on when the task of the caller is cancelled.
+        while hangs, state == .preparing {
+            try? await pause()
+            await Task.yield()
+        }
         guard state == .preparing else { throw CancellationError() }
         try end(.prepare)
         state = .ready

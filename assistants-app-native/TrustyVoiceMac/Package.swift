@@ -5,7 +5,7 @@ let package = Package(
     name: "TrustyVoiceMac",
     platforms: [.macOS(.v26)],
     dependencies: [
-        // Parakeet, its download and the files of a model; the Trusty Assistants app uses it too.
+        // Parakeet, its download and the files of a model, as a package that another app can use too.
         .package(path: "../TrustyVoiceParakeet"),
         // 0.18.8 with the same trait as the iPhone app: speech recognition and speakers, no text-to-speech.
         // TrustyVoiceParakeet names the same revision without the trait; SwiftPM builds it once, with the trait.
