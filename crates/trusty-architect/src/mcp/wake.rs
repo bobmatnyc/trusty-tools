@@ -9,7 +9,12 @@
 //! `codex-push.lock`. [`super::frame`] writes the message: the text in full,
 //! or a pointer. The claim is the row `<mid>-<n>` of `codex-outbox.json`, `n`
 //! being the reply's position among the stored replies to `mid`. File, lock
-//! and key are those of the Python sender, so its rows stay valid claims.
+//! and key are those of the Python sender, so its rows stay valid claims. That
+//! sender's `tick` must stay off: it claims by row and knows no text, so it
+//! would send a pointer for a repeated text, or claim an event before it goes
+//! out in full.
+//! One text to one message is one event, `--force` or not. A repeat is stored
+//! and gets a number, but its claim is the one an equal text already has.
 //! A claim's `state` decides what a later call may do:
 //!
 //! | state | meaning | a later call |
@@ -63,7 +68,7 @@ const MAX_TRIES: i64 = 2;
 /// The options of one `reply`.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct Options<'a> {
-    /// `--force`: store a short text, or the same text again.
+    /// `--force`: store a short text, or the same text again, which is not sent again.
     pub force: bool,
     /// `--done`: the task this reply completes.
     pub done: Option<&'a str>,
@@ -326,7 +331,9 @@ fn queue(argv: &[String]) -> (&'static str, String) {
 /// Test: `the_claim_is_on_disk_before_the_queue_command_runs`,
 /// `two_processes_with_one_reply_send_it_once`,
 /// `concurrent_replies_are_each_sent_once`,
-/// `a_forced_repeat_is_a_reply_of_its_own`,
+/// `a_forced_repeat_is_stored_and_never_sent_again`,
+/// `a_forced_repeat_after_a_timeout_is_not_sent_again`,
+/// `a_claim_on_any_row_of_a_text_covers_the_text`,
 /// `a_crash_after_the_claim_is_never_queued_again`,
 /// `a_timeout_is_never_queued_again`,
 /// `a_non_zero_exit_is_never_queued_again`,
@@ -357,21 +364,45 @@ fn wake(
     let thread = asked.thread;
 
     let replies = stored_replies(&inbox.path("mcp-replies.jsonl"), mid)?;
-    let same = |r: &(Option<f64>, String)| strip(&r.1) == strip(body);
-    // #14516: without --force one text is one reply, even when two processes
-    // both stored it. With --force a repeat is a new reply, so the last row is it.
-    let found = if opts.force {
-        replies.iter().rposition(same)
-    } else {
-        replies.iter().position(same)
-    };
-    let (n, (stored_at, stored)) = found
-        .and_then(|i| Some((i + 1, replies.get(i)?)))
+    // Every row that holds this text: --force, or two processes at once, stores it again.
+    let same: Vec<_> = replies
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| strip(&r.1) == strip(body))
+        .map(|(i, r)| (format!("{mid}-{}", i + 1), r))
+        .collect();
+    let mut chosen = same
+        .first()
         .ok_or("the stored reply was not found again in mcp-replies.jsonl")?;
-    let event = format!("{mid}-{n}");
+
+    let default = ["/opt/homebrew/bin/codex".to_owned()];
+    let mut argv =
+        crate::bootstrap::command_var(d.env, "architect-mcp", "CODEX_PUSH_CMD", &default)
+            .map_err(|e| e.trim_end().to_owned())?;
+    if argv.is_empty() {
+        return Err("CODEX_PUSH_CMD is blank".to_owned());
+    }
+    argv.extend(["queue", "--disable", "daemon_auto_start", "--thread"].map(String::from));
+
+    // #14516: held until the result is saved, so a concurrent call reads a settled claim.
+    let _held = lock(&inbox.path("codex-push.lock"), Some(LOCK_WAIT))
+        .map_err(|e| format!("codex-push.lock: {e}; run this again"))?;
+    let mut outbox = load_outbox(inbox)?;
+    // #14516: a claim on any of the rows is a claim on the text; one that never
+    // started is taken up again under its own event id.
+    let mut used = 0;
+    for row in &same {
+        covered_by_done_claim(&outbox, mid, &thread, row.1.0)?;
+        let n = tries_used(&outbox, &row.0)?;
+        if n > used {
+            (chosen, used) = (row, n);
+        }
+    }
+    let tries = used + 1;
+    let (event, stored) = (chosen.0.as_str(), chosen.1.1.as_str());
     let e = Event {
         mid,
-        id: &event,
+        id: event,
         task: opts.done.or(opts.task),
         done: opts.done.is_some(),
     };
@@ -386,23 +417,7 @@ fn wake(
         None => ("full", full(&e, stored), "in full".to_owned()),
         Some(why) => ("pointer", pointer(&e), format!("as a pointer: {why}")),
     };
-
-    let default = ["/opt/homebrew/bin/codex".to_owned()];
-    let mut argv =
-        crate::bootstrap::command_var(d.env, "architect-mcp", "CODEX_PUSH_CMD", &default)
-            .map_err(|e| e.trim_end().to_owned())?;
-    if argv.is_empty() {
-        return Err("CODEX_PUSH_CMD is blank".to_owned());
-    }
-    argv.extend(["queue", "--disable", "daemon_auto_start", "--thread"].map(String::from));
     argv.extend([thread.clone(), "--message".to_owned(), message]);
-
-    // #14516: held until the result is saved, so a concurrent call reads a settled claim.
-    let _held = lock(&inbox.path("codex-push.lock"), Some(LOCK_WAIT))
-        .map_err(|e| format!("codex-push.lock: {e}; run this again"))?;
-    let mut outbox = load_outbox(inbox)?;
-    covered_by_done_claim(&outbox, mid, &thread, *stored_at)?;
-    let tries = tries_used(&outbox, &event)? + 1;
     let now = d.clock.now_unix();
     let mut save = |state: &str| {
         // `created` is for the Python sender, which reads it in every row.
@@ -415,7 +430,7 @@ fn wake(
             ("last", PyValue::Float(now)),
             ("form", text(form)),
         ]);
-        set(&mut outbox, &event, row);
+        set(&mut outbox, event, row);
         write_atomic(
             &inbox.path("codex-outbox.json"),
             dumps(&outbox, Some(1), true),

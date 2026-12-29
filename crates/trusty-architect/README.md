@@ -727,18 +727,20 @@ trusty-architect-mcp ack <id> [<id> ...] --note NOTE
 - The message holds the text in full, every line quoted with `> `, between a
   head line with the event id and an end line that asks for the `ack`. A pointer
   without any of the text goes instead when the text has over 2,000 characters,
-  may hold a secret (`looks_secret`, `secret_shape`, a `Bearer` token), holds
-  `$name` or `](`, or holds a control character (tab included) or a
-  text-direction character; when the thread was linked by hand (its row has a
+  may hold a secret (`looks_secret`, `secret_shape`, a `Bearer` or `Basic` token,
+  a value on a name such as `"password"` or `AWS_SECRET_ACCESS_KEY`), holds
+  `$name` or a markdown link, or holds a control character (tab included), an
+  invisible or a text-direction character; when the thread was linked by hand (its row has a
   `ts`); or with `--pointer`.
 - The event id is `<message id>-<n>`, the reply being the `n`th stored for that
   message. It is claimed in `inbox/codex-outbox.json`, under
   `inbox/codex-push.lock`, before the command runs. Only a command that could
   not be started allows one more attempt; a non-zero exit, a timeout or a crash
   after the claim allows none, so a message can be lost but not doubled. If a
-  crash came before the claim, the same command again sends it. Without
-  `--force` the same text is the same event; with it, a new one. A malformed
-  outbox refuses the wake. The exit code reports the reply, not the wake.
+  crash came before the claim, the same command again sends it. One text to one
+  message is one event: with `--force` a repeat is stored again but not sent
+  again, while another text is an event of its own. The Python sender's `tick`
+  must stay off. A malformed outbox refuses the wake. The exit code reports the reply, not the wake.
 - Older claims stay valid. A `<message id>-<n>` row of the Python sender stops
   that event in every state. A `done:<task>:<thread>` row stops the replies to
   its message that were stored no later than the claim, unless its state is

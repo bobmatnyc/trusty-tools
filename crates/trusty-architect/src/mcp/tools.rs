@@ -326,7 +326,7 @@ fn wait_secs(v: &PyValue) -> Result<f64, ToolFail> {
 /// event id of a stored reply to this message, it records the ack and answers
 /// at once, without the replies; any other `ack` is refused.
 /// Test: `an_ack_is_recorded_and_answered_without_the_body`,
-/// `an_ack_for_another_message_or_an_unknown_event_is_refused`, the `serve-get-reply-*` recordings, `get_reply_waits_then_reports_pending`,
+/// `an_ack_for_another_message_or_an_unknown_event_is_refused`, `an_ack_never_waits`, the `serve-get-reply-*` recordings, `get_reply_waits_then_reports_pending`,
 /// `get_reply_records_how_many_replies_it_returned`.
 ///
 /// # Errors

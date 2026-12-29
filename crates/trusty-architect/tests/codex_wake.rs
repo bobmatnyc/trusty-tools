@@ -918,20 +918,89 @@ fn two_processes_with_one_reply_send_it_once() {
     assert_eq!(rig.calls(), [sent(THREAD, &full(&mid, 1, "", TEXT))]);
 }
 
+/// Short texts always need `--force`, so it must not mean "send again".
 #[test]
-fn a_forced_repeat_is_a_reply_of_its_own() {
+fn a_forced_repeat_is_stored_and_never_sent_again() {
     let rig = Rig::new();
     let mid = rig.ask(Some(THREAD));
-    for _ in 0..2 {
-        rig.say(&mid, "OK", &["--force"]);
-    }
+    rig.say(&mid, "OK, go", &["--force"]);
+    let said = rig.say(&mid, "OK, go", &["--force"]);
+    assert_eq!(
+        said,
+        format!(
+            "replied and acked {mid} (follow-up)\ncodex wake: not sent: {mid}-1 was already sent to this thread\n"
+        )
+    );
+    assert_eq!(rig.text("mcp-replies.jsonl").lines().count(), 2);
+    // Another text is another event, numbered by its row.
+    rig.say(&mid, "Stop", &["--force"]);
     assert_eq!(
         rig.calls(),
         [
-            sent(THREAD, &full(&mid, 1, "", "OK")),
-            sent(THREAD, &full(&mid, 2, "", "OK"))
+            sent(THREAD, &full(&mid, 1, "", "OK, go")),
+            sent(THREAD, &full(&mid, 3, "", "Stop"))
         ]
     );
+}
+
+/// The thread may have the text although the command timed out (real 20 s bound).
+#[test]
+fn a_forced_repeat_after_a_timeout_is_not_sent_again() {
+    let rig = Rig::new();
+    let mid = rig.ask(Some(THREAD));
+    rig.stub("sleep 300");
+    let said = rig.say(&mid, "OK, go", &["--force"]);
+    assert!(
+        said.contains(&format!("unknown for {mid}-1")) && !said.contains("again"),
+        "{said}"
+    );
+    rig.stub("exit 0");
+    let said = rig.say(&mid, "OK, go", &["--force"]);
+    assert!(
+        said.contains(&format!("not sent: an earlier wake for {mid}-1")),
+        "{said}"
+    );
+    assert_eq!(rig.calls(), [sent(THREAD, &full(&mid, 1, "", "OK, go"))]);
+}
+
+/// The advice "run the same command again" holds with `--force` too.
+#[test]
+fn a_forced_repeat_retries_a_command_that_never_started() {
+    let rig = Rig::new();
+    let mid = rig.ask(Some(THREAD));
+    let o = rig
+        .command(&["reply", &mid, "OK, go", "--force"])
+        .env("CODEX_PUSH_CMD", rig.dir.path().join("missing"))
+        .output()
+        .unwrap();
+    let said = text(&o.stdout);
+    assert!(said.contains("run the same command again"), "{said}");
+    for _ in 0..2 {
+        rig.say(&mid, "OK, go", &["--force"]);
+    }
+    assert_eq!(rig.calls(), [sent(THREAD, &full(&mid, 1, "", "OK, go"))]);
+}
+
+/// The Python sender claimed by row, so the claimed row need not be the first.
+#[test]
+fn a_claim_on_any_row_of_a_text_covers_the_text() {
+    let rig = Rig::new();
+    let mid = rig.ask(Some(THREAD));
+    for _ in 0..2 {
+        rig.append("mcp-replies.jsonl", &json!({"id": mid, "text": TEXT}));
+    }
+    let mut rows = json!({});
+    rows[format!("{mid}-2")] = json!({"id": mid, "thread": THREAD, "state": "queued"});
+    fs::write(rig.path(OUTBOX), rows.to_string()).unwrap();
+    for more in [&[][..], &["--force"][..]] {
+        let said = rig.say(&mid, TEXT, more);
+        assert!(
+            said.contains(&format!("not sent: {mid}-2 was already sent")),
+            "{said}"
+        );
+    }
+    rig.say(&mid, TEXT2, &[]);
+    assert_eq!(rig.calls(), [sent(THREAD, &full(&mid, 4, "", TEXT2))]);
 }
 
 /// The stored reply is whole; the message and the output hold none of it.
@@ -953,7 +1022,7 @@ fn a_text_that_may_not_go_in_full_sends_a_pointer_without_it() {
         ("See [the page](https://example.com)", skill),
         (
             "The first line\rand the second",
-            "it holds a control or text-direction character",
+            "it holds a control, invisible or text-direction character",
         ),
     ]
     .into_iter()
@@ -1098,4 +1167,61 @@ fn an_old_done_claim_that_never_started_covers_nothing() {
     old_done_claim(&rig, &mid, "failed");
     rig.done(&mid, TEXT, TASK);
     assert_eq!(rig.calls(), [call(THREAD, TASK, &mid, 1, TEXT)]);
+}
+
+/// A server row does not turn a hand-linked thread into one that was seen asking.
+#[test]
+fn a_thread_linked_by_the_server_and_by_hand_gets_pointers_only() {
+    let by_hand = |rig: &Rig, mid: &str| {
+        rig.append(
+            "codex-threads.jsonl",
+            &json!({"id": mid, "thread": THREAD, "ts": "2026-11-27T12:00:00Z"}),
+        );
+    };
+    let rig = Rig::new();
+    let after = rig.ask(Some(THREAD));
+    by_hand(&rig, &after);
+    let before = rig.ask(None);
+    by_hand(&rig, &before);
+    rig.append(
+        "codex-threads.jsonl",
+        &json!({"id": before, "thread": THREAD}),
+    );
+    for mid in [&after, &before] {
+        rig.say(mid, TEXT, &[]);
+    }
+    assert_eq!(
+        rig.calls(),
+        [
+            sent(THREAD, &pointer(&after, 1, "")),
+            sent(THREAD, &pointer(&before, 1, ""))
+        ]
+    );
+}
+
+/// Nothing shows that such a reply came after the claim, so it counts as covered.
+#[test]
+fn a_reply_without_a_valid_time_is_covered_by_an_old_done_claim() {
+    let rig = Rig::new();
+    let mid = rig.ask(Some(THREAD));
+    old_done_claim(&rig, &mid, "queued");
+    // Made in 1970: a reply with any valid time is later.
+    let mut rows = rig.outbox();
+    rows[format!("done:{TASK}:{THREAD}")]["last"] = json!(0.0);
+    fs::write(rig.path(OUTBOX), rows.to_string()).unwrap();
+    rig.append("mcp-replies.jsonl", &json!({"id": mid, "text": TEXT}));
+    rig.append(
+        "mcp-replies.jsonl",
+        &json!({"id": mid, "text": TEXT2, "ts": "not a time"}),
+    );
+    for body in [TEXT, TEXT2] {
+        let said = rig.say(&mid, body, &[]);
+        assert!(
+            said.contains("not sent: an earlier notice already covers this reply"),
+            "{said}"
+        );
+    }
+    let later = "This one has a time of its own.";
+    rig.say(&mid, later, &[]);
+    assert_eq!(rig.calls(), [sent(THREAD, &full(&mid, 3, "", later))]);
 }
