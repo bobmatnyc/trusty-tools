@@ -26,7 +26,7 @@ use axum::Json;
 use crate::core::indexer::query_timings;
 use crate::core::registry::{IndexHandle, IndexId};
 use crate::service::lazy_loader::{
-    cold_reload_timeout, get_or_load_index_with_gate_wait, GateWait, LazyLoadError,
+    cold_reload_timeout, get_or_load_index_with_gate_wait, ColdReason, GateWait, LazyLoadError,
     LazyRestoreOutcome,
 };
 use crate::service::lazy_restore::restore_index_on_demand;
@@ -97,6 +97,7 @@ pub(super) async fn resolve_or_load_index(
             return Err(index_loading_response(
                 index_id,
                 warmboot_index_timeout().as_secs(),
+                RESTORE_RUNNING,
             ));
         }
         return Err(super::degraded::residency_miss_response(
@@ -104,9 +105,19 @@ pub(super) async fn resolve_or_load_index(
             index_id,
         ));
     }
+    // #14256: read once; a load that finishes later removes the entry.
+    let parked_by = state.cold_store.park_reason(index_id);
     // #12819: answer before running a restore whose corpus open is refused.
     if let Some(retry_after) = super::corpus_refusal::corpus_open_refused(state, index_id).await {
-        return Err(index_loading_response(index_id, retry_after));
+        return Err(index_loading_response(
+            index_id,
+            retry_after,
+            &parked_and(
+                parked_by,
+                "an earlier open of its corpus is still running (a slow open, or a \
+                 repair after an unclean shutdown)",
+            ),
+        ));
     }
     let Some(embedder) = state.current_embedder().await else {
         return Err((
@@ -130,6 +141,7 @@ pub(super) async fn resolve_or_load_index(
             return Err(index_loading_response(
                 index_id,
                 volume_probe_timeout().as_secs(),
+                &parked_and(parked_by, "its volume still does not answer"),
             ));
         }
     }
@@ -187,9 +199,11 @@ pub(super) async fn resolve_or_load_index(
         // A load in flight is not a residency miss — the index is neither
         // absent nor failed, it is arriving. Its own body carries the same
         // `retryable` / `index_id` contract.
-        Err(LazyLoadError::Loading { retry_after_secs }) => {
-            Err(index_loading_response(index_id, retry_after_secs))
-        }
+        Err(LazyLoadError::Loading { retry_after_secs }) => Err(index_loading_response(
+            index_id,
+            retry_after_secs,
+            &parked_and(parked_by, "it is not loaded yet"),
+        )),
     }
 }
 
@@ -218,11 +232,29 @@ fn lazy_load_wait() -> Duration {
     }
 }
 
+/// Why an id with a restore running and no usable cold entry cannot answer.
+// #14256: no park reason applies to it.
+pub(super) const RESTORE_RUNNING: &str = "a load of it is already running";
+
+/// `now` after the rule that parked the index, when one is recorded (#14256).
+fn parked_and(parked_by: Option<ColdReason>, now: &str) -> String {
+    match parked_by {
+        Some(reason) => format!("{}, and {now}", reason.describe()),
+        None => now.to_owned(),
+    }
+}
+
 /// The `503 index_loading` body: the index is arriving, retry after the hint.
+///
+/// What: `why` is the clause the `message` gives as the cause (#14256). The
+/// MCP bridge shows `message` as its text.
+/// Test: `a_refused_search_names_the_park_reason_and_the_retry_time`,
+/// `the_mcp_text_of_a_refused_search_names_the_park_reason_and_the_retry_time`.
 // #13265: `pub(super)` so a create during a restore answers the same body.
 pub(super) fn index_loading_response(
     index_id: &IndexId,
     retry_after_secs: u64,
+    why: &str,
 ) -> (StatusCode, Json<serde_json::Value>) {
     (
         StatusCode::SERVICE_UNAVAILABLE,
@@ -231,6 +263,11 @@ pub(super) fn index_loading_response(
             "index_id": index_id.0,
             "retryable": true,
             "retry_after_secs": retry_after_secs,
+            // #14256: names the actual cause of this refusal.
+            "message": format!(
+                "index '{}' cannot answer yet: {why}. Retry after {retry_after_secs} s.",
+                index_id.0
+            ),
         })),
     )
 }

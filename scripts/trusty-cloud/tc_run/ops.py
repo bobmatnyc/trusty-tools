@@ -98,8 +98,10 @@ def _marker(log: str, name: str) -> str | None:
     return value or None
 
 
-def run_test_step(state: dict[str, Any], run_dir: RunDir, node: Node, patch: bytes) -> str | None:
+def run_test_step(state: dict[str, Any], run_dir: RunDir, node: Node, patch: bytes, no_agent: bool = False) -> str | None:
     """Rebuild pinned SHA + patch away from the coding container and run --test.
+
+    `no_agent`: a killed agent's test container can still have the name, and docker refuses a second one (#14626).
 
     #14479: only a step that came to its own end has a result, whatever the test printed; `error` says why there is none.
     A step that is too late to start leaves test.log and the record as they were, and its reason is returned.
@@ -111,6 +113,8 @@ def run_test_step(state: dict[str, Any], run_dir: RunDir, node: Node, patch: byt
         prepare_source(state, run_dir, node.gate)
     error = None
     try:
+        if no_agent:
+            node.remove_test()
         proc = node.run_test(_test_input(state, patch, node.gate), state["test"], timeout=state.get("test_timeout_s", 1800))
         log = proc.stdout.decode(errors="replace") + proc.stderr.decode(errors="replace")
         if proc.returncode == LIMIT_EXIT:
@@ -190,22 +194,24 @@ def finalize(state: dict[str, Any], run_dir: RunDir, node: Node, pipe: RpcPipe |
         raise NodeError("a task is still running; `tc-run stop` it first")
     node.check_test()
     patch: bytes | None
-    if patch_kept or (state.get("stop") or {}).get("patch_saved") and run_dir.patch.exists():
-        # #14140: the stop kept the patch before it removed the coding container.
+    kept = (state.get("stop") or {}).get("patch_saved") or pipe is None and recovery.saved(state)
+    if patch_kept or kept and run_dir.patch.exists():
+        # #14140: the stop kept the patch before it removed the coding container; #14626: or an agent that was killed then.
         patch = run_dir.patch.read_bytes()
-        state["patch"] = {"tree": (state.get("patch") or {}).get("tree"), "bytes": len(patch)}
+        state["patch"] = recovery.patch_record(state, (state.get("patch") or {}).get("tree"), len(patch))
     else:
         try:
             patch, tree = recovery.read(node, state, 600)
             write_atomic(run_dir.patch, patch)
-            state["patch"] = {"tree": tree, "bytes": len(patch)}
+            state["patch"] = recovery.patch_record(state, tree, len(patch))
+            run_dir.save(state)                         # #14626: before the test step, which can be slow
             save_mock_requests(state, run_dir, node)
         except (NodeError, subprocess.TimeoutExpired, OSError) as exc:
             patch = state["test_run"] = None        # an earlier result is of another patch
             state["patch"] = {"tree": None, "bytes": None, "error": recovery.reason(exc)}
     if not state.get("finalized_at"):
         state["test_run"] = None                    # #14479: from before a later task, so of another patch
-    refused = run_test_step(state, run_dir, node, patch) if patch is not None else None
+    refused = run_test_step(state, run_dir, node, patch, pipe is None and not patch_kept) if patch is not None else None
     transcript = fetch_transcript(pipe, state, run_dir)
     if patch is None:
         state["finalized_at"] = None
@@ -259,7 +265,7 @@ def end_without_agent(state: dict[str, Any], node: Node, by: str, remove: Callab
     state["times"]["ended"] = state["times"].get("ended") or at
     if not state.get("stop"):
         state["stop"] = {"by": "operator", "reason": f"tc-run {by.removeprefix('tc-run ')} (no agent)", "at": at,
-                         "cancel": None, "patch_saved": False, "cleanup": result}
+                         "cancel": None, "patch_saved": recovery.saved(state), "cleanup": result}
     return result, removed, left, detail
 
 

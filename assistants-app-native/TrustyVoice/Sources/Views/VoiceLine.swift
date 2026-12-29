@@ -23,7 +23,7 @@ struct VoiceLine: View {
         }
     }
 
-    static let marinText = "Voice: Marin, an AI voice. Your Mac sends the text of the answers to OpenAI. When Marin is not available, an Apple voice speaks."
+    static let marinText = "Voice: Marin, an AI voice. Your Mac sends the text of the answers to OpenAI. If Marin cannot speak, a message says why."
 
     /// Off the main actor: the system can take a moment to list its voices.
     private func look() async {
@@ -32,10 +32,10 @@ struct VoiceLine: View {
 
     nonisolated static func text(for voice: AppleVoice?) -> String {
         guard let voice else { return "No suitable Apple voice for your language and region is installed, so answers are shown as text only." }
-        guard voice.quality == .standard else { return "Voice: \(voice.name)." }
+        guard voice.quality == .standard else { return "Voice: \(voice.name), an Apple voice." }
         // Another region may have a better one installed already, so the hint names the region of this voice.
         let region = SpeechLanguage.name(of: Locale(identifier: voice.language))
-        return "Voice: \(voice.name). Better voices for \(region) may be available in iOS Settings > Accessibility > \(settingsPage) > Voices."
+        return "Voice: \(voice.name), an Apple voice. Better voices for \(region) may be available in iOS Settings > Accessibility > \(settingsPage) > Voices."
     }
 
     /// Apple's iPhone User Guide, "Hear what's on the screen or typed": the page has a new name since iOS 26.

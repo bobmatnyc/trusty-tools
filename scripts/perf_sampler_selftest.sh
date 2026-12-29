@@ -19,7 +19,9 @@
 #   RSS, a zero RSS, and a string result from memory.status, console_metrics
 #   `.metrics` and search.indexes.list. A last case kills the sampler with
 #   SIGKILL in a reused --out-dir holding an earlier ok envelope and checks
-#   none is left.
+#   none is left. The call-time cases (#14646) run a fake daemon on a real
+#   socket with the default limits (a fast sample, then a reply after 5.5 s)
+#   and, with shorter limits, no reply, a late error reply, and partial replies.
 #   `--live` instead starts one sandbox daemon per tool with
 #   scripts/sandbox_memory_daemon.sh and scripts/sandbox_search_daemon.sh
 #   (search pinned to TRUSTY_EMBEDDER=stdio, so no python venv download),
@@ -31,7 +33,7 @@
 #   ./scripts/perf_sampler_selftest.sh          # stub cases
 #   ./scripts/perf_sampler_selftest.sh --live   # sandbox-daemon smoke
 #
-# Portability: bash 3.2 (macOS) and bash 5 (Linux); needs jq.
+# Portability: bash 3.2 (macOS) and bash 5 (Linux); needs jq and perl.
 
 if [ -z "${BASH_VERSION:-}" ]; then exec bash "$0" "$@"; fi
 set -euo pipefail
@@ -41,7 +43,14 @@ SAMPLER="$SCRIPT_DIR/perf_sampler.sh"
 SECRET="zz-p4-secret"
 
 work="$(mktemp -d "${TMPDIR:-/tmp}/perf_sampler_selftest.XXXXXX")"
-if [ -z "${PERF_SELFTEST_KEEP:-}" ]; then trap 'rm -rf "$work"' EXIT; else echo "work dir: $work"; fi
+sockdir="$(mktemp -d /tmp/pss.XXXXXX)" # short: a socket path must stay under 104 bytes
+daemon_pid=""
+cleanup() {
+	[ -z "$daemon_pid" ] || kill "$daemon_pid" 2>/dev/null || true
+	rm -rf "$sockdir"
+	if [ -z "${PERF_SELFTEST_KEEP:-}" ]; then rm -rf "$work"; else echo "work dir: $work"; fi
+}
+trap cleanup EXIT
 
 fail=0
 pass() { printf 'PASS %s\n' "$1"; }
@@ -145,6 +154,14 @@ cat >"$work/rpc" <<'EOF'
 m="$(jq -r .method <<<"$2")"
 [ "$m" != tools/call ] || m="tools/call:$(jq -r .params.name <<<"$2")"
 echo "$m" >>"$STUB_CALLS"
+case " ${STUB_BREAK:-} $m " in # #14646: late or missing replies to console_metrics
+*" hang tools/call:console_metrics "*) exec sleep 30 ;;
+*" late "*"tools/call:console_metrics "*) sleep 3.3 ;;
+esac
+case " ${STUB_BREAK:-} $m " in
+*" cmerror "*"tools/call:console_metrics "*)
+	echo '{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"zz-p4-secret"}}'; exit 0 ;;
+esac
 case " ${STUB_BREAK:-} " in
 *" noreply "*) exit 0 ;;
 *" notjson "*) echo "<html>bad gateway</html>"; exit 0 ;;
@@ -171,6 +188,8 @@ tools/call:console_metrics)
 		 {id: "zz-p4-secret-big", name: "zz-p4-secret-big", disk_bytes: 4000, drawer_count: 30,
 		  vector_count: 30, kg_triple_count: 7}]}}')"
 	case " ${STUB_BREAK:-} " in *" missing "*) rep="$(jq -c 'del(.metrics.total_vectors)' <<<"$rep")" ;; esac
+	# #14646: the daemon's own time limit cut the collection off.
+	case " ${STUB_BREAK:-} " in *" partial "*) rep="$(jq -c '.metrics += {partial: true, missing_phases: ["store_walk"], disk_bytes: null}' <<<"$rep")" ;; esac
 	case " ${STUB_BREAK:-} " in *" strmetrics "*) rep="$(jq -c '.metrics = "zz-p4-secret"' <<<"$rep")" ;; esac
 	r="$(jq -cn --arg t "$rep" '{content: [{type: "text", text: $t}]}')"
 	;;
@@ -200,6 +219,25 @@ cat >"$work/launch" <<'EOF'
 echo $$ >"$STUB_PIDFILE"
 exec "$@"
 EOF
+cat >"$work/fake_daemon.pl" <<'EOF'
+# Fake daemon: SOCKET SLOW_AT DELAY_S. Answers through the stub client, call
+# number SLOW_AT after DELAY_S. A connection stays open until the next one, so
+# the sampler must stop at the end of the reply, not at end of file.
+use strict; use IO::Socket::UNIX;
+my ($path, $slow_at, $delay) = @ARGV;
+my $srv = IO::Socket::UNIX->new(Local => $path, Listen => 5) or die "listen: $!";
+$SIG{PIPE} = "IGNORE";
+my ($n, $held) = (0);
+while (my $c = $srv->accept) {
+	my $req = <$c>;
+	chomp $req;
+	select(undef, undef, undef, $delay) if ++$n == $slow_at;
+	open(my $r, "-|", $ENV{STUB_RPC}, $path, $req) or die;
+	print {$c} (<$r>);
+	$c->flush;
+	$held = $c;
+}
+EOF
 chmod +x "$work/rpc" "$work/load" "$work/rss" "$work/launch"
 
 # run_case NAME TOOL LOADS [sampler flags]; sets rc, out, env (envelope), calls.
@@ -213,7 +251,7 @@ run_case() {
 	echo 0 >"$work/$name/loadn"
 	rc=0
 	STUB_CALLS="$calls" STUB_PIDFILE="$work/$name/pid" STUB_LOADS="$loads" STUB_LOADN="$work/$name/loadn" \
-		PERF_SAMPLER_RPC_CMD="$work/rpc" PERF_SAMPLER_LOAD_CMD="$work/load" \
+		PERF_SAMPLER_RPC_CMD="${RPC_HOOK-$work/rpc}" PERF_SAMPLER_LOAD_CMD="$work/load" \
 		PERF_SAMPLER_RSS_CMD="$work/rss" PERF_SAMPLER_SLEEP_CMD=true \
 		"$work/launch" "$SAMPLER" --tool "$tool" --socket "$work/none.sock" --pid 4242 --out-dir "$out" \
 		--max-samples 3 "$@" >"$work/$name/stdout" 2>"$work/$name/stderr" || rc=$?
@@ -230,6 +268,12 @@ for tool in memory search; do
 		bad "good $tool" "got '$got'"
 	elif leak="$(leaks "$out")"; then
 		bad "good $tool" "private name or path in $leak"
+	elif ! jq -e '.calls.limit_ms == 5000 and .calls.wait_ms == 60000 and .calls.outside_rpc.n == 3
+		and (.calls.methods | length == 2 and all(.calls == 3 and .n == 3 and .failed == 0 and .no_reply == 0
+			and .p50_ms > 0 and .max_ms >= .p95_ms))' "$env" >/dev/null ||
+		! jq -es 'all((.calls | length == 2 and all(.ms > 0 and .outcome == "ok"))
+			and .outside_rpc_ms >= 0 and .sample_ms == .outside_rpc_ms + ([.calls[].ms] | add))' "$out/samples.ndjson" >/dev/null; then
+		bad "good $tool" "call times: $(jq -c .calls "$env")"
 	elif sort -u "$calls" | grep -qvxE 'memory.status|tools/call:console_metrics|search.health|search.indexes.list'; then
 		bad "good $tool" "sent a method off the allowlist: $(sort -u "$calls" | tr '\n' ' ')"
 	else
@@ -313,6 +357,63 @@ if [ "$rc" = 20 ] && jq -e '.outcome == "failed" and .results == [] and .samplin
 else
 	bad "late failure" "got '$rc $(summary)'"
 fi
+
+# 18-24. #14646: every call's time is kept, and a late reply still fails.
+# late_case NAME WANT_REGEX JQ_FILTER: exit 20, the reason, and the envelope.
+late_case() {
+	if [ "$rc" != 20 ] || ! jq -e '.outcome == "failed" and .results == []' "$env" >/dev/null; then
+		bad "$1" "got '$rc $(summary)', reason '$(jq -r .reason "$env")'"
+	elif ! jq -r .reason "$env" | grep -qE "$2"; then
+		bad "$1" "reason '$(jq -r .reason "$env")' does not match '$2'"
+	elif ! jq -e --slurpfile rows "$out/samples.ndjson" "$3" "$env" >/dev/null; then
+		bad "$1" "timings: $(jq -c .calls "$env") rows: $(tail -n 1 "$out/samples.ndjson")"
+	elif leak="$(leaks "$out")"; then
+		bad "$1" "private name or path in $leak"
+	else
+		pass "$1: exit 20 ($(jq -r .reason "$env")), calls $(jq -c '.calls.methods | map([.method, .calls, .no_reply, .n, .max_ms])' "$env")"
+	fi
+}
+# shellcheck disable=SC2016 # jq variables, not shell ones, down to case 23
+{
+# 18. Real socket, default limits: a fast sample, then call 4 answers after 5.5 s.
+STUB_CALLS=/dev/null STUB_RPC="$work/rpc" perl "$work/fake_daemon.pl" "$sockdir/d.sock" 4 5.5 &
+daemon_pid=$!
+for _ in $(seq 1 100); do [ -S "$sockdir/d.sock" ] && break; sleep 0.1; done
+RPC_HOOK="" run_case slow-socket memory "1.00" --socket "$sockdir/d.sock"
+kill "$daemon_pid" 2>/dev/null || true
+wait "$daemon_pid" 2>/dev/null || true
+daemon_pid=""
+late_case slow-socket '^sample 2: console_metrics: answered after [0-9.]+ s, limit 5 s$' '
+	.sampling == (.sampling + {samples: 2, good: 1}) and .calls.limit_ms == 5000
+	and (.calls.methods | map({(.method): .}) | add
+		| .console_metrics.calls == 2 and .console_metrics.failed == 1 and .console_metrics.n == 2
+		and .console_metrics.max_ms > 5000 and .console_metrics.p50_ms < 5000 and .["memory.status"].n == 2)
+	and ($rows | length == 2 and .[0].status == "good" and .[1].calls[1].outcome == "slow"
+		and .[1].outside_rpc_ms >= 0 and .[1].outside_rpc_ms < 5000)'
+# 19-22. The same through the stub client, with short limits.
+export PERF_SAMPLER_SLOW_MS=3000 PERF_SAMPLER_WAIT_MS=4000
+STUB_BREAK="hang" run_case hang memory "1.00"
+late_case hang '^sample 1: console_metrics: no reply within 4 s$' '.calls.wait_ms == 4000
+	and (.calls.methods[] | select(.method == "console_metrics") | .calls == 1 and .no_reply == 1 and .n == 0 and .max_ms == null)
+	and ($rows[0].calls[1] | .outcome == "no_reply" and .ms >= 4000)'
+export PERF_SAMPLER_WAIT_MS=20000
+STUB_BREAK="late cmerror" run_case late-error memory "1.00"
+late_case late-error '^sample 1: console_metrics: daemon returned JSON-RPC error code -32000; answered after [0-9.]+ s, limit 3 s$' \
+	'$rows[0].calls[1] | .outcome == "error" and .ms > 3000'
+STUB_BREAK="partial" run_case partial memory "1.00"
+late_case partial "^sample 1: console_metrics: reply was partial, cut off by the daemon's own time limit\$" \
+	'$rows[0].calls[1] | .outcome == "partial" and .ms > 0'
+STUB_BREAK="late partial" run_case late-partial memory "1.00"
+late_case late-partial "reply was partial, .* time limit; answered after [0-9.]+ s, limit 3 s\$" \
+	'$rows[0].calls[1] | .outcome == "partial" and .ms > 3000'
+unset PERF_SAMPLER_SLOW_MS PERF_SAMPLER_WAIT_MS
+}
+# 23. The limits can only be shortened, so an override cannot hide a slow call.
+for o in SLOW_MS=5001 WAIT_MS=60001 WAIT_MS=5000 SLOW_MS=0 SLOW_MS=x; do
+	rc=0
+	env "PERF_SAMPLER_$o" "$SAMPLER" --tool memory --socket "$work/none.sock" --out-dir "$work/override" >/dev/null 2>&1 || rc=$?
+	if [ "$rc" = 2 ]; then pass "PERF_SAMPLER_$o refused: exit 2"; else bad "override $o" "exit $rc"; fi
+done
 
 # 17. #10210: a reused --out-dir holding an earlier ok envelope (and a stray
 # .tmp), then a hard kill mid-run: no ok envelope may be left to read as today's.

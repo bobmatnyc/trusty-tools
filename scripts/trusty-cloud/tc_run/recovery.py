@@ -117,10 +117,23 @@ def started(state: dict[str, Any]) -> bool:
     return any(not t.get("refused") for t in state.get("tasks") or [])
 
 
+def tasks_run(state: dict[str, Any]) -> int:
+    return sum(not t.get("refused") for t in state.get("tasks") or [])
+
+
+def patch_record(state: dict[str, Any], tree: str | None, size: int) -> dict[str, Any]:
+    """What `run.json` says of `patch.diff`. `tasks`: how many it covers, so that a later task makes it stale."""
+    return {"tree": tree, "bytes": size, "tasks": tasks_run(state)}
+
+
 def saved(state: dict[str, Any]) -> bool:
-    """Whether the whole change at the end of the work is in `patch.diff`."""
+    """Whether the whole change at the end of the work is in `patch.diff`.
+
+    #14626: also when the agent was killed after it saved the patch, before it could record a stop or a test.
+    """
+    patch = state.get("patch") or {}
     return bool((state.get("stop") or {}).get("patch_saved") or
-                state.get("finalized_at") and (state.get("patch") or {}).get("bytes") is not None)
+                patch.get("bytes") is not None and (state.get("finalized_at") or patch.get("tasks") == tasks_run(state)))
 
 
 def unsaved(state: dict[str, Any], rd: RunDir) -> bool:

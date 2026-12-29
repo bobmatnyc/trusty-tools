@@ -262,6 +262,13 @@ async fn refused_reopen_starts_no_restore_and_serves_once_the_open_returns() {
     for _ in 0..3 {
         assert_eq!(verdict(&state, &id).await, "index_loading");
     }
+    // #14256: the message names the open that blocks the load.
+    let Err((_, body)) = resolve_or_load_index(&state, &id).await else {
+        panic!("the reopen is still refused");
+    };
+    let message = body["message"].as_str().unwrap_or_default();
+    assert!(message.contains("earlier open of its corpus"), "{message}");
+    assert!(message.contains("Retry after"), "{message}");
     assert_eq!(
         TEST_DETACHED_RESTORE_STARTS.load(Ordering::SeqCst),
         0,

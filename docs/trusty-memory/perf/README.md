@@ -135,18 +135,26 @@ Each sample records the 1- and 15-minute load and sets `under_load` when the 1-m
 
 Public output. Only listed numbers are kept. Palaces and indexes appear as rank labels (`p01`, `i01`, ...), largest disk bytes first, fixed when first seen. The id-to-label map stays in a temp dir that is removed on exit. No data root, palace or index name, socket, host path or daemon error text reaches the output. A JSON-RPC error keeps its numeric code only.
 
-Output goes to the gitignored `.trusty-mpm/perf/<tool>/sampler/<UTC stamp>/` (or `--out-dir`, which must be ignored if it is inside the repository): `samples.ndjson`, one row per sample, and `envelope.json`. Both tools write the same top-level keys: `schema`, `kind` (`perf_sampler`), `tool`, `version`, `commit`, `label`, `host`, `date`, `utc_start`, `utc_end`, `corpus`, `load`, `outcome`, `reason`, `sampling`, `residency` and `results`. `results` uses the row shape above, with nearest-rank `p50`, `p95` and `max` over the good samples, and `rank_label` on per-palace and per-index rows.
+Output goes to the gitignored `.trusty-mpm/perf/<tool>/sampler/<UTC stamp>/` (or `--out-dir`, which must be ignored if it is inside the repository): `samples.ndjson`, one row per sample, and `envelope.json`. Both tools write the same top-level keys: `schema`, `kind` (`perf_sampler`), `tool`, `version`, `commit`, `label`, `host`, `date`, `utc_start`, `utc_end`, `corpus`, `load`, `outcome`, `reason`, `sampling`, `residency`, `calls` and `results`. `results` uses the row shape above, with nearest-rank `p50`, `p95` and `max` over the good samples, and `rank_label` on per-palace and per-index rows.
 
 It fails closed. The outcome is one of:
 
 - `ok`, exit 0: every sample was good and the run reached `--duration-s` or `--max-samples`.
 - `stopped`, exit 31: the 1-minute load went above 8 (`--load-stop`) after at least one good sample. `reason` names the load. `results` covers the good samples only.
 - `skipped`, exit 30: the load was above 8 at the first sample. No call is made and `results` is empty.
-- `failed`, exit 20: an unreadable load, no daemon socket, no reply, a reply that is not JSON, a JSON-RPC error, or a required figure that is missing, not a number, or zero where zero is impossible (RAM, disk, RSS). The first failed sample ends the run and `results` is empty, even after good samples.
+- `failed`, exit 20: an unreadable load, no daemon socket, no reply, a reply after more than 5 s, a partial `console_metrics` reply (`partial: true`), a reply that is not JSON, a JSON-RPC error, or a required figure that is missing, not a number, or zero where zero is impossible (RAM, disk, RSS). The first failed sample ends the run and `results` is empty, even after good samples.
+
+Call times ([#14646](https://github.com/bobmatnyc/trusty-tools/issues/14646)). A call waits up to 60 s for its reply, to measure it. A reply after more than 5 s still fails the run, with a reason such as `console_metrics: answered after 7.1 s, limit 5 s`; none within 60 s gives `no reply within 60 s`. Every row of `samples.ndjson` that made a call holds `calls` (`method`, `ms`, `outcome`), `sample_ms`, and `outside_rpc_ms`, the part of the sample spent outside its calls (the pause between samples is not included). The envelope has `calls` for every outcome, also `failed`:
+
+- `limit_ms`, `wait_ms`: the limits in force.
+- `methods`: per method, `calls`, `failed`, `no_reply`, and `p50_ms`, `p95_ms`, `max_ms` over the `n` calls that got a reply.
+- `outside_rpc`: the same figures over `n` samples.
+
+A run lasts at most `--duration-s` + 65 s + the last sample's `outside_rpc_ms`.
 
 The sampler writes no status file and no committed file.
 
-`scripts/perf_sampler_selftest.sh` runs the stub cases through the `PERF_SAMPLER_LOAD_CMD`, `PERF_SAMPLER_RPC_CMD`, `PERF_SAMPLER_RSS_CMD` and `PERF_SAMPLER_SLEEP_CMD` hooks. It needs no daemon and no cargo, and CI runs it beside the other perf selftests. `--live` starts one sandbox daemon per tool with `scripts/sandbox_memory_daemon.sh` and `scripts/sandbox_search_daemon.sh`. The search sandbox runs with `TRUSTY_EMBEDDER=stdio`, so no python venv is downloaded. It creates a palace and an index with private names, runs the real sampler for two samples each, greps both outputs for the names and the sandbox paths, compares the envelope keys, and stops both daemons.
+`scripts/perf_sampler_selftest.sh` runs the stub cases through the `PERF_SAMPLER_LOAD_CMD`, `PERF_SAMPLER_RPC_CMD`, `PERF_SAMPLER_RSS_CMD` and `PERF_SAMPLER_SLEEP_CMD` hooks, plus a fake daemon on a real socket for a late reply. `PERF_SAMPLER_SLOW_MS` and `PERF_SAMPLER_WAIT_MS` shorten the call limits; a longer one is refused. It needs no daemon and no cargo, and CI runs it beside the other perf selftests. `--live` starts one sandbox daemon per tool with `scripts/sandbox_memory_daemon.sh` and `scripts/sandbox_search_daemon.sh`. The search sandbox runs with `TRUSTY_EMBEDDER=stdio`, so no python venv is downloaded. It creates a palace and an index with private names, runs the real sampler for two samples each, greps both outputs for the names and the sandbox paths, compares the envelope keys, and stops both daemons.
 
 ## Live collector (read-only)
 

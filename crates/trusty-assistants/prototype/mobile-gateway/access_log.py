@@ -46,6 +46,7 @@ _ROUTES = [
     ("POST", r"/mobile/challenge", "/mobile/challenge", "challenge"),
     ("POST", r"/mobile/session", "/mobile/session", "session"),
     ("POST", r"/api/speech", "/api/speech", "speech"),
+    ("GET", r"/api/speech/controls", "/api/speech/controls", "read"),
     ("GET", r"/api/assistants", "/api/assistants", "read"),
     ("GET", r"/api/threads", "/api/threads", "read"),
     ("GET", rf"/api/assistants/({_SEG})/projects", "/api/assistants/{a}/projects", "read"),

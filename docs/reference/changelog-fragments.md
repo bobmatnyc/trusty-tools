@@ -142,7 +142,8 @@ Between a release cut merging and its tag being pushed, a crate's
 `## [<version>]` section already exists. A source fix landing in that gap cannot
 just add a fragment: `scripts/check-changelog-assembled.sh` — preflight CHECK 9,
 and the merge-time half in the `changelog-fragment` job of `ci.yml` — fails on any fragment left
-unconsumed, so the fix would block the publish it is meant to unblock. Folding it
+unconsumed (the merge-time half counts only fragments on the PR's own head,
+issue #14694), so the fix would block the publish it is meant to unblock. Folding it
 in with `--merge` then deleted the fragment, and the per-PR fragment gate read
 that as an omission. Both gates were right and the PR could satisfy neither
 (issue #6695; observed on `fix/prepublish-doc-links-20260902`, `ffe03c23c`).

@@ -104,6 +104,12 @@ connection that carries no byte in either direction for that long is reset, and 
 `budget_exhausted` or `deadline_passed` refusal, or when the signer's pid is gone. It waits on the tunnel ssh
 and the forwarder by pid and ends the run when either exits. The offline proof: `../tests/test_stops.py`.
 
+**Who ends the signer.** `tc-run` does, as the last step of its run (#14626, `../README.md`, "The end of the signer"). It
+sends SIGTERM to the recorded pid with the recorded start time. The signer then closes its port, waits up to 5 s for
+calls in flight, logs `stop` with the reason `signal`, and exits 0. The log cannot name the sender; `run.json`
+`signer_end` does. When the driver was killed and no verb follows, the signer's own deadline ends it (reason `deadline`,
+exit 3). A signer that no run uses is ended by hand: `kill <pid>`, the pid of its `start` line.
+
 **(b) The signer reaches the budget.**
 
 - Each later call whose worst case could pass the budget gets HTTP 400 with `x-amzn-errortype: TcSignerRefusal`
@@ -112,8 +118,8 @@ and the forwarder by pid and ends the run when either exits. The offline proof: 
   SDK does not retry an unmodeled 400. The run stops before the spend reaches 3.00, by at most one worst case.
 - When other calls in flight hold the rest of the budget, a call gets 429 `ThrottlingException`
   (`wait_for_other_calls`). The SDK retries that up to 3 attempts, and then the turn fails as above.
-- The signer keeps running until the deadline, so every later call gets the same clear refusal and never a
-  connection error.
+- The signer itself keeps running, so every later call gets the same clear refusal and never a connection error.
+  `tc-run` ends the run on the first such refusal during a task, and the signer with it.
 - How you learn of it: `refused` log lines with `"refused": "budget_exhausted"`, and the
   `TC-SIGNER-BUDGET-EXHAUSTED` text in the tcode error.
 

@@ -1,21 +1,23 @@
 import Foundation
 
-/// Why: the user must know why the Apple voice speaks. No case holds a word of an answer, an address or a text of the Mac.
+/// Why: the user must know why an answer was not spoken. No case holds a word of an answer, an address or a text of the Mac.
 /// What: why Marin made no sound for an answer.
-/// Test: `eachFailureWithoutSoundGivesTheAppleVoice`
+/// Test: `eachFailureWithoutSoundIsSilentAndSaysWhy`
 enum MarinProblem: LocalizedError, Equatable {
-    case tooLong, busy, late, sessionEnded, notConnected, unreachable, refused, broken
+    case tooLong, busy, late, sessionEnded, notConnected, unreachable, refused, broken, turnedOff, badSettings
 
     var errorDescription: String? {
         switch self {
         case .tooLong: "This answer is too long for Marin."
         case .busy: "Your Mac is busy with other spoken answers."
         case .late: "Marin made no sound in time."
-        case .sessionEnded: "The session with your Mac has ended. Tap Unlock to start a new one."
+        case .sessionEnded: "The session with your Mac has ended. Retry unlocks it and starts the conversation again."
         case .notConnected: "The app is not connected to your Mac."
         case .unreachable: "Your Mac cannot be reached."
         case .refused: "Your Mac could not get the Marin voice."
         case .broken: "The sound from your Mac was not usable."
+        case .turnedOff: "The Marin voice was turned off."
+        case .badSettings: "Your Mac did not accept the voice settings. Reset them under Your Mac."
         }
     }
 
@@ -33,11 +35,13 @@ enum MarinProblem: LocalizedError, Equatable {
 }
 
 /// Why: only the Mac has the key for the voice, so the phone asks it for the sound.
-/// What: the two requests of the gateway for a spoken answer, signed as every other request (`ChatAPI.swift` of
-/// Trusty Assistants has the same shapes). The body is the text of the answer and nothing else. It writes no log.
-/// Test: `MarinClientTests`
+/// What: the requests of the gateway for a spoken answer, signed as every other request (`ChatAPI.swift` of
+/// Trusty Assistants has the same shapes). The body is the text of the answer and, only when the user changed them, the
+/// voice settings. It writes no log.
+/// Test: `MarinClientTests`, `MarinControlsTests`
 struct MarinClient: Sendable {
     typealias Receive = @Sendable ([Float]) -> Void
+    typealias Allowed = @Sendable () async -> Bool
 
     /// UTF-8 bytes of an answer, about ten minutes of speech at 15 letters a second. Marin costs money for each minute, and
     /// the package holds the whole sound of a part in memory: about 58 MB for ten minutes. In JSON a byte becomes at
@@ -47,11 +51,26 @@ struct MarinClient: Sendable {
     static let lineLimit = 64 * 1024
     let session: NativeSession
 
-    static func body(for text: String) throws -> Data {
+    static func body(for text: String, controls: MarinControls = .today) throws -> Data {
         guard text.utf8.count <= textLimit else { throw MarinProblem.tooLong }
         let encoder = JSONEncoder()
         encoder.outputFormatting = .withoutEscapingSlashes
-        return try encoder.encode(["text": text])
+        guard controls != .today else { return try encoder.encode(["text": text]) }
+        struct Body: Encodable { let text: String; let controls: MarinControls }
+        return try encoder.encode(Body(text: text, controls: controls))
+    }
+
+    /// Which settings the voice service knows. It waits less long than the first sound of an answer may take.
+    func offer() async -> VoiceOffer {
+        let request = URLRequest(url: session.base.appending(path: "speech/controls"),
+                                 cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 3)
+        guard let signed = try? session.signed(request), let (data, response) = try? await session.transport.data(for: signed),
+              let http = response as? HTTPURLResponse else { return .silent }
+        switch http.statusCode {
+        case 200: return (try? JSONDecoder().decode(MarinOffer.self, from: data)).map(VoiceOffer.known) ?? .silent
+        case 404: return .tooOld
+        default: return .silent
+        }
     }
 
     /// The Mac opens a connection for the next answer and keeps it for 30 s. Another device may take it, and
@@ -65,17 +84,19 @@ struct MarinClient: Sendable {
 
     /// `receive` gets the sound in order. Returns only after the Mac said that all of it was sent: a gap, or an end
     /// without a word, throws. The request is closed when this returns, also after a cancel.
-    func speak(_ text: String, receive: Receive) async throws {
+    /// `controls` must be `limited` to what this Mac named.
+    func speak(_ text: String, controls: MarinControls = .today, receive: Receive) async throws {
         var request = URLRequest(url: session.base.appending(path: "speech"),
                                  cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 65)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try Self.body(for: text)
+        request.httpBody = try Self.body(for: text, controls: controls)
         let (bytes, response) = try await session.transport.bytes(for: session.signed(request))
         defer { bytes.task.cancel() }
         guard let http = response as? HTTPURLResponse else { throw MarinProblem.broken }
         switch http.statusCode {
         case 200: guard http.mimeType == "application/x-ndjson" else { throw MarinProblem.broken }
+        case 400 where controls != .today: throw MarinProblem.badSettings
         case 401: throw MarinProblem.sessionEnded
         case 413: throw MarinProblem.tooLong
         case 429: throw MarinProblem.busy
