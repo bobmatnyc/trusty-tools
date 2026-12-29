@@ -9,12 +9,15 @@
 //! answers offline. A once plan is added through `PlanStore::add` (the path
 //! `ta plan add --once` takes) because the command line rounds a once time to
 //! the minute and a test cannot wait that long. The tests read the fired
-//! and settled records the binary appended, never a clock.
+//! and settled records the binary appended, never a clock. #14729:
+//! [`Env::new`] makes the host prod; the role tests start from
+//! [`Env::with_role`] and show that a host that is not prod fires nothing.
 //! Test: this file IS the test.
 
 mod common;
 
 use std::io::{BufRead as _, BufReader, Read as _};
+use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdout, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -59,7 +62,13 @@ struct Env {
 }
 
 impl Env {
+    /// A prod host: `ta plan run` fires.
     fn new() -> Self {
+        Self::with_role(Some("prod\n"))
+    }
+
+    /// A host whose role file holds `role`; `None`: no role file.
+    fn with_role(role: Option<&str>) -> Self {
         let home = tempfile::tempdir().expect("home");
         let dir = home.path().join("trusty-agents").join(ID);
         std::fs::create_dir_all(&dir).expect("instance");
@@ -68,7 +77,88 @@ impl Env {
             .prefix("ta-")
             .tempdir_in("/tmp")
             .expect("data");
-        Self { home, data }
+        let env = Self { home, data };
+        if let Some(text) = role {
+            // The ask daemons' socket directory too, so 0700.
+            std::fs::DirBuilder::new()
+                .mode(0o700)
+                .create(env.data_dir())
+                .expect("data dir");
+            std::fs::write(env.role_file(), text).expect("role");
+        }
+        env
+    }
+
+    /// The trusty-agents data directory under `data`.
+    fn data_dir(&self) -> PathBuf {
+        self.data.path().join("trusty-agents")
+    }
+
+    /// The plan host role file the runner reads.
+    fn role_file(&self) -> PathBuf {
+        self.data_dir().join("plan-host-role")
+    }
+
+    /// Run `ta plan run` on a host that is not prod: it must exit by itself
+    /// within [`DEADLINE`], with status 0 and no signal. Its stderr.
+    fn refused_run(&self) -> String {
+        let mut child = self
+            .ta()
+            .args(["plan", "run"])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn ta plan run");
+        let mut status = None;
+        polled(|| {
+            status = child.try_wait().expect("try_wait");
+            status.is_some()
+        });
+        let Some(status) = status else {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("`ta plan run` kept running as a scheduler on a host that is not prod");
+        };
+        assert_eq!(status.code(), Some(0), "a refusal exits 0: {status:?}");
+        let mut stderr = String::new();
+        child
+            .stderr
+            .take()
+            .expect("stderr")
+            .read_to_string(&mut stderr)
+            .expect("read stderr");
+        stderr
+    }
+
+    /// The plan store's bytes, read whole.
+    fn store_bytes(&self) -> Vec<u8> {
+        std::fs::read(self.stores().join("plans.jsonl")).expect("plans.jsonl")
+    }
+
+    /// Assert a refused run on this host wrote nothing: the store is
+    /// `before`, no slot was claimed and no ask daemon was started.
+    fn assert_nothing_written(&self, before: &[u8]) {
+        assert_eq!(self.store_bytes(), before, "plans.jsonl is unchanged");
+        assert!(self.records("fired").is_empty(), "no slot claimed");
+        assert!(
+            !self.stores().join("threads").exists(),
+            "no thread was posted"
+        );
+        let log = self.data_dir().join(format!("trusty-agents-{ID}.log"));
+        assert!(!log.exists(), "no ask daemon was started");
+    }
+
+    /// `ta plan role` with `words`, `--json`; its exit code and JSON (if any).
+    fn role_verb(&self, words: &[&str]) -> (Option<i32>, serde_json::Value) {
+        let out = self
+            .ta()
+            .args(["plan", "role"])
+            .args(words)
+            .arg("--json")
+            .output()
+            .expect("ta plan role");
+        let json = serde_json::from_slice(&out.stdout).unwrap_or(serde_json::Value::Null);
+        (out.status.code(), json)
     }
 
     /// `ta` offline: the mock model, and every socket under `data`.
@@ -221,15 +311,22 @@ impl Env {
         let stderr = child.stderr.take().expect("stderr");
         let (tx, rx) = std::sync::mpsc::channel();
         // Drains stderr for the child's life: its last line must not hit a
-        // closed pipe. Ends at EOF, when the child exits.
-        std::thread::spawn(move || {
+        // closed pipe. Ends at EOF, when the child exits, with the lines
+        // after the readiness line.
+        let rest = std::thread::spawn(move || {
             let mut stderr = BufReader::new(stderr);
             let mut line = String::new();
             let _ = tx.send(stderr.read_line(&mut line).map(|_| line));
-            let _ = std::io::copy(&mut stderr, &mut std::io::sink());
+            let mut rest = String::new();
+            let _ = stderr.read_to_string(&mut rest);
+            rest
         });
         // Built first, so a failed wait below still kills the child on drop.
-        let runner = Runner { child, stdout };
+        let runner = Runner {
+            child,
+            stdout,
+            rest: Some(rest),
+        };
         let ready = match rx.recv_timeout(DEADLINE) {
             Ok(Ok(line)) => line,
             Ok(Err(e)) => panic!("read the runner's readiness line: {e}"),
@@ -247,9 +344,30 @@ impl Env {
 struct Runner {
     child: Child,
     stdout: ChildStdout,
+    /// The stderr drain; joined, the lines after the readiness line.
+    rest: Option<std::thread::JoinHandle<String>>,
 }
 
 impl Runner {
+    /// Wait, up to [`DEADLINE`], for the runner to exit with no signal sent;
+    /// assert status 0 and return its stderr after the readiness line.
+    fn exits_by_itself(mut self) -> String {
+        let mut status = None;
+        polled(|| {
+            status = self.child.try_wait().expect("try_wait");
+            status.is_some()
+        });
+        let Some(status) = status else {
+            panic!("`ta plan run` kept running within {DEADLINE:?}; dropping it kills it");
+        };
+        assert_eq!(status.code(), Some(0), "a refusal exits 0: {status:?}");
+        self.rest
+            .take()
+            .expect("the stderr drain")
+            .join()
+            .expect("join the stderr drain")
+    }
+
     /// SIGKILL, the way a crash ends it.
     fn kill(mut self) {
         self.child.kill().expect("SIGKILL");
@@ -404,4 +522,270 @@ fn two_runners_on_one_store_post_a_due_slot_once() {
         "one run line: {printed}"
     );
     env.wait_idle();
+}
+
+/// Add a once plan that is already due, so a runner allowed to fire would
+/// claim it at its first pass; the store's bytes.
+fn a_due_plan(env: &Env) -> Vec<u8> {
+    let due = env.add_once(TimeDelta::seconds(1));
+    wait_until("the due time to pass", || Utc::now() > due);
+    env.store_bytes()
+}
+
+/// Why (#14729): the dev host keeps its own copy of every plan
+/// store, so its runner must fire nothing or each slot fires twice.
+/// What: a due plan on a host whose role file says `dev`; `ta plan run`
+/// prints one refusal line naming the role, exits 0 by itself, and the store,
+/// the threads and the data directory are as they were. On main the runner
+/// claims the slot and keeps running, so `refused_run` panics.
+/// Test: itself.
+#[test]
+fn a_dev_host_refuses_to_fire_and_writes_nothing() {
+    let env = Env::with_role(Some("dev\n"));
+    let before = a_due_plan(&env);
+    let stderr = env.refused_run();
+    assert_eq!(stderr.lines().count(), 1, "one line: {stderr}");
+    assert!(stderr.contains("plan run: not firing"), "{stderr}");
+    assert!(stderr.contains("plan role is dev"), "{stderr}");
+    env.assert_nothing_written(&before);
+}
+
+/// Why (#14729): a role file with a word that is no role is a
+/// mistake, and a mistake must not make a second scheduler.
+/// What: as the dev case, with `production` in the file. On main the runner
+/// fires and keeps running.
+/// Test: itself.
+#[test]
+fn an_unknown_host_role_refuses_to_fire() {
+    let env = Env::with_role(Some("production\n"));
+    let before = a_due_plan(&env);
+    let stderr = env.refused_run();
+    assert!(
+        stderr.contains("unknown plan role `production`"),
+        "{stderr}"
+    );
+    env.assert_nothing_written(&before);
+}
+
+/// Why (#14729): a fresh host with no role and no install must
+/// not fire silently.
+/// What: as the dev case, with no role file; the line names the way to set
+/// one. On main the runner fires and keeps running.
+/// Test: itself.
+#[test]
+fn a_host_with_no_role_refuses_to_fire() {
+    let env = Env::with_role(None);
+    let before = a_due_plan(&env);
+    let stderr = env.refused_run();
+    assert!(stderr.contains("has no plan role"), "{stderr}");
+    assert!(stderr.contains("plan role set prod|dev"), "{stderr}");
+    env.assert_nothing_written(&before);
+}
+
+/// A directory holding an executable stub `ta`; the PATH naming it.
+fn stub_ta_path(bins: &TempDir) -> std::ffi::OsString {
+    let ta = bins.path().join("ta");
+    std::fs::write(&ta, "#!/bin/sh\n").expect("stub");
+    std::fs::set_permissions(&ta, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    std::env::join_paths([bins.path()]).expect("PATH")
+}
+
+/// Why (#14729): the plan LaunchAgent restarts `ta plan run` on a
+/// failed exit only; a refusal that failed would restart every few seconds.
+/// What: the plist `install-agent` writes on a dev host keeps
+/// `KeepAlive`/`SuccessfulExit` false and its role line says the runner will
+/// not fire; the runner then exits 0 by itself, which launchd leaves down. On
+/// main the install prints no role line and the runner never exits.
+/// Test: itself.
+#[test]
+fn a_dev_host_runner_exits_zero_so_its_launch_agent_stays_down() {
+    let env = Env::with_role(Some("dev\n"));
+    let bins = tempfile::tempdir().expect("bins");
+    let out = env
+        .ta()
+        .args(["plan", "install-agent"])
+        .env("PATH", stub_ta_path(&bins))
+        .output()
+        .expect("install-agent");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(stdout.contains("plan role: dev"), "{stdout}");
+    assert!(stdout.contains("will not fire on this host"), "{stdout}");
+    assert_eq!(
+        std::fs::read_to_string(env.role_file()).expect("role"),
+        "dev\n"
+    );
+    let plist = env
+        .home
+        .path()
+        .join("Library/LaunchAgents/com.trusty.assistants.plan.plist");
+    let body = std::fs::read_to_string(&plist).expect("plist");
+    assert!(
+        body.contains("<key>SuccessfulExit</key>\n    <false/>"),
+        "restarted on a failed exit only: {body}"
+    );
+    let stderr = env.refused_run();
+    assert!(stderr.contains("plan role is dev"), "{stderr}");
+}
+
+/// Why (#14729): the host that fires
+/// plans today has no role file, and must keep firing through the upgrade
+/// with no manual step.
+/// What: no role file; `ta plan install-agent`, the step every install runs
+/// before it loads the runner, writes `prod` and says so; then `ta plan run`
+/// posts a due plan once. On main the install writes no role file.
+/// Test: itself.
+#[test]
+fn the_install_path_writes_prod_and_the_runner_fires() {
+    let env = Env::with_role(None);
+    let bins = tempfile::tempdir().expect("bins");
+    let out = env
+        .ta()
+        .args(["plan", "install-agent"])
+        .env("PATH", stub_ta_path(&bins))
+        .output()
+        .expect("install-agent");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(stdout.contains("plan role: prod, written to"), "{stdout}");
+    assert_eq!(
+        std::fs::read_to_string(env.role_file()).expect("the install wrote the role"),
+        "prod\n"
+    );
+
+    let due = env.add_once(TimeDelta::seconds(2));
+    let runner = env.runner();
+    env.wait_settled();
+    env.assert_posted_once(due, 1);
+    runner.stop();
+    env.wait_idle();
+}
+
+/// Why (#14729): the owner sees the role read-only and sets it on
+/// purpose, with one explicit word.
+/// What: `ta plan role --json` on a host with no role says `unset` and does
+/// not fire; `set dev` and `set prod` replace it; `set staging` is exit 2 and
+/// leaves the file. On main `role` is an unknown verb (exit 2).
+/// Test: itself.
+#[test]
+fn the_role_verb_shows_and_sets_the_role() {
+    let env = Env::with_role(None);
+    let (code, view) = env.role_verb(&[]);
+    assert_eq!(code, Some(0), "{view}");
+    assert_eq!(view["role"], "unset", "{view}");
+    assert_eq!(view["fires"], false, "{view}");
+    assert!(!env.role_file().exists(), "showing the role writes nothing");
+
+    let (code, view) = env.role_verb(&["set", "dev"]);
+    assert_eq!(code, Some(0), "{view}");
+    assert_eq!(view["role"], "dev", "{view}");
+    assert_eq!(view["fires"], false, "{view}");
+
+    let (code, _) = env.role_verb(&["set", "staging"]);
+    assert_eq!(code, Some(2), "an unknown role is refused");
+    assert_eq!(
+        std::fs::read_to_string(env.role_file()).expect("role"),
+        "dev\n"
+    );
+
+    let (code, view) = env.role_verb(&["set", "prod"]);
+    assert_eq!(code, Some(0), "{view}");
+    assert_eq!(view["role"], "prod", "{view}");
+    assert_eq!(view["fires"], true, "{view}");
+    assert_eq!(
+        view["path"],
+        env.role_file().display().to_string().as_str(),
+        "{view}"
+    );
+}
+
+/// Why (#14729): the owner sets `dev` on a host
+/// whose prod runner is already up; it must claim no further slot.
+/// What: a prod runner with a plan due in an hour (so its store exists and
+/// is watched); `ta plan role set dev`; then a plan due now. The store change
+/// wakes the runner, its pass reads `dev` before any claim, and it prints one
+/// refusal line and exits 0. No `fired` record is written. Before the fix the
+/// role was read at start only, so the runner claimed the slot and stayed up.
+/// Test: itself.
+#[test]
+fn a_role_set_to_dev_stops_a_running_prod_runner() {
+    let env = Env::new();
+    env.add_once(TimeDelta::hours(1));
+    let runner = env.runner();
+    let (code, view) = env.role_verb(&["set", "dev"]);
+    assert_eq!(code, Some(0), "{view}");
+    env.add_once(TimeDelta::seconds(1));
+    let stderr = runner.exits_by_itself();
+    assert!(stderr.contains("plan run: not firing"), "{stderr}");
+    assert!(stderr.contains("plan role is dev"), "{stderr}");
+    assert!(env.records("fired").is_empty(), "no slot claimed");
+}
+
+/// Why (#14729): a role file that cannot be read
+/// is no role; the runner must not fire and the install must not proceed.
+/// What: a directory stands at the role path. `ta plan run` exits 0 with a
+/// line naming the failed read and claims nothing; `ta plan install-agent`
+/// exits 1 and writes no plist. On main the runner fires and stays up.
+/// Test: itself.
+#[test]
+fn an_unreadable_role_refuses_to_fire_and_to_install() {
+    let env = Env::with_role(None);
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(env.data_dir())
+        .expect("data dir");
+    std::fs::create_dir(env.role_file()).expect("a directory at the role path");
+    let before = a_due_plan(&env);
+    let stderr = env.refused_run();
+    assert!(stderr.contains("plan host role: read"), "{stderr}");
+    env.assert_nothing_written(&before);
+
+    let bins = tempfile::tempdir().expect("bins");
+    let out = env
+        .ta()
+        .args(["plan", "install-agent"])
+        .env("PATH", stub_ta_path(&bins))
+        .output()
+        .expect("install-agent");
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("plan host role: read"), "{stderr}");
+    let plist = env
+        .home
+        .path()
+        .join("Library/LaunchAgents/com.trusty.assistants.plan.plist");
+    assert!(!plist.exists(), "no plist written");
+}
+
+/// Why (#14729): `ta plan tick` posts due plans as
+/// the runner does, so a dev host's tick must fire nothing too.
+/// What: a due plan on a dev host; `ta plan tick --json` prints one refusal
+/// line on stderr and nothing on stdout, exits 0, and the store, the threads
+/// and the data directory are as they were. On main the tick posts the plan.
+/// Test: itself.
+#[test]
+fn a_dev_host_tick_refuses_and_writes_nothing() {
+    let env = Env::with_role(Some("dev\n"));
+    let before = a_due_plan(&env);
+    let out = env
+        .ta()
+        .args(["plan", "tick", "--json"])
+        .output()
+        .expect("ta plan tick");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    assert!(out.stdout.is_empty(), "no report: {out:?}");
+    assert!(stderr.contains("plan tick: not firing"), "{stderr}");
+    assert!(stderr.contains("plan role is dev"), "{stderr}");
+    env.assert_nothing_written(&before);
 }

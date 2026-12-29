@@ -20,7 +20,7 @@ use crate::ask::ThreadRef;
 use crate::assistants::{AssistantHome, STORES_DIR};
 use crate::handoff::notify::NotifyPass;
 use crate::plan::rule::{Rule, parse_every};
-use crate::plan::run::{SAFETY_CHECK, run_loop, wait_for};
+use crate::plan::run::{RunEnd, SAFETY_CHECK, run_loop, run_loop_guarded, wait_for};
 use crate::plan::store::{NewPlan, PlanStore, RunState};
 use crate::plan::tick::{Poster, TickReport};
 use crate::plan::watch::{
@@ -820,4 +820,34 @@ async fn a_stop_during_a_later_post_keeps_the_line_of_a_settled_plan() {
         assert_eq!((done.len(), running), (1, 1), "{second_home}");
         assert_eq!(runs, done, "{second_home}");
     }
+}
+
+// #14729: a guard that refuses ends the loop before its pass, so
+// a due slot is neither claimed nor posted, and the loop returns at once.
+#[tokio::test]
+async fn a_refusing_guard_ends_the_loop_before_any_claim() {
+    let (root, home) = root_with_home();
+    let (_store, _id) = add_due(&home, "brief").await;
+    let poster = HangingPoster::default();
+    let mut asked = 0;
+    let run = run_loop_guarded(
+        root.path(),
+        &poster,
+        StoreEvents::new(),
+        FakeWatch::default(),
+        std::future::pending::<()>(),
+        |_| {},
+        || {
+            asked += 1;
+            Some("dev".to_string())
+        },
+    );
+    let end = tokio::time::timeout(Duration::from_secs(5), run)
+        .await
+        .expect("a refusal returns at once");
+    assert_eq!(end, RunEnd::Refused("dev".to_string()));
+    assert_eq!(asked, 1, "asked once, before the first pass");
+    assert_eq!(poster.posts.load(Ordering::SeqCst), 0, "nothing posted");
+    let text = std::fs::read_to_string(home.join(STORES_DIR).join("plans.jsonl")).expect("store");
+    assert!(!text.contains("\"fired\""), "no slot claimed: {text}");
 }

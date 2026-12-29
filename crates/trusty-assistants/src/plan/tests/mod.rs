@@ -24,6 +24,8 @@ mod late_reply_tests;
 mod load_tests;
 // #14119: a plan resumed after its slot passed.
 mod resume_tests;
+// #14729: the host role the runner checks.
+mod role_tests;
 mod rule_tests;
 mod run_tests;
 mod store_tests;

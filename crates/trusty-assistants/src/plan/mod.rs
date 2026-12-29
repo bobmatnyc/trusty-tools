@@ -14,6 +14,7 @@
 //! change. #12837: [`catchup`] decides what a late tick
 //! runs. #12800: a plan may carry a check ([`check`]): [`check_tick`] looks
 //! for new mail ([`check_mail`]) and starts a turn only when there is some.
+//! [`role`] is the host role: `ta plan run` fires only on the prod host.
 //! Test: `tests` — the whole module; `tests/plan_cli.rs` drives
 //! the built binary.
 
@@ -36,6 +37,8 @@ pub mod load;
 // #12800: `ta plan edit`, in place.
 mod edit;
 mod record;
+// #14729: only the prod host's `ta plan run` fires plans.
+pub mod role;
 pub mod rule;
 pub mod run;
 pub mod store;
@@ -60,8 +63,8 @@ pub const EXIT_REFUSED: u8 = 2;
 ///
 /// Why: the console calls `ta plan` as a subprocess and must tell a refused
 /// request (exit 2) from a store failure (exit 1).
-/// What: [`Self::is_refusal`] is false only for [`Self::Store`] and
-/// [`Self::Homes`], the failures a retry may fix.
+/// What: [`Self::is_refusal`] is false only for [`Self::Store`],
+/// [`Self::Homes`] and [`Self::Role`], the failures a retry may fix.
 /// Test: `an_invalid_rule_exits_2_with_a_message`,
 /// `a_schedule_without_a_zone_is_refused`.
 #[derive(Debug, Error)]
@@ -108,12 +111,15 @@ pub enum PlanError {
     /// or rule), or an edit does not fit the plan.
     #[error("{0}")]
     Check(String),
+    /// The host role file could not be found, read or written.
+    #[error("{0}")]
+    Role(#[from] role::RoleError),
 }
 
 impl PlanError {
     /// Whether the request itself was refused (exit [`EXIT_REFUSED`]).
     /// Test: `an_invalid_rule_exits_2_with_a_message`.
     pub fn is_refusal(&self) -> bool {
-        !matches!(self, Self::Store(_) | Self::Homes(_))
+        !matches!(self, Self::Store(_) | Self::Homes(_) | Self::Role(_))
     }
 }

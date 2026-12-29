@@ -43,6 +43,9 @@
 #   plan has already settled when the extra tick runs, and a settled once plan
 #   is never claimed again, so those ticks cannot show a duplicate delivery.
 #   Not driven: `ta` itself giving up (150 s) on a turn that is already done.
+#   Before the first tick the mode runs `ta plan role set prod` under the
+#   sandbox's own TRUSTY_DATA_DIR_OVERRIDE: a tick fires only on a prod host
+#   (#14729), and the role file is the sandbox's, never the host's.
 # Test: scripts/sandbox_assistants_ask_selftest.sh, the plan-tick cases.
 # shellcheck disable=SC2154  # the launcher sets SANDBOX, SBX_HOME, BIN, LOG, ...
 
@@ -443,6 +446,9 @@ run_plan_tick() {
   [ ! -e "$PT_STORE" ] || die "--plan-tick needs a new instance: $PT_STORE exists"
   mkdir -p "$PT_OUT"
   trap pt_cleanup EXIT
+  # #14729: the sandbox's own role file, under its data dir.
+  pt_ta plan role set prod > "$PT_OUT/role.out" 2> "$PT_OUT/role.err" \
+    || die "--plan-tick: \`ta plan role set prod\` failed; see $PT_OUT/role.err"
   trap 'exit 130' INT
   trap 'exit 143' TERM
 

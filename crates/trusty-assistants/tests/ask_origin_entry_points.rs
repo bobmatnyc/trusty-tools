@@ -210,6 +210,13 @@ fn plan_tick_sends_the_plan_origin() {
     }
     std::fs::write(&store, lines).expect("rewrite store");
 
+    // #14729: a tick fires only on a prod host.
+    let role = env
+        .ta()
+        .args(["plan", "role", "set", "prod"])
+        .output()
+        .expect("role");
+    assert_ok(&role);
     let mut cmd = env.ta();
     cmd.args(["plan", "tick", "--json"]);
     let (out, request) = env.sent_by(cmd, None);

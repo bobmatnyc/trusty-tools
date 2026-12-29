@@ -10,7 +10,9 @@
 //! most every ten minutes in case a change event was missed. It returns
 //! when `shutdown` completes; the CLI wires SIGTERM and SIGINT to it and
 //! exits 0. It writes nothing but the plan stores and the assistants' own
-//! files.
+//! files. #14729: [`run_loop_guarded`] asks a guard before
+//! every pass and returns [`RunEnd::Refused`] when it refuses, so a host
+//! whose role turns dev while the runner is up claims no further slot.
 //! Test: `super::tests::run_tests` — the whole module; `tests/plan_runner.rs`
 //! (`plan_run_exits_zero_on_sigterm`).
 
@@ -101,7 +103,35 @@ fn fault_report(why: &str) -> TickReport {
     }
 }
 
-/// Tick every home under `root` until `shutdown` completes.
+/// How a run loop ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RunEnd {
+    /// `shutdown` completed.
+    Shutdown,
+    /// The guard refused a pass; why. That pass and every later one did not run.
+    Refused(String),
+}
+
+/// [`run_loop_guarded`] with a guard that never refuses.
+/// Test: `super::tests::run_tests` — the whole module.
+pub async fn run_loop<W, S, R>(
+    root: &Path,
+    poster: &dyn Poster,
+    events: StoreEvents,
+    watch: W,
+    shutdown: S,
+    report: R,
+) -> RunEnd
+where
+    W: StoreWatch,
+    S: Future<Output = ()>,
+    R: FnMut(&TickReport),
+{
+    run_loop_guarded(root, poster, events, watch, shutdown, report, || None).await
+}
+
+/// Tick every home under `root` until `shutdown` completes, or until
+/// `may_fire` refuses.
 ///
 /// What: arms `watch` before the first pass, so no change between the arm
 /// and the first fold is lost. Each pass ticks with the wall clock and hands
@@ -119,7 +149,10 @@ fn fault_report(why: &str) -> TickReport {
 /// #12800: the ordinary plans are reported before the
 /// checks start, so a stop during a look loses no line of a settled run; the
 /// checks give a second report only when they have something to say.
-/// Test: `super::tests::run_tests::run_picks_up_a_plan_added_by_another_writer`,
+/// #14729: `may_fire` is asked at the top of every pass, before
+/// any claim; `Some(why)` ends the loop with [`RunEnd::Refused`].
+/// Test: `super::tests::run_tests::a_refusing_guard_ends_the_loop_before_any_claim`,
+/// `a_role_set_to_dev_stops_a_running_prod_runner` (`tests/plan_run_processes.rs`), `super::tests::run_tests::run_picks_up_a_plan_added_by_another_writer`,
 /// `super::tests::run_tests::only_the_safety_check_runs_without_a_change_or_a_due_plan`,
 /// `super::tests::run_tests::a_watcher_error_runs_one_pass_and_rearms_at_the_safety_check`,
 /// `super::tests::run_tests::a_failing_arm_is_retried_only_at_the_safety_check`,
@@ -128,17 +161,20 @@ fn fault_report(why: &str) -> TickReport {
 /// `super::tests::run_tests::a_stop_during_the_handoff_notices_keeps_the_line_of_a_settled_plan`,
 /// `super::tests::run_tests::a_stop_during_a_later_post_keeps_the_line_of_a_settled_plan`,
 /// `super::tests::check_tick_tests::a_stop_during_a_look_keeps_the_line_of_a_settled_plan`.
-pub async fn run_loop<W, S, R>(
+pub async fn run_loop_guarded<W, S, R, G>(
     root: &Path,
     poster: &dyn Poster,
     mut events: StoreEvents,
     mut watch: W,
     shutdown: S,
     mut report: R,
-) where
+    mut may_fire: G,
+) -> RunEnd
+where
     W: StoreWatch,
     S: Future<Output = ()>,
     R: FnMut(&TickReport),
+    G: FnMut() -> Option<String>,
 {
     tokio::pin!(shutdown);
     let sink = events.sink();
@@ -147,6 +183,10 @@ pub async fn run_loop<W, S, R>(
     // #13293 (Du6): the one periodic timer; only a safety check moves it.
     let mut safety_at = Instant::now() + SAFETY_CHECK;
     loop {
+        // #14729: the role is read again before every pass.
+        if let Some(why) = may_fire() {
+            return RunEnd::Refused(why);
+        }
         let homes = homes_under(root).unwrap_or_else(|e| {
             report(&TickReport {
                 errors: vec![e.to_string()],
@@ -164,9 +204,11 @@ pub async fn run_loop<W, S, R>(
         };
         // #12800: before the checks, which wait on a store and a mailbox.
         report(&pass);
-        let Some(readable) = readable else { return };
+        let Some(readable) = readable else {
+            return RunEnd::Shutdown;
+        };
         let checks = tokio::select! {
-            () = &mut shutdown => return,
+            () = &mut shutdown => return RunEnd::Shutdown,
             checks = tick_checks(&readable, poster, Utc::now()) => checks,
         };
         if !(checks.runs.is_empty() && checks.errors.is_empty()) {
@@ -176,7 +218,7 @@ pub async fn run_loop<W, S, R>(
             .await
             .map(|t| Instant::now() + wait_for(t, Utc::now()));
         let safety_check = tokio::select! {
-            () = &mut shutdown => return,
+            () = &mut shutdown => return RunEnd::Shutdown,
             () = sink.changed.notified() => false,
             () = until(due) => false,
             () = tokio::time::sleep_until(safety_at) => true,

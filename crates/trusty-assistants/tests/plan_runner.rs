@@ -42,8 +42,11 @@ fn tick_with_nothing_due_posts_nothing() {
         .output()
         .expect("add");
     assert_eq!(add.status.code(), Some(0));
+    // #14729: a tick fires only on a prod host.
+    let data = prod_data();
     let out = common::ta(&home)
         .args(["plan", "tick", "--json"])
+        .env("TRUSTY_DATA_DIR_OVERRIDE", data.path())
         .output()
         .expect("tick");
     let stdout = String::from_utf8_lossy(&out.stdout);
@@ -57,12 +60,25 @@ fn tick_with_nothing_due_posts_nothing() {
     assert_eq!(report, serde_json::json!({ "runs": [], "errors": [] }));
 }
 
+/// A data directory whose plan host role is prod, so `ta plan run` fires
+/// (#14729).
+fn prod_data() -> TempDir {
+    let data = tempfile::tempdir().expect("data");
+    let dir = data.path().join("trusty-agents");
+    std::fs::create_dir_all(&dir).expect("data dir");
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).expect("chmod");
+    std::fs::write(dir.join("plan-host-role"), "prod\n").expect("role");
+    data
+}
+
 #[test]
 fn plan_run_exits_zero_on_sigterm() {
     let home = home();
+    let data = prod_data();
     let before = entries(home.path());
     let mut child = common::ta(&home)
         .args(["plan", "run"])
+        .env("TRUSTY_DATA_DIR_OVERRIDE", data.path())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()

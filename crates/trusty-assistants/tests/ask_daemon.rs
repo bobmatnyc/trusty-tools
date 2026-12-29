@@ -1136,6 +1136,9 @@ fn a_due_plan_of_the_relay_only_instance_fails_with_the_refusal() {
         std::fs::create_dir_all(&stores).expect("stores");
         std::fs::write(stores.join("plans.jsonl"), format!("{record}\n")).expect("seed");
     }
+    // #14729: a tick fires only on a prod host.
+    let role = env.run(&["plan", "role", "set", "prod"]);
+    assert!(role.status.success(), "{role:?}");
     let out = env.run(&["plan", "tick", "--json"]);
     assert!(out.status.success(), "{out:?}");
     let report: serde_json::Value = serde_json::from_slice(&out.stdout).expect("one report");

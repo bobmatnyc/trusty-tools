@@ -468,8 +468,10 @@ run m2 --dir "$dir" --role personal --memory-daemon --memory-bin "$MEMSTUB" --in
 mem_stub_dead "$dir" || fail "memory-daemon: trusty-memory alive after a refusal"
 
 # --- plan-tick (#12836) ---------------------------------------------------
-# A stand-in for `ta plan add|list|tick` with its own small store. A name in
-# <dir>/bug makes it misbehave in one way, so each check is shown to fail.
+# A stand-in for `ta plan add|list|role|tick` with its own small store. A name
+# in <dir>/bug makes it misbehave in one way, so each check is shown to fail.
+# Like `ta`, its tick fires nothing unless `plan role set prod` ran first
+# (#14729).
 PTSTUB="$WORK/pt/ta"
 mkdir -p "$WORK/pt"
 cat > "$PTSTUB" <<'STUB'
@@ -531,6 +533,11 @@ if ($verb eq "add") {
   print $js->encode({ id => $new }), "\n";
 } elsif ($verb eq "list") {
   print $js->encode({ plans => [map { $plan{$_} } @order] }), "\n";
+} elsif ($verb eq "role") {
+  put(">", "$data/plan-host-role", "$ARGV[3]\n");
+  print $js->encode({ role => $ARGV[3] }), "\n";
+} elsif (slurp("$data/plan-host-role") ne "prod\n") {
+  print STDERR "ta plan tick: not firing: no prod role\n";
 } else {
   open my $e, ">>", "$top/tick.env"; print $e "$_=$ENV{$_}\n" for sort keys %ENV; close $e;
   put(">>", "$top/tick.argv", "@ARGV\n");

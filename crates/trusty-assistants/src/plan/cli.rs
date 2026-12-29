@@ -26,7 +26,7 @@ use super::store::{NewPlan, Plan, PlanState, PlanStore};
 use crate::assistants::AssistantHome;
 
 /// The one-line usage a refused command line prints after its reason.
-pub const PLAN_USAGE_SHORT: &str = "usage: ta plan add|edit|list|pause|resume|delete|tick|run|install-agent …; `ta plan --help` prints the details";
+pub const PLAN_USAGE_SHORT: &str = "usage: ta plan add|edit|list|pause|resume|delete|tick|run|install-agent|role …; `ta plan --help` prints the details";
 
 /// `ta plan --help`.
 pub const PLAN_USAGE: &str = concat!(
@@ -47,7 +47,9 @@ pub const PLAN_USAGE: &str = concat!(
     env!("TA_BIN_NAME"),
     " plan run                       Tick until SIGTERM; wakes at the next run\n  ",
     env!("TA_BIN_NAME"),
-    " plan install-agent [--data-dir <dir>] [--dry-run] [--load [--restart]]\n                                 Write the macOS launchd agent for `plan run`\n\n\
+    " plan install-agent [--data-dir <dir>] [--dry-run] [--load [--restart]]\n                                 Write the macOS launchd agent for `plan run`\n  ",
+    env!("TA_BIN_NAME"),
+    " plan role [set prod|dev] [--json]  Show, or set, this host's plan role\n\n\
 Schedule an instruction for an assistant. Exactly one rule:\n  \
 --once YYYY-MM-DDTHH:MM   One run at that local time\n  \
 --every <N>m | <N>h       Every N minutes or hours, counted from creation\n  \
@@ -85,7 +87,12 @@ It keeps other environment variables already in the file and names them.\n\
 With --load it also loads the job: bootstrap when not loaded, nothing when\n\
 loaded from the same plist, bootout then bootstrap when the plist changed\n\
 or --restart is given (the install replaced ta);\n\
---dry-run --load prints those launchctl steps and runs none.\n",
+--dry-run --load prints those launchctl steps and runs none.\n\
+`plan run` and `plan tick` fire plans only on a host whose plan role is prod;\n\
+elsewhere they print why and exit 0, and `plan run` re-reads the role before\n\
+every pass. The role is the file plan-host-role in the ta data directory.\n\
+install-agent writes prod when no role is set, so set dev on a dev host before\n\
+its first install; `plan role set dev` marks a host that must not fire.\n",
 );
 
 /// Flags that take one value.
@@ -358,6 +365,8 @@ pub async fn run(words: &[String]) -> Result<()> {
         "tick" => super::cli_run::tick(&flags, json).await?,
         "run" => super::cli_run::run(&flags).await?,
         "install-agent" => super::cli_run::install_agent_unit(&flags, super::agent::Unit::Plan)?,
+        // #14729: show or set this host's plan role.
+        "role" => super::cli_run::show_or_set_role(&flags, json)?,
         other => return Err(PlanError::Usage(format!("unknown plan verb `{other}`")).into()),
     }
     Ok(())

@@ -1,4 +1,4 @@
-//! `ta plan tick|run|install-agent` (#12836).
+//! `ta plan tick|run|install-agent|role` (#12836).
 //!
 //! Why: kept apart from `cli` so that file stays under the size cap.
 //! What: `tick` ticks every home once and prints each run (with `--json`
@@ -6,10 +6,13 @@
 //! SIGTERM/SIGINT handlers, prints one readiness line on stderr and runs
 //! [`super::run::run_loop`] on a store watch (#13293) until a signal, then
 //! exits 0; `install-agent` writes the launchd plist under `$HOME` (or prints
-//! it with `--dry-run`).
+//! it with `--dry-run`). #14729: `run` on a host whose role is
+//! not prod prints one line and exits 0, `install-agent` writes the role prod
+//! when none is set, and `role` shows or sets it ([`super::role`]).
 //! Test: `tests/plan_cli.rs` — `tick_with_nothing_due_posts_nothing`,
 //! `plan_run_exits_zero_on_sigterm`,
-//! `install_agent_writes_the_plist_under_home_only`.
+//! `install_agent_writes_the_plist_under_home_only`;
+//! `tests/plan_run_processes.rs` for the role.
 
 use anyhow::{Context, Result};
 use chrono::Utc;
@@ -25,7 +28,8 @@ use super::load::{
     LoadStamp, LoadTarget, SystemLaunchctl, changed_since_load, current_uid, dry_run_lines,
     load_recorded, stamp_path,
 };
-use super::run::{SAFETY_CHECK, run_loop};
+use super::role::{self, Adopted, HostRole, RoleRead};
+use super::run::{RunEnd, SAFETY_CHECK, run_loop_guarded};
 use super::tick::{DaemonPoster, TickReport, homes_under, tick_homes};
 use super::watch::{NotifyWatch, StoreEvents};
 use crate::assistants::{ASSISTANTS_DIR_ENV, LEGACY_ASSISTANTS_DIR_ENV};
@@ -48,8 +52,15 @@ fn print_report(report: &TickReport) {
 }
 
 /// `ta plan tick`. A store that cannot be used is exit 1 after the others ran.
+/// #14729: on a host whose role is not prod it prints one line on
+/// stderr, posts and writes nothing, and exits 0.
+/// Test: `a_dev_host_tick_refuses_and_writes_nothing` (`tests/plan_run_processes.rs`).
 pub(crate) async fn tick(flags: &Flags, json: bool) -> Result<()> {
     no_positional(flags)?;
+    if let Some(why) = role::refusal_here() {
+        eprintln!("{} plan tick: not firing: {why}", crate::cli::BIN_NAME);
+        return Ok(());
+    }
     let homes = homes_under(&root()?)?;
     let poster = DaemonPoster::current_exe()?;
     let report = tick_homes(&homes, &poster, Utc::now()).await;
@@ -66,8 +77,23 @@ pub(crate) async fn tick(flags: &Flags, json: bool) -> Result<()> {
 }
 
 /// `ta plan run`: tick until SIGTERM or SIGINT, then exit 0.
+///
+/// What: #14729: on a host whose role is not prod it prints one
+/// line on stderr and exits 0 before it reads a store, so it claims no slot,
+/// and launchd (`KeepAlive` on a failed exit only) does not restart it. The
+/// loop reads the role again before every pass; a role that turns dev while
+/// it runs stops it the same way.
+/// Test: `plan_run_exits_zero_on_sigterm` (`tests/plan_runner.rs`),
+/// `a_dev_host_refuses_to_fire_and_writes_nothing`,
+/// `a_role_set_to_dev_stops_a_running_prod_runner`,
+/// `a_dev_host_runner_exits_zero_so_its_launch_agent_stays_down`
+/// (`tests/plan_run_processes.rs`).
 pub(crate) async fn run(flags: &Flags) -> Result<()> {
     no_positional(flags)?;
+    if let Some(why) = role::refusal_here() {
+        eprintln!("{} plan run: not firing: {why}", crate::cli::BIN_NAME);
+        return Ok(());
+    }
     let root = root()?;
     let poster = DaemonPoster::current_exe()?;
     let mut term = signal(SignalKind::terminate())?;
@@ -88,16 +114,23 @@ pub(crate) async fn run(flags: &Flags) -> Result<()> {
         SAFETY_CHECK.as_secs()
     );
     let watch = NotifyWatch::new(&root);
-    run_loop(
+    let end = run_loop_guarded(
         &root,
         &poster,
         StoreEvents::new(),
         watch,
         shutdown,
         print_report,
+        role::refusal_here,
     )
     .await;
-    eprintln!("{} plan run: stopped", crate::cli::BIN_NAME);
+    match end {
+        RunEnd::Shutdown => eprintln!("{} plan run: stopped", crate::cli::BIN_NAME),
+        // #14729: exit 0, so launchd leaves the runner down.
+        RunEnd::Refused(why) => {
+            eprintln!("{} plan run: not firing: {why}", crate::cli::BIN_NAME);
+        }
+    }
     Ok(())
 }
 
@@ -155,6 +188,11 @@ pub(crate) fn install_agent_unit(flags: &Flags, unit: Unit) -> Result<()> {
         .map(std::path::PathBuf::from);
     let flag = flags.one("--data-dir").map(std::path::Path::new);
     let data_dir = choose_data_dir(flag, env, &live).map_err(PlanError::DataDir)?;
+    // #14729: the role file the installed runner will read.
+    let role_path = (unit == Unit::Plan)
+        .then(|| role::path_under(data_dir.as_deref()))
+        .transpose()
+        .map_err(PlanError::from)?;
     let shown = data_dir.as_ref().map_or_else(
         || "the platform default (TRUSTY_DATA_DIR_OVERRIDE unset)".to_string(),
         |d| d.display().to_string(),
@@ -204,11 +242,26 @@ pub(crate) fn install_agent_unit(flags: &Flags, unit: Unit) -> Result<()> {
         if let Some(line) = prepared.kept_line() {
             eprintln!("{line}");
         }
+        if let Some(path) = &role_path {
+            eprintln!("{}", dry_run_role_line(path)?);
+        }
         print!("{}", prepared.printable(&spec, unit));
         return Ok(());
     }
+    // #14729: before the plist and its load, so the runner the
+    // load starts reads the role.
+    let role_said = match &role_path {
+        Some(path) => Some(role_line(
+            path,
+            &role::write_if_missing(path).map_err(PlanError::from)?,
+        )),
+        None => None,
+    };
     let path = install_prepared(&spec, unit, &prepared)?;
     println!("data dir: {shown}");
+    if let Some(line) = role_said {
+        println!("{line}");
+    }
     println!("wrote {}", path.display());
     if let Some(line) = prepared.kept_line() {
         println!("{line}");
@@ -227,6 +280,85 @@ pub(crate) fn install_agent_unit(flags: &Flags, unit: Unit) -> Result<()> {
     }
     for step in &steps {
         println!("ran {}", step.command_line());
+    }
+    Ok(())
+}
+
+/// The line an install prints for the role at `path` after `adopted`.
+fn role_line(path: &std::path::Path, adopted: &Adopted) -> String {
+    let shown = path.display();
+    match adopted {
+        Adopted::Written => {
+            format!("plan role: prod, written to {shown} (none was set); plans fire on this host")
+        }
+        Adopted::Kept(RoleRead::Set(HostRole::Prod)) => format!("plan role: prod ({shown})"),
+        Adopted::Kept(found) => format!(
+            "plan role: {} ({shown}); `{} plan run` will not fire on this host",
+            found.word(),
+            crate::cli::BIN_NAME
+        ),
+    }
+}
+
+/// The line `install-agent --dry-run` prints for the role at `path`.
+fn dry_run_role_line(path: &std::path::Path) -> Result<String, PlanError> {
+    Ok(match role::read(path)? {
+        RoleRead::Missing => format!(
+            "plan role: none at {}; the install would write prod",
+            path.display()
+        ),
+        found => role_line(path, &Adopted::Kept(found)),
+    })
+}
+
+/// `ta plan role [set prod|dev] [--json]`: print this host's plan role, after
+/// setting it when asked.
+///
+/// Why: #14729 — the owner must see the role, and set it on
+/// purpose; no assistant tool runs this verb.
+/// What: `set` takes exactly one of `prod` or `dev` (anything else is exit 2)
+/// and replaces the role file. Then it prints one line, or with `--json`
+/// `{"role": "prod"|"dev"|"unset"|"unknown", "fires": bool, "path": …}`.
+/// Test: `the_role_verb_shows_and_sets_the_role` (`tests/plan_run_processes.rs`).
+pub(crate) fn show_or_set_role(flags: &Flags, json: bool) -> Result<()> {
+    let path = role::path().map_err(PlanError::from)?;
+    match flags.positional.as_slice() {
+        [] => {}
+        [verb, value] if verb == "set" => {
+            let wanted = HostRole::parse(value).ok_or_else(|| {
+                PlanError::Usage(format!("unknown plan role `{value}`; give prod or dev"))
+            })?;
+            role::write(&path, wanted).map_err(PlanError::from)?;
+        }
+        _ => {
+            return Err(PlanError::Usage(
+                "give `plan role` or `plan role set prod|dev`".to_string(),
+            )
+            .into());
+        }
+    }
+    let found = role::read(&path).map_err(PlanError::from)?;
+    let refusal = found.refusal(&path);
+    if json {
+        let view = serde_json::json!({
+            "role": found.word(),
+            "fires": refusal.is_none(),
+            "path": path,
+        });
+        println!("{view}");
+    } else {
+        match refusal {
+            None => println!(
+                "plan role: prod ({}); `{} plan run` fires plans on this host",
+                path.display(),
+                crate::cli::BIN_NAME
+            ),
+            Some(why) => println!(
+                "plan role: {}; `{} plan run` does not fire: {why}",
+                found.word(),
+                crate::cli::BIN_NAME
+            ),
+        }
     }
     Ok(())
 }
