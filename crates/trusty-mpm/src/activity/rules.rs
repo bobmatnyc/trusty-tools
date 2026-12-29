@@ -10,7 +10,7 @@
 //! Test: `rules_tests.rs`.
 
 use super::cache::ActivityState;
-use super::dialog::{is_view, open_dialog};
+use super::dialog::{is_view, is_view_under_box, may_choose, open_dialog, transcript_view};
 use super::prompt::{
     clean_question, clean_rows, is_counted_agent, may_ask, open_menu, open_yes_no,
     without_agent_list,
@@ -62,11 +62,14 @@ pub fn classify_screen(capture: &str) -> Option<ScreenVerdict> {
     let live = frame.as_ref().map_or(lines.as_slice(), |f| f.below);
     let rest = without_agent_list(live);
     let live = rest.as_deref().unwrap_or(live);
-    if let Some(frame) = &frame
-        && frame.program == Program::Claude
-        && is_view(live, widest(&lines))
-    {
-        return Some(claude_state(frame).into());
+    if let Some(frame) = &frame {
+        if frame.program == Program::Claude && is_view(live, widest(&lines)) {
+            return Some(claude_state(frame).into());
+        }
+    } else if let Some(conversation) = transcript_view(live) {
+        return Some(transcript_state(conversation).into());
+    } else if is_view_under_box(live) {
+        return Some(ActivityState::Unknown.into());
     }
     if let Some(menu) = open_menu(live).filter(|m| !m.is_quoted()) {
         // Under an open box, circles can also be an agent list that shows no
@@ -87,7 +90,7 @@ pub fn classify_screen(capture: &str) -> Option<ScreenVerdict> {
             None => ActivityState::Unknown.into(),
         });
     };
-    if may_ask(live) {
+    if may_ask(live) || may_choose(live, widest(&lines)) {
         return Some(ActivityState::Unknown.into());
     }
     Some(match frame.program {
@@ -132,6 +135,25 @@ fn claude_state(frame: &Frame<'_>) -> ActivityState {
     } else {
         // An open box and no reply on the screen: nothing was asked yet.
         ActivityState::Idle
+    }
+}
+
+/// The state of the conversation in the transcript view. The view has no input
+/// box, so only a turn that visibly runs, failed or ended gives a state.
+fn transcript_state(above: &[String]) -> ActivityState {
+    let (turn, _) = last_turn(above, false);
+    let interrupted = |b: &[String]| results(b).any(|t| t.starts_with("Interrupted"));
+    let ended = has_finished_row(turn) || last_block(turn).is_some_and(interrupted);
+    let state = claude_state(&Frame {
+        program: Program::Claude,
+        above,
+        input: &[],
+        below: &[],
+    });
+    match state {
+        ActivityState::Done if !ended => ActivityState::Unknown,
+        ActivityState::Idle => ActivityState::Unknown,
+        state => state,
     }
 }
 
@@ -195,8 +217,9 @@ fn results(block: &[String]) -> impl Iterator<Item = &str> {
 
 /// Whether `block` is a `!` shell command that still runs.
 ///
-/// Screen element: its last row is `⎿  Running…`, or the hint `(ctrl+b to run in
-/// background)`, as under a running tool call.
+/// Screen element: `⎿  Running… (11s)`, alone or with `(ctrl+b twice to run in
+/// background)` as the last row (captures `bang-shell-1`, `bang-shell-3`). The
+/// text `(Bash completed with no output)` or the output takes their place.
 fn shell_is_running(block: &[String]) -> bool {
     block[0].starts_with('!')
         && filled(block).next_back().is_some_and(|r| {

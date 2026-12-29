@@ -2,8 +2,8 @@
 //!
 //! Why: every version brings dialogs with other texts. One that is not known
 //! must still set `blocked_prompt`, and a quoted one must not.
-//! What: [`open_dialog`] reads a screen without an open input box, [`is_view`]
-//! the rows under an open one.
+//! What: [`open_dialog`] and [`transcript_view`] read a screen without an open
+//! input box, [`is_view`] and [`may_choose`] the rows under an open one.
 //! Test: `rules_tests.rs`.
 
 use super::prompt::{Footer, MENU_HINTS, Menu, is_key, numbered_options, plain_options};
@@ -28,14 +28,7 @@ const HINT_ROWS: usize = 3;
 /// Test: `a_dialog_is_known_by_its_frame`, `a_quoted_dialog_is_not_blocked`,
 /// `a_view_in_the_place_of_the_input_box_is_blocked`.
 pub(super) fn open_dialog(rows: &[String]) -> Option<Menu<'_>> {
-    let is_top = |r: &String| r.starts_with('─') && is_rule(r);
-    let filled_to = |rows: &[String]| Some(rows.iter().rposition(|r| !r.trim().is_empty())? + 1);
-    let mut end = filled_to(rows)?;
-    if is_top(&rows[end - 1]) {
-        end = filled_to(&rows[..end - 1])?;
-    }
-    let rows = &rows[..end];
-    let top = rows.iter().rposition(is_top);
+    let (rows, top) = to_last_hint(rows)?;
     let start = top.map_or(0, |i| i + 1);
     let dialog = &rows[start..];
     let own = |r: &String| r.is_empty() || r.starts_with(' ') || is_divider(r);
@@ -77,7 +70,7 @@ pub(super) fn open_dialog(rows: &[String]) -> Option<Menu<'_>> {
         let titled = filled(&dialog[..last_gap]).next().is_some();
         return (titled && (chooses || names(&["esc"]))).then_some(Menu {
             rows,
-            first: end - 1,
+            first: rows.len() - 1,
         });
     };
     let options = first_option(rows, start);
@@ -91,6 +84,41 @@ pub(super) fn open_dialog(rows: &[String]) -> Option<Menu<'_>> {
         rows,
         first: options.map_or(start + marked, |(first, _)| first),
     })
+}
+
+/// `rows` down to the last row of the dialog they may end with, without the rule
+/// that closes it, and the row of the rule in column 0 that starts it.
+fn to_last_hint(rows: &[String]) -> Option<(&[String], Option<usize>)> {
+    let is_top = |r: &String| r.starts_with('─') && is_rule(r);
+    let filled_to = |rows: &[String]| Some(rows.iter().rposition(|r| !r.trim().is_empty())? + 1);
+    let mut end = filled_to(rows)?;
+    if is_top(&rows[end - 1]) {
+        end = filled_to(&rows[..end - 1])?;
+    }
+    let rows = &rows[..end];
+    Some((rows, rows.iter().rposition(is_top)))
+}
+
+/// The conversation in Claude Code's transcript view (`ctrl+o`), or `None` when
+/// another screen is shown (#14600).
+///
+/// Why: the view has a rule and key hints as a dialog has, but it is the
+/// conversation in another form, so it is never blocked.
+/// What: no real screen was at hand. The program's strings hold `Showing
+/// detailed transcript`, the start of its last rows.
+/// Test: `the_transcript_view_is_never_blocked`.
+pub(super) fn transcript_view(rows: &[String]) -> Option<&[String]> {
+    let is_footer = |r: &String| {
+        r.starts_with(' ') && r.trim_start().starts_with("Showing detailed transcript")
+    };
+    let at = rows.iter().rposition(is_footer)?;
+    let own = |r: &String| r.is_empty() || r.starts_with(' ') || is_rule(r);
+    if !rows[at..].iter().all(own) {
+        return None;
+    }
+    let above = &rows[..at];
+    let end = above.iter().rposition(|r| !r.is_empty() && !is_rule(r));
+    Some(&above[..end.map_or(0, |i| i + 1)])
 }
 
 /// The first and last option of the lowest menu that starts at or under `start`.
@@ -194,12 +222,19 @@ fn key_hints(rows: &[String], width: usize) -> Vec<Hint> {
     text.split(" · ").filter_map(Hint::parse).collect()
 }
 
+/// Whether a key takes a choice: `enter to apply`, but not `enter to view`.
+fn takes_choice(hints: &[Hint]) -> bool {
+    let is_choice = |h: &Hint| ["enter", "return", "space"].iter().any(|k| h.has(k));
+    hints.iter().any(|h| is_choice(h) && h.does != "view")
+}
+
 /// Whether the hints belong to a view or a list that is only looked at.
 fn only_shows(hints: &[Hint]) -> bool {
-    hints.iter().any(|h| {
+    let shows = |h: &Hint| {
         (h.has("enter") && h.does == "view")
             || (h.has("esc") && matches!(h.does.as_str(), "close" | "hide" | "go"))
-    })
+    };
+    hints.iter().any(shows) && !takes_choice(hints)
 }
 
 /// Whether the rows under an open input box are a view or a list that is only
@@ -215,4 +250,25 @@ pub(super) fn is_view(below: &[String], width: usize) -> bool {
     only_shows(&key_hints(rows, width))
         && numbered_options(rows).is_none()
         && !rows.iter().any(asks)
+}
+
+/// Whether the rows under an open input box may be a dialog that no other rule
+/// knows: its hints take a choice and name `esc`. A hint without `esc`, such as
+/// `enter to send`, belongs to the input box.
+/// Test: `a_choice_beside_an_open_input_box_is_never_settled`.
+pub(super) fn may_choose(below: &[String], width: usize) -> bool {
+    let end = below.iter().rposition(|r| !r.trim().is_empty());
+    let hints = key_hints(&below[..end.map_or(0, |i| i + 1)], width);
+    takes_choice(&hints) && hints.iter().any(|h| h.has("esc"))
+}
+
+/// Whether `rows` end with a list that is only looked at, in a frame of its own
+/// right under an input box. The box may still be open, and then the list
+/// decides nothing; or it is old, and the list took its place.
+/// Test: `a_view_beside_an_open_input_box_decides_nothing`.
+pub(super) fn is_view_under_box(rows: &[String]) -> bool {
+    let Some((rows, Some(top))) = to_last_hint(rows) else {
+        return false;
+    };
+    is_view(&rows[top + 1..], widest(&rows[top..=top])) && ends_with_open_box(&rows[..top])
 }
