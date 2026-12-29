@@ -135,6 +135,32 @@ fn multi_select_question_is_blocked_with_its_question() {
     }
 }
 
+/// BUILT from the captures `question-multi-*`: no capture has the cursor on the
+/// `Submit` row yet, so three places for the marker and none at all are tried.
+/// The dialog decides, whatever row the cursor is on. #14600
+#[test]
+fn a_multi_select_with_the_cursor_on_submit_is_blocked() {
+    let asked = question(real!("question-multi-1"));
+    let unmarked = real!("question-multi-1").replace("  ❯ 1.", "    1.");
+    for row in [
+        "  ❯    Submit",
+        "     ❯ Submit",
+        "  ❯ Submit",
+        "       Submit",
+    ] {
+        let screen = unmarked.replace("       Submit", row);
+        assert_eq!(question(&screen), asked, "{row}");
+        // An answered dialog above it, with its marker still on an option.
+        assert_eq!(question(&format!("{PERMISSION}\n{screen}")), asked, "{row}");
+        // Output under the key hints: the dialog is not open.
+        let over = format!("{}\nuser@host dir %\n", screen.trim_end());
+        assert_eq!(state(&over), ActivityState::Unknown, "{row}");
+    }
+    // The word alone proves nothing.
+    let alone = format!("{RULE}\n Snacks\n\n  ❯ Submit\n\n  esc to cancel\n");
+    assert_eq!(state(&alone), ActivityState::Unknown);
+}
+
 /// The cursor on the first and on the last option, and a narrow pane.
 #[test]
 fn plan_approval_is_blocked_with_its_question() {
@@ -703,7 +729,7 @@ fn tcode_screens_read_idle_blocked_working_done_and_errored() {
 #[test]
 fn built_tcode_rows_read_working_and_quoted() {
     let screen = |above: &str, input: &str| {
-        format!("⏺ Read 2 files\n{above}{RULE}\ntcode> {input}\n{RULE}\ncontext 6%\n")
+        format!("⏺ tcode · Here:\n{above}{RULE}\ntcode> {input}\n{RULE}\ncontext 6%\n")
     };
     for busy in ["draft text        [thinking...]", "        [cancelling...]"] {
         assert_eq!(state(&screen("", busy)), ActivityState::Working, "{busy}");
@@ -714,6 +740,92 @@ fn built_tcode_rows_read_working_and_quoted() {
     let quoted = format!("{panel}That was the panel.\n");
     let idle = "Ask anything, or /help for commands";
     assert_eq!(state(&screen(&quoted, idle)), ActivityState::Done);
+}
+
+/// A `tcode` screen where no turn runs. BUILT: `chat` holds rows as
+/// `trusty-code-tui` draws them (`widgets/scrollback.rs`, `turn_rows.rs`).
+fn tcode_at_rest(chat: &str) -> String {
+    let hint = "Ask anything, or /help for commands";
+    format!("❯ go\n\n{chat}\n\n{RULE}\ntcode> {hint}\n{RULE}\ncontext 6%\n")
+}
+
+/// BUILT. `tcode` writes its label before a reply and only `⏺ ` before the text
+/// that ends a failed turn, whatever that text says: a lost connection
+/// (`tui_client/session_events.rs`), or a reply with the error added to it
+/// (`app/reduce.rs`). The error can stand above a later tool group.
+#[test]
+fn a_failed_tcode_turn_is_errored_whatever_its_text() {
+    let lost = "[tcode] Connection lost: stream error: closed; reconnecting…\n\n\
+                ⏺ connection lost: stream error after 5 reconnect attempts: closed; giving up";
+    let added = "⏺ I will read the file.error: the run ended with status `failed`";
+    let above_tools = format!("{added}\n\n⏺ Ran 1 command (1 failed)  (ctrl+o to expand)");
+    let like_tools = "⏺ Ran 3 commands and then error: the run ended with status `failed`";
+    let bare = "⏺\n   ⬡ code\n   let x = 1;";
+    for chat in [lost, added, above_tools.as_str(), like_tools, bare] {
+        assert_eq!(
+            state(&tcode_at_rest(chat)),
+            ActivityState::Errored,
+            "{chat}"
+        );
+    }
+}
+
+/// BUILT. A `[tcode]` notice the rules do not know never reads done or idle,
+/// after a reply, after a tool group or alone.
+#[test]
+fn an_unknown_tcode_notice_is_unknown() {
+    for notice in [
+        "[tcode] Connection lost: connection failed: refused; reconnecting…",
+        "[tcode] error: run failed: no such model",
+        "[tcode] something new",
+    ] {
+        for before in ["", "⏺ tcode · Hi.\n\n", "⏺ Ran 1 command\n\n"] {
+            let chat = format!("{before}{notice}");
+            assert_eq!(
+                state(&tcode_at_rest(&chat)),
+                ActivityState::Unknown,
+                "{chat}"
+            );
+        }
+        let tools_after = format!("{notice}\n\n⏺ Ran 1 command");
+        assert_eq!(state(&tcode_at_rest(&tools_after)), ActivityState::Unknown);
+    }
+    // The top of a long reply or error is out of view.
+    let cut = tcode_at_rest("   the rest of a text").replace("❯ go\n", "");
+    assert_eq!(state(&cut), ActivityState::Unknown);
+}
+
+/// BUILT. The notices and the tool groups of a turn that went well.
+#[test]
+fn known_tcode_rows_after_a_turn_are_done() {
+    let allowed = "[tcode] permission: pm — allow_once (by client)";
+    let open = "⏺ Ran 2 commands  (ctrl+o to collapse)\n  ⎿  bash(ls) · ok\n  ⎿  bash(pwd) · ok";
+    let with_notice = format!("⏺ Ran 1 command\n\n{allowed}");
+    for chat in [
+        "⏺ tcode · Hi.",
+        "⏺ tcode · Hi.\n\n[tcode] cancelled",
+        "⏺ tcode ·\n   ⬡ code\n   let x = 1;",
+        "⏺ Ran 12 commands (3 failed)  (ctrl+o to\nexpand)",
+        open,
+        with_notice.as_str(),
+    ] {
+        assert_eq!(state(&tcode_at_rest(chat)), ActivityState::Done, "{chat}");
+    }
+    let cancelled = tcode_at_rest("[tcode] cancelled");
+    assert_eq!(state(&cancelled), ActivityState::Idle);
+}
+
+/// BUILT from the capture `tcode-3`. A long draft hides the busy label of the
+/// input row (`input_composer.rs`); the live row above the box still shows the
+/// running turn, also with messages in the queue.
+#[test]
+fn a_running_tcode_turn_with_a_long_draft_is_working() {
+    let draft = format!("tcode> {}", "word ".repeat(30));
+    let screen = real!("tcode-3").replace("tcode> Ctrl-C to cancel", &draft);
+    assert_eq!(state(&screen), ActivityState::Working);
+    let after = "queued lines are sent in order after this turn";
+    let queued = screen.replace(after, &format!("{after}\n  1. next\n  … 2 more"));
+    assert_eq!(state(&queued), ActivityState::Working);
 }
 
 /// Markup or an arrow between two rules is not a `tcode` box, with or without
