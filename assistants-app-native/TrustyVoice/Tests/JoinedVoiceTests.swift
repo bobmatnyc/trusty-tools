@@ -33,12 +33,16 @@ private final class QuietAudio: VoiceAudio {
         var room: Task<Void, Never>?
         var played: [[Float]] = []
         var holds = false
+        var level: Float = 0.001
         var held: [@Sendable (Bool) -> Void] = []
     }
     private let state = OSAllocatedUnfairLock(initialState: State())
     let latency = VoiceLatency()
     var played: [Float] { state.withLock { $0.played.flatMap { $0 } } }
     func hold() { state.withLock { $0.holds = true } }
+    /// Someone speaks in the room. A quiet room has a signal too, but under every limit for a voice (the lowest is 0.003).
+    /// A loud one keeps the turn open.
+    func speakUp(_ isLoud: Bool) { state.withLock { $0.level = isLoud ? 0.1 : 0.001 } }
     /// What was held has now been played to its end.
     func release() {
         let held = state.withLock { state in
@@ -51,10 +55,9 @@ private final class QuietAudio: VoiceAudio {
     func requestAccess() async -> Bool { true }
     func start() async throws -> AsyncStream<DictationAudioEvent> {
         let (stream, output) = AsyncStream.makeStream(of: DictationAudioEvent.self)
-        let room = Task {
+        let room = Task { [state] in
             while !Task.isCancelled {
-                // A signal, but under every limit for a voice (the lowest is 0.003): a loud sound would keep the turn open.
-                output.yield(.samples(Array(repeating: 0.001, count: 800)))
+                output.yield(.samples(Array(repeating: state.withLock { $0.level }, count: 800)))
                 try? await Task.sleep(for: .milliseconds(50))
             }
         }
@@ -97,6 +100,8 @@ private struct AnswerThen: ReplySource {
     let source: AssistantReplies
     let then: @Sendable () -> Void
     var notice: String { source.notice }
+    var lost: LinkError? { source.lost }
+    func prepare() async throws { try await source.prepare() }
     func reply(to text: String) async throws -> Reply {
         let reply = try await source.reply(to: text)
         then()
@@ -131,6 +136,12 @@ struct JoinedVoiceTests {
         #expect(model.messages.last?.text == answer)
         return model
     }
+    /// Waits up to 10 s, so that a missing end fails the test and does not hang.
+    private func soon(_ ready: @MainActor () -> Bool) async -> Bool {
+        let end = ContinuousClock.now + .seconds(10)
+        while !ready(), ContinuousClock.now < end { await Task.yield() }
+        return ready()
+    }
     private func isOver(_ model: ConversationModel) -> Bool { model.activity == .listening && !model.isPreparingVoice && !model.isAnswering }
     private func end(_ model: ConversationModel) async {
         await model.stop()
@@ -161,7 +172,7 @@ struct JoinedVoiceTests {
         try await until { model.activity == .speaking && !audio.played.isEmpty }
         #expect(rig.mac.closed(path) == 0)
         if isReplyOnly { await model.stopReply() } else { await model.stop() }
-        try await until { rig.mac.closed(path) == 1 && model.activity == (isReplyOnly ? .listening : .idle) }
+        #expect(await soon { rig.mac.closed(path) == 1 && model.activity == (isReplyOnly ? .listening : .idle) })
         #expect(rig.mac.count(path) == 1)
         #expect(audio.played == [0.5, -0.5])
         #expect(apple.spoken.isEmpty)
@@ -176,63 +187,102 @@ struct JoinedVoiceTests {
         let model = try await ask(rig, answer: "One. Two.")
         try await until { !audio.played.isEmpty && isOver(model) }
         #expect(model.messages.map(\.isPartlySpoken) == [false, true])
+        #expect(await soon { model.notices.map(\.again?.title) == ["Play from the start"] })
         #expect(audio.played == [0.5, -0.5])
-        #expect(rig.mac.count(path) == 1)
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(rig.mac.count(path) == 1, "nothing repeats by itself")
         #expect(apple.spoken.isEmpty)
-        #expect(model.notices.isEmpty)
+        #expect(model.microphone.state == .open)
+        await end(model)
+    }
+
+    /// No voice speaks, listening goes on, and one tap makes one request for the same words.
+    @Test(arguments: [404, 429, 503, 0]) func aFailureIsSilentUntilTheTapOnRetry(status: Int) async throws {
+        let rig = try await Rig.paired()
+        // 0: the Mac answers and OpenAI does not.
+        rig.mac[path] = status == 0 ? .pieces("application/x-ndjson", [line(#"{"error":"gone"}"#)], ends: true) : .json(status, "")
+        let model = try await ask(rig, answer: "One. Two.")
+        #expect(await soon { model.notices.count == 1 && isOver(model) })
+        #expect(apple.spoken.isEmpty && audio.played.isEmpty)
+        #expect(model.microphone.state == .open)
+        #expect(model.messages.last?.text == "One. Two.")
+        let before = rig.mac.count(path)
+        #expect(before == (status == 429 ? 2 : 1))
+        rig.mac[path] = .pieces("application/x-ndjson", [sound, line(#"{"done":true}"#)], ends: true)
+        let notice = try #require(model.notices.first)
+        #expect(notice.again?.title == "Retry")
+        await model.speakAgain(notice)
+        #expect(await soon { audio.played == [0.5, -0.5] && isOver(model) })
+        #expect(rig.mac.count(path) == before + 1)
+        #expect(model.messages.count == 2 && model.notices.isEmpty)
+        #expect(apple.spoken.isEmpty)
+        await end(model)
+    }
+
+    /// The user speaks over Marin. Her request ends, and the same words start the next turn.
+    @Test func anInterruptionClosesTheRequestAndListeningGoesOn() async throws {
+        let rig = try await Rig.paired()
+        rig.mac[path] = .pieces("application/x-ndjson", [sound], ends: false)
+        audio.hold()
+        let model = try await ask(rig, answer: "One. Two.")
+        try await until { model.activity == .speaking && !audio.played.isEmpty }
+        audio.speakUp(true)
+        #expect(await soon { model.activity == .replyPaused })
+        #expect(rig.mac.closed(path) == 0)
+        recognizer.say("please wait a moment")
+        #expect(await soon { rig.mac.closed(path) == 1 && model.activity == .listening && model.liveText == "please wait a moment" })
+        #expect(model.microphone.state == .open)
+        #expect(apple.spoken.isEmpty && model.notices.isEmpty)
+        audio.speakUp(false)
+        #expect(await soon { model.messages.count + model.drafts.count > 2 }, "the words become a turn")
         await end(model)
     }
 
     enum Ending: CaseIterable { case signIn, gateway }
 
-    /// The Mac still gave the answer. Then the sign-in is over, or the gateway refuses the request for the voice.
-    @Test(arguments: Ending.allCases) func anEndedSessionClosesTheMicrophoneAfterTheAnswer(ending: Ending) async throws {
+    /// The Mac still gave the answer. Then the sign-in is over, or the gateway refuses the request for the voice. No other
+    /// voice speaks, and listening ends at once. Retry unlocks, listens again and plays the answer.
+    @Test(arguments: Ending.allCases) func anEndedSessionClosesTheMicrophoneAndRetryOpensItAgain(ending: Ending) async throws {
         let wall = OSAllocatedUnfairLock(initialState: Date(timeIntervalSince1970: 1_000_000))
         let rig = Rig(clock: SignInClock(continuous: { 0 }, wall: { wall.withLock { $0 } }))
         await rig.pair()
         try #require(rig.link.phase == .ready)
         rig.mac[path] = .json(401, "")
-        // The request that gets a connection ready goes its own way, so it does not count.
-        func sent() -> [String] { rig.mac.requests.map(\.path).filter { $0 != "/api/speech/prepare" } }
-        audio.hold()
         let model = try await ask(rig, answer: "It is noon.", from: AnswerThen(source: AssistantReplies(link: rig.link)) {
             if ending == .signIn { wall.withLock { $0 += SignInWindow.cap } }
         })
-        try await until { model.activity == .speaking && !model.notices.isEmpty }
-        #expect(model.microphone.state == .open, "the Apple voice still speaks")
+        #expect(await soon { model.microphone.state == .closed })
         #expect(rig.link.phase == .locked)
-        let before = sent()
-        #expect(before.filter { $0 == path }.count == (ending == .gateway ? 1 : 0))
-        audio.release()
-        // Not `until`: a missing end fails the test and does not hang.
-        let end = ContinuousClock.now + .seconds(10)
-        while model.microphone.state.isRunning, ContinuousClock.now < end { await Task.yield() }
-        #expect(model.microphone.state == .closed)
-        recognizer.say("more")
-        try await Task.sleep(for: .milliseconds(200))
-        #expect(sent() == before)
-        #expect(rig.mac.count(FakeMac.turnPath) == 1)
-        #expect(apple.spoken == ["It is noon."])
-        #expect(model.notices.map(\.text) == ["An Apple voice speaks this answer. The session with your Mac has ended. Tap Unlock to start a new one."])
-        #expect(model.drafts.isEmpty)
-        await self.end(model)
+        #expect(rig.mac.count(path) == (ending == .gateway ? 1 : 0))
+        #expect(apple.spoken.isEmpty && audio.played.isEmpty)
+        #expect(model.notices.map(\.text) == ["Marin did not speak this answer. The session with your Mac has ended. Retry unlocks it and starts the conversation again."])
+        rig.mac[path] = .pieces("application/x-ndjson", [sound, line(#"{"done":true}"#)], ends: true)
+        let notice = try #require(model.notices.first)
+        #expect(notice.again?.title == "Retry")
+        await model.speakAgain(notice)
+        #expect(await soon { audio.played == [0.5, -0.5] && isOver(model) })
+        #expect(model.microphone.state == .open && rig.link.phase == .ready)
+        #expect(rig.mac.count(FakeMac.turnPath) == 1, "the assistant gets no new turn")
+        #expect(apple.spoken.isEmpty && model.notices.isEmpty && model.drafts.isEmpty)
+        await end(model)
     }
 
-    /// The end of the session closes the request, and that is no failure of the Mac.
+    /// The lock closes the request and the microphone, and that is no failure of the Mac.
     @Test func aLockWhileTheAnswerIsPreparedIsNoFailure() async throws {
         let rig = try await Rig.paired()
         rig.mac[path] = .silence
-        let model = try await ask(rig, answer: "One. Two.")
+        let model = try await ask(rig, answer: "It is noon.", from: AssistantReplies(link: rig.link))
         try await until { rig.mac.count(path) == 1 && model.isPreparingVoice }
         rig.link.lock()
-        try await until { !model.isPreparingVoice }
-        // A message or an Apple voice would come a little later.
+        #expect(await soon { model.microphone.state == .closed && rig.mac.closed(path) == 1 })
+        // Another message or another voice would come a little later.
         try await Task.sleep(for: .milliseconds(200))
         #expect(apple.spoken.isEmpty)
         #expect(audio.played.isEmpty)
-        #expect(model.notices.isEmpty)
+        #expect(model.notices.map(\.text) == [ConversationModel.lockedText])
+        #expect(model.notices.first?.again == nil)
         #expect(model.messages.map(\.isPartlySpoken) == [false, false])
-        #expect(model.messages.last?.text == "One. Two.")
+        #expect(model.messages.last?.text == "It is noon.")
         await end(model)
     }
 }

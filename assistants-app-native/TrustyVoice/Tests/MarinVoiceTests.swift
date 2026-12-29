@@ -225,7 +225,7 @@ private final class FakeMarin: Sendable {
     }
 }
 
-/// One sample with the length of the text. "Fail." makes no sound, and "Quiet." finds no voice.
+/// One sample with the length of the text.
 final class FakeApple: SpeechSource {
     let sampleRate = 24_000.0
     private let texts = OSAllocatedUnfairLock(initialState: [String]())
@@ -233,134 +233,119 @@ final class FakeApple: SpeechSource {
     func audio(for text: String) -> AsyncThrowingStream<[Float], any Error> {
         texts.withLock { $0.append(text) }
         return AsyncThrowingStream { output in
-            switch text {
-            case "Fail.": output.finish(throwing: SpeechSourceError.timedOut)
-            case "Quiet.": output.finish(throwing: SpeechSourceError.noVoice)
-            default:
-                output.yield([Float(text.count)])
-                output.finish()
-            }
+            output.yield([Float(text.count)])
+            output.finish()
         }
     }
 }
 
-private final class Notes: Sendable {
-    private let all = OSAllocatedUnfairLock(initialState: [MarinProblem]())
-    var problems: [MarinProblem] { all.withLock { $0 } }
-    func add(_ problem: MarinProblem) { all.withLock { $0.append(problem) } }
-}
-
 @Suite(.timeLimit(.minutes(1)))
 struct AnswerVoiceTests {
-    private let apple = FakeApple(), notes = Notes()
+    private let apple = FakeApple()
 
     private func make(_ marin: FakeMarin, patience: Duration = .seconds(6)) -> AnswerVoice {
-        let voice = AnswerVoice(apple: apple, marin: { try await marin.speak($0, $1) }, prepare: { marin.warm() },
-                                patience: patience, retryPause: .milliseconds(10))
-        voice.whenFallingBack { [notes] in notes.add($0) }
-        return voice
+        AnswerVoice(apple: apple, marin: { try await marin.speak($0, $1) }, prepare: { marin.warm() },
+                    patience: patience, retryPause: .milliseconds(10))
     }
-    private func answer(_ voice: AnswerVoice, _ text: String) async -> Ended<(any Error)?> {
-        #expect(voice.takes(text, isAllowed: true))
+    private func answer(_ voice: AnswerVoice, _ text: String) async throws -> Ended<(any Error)?> {
+        let isMarins = try voice.takes(text, isAllowed: true)
+        #expect(isMarins)
         return await read(voice.audio(for: text))
     }
 
-    @Test func oneAnswerIsOneRequest() async {
+    @Test func oneAnswerIsOneRequest() async throws {
         let marin = FakeMarin([.sound([1]), .sound([2])])
-        let end = await answer(make(marin), "One. Two. Three.")
+        let end = try await answer(make(marin), "One. Two. Three.")
         #expect(end.samples == [1, 2])
         #expect(end.value == nil)
         #expect(marin.asked == ["One. Two. Three."])
-        #expect(apple.spoken.isEmpty && notes.problems.isEmpty)
+        #expect(apple.spoken.isEmpty)
     }
 
-    /// Only the one part that the app named, and only once.
-    @Test func everythingElseGoesToTheAppleVoice() async {
+    /// A part that Marin should speak and that is not the text the app named, or that comes twice, is silent.
+    @Test func theAppleVoiceSpeaksOnlyWhenTheUserChoseIt() async throws {
         let marin = FakeMarin([.sound([1])]), voice = make(marin)
-        #expect(await read(voice.audio(for: "One.")).samples == [4])
-        #expect(!voice.takes("Two.", isAllowed: false))
-        _ = await read(voice.audio(for: "Two."))
-        #expect(marin.asked.isEmpty)
-        _ = await answer(voice, "Three.")
-        _ = await read(voice.audio(for: "Three."))
+        for text in ["Early.", "One.", "Two."] {
+            if text == "Two." { _ = try voice.takes("One. Two.", isAllowed: true) }
+            let end = await read(voice.audio(for: text))
+            #expect(end.samples.isEmpty)
+            #expect(end.value is AnswerVoice.NotSpoken)
+        }
+        _ = try await answer(voice, "Three.")
+        #expect(await read(voice.audio(for: "Three.")).value is AnswerVoice.NotSpoken)
         #expect(marin.asked == ["Three."])
-        #expect(apple.spoken == ["One.", "Two.", "Three."])
-        #expect(notes.problems.isEmpty)
+        #expect(apple.spoken.isEmpty)
+        let isMarins = try voice.takes("Four. Five.", isAllowed: false)
+        #expect(!isMarins)
+        for text in ["Four.", "Five."] { #expect(await read(voice.audio(for: text)).samples == [5]) }
+        #expect(apple.spoken == ["Four.", "Five."])
+        #expect(marin.asked == ["Three."])
     }
 
+    /// `refused` is also a Mac without this route.
     @Test(arguments: [MarinProblem.refused, .unreachable, .sessionEnded, .notConnected, .busy])
-    func eachFailureWithoutSoundGivesTheAppleVoice(problem: MarinProblem) async {
+    func eachFailureWithoutSoundIsSilentAndSaysWhy(problem: MarinProblem) async throws {
         let marin = FakeMarin([.fail(problem)])
-        let end = await answer(make(marin), "One. Seven.")
-        #expect(end.samples == [4, 6], "the whole answer, once")
-        #expect(end.value == nil)
-        #expect(apple.spoken == ["One.", "Seven."])
-        #expect(notes.problems == [problem])
+        let end = try await answer(make(marin), "One. Seven.")
+        #expect(end.samples.isEmpty)
+        #expect(end.value as? MarinProblem == problem)
+        #expect(apple.spoken.isEmpty)
         #expect(marin.asked.count == (problem == .busy ? 2 : 1))
     }
 
-    @Test func aBusyMacIsAskedOnceMore() async {
+    @Test func aBusyMacIsAskedOnceMore() async throws {
         let marin = FakeMarin([.fail(.busy)], [.sound([1])])
-        #expect(await answer(make(marin), "One.").samples == [1])
+        #expect(try await answer(make(marin), "One.").samples == [1])
         #expect(marin.asked.count == 2 && marin.mostOpen == 1)
-        #expect(apple.spoken.isEmpty && notes.problems.isEmpty)
     }
 
-    /// Her sound comes after the Apple voice has got the answer.
-    @Test func noSoundInTimeGivesTheAppleVoiceAlone() async {
+    /// Her sound comes after the wait is over.
+    @Test func noSoundInTimeIsSilentAndSaysWhy() async throws {
+        #expect(AnswerVoice.patience == .seconds(6))
         let marin = FakeMarin([.hang])
-        let end = await answer(make(marin, patience: .milliseconds(50)), "One.")
-        #expect(end.samples == [4])
-        #expect(notes.problems == [.late])
+        let end = try await answer(make(marin, patience: .milliseconds(50)), "One.")
+        #expect(end.samples.isEmpty)
+        #expect(end.value as? MarinProblem == .late)
         #expect(marin.asked.count == 1)
+        #expect(apple.spoken.isEmpty)
     }
 
-    @Test func anEndWithoutAnySoundIsNoSuccess() async {
-        #expect(await answer(make(FakeMarin([])), "One.").samples == [4])
-        #expect(notes.problems == [.broken])
+    @Test func anEndWithoutAnySoundIsNoSuccess() async throws {
+        let end = try await answer(make(FakeMarin([])), "One.")
+        #expect(end.value as? MarinProblem == .broken)
+        #expect(end.samples.isEmpty && apple.spoken.isEmpty)
     }
 
-    @Test func nothingStartsAgainAfterTheFirstSound() async {
+    @Test func nothingStartsAgainAfterTheFirstSound() async throws {
         let marin = FakeMarin([.sound([1]), .fail(.refused)])
-        let end = await answer(make(marin), "One. Two.")
+        let end = try await answer(make(marin), "One. Two.")
         #expect(end.samples == [1])
         #expect(end.value is AnswerVoice.PartNotSpoken)
         #expect(marin.asked.count == 1)
-        #expect(apple.spoken.isEmpty && notes.problems.isEmpty)
+        #expect(apple.spoken.isEmpty)
     }
 
     /// A replaced or stopped answer: the package stops reading. The Mac has two places for all devices.
     @Test func theNextRequestWaitsUntilTheOldOneIsClosed() async throws {
         let marin = FakeMarin([.sound([1]), .hang], [.sound([2])]), voice = make(marin)
-        #expect(voice.takes("One.", isAllowed: true))
+        _ = try voice.takes("One.", isAllowed: true)
         let reading = Task { [stream = voice.audio(for: "One.")] in await read(stream) }
         while marin.asked.isEmpty { await Task.yield() }
         reading.cancel()
         _ = await reading.value
-        #expect(await answer(voice, "Two.").samples == [2])
+        #expect(try await answer(voice, "Two.").samples == [2])
         #expect(marin.asked == ["One.", "Two."])
         #expect(marin.mostOpen == 1)
-        #expect(apple.spoken.isEmpty && notes.problems.isEmpty)
+        #expect(apple.spoken.isEmpty)
     }
 
-    @Test func aTooLongAnswerIsNoPartForMarin() {
-        let marin = FakeMarin([.sound([1])])
-        let voice = make(marin)
-        #expect(voice.takes(String(repeating: "a", count: 9_000), isAllowed: true))
-        #expect(notes.problems.isEmpty)
-        #expect(!voice.takes(String(repeating: "a", count: 9_001), isAllowed: true))
-        #expect(notes.problems == [.tooLong])
-        #expect(marin.asked.isEmpty)
-    }
-
-    @Test func aGapInTheAppleVoiceIsNoSuccessEither() async {
-        let voice = make(FakeMarin([.fail(.refused)]))
-        let part = await answer(voice, "One. Fail. Seven.")
-        #expect(part.samples == [4, 6])
-        #expect(part.value is AnswerVoice.PartNotSpoken)
-        #expect(await answer(voice, "Fail.").value is AnswerVoice.NotSpoken)
-        #expect(await answer(voice, "Quiet. One.").value as? SpeechSourceError == .noVoice)
-        #expect(apple.spoken.last == "Quiet.")
+    @Test func aTooLongAnswerIsForNoVoice() async throws {
+        let marin = FakeMarin([.sound([1])]), voice = make(marin)
+        let long = String(repeating: "a", count: 9_001)
+        _ = try voice.takes(String(long.dropLast()), isAllowed: true)
+        #expect(throws: MarinProblem.tooLong) { try voice.takes(long, isAllowed: true) }
+        #expect(await read(voice.audio(for: long)).samples.isEmpty)
+        #expect(marin.asked.isEmpty && apple.spoken.isEmpty)
     }
 }
 
@@ -422,65 +407,6 @@ struct MarinConversationTests {
         UserDefaults().removePersistentDomain(forName: suite)
     }
 
-    @Test func theAppleVoiceComesWithOneNote() async throws {
-        let marin = FakeMarin([.fail(.refused)])
-        let (model, voice) = try await listening(marin)
-        for words in ["one", "two"] {
-            say(words)
-            try await until { service.spoken.last == "re: \(words)" }
-            let heard = await read(voice.audio(for: "re: \(words)"))
-            #expect(!heard.samples.isEmpty)
-            service.stream.send(.replyEnded(.init(end: .finished)))
-        }
-        try await until { !model.notices.isEmpty }
-        for _ in 0..<50 { await Task.yield() }
-        #expect(model.notices.map(\.text) == ["An Apple voice speaks this answer. Your Mac could not get the Marin voice."])
-        await end(model)
-    }
-
-    /// The user speaks while the Apple voice finishes the last answer. Listening ends after that turn, not in it.
-    @Test func wordsAfterAnEndedSessionBecomeACard() async throws {
-        let (model, voice) = try await listening(FakeMarin([.fail(.sessionEnded)]))
-        say("one")
-        try await until { service.spoken == ["re: one"] && !model.isAnswering }
-        _ = await read(voice.audio(for: "re: one"))
-        service.stream.send(.speaking)
-        try await until { model.activity == .speaking && !model.notices.isEmpty }
-        for event in [.replyEnded(.init(end: .interruptedByUser)), .listening, .text("two")] as [ConversationEvent] { service.stream.send(event) }
-        try await until { model.liveText == "two" }
-        for _ in 0..<50 { await Task.yield() }
-        #expect(model.microphone.state == .open)
-        say("two")
-        let limit = ContinuousClock.now + .seconds(10)
-        while model.microphone.state.isRunning, ContinuousClock.now < limit { await Task.yield() }
-        #expect(model.microphone.state == .closed)
-        #expect(model.drafts.map(\.text) == ["two"])
-        #expect(model.drafts.map(\.wasSent) == [false])
-        #expect(replies.sent == ["one"])
-        #expect(model.notices.count == 1)
-        await end(model)
-    }
-
-    @Test func aBrokenAnswerGetsALineAndNoCopyOfItsText() async throws {
-        let (model, _) = try await listening(FakeMarin([.sound([1])]))
-        func fail(_ words: String, _ error: any Error) async throws {
-            say(words)
-            try await until { service.spoken.last == "re: \(words)" }
-            for event in [.speaking, .replyPartFailed(.init(text: "re: \(words)", reason: .failed(.init(error)))),
-                          .replyEnded(.init(end: .finished, failedParts: 1)), .listening] as [ConversationEvent] { service.stream.send(event) }
-        }
-        try await fail("one", AnswerVoice.PartNotSpoken())
-        try await until { model.messages.contains(where: \.isPartlySpoken) }
-        #expect(model.messages.map(\.isPartlySpoken) == [false, true])
-        #expect(model.notices.isEmpty)
-        #expect(Message.partNote == "Part was not spoken. Read it above.")
-        try await fail("two", AnswerVoice.NotSpoken())
-        try await until { model.notices.count == 1 }
-        #expect(model.notices.map(\.text) == ["The answer was not spoken: The voice made no sound."])
-        #expect(model.messages.map(\.isPartlySpoken) == [false, true, false, false])
-        await end(model)
-    }
-
     @Test func newWordsReplaceAnAnswerThatIsBeingPrepared() async throws {
         let (model, _) = try await listening(FakeMarin([.sound([1])]))
         #expect(!model.isPreparingVoice)
@@ -517,6 +443,8 @@ struct MarinConversationTests {
             #expect(text.contains("your Mac also sends the text of the answers to OpenAI") || text.contains("your Mac sends the text of the answers to OpenAI"))
             #expect(text.contains("voice stays on this device"))
         }
-        #expect(VoiceLine.marinText.contains("an AI voice") && VoiceLine.marinText.contains("OpenAI"))
+        #expect(VoiceLine.marinText == "Voice: Marin, an AI voice. Your Mac sends the text of the answers to OpenAI. If Marin cannot speak, a message says why.")
+        #expect(MarinSetting.no == "Use the Apple voice")
+        #expect(MarinSetting.text.contains("If you choose the Apple voice, it speaks on this device instead. The app never changes the voice by itself."))
     }
 }

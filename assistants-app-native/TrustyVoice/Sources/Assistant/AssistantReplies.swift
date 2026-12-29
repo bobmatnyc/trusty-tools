@@ -16,7 +16,7 @@ final class AssistantReplies: ReplySource {
     }
 
     var notice: String { Self.notice(phase.value) }
-    var needsPairing: Bool { phase.value == .unpaired }
+    var lost: LinkError? { phase.value == .unpaired ? .unpaired : nil }
 
     /// Unlocks a paired Mac, so that no turn is spoken for nothing.
     func prepare() async throws {

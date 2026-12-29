@@ -68,6 +68,7 @@ final class ConversationModel {
     /// is not given up on while it still works. Stop ends the wait at once.
     nonisolated static let answerLimit = Duration.seconds(300)
 
+    nonisolated static let lockedText = "The connection to your Mac was locked, so the conversation has ended. Start asks you to unlock it."
     nonisolated static let wakePhrase = WakePhrase.heyTrusty
     nonisolated static let wakePhraseKey = "usesWakePhrase"
 
@@ -87,6 +88,8 @@ final class ConversationModel {
     /// A reply is being written or handed to the voice.
     private(set) var isAnswering = false
     private(set) var notices: [Notice] = []
+    /// Whether Marin is the voice that speaks now, or that would speak the next answer.
+    var speaksWithMarin: Bool { marin.isOn }
     let microphone = MicrophoneRun()
     var replyNotice: String { replies.notice }
     /// The voice has the answer, and its first sound has not come.
@@ -154,7 +157,7 @@ final class ConversationModel {
     /// What: ends run `run` as Stop does, with one message. Until then it looks again at each change.
     private func endWithoutPairing(in run: Int) {
         guard run == self.run, microphone.state.isRunning else { return }
-        let isOver = withObservationTracking { replies.needsPairing } onChange: { [weak self] in
+        let isOver = withObservationTracking { replies.lost == .unpaired } onChange: { [weak self] in
             // The change is not made yet when this is called.
             Task { @MainActor in self?.endWithoutPairing(in: run) }
         }
@@ -183,6 +186,9 @@ final class ConversationModel {
     }
 
     func stopReply() async { await service.stopReply() }
+
+    /// The voice gets the answer of `notice` once more.
+    func speakAgain(_ notice: Notice) async {}
 
     /// Sends one card after the turns that already wait. A reply that is still being spoken makes room.
     func send(_ id: Draft.ID) async {
