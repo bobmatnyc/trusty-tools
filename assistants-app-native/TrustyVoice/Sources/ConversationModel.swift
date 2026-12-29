@@ -327,7 +327,7 @@ final class ConversationModel {
     /// Nil for an end that the user caused or expects.
     private static func message(_ end: ReplyOutcome.End) -> String? {
         switch end {
-        case .finished, .interruptedByUser, .stopped, .conversationEnded: nil
+        case .finished, .interruptedByUser, .replaced, .stopped, .conversationEnded: nil
         case .gaveUp: "The reply stopped: too many parts could not be spoken."
         case .playbackFailed(let cause): "The reply stopped: \(cause.message)"
         }

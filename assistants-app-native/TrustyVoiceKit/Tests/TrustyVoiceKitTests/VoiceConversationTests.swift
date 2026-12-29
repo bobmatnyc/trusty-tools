@@ -339,10 +339,10 @@ struct VoiceConversationTests {
     }
 
     @Test func synthesizerBuffersBecomeOneStream() async throws {
-        let stream = SynthesisWriter.stream(sampleRate: 24_000, clock: clock, onEnd: {}) { receive in
-            for _ in 0..<10 { receive(buffer(Array(repeating: 0.5, count: 2_205), rate: 22_050)) }
-            receive(buffer([], rate: 22_050))
-            receive(buffer([], rate: 22_050)) // Some systems send the end twice.
+        let stream = SynthesisWriter.stream(sampleRate: 24_000, clock: clock, onEnd: {}) { writer in
+            for _ in 0..<10 { writer.receive(buffer(Array(repeating: 0.5, count: 2_205), rate: 22_050)) }
+            writer.receive(buffer([], rate: 22_050))
+            writer.receive(buffer([], rate: 22_050)) // Some systems send the end twice.
         }
         var count = 0
         for try await samples in stream { count += samples.count }

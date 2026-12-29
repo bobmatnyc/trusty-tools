@@ -71,6 +71,8 @@ public final class VoiceConversation: @unchecked Sendable {
     private let clock: any DictationClock
     /// The silence that ends a turn.
     public let turnSilence: Duration
+    /// Whether a turn with these words leaves a reply that has not played alone.
+    public let keepsReply: @Sendable (String) -> Bool
     private let mailbox = Mailbox()
     private var queue: DispatchQueue { mailbox.queue }
     /// All player calls run here, in order. They can wait for a microphone that restarts, and neither the
@@ -90,24 +92,28 @@ public final class VoiceConversation: @unchecked Sendable {
     /// unless `allowsServerRecognition` lets the recognizer send audio to its servers.
     /// `turnSilence` is the silence that ends a turn. Keep it under 2.5 s: a reply waits only 3 s for words
     /// that no longer change, and then hands them out as a turn that is not complete.
+    /// `keepsReply` names turns that the app will not answer. Such a turn does not replace a reply that has not
+    /// played. It is asked on the conversation's own queue and must return at once.
     public convenience init(recognizer: any DictationRecognizer, speech: any SpeechSource,
                             session: AudioSessionPolicy = .managed(.conversation),
                             turnSilence: Duration = VoiceConversation.defaultTurnSilence,
-                            allowsServerRecognition: Bool = false) {
+                            allowsServerRecognition: Bool = false,
+                            keepsReply: @escaping @Sendable (String) -> Bool = { _ in false }) {
         self.init(recognizer: recognizer, speech: speech,
                   audio: EngineVoiceAudio(session: session, sampleRate: speech.sampleRate),
                   clock: SystemDictationClock(), turnSilence: turnSilence,
-                  allowsServerRecognition: allowsServerRecognition)
+                  allowsServerRecognition: allowsServerRecognition, keepsReply: keepsReply)
     }
 
     init(recognizer: any DictationRecognizer, speech: any SpeechSource, audio: any VoiceAudio,
          clock: any DictationClock, turnSilence: Duration = VoiceConversation.defaultTurnSilence,
-         allowsServerRecognition: Bool = false) {
+         allowsServerRecognition: Bool = false, keepsReply: @escaping @Sendable (String) -> Bool = { _ in false }) {
         self.recognizer = allowsServerRecognition ? recognizer : recognizer.onDeviceOnly()
         self.speech = speech
         self.audio = audio
         self.clock = clock
         self.turnSilence = turnSilence
+        self.keepsReply = keepsReply
         mailbox.owner = self
     }
 
@@ -146,8 +152,8 @@ public final class VoiceConversation: @unchecked Sendable {
     /// What: speaks the parts in order, each as one request to the speech source, and returns at once;
     /// `replyEnded` tells the end. Sentences make good parts; `SpokenText` makes them from growing text.
     /// The microphone listens for turns until the reply plays, and a reply waits for a turn that the user
-    /// has begun. Finish `parts`, or the reply lasts
-    /// until `stopReply()`. Throws `ConversationError.notRunning` or `.replyInProgress`.
+    /// has begun. A complete turn replaces it (`.replaced`), unless `keepsReply` names its words. Finish `parts`, or the reply lasts until `stopReply()`.
+    /// Throws `ConversationError.notRunning` or `.replyInProgress`.
     /// Test: `aReplyIsSpokenInOrderAndListeningReturns`, `callsWithoutAConversationAreRefused`
     public func speak(_ parts: AsyncStream<String>) async throws {
         try await onQueue { [self] in
@@ -238,7 +244,7 @@ public final class VoiceConversation: @unchecked Sendable {
         let recognizer = phrase == nil ? recognizer : recognizer.onDeviceOnly()
         let core = ConversationCore(now: clock.now, sampleRate: speech.sampleRate, recognizer: recognizer,
                                     earlierAudioIsOpen: release != nil, turnSilence: turnSilence,
-                                    phrase: phrase, latency: { [audio] in audio.latency }) { [mailbox] request, event in
+                                    phrase: phrase, keepsReply: keepsReply, latency: { [audio] in audio.latency }) { [mailbox] request, event in
             mailbox.enqueue(id) { core, now in core.recognized(request, event, at: now) }
         }
         if let release {

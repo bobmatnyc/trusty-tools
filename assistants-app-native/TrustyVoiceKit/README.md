@@ -30,7 +30,9 @@ await conversation.stop()                      // ends everything
   first word is kept. Without them the reply goes on after 0.7 s without a voice, at the latest after 2 s.
 - A short word spoken over a reply stops it but has `mayBeEcho`, because it can be the reply itself.
   The mark goes when more words follow. An echo that the recognizer reports late can still miss the mark.
-- A reply waits for a turn that the user has begun.
+- A reply waits for a turn that the user has begun. When that turn is complete and has no mark, the reply ends with
+  `.replaced` and is never heard. A noise, or a turn that is marked or not complete, only delays it. So does a turn
+  whose words `keepsReply:` names: use it for words that your app does not answer.
 - Speech is recognised on the device only. When the device does not support the locale, the conversation
   ends at once with `.listening(.onDeviceRecognitionUnavailable)`. `allowsServerRecognition: true` lets the
   recognizer send audio to Apple's servers.
@@ -39,6 +41,9 @@ await conversation.stop()                      // ends everything
 - After cancelling the task that reads the stream, `stop()` waits until the audio is closed.
 - An interruption or a lost audio device ends the conversation with its cause. The microphone and the
   player are off then; the app calls `start()` again to go on.
+- `AppleSpeechSource` speaks with the best installed Apple voice of the user's region: Premium, then Enhanced, then the
+  default. Without a voice for that region another region of the language counts, but never for Chinese. Without any it
+  throws `.noVoice`. `AppleVoice.inUse(for:)` names the voice. Novelty and personal voices are never chosen.
 - A voice of your own implements `SpeechSource`.
 - With `session: .appOwned` the app activates `.playAndRecord` with `.voiceChat` before `start()`.
 - A conversation needs the system's echo cancellation and does not start without it.
@@ -148,7 +153,10 @@ xcodebuild test -scheme TrustyVoiceKit \
   -destination 'platform=iOS Simulator,name=iPhone 17' -derivedDataPath <dir>
 ```
 
-Everything that sounds in `VoiceEngine`, the voices of `AppleSpeechSource`, opening the microphone in `MicrophoneSource`, the permission questions and live recognition in
+`theRealVoiceEndsSoonAfterItsSound` makes the sound of three sentences with the real Apple voice and plays nothing. It fails on a system without
+an English voice.
+
+Everything that sounds in `VoiceEngine`, how the voices of `AppleSpeechSource` sound, opening the microphone in `MicrophoneSource`, the permission questions and live recognition in
 `AppleSpeechRecognizer` have no automated test. They need a real device.
 
 ## Origin
