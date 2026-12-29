@@ -21,7 +21,7 @@ Risk labels map onto the rungs (1–2 Low, 3–4 Normal, 5–6 High).
 | 2 | Test-only stabilization — flake fix, fixture, test harness | Low | `fmt --check` + `test -p <crate> --no-fail-fast`, with the flake re-run ~10×, plus `scripts/member-gate-lints.sh --rung 2` |
 | 3 | Localized behavior inside one crate | Normal | `fmt --check` + `check` + `clippy` + `test --no-fail-fast`, all `-p <crate>`, plus one regression test that provably failed before, plus doc gates if a doc comment changed (`check_line_cap.sh`, `check_changelog_fragment.sh`, `check_test_pointers.sh`), plus `scripts/member-gate-lints.sh --rung 3` (adds the rustdoc broken-link ratchet and the trusty-okf boundary; rungs 4–6 pass their own number) |
 | 4 | **Cross-crate change** — public API or shared library (`trusty-common`, `trusty-embedderd`, …) | Normal → High | Rung 3 on the library, then `check --workspace` + `test -p <consumer> --no-fail-fast` for **each direct dependent** |
-| 5 | Cross-crate contract, persistence, security, process lifecycle, **release tooling** | High | Rung 4, plus `--include-ignored` integration coverage, failure-path/concurrency tests, and a `code-critic` round |
+| 5 | Cross-crate contract, persistence, security, process lifecycle, **release tooling** | High | Rung 4, plus the [ignored tests](#ignored-tests) that check the changed behaviour, failure-path/concurrency tests, and a `code-critic` round |
 | 6 | **UI / API surface** — Svelte UIs, MCP tool schemas, HTTP routes | High | Rung 3 or 4 for the Rust side, plus the UI package's own test/build and one binary smoke run — with direct UI/API evidence, not just crate tests |
 
 - Required tests stay in the implementation PR. Name the rung and paste its
@@ -35,8 +35,9 @@ Risk labels map onto the rungs (1–2 Low, 3–4 Normal, 5–6 High).
   ([ci-gates.md](ci-gates.md)).
 - Test tiers and result reuse: [DOC-98](../specs/DOC-98-tiered-testing.md).
 - 🔴 **`cargo test --workspace` is not the default inner-loop proof for a
-  localized change** — it belongs at the publish boundary; a rung-4 PR does not
-  owe one to merge.
+  localized change** — it belongs at the publish boundary; no PR and no
+  ordinary batch owes one to merge (#14240,
+  [test-scope.md](../../content/skills/tm-workflow/references/test-scope.md)).
 - 🔴 **Scope down, never scope away.** A lower rung is a claim about blast radius
   you must be able to prove. Never licence to make a red gate green by deleting,
   `#[ignore]`-ing, `cfg`-gating, `--exclude`-ing, or `--lib`-narrowing coverage.
@@ -75,11 +76,11 @@ was exercised.
 | # | Development proof | PR gate — the command to run | Hardening / release gate |
 |---|---|---|---|
 | 1 | Read the rendered file | `bash scripts/check_sld.sh` && `bash scripts/check_test_pointers.sh` (plus `check_doc_numbers.sh` / `check_line_cap.sh` if those surfaces were touched). No Cargo test by default. | CI required checks only |
-| 2 | Fail-before / pass-after, repeated: `cargo test -p <crate> <test> -- --exact --nocapture` run ~10× | `bash scripts/check_test_pointers.sh` && `cargo fmt` && `cargo fmt --check` && `cargo test -p <crate> --no-fail-fast`; add `-- --test-threads=1` when the flake is isolation-shaped; add `RUST_LOG=warn` once, up front, for any target that spawns a binary and asserts on its stderr | `cargo test --workspace` **only** when shared test infrastructure changed |
-| 3 | One targeted regression test that provably fails before the change | `bash scripts/check_test_pointers.sh` && `cargo fmt` && `cargo fmt --check` && `cargo check -p <crate>` && `cargo clippy -p <crate> -- -D warnings` && `cargo test -p <crate> --no-fail-fast`; add `cargo doc -p <crate> --no-deps` when a doc comment changed or an import was dropped; add `RUST_LOG=warn` once, up front, for any target that spawns a binary and asserts on its stderr | Workspace gate only when release policy requires it |
-| 4 | Targeted regression plus `cargo test -p <lib>` | rung 3 for the library, then `SKIP_UI_BUILD=1 cargo check --workspace` && `cargo test -p <consumer> --no-fail-fast` for **each direct dependent**; add `bash scripts/check_agent_assets.sh` (and `--update` when a deliberately-forked tcode agent's shared source changed) for any change under `content/agents/` | `cargo test --workspace` && `cargo clippy --workspace --all-targets -- -D warnings` at HARDEN/release |
-| 5 | Targeted plus failure-path and concurrency tests | rung 4, plus `cargo test -p <crate> --no-fail-fast -- --include-ignored` for gated integration coverage, plus an adversarial review round (`code-critic`) | full workspace, `cargo audit`, and for release tooling `scripts/check-publish-ready.sh <crate>` && `scripts/preflight-publish.sh <crate>` |
-| 6 | Rust crate tests **plus** direct UI/API evidence (curl the route, call the MCP tool, load the page) | rung 3 or 4 for the Rust side, plus `pnpm -C crates/<crate>/ui test` (where the package defines one; otherwise `… build`) and one smoke run of the binary | full product/e2e gate plus `cargo test -- --include-ignored` when hardening |
+| 2 | Fail-before / pass-after, repeated: `cargo test -p <crate> <test> -- --exact --nocapture` run ~10× | `bash scripts/check_test_pointers.sh` && `cargo fmt` && `cargo fmt --check` && `cargo test -p <crate> --no-fail-fast`; add `-- --test-threads=1` when the flake is isolation-shaped; add `RUST_LOG=warn` once, up front, for any target that spawns a binary and asserts on its stderr | `cargo test --workspace` at release |
+| 3 | One targeted regression test that provably fails before the change | `bash scripts/check_test_pointers.sh` && `cargo fmt` && `cargo fmt --check` && `cargo check -p <crate>` && `cargo clippy -p <crate> -- -D warnings` && `cargo test -p <crate> --no-fail-fast`; add `cargo doc -p <crate> --no-deps` when a doc comment changed or an import was dropped; add `RUST_LOG=warn` once, up front, for any target that spawns a binary and asserts on its stderr | `cargo test --workspace` at release |
+| 4 | Targeted regression plus `cargo test -p <lib>` | rung 3 for the library, then `SKIP_UI_BUILD=1 cargo check --workspace` && `cargo test -p <consumer> --no-fail-fast` for **each direct dependent**; add `bash scripts/check_agent_assets.sh` (and `--update` when a deliberately-forked tcode agent's shared source changed) for any change under `content/agents/` | `cargo test --workspace` && `cargo clippy --workspace --all-targets -- -D warnings` at release |
+| 5 | Targeted plus failure-path and concurrency tests | rung 4, plus the [ignored tests](#ignored-tests) that check the changed behaviour (`cargo test -p <crate> <test> --no-fail-fast -- --include-ignored`), plus an adversarial review round (`code-critic`) | full workspace, the full set of ignored tests, `cargo audit`, and for release tooling `scripts/check-publish-ready.sh <crate>` && `scripts/preflight-publish.sh <crate>` |
+| 6 | Rust crate tests **plus** direct UI/API evidence (curl the route, call the MCP tool, load the page) | rung 3 or 4 for the Rust side, plus `pnpm -C crates/<crate>/ui test` (where the package defines one; otherwise `… build`) and one smoke run of the binary, plus the [ignored tests](#ignored-tests) that check the changed behaviour | full product/e2e gate plus the full set of ignored tests |
 
 `cargo test --workspace` is absent from rungs 1–3 on purpose; "scope down, never
 scope away" above is what constrains picking a lower rung.
@@ -259,7 +260,7 @@ full corpus. This is what each stage is in this workspace.
 |---|---|---|
 | Developing | the changed code's own tests | `cargo test -p <crate> <test-or-module> -- --exact --nocapture` |
 | Merging | every crate whose test files the diff changed | `cargo test -p <crate>` for each, alongside the `fmt`/`check`/`clippy` gates the rung calls for |
-| Publishing | the workspace | `cargo test --workspace` && `cargo clippy --workspace --all-targets -- -D warnings`, plus `cargo audit` and the publish preflight scripts |
+| Publishing | the workspace | `cargo test --workspace` && `cargo clippy --workspace --all-targets -- -D warnings`, plus `cargo audit`, the publish preflight scripts and, for a LARGE release, the full set of [ignored tests](#ignored-tests) |
 
 **Why merging is `-p <crate>` and not a per-file run.** Cargo has no "run this
 file" unit. A `#[cfg(test)] mod tests` compiles into its crate's test binary, and
@@ -298,23 +299,37 @@ files changed even though the diff never opened them. Rung 4's `cargo test
 --workspace` sits in the hardening column precisely because it is the publish
 stage.
 
-**Rung 5's `--include-ignored` stays at merge too.** It is crate-scoped, and an
-`#[ignore]`d test living in a test file your diff changed is part of that file —
-the merge stage runs changed files *in full*, which is exactly what
-`--include-ignored` does for a crate. What rung 5 defers to publishing is the
-workspace run, `cargo audit`, and `scripts/check-publish-ready.sh` /
+### Ignored tests
+
+- Before a high-risk PR (rungs 5–6) merges, only the `#[ignore]` tests that
+  check the changed behaviour must run. A test that merely runs a changed line
+  does not count.
+- The reviewer names those tests, or states that there are none.
+- The PR lists the ignored tests that did not run.
+- The full set of ignored tests runs on the release commit before a LARGE
+  release only (#14240, 2026-12-25). For a SMALL release (one crate, patch),
+  complete green CI on that commit is the regression run. The ignored tests need
+  not run; the release notes list that crate's ignored tests that did not run.
+- The full set means every ignored test that checks something. Helpers,
+  measurements and demos are not part of it. Each paid test is either run or
+  listed as not run, and its cost goes to the owner first.
+
+The last two points are the Architect's reading of the owner's answers, not the
+owner's words.
+
+What rung 5 defers to publishing is the workspace run, the full set of ignored
+tests, `cargo audit`, and `scripts/check-publish-ready.sh` /
 `scripts/preflight-publish.sh`.
 
-**Rung 2's shared-test-infrastructure caveat is the one place merge scope can
-reach the workspace.** Same logic as rung 4's dependents: a change to a shared
-fixture or test harness changes what every test file using it means. When that
-happens the workspace run is a merge obligation, not a deferral to publish — the
-table's "only when shared test infrastructure changed" is the trigger.
+**A rung-2 change to shared test infrastructure widens the merge scope to its
+users.** Same logic as rung 4's dependents: a change to a shared fixture or test
+harness changes what every test file using it means. Run `cargo test -p <crate>
+--no-fail-fast` for each crate whose tests use it. The workspace run stays at
+release.
 
 **`cargo test --workspace` is keyed to the stage, not the rung.** `CLAUDE.md`
 places it at the publish boundary; rungs 4–6 are named there only because they
-are the rungs that reach that boundary. A rung-4 PR does not owe a workspace test
-run to merge.
+are the rungs that reach that boundary. No PR owes a workspace test run to merge.
 
 **The pipeline follows from this.** The CI `Rust tests (pre-publish gate)` job is
 a pre-build / pre-publish gate, not a pre-merge one, and it is not among `main`'s
@@ -359,6 +374,57 @@ that exact pinned value — never a shape or prefix predicate like
 which is exactly what let #7813's defect through: the exact resolved exe path
 was wrong, but it still started with `/`, so `starts_with('/')` never caught
 it. Refs #7813.
+
+## Formal Proofs (Kani): When a Proof Is Written and When a Test Stays
+
+A Kani proof here is a bounded model check of a production function. It lives
+in the same crate under `#[cfg(kani)]` and runs on demand on the Linux build
+host through `scripts/kani_prove.sh`, at one pinned Kani version. It is not a CI
+gate. A CI job would be a separate proposal. A passing proof covers the inputs
+within the harness's stated bounds and assumptions, and nothing outside them.
+
+**Write a proof** for a pure function with a small or finite input domain:
+enums, `Option` presence, small integers, short byte strings. Choose a proof
+when the unit tests sample a domain that the proof can cover exhaustively
+within its bound.
+
+**A test stays** for:
+- integration tests and JSON or wire-format tests;
+- a regression test for a reported bug;
+- anything outside the proof's bound, such as large inputs or string contents;
+- IO, time, async or global state;
+- any property that no proof asserts.
+
+**Replacement rule.** A unit test is retired only when all five hold:
+1. The proof asserts the same property, including the exact error, not only an
+   Ok/Err split.
+2. The proof passes on the Linux build host.
+3. A deliberate fault that the test would catch makes the proof fail.
+4. A Kani CI job runs the proof. A proof that runs only on demand retires
+   nothing, and no proof is a CI gate today.
+5. The retiring commit cites the proof's harness name.
+
+**Non-vacuity.** A proof that cannot reach a branch proves nothing about it.
+Every branch reachable inside the bound carries a `kani::cover!`. The runner
+fails unless the cover total equals `EXPECTED_COVERS` in `scripts/kani_prove.sh` (9 for the first proof) and
+every cover is satisfied. Its fault modes run on a temporary copy of the
+function: `--faulty=revise` deletes the `Revise` arm, `--faulty=swap` exchanges
+two rejection reasons, and `--faulty=all` runs both. A fault counts as caught
+only when exactly one check fails: the Ok/Err assertion for `revise`, the reason
+assertion for `swap`. Kani ends a path at its first failed assertion, so
+`revise` does not fail the reason assertion too. Run `--faulty=all` before
+retiring any test. `scripts/kani_prove_selftest.sh` tests this judging on saved
+logs, without Kani.
+
+**First proof:** `verdict_proofs::validate_ok_iff_spec` in
+`trusty-delegation-guard`, for `DgVerdict::validate` (#13954). The proof
+fully covers two `validate` unit tests: `allow_with_failure_category_is_rejected`
+and `revise_without_rule_ref_is_rejected`. It covers `status_and_verdict_must_agree`
+for 4 of its 5 cases. The 301-character `mismatch` case lies outside the bound,
+so the unit tests (`mismatch_of_301_*`) keep it. All three tests stay until a
+Kani CI job exists, because the proof runs only on demand. Loops are bounded at
+70 iterations. Measured with Kani 0.68.0, build included: about 160 s and 5.9 GB
+peak for the proof, 135 to 170 s for each fault and 6.5 GB peak for both in turn.
 
 ## How Much Gate Output the PR Body Owes
 

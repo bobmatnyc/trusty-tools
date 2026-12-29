@@ -457,7 +457,7 @@ fn a_slack_global_routes_only_to_its_own_destination() {
         listener_id: "slack".into(),
         provider: "slack".into(),
         event_type: "message.channel".into(),
-        from: Some("Masa".into()),
+        from: Some("Dana".into()),
         subject: None,
         snippet: Some("standup?".into()),
         labels: vec![],

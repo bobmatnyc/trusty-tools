@@ -339,6 +339,21 @@ fn inspect_dirt_allows_an_empty_nested_bare_repo() {
     );
 }
 
+/// A nested repository with no `.git` entry that is not marked bare has a
+/// working tree somewhere else, so nothing here can call it clean.
+#[test]
+fn inspect_dirt_reports_a_nested_git_directory_that_is_not_bare() {
+    let fx = GitWorktreeFixture::new();
+    let parent = seed_parent(&fx, "moved-git-dir");
+    let clone = seed_self_contained_clone(&fx, &parent);
+    let moved = parent.join("scratch").join("moved");
+    std::fs::rename(clone.join(".git"), &moved).unwrap();
+    std::fs::remove_dir_all(&clone).unwrap();
+
+    let dirt = inspect_dirt(&parent).expect("an unreadable working tree is not clean");
+    assert!(dirt.reason.contains("scratch/moved"), "{}", dirt.reason);
+}
+
 /// The second-order half of the #4166 HIGH: the walk must STOP at a bare
 /// repository root rather than descending into its object store.
 ///

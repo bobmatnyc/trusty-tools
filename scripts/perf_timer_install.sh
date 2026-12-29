@@ -68,6 +68,8 @@ FILES="perf_timer.sh perf_timer_selftest.sh perf_proc_mem_sample.py perf_alert_d
 lib/perf_timer_gate.sh lib/perf_timer_status.sh lib/perf_timer_wt.sh lib/perf_timer_routines.sh
 lib/perf_timer_health.sh"
 
+FILES="$FILES lib/perf_proc_footprint.py" # #12742: R1 imports it
+
 mkdir -p "$(dirname "$DEST")"
 stage="$(mktemp -d "$(dirname "$DEST")/.timer-bin.XXXXXX")"
 trap 'rm -rf "$stage"' EXIT

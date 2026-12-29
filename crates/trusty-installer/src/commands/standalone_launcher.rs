@@ -14,7 +14,8 @@
 //! launcher, and when it does, runs the crate's install with `--force`
 //! through the guarded `trusty_common::update::perform_upgrade*_with_force`.
 //! No install runs `cargo uninstall`; only `tctl uninstall trusty-review`
-//! does, for its own crate (#13842). Every other install is unchanged:
+//! does, for its own crate (#13842). The installer installs one approved version
+//! instead (#14085). Every other install is unchanged:
 //! `cargo install <crate> --locked`, no `--force`.
 //!
 //! Test: `standalone_launcher_tests.rs`.
@@ -184,14 +185,29 @@ impl CargoRunner for SystemCargo {
 /// taking the launcher over from a standalone install when needed (#9974).
 ///
 /// Why: `tctl install` and `tctl upgrade` share this one entry, so neither
-/// can skip the takeover decision.
-/// What: [`install_crate`] with [`SystemCargo`].
+/// can skip the takeover decision. #14085: `tctl self-update` uses it too.
+/// What: [`install_crate`] with [`SystemCargo`]. The installer instead installs
+/// exactly `approved` into `bin_dir`, and without an approved version it runs
+/// nothing.
 /// Test: `cargo_fallbacks_route_through_the_takeover_decision`; the decision
 /// is covered by [`install_crate`]'s tests.
 ///
 /// # Errors
-/// The install's failure.
-pub(crate) async fn cargo_install(crate_name: &str, captured: bool) -> anyhow::Result<()> {
+/// The install's failure, or an installer install with no approved version.
+pub(crate) async fn cargo_install(
+    crate_name: &str,
+    captured: bool,
+    approved: Option<&str>,
+    bin_dir: &std::path::Path,
+) -> anyhow::Result<()> {
+    use crate::download::{installer_cargo::install_approved, installer_floor::INSTALLER};
+    if crate_name == INSTALLER {
+        // #14085: cargo must not resolve the installer's version a second time.
+        let Some(approved) = approved else {
+            anyhow::bail!("not running cargo: no approved {INSTALLER} version");
+        };
+        return install_approved(approved, bin_dir, captured).await;
+    }
     install_crate(crate_name, &SystemCargo { captured }).await
 }
 

@@ -353,3 +353,25 @@ fn wall_clock_rules_pick_the_next_local_slot() {
         vec![utc("2027-01-11T13:15:00Z"), utc("2027-01-18T13:15:00Z")]
     );
 }
+
+/// #14325: one clock time in UTC and in London across London's clock change
+/// (2027-03-28): UTC never moves, London does. Test: this test.
+#[test]
+fn a_weekly_time_keeps_its_named_zone_across_a_clock_change() {
+    let from = utc("2027-03-25T00:00:00Z");
+    for (zone, second) in [
+        ("UTC", "2027-04-02T16:00:00Z"),
+        ("Europe/London", "2027-04-02T15:00:00Z"),
+    ] {
+        let rule = Rule::Weekly {
+            weekday: Weekday::Fri,
+            at: hm(16, 0),
+        };
+        let weekly = schedule(rule, parse_zone(zone).expect("zone"), from);
+        assert_eq!(
+            slots(&weekly, from, 2),
+            vec![utc("2027-03-26T16:00:00Z"), utc(second)],
+            "{zone}"
+        );
+    }
+}

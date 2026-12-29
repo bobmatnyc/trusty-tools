@@ -6,7 +6,7 @@
 //! redb corpus, a BM25 lane and a vector store, so the corpus outlives its root.
 //! Test: this file.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::core::corpus::CorpusStore;
@@ -21,18 +21,19 @@ use crate::service::storage_layout::StorageLayout;
 /// No shared BM25 sub-token (a common digit suffix is one), so each finds one file.
 const WORDS: [&str; 2] = ["alphazero", "betazulu"];
 
-struct Index {
+/// #13873: shared with `unread_walk_13873_tests`.
+pub(super) struct Index {
     /// Declared first: the corpus closes before the fixture's dirs go.
-    handle: Arc<IndexHandle>,
-    root: PathBuf,
+    pub(super) handle: Arc<IndexHandle>,
+    pub(super) root: PathBuf,
     fx: Fixture,
 }
 
 /// Every store's content: chunk ids, file hashes, warm chunks, BM25 hits, vectors.
 #[derive(Debug, PartialEq)]
-struct Stored {
-    chunk_ids: Vec<String>,
-    hashes: Vec<(String, String)>,
+pub(super) struct Stored {
+    pub(super) chunk_ids: Vec<String>,
+    pub(super) hashes: Vec<(String, String)>,
     warm_chunks: usize,
     bm25_hits: Vec<usize>,
     vectors: Option<usize>,
@@ -40,7 +41,14 @@ struct Stored {
 
 impl Index {
     /// An empty index; callers are `#[serial]` because [`Fixture`] sets the env.
-    fn new(id: &str) -> Self {
+    pub(super) fn new(id: &str) -> Self {
+        Self::configured(id, |_, _| {})
+    }
+
+    /// #13873: [`Index::new`] with `configure` applied to the handle (roots,
+    /// include paths, globs) before it is shared; the indexer gets the handle's
+    /// additional roots.
+    pub(super) fn configured(id: &str, configure: impl FnOnce(&mut IndexHandle, &Path)) -> Self {
         let fx = Fixture::new(false);
         // Canonical, so an absent root does not read as a moved one.
         let root = fx.root.path().canonicalize().expect("canonical root");
@@ -52,12 +60,14 @@ impl Index {
             );
         let live = crate::service::persistence::corpus_redb_path(id).expect("live path");
         indexer.set_corpus_store(Arc::new(CorpusStore::open(&live).expect("open corpus")));
-        let mut handle = IndexHandle::bare(
-            IndexId::new(id),
-            Arc::new(tokio::sync::RwLock::new(indexer)),
-            root.clone(),
-        );
+        let indexer = Arc::new(tokio::sync::RwLock::new(indexer));
+        let mut handle = IndexHandle::bare(IndexId::new(id), indexer.clone(), root.clone());
         handle.defer_embed = false;
+        configure(&mut handle, &root);
+        indexer
+            .try_write()
+            .expect("the indexer is not shared yet")
+            .set_additional_roots(handle.additional_roots.clone());
         Self {
             handle: Arc::new(handle),
             root,
@@ -66,7 +76,7 @@ impl Index {
     }
 
     /// An index whose two files are chunked, hashed and embedded.
-    async fn seeded(id: &str) -> Self {
+    pub(super) async fn seeded(id: &str) -> Self {
         let index = Self::new(id);
         index.write_files();
         assert_eq!(index.reindex(false).await, ReindexStatus::Complete);
@@ -93,7 +103,7 @@ impl Index {
         }
     }
 
-    async fn reindex(&self, force: bool) -> ReindexStatus {
+    pub(super) async fn reindex(&self, force: bool) -> ReindexStatus {
         let progress = Arc::new(ReindexProgress::new());
         spawn_reindex_awaitable(self.handle.clone(), progress.clone(), force)
             .await
@@ -101,7 +111,7 @@ impl Index {
         progress.status.load()
     }
 
-    async fn stored(&self) -> Stored {
+    pub(super) async fn stored(&self) -> Stored {
         let indexer = self.handle.indexer.read().await;
         let corpus = indexer.corpus_store().expect("a corpus is attached");
         let mut chunk_ids: Vec<String> = corpus
@@ -132,7 +142,7 @@ impl Index {
     }
 
     /// The run was refused: the reason is recorded and no staging file is left.
-    async fn assert_refused(&self, id: &str, status: ReindexStatus) {
+    pub(super) async fn assert_refused(&self, id: &str, status: ReindexStatus) {
         assert_eq!(status, ReindexStatus::Failed);
         let diag = self.handle.walk_diagnostics.read().await.clone();
         let reason = diag.last_walk_error.clone().unwrap_or_default();
@@ -263,17 +273,42 @@ async fn a_forced_reindex_over_zero_files_completes_on_an_empty_index() {
     assert!(reason.contains("zero files"), "{reason}");
 }
 
-/// Why: a readable root whose files were all deleted is a real deletion, so
-/// the incremental run still prunes (#848).
+/// Why: a readable root whose indexed files were all deleted, but which keeps
+/// another entry, is a real deletion, so the incremental run still prunes
+/// (#848; ruling of 2026-12-20 on #13873).
 /// Test: this test.
 #[tokio::test(flavor = "multi_thread")]
 #[serial_test::serial]
 async fn an_incremental_reindex_still_prunes_when_every_file_was_deleted() {
     let index = Index::seeded("ts-13768-prune").await;
     index.remove_files();
+    // #13873: a root with no entry at all is kept; see the test below.
+    std::fs::write(index.root.join("other.bin"), [0u8]).expect("write other entry");
     assert_eq!(index.reindex(false).await, ReindexStatus::Complete);
     let after = index.stored().await;
     assert!(after.chunk_ids.is_empty(), "{after:?}");
+}
+
+/// Why: a root with no entry at all may be an unmounted volume, so the
+/// incremental run keeps its files, says so and stamps nothing (ruling of
+/// 2026-12-20 on #13873).
+/// Test: this test.
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::serial]
+async fn an_incremental_reindex_over_an_empty_root_keeps_its_files() {
+    let index = Index::seeded("ts-13873-empty-root").await;
+    let before = index.stored().await;
+    index.remove_files();
+    *index.handle.last_indexed_at.write().await = None;
+    assert_eq!(index.reindex(false).await, ReindexStatus::Complete);
+    let after = index.stored().await;
+    assert_eq!(after.chunk_ids, before.chunk_ids, "#13873: pruned");
+    assert_eq!(after.hashes, before.hashes);
+    assert!(index.handle.last_indexed_at.read().await.is_none());
+    let diag = index.handle.walk_diagnostics.read().await.clone();
+    let reason = diag.last_walk_error.unwrap_or_default();
+    assert!(reason.contains("is empty"), "{reason}");
+    assert!(reason.contains("stored chunks kept"), "{reason}");
 }
 
 /// Why: the root lists, but every indexed file sits in a subdirectory that does

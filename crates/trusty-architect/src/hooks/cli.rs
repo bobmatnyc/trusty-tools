@@ -270,7 +270,7 @@ fn pending(stdin: &[u8], checkout: &Path, deps: &Deps, writes: Writes) -> Outcom
         owner_name: &name,
     };
     // #13875: the guard's own prompt hook runs after this one.
-    let staged = sender::recorded(sender::STAGED, checkout, deps.env);
+    let staged = sender::staged_here(stdin, checkout, deps.env);
     // #12291 W3c-5: the live sources only behind the explicit knob.
     let (live, knob) = match (deps.env)(KNOB).as_deref() {
         Some("live") => (true, None),

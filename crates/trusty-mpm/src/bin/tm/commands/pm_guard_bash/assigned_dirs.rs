@@ -26,7 +26,7 @@ impl Assigned {
     pub(super) fn read_directory(&self, write: &mut AnchorWrite) {
         let (dirs, unread) = match write {
             AnchorWrite::DirChange(dirs) => (dirs, None),
-            AnchorWrite::ProgramDir { dirs, unread } => (dirs, Some(unread)),
+            AnchorWrite::ProgramDir { dirs, unread, .. } => (dirs, Some(unread)),
             _ => return,
         };
         let mut all = true;

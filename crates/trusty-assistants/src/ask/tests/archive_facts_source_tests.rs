@@ -15,7 +15,7 @@ use trusty_code::tools::ToolRegistry;
 use super::archive_proposal_gate_tests::{archive_args, call_wrapped, label_registry, records};
 use super::{bound_to, instance};
 use crate::ask::archive_eligibility::{
-    Basis, MessageFacts, MessageFactsSource, Preview, SharedFacts, Signal,
+    Basis, MessageFacts, MessageFactsSource, Preview, SharedFacts, Signal, Transaction,
 };
 use crate::ask::tools::approved_write::{wrap, wrap_with_facts};
 use crate::assistants::AssistantHome;
@@ -40,6 +40,7 @@ fn fyi_facts() -> MessageFacts {
         important: Signal::Yes,
         preview: Preview::Complete,
         basis: vec![Basis::MailHeaders],
+        transaction: Transaction::NotMentioned,
     }
 }
 
@@ -50,6 +51,7 @@ fn promo_facts() -> MessageFacts {
         important: Signal::No,
         preview: Preview::Complete,
         basis: vec![Basis::SenderHistory, Basis::MailHeaders],
+        transaction: Transaction::NotMentioned,
     }
 }
 

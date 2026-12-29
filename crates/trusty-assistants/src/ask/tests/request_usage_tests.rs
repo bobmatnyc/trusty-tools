@@ -193,6 +193,34 @@ async fn an_ask_with_a_usage_log_writes_one_line_per_request() {
     assert!(!metered.contains("Find x"));
 }
 
+/// #14364: a home with no `stores/` folder records every request of its first
+/// ask, in order, with no `lost` row.
+#[tokio::test]
+async fn a_home_without_a_stores_folder_records_every_request() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    std::fs::remove_dir_all(home.stores_dir()).unwrap();
+    let ledger = home.stores_dir().join("ask-usage.jsonl");
+    let llm = Arc::new(Scripted::new(vec![
+        with_usage(
+            tool_call(OKG_SEARCH_TOOL_NAME, json!({ "query": "x" })),
+            bedrock_usage(),
+            ERGO,
+        ),
+        with_usage(text("Here it is."), bedrock_usage(), ERGO),
+    ]));
+    let answer = AskEngine::new(home, llm)
+        .with_mcp_config(empty_servers(&tmp))
+        .ask("Find x for me")
+        .await
+        .unwrap();
+    assert_eq!(answer, "Here it is.");
+    let rows = ledger_rows(&ledger);
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert_eq!(rows[0]["usage"]["request_index"], 0, "{rows:?}");
+    assert_eq!(rows[1]["usage"]["request_index"], 1, "{rows:?}");
+}
+
 #[tokio::test]
 async fn no_study_log_still_meters_the_assistant_thread() {
     let tmp = tempfile::tempdir().unwrap();
@@ -295,10 +323,12 @@ async fn a_metered_row_stamps_at_with_six_fraction_digits() {
 #[tokio::test]
 async fn a_lost_metered_write_is_counted_on_the_next_good_write() {
     // See #12453: the ask still answers, and the next ask's good write to the
-    // same ledger records how many rows were lost.
+    // same ledger records how many rows were lost. #14364: a file in the
+    // folder's place blocks the write; a missing folder no longer does.
     let tmp = tempfile::tempdir().unwrap();
     let stores = tmp.path().join("stores");
     let ledger = stores.join("ask-usage.jsonl");
+    std::fs::write(&stores, "not a folder").unwrap();
     let inner: Arc<dyn InferenceAdapter> = Arc::new(Scripted::new(vec![
         with_usage(text("one"), bedrock_usage(), ERGO),
         with_usage(text("two"), bedrock_usage(), ERGO),
@@ -308,9 +338,9 @@ async fn a_lost_metered_write_is_counted_on_the_next_good_write() {
     let first_ask = metered(Arc::clone(&inner), ledger.clone(), THREAD.into());
     let first = first_ask.chat(&request(ERGO)).await;
     assert_eq!(first.unwrap().first_text().as_deref(), Some("one"));
-    assert!(!ledger.exists(), "the stores dir is missing");
+    assert!(!ledger.exists(), "the stores folder is blocked");
 
-    std::fs::create_dir(&stores).unwrap();
+    std::fs::remove_file(&stores).unwrap();
     let next_ask = metered(inner, ledger.clone(), THREAD.into());
     next_ask.chat(&request(ERGO)).await.unwrap();
     next_ask.chat(&request(ERGO)).await.unwrap();

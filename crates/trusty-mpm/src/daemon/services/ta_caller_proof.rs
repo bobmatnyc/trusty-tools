@@ -25,16 +25,19 @@
 //! `ta` only; `tagent` gets no entry. [`recheck`] repeats every check,
 //! argv included, after a request body is read (TOCTOU). Every miss is
 //! [`TaCaller::Unproven`] with a distinct [`UnprovenReason`] and exactly one
-//! audit line. No route calls this yet (S1 adds the routes); every function
-//! here blocks, so a caller runs it on the blocking pool.
+//! audit line. `mpm.channels.result.send` (`daemon::rpc::ta_result`) is the
+//! route that calls it; every function here blocks, so a caller runs it on
+//! the blocking pool.
 //!
 //! Guarantee: `Proven` means the pinned `ta ask-daemon` held the connecting
 //! pid at check and at recheck time. It does NOT prove `ta` wrote the
 //! request bytes: a same-user process can connect, fork a child that keeps
 //! the fd, then exec the real `ta ask-daemon x` in the connecting pid; code
 //! injected through `DYLD_INSERT_LIBRARIES`/`LD_PRELOAD`, or ptrace of an
-//! unsigned dev binary, is the same class. S1 must add a channel-bound
-//! element before this proof authorises result content. See #13316.
+//! unsigned dev binary, is the same class. This gap is accepted (#13316):
+//! no nonce or second check binds the channel, so the proof names which
+//! program opened the connection, never who wrote the message. The route it
+//! guards bounds the cost: a fixed destination and neutralised text.
 //! Test: `ta_caller_proof_tests.rs`.
 
 use std::io::Read as _;
@@ -453,9 +456,9 @@ fn sha256_file(path: &Path) -> Result<String, String> {
 
 /// Write one audit line for `refusal` to the daemon log.
 ///
-/// Why: every refusal is visible to the operator, once (#13316 AC). S1's
-/// route adds the channel audit record (`ChannelAudit::send_refused`) beside
-/// it, once `MessageKind::Result` exists.
+/// Why: every refusal is visible to the operator, once (#13316 AC). The
+/// result route writes its channel audit record (`ChannelAudit::send_refused`,
+/// kind `result`) beside it.
 pub fn log_refusal(refusal: &Refusal) {
     tracing::warn!(
         code = refusal.reason.code(),
@@ -467,7 +470,7 @@ pub fn log_refusal(refusal: &Refusal) {
 
 /// Prove `peer` against the registry under `home`, on this host.
 ///
-/// Why: the one production entry point S1's routes call.
+/// Why: the one production entry point the result route calls.
 /// What: [`prove_with`] over [`load_registry`] at [`registry_path`],
 /// [`OsTaProbe`] and [`log_refusal`]. Blocking.
 /// Test: `prove_with`'s cases.

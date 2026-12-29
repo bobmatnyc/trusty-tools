@@ -342,6 +342,11 @@ fn every_route_names_a_served_method() {
     {
         assert!(served.contains(method), "{method} is not registered");
     }
+    // #13316 S1: the socket-only `ta` result send is mounted by build_router.
+    #[cfg(feature = "channels")]
+    for method in crate::daemon::rpc::ta_result::METHODS {
+        assert!(served.contains(method), "{method} is not registered");
+    }
 }
 
 /// #6288 step 2a: the new methods answer over the REAL listener and the REAL

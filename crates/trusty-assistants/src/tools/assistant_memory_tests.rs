@@ -21,13 +21,121 @@ use std::sync::Mutex;
 /// `(palace, drawer id, fact_key, text)` rows of the mock daemon.
 pub(crate) type Drawers = Arc<Mutex<Vec<(String, String, Option<String>, String)>>>;
 
-fn policy(assistant: &str) -> MemoryPolicy {
+/// The id the slot mock gives its drawer number `n`: a UUID, as the daemon's
+/// ids are.
+pub(crate) fn mock_id(n: usize) -> String {
+    format!("00000000-0000-4000-8000-{n:012}")
+}
+
+pub(crate) fn policy(assistant: &str) -> MemoryPolicy {
     MemoryPolicy {
         assistant_id: assistant.into(),
         namespace: crate::assistants::derived_palace(assistant),
         revision: "r".into(),
         cross_palace_query: false,
         reached: None,
+    }
+}
+
+/// Save, recall, list and forget through the tools bound to `one`, in that
+/// order: whether each failed, and its text. The mock already holds one drawer
+/// of another palace, so the saved one is [`mock_id`] 101.
+async fn bound_calls() -> Vec<(&'static str, bool, String)> {
+    let mut answers = Vec::new();
+    for (name, args) in [
+        ("memory_remember", json!({ "text": "First fact" })),
+        ("memory_recall", json!({ "query": "fact" })),
+        ("memory_list", json!({})),
+        ("memory_forget", json!({ "drawer_id": mock_id(101) })),
+    ] {
+        let tool = BoundMemory {
+            name: name.into(),
+            assistant: "one".into(),
+            original: None,
+        };
+        let answer = tool.execute(args).await;
+        answers.push((name, answer.is_error(), answer.content().to_string()));
+    }
+    answers
+}
+
+/// Why: #14550 — the tools bound to an agent used a palace another home was
+/// bound to when that home has no agent config.
+/// What: the tools find everything by environment variable, so they run in a
+/// child process, against the slot mock of this one. All four work in the own
+/// palace, and beside a fault outside `[memory]`; all four are refused, with
+/// no memory text, once `home-b` claims the palace or its claim is unknown.
+#[tokio::test]
+async fn the_bound_tools_refuse_a_palace_bound_to_another_home() {
+    const CHILD: &str = "TRUSTY_MEMORY_OTHER_HOME_CHILD";
+    let Some(root) = std::env::var_os(CHILD).map(std::path::PathBuf::from) else {
+        let row = ("other".into(), "d1".into(), None, "Other fact".into());
+        let drawers: Drawers = Arc::new(Mutex::new(vec![row]));
+        let daemon = slot_daemon(Arc::clone(&drawers)).await;
+        let tmp = tempfile::tempdir().expect("tempdir");
+        // The policy store refuses a symlinked path, such as macOS `/var`.
+        let root = tmp.path().canonicalize().expect("canonical");
+        let output = tokio::process::Command::new(std::env::current_exe().expect("test binary"))
+            .args([
+                "--exact",
+                "tools::assistant_memory::m47_tests::the_bound_tools_refuse_a_palace_bound_to_another_home",
+            ])
+            .env(CHILD, &root)
+            .env("HOME", &root)
+            .env("TAGENT_CONFIG_DIR", root.join("config"))
+            .env("TAGENT_PROJECT_DIR", &root)
+            .env("TA_ASSISTANTS_DIR", root.join("assistants"))
+            .env("TRUSTY_DATA_DIR_OVERRIDE", root.join("data"))
+            .env("TRUSTY_MEMORY_SOCKET", daemon.socket())
+            .env_remove("OPEN_MPM_CONFIG_DIR")
+            .env_remove("OPEN_MPM_PROJECT_DIR")
+            .output()
+            .await
+            .expect("run the child test");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let ran = output.status.success() && stdout.contains("1 passed");
+        assert!(ran, "{stdout}\n{}", String::from_utf8_lossy(&output.stderr));
+        assert_eq!(drawers.lock().expect("lock").len(), 1, "only the other row");
+        return;
+    };
+    let agents = root.join("config");
+    std::fs::create_dir_all(&agents).expect("mkdir agents");
+    let base = "[agent]\nname='assistant'\nrole='assistant'\nmodel='fixture'\ndescription='fixture'\n[llm]\nmax_tokens=128\ntemperature=0.0\n[system_prompt]\ncontent='fixture'\n[tools]\nallow=['memory_*']\nscopes=['memory.*']\n";
+    std::fs::write(agents.join("assistant.toml"), base).expect("write base");
+    let one = base.replace("name='assistant'", "name='one'\nextends='assistant'");
+    std::fs::write(agents.join("one.toml"), one).expect("write one");
+    let home = |id: &str| {
+        let id = crate::assistants::AssistantInstanceId::new(id).expect("id");
+        let home = crate::assistants::AssistantHome::under(root.join("assistants"), id);
+        home.ensure().expect("ensure");
+        home
+    };
+    let shared = "[memory]\npalace = \"shared\"\n";
+    std::fs::write(home("one").config_path(), shared).expect("config one");
+    let other = home("home-b").config_path();
+
+    for config in ["", "[ask]\nmax_turns = \"many\"\n"] {
+        std::fs::write(&other, config).expect("config home-b");
+        let answers = bound_calls().await;
+        for (tool, failed, text) in &answers {
+            assert!(!failed, "{tool}: {text}");
+        }
+        assert!(answers[1].2.contains("First fact"), "{answers:?}");
+        assert!(answers[2].2.contains("First fact"), "{answers:?}");
+    }
+    for (config, reason) in [
+        (shared, "another assistant is bound to it"),
+        (
+            "[memory]\npalace = \"sha",
+            "assistant home-b is not known: its config.toml cannot be parsed",
+        ),
+    ] {
+        std::fs::write(&other, config).expect("config home-b");
+        for (tool, failed, text) in bound_calls().await {
+            assert!(failed, "{tool}: {text}");
+            assert!(text.contains(reason), "{tool}: {text}");
+            assert!(!text.contains("First fact"), "{tool}: {text}");
+        }
     }
 }
 
@@ -39,6 +147,207 @@ pub(crate) async fn run_bound(
     args: Value,
 ) -> ToolResult {
     run_in_policy(socket, policy, tool, args, Replaces::Refused).await
+}
+
+/// [`try_in_palace`] for an own palace `palace` that reached itself, a refusal
+/// read as an error.
+pub(crate) async fn execute_in_palace(
+    socket: &std::path::Path,
+    assistant: &str,
+    palace: &str,
+    tool: &str,
+    args: Value,
+) -> ToolResult {
+    let own = OwnPalace {
+        name: palace.into(),
+        reached: palace.into(),
+    };
+    try_in_palace(socket, assistant, &own, tool, args)
+        .await
+        .unwrap_or_else(ToolResult::err)
+}
+
+/// The `(method, palace reached)` of each call [`aliasing_daemon`] records.
+pub(crate) type Reached = Arc<Mutex<Vec<(String, String)>>>;
+
+/// A daemon that keeps the alias rule: an id in `stored` is itself, any other
+/// name reaches `target`. It answers `palace_create` with `answer`, records
+/// each call but `palace_list` and `palace_create` as `(method, palace
+/// reached)`, and holds drawer [`mock_id`] 1 in every palace (#13892).
+pub(crate) async fn aliasing_daemon(
+    stored: &[&str],
+    target: &'static str,
+    answer: Value,
+) -> (uds_mock::MockMemoryDaemon, Reached) {
+    let stored: Vec<String> = stored.iter().map(|id| id.to_string()).collect();
+    let stored = Mutex::new(stored);
+    let calls: Reached = Arc::default();
+    let seen = Arc::clone(&calls);
+    let daemon = uds_mock::spawn(move |method: &str, params: Value| {
+        let mut stored = stored.lock().expect("stored");
+        let reply = match method {
+            "palace_list" => json!({ "palaces": *stored }),
+            "palace_create" => {
+                if answer["status"] == "created" {
+                    stored.push(params["name"].as_str().unwrap_or_default().to_string());
+                }
+                answer.clone()
+            }
+            _ => {
+                let named = params["palace"].as_str().or(params["palace_id"].as_str());
+                let named = named.unwrap_or_default().to_string();
+                let reached = match stored.contains(&named) {
+                    true => named,
+                    false => target.to_string(),
+                };
+                let mut calls = seen.lock().expect("calls");
+                calls.push((method.to_string(), reached));
+                let drawer = json!({
+                    "drawer_id": mock_id(1), "content": "Own fact", "tags": [] });
+                match method {
+                    "memory_remember" => json!({ "status": "stored", "id": mock_id(2) }),
+                    "memory_forget" => json!({ "status": "deleted" }),
+                    "memory.drawer_get" => json!({ "found": true, "drawer": drawer }),
+                    _ if params["room"] == "prompts" => json!({ "drawers": [] }),
+                    _ => json!({ "drawers": [drawer], "hide_retired": true }),
+                }
+            }
+        };
+        Box::pin(async move { Ok::<Value, RpcError>(reply) })
+    })
+    .await;
+    (daemon, calls)
+}
+
+/// Each palace `calls` reached for `method`.
+pub(crate) fn reached_by(calls: &Reached, method: &str) -> Vec<String> {
+    let calls = calls.lock().expect("calls");
+    let of = calls.iter().filter(|call| call.0 == method);
+    of.map(|call| call.1.clone()).collect()
+}
+
+/// The policy whose name `a-notes` reached `a-real` when it was checked.
+fn checked_policy() -> MemoryPolicy {
+    MemoryPolicy {
+        namespace: "a-notes".into(),
+        reached: Some("a-real".into()),
+        ..policy("one")
+    }
+}
+
+/// Why: #13892 — the name now reaches `b-notes`; a save, a list, a forget and
+/// a correction's removal still go to the palace that was checked.
+/// Test: itself.
+#[tokio::test]
+async fn a_save_list_and_forget_reach_the_checked_palace_after_its_name_moved() {
+    let created = json!({ "status": "created" });
+    let (daemon, calls) = aliasing_daemon(&["a-real", "b-notes"], "b-notes", created).await;
+    let correction = json!({ "text": "Own fact two", "replaces": [mock_id(1)] });
+    for (tool, args) in [
+        ("memory_remember", correction),
+        ("memory_list", json!({})),
+        ("memory_forget", json!({ "drawer_id": mock_id(1) })),
+    ] {
+        let policy = checked_policy();
+        let result = run_in_policy(daemon.socket(), &policy, tool, args, Replaces::Now).await;
+        assert!(!result.is_error(), "{tool}: {}", result.content());
+    }
+    assert_eq!(reached_by(&calls, "memory_remember"), ["a-real"]);
+    assert_eq!(reached_by(&calls, "memory_forget"), ["a-real", "a-real"]);
+    let lists = reached_by(&calls, "memory_list");
+    assert!(
+        !lists.is_empty() && lists.iter().all(|p| p == "a-real"),
+        "{lists:?}"
+    );
+}
+
+/// Why: #13892 — an id without a store follows an alias, so a list or a forget
+/// of it is not sent: the list finds nothing saved, the forget is an error.
+/// Test: itself.
+#[tokio::test]
+async fn a_list_or_forget_of_a_palace_without_a_store_is_not_sent() {
+    let created = json!({ "status": "created" });
+    let (daemon, calls) = aliasing_daemon(&["b-notes"], "b-notes", created).await;
+    let policy = checked_policy();
+    let list = run_bound(daemon.socket(), &policy, "memory_list", json!({})).await;
+    assert_eq!(list.content(), crate::ask::memory_read::NO_MEMORIES_YET);
+    let id = json!({ "drawer_id": mock_id(1) });
+    let forget = run_bound(daemon.socket(), &policy, "memory_forget", id).await;
+    assert!(forget.is_error(), "{}", forget.content());
+    let calls = calls.lock().expect("calls");
+    assert!(calls.is_empty(), "sent: {calls:?}");
+}
+
+/// Why: #13892 — the first save creates the palace under its own id; when the
+/// daemon answers an alias, an unknown status, none (an older daemon) or an
+/// error, the save is refused as not run and never sent.
+/// Test: itself.
+#[tokio::test]
+async fn a_first_save_needs_a_palace_created_under_its_own_id() {
+    let own = OwnPalace {
+        name: "a-notes".into(),
+        reached: "a-notes".into(),
+    };
+    let alias = json!({ "palace_id": "a-notes", "status": "exists", "alias_of": "b-notes" });
+    for (created, saved) in [
+        (json!({ "palace_id": "a-notes", "status": "created" }), true),
+        (alias, false),
+        (json!({ "palace_id": "b-notes", "status": "exists" }), false),
+        (json!({ "status": "aliased" }), false),
+        (json!({ "palace_id": "a-notes" }), false),
+    ] {
+        let case = created.to_string();
+        let (daemon, calls) = aliasing_daemon(&["b-notes"], "b-notes", created).await;
+        let args = json!({ "text": "Own fact" });
+        let save = try_in_palace(daemon.socket(), "one", &own, "memory_remember", args).await;
+        let sent = reached_by(&calls, "memory_remember");
+        if saved {
+            assert!(save.is_ok_and(|r| !r.is_error()), "{case}");
+            assert_eq!(sent, ["a-notes"], "{case}");
+        } else {
+            let refused = save.expect_err(&case);
+            assert!(refused.contains("nothing was saved"), "{case}: {refused}");
+            assert!(sent.is_empty(), "{case}: {sent:?}");
+        }
+    }
+    let failing = uds_mock::spawn(|method: &str, _: Value| {
+        let answer = match method {
+            "palace_list" => Ok(json!({ "palaces": [] })),
+            "palace_create" => Err(RpcError::internal("the alias file cannot be read")),
+            _ => Ok(json!({ "status": "stored" })),
+        };
+        Box::pin(async move { answer })
+    })
+    .await;
+    let args = json!({ "text": "Own fact" });
+    let save = try_in_palace(failing.socket(), "one", &own, "memory_remember", args).await;
+    assert!(save.is_err(), "{save:?}");
+}
+
+/// Why: #13892 — with no readable palace list it is not known whether an alias
+/// would redirect the call, so none is sent.
+/// Test: itself.
+#[tokio::test]
+async fn an_unreadable_palace_list_sends_no_save_list_or_forget() {
+    let sent = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&sent);
+    let daemon = uds_mock::spawn(move |method: &str, _: Value| {
+        if method != "palace_list" {
+            seen.lock().expect("sent").push(method.to_string());
+        }
+        Box::pin(async { Ok(json!({ "status": "stored" })) })
+    })
+    .await;
+    for (tool, args) in [
+        ("memory_remember", json!({ "text": "Own fact" })),
+        ("memory_list", json!({})),
+        ("memory_forget", json!({ "drawer_id": mock_id(1) })),
+    ] {
+        let result = run_bound(daemon.socket(), &checked_policy(), tool, args).await;
+        assert!(result.is_error(), "{tool}: {}", result.content());
+    }
+    let sent = sent.lock().expect("sent");
+    assert!(sent.is_empty(), "sent: {sent:?}");
 }
 
 /// A mock daemon with the real slot and palace rules: a `fact_key` write
@@ -54,6 +363,9 @@ pub(crate) struct Lists {
     pub(crate) received: Arc<Mutex<Vec<Value>>>,
     /// Answer as a daemon older than `hide_retired`: no echo, ever.
     pub(crate) no_echo: bool,
+    /// The ids of retired drawers: a list with `hide_retired` leaves them out,
+    /// and a read by id shows them unmarked, as the daemon's does (#13600).
+    pub(crate) retired: Arc<Mutex<Vec<String>>>,
 }
 
 impl Lists {
@@ -70,8 +382,9 @@ pub(crate) async fn listing_daemon(drawers: Drawers, lists: Lists) -> uds_mock::
 }
 
 /// [`slot_daemon`], except that a forget which removes a drawer then answers
-/// `-32008`, as trusty-memory does when it cannot write the removal's audit
-/// record (#13235): the drawer is gone and the call is an error.
+/// `-32008`, as a trusty-memory from before #14232 does when it cannot write
+/// the removal's audit record (#13235): the drawer is gone and the call is an
+/// error.
 pub(crate) async fn unaudited_daemon(drawers: Drawers) -> uds_mock::MockMemoryDaemon {
     slot_mock(drawers, Forget::Unaudited, Lists::default()).await
 }
@@ -80,6 +393,12 @@ pub(crate) async fn unaudited_daemon(drawers: Drawers) -> uds_mock::MockMemoryDa
 /// removes nothing (#12453 R2).
 pub(crate) async fn failing_forget_daemon(drawers: Drawers) -> uds_mock::MockMemoryDaemon {
     slot_mock(drawers, Forget::Fails, Lists::default()).await
+}
+
+/// [`slot_daemon`], except that the first real removal leaves no other drawer
+/// of its palace (#13600).
+pub(crate) async fn losing_forget_daemon(drawers: Drawers) -> uds_mock::MockMemoryDaemon {
+    slot_mock(drawers, Forget::LosesTheRest, Lists::default()).await
 }
 
 /// How the slot mock answers a forget.
@@ -91,6 +410,9 @@ enum Forget {
     Unaudited,
     /// Removes nothing and answers an internal error.
     Fails,
+    /// Answers as [`Forget::Audited`], and every other drawer of the palace is
+    /// gone after it, as when another client removed them meanwhile.
+    LosesTheRest,
 }
 
 /// The slot mock; `forget` sets how it answers a forget, `lists` a list.
@@ -104,6 +426,8 @@ async fn slot_mock(drawers: Drawers, forget: Forget, lists: Lists) -> uds_mock::
             let palace = params["palace"].as_str().unwrap_or_default().to_string();
             let mut rows = drawers.lock().map_err(|_| RpcError::internal("poisoned"))?;
             match method.as_str() {
+                // #13892: a folder that holds no palace and no alias.
+                "memory.config" => Ok(json!({ "data_root": env!("CARGO_MANIFEST_DIR") })),
                 "palace_list" => {
                     let mut palaces: Vec<_> = rows.iter().map(|r| r.0.clone()).collect();
                     palaces.dedup();
@@ -115,7 +439,7 @@ async fn slot_mock(drawers: Drawers, forget: Forget, lists: Lists) -> uds_mock::
                     if key.is_some() {
                         rows.retain(|r| !(r.0 == palace && r.2 == key));
                     }
-                    let id = format!("d{}", rows.len() + 100);
+                    let id = mock_id(rows.len() + 100);
                     let text = params["text"].as_str().unwrap_or_default().to_string();
                     rows.push((palace, id.clone(), key.clone(), text));
                     let tier = if key.is_some() { "C" } else { "E" };
@@ -127,9 +451,23 @@ async fn slot_mock(drawers: Drawers, forget: Forget, lists: Lists) -> uds_mock::
                     Ok(json!({ "palace": palace, "drawers": [] }))
                 }
                 "memory_recall" | "memory_list" => {
-                    let hits: Vec<_> = rows
+                    let hide = method == "memory_list" && params["hide_retired"] == json!(true);
+                    let retired = lists
+                        .retired
+                        .lock()
+                        .map_err(|_| RpcError::internal("poisoned"))?
+                        .clone();
+                    let held: Vec<_> = rows
                         .iter()
-                        .filter(|r| r.0 == palace)
+                        .filter(|r| r.0 == palace && !(hide && retired.contains(&r.1)))
+                        .collect();
+                    // #13600: a list shows the newest 50, as the daemon's does.
+                    let older = match method.as_str() {
+                        "memory_list" => held.len().saturating_sub(50),
+                        _ => 0,
+                    };
+                    let hits: Vec<_> = held[older..]
+                        .iter()
                         .map(|r| json!({"palace_id": r.0, "drawer_id": r.1, "content": r.3}))
                         .collect();
                     let mut out = json!({ "results": hits });
@@ -145,6 +483,18 @@ async fn slot_mock(drawers: Drawers, forget: Forget, lists: Lists) -> uds_mock::
                     }
                     Ok(out)
                 }
+                // #13438: one drawer by id, under `palace_id`; a daemon older
+                // than `hide_retired` has no such read either.
+                "memory.drawer_get" if !lists.no_echo => {
+                    let palace = params["palace_id"].as_str().unwrap_or_default();
+                    let id = params["drawer_id"].as_str().unwrap_or_default();
+                    let row = rows.iter().find(|r| r.0 == palace && r.1 == id);
+                    Ok(match row {
+                        Some(r) => json!({ "found": true, "drawer": {
+                            "drawer_id": r.1, "content": r.3, "tags": [], "fact_key": r.2 } }),
+                        None => json!({ "found": false }),
+                    })
+                }
                 "memory_forget" => {
                     let id = params["drawer_id"].as_str().unwrap_or_default();
                     if forget == Forget::Fails {
@@ -153,6 +503,9 @@ async fn slot_mock(drawers: Drawers, forget: Forget, lists: Lists) -> uds_mock::
                     let before = rows.len();
                     rows.retain(|r| !(r.0 == palace && r.1 == id));
                     let status = if rows.len() < before {
+                        if forget == Forget::LosesTheRest {
+                            rows.retain(|r| r.0 != palace);
+                        }
                         "deleted"
                     } else {
                         "not_found"
@@ -341,8 +694,8 @@ async fn a_foreign_drawer_in_replaces_is_an_error_naming_both_stored() {
     );
 }
 
-/// Why: #13235 — trusty-memory answers `-32008` when it removed a drawer but
-/// could not write its audit record. A correction whose earlier drawer came
+/// Why: #13235 — a trusty-memory from before #14232 answers `-32008` when it
+/// removed a drawer but could not write its audit record. A correction whose earlier drawer came
 /// back so must not say "both are stored": the earlier drawer is gone. It is
 /// still an error, naming the lost audit.
 #[tokio::test]
@@ -635,7 +988,10 @@ fn trusty_memory_bin() -> std::path::PathBuf {
 }
 
 /// Start the sandbox daemon in `dir` through the repo launcher; wait for RPC.
-async fn start_sandbox(launcher: &std::path::Path, dir: &std::path::Path) -> tokio::process::Child {
+pub(crate) async fn start_sandbox(
+    launcher: &std::path::Path,
+    dir: &std::path::Path,
+) -> tokio::process::Child {
     let mut command = tokio::process::Command::new(launcher);
     // #12453: resolve the binary here, so a miss fails before the launcher spawns.
     command.arg("--bin").arg(trusty_memory_bin());
@@ -667,7 +1023,7 @@ async fn start_sandbox(launcher: &std::path::Path, dir: &std::path::Path) -> tok
 }
 
 /// Stop the sandbox daemon through the launcher's `--stop`, by its pidfile.
-async fn stop_sandbox(
+pub(crate) async fn stop_sandbox(
     launcher: &std::path::Path,
     dir: &std::path::Path,
     mut child: tokio::process::Child,
@@ -680,6 +1036,24 @@ async fn stop_sandbox(
         .expect("the launcher runs --stop");
     assert!(status.success(), "sandbox --stop failed: {status}");
     let _ = tokio::time::timeout(std::time::Duration::from_secs(20), child.wait()).await;
+}
+
+/// Stops the sandbox daemon in `.1` through the launcher `.0` when the test
+/// panics before its own [`stop_sandbox`], so no failed test leaves a daemon
+/// running (#14232). Declare it after the sandbox dir, so it drops first.
+pub(crate) struct StopOnPanic<'a>(
+    pub(crate) &'a std::path::Path,
+    pub(crate) &'a std::path::Path,
+);
+
+impl Drop for StopOnPanic<'_> {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            let mut stop = std::process::Command::new(self.0);
+            let status = stop.arg("--stop").arg(self.1).status();
+            eprintln!("sandbox stopped after a panic: {status:?}");
+        }
+    }
 }
 
 /// Why: P3 — a fact saved by an assistant survives a trusty-memory restart and
@@ -747,7 +1121,7 @@ async fn a_fact_survives_a_daemon_restart() {
 }
 
 /// One tool operation of `policy` against a real daemon at `socket`.
-async fn on_socket(
+pub(crate) async fn on_socket(
     socket: &std::path::Path,
     policy: &MemoryPolicy,
     tool: &str,
@@ -910,7 +1284,7 @@ async fn another_assistant_cannot_recall_list_or_forget_a_fact_on_the_real_daemo
 }
 
 /// The sandbox launcher, and a fresh sandbox dir under /tmp named `prefix…`.
-fn sandbox(prefix: &str) -> (std::path::PathBuf, tempfile::TempDir) {
+pub(crate) fn sandbox(prefix: &str) -> (std::path::PathBuf, tempfile::TempDir) {
     let launcher = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../scripts/sandbox_memory_daemon.sh");
     // Under /tmp: the launcher refuses a socket path longer than 100 bytes.
@@ -924,7 +1298,7 @@ fn sandbox(prefix: &str) -> (std::path::PathBuf, tempfile::TempDir) {
 /// The data dir of `palace` in the sandbox at `dir`: `<data root>/<palace>`,
 /// where the data root is `data/trusty-memory`, or its `palaces/` subdir when
 /// that legacy layout exists (`resolve_palace_registry_dir`).
-fn palace_dir(dir: &std::path::Path, palace: &str) -> std::path::PathBuf {
+pub(crate) fn palace_dir(dir: &std::path::Path, palace: &str) -> std::path::PathBuf {
     let root = dir.join("data/trusty-memory");
     let legacy = root.join("palaces");
     let root = if legacy.is_dir() { legacy } else { root };
@@ -959,7 +1333,7 @@ fn journal_records(dir: &std::path::Path, palace: &str, drawer: &str) -> Vec<Val
 }
 
 /// The drawer id a remember answered with, or `""`.
-fn drawer_of(saved: &anyhow::Result<Value>) -> String {
+pub(crate) fn drawer_of(saved: &anyhow::Result<Value>) -> String {
     saved
         .as_ref()
         .ok()
@@ -973,7 +1347,7 @@ fn drawer_of(saved: &anyhow::Result<Value>) -> String {
 }
 
 /// `(drawer id, fact_key, content)` of every drawer a `memory_list` answered.
-fn listed(list: &anyhow::Result<Value>) -> Vec<(String, Option<String>, String)> {
+pub(crate) fn listed(list: &anyhow::Result<Value>) -> Vec<(String, Option<String>, String)> {
     let Some(rows) = list
         .as_ref()
         .ok()
@@ -1070,88 +1444,179 @@ async fn an_assistant_forget_is_journalled_with_its_caller_on_the_real_daemon() 
     );
 }
 
-/// Why: #12453 R2 — trusty-memory answers `-32008` when it removed a drawer
-/// but could not write its deletion record (#13235); the assistant must not
-/// read that as "done", nor as a failure that removed nothing.
+/// Drawer `id` of `policy` as the daemon at `socket` answers it now: the text
+/// `memory_list` shows for it, and the text a recall of `query` finds it with.
+async fn list_and_recall(
+    socket: &std::path::Path,
+    policy: &MemoryPolicy,
+    id: &str,
+    query: &str,
+) -> anyhow::Result<(Option<String>, Option<String>)> {
+    let list = on_socket(socket, policy, "memory_list", json!({})).await;
+    if let Err(error) = &list {
+        anyhow::bail!("memory_list: {error:#}");
+    }
+    let in_list = listed(&list)
+        .into_iter()
+        .find(|(drawer, _, _)| drawer == id)
+        .map(|(_, _, text)| text);
+    let found = on_socket(socket, policy, "memory_recall", json!({ "query": query })).await?;
+    let hits = found["result"]["results"]
+        .as_array()
+        .ok_or_else(|| anyhow::anyhow!("a recall answer without results: {found}"))?;
+    let in_recall = hits
+        .iter()
+        .find(|hit| hit["drawer_id"].as_str() == Some(id))
+        .and_then(|hit| hit["content"].as_str())
+        .map(str::to_string);
+    Ok((in_list, in_recall))
+}
+
+/// [`list_and_recall`], retried for up to 60 s until a recall finds the drawer:
+/// the daemon indexes a write later and warms up after a start.
+async fn list_and_recall_until_found(
+    socket: &std::path::Path,
+    policy: &MemoryPolicy,
+    id: &str,
+    query: &str,
+) -> anyhow::Result<(Option<String>, Option<String>)> {
+    let mut state = list_and_recall(socket, policy, id, query).await;
+    for _ in 0..60 {
+        if matches!(&state, Ok((_, Some(_)))) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        state = list_and_recall(socket, policy, id, query).await;
+    }
+    state
+}
+
+/// Why: #14232 — trusty-memory writes a drawer's deletion record before it
+/// removes the drawer, so a record it cannot write removes nothing, on disk
+/// included. The assistant must read that as a plain failure: not as "done",
+/// and not as the removed-without-a-record outcome (`-32008`, #13235).
 /// What: a directory where the palace's journal file belongs makes the append
 /// fail; the forget runs through [`run_in_policy`], which classifies the
-/// answer. The result is an error that leads with [`UNAUDITED_REMOVAL`], not
-/// the plain-failure lead, and the drawer is gone while a second drawer is
-/// still listed. The directory is removed afterwards so the sandbox can be
-/// deleted.
+/// answer. The result is a plain-failure error that says nothing was removed
+/// and names the drawer. Both drawers keep their full text in the list and in
+/// a recall, before and after a daemon restart with the journal still blocked,
+/// and no record exists. With the directory gone, the same forget removes that
+/// drawer; after another restart it is still gone, the other one is still
+/// there, and the journal holds one `user_forget` record. Each state is
+/// printed, so a run with `--show-output` shows it.
 /// Test: itself.
 #[tokio::test]
 #[ignore = "needs a trusty-memory binary, looked up in order: TA_M47_TRUSTY_MEMORY_BIN, \
             $CARGO_TARGET_DIR/debug/trusty-memory (else the workspace target/debug), then PATH \
             outside shims dirs; run cargo test -p trusty-assistants --lib -- --ignored \
-            a_forget_with_a_blocked_journal_is_not_confirmed_on_the_real_daemon; the test \
+            a_forget_with_a_blocked_journal_removes_nothing_on_the_real_daemon; the test \
             starts and stops the daemon only via scripts/sandbox_memory_daemon.sh"]
-async fn a_forget_with_a_blocked_journal_is_not_confirmed_on_the_real_daemon() {
+async fn a_forget_with_a_blocked_journal_removes_nothing_on_the_real_daemon() {
+    const FORGOTTEN: &str = "The owner's passport renewal is due in early spring";
+    const KEPT: &str = "The owner's umbrella hangs by the back door";
     let (launcher, dir) = sandbox("r2b-");
     let socket = dir.path().join("data/trusty-memory/trusty-memory.sock");
     let a = policy("r2-blocked");
+    let _guard = StopOnPanic(&launcher, dir.path());
+
+    // Every answer is collected before its daemon stops, then asserted.
+    let daemon = start_sandbox(&launcher, dir.path()).await;
+    let saved = on_socket(&socket, &a, "memory_remember", json!({ "text": FORGOTTEN })).await;
+    let kept = on_socket(&socket, &a, "memory_remember", json!({ "text": KEPT })).await;
+    let (drawer, kept_id) = (drawer_of(&saved), drawer_of(&kept));
+    let palace = palace_dir(dir.path(), &a.namespace);
+    let palace_found = palace.join("palace.json").is_file();
+    let journal = palace.join("maintenance_deletions.jsonl");
+    let blocked = std::fs::create_dir_all(&journal);
+    let forget = || {
+        let args = json!({ "drawer_id": drawer });
+        run_in_policy(&socket, &a, "memory_forget", args, Replaces::Now)
+    };
+    let refused = forget().await;
+    let refused_drawer =
+        list_and_recall_until_found(&socket, &a, &drawer, "passport renewal").await;
+    let refused_kept = list_and_recall_until_found(&socket, &a, &kept_id, "umbrella").await;
+    stop_sandbox(&launcher, dir.path(), daemon).await;
+
+    // The same data, the journal path still blocked.
+    let still_blocked = journal.is_dir();
+    let daemon = start_sandbox(&launcher, dir.path()).await;
+    let restarted_drawer =
+        list_and_recall_until_found(&socket, &a, &drawer, "passport renewal").await;
+    let restarted_kept = list_and_recall_until_found(&socket, &a, &kept_id, "umbrella").await;
+    // Removing it also proves that the directory is empty: no record went there.
+    let unblocked = std::fs::remove_dir(&journal);
+    let rotated = palace.join("maintenance_deletions.1.jsonl").exists();
+    let retried = forget().await;
+    stop_sandbox(&launcher, dir.path(), daemon).await;
 
     let daemon = start_sandbox(&launcher, dir.path()).await;
-    let saved = on_socket(
-        &socket,
-        &a,
-        "memory_remember",
-        json!({ "text": "The owner's passport renewal is due in early spring" }),
-    )
-    .await;
-    let kept = on_socket(
-        &socket,
-        &a,
-        "memory_remember",
-        json!({ "text": "The owner's umbrella hangs by the back door" }),
-    )
-    .await;
-    let (drawer, kept_id) = (drawer_of(&saved), drawer_of(&kept));
-    let palace_json = palace_dir(dir.path(), &a.namespace).join("palace.json");
-    let palace_found = palace_json.is_file();
-    let journal = palace_dir(dir.path(), &a.namespace).join("maintenance_deletions.jsonl");
-    let blocked = std::fs::create_dir_all(&journal);
-    let forgot = run_in_policy(
-        &socket,
-        &a,
-        "memory_forget",
-        json!({ "drawer_id": drawer }),
-        Replaces::Now,
-    )
-    .await;
-    let list = on_socket(&socket, &a, "memory_list", json!({})).await;
+    // The kept one first: its recall proves that recall works, so one miss of
+    // the forgotten one is not a daemon that is still warming.
+    let final_kept = list_and_recall_until_found(&socket, &a, &kept_id, "umbrella").await;
+    let final_drawer = list_and_recall(&socket, &a, &drawer, "passport renewal").await;
     stop_sandbox(&launcher, dir.path(), daemon).await;
-    // Restore the path, so the sandbox dir can be removed.
-    let _ = std::fs::remove_dir(&journal);
+
+    println!("STATE drawer to forget: {drawer}, drawer to keep: {kept_id}");
+    println!("STATE answer while blocked: {}", refused.content());
+    println!("STATE after the refusal (list, recall): {refused_drawer:?} / {refused_kept:?}");
+    println!(
+        "STATE after a restart, journal still blocked={still_blocked}: \
+         {restarted_drawer:?} / {restarted_kept:?}"
+    );
+    println!("STATE journal directory empty and removed: {unblocked:?}; rotated file: {rotated}");
+    println!("STATE answer after the repair: {}", retried.content());
+    println!("STATE after the repair and a restart: {final_drawer:?} / {final_kept:?}");
 
     assert!(
         !drawer.is_empty() && !kept_id.is_empty(),
         "a write named no drawer: {saved:?} {kept:?}"
     );
-    assert!(palace_found, "no palace at {}", palace_json.display());
+    assert!(palace_found, "no palace at {}", palace.display());
     assert!(blocked.is_ok(), "could not block the journal: {blocked:?}");
-    let text = forgot.content();
+    let text = refused.content();
+    assert!(refused.is_error(), "a refused forget read as done: {text}");
     assert!(
-        forgot.is_error(),
-        "an unaudited removal read as done: {text}"
+        !text.starts_with(UNAUDITED_REMOVAL),
+        "read as a removal without a record: {text}"
     );
     assert!(
-        text.starts_with(UNAUDITED_REMOVAL),
-        "not the unaudited-removal outcome: {text}"
+        text.starts_with("Durable memory operation failed"),
+        "not the plain-failure outcome: {text}"
     );
     assert!(
-        !text.starts_with("Durable memory operation failed"),
-        "read as a plain failure: {text}"
+        text.contains("nothing was removed"),
+        "the error does not say that nothing was removed: {text}"
     );
     assert!(text.contains(&drawer), "the error names no drawer: {text}");
-    assert!(list.is_ok(), "the list failed: {list:?}");
+
+    assert!(still_blocked, "the journal was not blocked at the restart");
+    let whole = |text: &str| (Some(text.to_string()), Some(text.to_string()));
+    for (when, state, expected) in [
+        ("after the refusal", refused_drawer, whole(FORGOTTEN)),
+        ("after the refusal", refused_kept, whole(KEPT)),
+        ("after the restart", restarted_drawer, whole(FORGOTTEN)),
+        ("after the restart", restarted_kept, whole(KEPT)),
+        ("after the retry and a restart", final_drawer, (None, None)),
+        ("after the retry and a restart", final_kept, whole(KEPT)),
+    ] {
+        let state = state.unwrap_or_else(|error| panic!("{when}: {error:#}"));
+        assert_eq!(state, expected, "(list, recall) {when}");
+    }
+
     assert!(
-        lists(&list, &kept_id),
-        "the drawer that was not forgotten is not listed: {list:?}"
+        unblocked.is_ok() && !rotated,
+        "the refused forget left a record: {unblocked:?}, rotated file: {rotated}"
     );
+    let text = retried.content();
+    assert!(!retried.is_error(), "the retried forget failed: {text}");
+    let records = journal_records(dir.path(), &a.namespace, &drawer);
+    println!("STATE records of the forgotten drawer: {records:?}");
+    assert_eq!(records.len(), 1, "one record for the drawer: {records:?}");
+    assert_eq!(records[0]["reason"], "user_forget", "{records:?}");
     assert!(
-        !lists(&list, &drawer),
-        "the drawer was not removed: {list:?}"
+        journal_records(dir.path(), &a.namespace, &kept_id).is_empty(),
+        "a record names the drawer that was not forgotten"
     );
 }
 

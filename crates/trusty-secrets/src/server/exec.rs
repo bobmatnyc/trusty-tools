@@ -32,6 +32,7 @@ use super::audit::AuditMethod;
 use super::errors::ErrorKind;
 use super::gate::{Recording, audited};
 use super::grant::{GrantError, GrantRequest, GrantScope, GrantToken};
+use super::header_sites::require_listed;
 use super::methods::{Caller, decode, split_project, to_json};
 use super::project::ProjectContext;
 use super::remote::RemoteAudit;
@@ -83,7 +84,10 @@ fn decode_object<T: DeserializeOwned>(params: Value) -> Result<T, ErrorKind> {
 /// key must carry no deny on the project's backend, else
 /// [`ErrorKind::AgentKeyDenied`] (#10459) naming that key in the deny record, before
 /// anything is minted; the allow records then carry `default_policy: true`. The grant pins the project root and `agent_parent`
-/// ([`GrantScope`]). Then the audit log is opened and one allow record per
+/// ([`GrantScope`]). #14196: a request naming a `destination` is refused with
+/// [`ErrorKind::SiteNotListed`], before any backend is opened, unless the
+/// account's `secrets.header_sites` lists it for every key; the grant pins
+/// it. Then the audit log is opened and one allow record per
 /// key is written; if either fails, the grant is revoked and the reply is
 /// [`ErrorKind::AuditUnavailable`], so no token leaves unaudited.
 /// Test: `grant_by_agent_ancestor_cannot_name_denied_key`,
@@ -99,10 +103,15 @@ pub(crate) fn grant(state: &State, caller: Caller, params: Value) -> Result<Valu
         |gate| {
             let (dir, rest) = split_project(params)?;
             let request: ExecGrantRequest = decode(rest)?;
+            gate.destination(request.destination.as_ref());
             // #9070: the registrar is the kernel's peer, never a param.
             let registrar = caller.pid().ok_or(ErrorKind::GrantRefused)?;
             let project = ProjectContext::resolve(state, &dir)?;
             gate.project(&project);
+            // #14196: before any backend is opened; one unlisted key refuses
+            // the whole request.
+            let destination = request.destination.as_ref();
+            require_listed(state, gate, &project, &request.keys, destination)?;
             // #9070: judged server-side on the registrar's ancestry; an
             // unreadable ancestor refuses, it is never skipped.
             let agent_parent = has_agent_ancestor(state.grants.processes(), registrar)
@@ -124,7 +133,10 @@ pub(crate) fn grant(state: &State, caller: Caller, params: Value) -> Result<Valu
             }
             let ttl = Duration::from_secs(request.ttl_secs);
             let mut wanted = GrantRequest::new(request.keys.clone(), request.child_pid, ttl)
-                .with_scope(GrantScope::new(project.root(), agent_parent));
+                .with_scope(
+                    GrantScope::new(project.root(), agent_parent)
+                        .with_destination(request.destination.clone()),
+                );
             if request.one_shot {
                 wanted = wanted.one_shot();
             }
@@ -174,6 +186,9 @@ pub(crate) fn grant(state: &State, caller: Caller, params: Value) -> Result<Valu
 /// backend failure. A refusal before the allow record leaves one deny
 /// record, best-effort. #7520: a CLI-backed value goes through the
 /// session's cache, so a hit skips the backend read and nothing else.
+/// #14196: the request's `destination` must equal the grant's, absent
+/// included ([`ErrorKind::GrantRefused`]), and is checked against the list
+/// again, before the allow record and the backend.
 ///
 /// [`GrantRegistry::check_scoped`]: super::grant::GrantRegistry::check_scoped
 /// [`GrantRegistry::spend`]: super::grant::GrantRegistry::spend
@@ -190,7 +205,8 @@ pub(crate) fn grant(state: &State, caller: Caller, params: Value) -> Result<Valu
 /// `resolve_that_loses_the_one_shot_race_returns_no_value`,
 /// `resolve_against_a_dead_childs_grant_is_refused`,
 /// `resolve_second_call_does_not_reread_cli_backend`,
-/// `warm_cache_still_refuses_revoked_token`.
+/// `warm_cache_still_refuses_revoked_token`,
+/// `header_site_resolve_cannot_leave_out_or_change_the_destination`.
 pub(crate) fn resolve(state: &State, caller: Caller, params: Value) -> Result<Value, ErrorKind> {
     resolve_with(state, caller, params, None)
 }
@@ -222,6 +238,7 @@ pub(crate) fn resolve_with(
             }
             let request: ResolveRequest = decode_object(params)?;
             gate.key(&request.key);
+            gate.destination(request.destination.as_ref());
             // #9070: the peer pid is the kernel's, read by the router.
             let peer = caller.pid().ok_or(ErrorKind::GrantRefused)?;
             let token = GrantToken::from_wire(request.token);
@@ -230,6 +247,11 @@ pub(crate) fn resolve_with(
                 .grants
                 .check_scoped(&token, slice::from_ref(&request.key), peer)
                 .map_err(grant_kind)?;
+            // #14196: a grant opens only for the site it was made for, so
+            // leaving the site out, or adding one, never skips the list.
+            if request.destination != scope.destination {
+                return Err(ErrorKind::GrantRefused);
+            }
             // #9070 slice 3: the caller's own ancestry counts too, so a grant
             // a non-agent registered for an agent's pid opens no denied
             // key to it. An unreadable ancestor refuses.
@@ -246,6 +268,9 @@ pub(crate) fn resolve_with(
             }
             let project = ProjectContext::resolve(state, &scope.project)?;
             gate.project(&project);
+            // #14196: the list again, as it is now, before the backend opens.
+            let destination = request.destination.as_ref();
+            require_listed(state, gate, &project, [&request.key], destination)?;
             // #10524: a read under a live unlock grant says so on its record.
             if super::unlock::live_for_read(state) {
                 gate.served_from_grant();

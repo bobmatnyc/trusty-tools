@@ -35,7 +35,7 @@ class TestFactoryGoal(unittest.TestCase):
     def test_pages_wire_factory_list_between_directed_and_standing(self):
         for p in PAGES:
             s = open(p, encoding="utf-8").read()
-            for needle in ('id="list-gf"', 'id="err-gf"', 'chip factory-chip', '"Board"', '"Repo"', 'goalsOf("factory")', 'renderGoal(g, 0, 1, "factory")'):
+            for needle in ('id="list-gf"', 'id="err-gf"', 'chip factory-chip', '"Board"', '"Repo"', 'goalsOf("factory")', 'goalRows(fac, "factory")'):
                 self.assertIn(needle, s, (os.path.basename(os.path.dirname(p)), needle))
             self.assertLess(s.index('id="sub-gd"'), s.index('id="sub-gf"'))
             self.assertLess(s.index('id="sub-gf"'), s.index('id="sub-gs"'))

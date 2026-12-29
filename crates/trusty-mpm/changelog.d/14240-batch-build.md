@@ -1,0 +1,2 @@
+Added
+- `tm pr batch-build <SELECTION>` creates the local branch `rollup/<date>` from the saved `--json` output of a live `tm pr queue-check --batch`: one commit per PR in the selected order, with the selected trees, and prints the checks `scripts/test_gate.py plan` names. It refuses a replay, a base or head that moved, a tree that differs, an unclassified path and an existing branch, and leaves no branch then. It pushes nothing and only reads GitHub. The `--json` selection now names the repository ([#14240](https://github.com/bobmatnyc/trusty-tools/issues/14240))

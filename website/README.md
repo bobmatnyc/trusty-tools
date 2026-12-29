@@ -153,6 +153,37 @@ infers the environment from `process.env.NODE_ENV` inside the browser bundle;
 passing SvelteKit's own `dev` flag keeps the decision at build time where it is
 inspectable.
 
+### Download events
+
+`src/lib/analytics/downloads.ts` sends the Google tag in `src/app.html` one
+`tool_download` event per click on a file: a link under `/downloads/`, or an
+asset attached to a release in a bobmatnyc repository. A release page, an
+install page and a copied command are not downloads.
+
+| Parameter       | Value                                        | Example                             |
+| --------------- | -------------------------------------------- | ----------------------------------- |
+| `tool`          | From the file name, else the release tag     | `architect-communication`           |
+| `version`       | From the file name, else the release tag     | `0.1.0`                             |
+| `platform`      | Target in the file name; absent when none    | `aarch64-apple-darwin`              |
+| `download_file` | File name, without its URL                   | `architect-communication-0.1.0.zip` |
+| `source_page`   | Path of the page clicked on, without a query | `/articles/the-architect`           |
+| `cta`           | Text of the link                             | `Download`                          |
+
+**Count `tool_download` only.** GA4 can also send its automatic `file_download`
+for the same click ([enhanced measurement](https://support.google.com/analytics/answer/9216061)).
+`file_download` is a [reserved name](https://support.google.com/analytics/answer/13316687),
+so the two events stay apart, and their file parameters differ on purpose.
+Adding both, or reading "All events", counts a click twice. An editor of the
+property can turn off "File downloads" in the data stream's enhanced
+measurement settings.
+
+Each parameter needs an event-scoped custom dimension in GA4 before reports
+show it.
+
+`mayAnalyticsBeSent()` in `src/lib/analytics/consent.ts` decides whether the
+event is sent. It refuses on Global Privacy Control, Do Not Track, and a stored
+"denied". It does not control the page tag or the automatic events.
+
 ## Theme
 
 `docs/design/UI/design-system/tokens.css` is the canonical Foundry v2 source.

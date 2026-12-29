@@ -38,14 +38,18 @@ impl Channel {
 
     /// True when a route on this channel may list `kind`.
     ///
-    /// Why: `review_notice` is a gchat product feature; Slack and Telegram
-    /// carry questions only (#8454 Architect Q3).
-    /// What: `question` on every channel, `review_notice` on gchat only.
-    /// Test: `review_notice_on_slack_or_telegram_fails_build`.
+    /// Why: `review_notice` is a gchat product feature (#8454 Architect Q3);
+    /// `result` is the tm daemon's owner DM over its Slack bot (#13316).
+    /// What: `question` on every channel, `review_notice` on gchat only,
+    /// `result` on Slack only.
+    /// Test: `review_notice_on_slack_or_telegram_fails_build`,
+    /// `result_kind_is_carried_on_slack_only`.
     pub fn allows_kind(self, kind: MessageKind) -> bool {
         match kind {
             MessageKind::Question => true,
             MessageKind::ReviewNotice => self == Self::Gchat,
+            // #13316: a finished task's result goes only to the Slack owner DM.
+            MessageKind::Result => self == Self::Slack,
         }
     }
 
@@ -107,9 +111,10 @@ impl fmt::Display for Channel {
 ///
 /// Why: separate from `gchat::MessageKind` until gchat adopts this module
 /// (#8454 S3); the spellings match.
-/// What: `question` (a reply binds to its id) and `review_notice` (gchat
-/// only, no reply expected).
-/// Test: `kind_not_listed_denies`.
+/// What: `question` (a reply binds to its id), `review_notice` (gchat
+/// only, no reply expected) and `result` (Slack only, a finished task's
+/// labeled result; no reply expected, #13316).
+/// Test: `kind_not_listed_denies`, `result_kind_is_carried_on_slack_only`.
 // #8454 S2a: route files and the host ceiling spell kinds in snake_case.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -118,17 +123,24 @@ pub enum MessageKind {
     Question,
     /// A notice that work waits for review; no reply expected.
     ReviewNotice,
+    /// A finished task's labeled result; no reply expected (#13316).
+    Result,
 }
 
 impl MessageKind {
     /// Every kind, in schema order.
-    pub const ALL: [MessageKind; 2] = [MessageKind::Question, MessageKind::ReviewNotice];
+    pub const ALL: [MessageKind; 3] = [
+        MessageKind::Question,
+        MessageKind::ReviewNotice,
+        MessageKind::Result,
+    ];
 
     /// The schema spelling.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Question => "question",
             Self::ReviewNotice => "review_notice",
+            Self::Result => "result",
         }
     }
 }

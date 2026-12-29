@@ -40,6 +40,8 @@ pub(super) struct RecalledDrawer {
     // inserts it); nothing parsed it, so noise and signal were indistinguishable
     // by the time they reached the injection.
     pub(super) score: Option<f32>,
+    /// #14232: the literals of the prompt this drawer holds.
+    pub(super) exact: Vec<String>,
 }
 
 impl RecalledDrawer {
@@ -65,6 +67,12 @@ impl RecalledDrawer {
         // #5037: `None` here means "the daemon did not tell us" — the floor
         // keeps such an entry rather than dropping what it cannot judge.
         let score = v.get("score").and_then(|s| s.as_f64()).map(|n| n as f32);
+        let held = v.get("exact_match").and_then(Value::as_array);
+        let exact = held
+            .into_iter()
+            .flatten()
+            .filter_map(|m| m["literal"].as_str().map(str::to_string))
+            .collect();
         if content.trim().is_empty() {
             return None;
         }
@@ -73,6 +81,7 @@ impl RecalledDrawer {
             tags,
             layer,
             score,
+            exact,
         })
     }
 }
@@ -164,13 +173,17 @@ pub(super) fn filter_drawers_by_deny_tags(
 /// shared with any other recall consumer. Returns the survivors plus the count
 /// of what was withheld, which the injection renders as the "more" signal so a
 /// suppressed recall is never mistaken for an empty palace.
+/// #14232: a drawer that holds a literal of the prompt is kept at any score.
 /// Test: `relevance_floor_drops_all_noise_drawers`,
-/// `relevance_floor_keeps_high_scoring_drawer`.
+/// `relevance_floor_keeps_high_scoring_drawer`,
+/// `the_floor_keeps_an_exact_match`.
 pub(super) fn filter_drawers_by_relevance_floor(
     drawers: Vec<RecalledDrawer>,
     floor: f32,
 ) -> FloorOutcome<RecalledDrawer> {
-    apply_relevance_floor(drawers, floor, |d| d.score)
+    // An unknown score is kept, so an exact match has none here.
+    let judged = |d: &RecalledDrawer| d.score.filter(|_| d.exact.is_empty());
+    apply_relevance_floor(drawers, floor, judged)
 }
 
 /// Filter a triple list down to knowledge-bearing triples whose subject or

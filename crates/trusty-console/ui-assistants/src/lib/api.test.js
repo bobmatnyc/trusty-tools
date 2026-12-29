@@ -17,6 +17,26 @@ describe('createApi', () => {
     expect(new URL(call.url).origin).toBe(new URL(document.baseURI).origin);
   });
 
+  test('turns is a GET that sends the page read header', async () => {
+    const fake = fakeConsole();
+    await createApi(fake.fetchImpl).turns('izzie', 50);
+    const [call] = fake.calls;
+    expect(call).toMatchObject({ route: 'turns', id: 'izzie', method: 'GET' });
+    expect(call.init.headers).toEqual({ 'X-TA-Console-Read': '1' });
+  });
+
+  test.each([
+    ['memory', ['izzie'], '/api/console/assistants/izzie/memory'],
+    ['drawer', ['izzie', 'd/1'], '/api/console/assistants/izzie/memory/d%2F1'],
+  ])('%s is a GET that sends the page read header', async (name, args, path) => {
+    const fake = fakeConsole({ memory: () => [200, {}] });
+    await createApi(fake.fetchImpl)[name](...args);
+    const [call] = fake.calls;
+    expect(new URL(call.url, 'http://console.invalid').pathname).toBe(path);
+    expect(call.method).toBe('GET');
+    expect(call.init.headers).toEqual({ 'X-TA-Console-Read': '1' });
+  });
+
   test('a non-2xx answer throws with the status and the body strings', async () => {
     const fake = fakeConsole({
       ask: () => [503, { error: 'assistant not running', instance: 'izzie', hint: 'run `ta ask-daemon izzie`' }],
@@ -59,6 +79,7 @@ describe('plan calls', () => {
     expect(answer.plans.map((p) => p.id)).toEqual(['a1b2c3d4e5f6', 'b2c3d4e5f6a1']);
     const [call] = fake.calls;
     expect(call).toMatchObject({ route: 'plans', id: 'cto', method: 'GET' });
+    expect(call.init.headers).toEqual({ 'X-TA-Console-Read': '1' });
     expect(call.body).toBeUndefined();
   });
 

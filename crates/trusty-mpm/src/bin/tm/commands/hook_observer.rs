@@ -28,9 +28,10 @@ use std::path::Path;
 
 use serde_json::Value;
 use trusty_agents_common::compress::compress_tool_output;
+use trusty_mpm::core::savings_compress::{caller_agent, row_agent};
 use trusty_mpm::core::savings_opportunity::{
-    OpportunityAppend, OpportunityRow, SkipReason, append_opportunity, opportunity_dir_in,
-    tool_type_of,
+    MAIN_AGENT, OpportunityAppend, OpportunityRow, SkipReason, append_opportunity,
+    opportunity_dir_in, tool_type_of,
 };
 
 use trusty_mpm::core::savings_compress_outcome::take_outcome;
@@ -186,6 +187,7 @@ pub(crate) fn opportunity_row(
             scanned,
             would_compress,
         )
+        .with_agent(agent_name(event, payload)) // #10973
         .with_skip_reason(skip_reason(bash, would_compress < returned))
         .with_command_shape(shape),
     )
@@ -235,6 +237,25 @@ fn collect_text(value: &Value, out: &mut String, cap: usize) -> u64 {
     }
 }
 
+/// The subagent this event names, for the row's `agent` (#10973).
+///
+/// Why: per-subagent savings need a name, and a guessed one is worse than none.
+/// What: an `Agent`/`Task` call → its `subagent_type`, the agent whose result
+/// it returned. Any other event → [`caller_agent`], the rule the `compress` row
+/// uses too (#11034); only a tool call can be the main session's. `None` when
+/// the event does not settle it, which readers show as `unknown`. No check for
+/// a process tm spawned as a sub-agent: `misc::hook` returns before this there.
+/// Test: `an_opportunity_row_names_its_caller_as_a_compress_row_does`,
+/// `a_hook_row_names_the_subagent_its_event_carries`.
+fn agent_name(event: &str, payload: &Value) -> Option<String> {
+    match payload["tool_name"].as_str() {
+        Some("Agent" | "Task") => {
+            row_agent(payload["tool_input"]["subagent_type"].as_str()?).filter(|n| n != MAIN_AGENT)
+        }
+        _ => caller_agent(payload, event == "PostToolUse"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -276,6 +297,53 @@ mod tests {
         let row = opportunity_row("PostToolUse", &payload, "s1").expect("a row");
         assert_eq!(row.tool_name, "cargo test");
         assert_eq!(row.command_shape.as_deref(), Some("cd && cargo && cargo"));
+    }
+
+    /// #11034: the opportunity row and the `compress` row name a caller by one
+    /// rule. A main session started with an agent name is `main` in both, and a
+    /// caller or a dispatched agent nobody can name has no name, never `main`.
+    #[test]
+    fn an_opportunity_row_names_its_caller_as_a_compress_row_does() {
+        let row_agent_of = |event: &str, keys: &Value| {
+            let mut payload = json!({"tool_name": "Read", "tool_response": "text",
+                "last_assistant_message": "text"});
+            for (key, value) in keys.as_object().expect("an object") {
+                payload[key] = value.clone();
+            }
+            let row = opportunity_row(event, &payload, "s1").expect("a row");
+            (row.agent, payload)
+        };
+        for (keys, expected) in [
+            (json!({}), Some("main")),
+            (json!({"agent_type": "pm"}), Some("main")),
+            (json!({"agent_id": "a", "agent_type": "qa"}), Some("qa")),
+            (json!({"agent_id": "a"}), None),
+            (json!({"agent_id": "a", "agent_type": "main"}), None),
+            (json!({"agent_id": "a", "agent_type": "$(x)"}), None),
+        ] {
+            let (agent, payload) = row_agent_of("PostToolUse", &keys);
+            assert_eq!(agent.as_deref(), expected, "{keys}");
+            assert_eq!(agent, caller_agent(&payload, true), "{keys}");
+        }
+        // A `SubagentStop` is never the main session's; a dispatch names the
+        // agent it started.
+        for (event, keys, expected) in [
+            ("SubagentStop", json!({}), None),
+            ("SubagentStop", json!({"agent_type": "qa"}), Some("qa")),
+            (
+                "PostToolUse",
+                json!({"tool_name": "Agent", "tool_input": {"subagent_type": "qa"}}),
+                Some("qa"),
+            ),
+            (
+                "PostToolUse",
+                json!({"tool_name": "Agent", "tool_input": {"subagent_type": "main"}}),
+                None,
+            ),
+        ] {
+            let (agent, _) = row_agent_of(event, &keys);
+            assert_eq!(agent.as_deref(), expected, "{event} {keys}");
+        }
     }
 
     #[test]

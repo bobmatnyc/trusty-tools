@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use super::attachments_input::AttachmentNote;
 use super::error::AskError;
 use super::owner_turns::AskOrigin;
 use crate::assistants::AssistantHome;
@@ -61,6 +62,12 @@ pub struct TurnRecord {
     /// on a line written before the field existed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<AskOrigin>,
+    /// #14330: the name, type and size of each file attached to the
+    /// question, never its content. Never on the log line: an older build
+    /// refuses a line with a new field. `attachments_notes` keeps them.
+    /// Test: `super::tests::attachments_notes_tests::the_record_before_this_one_reads_every_line`.
+    #[serde(skip)]
+    pub attachments: Vec<AttachmentNote>,
 }
 
 impl TurnRecord {
@@ -78,6 +85,7 @@ impl TurnRecord {
             answer: answer.to_string(),
             thread_key: None,
             origin: None,
+            attachments: Vec::new(),
             // See #12453 R2: never null on a new record.
             turn_id: Some(uuid::Uuid::new_v4().to_string()),
         }
@@ -98,6 +106,14 @@ impl TurnRecord {
     #[must_use]
     pub fn with_origin(mut self, origin: Option<AskOrigin>) -> Self {
         self.origin = Some(origin.unwrap_or(AskOrigin::Unknown));
+        self
+    }
+
+    /// This record with a note of each attached file (#14330).
+    /// Test: `super::tests::attachments_engine_tests::a_follow_up_gets_one_line_per_file_and_no_content`.
+    #[must_use]
+    pub fn with_attachments(mut self, notes: Vec<AttachmentNote>) -> Self {
+        self.attachments = notes;
         self
     }
 
@@ -370,7 +386,9 @@ pub fn replay_window(turns: &[TurnRecord], max_turns: usize, max_chars: usize) -
         if kept == max_turns {
             break;
         }
-        let size = turn.question.chars().count() + turn.answer.chars().count();
+        // #14330: the replayed file lines count too.
+        let files = attachment_lines(turn).chars().count();
+        let size = turn.question.chars().count() + turn.answer.chars().count() + files;
         match chars.checked_add(size) {
             Some(total) if total <= max_chars => chars = total,
             _ => break,
@@ -401,19 +419,30 @@ pub(crate) fn replay(
     let Some((first, rest)) = turns.split_first() else {
         return Transcript::seed(system, question);
     };
-    let mut transcript = Transcript::seed(system, replayed_question(first));
+    let mut transcript = Transcript::seed(system, &replayed_question(first));
     transcript.push_assistant(Some(replayed_answer(first)), &[]);
     for turn in rest {
-        transcript.push_user(replayed_question(turn));
+        transcript.push_user(&replayed_question(turn));
         transcript.push_assistant(Some(replayed_answer(turn)), &[]);
     }
     transcript.push_user(question);
     transcript
 }
 
-/// #13225: `turn`'s question without the window's naming request.
-fn replayed_question(turn: &TurnRecord) -> &str {
-    super::owner_turns::owner_part(&turn.question)
+/// #13225: `turn`'s question without the window's naming request; #14330:
+/// plus one line for each file it had, without the content.
+/// Test: `super::tests::attachments_engine_tests::a_follow_up_gets_one_line_per_file_and_no_content`.
+fn replayed_question(turn: &TurnRecord) -> String {
+    let question = super::owner_turns::owner_part(&turn.question);
+    format!("{question}{}", attachment_lines(turn))
+}
+
+/// The replayed lines naming `turn`'s files; empty when it had none.
+fn attachment_lines(turn: &TurnRecord) -> String {
+    turn.attachments
+        .iter()
+        .map(AttachmentNote::replay_line)
+        .collect()
 }
 
 /// #13225: `turn`'s answer without its closing `thread-name:` line; an answer

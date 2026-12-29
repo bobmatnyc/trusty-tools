@@ -9,7 +9,7 @@
 //!
 //! What: [`reconcile_after_rescan`] re-walks the watched root with the same
 //! walker the reindex pipeline uses, re-indexes every walked file in bounded
-//! batches, drops chunks for tracked files that no longer exist on disk, and
+//! batches, drops every stored file proven deleted, and
 //! rebuilds the symbol graph once at the end. Every failure is returned to the
 //! caller rather than logged and swallowed, so the watch loop can re-arm
 //! instead of advancing as though the tree were back in sync.
@@ -30,33 +30,38 @@
 //! overflow expensive. Measured before this: 22 passes in 48h, each reporting
 //! `files_reindexed=17284 chunks_indexed=183348` on an unchanged tree.
 //!
-//! Two limits are worth stating plainly rather than leaving to be discovered.
+//! The deletion sweep judges every file the index stores, not only those this
+//! process tracked, so the first pass after a restart applies the deletions
+//! made while the daemon was down (#14284). It removes a file only when
+//! [`deletion_proof`] proves it deleted.
+//!
+//! One limit is worth stating plainly rather than leaving to be discovered.
 //! The walk uses [`WalkOptions::default`], so an index registered with
 //! `follow_links: true` does not get its symlinked subtrees reconciled here —
 //! the watch loop is constructed from a `CodeIndexer`, not an `IndexHandle`,
-//! and cannot see that setting. And the deletion sweep only reaches files this
-//! process's watcher indexed; a file indexed by a full reindex and deleted
-//! during the gap is not in [`IndexedFiles`] and survives until the next
-//! reindex prune pass. Both are narrower gaps than the unreconciled state this
-//! module replaces, not new ones it introduces.
+//! and cannot see that setting.
 //!
 //! Test: `crate::service::watch_rescan_tests`.
 //!
 //! [`reconcile_after_rescan`]: crate::service::watch_rescan::reconcile_after_rescan
 //! [`WalkOptions::default`]: crate::service::walker::WalkOptions::default
+//! [`deletion_proof`]: crate::service::deletion_proof
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::RwLock;
 
+use crate::core::extract::read_content_with_cap;
+use crate::core::indexer::PendingHashes;
 use crate::core::registry::IndexId;
 use crate::core::CodeIndexer;
+use crate::service::deletion_proof::{for_key, Presence};
 use crate::service::indexed_files::IndexedFiles;
+pub(crate) use crate::service::rescan_retry::RescanGate;
 use crate::service::walker::walk_source_files;
 // #7434: the reconcile keys and resolves through the index's root table.
 use crate::service::watch_roots::WatchedRoot;
@@ -88,7 +93,7 @@ pub struct RescanStats {
     pub files_reindexed: usize,
     /// Chunks added across every batch.
     pub chunks_indexed: usize,
-    /// Tracked files removed because they no longer exist on disk.
+    /// Stored files removed because they are proven deleted (#14284).
     pub files_removed: usize,
     /// Files the walk found but could not read, so their current contents are
     /// NOT reflected in the index.
@@ -100,6 +105,9 @@ pub struct RescanStats {
     /// exactly the shape this fix exists to eliminate, so the count is carried
     /// out and the watch loop reports a non-zero value at `warn` rather than
     /// letting it disappear into a `debug` line.
+    ///
+    /// #14284: also a stored file whose deletion could not be proven — an
+    /// absent or empty root, an unreadable folder, a failed stat. It is kept.
     pub files_unreadable: usize,
     /// Files the walk read and fingerprinted, whose content was byte-identical
     /// to what the index already holds, so nothing was re-parsed or committed
@@ -115,8 +123,9 @@ pub struct RescanStats {
     /// a walked file's content is sops-encrypted (#8922). A file with no
     /// chunks to drop is not counted.
     pub files_excluded: usize,
-    /// #9230: tracked files whose removal redb refused. Their chunks and
+    /// #9230: files whose removal redb refused. Their chunks and
     /// `IndexedFiles` entry stay, so the retry this forces removes them.
+    /// #14284: plus one when the index's stored files could not be listed.
     pub files_failed: usize,
 }
 
@@ -160,6 +169,13 @@ pub enum RescanError {
         /// Index whose handle could not be resolved.
         index_id: String,
     },
+    /// #14284: a reindex or an embed pass holds the index's permit. The pass
+    /// did nothing and stays owed; the watch loop re-arms it.
+    #[error("index '{index_id}': another task holds the index, so the rescan waits for a retry")]
+    Busy {
+        /// Index whose permit is taken.
+        index_id: String,
+    },
     /// #9059: an exclude glob does not parse, so the pass walks nothing. The
     /// watch loop re-arms it like any failed pass, so the first retry after a
     /// PATCH fixes the globs reconciles what changed during the hold.
@@ -191,10 +207,10 @@ pub enum RescanError {
 /// sound response is to re-derive the tree's state from disk.
 ///
 /// What: walks `canonical_root`; for each batch of [`RECONCILE_BATCH`] files
-/// reads the content through the office-document-aware extractor, chunks it to
-/// learn the chunk ids, commits the batch with `index_files_batch_no_rebuild`,
+/// reads the content through the office-document-aware extractor, commits the
+/// batch and its content hashes with `index_files_batch_with_hashes`,
 /// and records the ids in `indexed_files` so a later `Removed` event can still
-/// find them. Then removes every tracked file that is absent from disk, and
+/// find them. Then removes every stored file proven deleted (#14284), and
 /// rebuilds the symbol graph once. Unreadable individual files are skipped at
 /// `debug`, matching `watch_loop::handle_modified`; a batch commit failure
 /// aborts the pass with [`RescanError`], and a refused per-file removal is
@@ -212,7 +228,9 @@ pub enum RescanError {
 /// `rescan_reconcile_skips_files_whose_content_did_not_change`,
 /// `rescan_reconcile_keys_files_under_a_symlinked_root_alias`;
 /// #12315 by `a_rescan_records_the_committed_window_ids` and
-/// `a_failed_batch_commit_forgets_the_hash_so_the_next_rescan_readmits`.
+/// `a_failed_batch_commit_forgets_the_hash_so_the_next_rescan_readmits`;
+/// #14269 by `a_restart_after_a_rescan_reindexes_no_unchanged_file`;
+/// #14284 by `an_offline_delete_leaves_nothing_after_one_restart_or_two`.
 pub async fn reconcile_after_rescan(
     index_id: &IndexId,
     canonical_root: &Path,
@@ -248,7 +266,14 @@ pub async fn reconcile_after_rescan(
 /// as op `rescan-reconcile`, nothing is read, written or swept, and the pass
 /// returns `Ok` with zero stats, so [`rescan_follow_up`] answers `InSync` and
 /// no retry is armed. A retry would only be refused again.
-/// Test: `rescan_without_a_registered_handle_schedules_a_retry`,
+/// #14284: lists the files first, then holds the index's mutual-exclusion permit
+/// for the reads, the writes and the sweep. Returns [`RescanError::Busy`] with
+/// nothing changed when another task has the permit, or when a reindex ran or
+/// the handle was replaced since the listing began.
+/// Test: `a_stalled_listing_holds_no_permit_and_changes_no_row`,
+/// `a_rescan_yields_to_a_running_reindex_and_stays_owed`,
+/// `a_reindex_waits_for_a_running_rescan`,
+/// `rescan_without_a_registered_handle_schedules_a_retry`,
 /// `a_rescan_from_a_watch_with_a_stale_root_table_keeps_the_new_roots_keys`,
 /// `a_rescan_of_a_quarantined_index_writes_nothing_and_arms_no_retry`.
 pub(crate) async fn reconcile_registered(
@@ -289,7 +314,34 @@ pub(crate) async fn reconcile_registered(
         .as_deref()
         .map(|h| WatchedRoot::table(&h.root_path, &h.additional_roots));
     let roots = live_table.as_deref().unwrap_or(roots);
-    reconcile_with_policy(index_id, roots, indexer, indexed_files, policy.as_deref()).await
+    let handle = policy.as_deref();
+    let busy = || RescanError::Busy {
+        index_id: index_id.to_string(),
+    };
+    // #14284: a pass beside a reindex writes during its carryover copy, which
+    // stops the reindex. Tried, never awaited, so the watch loop keeps applying
+    // live edits. Before the teardown guard, the order a reindex takes them in.
+    let claim = || {
+        let permits = crate::service::reindex::index_semaphore(index_id);
+        let permit = permits.try_acquire_owned().ok()?;
+        let diag = handle.map(|h| h.walk_diagnostics.try_read());
+        let diag = diag.transpose().ok()?;
+        let walked_at = diag.and_then(|d| d.last_walk_started_at.clone());
+        let holder = crate::service::reindex::mark_index_permit_holder(index_id, "rescan");
+        Some((walked_at, holder, permit))
+    };
+    // #14284: taken and dropped, so a pass beside a reindex lists nothing. The
+    // listing holds no permit: a stalled folder must not stop other indexes.
+    let before = claim().ok_or_else(busy)?.0;
+    // A reindex or a new handle since then makes the listing stale: list again.
+    let reclaim = || {
+        let held = claim().ok_or_else(busy)?;
+        let live = registry.and_then(|r| r.get(index_id));
+        let same = live.as_ref().map(Arc::as_ptr) == policy.as_ref().map(Arc::as_ptr);
+        let fresh = same && held.0 == before;
+        fresh.then_some(held).ok_or_else(busy)
+    };
+    reconcile_listed(index_id, roots, indexer, indexed_files, handle, reclaim).await
 }
 
 /// Reconcile with the current registered admission policy (#7379).
@@ -311,6 +363,23 @@ pub(crate) async fn reconcile_with_policy(
     indexed_files: &IndexedFiles,
     policy: Option<&crate::core::registry::IndexHandle>,
 ) -> Result<RescanStats, RescanError> {
+    reconcile_listed(index_id, roots, indexer, indexed_files, policy, || Ok(())).await
+}
+
+/// [`reconcile_with_policy`], calling `claim` between the listing and the rest.
+///
+/// Why (#14284): a listing can stall, so it must not hold what `claim` takes.
+/// What: `claim`'s value is held for the reads, the writes and the sweep; its
+/// error ends the pass with nothing changed.
+/// Test: `a_stalled_listing_holds_no_permit_and_changes_no_row`.
+async fn reconcile_listed<P>(
+    index_id: &IndexId,
+    roots: &[WatchedRoot],
+    indexer: &Arc<RwLock<CodeIndexer>>,
+    indexed_files: &IndexedFiles,
+    policy: Option<&crate::core::registry::IndexHandle>,
+    claim: impl FnOnce() -> Result<P, RescanError>,
+) -> Result<RescanStats, RescanError> {
     if let Some(hold) = policy.and_then(crate::service::exclude_hold::hold) {
         return Err(RescanError::Held {
             message: hold.reason(),
@@ -325,6 +394,7 @@ pub(crate) async fn reconcile_with_policy(
             .flat_map(|r| walk_source_files(r.canonical()).files)
             .collect(),
     };
+    let _claimed = claim()?;
     // #11655: the index's own office/PDF cap; defaults with no policy handle.
     let office_cap = policy.map_or_else(
         || crate::service::size_caps::FileSizeCaps::default().office,
@@ -334,14 +404,13 @@ pub(crate) async fn reconcile_with_policy(
     let mut live: HashSet<PathBuf> = HashSet::with_capacity(walked.len());
     // #9230: a delete whose rows left redb stamps the corpus once, below.
     let mut delete_committed = false;
+    // #14269: files the hash skip keeps, tracked below when they are not yet.
+    let mut unchanged: Vec<PathBuf> = Vec::new();
 
-    // #6570: the same per-index content-hash cache the reindex pipeline skips
-    // unchanged files with. Warmed from the durable corpus when this process
-    // has not populated it yet, so the FIRST overflow after a daemon restart is
-    // already cheap rather than only the second.
-    let hashes = crate::service::reindex::hash::hashes_for(index_id);
-    warm_hashes_from_corpus(indexer, &hashes).await;
-
+    // #6570: unchanged files are skipped by their stored content hash.
+    let hashes = stored_hashes(index_id, indexer).await;
+    // #14269: hashes that wait for the snapshot holding their files' vectors.
+    let mut pending = PendingHashes::new();
     // #3049: the reconcile is a writer, so it takes this index's teardown-lock
     // read side for the whole pass, exactly as `handle_modified` does.
     let _teardown_guard = crate::service::reindex::acquire_index_teardown_read(index_id).await;
@@ -349,10 +418,16 @@ pub(crate) async fn reconcile_with_policy(
     for batch in walked.chunks(RECONCILE_BATCH) {
         let mut payload: Vec<(String, String)> = Vec::with_capacity(batch.len());
         let mut recorded: Vec<(PathBuf, String)> = Vec::with_capacity(batch.len());
-        let mut fingerprints: Vec<(PathBuf, String)> = Vec::with_capacity(batch.len());
+        let mut fingerprints: Vec<(String, String)> = Vec::with_capacity(batch.len());
 
-        for abs in batch {
-            let content = match crate::core::extract::read_content_with_cap(abs, office_cap).await {
+        // #14284: read together, as the reindex does, so stalled files share
+        // one read limit. `bounded_io::READ_SLOTS` caps the reads at once.
+        let reads = batch
+            .iter()
+            .map(|abs| read_content_with_cap(abs, office_cap));
+        let contents = futures::future::join_all(reads).await;
+        for (abs, content) in batch.iter().zip(contents) {
+            let content = match content {
                 Ok(content) => content,
                 Err(err) => {
                     // Counted into `files_unreadable`, not just logged — this
@@ -397,7 +472,8 @@ pub(crate) async fn reconcile_with_policy(
             let fingerprint = crate::service::reindex::hash::hash_content(&content);
             if hashes.get(&key).is_some_and(|h| *h == fingerprint) {
                 stats.files_unchanged += 1;
-                live.insert(key);
+                live.insert(key.clone());
+                unchanged.push(key);
                 continue;
             }
             // #12159: a dropped-event rescan is the watcher too; a file new
@@ -407,20 +483,8 @@ pub(crate) async fn reconcile_with_policy(
                 continue;
             }
             live.insert(key.clone());
-            // #12315: the batch removes this file's old rows before it commits;
-            // forget the hash first, as `index_file` does (#10738), so a failed
-            // commit cannot leave a hash over rows that are gone.
-            let forgot = {
-                let idx = indexer.read().await;
-                crate::service::reindex::hash::forget_file_hash(index_id, &idx, &rel).await
-            };
-            if let Err(err) = forgot {
-                stats.files_failed += 1;
-                tracing::warn!(index_id = %index_id, file = %rel, %err, "rescan reconcile: could not forget the file's hash; not re-indexed (#12315)");
-                continue;
-            }
-            recorded.push((key.clone(), rel.clone()));
-            fingerprints.push((key, fingerprint));
+            recorded.push((key, rel.clone()));
+            fingerprints.push((rel.clone(), fingerprint));
             payload.push((rel, content));
         }
 
@@ -433,47 +497,46 @@ pub(crate) async fn reconcile_with_policy(
             files: payload.len(),
             source,
         };
-        let (added, committed) = {
-            let idx = indexer.read().await;
-            let added = idx
-                .index_files_batch_no_rebuild(&payload)
-                .await
-                .map_err(index_err)?;
-            // #12315: the ids the batch committed (windows), not the parse.
-            let mut committed = Vec::with_capacity(recorded.len());
-            for (key, rel) in recorded {
-                committed.push((key, idx.file_chunk_ids(&rel).await.map_err(index_err)?));
+        // #14269: forgets each file's hash before a row changes. Hashes that
+        // need no vector snapshot are stored here; the rest come back.
+        let batch = indexer
+            .read()
+            .await
+            .index_files_batch_with_hashes(&payload, &fingerprints)
+            .await;
+        let (added, claims) = match batch {
+            Ok(done) => done,
+            Err(source) => {
+                // The batches before this one landed; the retry skips them.
+                pending.settle(indexer, true).await;
+                return Err(index_err(source));
             }
-            (added, committed)
         };
-
+        // #12315: the ids the batch committed (windows), not the parse.
+        let mut committed = Vec::with_capacity(recorded.len());
+        for (key, rel) in recorded {
+            let ids = indexer.read().await.file_chunk_ids(&rel).await;
+            committed.push((key, ids.map_err(index_err)?));
+        }
+        pending.add(indexer, claims, added).await;
         stats.files_reindexed += payload.len();
         stats.chunks_indexed += added;
         for (key, ids) in committed {
             indexed_files.record(key, ids).await;
         }
-        // #6570: recorded only after the batch committed, so a failed batch
-        // cannot leave a hash claiming content the index does not hold.
-        for (key, fingerprint) in fingerprints {
-            hashes.insert(key, fingerprint);
-        }
+    }
+    pending.settle(indexer, true).await;
+    if let Err(err) = track_unchanged(indexer, indexed_files, unchanged).await {
+        stats.files_failed += 1;
+        tracing::warn!(index_id = %index_id, "rescan reconcile: could not track the unchanged files; will retry (#14269): {err:#}");
     }
 
-    // #7434: an absent ADDITIONAL root walked nothing, which is no evidence its
-    // files were deleted; its keys are kept, as the reindex prune keeps them.
-    // An absent primary keeps the pre-#7434 sweep.
-    let absent: Vec<&Path> = roots
-        .iter()
-        .filter(|r| r.slot().is_some() && !r.canonical().is_dir())
-        .map(WatchedRoot::canonical)
-        .collect();
-    for root in &absent {
-        tracing::warn!(index_id = %index_id, root = %root.display(), "rescan: index root absent; its files are kept, not swept (#7434)");
-    }
+    // #14284: judges every stored file; a root that cannot vouch for its files
+    // (#7434: absent, say) keeps them all.
     let swept = sweep_deleted(
         index_id,
         roots,
-        &absent,
+        &hashes,
         indexer,
         indexed_files,
         &live,
@@ -483,9 +546,10 @@ pub(crate) async fn reconcile_with_policy(
     stats.files_removed = swept.deleted;
     stats.files_excluded += swept.excluded;
     stats.files_failed += swept.failed;
+    stats.files_unreadable += swept.unproven;
 
     if stats.files_reindexed > 0 || stats.files_removed > 0 || stats.files_excluded > 0 {
-        // One rebuild for the whole pass — `index_files_batch_no_rebuild` and
+        // One rebuild for the whole pass — `index_files_batch_with_hashes` and
         // `remove_file_no_kg_rebuild`'s public sibling both defer it, and the
         // graph is O(N + E) over the entire corpus.
         indexer.read().await.rebuild_symbol_graph_now().await;
@@ -498,43 +562,92 @@ pub(crate) async fn reconcile_with_policy(
     Ok(stats)
 }
 
-/// Populate an empty content-hash cache from the index's durable corpus (#6570).
+/// Whether the index stores any chunk or content hash (#14284).
 ///
-/// Why: the in-process cache is per-daemon-lifetime, and `spawn_reindex` is the
-/// only thing that warms it today. A daemon that warm-booted an index and then
-/// took an FSEvents overflow before any reindex ran would see an empty cache and
-/// re-parse the whole tree — the exact cost this skip exists to remove, paid on
-/// the first overflow after every restart.
-///
-/// What: no-op unless the cache is empty for this index, so a cache the reindex
-/// pipeline already populated is never re-read and a cache this pass just filled
-/// is never overwritten. An index with no durable corpus (BM25-only, tests) and
-/// an unreadable hash table both leave the cache empty, which costs a full pass
-/// and is correct — the cache is an optimisation whose miss penalty is the old
-/// behaviour.
-///
-/// Test: `rescan_reconcile_warms_the_hash_cache_from_the_corpus`.
-async fn warm_hashes_from_corpus(
-    indexer: &Arc<RwLock<CodeIndexer>>,
-    hashes: &dashmap::DashMap<PathBuf, String>,
-) {
-    if !hashes.is_empty() {
-        return;
+/// Why: with none there is no offline delete for a start rescan to apply, and
+/// on a new index that rescan would do the first reindex's work beside it.
+/// What: a failed read answers `true`, so the rescan still runs.
+/// Test: `a_watch_start_on_an_index_with_no_stored_rows_asks_for_no_rescan`,
+/// `a_watch_start_applies_an_offline_delete_on_every_backend`.
+pub(crate) async fn holds_rows(indexer: &Arc<RwLock<CodeIndexer>>) -> bool {
+    let idx = indexer.read().await;
+    let chunked = idx.indexed_file_set().await;
+    let corpus = idx.corpus_store();
+    drop(idx);
+    if !chunked.is_ok_and(|files| files.is_empty()) {
+        return true;
     }
+    let Some(corpus) = corpus else {
+        return false;
+    };
+    let hashes = tokio::task::spawn_blocking(move || corpus.load_file_hashes()).await;
+    !matches!(hashes, Ok(Ok(rows)) if rows.is_empty())
+}
+
+/// Track the chunk ids of unchanged files the tracker does not hold (#14269).
+///
+/// Why: the first pass after a boot used to re-index, and so track, every
+/// file. Now it skips the unchanged ones, and an untracked file's chunks
+/// survive its deletion: the watcher's delete and [`sweep_deleted`] both act
+/// on tracked files only.
+/// What: reads the ids in one pass and records them, an empty list included.
+/// No-op when every file is tracked, which is every later pass.
+/// Test: `a_watcher_delete_of_a_skipped_file_takes_its_chunks_and_its_hash`.
+async fn track_unchanged(
+    indexer: &Arc<RwLock<CodeIndexer>>,
+    indexed_files: &IndexedFiles,
+    unchanged: Vec<PathBuf>,
+) -> anyhow::Result<()> {
+    let tracked: HashSet<PathBuf> = indexed_files.paths().await.into_iter().collect();
+    let files: std::collections::BTreeSet<String> = unchanged
+        .iter()
+        .filter(|key| !tracked.contains(*key))
+        .map(|key| key.to_string_lossy().into_owned())
+        .collect();
+    if files.is_empty() {
+        return Ok(());
+    }
+    let ids = indexer.read().await.chunk_ids_by_file(files).await?;
+    for (file, ids) in ids {
+        indexed_files.record(PathBuf::from(file), ids).await;
+    }
+    Ok(())
+}
+
+/// The stored content hashes this pass skips unchanged files with (#6570).
+///
+/// Why: re-reading the whole tree after every overflow is the cost the skip
+/// removes. #14269: the hashes come from redb and stay in this pass. The
+/// in-process cache belongs to the reindex: one that resumes fills it from
+/// staging only, and a live hash added there would make it skip a file whose
+/// chunks staging lacks. A cached hash can also outlive a failed save.
+/// What: every stored `(file, hash)` row. An unreadable table answers none,
+/// which costs a full pass. An index with no corpus has only the cache.
+/// Test: `rescan_reconcile_warms_the_hash_cache_from_the_corpus`,
+/// `a_single_file_write_before_the_first_rescan_keeps_the_stored_hashes_in_use`,
+/// `a_rescan_adds_nothing_to_a_resumed_reindexs_hash_cache`.
+async fn stored_hashes(
+    index_id: &IndexId,
+    indexer: &Arc<RwLock<CodeIndexer>>,
+) -> HashMap<PathBuf, String> {
     let Some(corpus) = indexer.read().await.corpus_store() else {
-        return;
+        return crate::service::reindex::hash::hashes_for(index_id)
+            .iter()
+            .map(|entry| (entry.key().clone(), entry.value().clone()))
+            .collect();
     };
     match tokio::task::spawn_blocking(move || corpus.load_file_hashes()).await {
-        Ok(Ok(entries)) => {
-            for (path, hash) in entries {
-                hashes.insert(PathBuf::from(path), hash);
-            }
-        }
+        Ok(Ok(entries)) => entries
+            .into_iter()
+            .map(|(path, hash)| (PathBuf::from(path), hash))
+            .collect(),
         Ok(Err(err)) => {
-            tracing::debug!(%err, "rescan reconcile: no persisted file hashes to warm from");
+            tracing::warn!(index_id = %index_id, "rescan reconcile: stored file hashes are unreadable; every file is indexed again: {err:#}");
+            HashMap::new()
         }
         Err(err) => {
-            tracing::debug!(%err, "rescan reconcile: file-hash warm task did not complete");
+            tracing::warn!(index_id = %index_id, %err, "rescan reconcile: file-hash load task did not complete");
+            HashMap::new()
         }
     }
 }
@@ -572,29 +685,74 @@ async fn drop_file(
 /// What [`sweep_deleted`] removed.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 struct Swept {
-    /// Tracked files gone from disk.
+    /// Stored files proven deleted.
     deleted: usize,
     /// Tracked files still on disk that the policy now excludes (#8922).
     excluded: usize,
     /// #9230: some removal's rows left redb, so the pass stamps the corpus.
     committed: bool,
-    /// #9230: removals redb refused; each file stays tracked for a retry.
+    /// #9230: removals redb refused; each file stays for a retry.
     failed: usize,
+    /// #14284: files kept because nothing proves them deleted or present.
+    unproven: usize,
 }
 
-/// Drop chunks for tracked files that the walk did not find: files gone from
-/// disk, and files the index's policy now excludes.
+/// Raise the index generation before a pass removes a file it never tracked.
+///
+/// Why (#14284): such a file may be one a client pushed, and the client asked
+/// for no removal. SPEC-OKF-01 §5.6 D1 wants the identity to change then, as
+/// the reindex prune changes it (#10738).
+/// What: a failed raise makes the identity unreadable until one succeeds, so
+/// the removal goes on and no reader sees the old value.
+/// Test: `an_offline_delete_of_a_folder_is_swept_and_raises_the_generation`.
+async fn raise_generation(index_id: &IndexId, indexer: &Arc<RwLock<CodeIndexer>>) {
+    let corpus = indexer.read().await.corpus_store();
+    let id = index_id.0.clone();
+    let raised = tokio::task::spawn_blocking(move || {
+        crate::service::index_identity::bump_with_pending(&id, corpus.as_deref(), "rescan_delete")
+    })
+    .await;
+    if !matches!(raised, Ok(true)) {
+        tracing::warn!(index_id = %index_id, "rescan: the index generation was not raised (#14284)");
+    }
+}
+
+/// Every file the index holds something for: tracked, chunked or hashed.
+///
+/// Why (#14284): the tracker is empty after a restart, and a file with no
+/// chunks has only a hash row.
+/// What: `hashes` is the pass's own read. A failed listing is `Err`, and the
+/// caller then judges the other two sources only.
+async fn stored_files(
+    tracked: &HashSet<PathBuf>,
+    hashes: &HashMap<PathBuf, String>,
+    indexer: &Arc<RwLock<CodeIndexer>>,
+) -> (BTreeSet<PathBuf>, anyhow::Result<()>) {
+    let mut files: BTreeSet<PathBuf> = tracked.iter().chain(hashes.keys()).cloned().collect();
+    let chunked = indexer.read().await.indexed_file_set().await;
+    let listed = chunked.map(|chunked| files.extend(chunked.into_iter().map(PathBuf::from)));
+    (files, listed)
+}
+
+/// Remove stored files that the walk did not find: files proven deleted, and
+/// tracked files the index's policy now excludes.
 ///
 /// Why: an overflow drops deletions as readily as writes, and a deletion that
-/// is never applied leaves a phantom file answering searches forever. #8922:
-/// a file that became excluded — a new `exclude_globs` entry, a narrowed
-/// extension list — answers searches forever the same way.
+/// is never applied leaves a phantom file answering searches forever. #14284:
+/// so does a deletion made while the daemon was down. #8922: a file that
+/// became excluded — a new `exclude_globs` entry, a narrowed extension list —
+/// answers searches forever the same way.
 ///
-/// What: for each tracked path absent from `live`, re-checks the filesystem
-/// before removing anything. A file still on disk is removed only when
-/// `policy` holds and [`crate::service::index_admission::admits`] answers
-/// `Excluded` for it; an `Included` or undetermined answer keeps it (#7396),
-/// and with no policy there is nothing to judge it against.
+/// What: judges each of [`stored_files`] absent from `live` with
+/// [`for_key`]. `Deleted` is removed, and `Unproven` is kept and counted, so
+/// the pass is retried. A file still on disk is removed only when it is
+/// tracked, `policy` holds and [`crate::service::index_admission::admits`]
+/// answers `Excluded`; an `Included` or undetermined answer keeps it (#7396),
+/// and with no policy there is nothing to judge it against. An untracked file
+/// on disk is kept: a client may have pushed it (#14284).
+/// Test: `an_offline_delete_leaves_nothing_after_one_restart_or_two`,
+/// `an_absent_root_removes_nothing_and_is_retried`,
+/// `an_untracked_file_outside_the_walk_is_kept`.
 ///
 /// Caller obligation (#3049): the purge in [`drop_file`] is a durable write
 /// and this function does NOT take the teardown guard — [`reconcile_after_rescan`] holds
@@ -606,7 +764,7 @@ struct Swept {
 async fn sweep_deleted(
     index_id: &IndexId,
     roots: &[WatchedRoot],
-    absent: &[&Path],
+    hashes: &HashMap<PathBuf, String>,
     indexer: &Arc<RwLock<CodeIndexer>>,
     indexed_files: &IndexedFiles,
     live: &HashSet<PathBuf>,
@@ -614,30 +772,50 @@ async fn sweep_deleted(
 ) -> Swept {
     use crate::service::index_admission::{admits, Admission};
     let mut swept = Swept::default();
-    for tracked in indexed_files.paths().await {
-        if live.contains(&tracked) {
-            continue;
-        }
-        // #7434: an `@root<n>/…` key is stat'd at its own root, not the primary.
-        let abs = crate::service::watch_roots::absolute_for_key(roots, &tracked);
-        // #7434: a key under an absent additional root is kept (fail closed).
-        if absent.iter().any(|a| abs.starts_with(a)) {
-            continue;
-        }
-        let on_disk = abs.exists();
-        // #8922: on disk but excluded by the current policy is a removal too.
-        let excluded = on_disk && policy.is_some_and(|h| admits(h, &abs) == Admission::Excluded);
-        if on_disk && !excluded {
-            continue;
+    let tracked: HashSet<PathBuf> = indexed_files.paths().await.into_iter().collect();
+    let (files, listed) = stored_files(&tracked, hashes, indexer).await;
+    if let Err(err) = listed {
+        swept.failed += 1;
+        tracing::warn!(index_id = %index_id, "rescan: could not list the stored files; will retry (#14284): {err:#}");
+    }
+    let mut raised = false;
+    let mut first_unproven: Option<String> = None;
+    for file in files.iter().filter(|file| !live.contains(*file)) {
+        // #7434: an `@root<n>/…` key is judged at its own root, not the primary.
+        let (abs, found) = for_key(roots, file);
+        let excluded = match found {
+            Presence::Deleted => false,
+            Presence::Outside => continue,
+            Presence::Unproven(reason) => {
+                swept.unproven += 1;
+                first_unproven.get_or_insert(reason);
+                continue;
+            }
+            // #8922: on disk but excluded by the current policy is a removal
+            // too. #14284: `admits` also answers `Excluded` for a path that is
+            // gone, so the file must still be there after it.
+            Presence::OnDisk => {
+                let out = tracked.contains(file)
+                    && policy.is_some_and(|h| admits(h, &abs) == Admission::Excluded)
+                    && for_key(roots, file).1 == Presence::OnDisk;
+                if !out {
+                    continue;
+                }
+                true
+            }
+        };
+        if !raised && !tracked.contains(file) {
+            raise_generation(index_id, indexer).await;
+            raised = true;
         }
         let Some((removed, committed)) =
-            drop_file(index_id, indexer, &tracked.display().to_string()).await
+            drop_file(index_id, indexer, &file.display().to_string()).await
         else {
             swept.failed += 1;
             continue;
         };
         swept.committed |= committed;
-        indexed_files.take(&tracked).await;
+        indexed_files.take(file).await;
         if excluded {
             // #8922: counted only when chunks actually left.
             if removed > 0 {
@@ -646,6 +824,9 @@ async fn sweep_deleted(
         } else {
             swept.deleted += 1;
         }
+    }
+    if let Some(reason) = first_unproven {
+        tracing::warn!(index_id = %index_id, files = swept.unproven, %reason, "rescan: files not on disk are kept, because nothing proves them deleted; will retry (#14284)");
     }
     swept
 }
@@ -706,9 +887,8 @@ pub(crate) fn rescan_follow_up(
 /// layer up. Re-queueing keeps the loop in the "not yet reconciled" state until
 /// a pass actually succeeds.
 ///
-/// What: spawns a detached timer that sends one `Rescan`. If the watch loop has
-/// been torn down the send fails against a closed channel and the timer simply
-/// expires.
+/// What: one [`RescanGate`] of its own, armed once: a detached timer sends one
+/// `Rescan`. If the watch loop has been torn down the timer simply expires.
 ///
 /// Every watch-task caller goes through [`RescanGate`], which is what keeps
 /// retries from stacking (#7396). The gate admits two callers and treats them
@@ -722,70 +902,7 @@ pub(crate) fn rescan_follow_up(
 /// `rescan_retry_backoff_grows_and_saturates`,
 /// `crate::service::index_admission::tests::three_undecidable_events_schedule_exactly_one_rescan`.
 pub fn schedule_rescan_retry(tx: UnboundedSender<WatchEvent>, consecutive_failures: u32) {
-    let delay = retry_backoff(consecutive_failures);
-    tokio::spawn(async move {
-        tokio::time::sleep(delay).await;
-        let _ = tx.send(WatchEvent::Rescan);
-    });
-}
-
-/// The one rescan a watch task may have outstanding, and the channel to arm it.
-///
-/// Why (#7396): the undecidable-admission path in
-/// [`crate::service::index_admission::apply_modified`] asks for a rescan once
-/// per delivered event, and a broken mount or a directory the daemon lost
-/// access to answers every event in a batch that way. Arming a timer per event
-/// would put N detached timers and N full-tree reconciles on one watch task for
-/// one cause — and a full-tree reconcile is the most expensive thing this
-/// module does.
-/// What: one flag per watch task, owned by the watch loop. The loop clears it as
-/// it takes a [`WatchEvent::Rescan`] off its channel, so a defer raised while a
-/// pass is running can still arm the next one.
-/// Test: `crate::service::index_admission::tests::three_undecidable_events_schedule_exactly_one_rescan`.
-pub(crate) struct RescanGate {
-    tx: UnboundedSender<WatchEvent>,
-    armed: AtomicBool,
-}
-
-impl RescanGate {
-    /// Why: the gate arms on the watch loop's own channel, so it holds a clone.
-    pub(crate) fn new(tx: UnboundedSender<WatchEvent>) -> Self {
-        Self {
-            tx,
-            armed: AtomicBool::new(false),
-        }
-    }
-
-    /// Arm the retry a [`RescanFollowUp::Retry`] decision ordered.
-    ///
-    /// Why: `attempt` is the consecutive-failure count that drives
-    /// [`retry_backoff`], and a failed pass must always be re-armed, so this
-    /// caller is never suppressed.
-    /// What: schedules, then marks the gate armed so defers raised before it
-    /// fires fold into it rather than adding a second timer.
-    pub(crate) fn arm_retry(&self, attempt: u32) {
-        self.armed.store(true, Ordering::SeqCst);
-        schedule_rescan_retry(self.tx.clone(), attempt);
-    }
-
-    /// Ask for a rescan on behalf of an admission the filesystem could not decide.
-    ///
-    /// What: arms at the base delay only when nothing is armed, and reports
-    /// whether this call was the one that armed it. A deferred save is a fresh
-    /// request rather than a consecutive failure, so the attempt number stays 1;
-    /// the backoff counter belongs to the reconcile arm that owns it.
-    pub(crate) fn request(&self) -> bool {
-        if self.armed.swap(true, Ordering::SeqCst) {
-            return false;
-        }
-        schedule_rescan_retry(self.tx.clone(), 1);
-        true
-    }
-
-    /// Let the next request arm again. Called as a `Rescan` leaves the channel.
-    pub(crate) fn disarm(&self) {
-        self.armed.store(false, Ordering::SeqCst);
-    }
+    RescanGate::new(tx).arm_retry(consecutive_failures);
 }
 
 /// Exponential backoff for reconcile retries, saturating at [`RETRY_MAX`].

@@ -389,6 +389,11 @@ pub mod runner;
 /// Test: `run_task::tests::*` (all offline, mocked LLM).
 pub mod run_task;
 
+/// The trusty-cloud run result file, schema 1 (#14139): its serde type and the
+/// [`run_result::Figure`] value-or-`"unknown"` rule the model-call events share.
+/// Test: `run_result::tests::*`.
+pub mod run_result;
+
 /// Verify-before-finish gate (#2279): rejects a premature `finish_task` with
 /// a recoverable retry when a named test command was never run.
 ///

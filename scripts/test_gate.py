@@ -11,6 +11,7 @@ What: `plan` reads a clean checkout whose HEAD is the head sha and writes a plan
   file and writes a verdict. Neither command runs a check.
 Exit: 0 pass, 1 failed check, 2 usage, 3 missing check, 4 stale result,
   5 unknown impact or unreadable input. A plan with a known scope exits 0.
+  A path the selector has no rule for holds a pr or combined plan with 5 (#14240).
   With several findings the first of 5, 1, 4, 3 decides.
 Spec: docs/specs/DOC-98-tiered-testing.md, section 9.
 Test: scripts/test_gate_selftest.sh
@@ -33,6 +34,8 @@ def show_plan(plan):
     print(f"test-gate plan: tier {plan['tier']}, impact {impact['state']}: {impact['reason']}")
     for path in impact.get("wide_paths", []):
         print(f"  selects every crate: {path}")
+    for path in impact.get("unclassified_paths", []):
+        print(f"  unclassified: {path}")
     for check in plan["checks"]:
         print(f"  {'required' if check['required'] else 'optional'}  {check['id']}  "
               f"[{check['toolchain']}]  {check['command']}")

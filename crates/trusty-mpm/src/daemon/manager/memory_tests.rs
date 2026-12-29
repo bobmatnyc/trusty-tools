@@ -188,11 +188,46 @@ async fn portfolio_memory_remember_then_recall_round_trips() {
     let hits = mem
         .recall("what shipped in the portfolio")
         .await
-        .expect("recall");
+        .expect("recall")
+        .hits;
     assert!(
         !hits.is_empty(),
         "a remembered portfolio observation must be recallable"
     );
+}
+
+/// Why (#14232): a caller must be able to tell "no observation holds #5290"
+/// from a search that failed, so the recall returns the report with the hits.
+/// What: the same question with the palace's switch on and off, and a palace
+/// that cannot be opened again, which is an error and not an empty answer.
+/// Test: this is the test.
+#[cfg(feature = "manager-memory")]
+#[tokio::test]
+async fn portfolio_recall_reports_the_exact_lookup() {
+    use trusty_memory::engine::retrieval::seed_shared_embedder_with_mock;
+
+    seed_shared_embedder_with_mock();
+    let dir = tempfile::tempdir().expect("tempdir");
+    let Ok(mem) = PortfolioMemory::open(dir.path()) else {
+        panic!("open the portfolio palace");
+    };
+    mem.remember("Portfolio digest: issue #5290 is closed.", Vec::new())
+        .await
+        .expect("remember");
+
+    for on in [true, false] {
+        mem.ensure_palace().expect("handle").set_exact_lookup(on);
+        let found = mem.recall("what about #5290").await.expect("recall");
+        assert_eq!(found.hits.len(), 1, "switch {on}: {found:?}");
+        let note = found.text_search.map(|r| r.note);
+        let want = on.then(|| "1 shown of 1 that holds #5290.".to_string());
+        assert_eq!(note, want, "switch {on}");
+    }
+
+    mem.registry.remove(mem.palace_id());
+    let metadata = dir.path().join(PORTFOLIO_PALACE_ID).join("palace.json");
+    std::fs::write(metadata, b"not json").expect("spoil palace.json");
+    assert!(mem.recall("what about #5290").await.is_err());
 }
 
 /// #9274 (PR3 critic HIGH 2), re-pointed by #9275: the daemon opens the

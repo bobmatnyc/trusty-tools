@@ -439,8 +439,15 @@ STUBEOF
 		cat >"$bb/sampler.sh" <<SAMPEOF
 #!/bin/sh
 t=""
-while [ \$# -gt 0 ]; do [ "\$1" = "--tool" ] && t="\$2"; shift; done
+o=""
+while [ \$# -gt 0 ]; do
+	[ "\$1" = "--tool" ] && t="\$2"
+	[ "\$1" = "--out-dir" ] && o="\$2"
+	shift
+done
 echo "\$t" >>"$bb/ran"
+mkdir -p "\$o" && echo run >>"\$o/samples.ndjson"
+[ -f "$bb/kill-\$t" ] && kill -KILL "\$(sed -n 's/^pid=//p' "$bb/perf/timer-state/tick.lock/owner")"
 rc=0
 [ -f "$bb/rc-\$t" ] && rc="\$(cat "$bb/rc-\$t")"
 exit "\$rc"
@@ -457,49 +464,74 @@ SAMPEOF
 	# shellcheck disable=SC2329 # called through check()
 	rec_count() { [ "$(grep -c -- "$1" "$bb/rec.txt" 2>/dev/null)" = "$2" ]; }
 
-	r2r_setup busy
-	echo 30 >"$bb/rc-memory"
-	echo 30 >"$bb/rc-search"
-	r2r_run 03 2033-05-18
-	check "r2 retry: rc=30 tick ran both tools" ran_tool memory 1
-	check "r2 retry: rc=30 does not stamp r2-day" test ! -e "$bb/perf/timer-state/r2-day"
-	check "r2 retry: rc=30 writes no sampler status" rec_count "sampler-" 0
-	rm -f "$bb/rc-memory" "$bb/rc-search"
-	r2r_run 04 2033-05-18
-	check "r2 retry: next tick reruns the busy tools" ran_tool search 2
-	check "r2 retry: completed retry stamps r2-day" test "$(cat "$bb/perf/timer-state/r2-day" 2>/dev/null)" = 2033-05-18
-	check "r2 retry: completed retry writes ok per tool" rec_count "sampler-.* --verdict ok" 2
-	r2r_run 05 2033-05-18
-	check "r2 retry: no rerun once stamped" ran_tool memory 2
+	# shellcheck disable=SC2329 # called through check()
+	last_rec() { grep -- "--tool sampler-$1 " "$bb/rec.txt" 2>/dev/null | tail -n 1 | grep -q -- "$2"; }
+	# shellcheck disable=SC2329 # called through check()
+	dirs_n() { # $1 tool, $2 count: that many attempt dirs, each written once
+		[ "$(find "$bb/perf/$1/sampler" -name samples.ndjson 2>/dev/null | wc -l | tr -d ' ')" = "$2" ] &&
+			[ "$(cat "$bb/perf/$1/sampler"/*/samples.ndjson | wc -l | tr -d ' ')" = "$2" ]
+	}
 
-	r2r_setup mixed
-	echo 30 >"$bb/rc-search"
+	# #10210: an attempt killed with its tick is retried in the window. The
+	# stub writes a sample, then kills the dispatcher.
+	r2r_setup killed
+	touch "$bb/kill-search"
 	r2r_run 03 2033-05-18
-	check "r2 retry: one tool busy leaves r2-day unstamped" test ! -e "$bb/perf/timer-state/r2-day"
-	rm -f "$bb/rc-search"
+	check "r2 retry: a killed attempt leaves r2-day unstamped" test ! -e "$bb/perf/timer-state/r2-day"
+	check "r2 retry: a killed attempt writes no sampler status" rec_count "sampler-search" 0
+	rm -f "$bb/kill-search"
 	r2r_run 04 2033-05-18
 	check "r2 retry: a tool done today is not rerun" ran_tool memory 1
-	check "r2 retry: the busy tool is rerun and r2-day stamped" \
-		test "$(cat "$bb/perf/timer-state/r2-day" 2>/dev/null)" = 2033-05-18
+	check "r2 retry: the next tick reruns the killed one" ran_tool search 2
+	check "r2 retry: completed retry stamps r2-day" test "$(cat "$bb/perf/timer-state/r2-day" 2>/dev/null)" = 2033-05-18
+	check "r2 retry: completed retry ends ok" last_rec search "--verdict ok"
+	r2r_run 05 2033-05-18
+	r2r_run 07 2033-05-18
+	check "r2 retry: no rerun once done" ran_tool search 2
+	check "r2 retry: ok stays the last status" last_rec search "--verdict ok"
+	check "r2 retry: one output dir per attempt" dirs_n search 2
 
 	r2r_setup close
-	r2r_run 23 2033-05-17
-	echo 30 >"$bb/rc-memory"
-	echo 30 >"$bb/rc-search"
+	touch "$bb/kill-memory"
 	r2r_run 03 2033-05-18
 	r2r_run 06 2033-05-18
 	r2r_run 07 2033-05-18
 	r2r_run 08 2033-05-18
-	check "r2 close: one skipped for memory" rec_count "sampler-memory --verdict skipped --reason window closed" 1
-	check "r2 close: one skipped for search" rec_count "sampler-search --verdict skipped --reason window closed" 1
-	check "r2 close: skipped names the busy reason" rec_has "last busy reason: sampler stop L1 > 8"
+	check "r2 close: tried on every tick in the window only" ran_tool memory 2
+	check "r2 close: one final failed with the attempts, on the install day too" rec_count \
+		"sampler-memory --verdict failed --reason window closed without a complete run on 2033-05-18; attempts: 2, none left a result" 1
+	check "r2 close: never ok" rec_count "sampler-memory --verdict ok" 0
+	r2r_run 03 2033-05-19
+	r2r_run 07 2033-05-19
+	check "r2 close: the next day counts from 1" last_rec memory "2033-05-19; attempts: 1,"
 
-	r2r_setup r2b
-	echo 30 >"$bb/rc-memory"
+	r2r_setup notick
+	r2r_run 23 2033-05-17
+	r2r_run 07 2033-05-18
+	r2r_run 08 2033-05-18
+	check "r2 close: no tick in the window is one skipped per tool" \
+		rec_count "sampler-.* --verdict skipped --reason window closed without a run on 2033-05-18; no tick in window" 2
+
+	# #14231: an early-stopped or partial sample is not a result: it is
+	# `failed`, it stamps nothing, and the overdue check still raises its alert.
+	r2r_setup partial
+	echo 31 >"$bb/rc-memory"
 	echo 30 >"$bb/rc-search"
+	old_result=$(($(date -u +%s) - 37 * 3600))
+	for t in memory search; do echo "$old_result" >"$bb/perf/timer-state/result-sampler-$t"; done
 	r2r_run 03 2033-05-18
-	check "r2 busy tick: R2b still runs" test -s "$bb/ran2b"
-	check "r2 busy tick: R2b writes drift-daily ok" rec_has "drift-daily --verdict ok"
+	check "r2 partial: exit 31 is failed" last_rec memory "--verdict failed --reason perf_sampler.sh exit 31"
+	check "r2 partial: exit 30 is failed" last_rec search "--verdict failed --reason perf_sampler.sh exit 30"
+	check "r2 partial: neither counts as a result" \
+		test "$(cat "$bb/perf/timer-state/result-sampler-memory" "$bb/perf/timer-state/result-sampler-search" | sort -u)" = "$old_result"
+	PERF_DIR="$bb/perf" PERF_WT="$bb/wt" STATUS_WRITER="$bb/rec.sh" "$sut3" --dry-run-health 2>/dev/null
+	for t in memory search; do
+		check "r2 partial: sampler-$t is still overdue" \
+			grep -q "\"check\":\"stale-sampler-$t\",\"change\":\"bad\"" "$bb/perf/timer-state/health/alerts-due.jsonl"
+	done
+	check "r2 failed run: R2b still runs in that tick" test -s "$bb/ran2b"
+	r2r_run 04 2033-05-18
+	check "r2 failed run: not repeated that day" ran_tool memory 1
 
 	r2r_setup nobin
 	r2r_run 23 2033-05-17
@@ -514,6 +546,33 @@ SAMPEOF
 	r2r_run 04 2033-05-18
 	check "r2 stamp failure: tool not rerun next tick" ran_tool memory 1
 	check "r2 stamp failure: r2-day stamped" test "$(cat "$bb/perf/timer-state/r2-day" 2>/dev/null)" = 2033-05-18
+
+	r2r_setup donefail
+	mkdir -p "$bb/perf/timer-state/r2-done-memory"
+	touch "$bb/kill-search"
+	r2r_run 03 2033-05-18
+	r2r_run 04 2033-05-18
+	check "r2 done stamp failure: tool not rerun" ran_tool memory 1
+	check "r2 done stamp failure: the other tool is still retried" ran_tool search 2
+	r2r_run 07 2033-05-18
+	check "r2 done stamp failure: no false final status" last_rec memory "--verdict ok"
+
+	r2r_setup tryfail
+	mkdir -p "$bb/perf/timer-state/r2-try-memory"
+	r2r_run 03 2033-05-18
+	r2r_run 04 2033-05-18
+	check "r2 try write failure: sampler not run" ran_tool memory 0
+	check "r2 try write failure: failed status, once" \
+		rec_count "sampler-memory --verdict failed --reason not run: timer-state/r2-try-memory write failed" 1
+
+	r2r_setup allfail
+	mkdir -p "$bb/perf/timer-state/r2-try-memory" "$bb/perf/timer-state/r2-done-memory" "$bb/perf/timer-state/r2-missed-memory"
+	r2r_run 23 2033-05-17
+	r2r_run 03 2033-05-18
+	r2r_run 07 2033-05-18
+	check "r2 all stamps fail: sampler not run" ran_tool memory 0
+	check "r2 all stamps fail: failed after the window" last_rec memory "--verdict failed .*r2-missed-memory write failed"
+	check "r2 all stamps fail: never ok" rec_count "sampler-memory --verdict ok" 0
 
 	# Timer-checkout cases: temp git repos (origin, a main clone, a detached
 	# worktree of origin/main); `<SUT> --dry-run-wt` / `--dry-run-r2b`, so a
@@ -900,10 +959,45 @@ INBOXEOF
 	PERF_REPO_ROOT="$bb/root" "$sut4" --no-such-mode >/dev/null 2>&1
 	check "repo root: PERF_REPO_ROOT overrides the derived root" test -d "$bb/root/.trusty-mpm/perf/timer-state"
 
+	# R1 with stub commands and the real process counters (#12742). The stub
+	# `ps` lists this shell (its true age, in a second run a false one), pid 1
+	# (another user's) and a pid that cannot exist.
+	bb_setup r1-footprint
+	mkdir -p "$bb/bin"
+	r1_ps() { # $1 etime of this shell
+		printf '#!/bin/sh\necho "PID RSS ELAPSED COMMAND"\n' >"$bb/bin/ps"
+		printf 'echo "%s 7000 %s trusty-memory serve --cwd /private/name"\n' "$$" "$1" >>"$bb/bin/ps"
+		printf 'echo "1 900 01:00 trusty-search serve"\necho "9999999 800 01:00 trusty-search serve"\n' >>"$bb/bin/ps"
+	}
+	printf '#!/bin/sh\ncase "$*" in *swapusage*) echo "vm.swapusage: total = 0.00M  used = 0.00M";; *) echo 1;; esac\n' >"$bb/bin/sysctl"
+	printf '#!/bin/sh\necho "System-wide memory free percentage: 90%%"\n' >"$bb/bin/memory_pressure"
+	printf '#!/bin/sh\nexit 0\n' >"$bb/bin/launchctl"
+	cp "$bb/bin/launchctl" "$bb/bin/vm_stat"
+	r1_run() {
+		chmod +x "$bb/bin"/*
+		PATH="$bb/bin:$PATH" python3 -I "${R1_SUT:-$HERE/perf_proc_mem_sample.py}" --out-dir "$bb/out" >"$bb/r1.txt" 2>&1
+		r1_rc=$?
+	}
+	r1_ps "$(ps -o etime= -p "$$" | tr -d ' ')"
+	r1_run
+	check "r1: exit 0, status line unchanged" test "$r1_rc:$(cat "$bb/r1.txt")" = "0:proc_mem_sample: rows=3 warn=0 alert=0"
+	check "r1: role total holds the footprint" grep -Eq '"role": "memory-shim", "pid": null, "count": 1, .*"footprint_kb": [1-9]' "$bb/out"/20*.ndjson
+	check "r1: unreadable and ended are counted, value null" \
+		grep -q '"role": "search-shim".*"footprint_kb": null, "footprint_missing": {"denied": 1, "gone": 1}' "$bb/out"/20*.ndjson
+	check "r1: one row per shim with pid, start and parent" \
+		grep -Eq "\"pid\": $$, \"start_s\": [1-9][0-9]{9}, \"ppid\": $PPID, \"footprint_kb\": [1-9][0-9]*, \"footprint_peak_kb\": [1-9][0-9]*, \"rss_kb\": 7000}" "$bb/out"/shims-*.ndjson
+	# shellcheck disable=SC2016 # $1 expands in the child shell
+	check "r1: no argument or path in any row" bash -c 'ls "$1"/shims-* >/dev/null && ! grep -q "serve\|--cwd\|private" "$1"/*.ndjson' _ "$bb/out"
+	rm -rf "$bb/out"
+	r1_ps "09-01:00:00"
+	r1_run
+	check "r1: a reused pid is null and counted" grep -q '"role": "memory-shim".*"footprint_missing": {"reused": 1}' "$bb/out"/20*.ndjson
+
 	# Pruning.
 	mkdir -p "$PERF/proc-mem" "$PERF/memory/sampler/timer-20200101T000000Z" \
 		"$PERF/memory/sampler/timer-20990101T000000Z" "$PERF/memory/sampler/hand-run"
 	for m in 01 02 03 04 05 06 07 08; do echo '{}' >"$PERF/proc-mem/2026-$m.ndjson"; done
+	for d in 01 02 03 04 05 06 07 08 09 10 11 12 13 14 15 16; do echo '{}' >"$PERF/proc-mem/shims-2026-12-$d.ndjson"; done
 	i=0
 	while [ "$i" -lt 3000 ]; do echo '{"ts":"x"}'; i=$((i + 1)); done >"$PERF/proc-mem/findings.ndjson"
 	touch -t 202001010000 "$PERF/memory/sampler/timer-20200101T000000Z" "$PERF/memory/sampler/hand-run"
@@ -912,6 +1006,9 @@ INBOXEOF
 	set -- "$PERF"/proc-mem/2026-*.ndjson
 	check "prune: keeps newest 6 months" test "$#" -eq 6
 	check "prune: oldest month removed" test ! -e "$PERF/proc-mem/2026-02.ndjson"
+	set -- "$PERF"/proc-mem/shims-*.ndjson
+	check "prune: keeps newest 14 daily shim files" test "$#" -eq 14
+	check "prune: oldest shim days removed" test ! -e "$PERF/proc-mem/shims-2026-12-02.ndjson" -a -e "$PERF/proc-mem/shims-2026-12-03.ndjson"
 	check "prune: findings capped" test "$(wc -l <"$PERF/proc-mem/findings.ndjson" | tr -d ' ')" -eq "$FINDINGS_KEEP_LINES"
 	check "prune: old timer- sampler dir removed" test ! -e "$PERF/memory/sampler/timer-20200101T000000Z"
 	check "prune: new timer- sampler dir kept" test -d "$PERF/memory/sampler/timer-20990101T000000Z"

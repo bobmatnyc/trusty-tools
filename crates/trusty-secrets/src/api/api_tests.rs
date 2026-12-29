@@ -222,6 +222,52 @@ fn api_debug_of_value_carrying_types_hides_the_value() {
     assert!(!shown.contains(FAKE_VALUE), "{shown}");
 }
 
+/// Why: a grant token must never reach `Debug` output, and output that is
+/// empty or drops the field must not pass as redacted.
+/// What: each type is checked on its own, in `{:?}` and `{:#?}`.
+/// Test: itself.
+#[test]
+fn api_debug_of_token_carrying_types_hides_the_token() {
+    use super::methods::{ExecGrantResponse, ResolveRequest, RevokeRequest};
+    let granted: ExecGrantResponse = serde_json::from_str(&format!(
+        r#"{{"token":"{FAKE_TOKEN}","expires_at":7,"ttl_secs":60}}"#
+    ))
+    .unwrap();
+    let resolve = ResolveRequest::new(FAKE_TOKEN, SecretKey::new("API_KEY").unwrap());
+    let revoke = RevokeRequest::new(FAKE_TOKEN);
+    for token in [&granted.token, &resolve.token, &revoke.token] {
+        assert_eq!(token, FAKE_TOKEN, "the type carries it");
+    }
+    for (name, compact, pretty) in [
+        (
+            "ExecGrantResponse",
+            format!("{granted:?}"),
+            format!("{granted:#?}"),
+        ),
+        (
+            "ResolveRequest",
+            format!("{resolve:?}"),
+            format!("{resolve:#?}"),
+        ),
+        (
+            "RevokeRequest",
+            format!("{revoke:?}"),
+            format!("{revoke:#?}"),
+        ),
+    ] {
+        for (form, shown) in [("compact", compact), ("pretty", pretty)] {
+            assert!(
+                !shown.contains(FAKE_TOKEN),
+                "{name} {form} debug output shows the token: {shown:?}"
+            );
+            assert!(
+                shown.starts_with(name) && shown.contains(r#"token: "<redacted>""#),
+                "{name} {form} debug output lacks the redacted token field: {shown:?}"
+            );
+        }
+    }
+}
+
 /// Why: #9073 — callers build requests through constructors, so a
 /// constructor's defaults must equal what the wire decodes when the optional
 /// fields are omitted, and its output must decode on a server that denies
@@ -322,6 +368,85 @@ fn api_exec_grant_requests_match_the_wire_shape() {
             serde_json::from_str::<RevokeRequest>(extra).is_err(),
             "{extra}"
         );
+    }
+}
+
+/// Why: #14196 — a request that names no site is byte for byte what it was,
+/// so an older server still takes it; one that names a site carries it as
+/// `destination`, and a spelling that is not an exact origin does not decode.
+/// Test: itself.
+#[test]
+fn api_destination_is_written_only_when_named() {
+    use super::methods::{ExecGrantRequest, ResolveRequest};
+    let key = SecretKey::new("API_KEY").unwrap();
+    let site = SiteOrigin::new("https://a.example.com").unwrap();
+    let grant = ExecGrantRequest::new(4242, [key.clone()], 60);
+    let resolve = ResolveRequest::new("t", key);
+    assert_eq!(
+        serde_json::to_string(&grant).unwrap(),
+        r#"{"child_pid":4242,"keys":["API_KEY"],"ttl_secs":60,"one_shot":false}"#
+    );
+    assert_eq!(
+        serde_json::to_string(&resolve).unwrap(),
+        r#"{"token":"t","key":"API_KEY"}"#
+    );
+    let named = resolve.for_destination(site.clone());
+    let wire = r#"{"token":"t","key":"API_KEY","destination":"https://a.example.com"}"#;
+    assert_eq!(serde_json::to_string(&named).unwrap(), wire);
+    assert_eq!(serde_json::from_str::<ResolveRequest>(wire).unwrap(), named);
+    let grant = serde_json::to_value(grant.for_destination(site)).unwrap();
+    assert_eq!(grant["destination"], "https://a.example.com");
+    let bad = wire.replace("https://a.example.com", "https://a.example.com/");
+    assert!(serde_json::from_str::<ResolveRequest>(&bad).is_err());
+}
+
+/// Why: #14196 — equal text is the whole comparison, so every spelling a
+/// browser would rewrite, and every wildcard, is refused.
+/// Test: itself.
+#[test]
+fn api_site_origin_table() {
+    for good in [
+        "https://a.example.com",
+        "https://a.example.com:8443",
+        "https://127.0.0.1",
+        "http://localhost:3000",
+        "http://127.0.0.1",
+    ] {
+        assert_eq!(SiteOrigin::new(good).unwrap().as_str(), good);
+    }
+    let long = format!("https://{}", "a".repeat(263));
+    for bad in [
+        "",
+        "*",
+        "https://",
+        "https://*",
+        "https://*.example.com",
+        "a.example.com",
+        "http://a.example.com",
+        "ws://a.example.com",
+        "HTTPS://a.example.com",
+        "https://A.example.com",
+        "https://a.example.com.",
+        "https://a..example.com",
+        "https://-a.example.com",
+        "https://a.example.com/",
+        "https://a.example.com/path",
+        "https://user@a.example.com",
+        "https://a.example.com:443",
+        "http://localhost:80",
+        "https://a.example.com:",
+        "https://a.example.com:0",
+        "https://a.example.com:08443",
+        "https://a.example.com:65536",
+        "https://a.example.com:1:2",
+        "https://[::1]",
+        "https://b\u{fc}cher.example",
+        " https://a.example.com",
+        "https://a.example.com\n",
+        long.as_str(),
+    ] {
+        let error = SiteOrigin::new(bad).unwrap_err().to_string();
+        assert!(bad.len() < 4 || !error.contains(bad), "{error}");
     }
 }
 

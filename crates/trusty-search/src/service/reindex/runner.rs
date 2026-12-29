@@ -213,6 +213,8 @@ pub(super) async fn run_reindex(
     // #13768: zero files must not empty a populated index; refuse like a budget.
     let budget = match budget {
         Ok(()) if total == 0 => super::zero_walk::check_zero_walk(&handle, force, &walk).await,
+        // #13873: a forced run must not drop stored files it could not see.
+        Ok(()) if force => super::zero_walk::check_forced_walk(&handle, &walk).await,
         verdict => verdict,
     };
     {

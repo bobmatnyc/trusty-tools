@@ -44,7 +44,7 @@ use crate::core::classifier::{QueryClassifier, QueryIntent};
 use crate::core::git::{normalize_path, resolve_branch_files};
 use crate::core::search::rrf::{rrf_fuse, RRF_K};
 
-use super::archive::{self, MarkerCache};
+use super::archive::MarkerCache;
 use super::docs_penalty;
 use super::idle_evict::query_rehydrate_waited_ms;
 use super::{
@@ -56,7 +56,7 @@ use drops::SearchDrops;
 use embed_degrade::PrecomputedQueryVector;
 use exact::ExactMatchReport;
 use materialize::PageFilters;
-use timings::{fetch_scoped, QueryPhase, SearchTimings, StageClock};
+use timings::{QueryPhase, SearchTimings, StageClock};
 
 /// #2203: a balanced intent (`Unknown`; `Keyword` since #9027) in `Code` mode
 /// down-ranks non-code files instead of dropping them, so a short NL query can
@@ -182,10 +182,11 @@ impl CodeIndexer {
     /// materialisation → archive filter. Returns up to `query.top_k`
     /// `CodeChunk`s ranked by fused score, discarding the drop tally — call
     /// [`Self::search_with_drops`] when the caller needs to distinguish a short
-    /// result set from a small one.
+    /// result set from a small one. One pass, with no #14411 wait: there is no
+    /// tally here that could say files were being replaced.
     /// Test: covered by every `test_search_*` integration test.
     pub async fn search(&self, query: &SearchQuery) -> Result<Vec<CodeChunk>> {
-        Ok(self.search_with_drops(query).await?.0)
+        Ok(self.search_once(query, None).await?.results)
     }
 
     /// [`Self::search`], plus the count of candidates this query retrieved and
@@ -233,11 +234,8 @@ impl CodeIndexer {
         &self,
         query: &SearchQuery,
         query_vector: Option<PrecomputedQueryVector<'_>>,
-    ) -> Result<Vec<CodeChunk>> {
-        Ok(self
-            .search_with_outcome_vec(query, query_vector)
-            .await?
-            .results)
+    ) -> Result<SearchOutcome> {
+        self.search_with_outcome_vec(query, query_vector).await
     }
 
     async fn search_with_outcome_vec(
@@ -245,9 +243,8 @@ impl CodeIndexer {
         query: &SearchQuery,
         query_vector: Option<PrecomputedQueryVector<'_>>,
     ) -> Result<SearchOutcome> {
-        // #10193: one short rehydrate wait per query, shared by every lane.
-        let search = fetch_scoped(self.run_search(query, query_vector)); // #11964
-        self.with_query_rehydrate_deadline(search).await
+        self.search_settled(|| self.search_once(query, query_vector))
+            .await
     }
 
     /// The search pipeline behind [`Self::search_with_outcome_vec`].
@@ -641,7 +638,8 @@ impl CodeIndexer {
         let mut markers = MarkerCache::new();
         for chunk in results.iter_mut() {
             let (archive_mult, archive_reason_opt) =
-                archive::classify(&self.root_path, &chunk.file, &chunk.content, &mut markers);
+                // #12809: a test report takes the stronger factor, not both.
+                self.archive_multiplier(chunk, intent, mode, &mut markers);
             let (docs_mult, docs_reason_opt) = docs_penalty::doc_score_penalty(&chunk.file, mode);
             if archive_reason_opt.is_some() {
                 chunk.score *= archive_mult;
@@ -753,8 +751,8 @@ impl CodeIndexer {
                 // Issue #72: apply the mode-aware doc/source penalty BEFORE
                 // top_k truncation.
                 if let Some(r) = raw {
-                    let (docs_mult, _) = docs_penalty::doc_score_penalty(&r.file, effective_mode);
-                    multiplier *= docs_mult;
+                    // #12809: includes the test-report factor.
+                    multiplier *= self.document_multiplier(&r.file, intent, effective_mode);
                 }
                 // Issues #117 / #122: Definition-intent structural/function boost.
                 if !struct_boost_tokens.is_empty() {

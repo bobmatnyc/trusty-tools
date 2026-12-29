@@ -46,6 +46,7 @@ for f in perf_timer.sh perf_timer_selftest.sh perf_timer_install.sh perf_proc_me
 	lib/perf_timer_wt.sh lib/perf_timer_routines.sh lib/perf_timer_health.sh; do
 	[ -e "$SCRIPTS/$f" ] && cp -p "$SCRIPTS/$f" "$src/scripts/$f"
 done
+[ -e "$SCRIPTS/lib/perf_proc_footprint.py" ] && cp -p "$SCRIPTS/lib/perf_proc_footprint.py" "$src/scripts/lib/"
 gitq init -q "$src"
 gitq -C "$src" add -A
 gitq -C "$src" commit -q -m seed
@@ -71,6 +72,8 @@ check "install: dispatcher, libs and R1 present" test -x "$dest/perf_timer.sh" -
 	-a -f "$dest/lib/perf_timer_routines.sh" -a -f "$dest/lib/perf_timer_gate.sh"
 # shellcheck disable=SC2016 # $1 expands in the child shell
 check "install: prints the launchctl steps, runs none" bash -c 'printf "%s\n" "$1" | grep -q "launchctl bootstrap gui/"' _ "$out"
+
+check "installed copy: the R1 sampler finds its module" python3 -I "$dest/perf_proc_mem_sample.py" --selftest
 
 # The installed copy runs: R3 dry run against a temp PERF_DIR.
 mkdir -p "$work/perf"

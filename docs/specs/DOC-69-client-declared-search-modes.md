@@ -18,7 +18,7 @@ to 2.0. No implementation work is scheduled now. See
 lane selection, the HTTP and MCP search surfaces, and the result envelope.
 Consumed by `trusty-review` (DD context assembly), `trusty-code` (search
 telemetry), and the `trusty-search` Svelte UI
-**Owner:** Bob Matsuoka
+**Owner:** owner
 **Last-updated:** 2026-08-12
 **DOC-N claim:** `DOC-69`, scan-before-claim per
 [DOC-38 §4.1](./spec-linked-documentation.md). Verified in a worktree branched

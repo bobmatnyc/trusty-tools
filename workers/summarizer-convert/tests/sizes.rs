@@ -65,6 +65,8 @@ fn size_fields_match_warm_and_no_warm_on_converted_documents() {
         Command::new(summarizer_bin())
             .current_dir(tmp.path())
             .env_remove("TRUSTY_SUMMARIZER_CONFIG")
+            // #13629: no session, so no row reaches the operator's ledger.
+            .env_remove("CLAUDE_CODE_SESSION_ID")
             .env_remove("TRUSTY_SUMMARIZER_CACHE_DIR")
             .env("TRUSTY_SUMMARIZER_RUNTIME_DIR", tmp.path().join("run"))
             .env(

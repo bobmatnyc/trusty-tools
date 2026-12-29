@@ -140,7 +140,7 @@ class ProjectRouteTests(ChatCase):
         self.assertTrue(all(e["title"] == e["name"] and e["path"] is None for e in d["entries"]), d)
 
 
-# The stand-in DOM and EventSource of test_threads_client.py; the fetch table below is this test's own.
+# The stand-in DOM and turn stream of test_threads_client.py; the fetch table below is this test's own.
 DOM = BASE_HARNESS[: BASE_HARNESS.index("const calls = [];")]
 HARNESS = DOM + r"""
 const calls = [];

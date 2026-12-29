@@ -34,7 +34,7 @@ use std::path::Path;
 
 use crate::core::agent::Delegation;
 use crate::session_manager::worktree_registry::{
-    RegisteredWorktree, harness_lock_pid_in_reason, is_harness_agent_lock_reason,
+    RegisteredWorktree, harness_lock_pid_in_reason, is_bare_shaped, is_harness_agent_lock_reason,
     list_registered_worktrees, pid_liveness,
 };
 
@@ -200,13 +200,19 @@ fn harness_lock_in(
 /// tell "no repository" from "a repository git failed on". A `.git` entry is
 /// what git discovery looks for, and its absence on every ancestor settles it.
 /// What: `Ok(true)` when neither the canonical `anchor` nor any ancestor has a
-/// `.git` entry (directory or gitfile); `Ok(false)` when one does; `Err` when
+/// `.git` entry (directory or gitfile) or is itself a git directory
+/// ([`is_bare_shaped`]); `Ok(false)` when one does; `Err` when
 /// `anchor` cannot be canonicalized or an ancestor's `.git` cannot be stat'd
 /// for any reason other than its absence.
+/// Test: `a_record_whose_cwd_is_in_a_bare_repository_still_refuses`,
+/// `a_record_whose_cwd_is_outside_any_repository_is_repairable_8257`.
 fn outside_any_repository(anchor: &Path) -> Result<bool, String> {
     let canonical = std::fs::canonicalize(anchor)
         .map_err(|e| format!("could not canonicalize {}: {e}", anchor.display()))?;
     for dir in canonical.ancestors() {
+        if is_bare_shaped(dir) {
+            return Ok(false);
+        }
         let dot_git = dir.join(".git");
         match std::fs::symlink_metadata(&dot_git) {
             Ok(_) => return Ok(false),

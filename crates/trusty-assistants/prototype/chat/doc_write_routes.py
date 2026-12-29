@@ -47,12 +47,14 @@ from http import HTTPStatus
 from pathlib import Path
 from typing import Any
 
+import architect_chat
 import design_assets
 import mock_stream
 from console_backend import BackendError
 from doc_roots import DocRootError
 from doc_routes import refused
 from doc_store import DocConflict, DocStore
+from workspace import WorkspaceError
 
 PAGE = Path(__file__).resolve().parent / "static" / "docs.html"
 WRITER = "writing-assistant"
@@ -170,6 +172,10 @@ def _ask(handler: Any, docs: DocStore, root: str, body: dict[str, Any]) -> Any:
     if not isinstance(aid, str) or srv.assistant(aid) is None:
         handler._json(HTTPStatus.NOT_FOUND, {"error": "unknown assistant"})
         return None
+    try:
+        architect_chat.check_indirect(aid)  # #14124: this ask is no relay turn
+    except WorkspaceError as e:
+        raise DocRootError(e.status, str(e)) from None
     prompt, rel = _field(body, "prompt"), _field(body, "path")
     if not prompt.strip() or len(prompt) > MAX_PROMPT:
         raise DocRootError(HTTPStatus.BAD_REQUEST, f"a prompt is 1 to {MAX_PROMPT} characters")

@@ -5,8 +5,7 @@
 //! be traced without the client's own logs.
 //! What: removes drawers through the MCP tool and the HTTP/UDS service path,
 //! reads each record back through the `palace deletions` report, and blocks
-//! the journal to show a removal never answers plain success without its
-//! record. `use super::*` inherits the parent test module's `test_state`.
+//! the journal to show that a removal without its record removes nothing. `use super::*` inherits the parent test module's `test_state`.
 //! Test: this IS the test module.
 
 use super::*;
@@ -158,88 +157,68 @@ async fn lexical_hits(
     last
 }
 
-/// Why (#13235, Fail-Open Check): a removal whose audit record cannot be
-/// written must not answer plain success. The drawer cannot be put back at
-/// that point, so the caller gets an error that says it is gone. The cleanup
-/// that follows a removal must still run, or the forgotten text stays
-/// lexically searchable.
+/// Why (#14232): `tm memory import --refresh` forgets a drawer and then writes
+/// its replacement. On an error it writes nothing and says that nothing
+/// changed, so an error for a lost record must not have removed the drawer.
 /// What: a directory where the journal file belongs makes every append fail;
-/// `memory_forget` must return an error naming the drawer and the lost
-/// record, the BM25 corpus must no longer return the drawer, and a retry
-/// must find the drawer already removed.
-/// Test: itself. Make `record_audited` return `Ok` on a failed append and the
-/// forget reports `deleted`. At 6273890686 the error returns before the BM25
-/// delete, so the corpus still holds the drawer.
+/// `memory_forget` must answer an error that says nothing was removed, and the
+/// drawer must stay in the palace and in the BM25 corpus. After the repair, the
+/// same forget and the write leave exactly one drawer: the replacement.
+/// Test: itself.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_forget_whose_audit_record_cannot_be_written_reports_an_error() {
+async fn a_forget_with_a_blocked_journal_removes_nothing() {
     let (state, _tmp) = test_state();
     let lane = crate::bm25_lane::Bm25Lane::with_limits(state.data_root.clone(), 3, None);
     let state = state.with_bm25_lane(std::sync::Arc::clone(&lane));
     let palace = "forgetauditblocked";
     let token = "zqxjblockedaudit";
-    let drawer_id = remember_one(
-        &state,
-        palace,
-        &format!("{token} rollback runbook for the staging deployment window"),
-    )
-    .await;
+    let text = format!("{token} rollback runbook for the staging deployment window");
+    let drawer_id = remember_one(&state, palace, &text).await;
     // The lane must be live first, or the post-forget check proves nothing.
     let before = lexical_hits(&lane, palace, token, true).await;
     assert!(
         before.contains(&drawer_id),
         "precondition: the drawer is in the BM25 corpus: {before:?}"
     );
-    let on_disk = palace_on_disk(&state, palace);
-    std::fs::create_dir_all(journal_path(&on_disk.data_dir)).expect("block the journal");
+    let ids_in_palace = || -> Vec<String> {
+        let id = PalaceId::new(palace);
+        let handle = state.registry.open_palace(&state.data_root, &id);
+        let drawers = handle.expect("open").drawers.read().clone();
+        drawers.iter().map(|d| d.id.to_string()).collect()
+    };
+    let journal = journal_path(&palace_on_disk(&state, palace).data_dir);
+    std::fs::create_dir_all(&journal).expect("block the journal");
 
-    let err = dispatch_tool(
-        &state,
-        "memory_forget",
-        json!({ "palace": palace, "drawer_id": drawer_id }),
-    )
-    .await
-    .expect_err("a removal without its audit record must not report success");
+    let forget = json!({ "palace": palace, "drawer_id": drawer_id });
+    let err = dispatch_tool(&state, "memory_forget", forget.clone())
+        .await
+        .expect_err("a removal without its audit record must not report success");
     let msg = format!("{err:#}");
-    assert!(
-        msg.contains("audit record could not be written"),
-        "the error must say the record was lost: {msg}"
-    );
-    assert!(
-        msg.contains(&drawer_id),
-        "the error must name the drawer: {msg}"
-    );
-    assert!(
-        msg.contains("caller mcp"),
-        "the error must name the caller: {msg}"
-    );
-    // #13235: the lexical delete still ran on the unaudited removal.
-    let after = lexical_hits(&lane, palace, token, false).await;
-    assert!(
-        after.is_empty(),
-        "the forgotten text must leave the lexical lane: {after:?}"
-    );
+    assert_eq!(ids_in_palace(), vec![drawer_id.clone()], "{msg}");
+    for needle in ["nothing was removed", drawer_id.as_str(), "caller mcp"] {
+        assert!(msg.contains(needle), "missing {needle}: {msg}");
+    }
+    let after = lexical_hits(&lane, palace, token, true).await;
+    assert!(after.contains(&drawer_id), "still searchable: {after:?}");
 
-    let retried = dispatch_tool(
-        &state,
-        "memory_forget",
-        json!({ "palace": palace, "drawer_id": drawer_id }),
-    )
-    .await
-    .expect("retry");
-    assert_eq!(
-        retried["status"], "not_found",
-        "the drawer is gone: {retried}"
-    );
+    std::fs::remove_dir(&journal).expect("repair the journal");
+    let retried = dispatch_tool(&state, "memory_forget", forget).await;
+    assert_eq!(retried.expect("retry")["status"], "deleted");
+    let text = format!("{token} rollback runbook, now with two approvals");
+    let write = json!({ "palace": palace, "text": text, "force": true });
+    let written = dispatch_tool(&state, "memory_remember", write).await;
+    let written = written.expect("the replacement");
+    assert_eq!(json!(ids_in_palace()), json!([written["drawer_id"]]));
     lane.shutdown().await;
 }
 
-/// Why (#13235): a client must tell "removed, audit record lost" apart from a
-/// failure that removed nothing, without reading the message.
+/// Why (#14232): code `-32008` says "removed, record lost". A removal that a
+/// blocked journal refused removed nothing, so it must not carry that code.
 /// What: forgets a drawer over the raw JSON-RPC dispatcher with the journal
-/// blocked; the error must carry code `-32008`, not `-32603`.
-/// Test: itself. At 6273890686 the code is `-32603`.
+/// blocked; the error is a plain `-32603` that says nothing was removed.
+/// Test: itself.
 #[tokio::test]
-async fn memory_forget_over_rpc_answers_the_unaudited_removal_code() {
+async fn memory_forget_over_rpc_answers_a_plain_error_for_a_blocked_journal() {
     use crate::transport::rpc::{JsonRpcRequest, dispatch};
     let (state, _tmp) = test_state();
     let palace = "forgetauditrpc";
@@ -259,6 +238,11 @@ async fn memory_forget_over_rpc_answers_the_unaudited_removal_code() {
         params: Some(json!({ "palace": palace, "drawer_id": drawer_id })),
     };
     let err = dispatch(&state, req).await.error.expect("an error frame");
-    assert_eq!(err.code, -32008, "{}", err.message);
+    assert_eq!(err.code, -32603, "{}", err.message);
+    assert!(
+        err.message.contains("nothing was removed"),
+        "{}",
+        err.message
+    );
     assert!(err.message.contains(&drawer_id), "{}", err.message);
 }

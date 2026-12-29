@@ -624,7 +624,11 @@ pub fn validate_and_repair_with_exe(
 /// [`crate::core::session_launch::config_dir_for_home_in`] under `scope`, then
 /// [`repair_with`]. An unknown sandbox dir repairs nothing: the outcome holds
 /// the validation report and the refusal as `repair_error`.
-/// Test: `a_sandboxed_repair_leaves_the_live_config_dir_byte_identical_13351`.
+/// #13351 PR 2: in a sandbox, `fw` and the home prep writes under are rebased
+/// onto `<sandbox>/home` ([`workspace_paths_in`]); the caller's `trusty_mpm_root`
+/// is kept.
+/// Test: `a_sandboxed_repair_leaves_the_live_config_dir_byte_identical_13351`,
+/// `a_sandboxed_repair_deploys_nothing_under_the_real_home_13351`.
 pub(crate) fn repair_scoped(
     fw: &FrameworkPaths,
     workspace: &Path,
@@ -634,13 +638,25 @@ pub(crate) fn repair_scoped(
     ambient: Option<std::path::PathBuf>,
     scope: &crate::core::launch_home::SandboxScope,
 ) -> RepairOutcome {
-    match crate::core::session_launch::config_dir_for_home_in(home, home, ambient, scope) {
-        Ok(config_dir) => repair_with(
-            fw,
+    let config_dir =
+        crate::core::session_launch::config_dir_for_home_in(home, home, ambient, scope);
+    // #13351: the home and layout prep deploys under; `Off` keeps the caller's.
+    let rebased = match scope {
+        crate::core::launch_home::SandboxScope::Off => {
+            Ok((fw.clone(), home.map(Path::to_path_buf)))
+        }
+        _ => workspace_paths_in(workspace, scope).and_then(|mut paths| {
+            paths.trusty_mpm_root = fw.trusty_mpm_root.clone();
+            Ok((paths, scope.launch_home(None)?))
+        }),
+    };
+    match config_dir.and_then(|dir| rebased.map(|(fw, home)| (dir, fw, home))) {
+        Ok((config_dir, fw, home)) => repair_with(
+            &fw,
             workspace,
             repo_url,
             hook_exe,
-            home,
+            home.as_deref(),
             config_dir.as_deref(),
             false,
         ),
@@ -655,6 +671,32 @@ pub(crate) fn repair_scoped(
                 repair_error: Some(why),
             }
         }
+    }
+}
+
+/// The layout `tm validate` checks and repairs for `workspace` (#13351).
+///
+/// Why: #13351 — `tm validate --repair` built its layout from the real config
+/// base, so in a sandbox it deployed agents and skills into the live
+/// claude-config.
+/// What: `Off` → [`FrameworkPaths::for_managed_workspace`], unchanged; `Root` →
+/// the same layout under the config base of `<sandbox>/home`
+/// ([`crate::core::launch_home::SandboxScope::launch_home`], which checks that
+/// base stays inside the sandbox dir); `Unresolved`, a path that leads out, or
+/// a malformed `install.toml` there, → `Err`.
+/// Test: `a_sandboxed_repair_deploys_nothing_under_the_real_home_13351`,
+/// `a_sandboxed_repair_refuses_a_config_dir_outside_the_sandbox_13351`.
+pub fn workspace_paths_in(
+    workspace: &Path,
+    scope: &crate::core::launch_home::SandboxScope,
+) -> Result<FrameworkPaths, String> {
+    match scope.launch_home(None)? {
+        Some(home) => {
+            let base = crate::core::config_base::try_config_base_under(&home)
+                .map_err(|err| format!("refusing to validate the sandbox: {err}"))?;
+            Ok(FrameworkPaths::for_managed_workspace_under(base, workspace))
+        }
+        None => Ok(FrameworkPaths::for_managed_workspace(workspace)),
     }
 }
 

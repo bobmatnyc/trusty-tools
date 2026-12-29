@@ -6,17 +6,26 @@
 
 mod retry;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use trusty_code::mcp::McpToolSet;
 
 use super::tools::search_scope::{SEARCH_SERVER, pin_from_servers};
-use super::{AskEngine, AskError, McpSource, mcp_scope};
+use super::{AskEngine, AskError, mcp_scope};
 use crate::assistants::read_overrides;
 #[cfg(test)]
 pub(super) use retry::Backoff;
 pub(super) use retry::{McpRetryPolicy, McpSlot};
+
+/// Where the MCP server list comes from.
+#[derive(Debug, Clone)]
+pub(super) enum McpSource {
+    /// The operator's `servers.toml`; loads nothing under a test harness.
+    Live,
+    /// An explicit `servers.toml`, for tests.
+    At(PathBuf),
+}
 
 /// The MCP tool set one daemon starts once and every ask of it reuses.
 ///
@@ -135,6 +144,22 @@ impl SharedMcp {
     /// Test: `super::daemon::tests::a_hang_up_mid_tool_call_replaces_the_shared_mcp_set`.
     pub fn reset(&self) {
         *self.cell.lock().unwrap_or_else(|e| e.into_inner()) = Arc::default();
+    }
+
+    /// A set already loaded with no server: an engine holding it never
+    /// loads, spawns or indexes an MCP server (#14169). It names no
+    /// unconnected server, so no later ask retries one (#14134); only
+    /// [`SharedMcp::reset`], which no replay calls, would empty it.
+    /// Test: `super::tests::replay_tests::a_replay_spawns_no_mcp_server_from_the_home_config`,
+    /// `super::tests::replay_tests::a_second_ask_on_the_preloaded_empty_set_starts_no_server`.
+    pub(crate) fn loaded_empty() -> Self {
+        let policy = McpRetryPolicy::default();
+        let slot = McpSlot::new(LoadedMcp::default(), policy);
+        let cell = McpCell::new_with(Some(Arc::new(slot)));
+        Self {
+            cell: Arc::new(std::sync::Mutex::new(Arc::new(cell))),
+            policy,
+        }
     }
 }
 

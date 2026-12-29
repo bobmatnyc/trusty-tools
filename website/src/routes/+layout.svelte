@@ -4,6 +4,7 @@
 	import { page } from '$app/state';
 	import { inject, pageview } from '@vercel/analytics';
 	import '../app.css';
+	import { watchDownloads } from '$lib/analytics/downloads';
 	import SiteHeader from '$lib/components/SiteHeader.svelte';
 	import SiteFooter from '$lib/components/SiteFooter.svelte';
 	import { SITE_URL } from '$lib/site';
@@ -62,6 +63,9 @@
 	afterNavigate(({ to }) => {
 		if (to?.route.id) pageview({ route: to.route.id, path: to.url.pathname });
 	});
+
+	// The root layout stays mounted across navigations, so this runs once.
+	$effect(() => watchDownloads(document));
 </script>
 
 <svelte:head>

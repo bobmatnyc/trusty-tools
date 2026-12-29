@@ -17,7 +17,10 @@
 //! Slice S8 of #10746. #10746 S9: [`adapter`] spawns an authenticated
 //! source's adapter process with exactly its caller's environment list and
 //! speaks the `acquire` role to it; [`record`] normalises its mail and docs
-//! items under the Appendix C IDs, provenance and body rules.
+//! items under the Appendix C IDs, provenance and body rules. #14391:
+//! [`sent_mail`] writes sent mails and the people they went to;
+//! [`documents`] writes the documents of one folder tree; [`contacts`] adds the cards
+//! of an address book to the people.
 //! Test: `crates/trusty-okf/tests/import_criteria.rs` (criteria 71-85, 136,
 //! 137, 144), `import_fault_tests` (crash recovery), the feed criteria
 //! 85, 129, 135 and 141 in `import_feed_criteria.rs`, and criteria 86-98
@@ -30,13 +33,21 @@
 pub mod adapter;
 mod apply;
 mod connector;
+// #14462: the people of an address book.
+pub mod contacts;
+// #14482: the documents of one folder tree.
+pub mod documents;
 pub mod id;
+mod open;
 mod plan;
 // #12453: the doc-store exclude list compiles its globs the same way.
 pub(crate) use plan::glob_set;
 pub mod record;
 mod report;
 mod runlog;
+// #14391: sent mails and the people they went to.
+#[cfg(unix)]
+pub mod sent_mail;
 mod source;
 mod status;
 
@@ -50,5 +61,8 @@ pub use plan::{
 };
 pub(crate) use report::is_refusal;
 pub use report::{ImportFinding, ImportReport, ItemReport, exit_code};
+// #14392: `bundle::tree` opens its files with the same no-follow walk.
 pub use source::{DocTreeSource, ImportSource, ListEntry, Listing};
+#[cfg(unix)]
+pub(crate) use source::{dir_flags, open_below, read_checked};
 pub use status::{RunStatus, StoreStatus, import_status};

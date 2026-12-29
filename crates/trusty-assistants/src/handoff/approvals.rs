@@ -45,6 +45,7 @@ use super::proof::{ApprovalProof, Binding};
 use super::{
     Clients, HandoffArgs, HandoffError, HandoffReport, Target, handoff_with_proof, validate_key,
 };
+use crate::ask::approval::prompt::handoff_line;
 use crate::assistants::AssistantHome;
 use crate::assistants::project::read_home_config;
 
@@ -435,6 +436,7 @@ pub async fn propose(
 /// the client (the envelope message for the Architect), and is sealed fresh
 /// for each attempt. An Architect send carries it as the `proof` argument;
 /// the `decided` line keeps a copy for audit, and nothing reads it back.
+/// The prompt names the stored target, then the stored task (`handoff_line`).
 /// #13350: a declined key is [`ApprovalError::Declined`], right after the
 /// unknown-key check; nothing is prompted, sent or written.
 /// Test: `super::tests::approval_tests::approve_dispatches_the_proposal_once`,
@@ -442,6 +444,7 @@ pub async fn propose(
 /// `super::tests::decline_tests::a_decline_racing_an_approve_resolves_to_one_outcome`,
 /// `super::tests::proof_tests::approve_records_a_verifiable_proof_on_the_decision`,
 /// `super::tests::proof_tests::one_approval_checks_presence_exactly_once`,
+/// `super::tests::proof_tests::the_handoff_prompt_names_the_target_and_the_task`,
 /// `super::tests::proof_tests::a_replayed_or_decided_proposal_never_checks_presence`,
 /// `super::tests::proof_tests::a_retry_after_a_failed_send_checks_presence_again`,
 /// `super::tests::proof_tests::a_refused_gate_records_and_sends_nothing`,
@@ -481,7 +484,7 @@ pub async fn approve(
     if task_hash(&proposal.task) != proposal.task_sha256 {
         return Err(ApprovalError::TaskHashMismatch { key });
     }
-    let request = proposal.task.clone();
+    let request = handoff_line(proposal.target.as_str(), &proposal.task);
     // #12453 M22: an Architect proposal sends its envelope's message and
     // needs no project dir; tm and tc keep the project checks.
     let task = match (proposal.target, &proposal.architect) {

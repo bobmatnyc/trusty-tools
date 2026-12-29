@@ -7,8 +7,8 @@ import test from "node:test";
 import vm from "node:vm";
 
 const dir = new URL("../../extension/", import.meta.url);
-const [readJs, emulationJs, framesJs, timingJs, pagesJs] = await Promise.all(
-  ["pages_read.js", "emulation.js", "pages_frames.js", "timing.js", "pages.js"].map(f => readFile(new URL(f, dir), "utf8")));
+const [readJs, cancelJs, emulationJs, framesJs, timingJs, pagesJs] = await Promise.all(
+  ["pages_read.js", "cancel.js", "emulation.js", "pages_frames.js", "timing.js", "pages.js"].map(f => readFile(new URL(f, dir), "utf8")));
 const email = "qa@example.org";
 const SECRET = "SECRET-13486";
 const UUID = "0f8fad5b-d9cb-469f-a165-70867728950e";
@@ -160,7 +160,7 @@ function worker({hidden = true, busy = false, timing, sameDocAfterFailure = true
   };
   const timers = fastTimers ? {setTimeout:fn => setTimeout(fn, 0), clearTimeout} : {setTimeout, clearTimeout};
   const ctx = vm.createContext({chrome, URL, TextEncoder, Date, crypto, ...timers});
-  for (const source of [readJs, emulationJs, framesJs, timingJs, pagesJs]) vm.runInContext(source, ctx);
+  for (const source of [readJs, cancelJs, emulationJs, framesJs, timingJs, pagesJs]) vm.runInContext(source, ctx);
   const cmds = ctx.TrustyPages.commands({identity:async () => email, grant:async () => ({scope:"profile"}),
     ended:async () => {}, remember:async () => {}, originOf:async () => null});
   const frame = extra => ({id:"c1", op:"page_timing", email, grant:"g-1", tab:7, document:"D1", kinds:ALL, window_ms:0,

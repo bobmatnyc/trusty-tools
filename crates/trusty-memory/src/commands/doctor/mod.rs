@@ -19,6 +19,8 @@
 //!      explains (#9283, `drawer_counts`)
 //!   8. Every palace is at this binary's format, or is named as needing the
 //!      daemon's migration (#9274, `palace_format`)
+//!   9. The daemon can read every memory of its open palaces, with the model
+//!      and text index it has loaded (#14232, `recall_state`)
 //!
 //! Each check prints a ✅ or ❌ line. The command exits 0 if all critical
 //! checks pass, 1 otherwise.
@@ -41,6 +43,8 @@ mod mcp_registration;
 mod palace_locks;
 // #9274: palaces the daemon has yet to migrate to this binary's format.
 mod palace_format;
+// #14232: loaded model, text index and unreadable memories, from the daemon.
+mod recall_state;
 mod tier_s;
 
 use audit::audit_palaces;
@@ -316,7 +320,7 @@ pub async fn handle_doctor() -> Result<()> {
     }
 
     // Check 3: HTTP daemon health.
-    results.push(check_daemon_health().await);
+    results.extend(check_daemon_health().await);
 
     // Check 4: stale palace locks.
     results.push(check_stale_palace_locks());
@@ -619,7 +623,7 @@ mod tests {
         unsafe {
             std::env::set_var("TRUSTY_DATA_DIR_OVERRIDE", tmp.path());
         }
-        let result = check_daemon_health().await;
+        let result = check_daemon_health().await.swap_remove(0);
         unsafe {
             std::env::remove_var("TRUSTY_DATA_DIR_OVERRIDE");
         }

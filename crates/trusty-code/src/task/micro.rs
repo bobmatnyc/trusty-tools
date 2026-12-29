@@ -137,8 +137,10 @@ pub(super) fn default_max_turns(mode: HarnessMode) -> Option<u32> {
 /// `task_run_refuses_a_project_that_holds_the_home_directory`,
 /// `task_run_refuses_the_root_of_the_file_system`,
 /// `a_sandbox_that_cannot_be_set_up_fails_the_run`,
-/// `micro_bash_cannot_write_outside_the_project`.
-async fn prepare(
+/// `micro_bash_cannot_write_outside_the_project`,
+/// `task::micro_delegate_tests::a_coder_micro_mode_cannot_honour_is_refused_to_the_pm`.
+// #14138: also prepares a micro coder delegated by a normal-mode PM.
+pub(super) async fn prepare(
     work_root: &Path,
     agent: &AgentConfig,
     deadline_secs: Option<u64>,

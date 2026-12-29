@@ -70,6 +70,8 @@ pub mod record;
 pub mod relaunch;
 pub mod rename;
 pub mod session_archive;
+// #14511: the ended and lost marks on a record's conversation.
+pub mod conversation;
 // #9238: a record follows its own pane through a `tmux rename-session`.
 pub mod rename_follow;
 pub mod residency_state;
@@ -87,6 +89,8 @@ mod runtime_exit_guard;
 /// #8935: whether a live tmux session is a record's own, by its `%N` pane.
 pub mod runtime_identity;
 mod settle_gone; // #13708
+// #13833: `tm __run-finished` records a finished one-shot run.
+pub mod run_finished;
 // #10101: route a record's tmux calls to the server it lives on.
 pub mod launch_server;
 pub mod search_gc;
@@ -101,11 +105,15 @@ pub mod architect;
 pub mod architect_floor;
 // #8942: `tm fleet init`'s registration of the Architect's sessions.
 pub mod architect_register;
+// #14511: which Architect a lost tmux server took, and the one restart attempt.
+pub(crate) mod architect_restart;
 // #9092: whether a launch spec names the supervisor session (the shim refuses it).
 pub mod architect_spawn;
 // #6194: `stop` / `stop_with_cause`, split out of `manager.rs` at its SLOC cap.
 pub mod stop;
 pub mod store;
+// #13833: the on-disk form of a record's stop cause.
+mod stored_stop_cause;
 // #5007: the read-failure fallback's severity split and the `store_health`
 // accessor that makes it visible instead of silent.
 pub mod store_health;
@@ -150,6 +158,8 @@ pub(crate) mod worktree_pr_rest;
 // #7771, #8301: the session-safe ownership rule prune and `tm pr cleanup` share.
 pub(crate) mod worktree_owner_gate;
 pub(crate) mod worktree_ownership;
+// #8250: the session a worktree marker names, for `tm issue owner`.
+pub mod worktree_maker;
 // #8511: the marker's git-admin-dir location, its migration, and the fleet pass.
 pub mod worktree_marker_migration;
 pub(crate) mod worktree_ownership_location;
@@ -389,6 +399,10 @@ mod send_input_gate_tests;
 // #6194: a stop somebody asked for must survive both automatic resume paths.
 #[cfg(test)]
 mod stop_cause_tests;
+
+// #13833: the finish fact, its writer and its keep guard.
+#[cfg(test)]
+mod run_finished_tests;
 
 // #10476: the bridge-recorded parent link loads, persists and re-saves cleanly.
 #[cfg(test)]

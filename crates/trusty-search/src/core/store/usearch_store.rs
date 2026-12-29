@@ -418,6 +418,11 @@ pub struct UsearchStore {
     pub(super) compact: super::usearch_compact::CompactState,
     /// #10303: keys a view-mode removal tombstoned; see `usearch_tombstones`.
     pub(super) tombstones: tokio::sync::Mutex<super::usearch_tombstones::TombstoneState>,
+    /// #14095: keeps searches of `index` within usearch's search slots.
+    pub(super) slots: super::search_slots::SearchSlots,
+    /// #14338: ids with a smaller key were mapped when a failed open left the
+    /// graph empty; 0 = none. See [`Self::refuse_if_graph_lost`].
+    pub(super) lost_below: AtomicU64,
 }
 
 impl UsearchStore {
@@ -465,9 +470,7 @@ impl UsearchStore {
         let initial = expected_chunks
             .max(INITIAL_CAPACITY)
             .min(hnsw_max_elements());
-        index
-            .reserve(initial)
-            .map_err(|e| anyhow!("usearch reserve failed: {e}"))?;
+        super::search_slots::reserve(&index, initial)?;
 
         Ok(Self {
             index: Arc::new(RwLock::new(index)),
@@ -487,6 +490,8 @@ impl UsearchStore {
             compact: super::usearch_compact::CompactState::fresh(),
             promotions: AtomicU64::new(0),
             tombstones: tokio::sync::Mutex::new(Default::default()),
+            slots: super::search_slots::SearchSlots::new(),
+            lost_below: AtomicU64::new(0),
         })
     }
 
@@ -542,15 +547,18 @@ impl UsearchStore {
     pub async fn save(&self, hnsw_path: &Path) -> Result<()> {
         self.save_with_publisher(hnsw_path, super::snapshot_publish::publish_snapshot)
             .await
+            .map(|_| ())
     }
 
     /// Share the complete save path with per-call publication fault tests.
+    /// `Ok(true)` when the snapshot now holds this store, `Ok(false)` when a
+    /// data-loss guard refused the write (#14269).
     /// Test: `super::snapshot_tests::sidecar_rename_failure_preserves_previous_snapshot`.
     pub(super) async fn save_with_publisher(
         &self,
         hnsw_path: &Path,
         publish: impl FnOnce(&Path, &StoreKeyMap) -> Result<()> + Send,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         // #6961: the graph and maps are captured and published under one
         // outer gate shared by all mutation entry points. Inner locks alone
         // permit a map update to race graph serialization.
@@ -579,7 +587,7 @@ impl UsearchStore {
                     "usearch: skipping save for {} — index is in view mode, snapshot is clean",
                     hnsw_path.display()
                 );
-                return Ok(());
+                return Ok(true);
             }
             // Save was requested to a different path than the view source.
             // Promote first so we can actually write the index out.
@@ -600,6 +608,7 @@ impl UsearchStore {
                 // #9450: captured under the same gate as the graph.
                 churn: self.compact.churn(),
                 heal_epoch: self.compact.heal_epoch(),
+                build_open: self.compact.build_open(), // #14095
                 graph: None,
             }
         };
@@ -735,7 +744,7 @@ impl UsearchStore {
                 // #1717: a partial in-memory index may hold vectors the
                 // on-disk snapshot lacks — adopting disk here could discard
                 // live state, so this refusal stays terminal.
-                SaveVerdict::RefusedShrink => return Ok(()),
+                SaveVerdict::RefusedShrink => return Ok(false),
                 // #4707: the empty-over-populated refusal above proves the
                 // on-disk snapshot is strictly better than what we hold. Take
                 // it, so the vector lane recovers without a reindex instead of
@@ -757,7 +766,7 @@ impl UsearchStore {
                             hnsw_path.display()
                         ),
                     }
-                    return Ok(());
+                    return Ok(false);
                 }
             }
         }
@@ -793,7 +802,7 @@ impl UsearchStore {
                 *path_guard = Some(hnsw_path.to_path_buf());
             }
         }
-        Ok(())
+        Ok(true)
     }
 
     /// Load a previously-saved HNSW snapshot and its key sidecar.
@@ -915,7 +924,9 @@ impl UsearchStore {
             // Use `view` (mmap) not `load` (heap copy) so RSS stays small; the OS
             // page cache services read-only search and the first write promotes
             // back to a mutable copy via `ensure_mutable` (#709 QW#1).
-            if let Err(e) = index.view(hnsw_str) {
+            // #14484: a failed `Index::view` would close descriptor 0.
+            // Nothing to settle for an emptied graph: this new store is dropped.
+            if let Err(e) = super::snapshot_view::view_snapshot(&index, hnsw_str, || {}) {
                 tracing::warn!(
                     "usearch failed to view {} ({e}) — discarding snapshot",
                     hnsw_path.display()
@@ -1042,7 +1053,7 @@ impl UsearchStore {
         // #9450: a pre-#9450 sidecar reads churn 0 and heal epoch 0.
         // A marker whose graph stamp does not match `hnsw_path` reads as 0.
         let heal_epoch = super::usearch_compact::verified_heal_epoch(hnsw_path, &key_map);
-        store.compact.restore(key_map.churn, heal_epoch);
+        store.compact.restore_from(&key_map, heal_epoch);
         // QW#1 opt-out (#709): TRUSTY_HNSW_MMAP_SERVE=off promotes to heap now
         // (higher RSS, no cold-fault latency on EFS/NFS). Default = mmap, no-op.
         if MmapServeMode::from_env().promote_on_load() {
@@ -1116,9 +1127,7 @@ impl UsearchStore {
         let applied = self.apply_tombstones_to_graph(&index, &tombstoned).await?;
         let size = index.size();
         if index.capacity() < size {
-            index
-                .reserve(size.max(INITIAL_CAPACITY))
-                .map_err(|e| anyhow!("usearch reserve after promote failed: {e}"))?;
+            super::search_slots::reserve(&index, size.max(INITIAL_CAPACITY))?;
         }
         self.is_view.store(false, Ordering::Release);
         self.promotions.fetch_add(1, Ordering::Relaxed); // #10195
@@ -1155,9 +1164,7 @@ impl UsearchStore {
             if new_cap > max_elem {
                 new_cap = max_elem;
             }
-            index
-                .reserve(new_cap)
-                .map_err(|e| anyhow!("usearch reserve grow failed: {e}"))?;
+            super::search_slots::reserve(index, new_cap)?;
         }
         Ok(())
     }

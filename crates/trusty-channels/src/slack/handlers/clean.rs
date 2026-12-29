@@ -46,8 +46,9 @@ fn clean_message(m: &Value) -> Value {
 }
 
 /// Clean a Slack `channels` array into `{id, name, is_private}` with escaped
-/// names, plus `is_im`/`is_mpim` when Slack sends them.
-/// Test: `clean_and_filter_channels_carry_dm_flags`.
+/// names, plus `is_im`/`is_mpim`/`is_member` when Slack sends them.
+/// Test: `clean_and_filter_channels_carry_dm_flags`,
+/// `clean_channels_say_which_channels_the_token_has_joined`.
 pub(super) fn clean_channels(resp: &Value) -> Vec<Value> {
     resp.get("channels")
         .and_then(Value::as_array)
@@ -63,6 +64,10 @@ fn clean_channel(c: &Value) -> Value {
         "is_private": c.get("is_private").and_then(Value::as_bool).unwrap_or(false),
     });
     copy_dm_flags(Some(c), &mut out);
+    // #12800: a token reads only the channels it has joined; absent stays absent.
+    if let Some(member) = c.get("is_member").and_then(Value::as_bool) {
+        out["is_member"] = json!(member);
+    }
     out
 }
 
@@ -377,6 +382,19 @@ mod tests {
         let ids: Vec<&str> = out.iter().map(|c| c["id"].as_str().unwrap()).collect();
         assert!(ids.contains(&"C1"));
         assert!(ids.contains(&"C2"));
+    }
+
+    #[test]
+    fn clean_channels_say_which_channels_the_token_has_joined() {
+        let resp = json!({ "channels": [
+            { "id": "C1", "name": "joined", "is_member": true },
+            { "id": "C2", "name": "seen", "is_member": false },
+            { "id": "C3", "name": "unsaid" },
+        ]});
+        let out = clean_channels(&resp);
+        assert_eq!(out[0]["is_member"], true);
+        assert_eq!(out[1]["is_member"], false);
+        assert!(out[2].get("is_member").is_none());
     }
 
     // See #12453

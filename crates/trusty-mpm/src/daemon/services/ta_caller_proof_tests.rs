@@ -25,6 +25,8 @@ struct FakeProbe {
     argvs: HashMap<u32, Vec<String>>,
     signs: bool,
     signature: CodesignRun,
+    /// Every code requirement handed to `signature`, in order.
+    requirements: RefCell<Vec<String>>,
     /// Every pid whose executable was read, in order.
     exe_reads: RefCell<Vec<u32>>,
     /// `(n, start)`: from the n-th `facts` call on (0-based), every pid
@@ -48,6 +50,7 @@ impl FakeProbe {
             argvs: HashMap::new(),
             signs: false,
             signature: CodesignRun::Exited(Some(0), String::new()),
+            requirements: RefCell::new(Vec::new()),
             exe_reads: RefCell::new(Vec::new()),
             restart: None,
             facts_calls: RefCell::new(0),
@@ -112,7 +115,8 @@ impl TaProbe for FakeProbe {
         self.signs
     }
 
-    fn signature(&self, _pid: u32, _requirement: &str) -> CodesignRun {
+    fn signature(&self, _pid: u32, requirement: &str) -> CodesignRun {
+        self.requirements.borrow_mut().push(requirement.to_string());
         self.signature.clone()
     }
 }
@@ -436,6 +440,29 @@ fn signed_outcome(run: CodesignRun) -> UnprovenReason {
     probe.signature = run;
     let registry = Ok(parse_registry(&text).expect("valid registry"));
     refused(prove_audited(kernel(TA_PID), registry, &probe))
+}
+
+/// 🔴 #13316: the proof and the recheck each hand `codesign` the whole
+/// requirement. Without the identifier any trusty-signed binary passes;
+/// without the team any Apple-issued signature with that identifier does.
+#[test]
+fn the_signature_requirement_names_the_identifier_and_the_team() {
+    const REQUIREMENT: &str = "identifier \"com.trusty.ta\" and anchor apple generic and \
+                               certificate leaf[subject.OU] = \"4JH68XUHC5\"";
+    let text = format!(
+        "[[binary]]\npath = \"{TA}\"\nteam_id = \"4JH68XUHC5\"\nidentifier = \"com.trusty.ta\"\n"
+    );
+    let mut probe = FakeProbe::ta();
+    probe.signs = true;
+    let registry = Ok(parse_registry(&text).expect("valid registry"));
+    let TaCaller::Proven(proven) = prove_audited(kernel(TA_PID), registry, &probe).0 else {
+        panic!("expected proven");
+    };
+    assert_eq!(probe.requirements.take(), [REQUIREMENT], "prove_with");
+
+    let caller = recheck_with(&proven, &probe, &|_: &Refusal| {});
+    assert_eq!(caller, TaCaller::Proven(proven.clone()));
+    assert_eq!(probe.requirements.take(), [REQUIREMENT], "recheck_with");
 }
 
 /// #13316 D2 (a): a codesign that runs past its bound refuses.

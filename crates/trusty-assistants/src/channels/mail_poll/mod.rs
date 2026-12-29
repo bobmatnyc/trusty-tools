@@ -6,8 +6,9 @@
 //! from the network, cursor and dispatch code that later slices add here.
 //! What: [`classify`] decides, for one Gmail message resource, whether it
 //! starts a turn; [`turn_text`] builds the turn text a direct message posts,
-//! with every sender-written field marked as untrusted data. Nothing calls
-//! either yet.
+//! with every sender-written field marked as untrusted data. #12800: a
+//! plan's routine check (`crate::plan::check_mail`) uses both; no poller does
+//! yet.
 //! Test: `a_plain_message_is_direct`, `each_of_the_four_tabs_is_bulk`,
 //! `event_text_marks_mail_fields_as_untrusted_data`.
 

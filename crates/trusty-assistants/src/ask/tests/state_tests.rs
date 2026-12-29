@@ -8,7 +8,7 @@ use chrono::{TimeZone, Utc};
 
 use super::{Scripted, empty_servers, instance, text, without_turn_lines};
 use crate::ask::state_block::{self, MAX_ITEMS, STATE_HEADER};
-use crate::ask::{AskEngine, AskError, AskOrigin, TurnLog};
+use crate::ask::{AskEngine, AskError, AskKind, AskOrigin, Origin, ThreadRef, TurnLog};
 use crate::assistants::{AssistantHome, AssistantInstanceId};
 use crate::handoff::ledger::LEDGER_RECORD_VERSION;
 use crate::handoff::tests::{FakeTc, FakeTm};
@@ -205,6 +205,63 @@ async fn a_stopped_engine_refuses_before_the_model() {
     assert!(err.to_string().contains("is stopped"), "{err}");
     assert_eq!(llm.requests().len(), 1, "the model was not called again");
     assert_eq!(TurnLog::for_home(&home).read().unwrap().len(), 1);
+}
+
+/// The instance `id` under `tmp`, with instructions.
+fn named(tmp: &tempfile::TempDir, id: &str) -> AssistantHome {
+    let id = AssistantInstanceId::new(id).unwrap();
+    let home = AssistantHome::under(tmp.path().join("trusty-agents"), id);
+    home.ensure().unwrap();
+    std::fs::write(home.instructions_path(), "You relay.\n").unwrap();
+    home
+}
+
+/// Why: #14124 — the engine itself refuses `architect`, so a caller nobody
+/// listed is refused too, for every kind, thread and command, and when the
+/// config cannot be read.
+/// Test: itself.
+#[tokio::test]
+async fn a_relay_only_engine_refuses_before_the_model() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = named(&tmp, "architect");
+    let llm = Arc::new(Scripted::new(vec![text("never")]));
+    let thread = ThreadRef {
+        origin: Origin::Task,
+        key: "k1".into(),
+    };
+    let build = || engine(&home, &llm, &tmp).with_origin(Some(AskOrigin::Cli));
+    let mut refusals = vec![
+        build().ask("marker question").await,
+        build().ask("/code marker question").await,
+        build().ask("/code-status k1").await,
+        build().with_kind(AskKind::Brief).ask("hi").await,
+        build().with_thread(Some(thread)).ask("hi").await,
+    ];
+    std::fs::write(home.config_path(), "not = [toml").unwrap();
+    refusals.push(build().ask("hi").await);
+    for refusal in refusals {
+        let err = refusal.unwrap_err().to_string();
+        assert!(
+            err.contains("reached only through the Architect relay"),
+            "{err}"
+        );
+        assert!(!err.contains("marker question"), "{err}");
+    }
+    assert!(llm.requests().is_empty(), "the model was called");
+    assert!(TurnLog::for_home(&home).read().unwrap().is_empty());
+    assert!(!home.stores_dir().join("threads").exists());
+}
+
+/// Why: #14124 criterion 3 — only the exact id is relay-only.
+/// Test: itself.
+#[tokio::test]
+async fn an_id_that_only_contains_architect_still_answers() {
+    let tmp = tempfile::tempdir().unwrap();
+    for id in ["architect-notes", "my-architect"] {
+        let home = named(&tmp, id);
+        let llm = Arc::new(Scripted::new(vec![text("ok")]));
+        assert_eq!(engine(&home, &llm, &tmp).ask("hi").await.unwrap(), "ok");
+    }
 }
 
 /// Why: criterion 1 — a corrupt agenda fails the ask instead of answering as

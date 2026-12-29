@@ -2326,7 +2326,7 @@ fn classify_claim_skipped_is_duplicate() {
 /// REGRESSION (#5126): a claim another holder owns must not classify as a
 /// completed duplicate.
 ///
-/// Why: `DuplicateSkip` is the arm that sets `Verdict::Approve` and returns. A
+/// Why: `DuplicateSkip` is only for a completed review. A
 /// stranded `InProgress` record — what a process that died between `claim` and
 /// `complete` leaves behind — reached that arm too, so for the whole
 /// `DEDUP_STALE_SECS` window every re-run of that PR reported approval for a

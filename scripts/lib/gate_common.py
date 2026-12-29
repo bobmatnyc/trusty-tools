@@ -11,6 +11,9 @@ import shlex
 
 PLAN_SCHEMA = "test-gate-plan/1"
 GUI = "trusty-code-gui"
+NOTE = "select-test-crates: note: "
+HOLD_EXIT = 10  # the selector's exit code for an unclassified path
+HELD_PATH = "select-test-crates: unclassified path: "
 SHA = re.compile(r"[0-9a-f]{40}")
 
 
@@ -18,8 +21,22 @@ class Doubt(Exception):
     """An input the gate cannot judge. It always ends in exit 5."""
 
 
+class Unclassified(Doubt):
+    """The selector holds: no rule knows these changed paths (#14240)."""
+
+    def __init__(self, paths):
+        super().__init__(f"{len(paths)} unclassified path(s): {', '.join(paths)}; add a rule and a selftest case "
+                         "for each to scripts/select-test-crates.sh, then plan again")
+        self.paths = paths
+
+
 def dumps(value):
     return json.dumps(value, indent=2, sort_keys=True) + "\n"
+
+
+def warnings_of(stderr):
+    """The selector's stderr without its notes, which explain a rule and report no failure (#14170)."""
+    return [line for line in stderr.splitlines() if line and not line.startswith(NOTE)]
 
 
 def digest(plan):

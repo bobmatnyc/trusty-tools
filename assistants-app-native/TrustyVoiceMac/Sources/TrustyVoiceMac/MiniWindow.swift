@@ -1,0 +1,126 @@
+import AppKit
+import Observation
+import SwiftUI
+import VoiceMacCore
+
+/// Why: the face floats over the app that the user types in and must never take its keyboard.
+/// What: a borderless panel that is never the key window and never activates this app. Outside the circle it is
+/// transparent, and macOS gives clicks there to the window behind it. It keeps its place over a restart.
+/// Test: by hand on a Mac; `FacePlaceTests`.
+@MainActor final class MiniWindow: NSObject, NSWindowDelegate {
+    private final class Panel: NSPanel {
+        override var canBecomeKey: Bool { false }
+        override var canBecomeMain: Bool { false }
+    }
+
+    private final class Host: NSHostingView<MiniView> {
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+        var isOpen = false
+        /// A corner does nothing, even if macOS sends its click here. The face stands on the lower edge of the window.
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            let own = superview.map { convert(point, from: $0) } ?? point
+            let fromBelow = isFlipped ? bounds.height - own.y : own.y
+            let size = CGSize(width: FacePlace.diameter, height: FacePlace.diameter)
+            let isOn = FacePlace.isOnFace(CGPoint(x: own.x, y: size.height - fromBelow), in: size, isOpen: isOpen)
+            return isOn ? super.hitTest(point) : nil
+        }
+    }
+
+    private static let place = "Mini"
+    private let app: DictationController
+    private let panel: Panel
+    private let host: Host
+    private var folding: Task<Void, Never>?
+    /// The pane stays beside the face.
+    var moved: @MainActor () -> Void = {}
+    /// What is seen of the face, also while the window still has to become smaller.
+    var frame: NSRect? {
+        guard panel.isVisible else { return nil }
+        return host.isOpen ? panel.frame : FacePlace.window(isOpen: false, at: panel.frame, in: .zero)
+    }
+
+    init(app: DictationController) {
+        self.app = app
+        panel = Panel(contentRect: FacePlace.window(isOpen: false, at: .zero, in: .zero), styleMask: [.borderless, .nonactivatingPanel],
+                      backing: .buffered, defer: true)
+        host = Host(rootView: MiniView(app: app))
+        super.init()
+        // The window has its size; the view must not change it.
+        host.sizingOptions = []
+        panel.contentView = host
+        panel.isFloatingPanel = true
+        panel.level = .statusBar
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+        panel.hidesOnDeactivate = false
+        // `FullWindow` hides this app to give the keyboard back; the face stays.
+        panel.canHide = false
+        panel.isReleasedWhenClosed = false
+        panel.isRestorable = false
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
+        panel.title = "Trusty Voice Mini"
+        panel.delegate = self
+        panel.setFrameUsingName(Self.place)
+        panel.setFrame(FacePlace.window(isOpen: false, at: panel.frame, in: .zero), display: false)
+        follow()
+    }
+
+    private func follow() {
+        withObservationTracking { update(isVisible: app.isMiniVisible, isOpen: app.isFaceOpen) } onChange: { [weak self] in
+            Task { @MainActor in self?.follow() }
+        }
+    }
+
+    private func update(isVisible: Bool, isOpen: Bool) {
+        if isOpen != host.isOpen { fold(isOpen) }
+        guard isVisible != panel.isVisible else { return moved() }
+        if isVisible {
+            bringOnScreen()
+            if isOpen { open() }
+            panel.orderFrontRegardless()
+            // The shape is known only after the first drawing.
+            Task { @MainActor [weak self] in self?.panel.invalidateShadow() }
+        } else {
+            panel.orderOut(nil)
+        }
+        moved()
+    }
+
+    /// The window has room for the whole circle before the circle grows, and gets smaller after it is folded. A new start in
+    /// between ends the folding.
+    private func fold(_ isOpen: Bool) {
+        host.isOpen = isOpen
+        folding?.cancel()
+        if isOpen { open() }
+        folding = Task { @MainActor [weak self] in
+            // A little longer than the animation of `MiniView`.
+            try? await Task.sleep(for: .milliseconds(Int(MiniView.foldSeconds * 1_000) + 80))
+            guard !Task.isCancelled, let self else { return }
+            if !isOpen { panel.setFrame(FacePlace.window(isOpen: false, at: panel.frame, in: .zero), display: true) }
+            panel.invalidateShadow()
+        }
+    }
+
+    /// Above the pane.
+    func raise() { if panel.isVisible { panel.orderFrontRegardless() } }
+
+    private func open() {
+        let middle = NSPoint(x: panel.frame.midX, y: panel.frame.minY + FacePlace.diameter / 4)
+        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(middle) }) ?? panel.screen ?? NSScreen.main else { return }
+        panel.setFrame(FacePlace.window(isOpen: true, at: panel.frame, in: screen.visibleFrame), display: true)
+    }
+
+    /// The first time, or when the display of the last place is gone: low on the screen with the pointer.
+    private func bringOnScreen() {
+        let isSaved = UserDefaults.standard.string(forKey: "NSWindow Frame \(Self.place)") != nil
+        guard !isSaved || !NSScreen.screens.contains(where: { $0.visibleFrame.intersects(panel.frame) }),
+              let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) ?? .main else { return }
+        panel.setFrameOrigin(NSPoint(x: screen.visibleFrame.midX - panel.frame.width / 2, y: screen.visibleFrame.minY + 80))
+    }
+
+    func windowDidMove(_ notification: Notification) {
+        panel.saveFrame(usingName: Self.place)
+        moved()
+    }
+}

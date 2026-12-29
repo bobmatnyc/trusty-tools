@@ -40,6 +40,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
+use crate::commands::pm_guard_bash::body_reading::reads_bodies;
 use crate::commands::pm_guard_trust_anchor_paths::eq_fold;
 use trusty_mpm::core::standalone::hooks::egress::{
     EgressGuardState, disables_all_hooks, egress_guard_state,
@@ -48,7 +49,7 @@ use trusty_mpm::core::trusty_tools_config::{CRATE_NAME, managed_claude_config_di
 
 use super::{
     AnchorWrite, Anchors, EDIT_TOOLS, FileId, Placed, Resolved, UnplaceableWrite, WorkDirs,
-    dequote, file_id, place, resolve, starts_with_ci,
+    dequote, file_id, place, resolve,
 };
 
 /// The characters that start a glob or an expansion in a shell word.
@@ -186,12 +187,10 @@ impl Anchors {
             return None;
         };
         match resolve(&path) {
-            Resolved::Path(dir) => {
-                let above = self.guarded.iter().any(|g| starts_with_ci(g, &dir));
-                let fenced = self.fence.iter().any(|f| starts_with_ci(&dir, f));
-                (above || fenced).then(|| super::anchor_reason(&word))
-            }
-            Resolved::Unresolvable => Some(super::unresolvable_reason(&word)),
+            Resolved::Path(dir) => self
+                .holds_anchor(&dir, home)
+                .then(|| super::anchor_reason(&word)),
+            Resolved::Unresolvable => self.unresolvable(&path, &word),
         }
     }
 }
@@ -289,13 +288,18 @@ pub(super) fn project_settings_verdict(
                 let dir = dir.trim_end_matches('/');
                 targets.extend(SETTINGS_NAMES.iter().map(|n| (format!("{dir}/{n}"), true)));
             }
-            AnchorWrite::DirChange(_) | AnchorWrite::ProgramDir { .. } => {}
+            AnchorWrite::DirChange(_)
+            | AnchorWrite::ProgramDir { .. }
+            | AnchorWrite::Unseen => {}
         }
     }
     // A wrapper's directory option leaves two bases: the hook cwd and none.
     let bases = WorkDirs::of(writes, cwd, home);
+    // #14108: with a body read, no base refuses nothing, so each directory the
+    // command spells is one.
     bases
         .bases()
+        .chain(bases.in_bodies().iter().map(|dir| Some(dir.as_path())))
         .find_map(|base| judge_settings(edit, &targets, &dirs, base, home))
 }
 
@@ -311,7 +315,8 @@ fn judge_settings(
         let Placed::At(lexical) = place(spelling, base, home, true) else {
             let name = spelling.trim_end_matches('/').rsplit('/').next()?;
             // #10107: folded as APFS compares names.
-            return eq_fold(name, CLAUDE_DIR).then(|| unplaceable_reason(spelling));
+            return (!reads_bodies() && eq_fold(name, CLAUDE_DIR))
+                .then(|| unplaceable_reason(spelling));
         };
         let dir = claude_dir(&lexical)?;
         judge_claude_dir(&dir, *incoming).map(|why| project_reason(spelling, &why))
@@ -322,7 +327,8 @@ fn judge_settings(
     targets.iter().find_map(|(spelling, shell)| {
         let Placed::At(lexical) = place(spelling, base, home, *shell) else {
             let name = spelling.trim_end_matches('/').rsplit('/').next()?;
-            return is_settings_name(name).then(|| unplaceable_reason(spelling));
+            return (!reads_bodies() && is_settings_name(name))
+                .then(|| unplaceable_reason(spelling));
         };
         let dir = settings_dir(&lexical)?;
         judge_settings_write(edit, &lexical, &dir).map(|why| project_reason(spelling, &why))

@@ -44,6 +44,9 @@ use serde_json::{Value, json};
 // links this crate only for the wire types must not gain `toml`.
 #[cfg(feature = "config")]
 pub mod config;
+// #13964: the startup guard is the crate's only `reqwest` user; a wire-only
+// consumer turns off the default `daemon-bridge` feature.
+#[cfg(feature = "daemon-bridge")]
 pub mod daemon_bridge;
 // #6316: shared stdio↔UDS forwarder. Behind `daemon-bridge-json-rpc` because
 // it is the crate's only `trusty-common` consumer — see the README's Features
@@ -52,6 +55,7 @@ pub mod daemon_bridge;
 pub mod daemon_bridge_json_rpc;
 pub mod openrpc;
 pub mod service;
+#[cfg(feature = "daemon-bridge")]
 pub mod single_flight;
 
 // #7452: the config authority's entry points, re-exported so a consumer
@@ -60,11 +64,13 @@ pub mod single_flight;
 pub use config::{
     McpConfigError, McpConfigFile, McpServerConfig, McpServerOverride, McpTransport, resolve,
 };
+#[cfg(feature = "daemon-bridge")]
 pub use daemon_bridge::{DaemonBridgeConfig, ensure_daemon_up};
 // #6316: shared stdio↔UDS forwarder.
 #[cfg(feature = "daemon-bridge-json-rpc")]
 pub use daemon_bridge_json_rpc::{DaemonBridgeJsonRpc, UdsBridgeConfig, run_stdio_bridge};
 pub use service::ServiceDescriptor;
+#[cfg(feature = "daemon-bridge")]
 pub use single_flight::{StartLock, ensure_daemon_up_single_flight};
 
 /// JSON-RPC 2.0 error codes.

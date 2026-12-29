@@ -134,6 +134,11 @@ impl WriteClasses {
             .unwrap_or(WriteClass::Refused)
     }
 
+    /// Require a literal opt-in for an approval-only tool.
+    pub(crate) fn explicitly_approved(&self, tool: &str) -> bool {
+        self.rows.get(tool) == Some(&WriteClass::Approve)
+    }
+
     /// Whether a row names `tool` or one of its `<tool>.<action>` keys.
     /// Test: `crate::ask::tests::google_writes_tests::a_google_write_is_registered_only_where_a_row_names_it`.
     pub fn names_tool(&self, tool: &str) -> bool {

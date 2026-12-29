@@ -15,7 +15,6 @@
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use anyhow::Context;
 use serde::{Deserialize, Serialize};
@@ -229,7 +228,7 @@ fn clone_repo(url: &str, project_dir: &Path, git_env: &[(&str, &OsStr)]) -> anyh
             project_dir.display()
         )
     })?;
-    let status = Command::new("git")
+    let status = trusty_common::git::command()
         .args(["clone", "--depth", "1", url, "repo"])
         .envs(git_env.iter().copied())
         .current_dir(project_dir)
@@ -251,7 +250,7 @@ fn clone_repo(url: &str, project_dir: &Path, git_env: &[(&str, &OsStr)]) -> anyh
 /// succeeds.
 /// Test: integration-only.
 fn pull_ff_only(repo_dir: &Path) {
-    let result = Command::new("git")
+    let result = trusty_common::git::command()
         .args(["pull", "--ff-only"])
         .current_dir(repo_dir)
         .status();
@@ -363,6 +362,7 @@ fn write_marker(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::process::Command;
     use trusty_common::credentials::test_sandbox::CredentialSandbox;
 
     /// RAII guard that clears an env var for the duration of a test and restores

@@ -64,6 +64,8 @@ pub mod inproject_hygiene;
 pub(crate) mod inproject_hygiene_sweep;
 mod inproject_start_point;
 mod launch_on_main;
+// #13833: the launch probe looks for the runtime the record names.
+mod launch_probe;
 /// Post-send "did the relaunch actually take?" status check (#6766).
 mod launch_verify;
 mod lifecycle;
@@ -104,6 +106,9 @@ mod resume_claim_tests;
 // #8983: the resume grant across both daemon resume paths.
 #[cfg(test)]
 mod resume_grant_tests;
+// #14511: what a session gets back after its tmux server is lost.
+#[cfg(test)]
+mod resume_conversation_tests;
 // #11983: an operator resume reactivates its decommissioned project.
 #[cfg(test)]
 mod resume_reactivate_tests;

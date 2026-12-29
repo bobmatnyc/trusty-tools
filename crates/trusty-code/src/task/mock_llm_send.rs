@@ -244,7 +244,8 @@ mod tests {
             Some(MOCK_LLM_ECHO_SOAK_LOAD),
             Some(MOCK_LLM_ECHO_SLOW),
             Some(MOCK_LLM_ECHO_WAIT),
-            Some("send_email"),
+            // #14139: the near-miss "send_email" now refuses; see
+            // `unknown_mock_mode_refuses_and_never_builds_the_live_client`.
         ] {
             // SAFETY: test-only env mutation; serialized by `MOCK_LLM_ENV_LOCK`.
             unsafe {

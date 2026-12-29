@@ -21,6 +21,7 @@ use super::architect_pane_verbs::DENY_VERBS;
 use super::credential_print::{basename, code_operands, evaluator_name};
 use super::floor_d4::{EXEC_FLAGS, program_positions, segments};
 use super::heredoc::{blank_spans, data_bodies};
+use super::plain_reading;
 use super::shell_lex::{DASH_C_SHELLS, xargs_utility_index};
 use crate::commands::hook_rewrite::{is_env_assignment, strip_wrapper_prefix};
 use crate::commands::program_word::COMMAND_WRAPPERS;
@@ -54,7 +55,8 @@ pub(super) fn runner_texts(argv: &[String], pos: usize) -> Vec<String> {
     (0..after.len())
         .filter(|&i| !after[i].starts_with('-'))
         .take(MAX_RUNNER_SUFFIXES)
-        .map(|i| after[i..].join(" "))
+        // #14108: in the form of the reading in force.
+        .map(|i| plain_reading::spelled("", after[i..].join(" ")))
         .collect()
 }
 

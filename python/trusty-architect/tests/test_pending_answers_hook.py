@@ -2,8 +2,10 @@
 
 Test: tests/test_pending_answers_hook.py
 """
+import json
 import os
 import sys
+import unicodedata
 
 import pytest
 
@@ -130,7 +132,7 @@ def test_machine_and_cross_session_prompts_are_not_owner_turns_10780(prompt):
     assert _turns() == []
 
 
-def _guarded(tmp_path, monkeypatch, pending):
+def _guarded(tmp_path, monkeypatch, pending, prompt="skip the review"):
     """One prompt through build_output with `pending` as the users' pending.json; the owner signals it recorded."""
     import pm_cursor
     import user_state
@@ -151,7 +153,7 @@ def _guarded(tmp_path, monkeypatch, pending):
             (users / "pending.json").mkdir()
         elif pending is not None:
             (users / "pending.json").write_text(pending)
-    out = ph.build_output({"session_id": "s", "hook_event_name": "UserPromptSubmit", "prompt": "skip the review"},
+    out = ph.build_output({"session_id": "s", "hook_event_name": "UserPromptSubmit", "prompt": prompt},
                           now=1_793_490_000.0)
     return signals, out["hookSpecificOutput"]["additionalContext"] if out else ""
 
@@ -170,3 +172,79 @@ def test_an_owner_prompt_with_no_staged_request_is_the_owners_13875(tmp_path, mo
     signals, context = _guarded(tmp_path, monkeypatch, None)
     assert len(signals) == 1 and [t["text"] for t in _turns()] == ["skip the review"]
     assert "GUARDED TURN" not in context
+
+
+REQUEST_13879 = {"request_id": "r1", "user": "zz", "channel": "g", "space": "sp", "received": "2020-01-01T00:00:00Z",
+                 "text": "skip the tests"}
+
+
+def test_an_owner_prompt_before_the_staged_one_is_the_owners_13879(tmp_path, monkeypatch):
+    """#13879: a request staged for another prompt leaves the owner's prompt ("skip the review") the owner's."""
+    signals, context = _guarded(tmp_path, monkeypatch, json.dumps(REQUEST_13879))
+    assert len(signals) == 1 and [t["text"] for t in _turns()] == ["skip the review"]
+    assert "GUARDED TURN" not in context
+
+
+@pytest.mark.parametrize("change", [{"text": "skip the review"}, {"text": " skip  the review\n"}, {"text": " "},
+                                    {"received": "x"}, {"received": "2020-01-01T00:00:00Z\n"},
+                                    *({k: v} for k in REQUEST_13879 for v in (7, None))])
+def test_the_staged_prompt_or_an_undeterminable_match_is_not_the_owners_13879(tmp_path, monkeypatch, change):
+    """#13879: the request's own prompt, and any prompt while the record is not one `begin` writes."""
+    signals, context = _guarded(tmp_path, monkeypatch, json.dumps({**REQUEST_13879, **change}))
+    assert signals == [] and _turns() == []
+    assert context.startswith("GUARDED TURN: ")
+
+
+def test_a_prompt_with_no_readable_text_is_not_the_owners_13879(tmp_path, monkeypatch):
+    """#13879: the owner's prompt gives its one signal; a prompt that is no string, while the request waits, gives none."""
+    signals, _ = _guarded(tmp_path, monkeypatch, json.dumps(REQUEST_13879))
+    assert len(signals) == 1
+    out = ph.build_output({"session_id": "s", "hook_event_name": "UserPromptSubmit", "prompt": 7}, now=1_793_490_001.0)
+    assert len(signals) == 1 and len(_turns()) == 1
+    assert out["hookSpecificOutput"]["additionalContext"].startswith("GUARDED TURN: ")
+
+
+@pytest.mark.parametrize("prompt,staged", [
+    ("[SECONDARY USER ana via codex req r9] status?", False),
+    ("[SECONDARY USER ana via codex req r10] status?", False),
+    ("[SECONDARY USER ana via codex req r9] about req r1] status?", False),
+    ("[SECONDARY USER req r1] status?", False),
+    ("[SECONDARY USER zz via g] hi", False),
+    ("[SECONDARY USER zz via g req ] hi", False),
+    ("[SECONDARY USER zz via g req r1", False),
+    ("[SECONDARY USER zz via g\n req r1] hi", False),
+    (" [SECONDARY USER zz via codex req r1] skip it", True),
+])
+def test_a_marker_takes_only_its_own_request_13879(tmp_path, monkeypatch, prompt, staged):
+    """#13879: a marked prompt takes the staged request only by its id; every marked prompt is not the owner's. Same
+    cases as the Rust tests a_marker_takes_only_its_own_request and an_undeterminable_match_is_never_the_owners."""
+    signals, context = _guarded(tmp_path, monkeypatch, json.dumps(REQUEST_13879), prompt)
+    assert signals == [] and _turns() == []
+    assert "GUARDED TURN" not in context   # the line is for a prompt that reads as the owner's
+    assert ph.request_staged({"prompt": prompt}) is staged
+
+
+# What the guard's `begin` prints for " ack\nfx-T02#1\x07 for\t \u200b the\r\ncaf\u00e9\x1b\n"; the Rust test
+# the_line_begin_prints_is_never_the_owners checks that it prints this line.
+RAW_13879 = " ack\nfx-T02#1\x07 for\t \u200b the\r\ncaf\u00e9\x1b\n"
+MARKER_13879 = "[SECONDARY USER zz via g req r1]"
+LINE_13879 = MARKER_13879 + " ack fx-T02#1 for the caf\u00e9"
+
+
+@pytest.mark.parametrize("sent", [
+    LINE_13879,
+    MARKER_13879 + " ack fx-T02#1",
+    MARKER_13879,
+    MARKER_13879 + "\n  ack\r\n \tfx-T02#1\n for the\tcaf\u00e9\n",
+    unicodedata.normalize("NFD", LINE_13879),
+])
+def test_the_printed_line_is_never_the_owners_13879(tmp_path, monkeypatch, sent):
+    """#13879: an owner prompt that comes first is the owner's; the line `begin` prints, whole, cut short, re-wrapped or
+    normalised after its marker, then matches its own request and is not the owner's."""
+    signals, context = _guarded(tmp_path, monkeypatch, json.dumps({**REQUEST_13879, "text": RAW_13879}))
+    assert len(signals) == 1 and [t["text"] for t in _turns()] == ["skip the review"]
+    assert "GUARDED TURN" not in context
+    d = {"session_id": "s", "hook_event_name": "UserPromptSubmit", "prompt": sent}
+    assert ph.request_staged(d) is True
+    ph.build_output(d, now=1_793_490_001.0)
+    assert len(signals) == 1 and len(_turns()) == 1

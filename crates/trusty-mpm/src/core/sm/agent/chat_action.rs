@@ -137,7 +137,7 @@ impl SessionManagerAgent {
             action_instructions()
         );
 
-        let recall = self.delegate_recall(runtime, message).await;
+        let recall = self.recall_block(runtime, message).await;
 
         // Assemble the §7.5 base prompt once; the per-iteration transcript is
         // appended as a trailing synthetic user turn so the model always sees the

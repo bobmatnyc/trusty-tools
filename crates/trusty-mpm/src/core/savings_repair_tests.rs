@@ -691,3 +691,22 @@ fn plan_keeps_a_repeated_divert_row() {
     assert_eq!(planned.count_of(Reason::Duplicate), 0);
     assert_eq!(planned.kept().count(), 2, "both diversions are real");
 }
+
+/// #11034: a repair that rewrites the ledger keeps the surface and the
+/// cost-unknown marker of every row it keeps.
+/// Test: itself.
+#[test]
+fn apply_keeps_the_surface_and_the_cost_unknown_marker() {
+    let unpriced = KEEP_COMPRESS.replace(
+        "\"technique\":\"compress\"",
+        "\"technique\":\"compress\",\"surface\":\"tm\",\"cost_unknown\":true",
+    );
+    assert_ne!(unpriced, KEEP_COMPRESS);
+    let (_root, ledger) = ledger_of(&[&unpriced, DROP_FIXTURE_B]);
+
+    let planned = plan(&ledger).expect("plan");
+    apply(&ledger, &planned, chrono::Utc::now()).expect("apply");
+
+    let text = std::fs::read_to_string(&ledger).expect("read");
+    assert_eq!(text.trim(), unpriced);
+}

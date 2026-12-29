@@ -393,12 +393,13 @@ pub struct Delegation {
     /// basis (#8257). `None` for every record no operator repaired.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repair: Option<DelegationRepair>,
-    /// The ledger task id the dispatch prompt bound, as `<id>@MMDD` (#11674).
+    /// The ledger task id the dispatch prompt bound, as `<id>@MMDD` (#11674),
+    /// or as `<id>` when the prompt gave no stamp (#14486).
     ///
     /// Why: [`Self::task`] is a free-text description and [`Self::agent_id`] a
     /// runtime id; neither is the ledger task the subagent's handback must
     /// restate, so the `SubagentStop` check needs its own field.
-    /// What: the first `Task: <id>@MMDD` line of `input.prompt`, parsed by
+    /// What: the `Task: <id>[@MMDD]` line of `input.prompt`, parsed by
     /// [`crate::core::subagent_task_roundtrip::dispatch_task`]. `None` when the
     /// prompt binds no task (goal ids and `#N` issue numbers never bind).
     /// Test: `subagent_task_roundtrip_dispatch_records_the_bound_task`.

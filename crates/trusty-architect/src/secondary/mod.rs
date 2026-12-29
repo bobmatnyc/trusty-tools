@@ -6,20 +6,23 @@
 //! ops never); the PreToolUse hook is the control and must fail closed
 //! (SPEC-ARCHITECT-SECONDARY-USERS SU-18..24).
 //! What: [`cli::run`] is both scripts' command line (`pre-tool`, `prompt`,
-//! `reply-check`, `begin`, `sweep`); the rules live in `decide` and `bash`,
+//! `reply-check`, `begin`, `sweep`, `cancel`); the rules live in `decide` and `bash`,
 //! the audit trail and burst suspension in `audit`, intake and prompt
-//! tagging in `intake`, the reply filter and retention in `reply`. Nothing
+//! tagging in `intake` and `prompt`, the reply filter and retention in `reply`. Nothing
 //! here sends a message or touches a channel.
 //! Test: `secondary_cli_matches_python_goldens` (tests/secondary_parity.rs),
 //! `hook_program_denies_ops_agent_and_sendmessage_to_a_secondary_user` (tests/hooks_guard.rs).
 
 mod audit;
 mod bash;
+mod cancel; // #13886: drops the request that waits
 pub mod cli;
 mod decide;
+pub mod emit; // #13879: begin's line is printed, or its request is taken back
 mod fsio;
 mod intake;
 mod options; // See #12599 PR 2
+mod prompt; // #13886: the prompt hook, which blocks what it cannot limit
 pub(crate) mod pyerr; // #12599 PR 5: also the hooks' tick line
 mod registry;
 mod reply;

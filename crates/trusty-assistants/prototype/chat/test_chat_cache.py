@@ -77,7 +77,7 @@ global.fetch = async (path, opts) => {
     releaseFresh(); await tick();
     if (!posts()) { submit(); await tick(); }
     const es = sources[sources.length - 1];
-    fire(es, "chunk", { text: "Fresh reply" }); fire(es, "done", {}); await tick(); await tick();
+    await fire(es, "chunk", { text: "Fresh reply" }); await fire(es, "done", {}); await tick(); await tick();
     Object.assign(out.early, { text: byId.events.textContent, stored: stored().turns.map((t) => t.reply) });
     console.log(JSON.stringify(out)); return;
   }

@@ -1,7 +1,7 @@
 //! #13016: [`Assigned::write_readings`] keeps the copy as written; #13033:
 //! [`Assigned::readings`] returns finished readings only.
 
-use super::super::written_writes;
+use super::super::{anchor_writes, written_writes};
 use super::{AnchorWrite, Assigned, MAX_READINGS, TOO_MANY_READINGS, opaque_dest};
 use crate::commands::pm_guard_bash::heredoc::scan_work::{Site, take};
 
@@ -179,4 +179,29 @@ fn an_unresolved_chain_past_the_limit_is_refused_12322() {
         reason.contains("resolves through more than 4 nested variables"),
         "{reason}"
     );
+}
+
+/// #13972: finding a command's writes reads each text of a nested command a
+/// fixed number of times, not once for every wrapper level around it. The
+/// commands are the #9720 shape, shorter; a count of bytes does not depend on
+/// the host's speed.
+#[test]
+fn a_nested_command_is_read_once_per_level_13972() {
+    const LEVELS: usize = 12;
+    for prefix in ["time eval ", "nohup eval "] {
+        for write in ["", "> /q/out"] {
+            let body = "<<x a.b ".repeat(500);
+            let command = format!("{}{body}{write}", prefix.repeat(LEVELS));
+            take(Site::TextRead);
+            let writes = anchor_writes(&command);
+            let read = take(Site::TextRead);
+            assert!(writes.is_ok(), "{prefix:?} {write:?}: {writes:?}");
+            // Three reads of the text of each level, the innermost included.
+            let bound = (3 * (LEVELS + 1) * command.len()) as u64;
+            assert!(
+                0 < read && read <= bound,
+                "{prefix:?} {write:?}: {read} bytes read, over {bound}"
+            );
+        }
+    }
 }

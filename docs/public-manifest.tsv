@@ -110,6 +110,7 @@ PAGE	tools	docs/trusty-assistants/README.md	/tools/trusty-assistants	trusty-assi
 PAGE	tools	docs/trusty-search/README.md	/tools/trusty-search	trusty-search
 PAGE	tools	docs/trusty-memory/README.md	/tools/trusty-memory	trusty-memory
 PAGE	tools	docs/trusty-memory/backup-restore-upgrade.md	/tools/trusty-memory/backup-restore-upgrade	trusty-memory backup, restore and upgrade
+PAGE	tools	docs/trusty-markdown/README.md	/tools/trusty-markdown	trusty-markdown
 PAGE	tools	docs/trusty-analyze/README.md	/tools/trusty-analyze	trusty-analyze
 PAGE	tools	docs/trusty-code/README.md	/tools/trusty-code	trusty-code
 PAGE	tools	docs/trusty-common/README.md	/tools/trusty-common	trusty-common
@@ -121,6 +122,7 @@ PAGE	tools	docs/trusty-console/secrets.md	/tools/trusty-console/secrets	Console 
 SECTION	roadmap	Roadmap
 PAGE	roadmap	docs/roadmap/trusty-tools.md	/roadmap	trusty-tools roadmap
 PAGE	roadmap	docs/roadmap/trusty-mpm.md	/roadmap/trusty-mpm	trusty-mpm roadmap (moved)
+PAGE	roadmap	docs/roadmap/trusty-markdown.md	/roadmap/trusty-markdown	trusty-markdown roadmap
 
 SECTION	guides	User Guides
 PAGE	guides	docs/trusty-assistants/user/quickstart.md	/guides/trusty-assistants/quickstart	trusty-assistants Quickstart

@@ -3,7 +3,7 @@ name: tm-fleet-check
 description: The Architect's supervision pass. Read the records, verify the observation channel, discover the live tmux sessions, read the poller's alerts and any push events, capture the panes that need it (a full poll when there are no events), answer high-confidence prompts, escalate the rest to the user, check the work against the goals, and update the records in `local/`. Architect only.
 user-invocable: true
 metadata:
-  version: "0.1.1"
+  version: "0.1.2"
 category: monitoring
 tags: [architect, fleet, monitoring, tmux]
 effort: high
@@ -130,12 +130,13 @@ its `CLAUDE.md`.
    By hand, the same steps are:
 
    ```sh
-   tmux send-keys -t '=<session>:' -l '[<Name> Architect HH:MMZ] Architect answer: … (basis: …)'
+   tmux copy-mode -q -t '=<session>:' \; send-keys -t '=<session>:' -l '[<Name> Architect HH:MMZ] Architect answer: … (basis: …)'
    tm architect input-state '=<session>:'    # typed | <the start of your text>
-   tmux send-keys -t '=<session>:' Enter
+   tmux copy-mode -q -t '=<session>:' \; send-keys -t '=<session>:' Enter
    ```
 
-   Press Enter only when the state is `typed` and your message starts with
+   When typing by hand, write a final `;` in the text as `\;`, or tmux drops
+   it. Press Enter only when the state is `typed` and your message starts with
    the printed text. The command prints only the `❯` row, cut at 100
    characters, so a message that wraps shows its first row alone. Otherwise
    do not press Enter; record it and check again next pass. Before typing

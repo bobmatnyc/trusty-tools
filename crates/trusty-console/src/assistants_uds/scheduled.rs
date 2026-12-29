@@ -6,7 +6,8 @@
 //! asked to see finished results in the chat; the console reads the thread
 //! files itself (option A: no `ta` change).
 //! What: [`read_scheduled`] lists `<home>/stores/threads/thr_*.json`, keeps a
-//! thread whose origin is `task` and whose key starts `plan_`, and serves
+//! thread whose origin is `task` and whose key starts `plan_` (#12800: or an
+//! `event` thread of a routine check, by [`CheckRuns`]), and serves
 //! each `done` turn as a [`Turn`] with `origin: "scheduled"` and `plan`, the
 //! id parsed from the thread key ([`plan_id_of`]). Every path is
 //! canonicalized and must stay under the instance home and its `stores/`; the
@@ -31,6 +32,7 @@ use std::time::SystemTime;
 use serde::Deserialize;
 use tracing::warn;
 
+use super::check_runs::{CheckRuns, turn_of};
 use super::plans_cli::valid_plan_id;
 use super::turns::{STORES_DIR, Turn, TurnTail, open_nonblocking};
 
@@ -44,6 +46,10 @@ pub const PLAN_KEY_PREFIX: &str = "plan_";
 
 /// The `origin` value a scheduled turn is served with.
 pub const SCHEDULED_ORIGIN: &str = "scheduled";
+
+/// The thread origin of a check's turn (`plan/check_tick.rs` `thread_ref`).
+/// Test: `tests::the_check_records_match_the_source`.
+const CHECK_ORIGIN: &str = "event";
 
 // See #13112: the cap applies before the origin filter, so other threads count against it.
 /// Most thread files read per request; the newest by modification time win.
@@ -70,15 +76,21 @@ struct ThreadHead {
 }
 
 impl ThreadHead {
-    /// A `task` thread keyed `plan_…`.
-    fn is_plan(&self) -> bool {
-        self.origin == "task" && self.key.starts_with(PLAN_KEY_PREFIX)
+    /// A `task` thread keyed `plan_…`, or a check's `event` thread.
+    fn is_plan(&self, checks: &CheckRuns) -> bool {
+        match self.origin.as_str() {
+            "task" => self.key.starts_with(PLAN_KEY_PREFIX),
+            // #12800: other events have threads too; the plan store decides.
+            CHECK_ORIGIN => checks.title_of(&self.key).is_some(),
+            _ => false,
+        }
     }
 }
 
 /// The rest of a plan thread file the console reads (`ask/threads.rs` `Thread`).
 #[derive(Debug, Deserialize)]
 struct ThreadFile {
+    origin: String,
     key: String,
     created: String,
     turns: Vec<ThreadTurnFile>,
@@ -158,10 +170,11 @@ pub fn read_scheduled(home: &Path, limit: usize) -> Scheduled {
 /// time. A file that escapes, is not a regular file, exceeds
 /// [`MAX_THREAD_BYTES`], fails to read or does not parse is logged by file
 /// name and reason and adds one to `skipped`; a well-formed thread that is
-/// not a `task` thread keyed `plan_…` is ignored. Of a plan thread, only a
+/// no plan's or check's thread is ignored. Of a plan thread, only a
 /// `done` turn with a reply is served; `asked_at` is the thread's `created`
 /// for its first turn. At most `limit` turns are held at any time. A file the
-/// remaining budget cannot hold stops the read and sets `truncated`.
+/// remaining budget cannot hold stops the read and sets `truncated`. #12800:
+/// the failures of routine checks come from [`CheckRuns`].
 ///
 /// # Errors
 ///
@@ -171,16 +184,17 @@ pub fn read_scheduled(home: &Path, limit: usize) -> Scheduled {
 /// `turns_refuses_a_thread_symlink_outside_the_stores` (`tests/assistants_routes.rs`).
 pub(super) fn read_scheduled_within(home: &Path, limit: usize, max_bytes: u64) -> Scheduled {
     let mut out = Scheduled::default();
-    let Some((threads, files)) = list_thread_files(home, &mut out) else {
-        return out;
-    };
+    // #12800: a check that could not look has no thread, only a store line.
+    let mut checks = CheckRuns::read(home, limit, &mut out);
+    let failures = std::mem::take(&mut checks.failures);
+    let mut kept: Vec<(Turn, String)> = failures.into_iter().map(|t| (t, String::new())).collect();
+    let (threads, files) = list_thread_files(home, &mut out).unwrap_or_default();
     let mut budget = max_bytes;
-    let mut kept: Vec<(Turn, String)> = Vec::new();
     for path in files {
         let name = file_name(&path);
-        match read_thread(&threads, &path, &mut budget) {
+        match read_thread(&threads, &path, &checks, &mut budget) {
             Ok(Outcome::Plan(thread)) => {
-                for turn in finished(thread) {
+                for turn in finished(thread, &checks) {
                     out.total += 1;
                     kept.push((turn, name.clone()));
                 }
@@ -290,7 +304,7 @@ fn list_thread_files(home: &Path, out: &mut Scheduled) -> Option<(PathBuf, Vec<P
 
 /// `path` canonicalized; absence is `None`, any other failure is logged and
 /// counted under `label`.
-fn canonical(path: &Path, label: &str, out: &mut Scheduled) -> Option<PathBuf> {
+pub(super) fn canonical(path: &Path, label: &str, out: &mut Scheduled) -> Option<PathBuf> {
     match std::fs::canonicalize(path) {
         Ok(path) => Some(path),
         Err(e) if e.kind() == ErrorKind::NotFound => None,
@@ -303,7 +317,12 @@ fn canonical(path: &Path, label: &str, out: &mut Scheduled) -> Option<PathBuf> {
 
 /// One thread file, when it stays under `threads`, is a bounded regular file
 /// that fits `budget`, and parses.
-fn read_thread(threads: &Path, path: &Path, budget: &mut u64) -> Result<Outcome, Skip> {
+fn read_thread(
+    threads: &Path,
+    path: &Path,
+    checks: &CheckRuns,
+    budget: &mut u64,
+) -> Result<Outcome, Skip> {
     // #13112: canonicalize and check the prefix, so no symlink escapes.
     let real = std::fs::canonicalize(path).map_err(|e| Skip::Io(e.kind()))?;
     if !real.starts_with(threads) {
@@ -331,7 +350,7 @@ fn read_thread(threads: &Path, path: &Path, budget: &mut u64) -> Result<Outcome,
     }
     *budget = budget.saturating_sub(len);
     let head: ThreadHead = serde_json::from_slice(&body).map_err(|_| Skip::Parse)?;
-    if !head.is_plan() {
+    if !head.is_plan(checks) {
         return Ok(Outcome::NotPlan);
     }
     serde_json::from_slice(&body)
@@ -348,14 +367,17 @@ pub(super) fn plan_id_of(key: &str) -> Option<String> {
 }
 
 /// The served turns of a plan thread: each `done` turn with a reply, carrying
-/// the plan id from the thread key (#13112).
-fn finished(thread: ThreadFile) -> Vec<Turn> {
+/// the plan id from the thread key (#13112). #12800: a check's turn is
+/// [`turn_of`] the check, so no message text of its question is served.
+fn finished(thread: ThreadFile, checks: &CheckRuns) -> Vec<Turn> {
     let ThreadFile {
+        origin,
         key,
         created,
         turns,
     } = thread;
     let plan = plan_id_of(&key);
+    let check = checks.title_of(&key).filter(|_| origin == CHECK_ORIGIN);
     turns
         .into_iter()
         .enumerate()
@@ -365,14 +387,19 @@ fn finished(thread: ThreadFile) -> Vec<Turn> {
                 return None;
             }
             let answer = turn.reply?;
+            let asked_at = (i == 0).then(|| created.clone());
+            if let (Some(title), Some(plan)) = (check, plan.clone()) {
+                return Some(turn_of(plan, title, turn.at, asked_at, answer, false));
+            }
             Some(Turn {
                 at: turn.at,
-                asked_at: (i == 0).then(|| created.clone()),
+                asked_at,
                 question: turn.text,
                 answer,
                 thread_key: None,
                 origin: Some(SCHEDULED_ORIGIN.to_string()),
                 plan: plan.clone(),
+                check: None,
             })
         })
         .collect()

@@ -1,6 +1,6 @@
 //! Ledger task id round trip for subagent dispatches (#11674).
 //!
-//! Why: a PM dispatch can name the ledger task it serves (`Task: <id>@MMDD`),
+//! Why: a PM dispatch can name the ledger task it serves (`Task: <id>[@MMDD]`),
 //! but nothing checked that the subagent's handback restates it, so a missing
 //! or wrong id looked like any other return and was credited to whatever task
 //! was current. This module is the pure half of the check: the grammar, the
@@ -10,7 +10,8 @@
 //! [`pulse_task`] reads the strict pulse from a final message; [`classify`]
 //! turns a [`StopBinding`] plus the final message into one [`RoundtripEvent`]
 //! whose outcome is `ok`, `missing`, `mismatch` or `unbound`. Every error arm
-//! fails closed: only a bound id that the last line restates exactly is `ok`.
+//! fails closed: only a bound id that the last line restates is `ok`, and a
+//! stamp the dispatch carried is part of the id (#14486).
 //! Test: `subagent_task_roundtrip_tests.rs`.
 
 use std::io::Write;
@@ -18,6 +19,9 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use trusty_architect::tasks::track::tag::is_il_id;
+
+use crate::core::instruction_fold::step_fence;
 
 /// The `kind` of the notice line appended to the PM's `log.jsonl`.
 pub const LEDGER_EVENT_KIND: &str = "subagent_task";
@@ -77,7 +81,7 @@ impl Outcome {
 /// What the final line of a handback holds.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Pulse {
-    /// A strict `Task: <id>@MMDD | done: ...` line; the `<id>@MMDD` tag.
+    /// A strict `Task: <tag> | done: ...` line; the tag as written.
     Tagged(String),
     /// The last line starts with `Task:` but breaks the grammar.
     Malformed,
@@ -102,9 +106,9 @@ pub struct RoundtripEvent {
     pub tool_use_id: Option<String>,
     /// The subagent's runtime `agent_id`, when known.
     pub agent_id: Option<String>,
-    /// The bound `<id>@MMDD`, if any.
+    /// The bound `<id>@MMDD`, or `<id>` after an unstamped dispatch, if any.
     pub bound: Option<String>,
-    /// The `<id>@MMDD` the last line restated, if any.
+    /// The tag the last line restated, if any.
     pub returned: Option<String>,
     /// The verdict.
     pub outcome: Outcome,
@@ -121,41 +125,63 @@ pub struct RoundtripEvent {
 /// What: `[a-z][a-z0-9]{1,7}-T[0-9a-km-np-z]{2}@\d{4}`. A goal (`-G`) id, a
 /// bare `#N` issue number or a runtime agent id never matches.
 pub fn is_task_tag(tag: &str) -> bool {
-    let Some((id, stamp)) = tag.split_once('@') else {
-        return false;
-    };
-    let stamp_ok = stamp.len() == 4 && stamp.bytes().all(|b| b.is_ascii_digit());
-    let Some((code, suffix)) = id.split_once("-T") else {
-        return false;
-    };
-    let mut code_chars = code.chars();
-    let code_ok = code_chars.next().is_some_and(|c| c.is_ascii_lowercase())
-        && (2..=8).contains(&code.len())
-        && code_chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit());
-    let suffix_ok = suffix.len() == 2
-        && suffix
-            .chars()
-            .all(|c| c.is_ascii_digit() || (c.is_ascii_lowercase() && c != 'l' && c != 'o'));
-    stamp_ok && code_ok && suffix_ok
+    tag.split_once('@').is_some_and(|(id, stamp)| {
+        stamp.len() == 4 && stamp.bytes().all(|b| b.is_ascii_digit()) && is_il_id(id)
+    })
 }
 
-/// The ledger task a dispatch prompt binds: the first line that is
-/// `Task: <id>@MMDD`, or `None`.
+/// Is `tag` a task id with or without its stamp (#14486)?
+fn is_task_ref(tag: &str) -> bool {
+    is_task_tag(tag) || is_il_id(tag)
+}
+
+/// The task reference of one `Task: <id>[@MMDD]` line.
+///
+/// What: the token after `Task:` up to whitespace or `|`, less closing
+/// punctuation, when it is a whole id; a path (`<id>/x`, `<id>.md`) is not.
+fn line_ref(line: &str) -> Option<&str> {
+    let token = line
+        .trim()
+        .strip_prefix("Task:")?
+        .trim_start()
+        .split(|c: char| c.is_whitespace() || c == '|')
+        .next()?
+        .trim_end_matches(['.', ',', ';', ':', ')']);
+    is_task_ref(token).then_some(token)
+}
+
+/// The ledger task a dispatch prompt binds: the id of its first task line,
+/// with the stamp when the prompt gives one, or `None`.
 ///
 /// Why: the PM writes the binding as a header line; quoted ids elsewhere in a
-/// prompt (a PR comment to post, a goal line) are content, not a binding.
-/// What: trims each line; takes the token after `Task:` up to whitespace or
-/// `|`; returns it when [`is_task_tag`] accepts it.
-/// Test: `subagent_task_roundtrip_dispatch_grammar`.
+/// prompt (a PR comment to post, a goal line) are content, not a binding. The
+/// guard's `dispatch_has_task` asks this function, so a dispatch the guard
+/// passes is always bound (#14486).
+/// What: the first task line is the header. An unstamped header takes the
+/// stamp of a later line only when that line names the same id; a line with
+/// another id never replaces it. An unstamped line in a code block (fenced, or
+/// indented by a tab or four spaces) is no task line; a stamped one is.
+/// Test: `subagent_task_roundtrip_dispatch_grammar`,
+/// `subagent_task_roundtrip_unstamped_dispatch_binds`,
+/// `subagent_task_roundtrip_a_later_line_with_another_id_never_replaces_the_header`,
+/// `subagent_task_roundtrip_a_stamped_line_wins_over_an_unstamped_one`,
+/// `subagent_task_roundtrip_guard_and_binder_agree`.
 pub fn dispatch_task(prompt: &str) -> Option<String> {
-    prompt.lines().find_map(|line| {
-        let rest = line.trim().strip_prefix("Task:")?;
-        let token = rest
-            .trim_start()
-            .split(|c: char| c.is_whitespace() || c == '|')
-            .next()?;
-        is_task_tag(token).then(|| token.to_owned())
-    })
+    let mut fence = None;
+    let mut unstamped = None;
+    for line in prompt.lines() {
+        step_fence(&mut fence, line);
+        let Some(tag) = line_ref(line) else { continue };
+        // #14486: a stamped line naming another id is content, not the header.
+        if is_task_tag(tag) && unstamped.as_deref().is_none_or(|id| answers(id, tag)) {
+            return Some(tag.to_owned());
+        }
+        let code = fence.is_some() || line.starts_with('\t') || line.starts_with("    ");
+        if !code && unstamped.is_none() {
+            unstamped = Some(tag.to_owned());
+        }
+    }
+    unstamped
 }
 
 /// Read the strict pulse on the last non-empty line of `message`.
@@ -165,6 +191,11 @@ pub fn dispatch_task(prompt: &str) -> Option<String> {
 /// [`Pulse::Malformed`]; anything else is [`Pulse::Absent`].
 /// Test: `subagent_task_roundtrip_pulse_grammar`.
 pub fn pulse_task(message: &str) -> Pulse {
+    pulse_with(message, is_task_tag)
+}
+
+/// [`pulse_task`] with the tags it takes given by `accepts`.
+fn pulse_with(message: &str, accepts: fn(&str) -> bool) -> Pulse {
     let Some(last) = message.lines().map(str::trim).rfind(|l| !l.is_empty()) else {
         return Pulse::Absent;
     };
@@ -174,11 +205,18 @@ pub fn pulse_task(message: &str) -> Pulse {
     let parsed = last
         .strip_prefix("Task: ")
         .and_then(|rest| rest.split_once(" | done: "))
-        .filter(|(tag, done)| is_task_tag(tag) && !done.trim().is_empty());
+        .filter(|(tag, done)| accepts(tag) && !done.trim().is_empty());
     match parsed {
         Some((tag, _)) => Pulse::Tagged(tag.to_owned()),
         None => Pulse::Malformed,
     }
+}
+
+/// Does the restated tag `returned` answer the binding `bound`?
+///
+/// What: equality; an unstamped `bound` also takes its id with a stamp (#14486).
+fn answers(bound: &str, returned: &str) -> bool {
+    bound == returned || returned.split_once('@').is_some_and(|(id, _)| id == bound)
 }
 
 /// Judge one handback against its binding.
@@ -189,8 +227,12 @@ pub fn pulse_task(message: &str) -> Pulse {
 /// or the POST failed) and yields `unbound` with an `error`. A found binding
 /// with no `ledger_task` is `unbound`. Otherwise the pulse decides: `ok` when
 /// it equals the bound tag, `mismatch` when it names another, `missing` when
-/// it is absent or malformed (or the message itself is absent).
+/// it is absent or malformed (or the message itself is absent). After an
+/// unstamped dispatch the id alone decides, and a pulse may omit the stamp;
+/// otherwise a pulse with no stamp stays malformed (#14486).
 /// Test: `subagent_task_roundtrip_cases`,
+/// `subagent_task_roundtrip_unstamped_binding_accepts_both_handbacks`,
+/// `subagent_task_roundtrip_stamped_binding_still_needs_the_stamp`,
 /// `subagent_task_roundtrip_error_arms_never_record_ok`.
 pub fn classify(
     binding: Option<&StopBinding>,
@@ -208,8 +250,13 @@ pub fn classify(
     let bound = binding
         .filter(|b| b.delegation_found)
         .and_then(|b| b.ledger_task.clone());
+    // #14486: only an unstamped binding relaxes the stamp.
+    let accepts: fn(&str) -> bool = match bound.as_deref() {
+        Some(b) if is_il_id(b) => is_task_ref,
+        _ => is_task_tag,
+    };
     let pulse = match message {
-        Some(m) => pulse_task(m),
+        Some(m) => pulse_with(m, accepts),
         None => {
             errors.push("SubagentStop carried no last_assistant_message");
             Pulse::Absent
@@ -225,7 +272,7 @@ pub fn classify(
     let outcome = match (&bound, &returned) {
         (None, _) => Outcome::Unbound,
         (Some(_), None) => Outcome::Missing,
-        (Some(b), Some(r)) if b == r => Outcome::Ok,
+        (Some(b), Some(r)) if answers(b, r) => Outcome::Ok,
         (Some(_), Some(_)) => Outcome::Mismatch,
     };
     RoundtripEvent {

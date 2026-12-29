@@ -51,6 +51,13 @@ pub(crate) mod helpers;
 mod index_config;
 // #12819: `index_resolve`'s check for a corpus open that is still running.
 mod corpus_refusal;
+// #14185: a change refused with `index_loading` may be owed a reindex.
+mod deferred_reindex;
+// #14185: a change refused with `index_loading` lands after the load.
+#[cfg(test)]
+mod deferred_reindex_task_tests;
+#[cfg(test)]
+mod deferred_reindex_tests;
 // #5349: the single resolve-or-lazy-load path every index-scoped endpoint that
 // can restore a cold-parked index routes through.
 mod index_resolve;
@@ -243,6 +250,9 @@ mod tests_12810;
 // #13387: a cold load past the query deadline answers `index_loading`.
 #[cfg(test)]
 mod tests_13387;
+// #14256: a cold load logs its stages and the first query's time to complete.
+#[cfg(test)]
+mod tests_14256;
 // #13392: a query queued on the loading gate answers `index_loading`.
 #[cfg(test)]
 mod tests_13392;

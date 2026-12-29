@@ -25,7 +25,7 @@
 use tree_sitter::{Node, Parser};
 
 use super::operands::{Family, family_of};
-use crate::commands::pm_guard_bash::{carried_string, dash_c_argument};
+use crate::commands::pm_guard_bash::{carried_string, dash_c_argument, plain_reading};
 use crate::commands::pm_guard_secret_read::command_basename;
 use crate::commands::program_word::{Unresolved, resolve_program_word};
 
@@ -479,7 +479,8 @@ fn carrier_at(
         Some(w) if !matches!(program.as_str(), "eval" | "xargs") => !literal(w),
         _ => !rest.iter().all(literal),
     };
-    Some((script, computed))
+    // #14108: in the form of the reading in force.
+    Some((plain_reading::spelled(&program, script), computed))
 }
 
 /// Whether `node` holds a parameter or arithmetic expansion outside a

@@ -31,7 +31,7 @@ One tick every 15 minutes (`StartInterval 900`, `RunAtLoad false`). Every routin
 
 - **Tick checks**, first in every tick, at any load (#14231): overdue results, `scripts/perf_health_checks.py tick` (limit 180 s), alert delivery, then R1. While a longer routine runs, launchd starts no second tick, so the running tick repeats these checks every 15 minutes in the background.
 - **R1**, every tick: `perf_proc_mem_sample.py` reads `launchctl list`, `ps`, swap, memory pressure and `vm_stat`, and appends one row. Read-only. Limit 300 s.
-- **R2**, once a day in the 03:00-06:59 local window: `scripts/perf_sampler.sh --tool memory`, then `--tool search`. It calls only allowlisted read methods on the daemon sockets. Limit 1200 s per tool. It runs at any load and records it.
+- **R2**, once a day in the 03:00-06:59 local window: `scripts/perf_sampler.sh --tool memory`, then `--tool search`. It calls only allowlisted read methods on the daemon sockets. It runs at any load and records it; a reply after more than 5 s fails that day's sample, also under load. Each run samples for 1020 s; one call may wait 60 s for its reply, so a run takes about 1085 s plus the last sample's time outside its calls. Limit 1200 s per tool. Each tool runs once a day, whatever its result; only an attempt killed with its tick is tried again on the next tick in the window, in its own directory. If the window closes with no completed run, one final status is `failed` with the number of attempts, or `skipped` when there was none. An incomplete sample is never a result.
 - **R2b**, once a day at any hour, behind the busy gate: `scripts/drift_test_mem_search.py --lanes search` against `testdata/drift/mem-search/baseline.json`. Read-only. Limit 900 s. `alert` when a search lane has recall@10 under 0.70 or more than 10% degraded answers; other findings are `warn`.
 - **R3**, 14 days after its last start, behind the busy gate: `scripts/drift_test_mem_search.py --dream`. It writes and then deletes `drift-*-test-*` palaces on the live trusty-memory daemon. Limit 3600 s. With no start stamp, R3 is due at the first idle tick.
 
@@ -82,6 +82,14 @@ Everything goes under `<repo>/.trusty-mpm/perf/` (excluded locally through `.git
 - `timer-checkout/` and `timer-checkouts/`, the detached worktrees; `timer-bin/` and `timer-bin.prev/`, the install copy and the previous one
 
 R3 also appends to `~/.trusty-tools/drift/mem-search/runs.jsonl`.
+
+## Process footprint history
+
+R1 also reads the physical footprint and its lifetime peak of every trusty process, through `scripts/lib/perf_proc_footprint.py` (`proc_pid_rusage`, `proc_pidinfo`; the processes are not paused). RSS counts shared pages, so it cannot show the growth of one process. No rule reads these values yet.
+
+- `proc-mem/<YYYY-MM>.ndjson`: a process row has `footprint_kb` and `footprint_peak_kb`; a shim total row has the sum in `footprint_kb`.
+- `proc-mem/shims-<YYYY-MM-DD>.ndjson` (UTC day; newest 14 files kept): one row per shim process per tick, with `ts`, `role`, `pid`, `start_s` (epoch seconds), `ppid`, `footprint_kb`, `footprint_peak_kb` and `rss_kb`. Follow one shim by `pid` plus `start_s`, because pids are reused.
+- A value that cannot be read is `null`. The role row counts the reasons in `footprint_missing`: `gone`, `denied`, `reused`, `no_counter`, `error`. A total with this field is the sum of the processes that were read.
 
 ## Install and upgrade
 

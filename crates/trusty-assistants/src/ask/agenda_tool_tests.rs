@@ -13,6 +13,7 @@ use super::*;
 use crate::ask::gw_backend::BackendError;
 use crate::ask::gw_backend::tests::{ALPHA_ACCOUNT, RecordingCalendar, alpha_row, alpha_source};
 use crate::assistants::AssistantInstanceId;
+use crate::identity::user_profile::UserProfile;
 use crate::plan::Rule;
 use crate::plan::store::NewPlan;
 use crate::tasks::{NewList, NewTask};
@@ -94,6 +95,7 @@ async fn fixture(
         backend: fake.clone(),
         tasks,
         plans,
+        profile: Some(stores.path().join("user.toml")),
         viewer: Some(Principal::owner()),
     };
     Fixture {
@@ -102,6 +104,18 @@ async fn fixture(
         fake,
         tool,
     }
+}
+
+/// Set the fixture's owner profile, with `zone` as its `timezone`.
+fn set_profile_zone(f: &Fixture, zone: &str) {
+    let profile = UserProfile {
+        name: "Sample".to_string(),
+        timezone: Some(zone.to_string()),
+        ..UserProfile::default()
+    };
+    profile
+        .save_to(&f._stores.path().join("user.toml"))
+        .expect("profile");
 }
 
 fn own_events() -> HashMap<String, Result<Value, BackendError>> {
@@ -263,10 +277,88 @@ async fn a_failed_own_read_takes_the_owner_zone_never_utc() {
     assert!(!item_titles(&body).contains(&"tomorrow"), "{body}");
 }
 
-/// #13783: no zone given and none reported by any calendar: refused, asking
-/// for `time_zone`, rather than answered in UTC.
+/// #14036: no usable account and no `time_zone`: tasks and plans are still
+/// returned in the owner profile's zone, which the answer names, and the
+/// calendar is missing with its reason.
 #[tokio::test]
-async fn no_known_zone_is_refused_asking_for_time_zone() {
+async fn an_unusable_account_with_no_zone_given_keeps_tasks_and_plans() {
+    let f = fixture(own_events(), Ok(false)).await;
+    set_profile_zone(&f, "America/New_York");
+    let body = run(&f.tool, args()).await;
+    assert_eq!(body["complete"], false, "{body}");
+    assert_eq!(missing_sources(&body), ["calendar"]);
+    assert_eq!(item_titles(&body), ["Q", "report"]);
+    assert_eq!(body["sources_read"], json!(["tasks", "plans"]));
+    assert_eq!(body["time_zone"], "America/New_York");
+    assert_eq!(body["time_zone_source"], "owner_profile");
+    let reason = body["missing"][0]["reason"].as_str().expect("reason");
+    assert!(reason.contains("no usable Google account"), "{reason}");
+    let note = body["note"].as_str().expect("note");
+    assert!(note.contains("NOT complete"), "{note}");
+    assert!(note.contains("America/New_York"), "{note}");
+    assert!(note.contains("owner_profile"), "{note}");
+}
+
+/// #14036: an own `timeZone` that is not an IANA name falls through to the
+/// owner calendar's, and the answer says so; both calendars were read.
+#[tokio::test]
+async fn an_invalid_own_zone_falls_through_to_the_owner_zone() {
+    let lists = HashMap::from([
+        (
+            "primary".to_string(),
+            Ok(json!({"timeZone": "Mars/Base", "items": []})),
+        ),
+        (
+            OWNER_CAL.to_string(),
+            Ok(json!({"timeZone": "America/New_York", "items": []})),
+        ),
+    ]);
+    let f = fixture(lists, Ok(true)).await;
+    set_profile_zone(&f, "Asia/Tokyo");
+    let body = run(&f.tool, args()).await;
+    assert_eq!(body["time_zone"], "America/New_York", "{body}");
+    assert_eq!(body["time_zone_source"], "calendar:owner");
+    assert_eq!(body["time_zone_passed_over"][0]["source"], "calendar:own");
+    assert_eq!(body["complete"], true);
+}
+
+/// #14036: calendars that failed are missing; calendars that were read but
+/// report no zone are not. Both take the profile's zone, for named reasons.
+#[tokio::test]
+async fn a_failed_calendar_stays_distinct_from_one_without_a_zone() {
+    let both = |answer: Result<Value, BackendError>| {
+        HashMap::from([
+            ("primary".to_string(), answer.clone()),
+            (OWNER_CAL.to_string(), answer),
+        ])
+    };
+    let f = fixture(both(Err(BackendError::Request)), Ok(true)).await;
+    set_profile_zone(&f, "America/New_York");
+    let failed = run(&f.tool, args()).await;
+    assert_eq!(failed["complete"], false, "{failed}");
+    assert_eq!(missing_sources(&failed), ["calendar:own", "calendar:owner"]);
+    assert_eq!(item_titles(&failed), ["Q", "report"]);
+
+    let f = fixture(both(Ok(json!({"items": []}))), Ok(true)).await;
+    set_profile_zone(&f, "America/New_York");
+    let zoneless = run(&f.tool, args()).await;
+    assert_eq!(zoneless["complete"], true, "{zoneless}");
+    assert_eq!(missing_sources(&zoneless), Vec::<&str>::new());
+    for (body, reason) in [(&failed, "read failed"), (&zoneless, "gives no time zone")] {
+        assert_eq!(body["time_zone_source"], "owner_profile");
+        let passed = body["time_zone_passed_over"].as_array().expect("passed");
+        assert_eq!(passed.len(), 2, "{body}");
+        for row in passed {
+            let text = row["reason"].as_str().expect("reason");
+            assert!(text.contains(reason), "{text}");
+        }
+    }
+}
+
+/// #13783, #14036: no zone given and none in a calendar or the profile:
+/// refused, naming each source, rather than answered in UTC.
+#[tokio::test]
+async fn no_known_zone_is_refused_naming_every_source() {
     let lists = HashMap::from([
         ("primary".to_string(), Err(BackendError::Request)),
         (OWNER_CAL.to_string(), Ok(json!({"items": []}))),
@@ -274,7 +366,14 @@ async fn no_known_zone_is_refused_asking_for_time_zone() {
     let f = fixture(lists, Ok(true)).await;
     let result = f.tool.execute(args()).await;
     assert!(result.is_error(), "{result:?}");
-    assert!(result.content().contains("time_zone"), "{result:?}");
+    for part in [
+        "calendar:own: read failed",
+        "calendar:owner: the calendar was read but gives no time zone",
+        "owner_profile: no profile is set",
+        "give `time_zone`",
+    ] {
+        assert!(result.content().contains(part), "{part}: {result:?}");
+    }
 }
 
 /// A window with nothing in it, every source read, is complete and empty.

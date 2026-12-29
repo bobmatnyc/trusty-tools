@@ -67,6 +67,8 @@ pub const OPS: &[(&str, &[&str])] = &[
             "height",
         ],
     ),
+    // #14102: `headers::frame_plan` checks `origin` and `headers`.
+    (crate::headers::OP, &["op", "lease", "origin", "headers"]),
     ("page_find", &["op", "lease"]),
     ("page_back", &["op", "lease", "request_id"]),
     ("page_forward", &["op", "lease", "request_id"]),
@@ -84,6 +86,8 @@ pub const OPS: &[(&str, &[&str])] = &[
     ("page_timing", &["op", "lease"]),
     // #13580: a leased tab's network traffic to a private JSONL file; settings are data only.
     ("page_capture_network", &["op", "lease"]),
+    // #11213: a leased tab's console, script errors and failed requests; settings are data only.
+    (crate::pages_console::OP, &["op", "lease"]),
     (
         "page_click_at",
         &["op", "lease", "request_id", "capture_id", "x", "y"],
@@ -128,6 +132,7 @@ fn defaults(op: &str) -> Vec<(&'static str, Json)> {
             ("max_chars", Json::Int(50000)),
             ("viewport_only", Json::Bool(false)),
             ("include_text", Json::Bool(false)),
+            ("attributes", Json::Bool(false)),
         ],
         "page_find" => vec![
             ("role", Json::Null),
@@ -135,12 +140,14 @@ fn defaults(op: &str) -> Vec<(&'static str, Json)> {
             ("text", Json::Null),
             ("within_ref", Json::Null),
             ("limit", Json::Int(10)),
+            ("attributes", Json::Bool(false)), // #12777
         ],
         "page_click" => vec![("dialog", Json::from("dismiss"))],
         "page_replace_text" => vec![("occurrence", Json::Null)], // #14053
         "close_orphans" => vec![("tabs", Json::Null)],
         "page_timing" => crate::pages_timing::defaults(), // #13486
         "page_capture_network" => crate::pages_netcap::defaults(), // #13580
+        crate::pages_console::OP => crate::pages_console::defaults(), // #11213
         _ => Vec::new(),
     }
 }
@@ -162,7 +169,7 @@ fn get<'a>(fields: &'a [(&str, Json)], name: &str) -> Option<&'a Json> {
 /// and sends nothing. What: fills defaults, then checks each control's type and
 /// range as the worker's SPECS do. A page_find refusal carries `field`.
 /// Test: `validation_refuses_what_python_refuses`,
-/// `page_find_takes_role_or_name_alone_and_names_a_bad_argument`.
+/// `page_find_takes_role_or_name_alone_and_names_a_bad_argument`, `attributes_must_be_a_bool`.
 pub fn controls(request: &Json) -> Result<Vec<(&'static str, Json)>, Refusal> {
     let op = request.get("op").and_then(Json::as_str).unwrap_or("");
     let mut fields = defaults(op);
@@ -206,9 +213,9 @@ pub fn controls(request: &Json) -> Result<Vec<(&'static str, Json)>, Refusal> {
     {
         return Err(invalid());
     }
-    for name in ["viewport_only", "include_text"] {
+    for name in ["viewport_only", "include_text", "attributes"] {
         if get(&fields, name).is_some_and(|v| !matches!(v, Json::Bool(_))) {
-            return Err(invalid());
+            return Err(named(name));
         }
     }
     if let Some(d) = get(&fields, "dialog")
@@ -409,6 +416,7 @@ pub fn validate(request: &Json) -> Result<&'static str, Refusal> {
     crate::pages_orphans::validate(request)?; // #12977
     crate::pages_timing::validate(op, request)?; // #13486: settings as data only.
     crate::pages_netcap::validate(op, request)?; // #13580
+    crate::pages_console::validate(op, request)?; // #11213
     if let Some(tab) = request.get("tab")
         && !matches!(tab, Json::Int(t) if *t >= 0)
     {

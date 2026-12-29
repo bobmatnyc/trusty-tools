@@ -5,13 +5,17 @@ READ-ONLY PROMISE: this script never stops, restarts, kills or signals a
 process, installs anything, changes a daemon config, or runs cargo. It only
 reads: `launchctl list`, `ps -axo pid,rss,etime,command`, `sysctl
 vm.swapusage`, `sysctl kern.memorystatus_vm_pressure_level` (read, optional),
-`memory_pressure -Q`, `vm_stat`, and its own history files.
+`memory_pressure -Q`, `vm_stat`, the process counters of
+lib/perf_proc_footprint.py, and its own history files.
 
 Writes (skipped with --dry-run, which prints to stdout and writes nothing):
   <repo>/.trusty-mpm/perf/proc-mem/<YYYY-MM>.ndjson   one sample (append)
   <repo>/.trusty-mpm/perf/proc-mem/findings.ndjson      warn/alert findings (append)
+  <repo>/.trusty-mpm/perf/proc-mem/shims-<YYYY-MM-DD>.ndjson  one row per shim
+      process (append); key pid + start_s, because pids are reused. No rule
+      reads this file.
 The timer (perf_timer.sh) prunes this directory: it keeps the newest 6 monthly
-files and trims findings.ndjson to its last 2000 lines over 1 MiB. A missing
+and 14 daily files and trims findings.ndjson to its last 2000 lines over 1 MiB. A missing
 command (OSError) or a non-zero exit from one fails the run (exit 20) with no
 row written.
 
@@ -21,7 +25,8 @@ Why: item 5 of the performance-monitoring inventory (memory usage trend). The
 What: roles come from a fixed map (launchd label, else the executable name);
 command lines, paths and session names are read for classification only and
 never reach any output. Per-process rows, one row per shim tool (count, total
-RSS, oldest etime, largest single RSS), one host row. Rules (inventory sec. 4):
+RSS, oldest etime, largest single RSS), one host row. Process and shim rows
+also carry the physical footprint, which no rule reads (#12742). Rules (inventory sec. 4):
   B  absolute RSS caps per role (warn / alert)
   D  host: swap > 3 GB or free% < 30 warn; swap > 3.5 GB or pressure level
      warn/critical alert
@@ -45,10 +50,14 @@ import os
 import statistics
 import subprocess
 import sys
+import tempfile
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
+
+sys.path.append(str(Path(__file__).resolve().parent / "lib"))  # python3 -I leaves it out
+import perf_proc_footprint as footprint  # noqa: E402
 
 # --- fixed role map -------------------------------------------------------
 # launchd label -> role. Names match the existing 2026-12.ndjson lines.
@@ -117,7 +126,7 @@ Point = Tuple[int, int, Optional[int], Optional[int], str]  # epoch,rss,pid,etim
 
 def run(argv: List[str]) -> str:
     try:
-        out = subprocess.run(argv, capture_output=True, text=True,
+        out = subprocess.run(argv, capture_output=True, text=True, errors="replace",
                              timeout=CMD_TIMEOUT_S, check=True)
     except (OSError, subprocess.SubprocessError) as exc:
         raise SampleError("%s failed: %s" % (argv[0], type(exc).__name__))
@@ -256,6 +265,11 @@ def build_rows(ts: str, procs: List[Proc], launchd: Dict[int, str], host: dict) 
                          oldest_etime_s=max(p.etime_s for p in ps_), **base))
     rows.append(dict(ts=ts, role="host", **host))
     return rows
+
+
+def listed_procs(procs: List[Proc], launchd: Dict[int, str]) -> List[footprint.Listed]:
+    named = ((classify(p, launchd), p) for p in procs)
+    return [footprint.Listed(role, p.pid, p.rss_kb, p.etime_s) for role, p in named if role is not None]
 
 
 def finding(ts: str, level: str, rule: str, role: str, row: Optional[dict],
@@ -444,6 +458,25 @@ def selftest() -> int:
     got = {(f["rule"], f["role"], f["level"]) for f in eval_bde(ts, rows)}
     assert got == {("B", "search-daemon", "warn"), ("E", "memory-shim", "warn"),
                    ("D", "host", "alert"), ("D", "host", "warn")}, got
+    # One process with a non-UTF-8 command line must not fail the tick (#12742).
+    assert run([sys.executable, "-c", "import os; os.write(1, b'a\\xff')"]) == "a\ufffd"
+    footprint.selftest()
+    # #12742: the footprint fields change no rule result, and no rule reads the daily file.
+    procs = [Proc(1, 7 << 20, 90000, "x"), Proc(2, 200 << 10, 90000, "trusty-memory serve")]
+    host = {"swap_used_mb": 0, "free_pct": 90}
+    plain = build_rows(ts, procs, {1: "search-daemon"}, host)
+    full = build_rows(ts, procs, {1: "search-daemon"}, host)
+    shims = footprint.add_footprints(ts, full, listed_procs(procs, {1: "search-daemon"}),
+                                     lambda pid: footprint.Counters(now - 90000, 1, 9 << 30, 9 << 30), now, now)
+    assert [r["footprint_kb"] for r in full[:2]] == [9 << 20] * 2 and [r["pid"] for r in shims] == [2]
+    assert [{k: v for k, v in r.items() if not k.startswith("footprint")} for r in full] == plain
+    assert [f["rule"] for f in eval_bde(ts, plain)] == ["B", "B"] and eval_bde(ts, full) == eval_bde(ts, plain)
+    old, new = ([dict(r, _e=now - 900 * k, rss_kb=r["rss_kb"] * (1000 - k) // 1000, etime_s=90000 - 900 * k)
+                 for k in range(1000) for r in rs[:2]] for rs in (plain, full))
+    assert role_series(new) == role_series(old) and pid_series(new) == pid_series(old)
+    with tempfile.TemporaryDirectory() as tmp:
+        footprint.append_shim_rows(Path(tmp), time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)), shims)
+        assert len(list(Path(tmp).iterdir())) == 1 and load_history(Path(tmp), now) == []
     print("selftest ok")
     return 0
 
@@ -459,7 +492,9 @@ def main() -> int:
     try:
         out_dir = Path(args.out_dir) if args.out_dir else find_repo_root() / ".trusty-mpm/perf/proc-mem"
         launchd = parse_launchctl(run(["launchctl", "list"]))
+        ps_from = time.time()
         procs = parse_ps(run(["ps", "-axo", "pid,rss,etime,command"]))
+        ps_to = time.time()
         host = host_info()
     except SampleError as exc:
         print("proc_mem_sample: failed: %s" % exc, file=sys.stderr)
@@ -470,6 +505,8 @@ def main() -> int:
     if not any(r["role"] not in ("host",) for r in rows):
         print("proc_mem_sample: failed: no trusty process found", file=sys.stderr)
         return 20
+    shim_rows = footprint.add_footprints(ts, rows, listed_procs(procs, launchd),
+                                         footprint.system_reader(), ps_from, ps_to)
     history = load_history(out_dir, now)
     cur = [dict(r, _e=now) for r in rows if r["role"] != "host"]
     all_rows = [h for h in history if h["_e"] != now] + cur
@@ -479,7 +516,7 @@ def main() -> int:
     warn = sum(f["level"] == "warn" for f in findings)
     alert = sum(f["level"] == "alert" for f in findings)
     if args.dry_run:
-        for r in rows:
+        for r in rows + shim_rows:
             print(json.dumps(r))
         for f in findings:
             print(json.dumps(f))
@@ -493,6 +530,7 @@ def main() -> int:
         if fresh:
             with open(fpath, "a") as fh:
                 fh.write("".join(json.dumps(f) + "\n" for f in fresh))
+        footprint.append_shim_rows(out_dir, ts, shim_rows)
     tags = ",".join(sorted({"%s:%s" % (f["rule"], f["role"]) for f in findings})[:5])
     print("proc_mem_sample: rows=%d warn=%d alert=%d%s%s" % (
         len(rows), warn, alert, " " + tags if tags else "", " (dry-run)" if args.dry_run else ""))

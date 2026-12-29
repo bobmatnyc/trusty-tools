@@ -13,10 +13,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::config::{Config, Label, NO_CLASSIFIER};
+#[cfg(feature = "embed")]
 use crate::embed::{EMBEDDING_TYPE, EmbeddingClassifier};
 use crate::error::{Error, Result};
 use crate::extractive::ExtractiveBackend;
 use crate::labeler::{LLM_TYPE, LlmClassifier};
+#[cfg(feature = "openai")]
 use crate::openai::{OPENAI_TYPE, OpenAiBackend};
 
 /// Model usage for one call. All zero, cost [`Cost::None`], for a backend
@@ -333,6 +335,8 @@ impl BackendRegistry {
     /// on first use, and an endpoint is contacted per call.
     pub fn with_builtins() -> Self {
         let mut r = BackendRegistry::empty();
+        // #13964: each builtin is registered only when its feature is on.
+        #[cfg(feature = "embed")]
         r.register_inference("extractive", |opts| {
             Ok(Arc::new(ExtractiveBackend::embedding_from_options(opts)?)
                 as Arc<dyn InferenceBackend>)
@@ -342,15 +346,18 @@ impl BackendRegistry {
             Ok(Arc::new(ExtractiveBackend::from_options(opts)?) as Arc<dyn InferenceBackend>)
         })
         .expect("builtin name is valid");
+        #[cfg(feature = "openai")]
         r.register_inference_type(OPENAI_TYPE, |name, opts| {
             Ok(Arc::new(OpenAiBackend::from_options(name, opts)?) as Arc<dyn InferenceBackend>)
         })
         .expect("builtin name is valid");
+        #[cfg(feature = "embed")]
         r.register_classifier("local", |opts| {
             Ok(Arc::new(EmbeddingClassifier::from_options("local", opts)?)
                 as Arc<dyn ClassifierBackend>)
         })
         .expect("builtin name is valid");
+        #[cfg(feature = "embed")]
         r.register_classifier_type(EMBEDDING_TYPE, |name, opts| {
             Ok(Arc::new(EmbeddingClassifier::from_options(name, opts)?)
                 as Arc<dyn ClassifierBackend>)

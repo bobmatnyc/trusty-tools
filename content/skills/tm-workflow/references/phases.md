@@ -15,7 +15,7 @@ replace the whole workflow section via a `WORKFLOW` marker in its `CLAUDE.md`
 | 1. Research | `research` | Findings documented | User provides explicit instructions, simple task, language/approach known |
 | 2. Code Analysis | `code-analyzer` | APPROVED / NEEDS_IMPROVEMENT / BLOCKED | Change is < 100 lines, no architectural impact, and not High risk |
 | 3. Implementation | `engineer` (per lang detect) | Tests pass, files tracked, changelog entry added | Docs-only/CI-only change |
-| 4. QA | `web-qa` / `api-qa` / `qa` | All criteria verified with evidence | Engineer self-verified (ran full test suite, raw output shown), user says "no QA" |
+| 4. QA | `web-qa` / `api-qa` / `qa` | All criteria verified with evidence | Engineer self-verified (ran the merging-stage tests in `test-scope.md`, raw output shown), user says "no QA" |
 | 5. Documentation | `documentation` | Docs updated | No public API changes, internal refactor only |
 
 <!-- rule:tm-workflow/docs-skip-keeps-evidence -->

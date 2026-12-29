@@ -49,6 +49,11 @@
 // sibling rules ask, replacing the per-guard lexing and redirect/program-text
 // splitting that disagreed with the shell four different ways.
 mod bash_tokens;
+// #14108: the rules that read a compound command's body, and how.
+pub(crate) mod body_reading;
+// #14108: bodies that start or end with no separator.
+mod brace_bodies;
+mod brace_text;
 // #8261: heavy builds rewritten to run under `tm build-lease`.
 // #8969: build_lease_cwd carries the build's directory into the lease.
 pub(crate) mod build_lease_cwd;
@@ -70,15 +75,25 @@ use worktree_add_argv::{git_dash_c_override, worktree_add_target_token};
 // #8572: an agent's branch switch in a dirty main checkout.
 mod head_switch;
 mod heredoc;
+// #13972: a closed here-document taken out of the text, its operator with it.
+mod heredoc_cut;
 // #9180: the program words of a here-document operator line.
 mod heredoc_line;
 // #8161: HEAD moves into a linked worktree a live agent stands in.
 mod linked_worktree_head_move;
+// #14108: the checkouts a command asks the daemon about.
+mod checkout_questions;
+pub(crate) use checkout_questions::Questions;
 mod main_checkout;
 // #8524, #7905: operator-listed runtime and documents checkouts.
 pub(crate) mod operator_checkouts;
 mod path_tokens;
 mod persistence;
+// #14108: a command's words ahead of its redirections, and the readings a
+// hook entry judges.
+mod plain_form;
+pub(crate) mod plain_reading;
+mod plain_words;
 // #7648: an unscoped environment dump inside a Kubernetes pod.
 mod pod_env_dump;
 // #8756: a launchd or pm2 query that prints a managed job's environment.
@@ -94,6 +109,8 @@ mod read_only_programs;
 mod read_only_scratchpad;
 mod secret_file_copy;
 mod sed_awk;
+// #14108: the segments every rule reads, and the subshells they stand in.
+mod segment_groups;
 // #9127: `( … )`, `{ …; }` and reserved words peeled off for the git-verb walker.
 mod shell_groups;
 mod shell_lex;
@@ -102,7 +119,10 @@ mod shell_lex;
 pub(crate) mod substitutions;
 // #9180: the forbidden-verb verdict on substitution and here-document bodies.
 mod substitution_verdicts;
-use substitution_verdicts::{Walk, classify_command_substitutions, judge_bodies};
+pub(crate) use substitution_verdicts::past_edit;
+use substitution_verdicts::{
+    CLASSIFY_WORK_REASON, Walk, classify_command_substitutions, judge_bodies, judge_split_bodies,
+};
 // #12224: public so `pm_guard` reaches its `live_root_removal` child.
 pub(crate) mod worktree_remove;
 // #8849: the removal guard's ancestry route for a HEAD behind its merged head.
@@ -150,9 +170,10 @@ pub(crate) use head_switch::evaluate_main_checkout_head_switch;
 pub(crate) use linked_worktree_head_move::{
     deny_linked_worktree_head_move, deny_main_checkout_head_move,
 };
+#[cfg(test)]
+pub(crate) use main_checkout::{CommitVerdict, evaluate_main_checkout_commit_command};
 pub(crate) use main_checkout::{
-    CommitVerdict, docs_commit_deny_reason, evaluate_main_checkout_commit_command,
-    evaluate_main_checkout_destructive_command,
+    docs_commit_deny_reason, evaluate_main_checkout_destructive_command, main_checkout_commits,
 };
 pub(crate) use persistence::command_is_persistence_only;
 pub(crate) use pod_env_dump::evaluate_pod_env_dump_command;
@@ -270,7 +291,7 @@ pub(crate) const WRAPPER_DEPTH_REASON: &str = "this command nests `sh -c`/`bash 
 /// stopped recursing instead, which made a 9-layer wrapper an allow while an
 /// 8-layer one denied.
 /// What: the budget threaded through [`unclassifiable_command`] and
-/// [`expand_shell_segments`].
+/// [`segment_groups`].
 const MAX_WRAPPER_DEPTH: usize = 8;
 
 /// Whether the guard is unable to establish what `command` would run (#6660).
@@ -303,21 +324,33 @@ const MAX_WRAPPER_DEPTH: usize = 8;
 /// `tests/tm_hook_pm_guard.rs` and
 /// `a_quoted_heredoc_delimiter_with_a_word_break_denies`.
 pub(crate) fn unclassifiable_command(command: &str) -> Option<&'static str> {
-    unclassifiable_at(command, 0)
+    // #14108: last, so each reason before it keeps its own text.
+    unclassifiable_at(command, 0, plain_reading::unreadable)
 }
 
 /// Depth-aware core of [`unclassifiable_command`].
-fn unclassifiable_at(command: &str, depth: usize) -> Option<&'static str> {
+///
+/// #14108: `unreadable` judges the text at each depth. The PM Bash rule passes
+/// one that is never true: it also judges pieces of a command, whose ends say
+/// nothing, and the hook has asked about the whole command before it.
+fn unclassifiable_at(
+    command: &str,
+    depth: usize,
+    unreadable: fn(&str) -> bool,
+) -> Option<&'static str> {
     // #9150: no rule can tell which lines run past an unreadable delimiter;
     // #9180: nor whether a body runs once a data reader is redefined.
     if let Some(reason) = heredoc_line::heredoc_refusal(command) {
         return Some(reason);
     }
     // #9180: `$\`, newline, `'\x2f'` is `$'\x2f'` to the shell.
-    if let Some(reason) = continuation::joined(command).and_then(|j| unclassifiable_at(&j, depth)) {
+    if let Some(reason) =
+        continuation::joined(command).and_then(|j| unclassifiable_at(&j, depth, unreadable))
+    {
         return Some(reason);
     }
-    for raw in split_shell_segments_raw(command) {
+    // #14108: a body behind `repeat 2 {`, `f() {` and the like is judged too.
+    for raw in brace_bodies::with_bodies(command, split_shell_segments_raw(command)) {
         let trimmed = raw.trim();
         if trimmed.is_empty() {
             continue;
@@ -337,14 +370,14 @@ fn unclassifiable_at(command: &str, depth: usize) -> Option<&'static str> {
                 if depth >= MAX_WRAPPER_DEPTH {
                     return Some(WRAPPER_DEPTH_REASON);
                 }
-                if let Some(reason) = unclassifiable_at(&inner, depth + 1) {
+                if let Some(reason) = unclassifiable_at(&inner, depth + 1, unreadable) {
                     return Some(reason);
                 }
             }
             shell_lex::WrappedCommand::None => {}
         }
     }
-    None
+    unreadable(command).then_some(plain_reading::UNREADABLE_REASON)
 }
 
 /// Classify a `Bash` command: `Some(reason)` denies, `None` allows.
@@ -354,12 +387,23 @@ fn unclassifiable_at(command: &str, depth: usize) -> Option<&'static str> {
 /// the first token) must be inspected.
 /// What: the depth-0 entry point; delegates to [`evaluate_bash_command_inner`]
 /// which threads the substitution recursion budget.
+/// #14108: [`SHELL_EDIT_REASON`] is the answer only when no other one is found,
+/// here and in every function below ([`past_edit`]), as a budget may allow it.
 /// Test: `evaluate_bash_command_denies_*`, `evaluate_bash_command_allows_*`,
-/// `evaluate_bash_command_denies_composition_*`.
+/// `evaluate_bash_command_denies_composition_*`,
+/// `a_refused_program_beside_a_file_change_gives_its_own_reason_14108`.
 pub(crate) fn evaluate_bash_command(command: &str) -> Option<&'static str> {
     // #13887: the rule's text work counts on the deadline's text clock.
     let _text = crate::commands::pm_guard_text_clock::stretch();
-    evaluate_bash_command_inner(command, Walk::new(&std::cell::Cell::new(0)))
+    let judge = || evaluate_bash_command_inner(command, Walk::new(&std::cell::Cell::new(0)));
+    let mut edit = None;
+    let mut found = |reason| past_edit(&mut edit, reason);
+    // #14108: refused as 2.0.0 reads it, or with its bodies read.
+    found(judge())
+        .or_else(|| found(body_reading::in_bodies(command, judge)))
+        .or_else(|| found(body_reading::in_operands(command, judge)))
+        .or_else(|| found(body_reading::in_groups(command, judge)))
+        .or(edit)
 }
 
 /// Depth-aware core of [`evaluate_bash_command`].
@@ -390,27 +434,32 @@ fn evaluate_bash_command_inner(command: &str, walk: Walk<'_>) -> Option<&'static
     // #6660: refuse before classifying — a command the guard cannot lex is a
     // command it cannot clear. The same check runs in `pm_guard`'s ABSOLUTE
     // band for the callers that never reach here.
-    if let Some(reason) = unclassifiable_command(trimmed) {
+    if let Some(reason) = unclassifiable_at(trimmed, 0, |_| false) {
         return Some(reason);
     }
+    let mut edit = None;
     // #9180: the continuation-joined spelling, then what the here-documents expand.
     let joined = continuation::joined(trimmed);
-    if let Some(reason) = joined.and_then(|j| evaluate_bash_command_inner(&j, walk)) {
+    let found = joined.and_then(|j| evaluate_bash_command_inner(&j, walk));
+    if let Some(reason) = past_edit(&mut edit, found) {
         return Some(reason);
     }
     let expanded = substitutions::heredoc_expansions(trimmed);
-    if let Some(reason) = expanded.map_or(Some(SHELL_EDIT_REASON), |b| judge_bodies(b, walk)) {
+    // Nested past the cap: unread, so refused.
+    let found = expanded.map_or(Some(CLASSIFY_WORK_REASON), |b| judge_bodies(b, walk));
+    if let Some(reason) = past_edit(&mut edit, found) {
         return Some(reason);
     }
     for segment in split_shell_segments(trimmed) {
-        if let Some(reason) = classify_bash_segment(&segment, walk) {
+        if let Some(reason) = past_edit(&mut edit, classify_bash_segment(&segment, walk)) {
             return Some(reason);
         }
     }
-    if has_file_write_redirection(trimmed) {
-        return Some(SHELL_EDIT_REASON);
+    let whole = edit.and_then(|_| judge_split_bodies(trimmed, walk));
+    if let Some(reason) = past_edit(&mut edit, whole) {
+        return Some(reason);
     }
-    None
+    edit.or_else(|| has_file_write_redirection(trimmed).then_some(SHELL_EDIT_REASON))
 }
 
 /// Split a command into the sub-commands joined by a shell separator.
@@ -440,47 +489,14 @@ fn evaluate_bash_command_inner(command: &str, walk: Walk<'_>) -> Option<&'static
 ///
 /// #6660: the returned list also carries the commands hidden inside a leading
 /// `sh -c` / `bash -c` / `env -S` / `xargs` wrapper — see
-/// [`expand_shell_segments`]. Every rule in this module reads its segments from
+/// [`segment_groups`]. Every rule in this module reads its segments from
 /// here, which is what makes one descent reach all of them.
 // #7266: `pub(crate)` so the read guard reads its segments from the SAME
 // splitter every rule in this module already uses — that is what makes the
 // `sh -c` descent above reach it too.
 pub(crate) fn split_shell_segments(command: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    expand_shell_segments(command, 0, &mut out);
-    out
-}
-
-/// Emit each of `command`'s segments, followed by the segments of whatever a
-/// leading command wrapper would run (#6660).
-///
-/// Why: `sh -c "git worktree remove …"` reached every rule as a segment whose
-/// program is `sh`, and no rule has an opinion about `sh`. Emitting the inner
-/// command as ADDITIONAL segments is additive by construction: every segment
-/// the caller saw before is still present, byte-identical and in the same
-/// order, so no existing classification changes and the wrapped command is now
-/// classified too.
-///
-/// The `cd`-tracking rules read these segments in order, so a `cd` inside a
-/// wrapped string leaks into the segments that follow the wrapper — a subshell
-/// `cd` does not really leak. That over-resolves a later relative path against
-/// the subshell's directory, which is the over-blocking direction this guard
-/// already prefers everywhere else.
-/// What: recurses through [`shell_lex::wrapped_command`] up to
-/// [`MAX_WRAPPER_DEPTH`] layers. An [`shell_lex::WrappedCommand::Unlexable`]
-/// wrapper contributes no inner segments; [`classify_bash_segment`] denies it
-/// instead.
-/// Test: `wrappers_do_not_hide_the_inner_command_from_the_git_verb_rules`.
-fn expand_shell_segments(command: &str, depth: usize, out: &mut Vec<String>) {
-    for raw in split_shell_segments_raw(command) {
-        out.push(raw.to_string());
-        if depth >= MAX_WRAPPER_DEPTH {
-            continue;
-        }
-        if let shell_lex::WrappedCommand::Inner(inner) = shell_lex::wrapped_command(raw.trim()) {
-            expand_shell_segments(&inner, depth + 1, out);
-        }
-    }
+    let segments = segment_groups::segments(command).into_iter();
+    segments.map(|segment| segment.text).collect()
 }
 
 /// The composition-operator split itself, without the #6660 wrapper descent.
@@ -580,12 +596,13 @@ fn classify_bash_segment(segment: &str, walk: Walk<'_>) -> Option<&'static str> 
     if trimmed.is_empty() {
         return None;
     }
+    let mut edit = None;
     if let Some(program) = first_command_token(trimmed) {
         match program.as_str() {
-            "patch" => return Some(SHELL_EDIT_REASON),
-            "sed" if !sed_awk::sed_is_readonly(trimmed) => return Some(SHELL_EDIT_REASON),
+            "patch" => edit = Some(SHELL_EDIT_REASON),
+            "sed" if sed_awk::sed_is_refused(trimmed) => edit = Some(SHELL_EDIT_REASON),
             "awk" | "gawk" | "nawk" | "mawk" if !sed_awk::awk_is_readonly(trimmed) => {
-                return Some(SHELL_EDIT_REASON);
+                edit = Some(SHELL_EDIT_REASON);
             }
             "curl" | "wget" => return Some(NETWORK_REASON),
             "make" | "pytest" => return Some(BUILD_TEST_REASON),
@@ -599,13 +616,13 @@ fn classify_bash_segment(segment: &str, walk: Walk<'_>) -> Option<&'static str> 
             // allow-on-ambiguous-git-command behaviour). #8439: an unknown
             // global option makes every later token a candidate `apply`.
             "git" if shell_lex::git_may_run(trimmed, "apply") => {
-                return Some(SHELL_EDIT_REASON);
+                edit = Some(SHELL_EDIT_REASON);
             }
             // #7399: `git diff --output=<file>`, `git format-patch -o <dir>`,
             // `git archive -o <file>` and `git bundle create <file>` all write
             // with no `>`, so the redirection check below never saw them.
             "git" if shell_lex::git_file_write_target(trimmed).is_some() => {
-                return Some(SHELL_EDIT_REASON);
+                edit = Some(SHELL_EDIT_REASON);
             }
             _ => {}
         }
@@ -613,7 +630,7 @@ fn classify_bash_segment(segment: &str, walk: Walk<'_>) -> Option<&'static str> 
     if effective_tool_name(trimmed) == "npm test" {
         return Some(BUILD_TEST_REASON);
     }
-    classify_command_substitutions(trimmed, walk)
+    classify_command_substitutions(trimmed, walk).or(edit)
 }
 
 /// Best-effort target path for a shell command already classified as a

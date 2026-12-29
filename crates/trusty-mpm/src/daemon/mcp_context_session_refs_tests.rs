@@ -158,7 +158,12 @@ fn pause(fx: &Remote) -> trusty_common::catchup::pause::PauseSnapshotOutcome {
 fn remote_session_refs(fx: &Remote) -> Vec<String> {
     git(
         &fx.bare,
-        &["for-each-ref", "--format=%(refname)", "refs/tm/sessions/"],
+        &[
+            "--git-dir=.",
+            "for-each-ref",
+            "--format=%(refname)",
+            "refs/tm/sessions/",
+        ],
     )
     .lines()
     .map(str::to_string)
@@ -303,6 +308,7 @@ async fn a_private_origin_publishes_a_redacted_ref() {
     let blob = git(
         &fx.bare,
         &[
+            "--git-dir=.",
             "show",
             &format!("{ref_name}:.trusty-mpm/sessions/s-9160/session-20261013-100000.md"),
         ],

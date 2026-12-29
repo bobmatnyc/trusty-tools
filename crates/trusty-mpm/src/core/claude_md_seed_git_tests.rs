@@ -609,6 +609,40 @@ fn git_init_is_never_offered_inside_an_existing_repository() {
     );
 }
 
+/// A bare repository never gets the offer: `git init` there succeeds and nests
+/// a second repository that hides the first.
+///
+/// RED BEFORE THE FIX: git answers no probe in a bare repository that the call
+/// does not name, so the prompt was asked and `foo.git/.git` created. With a
+/// checkout below it, the root was refused as a workspace parent instead.
+#[test]
+fn git_init_is_never_offered_in_a_bare_repository() {
+    let tmp = TempDir::new().unwrap();
+    let (bare, home) = workspace_and_home(&tmp);
+    let out = std::process::Command::new("git")
+        .arg("-C")
+        .arg(&bare)
+        .args(["init", "-q", "--bare"])
+        .output()
+        .expect("git runs");
+    assert!(out.status.success(), "git init --bare must succeed");
+    let (mut prompt, calls) = counting_prompt(true);
+
+    let ran = offer_git_init(
+        &bare,
+        Some(&home),
+        Some(&mut prompt as &mut dyn FnMut() -> bool),
+    );
+
+    assert_eq!(calls.get(), 0, "the offer must never even ask");
+    assert_eq!(ran, Ok(false));
+    assert!(!bare.join(".git").exists(), "no nested repository");
+
+    // The scan only stats `<child>/.git`, as in the workspace-parent tests.
+    std::fs::create_dir_all(bare.join("main").join(".git")).unwrap();
+    assert_eq!(offer_git_init(&bare, Some(&home), None), Ok(false));
+}
+
 /// The filesystem-only fallback finds a `.git` ancestor `harness_root_for`
 /// would normally report through the `git` binary — exercised directly since
 /// simulating "no git binary" in-process is not practical.

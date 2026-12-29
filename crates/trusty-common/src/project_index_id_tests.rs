@@ -25,6 +25,7 @@
 
 use super::*;
 use crate::github_path::GithubPath;
+use std::process::Command;
 
 // ---------------------------------------------------------------------------
 // Helpers — every one of these fails loudly; none skip.

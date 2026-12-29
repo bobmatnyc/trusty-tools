@@ -164,6 +164,7 @@ pub(crate) fn render_cli(result: &CommandResult) -> String {
             state,
             runtime,
             attach_cmd,
+            ..
         } => format!("spawned {name} ({id}) [{state}] runtime={runtime}\n  attach: {attach_cmd}"),
         CommandResult::ManagedSessions(list) => {
             if list.is_empty() {
@@ -190,6 +191,7 @@ pub(crate) fn render_cli(result: &CommandResult) -> String {
             state,
             action,
             workspace_removed,
+            ..
         } => match action.as_str() {
             "stopped" => {
                 format!("runtime stopped {id} (workspace intact; use 'resume' to restart)")
@@ -317,14 +319,29 @@ pub(crate) async fn run(
     Ok(true)
 }
 
+/// Print why a started session's search index is not refreshed yet (#14185).
+pub(crate) fn print_index_warning(warning: &str) {
+    eprintln!("tm: warning: search index: {warning}");
+}
+
 /// The daemon warning a successful result carries, for stderr (#12897).
 ///
 /// Why: `tm session send` installs no tracing subscriber, so a warn-mode
 /// relay notice logged there reached no one.
-/// Test: `cli_warning_reports_the_send_warning`.
+/// Test: `cli_warning_reports_the_send_warning`,
+/// `tm_session_new_and_resume_print_the_index_warning_14185`.
 pub(crate) fn cli_warning(result: &CommandResult) -> Option<&str> {
     match result {
         CommandResult::ManagedSent { warning, .. } => warning.as_deref(),
+        // #14185: the session started; its search index is not refreshed yet.
+        CommandResult::ManagedSpawned {
+            search_index_warning,
+            ..
+        }
+        | CommandResult::ManagedLifecycle {
+            search_index_warning,
+            ..
+        } => search_index_warning.as_deref(),
         _ => None,
     }
 }
@@ -528,6 +545,7 @@ mod tests {
             state: "Provisioning".into(),
             runtime: "claude-code".into(),
             attach_cmd: "tmux attach -t '=tmpm-red-owl'".into(),
+            search_index_warning: None,
         };
         let out = render_cli(&r);
         assert_eq!(
@@ -607,6 +625,7 @@ mod tests {
             state: "Stopped".into(),
             action: "stopped".into(),
             workspace_removed: None,
+            search_index_warning: None,
         };
         assert_eq!(
             render_cli(&stop),
@@ -618,6 +637,7 @@ mod tests {
             state: "Running".into(),
             action: "resumed".into(),
             workspace_removed: None,
+            search_index_warning: None,
         };
         assert_eq!(render_cli(&resume), "resumed alpha (m-1) [Running]");
     }
@@ -630,6 +650,7 @@ mod tests {
             state: "Decommissioned".into(),
             action: "decommissioned".into(),
             workspace_removed: verdict,
+            search_index_warning: None,
         }
     }
 

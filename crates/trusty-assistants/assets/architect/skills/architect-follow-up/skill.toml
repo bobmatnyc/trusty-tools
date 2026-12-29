@@ -1,0 +1,3 @@
+name = "architect-follow-up"
+description = "Look up the latest answer in this thread without repeating the request."
+native_tools = []

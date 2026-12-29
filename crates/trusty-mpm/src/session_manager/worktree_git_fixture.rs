@@ -518,31 +518,57 @@ impl GitWorktreeFixture {
         );
     }
 
-    /// Create a bare `.base` clone inside the checkout and register a worktree
-    /// in ITS registry (#4207).
+    /// Clone the checkout bare to `clone` and register a worktree in the
+    /// clone's registry.
     ///
-    /// Why: a managed project has two checkouts that can own a worktree
-    /// registry, and `enumerate_registered_worktrees` interrogates both. Without
-    /// a fixture for the `.base` anchor, only the project-checkout half of that
-    /// contract is covered.
-    /// What: `git clone --bare` the checkout to `<repo>/.base`, then
-    /// `git -C <repo>/.base worktree add` at `<repo>/.base/.worktrees/<name>`.
-    /// Returns the worktree path.
-    /// Test: `enumerate_finds_worktree_registered_to_base_clone`.
-    pub(crate) fn add_base_clone_worktree(&self, name: &str) -> PathBuf {
-        let base = self.repo.join(".base");
+    /// Why: the old layout (`<repo>/.base`) and other bare layouts have a
+    /// common directory that is not called `.git`.
+    /// What: `git clone --bare` to `clone`, then `worktree add` at
+    /// `<clone's parent>/.worktrees/<name>`, or at `<clone>/.worktrees/<name>`
+    /// for a clone named `.base`. The clone is named with `--git-dir`. Returns
+    /// the worktree path.
+    /// Test: `a_worktree_of_a_bare_clone_and_its_branch_are_removed`.
+    pub(crate) fn add_bare_clone_worktree(&self, clone: &Path, name: &str) -> PathBuf {
+        let clone_arg = clone.to_str().expect("utf8 clone path");
+        git_ok(&self.repo, &["clone", "--bare", ".", clone_arg]);
+        let parent = if clone.file_name().is_some_and(|n| n == ".base") {
+            clone
+        } else {
+            clone.parent().expect("a clone has a parent")
+        };
+        let wt = parent.join(".worktrees").join(name);
         git_ok(
-            &self.repo,
+            clone,
             &[
-                "clone",
-                "--bare",
-                ".",
-                base.to_str().expect("utf8 base clone path"),
+                "--git-dir=.",
+                "worktree",
+                "add",
+                "-b",
+                &format!("session/{name}"),
+                wt.to_str().expect("utf8 worktree path"),
             ],
         );
-        let wt = base.join(".worktrees").join(name);
+        wt
+    }
+
+    /// A second, ordinary clone of the checkout at `<repos_root>/owner/second`.
+    ///
+    /// Why: tests that need two registries, whatever the worktree's location.
+    /// Test: `scan_reports_both_registries_for_the_same_path_prefix`.
+    pub(crate) fn second_clone(&self) -> PathBuf {
+        let second = self.repos_root.join("owner").join("second");
+        let arg = second.to_str().expect("utf8 clone path");
+        git_ok(&self.repo, &["clone", "-q", ".", arg]);
+        second
+    }
+
+    /// Register `<parent>/<name>` as a worktree of `clone`.
+    ///
+    /// Test: `scan_reports_both_registries_for_the_same_path_prefix`.
+    pub(crate) fn add_worktree_of(clone: &Path, parent: &Path, name: &str) -> PathBuf {
+        let wt = parent.join(name);
         git_ok(
-            &base,
+            clone,
             &[
                 "worktree",
                 "add",
