@@ -57,13 +57,16 @@ trusty-browser install-service
 
 - `install-service` signs the new binaries, writes the new extension files into
   the directory that `extension-path` prints, and restarts the broker. It exits
-  1 if the restart fails. You do not select the directory again.
+  1 if the restart fails. You do not select the directory again. If you installed
+  with `--no-sign`, pass it here too.
 - A paired profile's extension reloads itself, once, when it connects to the new
   broker and finds that the extension files changed.
 - Then open the popup, which names the loaded extension build. Click **Reload**
   for Trusty Browser on `chrome://extensions` if it still names the older
   version or says "Out of date", or if the profile is not paired, because an
   unpaired extension does not connect.
+- Restart your MCP client. A running client keeps the older `trusty-browser-mcp`
+  and does not show the new tools.
 
 Version 0.14.0 has extension 0.2.4; 0.13.1 had 0.2.3. It adds one permission,
 `declarativeNetRequestWithHostAccess`, for `page_headers`; the site access is
@@ -226,7 +229,7 @@ The mode you use with a profile connected in the popup. No code is needed.
 | `browser_tabs` | Lists the tabs this grant may address, with page access, origin and title. A tab an ended session opened and left open carries `orphaned: true`; the broker keeps that list in memory, so a broker restart forgets it. |
 | `browser_select` | Leases a tab by id for this session without focusing it. |
 | `browser_switch` | Brings the leased tab to the front and focuses its window. |
-| `page_read` | Reads the page as elements with refs. Options: `scope_ref`, `viewport_only`, `include_text`, `max_chars` (1000 to 250000). Lists `[onclick]`, `tabindex>=0` and `cursor:pointer` elements with `hint:"clickable"`, and marks entries `hidden` (`aria-hidden`, `inert`, `opacity`, `clipped`) or `covered:true`. `attributes: true` adds each element's `class` (at most 512 characters) and `id`, which tell elements without a name apart; a secret field (see `page_select`) gets neither. A class name or id over 80 characters or shaped like a token is left out and the entry carries `attributes_cut:true`; a short secret that the page itself writes into a class or id is returned. An extension older than this option refuses the call with `InvalidRequest` and a `next` step. A background tab draws one frame first; when it cannot, the read refuses `NotPainted`. |
+| `page_read` | Reads the page as elements with refs. Options: `scope_ref`, `viewport_only`, `include_text`, `max_chars` (1000 to 250000). Lists `[onclick]`, `tabindex>=0` and `cursor:pointer` elements with `hint:"clickable"`, and marks entries `hidden` (`aria-hidden`, `inert`, `opacity`, `clipped`) or `covered:true`. `attributes: true` adds each element's `class` (at most 512 characters) and `id`, which tell elements without a name apart; a secret field (see `page_select`) gets neither. A class name or id over 80 characters or shaped like a token is left out and the entry carries `attributes_cut:true`; this check is a general one, so a secret that the page itself writes into a class or id can still be returned. An extension older than this option refuses the call with `InvalidRequest` and a `next` step. A background tab draws one frame first; when it cannot, the read refuses `NotPainted`. |
 | `page_find` | Finds elements by `role`, `name` or `text`; each match names its nearest list, row, dialog, form, navigation or main. `attributes: true` adds `class` and `id` as for `page_read`. |
 | `page_click` | Clicks an element ref with a trusted mouse click. `dialog` answers a confirm, prompt or beforeunload dialog. When Chrome refuses the debugger with `DebuggerBusy` holder `extension-frame` or `unknown`, it falls back to a page-script click (`isTrusted` false); the reply's `path` says `trusted` or `script`. |
 | `page_hover` | Moves the pointer onto an element so menus and tooltips open. |
