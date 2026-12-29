@@ -129,6 +129,33 @@ struct PairingGuideTests {
         await model.stop()
     }
 
+    /// The start has unlocked the Mac, and the microphone has not opened yet.
+    @Test func aLockWhileTheMicrophoneOpensClosesIt() async throws {
+        defer { clean() }
+        await rig.pair()
+        tap(waits: false)
+        try await until { service.stream.starts == 1 }
+        #expect(model.microphone.state == .opening)
+        rig.link.lock()
+        #expect(try await soon { model.microphone.state == .closed })
+        #expect(service.stream.stops > 0)
+        #expect(model.notices.map(\.text) == [ConversationModel.lockedText])
+        await model.stop()
+    }
+
+    /// As `TrustyVoiceApp` does it: the lock comes first. The user locked nothing, so no message says so.
+    @Test(arguments: [false, true]) func leavingTheAppDoesNotTellOfALock(waits: Bool) async throws {
+        defer { clean() }
+        await rig.pair()
+        try await listen(waits: waits)
+        rig.link.leaveScreen(holding: FakeBackgroundTime())
+        await Task { await model.leaveScreen() }.value
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(rig.link.phase == .locked)
+        #expect(model.microphone.state == .closed)
+        #expect(model.notices.map(\.text) == (waits ? ["The app left the screen, so it no longer waits for “\(ConversationModel.wakePhrase.title)”."] : []))
+    }
+
     /// The Mac has the turn. The one message is about that turn.
     @Test func aLockDuringATurnClosesTheMicrophoneAndKeepsTheTurn() async throws {
         defer { clean() }

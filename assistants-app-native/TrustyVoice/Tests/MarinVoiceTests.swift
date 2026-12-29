@@ -187,6 +187,11 @@ struct MarinClientTests {
     }
 }
 
+private extension AnswerVoice {
+    /// The user does not change the word while the answer is made.
+    func takes(_ text: String, isAllowed: Bool) throws -> Bool { try takes(text, isAllowed: isAllowed, stillAllowed: { isAllowed }) }
+}
+
 /// Marin as `AnswerVoice` sees her.
 private final class FakeMarin: Sendable {
     enum Act: Sendable {
@@ -391,6 +396,22 @@ struct MarinConversationTests {
         try await until { marin.warmed == 1 }
         #expect(apple.spoken == ["re: one", "re: two", "re: four"])
         await end(model)
+    }
+
+    /// The switch goes off in the pause after "busy". The text may not leave again.
+    @Test func noSecondRequestAfterTheSwitchGoesOff() async throws {
+        let marin = FakeMarin([.fail(.busy)], [.sound([1])])
+        let (model, voice) = try await listening(marin)
+        say("one")
+        try await until { service.whole == ["re: one"] && !model.isAnswering }
+        let reading = Task { [stream = voice.audio(for: "re: one")] in await read(stream) }
+        try await until { marin.asked.count == 1 }
+        model.marin.isOn = false
+        let end = await reading.value
+        #expect(marin.asked == ["re: one"])
+        #expect(end.samples.isEmpty && apple.spoken.isEmpty)
+        #expect(end.value as? MarinProblem == .turnedOff)
+        await self.end(model)
     }
 
     @Test func theQuestionIsAskedOnceAndSaysWhereTheTextGoes() throws {

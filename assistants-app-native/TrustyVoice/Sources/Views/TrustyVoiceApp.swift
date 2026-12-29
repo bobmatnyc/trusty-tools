@@ -40,7 +40,7 @@ struct RootView: View {
             MeetingBar(model: model.meeting)
             if model.mode == .conversation { AssistantBar(link: link, showsIssue: model.conversation.notices.isEmpty) }
             NoticeArea(notices: (model.notices + transcripts.notices).sorted { $0.date > $1.date },
-                       speakAgain: { notice in Task { await model.conversation.speakAgain(notice) } },
+                       speakAgain: { notice in Task { await model.speakAgain(notice) } },
                        dismiss: {
                            model.dismiss($0)
                            transcripts.dismiss($0)

@@ -36,10 +36,11 @@ final class AppModel {
     let log = AudioLog()
 
     init(dictation: any DictationService, conversation: any ConversationService,
-         replies: any ReplySource, voice: AnswerVoice? = nil, meeting: MeetingModel, route: AudioRoute, language: String) {
+         replies: any ReplySource, voice: AnswerVoice? = nil, meeting: MeetingModel, route: AudioRoute, language: String,
+         defaults: UserDefaults = .standard) {
         self.language = language
         self.dictation = DictationModel(service: dictation)
-        self.conversation = ConversationModel(service: conversation, replies: replies, voice: voice)
+        self.conversation = ConversationModel(service: conversation, replies: replies, voice: voice, defaults: defaults)
         self.meeting = meeting
         self.route = route
         self.dictation.microphone.beforeStart = { [conversation = self.conversation] in
@@ -108,6 +109,16 @@ final class AppModel {
         dictation.dismiss(notice)
         conversation.dismiss(notice)
         meeting.dismiss(notice)
+    }
+
+    /// Why: the button stands above all tabs, and it can open the microphone of the conversation, whose Stop is in its tab.
+    /// What: shows that tab first, which ends a dictation and keeps its words. A meeting goes on: the conversation then
+    /// refuses to start and keeps the button.
+    /// Test: `retryFromAnotherTabShowsTheConversation`, `retryDoesNotEndAMeeting`
+    func speakAgain(_ notice: Notice) async {
+        guard conversation.notices.contains(where: { $0.id == notice.id && $0.again != nil }) else { return }
+        mode = .conversation
+        await conversation.speakAgain(notice)
     }
 
     /// Only a meeting goes on in the background.

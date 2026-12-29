@@ -37,8 +37,11 @@ final class AssistantReplies: ReplySource {
             guard await link.phase == .ready else { throw await link.issue ?? LinkError.connecting }
         }
         // `follow` may not have seen the unlock yet, and `lost` must not tell of the lock before it.
-        state.value = await LinkState(link)
+        await look()
     }
+
+    /// Reads and stores in one step on the main actor: a lock between the two would be overwritten.
+    @MainActor private func look() { state.value = LinkState(link) }
 
     func reply(to text: String) async throws -> Reply {
         guard await link.phase != .unpaired else { throw LinkError.unpaired }

@@ -111,7 +111,7 @@ final class ConversationModel {
     @ObservationIgnored private let defaults: UserDefaults
     /// The voice has a reply, and its `replyEnded` has not come.
     private var isReplying = false
-    /// The link to the Mac is lost, so this run ends, and its message is there or follows.
+    /// This run ends, by a stop or because the link to the Mac is lost. Its message, if any, is there or follows.
     @ObservationIgnored private var isEnding = false
     /// Counts the starts. A reply is never spoken in a later run than the one of its turn.
     @ObservationIgnored private var run = 0
@@ -188,7 +188,11 @@ final class ConversationModel {
     }
 
     func stop(because cause: String = "Stop was tapped") async {
-        if microphone.state.isRunning { giveUp() }
+        if microphone.state.isRunning {
+            // The link is locked too when the app leaves the screen. That is no second reason.
+            isEnding = true
+            giveUp()
+        }
         holdWaiting()
         await microphone.stop(because: cause)
     }
@@ -305,7 +309,7 @@ final class ConversationModel {
 
     private func speak(_ answer: Message, in run: Int) async {
         guard run == self.run, microphone.state == .open, !isEnding else { return }
-        do { whole = try voice?.takes(answer.text, isAllowed: marin.isOn) == true ? answer.id : nil } catch {
+        do { whole = try voice?.takes(answer.text, isAllowed: marin.isOn, stillAllowed: { [marin] in await marin.isOn }) == true ? answer.id : nil } catch {
             return show(Notice("\(error.localizedDescription) \(Self.readIt)"))
         }
         // Before the call: `replyEnded` can come before `speak` returns.

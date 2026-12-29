@@ -181,6 +181,70 @@ struct VoiceRetryTests {
         await end(model)
     }
 
+    // MARK: From another tab
+
+    /// The session ended during an answer, so the button starts the conversation again.
+    private func endedSession(_ dictation: FakeDictation, _ meeting: FakeMeeting) async throws -> (AppModel, Notice) {
+        let store = temporaryStore(), defaults = try #require(UserDefaults(suiteName: suite))
+        try store.confirmNotice()
+        let app = AppModel(dictation: dictation, conversation: service, replies: replies,
+                           voice: AnswerVoice(apple: FakeApple(), marin: { _, _ in }),
+                           meeting: MeetingModel(service: meeting, store: store, player: FakePlayer()),
+                           route: AudioRoute(center: NotificationCenter(), read: { "Input: A. Output: B." }), language: "German",
+                           defaults: defaults)
+        app.mode = .conversation
+        app.conversation.marin.isOn = true
+        app.conversation.start()
+        try await open(app.conversation, starts: 1)
+        try await ask(app.conversation, "one")
+        fail(.failed(.init(MarinProblem.sessionEnded)))
+        #expect(await soon { app.conversation.microphone.state == .closed })
+        return (app, try #require(app.notices.first))
+    }
+
+    @Test func retryFromAnotherTabShowsTheConversation() async throws {
+        let dictation = FakeDictation()
+        dictation.stream.ended = .ended(.init(text: "call me", error: nil, isComplete: true, releaseError: nil))
+        let (app, notice) = try await endedSession(dictation, FakeMeeting())
+        app.mode = .dictation
+        app.dictation.start()
+        try await until { dictation.stream.starts == 1 }
+        dictation.stream.send(.microphone(isOpen: true))
+        dictation.stream.send(.text("call me"))
+        try await until { app.dictation.text == "call me" }
+        #expect(app.notices.map(\.id) == [notice.id])
+        await app.speakAgain(notice)
+        #expect(app.mode == .conversation, "its Stop must be on the screen")
+        try await open(app.conversation, starts: 2)
+        #expect(app.dictation.microphone.state == .closed)
+        #expect(app.dictation.text == "call me")
+        #expect(await soon { service.whole == ["re: one", "re: one"] })
+        #expect(app.conversation.microphone.state == .open)
+        await end(app.conversation)
+    }
+
+    @Test func retryDoesNotEndAMeeting() async throws {
+        let meeting = FakeMeeting()
+        let (app, notice) = try await endedSession(FakeDictation(), meeting)
+        app.mode = .meetings
+        app.meeting.start()
+        try await until { meeting.stream.starts == 1 }
+        meeting.stream.send(.opened)
+        try await until { app.meeting.microphone.state == .open }
+        await app.speakAgain(notice)
+        await settle()
+        #expect(app.meeting.microphone.state == .open)
+        #expect(meeting.stream.stops == 0 && service.stream.starts == 1)
+        #expect(app.conversation.notices.map(\.text) == [MeetingIsRunning().localizedDescription])
+        let later = try #require(app.conversation.notices.first)
+        #expect(later.again?.title == "Retry", "it works after the meeting")
+        await app.meeting.stop()
+        await app.speakAgain(later)
+        try await open(app.conversation, starts: 2)
+        #expect(await soon { service.whole == ["re: one", "re: one"] })
+        await end(app.conversation)
+    }
+
     /// Without a microphone the button would open it, and after a Stop nobody expects that.
     @Test func aStopTakesTheButtonAway() async throws {
         let model = try await listening()

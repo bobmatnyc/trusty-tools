@@ -4,7 +4,7 @@ import Foundation
 /// What: why Marin made no sound for an answer.
 /// Test: `eachFailureWithoutSoundIsSilentAndSaysWhy`
 enum MarinProblem: LocalizedError, Equatable {
-    case tooLong, busy, late, sessionEnded, notConnected, unreachable, refused, broken
+    case tooLong, busy, late, sessionEnded, notConnected, unreachable, refused, broken, turnedOff
 
     var errorDescription: String? {
         switch self {
@@ -16,6 +16,7 @@ enum MarinProblem: LocalizedError, Equatable {
         case .unreachable: "Your Mac cannot be reached."
         case .refused: "Your Mac could not get the Marin voice."
         case .broken: "The sound from your Mac was not usable."
+        case .turnedOff: "The Marin voice was turned off."
         }
     }
 

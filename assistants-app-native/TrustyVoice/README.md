@@ -99,12 +99,15 @@ rsvg-convert -w 1024 -h 1024 ../Artwork/trusty-voice.svg \
 - When there is an error or no sound within 6 s (`AnswerVoice.patience`), nothing speaks. A message says why and offers
   "Retry", the text stays, and listening goes on. Retry makes one request for the voice; the assistant gets no new turn.
   Nothing repeats by itself, and a new question takes the place of the answer.
-- The Mac makes two spoken answers at a time for all devices; when it is busy, the app tries once more within the 6 s.
+- The Mac makes two spoken answers at a time for all devices; when it is busy, the app tries once more within the 6 s, unless
+  you turned Marin off meanwhile.
 - If the sound breaks off or has a gap, a line under the answer says "Part was not spoken. Read it above." When the sound is over,
   a message offers "Play from the start".
 - Stop, an interruption or a replaced answer closes the request. The next one starts only after that.
 - If the session with the Mac has ended, the app locks and listening ends. Retry then asks for the unlock, starts the
   conversation again and plays the answer. Words that you were saying become a card.
+  A tap on Retry in another tab opens the Conversation tab first and ends a dictation, whose words stay. During a meeting
+  the conversation does not start; the meeting goes on, and Retry stays.
 - An answer over 9000 bytes of text, about ten minutes of speech, is not spoken. The message asks you to read it, without a
   Retry. The reason is the cost of the voice, and the memory: the sound of ten minutes takes about 58 MB.
 - When the app is locked or leaves the screen while an answer is prepared, nobody speaks it. Its text stays.

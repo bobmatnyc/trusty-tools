@@ -70,6 +70,7 @@ final class AnswerVoice: SpeechSource {
     }
     private struct State {
         var speaker = Speaker.nobody
+        var stillAllowed: @Sendable () async -> Bool = { false }
         var request: Task<Void, any Error>?
     }
     private let state = OSAllocatedUnfairLock(initialState: State())
@@ -92,11 +93,15 @@ final class AnswerVoice: SpeechSource {
 
     /// Call it before the parts of an answer. True: Marin speaks it, and it must come as one part. False: the user chose
     /// the Apple voice, which takes it sentence by sentence. Throws `MarinProblem.tooLong`: no voice may get it.
-    func takes(_ text: String, isAllowed: Bool) throws -> Bool {
+    /// `stillAllowed` is asked again before a second request.
+    func takes(_ text: String, isAllowed: Bool, stillAllowed: @escaping @Sendable () async -> Bool) throws -> Bool {
         // So a text that does not fit leaves no voice behind.
         state.withLock { $0.speaker = .nobody }
         if isAllowed { _ = try MarinClient.body(for: text) }
-        state.withLock { $0.speaker = isAllowed ? .marin(text) : .apple }
+        state.withLock {
+            $0.speaker = isAllowed ? .marin(text) : .apple
+            $0.stillAllowed = stillAllowed
+        }
         return isAllowed
     }
 
@@ -153,15 +158,17 @@ final class AnswerVoice: SpeechSource {
         }
     }
 
-    /// One request at a time. When the Mac is busy, it tries once more; `patience` counts from the first try.
+    /// One request at a time. When the Mac is busy, it tries once more, if the user still allows it;
+    /// `patience` counts from the first try.
     private func begin(_ text: String, _ receive: @escaping MarinClient.Receive) -> Task<Void, any Error> {
         state.withLock { state in
-            let task = Task { [earlier = state.request, marin, retryPause] in
+            let task = Task { [earlier = state.request, stillAllowed = state.stillAllowed, marin, retryPause] in
                 earlier?.cancel()
                 _ = await earlier?.result
                 try Task.checkCancellation()
                 do { try await marin(text, receive) } catch MarinProblem.busy {
                     try await Task.sleep(for: retryPause)
+                    guard await stillAllowed() else { throw MarinProblem.turnedOff }
                     try await marin(text, receive)
                 }
             }
