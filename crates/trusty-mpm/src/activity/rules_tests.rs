@@ -6,6 +6,8 @@
 //! no capture shows.
 //! Test: this file IS the test module.
 
+use unicode_width::UnicodeWidthStr;
+
 use super::*;
 use crate::activity::prompt::QUESTION_MAX_CHARS;
 
@@ -1628,4 +1630,284 @@ fn a_wrapped_question_without_a_token_is_kept() {
         question(&screen).as_deref(),
         Some("Do you want to make this edit to notes.md?")
     );
+}
+
+// ── Rules that a long session name fills ─────────────────────────────────────
+
+/// BUILT. The rule of a pane `width` columns wide with `name` in it.
+fn name_row(name: &str, width: usize) -> String {
+    let dashes = "─".repeat(width - 3 - name.width());
+    format!("{dashes} {name} ─")
+}
+
+/// BUILT. Rules with names of many lengths: 0 to 9 dashes left, cut off, with a
+/// dash at the end, with blanks, and with double-width signs, filled, cut and
+/// short. All names are invented.
+fn name_rows(width: usize) -> Vec<String> {
+    let room = width - 3;
+    let text = |n: usize| "garden-".chars().cycle().take(n).collect::<String>();
+    let mut names: Vec<String> = (0..=9).map(|dashes| text(room - dashes)).collect();
+    names.extend([
+        format!("{}…", text(room - 1)),
+        format!("{}-", text(room - 1)),
+        format!("[Rosa] water: {}…", text(room - 15)),
+        "庭".repeat(room / 2),
+        format!("{}…", "庭".repeat((room - 1) / 2)),
+        format!("🌱 {}", text(room - 3)),
+        "庭の水やり".to_owned(),
+    ]);
+    names.iter().map(|name| name_row(name, width)).collect()
+}
+
+/// `body` above an open input box that holds `input`, under the rule `row`.
+fn boxed_under(row: &str, body: &str, input: &str) -> String {
+    let rule = "─".repeat(row.width());
+    format!("{body}\n\n{row}\n❯ {input}\n{rule}\n  TM 2.0.2 ● | example/project\n{BYPASS}\n")
+}
+
+/// `dialog` without the rule that closes it.
+fn unclosed(dialog: &str) -> &str {
+    let dialog = dialog.trim_end();
+    match dialog.rsplit_once('\n') {
+        Some((above, last)) if last.starts_with('─') => above.trim_end(),
+        _ => dialog,
+    }
+}
+
+/// Dialogs of every kind, and the width of their pane.
+fn dialogs() -> Vec<(&'static str, usize)> {
+    [
+        PERMISSION,
+        CHOICE,
+        real!("permission-3"),
+        real!("question-multi-1"),
+        real!("question-multi-4"),
+        real!("plan-1"),
+        real!("yesno-1"),
+        built!("permission-long"),
+        built!("permission-long-cut"),
+        built!("notice-dialog"),
+        built!("list-dialog"),
+        built!("preview-dialog"),
+        built!("rewind-dialog"),
+        built!("slider-dialog"),
+        built!("no-esc-dialog"),
+        built!("no-hints-dialog"),
+        built!("viewer"),
+    ]
+    .into_iter()
+    .map(|dialog| {
+        let edge = dialog.lines().find(|r| r.starts_with(['─', '╌']));
+        (dialog, edge.expect("a rule or a dashed row").width())
+    })
+    .collect()
+}
+
+/// #14600: with a long name the row above the box has few dashes or none. Every
+/// state reads as with a short name, in panes of several widths.
+#[test]
+fn a_name_that_fills_the_rule_of_the_box_changes_no_state() {
+    for row in [40, 80, 133].into_iter().flat_map(name_rows) {
+        for (body, want) in [
+            (
+                " ▐▛███▜▌   Claude Code v2.0.0\n▝▜█████▛▘  Opus · Claude Max",
+                ActivityState::Idle,
+            ),
+            ("⏺ Hi.\n\n✻ Doing… (28s)", ActivityState::Working),
+            (
+                "⏺ Hi.\n\n✻ Cooked for 1s · done 10:24 PM",
+                ActivityState::Done,
+            ),
+            (
+                "❯ go\n\n∷ API Error: Connection refused",
+                ActivityState::Errored,
+            ),
+        ] {
+            for input in ["", "water the beds\n  and the herbs"] {
+                let screen = boxed_under(&row, body, input);
+                assert_eq!(state(&screen), want, "{screen}");
+            }
+        }
+        // A dialog under an old box with such a rule.
+        let under = boxed_under(&row, "⏺ Earlier.", "") + PERMISSION;
+        assert!(question(&under).is_some(), "{under}");
+    }
+}
+
+/// #14600: the name fills the rule under a dialog. The dialog reads as with a
+/// short name there, also when blank rows or the agent list stand around the
+/// rule, and when the top of the dialog is off the screen.
+#[test]
+fn a_name_that_fills_the_rule_under_a_dialog_hides_no_dialog() {
+    let agents = "\n  ⏺ main\n  ◯ engineer  Reading…  2m 47s · ↓ 2k tokens\n";
+    for (dialog, width) in dialogs() {
+        let dialog = unclosed(dialog);
+        let short = format!("{dialog}\n{}\n", name_row("garden-02", width));
+        let want = read(&short);
+        assert_eq!(want.state, ActivityState::BlockedOnPermission, "{short}");
+        for row in name_rows(width) {
+            for screen in [
+                format!("{dialog}\n{row}\n\n"),
+                format!("{dialog}\n\n\n\n{row}\n"),
+                format!("{dialog}\n{row}\n{agents}"),
+            ] {
+                assert_eq!(read(&screen), want, "{screen}");
+            }
+        }
+    }
+    // No rule and no dashed row in view, and no row is wider than the name row.
+    let cut = " Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\n esc to cancel";
+    for row in name_rows(60) {
+        assert!(question(&format!("{cut}\n{row}\n")).is_some(), "{row}");
+    }
+}
+
+/// #14600: the name fills the rule on top of a dialog, alone or with the one
+/// under it, or the rule of the old box right above the dialog.
+#[test]
+fn a_name_that_fills_the_rule_on_top_of_a_dialog_hides_no_dialog() {
+    for (dialog, width) in dialogs() {
+        let dialog = unclosed(dialog);
+        let rule = "─".repeat(width);
+        // `permission-long-cut` shows no such rule.
+        let Some((above, inside)) = dialog.split_once(&format!("{rule}\n")) else {
+            continue;
+        };
+        let open = read(dialog);
+        let closed = read(&format!("{dialog}\n{}\n", name_row("garden-02", width)));
+        for verdict in [&open, &closed] {
+            assert_eq!(verdict.state, ActivityState::BlockedOnPermission);
+        }
+        for row in name_rows(width) {
+            for (screen, want) in [
+                (format!("{above}{row}\n{inside}\n"), &open),
+                (format!("{above}{row}\n{inside}\n{row}\n"), &closed),
+                (format!("❯ /usage\n{row}\n\n{rule}\n{inside}\n"), &open),
+            ] {
+                assert_eq!(&read(&screen), want, "{screen}");
+            }
+        }
+    }
+}
+
+/// #14600: a text row that is by chance as wide as the pane, or a quoted name
+/// row, is no rule: it opens and closes no box and no dialog.
+#[test]
+fn a_text_row_as_wide_as_the_pane_is_no_rule() {
+    let done = "⏺ Hi.\n\n✻ Cooked for 1s · done 10:24 PM";
+    let text = format!("  {} ─", "beds ".repeat(12)[..56].replace("s b", "s-b"));
+    assert_eq!(text.width(), RULE.width());
+    // A row with 10 dashes or more is a rule wherever it stands.
+    let filled = name_rows(RULE.width()).into_iter().filter(|r| !is_rule(r));
+    for row in filled {
+        // Above an old prompt: no box, also with a rule of another width, or
+        // with a reply before the next rule.
+        for screen in [
+            format!("{row}\n❯ go on\n\n⏺ Hi.\n"),
+            format!("{row}\n❯ go on\n\n⏺ Hi.\n{RULE}\n  Some text.\n"),
+            format!("{row}\n❯ go on\n{}\n  Some text.\n", "─".repeat(50)),
+            format!("⏺ Look:\n\n{text}\n❯ go on\n{RULE}\n  Some text.\n"),
+            format!("⏺ Look:\n\n{text}\n"),
+        ] {
+            assert_eq!(state(&screen), ActivityState::Unknown, "{screen}");
+        }
+        let above = format!("⏺ Look:\n\n{text}\n\n❯ go on\n\n{done}");
+        let screen = boxed_under(&row, &above, "");
+        assert_eq!(state(&screen), ActivityState::Done, "{screen}");
+        for dialog in [
+            built!("notice-dialog"),
+            built!("no-esc-dialog"),
+            built!("no-hints-dialog"),
+            built!("slider-dialog"),
+            built!("viewer"),
+        ] {
+            let dialog = unclosed(dialog);
+            // An old dialog with other output under it.
+            let wide = name_rows(RULE.width() + 1).remove(0);
+            for under in [
+                format!("\n{text}\n"),
+                format!("{wide}\n"),
+                format!("{row}\n\n  ok\n"),
+                format!("{row}\nuser@host garden % \n"),
+                format!("{}\n{row}\n", "beds".repeat(15)),
+            ] {
+                let screen = format!("{dialog}\n{under}");
+                assert_eq!(state(&screen), ActivityState::Unknown, "{screen}");
+            }
+            // An old dialog, and a quoted one, above an open box.
+            let old = format!("{dialog}\n{row}\n");
+            let quote = format!("⏺ The pane showed:\n\n  {}", old.replace('\n', "\n  "));
+            for above in [format!("{old}\n{done}"), format!("{quote}\n\n{done}")] {
+                let screen = boxed_under(&row, &above, "");
+                assert_eq!(state(&screen), ActivityState::Done, "{screen}");
+            }
+            // The quoted one at the end of a screen without a box.
+            assert_eq!(state(&quote), ActivityState::Unknown, "{quote}");
+        }
+    }
+}
+
+// ── Notices of a new session, and more error texts ───────────────────────────
+
+/// BUILT. A mistyped command starts nothing, so a new session stays idle. Any
+/// other notice there, and any sign of a turn, does not. #14600
+#[test]
+fn a_mistyped_command_in_a_new_session_is_idle() {
+    let banner = " ▐▛███▜▌   Claude Code v2.0.0\n▝▜█████▛▘  Opus · Claude Max\n\n  A tip.";
+    let typo = "∷ Unknown command: /waterr. Did you mean /water?";
+    let other = "∷ Something new about /water";
+    let output = "❯ /plan\n  ⎿  Turned on plan mode";
+    for (above, want) in [
+        (typo.to_owned(), ActivityState::Idle),
+        (format!("{output}\n\n{typo}"), ActivityState::Idle),
+        (format!("{typo}\n\n{typo}"), ActivityState::Idle),
+        (other.to_owned(), ActivityState::Unknown),
+        (format!("{other}\n\n{typo}"), ActivityState::Unknown),
+        (format!("{typo}\n\n{other}"), ActivityState::Unknown),
+        (format!("❯ go\n\n{typo}"), ActivityState::Unknown),
+        (
+            format!("⏺ Bash(ls)\n  ⎿  beds\n\n{typo}"),
+            ActivityState::Unknown,
+        ),
+        (format!("⏺ Hi.\n\n{typo}"), ActivityState::Done),
+        (
+            format!("❯ go\n\n∷ API Error: Connection refused\n\n{typo}"),
+            ActivityState::Errored,
+        ),
+    ] {
+        let screen = boxed(&format!("{banner}\n\n{above}"), BYPASS);
+        assert_eq!(state(&screen), want, "{screen}");
+    }
+    // The end of a reply that starts off the screen.
+    let cut = boxed(&format!("  and the last bed.\n\n{typo}"), BYPASS);
+    assert_eq!(state(&cut), ActivityState::Unknown);
+}
+
+/// BUILT. The notice of a request that is too large, and what the empty box
+/// offers after it: each is enough alone. The same words in a reply or in a
+/// draft are no error. #14600
+#[test]
+fn a_request_that_is_too_large_is_errored() {
+    let notice = "❯ go\n\n∷ Request too large (max 8MB). Too many pictures.\n  Run /compact";
+    assert_eq!(state(&boxed(notice, BYPASS)), ActivityState::Errored);
+    let offer = |body: &str| boxed(body, BYPASS).edit("❯ \n", "❯\u{a0}Run /rewind to go back\n");
+    assert_eq!(
+        state(&offer("❯ go\n\n∷ Something new.")),
+        ActivityState::Errored
+    );
+    assert_eq!(state(&offer("⏺ Hi.")), ActivityState::Done);
+    let reply = "❯ go\n\n⏺ Request too large is the text that you will see.";
+    assert_eq!(state(&boxed(reply, BYPASS)), ActivityState::Done);
+}
+
+/// BUILT. Log rows written over the input box of `tcode` leave no box to read.
+/// #14600
+#[test]
+fn a_tcode_box_with_log_rows_over_it_is_unknown() {
+    let log = "2027-01-01T08:00:00Z  WARN garden::hose: the hose is closed";
+    let broken =
+        format!("⏺ connection refused\n\n{RULE}\ntcode> {log}\n{log}\n   0: garden::hose\n{log}\n");
+    assert_eq!(state(&broken), ActivityState::Unknown);
+    let ruled = format!("{broken}{RULE}\n garden  idle\n");
+    assert_eq!(state(&ruled), ActivityState::Unknown);
 }
