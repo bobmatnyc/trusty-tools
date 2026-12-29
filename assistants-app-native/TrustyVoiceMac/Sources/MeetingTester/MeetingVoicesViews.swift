@@ -120,13 +120,14 @@ struct RememberedVoicesView: View {
 }
 
 /// What the user confirms. It is shown before each storing.
-private func consent(_ asked: MeetingVoices.Question) -> String {
+/// Test: `theQuestionSaysWhenVoicesAreCompared`
+func consent(_ asked: MeetingVoices.Question) -> String {
     let name = asked.name
     var text = asked.replaces ? "A voice for \(name) is already saved. Replace it? For another person, use another name. " : ""
     text += "Do this only after you asked \(name) and \(name) said yes. "
     text += "Numbers made from \(name)\u{2019}s voice are saved on this Mac, encrypted, with the name and today\u{2019}s date. "
     text += "They are not sent anywhere or backed up. You can delete them at any time. "
-    text += "From then on, the app compares the voices in each meeting text with the remembered voices by itself. "
+    text += "Once a voice is remembered, the app compares the voices in each meeting text with the remembered voices by itself. "
     text += "It asks you before it uses a name."
     return text
 }

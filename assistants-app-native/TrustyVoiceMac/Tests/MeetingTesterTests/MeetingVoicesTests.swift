@@ -20,6 +20,16 @@ import Testing
         #expect(!rig.voices.hasVoices && !rig.store.hasVoices && rig.keys.keys.isEmpty)
     }
 
+    /// With a second voice the app compares already, so "from then on" would be wrong.
+    @Test func theQuestionSaysWhenVoicesAreCompared() async throws {
+        let rig = try await VoiceRig()
+        rig.name(1, "Anna")
+        rig.voices.askToRemember(1)
+        let text = consent(try #require(rig.voices.question))
+        #expect(text.contains("Once a voice is remembered, the app compares the voices in each meeting text"))
+        #expect(!text.contains("From then on"))
+    }
+
     @Test func aTickAloneStoresNothing() async throws {
         let rig = try await VoiceRig()
         rig.name(1, "Anna")
