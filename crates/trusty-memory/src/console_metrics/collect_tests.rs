@@ -432,7 +432,12 @@ fn the_log_names_the_blocking_queue_wait() {
         .build()
         .expect("runtime");
     let tmp = tempfile::tempdir().expect("tempdir");
-    let state = seeded_state(tmp.path());
+    // #14646: `AppState::new` spawns the BM25 worker, an async task, so the
+    // state is built inside this runtime; it takes no blocking thread.
+    let state = {
+        let _enter = runtime.enter();
+        seeded_state(tmp.path())
+    };
     let busy = Gate::new();
     let _release_busy = OpenOnDrop(Arc::clone(&busy));
     let walk = Gate::new();
