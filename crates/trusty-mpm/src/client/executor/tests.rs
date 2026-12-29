@@ -468,9 +468,12 @@ async fn execute_health_dead_daemon_renders() {
 }
 
 #[test]
-fn resolve_session_exact_and_prefix() {
+fn send_target_resolves_by_name_prefix_and_id() {
     use crate::client::http_client::SessionRow;
+    use crate::client::resolver::resolve_unique;
     use crate::core::session::{SessionId, SessionStatus};
+    let resolve_session =
+        |rows: &[SessionRow], query: &str| resolve_unique(rows, query).map(|r| r.map(label_of));
     let rows = vec![
         SessionRow {
             id: SessionId(uuid::Uuid::nil()),

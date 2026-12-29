@@ -57,8 +57,7 @@ impl ProjectVerb {
 /// The managed session list, read for `id_or_name`.
 ///
 /// Why (#9834): a managed-list failure must never read as "not found" or fall
-/// through to the project route, so this does not use `resolve_managed_match`,
-/// which swallows the list error.
+/// through to the project route.
 /// What: a failure is the error
 /// `could not list managed sessions to resolve '<x>': <cause>`.
 /// Test: `*_list_error_never_reads_as_not_found_9834`.

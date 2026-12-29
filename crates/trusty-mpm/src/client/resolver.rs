@@ -17,6 +17,7 @@
 //! Test: `resolve_target_precedence`, `resolve_target_prefix`,
 //! `resolve_target_no_match`, `resolve_target_prefix_is_unambiguous`.
 
+use crate::core::session::SessionStatus;
 use crate::session_manager::ManagedSessionState;
 
 /// How alive a session row is, lowest first (#14104).
@@ -50,6 +51,16 @@ impl Liveness {
             _ => Self::Live,
         };
         persisted.map_or(Self::Live, of).min(of(state))
+    }
+
+    /// The liveness of a project session, from its status.
+    ///
+    /// Test: `delete_by_shared_name_removes_the_live_session_on_both_transports_14104`.
+    pub fn of_project(status: SessionStatus) -> Self {
+        match status {
+            SessionStatus::Stopped => Self::Dormant,
+            _ => Self::Live,
+        }
     }
 }
 
@@ -225,10 +236,24 @@ impl Resolvable for crate::client::http_client::SessionRow {
         self.id.0.to_string()
     }
     fn liveness(&self) -> Liveness {
-        match self.status {
-            crate::core::session::SessionStatus::Stopped => Liveness::Dormant,
-            _ => Liveness::Live,
-        }
+        Liveness::of_project(self.status)
+    }
+}
+
+/// The daemon's own project-session record, by the same rule as its wire row
+/// (#14104).
+impl Resolvable for crate::core::session::Session {
+    fn id_matches(&self, query: &str) -> bool {
+        self.id.0.to_string() == query
+    }
+    fn resolve_name(&self) -> &str {
+        &self.tmux_name
+    }
+    fn resolve_id(&self) -> String {
+        self.id.0.to_string()
+    }
+    fn liveness(&self) -> Liveness {
+        Liveness::of_project(self.status)
     }
 }
 

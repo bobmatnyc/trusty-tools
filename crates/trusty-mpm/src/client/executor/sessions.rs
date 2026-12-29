@@ -3,10 +3,10 @@
 //! Why: the project-session family (`/sessions`, `/status`, `/tmux`, `/send`,
 //! `/launch`, …) is the original executor surface; splitting it out of the
 //! dispatch facade keeps `mod.rs` to the dispatch table alone and every file
-//! under the 500-SLOC cap. The pure helpers (`resolve_session`, `truncate_output`,
+//! under the 500-SLOC cap. The pure helpers (`label_of`, `truncate_output`,
 //! `status_label`) live here because they are project-session shaped.
 //! What: inherent `CommandExecutor` methods for the project-session commands,
-//! plus the canonical-resolver-backed [`resolve_session`] and the output/status
+//! plus [`label_of`] and the output/status
 //! formatting helpers the methods (and tests) use.
 //! Test: covered by the `execute_*` tests in `tests.rs`.
 
@@ -294,7 +294,8 @@ impl CommandExecutor {
                 session_id: session_id.to_string(),
             },
             Ok(false) => CommandResult::Error(format!("session {session_id} not found")),
-            Err(e) => CommandResult::Error(format!("daemon unreachable: {e}")),
+            // #14104: also the daemon's refusal, so not "daemon unreachable".
+            Err(e) => CommandResult::Error(format!("kill {session_id} failed: {e}")),
         }
     }
 
@@ -304,7 +305,7 @@ impl CommandExecutor {
     /// remotely; the session is identified by id, friendly name, or a name
     /// prefix, so the executor resolves it against `GET /sessions` first.
     /// What: fetches the session list, resolves `session` via the canonical
-    /// [`resolve_session`] (id-exact, name-exact, then prefix), posts the prompt
+    /// [`resolve_unique`] (id-exact, name-exact, then prefix), posts the prompt
     /// via `POST /sessions/{id}/command`, and returns the captured pane output
     /// truncated to [`MAX_OUTPUT_CHARS`]. An unknown session, an unreachable
     /// daemon or a command that reached no pane yields a [`CommandResult::Error`].
@@ -317,14 +318,16 @@ impl CommandExecutor {
             Ok(rows) => rows,
             Err(e) => return CommandResult::Error(format!("daemon unreachable: {e}")),
         };
-        let target = match resolve_session(&rows, session) {
-            Ok(Some(target)) => target,
+        let row = match resolve_unique(&rows, session) {
+            Ok(Some(row)) => row,
             Ok(None) => return CommandResult::Error(format!("session {session} not found")),
             Err(why) => return CommandResult::Error(why), // #14104
         };
-        match self.client().send_session_command(&target, prompt).await {
+        // #14104: post the id; the name may lead to another session, or to none.
+        let id = row.id.0.to_string();
+        match self.client().send_session_command(&id, prompt).await {
             Ok(Some(output)) => CommandResult::CommandSent {
-                session: target,
+                session: label_of(row),
                 output: truncate_output(&output),
             },
             Ok(None) => CommandResult::Error(format!("session {session} not found")),
@@ -415,27 +418,10 @@ impl CommandExecutor {
     }
 }
 
-/// Resolve a session reference (id, name, or prefix) to a definitive target.
+/// How a reply names a session: its friendly name when set, else its id.
 ///
-/// Why: `/send` accepts a fuzzy session reference; resolving it against the live
-/// session list keeps the daemon call unambiguous. This is now a thin wrapper
-/// over the canonical [`resolve_unique`] resolver so the project-session and
-/// managed paths share one precedence definition.
-/// What: delegates to [`resolve_unique`] (id-exact, name-exact, unambiguous
-/// prefix) and maps the matched row to its path-segment target via [`target_of`].
-/// `Err` says that several live sessions share the name (#14104).
-/// Test: `resolve_session_exact_and_prefix`.
-pub(crate) fn resolve_session(rows: &[SessionRow], query: &str) -> Result<Option<String>, String> {
-    Ok(resolve_unique(rows, query)?.map(target_of))
-}
-
-/// The path-segment target for a session: its friendly name when set, else its id.
-///
-/// Why: `POST /sessions/{id}/command` resolves either form; the friendly name
-/// is more readable in the reply, so it is preferred when present.
-/// What: returns `tmux_name` when non-empty, otherwise the UUID string.
-/// Test: covered by `resolve_session_exact_and_prefix`.
-fn target_of(row: &SessionRow) -> String {
+/// Test: `send_target_resolves_by_name_prefix_and_id`.
+pub(crate) fn label_of(row: &SessionRow) -> String {
     if row.tmux_name.is_empty() {
         row.id.0.to_string()
     } else {

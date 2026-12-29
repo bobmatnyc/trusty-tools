@@ -70,6 +70,7 @@ impl DaemonState {
     /// # Errors
     ///
     /// [`DaemonError::SessionNotFound`] for an unknown key;
+    /// [`DaemonError::Unprocessable`] for a name several live sessions share;
     /// [`DaemonError::InvalidRequest`] for an invalid name, an unproved
     /// ownership, or a record changed during the rename;
     /// [`DaemonError::TmuxUnavailable`] when the server cannot be reached,
@@ -86,9 +87,7 @@ impl DaemonState {
         tmux: &dyn ManagedTmuxDriver,
         managed_held: &HashSet<String>,
     ) -> Result<Session, DaemonError> {
-        let session = self
-            .find_session(key)
-            .ok_or_else(|| DaemonError::SessionNotFound { id: key.to_owned() })?;
+        let session = self.find_session(key)?;
         let new_name = validate_session_name(new_name).map_err(DaemonError::InvalidRequest)?;
         if session.tmux_name == new_name {
             return Ok(session);

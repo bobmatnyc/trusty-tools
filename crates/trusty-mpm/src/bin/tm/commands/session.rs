@@ -71,19 +71,13 @@ pub(crate) async fn session(
                 crate::commands::managed_route::resolve_managed_match(daemon, &id_or_name).await?
             {
                 crate::commands::managed::session_stop(daemon, managed_id).await?;
-            } else {
-                let resp = daemon
-                    .delete(format!("/sessions/{id_or_name}"))
-                    .send()
-                    .await?;
-                if resp.status() == reqwest::StatusCode::NOT_FOUND {
-                    // #14104: a tombstone of that name is not a session to stop.
-                    anyhow::bail!(
-                        "session '{id_or_name}' not found: no live session has this name or id"
-                    );
-                }
-                resp.error_for_status()?;
+            } else if daemon.kill_session(&id_or_name).await? {
                 println!("stopped {id_or_name}");
+            } else {
+                // #14104: a tombstone of that name is not a session to stop.
+                anyhow::bail!(
+                    "session '{id_or_name}' not found: no live session has this name or id"
+                );
             }
         }
         SessionAction::List { dir } => {

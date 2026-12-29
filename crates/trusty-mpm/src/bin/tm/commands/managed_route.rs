@@ -217,11 +217,11 @@ pub(crate) fn render_cli(result: &CommandResult) -> String {
 /// needs the record's own captured `pane_id` too. Both callers now share this
 /// one fetch-and-resolve, rather than each re-implementing the "list, then
 /// `resolve_unique`" round trip.
-/// What: fetches the managed list via the shared [`CommandExecutor`]'s client
+/// What: fetches the managed list via the shared client
 /// and returns a clone of the matched [`ManagedSessionSummary`], or `None`
-/// when the daemon is unreachable / nothing matches. #14104: a tombstone
-/// matches only by its exact id, and a name that several live sessions share
-/// is an error listing their ids.
+/// when nothing matches. #14104: a list that cannot be read is an error, a
+/// tombstone matches only by its exact id, and a name that several live
+/// sessions share is an error listing their ids.
 /// Test: the resolver precedence is covered by `client::resolver` tests, the
 /// shared-name rule by `session/shared_name_tests.rs`;
 /// `resolve_managed_match` (below) is a thin projection of this and shares
@@ -230,9 +230,11 @@ pub(crate) async fn resolve_managed_summary(
     daemon: &trusty_mpm::client::DaemonClient,
     id_or_name: &str,
 ) -> anyhow::Result<Option<ManagedSessionSummary>> {
-    let Ok(sessions) = executor(daemon).client().list_managed_sessions().await else {
-        return Ok(None);
-    };
+    // #14104: an unread list is no proof that the name is not managed. Taken as
+    // such, `stop` ran the project DELETE, which decommissions managed records.
+    let sessions = daemon.list_managed_sessions().await.map_err(|e| {
+        anyhow::anyhow!("could not list managed sessions to resolve '{id_or_name}': {e}")
+    })?;
     // #14104: a tombstone must not hide the live session of the same name.
     let sessions = without_tombstones(sessions, id_or_name);
     resolve_unique(&sessions, id_or_name)
@@ -250,12 +252,12 @@ pub(crate) async fn resolve_managed_summary(
 /// `classify_managed_target`/`resolve_managed_id`), so the precedence (id-exact →
 /// name-exact → unambiguous prefix) is identical to every other surface.
 /// What: thin projection of [`resolve_managed_summary`] onto just the matched
-/// session's canonical id, or `None` when the daemon is unreachable / nothing
-/// matches (the caller then takes the project path, exactly as the old
-/// `resolve_managed_id` did). #14104: `Err` when several live sessions share
-/// the name, so the caller takes neither path.
+/// session's canonical id, or `None` when nothing matches (the caller then
+/// takes the project path). #14104: `Err` when several live sessions share the
+/// name or the list cannot be read, so the caller takes neither path.
 /// Test: the resolver precedence is covered by `client::resolver` tests; the
-/// managed-vs-project fallback by the integration suite.
+/// managed-vs-project fallback by the integration suite; the unread list by
+/// `stop_refuses_when_the_managed_list_cannot_be_read_14104`.
 pub(crate) async fn resolve_managed_match(
     daemon: &trusty_mpm::client::DaemonClient,
     id_or_name: &str,

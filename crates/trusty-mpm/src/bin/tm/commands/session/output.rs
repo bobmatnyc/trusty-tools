@@ -53,8 +53,8 @@ pub(crate) async fn fetch_output(
 ) -> anyhow::Result<serde_json::Value> {
     use trusty_mpm::client::{TargetMatch, classify_target, shared_name_refusal};
 
-    // #9162: not `resolve_managed_match`, which swallows a list error as `None`
-    // and would send the request down the project path to a false "not found".
+    // #9162: a list error is an error here, never `None`: a swallowed one would
+    // send the request down the project path to a false "not found".
     let managed = daemon.list_managed_sessions().await.map_err(|e| {
         anyhow::anyhow!("could not list managed sessions to resolve '{id_or_name}': {e}")
     })?;
