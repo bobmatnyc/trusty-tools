@@ -44,10 +44,13 @@ extension FluidVoiceVectors: VoiceEmbedder {}
 
     public private(set) var hasVoices: Bool
     public private(set) var isBusy = false
-    /// A failure of "Remember". It stays until the next "Remember" or delete, also when another text is open by then.
+    /// A failure of "Remember". It stays, also when another text is open by then, until something newer is said, or the
+    /// next "Remember" or delete.
     private var failure: String?
     /// The text that was compared. Each text is compared once, so that a "No" stays.
     private var comparedIn: Int?
+    /// The stored voices could not be opened. No text is compared until an opening by the user works, or a restart.
+    private var openFailed = false
     /// The last other message, with the text in which it was said.
     private var said: (line: String, textNumber: Int)?
     public var question: Question?
@@ -84,7 +87,11 @@ extension FluidVoiceVectors: VoiceEmbedder {}
 
     public var textLines: TextLines { TextLines(offersList: hasVoices, message: message) }
 
-    private func say(_ line: String?) { said = line.map { (line: $0, textNumber: text.textNumber) } }
+    private func say(_ line: String?) {
+        said = line.map { (line: $0, textNumber: text.textNumber) }
+        // The newest message is the one shown.
+        if line != nil { failure = nil }
+    }
 
     public convenience init(text: FileTranscriptModel) {
         self.init(text: text, store: .live, embedder: FluidVoiceVectors())
@@ -116,6 +123,9 @@ extension FluidVoiceVectors: VoiceEmbedder {}
     public func askToRemember(_ speaker: Int) {
         guard let name = name(of: speaker), canRemember(speaker), !isBusy else { return }
         failure = nil
+        // This text is not compared any more: no comparing may start while the user answers, and after the first
+        // stored voice nothing could be suggested here.
+        comparedIn = text.textNumber
         guard let people = open() else { return }
         question = Question(speaker: speaker, name: name, replaces: people.contains { Self.same($0.name, name) },
                             textNumber: text.textNumber)
@@ -157,7 +167,7 @@ extension FluidVoiceVectors: VoiceEmbedder {}
     /// The text that waits to be compared: it is ready, a voice is stored and nothing else runs. The view starts
     /// `compareIfDue` when this gets a value.
     public var dueText: Int? {
-        guard hasVoices, !isBusy, transcript != nil, text.voiceTrack != nil, comparedIn != text.textNumber else { return nil }
+        guard hasVoices, !openFailed, !isBusy, transcript != nil, text.voiceTrack != nil, comparedIn != text.textNumber else { return nil }
         return text.textNumber
     }
 
@@ -269,8 +279,10 @@ extension FluidVoiceVectors: VoiceEmbedder {}
                 try store.write(people)
             }
             say(nil)
+            openFailed = false
             return people
         } catch {
+            openFailed = true
             say(Self.unreadable)
             return nil
         }
