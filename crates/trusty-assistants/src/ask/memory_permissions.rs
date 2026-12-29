@@ -13,9 +13,11 @@
 //! checks only narrow what the origin rules
 //! ([`super::super::memory_write::tools_for`]) allow. #12453 (Architect
 //! ruling): the allow list gates the writes only, and the old `memory_write`
-//! entry ([`LEGACY_WRITE`]) names both; every read, native `memory_list` and
-//! the trusty-memory reads, follows the `memory.read` scope alone, as before.
-//! A uniform allow list for reads is later work.
+//! entry ([`LEGACY_WRITE`]) names both. Every read, native `memory_list` and
+//! the trusty-memory reads, now needs the `memory.read` scope, which is new on
+//! the ask path; the allow list does not gate reads. Every live manifest
+//! grants `memory.read` today, so no assistant loses a read. A uniform allow
+//! list for reads is later work.
 //! Test: `crate::ask::tests::memory_permissions_tests` — the whole module.
 
 use std::fs::File;
