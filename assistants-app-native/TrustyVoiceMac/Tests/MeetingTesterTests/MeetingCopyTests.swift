@@ -29,13 +29,15 @@ import Testing
             copy.add(piece, limit: Self.limit)
         }
         _ = writer.report(at: 112)
-        #expect(await copy.follow(to: 112))
+        let isWhole = await copy.follow(to: 112)
+        #expect(isWhole)
         copy.close()
         let found = await all(copy)
         for (track, file) in [(MeetingTrack.me, me), (.others, others)] {
             let samples = try #require(found[track])
             #expect(samples.count == file.samples.count && samples.count == 10 * 16_000)
-            #expect(samples.map { Int16(($0 * 32_767).rounded()) } == file.samples)
+            let steps: [Int16] = samples.map { Int16(($0 * 32_767).rounded()) }
+            #expect(steps == file.samples)
         }
         let second = try #require(found[.others])
         #expect(second[8_000] == 0 && second[24_000] > 0.4 && second[72_000] == 0 && second[104_000] > 0.4)
@@ -44,7 +46,8 @@ import Testing
     @Test func aTrackWithoutADeviceGetsSilenceSoThatTheOtherIsNotAhead() async throws {
         let copy = try MeetingCopy(start: 0, maximumSeconds: 600, tracks: MeetingTrack.allCases)
         copy.add(sound(.me, 0, 8), limit: Self.limit)
-        #expect(await copy.follow(to: 10))
+        let isWhole = await copy.follow(to: 10)
+        #expect(isWhole)
         copy.close()
         let found = await all(copy)
         #expect(found[.others] == [Float](repeating: 0, count: 8 * 16_000))
@@ -55,11 +58,14 @@ import Testing
     @Test func soundThatCannotWaitEndsTheCopyAndSaysSo() async throws {
         let slowLoop = try MeetingCopy(start: 0, maximumSeconds: 600, tracks: [.me], limit: 2)
         for second in 0..<3 { slowLoop.add(sound(.me, Double(second), 1), limit: Self.limit) }
-        #expect(await !slowLoop.follow(to: 3))
+        let isLoopWhole = await slowLoop.follow(to: 3)
+        #expect(!isLoopWhole)
         let slowWriter = try MeetingCopy(start: 0, maximumSeconds: 600, tracks: [.me])
         slowWriter.add(sound(.me, 0, 1), limit: 0)
-        #expect(await !slowWriter.follow(to: 1))
-        #expect(await all(slowWriter)[.me] == [])
+        let isWriterWhole = await slowWriter.follow(to: 1)
+        #expect(!isWriterWhole)
+        let found = await all(slowWriter)
+        #expect(found[.me] == [Float]())
     }
 
     @Test func aClosedCopyTakesNothing() async throws {
@@ -67,6 +73,7 @@ import Testing
         copy.close()
         copy.add(sound(.me, 0, 1), limit: Self.limit)
         _ = await copy.follow(to: 1)
-        #expect(await all(copy)[.me] == [])
+        let found = await all(copy)
+        #expect(found[.me] == [Float]())
     }
 }

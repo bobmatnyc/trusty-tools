@@ -132,7 +132,8 @@ import Testing
         await waitUntil { live.loops.count == 2 }
         live.loops[1].confirm("new")
         await waitUntil { preview.lines.last?.segment.text == "new" }
-        #expect(preview.lines.map(\.segment.text) == ["new"] && preview.rests.isEmpty && preview.isRunning)
+        #expect(preview.lines.map(\.segment.text) == ["new"])
+        #expect(preview.rests.isEmpty && preview.isRunning)
         preview.forget()
     }
 

@@ -29,7 +29,8 @@ struct RollingSegmentsTests {
 @MainActor struct RollingEarTests {
     @Test func silenceNeverReachesTheEngine() async throws {
         let engine = FakeTimedRecognizer([("Thanks", 0, 1)])
-        #expect(try await RollingEar(recognizer: engine).words(of: [Float](repeating: 0.002, count: 32_000), from: 0).isEmpty)
+        let quiet = try await RollingEar(recognizer: engine).words(of: [Float](repeating: 0.002, count: 32_000), from: 0)
+        #expect(quiet.isEmpty)
         #expect(engine.passes.isEmpty)
     }
 
@@ -54,7 +55,8 @@ struct RollingSegmentsTests {
 
     @Test func aShortSoundIsFilledUp() async throws {
         let engine = FakeTimedRecognizer([("a", 0, 0.1)])
-        #expect(try await RollingEar(recognizer: engine).words(of: FakeTimedRecognizer.sound(seconds: 0.1), from: 0).count == 1)
+        let short = try await RollingEar(recognizer: engine).words(of: FakeTimedRecognizer.sound(seconds: 0.1), from: 0)
+        #expect(short.count == 1)
         #expect(engine.lengths == [4_800])
     }
 }

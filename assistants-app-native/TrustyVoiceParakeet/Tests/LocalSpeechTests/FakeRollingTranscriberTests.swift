@@ -24,14 +24,16 @@ import Testing
         fake.stop()
         fake.confirm("late")
         fake.stop()
-        #expect(await all(stream) == [
+        let expected: [TranscriptEvent] = [
             Self.started, .update(confirmed: [], provisional: "on"),
             .update(confirmed: [Segment(id: 1, start: 0, end: 1, text: "one")], provisional: "tw"),
             .update(confirmed: [Segment(id: 2, start: 2, end: 3, text: "two"), Segment(id: 3, start: 4, end: 5, text: "three"),
                                 Segment(id: 4, start: 6, end: 7, text: "four")], provisional: ""),
             .final([FinalGroup(liveIDs: [1], start: 0, end: 1, text: ""), FinalGroup(liveIDs: [2, 3], start: 2, end: 5, text: "better"),
                     FinalGroup(liveIDs: [4], start: 6, end: 7, text: "")])
-        ])
+        ]
+        let events = await all(stream)
+        #expect(events == expected)
         #expect(fake.stops == 1 && fake.confirmed.count == 4)
     }
 

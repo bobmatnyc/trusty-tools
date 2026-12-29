@@ -37,12 +37,14 @@ import Testing
         #expect(rig.recorder.message == .saved(.stopped, missing: []))
         let meeting = try #require(rig.recorder.meetings.first)
         #expect(meeting.seconds == 20 && meeting.end == .stopped)
-        let samples = try MeetingTrack.allCases.map { track in
+        let samples: [[Int16]] = try MeetingTrack.allCases.map { track in
             try Data(contentsOf: MeetingStore.file(track, in: meeting.directory)).dropFirst(44).withUnsafeBytes { bytes in
                 stride(from: 0, to: bytes.count, by: 32_000).map { bytes.loadUnaligned(fromByteOffset: $0 + 16_000, as: Int16.self) }
             }
         }
-        #expect(samples == [[Int16](repeating: 16_383, count: 20), (0..<20).map { $0.isMultiple(of: 3) ? 8_191 : 0 }])
+        let mine = [Int16](repeating: 16_383, count: 20)
+        let theirs: [Int16] = (0..<20).map { $0.isMultiple(of: 3) ? 8_191 : 0 }
+        #expect(samples[0] == mine && samples[1] == theirs)
         #expect(rig.texts.count == 1, "the text after Stop comes as before")
         let names = try FileManager.default.contentsOfDirectory(atPath: meeting.directory.path(percentEncoded: false))
         #expect(Set(names) == ["me.wav", "others.wav", "about.json"], "no word of the preview is on the disk")
@@ -66,7 +68,8 @@ import Testing
         rig.clock += 1
         rig.space = 999_999_999
         await rig.recorder.tick()
-        #expect(rig.recorder.preview.hasStopped && live.loops.allSatisfy { !$0.isRunning })
+        let running = live.loops.filter { $0.isRunning }
+        #expect(rig.recorder.preview.hasStopped && running.isEmpty)
         #expect(rig.recorder.phase == .recording(zoom))
         await rig.stop()
     }
@@ -99,7 +102,8 @@ import Testing
         // Before anything else happens.
         let preview = rig.recorder.preview
         #expect(!rig.recorder.isPreviewShown && preview.lines.isEmpty && preview.rests.isEmpty)
-        #expect(live.loops.allSatisfy { $0.cancels == 1 && $0.stops == 0 }, "no last pass over the whole meeting")
+        let cancels = live.loops.map { $0.cancels }, stops = live.loops.map { $0.stops }
+        #expect(cancels == [1, 1] && stops == [0, 0], "no last pass over the whole meeting")
         await rig.recorder.settle()
         #expect(preview.lines.isEmpty)
     }

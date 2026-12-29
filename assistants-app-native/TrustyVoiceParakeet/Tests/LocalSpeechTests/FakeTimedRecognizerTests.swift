@@ -19,7 +19,8 @@ import Testing
         let sound = FakeTimedRecognizer.sound(seconds: 500, silence: [490..<498])
         let heard = try await engine.words(of: Array(sound[(495 * 16_000)...]))
         #expect(heard.map(\.start) == [4])
-        #expect(try await engine.words(of: [Float](repeating: 0, count: 16_000)).isEmpty)
+        let silent = try await engine.words(of: [Float](repeating: 0, count: 16_000))
+        #expect(silent.isEmpty)
         #expect(engine.passes == [495...500, nil])
     }
 }
