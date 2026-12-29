@@ -94,8 +94,8 @@ the patch is saved, with the `NOT SAVED` text below, so none is accepted and los
   task runs or is being started, or before the first one, the same event stops the run as failed (`stop.by=signer`).
 - `stop`, `teardown`, the deadline, a signal or a dead node during the automatic test step cuts that step. Then that stop
   is the recorded cause and there is no test result.
-- The signer does not end with the run: the operator ends it (`kill <pid>`, the pid that `status` prints), or its own
-  deadline does (at most 30 min). See the signer paragraph below. With the link gone, nothing on the node can reach it.
+- The signer ends with the run, as the last step: see "The end of the signer". `finalize` of a run that lives keeps it,
+  because a follow-up may still come; the end of that run then ends it.
 
 `stop` runs `tc_run/stops.py` `end_run`: end the tunnel and forwarder ssh, so no paid model call can start
 during the slower steps, then `session.cancel`, save `patch.diff`, remove the coding, forwarder and test containers, clear the run's socket path, record `stop` in `run.json`. The driver runs the
@@ -113,7 +113,7 @@ end, a node command that boot, checkout or `finalize` has open is killed, and no
 this way records no test result. When a command was cut, or boot had not ended, the agent removes and lists the
 containers a second time before it exits. `stop`, `teardown` and `cleanup` wait up to 30 s
 for an agent that is just starting, so that their request reaches it. `stop` exits 1 when the agent has not ended after 30 s. After a SIGKILL of
-the agent nothing runs its stop: the tunnel, the sidecar and the node directory stay until the next `stop`,
+the agent nothing runs its stop: the tunnel, the sidecar, the node directory and the signer stay until the next `stop`,
 `teardown` or `cleanup <run-id>`; until then the sidecar's own `timeout` and the signer's deadline and budget limit them.
 A failure during a stop (e.g. a full disk) is listed in `run.json` `stop.errors` and never prevents the removal; an
 old `metrics.json` or `measurements.json` that cannot be replaced is renamed `*.stale.json`. A second stop during a stop returns the
@@ -121,11 +121,7 @@ first one's record. Each stop has its own test in
 `tests/test_stops.py`, `tests/test_stop_paths.py`, `tests/test_live_fixes.py`, `tests/test_flow.py`, `tests/test_no_reply.py` or `tests/test_event_loss.py`. After a stop, `finalize` tests the
 saved patch until the run's deadline. A stop by the deadline comes just before it, so then use 'Test a saved patch by hand'.
 
-The signer is the operator's process, and tc-run never ends it (#14192). It ends at its own deadline (at most 30 min);
-once its budget is spent it signs nothing more, but it lives until that deadline. `stop`, `teardown`, `cleanup <run-id>` and
-`status` read its log and `ps`, and print `signer=ended`, `alive (pid, port, deadline, tunnel)` or `unknown (why)`; a stop
-also saves it in `run.json`. While it is not `ended`, they print `fully_decommissioned=no`, with the same exit code. A run
-that had a signer counts as decommissioned only after both steps: `teardown`, then a `status` that prints `signer=ended`.
+The operator starts the signer, and tc-run ends it (#14626): see "The end of the signer".
 Rule: no paid run starts while an old signer lives. `start --model live` lists the processes of this host and refuses
 while any signer but its own runs, whatever its run directory, or when the list fails. Its own has the `--log` that
 `--signer-log` names, with its start as the last line, so start one per run. A signer that is not in the list does not run
@@ -175,6 +171,48 @@ Run directory: `$TC_RUNS_DIR/<run-id>/` (default
 `docker run` argv of each container, one JSON list per line, `-e` names without values),
 `mock-requests.jsonl` (mock runs only, see below), and `ctl.sock` (0600) while the agent lives.
 
+## The end of the signer
+
+tc-run ends the signer of its own run and proves that it is gone (#14626, `tc_run/signer_end.py`). It is the last step: the
+model link is cut first, then the work is saved and the node cleaned, so the signer's end takes no time from them. At a
+stop by the deadline it can come shortly after the run's deadline, as the signer waits up to 5 s for a call in flight. Measured on
+the real node with a 300 s deadline: signer gone 1.85 s after it and about 10 min before its own expiry, containers gone 4.63 s
+before it.
+
+- Who: the agent, at every end of a run: `stop`, `teardown` and `cleanup` of a live run, the automatic end, the deadline, a
+  signer that refuses, no reply, the mode check, a failed boot, a signal, a lost tunnel, forwarder or node. When the agent was
+  killed, the next `stop`, `teardown`, `cleanup <run-id>`, `cleanup --all` or `finalize` does it. `status`, `watch`, `send`,
+  `cancel` and `follow-up` never do.
+- Which process: `start` records the pid from the signer's log and that process's start time in `run.json`
+  `signer_process`. Right before each signal tc-run reads the process again. It signals only that pid with that start time and
+  a signer's command, never by port or name. On another start time it sends nothing. When `ps` gives no answer it looks again
+  for 3 s (at least twice), then sends nothing.
+- `start` refuses, before any call is paid, a signer that another run in the same runs directory has recorded, and one whose
+  start time it cannot record: tc-run could never end it. The message says why; run `start` again.
+- How: SIGTERM. The signer closes its port, waits up to 5 s for calls in flight, and logs them and its `stop` line. After 10 s
+  tc-run sends SIGKILL; such a signer has no `stop` line, so the cost total stays `"unknown"`.
+- Proof: no process has the pid, or the pid now has another start time and is no signer with this run's log. Nothing else counts.
+- Record: `run.json` `signer_end` has `result` (`ended` or `incomplete`), `by` (`tc-run agent`, `tc-run <verb>`, or
+  `not tc-run` when it was gone with no signal of tc-run on record), `pid`, `started`, `signals` (name, time, sender), `at` (the time of the
+  proof), `proof` or `why`, and `log_stop` (the signer's own `stop` line). An outside check: the pid is not in `ps`, or has
+  another start time, and `signals[0].at` <= `log_stop.time` <= `at`.
+- Printed: `signer=ended`, `alive (pid, port, deadline, tunnel)` or `unknown (why)`, then `signer_end=...`. While it is not
+  `ended`, `fully_decommissioned=no: <why>` follows, and `stop`, `teardown`, `cleanup` and `finalize` exit 1. `status` prints
+  the same and exits 0. A signer that had ended before counts as ended, with exit 0. Run the verb again: it tries again.
+- Not looked at is not ended: when another verb holds the run for more than 30 s, or `run.json` cannot be read or written, the
+  verb names the run and exits 1. `cleanup --all` then still ends the signers of all other runs. Only a run without a signer, and
+  a `finalize` that the living agent answers, need no proof.
+
+What stays with the operator:
+
+- The agent was killed, and nobody runs one of the verbs above: then only the signer's own deadline ends it (at most 30 min
+  after its start). A spent budget signs nothing more, but the signer lives until then.
+- A run directory from before #14626: tc-run sends no signal and says so, with the pid. Look at it with
+  `ps -ww -o pid,lstart,command -p <pid>`, then `kill <pid>`. When the log's signer started after that run, it can be a later
+  run's, so tc-run names no pid.
+- A refused `start` has no run, so its signer stays: use it for the next `start`, or end it.
+- A signer on another host: the list of processes is this host's only.
+
 ## Copies of the change
 
 The container is removed by the deadline in any case, so while the run lives the driver copies the coder's change out of it
@@ -205,7 +243,9 @@ A run whose change was not saved at its end is failed, whatever its tasks and it
 only whether the containers are proven gone. `stop`, `teardown`, `cleanup <run-id>` and `finalize` print
 `work=FAILED: ...` with the file, its time and its age, and exit 1, each time; `cleanup --all` does so once per run.
 `status` prints it and exits 0. After a kill of the agent, `stop`, `teardown` and `cleanup` do not try to save, so they
-report the last copy in the same way. On `--node local` the work directory stays in the run directory, where `finalize`
+report the last copy in the same way. When the agent had saved `patch.diff` before the kill, e.g. in the test step, `run.json`
+says so since that moment (`patch.tasks`: how many tasks it covers, #14626): the work counts as saved, `stop.patch_saved` is
+true, and `finalize` tests that patch until the run's deadline, after it has removed the killed run's own test container. On `--node local` the work directory stays in the run directory, where `finalize`
 reads it, so nothing counts as lost there. The driver never tests or applies `recovered.diff`: look at it, then use
 `git apply` on the pinned SHA.
 
@@ -375,8 +415,9 @@ stalled attempt and try again inside one call of tcode, so tcode's own events do
 no cost of a role is given and `is_final` is false. A signer that was killed leaves no `stop` line, so the total stays
 `"unknown"`. `known_usd` holds the sum so far, without the calls booked at their worst case. The log names no role, so
 `pm_usd` and `coder_usd` come from matching each call's four token counts to tcode's `llm_responded` events; they are
-`"unknown"`, never 0, when a call cannot be matched. A call that a stop cut is logged after the run's last write, so the
-`status` that prints `signer=ended` writes the final total to `metrics.json`.
+`"unknown"`, never 0, when a call cannot be matched. A stop first ends the signer and then
+writes `metrics.json`, so the total is in it. When only a later end is seen, the `status` that prints `signer=ended` writes it.
+A call still open 5 s after the signer's SIGTERM is not in its log: the total stays `"unknown"`, and AWS may bill that call.
 
 `measurements.json` (its own `schema_version: 1`) holds what schema 1 has
 no field for: `upstream` (bedrock, fake, none), `cleanup` (result, by,
@@ -450,7 +491,8 @@ python3 -I -m unittest discover -s scripts/trusty-cloud/signer/tests -v
 No docker, ssh or tcode build is needed; `timeout` (coreutils) is. `tests/test_stops.py` proves each stop control offline;
 `tests/test_stop_paths.py` a stop at every boot step, the kills and signals (through `tests/fake_evo.py`);
 `tests/test_recovery.py` a save that hangs at five kinds of stop, and the copies;
-`tests/test_test_limit.py` the test container's own limit; `tests/test_manual_test.py` the manual test above;
+`tests/test_test_limit.py` the test container's own limit; `tests/test_signer_end.py` and
+`tests/test_signer_end_guard.py` the end of the signer on each path, and the signals that must not be sent; `tests/test_manual_test.py` the manual test above;
 `tests/test_live_fixes.py` proves the fake-upstream refusals, the container deadline (`start.sh` with a
 stand-in `timeout`), the unproven-cleanup stop and `tc-run cleanup` (through `tests/fake_ssh.py`), and that
 no node argv, env, log or run file holds the credential.

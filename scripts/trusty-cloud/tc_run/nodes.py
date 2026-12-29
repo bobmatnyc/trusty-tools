@@ -269,6 +269,9 @@ class Node:
         self.log_start(argv)
         return self.run(argv, test_input, timeout, env={**env, "TC_TEST": command}, check=False)
 
+    def remove_test(self) -> None:
+        """#14626: remove a test container that a killed agent left; a node with no containers has none."""
+
     def log_start(self, argv: list[str]) -> None:
         """Record a container start; a node with no containers records nothing."""
 
@@ -505,6 +508,9 @@ class EvoNode(Node):
         names = (self.container, f"{self.container}-fwd", f"{self.container}-test")
         self.run(self._ssh(self._docker("rm", "-f", *names)), timeout=NODE_CMD_TIMEOUT_S, check=False)
 
+    def remove_test(self) -> None:
+        self.run(self._ssh(self._docker("rm", "-f", f"{self.container}-test")), timeout=NODE_CMD_TIMEOUT_S, check=False)
+
     def leftovers(self) -> list[str]:
         return self.labelled(self.run_id)
 
@@ -550,7 +556,10 @@ class AwsNode(Node):
 
 
 def ps(*args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(["ps", "-ww", *args], capture_output=True, text=True, timeout=10)
+    # #14626: a start time is compared and recorded, so it is in UTC and in English whoever asks.
+    env = {k: v for k, v in os.environ.items() if k != "LC_ALL"}
+    env.update(TZ="UTC0", LC_TIME="C", **({"LC_CTYPE": os.environ["LC_ALL"]} if os.environ.get("LC_ALL") else {}))
+    return subprocess.run(["ps", "-ww", *args], capture_output=True, text=True, timeout=10, env=env)
 
 
 def not_this_runs_tunnel(pid: int, evo_dir: str | None) -> str | None:

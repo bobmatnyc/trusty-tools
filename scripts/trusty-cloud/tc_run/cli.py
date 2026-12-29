@@ -42,7 +42,7 @@ from . import completion, ctl, guard, metrics, ops, records, recovery
 from .args import DEFAULT_SIGNER_PORT, MAX_DEADLINE_MIN, parser as _parser
 from .nodes import EvoNode, LINK_MODELS, NodeError, check_evo_start, make_node
 from .rundir import RunDir, new_run_id, now_iso, pid_alive, runs_root
-from .signers import last_start, other_signers
+from .signers import identify, last_start, other_signers
 
 TC_RUN = Path(__file__).resolve().parent.parent / "tc-run"
 
@@ -153,6 +153,10 @@ def check_signer_free(state: dict[str, Any]) -> None:
             other = json.loads(path.read_text())
         except (OSError, ValueError):
             continue
+        mine, its = state.get("signer_process") or {}, other.get("signer_process") or {}
+        if mine.get("started") and (mine["pid"], mine["started"]) == (its.get("pid"), its.get("started")):
+            raise UsageError(f"the signer (pid {mine['pid']}) belongs to run {other.get('run_id')}, whose verbs end it: "
+                             "start one signer per run")        # #14626
         live = not other.get("stop") and not other.get("teardown") and \
             (other.get("agent_pid") is None or pid_alive(other.get("agent_pid")))
         if live and other.get("model") in LINK_MODELS and (
@@ -185,8 +189,13 @@ def register(args: argparse.Namespace) -> tuple[str, RunDir, dict[str, Any]]:
     run_id, rd = claim_run_dir()
     try:
         state = new_state(args, run_id)
+        if state["model"] in LINK_MODELS and state["signer_log"]:
+            state["signer_process"] = identify(state)           # #14626: the one process this run may end
         rd.save(state)
         check_signer_free(state)        # after the save, so two starts at once see each other (both refuse)
+        if why := (state.get("signer_process") or {}).get("why"):
+            raise UsageError("no start: tc-run could never end the signer, as it cannot record which process it is "
+                             f"({why}); start again, with a new signer if this one has ended")      # #14626
     except BaseException:
         shutil.rmtree(rd.path, ignore_errors=True)
         raise
@@ -482,29 +491,26 @@ def cmd_cleanup(args: argparse.Namespace) -> int:
         known = set()                   # runs whose lost work a verb has reported already
         node = EvoNode({"run_id": "all", "node": "evo", "model": "mock"}, RunDir(Path("/nonexistent")))
         runs = [RunDir(p) for p in sorted(runs_root().glob("*")) if (p / "run.json").exists()]
-        for rd in runs:
-            try:
-                state = rd.load()
-            except ValueError as exc:
-                print(f"tc-run: {rd.path.name}: run.json not read: {exc}", file=sys.stderr)
-                continue
+        found, runs = runs, [rd for rd in runs if records.each([rd], lambda rd: bool(rd.load()["run_id"]))]
+
+        def stop(rd: RunDir) -> bool:
+            nonlocal gone, lost
+            state = rd.load()
             if state.get("work"):
                 known.add(rd.path.name)
             if state.get("node") == "evo":
-                gone = _end_live(rd) and gone
+                others, gone = gone, False                      # until this one is proven gone too
+                mine = _end_live(rd)
                 lost = ops.end_tunnel(state) or lost
+                gone = mine and others
+            return True
+
+        good = records.each(runs, stop) and len(runs) == len(found)     # #14626: one bad run keeps no other from its end
         result, removed, left, detail = ops.cleanup(None, None, node, None)
-        if result == "clean" and gone and not lost:           # nothing of any run is left on the node, so every run not proven clean is settled
-            for rd in runs:
-                state, _ = records.load(rd)
-                if ((state.get("cleanup") or {}).get("result") in ("unproven", "leftovers")
-                        or not state.get("stop") and recovery.unsaved(state, rd)) and state.get("node") == "evo":
-                    ops.cleanup(state, rd, make_node(state, rd), state["run_id"])
-                    rd.save(state)
-        for rd in runs:
-            if rd.path.name not in known and (text := recovery.text(records.load(rd)[0])):
-                failed = True
-                print(f"{rd.path.name} work={text}")
+        if result == "clean" and gone and not lost:             # nothing of any run is left on the node
+            good = records.each(runs, records.settle) and good
+        good = records.end_signers(runs, args.verb) and good    # #14626: last, as in every other end of a run
+        failed = not (records.each([rd for rd in runs if rd.path.name not in known], records.tell_work) and good)
     else:
         rd = RunDir.for_id(args.run_id)
         if rd.exists():
