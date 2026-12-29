@@ -5,7 +5,7 @@ import VoiceMacCore
 /// Why: Mini and Full show the same sound, and neither knows how it is drawn.
 /// What: a dome for the upper half of Mini and a line for Full, both as wide as their place; broken when nothing is
 /// recorded. In Mini the colours are always the bright ones, on glass with a shadow. In Full the line lies on the window
-/// itself, so its colours follow light and dark mode. While a text is pasted, level lines rise there instead.
+/// itself, so its colours follow light and dark mode. While a text is pasted, level lines turn there as on a tube.
 /// The wave and the lines take turns, and in Mini this view goes with the face. So Mini and Full, which stay, watch the window.
 /// Test: by hand on a Mac.
 struct Trace: View {

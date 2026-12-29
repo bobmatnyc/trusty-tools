@@ -2,7 +2,7 @@ import SwiftUI
 import VoiceMacCore
 
 /// Why: a paste is seen in the place of the wave.
-/// What: the rising lines, at most 60 pictures a second and only in a window that can be seen. With Reduce Motion the lines
+/// What: the turning tube of lines, at most 60 pictures a second and only in a window that can be seen. With Reduce Motion the lines
 /// stand still; the word "Pasting" is the status word of the app. The view is there only while the paste runs and its last lines rise out.
 /// Test: by hand on a Mac, and `PastePictureTests`; the lines are tested in `PasteBandTests`.
 public struct PasteBand: View {
@@ -61,18 +61,16 @@ package struct PasteDrawing: View {
     }
 
     private func draw(_ line: PasteLines.Line, in context: GraphicsContext, _ size: CGSize) {
-        // Half the widest stroke of the wave.
-        let margin: CGFloat = 4, side = CGFloat(StandingWave.sideMargin(form))
-        let y = margin + (size.height - 2 * margin) * CGFloat(1 - line.height)
+        let ends = PasteLines.ends(of: line, in: size, form), scale = CGFloat(line.width)
         var path = Path()
-        path.addLines([CGPoint(x: side, y: y), CGPoint(x: size.width - side, y: y)])
+        path.addLines([ends.left, ends.right])
         let paint = GraphicsContext.Shading.linearGradient(gradient, startPoint: .zero, endPoint: CGPoint(x: size.width, y: 0))
         if form == .dome {
-            for width in FaceGlass.waveShadowWidths { stroke(path, .color(.black), width, FaceGlass.waveShadow * line.opacity, in: context) }
+            for width in FaceGlass.waveShadowWidths { stroke(path, .color(.black), width * scale, FaceGlass.waveShadow * line.opacity, in: context) }
         }
-        stroke(path, paint, 4, 0.25 * line.opacity, in: context)
-        stroke(path, paint, 2, line.opacity, in: context)
-        if scheme == .dark { stroke(path, .color(.white), 0.8, StandingWave.whiteLine * line.opacity, in: context) }
+        stroke(path, paint, 4 * scale, 0.25 * line.opacity, in: context)
+        stroke(path, paint, 2 * scale, line.opacity, in: context)
+        if scheme == .dark { stroke(path, .color(.white), 0.8 * scale, StandingWave.whiteLine * line.opacity, in: context) }
     }
 
     private var gradient: Gradient {

@@ -40,7 +40,7 @@ import Testing
         rig.pauses.isHeld = true
         rig.keys.press(13, .option)
         await rig.wait { rig.pauses.isWaiting }
-        for (number, seconds) in [(2, 0.0), (3, 0.1), (4, 0.2)] {
+        for (number, seconds) in [(2, 0.05), (3, 0.1), (4, 0.2)] {
             shots.append(Shot(name: "\(number)-pasting-\(Int(seconds * 1_000))ms", band: rig.app.band, word: rig.app.statusWord, seconds: seconds))
         }
         shots.append(Shot(name: "5-pasting-reduce-motion", band: rig.app.calmBand, word: rig.app.statusWord, isCalm: true))

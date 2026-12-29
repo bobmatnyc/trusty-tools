@@ -3,7 +3,7 @@ import Observation
 import Testing
 @testable import VoiceMacCore
 
-/// The lines of a paste: when they are there, and how they move.
+/// The lines of a paste: when they are there, and how they come and go. `PasteTubeTests` has their form.
 @MainActor struct PasteBandTests {
     let rig = Rig()
 
@@ -167,7 +167,7 @@ import Testing
         for time in times {
             for line in PasteLines.lines(at: time) {
                 if let before = last[line.id] { #expect(line.height > before) }
-                #expect((0..<1).contains(line.height) && (0...1).contains(line.opacity))
+                #expect((0...1).contains(line.height) && (0...1).contains(line.opacity))
                 last[line.id] = line.height
             }
         }
@@ -181,19 +181,17 @@ import Testing
             for line in now.values where before[line.id] == nil && time > 0 { #expect(line.height < 0.01 && line.opacity < 0.01) }
             for line in before.values where now[line.id] == nil { #expect(line.height > 0.99 && line.opacity < 0.01) }
             for line in now.values {
-                if let old = before[line.id] { #expect(abs(line.opacity - old.opacity) < 0.03) }
+                if let old = before[line.id] { #expect(abs(line.opacity - old.opacity) < 0.04) }
             }
             before = now
         }
     }
 
-    @Test func aFewLinesAreThereFromTheStartAndFadeAtTheTop() {
-        for time in times {
+    @Test func fiveOrSixLinesAreSeenAfterTheFadeIn() {
+        for time in times where time >= PasteLines.fadeIn {
             let seen = PasteLines.lines(at: time).filter { $0.opacity > 0.1 }
-            #expect((2...4).contains(seen.count))
+            #expect((5...6).contains(seen.count))
         }
-        #expect(PasteLines.opacity(at: 0) == 0 && PasteLines.opacity(at: 1) == 0 && PasteLines.opacity(at: 0.4) == 1)
-        #expect(PasteLines.opacity(at: 0.9) < PasteLines.opacity(at: 0.75))
     }
 
     @Test(arguments: [0.2, 0.33, 5]) func afterTheEndNoLineComesAndAllFade(end: Double) {
@@ -201,12 +199,14 @@ import Testing
         #expect(PasteLines.lines(at: end, endedAt: end) == atTheEnd, "no jump")
         var before = atTheEnd
         for step in 1...60 {
-            let now = PasteLines.lines(at: end + Double(step) / 120, endedAt: end)
+            let time = end + Double(step) / 120
+            let now = PasteLines.lines(at: time, endedAt: end), running = PasteLines.lines(at: time)
             for line in now {
                 let old = before.first { $0.id == line.id }
                 #expect(old != nil, "it was there at the end")
                 #expect(line.height > (old?.height ?? 1), "it rises")
-                #expect(line.opacity <= PasteLines.opacity(at: line.height))
+                let whole = running.first { $0.id == line.id }?.opacity ?? 0
+                #expect(line.opacity <= whole)
             }
             before = now
         }
@@ -214,10 +214,8 @@ import Testing
         #expect(left < 1e-6)
     }
 
-    @Test func badTimesAreHarmlessAndTheStillLinesAreSeen() {
+    @Test func badTimesAreHarmless() {
         for time in [-1, .nan, .infinity, -.infinity, 1e300] { #expect(PasteLines.lines(at: time).count <= PasteLines.count + 1) }
         #expect(PasteLines.lines(at: -1) == PasteLines.lines(at: 0))
-        #expect(PasteLines.still.count == PasteLines.count)
-        #expect(PasteLines.still.allSatisfy { $0.opacity > 0.1 })
     }
 }
