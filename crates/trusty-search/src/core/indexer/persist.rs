@@ -275,6 +275,16 @@ impl CodeIndexer {
         let Some(corpus) = self.corpus.clone() else {
             return Ok(0);
         };
+        #[cfg(test)]
+        {
+            let mut armed = super::corpus_fault::TEST_FAIL_NEXT_LOAD
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if let Some(i) = armed.iter().position(|id| *id == self.index_id) {
+                armed.swap_remove(i);
+                anyhow::bail!("test: armed corpus load failure");
+            }
+        }
         // #10209: no write may land between this scan and its publish.
         let scan_gate = self.corpus_scan_gate.write().await;
         // redb's transaction API is synchronous; do the (potentially large)

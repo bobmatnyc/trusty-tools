@@ -9,7 +9,7 @@ use super::*;
 
 /// A chat model that answers at once, with no network, and keeps its prompt.
 #[derive(Default)]
-struct PromptKeeper(std::sync::Mutex<String>);
+pub(super) struct PromptKeeper(std::sync::Mutex<String>);
 
 #[async_trait::async_trait]
 impl trusty_common::ChatProvider for PromptKeeper {
@@ -33,7 +33,7 @@ impl trusty_common::ChatProvider for PromptKeeper {
 
 impl PromptKeeper {
     /// Make a keeper the chat model of `state`.
-    fn install(state: &SearchAppState) -> Arc<Self> {
+    pub(super) fn install(state: &SearchAppState) -> Arc<Self> {
         let keeper = Arc::new(Self::default());
         let provider: Arc<dyn trusty_common::ChatProvider> = keeper.clone();
         assert!(state.chat_provider.set(Some(provider)).is_ok());
@@ -41,7 +41,7 @@ impl PromptKeeper {
     }
 
     /// Ask `question` of `index_id`; returns the reply and the system prompt.
-    async fn ask(
+    pub(super) async fn ask(
         &self,
         state: &Arc<SearchAppState>,
         index_id: &str,
@@ -60,7 +60,7 @@ impl PromptKeeper {
 }
 
 /// Assert that both the chat reply and the model's prompt report the fault.
-fn assert_chat_reports_the_fault(body: &serde_json::Value, prompt: &str) {
+pub(super) fn assert_chat_reports_the_fault(body: &serde_json::Value, prompt: &str) {
     assert_eq!(
         (
             body["index_search_failed"].as_bool(),

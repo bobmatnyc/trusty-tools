@@ -26,6 +26,7 @@ use super::*;
 use axum::http::StatusCode;
 
 mod chat_tests;
+mod load_failed_tests;
 mod typeahead_tests;
 
 /// Same definition redb keyed the corpus rows under — redb identifies a table

@@ -25,6 +25,11 @@ use std::sync::Mutex;
 
 use super::CodeIndexer;
 
+/// Test seam: index ids whose next load from redb fails although the corpus
+/// opened. A real file fails that way only on an I/O error.
+#[cfg(test)]
+pub(crate) static TEST_FAIL_NEXT_LOAD: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
 /// The durable corpus opened, then failed a read (#5917).
 ///
 /// Why: the search path must raise something the HTTP layer can recognise. A
