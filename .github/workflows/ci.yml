@@ -452,6 +452,11 @@ jobs:
           bash scripts/perf_weekly_memory_selftest.sh
           bash scripts/perf_sampler_selftest.sh
 
+      # #14231: the Memory and Search health checks; canned replies and a fake
+      # socket, no daemon, no build. Same job, same reason as the step above.
+      - name: Perf health-check tests (#14231)
+        run: python3 -m unittest discover -s scripts/tests -p 'test_perf_health_checks.py'
+
       # #8378: the relevance detector and the `CI gate` verdict decide which
       # required contexts do work and which skips are legitimate, so their
       # fixtures — and the table-equals-needs wiring check — run first.
