@@ -23,7 +23,7 @@ const TURN_CHECKS: usize = 3;
 const TURN_GAP: u64 = 5;
 /// The row steps `cli::steps` sets before its `clear` step. #13289: gate 7
 /// counts any other step, so a missing or unknown one fails closed.
-const BEFORE_CLEAR: [&str; 5] = ["start", "gates", "snapshot", "checkpoint", "regate"];
+pub(super) const BEFORE_CLEAR: [&str; 5] = ["start", "gates", "snapshot", "checkpoint", "regate"];
 
 /// One gate's result.
 #[derive(Debug, Clone, PartialEq)]

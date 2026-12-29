@@ -392,8 +392,9 @@ Departures from the Python:
   unreadable `ctx-cycle.jsonl`, IL log or transcript, and lines that are
   not JSON objects. The ctx-watch readers warn as in ctx-watch.
 - A crash (a schedule entry with no project, a write that fails) is one
-  `ctx-cycle: <Class>: <text>` line, exit 1, with no row; the script prints
-  a traceback.
+  `ctx-cycle: <Class>: <text>` line, exit 1; the script prints a traceback.
+  It leaves no row, except for a live cycle that reached the `/clear` step:
+  its row has exit 1, so gate 7 counts that clear (#13289).
 - A tmux read that exits non-zero names its exit code, not tmux's stderr;
   a capture that is not UTF-8 is read lossily (the script crashes).
 - With no variable and no checkout, a default path refuses the run (exit 1);

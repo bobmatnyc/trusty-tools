@@ -27,7 +27,8 @@
 //! tmux's stderr; gate 7 fails closed on an unreadable `ctx-cycle.jsonl` or
 //! a live clear row whose `ts` does not parse (the script counts neither);
 //! #13289: gate 7 counts every live row that reached the `/clear` step (the
-//! script counts only exit 0).
+//! script counts only exit 0), and a live crash from that step on leaves its
+//! row with exit 1 (the script logs none).
 //! Test: `tests/ctxcycle_parity.rs`, `tests/session_dry_run.rs`.
 
 mod args;
@@ -121,7 +122,8 @@ pub(crate) struct Paths {
 }
 
 /// How a step stops: the script's `CycleError` (logged, its exit code) or
-/// an error the script does not catch (one line, exit 1, nothing logged).
+/// an error the script does not catch (one line, exit 1; a row only for a
+/// live cycle that reached the `clear` step, #13289).
 #[derive(Debug)]
 pub(crate) enum Fail {
     /// `CycleError(message, code)`.

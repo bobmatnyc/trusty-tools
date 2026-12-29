@@ -993,3 +993,96 @@ fn gate7_stops_the_cycle_after_one_that_cleared_and_failed() {
         second.stdout
     );
 }
+
+/// Why: #13289: a crash after `/clear` (here an unwritable `ctx-cycle.log`)
+/// returned before the row was logged, so gate 7 never counted that clear.
+/// What: `cycle.log` is a directory: the first live cycle types `/clear`,
+/// exits 1 and leaves a row with exit 1; the next one stops at gate 7 and
+/// types nothing.
+/// Test: this test.
+#[test]
+fn gate7_counts_a_clear_whose_cycle_crashed() {
+    let (_dir, world) = build(&case_named("live-happy"), 1_792_216_800.0);
+    std::fs::create_dir_all(world.path("cycle.log")).expect("mkdir");
+    let ck = Some(Path::new(CK));
+    let first = replay(&world, &live_argv(), &Keys(&world), None, ck);
+    assert_eq!(first.code, 1, "{}{}", first.stdout, first.stderr);
+    assert!(first.stderr.contains("cycle.log"), "{}", first.stderr);
+    let keys = sent_keys(&world);
+    assert!(keys > 0, "the first cycle types /clear");
+    let second = replay(&world, &live_argv(), &Keys(&world), None, ck);
+    assert_eq!(
+        sent_keys(&world),
+        keys,
+        "the second cycle typed keys: {}",
+        second.stderr
+    );
+    let logged = rows(&world);
+    assert_eq!(logged.len(), 2, "{logged:?}");
+    assert_eq!(logged[0]["step"], "verify-clear");
+    assert_eq!(logged[0]["exit"], 1);
+    assert_eq!(logged[0]["live"], true);
+    assert!(
+        logged[1]["gates"]
+            .to_string()
+            .contains("7 rate-limit: 1 clears in 60 min, 1 in 24 h"),
+        "{logged:?}"
+    );
+}
+
+/// Why: #13289: a crash before `/clear` cleared nothing, so it must not use
+/// up the rate limit.
+/// What: an IL whose `ctx_use` is not an object crashes the live cycle at the
+/// `gates` step: exit 1, no key, no row.
+/// Test: this test.
+#[test]
+fn a_crash_before_the_clear_leaves_no_row() {
+    let (_dir, world) = build(&case_named("live-happy"), 1_792_216_800.0);
+    world.il_update(&[("ctx_use", Json::Str("bad".into()))]);
+    let ck = Some(Path::new(CK));
+    let out = replay(&world, &live_argv(), &Keys(&world), None, ck);
+    assert_eq!(out.code, 1, "{}{}", out.stdout, out.stderr);
+    assert!(
+        out.stderr.contains("ctx_use is not an object"),
+        "{}",
+        out.stderr
+    );
+    assert_eq!(sent_keys(&world), 0);
+    assert!(rows(&world).is_empty(), "{:?}", rows(&world));
+}
+
+/// [`Keys`] that makes `cycle.jsonl` a directory at the first key, after the
+/// re-gate has read it, so the row append fails.
+struct BreakLog<'a>(&'a World);
+
+impl PaneSender for BreakLog<'_> {
+    fn live(&self) -> bool {
+        true
+    }
+
+    fn send(&self, args: &[&str]) -> Result<i32, SessionError> {
+        std::fs::create_dir_all(self.0.path("cycle.jsonl")).expect("mkdir");
+        Keys(self.0).send(args)
+    }
+}
+
+/// Why: #13289: a failed row append must not replace the crash it records.
+/// What: both logs are directories after `/clear`: exit 1, the last stderr
+/// line is the `cycle.log` crash, and a warning names the lost row.
+/// Test: this test.
+#[test]
+fn a_failed_row_append_keeps_the_crash_error() {
+    let (_dir, world) = build(&case_named("live-happy"), 1_792_216_800.0);
+    std::fs::create_dir_all(world.path("cycle.log")).expect("mkdir");
+    let ck = Some(Path::new(CK));
+    let out = replay(&world, &live_argv(), &BreakLog(&world), None, ck);
+    assert_eq!(out.code, 1, "{}{}", out.stdout, out.stderr);
+    let last = out.stderr.lines().last().unwrap_or_default();
+    assert!(last.contains("cycle.log"), "{}", out.stderr);
+    assert!(
+        out.stderr
+            .contains("ctx-cycle: warning: the row of this clear is not logged: "),
+        "{}",
+        out.stderr
+    );
+}
