@@ -5,8 +5,8 @@ import os
 
 /// Why: with Marin the text of the answers goes to OpenAI, so nothing may be asked of her before the user has said yes.
 /// What: the user's word, kept in the app's settings. Nil until the question is answered. The switch on the page
-/// "Your Mac" changes it at any time.
-/// Test: `nothingIsAskedOfMarinBeforeTheYes`, `theQuestionIsAskedOnceAndSaysWhereTheTextGoes`
+/// "Your Mac" changes it at any time. Also how Marin reads, in the same place.
+/// Test: `nothingIsAskedOfMarinBeforeTheYes`, `theQuestionIsAskedOnceAndSaysWhereTheTextGoes`, `theValuesSurviveARestart`
 @MainActor @Observable
 final class MarinSetting {
     nonisolated static let key = "speaksWithMarin"
@@ -18,11 +18,13 @@ final class MarinSetting {
     static let no = "Use the Apple voice"
 
     private var answer: Bool?
+    private var values: MarinControls
     @ObservationIgnored private let defaults: UserDefaults
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         answer = defaults.object(forKey: Self.key) as? Bool
+        values = .saved(in: defaults)
     }
 
     var mustAsk: Bool { answer == nil }
@@ -31,6 +33,14 @@ final class MarinSetting {
         set {
             answer = newValue
             defaults.set(newValue, forKey: Self.key)
+        }
+    }
+    /// A change counts from the next answer on.
+    var controls: MarinControls {
+        get { values }
+        set {
+            values = newValue
+            newValue.save(in: defaults)
         }
     }
 }
@@ -84,8 +94,13 @@ final class AnswerVoice: SpeechSource {
         self.retryPause = retryPause
     }
 
-    convenience init(apple: any SpeechSource, link: AssistantLink) {
-        self.init(apple: apple, marin: { try await link.speak($0, receive: $1) }, prepare: { await link.warmVoice() })
+    /// `controls` is read for each request.
+    convenience init(apple: any SpeechSource, link: AssistantLink, controls: @escaping @Sendable () -> MarinControls = { .today }) {
+        self.init(apple: apple, marin: { try await link.speak($0, with: controls(), receive: $1) }, prepare: {
+            // Before the answer is there, so that its voice need not wait.
+            if controls() != .today { await link.askVoiceOffer() }
+            await link.warmVoice()
+        })
     }
 
     /// Call it when a turn is sent: her first sound then comes sooner.

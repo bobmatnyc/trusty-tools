@@ -72,10 +72,11 @@ extension AssistantLink {
 }
 
 /// Why: Trusty Assistants owns the `trustypair` links, so this app takes the code only on its own screen.
-/// What: scan or paste the code, wait for approval, unlock, lock and remove the pairing.
+/// What: scan or paste the code, wait for approval, unlock, lock and remove the pairing. With Marin also how she reads.
 struct PairingView: View {
     let link: AssistantLink
     @Bindable var marin: MarinSetting
+    let comparison: MarinComparison
     static let privacyText = "The text of your turns goes to your Mac. The sound of your voice stays on this device. With the Marin voice, your Mac also sends the text of the answers to OpenAI."
     @State private var code = ""
     @State private var isScanning = false
@@ -111,14 +112,21 @@ struct PairingView: View {
             Section {
                 Toggle("Marin voice", isOn: $marin.isOn)
             } header: { Text("Voice of the answers") } footer: { Text(MarinSetting.text + " A change counts from the next answer on.") }
+            if marin.isOn, link.phase != .unpaired { MarinControlsSections(link: link, marin: marin, comparison: comparison) }
         }
+        .task(id: canAsk) { if canAsk { link.askVoiceOffer() } }
+        .onChange(of: canAsk) { _, canAsk in if !canAsk { comparison.stop() } }
         .navigationTitle("Your Mac")
         .navigationBarTitleDisplayMode(.inline)
         .onDisappear {
             isScanning = false
             link.dropOffer()
+            comparison.stop()
         }
     }
+
+    /// With the user's yes to Marin and an unlocked Mac.
+    private var canAsk: Bool { marin.isOn && link.phase == .ready }
 
     private func confirmation(of offer: PairingOffer) -> some View {
         Section {

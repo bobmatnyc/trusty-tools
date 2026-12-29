@@ -81,7 +81,7 @@ struct RootView: View {
 
     @ViewBuilder private func page(_ page: AppModel.Page) -> some View {
         switch page {
-        case .mac: PairingView(link: link, marin: model.conversation.marin)
+        case .mac: PairingView(link: link, marin: model.conversation.marin, comparison: model.comparison)
         case .about: LicensesView()
         case .audioLog: AudioLogView(log: model.log)
         case .transcript(let id):

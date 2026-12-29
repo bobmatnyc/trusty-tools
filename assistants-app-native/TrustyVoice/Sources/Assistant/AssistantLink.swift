@@ -70,6 +70,9 @@ final class AssistantLink {
     @ObservationIgnored private var handshake: SessionTransport?
     @ObservationIgnored private var session: NativeSession?
     @ObservationIgnored private var chat: VoiceChat?
+    /// What the Mac's voice service can do, for this session. Whoever needs it calls `askVoiceOffer`.
+    private(set) var voiceOffer = VoiceOffer.unknown
+    @ObservationIgnored private var offerRequest: Task<Void, Never>?
     /// Only for tests: runs when a turn is ready to be posted.
     @ObservationIgnored var beforePost: @MainActor () -> Void = {}
 
@@ -141,6 +144,9 @@ final class AssistantLink {
         handshake = nil
         session?.close()
         session = nil
+        // An update of the Mac's service ends every session, so an old answer never counts for the new service.
+        voiceOffer = .unknown
+        offerRequest = nil
         issue = nil
         offer = nil
         guard phase != .unpaired, phase != .revoked else { return }
@@ -323,9 +329,11 @@ final class AssistantLink {
     /// Asks the Mac for the sound of an answer. It uses the session of the turns, so a lock ends it. A session that the
     /// Mac no longer accepts, or whose sign-in window ended, is over for the turns too: the app asks for the unlock and sends nothing more.
     /// A request that this app closed, by a lock or by leaving the screen, throws `CancellationError`: nothing has failed.
-    func speak(_ answer: String, receive: MarinClient.Receive) async throws {
+    /// Of `controls` only what the Mac named is sent.
+    func speak(_ answer: String, with controls: MarinControls = .today, receive: MarinClient.Receive) async throws {
         guard let session else { throw notConnected }
-        do { try await MarinClient(session: session).speak(answer, receive: receive) } catch {
+        let sent = try await controls == .today ? controls : limited(controls, session)
+        do { try await MarinClient(session: session).speak(answer, controls: sent, receive: receive) } catch {
             // The closed connection reports it as an error of the network.
             guard self.session === session else { throw CancellationError() }
             if MarinProblem(error) == .sessionEnded { end(session) }
@@ -336,6 +344,28 @@ final class AssistantLink {
     func warmVoice() async {
         guard let session else { return }
         await MarinClient(session: session).warm()
+    }
+
+    /// Why: an old voice service ignores the settings without a word, so nothing is sent before it has named them.
+    /// What: asks once in a session, and again only when no usable answer came. Without a need for it nobody asks.
+    /// Test: `theMacIsAskedOnceInASession`, `withNothingChangedNothingIsAsked`
+    func askVoiceOffer() {
+        guard let session, offerRequest == nil, voiceOffer == .unknown || voiceOffer == .silent else { return }
+        offerRequest = Task {
+            let answer = await MarinClient(session: session).offer()
+            guard self.session === session else { return }
+            offerRequest = nil
+            voiceOffer = answer
+        }
+    }
+
+    /// Waits for the Mac's answer; a cancel ends the wait at once.
+    private func limited(_ controls: MarinControls, _ session: NativeSession) async throws -> MarinControls {
+        if voiceOffer == .unknown { askVoiceOffer() }
+        while offerRequest != nil { try await Task.sleep(for: .milliseconds(20)) }
+        guard self.session === session else { throw CancellationError() }
+        if case .known(let offer) = voiceOffer { return controls.limited(to: offer) }
+        return .today
     }
 
     private var notConnected: LinkError { phase == .unpaired ? .unpaired : .locked }

@@ -38,25 +38,31 @@ final class AppModel {
     let conversation: ConversationModel
     let meeting: MeetingModel
     let route: AudioRoute
+    let comparison: MarinComparison
     let log = AudioLog()
 
     init(dictation: any DictationService, conversation: any ConversationService,
          replies: any ReplySource, voice: AnswerVoice? = nil, meeting: MeetingModel, route: AudioRoute, language: String,
-         defaults: UserDefaults = .standard) {
+         comparison: MarinComparison? = nil, defaults: UserDefaults = .standard) {
         self.language = language
         self.dictation = DictationModel(service: dictation)
         self.conversation = ConversationModel(service: conversation, replies: replies, voice: voice, defaults: defaults)
         self.meeting = meeting
         self.route = route
+        let comparison = comparison ?? MarinComparison()
+        self.comparison = comparison
         self.dictation.microphone.beforeStart = { [conversation = self.conversation] in
+            comparison.stop()
             meeting.stopPlaying()
             await conversation.stop(because: "dictation was started")
         }
         self.conversation.microphone.beforeStart = { [dictation = self.dictation] in
+            comparison.stop()
             meeting.stopPlaying()
             await dictation.stop(because: "a conversation was started")
         }
         meeting.microphone.beforeStart = { [dictation = self.dictation, conversation = self.conversation] in
+            comparison.stop()
             meeting.stopPlaying()
             await dictation.stop(because: "a meeting was started")
             await conversation.stop(because: "a meeting was started")
@@ -66,6 +72,8 @@ final class AppModel {
             run.refusal = { meeting.microphone.state.isRunning ? MeetingIsRunning() : nil }
         }
         meeting.mayPlay = { !runs.contains { $0.state.isRunning } }
+        comparison.isAllowed = { [marin = self.conversation.marin] in marin.isOn && !runs.contains { $0.state.isRunning } }
+        comparison.beforePlaying = { meeting.stopPlaying() }
         for run in runs {
             run.whenChanged = { route.follow($0) }
             run.whenReleased = { for other in runs where other !== run { other.clearDoubt() } }
@@ -85,14 +93,19 @@ final class AppModel {
     convenience init(locale: Locale = SpeechLanguage.current(), replies: any ReplySource, link: AssistantLink? = nil) {
         let store = MeetingStore()
         let recognizer = AppleSpeechRecognizer(locale: locale).onDeviceOnly()
-        let apple = AppleSpeechSource(locale: locale), voice = link.map { AnswerVoice(apple: apple, link: $0) }
+        let apple = AppleSpeechSource(locale: locale), voice = link.map {
+            AnswerVoice(apple: apple, link: $0, controls: { .saved(in: .standard) })
+        }
         self.init(dictation: Dictation(recognizer: recognizer),
                   conversation: VoiceConversation(recognizer: recognizer, speech: voice ?? apple,
                                                   turnSilence: ConversationModel.turnSilence,
                                                   keepsReply: { SpokenApproval.matches($0) }),
                   replies: replies, voice: voice,
                   meeting: MeetingModel(service: MeetingRecorder(store: store), store: store, player: FilePlayer()),
-                  route: AudioRoute(), language: SpeechLanguage.name(of: locale))
+                  route: AudioRoute(), language: SpeechLanguage.name(of: locale),
+                  comparison: link.map { link in
+                      MarinComparison(speak: { try await link.speak($0, with: $1, receive: $2) })
+                  })
     }
 
     /// The one state that the screen shows for the whole app.
@@ -129,6 +142,7 @@ final class AppModel {
 
     /// Only a meeting goes on in the background.
     func leaveScreen() async {
+        comparison.stop()
         meeting.stopPlaying()
         await dictation.stop(because: "the app left the screen")
         await conversation.leaveScreen()
