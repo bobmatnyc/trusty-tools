@@ -174,8 +174,10 @@ Run directory: `$TC_RUNS_DIR/<run-id>/` (default
 ## The end of the signer
 
 tc-run ends the signer of its own run and proves that it is gone (#14626, `tc_run/signer_end.py`). It is the last step: the
-model link is cut first, then the work is saved and the node cleaned, so the signer's end takes no time from them. It can come
-some seconds after the run's deadline.
+model link is cut first, then the work is saved and the node cleaned, so the signer's end takes no time from them. At a
+stop by the deadline it can come shortly after the run's deadline, as the signer waits up to 5 s for a call in flight. Measured on
+the real node with a 300 s deadline: signer gone 1.85 s after it and about 10 min before its own expiry, containers gone 4.63 s
+before it.
 
 - Who: the agent, at every end of a run: `stop`, `teardown` and `cleanup` of a live run, the automatic end, the deadline, a
   signer that refuses, no reply, the mode check, a failed boot, a signal, a lost tunnel, forwarder or node. When the agent was
