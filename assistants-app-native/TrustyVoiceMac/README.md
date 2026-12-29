@@ -48,7 +48,7 @@ A kept text has a notice of its own: the pane, in the upper middle of the screen
 that fills the screen. It is there whenever Full does not have the keyboard, so also over an open Full. It says that the text was not
 inserted, why, and what to do, and stays until Insert, Copy, Discard or a new recording. Insert puts the text into the field that has the focus
 at the click; it is not offered when the text may have arrived or is hidden. The notice never takes the keyboard, and no key belongs to
-it. When a password field is or was near, no window shows the text, also not Full and the list, and it stays hidden; Copy still
+it. In the first half second after it appears or moves, clicks on it do nothing: they were meant for the app below. When a password field is or was near, no window shows the text, also not Full and the list, and it stays hidden; Copy still
 works. While the notice is there, the app looks twice a second for such a field. A refused start or quit brings it to the user again.
 
 When Full is the active window at the stop, the target field is not, so the text is kept and not inserted. Leaving Full

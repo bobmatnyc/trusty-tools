@@ -156,6 +156,16 @@ import Testing
         #expect(rig.app.heldTextShown == "secret words", "a new text begins visible")
     }
 
+    /// Every button of the notice goes through this rule; `Pane` drops the click.
+    @Test func aClickRightAfterTheNoticeCameOrMovedDoesNotCount() {
+        var clicks = NoticeClicks()
+        clicks.moved(at: 100)
+        #expect(!clicks.counts(at: 99.9) && !clicks.counts(at: 100) && !clicks.counts(at: 100.49))
+        #expect(clicks.counts(at: 100.5))
+        clicks.moved(at: 101)
+        #expect(!clicks.counts(at: 101.25) && clicks.counts(at: 101.5))
+    }
+
     @Test func aLockedMacDoesNotHideTheText() async {
         await rig.record()
         rig.mac.isKeyboardProtected = true

@@ -13,6 +13,18 @@ import VoiceMacCore
         var takesKeys = false
         override var canBecomeKey: Bool { takesKeys }
         override var canBecomeMain: Bool { false }
+        var clickCounts: (NSEvent) -> Bool = { _ in true }
+        private var isDropped = false
+
+        /// The whole click is dropped, not only its first half, for every button of the notice.
+        override func sendEvent(_ event: NSEvent) {
+            if event.type == .leftMouseDown { isDropped = !clickCounts(event) }
+            switch event.type {
+            case .leftMouseDown, .leftMouseDragged, .leftMouseUp: if isDropped { return }
+            default: break
+            }
+            super.sendEvent(event)
+        }
     }
 
     /// The first click must work although the pane is never the active window.
@@ -32,6 +44,7 @@ import VoiceMacCore
     private var noticeScreen: NSScreen?
     private var lastSignal = 0
     private var watch: Task<Void, Never>?
+    private var clicks = NoticeClicks()
 
     init(app: DictationController, face: MiniWindow, openRecording: @escaping @MainActor () -> Void,
          openSettings: @escaping @MainActor (SystemPermissions.Page) -> Void) {
@@ -51,6 +64,10 @@ import VoiceMacCore
         panel.backgroundColor = .clear
         panel.hasShadow = true
         panel.delegate = self
+        panel.clickCounts = { [weak self] event in
+            guard let self, self.app.needsHeldNotice else { return true }
+            return clicks.counts(at: event.timestamp)
+        }
         face.moved = { [weak self] in self?.resize() }
         NotificationCenter.default.addObserver(self, selector: #selector(screensChanged),
                                                name: NSApplication.didChangeScreenParametersNotification, object: nil)
@@ -85,7 +102,11 @@ import VoiceMacCore
         let isNew = !panel.isVisible, isSignal = app.needsHeldNotice && app.heldSignals != lastSignal
         // The screen with the keyboard focus, also of another app.
         if isSignal || isNew { noticeScreen = .main }
-        if isSignal { lastSignal = app.heldSignals }
+        if isSignal {
+            lastSignal = app.heldSignals
+            // Another text can come at the same place and in the same size.
+            clicks.moved(at: ProcessInfo.processInfo.systemUptime)
+        }
         if panel.takesKeys, !isEditing {
             // Only a panel that leaves the screen gives the keyboard back to the app in front.
             panel.takesKeys = false
@@ -157,6 +178,7 @@ import VoiceMacCore
         panel.alphaValue = 1
         panel.setFrame(frame, display: true)
         panel.invalidateShadow()
+        clicks.moved(at: ProcessInfo.processInfo.systemUptime)
     }
 
     /// Beside the face, and never over it.

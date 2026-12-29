@@ -96,3 +96,17 @@ extension DictationController {
         isQuitRefused && hasEarlierText ? "Before you quit, copy or remove the texts with an orange point: they were not inserted." : nil
     }
 }
+
+/// Why: the notice comes by itself, and a click that the user has begun to aim at the app below must not insert or
+/// discard a text.
+/// What: clicks count only half a second after the notice appeared, moved or changed. Times are seconds of system uptime,
+/// as in an event, so a click made early does not count when the app handles it late.
+/// Test: `HeldNoticeTests`
+public struct NoticeClicks: Sendable {
+    public static let wait = 0.5
+    private var movedAt: Double?
+
+    public init() {}
+    public mutating func moved(at time: Double) { movedAt = time }
+    public func counts(at time: Double) -> Bool { movedAt.map { time - $0 >= Self.wait } ?? true }
+}
