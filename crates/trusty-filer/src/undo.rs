@@ -1,5 +1,6 @@
 //! `undo`: takes the finished steps of a receipt back.
 
+use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -9,7 +10,8 @@ use crate::error::FilerError;
 use crate::facts::Facts;
 use crate::host::{Host, Os};
 use crate::model::{Op, Stamp};
-use crate::receipt::{RECEIPT_FORMAT, Receipt, Seen, StepState, known_format, seen};
+use crate::names::fold_key;
+use crate::receipt::{RECEIPT_FORMAT, Receipt, Seen, Step, StepState, known_format, seen};
 use crate::scope::Scope;
 use crate::view::{View, split};
 
@@ -55,7 +57,8 @@ impl UndoReport {
 /// the files in place and does nothing. Fails as a whole only for a receipt of
 /// another format version.
 /// Test: `undo_restores_the_tree`, `undo_refuses_an_edited_file_and_restores_the_rest`,
-/// `undo_does_not_overwrite`, `undo_twice_changes_nothing`.
+/// `undo_does_not_overwrite`, `undo_twice_changes_nothing`,
+/// `a_second_undo_of_a_chain_moves_nothing`.
 pub fn undo(scope: &Scope, receipt: &Receipt) -> Result<UndoReport, FilerError> {
     undo_on(&Os, scope, receipt)
 }
@@ -69,7 +72,8 @@ pub(crate) fn undo_on(
     let facts = Facts::new(host, scope);
     let mut view = View::default();
     let mut report = UndoReport::default();
-    for step in receipt.steps.iter().rev() {
+    let chains = Chains::new(&receipt.steps);
+    for (i, step) in receipt.steps.iter().enumerate().rev() {
         if step.state == StepState::NotStarted {
             continue;
         }
@@ -84,7 +88,7 @@ pub(crate) fn undo_on(
             }),
             Op::Move {
                 from, to, stamp, ..
-            } => match move_back(&facts, &mut view, from, to, stamp) {
+            } => match move_back(&facts, &mut view, chains.at(&facts, i), from, to, stamp) {
                 Ok(true) => report.restored.push(from.clone()),
                 Ok(false) => report.already_restored.push(from.clone()),
                 Err(reason) => report.refused.push(Kept {
@@ -97,19 +101,112 @@ pub(crate) fn undo_on(
     Ok(report)
 }
 
+/// What is at the destination of a move.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AtTo {
+    /// The moved file.
+    Moved,
+    Gone,
+    Changed,
+    /// An earlier step took another file away from this name. This may be that
+    /// file, put back by an earlier undo.
+    PerhapsEarlier,
+}
+
+/// Moves into a name that an earlier move had freed (`b/x -> c/x`, then
+/// `a/x -> b/x`).
+///
+/// Why: after an undo the name holds its first file again. A second undo must
+/// not take that file for the moved one, also when both have equal content.
+/// Test: `a_second_undo_of_a_chain_moves_nothing`.
+struct Chains<'a> {
+    steps: &'a [Step],
+    /// The step that freed a name; equal names are one.
+    freed: HashMap<(&'a Path, String), usize>,
+}
+
+impl<'a> Chains<'a> {
+    fn new(steps: &'a [Step]) -> Self {
+        let mut freed = HashMap::new();
+        for (i, step) in steps.iter().enumerate() {
+            if let Op::Move { from, .. } = &step.op
+                && step.state != StepState::NotStarted
+                && let Some((dir, name)) = split(from)
+            {
+                freed.insert((dir, fold_key(name)), i);
+            }
+        }
+        Self { steps, freed }
+    }
+
+    /// The destination and stamp of step `i`, and the earlier step that freed
+    /// that destination.
+    fn link(&self, i: usize) -> Option<(&'a Path, &'a Stamp, Option<usize>)> {
+        let Op::Move { to, stamp, .. } = &self.steps.get(i)?.op else {
+            return None;
+        };
+        let (dir, name) = split(to)?;
+        let freed_by = self.freed.get(&(dir, fold_key(name))).copied();
+        Some((to.as_path(), stamp, freed_by.filter(|k| *k < i)))
+    }
+
+    /// What is at the destination of step `i`.
+    ///
+    /// What: equal content is the moved file when the name was free before
+    /// `apply`, or when the file that had the name is itself still where
+    /// `apply` put it.
+    fn at(&self, facts: &Facts<'_>, i: usize) -> AtTo {
+        let Some((to, stamp, freed_by)) = self.link(i) else {
+            return AtTo::Changed;
+        };
+        let Some(mut earlier) = freed_by else {
+            return match seen(facts, to, stamp) {
+                Seen::Same => AtTo::Moved,
+                Seen::Absent => AtTo::Gone,
+                Seen::Other => AtTo::Changed,
+            };
+        };
+        match seen(facts, to, stamp) {
+            Seen::Same => {}
+            Seen::Absent => return AtTo::Gone,
+            Seen::Other => return AtTo::PerhapsEarlier,
+        }
+        // `earlier` gets smaller at each turn.
+        while let Some((to, other, freed_by)) = self.link(earlier) {
+            if other != stamp {
+                return AtTo::Moved;
+            }
+            if seen(facts, to, other) != Seen::Same {
+                return AtTo::PerhapsEarlier;
+            }
+            match freed_by {
+                Some(k) => earlier = k,
+                None => return AtTo::Moved,
+            }
+        }
+        AtTo::PerhapsEarlier
+    }
+}
+
 /// `Ok(false)` when the file is back already.
 fn move_back(
     facts: &Facts<'_>,
     view: &mut View,
+    at_to: AtTo,
     from: &Path,
     to: &Path,
     stamp: &Stamp,
 ) -> Result<bool, String> {
-    match seen(facts, to, stamp) {
-        Seen::Same => {}
-        Seen::Absent if seen(facts, from, stamp) == Seen::Same => return Ok(false),
-        Seen::Absent => return Err("it is gone".into()),
-        Seen::Other => return Err("it changed since, or it cannot be read".into()),
+    match at_to {
+        AtTo::Moved => {}
+        AtTo::Changed => return Err("it changed since, or it cannot be read".into()),
+        AtTo::Gone | AtTo::PerhapsEarlier if seen(facts, from, stamp) == Seen::Same => {
+            return Ok(false);
+        }
+        AtTo::Gone => return Err("it is gone".into()),
+        AtTo::PerhapsEarlier => {
+            return Err("it changed since, or it is the file that was there before apply".into());
+        }
     }
     let (Some((from_dir, from_name)), Some((to_dir, to_name))) = (split(from), split(to)) else {
         return Err("not a plain path".into());

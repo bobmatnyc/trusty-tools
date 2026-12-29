@@ -95,3 +95,56 @@ fn undo_twice_changes_nothing() {
     );
     assert_eq!(tree.state(), before);
 }
+
+/// Applies the moves `b -> c` and then `a -> b` of a file `x`.
+fn chain(in_a: &str, in_b: &str) -> (Tree, Receipt, BTreeMap<String, String>) {
+    let tree = Tree::new(&[("a/x", in_a), ("b/x", in_b), ("c/y", "")]);
+    tree.date("b/x", MARCH - 1);
+    let day = chrono::NaiveDate::from_ymd_opt(2026, 3, 5);
+    let new = Match {
+        name: Some("x".into()),
+        modified_from: day,
+        ..Match::default()
+    };
+    let old = Match {
+        name: Some("x".into()),
+        modified_before: day,
+        ..Match::default()
+    };
+    let rules = [(new, "b"), (old, "c")].map(|(when, into)| Rule {
+        when,
+        into: into.into(),
+    });
+    let before = tree.state();
+    let plan = tree.plan(&rules);
+    assert_eq!(
+        moves(&tree, &plan),
+        [pair("b/x", "c/x"), pair("a/x", "b/x")]
+    );
+    let receipt = apply(&tree.scope(), &plan, &tree.receipt()).unwrap();
+    assert!(receipt.is_complete());
+    (tree, receipt, before)
+}
+
+#[test]
+fn a_second_undo_of_a_chain_moves_nothing() {
+    for (in_a, in_b) in [("1", "2"), ("same", "same")] {
+        let (tree, receipt, before) = chain(in_a, in_b);
+        let report = undo(&tree.scope(), &receipt).unwrap();
+        assert_eq!(report.restored.len(), 2, "{report:?}");
+        assert_eq!(tree.state(), before);
+
+        let report = undo(&tree.scope(), &receipt).unwrap();
+        assert!(report.is_complete(), "{report:?}");
+        assert_eq!(report.already_restored.len(), 2);
+        assert_eq!(tree.state(), before);
+
+        // The user removes `a/x`; `b/x` is the user's own file, not the moved one.
+        std::fs::remove_file(tree.at("a/x")).unwrap();
+        let report = undo(&tree.scope(), &receipt).unwrap();
+        assert!(report.restored.is_empty(), "{report:?}");
+        assert_eq!(report.refused.len(), 1);
+        assert_eq!(tree.state()["b/x"], in_b);
+        assert!(!tree.at("a/x").exists());
+    }
+}
