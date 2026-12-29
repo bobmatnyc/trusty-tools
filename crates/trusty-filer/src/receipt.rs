@@ -197,28 +197,28 @@ pub(crate) fn known_format(found: u32, expected: u32) -> Result<(), FilerError> 
     }
 }
 
-/// What the files say about a step that has no `done` line. A step without an
-/// `intent` line happened only if a power loss took the line.
+/// What the files say about a step that has no `done` line.
+///
+/// Why: a power loss can take the `intent` line of a step that happened.
+/// What: `NotStarted` only when the files show it: the source is as planned, or
+/// the folder is not there. What fits neither answer is `Unclear`.
+/// Test: `a_move_without_its_intent_line_is_not_called_not_started`,
+/// `a_folder_without_its_intent_line_is_unclear_and_kept`.
 fn settle(facts: &Facts<'_>, op: &Op, intent: bool) -> StepState {
     match op {
-        Op::MakeDir { path } => {
-            let is_dir = facts.check_resolved(path).is_ok() && path.is_dir();
-            if intent && is_dir {
-                StepState::Done
-            } else {
-                StepState::NotStarted
-            }
-        }
+        Op::MakeDir { path } => match facts.check_resolved(path) {
+            Ok(()) if intent && path.is_dir() => StepState::Done,
+            Err(e) if e.is_not_found() => StepState::NotStarted,
+            _ => StepState::Unclear,
+        },
         Op::Move {
             from, to, stamp, ..
-        } => match (seen(facts, to, stamp), intent) {
-            (Seen::Absent, false) => StepState::NotStarted,
-            (at_to, _) => match (seen(facts, from, stamp), at_to) {
-                (Seen::Absent, Seen::Same) => StepState::Done,
-                (Seen::Same, Seen::Absent) => StepState::NotStarted,
-                _ if !intent => StepState::NotStarted,
-                _ => StepState::Unclear,
-            },
+        } => match (seen(facts, from, stamp), seen(facts, to, stamp)) {
+            (Seen::Absent, Seen::Same) => StepState::Done,
+            (Seen::Same, Seen::Absent) => StepState::NotStarted,
+            // Equal content at `to` can be another file; nothing left `from`.
+            (Seen::Same, _) if !intent => StepState::NotStarted,
+            _ => StepState::Unclear,
         },
     }
 }

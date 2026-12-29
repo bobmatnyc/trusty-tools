@@ -103,3 +103,55 @@ fn a_damaged_receipt_is_refused() {
         "{result:?}"
     );
 }
+
+/// Applies a plan whole and leaves only the first line of the receipt, as a
+/// power loss can.
+fn without_lines() -> Tree {
+    let tree = Tree::new(&[("a.pdf", "1")]);
+    let plan = tree.plan(&[by_extension("pdf", "Docs")]);
+    let run = apply_on(&Fake::default(), &tree.scope(), &plan, &tree.receipt());
+    assert!(run.unwrap().is_complete());
+    let text = std::fs::read_to_string(tree.receipt()).unwrap();
+    let first = text.split_inclusive('\n').next().unwrap();
+    std::fs::write(tree.receipt(), first).unwrap();
+    tree
+}
+
+#[test]
+fn a_move_without_its_intent_line_is_not_called_not_started() {
+    let tree = without_lines();
+    let receipt = Receipt::load(&tree.scope(), &tree.receipt()).unwrap();
+    assert_eq!(receipt.steps[1].state, StepState::Done);
+
+    // Edited, and then gone: the files no longer show what happened.
+    tree.write("Docs/a.pdf", "9");
+    for _ in 0..2 {
+        let receipt = Receipt::load(&tree.scope(), &tree.receipt()).unwrap();
+        assert_eq!(receipt.steps[1].state, StepState::Unclear);
+        let report = undo(&tree.scope(), &receipt).unwrap();
+        assert!(!report.is_complete());
+        assert_eq!(report.refused.len(), 1);
+        let _ = std::fs::remove_file(tree.at("Docs/a.pdf"));
+    }
+
+    // The source is as planned, so nothing left it.
+    tree.write("a.pdf", "1");
+    let receipt = Receipt::load(&tree.scope(), &tree.receipt()).unwrap();
+    assert_eq!(receipt.steps[1].state, StepState::NotStarted);
+}
+
+#[test]
+fn a_folder_without_its_intent_line_is_unclear_and_kept() {
+    let tree = without_lines();
+    let receipt = Receipt::load(&tree.scope(), &tree.receipt()).unwrap();
+    assert_eq!(states(&receipt), [StepState::Unclear, StepState::Done]);
+    let report = undo(&tree.scope(), &receipt).unwrap();
+    assert!(!report.is_complete());
+    assert_eq!(report.restored, [tree.at("a.pdf")]);
+    assert_eq!(report.kept_folders.len(), 1);
+    assert!(tree.at("Docs").is_dir());
+
+    std::fs::remove_dir(tree.at("Docs")).unwrap();
+    let receipt = Receipt::load(&tree.scope(), &tree.receipt()).unwrap();
+    assert_eq!(states(&receipt), [StepState::NotStarted; 2]);
+}

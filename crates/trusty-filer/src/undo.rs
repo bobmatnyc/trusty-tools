@@ -74,7 +74,10 @@ pub(crate) fn undo_on(
             continue;
         }
         match &step.op {
-            Op::MakeDir { path } => remove_folder(&facts, &mut view, path, &mut report),
+            Op::MakeDir { path } => {
+                let clear = step.state == StepState::Done;
+                remove_folder(&facts, &mut view, path, clear, &mut report);
+            }
             Op::Move { to, .. } if step.state == StepState::Unclear => report.refused.push(Kept {
                 path: to.clone(),
                 reason: "it is not clear whether the move happened".into(),
@@ -130,7 +133,15 @@ fn move_back(
     Ok(true)
 }
 
-fn remove_folder(facts: &Facts<'_>, view: &mut View, path: &Path, report: &mut UndoReport) {
+/// Removes a folder that `apply` created. With `clear` false it is not known
+/// who created it, so it stays.
+fn remove_folder(
+    facts: &Facts<'_>,
+    view: &mut View,
+    path: &Path,
+    clear: bool,
+    report: &mut UndoReport,
+) {
     let kept = |reason: String| Kept {
         path: path.to_path_buf(),
         reason,
@@ -140,7 +151,12 @@ fn remove_folder(facts: &Facts<'_>, view: &mut View, path: &Path, report: &mut U
         return;
     };
     match facts.check_resolved(path) {
-        Ok(()) => {}
+        Ok(()) if clear => {}
+        Ok(()) => {
+            let reason = "it is not clear whether apply created it";
+            report.kept_folders.push(kept(reason.into()));
+            return;
+        }
         // Gone already, perhaps with its parent, after an earlier undo.
         Err(e) if e.is_not_found() => return,
         Err(e) => {
