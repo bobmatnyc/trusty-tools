@@ -151,7 +151,10 @@ It records a meeting and writes the text after the user presses Stop. It is in F
   numbers, for the same account only. “Delete…” removes the sound and the text together. It is written whole or not at
   all. After a restart “Show Text” opens it without a new recognition. If it cannot be read, the app says so and offers
   “Make Text”. If it cannot be saved, the app says so and the text stays on the screen.
-- The names of speakers are not in the file, so no deleted voice leaves its name there. They last while the text is open.
+- The names that the user gives the speakers are not in the file; they last while the text is open. So a deleted voice
+  leaves no label there, but a name that somebody said in the meeting stays in its text.
+- One text is made at a time. Meanwhile the other text buttons are off, and the list says why. A recording that ends
+  meanwhile gets no text by itself; its row says so until the user presses “Make Text”.
 - Only one of dictation and the two testers has the microphone. The recording goes on while Full is covered, in the
   Dock or on another desktop, and the robot in the menu bar has its red point. Closing Full, changing to Mini, sleep, a
   dark or locked screen and quitting close the files at once.

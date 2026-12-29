@@ -123,7 +123,7 @@ struct MeetingStore: Sendable {
             let handle = try FileHandle(forWritingTo: new)
             defer { try? handle.close() }
             try handle.write(contentsOf: data)
-            // On the disk before it takes the old file's place.
+            // The data reaches the disk before the rename, so a power cut cannot leave an empty file under the real name.
             try handle.synchronize()
             guard rename(path, textFile(id).path(percentEncoded: false)) == 0 else {
                 throw CocoaError(.fileWriteUnknown)

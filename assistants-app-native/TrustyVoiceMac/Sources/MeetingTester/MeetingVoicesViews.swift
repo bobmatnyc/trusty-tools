@@ -76,9 +76,11 @@ struct RememberedVoicesView: View {
             switch what {
             case .person(let name):
                 Text("\(name)\u{2019}s voice numbers, name and dates are removed. \(name)\u{2019}s name leaves the open "
-                     + "text. Saved texts hold no names. Text that you copied stays.")
+                     + "text. Saved texts have numbers for the speakers, not these names. A name that somebody said in a "
+                     + "meeting stays in its text. Text that you copied stays.")
             case .all:
-                Text("All remembered voices are removed, and their names leave the open text. Saved texts hold no names. "
+                Text("All remembered voices are removed, and their names leave the open text. Saved texts have numbers "
+                     + "for the speakers, not these names. A name that somebody said in a meeting stays in its text. "
                      + "Recordings, their texts and copied text stay.")
             }
         }
