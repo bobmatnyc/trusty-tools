@@ -102,6 +102,10 @@ fn read_recorded(path: &Path) -> Result<Option<Vec<Recorded>>, String> {
     Ok(Some(rows))
 }
 
+/// The directory the `cd` walk judges from once it holds too many candidates
+/// (`OVERFLOW_DIR` in `main_checkout/cd_tracking.rs`); a refusal quotes it.
+const TOO_MANY_CDS: &str = "`$TM_PM_GUARD_CD_CANDIDATES_OVERFLOW`";
+
 /// Whether `command` is only `rm -rf "$name"` of a variable nothing binds,
 /// which the rule must refuse from every directory.
 fn is_a_bare_unresolved_delete(command: &str) -> bool {
@@ -128,15 +132,19 @@ fn is_a_bare_unresolved_delete(command: &str) -> bool {
 /// Why (#14188): a row records no expected result, because a new refusal is
 /// what the replay counts. These two shapes are decided by the text alone.
 /// What: a refusal with no `$`, backtick or `~` in the command or its
-/// directory, since the rule refuses only an expansion; and an allowed
-/// [`is_a_bare_unresolved_delete`].
+/// directory, since the rule refuses only an expansion, unless it quotes
+/// [`TOO_MANY_CDS`], the one expansion the guard adds itself; and an allowed
+/// [`is_a_bare_unresolved_delete`]. `refusal` is the rule's reason, if any.
 /// Test: `a_wrong_rule_result_fails_the_replay_14188`.
-fn wrong_result(row: &Recorded, refused: bool) -> Option<&'static str> {
+fn wrong_result(row: &Recorded, refusal: Option<&str>) -> Option<&'static str> {
     let expands = |text: &str| text.contains(['$', '`', '~']);
-    if refused && !expands(&row.cmd) && !expands(&row.cwd.to_string_lossy()) {
+    if refusal.is_some_and(|reason| !reason.contains(TOO_MANY_CDS))
+        && !expands(&row.cmd)
+        && !expands(&row.cwd.to_string_lossy())
+    {
         return Some("refused, but it holds no expansion");
     }
-    if !refused && is_a_bare_unresolved_delete(&row.cmd) {
+    if refusal.is_none() && is_a_bare_unresolved_delete(&row.cmd) {
         return Some("allowed, but it deletes an unresolved variable's path");
     }
     None
@@ -154,7 +162,7 @@ fn replay(
     let mut wrong = Vec::new();
     for (at, row) in rows.iter().enumerate() {
         let verdict = rule(&row.cmd, &row.cwd);
-        if let Some(why) = wrong_result(row, verdict.is_err()) {
+        if let Some(why) = wrong_result(row, verdict.as_ref().err().map(String::as_str)) {
             wrong.push(format!("line {}: {why}", at + 1));
         }
         if row.denied {
@@ -255,8 +263,15 @@ fn a_wrong_rule_result_fails_the_replay_14188() {
         row("rm -rf build", false),
         row(r#"rm "$f""#, false),
         row(r#"d=build; rm -rf "$d""#, false),
+        // Each `cd` may fail, so four of them pass the candidate limit.
+        row("cd a; cd b; cd c; cd d; rm -rf build", false),
     ];
     let env = PathEnv::from_process();
+    let overflow = delete_verb_targets(&rows[5].cmd, &rows[5].cwd, &env);
+    assert!(
+        overflow.as_ref().is_err_and(|r| r.contains(TOO_MANY_CDS)),
+        "{overflow:?}"
+    );
     replay(&rows, |command, cwd| {
         delete_verb_targets(command, cwd, &env)
     })
@@ -267,5 +282,7 @@ fn a_wrong_rule_result_fails_the_replay_14188() {
     assert!(allows_all.contains("line 2: allowed"), "{allows_all}");
     let refuses_all = replay(&rows, |_, _| Err("no".into())).expect_err("refuses a plain path");
     assert!(refuses_all.contains("line 3: refused"), "{refuses_all}");
-    assert!(refuses_all.starts_with("1 wrong"), "{refuses_all}");
+    // Without the overflow in its reason, the same refusal is wrong.
+    assert!(refuses_all.contains("line 6: refused"), "{refuses_all}");
+    assert!(refuses_all.starts_with("2 wrong"), "{refuses_all}");
 }
