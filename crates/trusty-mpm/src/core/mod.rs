@@ -557,6 +557,8 @@ pub mod subagent_task_roundtrip;
 pub mod statusline_settings;
 pub mod stray_mcp;
 pub mod tmux;
+// #14264: a send to the Architect leaves copy mode first.
+pub(crate) mod tmux_architect;
 /// The start directory of a tmux session, as tmux reads it back unchanged.
 pub(crate) mod tmux_start_dir;
 // #9557: which tmux server a process may reach; a sandbox reaches only its own.
