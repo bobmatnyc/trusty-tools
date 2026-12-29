@@ -3,7 +3,7 @@ import Foundation
 /// Why the text was not put into the field, or not for certain.
 public enum Reason: Equatable, Sendable {
     case accessibilityMissing, noField, focusMoved, secureField
-    case clipboardUnreadable, pasteFailed, unconfirmed, stoppedEarly, tooLong
+    case clipboardUnreadable, pasteFailed, unconfirmed, stoppedEarly, tooLong, uncertain, noPause
 }
 
 /// Why: text goes in once or not at all, and the clipboard stays as it was.

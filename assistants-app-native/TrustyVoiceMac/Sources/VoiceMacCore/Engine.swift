@@ -3,12 +3,13 @@
 /// for an engine with its own model files a `ModelManifest` and a `Recognizer`.
 /// Test: `EngineTests`
 public enum EngineID: String, CaseIterable, Sendable {
-    case apple, parakeet
+    case apple, parakeet, whisper
 
     public var name: String {
         switch self {
         case .apple: "Apple"
         case .parakeet: "Parakeet"
+        case .whisper: "Whisper"
         }
     }
 }
@@ -30,7 +31,7 @@ public struct ModelDownload: Equatable, Sendable {
 }
 
 public struct EngineProblem: Equatable, Sendable {
-    public enum Kind: Equatable, Sendable { case downloadFailed, damaged, prepareFailed, removeFailed }
+    public enum Kind: Equatable, Sendable { case downloadFailed, damaged, prepareFailed, removeFailed, wrongFileList }
     public let engine: EngineID
     public let kind: Kind
 }

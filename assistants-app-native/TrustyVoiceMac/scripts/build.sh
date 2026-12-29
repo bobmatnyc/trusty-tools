@@ -1,6 +1,6 @@
 #!/bin/bash
 # Why: one command builds the Mac app; each stage has its own path, so an older copy can keep running.
-# What: build.sh <stage>, for example test. The first build fetches FluidAudio from GitHub. The speaker
+# What: build.sh <stage>, for example test. The first build fetches FluidAudio and WhisperKit from GitHub. The speaker
 # models must be there and correct: ../TrustyVoice/scripts/speaker_models.sh fetch. Builds, signs and puts the app at
 # dist/<stage>/Trusty Voice.app. It leaves all other copies alone, installs nothing, opens nothing
 # and changes no permission. It signs ad hoc, because the developer key
@@ -77,6 +77,9 @@ credit() { printf '\n==== %s ====\n\n' "$1"; cat "$2"; }
   credit "FluidAudio 0.18.8, runs the Parakeet model and the speaker models (github.com/FluidInference/FluidAudio)" "$licenses/FluidAudio-LICENSE.txt"
   credit "fastcluster, part of FluidAudio (github.com/fastcluster/fastcluster)" "$licenses/fastcluster-LICENSE.txt"
   credit "VBx, part of FluidAudio (github.com/BUTSpeechFIT/VBx)" "$licenses/VBx-LICENSE.txt"
+  credit "Whisper model and tokenizer" Licenses/Whisper-CREDITS.txt
+  credit "WhisperKit 1.2.0, runs the Whisper model (github.com/argmaxinc/argmax-oss-swift)" Licenses/WhisperKit-LICENSE.txt
+  credit "Notices of WhisperKit, with the Apache License 2.0" Licenses/WhisperKit-NOTICES.txt
   credit "Muesli for iOS, parts of the sound conversion (github.com/Muesli-HQ/muesli-ios)" ../TrustyVoiceKit/LICENSE-muesli-ios
 } >"$next/Contents/Resources/Credits.txt"
 

@@ -98,10 +98,17 @@ public struct Transcript: Equatable, Sendable {
     public let isComplete: Bool
     /// It is not complete because the recording reached the limit of the engine.
     public let isTooLong: Bool
-    public init(text: String, isComplete: Bool, isTooLong: Bool = false) {
+    /// Some words may be wrong or invented, so the user must look at the text first.
+    public let isUncertain: Bool
+    /// The engine may have lost a word of an uncertain text.
+    public let mayMissWords: Bool
+    public init(text: String, isComplete: Bool, isTooLong: Bool = false, isUncertain: Bool = false,
+                mayMissWords: Bool = false) {
         self.text = text
         self.isComplete = isComplete
         self.isTooLong = isTooLong
+        self.isUncertain = isUncertain
+        self.mayMissWords = mayMissWords
     }
 }
 

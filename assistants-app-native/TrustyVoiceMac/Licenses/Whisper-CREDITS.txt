@@ -1,0 +1,37 @@
+The Whisper engine uses OpenAI's Whisper large-v3-turbo (v20240930) in the Core ML version of Argmax:
+https://huggingface.co/argmaxinc/whisperkit-coreml
+(revision 0f63a7800b00dd0226abd051b906c246e1907482, folder openai_whisper-large-v3-v20240930_626MB)
+License: MIT, below.
+
+Its tokenizer comes from OpenAI's Whisper large-v3:
+https://huggingface.co/openai/whisper-large-v3
+(revision 06f233fe06e710322aca913c1bc4249a0d71fce1, files tokenizer.json and tokenizer_config.json)
+License: Apache License 2.0. Its full text is in the notices of WhisperKit in this document.
+
+Credits: OpenAI (the model and the tokenizer) and Argmax (conversion to Core ML and compression).
+
+Changes: Argmax converted and compressed the original model. This app uses the files without further changes. They are not part of the app; the app downloads them when you click Download.
+
+Neither OpenAI nor Argmax endorses this app.
+
+MIT License
+
+Copyright (c) 2022 OpenAI
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

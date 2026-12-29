@@ -2,7 +2,7 @@
 
 Dictation into the active text field with a global shortcut. A menu bar app for macOS 26.
 Speech becomes text on the Mac, with Apple's `SpeechTranscriber` or, if chosen, with Parakeet through the
-package FluidAudio. No server; dictation writes no sound file. The app also opens an existing recording and shows its text with
+package FluidAudio or with Whisper through WhisperKit. No server; dictation writes no sound file. The app also opens an existing recording and shows its text with
 speaker labels, which are an estimate.
 
 ```bash
@@ -12,15 +12,15 @@ open "dist/test/Trusty Voice.app"   # starts it; quit an older copy first
 swift test -j 2                     # rules only, with fakes; no microphone, no key press
 scripts/remote-program.sh <tar> <sha256> <folder>   # only the program, on another Mac; it prints the build.sh line for here
 scripts/remote-test.sh <tar> <sha256>   # the same tests on another Mac; TrustyVoiceParakeet as a third word tests that package
-scripts/remote-model-test.sh <tar> <sha256>   # there too, optional: Parakeet with its real model, 464 MB
+scripts/remote-model-test.sh <tar> <sha256>   # there too, optional: Parakeet and Whisper with their real models, 1.1 GB
 scripts/remote-speaker-test.sh <tar> <sha256>   # there too, optional: speaker labels against known turns, 78 MB
 ```
 
 | Part | Contents |
 | --- | --- |
 | `Sources/VoiceMacCore` | All rules, behind protocols (`Ports.swift`) |
-| `Sources/SpeechEngines` | The engines with a model of their own. Parakeet and its download are in [TrustyVoiceParakeet](../TrustyVoiceParakeet/README.md) |
-| `Sources/EngineCheck` | A command line check of the real model; not in the app |
+| `Sources/SpeechEngines` | The engines with a model of their own: Whisper through WhisperKit, and Parakeet, which is with the download in [TrustyVoiceParakeet](../TrustyVoiceParakeet/README.md) |
+| `Sources/EngineCheck` | A command line check of the real models; not in the app |
 | `Sources/FileTranscript` | Text and estimated speaker labels of a sound file: rules, engines behind protocols, and the view |
 | `Sources/SpeakerScore`, `Sources/SpeakerCheck` | Compares speaker labels with known turns; not in the app |
 | `Resources` | The icon and the menu mark, made by `scripts/make-icon.sh` |
@@ -109,7 +109,7 @@ Meeting Corpus, CC BY 4.0, https://groups.inf.ed.ac.uk/ami/corpus/. It is never 
 
 ## Speech engines
 
-The pane chooses between Apple, the default, and Parakeet. The app never changes the engine by itself.
+The pane chooses between Apple, the default, Parakeet and Whisper. Only the chosen engine is in memory. The app never changes the engine by itself.
 Selecting, starting and dictating download nothing; a button with the size does, for Apple's model too.
 Apple does not tell the size of its model.
 
@@ -117,14 +117,43 @@ Parakeet is NVIDIA's TDT 0.6B v2, English only, 464 MB. `ParakeetModel.current` 
 changes it to v3 with 25 languages, 483 MB; change `../TrustyVoiceParakeet/Licenses/Parakeet-CREDITS.txt` and
 `THIRD_PARTY_NOTICES.md` with it. The app checks the SHA-256 of all files after the download and before
 each load. They are in `~/Library/Application Support/io.trusty.voice.mac/Models`, outside the backup.
-Parakeet keeps its sound in memory and recognizes it after Stop. A recording ends by itself after 60 minutes,
+Parakeet and Whisper keep the sound in memory and recognize it after Stop. A recording ends by itself after 60 minutes,
 which are 230 MB, and its text waits in the pane.
+
+Whisper is OpenAI's large-v3-turbo in the Core ML version of Argmax, 629 MB with its tokenizer. It writes the
+language of the Mac and never translates. WhisperKit gets both from checked folders; its own loader would fetch a
+missing tokenizer from the network, so the app does not use that loader.
+
+Whisper invents sentences where nobody speaks. These rules stop them:
+
+- WhisperKit's own limits: no-speech probability 0.6, mean log probability -1.0, compression 2.4.
+- A recording in which no tenth of a second is louder than 0.003, where the wave is flat too, does not go to
+  the model. The pane says that no words were heard.
+- A part of the text is dropped when everything from its start to the start of the next part is at or below
+  0.003. If only the place that Whisper names is that quiet, the words are kept, but uncertain.
+- A part that is only "[Music]", "*sighs*", marks or dots is dropped, and "[Music]" at the start of a part.
+
+Quiet sound never deletes words, it makes the text uncertain. The text is uncertain when nothing in the
+recording is louder than 0.02 (the limit of WhisperKit's `EnergyVAD`), when a part is quieter than 0.02 and less
+than a tenth of the loudest sound, or when a part is only words in round brackets. An uncertain text is not
+inserted. It waits in the pane, complete, and the user copies it.
+
+Whisper takes 30 seconds at once, and WhisperKit's own cut between two windows can lose a word. So the app cuts a
+recording over 30 seconds itself, in the middle of a silent pause: at least 0.2 seconds at or below 0.003. It takes
+the widest pause in the second half of each window. If a pause goes on after the 30 seconds, it cuts there.
+
+Known limit: when more than 30 seconds have no such pause, because the user speaks on or the room is louder than 0.003,
+WhisperKit cuts this stretch by itself, and a word can be missing. The text is then not inserted. It waits in the
+pane, which says that words may be missing.
+
+Known limit: WhisperKit itself can skip a very unclear stretch of the sound, up to 30 seconds, and it does not
+tell the app. Such words are missing without a message.
 
 For another engine, add a case to `EngineID` and to `Engines`, and a `Recognizer` with a `ModelManifest`.
 
 ## Own words
 
-`Vocabulary` puts the user's spelling in place of the spoken forms that they entered, for both engines, before the insertion. The
+`Vocabulary` puts the user's spelling in place of the spoken forms that they entered, for each engine, before the insertion. The
 field, the kept text and the past texts get the same text. Nothing is guessed, and the word boosting of FluidAudio is not
 used, because it can replace words that nobody entered.
 

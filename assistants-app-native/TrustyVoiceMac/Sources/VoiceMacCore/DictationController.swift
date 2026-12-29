@@ -405,6 +405,10 @@ public enum Phase: Equatable, Sendable {
             return hold(text, transcript.isTooLong ? .tooLong : .stoppedEarly)
         }
         if isSecure(ports.focus.focusedField()) { isPrivate = true }
+        guard !transcript.isUncertain else {
+            if !isPrivate { remember(text, seconds) }
+            return hold(text, transcript.mayMissWords ? .noPause : .uncertain)
+        }
         phase = .inserting
         let isLate = field == nil && missingField != .lateAfterInput && missingField != .otherApp
             && ports.focus.focusedField()?.isEditable == true

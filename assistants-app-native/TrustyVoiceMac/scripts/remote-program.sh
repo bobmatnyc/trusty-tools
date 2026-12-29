@@ -2,7 +2,7 @@
 # Why: the Studio must sometimes not compile. Another Mac makes the program there, and build.sh packs and signs it here.
 # What: remote-program.sh <source.tar> <sha256> <new folder>. The tar is a `git archive` of a commit. Compiles the app
 # target as build.sh does and puts only the program into the folder. Prints both sums and the command for the Studio.
-# Runs no test and signs nothing. Network: swift fetches FluidAudio from github.com, as in remote-test.sh.
+# Runs no test and signs nothing. Network: swift fetches the same packages from github.com as in remote-test.sh.
 # Test: scripts/test-remote-program.sh.
 set -euo pipefail
 umask 077

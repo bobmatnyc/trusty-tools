@@ -118,6 +118,12 @@ import Foundation
 }
 
 struct FakeSound: Sound {}
+
+/// Waits for `done`, at most ten seconds of real time: a busy Mac may be slow, but a test must end.
+func eventually(isolation: isolated (any Actor)? = #isolation, _ done: () async -> Bool) async {
+    let end = ContinuousClock.now + .seconds(10)
+    while await !done(), .now < end { try? await Task.sleep(for: .milliseconds(1)) }
+}
 struct FakeError: Error {}
 
 @MainActor final class FakeMicrophone: Microphone {
@@ -264,30 +270,34 @@ struct FakeError: Error {}
 @MainActor final class Rig {
     let keys = FakeHotKeys(), permissions = FakePermissions(), mac = FakeMac()
     let microphone = FakeMicrophone(), transcriber = FakeTranscriber(), parakeet = FakeTranscriber(), log = FakeLog()
-    let pauses = FakePause()
+    let whisper = FakeTranscriber(), pauses = FakePause()
     let store: any SettingsStore
     let vocabulary: FakeVocabularyStore
     let app: DictationController
 
     init(store: any SettingsStore = FakeStore(), prepare: (FakeHotKeys) -> Void = { _ in },
-         second: (any Transcriber)? = nil, vocabulary: FakeVocabularyStore = FakeVocabularyStore()) {
+         second: (any Transcriber)? = nil, third: (any Transcriber)? = nil,
+         vocabulary: FakeVocabularyStore = FakeVocabularyStore()) {
         self.store = store
         self.vocabulary = vocabulary
-        let apple = transcriber, second = second ?? parakeet
+        let apple = transcriber, second = second ?? parakeet, third = third ?? whisper
         prepare(keys)
         app = DictationController(.init(
             hotKeys: keys, permissions: permissions, focus: mac, clipboard: mac, pasteKey: mac, microphone: microphone,
-            transcriber: { $0 == .apple ? apple : second }, store: store, vocabulary: vocabulary, log: log,
+            transcriber: { [.parakeet: second, .whisper: third][$0] ?? apple }, store: store, vocabulary: vocabulary, log: log,
             pause: { [pauses] _ in await pauses.pause() }))
     }
     /// Time for work that may never end, so that a test fails instead of waiting for ever.
-    func wait(until done: () -> Bool) async {
-        for _ in 0..<1_000 where !done() { await Task.yield() }
-        // Work with files needs real time.
-        for _ in 0..<5_000 where !done() { try? await Task.sleep(for: .milliseconds(1)) }
+    func wait(until done: () -> Bool) async { await eventually { done() } }
+    func fake(_ engine: EngineID) -> FakeTranscriber {
+        switch engine {
+        case .apple: transcriber
+        case .parakeet: parakeet
+        case .whisper: whisper
+        }
     }
     /// Time for work that should change nothing.
-    func letOthersRun() async { for _ in 0..<50 { await Task.yield() } }
+    func letOthersRun() async { try? await Task.sleep(for: .milliseconds(50)) }
     func optionW() async { keys.press(13, .option); await app.settle() }
     func escape() async { keys.press(53); await app.settle() }
     func record() async { await optionW() }

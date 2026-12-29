@@ -10,7 +10,10 @@ let package = Package(
         // 0.18.8 with the same trait as the iPhone app: speech recognition and speakers, no text-to-speech.
         // TrustyVoiceParakeet names the same revision without the trait; SwiftPM builds it once, with the trait.
         .package(url: "https://github.com/FluidInference/FluidAudio",
-                 revision: "7e73ea3099706a21cf06e478c4440d1e9cdd0830", traits: ["Diarizer"])
+                 revision: "7e73ea3099706a21cf06e478c4440d1e9cdd0830", traits: ["Diarizer"]),
+        // argmax-oss-swift 1.2.0, only its WhisperKit. By revision, because SwiftPM refuses its compiler flags by version.
+        .package(url: "https://github.com/argmaxinc/argmax-oss-swift",
+                 revision: "a2e6e622cb6d26dda8df9f3182bd72575432e655")
     ],
     targets: [
         // Rules without system access, so that tests need no keyboard, microphone, permission or model.
@@ -19,7 +22,8 @@ let package = Package(
         .target(name: "SoundScope", dependencies: ["VoiceMacCore"]),
         // The engines that come as a package, apart from the rules.
         .target(name: "SpeechEngines", dependencies: [
-            "VoiceMacCore", .product(name: "TrustyVoiceParakeet", package: "TrustyVoiceParakeet")
+            "VoiceMacCore", .product(name: "TrustyVoiceParakeet", package: "TrustyVoiceParakeet"),
+            .product(name: "WhisperKit", package: "argmax-oss-swift")
         ]),
         // Who said what in a sound file. Its links lead to the iPhone app and TrustyVoiceKit; see README.md.
         .target(name: "FileTranscript", dependencies: [.product(name: "FluidAudio", package: "FluidAudio")]),
@@ -27,7 +31,7 @@ let package = Package(
         .executableTarget(name: "TrustyVoiceMac", dependencies: ["VoiceMacCore", "SpeechEngines", "FileTranscript", "SoundScope"]),
         // Draws the sound pictures into files on another Mac; not part of the app.
         .executableTarget(name: "scope-preview", dependencies: ["VoiceMacCore", "SoundScope"], path: "Sources/ScopePreview"),
-        // Tries the real model on another Mac; not part of the app.
+        // Tries the real models on another Mac; not part of the app.
         .executableTarget(name: "engine-check", dependencies: ["VoiceMacCore", "SpeechEngines"], path: "Sources/EngineCheck"),
         // Compares the speaker labels with known turns on another Mac; not part of the app.
         .target(name: "SpeakerScore"),

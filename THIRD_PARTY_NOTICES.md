@@ -89,6 +89,37 @@ dependencies (those carry their own licence metadata). One entry per source.
 - Changes: Fluid Inference converted the original model to Core ML; no further
   changes here.
 
+## WhisperKit
+
+- Used in: `assistants-app-native/TrustyVoiceMac`, as a Swift package that is
+  linked into the app, only its product WhisperKit. Its licence texts are in
+  this repository.
+- Source: https://github.com/argmaxinc/argmax-oss-swift, version 1.2.0,
+  commit `a2e6e622cb6d26dda8df9f3182bd72575432e655`
+- Licence: MIT, Copyright (c) 2024 argmax, inc., full text in
+  `assistants-app-native/TrustyVoiceMac/Licenses/WhisperKit-LICENSE.txt`
+- It contains code derived from swift-transformers
+  (https://github.com/huggingface/swift-transformers), Apache-2.0, Copyright
+  2022 Hugging Face SAS, modified by Argmax, full text in
+  `Licenses/WhisperKit-NOTICES.txt` there.
+- Changes: none.
+
+## Whisper large-v3-turbo Core ML and its tokenizer
+
+- Used in: `assistants-app-native/TrustyVoiceMac`. The files are neither in
+  this repository nor in the app; the app downloads them after a click.
+- Source of the model: https://huggingface.co/argmaxinc/whisperkit-coreml,
+  revision `0f63a7800b00dd0226abd051b906c246e1907482`, folder
+  `openai_whisper-large-v3-v20240930_626MB`
+- Source of the tokenizer: https://huggingface.co/openai/whisper-large-v3,
+  revision `06f233fe06e710322aca913c1bc4249a0d71fce1`
+- Credits: OpenAI and Argmax
+- Licence: the model MIT, Copyright (c) 2022 OpenAI; the tokenizer Apache-2.0.
+  Credits and texts in `Whisper-CREDITS.txt` and `WhisperKit-NOTICES.txt` in
+  `assistants-app-native/TrustyVoiceMac/Licenses/`.
+- Changes: Argmax converted the original model to Core ML and compressed it; no
+  further changes here.
+
 ## Speaker Diarization Core ML (Community-1)
 
 - Used in: the Trusty Voice apps for iPhone and Mac, which contain the models.

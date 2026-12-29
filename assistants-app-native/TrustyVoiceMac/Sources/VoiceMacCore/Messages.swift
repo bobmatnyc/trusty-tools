@@ -13,6 +13,8 @@ extension Reason {
         case .pasteFailed: "Not inserted: macOS did not accept the paste key. You can copy the text."
         case .unconfirmed: "The text was sent, but the app did not confirm it. Look at the field first; you can copy the text."
         case .stoppedEarly: "Not inserted: recording ended early, for example because the Mac slept or was locked. The text may be incomplete. You can copy it."
+        case .uncertain: "Not inserted: some words were very quiet or unclear. Check the text. You can copy it."
+        case .noPause: "Not inserted: there was no silent pause for more than 30 seconds, so words may be missing. Check the text. You can copy it."
         case .tooLong: "Not inserted: the recording reached the limit of \(ModelTranscriber.maximumMinutes) minutes and ended. This is the text up to there. You can copy it."
         }
     }
@@ -25,7 +27,7 @@ extension Notice {
         case .microphoneMissing: "Trusty Voice may not use the microphone."
         case .microphoneReady: "The microphone is allowed. Click your text field, then press \(shortcut)."
         case .microphoneFailed: "The microphone did not start. Check the input in Sound settings."
-        case .languageUnsupported: "Apple's speech recognition on this Mac does not support your language. You can choose another engine below."
+        case .languageUnsupported: "This speech engine does not support the language of your Mac. You can choose another engine below."
         case .modelReady: "The speech model is ready. Click your text field, then press \(shortcut)."
         case .notReady: "Nothing was recorded: the speech engine is not ready. See below."
         case .recognitionFailed: "Speech recognition failed. Nothing was inserted. Dictate again, or choose another engine below."
@@ -42,6 +44,7 @@ extension EngineProblem {
         case .downloadFailed: "The model for \(name) was not downloaded. Check the network and the free space, then download again."
         case .damaged: "The model files for \(name) were damaged and are not used. Download them again."
         case .prepareFailed: "\(name) could not be prepared. Press the shortcut to try again, or remove the model and download it again, or choose another engine."
+        case .wrongFileList: "\(name) cannot run in this version of Trusty Voice: its list of model files is wrong. Choose another engine."
         case .removeFailed: "The model files for \(name) could not be removed. Quit Trusty Voice, open it and try again."
         }
     }
@@ -55,7 +58,9 @@ extension SpeechModel {
             return ("\(engine.name) needs its speech model for your language. macOS downloads it and does not tell the size.",
                     "Download")
         }
-        return ("\(engine.name) needs a model, \(ParakeetModel.current.languages). It comes from huggingface.co, once. "
+        let languages = engine == .whisper ? "for \(WhisperModel.languages.count) languages; it writes the one of your Mac"
+            : ParakeetModel.current.languages
+        return ("\(engine.name) needs a model, \(languages). It comes from huggingface.co, once. "
                     + "Your speech stays on this Mac.", "Download \(megabytes(bytes))")
     }
 }

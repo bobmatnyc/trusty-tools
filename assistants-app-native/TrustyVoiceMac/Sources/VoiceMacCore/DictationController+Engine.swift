@@ -69,7 +69,11 @@ extension DictationController {
         } catch {
             guard engine == id else { return false }
             ports.log.note(.prepareFailed(code: (error as NSError).code))
-            problem = if case ModelProblem.damaged = error { .damaged } else { .prepareFailed }
+            problem = switch error {
+            case ModelProblem.damaged: .damaged
+            case is EngineWithoutFiles.Failure: .wrongFileList
+            default: .prepareFailed
+            }
         }
         let found = await transcriber.model()
         guard engine == id else { return false }

@@ -8,16 +8,19 @@ import VoiceMacCore
 @MainActor final class Engines {
     private let apple = AppleTranscriber()
     private let parakeet: ModelTranscriber
+    private let whisper: any Transcriber
 
     init(log: any EventLog) {
         let models = URL.applicationSupportDirectory.appending(path: "io.trusty.voice.mac/Models", directoryHint: .isDirectory)
         parakeet = .parakeet(in: models, log: log, read: Self.read)
+        whisper = ModelTranscriber.whisper(in: models, log: log, read: Self.read)
     }
 
     subscript(_ engine: EngineID) -> any Transcriber {
         switch engine {
         case .apple: apple
         case .parakeet: parakeet
+        case .whisper: whisper
         }
     }
 
