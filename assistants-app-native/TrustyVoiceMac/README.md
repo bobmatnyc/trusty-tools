@@ -301,6 +301,9 @@ moment macOS took Command-V to the end of the insertion: at least 0.2 seconds, a
 text. Before the key press, for a copy and for a kept text there are no lines. With Reduce Motion they stand still.
 When the text arrived the app is idle at once, and the last lines rise out within half a second. A new recording ends that.
 
+`PastePictureTests` draws the band while it records and pastes, for a kept text and with Reduce Motion into PNG files, when
+`TRUSTY_VOICE_PICTURES` names a folder. Without that it does nothing.
+
 `scripts/remote-scope-preview.sh <tar> <sha256> <new folder>` draws silence, room noise,
 quiet, normal and loud speech, a hum and an "s" into two PNG files.
 
