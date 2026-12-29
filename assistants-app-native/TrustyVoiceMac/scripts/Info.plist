@@ -15,6 +15,6 @@
 <key>NSAppleScriptEnabled</key><true/>
 <key>OSAScriptingDefinition</key><string>TrustyVoice.sdef</string>
 <key>NSHighResolutionCapable</key><true/>
-<key>NSMicrophoneUsageDescription</key><string>Trusty Voice records while you dictate. The sound stays on this Mac and is not saved.</string>
-<key>NSSpeechRecognitionUsageDescription</key><string>Trusty Voice writes down what you dictate. This happens on this Mac only.</string>
+<key>NSMicrophoneUsageDescription</key><string>Trusty Voice listens while you dictate or speak with it. The sound stays on this Mac and is not saved.</string>
+<key>NSSpeechRecognitionUsageDescription</key><string>Trusty Voice writes down what you say. This happens on this Mac only.</string>
 </dict></plist>

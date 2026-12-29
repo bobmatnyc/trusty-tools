@@ -12,9 +12,10 @@ import VoiceMacCore
     let conversation: ConversationTesterModel
     let meeting: MeetingTesterModel
 
-    init(desk: MicrophoneDesk) {
-        conversation = ConversationTesterModel(desk: desk)
-        meeting = MeetingTesterModel(desk: desk)
+    /// What a tester needs beyond `app`, such as an engine, comes as one more argument here.
+    init(app: DictationController) {
+        conversation = ConversationTesterModel(desk: app.desk) { app.copy($0, done: $1) }
+        meeting = MeetingTesterModel(desk: app.desk)
     }
 }
 

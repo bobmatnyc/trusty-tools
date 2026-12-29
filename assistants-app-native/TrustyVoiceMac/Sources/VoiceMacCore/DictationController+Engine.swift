@@ -15,8 +15,9 @@ extension DictationController {
         }
     }
 
-    /// A dictation needs Apple's recognition now, so other work with it must wait.
+    /// A dictation or the conversation needs Apple's recognition now, so other work with it must wait.
     public var usesAppleSpeech: Bool {
+        if desk.holder == .conversation { return true }
         guard engine == .apple else { return false }
         return switch phase {
         case .starting, .preparing, .recording, .transcribing: true

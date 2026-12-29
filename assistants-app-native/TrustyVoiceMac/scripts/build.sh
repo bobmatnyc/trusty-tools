@@ -65,7 +65,7 @@ cp "Resources/$icon.icns" Resources/MenuMark{,@2x}.png Resources/TrustyVoice.sde
 cp -R "$speakers/SpeakerModels" "$next/Contents/Resources/SpeakerModels"
 cp "$speakers/SpeakerModels.sha256" "$next/Contents/Resources/SpeakerModels.sha256"
 (cd "$next/Contents/Resources/SpeakerModels" && shasum -a 256 --check --strict --quiet ../SpeakerModels.sha256)
-# "Credits and Licenses" in the menu opens this file. SpeechResampler.swift derives from Muesli for iOS.
+# "Credits and Licenses" in the menu opens this file. Parts of TrustyVoiceKit derive from Muesli for iOS.
 licenses=../TrustyVoice/Licenses
 credit() { printf '\n==== %s ====\n\n' "$1"; cat "$2"; }
 {
@@ -80,7 +80,7 @@ credit() { printf '\n==== %s ====\n\n' "$1"; cat "$2"; }
   credit "Whisper model and tokenizer" Licenses/Whisper-CREDITS.txt
   credit "WhisperKit 1.2.0, runs the Whisper model (github.com/argmaxinc/argmax-oss-swift)" Licenses/WhisperKit-LICENSE.txt
   credit "Notices of WhisperKit, with the Apache License 2.0" Licenses/WhisperKit-NOTICES.txt
-  credit "Muesli for iOS, parts of the sound conversion (github.com/Muesli-HQ/muesli-ios)" ../TrustyVoiceKit/LICENSE-muesli-ios
+  credit "Muesli for iOS, parts of the sound capture and conversion (github.com/Muesli-HQ/muesli-ios)" ../TrustyVoiceKit/LICENSE-muesli-ios
 } >"$next/Contents/Resources/Credits.txt"
 
 if [ "${TRUSTY_VOICE_SIGN:-adhoc}" = developer ]; then

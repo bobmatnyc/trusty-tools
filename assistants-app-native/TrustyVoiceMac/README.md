@@ -25,10 +25,11 @@ scripts/remote-speaker-test.sh <tar> <sha256>   # there too, optional: speaker l
 | `Sources/SpeakerScore`, `Sources/SpeakerCheck` | Compares speaker labels with known turns; not in the app |
 | `Resources` | The icon and the menu mark, made by `scripts/make-icon.sh` |
 | `Sources/SoundScope`, `Sources/ScopePreview` | The round and the wide picture of the sound; a tool that draws them into files, not in the app |
+| `Sources/ConversationTester`, `Sources/MeetingTester` | The two testers of the Beta section |
 | `Sources/TrustyVoiceMac` | The real shortcut, focus, clipboard, microphone, transcriber and pane |
 
-`SpeechResampler.swift` and `TailDrain.swift` are links to `TrustyVoiceKit`. The rest of that package
-needs the iOS audio session, so it is not used here.
+`SpeechResampler.swift` and `TailDrain.swift` are links to `TrustyVoiceKit`, where they are not public. Only the conversation
+tester uses that package as a package.
 
 ## Mini and Full
 
@@ -64,7 +65,23 @@ comes through its film, 80 %. Words, symbols and the wave have a soft shadow of 
 the window itself, without a ground or an edge, in darker colours in light mode. Buttons on the face are light discs, because glass on glass is
 hard to read; in Full they are glass. `FaceLayout` has the places: words and wave in the upper half, controls in the lower.
 Texts and lists have a plain ground.
-Not in this app: a conversation with the assistant, and the recording of a meeting.
+Not in this app: a conversation with the assistant.
+
+## Beta: conversation
+
+Beta is a part of Full only. In "Conversation" the app reads the user's own words back; nothing writes an answer. Turns,
+interruption, the echo check and the choice of the voice are TrustyVoiceKit's, as in the iPhone app.
+
+- A pause of 1.35 seconds ends a turn. `ReadingPlan` cuts the text into pieces with varied pauses. Every word stays, in order.
+- Small sounds ("Right.", "Hmm.") are heard and never written: at most one for a text, not for each, never the same twice in a
+  row, English only, with a switch.
+- A voice pauses the reading at once, and words that are not its own end it. Typed text ends it too.
+- macOS removes the app's voice from the microphone's sound. If that does not start, the user can go on with headphones, or
+  without interruption: then the microphone's sound counts as silence while the app reads.
+- A turn that the kit marks as a possible echo, and that has at least half of its words from the reading, is shown but not read.
+- `MicrophoneDesk` gives the microphone to a dictation or to one tester. The dictation shortcut ends a conversation and starts
+  nothing; the next press dictates. Closing or leaving Full, sleep and a locked screen end it too.
+- Recognition is Apple's, on this Mac only. The texts are in memory until the next Start.
 
 ## Icon
 
@@ -235,6 +252,6 @@ field. When no field is found, the pane names the case without any text of the a
 
 ## Permissions
 
-The microphone, asked at the first recording. Accessibility, which the user switches on in System Settings.
+The microphone, asked at the first recording. Speech recognition, asked at the first conversation. Accessibility, which the user switches on in System Settings.
 The ad hoc signature changes with each build, so both must be allowed again after a rebuild.
 `TRUSTY_VOICE_SIGN=developer scripts/build.sh <stage>` keeps them; macOS may ask once for the key.

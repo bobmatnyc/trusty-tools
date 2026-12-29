@@ -51,6 +51,16 @@ import Testing
         #expect(asked.why == [.fullAway, .fullClosed, .fullClosed, .asleep, .quit])
     }
 
+    /// Work on an opened recording with Apple's recognition waits for a conversation, which uses it with every dictation engine.
+    @Test func aConversationClaimsApplesRecognition() {
+        rig.app.chooseEngine(.parakeet)
+        #expect(take(.meeting) == true && !rig.app.usesAppleSpeech)
+        rig.app.desk.giveBack(.meeting)
+        #expect(take(.conversation) == true && rig.app.usesAppleSpeech)
+        rig.app.desk.giveBack(.conversation)
+        #expect(!rig.app.usesAppleSpeech)
+    }
+
     @Test func anOpenMicrophoneIsAlwaysShown() {
         rig.app.switchView(to: .full)
         #expect(rig.app.menuSign == .none && !rig.app.isMicrophoneOpen)

@@ -5,6 +5,8 @@ let package = Package(
     name: "TrustyVoiceMac",
     platforms: [.macOS(.v26)],
     dependencies: [
+        // The conversation of the iPhone app, for the tester in the Beta section.
+        .package(path: "../TrustyVoiceKit"),
         // Parakeet, its download and the files of a model, as a package that another app can use too.
         .package(path: "../TrustyVoiceParakeet"),
         // 0.18.8 with the same trait as the iPhone app: speech recognition and speakers, no text-to-speech.
@@ -27,11 +29,11 @@ let package = Package(
         ]),
         // Who said what in a sound file. Its links lead to the iPhone app and TrustyVoiceKit; see README.md.
         .target(name: "FileTranscript", dependencies: [.product(name: "FluidAudio", package: "FluidAudio")]),
-        // SpeechResampler.swift and TailDrain.swift are links to TrustyVoiceKit, which is iOS only.
+        // SpeechResampler.swift and TailDrain.swift are links to TrustyVoiceKit, where they are not public.
         .executableTarget(name: "TrustyVoiceMac", dependencies: ["VoiceMacCore", "SpeechEngines", "FileTranscript", "SoundScope", "ScriptGate",
                                                            "ConversationTester", "MeetingTester"]),
         // The Beta section of Full: one target for each tester, with its view and its model.
-        .target(name: "ConversationTester", dependencies: ["VoiceMacCore"]),
+        .target(name: "ConversationTester", dependencies: ["VoiceMacCore", .product(name: "TrustyVoiceKit", package: "TrustyVoiceKit")]),
         .target(name: "MeetingTester", dependencies: ["VoiceMacCore"]),
         // Draws the sound pictures into files on another Mac; not part of the app.
         .executableTarget(name: "scope-preview", dependencies: ["VoiceMacCore", "SoundScope"], path: "Sources/ScopePreview"),
@@ -44,7 +46,9 @@ let package = Package(
         .target(name: "ScriptGate"),
         // Tries the gate with real programs on another Mac; not part of the app.
         .executableTarget(name: "gate-probe", dependencies: ["ScriptGate"], path: "Sources/GateProbe"),
-        .testTarget(name: "ConversationTesterTests", dependencies: ["ConversationTester", "VoiceMacCore"]),
+        .testTarget(name: "ConversationTesterTests", dependencies: [
+            "ConversationTester", "VoiceMacCore", .product(name: "TrustyVoiceKit", package: "TrustyVoiceKit")
+        ]),
         .testTarget(name: "MeetingTesterTests", dependencies: ["MeetingTester", "VoiceMacCore"]),
         .testTarget(name: "ScriptGateTests", dependencies: ["ScriptGate"]),
         .testTarget(name: "VoiceMacCoreTests", dependencies: [
