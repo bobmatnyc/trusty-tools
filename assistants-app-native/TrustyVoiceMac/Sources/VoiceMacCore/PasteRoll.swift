@@ -49,7 +49,7 @@ public enum PasteLines {
         }
     }
 
-    /// For Reduce Motion: they stand still, with room for a word in the middle.
+    /// For Reduce Motion: they stand still.
     public static let still = (0..<count).map { (id: Int) -> Line in
         let height = (Double(id) + 0.5) / Double(count)
         return Line(id: id, height: height, opacity: opacity(at: height))

@@ -214,10 +214,10 @@ import Testing
         #expect(left < 1e-6)
     }
 
-    @Test func badTimesAreHarmlessAndStillLinesLeaveTheMiddleFree() {
+    @Test func badTimesAreHarmlessAndTheStillLinesAreSeen() {
         for time in [-1, .nan, .infinity, -.infinity, 1e300] { #expect(PasteLines.lines(at: time).count <= PasteLines.count + 1) }
         #expect(PasteLines.lines(at: -1) == PasteLines.lines(at: 0))
         #expect(PasteLines.still.count == PasteLines.count)
-        #expect(PasteLines.still.allSatisfy { abs($0.height - 0.5) > 0.12 && $0.opacity > 0.1 })
+        #expect(PasteLines.still.allSatisfy { $0.opacity > 0.1 })
     }
 }
