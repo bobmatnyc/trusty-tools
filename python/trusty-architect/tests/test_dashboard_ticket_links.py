@@ -2,10 +2,11 @@ r"""GitHub ticket references as links: the decision row's detail text and "Last 
 
 Why: a wrong link is worse than no link, and the pane and detail text are untrusted.
 What: runs the page's real code under node, taken from the page by its BEGIN/END markers and function names, against a
-small DOM with text nodes, event bubbling and replaceWith. No matching rule is asserted as a string in the source.
+small DOM with text nodes, event bubbling and replaceWith; the "more" reader runs the vendored Markdown renderer. No matching rule is asserted as a string in the source.
 Test: tests/test_dashboard_ticket_links.py
 """
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -23,7 +24,18 @@ class E {
   get textContent() { return this.childNodes.map((c) => c.textContent).join(""); }
   set textContent(v) { this.replaceChildren(...(v === "" || v == null ? [] : [String(v)])); }
   appendChild(c) { if (c.parentNode) c.remove ? c.remove() : null; c.parentNode = this; this.childNodes.push(c); return c; }
-  append(...cs) { cs.forEach((c) => this.appendChild(typeof c === "string" ? new T(c) : c)); }
+  append(...cs) { cs.forEach((c) => { if (c.isFragment) c.childNodes.slice().forEach((x) => { x.parentNode = null; this.appendChild(x); }); else this.appendChild(typeof c === "string" ? new T(c) : c); }); }
+  get isConnected() { let n = this; while (n.parentNode) n = n.parentNode; return n === document.body; }
+  /* Enough of an HTML parser for what the vendored Markdown renderer emits. */
+  set innerHTML(html) {
+    this.replaceChildren(); let at = this; const plain = (t) => t.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, "&");
+    for (const m of html.matchAll(/<(\/?)([a-z][a-z0-9]*)([^>]*)>|[^<]+/g)) {
+      if (!m[2]) { at.append(plain(m[0])); continue; }
+      if (m[1]) { at = at.parentNode; continue; }
+      const n = new E(m[2]), href = /href="([^"]*)"/.exec(m[3]); if (href) n.href = plain(href[1]);
+      at.append(n); if (!/^(?:br|hr)$/.test(m[2])) at = n;
+    }
+  }
   prepend(...cs) { const old = this.childNodes; this.childNodes = []; this.append(...cs); this.childNodes.push(...old); }
   replaceChildren(...cs) { this.childNodes.forEach((c) => { c.parentNode = null; }); this.childNodes = []; this.append(...cs); }
   setAttribute(k, v) { this.attrs[k] = String(v); }
@@ -35,13 +47,13 @@ class E {
 }
 T.prototype.remove = E.prototype.remove = function () { const p = this.parentNode; if (p) { p.childNodes = p.childNodes.filter((x) => x !== this); this.parentNode = null; } };
 T.prototype.replaceWith = E.prototype.replaceWith = function (...cs) {
-  const p = this.parentNode, i = p.childNodes.indexOf(this), ns = cs.map((c) => (typeof c === "string" ? new T(c) : c));
-  ns.forEach((n) => { n.parentNode = p; }); p.childNodes.splice(i, 1, ...ns); this.parentNode = null;
+  const p = this.parentNode, i = p.childNodes.indexOf(this), ns = cs.flatMap((c) => (typeof c === "string" ? [new T(c)] : c.isFragment ? c.childNodes : [c]));
+  ns.forEach((n) => { n.parentNode = p; }); p.childNodes = p.childNodes.slice(0, i).concat(ns, p.childNodes.slice(i + 1)); this.parentNode = null;
 };
 /* A bubbling event, as the browser sends it; returns what a default action would see. */
 const fire = (n, type) => { const ev = { type, target: n, stopped: false, defaultPrevented: false, stopPropagation() { this.stopped = true; }, preventDefault() { this.defaultPrevented = true; } };
   for (let x = n; x && !ev.stopped; x = x.parentNode) ((x.on && x.on[type]) || []).forEach((f) => f(ev)); return ev; };
-const document = { createElement: (t) => new E(t), createTextNode: (d) => new T(d) };
+const document = { body: new E("body"), createElement: (t) => new E(t), createTextNode: (d) => new T(d), createDocumentFragment: () => Object.assign(new E("#fragment"), { isFragment: true }) };
 const window = { DocReader: { open() {}, openText() {} } }, location = { hash: "" };
 const CFG = {}, SESSION = false, readOnly = false, db = null, $ = () => null;
 let items = [], goals = [], priorities = [], sessions = [], fleet = null;
@@ -52,7 +64,11 @@ const rowClicks = [], answers = [];
 const commitNow = (card, id, patch) => { answers.push([id, patch.answer]); return Promise.resolve(true); };
 const shell = (it) => { const c = el("details", "item"), b = el("div", "body"); c.append(el("summary", null, it.title), b); c.addEventListener("click", () => rowClicks.push(it.id)); return [c, b]; };
 const panes = {}, calls = [];
-const fetch = async (url) => { calls.push(url); const s = decodeURIComponent(/session=([^&]*)/.exec(url)[1]);
+/* GET /api/projects answers with projectsReply(), which may throw as a dead server does. */
+let projectsReply = () => { throw new TypeError("down"); }, projectsAsked = 0;
+const fetch = async (url) => {
+  if (url === "/api/projects") { projectsAsked++; const d = projectsReply(); return { ok: true, status: 200, json: async () => d }; }
+  calls.push(url); const s = decodeURIComponent(/session=([^&]*)/.exec(url)[1]);
   return { ok: true, status: 200, json: async () => ({ lines: panes[s] || [], captured_at: new Date().toISOString(), truncated: false }) }; };
 const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
 """
@@ -84,6 +100,11 @@ async function pagePane(name, lines) {
   c.tags("select")[0].value = name; fire(c.tags("button").find((b) => b.textContent === "Show"), "click"); await sleep(5); return c;
 }
 const pre = (root) => root.tags("pre")[0];
+/* The page's own 5 s tick, run for `ms` of page time. */
+let skew = 0; const realNow = Date.now; Date.now = () => realNow() + skew;
+async function pass(ms) { for (let t = 0; t < ms; t += 5000) { skew += 5000; pageTick(); await sleep(0); } }
+/* The article the "more" reader shows for a node with that button. */
+async function reader(root) { fire(root.tags("button").find((b) => b.textContent === "more"), "click"); await sleep(5); return article; }
 let seq = 0;
 /* One line in all three places: [detail, last output, show session] -> ticket titles, after checking the visible text. */
 async function everywhere(text, o) {
@@ -92,6 +113,20 @@ async function everywhere(text, o) {
   shown.forEach((t) => { if (t !== text) throw new Error("visible text changed: " + JSON.stringify(t)); });
   return [refsOf(d), refsOf(pre(r)), refsOf(pre(s))];
 }
+"""
+
+
+READER = r"""
+const article = new E("article");
+(() => {
+  const $ = (id) => (id === "rd-md" ? article : new E("div")), root = new E("div"), location = { pathname: "", search: "" }, history = { pushState() {} };
+  const LIBS = {}, loadScript = async () => {}, say = (t, m) => { throw new Error(m); }, noop = () => {};
+  const mount = noop, shell = noop, editEnd = noop, curWidth = noop, rdSetTitle = noop, setDocId = noop, syncReset = noop, copyDecorate = noop, copyVis = noop, renderMermaid = noop;
+  let seq = 0, current = null, source = "", docSha = "", fromList = false; const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"), sanitize = (h) => h;
+  window.marked = require(MARKED);
+  %s
+  window.DocReader.openText = openText;
+})();
 """
 
 
@@ -108,14 +143,19 @@ def page_js(src):
     consts = [re.search(p, src).group(0) for p in (r"const ARCH_ROOT = .*", r"const refRows = .*", r"const refIds = .*", r"const nameToRef = .*", r"let refRe = null, .*")]
     hook = re.search(r'  let ticketSig = "";\n  window\.onProjects = .*?\n  };\n', src, re.S)
     assert hook, "onProjects missing"
+    load = re.search(r"  async function ticketLoad\(\) \{\n.*?\n  }\n", src, re.S)
     blocks = [between(src, n) for n in ("linkSplit", "docPaths")] + consts + [between(src, n) for n in ("refMatches", "codeSplit", "codeBox", "longText", "planView", "paneTail", "decisionDetail")]
+    tick = re.search(r"setInterval\((\(\) => \{ const n = Date\.now\(\); paneViews\..*), 5000\);", src)
+    assert tick, "the 5 s tick is missing"
+    marked = os.path.join(os.path.dirname(PAGES[0]), "vendor", "marked.umd.js")
+    reader = "const MARKED = %s;\n" % json.dumps(marked) + READER % "\n".join([fn_src(src, n) for n in ("toHtml", "openText")] + [re.search(r"  async function paint\(title, md.*?\n  }\n", src, re.S).group(0)])
     stubs = "const progress = new Map(), optimisticSteps = new Map(), copyText = async () => {};\n"
-    return DOM + stubs + "\n".join(blocks + [fn_src(src, n) for n in fns]) + "\n" + hook.group(0).replace("if (db) render(true)", "render(true)") + HARNESS
+    return DOM + stubs + "\n".join(blocks + [fn_src(src, n) for n in fns]) + "\n" + (load.group(0) if load else "") + hook.group(0).replace("if (db) render(true)", "render(true)") + HARNESS + reader + "const pageTick = %s;\n" % tick.group(1)
 
 
-def run(page, body):
+def run(page, body, timeout=30):
     js = page_js(open(page, encoding="utf-8").read()) + "\n(async () => {\n" + body + "\n})().catch((e) => { console.error(e); process.exit(1); });"
-    r = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=30)
+    r = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=timeout)
     assert r.returncode == 0, r.stderr
     return json.loads(r.stdout)
 
@@ -124,8 +164,8 @@ def run(page, body):
 class TicketCase(unittest.TestCase):
     maxDiff = None
 
-    def out(self, body):
-        got = [run(p, body) for p in PAGES]
+    def out(self, body, timeout=30):
+        got = [run(p, body, timeout) for p in PAGES]
         self.assertTrue(all(g == got[0] for g in got))
         return got[0]
 
@@ -160,6 +200,13 @@ class TestRules(TicketCase):
     def test_rule_3_an_ambiguous_or_unlinkable_name_never_falls_back_to_the_own_repo(self):
         self.table({"tools #5": [], "tools issue #5": [], "localthing #5": [], "attic #5": [], "example/thing #5": [], "badname #5": [],
                     "tools-b #5": ["other/tools#5"]})   # the alias is unique though the repo name is not
+
+    def test_rule_3_a_github_url_or_an_at_name_names_the_repo_too(self):
+        """Fails before the fix: the number after an unregistered repo's URL or @name linked to the decision's own repo."""
+        names = ("https://github.com/example/thing", "http://www.github.com/example/thing/", "github.com/example/thing", "@example/thing", "**@example/thing**")
+        self.table({t % n: [] for n in names for t in ("%s #5", "see %s issue #5")})
+        self.table({"https://github.com/acme/gadgets #5": ["acme/Gadgets#5"], "github.com/acme/gadgets PR #5": ["acme/Gadgets#5"], "@acme/gadgets #5": ["acme/Gadgets#5"],
+                    "@someone #5": ["acme/widgets#5"], "#4 #5": ["acme/widgets#4", "acme/widgets#5"], "gadgets #4 #5": ["acme/Gadgets#4", "acme/widgets#5"]})
 
     def test_rule_4_the_decisions_own_url_overrides_the_project_repo(self):
         for o in ({"links": ["https://github.com/example/thing/issues/7"]}, {"links": [{"label": "x", "url": "https://github.com/example/thing/pull/7"}]},
@@ -231,6 +278,20 @@ class TestNeverLinked(TicketCase):
         got = self.out('load(); const u = "https://github.com/acme/widgets/issues/146"; console.log(JSON.stringify([refsOf(pre(await rowPane([u, "11 more"]))), refsOf(pre(await rowPane([u, "more"], { id: "D02" })))]));')
         self.assertEqual(got, [[], ["acme/widgets#146"]])
 
+    def test_a_wrapped_url_with_trailing_blanks_or_borders_does_not_link(self):
+        """Fails before the fix: blanks or a box border after the URL hid the wrap, and the link went to #146."""
+        u = "https://github.com/acme/widgets/issues/146"
+        cut = [[u + "   ", "11"], [u + "\t", "  11 more"], ["\u2502 " + u + " \u2502", "\u2502 11 \u2502"], ["| see " + u + " |", "| 11 |"], ["\u2502 a \u2502 " + u + " \u2502 b \u2502", "\u2502 \u2502 11 \u2502 \u2502"],
+               ["\u2503" + u + " \u2503  ", "11"]]
+        whole = [[u + "   ", "more"], ["\u2502 " + u + " \u2502", "\u2502 more 11 \u2502"], ["\u2502 " + u + " \u2502 b \u2502", "\u2502 \u2502 11 \u2502"], [u + " and", "11"], [u + "   "], [u, "-", "11"]]
+        got = self.out("""load(); const out = []; for (const lines of %s) { const t = lines.join("\\n"), d = detail(t), r = pre(await rowPane(lines, { id: "D" + ++seq })), s = pre(await pagePane("tm-widgets-1", lines));
+          out.push([[d, r, s].map((n) => links(n).length), [d, r, s].every((n) => n.textContent === t)]); } console.log(JSON.stringify(out));""" % json.dumps(cut + whole))
+        self.assertEqual(got, [[[0] * 3, True]] * len(cut) + [[[1] * 3, True]] * len(whole))
+
+    def test_a_list_item_after_a_url_in_the_detail_text_is_no_wrap(self):
+        got = self.out('load(); const u = "https://github.com/acme/widgets/issues/146"; console.log(JSON.stringify(["2. next", "12) next", "2.5 more"].map((t) => refsOf(detail(u + "\\n" + t)))));')
+        self.assertEqual(got, [["acme/widgets#146"], ["acme/widgets#146"], []])
+
 
 class TestLinks(TicketCase):
     def test_every_ticket_link_is_a_safe_new_tab_link_and_a_click_reaches_no_row_or_answer(self):
@@ -281,6 +342,37 @@ class TestProjectsLoad(TicketCase):
         got = self.out('''const r = await rowPane(["#5"]), s = await pagePane("tm-widgets-1", ["#6"]), before = [refsOf(pre(r)), refsOf(pre(s)), ticketSig], n = calls.length;
         load(); const after = [refsOf(pre(r)), refsOf(pre(s)), renders]; load(); console.log(JSON.stringify([before, after, renders, ticketSig !== before[2], calls.length - n]));''')
         self.assertEqual(got, [[[], [], ""], [["acme/widgets#5"], ["acme/widgets#6"], 1], 1, True, 0])
+
+    def test_a_session_that_started_after_the_page_loaded_links_without_the_projects_view(self):
+        """Fails before the fix: nothing asked for the projects again, so "#5" stayed text."""
+        got = self.out("""load(); const old = JSON.parse(JSON.stringify(PROJECTS)), now = JSON.parse(JSON.stringify(PROJECTS)); now.projects[0].sessions.push({ name: "tm-widgets-2" });
+        let ready = false; projectsReply = () => (ready ? now : old);   // the server's own answer is up to 10 s old
+        const s = await pagePane("tm-widgets-2", ["#5"]), r = await rowPane(["#6"], { id: "D03", session: "tm-widgets-2", project: null }); document.body.append(s, r);
+        const first = [refsOf(pre(s)), refsOf(pre(r)), projectsAsked]; ready = true; await pass(30000);
+        const then = [refsOf(pre(s)), refsOf(pre(r)), pre(s).textContent, renders]; const n = projectsAsked; await pass(3600000);
+        console.log(JSON.stringify([first, then, n <= 3, projectsAsked === n]));""")
+        self.assertEqual(got, [[[], [], 1], [["acme/widgets#5"], ["acme/widgets#6"], "#5", 2], True, True])
+
+    def test_an_unmatched_session_asks_a_bounded_number_of_times(self):
+        got = self.out("""load(); projectsReply = () => PROJECTS; const s = await pagePane("tm-stranger", ["#5"]); document.body.append(s);
+        const known = await pagePane("tm-widgets-1", ["#5"]), local = await pagePane("tm-localthing-1", ["#5"]); document.body.append(known, local);
+        const start = projectsAsked; await pass(3600000); const idle = projectsAsked, btn = s.find((x) => x.className.indexOf("pane-refresh") >= 0)[0];
+        for (let i = 0; i < 60; i++) { fire(btn, "click"); await sleep(0); fire(btn, "click"); await pass(60000); }
+        console.log(JSON.stringify([start, idle, projectsAsked - idle, refsOf(pre(s)), renders]));""")
+        self.assertEqual(got[:2] + got[3:], [1, 4, [], 1])   # at 0, 15 s, 1 min and 5 min; a session that is known, with or without a GitHub repo, never asks
+        self.assertEqual(got[2], 12)   # one hour of Refresh twice a minute: one request per 5 min
+
+    def test_a_failed_first_load_recovers_by_itself(self):
+        """Fails before the fix: the detail text and the panes had no projects until the owner opened the Projects view."""
+        got = self.out("""const s = await pagePane("tm-widgets-1", ["#5"]); document.body.append(s); const none = refsOf(detail("#6")); await pass(60000); const down = projectsAsked;
+        projectsReply = () => ({ projects: [], registry_error: "unreadable" }); await pass(300000); const unread = [projectsAsked, renders];
+        projectsReply = () => PROJECTS; await pass(300000); const n = projectsAsked, up = [refsOf(pre(s)), refsOf(detail("#6")), renders];
+        projectsReply = () => ({ projects: [], registry_error: "unreadable" }); await pass(3600000); window.onProjects(projectsReply());
+        console.log(JSON.stringify([none, down, unread, up, projectsAsked - n, refsOf(detail("#6"))]));""")
+        self.assertEqual(got[0], [])
+        self.assertLessEqual(got[1], 2)
+        self.assertEqual(got[2][1], 0)
+        self.assertEqual(got[3:], [[["acme/widgets#5"], ["acme/widgets#6"], 1], 0, ["acme/widgets#6"]])   # then no more requests, and an unreadable registry keeps the last answer
 
     def test_the_projects_loader_hands_over_a_good_answer_and_never_a_failed_one(self):
         for page in PAGES:
@@ -345,6 +437,66 @@ class TestSharedHelpers(TicketCase):
         self.assertEqual([g[:3] for g in got], [[[], 0, True], [["acme/widgets#12"], 1, True], [[], 0, True], [[], 0, True]], got)
         self.assertRegex(got[0][3], r"#14 \u2026more$")
         self.assertRegex(got[3][3], r"/14 \u2026more$")
+
+
+class TestReader(TicketCase):
+    """The "more" reader of a decision's detail. Fails before the fix: it linked nothing but full URLs."""
+    LONG = ("First line #1.\n\nSecond: acme/gadgets#2, **gadgets** #3, x/y#4, #5\u2026 and https://github.com/example/thing/issues/7 then #7\nsee https://github.com/acme/widgets/issues/31ab\n\n"
+            "- item #8\n- gadgets\n- #9 `#10`\n\n```\n#11\n```\n\n| a | b |\n|---|---|\n| gadgets | #12 |\n\n[see #13](https://example.com/x) https://github.com/acme/widgets/issues/146  \n11")
+
+    def test_the_reader_links_by_the_same_rules_as_the_row(self):
+        got = self.out("""load(); const d = detail(%s), a = await reader(d), row = refsOf(d); const as = a.tags("a").filter((x) => x.title);
+        fire(as[0], "click"); console.log(JSON.stringify([row, refsOf(a), as.every((x) => x.href.indexOf("https://github.com/") === 0 && x.target === "_blank" && x.rel === "noopener noreferrer"), a.tags("a").filter((x) => !x.title).map((x) => x.textContent), a.tags("code").map((c) => c.tags("a").length)]));""" % json.dumps(self.LONG))
+        self.assertEqual(got[0], ["acme/widgets#1"])
+        self.assertEqual(got[1], ["acme/widgets#1", "acme/Gadgets#2", "acme/Gadgets#3", "example/thing#7", "example/thing#7", "acme/widgets#8", "acme/widgets#9", "acme/widgets#12"])
+        self.assertEqual(got[2:], [True, ["see #13"], [0, 0]])
+
+    def test_the_reader_keeps_the_text_and_uses_the_projects_known_when_it_opens(self):
+        got = self.out("""const t = %s, d = detail(t); load(); const a = await reader(d), text = a.textContent, n = refsOf(a).length; const p = longField(el("p"), t); const b = await reader(p);
+        console.log(JSON.stringify([n, text === b.textContent, refsOf(b), b.tags("a").map((x) => x.textContent)]));""" % json.dumps(self.LONG))
+        self.assertEqual(got[:3], [8, True, []])   # another field's text in the same reader gets no ticket links ...
+        self.assertEqual(got[3], ["https://github.com/example/thing/issues/7", "https://github.com/acme/widgets/issues/31ab", "see #13", "https://github.com/acme/widgets/issues/146"])   # ... and keeps its own
+
+
+class TestLongText(TicketCase):
+    """Text up to the server's 1 MB limit. The limit here is completion within a wide timeout, never a speed. Fails before the fix: a RangeError, or minutes of work."""
+
+    def long(self, unit, check, wrap="%s"):
+        body = """load(); const line = %s.repeat(Math.floor(936000 / %d)), text = %s.replace("%%s", () => line);
+        const huge = item({ id: "D02", detail: text }), rows = [huge, item({ detail: "#5" })].map(renderQuestion), d = rows[0].find((n) => n.className === "detail")[0];
+        const r = pre(await rowPane(text.split("\\n"), { id: "D03" })), s = pre(await pagePane("tm-widgets-1", text.split("\\n"))), bare = (t) => t.replace(/```\\n?|\\n```|\\n/g, "");
+        const cut = d.childNodes.filter((c) => c.className !== "codebox codeblock").map((c) => c.textContent).join("");
+        console.log(JSON.stringify([refsOf(rows[1]), r.textContent === text, s.textContent === text, refsOf(r).length, refsOf(d).length, cut.indexOf(line.trim().slice(-20000)) >= 0 || bare(d.textContent.replace(/Copy/g, "")).indexOf(bare(line).slice(-20000)) >= 0, line.length]));""" % (json.dumps(unit), len(unit), json.dumps(wrap))
+        got = self.out(body, timeout=90)
+        self.assertEqual(got[:3] + got[5:6], [["acme/widgets#5"], True, True, True], unit)
+        self.assertGreater(got[6], 930000)
+        check(got[3], got[4])
+
+    def test_a_line_of_references_beside_a_fence_renders_whole(self):
+        n = 936000 // 3
+        self.long("#1 ", lambda pane, row: self.assertEqual((pane, row), (n, n)), "```\nx\n```\n%s")
+
+    def test_a_line_of_references_inside_a_fence_renders_whole(self):
+        self.long("#1 ", lambda pane, row: self.assertEqual((pane, row), (936000 // 3, 0)), "```\n%s\n```")
+
+    def test_other_long_lines_render_whole(self):
+        for unit, wrap in (("a", "```\nx\n```\ndocs/x.md %s #5"), (".", "```\nx\n```\nhttps://example.com/%sx #5"), ("/a", "```\nx\n```\nhttps://github.com/acme/widgets/issues/5%s"), ("gadgets #5 | ", "```\nx\n```\n%s"),
+                           ("https://github.com/acme/widgets/issues/1 | ", "```\nx\n```\n%s"), ("#1\n\n", "```\n%s\n```")):
+            with self.subTest(unit=unit):
+                self.long(unit, lambda pane, row: self.assertGreater(pane, 0), wrap)
+
+    def test_an_open_fence_before_a_long_blank_run_renders(self):
+        got = self.out('load(); const d = detail("```" + " ".repeat(900000) + "x #5"); console.log(JSON.stringify([refsOf(d), d.textContent.length]));', timeout=90)
+        self.assertEqual(got, [["acme/widgets#5"], 900011])
+
+    def test_the_shared_text_helpers_split_as_before(self):
+        """The regexes made linear for long lines accept the same text."""
+        got = self.out("""const t = ["https://a.b/c...;x, https://a.b/d.,;: y", "x docs/a.md b.md.md, (docs/c.mdx) docs/d.md/e docs/f.md?x.md architect/docs/g.md"], f = ["``` sh\\nls\\n``` a ```\\t\\tb ``` ```   ``` `c`", "``` \\n\\nx\\n ``` y\\n\\nz", "```a\\n\\nb```\\n```c\\n \\nd", "a\\n\\nb"];
+        console.log(JSON.stringify([t.map((s) => linkSplit(s)), docPathSplit(t[1], true, "").map((d) => (d.doc ? d.doc.path : null)), f.map(codeSplit), f.map(firstPara)]));""")
+        self.assertEqual(got[0][0], [{"t": "https://a.b/c...;x", "href": "https://a.b/c...;x"}, {"t": ", "}, {"t": "https://a.b/d", "href": "https://a.b/d"}, {"t": ".,;: y"}])
+        self.assertEqual(got[1], [None, "docs/a.md", None, "docs/f.md?x.md", None, "docs/g.md"])
+        self.assertEqual(got[2][0], [{"code": "ls", "block": True}, {"t": " a "}, {"code": "b ", "block": True}, {"t": " ```   ``` "}, {"code": "c", "block": False}])
+        self.assertEqual(got[3], ["``` sh\nls\n``` a ```\t\tb ``` ```   ``` `c`", "``` \n\nx\n ``` y", "```a\n\nb```\n```c\n \nd", "a"])
 
 
 class TestStringLinks(TicketCase):
