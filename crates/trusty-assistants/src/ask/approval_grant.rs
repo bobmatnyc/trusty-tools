@@ -49,7 +49,8 @@ pub(super) enum Grant {
     /// #13321: the owner's yes in the chat of an unlocked app.
     Session(SessionGrant),
     /// #12975: an owner chat yes answered at this Mac's prompt.
-    TouchId(ApprovalProof),
+    // Boxed: a proof is far larger than the other variants (clippy::large_enum_variant).
+    TouchId(Box<ApprovalProof>),
 }
 
 impl Grant {
@@ -79,7 +80,7 @@ impl Grant {
         match self {
             Self::Typed => (None, None),
             Self::Session(session) => (None, Some(session)),
-            Self::TouchId(proof) => (Some(proof), None),
+            Self::TouchId(proof) => (Some(*proof), None),
         }
     }
 }

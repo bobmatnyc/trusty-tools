@@ -201,9 +201,10 @@ impl Drop for EndOnDrop {
 /// nor grant. `owner_channel` (#12453) is cleared by
 /// [`AskTurn::off_owner_channel`] for an ask that did not come through an
 /// owner channel; such a turn can neither propose nor grant either. `origin`
-/// is the request's origin, kept for the owner-action audit line; #12975: a
-/// [`AskOrigin::ChatOwner`] grant also needs a presence proof, but not for a
-/// memory change (#13600). `life` says
+/// is the request's origin, kept for the owner-action audit line; #13321: a
+/// [`AskOrigin::ChatOwner`] yes grants the kinds of
+/// `approval::presence::CHAT_YES_KINDS` with no Touch ID, any other kind only
+/// with a presence proof (#12975). `life` says
 /// whether the turn still runs ([`AskTurn::is_live`]). `approved_run`
 /// (#12975) marks the run of an action the owner already approved
 /// ([`AskTurn::for_approved_run`]); such a turn never proposes. `said` (#13600)
@@ -240,9 +241,9 @@ impl AskTurn {
     }
 
     /// This turn, recording that its ask came from `origin` (#12453 control
-    /// 5). Whether it may grant is [`AskTurn::off_owner_channel`]'s; #12975:
-    /// a [`AskOrigin::ChatOwner`] grant also asks for presence, but not for a
-    /// memory change (#13600).
+    /// 5). Whether it may grant is [`AskTurn::off_owner_channel`]'s; #13321:
+    /// a [`AskOrigin::ChatOwner`] yes grants the chat-yes kinds with no Touch
+    /// ID and asks for presence for any other kind (#12975).
     /// Test: `super::approval::tests::an_owner_propose_and_grant_each_write_one_audit_line`.
     pub(in crate::ask) fn with_origin(mut self, origin: Option<AskOrigin>) -> Self {
         self.origin = origin;

@@ -1,9 +1,11 @@
 //! The presence step of an owner chat grant (#12975 PR 2b).
 //!
-//! Why: the daemon cannot verify the console that marks an ask as the
-//! verified owner's ([`AskOrigin::ChatOwner`]); any process of the same user
-//! can send that request. An answer at this Mac's Touch ID or password
-//! prompt is what proves the owner approved this one action.
+//! Why: #13321: the owner's chat yes
+//! ([`AskOrigin::ChatOwner`]) grants a mail, an invite copy, a calendar
+//! event, a file save, a Workspace edit and a memory change with no Touch ID.
+//! A kind outside [`CHAT_YES_KINDS`] still needs an answer at this Mac's
+//! Touch ID or password prompt. `ta approve` keeps Touch ID, and handoffs and
+//! `pa-` actions are unchanged: neither goes through this step.
 //! What: [`seal`] runs `PresenceGate::seal` for one pending action, without
 //! the store lock, with the action and its stored facts as the prompt
 //! ([`super::prompt`]), and binds the proof to the action: audience [`ACTION_AUDIENCE`], key the `wa-` id,

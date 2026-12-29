@@ -656,7 +656,7 @@ pub fn permission(
         log = open_store(&ctx.home).map_err(store)?;
         let again = grantable(ctx, &log, kind, &id, payload)?;
         presence::confirm(ctx, &id, &again, &sealed)?;
-        Grant::TouchId(sealed)
+        Grant::TouchId(Box::new(sealed))
     } else {
         // #13321: the owner's chat yes is enough; it seals no proof.
         Grant::without_presence(chat_owner)
