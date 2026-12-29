@@ -11623,7 +11623,7 @@ dependencies = [
 
 [[package]]
 name = "trusty-browser"
-version = "0.13.2"
+version = "0.14.0"
 dependencies = [
  "aes-gcm",
  "anyhow",
