@@ -91,6 +91,17 @@ rsvg-convert -w 1024 -h 1024 ../Artwork/trusty-voice.svg \
   "Marin voice" on the page "Your Mac" changes it at any time; the change counts from the next answer on.
 - **What goes where:** the app sends the text of the answer to your Mac, and your Mac sends it to OpenAI. The key for OpenAI
   stays on the Mac. The sound of your own voice stays on this device.
+- **Voice settings** (page "Your Mac", only with Marin). "Set exactly": the pace, 80 to 120 %, which is a faster or slower playback of
+  the finished sound and does not change how Marin composes a sentence; and an extra pause between sentences, 0 to 1000 ms.
+  "Asked of Marin, not certain": the tone. A change counts from the next answer on, the values stay after a restart of the
+  app, and "Reset all to today" takes them back. With nothing changed the request is byte for byte the one without settings.
+- The Mac's voice service must know the settings. The app asks it (`GET /api/speech/controls`) when a changed setting or the
+  page first needs it in a session, and sends only what the Mac named. When the service is too old or does not answer, the settings are off, a line
+  says why, and Marin speaks as before. To update the service, run its installer on the Mac again (see
+  [Mac service](../iPhone/README.md#mac-service)). The page asks again after a missing answer.
+- **Compare** plays one fixed phrase twice: as today, then with your settings. Both sounds are loaded first. It makes two voice
+  requests, no turn, and does not open the microphone. It needs your yes to Marin and the unlock, and it ends with Stop, when
+  you leave the page, when something starts to listen, or with a lock. The sounds are deleted at its end.
 - **One request for each answer** (`POST /api/speech`), signed as the turns are. When a turn is sent, the app also asks the Mac to
   get a connection ready (`/api/speech/prepare`, without any text); the Mac drops it after 30 s.
 - The screen says that the answer is being prepared until the first sound. New words replace it as before.
@@ -156,7 +167,7 @@ category, or one that leaves no input, does not set it.
 - **Stored:** one Keychain item of this app, only on this device: the address of the Mac, the key (bound to the Secure
   Enclave) and, while the pairing is not finished, the token of the code. Remove the pairing to delete it, and
   revoke the device in Paired Devices on the Mac.
-- **Sent:** the text of a turn, when it ends or after a tap on Send, and with Marin the text of each answer; never sound. The app makes one new chat with the assistant that
+- **Sent:** the text of a turn, when it ends or after a tap on Send, and with Marin the text of each answer and the voice settings that you changed; never sound. The app makes one new chat with the assistant that
   the Mac names as `default`, and uses it until the app ends or the pairing is removed.
 - **Once only:** a turn is posted at most once. If the connection fails during the post, the app says "Not confirmed".
   If it fails later, or is silent for a minute, the app says that no complete answer came back. The Mac itself gives up
