@@ -117,6 +117,13 @@ def load(rd: RunDir) -> tuple[dict[str, Any], bool]:
         os.close(fd)
 
 
+def _try_save(rd: RunDir, state: dict[str, Any]) -> None:
+    try:
+        rd.save(state)
+    except OSError as exc:
+        _warn(f"run.json could not be saved: {exc}")            # the last save decides the exit code
+
+
 def _save(rd: RunDir, state: dict[str, Any]) -> bool:
     saved = True
     try:
@@ -165,7 +172,7 @@ def end_signer(rd: RunDir, verb: str) -> tuple[dict[str, Any], bool] | None:
         state = rd.load()
         if not state.get("agent_pid"):
             (rd.path / NO_START).touch()        # as `agent_gone`: no agent starts on a signer that is gone
-        signer_end.end(state, f"tc-run {verb}")
+        signer_end.end(state, f"tc-run {verb}", lambda: _try_save(rd, state))
         return state, _save(rd, state)
     finally:
         os.close(fd)

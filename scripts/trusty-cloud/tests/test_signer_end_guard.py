@@ -50,7 +50,8 @@ class SignerCase(RealSigner, unittest.TestCase):
         self.addCleanup(patch.stop)
 
     def end(self):
-        signer_end.end(self.state, "tc-run test")
+        self.saves = []
+        signer_end.end(self.state, "tc-run test", lambda: self.saves.append(json.loads(json.dumps(self.state["signer_end"]))))
         return self.state["signer_end"]
 
     def assert_left_alone(self, why, proc=None):
@@ -153,6 +154,16 @@ class NoSignalTest(SignerCase):
 
 
 class EndTest(SignerCase):
+    def test_a_signal_is_on_disk_at_once_so_a_killed_sender_is_still_named(self):
+        self.end()
+        (first,) = self.saves
+        self.assertEqual((first["result"], first["by"], [s["signal"] for s in first["signals"]]),
+                         ("incomplete", "tc-run test", ["SIGTERM"]))
+        self.state["signer_end"] = first                # the sender was killed here; a verb goes on
+        signer_end.end(self.state, "tc-run cleanup", lambda: None)
+        rec = self.state["signer_end"]
+        self.assertEqual((rec["result"], rec["by"], rec["signals"]), ("ended", "tc-run test", first["signals"]))
+
     def test_a_signer_that_does_not_act_on_sigterm_is_killed_and_has_no_stop_line(self):
         os.kill(self.proc.pid, signal.SIGSTOP)
         self.sent.clear()

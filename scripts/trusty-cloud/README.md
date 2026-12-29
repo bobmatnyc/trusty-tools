@@ -189,7 +189,7 @@ some seconds after the run's deadline.
   tc-run sends SIGKILL; such a signer has no `stop` line, so the cost total stays `"unknown"`.
 - Proof: no process has the pid, or the pid now has another start time and is no signer with this run's log. Nothing else counts.
 - Record: `run.json` `signer_end` has `result` (`ended` or `incomplete`), `by` (`tc-run agent`, `tc-run <verb>`, or
-  `not tc-run` when it was gone before any signal), `pid`, `started`, `signals` (name, time, sender), `at` (the time of the
+  `not tc-run` when it was gone with no signal of tc-run on record), `pid`, `started`, `signals` (name, time, sender), `at` (the time of the
   proof), `proof` or `why`, and `log_stop` (the signer's own `stop` line). An outside check: the pid is not in `ps`, or has
   another start time, and `signals[0].at` <= `log_stop.time` <= `at`.
 - Printed: `signer=ended`, `alive (pid, port, deadline, tunnel)` or `unknown (why)`, then `signer_end=...`. While it is not

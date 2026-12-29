@@ -253,7 +253,7 @@ class EndReportTest(RealSigner, NodeCase):
                 _, out, _ = self.verb("status", self.rd.path.name)
                 self.assertIsNotNone(self.proc.poll())
                 self.assertIn("signer=ended\nsigner_end=ended by "
-                              f"{'not tc-run (it was gone' if path == 'signer dies' else 'tc-run agent (SIGTERM'}", out)
+                              f"{'not tc-run (gone, with no' if path == 'signer dies' else 'tc-run agent (SIGTERM'}", out)
                 self.assert_decommissioned(self.proc)
 
     def test_after_a_kill_of_the_agent_the_next_verb_ends_the_signer(self):

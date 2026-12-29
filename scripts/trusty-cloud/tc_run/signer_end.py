@@ -15,7 +15,7 @@ import os
 import signal
 import threading
 import time
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Callable
 
 from . import signers
 from .nodes import LINK_MODELS
@@ -34,8 +34,11 @@ def ended(state: dict[str, Any]) -> bool:
     return state.get("model") not in LINK_MODELS or (state.get("signer_end") or {}).get("result") == "ended"
 
 
-def end(state: dict[str, Any], by: str) -> None:
-    """End the run's signer, and record it in `signer_end`; a proven end on record stays as it is."""
+def end(state: dict[str, Any], by: str, save: Callable[[], None]) -> None:
+    """End the run's signer, and record it in `signer_end`; a proven end on record stays as it is.
+
+    `save` puts each signal on disk at once: after a kill of this process, the next verb still says who sent it.
+    """
     if ended(state):
         return
     signals = list((state.get("signer_end") or {}).get("signals") or [])       # of an earlier try
@@ -52,6 +55,8 @@ def end(state: dict[str, Any], by: str) -> None:
                 sent = {"signal": sig.name, "at": now_iso(), "by": by}
                 os.kill(pid, sig)
                 signals.append(sent)
+                _record(state, signers.UNKNOWN, f"{sig.name} was sent; what it did is not known yet", signals)
+                save()
             except ProcessLookupError:                              # it ended after the check
                 pass
             except OSError as exc:
@@ -62,19 +67,25 @@ def end(state: dict[str, Any], by: str) -> None:
                 break
         if status == signers.ALIVE:
             detail = f"pid {pid} still lives after SIGTERM and SIGKILL"
+    _record(state, status, detail, signals)
+    state["signer"] = signers.signer_state(state)
+
+
+def _record(state: dict[str, Any], status: str, detail: str, signals: list[dict[str, str]]) -> None:
     gone, known = status == signers.ENDED, state.get("signer_process") or {}
     state["signer_end"] = {
         "result": "ended" if gone else "incomplete", "by": signals[-1]["by"] if signals else NOBODY,
-        "pid": known.get("pid"), "started": known.get("started"), "signals": signals, "at": now_iso(),
+        "pid": known.get("pid"), "started": known.get("started"), "signals": list(signals), "at": now_iso(),
         "proof": detail if gone else None, "why": None if gone else detail,
         "log_stop": signers.last_stop(state) if gone else None}
-    state["signer"] = signers.signer_state(state)
 
 
 def start(agent: "Agent") -> threading.Thread:
     """`end` for the agent, on a thread: it may take 15 s, and a verb waits 30 s for the agent's last steps in all."""
-    thread = threading.Thread(target=agent.attempt, daemon=True,
-                              args=("end the signer", lambda: end(agent.state, "tc-run agent")))
+    def run() -> None:
+        end(agent.state, "tc-run agent", lambda: agent.attempt("save run.json", agent.save))
+
+    thread = threading.Thread(target=agent.attempt, args=("end the signer", run), daemon=True)
     thread.start()
     return thread
 
@@ -102,5 +113,5 @@ def said(state: dict[str, Any]) -> str | None:
         return None
     if rec["result"] != "ended":
         return f"incomplete: {rec['why']}"
-    sent = ", ".join(f"{s['signal']} at {s['at']}" for s in rec["signals"]) or "it was gone before any signal"
+    sent = ", ".join(f"{s['signal']} at {s['at']}" for s in rec["signals"]) or "gone, with no signal of tc-run on record"
     return f"ended by {rec['by']} ({sent}); proven at {rec['at']}: {rec['proof']}"
