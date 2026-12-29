@@ -79,6 +79,16 @@ import Testing
         #expect(rig.log.events.last == .inserted)
     }
 
+    /// The user can go elsewhere before the insertion starts.
+    @Test func insertTakesTheFieldOfTheClickAndNoLaterOne() async {
+        await keepText()
+        rig.app.insertHeldText()
+        rig.mac.focused = 1
+        await rig.app.settle()
+        #expect(rig.mac.presses == 0 && rig.mac.fields[1]?.text == "" && rig.mac.fields[2]?.text == "")
+        #expect(rig.app.phase == .held("secret words", .focusMoved))
+    }
+
     /// The user looks first: the text may be in the field already.
     @Test func aTextThatMayHaveArrivedIsNotInsertedAgain() async {
         rig.mac.ignoresPaste = true

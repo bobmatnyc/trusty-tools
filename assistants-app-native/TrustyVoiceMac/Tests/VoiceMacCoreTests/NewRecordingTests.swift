@@ -141,6 +141,21 @@ import Testing
         #expect(rig.app.hasEarlierText && rig.app.quitLine == nil, "an old question does not come back")
     }
 
+    /// No second quit in between, which would ask anew.
+    @Test func anAnsweredQuitQuestionDoesNotComeBack() async {
+        await keep("old")
+        await rig.optionW()
+        #expect(!rig.app.prepareToQuit() && rig.app.quitLine != nil)
+        rig.app.copyPastText(rig.app.history.entries[0].id)
+        #expect(rig.app.quitLine == nil)
+        say("second")
+        rig.mac.focused = 1
+        await rig.optionW()
+        #expect(rig.app.phase == .held("second", .focusMoved))
+        await rig.optionW()
+        #expect(rig.app.phase == .recording && rig.app.hasEarlierText && rig.app.quitLine == nil)
+    }
+
     @Test func aTextThatWaitsIsNotPushedOutOfTheList() {
         var history = History()
         let id = history.add("old", at: .now, engine: .apple, seconds: 1)
