@@ -10,7 +10,8 @@
 #   R1  perf_proc_mem_sample.py   every tick. Reads: `launchctl list`,
 #       `ps -axo pid,rss,etime,command`, `sysctl vm.swapusage`,
 #       `sysctl -n kern.memorystatus_vm_pressure_level`, `memory_pressure -Q`,
-#       `vm_stat`, and its own proc-mem/ history. Each command has a 30 s
+#       `vm_stat`, proc_pid_rusage and proc_pidinfo of trusty processes
+#       (lib/perf_proc_footprint.py), and its own proc-mem/ history. Each command has a 30 s
 #       timeout; the whole run is bounded at R1_LIMIT_S (300).
 #   R2  scripts/perf_sampler.sh   once per local day, in the 03:00-06:59
 #       window (R2_FIRST_HOUR..R2_LAST_HOUR), as `--tool memory` then
@@ -148,7 +149,8 @@
 #   timer-<UTC stamp>.log} (R2b)}. PERF_DIR replaces the
 #   <repo>/.trusty-mpm/perf prefix.
 #   Output caps: proc-mem/<YYYY-MM>.ndjson keeps the newest PRUNE_MONTHS (6)
-#   months; findings.ndjson keeps the last FINDINGS_KEEP_LINES (2000) lines
+#   months, proc-mem/shims-<YYYY-MM-DD>.ndjson the newest PRUNE_SHIM_DAYS (14)
+#   days; findings.ndjson keeps the last FINDINGS_KEEP_LINES (2000) lines
 #   once over FINDINGS_MAX_BYTES (1 MiB); <tool>/sampler/timer-* dirs older
 #   than PRUNE_SAMPLER_DAYS (90) are removed (only that prefix, only this
 #   job's dirs), and so are drift-checkup/timer-*.log files; timer.log keeps
@@ -187,7 +189,7 @@
 #   R3_BIN_DIR ($HOME/.cargo/bin), R3_INT_GRACE_S (10), R3_GRACE_S (10),
 #   R2B_LIMIT_S (900),
 #   LOG_MAX_BYTES, LOG_KEEP_LINES,
-#   PRUNE_MONTHS, PRUNE_SAMPLER_DAYS, FINDINGS_MAX_BYTES, FINDINGS_KEEP_LINES.
+#   PRUNE_MONTHS, PRUNE_SHIM_DAYS, PRUNE_SAMPLER_DAYS, FINDINGS_MAX_BYTES, FINDINGS_KEEP_LINES.
 #   The busy thresholds and R3_PERIOD_S are constants at the top, not env.
 #
 # Layout (#12742): this file holds the header, configuration, clocks and the
@@ -298,6 +300,7 @@ LOG_MAX_BYTES="${LOG_MAX_BYTES:-1048576}"
 LOG_KEEP_LINES="${LOG_KEEP_LINES:-2000}"
 LAUNCHD_LOG_MAX_BYTES=65536
 PRUNE_MONTHS="${PRUNE_MONTHS:-6}"
+PRUNE_SHIM_DAYS="${PRUNE_SHIM_DAYS:-14}"
 PRUNE_SAMPLER_DAYS="${PRUNE_SAMPLER_DAYS:-90}"
 FINDINGS_MAX_BYTES="${FINDINGS_MAX_BYTES:-1048576}"
 FINDINGS_KEEP_LINES="${FINDINGS_KEEP_LINES:-2000}"

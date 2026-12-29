@@ -39,6 +39,12 @@ prune_outputs() {
 		done | sort -r | tail -n +$((PRUNE_MONTHS + 1)) | while IFS= read -r f; do
 			rm -f "$f" && log info "pruned proc-mem/$(basename "$f")"
 		done
+		# #12742: the same for the daily shim files, by PRUNE_SHIM_DAYS.
+		for f in "$pm"/shims-[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].ndjson; do
+			[ -e "$f" ] && printf '%s\n' "$f"
+		done | sort -r | tail -n +$((PRUNE_SHIM_DAYS + 1)) | while IFS= read -r f; do
+			rm -f "$f" && log info "pruned proc-mem/$(basename "$f")"
+		done
 		trim_file "$pm/findings.ndjson" "$FINDINGS_MAX_BYTES" "$FINDINGS_KEEP_LINES"
 	fi
 	for dd in drift-checkup drift-daily; do

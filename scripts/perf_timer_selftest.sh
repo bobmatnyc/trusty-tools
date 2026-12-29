@@ -696,10 +696,45 @@ PYSTUB
 	PERF_REPO_ROOT="$bb/root" "$sut4" --no-such-mode >/dev/null 2>&1
 	check "repo root: PERF_REPO_ROOT overrides the derived root" test -d "$bb/root/.trusty-mpm/perf/timer-state"
 
+	# R1 with stub commands and the real process counters (#12742). The stub
+	# `ps` lists this shell (its true age, in a second run a false one), pid 1
+	# (another user's) and a pid that cannot exist.
+	bb_setup r1-footprint
+	mkdir -p "$bb/bin"
+	r1_ps() { # $1 etime of this shell
+		printf '#!/bin/sh\necho "PID RSS ELAPSED COMMAND"\n' >"$bb/bin/ps"
+		printf 'echo "%s 7000 %s trusty-memory serve --cwd /private/name"\n' "$$" "$1" >>"$bb/bin/ps"
+		printf 'echo "1 900 01:00 trusty-search serve"\necho "9999999 800 01:00 trusty-search serve"\n' >>"$bb/bin/ps"
+	}
+	printf '#!/bin/sh\ncase "$*" in *swapusage*) echo "vm.swapusage: total = 0.00M  used = 0.00M";; *) echo 1;; esac\n' >"$bb/bin/sysctl"
+	printf '#!/bin/sh\necho "System-wide memory free percentage: 90%%"\n' >"$bb/bin/memory_pressure"
+	printf '#!/bin/sh\nexit 0\n' >"$bb/bin/launchctl"
+	cp "$bb/bin/launchctl" "$bb/bin/vm_stat"
+	r1_run() {
+		chmod +x "$bb/bin"/*
+		PATH="$bb/bin:$PATH" python3 -I "${R1_SUT:-$HERE/perf_proc_mem_sample.py}" --out-dir "$bb/out" >"$bb/r1.txt" 2>&1
+		r1_rc=$?
+	}
+	r1_ps "$(ps -o etime= -p "$$" | tr -d ' ')"
+	r1_run
+	check "r1: exit 0, status line unchanged" test "$r1_rc:$(cat "$bb/r1.txt")" = "0:proc_mem_sample: rows=3 warn=0 alert=0"
+	check "r1: role total holds the footprint" grep -Eq '"role": "memory-shim", "pid": null, "count": 1, .*"footprint_kb": [1-9]' "$bb/out"/20*.ndjson
+	check "r1: unreadable and ended are counted, value null" \
+		grep -q '"role": "search-shim".*"footprint_kb": null, "footprint_missing": {"denied": 1, "gone": 1}' "$bb/out"/20*.ndjson
+	check "r1: one row per shim with pid, start and parent" \
+		grep -Eq "\"pid\": $$, \"start_s\": [1-9][0-9]{9}, \"ppid\": $PPID, \"footprint_kb\": [1-9][0-9]*, \"footprint_peak_kb\": [1-9][0-9]*, \"rss_kb\": 7000}" "$bb/out"/shims-*.ndjson
+	# shellcheck disable=SC2016 # $1 expands in the child shell
+	check "r1: no argument or path in any row" bash -c 'ls "$1"/shims-* >/dev/null && ! grep -q "serve\|--cwd\|private" "$1"/*.ndjson' _ "$bb/out"
+	rm -rf "$bb/out"
+	r1_ps "09-01:00:00"
+	r1_run
+	check "r1: a reused pid is null and counted" grep -q '"role": "memory-shim".*"footprint_missing": {"reused": 1}' "$bb/out"/20*.ndjson
+
 	# Pruning.
 	mkdir -p "$PERF/proc-mem" "$PERF/memory/sampler/timer-20200101T000000Z" \
 		"$PERF/memory/sampler/timer-20990101T000000Z" "$PERF/memory/sampler/hand-run"
 	for m in 01 02 03 04 05 06 07 08; do echo '{}' >"$PERF/proc-mem/2026-$m.ndjson"; done
+	for d in 01 02 03 04 05 06 07 08 09 10 11 12 13 14 15 16; do echo '{}' >"$PERF/proc-mem/shims-2026-12-$d.ndjson"; done
 	i=0
 	while [ "$i" -lt 3000 ]; do echo '{"ts":"x"}'; i=$((i + 1)); done >"$PERF/proc-mem/findings.ndjson"
 	touch -t 202001010000 "$PERF/memory/sampler/timer-20200101T000000Z" "$PERF/memory/sampler/hand-run"
@@ -708,6 +743,9 @@ PYSTUB
 	set -- "$PERF"/proc-mem/2026-*.ndjson
 	check "prune: keeps newest 6 months" test "$#" -eq 6
 	check "prune: oldest month removed" test ! -e "$PERF/proc-mem/2026-02.ndjson"
+	set -- "$PERF"/proc-mem/shims-*.ndjson
+	check "prune: keeps newest 14 daily shim files" test "$#" -eq 14
+	check "prune: oldest shim days removed" test ! -e "$PERF/proc-mem/shims-2026-12-02.ndjson" -a -e "$PERF/proc-mem/shims-2026-12-03.ndjson"
 	check "prune: findings capped" test "$(wc -l <"$PERF/proc-mem/findings.ndjson" | tr -d ' ')" -eq "$FINDINGS_KEEP_LINES"
 	check "prune: old timer- sampler dir removed" test ! -e "$PERF/memory/sampler/timer-20200101T000000Z"
 	check "prune: new timer- sampler dir kept" test -d "$PERF/memory/sampler/timer-20990101T000000Z"
