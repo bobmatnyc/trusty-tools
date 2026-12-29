@@ -38,6 +38,11 @@ pub mod sessions_legacy_ops;
 #[path = "session_start_record_tests.rs"]
 mod session_start_record_tests;
 
+// #14627: a delete acts on the row it names.
+#[cfg(test)]
+#[path = "session_delete_tests.rs"]
+mod session_delete_tests;
+
 /// Registration for the managed-session lifecycle, the SESSCTL control plane,
 /// and the L2 proxy (#6288 slice 4).
 pub mod managed;

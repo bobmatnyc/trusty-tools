@@ -773,3 +773,43 @@ async fn launch_refusal_delete_hint_runs_verbatim_12210() {
     );
     handle.abort();
 }
+
+/// #14627: `tm sessions delete` of a stopped project row carries the daemon's
+/// note that a tmux session of its name was left running.
+#[tokio::test]
+async fn a_local_delete_carries_the_left_running_note_14627() {
+    use axum::{Json, Router, routing::get};
+    use trusty_mpm::core::session::{ControlModel, Session, SessionId, SessionStatus};
+
+    let id = SessionId::new();
+    let mut session = Session::new(id, "/tmp/14627", ControlModel::Tmux, None);
+    session.status = SessionStatus::Stopped;
+    let row = serde_json::to_value(session).expect("row");
+    let router = Router::new().route(
+        "/sessions/{id}",
+        get(move || async move { Json(row) }).delete(|| async {
+            Json(serde_json::json!({
+                "removed": "row-1",
+                "runtime_left_running": "tmux session 'api' was left running",
+            }))
+        }),
+    );
+    let (url, server) = serve_stub(router).await;
+
+    let report = crate::commands::picker_delete::delete_managed_then_local(
+        &trusty_mpm::client::DaemonClient::new(&url),
+        &id.0.to_string(),
+        false,
+    )
+    .await
+    .expect("the delete is routed");
+
+    match report {
+        DeleteReport::Deleted { note, local, .. } => {
+            assert!(local);
+            assert_eq!(note.as_deref(), Some("tmux session 'api' was left running"));
+        }
+        other => panic!("expected Deleted, got {other:?}"),
+    }
+    server.abort();
+}
