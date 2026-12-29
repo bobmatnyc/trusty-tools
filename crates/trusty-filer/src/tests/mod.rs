@@ -2,6 +2,7 @@
 //! system except where a test sets an answer.
 
 mod apply;
+mod cloud;
 mod plan;
 mod receipt;
 mod rules;

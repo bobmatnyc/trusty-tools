@@ -23,7 +23,7 @@ use crate::error::FilerError;
 use crate::facts::{Facts, is_absent};
 use crate::host::{Host, Os};
 use crate::model::{Op, Stamp, within_any};
-use crate::scope::Scope;
+use crate::scope::{Scope, resolve_local};
 
 /// The format version of [`Receipt`] and of its file.
 pub const RECEIPT_FORMAT: u32 = 1;
@@ -115,7 +115,8 @@ impl Receipt {
     }
 
     pub(crate) fn load_on(host: &dyn Host, scope: &Scope, path: &Path) -> Result<Self, FilerError> {
-        let text = std::fs::read_to_string(path).map_err(|e| FilerError::io(path, e))?;
+        let text = std::fs::read_to_string(resolve_local(host, path)?)
+            .map_err(|e| FilerError::io(path, e))?;
         let damaged = |reason: String| FilerError::ReceiptDamaged {
             path: path.to_path_buf(),
             reason,
@@ -201,7 +202,7 @@ pub(crate) fn known_format(found: u32, expected: u32) -> Result<(), FilerError> 
 fn settle(facts: &Facts<'_>, op: &Op, intent: bool) -> StepState {
     match op {
         Op::MakeDir { path } => {
-            let is_dir = std::fs::symlink_metadata(path).is_ok_and(|m| m.is_dir());
+            let is_dir = facts.check_resolved(path).is_ok() && path.is_dir();
             if intent && is_dir {
                 StepState::Done
             } else {
@@ -235,13 +236,10 @@ pub(crate) fn seen(facts: &Facts<'_>, path: &Path, stamp: &Stamp) -> Seen {
     let Some(parent) = path.parent() else {
         return Seen::Other;
     };
-    match is_absent(parent) {
-        Ok(true) => return Seen::Absent,
-        Ok(false) => {}
+    match facts.check_resolved(parent) {
+        Ok(()) => {}
+        Err(e) if e.is_not_found() => return Seen::Absent,
         Err(_) => return Seen::Other,
-    }
-    if facts.check_resolved(parent).is_err() {
-        return Seen::Other;
     }
     match is_absent(path) {
         Ok(true) => Seen::Absent,
@@ -268,7 +266,12 @@ pub(crate) struct Journal {
 impl Journal {
     /// Creates the file with all steps in it. Refuses an existing file and a
     /// place in the job's folders, where the next plan would sort the receipt.
-    pub(crate) fn create(path: &Path, folders: &[PathBuf], ops: &[Op]) -> Result<Self, FilerError> {
+    pub(crate) fn create(
+        host: &dyn Host,
+        path: &Path,
+        folders: &[PathBuf],
+        ops: &[Op],
+    ) -> Result<Self, FilerError> {
         let refuse = |reason: &str| FilerError::ReceiptLocation {
             path: path.to_path_buf(),
             reason: reason.to_string(),
@@ -277,9 +280,7 @@ impl Journal {
             .parent()
             .filter(|p| p.is_absolute())
             .ok_or_else(|| refuse("not an absolute path"))?;
-        let parent = parent
-            .canonicalize()
-            .map_err(|e| FilerError::io(parent, e))?;
+        let parent = resolve_local(host, parent)?;
         if within_any(&parent, folders) {
             return Err(refuse("it lies in a folder of the job"));
         }

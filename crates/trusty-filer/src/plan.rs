@@ -36,11 +36,11 @@ pub(crate) fn plan_on(host: &dyn Host, scope: &Scope, job: &Job) -> Result<Plan,
 
 fn plan_organize(facts: &Facts<'_>, job: &Organize) -> Result<Plan, FilerError> {
     let rules = compile(&job.rules)?;
-    let target = facts.scope.resolve(&job.target)?;
+    let target = facts.scope.resolve(facts.host, &job.target)?;
     let home = facts.folder(&target)?;
     let mut sources: Vec<PathBuf> = Vec::new();
     for source in &job.sources {
-        let source = facts.scope.resolve(source)?;
+        let source = facts.scope.resolve(facts.host, source)?;
         let place = facts.folder(&source)?;
         if place.volume != home.volume {
             return Err(FilerError::refused(

@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::error::FilerError;
-use crate::facts::{Facts, is_absent};
+use crate::facts::Facts;
 use crate::host::{Host, Os};
 use crate::model::{Op, Stamp};
 use crate::receipt::{RECEIPT_FORMAT, Receipt, Seen, StepState, known_format, seen};
@@ -139,15 +139,16 @@ fn remove_folder(facts: &Facts<'_>, view: &mut View, path: &Path, report: &mut U
         report.kept_folders.push(kept("not a plain path".into()));
         return;
     };
-    // Gone already, perhaps with its parent, after an earlier undo.
-    if is_absent(path).is_ok_and(|absent| absent) {
-        return;
+    match facts.check_resolved(path) {
+        Ok(()) => {}
+        // Gone already, perhaps with its parent, after an earlier undo.
+        Err(e) if e.is_not_found() => return,
+        Err(e) => {
+            report.kept_folders.push(kept(e.to_string()));
+            return;
+        }
     }
-    if let Err(e) = facts.check_resolved(parent) {
-        report.kept_folders.push(kept(e.to_string()));
-        return;
-    }
-    // `remove_dir` fails on a folder that is not empty and on a symlink.
+    // `remove_dir` fails on a folder that is not empty.
     match std::fs::remove_dir(path) {
         Ok(()) => report.removed_folders.push(path.to_path_buf()),
         Err(e) => {

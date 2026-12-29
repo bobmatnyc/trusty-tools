@@ -11,6 +11,7 @@ use std::io;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
+use crate::error::is_not_found;
 use rustix::fs::{CWD, RenameFlags, renameat_with, statfs};
 
 /// What kind of volume a folder is on.
@@ -42,6 +43,35 @@ pub(crate) trait Host {
     fn has_bundle_bit(&self, dir: &Path) -> Result<bool, String>;
     /// Moves `from` to `to`, and fails when `to` exists.
     fn rename(&self, from: &Path, to: &Path) -> io::Result<()>;
+}
+
+/// What a look below a folder found.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Probe {
+    Absent,
+    Found,
+    /// A folder on the way is a symlink or only in the cloud.
+    Closed,
+}
+
+/// Looks for `inner` below `base`, entering no folder that is a symlink or
+/// only in the cloud. The caller has checked `base`.
+///
+/// Test: `a_folder_with_evicted_contents_is_not_entered`.
+pub(crate) fn probe(host: &dyn Host, base: &Path, inner: &[&str]) -> io::Result<Probe> {
+    let mut path = base.to_path_buf();
+    for (i, part) in inner.iter().enumerate() {
+        path.push(part);
+        let meta = match std::fs::symlink_metadata(&path) {
+            Ok(meta) => meta,
+            Err(e) if is_not_found(&e) => return Ok(Probe::Absent),
+            Err(e) => return Err(e),
+        };
+        if i + 1 < inner.len() && (meta.is_symlink() || host.is_dataless(&path, &meta)) {
+            return Ok(Probe::Closed);
+        }
+    }
+    Ok(Probe::Found)
 }
 
 /// The running system.
@@ -161,21 +191,11 @@ fn is_cloud_folder_by_path(folder: &Path) -> Result<bool, String> {
     let Some(name @ ("Desktop" | "Documents")) = folder.file_name().and_then(|n| n.to_str()) else {
         return Ok(false);
     };
-    let twin = parent
-        .join("Library/Mobile Documents/com~apple~CloudDocs")
-        .join(name);
-    match std::fs::symlink_metadata(&twin) {
-        Ok(_) => Ok(true),
-        Err(e)
-            if matches!(
-                e.kind(),
-                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
-            ) =>
-        {
-            Ok(false)
-        }
-        Err(e) => Err(format!("cannot look for {}: {e}", twin.display())),
-    }
+    let twin = ["Library", "Mobile Documents", "com~apple~CloudDocs", name];
+    // A closed way there counts as synced, since that is the careful answer.
+    probe(&Os, parent, &twin)
+        .map(|found| found != Probe::Absent)
+        .map_err(|e| format!("cannot look for the iCloud copy of {name}: {e}"))
 }
 
 /// The marks that iCloud and File Provider put on a synced folder.

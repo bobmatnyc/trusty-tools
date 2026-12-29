@@ -34,7 +34,7 @@ pub(crate) fn apply_on(
     known_format(plan.format, PLAN_FORMAT)?;
     let facts = Facts::new(host, scope);
     check_all(&facts, &plan.ops)?;
-    let mut journal = Journal::create(receipt, &plan.folders, &plan.ops)?;
+    let mut journal = Journal::create(host, receipt, &plan.folders, &plan.ops)?;
     let mut receipt = Receipt::new(&plan.ops);
     for (i, op) in plan.ops.iter().enumerate() {
         let (state, error) = match journal.intent(i) {
@@ -148,10 +148,14 @@ fn check_move(
 ) -> Result<(), FilerError> {
     let (from_dir, from_name) = parts(from)?;
     let (to_dir, to_name) = parts(to)?;
+    let gone = || FilerError::stale(from, "is gone");
+    // The folder first: asking for the file looks inside it.
+    let source = facts
+        .folder(from_dir)
+        .map_err(|e| if e.is_not_found() { gone() } else { e })?;
     if is_absent(from).map_err(|e| FilerError::io(from, e))? {
-        return Err(FilerError::stale(from, "is gone"));
+        return Err(gone());
     }
-    let source = facts.folder(from_dir)?;
     let destination = place_of(facts, made, to_dir)?;
     if source.volume != destination.volume {
         return Err(FilerError::refused(to, "on another volume than the source"));

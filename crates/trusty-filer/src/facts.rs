@@ -1,4 +1,9 @@
 //! The checks shared by plan, apply and undo.
+//!
+//! What: a folder is entered only after it and the folders above it were
+//! checked as not cloud-only. The macOS I/O policy that forbids such downloads
+//! needs `unsafe`, which this crate forbids, so an eviction between check and
+//! use can still cause one.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -9,11 +14,11 @@ use std::path::{Component, Path, PathBuf};
 
 use trusty_common::integrity::Sha256Digest;
 
-use crate::error::FilerError;
-use crate::host::{Host, VolumeKind};
+use crate::error::{FilerError, is_not_found};
+use crate::host::{Host, Probe, VolumeKind, probe};
 use crate::model::{Stamp, StampKind};
 use crate::names::{has_hidden_flag, is_dot_name, is_package_name, is_skill_file};
-use crate::scope::Scope;
+use crate::scope::{Scope, resolve_local};
 
 /// Where a folder lies. Two folders with equal places allow a move.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -94,9 +99,10 @@ impl<'a> Facts<'a> {
         Ok(place)
     }
 
-    /// Fails unless `dir` exists, has no symlink in its path and is in scope.
+    /// Fails unless `dir` exists, has no symlink in its path, is in scope, and
+    /// neither it nor a folder above it is only in the cloud.
     pub(crate) fn check_resolved(&self, dir: &Path) -> Result<(), FilerError> {
-        let resolved = dir.canonicalize().map_err(|e| FilerError::io(dir, e))?;
+        let resolved = resolve_local(self.host, dir)?;
         self.scope.root_of(&resolved)?;
         if resolved != dir {
             return Err(FilerError::refused(dir, "the path goes through a symlink"));
@@ -157,7 +163,8 @@ impl<'a> Facts<'a> {
     }
 
     /// Whether a folder is a macOS package: by extension, by the Finder's
-    /// bundle bit, or by its `Contents/Info.plist`.
+    /// bundle bit, or by its `Contents/Info.plist`. When `Contents` cannot be
+    /// entered, the folder counts as a package.
     pub(crate) fn is_package(&self, dir: &Path) -> Result<bool, FilerError> {
         let by_name = dir
             .file_name()
@@ -170,8 +177,12 @@ impl<'a> Facts<'a> {
             .host
             .has_bundle_bit(dir)
             .map_err(|e| FilerError::refused(dir, format!("the package check failed: {e}")))?;
-        let plist = dir.join("Contents/Info.plist");
-        Ok(bit || !is_absent(&plist).map_err(|e| FilerError::io(&plist, e))?)
+        if bit {
+            return Ok(true);
+        }
+        probe(self.host, dir, &["Contents", "Info.plist"])
+            .map(|found| found != Probe::Absent)
+            .map_err(|e| FilerError::io(dir, e))
     }
 
     /// Moves a file when nothing has the new name.
@@ -241,14 +252,7 @@ fn holds_skill(dir: &Path) -> io::Result<bool> {
 pub(crate) fn is_absent(path: &Path) -> io::Result<bool> {
     match std::fs::symlink_metadata(path) {
         Ok(_) => Ok(false),
-        Err(e)
-            if matches!(
-                e.kind(),
-                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
-            ) =>
-        {
-            Ok(true)
-        }
+        Err(e) if is_not_found(&e) => Ok(true),
         Err(e) => Err(e),
     }
 }

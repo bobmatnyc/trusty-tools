@@ -92,6 +92,11 @@ impl FilerError {
         }
     }
 
+    /// Whether the cause is that nothing is at the path.
+    pub(crate) fn is_not_found(&self) -> bool {
+        matches!(self, Self::Io { source, .. } if is_not_found(source))
+    }
+
     pub(crate) fn refused(path: &Path, reason: impl Into<String>) -> Self {
         Self::Refused {
             path: path.to_path_buf(),
@@ -105,4 +110,10 @@ impl FilerError {
             reason: reason.into(),
         }
     }
+}
+
+/// Whether an error says that nothing is at the path.
+pub(crate) fn is_not_found(e: &std::io::Error) -> bool {
+    use std::io::ErrorKind::{NotADirectory, NotFound};
+    matches!(e.kind(), NotFound | NotADirectory)
 }
