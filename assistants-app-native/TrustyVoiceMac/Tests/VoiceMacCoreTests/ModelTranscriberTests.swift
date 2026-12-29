@@ -1,38 +1,8 @@
 import Foundation
+import LocalSpeech
+import LocalSpeechFakes
 import Testing
 @testable import VoiceMacCore
-
-/// Core ML in small: a hanging call does not end when it is cancelled.
-@MainActor final class FakeRecognizer: Recognizer {
-    nonisolated let minimumSamples = 4_800
-    var words = "late words"
-    var fails = false
-    var loadHangs = false, textHangs = false
-    private(set) var loads = 0
-    private(set) var isLoaded = false
-    private(set) var heard: [[Float]] = []
-    private var held: [CheckedContinuation<Void, Never>] = []
-    var isHanging: Bool { !held.isEmpty }
-    func release() {
-        loadHangs = false
-        textHangs = false
-        held.forEach { $0.resume() }
-        held = []
-    }
-    func load(from folder: URL) async throws {
-        loads += 1
-        if loadHangs { await withCheckedContinuation { held.append($0) } }
-        isLoaded = true
-    }
-    func unload() async { isLoaded = false }
-    func text(of samples: [Float]) async throws -> String {
-        heard.append(samples)
-        let words = words
-        if textHangs { await withCheckedContinuation { held.append($0) } }
-        if fails { throw FakeError() }
-        return words
-    }
-}
 
 @MainActor struct ModelTranscriberTests {
     let model = TemporaryModel(), recognizer = FakeRecognizer(), log = FakeLog()

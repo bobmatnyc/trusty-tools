@@ -5,17 +5,22 @@ let package = Package(
     name: "TrustyVoiceMac",
     platforms: [.macOS(.v26)],
     dependencies: [
+        // Parakeet, its download and the files of a model; the Trusty Assistants app uses it too.
+        .package(path: "../TrustyVoiceParakeet"),
         // 0.18.8 with the same trait as the iPhone app: speech recognition and speakers, no text-to-speech.
+        // TrustyVoiceParakeet names the same revision without the trait; SwiftPM builds it once, with the trait.
         .package(url: "https://github.com/FluidInference/FluidAudio",
                  revision: "7e73ea3099706a21cf06e478c4440d1e9cdd0830", traits: ["Diarizer"])
     ],
     targets: [
         // Rules without system access, so that tests need no keyboard, microphone, permission or model.
-        .target(name: "VoiceMacCore"),
+        .target(name: "VoiceMacCore", dependencies: [.product(name: "LocalSpeech", package: "TrustyVoiceParakeet")]),
         // The pictures of the sound, round and wide.
         .target(name: "SoundScope", dependencies: ["VoiceMacCore"]),
         // The engines that come as a package, apart from the rules.
-        .target(name: "SpeechEngines", dependencies: ["VoiceMacCore", .product(name: "FluidAudio", package: "FluidAudio")]),
+        .target(name: "SpeechEngines", dependencies: [
+            "VoiceMacCore", .product(name: "TrustyVoiceParakeet", package: "TrustyVoiceParakeet")
+        ]),
         // Who said what in a sound file. Its links lead to the iPhone app and TrustyVoiceKit; see README.md.
         .target(name: "FileTranscript", dependencies: [.product(name: "FluidAudio", package: "FluidAudio")]),
         // SpeechResampler.swift and TailDrain.swift are links to TrustyVoiceKit, which is iOS only.
@@ -27,7 +32,10 @@ let package = Package(
         // Compares the speaker labels with known turns on another Mac; not part of the app.
         .target(name: "SpeakerScore"),
         .executableTarget(name: "speaker-check", dependencies: ["FileTranscript", "SpeakerScore"], path: "Sources/SpeakerCheck"),
-        .testTarget(name: "VoiceMacCoreTests", dependencies: ["VoiceMacCore"]),
+        .testTarget(name: "VoiceMacCoreTests", dependencies: [
+            "VoiceMacCore", .product(name: "LocalSpeech", package: "TrustyVoiceParakeet"),
+            .product(name: "LocalSpeechFakes", package: "TrustyVoiceParakeet")
+        ]),
         .testTarget(name: "FileTranscriptTests", dependencies: ["FileTranscript"]),
         .testTarget(name: "SpeakerScoreTests", dependencies: ["SpeakerScore"])
     ]

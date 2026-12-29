@@ -11,8 +11,7 @@ import VoiceMacCore
 
     init(log: any EventLog) {
         let models = URL.applicationSupportDirectory.appending(path: "io.trusty.voice.mac/Models", directoryHint: .isDirectory)
-        parakeet = ModelTranscriber(store: .parakeet(in: models), recognizer: ParakeetRecognizer(.current), log: log,
-                                    read: Self.read)
+        parakeet = .parakeet(in: models, log: log, read: Self.read)
     }
 
     subscript(_ engine: EngineID) -> any Transcriber {

@@ -1,5 +1,4 @@
 import Foundation
-import VoiceMacCore
 
 /// Why: the model comes from its public host, and the host should learn nothing about the user.
 /// What: one GET for each file, without cookies, cache, account or language, and only to addresses that

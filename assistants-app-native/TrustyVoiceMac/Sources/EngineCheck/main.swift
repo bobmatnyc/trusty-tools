@@ -37,14 +37,13 @@ let read: SoundReader = { sound, take in
 @MainActor func check(_ arguments: [String]) async throws {
     guard arguments.count >= 3 else { throw CheckFailure(line: "usage: engine-check <models> <samples> [download] [remove]") }
     let models = URL(filePath: arguments[1], directoryHint: .isDirectory)
-    let engine = ModelTranscriber(store: .parakeet(in: models), recognizer: ParakeetRecognizer(.current),
-                                  log: PrintLog(), read: read)
+    let engine = ModelTranscriber.parakeet(in: models, log: PrintLog(), read: read)
     if arguments.contains("download") {
         guard case .needsDownload = await engine.model() else { throw CheckFailure(line: "a model was there before") }
         try await timed("download and checksums") { try await engine.download { _ in } }
     }
     guard await engine.model() == .needsPreparing else { throw CheckFailure(line: "the model is not installed") }
-    try await timed("checksums and load") { try await engine.prepare() }
+    try await timed("prepare, checksums and load") { try await engine.prepare() }
     guard await engine.model() == .ready else { throw CheckFailure(line: "the model is not ready") }
 
     func recognize(_ url: URL) async throws -> Transcript {

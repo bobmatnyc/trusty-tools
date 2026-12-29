@@ -1,4 +1,5 @@
 import Foundation
+import LocalSpeech
 
 /// Why: the user chooses the engine and decides about each download.
 /// What: the chosen engine, its model and what the pane says about both. Nothing here changes the engine

@@ -1,63 +1,8 @@
 import CryptoKit
 import Foundation
+import LocalSpeech
+import LocalSpeechFakes
 import Testing
-@testable import VoiceMacCore
-
-/// Answers with the given files and never touches the network.
-actor FakeHost: ModelHost {
-    var contents: [String: Data]
-    private(set) var urls: [URL] = []
-    var hangs = false
-    /// Set to report more bytes than expected and then go on for a minute.
-    var isEndless = false
-    private(set) var wasStopped = false
-    init(_ contents: [String: Data]) { self.contents = contents }
-    func set(_ path: String, _ data: Data) { contents[path] = data }
-    func setEndless() { isEndless = true }
-    func setHangs(_ hangs: Bool) { self.hangs = hangs }
-
-    func fetch(_ url: URL, to file: URL, progress: @escaping @Sendable (Int64) -> Void) async throws {
-        urls.append(url)
-        if hangs { try await Task.sleep(for: .seconds(60)) }
-        if isEndless {
-            progress(3_000_001)
-            do {
-                try await Task.sleep(for: .seconds(60))
-            } catch {
-                wasStopped = true
-                throw error
-            }
-        }
-        guard let data = contents.first(where: { url.path.hasSuffix("/" + $0.key) })?.value else { throw FakeError() }
-        try data.write(to: file)
-        progress(Int64(data.count))
-    }
-}
-
-/// A small model in a folder of its own, deleted at the end of the test.
-final class TemporaryModel: Sendable {
-    static let contents = ["Encoder.mlmodelc/weights/weight.bin": Data(repeating: 7, count: 3_000_000),
-                           "vocab.json": Data("{}".utf8)]
-    let directory = FileManager.default.temporaryDirectory.appending(path: "ModelStoreTests-\(UUID().uuidString)")
-    let host = FakeHost(TemporaryModel.contents)
-    let store: ModelStore
-    var folder: URL { directory.appending(path: "model-1") }
-
-    init() {
-        let files = Self.contents.sorted { $0.key < $1.key }.map {
-            ModelFile($0.key, Int64($0.value.count), SHA256.hash(data: $0.value).map { String(format: "%02x", $0) }.joined())
-        }
-        store = ModelStore(ModelManifest(id: "model-1", source: URL(string: "https://huggingface.co/x/resolve/1/")!, files: files),
-                           in: directory, host: host)
-    }
-    deinit { try? FileManager.default.removeItem(at: directory) }
-
-    var names: [String] { (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? [] }
-    /// The same size with another content.
-    func damageWeights() throws {
-        try Data(repeating: 8, count: 3_000_000).write(to: folder.appending(path: "Encoder.mlmodelc/weights/weight.bin"))
-    }
-}
 
 struct ModelStoreTests {
     let model = TemporaryModel()
@@ -165,6 +110,37 @@ struct ModelStoreTests {
             #expect(manifest.files.allSatisfy { $0.sha256.count == 64 && !$0.path.contains("..") })
             #expect(ModelManifest.allows(manifest.source))
         }
+    }
+
+    @Test func aFileCanComeFromAnotherPlaceAndIsCheckedToo() async throws {
+        let data = Data("words".utf8), sum = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        let other = URL(string: "https://huggingface.co/y/resolve/2/")!
+        let host = FakeHost(["resolve/2/tokenizer.json": data])
+        let manifest = ModelManifest(id: "model-2", source: URL(string: "https://huggingface.co/x/resolve/1/")!,
+                                     files: [ModelFile("tokenizer/tokenizer.json", 5, sum, from: other)])
+        let store = ModelStore(manifest, in: model.directory, host: host)
+        try await store.download { _ in }
+        #expect(await host.urls.map(\.absoluteString) == ["https://huggingface.co/y/resolve/2/tokenizer.json"])
+        let file = try await store.verified().appending(path: "tokenizer/tokenizer.json")
+        #expect(try Data(contentsOf: file) == data)
+        try Data("other".utf8).write(to: file)
+        await #expect(throws: ModelProblem.damaged) { try await store.verified() }
+    }
+
+    /// A settings page shows both before anything exists.
+    @Test func theNameAndTheSizeNeedNoEngine() {
+        #expect(ParakeetModel.v2.name == "Parakeet TDT 0.6B v2")
+        #expect(ParakeetModel.v2.bytes == 464_413_247)
+        #expect(ParakeetModel.v3.bytes == 483_105_645)
+        #expect(ParakeetModel.current.name.contains("Parakeet"))
+    }
+
+    /// An app copies these files into its bundle; three of them are links.
+    @Test(arguments: [("Parakeet-CREDITS.txt", "Fluid Inference"), ("CC-BY-4.0.txt", "Creative Commons Attribution 4.0"),
+                      ("FluidAudio-LICENSE.txt", "Apache License"), ("fastcluster-LICENSE.txt", "Google Inc")])
+    func theLicensesAreThere(name: String, words: String) throws {
+        let package = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        #expect(try String(contentsOf: package.appending(path: "Licenses/\(name)"), encoding: .utf8).contains(words))
     }
 
     @Test func theCreditsNameTheModelInUse() throws {

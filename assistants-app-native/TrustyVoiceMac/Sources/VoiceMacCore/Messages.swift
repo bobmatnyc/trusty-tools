@@ -1,3 +1,5 @@
+import LocalSpeech
+
 /// Why: the user reads one plain line about what happened and what they can do.
 /// Test: `everyReasonSaysWhereTheTextIs`
 extension Reason {

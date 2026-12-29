@@ -5,8 +5,12 @@ public struct ModelFile: Equatable, Sendable {
     public let path: String
     public let bytes: Int64
     public let sha256: String
+    /// Another place than the `source` of the manifest; the name in it is the last part of `path`. For models whose
+    /// files come from two places, as Whisper does with its tokenizer.
+    public let source: URL?
 
-    public init(_ path: String, _ bytes: Int64, _ sha256: String) {
+    public init(_ path: String, _ bytes: Int64, _ sha256: String, from source: URL? = nil) {
+        self.source = source
         self.path = path
         self.bytes = bytes
         self.sha256 = sha256
@@ -20,6 +24,11 @@ public struct ModelManifest: Sendable {
     public let source: URL
     public let files: [ModelFile]
     public var bytes: Int64 { files.reduce(0) { $0 + $1.bytes } }
+
+    public func url(of file: ModelFile) -> URL {
+        guard let other = file.source else { return source.appending(path: file.path) }
+        return other.appending(path: (file.path as NSString).lastPathComponent)
+    }
 
     public init(id: String, source: URL, files: [ModelFile]) {
         self.id = id
@@ -45,6 +54,7 @@ public enum ModelProblem: Error { case missing, damaged }
 /// Why: only the files this build knows may ever run, and half a download must not look like a whole one.
 /// What: downloads into a folder of its own, checks each file, and gives the folder its final name only
 /// then. `verified` checks all files again, and that there are no others. Nothing here starts by itself.
+/// One process and one store for each directory: a second one would delete the downloads and files of this one.
 /// Test: `ModelStoreTests`
 public actor ModelStore {
     public nonisolated let manifest: ModelManifest
@@ -110,7 +120,7 @@ public actor ModelStore {
     /// Stops as soon as more bytes come than the file has.
     private func fetch(_ file: ModelFile, to target: URL, progress: @escaping @Sendable (Int64) -> Void) async throws {
         let (excess, alarm) = AsyncStream.makeStream(of: Void.self)
-        let url = manifest.source.appending(path: file.path)
+        let url = manifest.url(of: file)
         try await withThrowingTaskGroup(of: Void.self) { [host] group in
             group.addTask {
                 try await host.fetch(url, to: target) { bytes in
