@@ -7,6 +7,10 @@
 //! stdio MCP stub whose tool list and reply come from files.
 //! Test: this file IS the test.
 
+// #14582: own HOME and PATH, set before any test runs.
+#[path = "support/isolation.rs"]
+mod isolation;
+
 use std::fs;
 use std::path::Path;
 
