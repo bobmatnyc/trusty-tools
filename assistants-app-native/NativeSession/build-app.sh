@@ -1,6 +1,24 @@
 #!/bin/bash
+# Build and sign the Mac app. With --install as first argument, a successful
+# build is then given to scripts/install-ta-mac-app.sh with the other arguments.
 set -eu
 cd "$(dirname "$0")/.."
+install=0
+if [ "${1:-}" = "--install" ]; then
+  install=1
+  shift
+fi
+# The commit that this checkout equals; nothing when any file differs from it.
+source_commit() {
+  local changes
+  changes=$(git status --porcelain --untracked-files=all) || return 0
+  if [ -z "$changes" ]; then git rev-parse --verify HEAD || true; fi
+}
+commit=$(source_commit)
+if [ "$install" = 1 ] && [ -z "$commit" ]; then
+  echo "error: --install needs a checkout without uncommitted changes." >&2
+  exit 1
+fi
 signer=${TRUSTY_MAC_SIGN_IDENTITY:-}
 if [ -z "$signer" ]; then
   echo "error: TRUSTY_MAC_SIGN_IDENTITY is not set." >&2
@@ -49,6 +67,10 @@ cp -L TrustyVoiceParakeet/Licenses/{CC-BY-4.0,FluidAudio-LICENSE,Parakeet-CREDIT
 cp NativeSession/{gateway,marin_speech,spoken_numbers,upstream_peer}.py "$contents/Resources/"
 cp .build/release/TrustyDesktop "$contents/MacOS/TrustyAssistants.next"
 mv "$contents/MacOS/TrustyAssistants.next" "$contents/MacOS/TrustyAssistants"
+# Record the commit only when the checkout was the same before and after the build.
+if [ -n "$commit" ] && [ "$(source_commit)" = "$commit" ]; then
+  plutil -insert TrustySourceCommit -string "$commit" "$contents/Info.plist"
+fi
 codesign --force --sign "$signer" "$candidate"
 codesign --verify --strict "$candidate"
 /opt/homebrew/bin/python3 - "$candidate" "$app" <<'PYTHON'
@@ -66,3 +88,6 @@ if os.path.exists(destination):
 else:
     os.rename(source, destination)
 PYTHON
+if [ "$install" = 1 ]; then
+  ../scripts/install-ta-mac-app.sh --source "$PWD/$app" "$@"
+fi
