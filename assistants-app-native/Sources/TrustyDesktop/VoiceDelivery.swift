@@ -28,9 +28,10 @@ final class DraftBox {
     }
     /// The Mac has `text`. What was said or typed after it stays in the box, and nothing else (#14631).
     /// A box in which the sent text itself was changed is a new message and stays whole.
-    /// Test: `testOnlyWhatCameAfterTheMessageStaysInTheBox`.
+    /// So does one with a sealed copy: a change would delete the only copy of the later words on the device.
+    /// Test: `testOnlyWhatCameAfterTheMessageStaysInTheBox`, `testAReceiptNeverDeletesTheSealedCopyOfLaterWords`.
     func accepted(_ text: String, of key: ThreadKey) {
-        guard untouched.remove(key) != nil, let draft = drafts[key], draft.hasPrefix(text) else { return }
+        guard kept?.key != key, untouched.remove(key) != nil, let draft = drafts[key], draft.hasPrefix(text) else { return }
         drafts[key] = String(draft.dropFirst(text.count).drop(while: \.isWhitespace))
     }
     /// The text is sent or no longer the same: an old copy must not bring it back.

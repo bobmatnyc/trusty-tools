@@ -129,7 +129,7 @@ final class SessionGate {
 
     /// Every few seconds, also behind a lock: gives the memory of an unused speech model back.
     /// Test: `testTheGateReleasesTheModelOnlyWhenNoConversationDictates`.
-    func checkModel() { modelMemory?.check(busy: dictations.busy) }
+    func checkModel() { modelMemory?.check(busy: dictations.busy, active: NSApplication.shared.isActive) }
     func appIsActive() { modelMemory?.prepare() }
 
     /// A timer calls it from the start on, so an idle window also locks; every signature checks on its own.

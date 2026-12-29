@@ -15,45 +15,58 @@ import XCTest
     override func tearDown() async throws { model.finishAll() }
 
     func testHalfAnHourWithoutADictationReleasesTheModel() {
-        memory.check(busy: false)
+        memory.check(busy: false, active: false)
         now += .seconds(29 * 60)
-        memory.check(busy: false)
+        memory.check(busy: false, active: false)
         XCTAssertEqual(model.calls, [])
         now += .seconds(60)
-        memory.check(busy: false)
+        memory.check(busy: false, active: false)
         XCTAssertEqual(model.calls, ["release"])
         // Loaded again much later: the time begins again.
         now += .seconds(3600)
-        memory.check(busy: false)
+        memory.check(busy: false, active: false)
         memory.prepare()
         model.state = .ready
         now += .seconds(60)
-        memory.check(busy: false)
+        memory.check(busy: false, active: false)
         XCTAssertEqual(model.calls, ["release", "prepare"])
     }
 
     func testTheTimeCountsFromTheEndOfTheLastDictation() {
-        memory.check(busy: false)
+        memory.check(busy: false, active: false)
         now += .seconds(3600)
-        memory.check(busy: true)
+        memory.check(busy: true, active: false)
         now += .seconds(29 * 60)
-        memory.check(busy: false)
+        memory.check(busy: false, active: false)
         XCTAssertEqual(model.calls, [])
         now += .seconds(60)
-        memory.check(busy: false)
+        memory.check(busy: false, active: false)
         XCTAssertEqual(model.calls, ["release"])
+    }
+
+    func testTheActiveAppKeepsTheModelUntilMacOSNeedsTheMemory() {
+        memory.check(busy: false, active: true)
+        now += .seconds(3600)
+        memory.check(busy: false, active: true)
+        XCTAssertEqual(model.calls, [], "the next dictation uses the model")
+        memory.pressed = true
+        memory.check(busy: false, active: true)
+        XCTAssertEqual(model.calls, ["release"])
+        model.state = .ready
+        memory.check(busy: false, active: false)
+        XCTAssertEqual(model.calls, ["release", "release"], "idle, and another app is active")
     }
 
     func testLittleMemoryReleasesTheModelOnceAndAlsoWhileItLoads() {
         for state in [SpeechModelState.ready, .preparing] {
             model.state = state
             memory.pressed = true
-            memory.check(busy: true)
+            memory.check(busy: true, active: false)
             XCTAssertEqual(model.state, state, "a dictation runs")
-            memory.check(busy: false)
+            memory.check(busy: false, active: false)
             XCTAssertEqual(model.state, .released)
             model.state = .ready
-            memory.check(busy: false)
+            memory.check(busy: false, active: false)
             XCTAssertEqual(model.state, .ready, "one request releases it once")
         }
     }
@@ -107,6 +120,7 @@ import XCTest
             .deletingLastPathComponent().appending(path: "Sources/TrustyDesktop/NativeSession.swift")
         let text = try String(contentsOf: file, encoding: .utf8)
         XCTAssertTrue(text.contains("gate.checkExpiry()\n                gate.checkModel()"))
+        XCTAssertTrue(text.contains("active: NSApplication.shared.isActive)"))
         XCTAssertTrue(text.contains("NSApplication.didBecomeActiveNotification)) { _ in gate.appIsActive() }"))
     }
 }

@@ -317,6 +317,20 @@ import XCTest
         XCTAssertEqual(CountingTransport.turns, changes.count)
     }
 
+    /// The iPhone app seals the unsent text while a shortcut runs; iOS may end the app before it is back.
+    func testAReceiptNeverDeletesTheSealedCopyOfLaterWords() {
+        for (sealed, rest) in [(one, "Typed more"), (two, "more")] {
+            let box = DraftBox()
+            box.drafts = [one: "Typed", two: "Other"]
+            box.sends("Typed", of: one)
+            box.drafts[one] = "Typed more"
+            box.kept = (sealed, box.drafts[sealed, default: ""], {})
+            box.accepted("Typed", of: one)
+            XCTAssertEqual(box.kept?.key, sealed, "the copy stays")
+            XCTAssertEqual(box.drafts[one], rest)
+        }
+    }
+
     func testAWaitThatEndsAsTheWordsSettleLeavesNoNote() async throws {
         let queue = DictationQueue()
         var messages = 0
