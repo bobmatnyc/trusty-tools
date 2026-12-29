@@ -110,12 +110,15 @@ public enum Phase: Equatable, Sendable {
         let vocabulary: any VocabularyStore
         let log: any EventLog
         let pause: @MainActor (Duration) async -> Void
+        /// The clock of the insertion.
+        let now: @MainActor () -> ContinuousClock.Instant
 
         public init(hotKeys: any HotKeys, permissions: any Permissions, focus: any FocusReader,
                     clipboard: any Clipboard, pasteKey: any PasteKey, microphone: any Microphone,
                     transcriber: @escaping @MainActor (EngineID) -> any Transcriber, store: any SettingsStore,
                     vocabulary: any VocabularyStore, log: any EventLog,
-                    pause: @escaping @MainActor (Duration) async -> Void) {
+                    pause: @escaping @MainActor (Duration) async -> Void,
+                    now: @escaping @MainActor () -> ContinuousClock.Instant = { .now }) {
             self.hotKeys = hotKeys
             self.permissions = permissions
             self.focus = focus
@@ -127,6 +130,7 @@ public enum Phase: Equatable, Sendable {
             self.vocabulary = vocabulary
             self.log = log
             self.pause = pause
+            self.now = now
         }
     }
 
@@ -134,7 +138,7 @@ public enum Phase: Equatable, Sendable {
         self.ports = ports
         words = VocabularyModel(ports.vocabulary)
         insertion = TextInsertion(focus: ports.focus, clipboard: ports.clipboard, pasteKey: ports.pasteKey,
-                                  permissions: ports.permissions, pause: ports.pause)
+                                  permissions: ports.permissions, pause: ports.pause, now: ports.now)
         shortcut = ports.store.shortcut
         engine = ports.store.engine
         viewMode = ports.store.viewMode

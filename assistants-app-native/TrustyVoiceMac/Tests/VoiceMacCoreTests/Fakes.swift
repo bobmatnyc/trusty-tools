@@ -54,6 +54,8 @@ import Foundation
     /// So many of the next looks get no answer, as from an app that is busy.
     var emptyLooks = 0
     var looks = 0
+    /// Run while the app in front looks for its answer.
+    var whenLooked: () -> Void = {}
     var clipboard: ClipboardContent = [[("public.utf8-plain-text", Data("old".utf8)), ("public.html", Data("<b>old</b>".utf8))],
                                        [("public.png", Data([1, 2, 3]))]]
     var changeCount = 5
@@ -70,6 +72,7 @@ import Foundation
 
     func focusedField() -> Field? {
         looks += 1
+        whenLooked()
         if emptyLooks > 0 {
             emptyLooks -= 1
             return nil
@@ -260,8 +263,10 @@ struct FakeError: Error {}
     func note(_ event: LogEvent) { events.append(event) }
 }
 
-/// Lets a test decide what happens before the app goes on after a pause.
+/// Lets a test decide what happens before the app goes on after a pause, and how late it is then.
 @MainActor final class FakePause {
+    /// Stands still unless a test moves it, so that a busy Mac changes no result.
+    var now = ContinuousClock.now
     var isHeld = false
     private var waiting: [CheckedContinuation<Void, Never>] = []
     var isWaiting: Bool { !waiting.isEmpty }
@@ -294,7 +299,7 @@ struct FakeError: Error {}
         app = DictationController(.init(
             hotKeys: keys, permissions: permissions, focus: mac, clipboard: mac, pasteKey: mac, microphone: microphone,
             transcriber: { [.parakeet: second, .whisper: third][$0] ?? apple }, store: store, vocabulary: vocabulary, log: log,
-            pause: { [pauses] _ in await pauses.pause() }))
+            pause: { [pauses] _ in await pauses.pause() }, now: { [pauses] in pauses.now }))
     }
     /// Time for work that may never end, so that a test fails instead of waiting for ever.
     func wait(until done: () -> Bool) async { await eventually { done() } }

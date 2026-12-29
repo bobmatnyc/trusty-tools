@@ -3,11 +3,14 @@ import Testing
 @testable import VoiceMacCore
 
 @MainActor struct TextInsertionTests {
-    let mac = FakeMac(), permissions = FakePermissions()
+    let mac = FakeMac(), permissions = FakePermissions(), clock = FakePause()
 
-    private func insert(_ text: String = "new", into target: Field? = nil) async -> Reason? {
-        let insertion = TextInsertion(focus: mac, clipboard: mac, pasteKey: mac, permissions: permissions,
-                                      pause: { _ in await Task.yield() })
+    private func insert(_ text: String = "new", into target: Field? = nil,
+                        inEachPause: @escaping @MainActor () -> Void = {}) async -> Reason? {
+        let insertion = TextInsertion(focus: mac, clipboard: mac, pasteKey: mac, permissions: permissions, pause: { _ in
+            inEachPause()
+            await Task.yield()
+        }, now: { [clock] in clock.now })
         return await insertion.insert(text, into: target ?? mac.focusedField())
     }
 
@@ -73,7 +76,7 @@ import Testing
         let target = mac.focusedField()
         leaveLooksEmpty(1_000, isLast: isLast)
         #expect(await insert(into: target) == .focusMoved)
-        #expect(mac.looks > 2 && mac.looks <= 22, "asked again, and not for ever")
+        #expect(mac.looks == (isLast ? 22 : 21), "asked again, and not for ever")
         #expect(mac.presses == 0)
         #expect(mac.hasOldClipboard)
     }
@@ -81,9 +84,7 @@ import Testing
     @Test(arguments: [false, true]) func anotherFieldAfterAFailedLookIsHeld(isLast: Bool) async {
         let target = mac.focusedField()
         leaveLooksEmpty(1, isLast: isLast)
-        let insertion = TextInsertion(focus: mac, clipboard: mac, pasteKey: mac, permissions: permissions,
-                                      pause: { [mac] _ in mac.focused = 2 })
-        #expect(await insertion.insert("new", into: target) == .focusMoved)
+        #expect(await insert(into: target, inEachPause: { [mac] in mac.focused = 2 }) == .focusMoved)
         #expect(mac.looks == (isLast ? 3 : 2), "the other field ends the search")
         #expect(mac.presses == 0)
         #expect(mac.hasOldClipboard)
@@ -93,9 +94,7 @@ import Testing
         let target = mac.focusedField()
         mac.fields[2]?.isSecure = true
         leaveLooksEmpty(1, isLast: isLast)
-        let insertion = TextInsertion(focus: mac, clipboard: mac, pasteKey: mac, permissions: permissions,
-                                      pause: { [mac] _ in mac.focused = 2 })
-        #expect(await insertion.insert("new", into: target) == .secureField)
+        #expect(await insert(into: target, inEachPause: { [mac] in mac.focused = 2 }) == .secureField)
         #expect(mac.presses == 0)
         #expect(mac.hasOldClipboard)
     }
@@ -104,11 +103,41 @@ import Testing
     @Test func aCopyByAnotherAppWhileTheFieldIsAskedAgainIsKept() async {
         let target = mac.focusedField()
         leaveLooksEmpty(1, isLast: true)
-        let insertion = TextInsertion(focus: mac, clipboard: mac, pasteKey: mac, permissions: permissions,
-                                      pause: { [mac] _ in mac.put([[("public.utf8-plain-text", Data("theirs".utf8))]]) })
-        #expect(await insertion.insert("new", into: target) == .clipboardUnreadable)
+        let reason = await insert(into: target, inEachPause: { [mac] in
+            mac.put([[("public.utf8-plain-text", Data("theirs".utf8))]])
+        })
+        #expect(reason == .clipboardUnreadable)
         #expect(mac.presses == 0)
         #expect(mac.clipboardText == "theirs")
+    }
+
+    /// The app answers, but it takes its time, and the look before the key press lasts as long.
+    @Test func aCopyByAnotherAppDuringTheLastLookIsKept() async {
+        mac.whenWritten = { [mac] in
+            mac.whenLooked = { mac.put([[("public.utf8-plain-text", Data("theirs".utf8))]]) }
+        }
+        #expect(await insert() == .clipboardUnreadable)
+        #expect(mac.presses == 0)
+        #expect(mac.fields[1]?.text == "")
+        #expect(mac.clipboardText == "theirs")
+    }
+
+    @Test func theAppIsAskedForOneSecondOnly() async {
+        let target = mac.focusedField()
+        leaveLooksEmpty(1_000, isLast: false)
+        #expect(await insert(into: target, inEachPause: { [clock] in clock.now += .milliseconds(400) }) == .focusMoved)
+        #expect(mac.looks == 3, "at 0, 0.4 and 0.8 s")
+        #expect(mac.presses == 0)
+    }
+
+    @Test func bothLooksShareTheSecond() async {
+        let target = mac.focusedField()
+        leaveLooksEmpty(2, isLast: false)
+        mac.whenWritten = { [mac] in mac.emptyLooks = 1_000 }
+        #expect(await insert(into: target, inEachPause: { [clock] in clock.now += .milliseconds(400) }) == .focusMoved)
+        #expect(mac.looks == 4, "the first one was answered at 0.8 s, so the last one is not repeated at 1.2 s")
+        #expect(mac.presses == 0)
+        #expect(mac.hasOldClipboard)
     }
 
     @Test func aCopyMadeJustBeforeTheInsertionIsKept() async {

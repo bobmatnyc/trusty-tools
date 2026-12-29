@@ -17,6 +17,7 @@ public enum Reason: Equatable, Sendable {
     private let pasteKey: any PasteKey
     private let permissions: any Permissions
     private let pause: @MainActor (Duration) async -> Void
+    private let now: @MainActor () -> ContinuousClock.Instant
     /// Old clipboard content that is still to be put back, and the change count of our own text.
     private var owed: (content: ClipboardContent, changeCount: Int)?
     /// A text that the user copied meanwhile, and the change count at their click.
@@ -27,12 +28,14 @@ public enum Reason: Equatable, Sendable {
     private var lastLook: ContinuousClock.Instant?
 
     public init(focus: any FocusReader, clipboard: any Clipboard, pasteKey: any PasteKey,
-                permissions: any Permissions, pause: @escaping @MainActor (Duration) async -> Void) {
+                permissions: any Permissions, pause: @escaping @MainActor (Duration) async -> Void,
+                now: @escaping @MainActor () -> ContinuousClock.Instant = { .now }) {
         self.focus = focus
         self.clipboard = clipboard
         self.pasteKey = pasteKey
         self.permissions = permissions
         self.pause = pause
+        self.now = now
     }
 
     /// Nil when the text arrived. `target` is the field that had the focus when the recording started.
@@ -50,18 +53,23 @@ public enum Reason: Equatable, Sendable {
         guard let old = clipboard.content(), clipboard.changeCount == count else { return .clipboardUnreadable }
         let written = clipboard.writeTransient(text)
         owed = (old, clipboard.changeCount)
-        // Nothing may come between this last look at the field and the key press.
-        let now = await look(for: target)
-        if let reason = obstacle(target, now: now) {
-            let isReplaced = now == nil && !hasOurText
+        // Nothing may come between this last look at the field and the key press but the check of the clipboard.
+        let last = await look(for: target)
+        if let reason = obstacle(target, now: last) {
+            let isReplaced = last == nil && !hasOurText
             restoreClipboard()
             return isStopped ? .stoppedEarly : isReplaced ? .clipboardUnreadable : reason
+        }
+        // A slow app can hold the look for a second, long enough for a copy by another app.
+        guard hasOurText else {
+            restoreClipboard()
+            return .clipboardUnreadable
         }
         guard written, pasteKey.press() else {
             restoreClipboard()
             return .pasteFailed
         }
-        let arrived = await waitForChange(of: target, from: now?.mark)
+        let arrived = await waitForChange(of: target, from: last?.mark)
         restoreClipboard()
         return arrived ? nil : .unconfirmed
     }
@@ -94,18 +102,18 @@ public enum Reason: Equatable, Sendable {
 
     /// A busy app can leave a look without an answer, which does not mean that the user went elsewhere. Any answer ends
     /// the search, also that of another field. After a pause everything can be different, so it is checked before the look:
-    /// this returns right after the look, and the key press can follow.
+    /// this returns right after the look.
     private func look(for target: Field?) async -> Field? {
-        if let now = focus.focusedField() { return now }
+        if let field = focus.focusedField() { return field }
         // Without a target nothing can go in, so there is nothing to wait for.
         guard target != nil else { return nil }
-        let end = lastLook ?? ContinuousClock.now + .seconds(1)
+        let end = lastLook ?? now() + .seconds(1)
         lastLook = end
         for _ in 0..<20 {
             await pause(.milliseconds(50))
             // The Mac may have slept in the pause, so the clock is read after it.
-            guard !isStopped, hasOurText, ContinuousClock.now < end else { return nil }
-            if let now = focus.focusedField() { return now }
+            guard !isStopped, hasOurText, now() < end else { return nil }
+            if let field = focus.focusedField() { return field }
         }
         return nil
     }
@@ -122,8 +130,8 @@ public enum Reason: Equatable, Sendable {
     /// Five seconds at most; an app that shows no change by then may still have taken the text.
     private func waitForChange(of target: Field?, from before: Int?) async -> Bool {
         // An app that hangs makes each look slow, so the clock counts too, not only the rounds.
-        let end = ContinuousClock.now + .seconds(5)
-        for _ in 0..<100 where ContinuousClock.now < end {
+        let end = now() + .seconds(5)
+        for _ in 0..<100 where now() < end {
             await pause(.milliseconds(50))
             if let before, let now = focus.focusedField(), now.id == target?.id, let mark = now.mark, mark != before {
                 await pause(.milliseconds(150))

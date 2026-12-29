@@ -229,6 +229,43 @@ import Testing
         #expect(rig.mac.hasOldClipboard)
     }
 
+    /// `isLast`: our text is on the clipboard already, and the old content must be back before the app is gone.
+    @Test(arguments: [false, true]) func aQuitWhileTheFieldIsAskedAgainPastesNothing(isLast: Bool) async {
+        await rig.record()
+        if isLast { rig.mac.whenWritten = { [rig] in rig.mac.emptyLooks = 5 } } else { rig.mac.emptyLooks = 5 }
+        rig.pauses.isHeld = true
+        rig.keys.press(13, .option)
+        await rig.wait { rig.pauses.isWaiting }
+        #expect(rig.mac.transient == (isLast ? ["secret words"] : []))
+        #expect(rig.app.prepareToQuit())
+        #expect(rig.mac.hasOldClipboard)
+        rig.mac.emptyLooks = 0
+        rig.pauses.release()
+        await rig.app.settle()
+        #expect(rig.mac.presses == 0)
+        #expect(rig.mac.hasOldClipboard)
+    }
+
+    @Test func aPressAndEscapeWhileTheFieldIsAskedAgainChangeNothing() async {
+        await rig.record()
+        rig.mac.emptyLooks = 5
+        rig.pauses.isHeld = true
+        rig.keys.press(13, .option)
+        await rig.wait { rig.pauses.isWaiting }
+        rig.keys.press(13, .option)
+        #expect(!rig.keys.press(53), "Esc belongs to the app in front")
+        rig.app.cancel()
+        #expect(rig.app.phase == .inserting)
+        rig.mac.emptyLooks = 0
+        rig.pauses.release()
+        await rig.app.settle()
+        #expect(rig.app.phase == .idle)
+        #expect(rig.mac.fields[1]?.text == "secret words")
+        #expect(rig.mac.presses == 1)
+        #expect(rig.microphone.starts == 1)
+        #expect(rig.log.events == [.started, .stopped, .ignoredPress(.inserting), .inserted])
+    }
+
     @Test func accessibilitySwitchedOnIsNoticed() {
         rig.permissions.accessibility = false
         rig.app.refreshPermissions()

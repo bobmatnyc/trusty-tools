@@ -224,6 +224,26 @@ import Testing
         #expect(rig.app.copiedID != nil)
     }
 
+    /// The user's copy counts as the old content, which comes back after the paste.
+    @Test func aCopyWhileTheFieldIsAskedAgainOutlivesThePaste() async {
+        await dictate("one")
+        rig.mac.fields[1]?.text = ""
+        rig.transcriber.transcript = Transcript(text: "two", isComplete: true)
+        await rig.record()
+        rig.mac.emptyLooks = 5
+        rig.pauses.isHeld = true
+        rig.keys.press(13, .option)
+        await rig.wait { rig.pauses.isWaiting }
+        rig.app.copyLastText()
+        rig.mac.emptyLooks = 0
+        rig.pauses.release()
+        await rig.app.settle()
+        #expect(rig.mac.fields[1]?.text == "two")
+        #expect(rig.mac.presses == 2, "one for each text")
+        #expect(rig.mac.clipboardText == "one")
+        #expect(rig.app.copiedID != nil)
+    }
+
     /// The window for recordings copies through the same rule.
     @Test func anotherCopyDuringAnInsertionIsNotPastedEither() async {
         var isCopied = false
