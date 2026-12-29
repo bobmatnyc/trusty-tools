@@ -76,7 +76,7 @@ impl PromptLogConfig {
         };
         let dir = match std::env::var(ENV_DIR) {
             Ok(d) if !d.trim().is_empty() => PathBuf::from(d),
-            _ => data_root.join("logs"),
+            _ => data_root.join(trusty_common::palace_reserved::LOGS_DIR),
         };
         let max_bytes = std::env::var(ENV_MAX_BYTES)
             .ok()

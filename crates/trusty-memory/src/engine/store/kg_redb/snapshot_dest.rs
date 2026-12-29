@@ -109,7 +109,7 @@ pub(crate) fn manual_backup_root(palace_dir: &Path) -> Result<PathBuf> {
         .canonicalize()
         .map_err(io_err("resolve", registry))?;
     let (mut root, segments): (PathBuf, &[&str]) = match (registry.file_name(), registry.parent()) {
-        (Some(name), Some(data_root)) if name == "palaces" => {
+        (Some(name), Some(data_root)) if name == trusty_common::palace_reserved::PALACES_DIR => {
             (data_root.to_path_buf(), &LEGACY_SEGMENTS)
         }
         _ => (registry.clone(), &FLAT_SEGMENTS),

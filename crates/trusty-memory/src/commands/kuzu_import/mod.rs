@@ -79,8 +79,8 @@ use bridge::{CommandRunner, KuzuExport, SystemRunner, export_store, resolve_pyth
 use discovery::{DiscoveredStore, discover, resolve_from};
 use ledger::Ledger;
 use palace_io::{
-    DaemonProbe, SystemDaemonProbe, check_env_override, open_palace_for_write, open_snapshot_view,
-    store_is_live, target_palace,
+    DaemonProbe, SystemDaemonProbe, check_env_override, check_target_id, open_palace_for_write,
+    open_snapshot_view, store_is_live, target_palace,
 };
 use report::{print_report, print_totals};
 
@@ -438,6 +438,7 @@ async fn import_one(
     };
     let fetched = fetch(env.runner, env.python, store).and_then(|export| {
         let target = target_palace(store, args.palace.as_deref())?;
+        check_target_id(env.data_root, &target.palace)?; // #14581
         Ok((export, target))
     });
     let (export, target) = match fetched {

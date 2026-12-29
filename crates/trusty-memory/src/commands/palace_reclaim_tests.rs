@@ -193,3 +193,40 @@ fn a_saved_turn_is_never_listed_for_its_prompt() {
         report.render_text()
     );
 }
+
+/// Why (#14581): moving an empty palace to the trash takes its folder along,
+/// so one that holds other palaces, or cannot be listed, is never offered.
+/// Test: itself.
+#[test]
+fn an_empty_palace_that_holds_palaces_is_never_listed() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let root = tmp.path();
+    let now = chrono::Utc::now().timestamp();
+    let outer = seed_palace(root, "outer", &[]);
+    seed_palace(&outer, "inner", &[]);
+    backdate(&outer, now, 90);
+    let report = scan(root, now).expect("scan");
+    assert_eq!(count(&report, ReclaimClass::EmptyPalace), 0);
+    assert_eq!(report.unreadable.len(), 1, "{:?}", report.unreadable);
+    assert!(report.unreadable[0].1.contains("inner"));
+}
+
+/// Test: itself.
+#[cfg(unix)]
+#[test]
+fn an_empty_palace_that_cannot_be_listed_is_unreadable() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let root = tmp.path();
+    let now = chrono::Utc::now().timestamp();
+    let dir = seed_palace(root, "outer", &[]);
+    backdate(&dir, now, 90);
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o300)).expect("chmod");
+    let readable = std::fs::read_dir(&dir).is_ok(); // root ignores the mode
+    let report = scan(root, now).expect("scan");
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).expect("chmod");
+    if !readable {
+        assert_eq!(count(&report, ReclaimClass::EmptyPalace), 0);
+        assert_eq!(report.unreadable.len(), 1, "{:?}", report.unreadable);
+    }
+}

@@ -94,6 +94,7 @@ pub(crate) async fn handle_palace_create(state: &AppState, args: Value) -> Resul
     };
     let result = create_palace(state, req, ActivitySource::Mcp).map_err(|e| match e {
         PalaceCreateError::Invalid(msg) => anyhow!(msg),
+        PalaceCreateError::Reserved(e) => e.into(),
         PalaceCreateError::Forbidden(e) | PalaceCreateError::Store(e) => e,
     })?;
     // Issue #60: auto-seed the KG with temporal metadata so every new palace
