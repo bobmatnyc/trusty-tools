@@ -1,0 +1,40 @@
+                          │  🤖🤖🤖 tcode v0.8.5 (17608e5e1 2026-12-14)
+      user · tcode        │  daemon v0.8.5 (17608e5e1) at
+                          │    /private/tmp/pm-a2.5PXAsS/data/trusty-code/trusty-code.sock
+                          │  project /private/tmp/pm-a2.5PXAsS/project
+                          │  agent solo agent (no delegation), file tools rooted at
+                          │    /private/tmp/pm-a2.5PXAsS/project
+                          │
+                          │  Recent activity
+                          │  Commands
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+[tcode] connected to tcode daemon at /private/tmp/pm-a2.5PXAsS/data/trusty-code/trusty-code.sock —
+home /private/tmp/pm-a2.5PXAsS/project, solo agent (no delegation)
+
+❯ add a greeting note
+
+⏺ Ran 1 command
+
+[tcode] permission: pm wants bash — sleep 15 (rule: bash)
+
+[tcode] permission: pm — allow_once (by client)
+
+⏺ tcode · slow turn finished
+
+❯ and one more
+
+⏺ Ran 1 command (1 failed)  (ctrl+o to expand)
+
+[tcode] permission: pm wants bash — sleep 15 (rule: bash)
+
+[tcode] permission: pm — deny (by client)
+
+⏺ tcode · slow turn finished
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+tcode> Ask anything, or /help for commands
+────────────────────────────────────────────────────────────────────────────────────────────────────
+context 6%
+

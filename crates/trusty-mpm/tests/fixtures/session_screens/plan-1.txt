@@ -1,0 +1,55 @@
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Haiku 5.5 · Claude Basic
+ ▝▝   ▝▝   /private/tmp/pm-a2.nQxVj4/demo-notes
+
+  ✉ You've got mail · a letter from the Claude Code team · /letter to open
+
+❯ Make a very short 3-step plan to add bananas to fruit.txt, then present it with ExitPlanMode. Ask
+  no questions.
+
+  Listed 1 directory (ctrl+o to expand)
+
+⏺ Updated plan
+  ⎿  /plan to preview
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Ready to code?
+ Here is Claude's plan:
+
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ Context
+
+ Add bananas to /private/tmp/pm-a2.nQxVj4/demo-notes/fruit.txt, which currently lists apples, pears
+ and plums, one per line.
+
+ Plan
+
+ 1. Read fruit.txt to confirm bananas isn't already listed.
+ 2. Append bananas as a new line at the end.
+ 3. Verify: the file shows apples, pears, plums, bananas, each on its own line.
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Would you like to proceed?
+
+ ❯ 1. Yes, and use auto mode
+   2. Yes, manually approve edits
+   3. Tell Claude what to change
+      shift+tab to approve with this feedback
+
+ ctrl+g to edit in Vim · …-buzzing-lemon-of-00000000-0000-0000-0000-000000000000.md · esc to cancel
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

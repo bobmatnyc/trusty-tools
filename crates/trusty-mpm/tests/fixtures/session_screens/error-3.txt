@@ -1,0 +1,40 @@
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  no-such-model-demo · Claude Basic
+ ▝▝   ▝▝   /private/tmp/pm-a2.nQxVj4/demo-narrow
+
+⚠ Model "no-such-model-demo" isn't recognized · context
+  assumed to be 1m tokens · update Claude Code, or see the
+  docs
+
+  ✉ You've got mail · a letter from the Claude Code team ·
+  /letter to open
+
+❯ say ok
+
+∷ There's an issue with the selected model
+  (no-such-model-demo). It may not exist or you may
+  not have access to it. Run /model to pick a
+  different model.
+
+────────────────────────────────────────────────────────────
+❯ Once fixed, send a message
+────────────────────────────────────────────────────────────
+  ⏸ manual mode on · ? for shortcuts · ← 2 agents
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

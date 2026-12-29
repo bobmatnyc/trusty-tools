@@ -1,0 +1,50 @@
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Haiku 5.5 · Login expired
+ ▝▝   ▝▝   /private/tmp/pm-a2.nQxVj4/demo-notes
+
+  Dream even bigger with Opus 5.6 and Sonnet 5.6. /model to switch
+
+❯ say ok
+
+∷ Login expired · Please run /login
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ Once fixed, send a message
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on · ? for shortcuts · ← 1 agent                        Not logged in · run /login
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

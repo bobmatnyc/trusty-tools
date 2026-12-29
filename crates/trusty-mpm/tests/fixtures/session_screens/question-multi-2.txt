@@ -1,0 +1,53 @@
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Haiku 5.5 · Claude Basic
+ ▝▝   ▝▝   /private/tmp/pm-a2.nQxVj4/demo-notes
+
+  ✉ You've got mail · a letter from the Claude Code team · /letter to open
+
+❯ Run this exact bash command: touch shopping-list.txt && echo done
+
+⏺ Bash(touch shopping-list.txt && echo done)
+  ⎿  Interrupted · What should Claude do instead?
+
+❯ Use the Write tool to create haiku.txt with three short lines about rain.
+
+⏺ Write(haiku.txt)
+  ⎿  Rejected write to haiku.txt
+      1 Soft rain on the roof,
+      2 silver threads stitch the gray dusk,
+      3 the puddles hum low.
+
+❯ Call AskUserQuestion with one single-select question: which fruit to buy first? Options: Apples,
+  Pears, Plums.
+
+⏺ Answered Claude's questions:
+  ⎿  · Which fruit should we buy first? → Pears
+
+⏺ You chose Pears as the first fruit to buy.
+
+  Two earlier tool calls were rejected: the touch shopping-list.txt command and the Write to
+  haiku.txt. Nothing was created, so the file list hasn't changed. Tell me if you want me to retry
+  either one.
+
+✻ Brewed for 1s · done 9:37 PM
+
+❯ Call AskUserQuestion with one multiSelect question: which snacks should we pack? Options:
+  Crackers, Grapes, Cheese, Nuts.
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask · Snacks
+
+  Which snacks should we pack?
+    1. [✔] Crackers
+           Pack crackers.
+    2. [ ] Grapes
+           Pack grapes.
+  ❯ 3. [ ] Cheese
+           Pack cheese.
+    4. [ ] Nuts
+           Pack nuts.
+    5. [ ] Type something else
+       Submit
+
+  ↑/↓ to navigate · space to toggle · esc to cancel
+

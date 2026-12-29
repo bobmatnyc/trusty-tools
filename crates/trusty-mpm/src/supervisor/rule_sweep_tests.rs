@@ -11,13 +11,10 @@ use crate::supervisor::poller::TickReport;
 
 /// A Claude Code permission dialog asking `question`.
 ///
-/// Source: the dialog in `trusty-architect/tests/wake_send_path.rs`.
+/// REAL: `tests/fixtures/session_screens/permission-1.txt`.
 fn dialog(question: &str) -> String {
-    format!(
-        "⏺ Bash(rm -rf build/)\n\n{RULE}\n Bash command\n\n   rm -rf build/\n   \
-         Remove the build dir\n\n {question}\n ❯ 1. Yes\n   2. Yes, and don't ask again\n   \
-         3. No, and tell Claude what to do differently (esc)\n\n Esc to cancel · Tab to amend\n"
-    )
+    include_str!("../../tests/fixtures/session_screens/permission-1.txt")
+        .replace(QUESTION, question)
 }
 
 const RULE: &str = "────────────────────────────────────────────────────────────";

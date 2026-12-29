@@ -2,8 +2,8 @@
 //!
 //! Each screen names its source. `REAL` screens are captures with names, paths
 //! and conversation text replaced and the layout kept. `BUILT` screens are
-//! made by hand from a layout described elsewhere; each one still needs a real
-//! capture.
+//! made by hand from a layout described elsewhere, for layouts and states that
+//! no capture shows.
 //! Test: this file IS the test module.
 
 use super::*;
@@ -33,25 +33,29 @@ fn question(screen: &str) -> Option<String> {
     verdict.question
 }
 
-/// BUILT, from the dialog in `trusty-architect/tests/wake_send_path.rs`.
-const PERMISSION: &str = "⏺ Bash(rm -rf build/)
+/// REAL: the capture `tests/fixtures/session_screens/<name>.txt`.
+///
+/// Limits: Claude Code 2.1.358 and `tcode` 0.8.5, without hooks, status line,
+/// plugins and MCP servers, so a live screen can look different.
+macro_rules! real {
+    ($name:literal) => {
+        include_str!(concat!(
+            "../../tests/fixtures/session_screens/",
+            $name,
+            ".txt"
+        ))
+    };
+}
 
-────────────────────────────────────────────────────────────
- Bash command · from the local-ops agent
+/// REAL: a Bash permission dialog.
+const PERMISSION: &str = real!("permission-1");
 
-   rm -rf build/
-   Remove the build dir
+/// REAL: a question with one choice.
+const CHOICE: &str = real!("question-single-1");
 
- Do you want to proceed?
- ❯ 1. Yes
-   2. Yes, and don't ask again for rm commands in this project
-   3. No, and tell Claude what to do differently (esc)
-
- Esc to cancel · Tab to amend
-";
-
-/// BUILT, from the question box in `trusty-architect/tests/classify_ported.rs`.
-const CHOICE: &str = "⏺ I need a decision.
+/// BUILT, from the question box in `trusty-architect/tests/classify_ported.rs`:
+/// an older layout, with a rule between the options.
+const OLDER_CHOICE: &str = "⏺ I need a decision.
 ────────────────────────────────────────────────────────────
  ☐ Cache  ✔ Submit  →
 
@@ -75,10 +79,19 @@ fn permission_dialog_is_blocked_with_its_question() {
         question(PERMISSION).as_deref(),
         Some("Do you want to proceed?")
     );
+    assert_eq!(
+        question(real!("permission-2")).as_deref(),
+        Some("Do you want to create haiku.txt?")
+    );
+    // Narrow: the second and the third option wrap.
+    assert_eq!(
+        question(real!("permission-3")).as_deref(),
+        Some("Do you want to proceed?")
+    );
     // The marker may stand on a later option.
     let moved = PERMISSION
         .replace(" ❯ 1. Yes", "   1. Yes")
-        .replace("   3. No", " ❯ 3. No");
+        .replace("   4. No", " ❯ 4. No");
     assert_eq!(question(&moved).as_deref(), Some("Do you want to proceed?"));
     // The agent list may stay under the dialog.
     let agents = format!("{PERMISSION}\n  ⏺ main\n  ◯ engineer  Reading…  2m 47s · ↓ 2k tokens\n");
@@ -100,7 +113,45 @@ fn yes_no_prompt_is_blocked_only_while_it_is_the_last_row() {
 
 #[test]
 fn numbered_choice_is_blocked_with_its_question() {
-    assert_eq!(question(CHOICE).as_deref(), Some("Keep the cache?"));
+    let asked = "Which fruit should we buy first?";
+    for screen in [CHOICE, real!("question-single-2")] {
+        assert_eq!(question(screen).as_deref(), Some(asked));
+    }
+    assert_eq!(question(OLDER_CHOICE).as_deref(), Some("Keep the cache?"));
+}
+
+/// Tick boxes, the cursor on a ticked and on an open one, and a narrow pane
+/// where the question wraps behind a border.
+#[test]
+fn multi_select_question_is_blocked_with_its_question() {
+    let snacks = "Which snacks should we pack?";
+    let tools = "Which garden tools should we clean before the spring planting day?";
+    for (screen, asked) in [
+        (real!("question-multi-1"), snacks),
+        (real!("question-multi-2"), snacks),
+        (real!("question-multi-3"), tools),
+    ] {
+        assert_eq!(question(screen).as_deref(), Some(asked));
+    }
+}
+
+/// The cursor on the first and on the last option, and a narrow pane.
+#[test]
+fn plan_approval_is_blocked_with_its_question() {
+    for screen in [real!("plan-1"), real!("plan-2"), real!("plan-3")] {
+        assert_eq!(
+            question(screen).as_deref(),
+            Some("Would you like to proceed?")
+        );
+    }
+}
+
+/// Two options without numbers, wide and narrow.
+#[test]
+fn folder_trust_dialog_is_blocked_with_its_question() {
+    for screen in [real!("yesno-1"), real!("yesno-3")] {
+        assert_eq!(question(screen).as_deref(), Some("Trust this folder?"));
+    }
 }
 
 /// An old input box higher in the capture does not hide a dialog under it.
@@ -110,7 +161,7 @@ fn a_dialog_under_an_old_input_box_is_blocked() {
     assert!(question(&screen).is_some());
 }
 
-/// BUILT: the option texts are in
+/// BUILT, next to the real `plan-*` screens: the option texts are in
 /// `docs/design/trusty-code/tui/screen-inventory.md` section 4. The footer is
 /// from memory, so other footers, and none, must read the same.
 #[test]
@@ -176,9 +227,46 @@ fn background_agents_are_working() {
     assert_eq!(state(&boxed(body, footer)), ActivityState::Working);
 }
 
-/// BUILT, from memory of the agent list; the layout of a selected row still
-/// needs a capture. Someone who browses the list is not asked anything, so the
-/// rest of the screen decides.
+/// The agent list as captured: wide and narrow, and with the cursor on the
+/// first and on the second agent. The rest of the screen decides.
+#[test]
+fn a_real_agent_list_is_working_with_and_without_a_selected_row() {
+    let selected = real!("agents-selected-1");
+    for screen in [
+        real!("agents-unselected-1"),
+        real!("agents-unselected-2"),
+        selected,
+        real!("agents-selected-2"),
+    ] {
+        assert_eq!(state(screen), ActivityState::Working, "{screen}");
+    }
+    // BUILT from the captures: the cursor on the main row; and the turn over,
+    // so that only the list shows the running agents.
+    let on_main = selected
+        .replace("❯ ◯", "  ◯")
+        .replace("  ⏺ main", "❯ ⏺ main");
+    assert_eq!(state(&on_main), ActivityState::Working);
+    let over = selected.replace("✻ Waiting for 2 background agents to finish", "");
+    assert_eq!(state(&over), ActivityState::Working);
+    // BUILT from two captures: a dialog above the list.
+    for screen in [selected, on_main.as_str(), real!("agents-unselected-1")] {
+        let marker = screen.find("⏺ main").expect("the list");
+        let list = &screen[screen[..marker].rfind('\n').expect("a row above")..];
+        for dialog in [
+            PERMISSION,
+            CHOICE,
+            real!("question-multi-1"),
+            real!("yesno-1"),
+        ] {
+            let both = format!("{}\n{list}", dialog.trim_end());
+            assert!(question(&both).is_some(), "{both}");
+        }
+    }
+}
+
+/// BUILT, from memory of the agent list, with rows that no capture shows.
+/// Someone who browses the list is not asked anything, so the rest of the
+/// screen decides.
 #[test]
 fn a_selected_row_of_the_agent_list_is_not_a_menu() {
     let footer = "  ? for shortcuts · ← 2 agents\n\n";
@@ -201,8 +289,8 @@ fn a_selected_row_of_the_agent_list_is_not_a_menu() {
     assert_eq!(finished("❯"), ActivityState::Unknown);
 }
 
-/// BUILT, from memory of questions with several choices to tick; each layout
-/// still needs a capture.
+/// BUILT: no capture shows circles. The captured questions tick `[ ]` boxes
+/// (`question-multi-*`), but another version may draw circles.
 #[test]
 fn a_question_with_circles_to_tick_is_blocked() {
     let wide = " Which checks shall run?\n\n ❯ ◯ Unit tests\n      The fast ones\n   ◉ Lint\n   \
@@ -258,8 +346,24 @@ fn waiting_for_agents_is_working_until_the_turn_ends() {
 
 // ── Errored ──────────────────────────────────────────────────────────────────
 
-/// BUILT, from memory of Claude Code's error messages; no document or capture
-/// was read for them.
+/// A notice of Claude Code itself after the prompt: an expired login, a refused
+/// connection, and an unknown model over four rows.
+#[test]
+fn a_real_error_notice_is_errored() {
+    for screen in [real!("error-1"), real!("error-2"), real!("error-3")] {
+        assert_eq!(state(screen), ActivityState::Errored, "{screen}");
+    }
+    // BUILT from `error-3`: a narrower pane needs more rows.
+    let narrow =
+        real!("error-3").replace(" the selected model\n  (", " the\n  selected\n  model\n  (");
+    assert_eq!(state(&narrow), ActivityState::Errored);
+    // BUILT: a notice with another text can be anything.
+    let other = real!("error-2").replace("API Error: Connection refused", "Something new");
+    assert_eq!(state(&other), ActivityState::Unknown);
+}
+
+/// BUILT, from memory of Claude Code's error messages, for layouts that no
+/// capture shows.
 #[test]
 fn api_error_is_errored() {
     for body in [
@@ -277,9 +381,10 @@ fn api_error_is_errored() {
     }
 }
 
-/// BUILT, from the limit rows in `trusty-architect/tests/parity_window5.rs`.
+/// BUILT, NOT REAL: no capture of a usage limit exists. From the limit rows in
+/// `trusty-architect/tests/parity_window5.rs`.
 #[test]
-fn usage_limit_without_a_menu_is_errored() {
+fn built_usage_limit_without_a_menu_is_errored() {
     for body in [
         "❯ go\n  ⎿  Claude usage limit reached. Your limit will reset at 5pm.",
         "❯ go\n  ⎿  You've hit your limit · resets 2pm",
@@ -295,7 +400,7 @@ fn usage_limit_without_a_menu_is_errored() {
 
 /// An error or limit message with an open menu waits for a person.
 ///
-/// BUILT, from memory of Claude Code's limit options.
+/// BUILT, NOT REAL, from memory of Claude Code's limit options.
 #[test]
 fn an_error_with_an_open_menu_is_blocked() {
     for notice in [
@@ -336,6 +441,13 @@ fn finished_turn_is_done() {
     assert_eq!(state(&screen), ActivityState::Done);
 }
 
+/// A finished turn that ends in a question in plain text. Nothing waits for a
+/// choice: the box is open.
+#[test]
+fn a_question_in_plain_text_after_a_finished_turn_is_done() {
+    assert_eq!(state(real!("yesno-2")), ActivityState::Done);
+}
+
 /// BUILT: a short turn shows no finished row, only the reply.
 #[test]
 fn reply_without_a_status_row_is_done() {
@@ -343,6 +455,14 @@ fn reply_without_a_status_row_is_done() {
         state(&boxed("❯ hello\n\n⏺ Hello. What next?", BYPASS)),
         ActivityState::Done
     );
+}
+
+/// A new session, wide, in plan mode, and narrow with a footer of two rows.
+#[test]
+fn a_new_session_is_idle() {
+    for screen in [real!("idle-1"), real!("idle-2"), real!("idle-3")] {
+        assert_eq!(state(screen), ActivityState::Idle, "{screen}");
+    }
 }
 
 /// BUILT, from memory of Claude Code's start and `/clear` screens.
@@ -353,6 +473,76 @@ fn open_box_without_a_reply_is_idle() {
         "❯ /clear\n  ⎿  (no content)",
     ] {
         assert_eq!(state(&boxed(body, BYPASS)), ActivityState::Idle, "{body}");
+    }
+}
+
+// ── Scrollback ───────────────────────────────────────────────────────────────
+
+/// Every capture, with old screens above it.
+///
+/// Why: the supervisor captures with `capture-pane -p -S -60`: the visible pane
+/// and up to 60 rows of scrollback. An old dialog or turn there must not change
+/// what the screen below it says.
+#[test]
+fn old_screens_in_the_scrollback_change_no_verdict() {
+    let old = [
+        real!("permission-1"),
+        real!("yesno-1"),
+        real!("yesno-2"),
+        real!("agents-selected-1"),
+        real!("error-2"),
+        real!("tcode-2"),
+    ];
+    for screen in [
+        real!("agents-selected-1"),
+        real!("agents-selected-2"),
+        real!("agents-unselected-1"),
+        real!("agents-unselected-2"),
+        real!("error-1"),
+        real!("error-2"),
+        real!("error-3"),
+        real!("idle-1"),
+        real!("idle-2"),
+        real!("idle-3"),
+        real!("permission-1"),
+        real!("permission-2"),
+        real!("permission-3"),
+        real!("plan-1"),
+        real!("plan-2"),
+        real!("plan-3"),
+        real!("question-multi-1"),
+        real!("question-multi-2"),
+        real!("question-multi-3"),
+        real!("question-single-1"),
+        real!("question-single-2"),
+        real!("tcode-1"),
+        real!("tcode-2"),
+        real!("tcode-3"),
+        real!("tcode-4"),
+        real!("tcode-5"),
+        real!("yesno-1"),
+        real!("yesno-2"),
+        real!("yesno-3"),
+    ] {
+        for above in old {
+            assert_eq!(
+                read(&format!("{above}{screen}")),
+                read(screen),
+                "{above}{screen}"
+            );
+        }
+    }
+}
+
+/// These two captures hold 53 rows of a pane of 50, so three rows of
+/// scrollback. The visible pane alone reads the same.
+#[test]
+fn the_visible_pane_alone_reads_the_same() {
+    for screen in [real!("question-multi-1"), real!("question-multi-2")] {
+        let rows: Vec<&str> = screen.lines().collect();
+        let visible = rows[rows.len() - 50..].join("\n");
+        assert_eq!(read(&visible), read(screen));
+        assert_eq!(read(screen).state, ActivityState::BlockedOnPermission);
     }
 }
 
@@ -387,6 +577,42 @@ fn output_directly_under_quoted_options_is_not_a_footer() {
     assert_eq!(state(&quoted), ActivityState::Unknown);
 }
 
+/// Each captured dialog, quoted under a block, above an open box, and with
+/// output after it.
+#[test]
+fn a_real_dialog_that_is_quoted_is_not_blocked() {
+    for dialog in [
+        real!("permission-1"),
+        real!("permission-2"),
+        real!("permission-3"),
+        real!("plan-1"),
+        real!("plan-2"),
+        real!("plan-3"),
+        real!("question-single-1"),
+        real!("question-single-2"),
+        real!("question-multi-1"),
+        real!("question-multi-2"),
+        real!("question-multi-3"),
+        real!("yesno-1"),
+        real!("yesno-3"),
+    ] {
+        assert_eq!(
+            state(&quoted("⏺ The dialog said:", dialog)),
+            ActivityState::Done,
+            "{dialog}"
+        );
+        assert_ne!(
+            state(&boxed(dialog, BYPASS)),
+            ActivityState::BlockedOnPermission,
+            "{dialog}"
+        );
+        for after in ["Listening on port 3000", "\n  Listening on port 3000"] {
+            let screen = format!("{}\n{after}\n", dialog.trim_end());
+            assert_eq!(state(&screen), ActivityState::Unknown, "{screen}");
+        }
+    }
+}
+
 /// Output after a quoted dialog, with no input box and no `$` or `%` prompt.
 #[test]
 fn a_quoted_dialog_with_output_after_it_is_not_blocked() {
@@ -412,6 +638,8 @@ fn a_quoted_error_is_not_errored() {
         "⏺ The log holds this line:\n\n  API Error: 529 Overloaded\n\n  I will retry.",
         "⏺ Both agents died at the account's usage limit.",
         "⏺ API Error handling is in place now.",
+        "⏺ The pane showed:\n\n  ∷ API Error: Connection refused",
+        "⏺ Login expired sessions are handled now.",
     ] {
         assert_ne!(
             state(&boxed(body, BYPASS)),
@@ -445,30 +673,47 @@ fn an_unknown_dialog_is_unknown() {
     let under_box = boxed("⏺ Earlier.", BYPASS) + dialog;
     assert_eq!(state(&under_box), ActivityState::Unknown);
     assert_eq!(state("user@host dir % "), ActivityState::Unknown);
+    // The captured dialogs write their key hints in small letters.
+    let hinted = " Allow the tool\n\n   [ Allow ]   [ Deny ]\n\n tab to amend · esc to cancel\n";
+    let under_box = boxed("⏺ Earlier.", BYPASS) + hinted;
+    assert_eq!(state(&under_box), ActivityState::Unknown);
 }
 
 // ── tcode ────────────────────────────────────────────────────────────────────
 
-/// BUILT, from the widgets in `trusty-code-tui` (`permission_prompt.rs`,
-/// `turn_rows.rs`, `input_composer.rs`, `layout.rs`).
+/// The five `tcode` captures: a new session, an open permission panel, the
+/// approved command at work, two finished turns, and a failed run. The screens
+/// are real; the replies, tool calls and the error come from its mock client.
 #[test]
-fn tcode_screens_read_blocked_working_and_idle() {
-    let screen = |panel: &str, input: &str| {
-        format!("⏺ Read 2 files\n{panel}{RULE}\ntcode> {input}\n{RULE}\nopenrouter:model · demo\n")
-    };
-    let panel = "⏸ permission python-engineer wants to run bash\n  rm -rf build\n  \
-                 matched rule: ask\n  [y] allow once   [a] allow for session   [n/Esc] deny\n";
-    let live = "» bash: rm -rf build · 00:04\nQueue\n";
-    let busy = "Ctrl-C to cancel                    [thinking...]";
+fn tcode_screens_read_idle_blocked_working_done_and_errored() {
+    assert_eq!(state(real!("tcode-1")), ActivityState::Idle);
+    // The live turn row and the input box stay under the panel, and working
+    // must not win there.
     assert_eq!(
-        question(&screen(&format!("{panel}{live}"), busy)).as_deref(),
-        Some("python-engineer wants to run bash")
+        question(real!("tcode-2")).as_deref(),
+        Some("pm wants to run bash")
     );
-    assert_eq!(state(&screen(live, busy)), ActivityState::Working);
-    let idle = "Ask anything, or /help for commands";
-    assert_eq!(state(&screen("", idle)), ActivityState::Idle);
+    assert_eq!(state(real!("tcode-3")), ActivityState::Working);
+    assert_eq!(state(real!("tcode-4")), ActivityState::Done);
+    assert_eq!(state(real!("tcode-5")), ActivityState::Errored);
+}
+
+/// BUILT, from the widgets in `trusty-code-tui` (`permission_prompt.rs`,
+/// `turn_rows.rs`, `input_composer.rs`), for rows that no capture shows.
+#[test]
+fn built_tcode_rows_read_working_and_quoted() {
+    let screen = |above: &str, input: &str| {
+        format!("⏺ Read 2 files\n{above}{RULE}\ntcode> {input}\n{RULE}\ncontext 6%\n")
+    };
+    for busy in ["draft text        [thinking...]", "        [cancelling...]"] {
+        assert_eq!(state(&screen("", busy)), ActivityState::Working, "{busy}");
+    }
+    // The panel's rows with other text under them.
+    let panel = "⏸ permission pm wants to run bash\n  sleep 15\n  matched rule: bash\n  \
+                 [y] allow once   [a] allow for session   [n/Esc] deny\n";
     let quoted = format!("{panel}That was the panel.\n");
-    assert_eq!(state(&screen(&quoted, idle)), ActivityState::Idle);
+    let idle = "Ask anything, or /help for commands";
+    assert_eq!(state(&screen(&quoted, idle)), ActivityState::Done);
 }
 
 /// Markup or an arrow between two rules is not a `tcode` box, with or without
