@@ -1,3 +1,0 @@
-Added
-
-- `trusty-architect-mcp reply <id> <text> --done <task id>` names the completed task in the message to the Codex thread that asked. The message is claimed in `inbox/codex-outbox.json` before `codex queue` runs, so concurrent calls and a crash cause no second one; a crash, a timeout or a non-zero exit at that point can lose one, and only a command that could not be started is tried once more. The task id is a stamped ledger id (`zz-T0x@0101`) or a dashboard id (`T93`); an unstamped ledger id is refused. With no recorded thread or no `inbox/codex-push.on`, the reply is stored and the output says why nothing was sent (#14516).
