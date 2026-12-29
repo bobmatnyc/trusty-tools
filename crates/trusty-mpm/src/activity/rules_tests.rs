@@ -266,6 +266,15 @@ fn a_real_shell_or_monitor_is_working_until_it_has_ended() {
     assert_eq!(state(real!("background-shell-3")), ActivityState::Done);
 }
 
+/// BUILT: Claude Code also shows workflows, which run agents, in this row.
+#[test]
+fn waiting_for_background_workflows_is_working() {
+    for what in ["1 background workflow", "2 background agents/workflows"] {
+        let screen = boxed(&format!("⏺ x\n\n✻ Waiting for {what} to finish"), BYPASS);
+        assert_eq!(state(&screen), ActivityState::Working, "{what}");
+    }
+}
+
 /// BUILT from the forms of the captures: a finished row that wraps, more than
 /// one kind, and the footer in another mode.
 #[test]
