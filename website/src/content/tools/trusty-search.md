@@ -59,7 +59,7 @@ and sets the vector/lexical weights accordingly, before any search runs.
 | ---------- | ------ | ------- | ----------- |
 | Definition | 0.3    | 0.7     | —           |
 | Usage      | 0.5    | 0.5     | yes         |
-| Conceptual | 0.8    | 0.2     | —           |
+| Conceptual | 0.7    | 0.3     | —           |
 | Bug / debt | 0.1    | 0.9     | —           |
 | Unknown    | 0.6    | 0.4     | —           |
 
