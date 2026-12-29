@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import NamedVoices
 import Testing
@@ -154,5 +155,48 @@ import Testing
         #expect(rig.voices.suggestion(for: 1) == "Anna")
         await rig.open()
         #expect(rig.voices.suggestion(for: 1) == nil)
+    }
+
+    @Test func aFailedFirstRememberIsSaidWithNoVoiceStored() async throws {
+        let rig = try await VoiceRig()
+        rig.name(1, "Anna")
+        rig.keys.refuses = true
+        await rig.remember(1)
+        #expect(rig.voices.textLines == MeetingVoices.TextLines(offersLook: false, message: MeetingVoices.notSaved))
+    }
+
+    @Test func withoutAModelMarkRememberAndLookSayIt() async throws {
+        let rig = try await VoiceRig(stored: [ben])
+        rig.name(1, "Anna")
+        rig.embedder.mark = nil
+        await rig.remember(1)
+        #expect(rig.voices.message == MeetingVoices.noModel && rig.saved == [ben])
+        await rig.open()
+        #expect(rig.voices.message == nil)
+        await rig.voices.look()
+        #expect(rig.voices.message == MeetingVoices.noModel && rig.embedder.calls.isEmpty)
+    }
+
+    @Test func aFailureOfTheModelIsNotBlamedOnTheStore() async throws {
+        let rig = try await VoiceRig()
+        rig.name(1, "Anna")
+        rig.embedder.fails = true
+        await rig.remember(1)
+        #expect(rig.voices.message == MeetingVoices.notMade && !rig.store.hasVoices)
+    }
+
+    @Test func nothingFoundDoesNotStayForAnotherText() async throws {
+        let rig = try await VoiceRig(stored: [person("Dana", [0.5, 0.5, 0.5])])
+        await rig.voices.look()
+        #expect(rig.voices.message == MeetingVoices.nothingFound)
+        await rig.open()
+        #expect(rig.voices.message == nil)
+    }
+
+    @Test func theStartOfTheTesterRemovesALeftKey() async throws {
+        let rig = try await VoiceRig(stored: [ben])
+        rig.keys.keys["left"] = SymmetricKey(size: .bits256)
+        _ = MeetingVoices(text: rig.text, store: rig.store, embedder: rig.embedder)
+        #expect(rig.keys.keys.count == 1 && rig.saved == [ben])
     }
 }

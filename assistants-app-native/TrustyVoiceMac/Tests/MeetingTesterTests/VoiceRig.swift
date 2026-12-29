@@ -24,9 +24,13 @@ private struct MadeSpeakers: SpeakerSource {
     }
 }
 
+struct ModelFailed: Error {}
+
 /// Gives each piece the list of the speaker in whose time it starts.
 final class FakeEmbedder: VoiceEmbedder, @unchecked Sendable {
     var mark: String? = "m1"
+    /// The model itself fails.
+    var fails = false
     var lists: [[Float]] = [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
     private(set) var calls: [[ClosedRange<Double>]] = []
     /// Runs while the numbers are made.
@@ -34,6 +38,7 @@ final class FakeEmbedder: VoiceEmbedder, @unchecked Sendable {
 
     func vectors(in file: URL, pieces: [ClosedRange<Double>]) async throws -> [[Float]] {
         calls.append(pieces)
+        if fails { throw ModelFailed() }
         await during?()
         return pieces.map { lists[$0.lowerBound < 75 ? 0 : $0.lowerBound < 155 ? 1 : 2] }
     }
@@ -55,6 +60,7 @@ final class TesterKeys: VoiceKeys, @unchecked Sendable {
         return (id, key)
     }
     func destroy(_ id: String) throws { keys[id] = nil }
+    func ids() throws -> [String] { Array(keys.keys) }
     func destroyAll() throws { keys = [:] }
 }
 

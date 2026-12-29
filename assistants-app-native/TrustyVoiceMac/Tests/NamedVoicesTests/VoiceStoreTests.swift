@@ -8,6 +8,8 @@ final class MemoryKeys: VoiceKeys, @unchecked Sendable {
     struct Refused: Error {}
     var keys: [String: SymmetricKey] = [:]
     var refuses = false
+    /// As after a crash between the new file and the end of the old key.
+    var keepsAll = false
     private(set) var made = 0
 
     func key(_ id: String) throws -> SymmetricKey {
@@ -21,7 +23,11 @@ final class MemoryKeys: VoiceKeys, @unchecked Sendable {
         keys[id] = key
         return (id, key)
     }
-    func destroy(_ id: String) throws { keys[id] = nil }
+    func destroy(_ id: String) throws {
+        guard !keepsAll else { throw Refused() }
+        keys[id] = nil
+    }
+    func ids() throws -> [String] { Array(keys.keys) }
     func destroyAll() throws { keys = [:] }
 }
 
@@ -81,5 +87,59 @@ struct VoiceStoreTests {
         try Data("damaged".utf8).write(to: store.file)
         #expect(throws: (any Error).self) { try store.read() }
         #expect(try Data(contentsOf: store.file) == Data("damaged".utf8))
+    }
+
+    @Test func aKeyThatWasNotDestroyedGoesWithTheNextWrite() throws {
+        let keys = MemoryKeys(), store = VoiceStore(directory: folder(), keys: keys)
+        defer { try? FileManager.default.removeItem(at: store.directory) }
+        try store.write([anna, ben])
+        keys.keepsAll = true
+        try store.write([ben])
+        #expect(try keys.keys.count == 2 && store.read() == [ben])
+        keys.keepsAll = false
+        try store.write([ben])
+        #expect(keys.keys.count == 1)
+    }
+
+    @Test func theStartRemovesWhatACrashLeft() throws {
+        let keys = MemoryKeys(), store = VoiceStore(directory: folder(), keys: keys)
+        defer { try? FileManager.default.removeItem(at: store.directory) }
+        try store.write([anna])
+        let own = Array(keys.keys.keys), next = store.directory.appending(path: "voices.next")
+        keys.keys["left"] = SymmetricKey(size: .bits256)
+        try Data("half".utf8).write(to: next)
+        store.tidy()
+        #expect(Array(keys.keys.keys) == own)
+        #expect(!FileManager.default.fileExists(atPath: next.path(percentEncoded: false)))
+        #expect(try store.read() == [anna])
+    }
+
+    @Test func theStartDestroysEveryKeyWhenTheFileIsGone() throws {
+        let keys = MemoryKeys(), store = VoiceStore(directory: folder(), keys: keys)
+        defer { try? FileManager.default.removeItem(at: store.directory) }
+        try store.write([anna])
+        try FileManager.default.removeItem(at: store.file)
+        store.tidy()
+        #expect(keys.keys.isEmpty)
+    }
+
+    @Test func aDamagedFileDestroysNoKey() throws {
+        let keys = MemoryKeys(), store = VoiceStore(directory: folder(), keys: keys)
+        defer { try? FileManager.default.removeItem(at: store.directory) }
+        try store.write([anna])
+        keys.keys["other"] = SymmetricKey(size: .bits256)
+        try Data("damaged".utf8).write(to: store.file)
+        store.tidy()
+        #expect(keys.keys.count == 2)
+    }
+
+    @Test func deleteAllRemovesAHalfWrittenFile() throws {
+        let store = VoiceStore(directory: folder(), keys: MemoryKeys())
+        defer { try? FileManager.default.removeItem(at: store.directory) }
+        try store.write([anna])
+        let next = store.directory.appending(path: "voices.next")
+        try Data("half".utf8).write(to: next)
+        try store.deleteAll()
+        #expect(!FileManager.default.fileExists(atPath: next.path(percentEncoded: false)))
     }
 }
