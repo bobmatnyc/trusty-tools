@@ -145,11 +145,15 @@ import Testing
         #expect(rig.voices.suggestion(for: 1) == "Anna")
     }
 
-    @Test func aTextWaitsWhileAVoiceIsRememberedAndIsComparedAfter() async throws {
+    @Test func aTextOpenedWhileAVoiceIsRememberedWaitsAndIsComparedAfter() async throws {
         let rig = try await VoiceRig(stored: [ben])
         rig.name(1, "Anna")
-        rig.embedder.during = { #expect(rig.voices.dueText == nil && rig.voices.isBusy) }
+        rig.embedder.during = {
+            rig.startOpening()
+            #expect(rig.voices.dueText == nil && rig.voices.isBusy)
+        }
         await rig.remember(1)
+        await rig.waitForText()
         #expect(rig.voices.dueText != nil)
     }
 

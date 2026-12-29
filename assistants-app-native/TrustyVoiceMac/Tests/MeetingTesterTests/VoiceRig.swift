@@ -103,6 +103,10 @@ final class TesterKeys: VoiceKeys, @unchecked Sendable {
 
     func open() async {
         startOpening()
+        await waitForText()
+    }
+
+    func waitForText() async {
         for _ in 0..<5_000 where transcript == nil { try? await Task.sleep(for: .milliseconds(1)) }
     }
 
