@@ -29,6 +29,8 @@ import VoiceMacCore
         self.app = app
         self.meeting = meeting
         super.init()
+        NotificationCenter.default.addObserver(self, selector: #selector(screensChanged),
+                                               name: NSApplication.didChangeScreenParametersNotification, object: nil)
         follow()
     }
 
@@ -41,6 +43,18 @@ import VoiceMacCore
     }
 
     @objc private func stop() { meeting.stop() }
+
+    /// A display that goes away can leave a shown panel outside every screen.
+    @objc private func screensChanged() {
+        if let panel { put(panel, at: panel.frame.origin) }
+    }
+
+    private func put(_ panel: NSPanel, at remembered: NSPoint?) {
+        let main = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? .main
+        panel.setFrameOrigin(MeetingPanelPlace.origin(remembered: remembered, size: panel.frame.size,
+                                                      screens: NSScreen.screens.map { $0.visibleFrame },
+                                                      main: main?.visibleFrame ?? .zero))
+    }
 
     private func follow() {
         withObservationTracking { update(isShown: app.needsMeetingPanel) } onChange: { [weak self] in
@@ -74,8 +88,7 @@ import VoiceMacCore
         panel.backgroundColor = .clear
         panel.hasShadow = true
         panel.title = "Trusty Voice meeting"
-        let screen = NSScreen.main?.visibleFrame ?? .zero
-        panel.setFrameOrigin(place ?? NSPoint(x: screen.maxX - size.width - 16, y: screen.maxY - size.height - 16))
+        put(panel, at: place)
         panel.orderFrontRegardless()
         self.panel = panel
     }

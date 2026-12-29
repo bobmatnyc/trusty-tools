@@ -215,6 +215,17 @@ public func elapsedText(_ seconds: Double) -> String {
     return "\(whole / 3_600):\(String(format: "%02d", whole / 60 % 60)):\(rest)"
 }
 
+/// Why: a place remembered on a display that is gone would put the sign of a meeting where nobody sees it.
+/// What: the remembered place when one screen has the whole panel there, else the upper right corner of `main`. The
+/// frames are the visible frames of the screens.
+/// Test: `MeetingPanelTests`
+public enum MeetingPanelPlace {
+    public static func origin(remembered: CGPoint?, size: CGSize, screens: [CGRect], main: CGRect) -> CGPoint {
+        if let remembered, screens.contains(where: { $0.contains(CGRect(origin: remembered, size: size)) }) { return remembered }
+        return CGPoint(x: main.maxX - size.width - 16, y: main.maxY - size.height - 16)
+    }
+}
+
 /// Why: a click beside the round face belongs to the app behind it, and the pane must not cover the face.
 /// Test: `FacePlaceTests`
 public enum FacePlace {

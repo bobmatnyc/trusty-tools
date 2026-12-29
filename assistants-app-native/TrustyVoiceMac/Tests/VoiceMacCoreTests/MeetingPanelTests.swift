@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import VoiceMacCore
 
@@ -29,6 +30,19 @@ import Testing
         full(covered: true)
         rig.app.desk.giveBack(.meeting)
         #expect(!rig.app.needsMeetingPanel, "the meeting ended")
+    }
+
+    @Test func theRememberedPlaceIsUsedOnlyWhereAScreenHasIt() {
+        let size = CGSize(width: 200, height: 40), main = CGRect(x: 0, y: 0, width: 1_440, height: 875)
+        let second = CGRect(x: 1_440, y: 0, width: 1_920, height: 1_055), corner = CGPoint(x: 1_224, y: 819)
+        func origin(_ remembered: CGPoint?, _ screens: [CGRect]) -> CGPoint {
+            MeetingPanelPlace.origin(remembered: remembered, size: size, screens: screens, main: main)
+        }
+        let there = CGPoint(x: 2_000, y: 500)
+        #expect(origin(nil, [main]) == corner)
+        #expect(origin(there, [main, second]) == there)
+        #expect(origin(there, [main]) == corner, "that display is gone")
+        #expect(origin(CGPoint(x: 1_340, y: 500), [main]) == corner, "only a part of it would be on the screen")
     }
 
     @Test func aConversationHasNoMeetingPanel() {
