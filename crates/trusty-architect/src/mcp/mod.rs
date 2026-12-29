@@ -11,7 +11,8 @@
 //! `architect_get_reply`; [`verbs`] holds the Architect-side commands;
 //! [`cli`] is the argparse front; [`codex`] records which Codex thread asked
 //! and that a reply was read, [`wake`] sends that thread each `reply`, and
-//! [`frame`] writes the message (#14516). [`Deps`] carries what one run reads from
+//! [`frame`] writes the message; [`owed`] keeps the task of each such message
+//! and finds the outcomes still owed (#14516). [`Deps`] carries what one run reads from
 //! its surroundings, so the replay driver and the binary differ only there.
 //! No network listener (ADR-0032): stdio only.
 //! Divergences: a run that ends in a Python traceback (an unhashable tool
@@ -28,6 +29,7 @@
 pub mod cli;
 pub(crate) mod codex;
 mod frame;
+pub(crate) mod owed;
 pub(crate) mod rpc;
 pub(crate) mod tools;
 pub(crate) mod verbs;

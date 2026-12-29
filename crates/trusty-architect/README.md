@@ -724,6 +724,24 @@ trusty-architect-mcp ack <id> [<id> ...] --note NOTE
   `inbox/codex-push.on`. The `codex wake:` output line says what was sent, or
   why nothing was: no thread, two threads, the switch off, a failure. With the
   switch off, no thread on record and no Codex option, there is no such line.
+- Tasks (#14516): `reply` with `--task` or `--done` adds `{id, thread, task, ts}`
+  to `inbox/codex-tasks.jsonl` after the reply is stored and before it is sent.
+  A row that cannot be written is a `codex task:` output line; the same command
+  again adds it. No row is changed or removed.
+- Linked messages share a thread and a task on record. A text that may have
+  reached the thread under one of them is not queued for another: the reply is
+  stored, so a fetch gets it, and the output says `closed`. A first send that
+  never started does not count. When the task record cannot be read and another
+  message of the thread carried the same text, nothing is queued until the
+  record is repaired.
+- Owed replies: the hook block (`trusty-architect-inbox inject`) lists, for each
+  thread and task on record, the `reply` command still owed after the newest PM
+  report with a mark: `Task: <id> | done`, `| failed` or `| blocked`, the id
+  exactly as recorded, at the end of the line, before a full stop or before the
+  next `Task:`. The message kind does not count. On a standing task a PM writes
+  no mark, or `Task: <id> | standing | done`, which is none. A reply clears a
+  message when its time is later than the report's (whole seconds); an ack does
+  not. A file or row that cannot be read is a line of its own in the block.
 - The message holds the text in full, every line quoted with `> `, between a
   head line with the event id and an end line that asks for the `ack`. A pointer
   without any of the text goes instead when the text has over 2,000 characters,

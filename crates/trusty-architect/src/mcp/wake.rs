@@ -15,6 +15,9 @@
 //! out in full.
 //! One text to one message is one event, `--force` or not. A repeat is stored
 //! and gets a number, but its claim is the one an equal text already has.
+//! Two messages of one thread and one task are linked ([`super::owed`]). A text
+//! that may have reached the thread under one of them is not queued for another:
+//! that reply is stored, which closes its message, and has no claim of its own.
 //! A claim's `state` decides what a later call may do:
 //!
 //! | state | meaning | a later call |
@@ -36,6 +39,7 @@
 //! Test: `tests/codex_wake.rs`,
 //! `a_lock_not_taken_in_time_queues_nothing_and_keeps_the_reply`.
 
+use std::collections::{HashMap, HashSet};
 use std::os::unix::process::ExitStatusExt;
 use std::process::Command;
 use std::time::Duration;
@@ -43,7 +47,8 @@ use std::time::Duration;
 use super::Deps;
 use super::codex::is_thread_id;
 use super::frame::{Event, full, pointer, pointer_reason};
-use super::verbs::{reply, stored_replies};
+use super::owed::{linked, record_task};
+use super::verbs::{reply, stored_replies, stored_replies_where};
 use crate::inbox::cursor::{Inbox, text_lines};
 use crate::ledger::store::{lock, write_atomic};
 use crate::process::{RunFailure, run_bounded_group_closed};
@@ -84,7 +89,7 @@ pub struct Options<'a> {
 /// dashboard id (`T93`), exactly as typed; `Err` is the refusal.
 /// Test: `an_unstamped_ledger_id_is_refused_and_the_stamped_form_asked_for`,
 /// `a_malformed_task_id_is_refused_before_anything_is_written`.
-fn check_task_id(flag: &str, s: &str) -> Result<(), String> {
+pub(super) fn check_task_id(flag: &str, s: &str) -> Result<(), String> {
     // The two matchers tolerate one trailing newline, as Python's `$` does.
     let one_line = !s.contains('\n');
     if one_line && is_il_id(s) {
@@ -111,7 +116,8 @@ fn check_task_id(flag: &str, s: &str) -> Result<(), String> {
 /// What: a task id that is malformed or has no stamp, or two different ones,
 /// are refused before anything is written, exit 1. A stored reply, new or
 /// already there with the same text, is followed by [`wake`], so the same
-/// command run again recovers a wake a crash left unclaimed.
+/// command run again recovers a wake a crash left unclaimed. A task goes on
+/// record between the two; a failure is one `codex task:` line and stops nothing.
 /// Test: `a_first_reply_with_done_wakes_the_asking_thread`,
 /// `a_reply_without_done_is_sent_in_full_too`,
 /// `a_malformed_task_id_is_refused_before_anything_is_written`,
@@ -142,6 +148,18 @@ pub fn reply_and_send(
     // Exit 0 means the reply is stored, "already replied" included.
     if o.code != 0 {
         return o;
+    }
+    // #14516: before the claim, so a concurrent call for a linked message sees the link.
+    if let Some(task) = opts.done.or(opts.task) {
+        let recorded = recorded_thread(inbox, mid).and_then(|asked| match asked {
+            Some(a) => record_task(inbox, mid, &a.thread, task, d.clock.now_unix()),
+            None => Ok(()),
+        });
+        if let Err(why) = recorded {
+            o.stdout.push_str(&format!(
+                "codex task: {task} is not recorded for {mid}: {why}; repair it, then run the same command again\n"
+            ));
+        }
     }
     let line = match wake(mid, body, opts, d, inbox) {
         Ok(None) => return o,
@@ -243,6 +261,70 @@ fn tries_used(outbox: &PyValue, event: &str) -> Result<i64, String> {
             "the claim for {event} in codex-outbox.json is malformed"
         )),
     }
+}
+
+/// Why: one text for two linked messages must enter the thread once.
+/// What: the event under which this text may have reached `thread` for a
+/// message linked with `mid`. Only a claim that never started (`failed`, with a
+/// `form`) shows that it did not; a claim that cannot be read is an error.
+/// A `done:` claim is left out: its pointer named no text.
+/// Test: `linked_messages_get_one_text_once`,
+/// `two_linked_messages_at_once_make_one_queue_call`,
+/// `what_is_not_the_same_linked_result_is_still_sent`,
+/// `a_linked_text_that_may_have_arrived_is_not_sent_again`,
+/// `an_unreadable_task_record_sends_no_second_copy_and_keeps_the_reply`.
+fn reached_when_linked(
+    inbox: &Inbox,
+    outbox: &PyValue,
+    mid: &str,
+    thread: &str,
+    task: Option<&str>,
+    body: &str,
+) -> Result<Option<String>, String> {
+    // A claim without a thread could be for this one.
+    let here = |row: &PyValue| as_str(get(row, "thread")).is_none_or(|t| t == thread);
+    let others: HashSet<&str> = pairs(outbox)
+        .unwrap_or_default()
+        .iter()
+        .filter(|(_, row)| here(row))
+        .filter_map(|(event, _)| event.rsplit_once('-').map(|(id, _)| id))
+        .filter(|id| *id != mid)
+        .collect();
+    if others.is_empty() {
+        return Ok(None);
+    }
+    let mut count: HashMap<String, usize> = HashMap::new();
+    let mut same = Vec::new();
+    let replies = stored_replies_where(&inbox.path("mcp-replies.jsonl"), |id| others.contains(id))?;
+    for (id, _, said) in replies {
+        let n = count.entry(id.clone()).or_default();
+        *n += 1;
+        let event = format!("{id}-{n}");
+        let Some(row) = get(outbox, &event).filter(|r| here(r)) else {
+            continue;
+        };
+        if strip(&said) != strip(body) {
+            continue;
+        }
+        match as_str(get(row, "state")) {
+            Some("failed") if get(row, "form").is_some() => {}
+            Some("queued" | "acked" | "queuing" | "unknown" | "failed") => same.push((id, event)),
+            _ => {
+                return Err(format!(
+                    "the claim for {event} in codex-outbox.json is malformed"
+                ));
+            }
+        }
+    }
+    if same.is_empty() {
+        return Ok(None);
+    }
+    linked(inbox, mid, thread, task, &same).map_err(|why| {
+        let (_, event) = &same[0];
+        format!(
+            "{event} has the same text and may be about the same task, but {why}; repair it, then run this again"
+        )
+    })
 }
 
 /// Why: a `done:<task>:<thread>` claim stands for a pointer that told the
@@ -398,12 +480,18 @@ fn wake(
             (chosen, used) = (row, n);
         }
     }
+    let task = opts.done.or(opts.task);
+    if let Some(event) = reached_when_linked(inbox, &outbox, mid, &thread, task, body)? {
+        return Ok(Some(format!(
+            "closed {mid} without a second send: {event} carried the same text for the same task to this thread"
+        )));
+    }
     let tries = used + 1;
     let (event, stored) = (chosen.0.as_str(), chosen.1.1.as_str());
     let e = Event {
         mid,
         id: event,
-        task: opts.done.or(opts.task),
+        task,
         done: opts.done.is_some(),
     };
     let reason = if opts.pointer {

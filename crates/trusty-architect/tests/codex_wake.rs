@@ -15,6 +15,8 @@ use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
+use trusty_architect::inbox::cursor::{Inbox, Message};
+use trusty_architect::inbox::escalate::{SummarySync, inject_block};
 
 const BIN: &str = env!("CARGO_BIN_EXE_trusty-architect-mcp");
 /// Made-up thread ids in the shape Codex uses.
@@ -25,6 +27,7 @@ const TASK2: &str = "zz-T0y@0101";
 const TEXT: &str = "The change is merged and released.";
 const TEXT2: &str = "The second task is finished too.";
 const OUTBOX: &str = "codex-outbox.json";
+const TASKS: &str = "codex-tasks.jsonl";
 
 struct Rig {
     dir: tempfile::TempDir,
@@ -292,22 +295,29 @@ fn two_different_replies_for_one_task_are_both_sent() {
     );
 }
 
+/// Two messages about one task are linked, so one result closes both.
 #[test]
-fn one_task_from_two_messages_of_one_thread_answers_both() {
+fn linked_messages_get_one_text_once() {
     let rig = Rig::new();
     let (a, b) = (rig.ask(Some(THREAD)), rig.ask(Some(THREAD)));
     assert_ne!(a, b);
-    for _ in 0..2 {
-        rig.done(&a, TEXT, TASK);
-        rig.done(&b, TEXT, TASK);
-    }
+    rig.done(&a, TEXT, TASK);
     assert_eq!(
-        rig.calls(),
-        [
-            call(THREAD, TASK, &a, 1, TEXT),
-            call(THREAD, TASK, &b, 1, TEXT)
-        ]
+        rig.done(&b, TEXT, TASK),
+        format!(
+            "replied and acked {b}\ncodex wake: closed {b} without a second send: {a}-1 carried \
+             the same text for the same task to this thread\n"
+        )
     );
+    // Closed stays closed, whatever is run again; the task need not be named again.
+    rig.done(&a, TEXT, TASK);
+    rig.done(&b, TEXT, TASK);
+    let said = rig.say(&b, TEXT, &["--force"]);
+    assert!(said.contains(&format!("closed {b} without")), "{said}");
+    assert_eq!(rig.calls(), [call(THREAD, TASK, &a, 1, TEXT)]);
+    // Whoever asks for the closed message still gets the answer.
+    let get = json!({"name": "architect_get_reply", "arguments": {"id": b}});
+    assert!(rig.serve(&get).contains(TEXT));
 }
 
 #[test]
@@ -1224,4 +1234,345 @@ fn a_reply_without_a_valid_time_is_covered_by_an_old_done_claim() {
     let later = "This one has a time of its own.";
     rig.say(&mid, later, &[]);
     assert_eq!(rig.calls(), [sent(THREAD, &full(&mid, 3, "", later))]);
+}
+
+/// No dashboard.
+struct NoSync;
+
+impl SummarySync for NoSync {
+    fn sync(&self, _: Option<&str>, _: usize, _: Option<&Message>, _: f64) -> Option<String> {
+        None
+    }
+}
+
+/// The hook's lines that name a `reply` command for a task.
+fn owed(rig: &Rig) -> Vec<String> {
+    let inbox = Inbox { dir: rig.path("") };
+    let block = inject_block(&inbox, now(), &NoSync).unwrap();
+    let block = block.unwrap_or_default();
+    let lines = block
+        .lines()
+        .filter(|l| l.contains("): trusty-architect-mcp reply "));
+    lines.map(str::to_owned).collect()
+}
+
+/// `(id, thread, task)` of every row on record.
+fn tasks(rig: &Rig) -> Vec<(String, String, String)> {
+    let field = |v: &Value, k: &str| v[k].as_str().unwrap().to_owned();
+    rig.text(TASKS)
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .map(|v: Value| (field(&v, "id"), field(&v, "thread"), field(&v, "task")))
+        .collect()
+}
+
+fn row(id: &str, thread: &str, task: &str) -> (String, String, String) {
+    (id.to_owned(), thread.to_owned(), task.to_owned())
+}
+
+/// The switch is off, the outbox cannot be read, the command fails: the row stays.
+#[test]
+fn a_reply_with_a_task_keeps_task_message_and_thread_even_when_it_is_not_sent() {
+    let rig = Rig::new();
+    let mids: Vec<String> = (0..3).map(|_| rig.ask(Some(THREAD))).collect();
+    fs::remove_file(rig.path("codex-push.on")).unwrap();
+    let said = rig.done(&mids[0], TEXT, TASK);
+    assert!(said.contains("not sent: codex-push.on is absent"), "{said}");
+    fs::write(rig.path("codex-push.on"), "").unwrap();
+    fs::write(rig.path(OUTBOX), "not json").unwrap();
+    let said = rig.say(&mids[1], TEXT, &["--task", TASK2]);
+    assert!(
+        said.contains("not sent: codex-outbox.json is mal"),
+        "{said}"
+    );
+    fs::remove_file(rig.path(OUTBOX)).unwrap();
+    rig.stub("exit 3");
+    let said = rig.done(&mids[2], TEXT, "T93");
+    assert!(said.contains("codex wake: unknown for "), "{said}");
+    assert_eq!(
+        tasks(&rig),
+        [
+            row(&mids[0], THREAD, TASK),
+            row(&mids[1], THREAD, TASK2),
+            row(&mids[2], THREAD, "T93")
+        ]
+    );
+    // Without a thread there is nobody to owe a reply; without a task, nothing to match.
+    rig.done(&rig.ask(None), TEXT, TASK);
+    rig.say(&rig.ask(Some(THREAD)), TEXT, &[]);
+    assert_eq!(tasks(&rig).len(), 3);
+}
+
+#[test]
+fn the_same_reply_again_adds_a_missing_task_once() {
+    let rig = Rig::new();
+    let mid = rig.ask(Some(THREAD));
+    rig.say(&mid, TEXT, &[]);
+    assert!(!rig.path(TASKS).exists());
+    for _ in 0..2 {
+        let said = rig.say(&mid, TEXT, &["--task", TASK]);
+        assert!(
+            said.starts_with(&format!("already replied {mid}: ")),
+            "{said}"
+        );
+    }
+    assert_eq!(tasks(&rig), [row(&mid, THREAD, TASK)]);
+    // A second task of the same message is a row of its own.
+    rig.say(&mid, TEXT, &["--task", TASK2]);
+    assert_eq!(
+        tasks(&rig),
+        [row(&mid, THREAD, TASK), row(&mid, THREAD, TASK2)]
+    );
+    assert_eq!(rig.calls(), [sent(THREAD, &full(&mid, 1, "", TEXT))]);
+    assert_eq!(rig.text("mcp-replies.jsonl").lines().count(), 1);
+}
+
+#[test]
+fn a_task_that_cannot_be_recorded_is_reported_and_the_reply_is_kept_and_sent() {
+    let rig = Rig::new();
+    let mid = rig.ask(Some(THREAD));
+    fs::create_dir(rig.path(TASKS)).unwrap();
+    let said = rig.done(&mid, TEXT, TASK);
+    assert!(
+        said.contains(&format!(
+            "\ncodex task: {TASK} is not recorded for {mid}: codex-tasks.jsonl cannot be read: "
+        )) && said.ends_with(&format!("codex wake: queued {mid}-1 in full\n")),
+        "{said}"
+    );
+    assert_eq!(rig.calls(), [call(THREAD, TASK, &mid, 1, TEXT)]);
+    // Repaired, the same command records the task and sends nothing.
+    fs::remove_dir(rig.path(TASKS)).unwrap();
+    assert!(!rig.done(&mid, TEXT, TASK).contains("codex task: "));
+    assert_eq!(tasks(&rig), [row(&mid, THREAD, TASK)]);
+    // Two threads for one message: which one asked is not known, and that is said.
+    rig.append("codex-threads.jsonl", &json!({"id": mid, "thread": OTHER}));
+    let said = rig.done(&mid, TEXT2, TASK2);
+    assert!(
+        said.contains(&format!(
+            "codex task: {TASK2} is not recorded for {mid}: two Codex threads are recorded"
+        )),
+        "{said}"
+    );
+    assert_eq!(rig.calls().len(), 1);
+}
+
+/// A write cut short leaves no line end; the next row must not join it.
+#[test]
+fn a_row_after_an_interrupted_write_stands_on_its_own_line() {
+    let rig = Rig::new();
+    let mid = rig.ask(Some(THREAD));
+    fs::write(rig.path(TASKS), "{\"id\": \"0123").unwrap();
+    rig.done(&mid, TEXT, TASK);
+    let kept = rig.text(TASKS);
+    let lines: Vec<&str> = kept.lines().collect();
+    assert_eq!(lines[0], "{\"id\": \"0123");
+    let v: Value = serde_json::from_str(lines[1]).unwrap();
+    assert_eq!((&v["id"], &v["task"]), (&json!(mid), &json!(TASK)));
+}
+
+/// Both processes have stored their reply and their task before either can
+/// claim, so the second one decides under the lock with the first one's claim.
+#[test]
+fn two_linked_messages_at_once_make_one_queue_call() {
+    let rig = Rig::new();
+    let mids = [rig.ask(Some(THREAD)), rig.ask(Some(THREAD))];
+    let mut children: Vec<Child> = Vec::new();
+    with_lock(&rig, || {
+        for mid in &mids {
+            children.push(
+                rig.command(&["reply", mid, TEXT, "--done", TASK])
+                    .spawn()
+                    .unwrap(),
+            );
+        }
+        wait_for("two replies and two tasks", || {
+            rig.text("mcp-replies.jsonl").lines().count() == 2
+                && rig.text(TASKS).lines().count() == 2
+        });
+        assert!(rig.calls().is_empty(), "nothing is queued without the lock");
+    });
+    let said: String = children
+        .into_iter()
+        .map(|c| text(&c.wait_with_output().unwrap().stdout))
+        .collect();
+    assert_eq!(rig.calls().len(), 1, "one queue call: {said}");
+    assert_eq!(rig.outbox().as_object().unwrap().len(), 1);
+    assert_eq!(said.matches("codex wake: queued ").count(), 1, "{said}");
+    assert_eq!(said.matches("codex wake: closed ").count(), 1, "{said}");
+    for mid in &mids {
+        let get = json!({"name": "architect_get_reply", "arguments": {"id": mid}});
+        assert!(rig.serve(&get).contains(TEXT));
+    }
+}
+
+#[test]
+fn what_is_not_the_same_linked_result_is_still_sent() {
+    let rig = Rig::new();
+    let a = rig.ask(Some(THREAD));
+    rig.done(&a, TEXT, TASK);
+    let mut want = vec![call(THREAD, TASK, &a, 1, TEXT)];
+    // Another text.
+    let b = rig.ask(Some(THREAD));
+    rig.done(&b, TEXT2, TASK);
+    want.push(call(THREAD, TASK, &b, 1, TEXT2));
+    // Another thread.
+    let c = rig.ask(Some(OTHER));
+    rig.done(&c, TEXT, TASK);
+    want.push(call(OTHER, TASK, &c, 1, TEXT));
+    // Not linked: another task, and none.
+    let d = rig.ask(Some(THREAD));
+    rig.done(&d, TEXT, TASK2);
+    want.push(call(THREAD, TASK2, &d, 1, TEXT));
+    let e = rig.ask(Some(THREAD));
+    rig.say(&e, TEXT, &[]);
+    want.push(sent(THREAD, &full(&e, 1, "", TEXT)));
+    // A first send that never started, once and for good.
+    for (task, tries) in [("T93", 1), ("T94", 2)] {
+        let (first, second) = (rig.ask(Some(THREAD)), rig.ask(Some(THREAD)));
+        for _ in 0..tries {
+            let o = rig
+                .command(&["reply", &first, TEXT, "--done", task])
+                .env("CODEX_PUSH_CMD", rig.dir.path().join("missing"))
+                .output()
+                .unwrap();
+            assert!(text(&o.stdout).contains("could not start "));
+        }
+        rig.done(&second, TEXT, task);
+        want.push(call(THREAD, task, &second, 1, TEXT));
+        // Now the thread has it, so the first message is closed too.
+        rig.done(&first, TEXT, task);
+    }
+    // And the same linked result is not sent.
+    rig.done(&rig.ask(Some(THREAD)), TEXT, TASK);
+    assert_eq!(rig.calls(), want);
+}
+
+/// Every state after which the thread may have the text; a claim that cannot
+/// be understood queues nothing either.
+#[test]
+fn a_linked_text_that_may_have_arrived_is_not_sent_again() {
+    let rig = Rig::new();
+    let (a, b) = (rig.ask(Some(THREAD)), rig.ask(Some(THREAD)));
+    rig.done(&a, TEXT, TASK);
+    let key = format!("{a}-1");
+    let claimed = rig.outbox();
+    for state in ["queued", "acked", "queuing", "unknown"] {
+        let mut rows = claimed.clone();
+        rows[&key]["state"] = json!(state);
+        fs::write(rig.path(OUTBOX), rows.to_string()).unwrap();
+        let said = rig.done(&b, TEXT, TASK);
+        assert!(
+            said.contains(&format!("closed {b} without")),
+            "{state}: {said}"
+        );
+    }
+    // The Python sender's `failed` has no `form` and proves nothing.
+    let mut rows = claimed.clone();
+    rows[&key] = json!({"id": a, "thread": THREAD, "tries": 1, "state": "failed", "last": 0.0});
+    fs::write(rig.path(OUTBOX), rows.to_string()).unwrap();
+    let said = rig.done(&b, TEXT, TASK);
+    assert!(said.contains(&format!("closed {b} without")), "{said}");
+    rows[&key]["state"] = json!("new");
+    fs::write(rig.path(OUTBOX), rows.to_string()).unwrap();
+    let said = rig.done(&b, TEXT, TASK);
+    assert!(
+        said.contains(&format!(
+            "not sent: the claim for {key} in codex-outbox.json is mal"
+        )),
+        "{said}"
+    );
+    assert_eq!(rig.calls(), [call(THREAD, TASK, &a, 1, TEXT)]);
+}
+
+/// Whether two messages are linked cannot be known then, so the text waits for
+/// the repair; another text could not be a second copy and goes out.
+#[test]
+fn an_unreadable_task_record_sends_no_second_copy_and_keeps_the_reply() {
+    let rig = Rig::new();
+    let (a, b) = (rig.ask(Some(THREAD)), rig.ask(Some(THREAD)));
+    rig.done(&a, TEXT, TASK);
+    let good = rig.text(TASKS);
+    // The row of the first message is cut, then the whole file cannot be read.
+    fs::write(rig.path(TASKS), &good[..20]).unwrap();
+    let why = format!("not sent: {a}-1 has the same text and may be about the same task, but ");
+    let said = rig.done(&b, TEXT, TASK);
+    assert!(said.contains(&why), "{said}");
+    fs::remove_file(rig.path(TASKS)).unwrap();
+    fs::create_dir(rig.path(TASKS)).unwrap();
+    let said = rig.done(&b, TEXT, TASK);
+    assert!(
+        said.contains(&why) && said.contains("codex task: "),
+        "{said}"
+    );
+    rig.done(&b, TEXT2, TASK);
+    assert_eq!(
+        rig.calls(),
+        [
+            call(THREAD, TASK, &a, 1, TEXT),
+            call(THREAD, TASK, &b, 2, TEXT2)
+        ]
+    );
+    fs::remove_dir(rig.path(TASKS)).unwrap();
+    fs::write(rig.path(TASKS), &good).unwrap();
+    let said = rig.done(&b, TEXT, TASK);
+    assert!(said.contains(&format!("closed {b} without")), "{said}");
+    assert_eq!(rig.calls().len(), 2);
+}
+
+/// A PM report makes both linked messages owed; one text sent once clears both.
+#[test]
+fn closing_a_linked_message_clears_what_it_is_owed() {
+    let rig = Rig::new();
+    let (a, b) = (rig.ask(Some(THREAD)), rig.ask(Some(THREAD)));
+    for mid in [&a, &b] {
+        rig.append(TASKS, &json!({"id": mid, "thread": THREAD, "task": TASK}));
+    }
+    rig.append(
+        "pm-messages.jsonl",
+        &json!({"ts": "2001-01-01T00:00:00Z", "session": "pm-example", "kind": "fyi",
+            "text": format!("Task: {TASK} | done")}),
+    );
+    let lines = owed(&rig);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(
+        lines[0].contains(&format!(
+            "trusty-architect-mcp reply {a} \"<text>\" --done {TASK}; the same text to {b}"
+        )),
+        "{lines:?}"
+    );
+    rig.done(&a, TEXT, TASK);
+    let lines = owed(&rig);
+    assert!(
+        lines.len() == 1 && lines[0].contains(&format!("reply {b} \"<text>\" --done {TASK}")),
+        "{lines:?}"
+    );
+    rig.done(&b, TEXT, TASK);
+    assert_eq!(owed(&rig), [""; 0]);
+    assert_eq!(rig.calls(), [call(THREAD, TASK, &a, 1, TEXT)]);
+}
+
+/// A server or a `reply` of the build before reads these files: their rows keep
+/// the keys it knows, and the task record is a file it never opens.
+#[test]
+fn the_rows_an_older_build_reads_keep_their_keys() {
+    let rig = Rig::new();
+    let mid = rig.ask(Some(THREAD));
+    rig.done(&mid, TEXT, TASK);
+    let keys = |v: &Value| -> Vec<String> { v.as_object().unwrap().keys().cloned().collect() };
+    let mut claim = keys(&rig.claim());
+    claim.sort();
+    assert_eq!(
+        claim,
+        ["created", "form", "id", "last", "state", "thread", "tries"]
+    );
+    for (name, want) in [
+        ("mcp-replies.jsonl", &["from", "id", "text", "ts"][..]),
+        ("codex-threads.jsonl", &["id", "thread"][..]),
+        (TASKS, &["id", "task", "thread", "ts"][..]),
+    ] {
+        let v: Value = serde_json::from_str(rig.text(name).trim()).unwrap();
+        let mut got = keys(&v);
+        got.sort();
+        assert_eq!(got, want, "{name}");
+    }
 }
