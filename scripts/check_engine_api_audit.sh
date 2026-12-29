@@ -205,6 +205,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+bash "$(dirname "${BASH_SOURCE[0]}")/lib/require_full.sh" "$REPO_ROOT" || exit 2 # #14249
 [ -f "$AUDIT" ] || { echo "check_engine_api_audit: no audit table at $AUDIT" >&2; exit 2; }
 
 # #9278 A1: both awks below skip line 1 as the header, so line 1 must BE the

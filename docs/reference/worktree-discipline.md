@@ -107,6 +107,30 @@ worktree has its own index, staging area, and workspace. Commits and branches
 in one worktree are fully orthogonal to commits in the main checkout or other
 worktrees — they share only the object database and refs.
 
+## Sparse Worktrees
+
+A sparse worktree leaves files out to save disk: 47 MiB instead of 265 MiB with
+the list below. Use one only for text edits under `docs/`, `website/` or
+`content/`, with CI as the check. Never use one for Rust, `scripts/`, release
+work or a repo-wide search.
+
+```bash
+git fetch origin
+git worktree add --no-checkout -b <branch> <path> origin/main
+git -C <path> sparse-checkout set --cone .claude .github scripts docs website content
+git -C <path> checkout
+```
+
+Gates refuse there: they exit non-zero before any work, because a gate that reads
+only the files present can pass wrongly (#14249). `check_changelog_fragment.sh`
+judges commits, so it still runs. Two cases are not refused: a direct `cargo`
+command, and `rg` or `grep`, which miss absent files without a message.
+`git grep <pattern> origin/main` searches everything.
+
+Make the worktree full with `git -C <path> sparse-checkout disable`. The rule is
+[`scripts/lib/require_full.sh`](../../scripts/lib/require_full.sh); every new
+`scripts/check*` gate runs it.
+
 ## Worktree Cleanup
 
 `git worktree remove --force <path>` deletes the worktree directory but never

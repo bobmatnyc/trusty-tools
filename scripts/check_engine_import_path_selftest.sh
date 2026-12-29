@@ -37,8 +37,9 @@ trap 'rm -rf "$TMP_ROOT"' EXIT
 # new_fixture <name>: a git repo holding the gate and one Rust crate.
 new_fixture() {
   local dir="$TMP_ROOT/$1"
-  mkdir -p "$dir/scripts" "$dir/crates/consumer/src"
+  mkdir -p "$dir/scripts/lib" "$dir/crates/consumer/src"
   cp "$GATE" "$dir/scripts/check_engine_import_path.sh"
+  cp "$(dirname "$GATE")/lib/require_full.sh" "$dir/scripts/lib/"
   printf 'fn main() {}\n' > "$dir/crates/consumer/src/main.rs"
   git -C "$dir" init -q
   printf '%s\n' "$dir"

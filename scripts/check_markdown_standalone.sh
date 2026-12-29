@@ -38,6 +38,7 @@ if [ -z "${BASH_VERSION:-}" ]; then exec bash "$0" "$@"; fi
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+bash "$(dirname "${BASH_SOURCE[0]}")/lib/require_full.sh" "$REPO" || exit 2 # #14249
 read -r -a CARGO_CMD <<<"${CARGO:-cargo}"
 WORK="${WORK:-$(mktemp -d /tmp/trusty-markdown-standalone.XXXXXX)}"
 mkdir -p "$WORK"
