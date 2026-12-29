@@ -8,6 +8,8 @@ public enum Notice: Equatable, Sendable {
     /// The chosen engine cannot use sound yet; the pane says why under the notice.
     case notReady
     case recognitionFailed, nothingHeard
+    /// The user quit while a kept text went in.
+    case quitWaited
 }
 
 public enum Phase: Equatable, Sendable {
@@ -90,6 +92,8 @@ public enum Phase: Equatable, Sendable {
     @ObservationIgnored var downloadRun = 0
     @ObservationIgnored private var run = 0
     @ObservationIgnored var isInsertingHeldText = false
+    /// The user wanted to quit meanwhile.
+    @ObservationIgnored var isQuitAsked = false
     /// The entry of the kept text in the list. Nil when it was not put there.
     var heldID: Int?
     /// A quit was refused because of an earlier text in the list.
@@ -257,8 +261,12 @@ public enum Phase: Equatable, Sendable {
             refuseForHeldText()
             return false
         }
-        // It would be lost before the key press. In a moment it is in the field or kept again.
-        if isInsertingHeldText { return false }
+        // The text would be lost with the app. Before the key press it is kept again, and after it, it goes in.
+        if isInsertingHeldText {
+            insertion.stop()
+            isQuitAsked = true
+            return false
+        }
         if refusesQuitForEarlierText() { return false }
         desk.askToEnd(.quit)
         cancel()
@@ -457,6 +465,7 @@ public enum Phase: Equatable, Sendable {
             for doubt in Doubt.allCases where transcript.doubts.contains(doubt) { ports.log.note(.doubt(doubt)) }
             return
         }
+        insertion.begin()
         phase = .inserting
         let isLate = field == nil && missingField != .lateAfterInput && missingField != .otherApp
             && ports.focus.focusedField()?.isEditable == true

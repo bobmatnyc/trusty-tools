@@ -20,17 +20,24 @@ extension DictationController {
 
     /// The Insert button: into the field that has the focus at this click. The notice does not take the focus from it.
     public func insertHeldText() {
-        guard canInsertHeldText, case .held(let text, _) = phase else { return }
-        let field = ports.focus.focusedField()
+        guard canInsertHeldText, case .held(let text, let old) = phase else { return }
+        let field = ports.focus.focusedField(), oldMissing = missingField
         missingField = nil
         isInsertingHeldText = true
+        isQuitAsked = false
+        insertion.begin()
         phase = .inserting
         enqueue { [weak self] in
             guard let self else { return }
             let reason = await insertion.insert(text, into: field)
             isInsertingHeldText = false
             if reason == .noField { missingField = field.map { MissingField.notEditable(role: $0.role) } ?? MissingField.noElement }
-            finish(text, reason, heldID, hasField: field != nil)
+            // A sleep, a lock or a quit before the key press: nothing is new, so the text is kept for the reason it had.
+            if reason == .stoppedEarly { missingField = oldMissing }
+            finish(text, reason == .stoppedEarly ? old : reason, heldID, hasField: field != nil)
+            if isQuitAsked {
+                if reason == nil { phase = .notice(.quitWaited) } else { isBlockedByHeldText = true }
+            }
         }
     }
 

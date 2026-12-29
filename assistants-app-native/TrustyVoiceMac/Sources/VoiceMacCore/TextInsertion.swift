@@ -38,10 +38,13 @@ public enum Reason: Equatable, Sendable {
         self.now = now
     }
 
+    /// To be called when the user asks for an insertion, which starts a moment later. A stop in between counts.
+    func begin() { isStopped = false }
+
     /// Nil when the text arrived. `target` is the field that had the focus when the recording started.
     public func insert(_ text: String, into target: Field?) async -> Reason? {
+        guard !isStopped else { return .stoppedEarly }
         guard permissions.accessibility else { return .accessibilityMissing }
-        isStopped = false
         lastLook = nil
         // Checked first without touching the clipboard, and again after it was written, because reading it can take time.
         let first = await look(for: target)

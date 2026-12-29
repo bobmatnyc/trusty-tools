@@ -196,8 +196,23 @@ import Testing
         #expect(!rig.app.prepareToQuit())
         rig.pauses.release()
         await rig.app.settle()
-        #expect(rig.mac.fields[2]?.text == "secret words" && rig.app.phase == .idle)
+        #expect(rig.mac.fields[2]?.text == "secret words" && rig.mac.presses == 1)
+        #expect(rig.app.phase == .notice(.quitWaited), "no quit is refused without a word")
         #expect(rig.app.prepareToQuit())
+    }
+
+    /// Between the click and the first step of the insertion.
+    @Test(arguments: [true, false]) func aStopRightAfterTheClickIsNotForgotten(isQuit: Bool) async {
+        await keepText()
+        rig.app.insertHeldText()
+        if isQuit { #expect(!rig.app.prepareToQuit()) } else { rig.app.interrupt() }
+        await rig.app.settle()
+        #expect(rig.mac.presses == 0 && rig.mac.transient.isEmpty && rig.mac.hasOldClipboard)
+        #expect(rig.app.phase == .held("secret words", .focusMoved), "kept for the reason it had")
+        #expect(rig.app.isBlockedByHeldText == isQuit)
+        rig.app.insertHeldText()
+        await rig.app.settle()
+        #expect(rig.mac.fields[2]?.text == "secret words" && rig.app.phase == .idle, "a new click counts again")
     }
 
     @Test(arguments: [CGRect(x: 0, y: 0, width: 1_440, height: 875), CGRect(x: -1_920, y: 200, width: 1_920, height: 1_055),

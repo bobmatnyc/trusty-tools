@@ -35,6 +35,7 @@ extension Notice {
         case .notReady: "Nothing was recorded: the speech engine is not ready. See below."
         case .recognitionFailed: "Speech recognition failed. Nothing was inserted. Dictate again, or choose another engine below."
         case .nothingHeard: "No words were heard. Nothing was inserted."
+        case .quitWaited: "Your text was inserted first, so Trusty Voice did not quit. You can quit now."
         }
     }
 }
