@@ -20,7 +20,6 @@
 
 use trusty_mpm::client::{
     CommandExecutor, CommandResult, ManagedSessionSummary, TrustyCommand, resolve_unique,
-    without_tombstones,
 };
 
 use crate::cli::SessionAction;
@@ -217,7 +216,7 @@ pub(crate) fn render_cli(result: &CommandResult) -> String {
 /// needs the record's own captured `pane_id` too. Both callers now share this
 /// one fetch-and-resolve, rather than each re-implementing the "list, then
 /// `resolve_unique`" round trip.
-/// What: fetches the managed list via the shared client
+/// What: reads the managed records through `session::target::live_records`
 /// and returns a clone of the matched [`ManagedSessionSummary`], or `None`
 /// when nothing matches. #14104: a list that cannot be read is an error, a
 /// tombstone matches only by its exact id, and a name that several live
@@ -232,18 +231,14 @@ pub(crate) async fn resolve_managed_summary(
 ) -> anyhow::Result<Option<ManagedSessionSummary>> {
     // #14104: an unread list is no proof that the name is not managed. Taken as
     // such, `stop` ran the project DELETE, which decommissions managed records.
-    let sessions = daemon.list_managed_sessions().await.map_err(|e| {
-        anyhow::anyhow!("could not list managed sessions to resolve '{id_or_name}': {e}")
-    })?;
-    // #14104: a tombstone must not hide the live session of the same name.
-    let sessions = without_tombstones(sessions, id_or_name);
+    let sessions = super::session::target::live_records(daemon, id_or_name).await?;
     resolve_unique(&sessions, id_or_name)
         .map(|found| found.cloned())
         .map_err(anyhow::Error::msg)
 }
 
 /// Resolve a fuzzy id/name against the managed session list (managed-vs-project
-/// routing decision for `stop`/`resume`).
+/// routing decision for `resume`; `stop` uses `session::target::stop_target`).
 ///
 /// Why (#1218): the canonical `tm session stop`/`resume` verbs are managed-aware
 /// — a managed id/name routes to the managed runtime; anything else falls back to

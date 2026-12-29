@@ -26,7 +26,7 @@ mod output;
 mod shared_name_tests;
 mod start;
 // #9834/#9862: session target resolution for pause/events/run/activity/info.
-mod target;
+pub(crate) mod target;
 
 use instructions::{compose_session_instructions, print_excluded_scope};
 
@@ -67,9 +67,7 @@ pub(crate) async fn session(
             // otherwise fall back to the project-session DELETE path. This keeps
             // one intuitive verb that does the right thing for both families (the
             // #842 driver skill documents `stop`).
-            if let Some(managed_id) =
-                crate::commands::managed_route::resolve_managed_match(daemon, &id_or_name).await?
-            {
+            if let Some(managed_id) = target::stop_target(daemon, &id_or_name).await? {
                 crate::commands::managed::session_stop(daemon, managed_id).await?;
             } else if daemon.kill_session(&id_or_name).await? {
                 println!("stopped {id_or_name}");

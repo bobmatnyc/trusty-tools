@@ -177,16 +177,24 @@ pub fn classify_target<'a, T: Resolvable>(items: &'a [T], query: &str) -> Target
 ///
 /// Why: a verb may try the project-session route for an ambiguous prefix, but
 /// for a name two sessions hold it must act on neither.
-/// What: names the count and every full id. The text never contains "not
-/// found", which the proxy reads as a vanished session.
-/// Test: `shared_name_refusal_lists_full_ids_and_ignores_a_prefix_14104`.
+/// What: names the count and every full id. It says "use a full id" only for
+/// live rows: a project delete by a stopped row's id ends the tmux session of
+/// that name, which may be another one's. The text never contains "not found",
+/// which the proxy reads as a vanished session.
+/// Test: `shared_name_refusal_lists_full_ids_and_ignores_a_prefix_14104`,
+/// `a_refusal_of_stopped_rows_does_not_tell_to_use_an_id_14104`.
 pub fn shared_name_refusal<T: Resolvable>(rows: &[&T], query: &str) -> Option<String> {
     if rows.is_empty() || rows.iter().any(|r| r.resolve_name() != query) {
         return None;
     }
     let ids: Vec<String> = rows.iter().map(|r| r.resolve_id()).collect();
+    let advice = if rows.iter().all(|r| r.liveness() == Liveness::Live) {
+        "nothing was done, use a full id"
+    } else {
+        "none of them is live, nothing was done"
+    };
     Some(format!(
-        "session name '{query}' is ambiguous: {} sessions share it ({}); nothing was done, use a full id",
+        "session name '{query}' is ambiguous: {} sessions share it ({}); {advice}",
         ids.len(),
         ids.join(", ")
     ))
@@ -212,10 +220,18 @@ pub fn resolve_unique<'a, T: Resolvable>(
 ///
 /// Why: a verb that acts on a session must not stop at a managed tombstone
 /// when a live project session holds the same name.
-/// Test: `stop_and_pause_reach_the_live_project_session_past_a_tombstone_14104`,
+/// What: when any item, a tombstone included, holds the exact name, items that
+/// only share it as a prefix are dropped too. Otherwise the name of a dead
+/// `api` would lead to a live `api-2`.
+/// Test: `stop_of_a_tombstones_name_takes_no_prefix_match_14104`,
+/// `stop_and_pause_reach_the_live_project_session_past_a_tombstone_14104`,
 /// `stop_by_exact_id_still_reaches_a_record_that_is_not_live_14104`.
 pub fn without_tombstones<T: Resolvable>(mut items: Vec<T>, query: &str) -> Vec<T> {
-    items.retain(|i| i.id_matches(query) || i.liveness() != Liveness::Terminal);
+    let exact = items.iter().any(|i| i.resolve_name() == query);
+    items.retain(|i| {
+        i.id_matches(query)
+            || (i.liveness() != Liveness::Terminal && (!exact || i.resolve_name() == query))
+    });
     items
 }
 

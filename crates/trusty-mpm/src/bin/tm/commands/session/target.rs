@@ -1,6 +1,6 @@
 //! Managed-session target resolution for `pause`, `events`, `run` and
 //! `activity` (#9834), and the combined project + managed resolution for
-//! `info` (#9862).
+//! `info` (#9862) and `stop` (#14104).
 //!
 //! Why: those verbs resolved only project sessions or sent the raw argument,
 //! so a managed session name read "not found" or reached the wrong route.
@@ -14,7 +14,7 @@
 
 use trusty_mpm::client::{
     DaemonClient, Liveness, ManagedSessionSummary, Resolvable, TargetMatch, classify_target,
-    shared_name_refusal, without_tombstones,
+    resolve_unique, shared_name_refusal, without_tombstones,
 };
 
 /// How a target classified against the managed session list.
@@ -70,6 +70,81 @@ async fn list(
     })
 }
 
+/// The managed records a verb may act on for `id_or_name` (#14104).
+///
+/// Why: with `tm-api` decommissioned and `tm-api-2` live, `stop tm-api` must
+/// not reach `tm-api-2` by its prefix.
+/// What: the list [`without_tombstones`]. When only tombstones hold the exact
+/// name, a project session of exactly that name is the target, so the result
+/// is empty; without one it is an error, and the verb sends nothing.
+/// Test: `stop_of_a_tombstones_name_takes_no_prefix_match_14104`,
+/// `other_verbs_on_a_tombstones_name_take_no_prefix_match_14104`,
+/// `an_exact_project_name_beats_a_managed_prefix_match_14104`.
+pub(crate) async fn live_records(
+    daemon: &DaemonClient,
+    id_or_name: &str,
+) -> anyhow::Result<Vec<ManagedSessionSummary>> {
+    let all = list(daemon, id_or_name).await?;
+    let held = all.iter().any(|m| m.resolve_name() == id_or_name);
+    let left = without_tombstones(all, id_or_name);
+    if held && left.is_empty() {
+        let project = project_rows(daemon).await?;
+        if !project.iter().any(|r| r.name == id_or_name) {
+            anyhow::bail!(
+                "session '{id_or_name}' not found: no live session has this name, only a decommissioned or deleted one"
+            );
+        }
+    }
+    Ok(left)
+}
+
+/// The managed id `stop` acts on, or `None` for the project route (#14104).
+///
+/// Why: a stopped managed record must not hide a live project session of the
+/// same name; `stop` then reported success while that session kept running.
+/// What: an exact id or a live managed holder of the exact name decides alone.
+/// Otherwise the project list is read too, as `info` does: a project session
+/// of exactly that name beats a managed prefix match. A live one beside a
+/// managed record that is not live is an error naming both. It is not deleted
+/// by name, because the two rows can describe one tmux session and the delete
+/// decommissions a managed record that is not stored as stopped.
+/// Test: `stop_names_a_stopped_record_and_the_live_project_session_14104`,
+/// `an_exact_project_name_beats_a_managed_prefix_match_14104`,
+/// `stop_by_shared_name_reaches_the_one_stopped_record_14104`.
+pub(crate) async fn stop_target(
+    daemon: &DaemonClient,
+    id_or_name: &str,
+) -> anyhow::Result<Option<String>> {
+    let managed = live_records(daemon, id_or_name).await?;
+    let holders: Vec<_> = managed
+        .iter()
+        .filter(|m| m.resolve_name() == id_or_name)
+        .collect();
+    let settled = managed.iter().any(|m| m.id_matches(id_or_name))
+        || holders.iter().any(|m| m.liveness() == Liveness::Live);
+    if !settled {
+        let mut project = project_rows(daemon).await?;
+        project.retain(|r| r.name == id_or_name);
+        if holders.is_empty() && !project.is_empty() {
+            return Ok(None);
+        }
+        project.retain(|r| r.liveness == Liveness::Live);
+        if !project.is_empty() {
+            let dead: Vec<&str> = holders.iter().map(|m| m.id.as_str()).collect();
+            let live: Vec<&str> = project.iter().map(|r| r.id.as_str()).collect();
+            anyhow::bail!(
+                "session name '{id_or_name}' is ambiguous: managed session {} is not live, project session {} is; nothing was done; to stop the live one, use its id {}",
+                dead.join(", "),
+                live.join(", "),
+                live.join(" or ")
+            );
+        }
+    }
+    resolve_unique(&managed, id_or_name)
+        .map(|found| found.map(|m| m.id.clone()))
+        .map_err(anyhow::Error::msg)
+}
+
 /// Classify `id_or_name` against `managed` by the shared precedence.
 ///
 /// What: id-exact, name-exact, unique name-prefix. #14104: a name that several
@@ -107,7 +182,7 @@ pub(crate) async fn project_only(
     verb: ProjectVerb,
 ) -> anyhow::Result<Option<String>> {
     // #14104: a tombstone must not hide a live project session of that name.
-    let managed = without_tombstones(list(daemon, id_or_name).await?, id_or_name);
+    let managed = live_records(daemon, id_or_name).await?;
     match resolve(&managed, id_or_name)? {
         Resolved::Managed(id) => {
             let (name, alternative) = verb.words(&id);
