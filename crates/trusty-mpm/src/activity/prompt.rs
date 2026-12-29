@@ -222,7 +222,7 @@ fn is_quote_mark(row: &str) -> bool {
 }
 
 /// The text of a row that starts with a circle, after an indent or a marker.
-fn circled(row: &str) -> Option<&str> {
+pub(super) fn circled(row: &str) -> Option<&str> {
     let text = row.trim_start_matches([' ', '❯']);
     (text.len() < row.len() && text.starts_with(['◯', '○', '◉', '⏺', '●'])).then_some(text)
 }

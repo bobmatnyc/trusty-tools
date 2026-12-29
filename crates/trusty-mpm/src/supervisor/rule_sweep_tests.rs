@@ -258,6 +258,7 @@ const ALLOWED: &[&str] = &[
     "super::prompt::Footer",
     "super::prompt::MENU_HINTS",
     "super::prompt::Menu",
+    "super::prompt::circled",
     "super::prompt::clean_question",
     "super::prompt::clean_rows",
     "super::prompt::is_counted_agent",
@@ -289,6 +290,8 @@ const ALLOWED: &[&str] = &[
     "tracing::warn",
     "usize::MAX",
     "usize::from",
+    // Counts the columns of a text; no I/O.
+    "unicode_width::UnicodeWidthStr",
     "trusty_common::credentials::shape_redact::redact",
     "watchdog::DetachedSweep",
     "watchdog::DetachedSweep::new",
