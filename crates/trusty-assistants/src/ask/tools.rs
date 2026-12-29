@@ -580,7 +580,9 @@ pub(crate) fn build_registry_with(
     if gate_writes {
         // #13772: provider-read facts where an account is bound, else Review.
         let facts = facts_for(&scratch, Arc::clone(&binding), assistant);
-        registry = approved_write::wrap_with_facts(registry, home, session, binding, facts);
+        // The title of an event or task that a proposed write names by its id.
+        let items = Some(Arc::new(approved_write::ItemReader::live(home)));
+        registry = approved_write::wrap_with_items(registry, home, session, binding, facts, items);
     }
     // #12453 M24: before the two listings, so each lists only what stays.
     // #12453 F3: an `event` thread is read-only whatever the request origin.
