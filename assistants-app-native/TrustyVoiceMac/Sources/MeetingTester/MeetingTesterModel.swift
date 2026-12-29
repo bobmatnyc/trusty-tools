@@ -38,8 +38,12 @@ import VoiceMacCore
     public private(set) var message: MeetingMessage?
     public private(set) var meetings: [SavedMeeting] = []
     public private(set) var playing: SavedMeeting.ID?
-    /// The recording whose text `text` holds or makes. The text is in memory only.
+    /// The recording whose text `text` holds or makes.
     public private(set) var textOf: SavedMeeting.ID?
+    /// What `text` holds is in the file beside the sound. The names in it are not.
+    public private(set) var isTextSaved = false
+    /// The recordings with a saved text.
+    public private(set) var withText: Set<SavedMeeting.ID> = []
     /// The text is in front of the list.
     public var isTextShown = false
     /// The recording that the user is asked about.
@@ -83,6 +87,7 @@ import VoiceMacCore
         self.maximumSeconds = maximumSeconds
         self.maximumPieces = maximumPieces
         self.create = create
+        text.meetingFinished = { [weak self] in self?.save($0) }
         recovery = Task { await recover() }
     }
 
@@ -126,7 +131,7 @@ import VoiceMacCore
     public var isPreviewShown: Bool {
         if case .recording = phase { preview.isShown } else { false }
     }
-    /// Where the sound of the meetings lies.
+    /// Where the sound and the texts of the meetings lie.
     public var folder: URL { store.root }
 
     // MARK: Record
@@ -365,6 +370,8 @@ import VoiceMacCore
         do {
             let all = try await Task.detached { [store] in try store.list() }.value
             meetings = all.filter { $0.id != openID }
+            // After the wait, so that a text saved meanwhile counts.
+            withText = Set(meetings.map(\.id).filter { store.hasText($0) })
         } catch {
             message = .listFailed
         }
@@ -391,28 +398,76 @@ import VoiceMacCore
 
     /// The microphone track is the user; the other track is split into speakers. In a meeting in person the microphone
     /// track is split. A track that gave no sound is left out.
+    /// A saved text stays until the new one is complete.
     public func makeText(_ meeting: SavedMeeting) {
         guard meetings.contains(meeting) else { return }
+        let tracks = self.tracks(in: meeting)
+        guard tracks.you != nil || tracks.others != nil else { return }
+        hold(meeting, isSaved: false)
+        ports.makeText(tracks)
+    }
+
+    /// The text that is open or being made, or else the saved one. Nothing is recognized.
+    public func showText(_ meeting: SavedMeeting) {
+        guard meetings.contains(meeting) else { return }
+        let isOpen = switch text.state {
+        case .working, .needsAppleFiles, .downloading, .done: textOf == meeting.id
+        case .empty, .cancelled, .failed: false
+        }
+        if !isOpen, withText.contains(meeting.id) {
+            guard let saved = store.text(of: meeting.id) else {
+                // Now "Make Text" is offered.
+                withText.remove(meeting.id)
+                message = .textUnreadable
+                return
+            }
+            hold(meeting, isSaved: true)
+            text.showMeeting(saved, of: tracks(in: meeting))
+        } else if textOf == meeting.id {
+            isTextShown = true
+        }
+    }
+
+    private func hold(_ meeting: SavedMeeting, isSaved: Bool) {
+        textOf = meeting.id
+        isTextShown = true
+        isTextSaved = isSaved
+        if message == .textNotSaved || message == .textUnreadable { message = nil }
+    }
+
+    /// The complete text of `textOf`. What is on the screen stays, also when this fails.
+    private func save(_ transcript: FileTranscript) {
+        guard let id = textOf else { return }
+        do {
+            try store.save(transcript, of: id)
+            isTextSaved = true
+            withText.insert(id)
+        } catch {
+            message = .textNotSaved
+        }
+    }
+
+    private func tracks(in meeting: SavedMeeting) -> MeetingTracks {
         func file(_ track: MeetingTrack) -> URL? {
             guard !meeting.missing.contains(track) else { return nil }
             let name = MeetingStore.file(track, in: meeting.directory).lastPathComponent
             return meeting.tracks.first { $0.lastPathComponent == name }
         }
-        let tracks = meeting.inPerson ? MeetingTracks(you: nil, others: file(.me))
+        return meeting.inPerson ? MeetingTracks(you: nil, others: file(.me))
             : MeetingTracks(you: file(.me), others: file(.others))
-        guard tracks.you != nil || tracks.others != nil else { return }
-        textOf = meeting.id
-        isTextShown = true
-        ports.makeText(tracks)
     }
 
-    /// After the user's answer to the question. Nothing else deletes a recording.
+    /// After the user's answer to the question, and the text goes with it. Nothing else deletes a recording.
     public func delete(_ meeting: SavedMeeting) async {
         toDelete = nil
         guard meetings.contains(meeting) else { return }
         if playing == meeting.id { stopPlaying() }
         ports.closeText(meeting.directory)
-        if textOf == meeting.id { (textOf, isTextShown) = (nil, false) }
+        if textOf == meeting.id {
+            // Also when no sound is left, by which the line above knows it.
+            text.close()
+            (textOf, isTextShown, isTextSaved) = (nil, false, false)
+        }
         do { try store.delete(meeting.directory) } catch { message = .deleteFailed }
         await reload()
     }

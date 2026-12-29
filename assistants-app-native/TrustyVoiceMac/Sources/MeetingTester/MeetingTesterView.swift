@@ -48,7 +48,7 @@ public struct MeetingTesterView: View {
     @ViewBuilder private var record: some View {
         switch model.phase {
         case .idle:
-            line("Records a meeting on this Mac, and writes the text after you stop. All of it stays on this Mac.")
+            line("Records a meeting on this Mac, and writes the text after you stop. Both are saved on this Mac only.")
             HStack {
                 Button("Record a Meeting…") {
                     voices.hideList()
@@ -73,7 +73,7 @@ public struct MeetingTesterView: View {
                 ? "Your microphone is recorded, and the speakers are told apart afterwards."
                 : "Your microphone is \u{201C}You\u{201D}; the sound of the app is the others. Use headphones: through "
                     + "loudspeakers your microphone hears the others, and their words appear as yours.")
-            line("The sound is saved on this Mac until you delete it here. Nothing is sent anywhere. Closing this window "
+            line("The sound and its text are saved on this Mac until you delete them here. Nothing is sent anywhere. Closing this window "
                  + "or changing to Mini ends the recording; so do sleep, a locked screen and quitting. It goes on while "
                  + "the window is covered, in the Dock or on another desktop.")
             HStack {
@@ -123,8 +123,8 @@ public struct MeetingTesterView: View {
             } else {
                 Button("Play") { model.play(meeting) }
             }
-            if model.textOf == meeting.id {
-                Button("Show Text") { model.isTextShown = true }
+            if model.textOf == meeting.id || model.withText.contains(meeting.id) {
+                Button("Show Text") { model.showText(meeting) }
             } else {
                 Button("Make Text") { model.makeText(meeting) }
             }
@@ -135,7 +135,14 @@ public struct MeetingTesterView: View {
     @ViewBuilder private var text: some View {
         HStack {
             Button("Back to the Recordings") { model.isTextShown = false }
-            Text("The text is not saved. Copy what you want to keep.").foregroundStyle(.secondary)
+            if case .done = model.text.state, let meeting = model.meetings.first(where: { $0.id == model.textOf }),
+               !meeting.tracks.isEmpty {
+                Button("Make Text Again") { model.makeText(meeting) }
+            }
+        }
+        if case .done = model.text.state {
+            line(model.isTextSaved ? "The text is saved beside the recording and is deleted with it. Names are not saved."
+                : "This text is not saved. Copy what you want to keep.").foregroundStyle(.secondary)
         }
         if let message = model.message { line(message.line).foregroundStyle(.orange) }
         aboveTheText

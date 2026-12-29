@@ -146,7 +146,12 @@ It records a meeting and writes the text after the user presses Stop. It is in F
   of the other track are told apart. In person, the speakers of the microphone are told apart. Without headphones, the
   words of the others can appear as “You”.
 - Everything stays on this Mac. The sound lies in `~/Library/Application Support/io.trusty.voice.mac/Meetings`, only for
-  the user's account and excluded from backup, until the user deletes it in the list. The text is not saved.
+  the user's account and excluded from backup, until the user deletes it in the list.
+- The text made after Stop is saved in the folder of its recording, as `transcript.json`, with the times and the speaker
+  numbers, for the same account only. “Delete…” removes the sound and the text together. It is written whole or not at
+  all. After a restart “Show Text” opens it without a new recognition. If it cannot be read, the app says so and offers
+  “Make Text”. If it cannot be saved, the app says so and the text stays on the screen.
+- The names of speakers are not in the file, so no deleted voice leaves its name there. They last while the text is open.
 - Only one of dictation and the two testers has the microphone. The recording goes on while Full is covered, in the
   Dock or on another desktop, and the robot in the menu bar has its red point. Closing Full, changing to Mini, sleep, a
   dark or locked screen and quitting close the files at once.
@@ -168,7 +173,7 @@ It records a meeting and writes the text after the user presses Stop. It is in F
 In the text of a meeting the user can tick “Remember for future meetings” for a named speaker, after that person agreed.
 The app then asks, and stores a list of numbers made from the voice, the name and the date. From then on it compares
 each new meeting text with the stored voices as soon as the text is ready, without a click, also after “Make Text” on an
-older recording. (If the voices cannot be opened, it does not try again by itself until the list or a tick of “Remember”
+older recording and when a saved text is opened. (If the voices cannot be opened, it does not try again by itself until the list or a tick of “Remember”
 opens them, or the app restarts.) It only suggests: it asks “Sounds like …?”, and a speaker gets a name only after a click. With no
 stored voice nothing is compared and the Keychain is not asked. Numbers are stored only after the user confirms. No sound
 is stored.
