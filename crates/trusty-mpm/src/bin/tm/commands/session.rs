@@ -22,6 +22,8 @@ pub(crate) mod catchup;
 // module — this file was at the 500-SLOC production cap.
 pub(crate) mod instructions;
 mod output;
+#[cfg(test)]
+mod shared_name_tests;
 mod start;
 // #9834/#9862: session target resolution for pause/events/run/activity/info.
 mod target;

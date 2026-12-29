@@ -256,4 +256,70 @@ mod tests {
             Some("m-1")
         );
     }
+
+    /// Managed rows of one name: `(id, display state, persisted state)`.
+    fn shared(
+        rows: &[(&str, &str, &str)],
+    ) -> Vec<crate::client::http_client::ManagedSessionSummary> {
+        let rows: Vec<_> = rows
+            .iter()
+            .map(|(id, state, persisted)| {
+                serde_json::json!({
+                    "id": id, "name": "api", "state": state, "persisted_state": persisted
+                })
+            })
+            .collect();
+        serde_json::from_value(serde_json::Value::Array(rows)).expect("managed rows")
+    }
+
+    /// #14104: the live record holds a shared name, in either list order, also
+    /// when a stopped record of that name is displayed `active`.
+    #[test]
+    fn a_shared_name_resolves_to_the_live_record_14104() {
+        let mut rows = shared(&[
+            ("dead", "decommissioned", "decommissioned"),
+            ("gone", "deleted", "deleted"),
+            ("old", "active", "stopped"),
+            ("live", "active", "active"),
+        ]);
+        for _ in 0..2 {
+            let found = resolve_target(&rows, "api").map(|s| s.id.as_str());
+            assert_eq!(found, Some("live"));
+            rows.reverse();
+        }
+        // An exact id still reaches every record.
+        for id in ["dead", "gone", "old", "live"] {
+            assert_eq!(resolve_target(&rows, id).map(|s| s.id.as_str()), Some(id));
+        }
+    }
+
+    /// #14104: with no live record, the one stopped record beats a tombstone.
+    #[test]
+    fn a_stopped_record_beats_a_tombstone_of_the_same_name_14104() {
+        let rows = shared(&[
+            ("dead", "decommissioned", "decommissioned"),
+            ("old", "stopped", "stopped"),
+        ]);
+        assert_eq!(
+            resolve_target(&rows, "api").map(|s| s.id.as_str()),
+            Some("old")
+        );
+    }
+
+    /// #14104: two live records of one name are ambiguous, never the first.
+    #[test]
+    fn two_live_records_of_one_name_are_ambiguous_14104() {
+        let rows = shared(&[
+            ("dead", "decommissioned", "decommissioned"),
+            ("live-1", "active", "active"),
+            ("live-2", "active", "active"),
+        ]);
+        match classify_target(&rows, "api") {
+            TargetMatch::Ambiguous(all) => {
+                let ids: Vec<_> = all.iter().map(|s| s.id.as_str()).collect();
+                assert_eq!(ids, ["live-1", "live-2"]);
+            }
+            other => panic!("expected Ambiguous, got {other:?}"),
+        }
+    }
 }
