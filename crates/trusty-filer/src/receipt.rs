@@ -169,10 +169,17 @@ impl Receipt {
         }
         if !ended {
             let facts = Facts::new(host, scope);
-            for (step, intent) in receipt.steps.iter_mut().zip(intent) {
+            // Steps run in order, so one before a step that ran was not left out.
+            // Test: `a_chain_without_its_intent_lines_is_not_complete_after_undo`.
+            let mut later_ran = false;
+            for (step, intent) in receipt.steps.iter_mut().zip(intent).rev() {
                 if step.state != StepState::Done {
                     step.state = settle(&facts, &step.op, intent);
                 }
+                if later_ran && step.state == StepState::NotStarted {
+                    step.state = StepState::Unclear;
+                }
+                later_ran |= intent || step.state == StepState::Done;
             }
         }
         Ok(receipt)

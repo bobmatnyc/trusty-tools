@@ -1,7 +1,7 @@
 //! `undo`: the old state comes back, and nothing newer is lost.
 
 use super::*;
-use crate::{RECEIPT_FORMAT, Receipt, apply, undo};
+use crate::{RECEIPT_FORMAT, Receipt, StepState, apply, undo};
 
 /// Applies `Docs` and `Text` rules and returns the state before.
 fn applied() -> (Tree, Receipt, BTreeMap<String, String>) {
@@ -147,4 +147,18 @@ fn a_second_undo_of_a_chain_moves_nothing() {
         assert_eq!(tree.state()["b/x"], in_b);
         assert!(!tree.at("a/x").exists());
     }
+}
+
+#[test]
+fn a_chain_without_its_intent_lines_is_not_complete_after_undo() {
+    let (tree, _, _) = chain("same", "same");
+    let text = std::fs::read_to_string(tree.receipt()).unwrap();
+    let first = text.split_inclusive('\n').next().unwrap();
+    std::fs::write(tree.receipt(), first).unwrap();
+
+    let receipt = Receipt::load(&tree.scope(), &tree.receipt()).unwrap();
+    assert_eq!(receipt.steps[0].state, StepState::Unclear);
+    assert_eq!(receipt.steps[1].state, StepState::Done);
+    let report = undo(&tree.scope(), &receipt).unwrap();
+    assert!(!report.is_complete(), "{report:?}");
 }
