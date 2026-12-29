@@ -269,6 +269,9 @@ class Node:
         self.log_start(argv)
         return self.run(argv, test_input, timeout, env={**env, "TC_TEST": command}, check=False)
 
+    def remove_test(self) -> None:
+        """#14626: remove a test container that a killed agent left; a node with no containers has none."""
+
     def log_start(self, argv: list[str]) -> None:
         """Record a container start; a node with no containers records nothing."""
 
@@ -504,6 +507,9 @@ class EvoNode(Node):
         """
         names = (self.container, f"{self.container}-fwd", f"{self.container}-test")
         self.run(self._ssh(self._docker("rm", "-f", *names)), timeout=NODE_CMD_TIMEOUT_S, check=False)
+
+    def remove_test(self) -> None:
+        self.run(self._ssh(self._docker("rm", "-f", f"{self.container}-test")), timeout=NODE_CMD_TIMEOUT_S, check=False)
 
     def leftovers(self) -> list[str]:
         return self.labelled(self.run_id)
