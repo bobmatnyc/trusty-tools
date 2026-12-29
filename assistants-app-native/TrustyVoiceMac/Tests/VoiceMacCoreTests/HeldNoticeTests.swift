@@ -42,6 +42,20 @@ import Testing
         #expect(!rig.app.needsHeldNotice)
     }
 
+    @Test(arguments: [ViewMode.mini, .full]) func theNoticeShowsNoListAndNoEngine(view: ViewMode) async {
+        rig.app.switchView(to: view)
+        rig.app.openHistory()
+        full()
+        #expect(rig.app.isListInPane && rig.app.isEngineInPane)
+        await keepText()
+        rig.app.openHistory()
+        full()
+        #expect(rig.app.needsHeldNotice && rig.app.isHistoryOpen && rig.app.isPaneOpen)
+        #expect(!rig.app.isListInPane && !rig.app.isEngineInPane)
+        rig.app.dismiss()
+        #expect(rig.app.isListInPane, "the list was open before")
+    }
+
     @Test func theNoticeSaysWhatHappenedWithoutTheText() async throws {
         await keepText()
         let words = try #require(rig.app.heldAnnouncement)

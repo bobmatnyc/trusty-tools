@@ -12,6 +12,10 @@ extension DictationController {
         return !(isFullVisible && fullHasKeyboard) && !isEditedInFull
     }
 
+    /// The notice floats over another app, so it shows only the kept text, whatever panel is open. The panel comes back after it.
+    public var isListInPane: Bool { isHistoryOpen && !needsHeldNotice }
+    public var isEngineInPane: Bool { isPaneOpen && !needsHeldNotice }
+
     /// Not when the text may be in the field already: it could go in twice. Not blindly either, while the text is hidden.
     public var canInsertHeldText: Bool {
         guard case .held(_, let reason) = phase else { return false }

@@ -18,7 +18,7 @@ struct PaneView: View {
                     EngineView(app: app)
                     Button("Open a recording…", action: openRecording)
                 }
-                if app.isHistoryOpen { HistoryView(app: app, height: 220).buttonStyle(.bordered) }
+                if app.isListInPane { HistoryView(app: app, height: 220).buttonStyle(.bordered) }
                 if app.phase == .idle || app.phase == .recording, app.draft == nil {
                     HStack {
                         Spacer()
@@ -47,7 +47,7 @@ struct PaneView: View {
     private var showsEngine: Bool {
         switch app.phase {
         case .notice(.notReady), .notice(.recognitionFailed), .notice(.languageUnsupported): true
-        default: app.isPaneOpen
+        default: app.isEngineInPane
         }
     }
 }
