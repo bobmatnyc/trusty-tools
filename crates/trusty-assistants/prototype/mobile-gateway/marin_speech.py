@@ -37,8 +37,9 @@ TONES = {
     "serious": " Use a serious and factual voice.",
 }
 PACE = (0.8, 1.2)  # in steps of 0.05; 1.0 is today's speech
-# From the provider's reference, see the app contract "Marin controls", provider facts. The reference does not name
-# MODEL for this field; a check with the real provider must confirm it.
+# From the provider's API reference, Realtime client events, `session.update`:
+# https://platform.openai.com/docs/api-reference/realtime-client-events/session/update
+# It does not name MODEL for this field; a check with the real provider must confirm it.
 SPEED_FIELD = ("session", "audio", "output", "speed")
 PAUSES = (0, 250, 500, 750, 1000)  # milliseconds of silence between sentences
 
