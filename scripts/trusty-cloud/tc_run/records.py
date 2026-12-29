@@ -15,9 +15,10 @@ from __future__ import annotations
 import fcntl
 import json
 import os
+import subprocess
 import sys
 import time
-from typing import Any
+from typing import Any, Callable
 
 from . import metrics, nodes, ops, recovery, signer_end
 from .rundir import RunDir, pid_alive
@@ -26,6 +27,7 @@ from .signers import signer_state
 FORMAT = 2
 NO_START = "no-start"       # #14192: a file, as `start` may still write run.json; the agent looks under its lock
 END_VERBS = ("stop", "teardown", "cleanup", "finalize")      # #14626: with the agent gone, they also end the signer
+LOCK_WAIT_S = 30.0          # #14626: longer than another verb needs to end the signer (`signer_end`: at most about 25 s)
 UNRECORDED = "the agent ended without recording the run's end; events may be missing"
 
 
@@ -48,14 +50,14 @@ def hold(rd: RunDir, wait_s: float | None = 0.0) -> int | None:
             raise
 
 
-def hold_if_agent_gone(rd: RunDir, state: dict[str, Any]) -> int | None:
+def hold_if_agent_gone(rd: RunDir, state: dict[str, Any], wait_s: float = 5.0) -> int | None:
     """The run directory's lock when the agent is proven gone, else `None`.
 
     A dead pid is proof. A live pid may be another process by now, so a free lock is proof too, but only for an agent
     that takes the lock (`agent_lock`); an older one shows the run in its command.
     """
     if not pid_alive(state.get("agent_pid")):
-        return hold(rd, 5.0)                    # another verb may be marking the run
+        return hold(rd, wait_s)                 # another verb may be marking the run
     shown = "" if state.get("agent_lock") else nodes.ps("-o", "command=", "-p", str(state["agent_pid"])).stdout
     return hold(rd) if state.get("agent_lock") or shown and rd.path.name not in shown else None
 
@@ -153,11 +155,15 @@ def set_metrics_aside(rd: RunDir) -> None:
             os.replace(path, path.with_name(f"{path.stem}.stale.json"))
 
 
+class NotLooked(Exception):
+    """#14626: a run's signer could not be looked at; never the same as a signer that has ended."""
+
+
 def end_signer(rd: RunDir, verb: str) -> tuple[dict[str, Any], bool] | None:
     """#14626: end the signer of a run whose agent is gone, if its end is not on record yet, and save that.
 
-    Returns the run's state and whether it is saved; `None` for a run with no signer, or with an agent that lives, which
-    ends it itself.
+    Returns the run's state and whether it is saved; `None` only for a run with no signer, and for a `finalize` that the
+    living agent answered. Raises `NotLooked` when an agent or another verb still has the run, or on an error.
     Test: `tests.test_signer_end.CrashTest`, `tests.test_signer_end_guard`.
     """
     state = rd.load()
@@ -165,9 +171,16 @@ def end_signer(rd: RunDir, verb: str) -> tuple[dict[str, Any], bool] | None:
         return None
     if signer_end.ended(state):
         return state, True
-    fd = hold_if_agent_gone(rd, state)
+    try:
+        fd = hold_if_agent_gone(rd, state, LOCK_WAIT_S)
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        raise NotLooked(exc) from exc
     if fd is None:
-        return None
+        if pid_alive(state.get("agent_pid")):
+            if verb == "finalize":
+                return None
+            raise NotLooked("the run's agent may still live")
+        raise NotLooked(f"another verb holds the run's lock for more than {LOCK_WAIT_S:g} s; run `tc-run {verb}` again")
     try:                                        # the lock also keeps two verbs from ending it at once
         state = rd.load()
         if not state.get("agent_pid"):
@@ -184,13 +197,42 @@ def end_signers(runs: list[RunDir], verb: str) -> bool:
     for rd in runs:
         try:
             held = end_signer(rd, verb)
-        except (OSError, ValueError, KeyError) as exc:          # the other runs' signers must still end
+        except Exception as exc:  # noqa: BLE001 - the other runs' signers must still end
             good = _warn(f"{rd.path.name}: its signer was not looked at: {exc}")
+            print(f"{rd.path.name} signer=unknown (not looked at)\nfully_decommissioned=no: {exc}")
             continue
         if held and held[0]["signer"] != "ended":
             print(f"{rd.path.name} signer={held[0]['signer']}\nfully_decommissioned=no: {signer_why(held[0])}")
         good = good and (held is None or held[1] and held[0]["signer"] == "ended")
     return good
+
+
+def each(runs: list[RunDir], step: Callable[[RunDir], bool]) -> bool:
+    """`step` for each run of `cleanup --all`; an error names its run, counts as false and stops no other run (#14626)."""
+    good = True
+    for rd in runs:
+        try:
+            good = step(rd) and good
+        except Exception as exc:  # noqa: BLE001 - e.g. a run.json that is cut, or a full disk
+            good = _warn(f"{rd.path.name}: {type(exc).__name__}: {exc}")
+    return good
+
+
+def settle(rd: RunDir) -> bool:
+    """For `cleanup --all`, once nothing is left on the node: record that in a run which was not proven clean."""
+    state, saved = load(rd)
+    if ((state.get("cleanup") or {}).get("result") in ("unproven", "leftovers")
+            or not state.get("stop") and recovery.unsaved(state, rd)) and state.get("node") == "evo":
+        ops.cleanup(state, rd, nodes.make_node(state, rd), state["run_id"])
+        rd.save(state)
+    return saved
+
+
+def tell_work(rd: RunDir) -> bool:
+    """For `cleanup --all`: whether the run's work is safe; prints what was lost."""
+    if text := recovery.text(load(rd)[0]):
+        print(f"{rd.path.name} work={text}")
+    return not text
 
 
 def signer_why(state: dict[str, Any]) -> str:
@@ -203,7 +245,12 @@ def report(rd: RunDir, verb: str) -> int:
     """After every verb: name an incomplete run on stderr; 1 when that is not on disk. The signer: read again, for the
     verbs that end or check a run."""
     state, saved = load(rd)
-    held = end_signer(rd, verb) if verb in END_VERBS else None       # #14626: the last step of the verb
+    held, blind = None, None
+    try:
+        held = end_signer(rd, verb) if verb in END_VERBS else None      # #14626: the last step of the verb
+    except NotLooked as exc:
+        blind = f"its signer was not looked at: {exc}"
+        _warn(f"{rd.path.name}: {blind}")
     if held:
         state, saved = held[0], held[1] and saved
     why = metrics.incomplete(state)
@@ -213,13 +260,13 @@ def report(rd: RunDir, verb: str) -> int:
     lost = recovery.text(state) if checks or verb == "finalize" else None
     if lost:                                    # #14479: `status` only reports, so its exit code stays
         print(f"work={lost}")
-    signer = signer_state(state) if checks or held else None
+    signer = signer_state(state) if checks or held or blind else None
     if signer:
         print(f"signer={signer}")
         if end := signer_end.said(state):
             print(f"signer_end={end}")
-        if signer != "ended" and (state.get("cleanup") or held):
-            print(f"fully_decommissioned=no: {signer_why(state)}")
+        if blind or signer != "ended" and (state.get("cleanup") or held):
+            print(f"fully_decommissioned=no: {blind or signer_why(state)}")
     if signer == "ended" and saved and rd.metrics.exists() and not agent_lives(rd):
         # #14193: a call that the stop cut is logged after the run's last write; now the signer's account is final.
         new = metrics.build(state, rd.read_events(), ops.load_transcript(rd))["cost"]
@@ -227,5 +274,5 @@ def report(rd: RunDir, verb: str) -> int:
             saved = _save(rd, state)
     if why and saved and not (rd.path / "metrics.json").exists() and agent_gone(rd, state):
         saved = _save(rd, state)                # the verb's own mark could not replace the figures
-    alive = signer not in (None, "ended") and verb in END_VERBS
+    alive = blind or signer not in (None, "ended") and verb in END_VERBS
     return 0 if saved and (not (lost or alive) or verb == "status") else 1
