@@ -1,0 +1,427 @@
+import Foundation
+import Observation
+
+public enum Notice: Equatable, Sendable {
+    case microphoneMissing, microphoneReady, microphoneFailed
+    case languageUnsupported, modelReady
+    /// The chosen engine cannot use sound yet; the pane says why under the notice.
+    case notReady
+    case recognitionFailed, nothingHeard
+}
+
+public enum Phase: Equatable, Sendable {
+    /// `preparing`: the engine loads its model and the microphone is off.
+    case idle, starting, preparing, recording, transcribing, inserting
+    case notice(Notice)
+    /// Text that did not go into a field. It stays until the user copies or discards it.
+    case held(String, Reason)
+}
+
+/// Why: the shortcut, the pane and the menu all act on one dictation.
+/// What: the state of the app. Work on the microphone and the transcriber runs in `work`, one piece
+/// after the other; a cancel does not wait for the piece it ends. `run` changes with each start and cancel; a piece of an older run changes nothing.
+/// Test: `DictationControllerTests`, `ShortcutEditingTests`
+@MainActor @Observable public final class DictationController {
+    public internal(set) var phase = Phase.idle {
+        didSet { syncHotKeys() }
+    }
+    /// The picture of the sound for `ScopeTrace` and `ScopeWave`.
+    public let scope = ScopeModel()
+    /// The user's own words.
+    public let words: VocabularyModel
+    /// Set when a new recording was refused because of held text.
+    public private(set) var isBlockedByHeldText = false
+
+    /// Why no field was found, while text is held for that reason.
+    public private(set) var missingField: MissingField?
+
+    // Past dictations; see DictationController+History.swift.
+    public internal(set) var history = History()
+    public internal(set) var isHistoryOpen = false
+    /// The entry that was copied last, so that its button can say so.
+    public internal(set) var copiedID: Int?
+
+    // The speech engine; see DictationController+Engine.swift.
+    public internal(set) var engine: EngineID
+    /// Nil until the app has looked.
+    public internal(set) var model: SpeechModel?
+    public internal(set) var isPreparing = false
+    public internal(set) var download: ModelDownload?
+    public internal(set) var engineProblem: EngineProblem?
+
+    // The shortcut editor; see DictationController+Shortcut.swift.
+    public internal(set) var shortcut: Shortcut
+    public internal(set) var draft: Shortcut? { didSet { syncHotKeys() } }
+    public internal(set) var draftProblem: String?
+    public internal(set) var isShortcutRefused = false
+    public internal(set) var showsClashNote: Bool
+    public internal(set) var isPaneOpen = false
+    public private(set) var isAccessibilityMissing: Bool
+
+    // Mini and Full; see DictationController+Views.swift.
+    public internal(set) var viewMode: ViewMode
+    public internal(set) var section = FullSection.dictation
+    public internal(set) var isViewOpen = true
+    /// Full is open, but in the Dock, hidden or on another Space.
+    public internal(set) var isFullAway = false
+    /// The file panel is open. What it chooses is shown in Full.
+    public var isChoosingFile = false
+    /// Counts the wishes to have Full in front.
+    public internal(set) var fullRequests = 0
+    /// The start of the recording that runs or was the last one.
+    public private(set) var recordingStart = Date.distantPast
+
+    @ObservationIgnored let ports: Ports
+    @ObservationIgnored let insertion: TextInsertion
+    @ObservationIgnored var registered: Shortcut?
+    @ObservationIgnored var isEscapeRegistered = false
+    @ObservationIgnored var engineWork: Task<Void, Never>?
+    @ObservationIgnored var downloadWork: Task<Void, Never>?
+    @ObservationIgnored var downloadRun = 0
+    @ObservationIgnored private var run = 0
+    /// The sound, the recognition or the user's session ended by itself, so the text is not inserted.
+    @ObservationIgnored private var brokeEarly = false
+    /// A password field had the focus at the start, the stop or the insertion, so the text is not kept.
+    @ObservationIgnored private var isPrivate = false
+    @ObservationIgnored private var target: Task<Field?, Never>?
+    /// `inputCount` at the start and, once it came, right after the stop.
+    @ObservationIgnored private var inputs: (start: Int, stop: Int?) = (0, nil)
+    @ObservationIgnored private var work: Task<Void, Never>?
+
+    /// The system parts, real or fake.
+    public struct Ports {
+        let hotKeys: any HotKeys
+        let permissions: any Permissions
+        let focus: any FocusReader
+        let clipboard: any Clipboard
+        let pasteKey: any PasteKey
+        let microphone: any Microphone
+        /// The same object each time for the same engine.
+        let transcriber: @MainActor (EngineID) -> any Transcriber
+        let store: any SettingsStore
+        let vocabulary: any VocabularyStore
+        let log: any EventLog
+        let pause: @MainActor (Duration) async -> Void
+
+        public init(hotKeys: any HotKeys, permissions: any Permissions, focus: any FocusReader,
+                    clipboard: any Clipboard, pasteKey: any PasteKey, microphone: any Microphone,
+                    transcriber: @escaping @MainActor (EngineID) -> any Transcriber, store: any SettingsStore,
+                    vocabulary: any VocabularyStore, log: any EventLog,
+                    pause: @escaping @MainActor (Duration) async -> Void) {
+            self.hotKeys = hotKeys
+            self.permissions = permissions
+            self.focus = focus
+            self.clipboard = clipboard
+            self.pasteKey = pasteKey
+            self.microphone = microphone
+            self.transcriber = transcriber
+            self.store = store
+            self.vocabulary = vocabulary
+            self.log = log
+            self.pause = pause
+        }
+    }
+
+    public init(_ ports: Ports) {
+        self.ports = ports
+        words = VocabularyModel(ports.vocabulary)
+        insertion = TextInsertion(focus: ports.focus, clipboard: ports.clipboard, pasteKey: ports.pasteKey,
+                                  permissions: ports.permissions, pause: ports.pause)
+        shortcut = ports.store.shortcut
+        engine = ports.store.engine
+        viewMode = ports.store.viewMode
+        showsClashNote = !ports.store.clashNoteAnswered && ports.store.shortcut == .optionW
+        isAccessibilityMissing = !ports.permissions.accessibility
+        isPaneOpen = showsClashNote
+        syncHotKeys()
+        refreshEngine()
+        // The engine that is not chosen may have left something too.
+        for engine in EngineID.allCases {
+            Task { await ports.transcriber(engine).removeLeftovers() }
+        }
+    }
+
+    public var isPaneVisible: Bool {
+        phase != .idle || draft != nil || isPaneOpen || isHistoryOpen
+    }
+
+    /// macOS does not tell when the user switches Accessibility on, so the app looks from time to time.
+    public func refreshPermissions() {
+        let isMissing = !ports.permissions.accessibility
+        if isMissing != isAccessibilityMissing { isAccessibilityMissing = isMissing }
+    }
+
+    /// The Mac goes to sleep, or its screen is locked. The microphone must not stay open or open again
+    /// later, and text must not go anywhere without the user. What they said so far stays in the pane.
+    public func interrupt() {
+        switch phase {
+        case .starting, .preparing: cancel()
+        case .recording: stop(early: true, isLocked: true)
+        case .transcribing: brokeEarly = true
+        case .idle, .inserting, .notice, .held: break
+        }
+    }
+
+    /// The shortcut, the Stop button and the menu.
+    public func toggle() {
+        guard draft == nil else { return }
+        switch phase {
+        case .idle, .notice: start()
+        case .recording: stop(early: false)
+        case .held: isBlockedByHeldText = true
+        case .starting, .preparing, .transcribing, .inserting: break
+        }
+    }
+
+    /// Esc and the Cancel button: the sound and the text are thrown away.
+    public func cancel() {
+        switch phase {
+        case .starting, .preparing, .recording, .transcribing: break
+        case .idle, .inserting, .notice, .held: return
+        }
+        run += 1
+        target?.cancel()
+        scope.clear()
+        phase = .idle
+        ports.log.note(.cancelled)
+        // Not after the running piece, which may hang. Pieces of the old run look at `run` after each wait.
+        // Both take their own session here, before a newer one can exist.
+        let closing = ports.microphone.stop(), ending = transcriber.cancel()
+        work = Task {
+            await closing.value
+            await ending.value
+        }
+    }
+
+    /// The Copy button. The text goes only when it is on the clipboard.
+    public func copyHeldText() {
+        guard case .held(let text, _) = phase, ports.clipboard.writeTransient(text) else { return }
+        dismiss()
+    }
+
+    /// Discard for held text, Close for a notice or an open pane. The list closes only with the pane.
+    public func dismiss() {
+        isPaneOpen = false
+        isBlockedByHeldText = false
+        switch phase {
+        case .held, .notice: phase = .idle
+        case .idle: isHistoryOpen = false
+        default: break
+        }
+    }
+
+    /// False while text waits that the user has not copied or discarded.
+    public func prepareToQuit() -> Bool {
+        if case .held = phase {
+            isBlockedByHeldText = true
+            return false
+        }
+        cancel()
+        downloadWork?.cancel()
+        insertion.restoreClipboard()
+        return true
+    }
+
+    /// For tests: returns when all started work is done.
+    func settle() async {
+        while let current = work {
+            await current.value
+            if work == current { work = nil }
+        }
+        await engineWork?.value
+    }
+
+    private func enqueue(_ piece: @escaping @MainActor () async -> Void) {
+        let previous = work
+        work = Task {
+            await previous?.value
+            await piece()
+        }
+    }
+
+    // MARK: Recording
+
+    private func start() {
+        run += 1
+        let id = run
+        isPaneOpen = false
+        brokeEarly = false
+        scope.clear()
+        // Read before anything can move the focus.
+        let field = ports.focus.focusedField()
+        inputs = (ports.focus.inputCount, nil)
+        missingField = nil
+        // The search of a start that failed may still run.
+        target?.cancel()
+        isPrivate = isSecure(field)
+        target = findTarget(field, app: ports.focus.frontApp())
+        phase = .starting
+        enqueue { [weak self] in await self?.open(id) }
+    }
+
+    private func isSecure(_ field: Field?) -> Bool { field?.isSecure == true || ports.focus.isKeyboardProtected }
+
+    /// An Electron app shows its fields only when asked, and some time later. The app must stay in front.
+    private func findTarget(_ field: Field?, app: Int32?) -> Task<Field?, Never> {
+        if let field, field.isEditable || field.isSecure { return Task { field } }
+        guard ports.permissions.accessibility, let app else { return Task { field } }
+        let kind = ports.focus.frontAppKind()
+        for method in kind.switches(before: 0) { ports.focus.reveal(method) }
+        // An app that hangs makes each look slow, so the clock counts too.
+        let end = ContinuousClock.now + .seconds(6)
+        return Task { [ports] in
+            var last = field
+            for look in 0..<kind.looks where ContinuousClock.now < end {
+                if look > 0 {
+                    for method in kind.switches(before: look) { ports.focus.reveal(method) }
+                }
+                await ports.pause(.milliseconds(50))
+                guard !Task.isCancelled else { return nil }
+                guard ports.focus.frontApp() == app else { return miss(.otherApp) }
+                last = ports.focus.focusedField()
+                guard let last, last.isEditable || last.isSecure else { continue }
+                // This app knows its fields at once, so one that comes later was opened after the start, such as the
+                // field for a speaker's name. Not a question of `inputCount`: not every stop counts there.
+                if last.isOwn, !last.isSecure { return miss(.lateAfterInput) }
+                // In the first second, as ever, it is the field of the start.
+                let isOfTheStart = look < 20 && kind != .own
+                return isOfTheStart || last.isSecure || !hasInputSinceStart ? last : miss(.lateAfterInput)
+            }
+            return miss(last.map { .notEditable(role: $0.role) } ?? .noElement)
+        }
+    }
+
+    /// Without this a field that the user clicked during a long search would pass for the one of the start.
+    /// The stop itself is one key press or click.
+    private var hasInputSinceStart: Bool {
+        if let stop = inputs.stop { return stop - inputs.start > 1 || ports.focus.inputCount != stop }
+        return ports.focus.inputCount != inputs.start
+    }
+
+    private func miss(_ why: MissingField) -> Field? {
+        missingField = why
+        return nil
+    }
+
+    private func open(_ id: Int) async {
+        guard id == run, await microphoneIsAllowed(id), await engineIsReady(id) else { return }
+        let broke: @MainActor () -> Void = { [weak self] in self?.broke(id) }
+        do {
+            let sound = try await ports.microphone.start(levels: { [weak self] in self?.show($0, id) }, broke: broke)
+            guard id == run else { return }
+            do {
+                try await transcriber.begin(sound, broke: broke)
+            } catch {
+                guard id == run else { return }
+                ports.log.note(.recognitionFailed(code: (error as NSError).code))
+                await ports.microphone.stop().value
+                if id == run { phase = .notice(.recognitionFailed) }
+                return
+            }
+        } catch {
+            guard id == run else { return }
+            ports.log.note(.microphoneFailed(code: (error as NSError).code))
+            phase = .notice(.microphoneFailed)
+            return
+        }
+        guard id == run else { return }
+        ports.log.note(.started)
+        recordingStart = .now
+        phase = .recording
+        if brokeEarly { stop(early: true) }
+    }
+
+    /// macOS asks only here, at the first recording. The question takes the focus, so the user starts again.
+    private func microphoneIsAllowed(_ id: Int) async -> Bool {
+        switch ports.permissions.microphone {
+        case .granted: return true
+        case .denied: phase = .notice(.microphoneMissing)
+        case .notAsked:
+            let granted = await ports.permissions.askForMicrophone()
+            if id == run { phase = .notice(granted ? .microphoneReady : .microphoneMissing) }
+        }
+        return false
+    }
+
+    /// The microphone opens only for an engine that can use the sound now. After a wait the user starts again
+    /// themselves, so that it never opens at a moment they do not expect.
+    private func engineIsReady(_ id: Int) async -> Bool {
+        let found = await transcriber.model()
+        guard id == run else { return false }
+        model = found
+        switch found {
+        case .ready: return true
+        case .unsupported: phase = .notice(.languageUnsupported)
+        case .needsDownload: phase = .notice(.notReady)
+        case .needsPreparing:
+            phase = .preparing
+            let isReady = await prepareEngine()
+            if id == run { phase = .notice(isReady ? .modelReady : .notReady) }
+        }
+        return false
+    }
+
+    private func show(_ new: Levels, _ id: Int) {
+        guard id == run, phase == .recording || phase == .starting else { return }
+        scope.receive(new)
+    }
+
+    private func broke(_ id: Int) {
+        guard id == run else { return }
+        brokeEarly = true
+        if phase == .recording { stop(early: true) }
+    }
+
+    /// `early`: the sound or the recognition ended by itself. The user did not ask for an insertion then.
+    /// `isLocked`: the login window may protect the keyboard now, which says nothing about the text.
+    private func stop(early: Bool, isLocked: Bool = false) {
+        let id = run, stopped = ContinuousClock.now
+        inputs.stop = ports.focus.inputCount
+        if !isLocked, isSecure(ports.focus.focusedField()) { isPrivate = true }
+        if early { brokeEarly = true }
+        phase = .transcribing
+        ports.log.note(.stopped)
+        enqueue { [weak self] in await self?.deliver(id, stopped) }
+    }
+
+    private func deliver(_ id: Int, _ stopped: ContinuousClock.Instant) async {
+        guard id == run else { return }
+        await ports.microphone.stop().value
+        guard id == run else { return }
+        let transcript = await transcriber.finish()
+        let seconds = stopped.duration(to: .now) / .seconds(1)
+        let field = await target?.value
+        guard id == run else { return }
+        // From here on there is only this text: in the field, in the pane and in the list.
+        let text = words.vocabulary.applied(to: singleLine(transcript.text))
+        guard !text.isEmpty else {
+            ports.log.note(.nothingHeard)
+            phase = .notice(transcript.isComplete || transcript.isTooLong ? .nothingHeard : .recognitionFailed)
+            return
+        }
+        if field?.isSecure == true { isPrivate = true }
+        guard transcript.isComplete, !brokeEarly else {
+            if !isPrivate { remember(text, seconds) }
+            return hold(text, transcript.isTooLong ? .tooLong : .stoppedEarly)
+        }
+        if isSecure(ports.focus.focusedField()) { isPrivate = true }
+        phase = .inserting
+        let isLate = field == nil && missingField != .lateAfterInput && missingField != .otherApp
+            && ports.focus.focusedField()?.isEditable == true
+        let reason = await insertion.insert(text, into: field)
+        if reason != .noField { missingField = nil } else if isLate { missingField = .tooLate }
+        if !isPrivate, reason != .secureField { remember(text, seconds) }
+        if let reason { return hold(text, reason) }
+        ports.log.note(.inserted)
+        phase = .idle
+    }
+
+    private func remember(_ text: String, _ seconds: Double) {
+        history.add(text, at: .now, engine: engine, seconds: seconds)
+    }
+
+    private func hold(_ text: String, _ reason: Reason) {
+        ports.log.note(reason == .unconfirmed ? .unconfirmed : .held(reason))
+        phase = .held(text, reason)
+    }
+}

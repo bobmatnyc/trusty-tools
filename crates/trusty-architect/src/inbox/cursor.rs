@@ -18,6 +18,7 @@
 //! element) is not carried; nothing in this slice prints it.
 //! Test: `inbox_cursor_matches_python_goldens` (tests/inbox_parity.rs).
 
+use std::collections::HashSet;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -175,19 +176,23 @@ impl Inbox {
         self.dir.join(name)
     }
 
-    /// `JsonlSource.messages()`.
+    /// `JsonlSource.messages()`: the first of two equal lines wins.
+    /// Test: `messages_time_grows_linearly_with_distinct_rows`,
+    /// `messages_and_unread_keep_order_and_the_first_of_equal_rows`.
     pub fn messages(&self) -> Vec<Message> {
         let Ok(bytes) = std::fs::read(self.path("pm-messages.jsonl")) else {
             return Vec::new();
         };
         let text = String::from_utf8_lossy(&bytes).replace("\r\n", "\n");
         let mut out: Vec<Message> = Vec::new();
+        // #14597: a set, not a search of `out`; the hook reads the whole queue on every call.
+        let mut seen: HashSet<String> = HashSet::new();
         for l in splitlines(&text) {
             let Ok(msg @ PyValue::Dict(_)) = loads(l) else {
                 continue;
             };
             let id: String = sha1_hex(l.as_bytes()).chars().take(12).collect();
-            if !out.iter().any(|m| m.id == id) {
+            if seen.insert(id.clone()) {
                 out.push(Message { id, msg });
             }
         }
@@ -205,9 +210,11 @@ impl Inbox {
     }
 
     /// `unread(wake_only)`: unacked messages in order; `wake_only` keeps `wake` rows and every MCP row.
-    /// Test: `unread_wake_only_keeps_an_mcp_hold_row` (tests/inbox_mcp_hold_13300.rs).
+    /// Test: `unread_wake_only_keeps_an_mcp_hold_row` (tests/inbox_mcp_hold_13300.rs),
+    /// `unread_time_grows_linearly_with_messages_and_acks`.
     pub fn unread(&self, wake_only: bool) -> Vec<Message> {
-        let done = self.acked_ids();
+        // #14597: a set, not a search of the ack list per message.
+        let done: HashSet<String> = self.acked_ids().into_iter().collect();
         self.messages()
             .into_iter()
             // #13300: an outside agent waits on an MCP reply whatever the kind (pin R9).
@@ -234,9 +241,11 @@ impl Inbox {
     }
 
     fn split_stranded(&self, todo: &[String], msgs: &[Message]) -> Vec<String> {
-        let replied = self.replied_ids();
+        // #14597: sets, not a search of the messages and the replies per id.
+        let mcp: HashSet<&String> = msgs.iter().filter(|m| m.is_mcp()).map(|m| &m.id).collect();
+        let replied: HashSet<String> = self.replied_ids().into_iter().collect();
         todo.iter()
-            .filter(|i| msgs.iter().any(|m| &m.id == *i && m.is_mcp()) && !replied.contains(i))
+            .filter(|i| mcp.contains(i) && !replied.contains(*i))
             .cloned()
             .collect()
     }
@@ -304,7 +313,10 @@ impl Inbox {
 
     /// Why: `ack_through(mid, outcome)`; a sweep up to one message never strands an outside agent.
     /// What: acks every unacked message up to `mid`; unreplied MCP ones go to `skipped` unless `no_reply_needed`.
-    /// Test: the `ack-through-*` golden cases.
+    /// Test: the `ack-through-*` golden cases,
+    /// `ack_through_time_grows_linearly_with_few_open`,
+    /// `ack_through_time_grows_linearly_with_most_open`,
+    /// `ack_through_keeps_ids_skips_errors_and_written_rows`.
     ///
     /// # Errors
     /// [`AckError`] for an unknown id; an I/O error while appending.
@@ -320,7 +332,8 @@ impl Inbox {
         let Some(end) = msgs.iter().position(|m| m.id == mid) else {
             return Ok(Err(AckError(format!("unknown message id: {mid}"))));
         };
-        let done = self.acked_ids();
+        // #14597: a set, not a search of the ack list per message.
+        let done: HashSet<String> = self.acked_ids().into_iter().collect();
         let mut todo: Vec<String> = msgs[..=end]
             .iter()
             .map(|m| m.id.clone())

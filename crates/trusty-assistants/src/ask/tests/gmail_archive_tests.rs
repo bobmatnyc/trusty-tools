@@ -162,6 +162,7 @@ fn a_hostile_or_missing_subject_cannot_fake_another_entry() {
             account: ACCT_A.into(),
             digests: Default::default(),
             shown: [("a1".to_string(), shown)].into(),
+            item: None,
         }),
         state: ActionState::Pending,
     };
@@ -232,6 +233,7 @@ fn check_for(mailbox: &Mailbox, held: &[(&str, ProviderMessage)]) -> FactsCheck 
             .iter()
             .map(|(id, m)| (id.to_string(), shown_of(m)))
             .collect(),
+        item: None,
     }
 }
 

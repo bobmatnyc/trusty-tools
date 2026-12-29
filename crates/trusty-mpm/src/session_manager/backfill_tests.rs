@@ -84,6 +84,7 @@ async fn reconcile_backfills_source_id_from_workspace_git_remote() {
         ephemeral: false,
         workspace_owned: false,
         source_id: None, // the field we want backfilled
+        conversation: Default::default(),
         claude_session_id: None,
         scrollback_path: None,
         last_cwd: None,
@@ -185,6 +186,7 @@ async fn reconcile_backfills_source_id_for_stopped_record() {
         ephemeral: false,
         workspace_owned: false,
         source_id: None, // the field we want backfilled
+        conversation: Default::default(),
         claude_session_id: None,
         scrollback_path: None,
         last_cwd: None,

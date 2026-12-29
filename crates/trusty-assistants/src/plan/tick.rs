@@ -39,6 +39,7 @@ use super::store::{
 use crate::ask::{Origin, ThreadRef, ThreadStore};
 use crate::assistants::AssistantHome;
 use crate::channels::accounts::ConfigAccountBinding;
+use crate::handoff::architect_answers::post_live;
 use crate::handoff::notify::{FinishPoster, NotifyPass, TcFinishReader, notify_home};
 
 /// How long a fired, unsettled slot is taken to be in flight before a tick
@@ -142,7 +143,12 @@ impl Poster for DaemonPoster {
     }
 
     async fn notify_finished(&self, home: &AssistantHome) -> NotifyPass {
-        notify_home(home, &self.finish, self).await
+        let mut pass = notify_home(home, &self.finish, self).await;
+        // #14492: the Architect's new answers; no model runs for them.
+        let answers = post_live(home).await;
+        pass.posted.extend(answers.posted);
+        pass.errors.extend(answers.errors);
+        pass
     }
 
     fn checks(&self) -> Option<&dyn CheckPorts> {
@@ -449,8 +455,29 @@ pub(crate) async fn tick_store_hooked(
     limit: std::time::Duration,
     before_check: &(dyn Fn(&str) + Sync),
 ) -> Result<Vec<RunOutcome>, PlanError> {
+    let mut outcomes = Vec::new();
+    tick_store_into(store, poster, now, limit, before_check, &mut outcomes).await?;
+    Ok(outcomes)
+}
+
+/// [`tick_store_hooked`] that adds each run to `outcomes` as it settles.
+///
+/// Why: a caller that drops this future must still know every settled run
+/// (#14492).
+/// What: no await stands between the append of a `settled` record and the
+/// push of its run, so a drop at any await loses no settled run. The runs
+/// settled before an error are in `outcomes` too.
+/// Test: `super::tests::run_tests::a_stop_during_a_later_post_keeps_the_line_of_a_settled_plan`.
+async fn tick_store_into(
+    store: &PlanStore,
+    poster: &dyn Poster,
+    now: DateTime<Utc>,
+    limit: std::time::Duration,
+    before_check: &(dyn Fn(&str) + Sync),
+    outcomes: &mut Vec<RunOutcome>,
+) -> Result<(), PlanError> {
     if !store.path().exists() {
-        return Ok(Vec::new());
+        return Ok(());
     }
     let mut claims = Vec::new();
     store
@@ -460,7 +487,6 @@ pub(crate) async fn tick_store_hooked(
             Ok(records)
         })
         .await?;
-    let mut outcomes = Vec::new();
     for claim in claims {
         before_check(&claim.plan.id);
         // #12453: re-read the plan between claim and post; a delete or pause
@@ -494,6 +520,7 @@ pub(crate) async fn tick_store_hooked(
             Err(e) => (RunState::Failed, Some(e)),
         };
         settle(store, &claim, state, error.clone()).await?;
+        // #14492: no await between the settle and this push.
         outcomes.push(RunOutcome {
             id: claim.plan.id,
             assistant: claim.plan.assistant,
@@ -504,7 +531,7 @@ pub(crate) async fn tick_store_hooked(
             error,
         });
     }
-    Ok(outcomes)
+    Ok(())
 }
 
 /// Whether plan `id` may still post: present in a fresh read of the store,
@@ -545,7 +572,8 @@ pub async fn tick_homes(
     now: DateTime<Utc>,
 ) -> TickReport {
     let since = tokio::time::Instant::now();
-    let (mut report, readable) = tick_plans(homes, poster, now).await;
+    let mut report = TickReport::default();
+    let readable = tick_plans(homes, poster, now, &mut report).await;
     let checks = tick_checks(&readable, poster, later(now, since)).await;
     report.runs.extend(checks.runs);
     report.errors.extend(checks.errors);
@@ -555,24 +583,24 @@ pub async fn tick_homes(
 /// [`tick_store`] over every home; a home whose store fails is reported in
 /// [`TickReport::errors`] and the others still run. #12797: then each
 /// home's [`Poster::notify_finished`] pass, into [`TickReport::handoffs`]
-/// and [`TickReport::handoff_errors`]. Also returns the homes whose store
-/// could be used, for [`tick_checks`].
+/// and [`TickReport::handoff_errors`]. Returns the homes whose store
+/// could be used, for [`tick_checks`]. #14492: `report` is the caller's and
+/// each run is added as it settles, so a pass dropped midway keeps them.
 /// Test: `super::tests::run_tests::run_picks_up_a_plan_added_by_another_writer`,
+/// `super::tests::run_tests::a_stop_during_the_handoff_notices_keeps_the_line_of_a_settled_plan`,
 /// `crate::handoff::tests::notify_tests::the_tick_posts_a_finished_handoff_after_the_plan_slots`.
 pub(super) async fn tick_plans<'a>(
     homes: &'a [AssistantHome],
     poster: &dyn Poster,
     now: DateTime<Utc>,
-) -> (TickReport, Vec<&'a AssistantHome>) {
-    let mut report = TickReport::default();
+    report: &mut TickReport,
+) -> Vec<&'a AssistantHome> {
     let mut readable = Vec::new();
     for home in homes {
         let store = PlanStore::for_home(home);
-        match tick_store(&store, poster, now).await {
-            Ok(runs) => {
-                report.runs.extend(runs);
-                readable.push(home);
-            }
+        let runs = &mut report.runs;
+        match tick_store_into(&store, poster, now, POST_TIMEOUT, &|_: &str| {}, runs).await {
+            Ok(()) => readable.push(home),
             Err(e) => report.errors.push(format!("{}: {e}", home.id())),
         }
         // #12797: a finished handoff's turn, after the home's plan slots.
@@ -580,7 +608,7 @@ pub(super) async fn tick_plans<'a>(
         report.handoffs.extend(finished.posted);
         report.handoff_errors.extend(finished.errors);
     }
-    (report, readable)
+    readable
 }
 
 /// The due checks of `homes` (#12800), the homes side by side, so a slow

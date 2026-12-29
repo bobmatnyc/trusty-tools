@@ -43,20 +43,24 @@ TMUX_GONE = ("no server running", "No such file or directory")   # tmux's stderr
 
 class TmuxSessions(set):
     """Live tmux session names; `partial` is True when some server could not be read, so a missing name may still be live (#13273).
-    `created` maps a name to its session's creation time, 0 when tmux gave none (#14005)."""
+    `created` maps a name to its session's creation time, 0 when tmux gave none (#14005). `servers` maps it to the servers that list it, as ask_tmux names them.
+    `programs` is {server: pane_rows of its programs}, {} when they were not asked: it also holds names no session list gave (#14244)."""
     partial = False
 
     def __init__(self, names=()):
         super().__init__(names)
         self.created = {}
+        self.servers = {}   # #14244: one name on two servers is two sessions
+        self.programs = {}
 
 
-def ask_tmux(args, run):
+def ask_tmux(args, run, asked=None):
     """Why: a PM may run on the default tmux server or on a `tm-ws-*` workspace server (#13273).
     What: one entry per server, the default first: its stdout, "" when the server is gone, None when it could not be read. The servers are
     those of fleet_poll_io.list_panes: TMUX_SOCKET pins one, else the default and every workspace server. They are asked at the same time
     under one deadline of TMUX_TIMEOUT_S, so stuck servers do not add up. Read-only: callers pass list-* commands. `-u`: without a UTF-8
     locale (a LaunchAgent has none) tmux prints `_` for every tab, so a caller that splits at tabs also counts a row without one as unread.
+    `asked`, when a list, gets the name of the server behind each entry; an entry past its end is a server that was not asked (#14244).
     Test: tests/test_dashboard_worktrees.py::TestEveryTmuxServer, tests/test_tmux_without_locale.py"""
     deadline = time.monotonic() + TMUX_TIMEOUT_S
     pinned = os.environ.get("TMUX_SOCKET", "")
@@ -66,6 +70,8 @@ def ask_tmux(args, run):
             servers += [["-L", n] for n in fleet_poll_io.workspace_servers(fleet_poll_io.socket_dir(), unread)]
         except OSError as e:
             unread.append(str(e))   # the socket directory itself cannot be listed
+    if asked is not None:
+        asked += [" ".join(where) for where in servers]
 
     def ask(where):
         try:
@@ -77,6 +83,15 @@ def ask_tmux(args, run):
         return r.stdout
     with ThreadPoolExecutor(len(servers)) as pool:
         return list(pool.map(ask, servers)) + [None] * len(unread)
+
+
+def pane_rows(text):
+    """{session: [the rest of each of its rows]} of one server's `list-panes` output; a row without a tab names no session (#14244)."""
+    out = {}
+    for name, tab, rest in (line.partition("\t") for line in (text or "").splitlines()):
+        if name and tab:
+            out.setdefault(name, []).append(rest)
+    return out
 
 
 # #14005: the programs whose pane is an agent's: tm's own names and any `claude*` (as is_claude_command in the tm daemon), codex, tcode,
@@ -95,21 +110,25 @@ def tmux_sessions(run=subprocess.run):
     """TmuxSessions: the live agent sessions (is_agent_pane) of every tmux server (ask_tmux), `partial` when one could not be read, `created`
     their creation times; None when no server could be read. A server that is gone counts as read and empty.
     The panes are listed only when a name without `tm-` is there to decide."""
-    texts = ask_tmux(["list-sessions", "-F", "#{session_created} #{session_name}"], run)
+    asked = []
+    texts = ask_tmux(["list-sessions", "-F", "#{session_created} #{session_name}"], run, asked)
     if all(t is None for t in texts):
         return None
-    created = {}
-    for line in "\n".join(t or "" for t in texts).splitlines():
+    created, servers, programs = {}, {}, {}
+    for server, line in ((w, line) for w, t in zip(asked, texts) for line in (t or "").splitlines()):
         at, name = re.match(r"(?:(\d{9,}) )?(.*)", line.strip()).groups()
         if name:   # one name on two servers: the newer session's time
             created[name] = max(created.get(name, 0), int(at or 0))
+            servers.setdefault(name, set()).add(server)
     out = TmuxSessions(n for n in created if is_agent_pane(n, ""))
     if len(out) < len(created):
-        panes = ask_tmux(["list-panes", "-a", "-F", "#{session_name}\t#{pane_current_command}"], run)
+        where = []
+        panes = ask_tmux(["list-panes", "-a", "-F", "#{session_name}\t#{pane_current_command}"], run, where)
+        programs = {w: pane_rows(t) for w, t in zip(where, panes)}
         rows = [line.partition("\t") for t in panes for line in (t or "").splitlines()]
         out.update(n for n, _, cmd in rows if n in created and is_agent_pane(n, cmd))
         texts = texts + panes + [None for _, tab, _ in rows if not tab]
-    out.partial, out.created = None in texts, created
+    out.partial, out.created, out.servers, out.programs = None in texts, created, servers, programs
     return out
 
 

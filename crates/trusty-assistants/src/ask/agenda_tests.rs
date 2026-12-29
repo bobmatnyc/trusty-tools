@@ -81,7 +81,8 @@ async fn plan_fold(dir: &std::path::Path, plans: &[(&str, Rule)], created: &str)
         let new = NewPlan {
             assistant: "alpha".to_string(),
             title: title.to_string(),
-            instruction: "synthetic".to_string(),
+            // #13284: per title, so two equal rules stay two plans.
+            instruction: format!("synthetic {title}"),
             rule: rule.clone(),
             tz: Tz::UTC,
             monitor: false,

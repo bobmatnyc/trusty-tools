@@ -232,6 +232,8 @@ pub struct Core {
     pub(crate) store_stale: AtomicBool,
     /// #11371: emulated tabs, reset when their lease ends.
     pub(crate) emulation: crate::emulation::State,
+    /// #12983: whose work the banners name.
+    pub(crate) marks: crate::marks::State,
     /// #14102: the extra request headers in force; memory only.
     pub(crate) headers: crate::headers::ActiveHeaders,
     /// #14102: the secrets socket in test builds; `None` is the home directory's.
@@ -347,6 +349,7 @@ impl Broker {
             store_io,
             store_stale: AtomicBool::new(false),
             emulation: Default::default(),
+            marks: Default::default(),
             headers: Default::default(),
             secrets_socket,
             panel: crate::panel::Panel::open(&state),

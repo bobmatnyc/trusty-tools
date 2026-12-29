@@ -286,6 +286,8 @@ impl AskEngine {
                 step_timing::timed("pending_action", pending)
                     .await
                     .map(|answer| {
+                        // #14492: as in a plain ask.
+                        let answer = self.architect_receipt(answer, &text, &turn.calls);
                         // #13525: the settled answer's drafts, over this turn's sources.
                         let drafts = step_timing::sync("reply_drafts", || {
                             reply_drafts::for_answer(&answer, &turn.calls)
@@ -356,6 +358,8 @@ impl AskEngine {
         let answer = self.source_noted(answer, question, turn);
         let pending = self.with_pending_action(answer, pending_turn, &turn.calls);
         let answer = step_timing::timed("pending_action", pending).await?;
+        // #14492: after every other settle step, so none of them edits it.
+        let answer = self.architect_receipt(answer, question, &turn.calls);
         Ok((answer, slack))
     }
 
@@ -505,7 +509,7 @@ impl AskEngine {
         turn: owner_turns::AskTurn,
         calls: &[ToolCallRecord],
     ) -> Result<String, AskError> {
-        // #13152: settled first, so a "forget all of them" proposal shows below.
+        // #13152: settled first, so the question about a forget shows below.
         let answer = memory_forget::settle(answer, &self.home, &turn, calls).await;
         // See #12453: fail closed; the owner never approves an unseen action.
         let home = self.home.path().to_path_buf();

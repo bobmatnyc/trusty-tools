@@ -98,6 +98,11 @@ pub struct SessionSummary {
     /// landed yet, or for legacy records predating the field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub claude_session_id: Option<String>,
+    /// #14511: why the last relaunch started a new conversation instead of
+    /// resuming the earlier one; omitted when it did not.
+    /// Test: `a_relaunch_without_a_stored_id_says_so_14511`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation_lost: Option<String>,
     /// The Deliverable this session is working on, if bound (DOC-35 §10.6,
     /// #2379; additive — absent for legacy records and sessions with no link).
     #[serde(default, skip_serializing_if = "Option::is_none")]

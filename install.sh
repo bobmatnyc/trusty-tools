@@ -156,6 +156,7 @@ need_cmd() {
 # Test: On macOS arm64 echoes aarch64-apple-darwin; on Linux x86_64 echoes
 #      x86_64-unknown-linux-gnu; on Linux aarch64 echoes ${LINUX_ARM64_TARGET};
 #      macOS Intel dies with guidance.
+# #14081: every build-from-source hint passes --locked, as the documented install paths do.
 detect_target() {
     _os="$(uname -s)"
     _arch="$(uname -m)"
@@ -172,10 +173,10 @@ detect_target() {
                     if sysctl -n sysctl.proc_translated 2>/dev/null | grep -q '^1$'; then
                         die "Detected Rosetta 2 translation layer. Open a native arm64 terminal (e.g. launch Terminal from Finder without Rosetta) and re-run the installer."
                     fi
-                    die "macOS Intel (x86_64) is not yet supported. Build from source: cargo install ${CRATE}"
+                    die "macOS Intel (x86_64) is not yet supported. Build from source: cargo install ${CRATE} --locked"
                     ;;
                 *)
-                    die "unsupported macOS architecture '${_arch}'. Build from source: cargo install ${CRATE}"
+                    die "unsupported macOS architecture '${_arch}'. Build from source: cargo install ${CRATE} --locked"
                     ;;
             esac
             ;;
@@ -188,12 +189,12 @@ detect_target() {
                     printf '%s' "${LINUX_ARM64_TARGET}"
                     ;;
                 *)
-                    die "unsupported Linux architecture '${_arch}'. Build from source: cargo install ${CRATE}"
+                    die "unsupported Linux architecture '${_arch}'. Build from source: cargo install ${CRATE} --locked"
                     ;;
             esac
             ;;
         *)
-            die "unsupported operating system '${_os}'. Build from source: cargo install ${CRATE}"
+            die "unsupported operating system '${_os}'. Build from source: cargo install ${CRATE} --locked"
             ;;
     esac
 }

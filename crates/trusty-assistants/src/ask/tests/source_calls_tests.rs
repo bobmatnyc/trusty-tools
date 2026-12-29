@@ -422,6 +422,49 @@ async fn every_registered_tool_is_assigned_on_purpose() {
     }
 }
 
+/// #14492: the owner asks what is open with the Architect and the list ran.
+/// The list reads no mail, so a claimed mail lookup still gets its line.
+#[test]
+fn a_listed_architect_request_gets_no_line() {
+    let calls = [call("architect_requests", true)];
+    let reply = "Yes, I checked: one request is open.";
+    for question in [
+        "What is open with the Architect?",
+        "Check what is open with the Architect.",
+        "Open the list of requests to the Architect.",
+    ] {
+        assert_eq!(noted(reply, question, &calls), reply, "{question}");
+    }
+    let expected = format!("{reply}\n\nNo mail lookup ran in this turn.");
+    let mail = "Check my mail for the answer of the Architect.";
+    assert_eq!(noted(reply, mail, &calls), expected);
+}
+
+/// #14492: the assistant says that it asked the Architect, and it did. The
+/// send reads no document, so a claimed lookup still gets its line.
+#[test]
+fn a_message_sent_to_the_architect_gets_no_line() {
+    let calls = [call("message_architect", true)];
+    let reply = "Yes, I asked the Architect.";
+    let question = "Ask the Architect whether PR 12 can merge.";
+    assert_eq!(noted(reply, question, &calls), reply);
+    let expected = format!("{reply}\n\nNo document lookup ran in this turn.");
+    assert_eq!(noted(reply, DOCUMENT_Q, &calls), expected);
+}
+
+/// #14492: the Architect's answers are no [`Source`], as handoffs and tasks
+/// are none, so a claimed look at them with no call gets no line here.
+#[test]
+fn a_claimed_look_at_the_architects_answers_gets_no_line() {
+    let reply = "Yes, I checked: he has not answered.";
+    for question in [
+        "Check the answers of the Architect.",
+        "Read what the Architect answered.",
+    ] {
+        assert_eq!(noted(reply, question, &[]), reply, "{question}");
+    }
+}
+
 /// Why: #13309 — a reply can hold the line already, as the model's words or
 /// the owner's; removing it took text from a correct reply.
 #[test]

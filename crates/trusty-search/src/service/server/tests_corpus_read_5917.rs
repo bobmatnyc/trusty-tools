@@ -71,7 +71,9 @@ impl Fixture {
             Arc::new(tokio::sync::RwLock::new(indexer)),
             tmp.path().to_path_buf(),
         );
-        // #5917: no watcher, whose start rescan records the read fault itself.
+        // #5917, #14488: no watcher. Its start rescan records the read fault
+        // itself, and writes to the corpus, so it could recreate, empty, the
+        // table `break_corpus_reads` drops.
         handle.serve_only = true;
         let stages = Arc::clone(&handle.stages);
         registry.register(handle);

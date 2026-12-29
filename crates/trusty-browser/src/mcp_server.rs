@@ -146,7 +146,16 @@ impl Server {
         }
         let params = msg.get("params").filter(|p| **p != Json::Null);
         Some(match method {
-            "initialize" => initialize(id, params),
+            "initialize" => {
+                // #12983: the banner names the client.
+                let client = params
+                    .and_then(|p| p.get("clientInfo")?.get("name"))
+                    .and_then(Json::as_str);
+                if let (Mode::Connect(session, _), Some(name)) = (&mut self.mode, client) {
+                    session.client(name);
+                }
+                initialize(id, params)
+            }
             "ping" => result_line(id, "{}"),
             "tools/list" => {
                 let tools = match self.mode {

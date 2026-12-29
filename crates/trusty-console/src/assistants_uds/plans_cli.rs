@@ -15,8 +15,9 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
+use axum::body::Bytes;
 use serde::{Deserialize, Deserializer};
-use tokio::io::{AsyncRead, AsyncReadExt as _};
+use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWriteExt as _};
 
 use super::{ASSISTANTS_DIR_ENV, InstanceId, TA_BIN_NAME};
 
@@ -328,9 +329,25 @@ pub(super) struct TaOutput {
     pub(super) stderr: Vec<u8>,
 }
 
+/// [`ta_output_with`] with nothing on stdin.
+///
+/// # Errors
+///
+/// As [`ta_output_with`].
+pub(super) async fn ta_output(
+    ta: Option<&Path>,
+    root: &Path,
+    args: &[OsString],
+    limit: Duration,
+    max_bytes: u64,
+) -> Result<TaOutput, TaFailure> {
+    ta_output_with(ta, root, args, None, limit, max_bytes).await
+}
+
 /// Run `ta` with `args` to its end, whatever its exit code.
 ///
-/// What: no shell; stdin is null; `TA_ASSISTANTS_DIR` is set to `root` so
+/// What: no shell; stdin holds `input`, or is null without one (#14462: what
+/// must not stand in the process list); `TA_ASSISTANTS_DIR` is set to `root` so
 /// `ta` reads the instances this console lists. The child is killed when
 /// `limit` passes, when either stream holds more than `max_bytes`, and when
 /// the caller drops this future (#14392).
@@ -340,11 +357,13 @@ pub(super) struct TaOutput {
 /// A [`TaFailure`] when `ta` is missing, does not start, runs past `limit`,
 /// or prints more than `max_bytes`.
 /// Test: `tests/assistants_plans.rs`, `a_reply_over_the_limit_is_502` and
-/// `a_slow_read_is_504` (`tests/assistants_okg.rs`).
-pub(super) async fn ta_output(
+/// `a_slow_read_is_504` (`tests/assistants_okg.rs`),
+/// `contacts_routes_tests::a_large_book_fits_up_to_the_limit`.
+pub(super) async fn ta_output_with(
     ta: Option<&Path>,
     root: &Path,
     args: &[OsString],
+    input: Option<Bytes>,
     limit: Duration,
     max_bytes: u64,
 ) -> Result<TaOutput, TaFailure> {
@@ -352,7 +371,10 @@ pub(super) async fn ta_output(
     let mut child = tokio::process::Command::new(ta)
         .args(args)
         .env(ASSISTANTS_DIR_ENV, root)
-        .stdin(Stdio::null())
+        .stdin(match input {
+            Some(_) => Stdio::piped(),
+            None => Stdio::null(),
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true)
@@ -362,8 +384,17 @@ pub(super) async fn ta_output(
             _ => TaFailure::Spawn(e),
         })?;
     let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
+    let stdin = child.stdin.take();
+    let give = async {
+        if let (Some(mut stdin), Some(input)) = (stdin, input) {
+            // A `ta` that ends before it read everything says why itself.
+            let _ = stdin.write_all(&input).await;
+        }
+        Ok(())
+    };
     let finish = async {
-        let (stdout, stderr) = tokio::try_join!(
+        let ((), stdout, stderr) = tokio::try_join!(
+            give,
             read_capped(stdout, max_bytes),
             read_capped(stderr, max_bytes)
         )?;

@@ -5,6 +5,7 @@ struct DesktopView: View {
     let openSettings: () -> Void
     /// Each thread's composer owns one; tests supply a silent one.
     var makeDialogueMicrophone: @MainActor () -> DesktopDictation = { DesktopDictation() }
+    var dictations = ThreadDictations()
     @AppStorage("conversationTextStep") private var textStep = 0
     @State private var voiceMuted = false
     @State private var queuedVoice: (key: ThreadKey, text: String)?
@@ -36,8 +37,8 @@ struct DesktopView: View {
         }
         .task { await store.loadDirectory() }
         .task(id: store.busy) { await store.monitorRequests() }
-        .task(id: store.selection) {
-            if let key = store.selection { await store.load(key) }
+        .task(id: store.reading) { // #13125: also after a lost stream
+            if let key = store.selection { await store.follow(key) }
         }
         .overlay(alignment: .top) {
             if let problem = store.directoryError {
@@ -231,7 +232,9 @@ struct DesktopView: View {
                                         dictatingThread = nil
                                     }
                                 },
+                                dictationShown: { dictations.keep($0, for: thread.key, shown: $1) },
                                 selection: store.draftBox.selection(thread.key), expanded: $editorOpen,
+                                dictation: dictations[thread.key] ?? DesktopDictation(),
                                 dialogueMicrophone: makeDialogueMicrophone())
                 .id(thread.key)
                 .modifier(DesktopChatColumn(fills: editorOpen)).padding(.bottom, editorOpen ? 0 : 24)
@@ -301,7 +304,7 @@ private struct ThreadTitle: View {
     }
 }
 
-private struct Transcript: View {
+struct Transcript: View {
     let messages: [Message]
     let store: ChatStore
     let key: ThreadKey
@@ -327,6 +330,8 @@ private struct Transcript: View {
                         Group {
                             if message.fromUser {
                                 Text(verbatim: message.text)
+                            } else if let label = message.posted {
+                                PostedMessage(label: label, message: message) { DesktopReplyText(text: $0, streaming: false) }
                             } else {
                                 let streaming = store.isStreaming(message, in: key)
                                 ReplyBody(message: message, streaming: streaming, store: store, key: key) {

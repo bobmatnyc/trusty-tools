@@ -60,9 +60,20 @@ test("the agent's opened tab is grouped and its marks pass clicks through and st
 
     const host = await run(`async tab => (await chrome.scripting.executeScript({target:{tabId:tab}, func:() => {
       const el = document.documentElement.lastElementChild, css = getComputedStyle(el);
-      return {tag:el.localName, pointer:css.pointerEvents, border:css.borderTopWidth, open:el.shadowRoot !== null};
+      return {tag:el.localName, pointer:css.pointerEvents, border:css.borderTopWidth, glow:css.boxShadow, open:el.shadowRoot !== null};
     }}))[0].result`, tab);
-    assert.deepEqual(host, {tag:"div", pointer:"none", border:"3px", open:false});
+    assert.deepEqual(host, {tag:"div", pointer:"none", border:"3px", glow:"rgba(183, 65, 14, 0.55) 0px 0px 28px 6px inset", open:false});
+
+    // The glow and the banner move nothing: the page has the same boxes and scroll size with and without them.
+    const BOXES = `async tab => (await chrome.scripting.executeScript({target:{tabId:tab}, func:() => {
+      const boxes = [...document.body.querySelectorAll("*")].map(e => { const b = e.getBoundingClientRect(); return [b.x, b.y, b.width, b.height]; });
+      return {boxes, scroll:[document.documentElement.scrollWidth, document.documentElement.scrollHeight]};
+    }}))[0].result`;
+    const lit = await run(BOXES, tab);
+    await run(`async tab => { await TrustyControlIndicator.conceal(tab, (await chrome.scripting.executeScript({target:{tabId:tab}, func:() => 0}))[0].documentId, true); }`, tab);
+    const dark = await run(BOXES, tab);
+    await run(`async tab => { await TrustyControlIndicator.conceal(tab, (await chrome.scripting.executeScript({target:{tabId:tab}, func:() => 0}))[0].documentId, false); }`, tab);
+    assert.deepEqual(lit, dark, "the marks shift the page's layout");
 
     const click = await run(OP, {op:"page_click", tab, document, ref:button, dialog:"dismiss"});
     assert.equal(click.reply.ok, true, JSON.stringify(click.reply));

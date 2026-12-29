@@ -1075,6 +1075,34 @@ fn the_check_records_match_the_source() {
     );
 }
 
+/// #14492: the `answer` line `architect_answers` reads, and the thread id its
+/// chat key comes from, exist in `ta` with the same names.
+#[test]
+fn the_architect_answer_records_match_the_source() {
+    use super::architect_answers::REQUESTS_FILE;
+    const REQUESTS: &str = "trusty-assistants/src/handoff/architect_requests.rs";
+    declares(
+        REQUESTS,
+        &format!("pub const REQUESTS_FILE: &str = \"{REQUESTS_FILE}\";"),
+    );
+    declares(
+        REQUESTS,
+        "#[serde(tag = \"kind\", rename_all = \"snake_case\")]\npub enum RequestRecord {",
+    );
+    declares(
+        REQUESTS,
+        "    Answer {\n        v: u32,\n        /// When it was posted.\n        at: String,\n        thread: String,",
+    );
+    declares(
+        "trusty-assistants/src/handoff/architect.rs",
+        "format!(\"ta-ask:{id}\")",
+    );
+    declares(
+        "trusty-assistants/src/ask/owner_turns.rs",
+        "format!(\"{}:{key}\", ask_thread_id(instance))",
+    );
+}
+
 /// #13112: a scheduled turn's plan id is the `<id>` of `plan_<id>@<slot>`,
 /// and a key that does not hold a valid id gives none.
 #[test]

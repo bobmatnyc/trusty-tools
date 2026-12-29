@@ -12,6 +12,7 @@
 //! `dispatch_memory_list_*` in `tools::tests`.
 
 use crate::attribution::{CreatorInfo, CreatorSource, MCP_CLIENT_NAME};
+use crate::engine::excluded_rooms::room_ids_named;
 use crate::engine::maintenance_log::DeletionCaller;
 use crate::engine::palace::RoomType;
 use crate::engine::retrieval::{RecallScope, RememberOptions, list_drawers_in_wing};
@@ -338,6 +339,22 @@ pub(crate) async fn handle_memory_note(state: &AppState, args: Value) -> Result<
     Ok(out)
 }
 
+/// The room name `memory_list` must leave out, exactly as the caller sent it.
+///
+/// Why (#14324): the caller relies on the room being gone, so a value that
+/// names no room is an error, as a mistyped `full` or `max_bytes` is.
+/// What: `None` when absent or `null`; an error for a non-string or a blank.
+/// Test: `a_malformed_exclude_room_is_an_error`.
+fn exclude_room_arg(args: &Value) -> Result<Option<&str>> {
+    match args.get("exclude_room") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(name)) if !name.trim().is_empty() => Ok(Some(name)),
+        Some(other) => Err(anyhow!(
+            "memory_list: 'exclude_room' must be a non-blank room name, got {other}"
+        )),
+    }
+}
+
 /// List the drawers of one palace, optionally narrowed by wing, room or tag.
 ///
 /// Why (#9340): `tm memory forget --fact-key` resolves a Tier C slot to its
@@ -352,6 +369,9 @@ pub(crate) async fn handle_memory_note(state: &AppState, args: Value) -> Result<
 /// `limit` cuts the page, and the reply then carries `hide_retired: true`: an
 /// older daemon ignores the argument, so only the echo tells a caller it ran.
 /// Absent or false, the list and the reply are unchanged.
+/// #14324: `exclude_room: "<name>"` leaves out the drawers of every room of
+/// that name, in any wing, also before `limit`, and echoes the name as sent.
+/// Which rooms the name means: `room_ids_named`.
 /// Test: `memory_list_reports_a_slotted_drawers_fact_key`,
 /// `the_default_list_is_unchanged_and_carries_no_echo`,
 /// `hide_retired_leaves_out_only_marked_drawers_and_echoes`,
@@ -360,8 +380,10 @@ pub(crate) async fn handle_memory_note(state: &AppState, args: Value) -> Result<
 /// `a_verify_command_round_trips_through_memory_list`,
 /// `a_displaced_drawer_never_lists_a_verify_command`,
 /// `memory_list_reports_null_fact_key_for_an_unslotted_drawer`,
-/// `memory_list_reports_the_key_only_on_the_slots_current_occupant`.
+/// `memory_list_reports_the_key_only_on_the_slots_current_occupant`,
+/// `exclude_room_returns_the_other_rooms_of_a_twenty_thousand_prompt_palace`.
 pub(crate) async fn handle_memory_list(state: &AppState, args: Value) -> Result<Value> {
+    let exclude_room = exclude_room_arg(&args)?;
     // #6318: no palace and no default is answered with an index, not an error.
     let palace = match resolve_palace_or_index(state, &args, "memory_list").await? {
         PalaceScope::Palace(p) => p,
@@ -378,8 +400,10 @@ pub(crate) async fn handle_memory_list(state: &AppState, args: Value) -> Result<
         .get("hide_retired")
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    // #13432: hide before the limit, so a hidden row never takes a page slot.
-    let fetch = if hide_retired { usize::MAX } else { limit };
+    // #13432, #14324: filter before the limit, so a row left out never takes a
+    // page slot.
+    let filtered = hide_retired || exclude_room.is_some();
+    let fetch = if filtered { usize::MAX } else { limit };
     // ADR-0027 T9: `wing` narrows to one scope's rooms; absent, this is the
     // unchanged pre-wing listing. Same shared resolver the recall paths use, so
     // all three agree on what `wing` and `room` mean together.
@@ -391,6 +415,13 @@ pub(crate) async fn handle_memory_list(state: &AppState, args: Value) -> Result<
     if hide_retired {
         // #13432: the marker tag alone decides; the drawer stays in the store.
         drawers.retain(|d| d.retired_by().is_none());
+    }
+    if let Some(name) = exclude_room {
+        // #14324: read after the drawers, so a room created meanwhile is known.
+        let excluded = room_ids_named(&handle.kg, name).context("memory_list: exclude_room")?;
+        drawers.retain(|d| !excluded.contains(&d.room_id));
+    }
+    if filtered {
         drawers.truncate(limit);
     }
     // #9390: one batched KG read for the page, keyed by drawer id.
@@ -415,6 +446,10 @@ pub(crate) async fn handle_memory_list(state: &AppState, args: Value) -> Result<
     if hide_retired {
         // #13432: an older daemon ignores the argument; the echo says it applied.
         out["hide_retired"] = json!(true);
+    }
+    if let Some(name) = exclude_room {
+        // #14324: echoed for the same reason.
+        out["exclude_room"] = json!(name);
     }
     Ok(out)
 }

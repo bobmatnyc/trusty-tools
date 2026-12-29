@@ -133,7 +133,8 @@ ADMIN = [
     *("/api/paired-devices/" + operation for operation in ("status", "invite", "approve", "revoke", "workspace", "okg")),
     *("/api/console/assistants/" + leaf for leaf in (
         "settings/profile", "settings/projects", "writer/project", "writer/search-indexes",
-        "writer/skills", "writer/sign-ins")),
+        "writer/skills", "writer/sign-ins",
+        "settings/contacts/state", "settings/contacts/preview", "settings/contacts/apply", "settings/contacts/undo")),  # #14462
     # ta-chat's own routes that the phone reaches only through a signed operation, or not at all.
     "/api/docs/roots", "/api/docs/block", "/api/chat/turn", "/api/briefs",
 ]
@@ -177,6 +178,17 @@ class AdminTests(PhoneCase):
                             self.assertEqual(self.signed(method, path, b"")[0], refused)
         self.assertEqual(Recording.seen, [])
         administer.assert_not_called()
+        console.assert_not_called()
+
+    def test_contacts_are_refused_by_the_phone_service_itself(self):
+        """#14462: not only for want of the admin flag; a signed phone gets nothing even with it."""
+        self.grant_workspace(True)
+        self.server.owner_admin = True
+        with mock.patch("gateway.local_console_port") as console:
+            for verb in ("state", "preview", "apply", "undo"):
+                path = "/api/console/assistants/settings/contacts/" + verb
+                self.assertEqual(self.signed("POST", path, b'{"contacts":[]}')[0], 404, verb)
+        self.assertEqual(Recording.seen, [])
         console.assert_not_called()
 
     def test_dot_segments_inside_allowed_routes_are_never_forwarded(self):

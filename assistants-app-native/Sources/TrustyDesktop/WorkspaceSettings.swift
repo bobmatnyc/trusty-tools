@@ -60,6 +60,7 @@ struct WorkspaceSettings: View {
     #if os(macOS)
     @State private var showingDevices = false
     @State private var showingUsage = false
+    @State private var showingContacts = false
     #endif
 
     @ViewBuilder var body: some View {
@@ -69,6 +70,7 @@ struct WorkspaceSettings: View {
             if showingDevices { PairedDevicesView(api: store.api, assistants: store.assistants) { showingDevices = false } }
         }
         .sheet(isPresented: $showingUsage) { DesktopUsage(api: store.api) }
+        .sheet(isPresented: $showingContacts) { ContactsSheet(sync: ContactsSync(api: store.api, book: AppleContacts())) }
         #else
         profile
         #endif
@@ -85,8 +87,13 @@ struct WorkspaceSettings: View {
                     Button("Usage costs") { showingUsage = true }
                 } header: { SettingHeader(title: "Usage", scope: .allAssistants) }
                 Section {
+                    Button("Sync contacts…") { showingContacts = true } // #14462
+                    Text("From one account: " + ContactAccount.rule).font(.callout).foregroundStyle(Foundry.secondary)
+                } header: { SettingHeader(title: "Contacts", scope: .thisMac) }
+                Section {
                     ConversationTextSize()
                 } header: { SettingHeader(title: "Text size", scope: .thisMac) }
+                DictationSettings() // #14631
                 #endif
                 Section {
                     if let service {

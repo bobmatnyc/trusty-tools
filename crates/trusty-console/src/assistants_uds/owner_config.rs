@@ -1,7 +1,7 @@
 //! Where the owner-ask settings come from (#12453, #13070).
 //!
-//! Why: `trusty-console service install` rewrites the launchd plist with no
-//! environment, so a setting held only in an environment variable is lost on
+//! Why: `trusty-console service install` rewrites the launchd plist with only
+//! `PATH` and the assistants root (#13330) in its environment, so a setting held only in an environment variable is lost on
 //! every reinstall. The owner login and the owner token file therefore live in
 //! the console's `~/.trusty-tools/trusty-console/config.yaml`
 //! (`docs/reference/config-convention.md`); the environment variables stay as

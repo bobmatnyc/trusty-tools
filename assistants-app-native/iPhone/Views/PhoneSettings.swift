@@ -17,9 +17,10 @@ struct PhoneSettings: View {
     @State private var path: [Page]
     /// The OKG Explorer stands over the settings: it has its own ways in two columns, which a page of this stack cannot have.
     @State private var exploring: OKGBrowser?
+    @Environment(ShortcutRunner.self) private var shortcuts: ShortcutRunner?
     @AppStorage("deviceBedrockTextOnly") private var deviceBedrockTextOnly = false
 
-    enum Page: Hashable { case picture, profile, signIns(String) }
+    enum Page: Hashable { case picture, profile, shortcuts, signIns(String) }
 
     init(store: ChatStore, assistant: String?, picture: AvatarPicture, systemSize: DynamicTypeSize, offset: Binding<Int>,
          path: [Page] = [], exploring: OKGBrowser? = nil, lock: @escaping () -> Void, close: @escaping () -> Void) {
@@ -58,6 +59,7 @@ struct PhoneSettings: View {
                     }
                     TextSizeRow(systemSize: systemSize, offset: $offset)
                         .accessibilityIdentifier("phone.textSize")
+                    NavigationLink("Shortcuts", value: Page.shortcuts)
                     Button("Lock session", systemImage: "lock") { close(); lock() }
                 }
                 Section(SettingScope.allAssistants.label) {
@@ -93,6 +95,7 @@ struct PhoneSettings: View {
                     switch page {
                     case .picture: AvatarPage(avatar: store.userAvatar, picture: picture)
                     case .profile: ProfilePage(store: store)
+                    case .shortcuts: if let shortcuts { ShortcutSettings(runner: shortcuts) }
                     case .signIns(let assistant):
                         Form {
                             Section { AssistantSignIns(api: store.api, assistant: assistant) } header: {

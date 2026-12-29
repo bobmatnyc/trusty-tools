@@ -58,3 +58,28 @@ final class BrokenReplyGateway: URLProtocol, @unchecked Sendable {
         open.client?.urlProtocol(open, didFailWithError: URLError(.networkConnectionLost))
     }
 }
+
+/// Answers each speech request with the next made-up stream; any other request fails.
+final class SpeechStreamGateway: URLProtocol, @unchecked Sendable {
+    static let answers = OSAllocatedUnfairLock<[[String]]>(initialState: [])
+    /// One stream line with 100 samples of `value`.
+    static func audio(_ value: Int16) -> String {
+        let data = [Int16](repeating: value.littleEndian, count: 100).withUnsafeBytes { Data($0) }
+        return "{\"audio\":\"\(data.base64EncodedString())\"}"
+    }
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+    override func startLoading() {
+        guard request.url!.path.hasSuffix("/speech"),
+              let lines = Self.answers.withLock({ $0.isEmpty ? nil : $0.removeFirst() }) else {
+            client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
+            return
+        }
+        let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil,
+                                       headerFields: ["Content-Type": "application/x-ndjson"])!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(lines.map { $0 + "\n" }.joined().utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+}

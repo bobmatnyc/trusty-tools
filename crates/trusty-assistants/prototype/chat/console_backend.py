@@ -45,6 +45,8 @@ ASK_KIND_SHORTCUT = "shortcut_result"  # #14459: only this server names it (requ
 ASK_KINDS = (ASK_KIND_DIGEST, ASK_KIND_SHORTCUT)  # the console accepts these two; any other is 400 bad_kind
 ASK_TIMEOUT = 180.0  # uat's own ask timeout is 120 s; the console adds a little
 TURNS_TIMEOUT = 10.0
+# #14492: the `origin` of an answer of the Architect (trusty-console `architect_answers.rs`)
+ARCHITECT_ORIGIN = "architect"
 PLAN_TIMEOUT = 30.0  # #13112: the console's `ta plan add` runs under a 20 s limit
 MAX_REPLY_BYTES = 1024 * 1024
 PROGRESS_HEADER = "X-TA-Progress"  # #14098: asks the console for its step stream
@@ -325,6 +327,7 @@ class ConsoleBackend:
 
         #13112: a turn's ``origin`` and ``plan`` are kept when they are strings (a scheduled run).
         #12800: so is a routine check's ``check``, ``{title, failed}``.
+        #14492: and the ``thread_key`` of an answer of the Architect, the chat it belongs to.
         """
         path = f"/api/console/assistants/{check_instance(instance)}/turns?limit={int(limit)}"
         body = self._call("GET", path, None, TURNS_TIMEOUT)
@@ -336,6 +339,8 @@ class ConsoleBackend:
             if not isinstance(t, dict) or not all(isinstance(t.get(k), str) for k in ("at", "question", "answer")):
                 raise BackendError("console turns: a turn is not {at, question, answer}")
             kept: dict[str, Any] = {k: t[k] for k in ("origin", "plan") if isinstance(t.get(k), str)}
+            if t.get("origin") == ARCHITECT_ORIGIN and isinstance(t.get("thread_key"), str):
+                kept["thread_key"] = t["thread_key"]
             check = t.get("check")
             if isinstance(check, dict) and isinstance(check.get("title"), str) and isinstance(check.get("failed"), bool):
                 kept["check"] = {"title": check["title"], "failed": check["failed"]}

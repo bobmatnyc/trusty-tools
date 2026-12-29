@@ -16,6 +16,7 @@ use super::{
     instance_socket_in, resolve_home,
 };
 use crate::ask::{AskEngine, SharedMcp};
+use crate::operations::knowledge_pipeline::indexing::at_start;
 
 // #12655: MCP startup runs before `ready`, so it must fit the client's wait.
 const _: () =
@@ -89,8 +90,8 @@ pub struct DaemonExitCode(pub i32);
 /// means another daemon serves it, and this one exits 0. Otherwise start the
 /// MCP servers every ask shares (#12655; each is bounded by the 10 s
 /// handshake, inside the client's 15 s start budget), print `ready`, point
-/// stdout at `/dev/null`, and serve. The spawner holds the
-/// daemon's stdin; its EOF is the release the idle exit waits for, so a
+/// stdout at `/dev/null`, start the document index check (#13766), and serve.
+/// The spawner holds the daemon's stdin; its EOF is the release the idle exit waits for, so a
 /// daemon run by hand from a terminal stays until that terminal closes stdin
 /// or sends a signal; a signal returns [`DaemonExit::Shutdown`] (#13116).
 /// Lifecycle lines go to stderr, the instance log when spawned. A bind
@@ -164,6 +165,10 @@ pub async fn run_daemon(raw_id: &str) -> Result<DaemonExit, AskDaemonError> {
         "ask daemon `{id}`: serving {} as pid {pid}",
         socket.display()
     ));
+
+    // #13766: in its own task, so a slow or absent search never holds the serve.
+    let log = Arc::new(crate::runner::log::InstanceLog::stderr());
+    at_start::spawn(vec![(home, log)]);
 
     let options = ServeOptions {
         health_socket,

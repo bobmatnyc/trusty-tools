@@ -1171,6 +1171,7 @@ impl SessionManager {
         // longer describes it — a later crash must be auto-resumable even if
         // this resume followed a deliberate stop.
         record.stop_cause = None;
+        record.conversation.ended = false; // #14511: about to run again
         self.store.write().await.upsert(record.clone()).await?;
         // #7087: Stopped/Errored -> Active re-enters the active-project set.
         self.bump_residency_generation();

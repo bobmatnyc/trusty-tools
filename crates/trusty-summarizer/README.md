@@ -112,7 +112,7 @@ Global: `--config PATH`.
 ```sh
 # Converted-text size and token estimate, one JSON line per file; no model.
 trusty-summarizer size workers/summarizer-convert/tests/fixtures/survey.pdf
-# {"bytes":866,"converter":"xberg-1.3.10+w1+t2","format":"pdf","lines":7,"path":"workers/summarizer-convert/tests/fixtures/survey.pdf","text_chars":233,"tokens_est":59}
+# {"bytes":866,"converter":"xberg-1.3.10+w2+t2","format":"pdf","lines":7,"path":"workers/summarizer-convert/tests/fixtures/survey.pdf","text_chars":233,"tokens_est":59}
 ```
 
 `size` gives the values `summarize` records. Text, Markdown and code are
@@ -124,7 +124,7 @@ failed (`{"path","error"}`).
 # Can PDF and Office files be converted? Starts and stops the worker; reads
 # no document. Exit 0, or 2 with the failure and the fallback.
 trusty-summarizer worker
-# {"converter":"xberg-1.3.10+w1","formats":["pdf",...],"status":"ok","worker":"/usr/local/bin/trusty-summarizer-convert"}
+# {"converter":"xberg-1.3.10+w2","formats":["pdf",...],"status":"ok","worker":"/usr/local/bin/trusty-summarizer-convert"}
 # {"error":{"kind":"worker_missing","message":"..."},"fallback":"read the document directly","status":"error"}
 ```
 
@@ -551,7 +551,8 @@ Per-file failures and their record `kind`:
 | `worker_timeout` | No answer within `convert.timeout_ms`; the worker is killed |
 | `worker_output_too_large` | The answer exceeded `convert.max_output_bytes`; the worker is killed |
 | `worker_memory_limit` | The document needs more memory than `convert.memory_limit_mb`; the message names the limit, and nothing of the document is returned |
-| `worker_protocol` | A garbled answer, a worker of another version or build (the message names both builds), or a worker that does not serve the output asked for, such as a 0.2.2 worker asked for Markdown |
+| `worker_protocol` | A garbled answer, a worker of another version or build (the message names both builds), or a worker that does not serve the output asked for |
+| `depth_limit` | HTML, also in an attachment of an EML file or as PDF text, nested deeper than the converter reads (1,024 levels); the message names the limit, and nothing of the document is returned; the worker stays in use |
 | `conversion_failed` | The worker reported a parse error; the worker stays in use |
 | `no_text_extracted` | The document converted to empty text, as a scanned PDF does |
 | `empty_summary` | The summary mode produced an empty summary, as an extractive mode does on text with no prose sentences; nothing is cached |
@@ -582,26 +583,59 @@ than the limit; leave some room.
 - The host hands the limit to the worker in `TRUSTY_CONVERT_MEMORY_LIMIT_MB`.
   A worker started without it uses 512, and one started with an invalid value
   exits with status 1 before its hello.
-- A worker from before #14382 ignores the setting and has no limit. An older
-  host with a newer worker gets the 512 MB limit and reports
-  `worker_crashed` with `exit status: 86` and the worker's line naming the
-  limit.
 - The limit is not in the cache key: a refused document is not cached, and
   text cached earlier is still served.
 - On a system that is not Unix the limit ends the worker with an abort, which
   the host reports as `worker_crashed`.
+
+HTML nested deeper than 1,024 levels is refused with `depth_limit` (#14378).
+Xberg's converter skips every node below that depth and Xberg does not say
+so, which used to give a success with text missing. The worker takes the
+converter's own report, so the count is the parser's:
+
+- `html`, `body` and the text itself are levels when the page has them. A
+  plain page in `html` and `body` holds text inside at most 1,021 nested
+  `div`s. Each element is a level, so nested lists (`ul`, `li`) use two
+  levels each and nested tables (`table`, `tr`, `td`) three: a page of 342
+  tables inside each other is over the limit.
+- Elements without an end tag, tags that close by themselves, comments,
+  scripts, styles and attributes add no levels; an unclosed `font` or `div`
+  does.
+- A page over the limit is refused even when only empty elements lie below it.
+- The HTML body of an EML file is read by another parser without this limit
+  and is not refused.
+- An EPUB attached to an EML file is checked in Markdown output; plain output
+  does not use the converter for it. Xberg keeps a chapter with more than
+  1,024 open elements as plain text, and it is not refused, unless an XML
+  error comes before that depth: then the converter gets it, and it is.
+- Known limit: a page is refused in plain output although nothing would be
+  missing when its only text at level 1,024 is in a table cell, as in 341
+  nested tables around a `<b>`. The converter reads tables twice, and its
+  report does not say that only the walk for Markdown was cut.
+- Known limit: a PST file attached to an EML file still loses text without an
+  error when a message in it has only an HTML body, nested past the limit.
+  The converter's report does not differ from the one for an EML body.
+- PDF text that contains HTML tags goes through the converter and is checked.
+- An EML or PDF file is refused for deep HTML in any file inside it, also in
+  one whose text the output does not have.
+- A drawing (`svg`) or formula (`math`) deeper than 64 levels inside a page
+  under the limit is not refused. In Markdown, markup that the converter
+  writes out for it can end at that depth.
+- The limit is fixed in the converter; no setting changes it.
 
 On macOS, Linux and other Unix systems a worker also exits by itself within
 a second of its host process dying, SIGKILL included, even while it is stuck
 in a document (#13950, `src/worker/watch.rs`). On other targets a worker
 whose host is killed runs until its conversion ends.
 
-The worker protocol is version 1 and changes only by adding opt-in request
-fields (#13965; the rule is in `src/worker/proto.rs`, "Versioning"). The
-worker's hello lists the outputs it serves. A host asking for Markdown
-refuses a worker whose hello does not list it, so a 0.2.2 worker, which
-serves plain text only, is never used for Markdown; the summarizer, which
-asks for plain text, still uses it.
+The worker protocol is version 2. It changes without a new version only by
+adding opt-in request fields (#13965; the rule is in `src/worker/proto.rs`,
+"Versioning"). Version 2 is the `depth_limit` answer (#14378): a worker of
+version 1 (0.3.0 and earlier) cuts deeply nested HTML and reports success, so
+this host refuses it with `worker_protocol`, for plain text and for Markdown.
+A version 1 host refuses this worker the same way. The worker's hello lists
+the outputs it serves, and a host asking for Markdown refuses a worker whose
+hello does not list it.
 
 ```toml
 [convert]
@@ -615,7 +649,7 @@ memory_limit_mb = 512           # memory one worker may use; a document that nee
 
 DOCX paragraphs lose the `(style_name: …)` labels Xberg appends, so
 outline titles and summaries do not carry them. Converted text is cached by
-content hash and converter name (`xberg-1.3.10+w1+t2`, so another
+content hash and converter name (`xberg-1.3.10+w2+t2`, so another
 build's cached text is never served), beside the results. `read --lines A-B report.pdf` then
 prints the lines the outline references from that cache, without running
 the worker.
@@ -676,7 +710,7 @@ This build links Xberg 1.3.10 with no `excel` feature, so XLSX gets
 `unsupported_format`. The `xberg14` feature names a former Xberg 1.4 build
 that this repository does not carry; the code it gates stays, and no
 manifest here turns it on. The worker's converter name
-(`xberg-1.3.10+w1`) names its build, and a host refuses a worker of
+(`xberg-1.3.10+w2`) names its build, and a host refuses a worker of
 another build with a `worker_protocol` record that names both.
 
 The worker tests use the fixtures in

@@ -22,6 +22,10 @@
 //!   that run `ta settings` (#14063);
 //! - `project_routes`, the owner-made project list routes that run
 //!   `ta settings projects` (#14069);
+//! - `memory_routes`, the memory browser that runs `ta settings memory`
+//!   (#14068);
+//! - `contacts_routes`, the contacts of this Mac, handed to `ta okg
+//!   import-contacts` (#14462);
 //! - `routes`, the two `GET /api/console/assistants…` handlers.
 //!
 //! Test: `tests.rs` (rules and contract) and `tests/assistants_routes.rs`
@@ -35,10 +39,16 @@ pub mod ask_progress;
 pub mod ask_route;
 // #12800: the routine checks and their failures, from the plan store.
 pub(crate) mod check_runs;
+// #14492: the Architect's answers, as turns of the chat they belong to.
+pub mod architect_answers;
 // #14063: the configuration routes the native app calls, run through `ta settings`.
 pub mod config_routes;
+// #14462: the routes of the "Sync contacts" button, run through `ta okg`.
+mod contacts_routes;
 // #12453: `GET /api/console/assistants/{id}/handoffs`.
 pub mod handoffs;
+// #14068: the memory browser routes, mounted by `config_routes::router`.
+pub mod memory_routes;
 // #14392: the read routes over one assistant's knowledge tree, run through `ta okg`.
 pub mod okg_routes;
 // #13070: the owner login and owner token file, from config.yaml.
@@ -66,6 +76,9 @@ mod ask_tests;
 // #14320: the owner rule on every configuration and history route.
 #[cfg(all(test, unix))]
 mod config_access_tests;
+// #14462: who reaches the contacts routes, and what `ta` is given.
+#[cfg(all(test, unix))]
+mod contacts_routes_tests;
 #[cfg(all(test, unix))]
 mod gate_tests;
 // #14392: what the okg read routes leave in the log.

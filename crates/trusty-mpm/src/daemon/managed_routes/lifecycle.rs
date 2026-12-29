@@ -1216,6 +1216,10 @@ pub async fn resume_managed(
     // unrelated active sibling pane. #9101: the helper proves the pane is
     // the record's on the live server again, since the self-heal above ran.
     let gh_env = resolve_gh_env(state, &workspace).await;
+    // #14511: a relaunch that cannot resume says so on the record.
+    let claude_id = record.claude_session_id.as_deref();
+    mgr.note_relaunch(&record, fw_root, &workspace, claude_id)
+        .await;
     let granted = state.grant_resume_of(&record); // #8983: before the launch line
     if let Err(e) = super::auto_relaunch::spawn_resume_into_owned_pane(
         &mgr,

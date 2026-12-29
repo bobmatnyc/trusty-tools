@@ -65,8 +65,14 @@ impl RcTmux for LiveTmux {
             Via::Raw => &self.raw,
             Via::Lib => &self.lib,
         };
-        cli.call_bytes(args).map_err(|e| match e {
-            QuestionsError::Tmux { verb, detail } => RcError::Tmux { verb, detail },
+        // #14264: leave copy mode in the same call; the goldens keep the script's argv.
+        let argv = crate::tmux::leave_copy_mode_first(args);
+        let argv: Vec<&str> = argv.iter().map(AsRef::as_ref).collect();
+        cli.call_bytes(&argv).map_err(|e| match e {
+            QuestionsError::Tmux { detail, .. } => RcError::Tmux {
+                verb: args.first().copied().unwrap_or_default().to_owned(),
+                detail,
+            },
             other => RcError::Tmux {
                 verb: args.first().copied().unwrap_or_default().to_owned(),
                 detail: other.to_string(),
@@ -172,10 +178,10 @@ impl<'a> Pane<'a> {
         self.tmux.tmux(Via::Lib, &args).map(drop)
     }
 
-    /// `_rc_tmux send-keys -t =<s>: <key>`.
-    pub(crate) fn press(&self, key: &str) -> Result<(), RcError> {
+    /// `_rc_tmux send-keys -t =<s>: <key>`: true when tmux accepted it (exit 0).
+    pub(crate) fn press(&self, key: &str) -> Result<bool, RcError> {
         let args = ["send-keys", "-t", self.window.as_target(), key];
-        self.tmux.tmux(Via::Lib, &args).map(drop)
+        Ok(self.tmux.tmux(Via::Lib, &args)?.0 == 0)
     }
 
     /// Why: #12281: once keys are sent, a failure must not leave the pane
