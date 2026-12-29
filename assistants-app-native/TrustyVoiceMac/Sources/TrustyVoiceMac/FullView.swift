@@ -5,7 +5,7 @@ import VoiceMacCore
 /// Why: some work needs room: a longer text to read, a sound file with its speakers, the lists of past texts and of own words.
 /// What: four parts, chosen in the toolbar, which macOS draws in glass. Above them, in every part, is the running
 /// dictation. Texts have a plain background.
-/// Test: physical, checks M3 to M6 of the checks page; its rules in `ViewModeTests`.
+/// Test: by hand on a Mac; its rules in `ViewModeTests`.
 struct FullView: View {
     let app: DictationController
     let file: FileTranscriptModel

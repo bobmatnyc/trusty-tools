@@ -5,7 +5,7 @@ import VoiceMacCore
 /// Why: Paste is the one way into native, browser and Electron fields alike.
 /// What: one Command-V to whatever has the keyboard focus. Its flags are its own, so an Option key
 /// that is still down does not change it.
-/// Test: physical, checks 1 to 3 of the checks page; `FakeMac` stands in for it in tests.
+/// Test: by hand on a Mac; `FakeMac` stands in for it in tests.
 @MainActor final class CommandV: PasteKey {
     func press() -> Bool {
         let source = CGEventSource(stateID: .privateState)

@@ -4,7 +4,7 @@ import SwiftUI
 /// Why: the user reads who said what in a recording that they opened.
 /// What: the progress, one plain line about a problem, or the turns. Each turn has its label in words beside the
 /// colour; a click on it opens a field for a name. The colours are for text on the background of this window, in light and in dark mode.
-/// Test: physical, checks A1 to A8 of the checks page; its state in `FileTranscriptModelTests`.
+/// Test: by hand on a Mac; its state in `FileTranscriptModelTests`.
 public struct FileTranscriptView: View {
     private let model: FileTranscriptModel
     private let choose: @MainActor () -> Void

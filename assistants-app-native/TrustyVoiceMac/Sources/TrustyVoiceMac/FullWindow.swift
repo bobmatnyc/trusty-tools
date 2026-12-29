@@ -8,7 +8,7 @@ import VoiceMacCore
 /// What: it opens without the keyboard while a dictation runs, so the target field keeps it. When it closes, macOS gives
 /// the keyboard back to the app before. A click into it makes it active; `TextInsertion` then keeps the text. It follows no
 /// change of the app in front; it only tells when it is in the Dock, hidden or on another Space, and when it is back.
-/// Test: physical, checks M3 and M4 of the checks page; the rules in `ViewModeTests`.
+/// Test: by hand on a Mac; the rules in `ViewModeTests`.
 @MainActor final class FullWindow: NSObject, NSWindowDelegate {
     private let app: DictationController
     private let file: FileTranscriptModel

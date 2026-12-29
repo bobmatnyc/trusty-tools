@@ -7,7 +7,7 @@ import VoiceMacCore
 /// Why: a sound file is chosen in the same way from the menu, the pane and Full.
 /// What: the file panel and the model of the one opened file. It tells the file work when dictation uses Apple's
 /// recognition. A change between Mini and Full changes nothing here.
-/// Test: physical, checks A1 to A8 of the checks page; its rules in `FileTranscriptModelTests`.
+/// Test: by hand on a Mac; its rules in `FileTranscriptModelTests`.
 @MainActor final class RecordingFile {
     private let app: DictationController
     let model: FileTranscriptModel

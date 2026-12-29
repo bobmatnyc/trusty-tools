@@ -5,7 +5,7 @@ import VoiceMacCore
 /// Why: the recognition writes the user's names and special words wrongly, and they can say how they are written.
 /// What: the list of their words with their spoken forms, and an editor for one word. Only in Full, because the pane beside
 /// Mini does not take the keyboard. A word is removed in its editor, so that one wrong click removes nothing.
-/// Test: physical, checks W1 and W2 of the checks page; its rules in `VocabularyModelTests`.
+/// Test: by hand on a Mac; its rules in `VocabularyModelTests`.
 struct WordsView: View {
     let words: VocabularyModel
 

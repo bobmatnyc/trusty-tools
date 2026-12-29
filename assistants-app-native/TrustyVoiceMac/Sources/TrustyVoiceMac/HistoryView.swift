@@ -3,7 +3,7 @@ import VoiceMacCore
 
 /// Why: the user finds an earlier text and copies it, without leaving their text field.
 /// What: the list, in the pane or in Full. The pane does not take the keyboard for it.
-/// Test: physical, checks 13 to 15 of the checks page; its rules in `HistoryTests`.
+/// Test: by hand on a Mac; its rules in `HistoryTests`.
 struct HistoryView: View {
     let app: DictationController
     /// Nil: all the room there is.

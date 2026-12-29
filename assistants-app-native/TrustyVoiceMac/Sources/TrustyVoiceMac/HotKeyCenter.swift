@@ -5,7 +5,7 @@ import VoiceMacCore
 /// What: Carbon hot keys, registered as exclusive. Measured on macOS 26.6: macOS refuses a key only
 /// when both apps ask for it exclusively (-9878); every other double registration succeeds and
 /// nobody is told. The CarbonEvents.h header says that an exclusive key goes to its owner only.
-/// Test: physical, checks 1 and 9 of the checks page; `FakeHotKeys` stands in for it in tests.
+/// Test: by hand on a Mac; `FakeHotKeys` stands in for it in tests.
 @MainActor final class HotKeyCenter: HotKeys {
     private var registered: [HotKeyID: EventHotKeyRef] = [:]
     private var actions: [HotKeyID: @MainActor () -> Void] = [:]

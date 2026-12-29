@@ -3,7 +3,7 @@ import VoiceMacCore
 
 /// Why: dictation belongs to no window, so with Mini the app is only an item in the menu bar.
 /// What: connects the real system parts to `DictationController`, and makes the windows for its two views.
-/// Test: physical, the checks page.
+/// Test: by hand on a Mac.
 @main @MainActor final class TrustyVoiceMacApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let permissions = SystemPermissions()
     private var app: DictationController?
