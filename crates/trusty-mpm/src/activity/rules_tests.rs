@@ -33,6 +33,21 @@ fn question(screen: &str) -> Option<String> {
     verdict.question
 }
 
+/// A built change of a screen.
+trait Edit {
+    /// `replace` that fails when `from` is not there. Without that, a test reads
+    /// the unchanged screen and nobody sees it.
+    fn edit(&self, from: &str, to: &str) -> String;
+}
+
+impl Edit for str {
+    #[track_caller]
+    fn edit(&self, from: &str, to: &str) -> String {
+        assert!(self.contains(from), "{from:?} is not in:\n{self}");
+        self.replace(from, to)
+    }
+}
+
 /// REAL: the capture `tests/fixtures/session_screens/<name>.txt`.
 ///
 /// Limits: Claude Code 2.1.358 and `tcode` 0.8.5, without hooks, status line,
@@ -102,8 +117,8 @@ fn permission_dialog_is_blocked_with_its_question() {
     );
     // The marker may stand on a later option.
     let moved = PERMISSION
-        .replace(" ❯ 1. Yes", "   1. Yes")
-        .replace("   4. No", " ❯ 4. No");
+        .edit(" ❯ 1. Yes", "   1. Yes")
+        .edit("   4. No", " ❯ 4. No");
     assert_eq!(question(&moved).as_deref(), Some("Do you want to proceed?"));
     // The agent list may stay under the dialog.
     let agents = format!("{PERMISSION}\n  ⏺ main\n  ◯ engineer  Reading…  2m 47s · ↓ 2k tokens\n");
@@ -159,7 +174,7 @@ fn a_multi_select_with_the_cursor_on_submit_is_blocked() {
     ] {
         assert_eq!(question(screen).as_deref(), Some(asked));
         // BUILT: the key hints of the option rows.
-        let toggle = screen.replace("enter to confirm", "space to toggle");
+        let toggle = screen.edit("enter to confirm", "space to toggle");
         assert_eq!(question(&toggle).as_deref(), Some(asked));
         // BUILT: output under the key hints, so the dialog is not open.
         let over = format!("{}\nuser@host dir %\n", screen.trim_end());
@@ -345,9 +360,9 @@ fn a_view_in_the_place_of_the_input_box_is_blocked() {
         context,
         format!("{view}\nResume this session with:\nclaude --resume garden\nuser@host % \n"),
         format!("Some output\n{from_rule}"),
-        view.replace("Folder ", &format!("Folder {}", "wide ".repeat(12))),
+        view.edit("Folder ", &format!("Folder {}", "wide ".repeat(12))),
         format!("{RULE}\n  esc to close\n"),
-        view.replace("esc to close", "enter to send · esc to interrupt"),
+        view.edit("esc to close", "enter to send · esc to interrupt"),
         boxed("⏺ Hi.", BYPASS) + "\n" + from_rule,
     ] {
         assert_eq!(state(&screen), ActivityState::Unknown, "{screen}");
@@ -427,8 +442,8 @@ fn a_real_transcript_view_is_done_or_working() {
     assert_eq!(state(real!("transcript-2")), ActivityState::Working);
     assert_eq!(state(real!("transcript-3")), ActivityState::Working);
     // The start of the footer alone says that a turn runs.
-    let runs = ended.replace("  Showing", "  working · Showing");
-    let runs = runs.replace("          verbose", "verbose");
+    let runs = ended.edit("  Showing", "  working · Showing");
+    let runs = runs.edit("          verbose", "verbose");
     assert_eq!(state(&runs), ActivityState::Working);
 }
 
@@ -496,7 +511,7 @@ fn the_transcript_view_is_never_blocked() {
 /// The key hints of a dialog count in any wording; other text does not.
 #[test]
 fn key_hints_of_any_wording_are_read() {
-    let ending = |hints: &str| state(&built!("viewer").replace("esc to close", hints));
+    let ending = |hints: &str| state(&built!("viewer").edit("esc to close", hints));
     for hints in [
         "esc to skip this step for now",
         "←/esc to go back to the list",
@@ -537,7 +552,7 @@ fn a_hint_without_a_count_is_not_working_and_a_timer_is() {
         .lines()
         .find(|r| r.starts_with("» "))
         .expect("live row");
-    let cancel = tcode.replace(live, &format!("[tcode] cancelling…\n\n{live}"));
+    let cancel = tcode.edit(live, &format!("[tcode] cancelling…\n\n{live}"));
     assert_eq!(state(&cancel), ActivityState::Working);
 }
 
@@ -642,10 +657,10 @@ fn the_first_state_in_the_order_wins_in_tcode() {
     let permission = real!("tcode-2");
     let prompt = "❯ add a greeting note";
     assert!(permission.contains(prompt));
-    let blocked = permission.replace(prompt, &format!("{failed}\n\n{prompt}"));
+    let blocked = permission.edit(prompt, &format!("{failed}\n\n{prompt}"));
     assert_eq!(state(&blocked), ActivityState::BlockedOnPermission);
     let working =
-        tcode_at_rest(failed).replace("Ask anything, or /help for commands", "[thinking...]");
+        tcode_at_rest(failed).edit("Ask anything, or /help for commands", "[thinking...]");
     assert_eq!(state(&working), ActivityState::Working);
     for chat in [failed.to_owned(), format!("{failed}\n\n[tcode] cancelled")] {
         assert_eq!(
@@ -721,11 +736,9 @@ fn a_real_agent_list_is_working_with_and_without_a_selected_row() {
     }
     // BUILT from the captures: the cursor on the main row; and the turn over,
     // so that only the list shows the running agents.
-    let on_main = selected
-        .replace("❯ ◯", "  ◯")
-        .replace("  ⏺ main", "❯ ⏺ main");
+    let on_main = selected.edit("❯ ◯", "  ◯").edit("  ⏺ main", "❯ ⏺ main");
     assert_eq!(state(&on_main), ActivityState::Working);
-    let over = selected.replace("✻ Waiting for 2 background agents to finish", "");
+    let over = selected.edit("✻ Waiting for 2 background agents to finish", "");
     assert_eq!(state(&over), ActivityState::Working);
     // BUILT from two captures: a dialog above the list.
     for screen in [selected, on_main.as_str(), real!("agents-unselected-1")] {
@@ -784,14 +797,14 @@ fn a_question_with_circles_to_tick_is_blocked() {
         branches.to_owned(),
         bare.to_owned(),
         // Numbers before the circles, and after them.
-        wide.replace("❯ ◯", "❯ 1. ◯")
-            .replace("  ◉", "  2. ◉")
-            .replace("  ◯ F", "  3. ◯ F"),
-        narrow.replace("❯ ◯", "❯ 1. ◯").replace("  ◯ L", "  2. ◯ L"),
-        wide.replace("◯ U", "◯ 1. U")
-            .replace("◉ L", "◉ 2. L")
-            .replace("◯ F", "◯ 3. F"),
-        narrow.replace("◯ U", "◯ 1. U").replace("◯ L", "◯ 2. L"),
+        wide.edit("❯ ◯", "❯ 1. ◯")
+            .edit("  ◉", "  2. ◉")
+            .edit("  ◯ F", "  3. ◯ F"),
+        narrow.edit("❯ ◯", "❯ 1. ◯").edit("  ◯ L", "  2. ◯ L"),
+        wide.edit("◯ U", "◯ 1. U")
+            .edit("◉ L", "◉ 2. L")
+            .edit("◯ F", "◯ 3. F"),
+        narrow.edit("◯ U", "◯ 1. U").edit("◯ L", "◯ 2. L"),
     ];
     for menu in screens {
         let dialog = format!("{RULE}\n{menu}");
@@ -834,13 +847,14 @@ fn a_real_error_notice_is_errored() {
     }
     // BUILT from `error-3`: a narrower pane needs more rows.
     let narrow =
-        real!("error-3").replace(" the selected model\n  (", " the\n  selected\n  model\n  (");
+        real!("error-3").edit(" the selected model\n  (", " the\n  selected\n  model\n  (");
     assert_eq!(state(&narrow), ActivityState::Errored);
     // BUILT: a notice with another text can be anything, unless the box offers
     // to try again.
-    let other = real!("error-2").replace("API Error: Connection refused", "Something new");
+    let other = real!("error-2").edit("API Error: Connection refused", "Something new");
     assert_eq!(state(&other), ActivityState::Errored);
-    let other = other.replace("❯ Send a message to try again", "❯ ");
+    // The input row has a no-break space after the marker.
+    let other = other.edit("❯\u{a0}Send a message to try again", "❯\u{a0}");
     assert_eq!(state(&other), ActivityState::Unknown);
 }
 
@@ -923,11 +937,11 @@ fn finished_turn_is_done_when_nothing_runs_in_the_background() {
     );
     // Two displays of the shell and the monitors, and each is enough alone.
     assert_eq!(state(&screen), ActivityState::Working);
-    let row = screen.replace(" · 1 shell, 2 monitors · ", " · ");
-    let footer = screen.replace(" · 1 shell, 2 monitors still running", "");
+    let row = screen.edit(" · 1 shell, 2 monitors · ", " · ");
+    let footer = screen.edit(" · 1 shell, 2 monitors still running", "");
     assert_eq!(state(&row), ActivityState::Working);
     assert_eq!(state(&footer), ActivityState::Working);
-    let ended = row.replace(" · 1 shell, 2 monitors still running", "");
+    let ended = row.edit(" · 1 shell, 2 monitors still running", "");
     assert_eq!(state(&ended), ActivityState::Done);
 }
 
@@ -1282,7 +1296,7 @@ fn an_unknown_tcode_notice_is_unknown() {
         assert_eq!(state(&tcode_at_rest(&tools_after)), ActivityState::Unknown);
     }
     // The top of a long reply or error is out of view.
-    let cut = tcode_at_rest("   the rest of a text").replace("❯ go\n", "");
+    let cut = tcode_at_rest("   the rest of a text").edit("❯ go\n", "");
     assert_eq!(state(&cut), ActivityState::Unknown);
 }
 
@@ -1311,10 +1325,10 @@ fn known_tcode_rows_after_a_turn_are_done() {
 #[test]
 fn a_running_tcode_turn_with_a_long_draft_is_working() {
     let draft = format!("tcode> {}", "word ".repeat(30));
-    let screen = real!("tcode-3").replace("tcode> Ctrl-C to cancel", &draft);
+    let screen = real!("tcode-3").edit("tcode> Ctrl-C to cancel", &draft);
     assert_eq!(state(&screen), ActivityState::Working);
     let after = "queued lines are sent in order after this turn";
-    let queued = screen.replace(after, &format!("{after}\n  1. next\n  … 2 more"));
+    let queued = screen.edit(after, &format!("{after}\n  1. next\n  … 2 more"));
     assert_eq!(state(&queued), ActivityState::Working);
 }
 
@@ -1485,7 +1499,7 @@ fn a_real_shell_command_is_working_until_it_has_ended() {
     for screen in [real!("bang-shell-1"), real!("bang-shell-3")] {
         assert_eq!(state(screen), ActivityState::Working, "{screen}");
         // BUILT: the rows under the command alone, without the footer's hint.
-        let rows = screen.replace("esc to interrupt", "? for shortcuts");
+        let rows = screen.edit("esc to interrupt", "? for shortcuts");
         assert_eq!(state(&rows), ActivityState::Working, "{rows}");
     }
     assert_eq!(state(real!("bang-shell-2")), ActivityState::Done);
@@ -1571,7 +1585,7 @@ fn an_unknown_notice_under_a_reply_decides_nothing() {
 /// again. The same words in a draft after a reply are no error.
 #[test]
 fn a_notice_with_an_offer_to_try_again_is_errored() {
-    let offer = |body: &str| boxed(body, BYPASS).replace("❯ \n", "❯ Send a message to try again\n");
+    let offer = |body: &str| boxed(body, BYPASS).edit("❯ \n", "❯ Send a message to try again\n");
     let notice = "❯ go\n\n∷ Request timed out. A proxy may hold responses.";
     assert_eq!(state(&offer(notice)), ActivityState::Errored);
     assert_eq!(state(&boxed(notice, BYPASS)), ActivityState::Unknown);
@@ -1587,7 +1601,7 @@ fn tcode_help_is_no_turn() {
     assert_eq!(state(&done), ActivityState::Done);
     let failed = tcode_at_rest(&format!("⏺ connection refused\n\n{help}"));
     assert_eq!(state(&failed), ActivityState::Errored);
-    let alone = tcode_at_rest(help).replace("❯ go\n", "");
+    let alone = tcode_at_rest(help).edit("❯ go\n", "");
     assert_eq!(state(&alone), ActivityState::Idle);
     // A cancel that was asked for, with and without its end.
     let cancelled = tcode_at_rest("[tcode] cancelling…\n\n[tcode] cancelled");
