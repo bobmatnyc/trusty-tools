@@ -2,8 +2,8 @@
 # Why: Parakeet must be proven with its real model before the user gets it. Optional, and only on another Mac.
 # What: remote-model-test.sh <source.tar> <sha256>. Builds engine-check, speaks three English texts into files
 # (no loudspeaker, no microphone), and runs it twice. Run 1 downloads the model, 464 MB from huggingface.co, checks all
-# sums, loads it and recognizes the texts. Run 2 is a new process without any network. Prints all times and
-# sizes and deletes what it made. Network: github.com for FluidAudio, huggingface.co and *.hf.co for the model.
+# sums, loads it and recognizes the texts. Run 2 is a new process without any network. Prints all times, both times of
+# prepare() with the model of the Mac, and sizes, and deletes what it made. Network: github.com for FluidAudio, huggingface.co and *.hf.co for the model.
 # Test: exit 0 only when both runs end with ENGINE CHECK PASSED.
 set -euo pipefail
 umask 077
@@ -20,8 +20,10 @@ done
 [ "$(df -g "${TMPDIR:-/tmp}" | awk 'NR == 2 { print $4 }')" -ge 10 ] || fail "10 GB must be free."
 voices=$(say -v '?')
 grep -q '^Samantha .*en_US' <<<"$voices" || fail "the English voice Samantha is missing."
-# Core ML keeps its prepared model here, under the name of the program.
-cache="$HOME/Library/Caches/engine-check"
+# Core ML keeps its prepared model here, under the name of the program. A new name each time, also in the signature, so
+# that the first prepare() is that of a program which never loaded the model.
+name="engine-check-$(date +%s)"
+cache="$HOME/Library/Caches/$name"
 [ ! -e "$cache" ] || fail "$cache is there already; this test deletes only what it made."
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/trusty-voice-model.XXXXXX")
@@ -52,6 +54,9 @@ fi
 echo "TIME release build with FluidAudio: $(($(date +%s) - started)) s"
 tool=.build/release/engine-check
 echo "SIZE of the program: $(($(stat -f %z "$tool") / 1000)) kB"
+cp "$tool" "$work/$name"
+tool="$work/$name"
+codesign --force --sign - --identifier "$name" "$tool" 2>/dev/null
 
 mkdir "$work/samples"
 speak() {
@@ -74,6 +79,16 @@ if [ "$code" -eq 0 ]; then
   limited 1200 /usr/bin/sandbox-exec -p '(version 1)(allow default)(deny network-outbound (remote ip))' \
     "$tool" "$models" "$work/samples" remove 2>&1 | tee "$work/run2" || code=1
 fi
+# prepared <run> <text>: the time of prepare(), with the checksums of 464 MB in it.
+prepared() {
+  local seconds
+  seconds=$(sed -nE 's/^TIME prepare, checksums and load: (.*)$/\1/p' "$work/$1" 2>/dev/null || true)
+  echo "PREPARE $2: ${seconds:-no value} ($(sysctl -n hw.model), macOS $(sw_vers -productVersion))"
+}
+prepared run1 "first time in this program"
+prepared run2 "again, in a new process of this program"
+echo "The first value can still be too small: macOS has a cache of its own for the Neural Engine, and whether it knows"
+echo "this model from another program on this Mac cannot be seen from here."
 [ ! -d "$models/Parakeet" ] || echo "the model folder is deleted with the work folder"
 if [ "$code" -ne 0 ]; then
   echo "FAILED" >&2
