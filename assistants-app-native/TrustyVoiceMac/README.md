@@ -152,7 +152,8 @@ It records a meeting and writes the text after the user presses Stop. It is in F
 In the text of a meeting the user can tick “Remember for future meetings” for a named speaker, after that person agreed.
 The app then asks, and stores a list of numbers made from the voice, the name and the date. From then on it compares
 each new meeting text with the stored voices as soon as the text is ready, without a click, also after “Make Text” on an
-older recording. It only suggests: it asks “Sounds like …?”, and a speaker gets a name only after a click. With no
+older recording. (If the voices cannot be opened, it does not try again by itself until the list or a tick of “Remember”
+opens them, or the app restarts.) It only suggests: it asks “Sounds like …?”, and a speaker gets a name only after a click. With no
 stored voice nothing is compared and the Keychain is not asked. Numbers are stored only after the user confirms. No sound
 is stored.
 
