@@ -52,7 +52,7 @@ use super::Deps;
 use super::codex::is_thread_id;
 use super::frame::{Event, full, pointer, pointer_reason};
 use super::owed::{linked, record_task};
-use super::owners::{Target, target};
+use super::owners::{Owners, Target, target};
 use super::verbs::{reply, stored_replies, stored_replies_where};
 use crate::inbox::cursor::{Inbox, text_lines};
 use crate::ledger::store::{lock, write_atomic};
@@ -269,27 +269,30 @@ fn tries_used(outbox: &PyValue, event: &str) -> Result<i64, String> {
 }
 
 /// Why: one text for two linked messages must enter the thread once.
-/// What: the event under which this text may have reached one of `threads`, the
-/// receiver first and then the thread that asked, for a message linked with
-/// `mid`. Only a claim that never started (`failed`, with a `form`) shows that
-/// it did not; a claim that cannot be read is an error.
+/// What: the event under which this text may have reached `thread`, or any
+/// owner of the same task, for a message linked with `mid`. Only a claim that
+/// never started (`failed`, with a `form`) shows that it did not; a claim that
+/// cannot be read is an error.
 /// A `done:` claim is left out: its pointer named no text.
 /// Test: `linked_messages_get_one_text_once`,
 /// `two_linked_messages_at_once_make_one_queue_call`,
 /// `what_is_not_the_same_linked_result_is_still_sent`,
 /// `a_linked_text_that_may_have_arrived_is_not_sent_again`,
 /// `what_the_earlier_owner_got_is_not_sent_again`,
+/// `an_owner_in_between_counts_for_its_task`,
 /// `an_unreadable_task_record_sends_no_second_copy_and_keeps_the_reply`.
 fn reached_when_linked(
     inbox: &Inbox,
     outbox: &PyValue,
     mid: &str,
-    threads: [&str; 2],
+    thread: &str,
     task: Option<&str>,
     body: &str,
 ) -> Result<Option<String>, String> {
+    let owners = Owners::load(inbox)?;
+    let sharers = owners.sharers(thread);
     // A claim without a thread could be for this one.
-    let here = |row: &PyValue| as_str(get(row, "thread")).is_none_or(|t| threads.contains(&t));
+    let here = |row: &PyValue| as_str(get(row, "thread")).is_none_or(|t| sharers.contains(t));
     let others: HashSet<&str> = pairs(outbox)
         .unwrap_or_default()
         .iter()
@@ -315,7 +318,10 @@ fn reached_when_linked(
         }
         match as_str(get(row, "state")) {
             Some("failed") if get(row, "form").is_some() => {}
-            Some("queued" | "acked" | "queuing" | "unknown" | "failed") => same.push((id, event)),
+            Some("queued" | "acked" | "queuing" | "unknown" | "failed") => {
+                let to = as_str(get(row, "thread")).map(str::to_owned);
+                same.push((id, event, to));
+            }
             _ => {
                 return Err(format!(
                     "the claim for {event} in codex-outbox.json is malformed"
@@ -326,8 +332,8 @@ fn reached_when_linked(
     if same.is_empty() {
         return Ok(None);
     }
-    linked(inbox, mid, threads[0], task, &same).map_err(|why| {
-        let (_, event) = &same[0];
+    linked(inbox, mid, thread, task, &same, &owners).map_err(|why| {
+        let (_, event, _) = &same[0];
         format!(
             "{event} has the same text and may be about the same task, but {why}; repair it, then run this again"
         )
@@ -493,8 +499,7 @@ fn wake(
             (chosen, used) = (row, n);
         }
     }
-    let threads = [thread.as_str(), asked.thread.as_str()];
-    if let Some(event) = reached_when_linked(inbox, &outbox, mid, threads, task, body)? {
+    if let Some(event) = reached_when_linked(inbox, &outbox, mid, &thread, task, body)? {
         return Ok(Some(format!(
             "closed {mid} without a second send: {event} carried the same text for the same task to this thread"
         )));

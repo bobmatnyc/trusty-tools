@@ -169,26 +169,37 @@ pub(super) fn record_task(
 }
 
 /// Why: one result for two messages of one thread and one task is one result.
-/// What: the first of `others` (message id, event id) that shares a task of
-/// `mid` on `thread`; `task` is the one named now, on record or not. When none
+/// What: the first of `others` (message id, event id, the thread it went to)
+/// that shares a task of `mid` on `thread` and went to `thread` or to another
+/// owner of that task; `task` is the one named now, on record or not. When none
 /// does but some row cannot be read, that is an error: the row could be the link.
 /// Test: `linked_messages_get_one_text_once`,
+/// `an_owner_in_between_counts_for_its_task`,
 /// `an_unreadable_task_record_sends_no_second_copy_and_keeps_the_reply`.
 pub(super) fn linked(
     inbox: &Inbox,
     mid: &str,
     thread: &str,
     task: Option<&str>,
-    others: &[(String, String)],
+    others: &[(String, String, Option<String>)],
+    owners: &Owners,
 ) -> Result<Option<String>, String> {
-    let tasks = load(inbox)?.redirected(&Owners::load(inbox)?);
+    let tasks = load(inbox)?.redirected(owners);
     let mut mine = tasks.of(mid, thread);
     mine.extend(task);
-    let hit = others
-        .iter()
-        .find(|(id, _)| !mine.is_disjoint(&tasks.of(id, thread)));
+    let hit = others.iter().find(|(id, _, to)| {
+        // An event without a thread could have gone to this one.
+        let counts = |t: &str| {
+            to.as_deref()
+                .is_none_or(|to| owners.counts_for(t, thread, to))
+        };
+        tasks
+            .of(id, thread)
+            .iter()
+            .any(|t| mine.contains(t) && counts(t))
+    });
     match hit {
-        Some((_, event)) => Ok(Some(event.clone())),
+        Some((_, event, _)) => Ok(Some(event.clone())),
         None if tasks.bad > 0 => Err(format!("{TASKS} has {} unreadable rows", tasks.bad)),
         None => Ok(None),
     }

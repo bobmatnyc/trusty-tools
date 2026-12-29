@@ -360,7 +360,9 @@ pub fn get_reply(
                 ));
             }
         };
-        // #14516: a thread that lost the task cannot confirm its outcome.
+        // #14516: refuses an ack of another generation than the current one. An ack
+        // that names none is judged by the event alone, not by who calls: the
+        // earlier owner's ack of an event of the current owner is accepted.
         check_ack(inbox, mid, event, generation_arg(args)?)
             .map_err(|why| ToolFail::Refused(format!("{why}; nothing was recorded")))?;
         record_event_ack(inbox, mid, event).map_err(ToolFail::Os)?;

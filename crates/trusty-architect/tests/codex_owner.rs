@@ -564,6 +564,71 @@ fn what_the_earlier_owner_got_is_not_sent_again() {
     assert_eq!(receivers(&rig, "A second outcome"), [B]);
 }
 
+/// Point 4: the task moved twice, and the owner in between got the outcome.
+#[test]
+fn an_owner_in_between_counts_for_its_task() {
+    let rig = Rig::with(&[B, C]);
+    let (m1, m2, m3) = (rig.ask(A), rig.ask(A), rig.ask(A));
+    rig.import(TASK, A);
+    for (m, receipt) in [(&m1, "One."), (&m2, "Two."), (&m3, "Three.")] {
+        rig.say(m, receipt, &["--task", TASK]);
+    }
+    assert_eq!(rig.handoff(TASK, B, "1").0, 0);
+    rig.say(&m1, TEXT, &["--done", TASK]);
+    assert_eq!(receivers(&rig, TEXT), [B]);
+    assert_eq!(rig.handoff(TASK, C, "2").0, 0);
+    // With the task named, and with the task only on record.
+    let (done, unnamed): (&[&str], &[&str]) = (&["--done", TASK], &[]);
+    for (m, more) in [(&m2, done), (&m3, unnamed)] {
+        let said = rig.say(m, TEXT, more);
+        assert!(said.contains(&format!("closed {m} without")), "{said}");
+        assert_eq!(receivers(&rig, TEXT), [B]);
+    }
+    // Another outcome is new, and who never owned the task gets its own answer.
+    rig.say(&m2, "A second outcome.", &["--done", TASK]);
+    assert_eq!(receivers(&rig, "A second outcome."), [C]);
+    let never = "00000000-0000-4000-8000-00000000000d";
+    let own = rig.ask(never);
+    rig.say(&own, TEXT, &["--done", TASK]);
+    assert_eq!(receivers(&rig, TEXT), [B, never]);
+}
+
+/// Point 4: the owner in between got the outcome under its own message.
+#[test]
+fn an_owner_in_between_that_asked_itself_counts_too() {
+    let rig = Rig::with(&[C]);
+    let (m1, m2) = (rig.ask(A), rig.ask(A));
+    let (by_b, by_c) = (rig.ask(B), rig.ask(C));
+    rig.import(TASK, A);
+    rig.say(&m2, RECEIPT, &["--task", TASK]);
+    assert_eq!(rig.handoff(TASK, B, "1").0, 0);
+    rig.say(&by_b, TEXT, &["--done", TASK]);
+    assert_eq!(rig.handoff(TASK, C, "2").0, 0);
+    // The last one is the owner's own message: the text still counts per task.
+    let (done, unnamed): (&[&str], &[&str]) = (&["--done", TASK], &[]);
+    for (m, more) in [(&m1, done), (&m2, unnamed), (&by_c, done)] {
+        let said = rig.say(m, TEXT, more);
+        assert!(said.contains(&format!("closed {m} without")), "{said}");
+        assert_eq!(receivers(&rig, TEXT), [B]);
+    }
+}
+
+/// B and C share another task; what C got for that one is new for this one.
+#[test]
+fn what_went_for_another_task_does_not_count() {
+    let rig = Rig::with(&[B, C]);
+    let (m1, m2) = (rig.ask(A), rig.ask(A));
+    rig.import(TASK, A);
+    rig.import(TASK2, A);
+    rig.say(&m1, RECEIPT, &["--task", TASK]);
+    assert_eq!(rig.handoff(TASK, B, "1").0, 0);
+    assert_eq!(rig.handoff(TASK2, B, "1").0, 0);
+    assert_eq!(rig.handoff(TASK2, C, "2").0, 0);
+    rig.say(&m1, TEXT, &["--done", TASK2]);
+    rig.say(&m2, TEXT, &["--done", TASK]);
+    assert_eq!(receivers(&rig, TEXT), [C, B]);
+}
+
 /// Criterion 6 stays: who asked and never owned the task gets its own answer.
 #[test]
 fn a_thread_that_never_owned_the_task_keeps_its_own_answer() {

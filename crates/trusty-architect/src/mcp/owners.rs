@@ -15,7 +15,7 @@
 //! never "no owner".
 //! Test: `tests/codex_owner.rs`.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use super::Deps;
 use super::codex::is_thread_id;
@@ -76,6 +76,11 @@ impl Owner {
     /// Whether `thread` lost the task and does not have it now.
     fn moved_from(&self, thread: &str) -> bool {
         self.thread != thread && self.earlier.iter().any(|t| t == thread)
+    }
+
+    /// Whether `thread` has the task now or had it before.
+    fn has_had(&self, thread: &str) -> bool {
+        self.thread == thread || self.moved_from(thread)
     }
 }
 
@@ -146,6 +151,29 @@ impl Owners {
         self.get(task)
             .filter(|o| o.moved_from(asker))
             .map_or(asker, |o| o.thread.as_str())
+    }
+
+    /// Why: a text counts once per task, whichever of its owners got it.
+    /// What: whether what went to `got` for `task` counts for `receiver`: it is
+    /// the same thread, or both have or had the task.
+    /// Test: `an_owner_in_between_counts_for_its_task`,
+    /// `what_went_for_another_task_does_not_count`.
+    pub(super) fn counts_for(&self, task: &str, receiver: &str, got: &str) -> bool {
+        receiver == got
+            || self
+                .get(task)
+                .is_some_and(|o| o.has_had(receiver) && o.has_had(got))
+    }
+
+    /// `thread` and every thread [`Self::counts_for`] can hold for on some task.
+    /// Test: `an_owner_in_between_counts_for_its_task`.
+    pub(super) fn sharers<'a>(&'a self, thread: &'a str) -> HashSet<&'a str> {
+        let mut all = HashSet::from([thread]);
+        for o in self.by_task.values().filter(|o| o.has_had(thread)) {
+            all.insert(o.thread.as_str());
+            all.extend(o.earlier.iter().map(String::as_str));
+        }
+        all
     }
 
     /// Records `thread` as the owner of `task` and saves the file.
