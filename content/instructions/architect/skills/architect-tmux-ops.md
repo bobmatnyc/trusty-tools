@@ -35,7 +35,7 @@ a live session look dead.
 | Capture a pane | `tmux capture-pane -t '=<session>:' -p -S -40` (last 40 lines plus scrollback) |
 | Classify the input box | `tm architect input-state '=<session>:'` or `python3 scripts/input-state.py '=<session>:'`: `empty`, `suggestion`, `typed`, `no-prompt` or `missing` |
 | Send a relay | `scripts/relay.sh [--no-task] [--owner] <session> '<text>'` (the two-step send below, refusing on doubt) |
-| Type literal text by hand | `tmux copy-mode -q -t '=<session>:' \; send-keys -t '=<session>:' -l '<text>'` (no Enter) |
+| Type literal text by hand | `tmux copy-mode -q -t '=<session>:' \; send-keys -t '=<session>:' -l '<text>'` (no Enter); write a final `;` in the text as `\;`, or tmux drops it |
 | Submit by hand | `tmux copy-mode -q -t '=<session>:' \; send-keys -t '=<session>:' Enter`, as a separate call |
 | Pick a dialog option | `tmux copy-mode -q -t '=<session>:' \; send-keys -t '=<session>:' Down` (or `Up`), capture to confirm the `❯` sits on the intended option, then `Enter` the same way |
 

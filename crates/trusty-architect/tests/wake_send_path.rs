@@ -311,6 +311,49 @@ fn a_wake_left_in_the_box_after_enter_stays_pending_14264() -> TestResult {
     Ok(())
 }
 
+/// The result and pending count of a wake for 3 alerts whose pointer was
+/// confirmed, when every read after Enter shows `after_enter`.
+fn wake_then_read(
+    msg: &str,
+    after_enter: &str,
+) -> Result<(String, Option<StoredCount>), Box<dyn std::error::Error>> {
+    let tmux = owned_tmux()
+        .script("capture-pane", &screen("", false))
+        .script("capture-pane", &wrapped(msg))
+        .fallback("capture-pane", after_enter);
+    let clock = FakeClock::new(NOW);
+    let mut state = PollState::default();
+    let result = waker(&tmux, &clock, ALERTS).dispatch(&mut state, &sup_pane()?, 3, None);
+    Ok((result, state.wake_pending))
+}
+
+/// #14264: a pointer that wraps after `->` (29 characters in) and stays in
+/// the box is `failed` and stays pending.
+#[test]
+fn a_wrapped_wake_left_in_the_box_stays_pending_14264() -> TestResult {
+    let msg = pointer(ALERTS, 3, None)?;
+    let (first, path) = msg.split_at(msg.find("-> ").ok_or("no arrow")? + 2);
+    let (result, pending) = wake_then_read(&msg, &wrapped_with(first, path))?;
+    assert_eq!(
+        result,
+        "failed: still in the box after Enter; not delivered"
+    );
+    assert_eq!(pending, Some(StoredCount::Count(3)));
+    Ok(())
+}
+
+/// #14264: with no box drawn after Enter, the last `❯` row is the submitted
+/// message itself, so the wake is `sent` and not typed again.
+#[test]
+fn a_wake_is_sent_when_no_box_is_drawn_after_enter_14264() -> TestResult {
+    let msg = pointer(ALERTS, 3, None)?;
+    let no_box = format!("⏺ Done.\n\n❯ {msg}\n\n✻ Working… (esc to interrupt)\n");
+    let (result, pending) = wake_then_read(&msg, &no_box)?;
+    assert_eq!(result, "sent to %1");
+    assert_eq!(pending, Some(StoredCount::Count(0)));
+    Ok(())
+}
+
 #[test]
 fn dispatch_wake_clears_only_on_sent() {
     let not_sent = "failed: text not confirmed in the input box; box changed, nothing erased";

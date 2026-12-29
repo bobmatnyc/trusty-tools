@@ -196,7 +196,7 @@ def wake(n, panes, dry_run, defer_turn=False):
     # take the Enter late, and a false "failed" wakes the Architect twice, so read for up to 10 s.
     for _ in range(10):
         time.sleep(1)
-        if msg[:40] not in P.input_state.classify(P.capture(target))[1]:
+        if want not in P._box_full_text(P.capture(target)):   # the whole box, and only the box: a pointer can wrap
             return f"sent to {target}"
     return "failed: still in the box after Enter; not delivered"
 

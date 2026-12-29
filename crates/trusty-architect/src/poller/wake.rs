@@ -28,7 +28,7 @@ use std::time::{Duration, UNIX_EPOCH};
 use serde_json::Map;
 
 use super::SUPERVISOR;
-use super::box_text::{box_full_text, own_pointer};
+use super::box_text::{box_full_text, norm, own_pointer};
 use super::digest::{WakeItem, bound_wake_alerts, cap_wake, held_since, read_items, wake_digest};
 use super::listing::{Pane, capture};
 use super::messages::{MessageSink, PaneMessage, PaneMessageKind};
@@ -90,7 +90,9 @@ impl<T: Tmux + ?Sized, C: Clock + ?Sized> Waker<'_, T, C> {
     /// Test: `wake_refuses_table`, `wake_enter_only_when_box_equals_message`,
     /// `wake_rechecks_owner_before_every_send`, `wake_matches_python_goldens`,
     /// `a_submitted_wake_is_recorded_once_with_the_typed_text_9167`,
-    /// `a_wake_left_in_the_box_after_enter_stays_pending_14264`.
+    /// `a_wake_left_in_the_box_after_enter_stays_pending_14264`,
+    /// `a_wrapped_wake_left_in_the_box_stays_pending_14264`,
+    /// `a_wake_is_sent_when_no_box_is_drawn_after_enter_14264`.
     ///
     /// # Errors
     /// [`WakeError::NotOwner`] when the pane's live session is not
@@ -149,11 +151,12 @@ impl<T: Tmux + ?Sized, C: Clock + ?Sized> Waker<'_, T, C> {
         match typed.confirm(&box_full_text(&after)) {
             Confirmation::Confirmed(confirmed) => {
                 confirmed.submit(self.tmux, verify_owner(self.tmux, target, owner)?)?;
-                let head: String = msg.chars().take(40).collect();
+                let want = norm(&msg);
                 for _ in 0..READS_AFTER_ENTER {
                     self.clock.sleep(AFTER_ENTER);
-                    let (_, left) = classify_input(&capture(self.tmux, target)?);
-                    if !left.contains(&head) {
+                    // #14264: the whole box, since the pointer can wrap, and only the
+                    // box, since the submitted message is a `❯` row too.
+                    if !box_full_text(&capture(self.tmux, target)?).contains(&want) {
                         // #9167: the pointer is delivered; record it, never undo it.
                         let note = self.record(owner, target, &msg);
                         return Ok(format!("sent to {target}{note}"));

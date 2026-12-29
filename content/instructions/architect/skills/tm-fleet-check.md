@@ -135,7 +135,8 @@ its `CLAUDE.md`.
    tmux copy-mode -q -t '=<session>:' \; send-keys -t '=<session>:' Enter
    ```
 
-   Press Enter only when the state is `typed` and your message starts with
+   When typing by hand, write a final `;` in the text as `\;`, or tmux drops
+   it. Press Enter only when the state is `typed` and your message starts with
    the printed text. The command prints only the `❯` row, cut at 100
    characters, so a message that wraps shows its first row alone. Otherwise
    do not press Enter; record it and check again next pass. Before typing

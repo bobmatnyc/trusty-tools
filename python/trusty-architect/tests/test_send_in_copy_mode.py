@@ -11,6 +11,7 @@ server is killed at the end of each test.
 """
 import os
 import pty
+import re
 import shutil
 import subprocess
 import sys
@@ -246,6 +247,19 @@ def test_a_final_semicolon_arrives_and_no_text_runs_as_a_tmux_command(server, tm
             "poller": [sys.executable, "-c", SEND, SCRIPTS, server.panes[ARCHITECT], text]}[sender]
     check(server, ARCHITECT, text, run(server, argv, env))
     assert server.tmux("list-sessions", "-F", "#{session_name}").split() == [ARCHITECT, PM]
+
+
+@pytest.mark.parametrize("skill", ["architect-tmux-ops", "tm-fleet-check"])
+def test_the_by_hand_send_a_skill_shows_delivers_a_final_semicolon(server, skill):
+    with open(os.path.join(os.path.dirname(SCRIPTS), "skills", skill + ".md"), encoding="utf-8") as f:
+        doc = f.read()
+    shown = re.search(r"tmux (copy-mode -q -t '=<session>:' \\; send-keys -t '=<session>:' -l )'[^']*'", doc)
+    rule = re.search(r"write a final `;` in the text as `([^`]+)`", " ".join(doc.split()))
+    assert shown and rule, f"{skill} does not say how to type a final ;"
+    typed = f"tmux -S '{server.sock}' " + shown[1].replace("<session>", ARCHITECT)
+    result = run(server, ["bash", "-c", f"{typed}'{TEXT}{rule[1]}'"], server.env)
+    server.tmux("send-keys", "-t", server.panes[ARCHITECT], "Enter")
+    check(server, ARCHITECT, TEXT + ";", result)
 
 
 def test_a_pane_that_is_not_scrolled_gets_the_same_text(server, tmp_path):

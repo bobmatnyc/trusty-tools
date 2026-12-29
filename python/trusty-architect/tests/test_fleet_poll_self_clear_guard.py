@@ -97,6 +97,26 @@ def test_a_wake_taken_late_is_reported_as_sent_14264(arch, monkeypatch):
     assert fp.wake(1, PANES, dry_run=False) == "sent to %1" and len(reads) == 5
 
 
+@pytest.mark.parametrize("after_enter,pending", [
+    (lambda msg: EMPTY_BOX.replace("❯ ", "❯ " + msg.replace("-> ", "->\n  ")), 3),
+    (lambda msg: f"⏺ Done.\n\n❯ {msg}\n\n✻ Working… (esc to interrupt)\n", 0),
+], ids=["a-wrapped-pointer-left-in-the-box", "no-box-drawn-after-a-good-enter"])
+def test_the_read_after_enter_covers_the_whole_box_and_only_the_box_14264(arch, monkeypatch, after_enter, pending):
+    typed = []
+
+    def capture(pane):
+        msg = "".join(a[-1] for a in typed if "-l" in a)
+        return after_enter(msg) if typed and typed[-1][-1] == "Enter" else EMPTY_BOX.replace("❯ ", "❯ " + msg)
+
+    monkeypatch.setattr(fp, "tmux", lambda *a, **k: typed.append(a) or f"{fp.ARCHITECT}\n")
+    monkeypatch.setattr(fp, "capture", capture)
+    monkeypatch.setattr(fp.time, "sleep", lambda s: None)
+    state = {}
+    result = fp.dispatch_wake(state, PANES, 3, dry_run=False)
+    want = "failed: still in the box after Enter; not delivered" if pending else "sent to %1"
+    assert (result, state["wake_pending"]) == (want, pending)
+
+
 def test_an_unreadable_self_clear_lock_counts_as_held(arch):
     pidfile = arch / "inbox" / "self-clear.pid"
     pidfile.write_text("not a pid\n")
