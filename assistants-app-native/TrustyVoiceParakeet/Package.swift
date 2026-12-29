@@ -3,7 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "TrustyVoiceParakeet",
-    platforms: [.macOS(.v14)],
+    platforms: [.macOS(.v14), .iOS(.v18)],
     products: [
         // For an app.
         .library(name: "TrustyVoiceParakeet", targets: ["TrustyVoiceParakeet", "LocalSpeech"]),

@@ -11,7 +11,7 @@ public enum ModelState: Equatable, Sendable {
     case downloading(Double)
     /// A file was not the expected one. The files are deleted; `download` again.
     case damaged(bytes: Int64)
-    /// On this Mac, not in memory.
+    /// On this device, not in memory.
     case downloaded
     /// Checks all files and loads them. The first time in each app can take minutes.
     case preparing
@@ -22,7 +22,7 @@ public enum ModelState: Equatable, Sendable {
 }
 
 /// Why: the app keeps this protocol, so that its tests need no model.
-/// What: one model on this Mac. Nothing here starts by itself, and only `download` uses the network. The calls return
+/// What: one model on this device. Nothing here starts by itself, and only `download` uses the network. The calls return
 /// to the main actor, but no work is done there.
 /// Test: `ModelEngineTests`; `FakeSpeechEngine` stands in for it.
 @MainActor public protocol SpeechEngine: AnyObject, Observable {
@@ -31,7 +31,7 @@ public enum ModelState: Equatable, Sendable {
     /// Looks at the files, and takes the place of an old `failed` or `damaged`. Loads and downloads nothing.
     func refresh() async
 
-    /// Only after the user's click. Returns at the end. Does nothing while a download runs or when the model is there.
+    /// Only after the user's click or tap. Returns at the end. Does nothing while a download runs or when the model is there.
     /// Throws a `ModelFailure`, `ModelProblem.damaged` or a `CancellationError`; `state` says the same. During a `remove`
     /// it throws `ModelProblem.missing`.
     func download() async throws
