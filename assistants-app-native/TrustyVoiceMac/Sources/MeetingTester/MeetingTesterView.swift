@@ -8,11 +8,18 @@ import SwiftUI
 public struct MeetingTesterView: View {
     @Bindable private var model: MeetingTesterModel
 
-    public init(model: MeetingTesterModel) { self.model = model }
+    private let voices: MeetingVoices
+
+    public init(model: MeetingTesterModel, voices: MeetingVoices) {
+        self.model = model
+        self.voices = voices
+    }
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            if model.isTextShown, model.phase == .idle {
+            if let people = voices.list, model.phase == .idle {
+                RememberedVoicesView(voices: voices, people: people)
+            } else if model.isTextShown, model.phase == .idle {
                 text
             } else {
                 record
@@ -22,7 +29,12 @@ public struct MeetingTesterView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         // Leaving the view takes a question away; a running recording goes on.
-        .onDisappear { model.cancel() }
+        .onDisappear {
+            model.cancel()
+            voices.hideList()
+            voices.question = nil
+        }
+        .asksBeforeAVoiceIsStored(voices)
         .confirmationDialog("Delete this recording?", isPresented: Binding(get: { model.toDelete != nil },
                                                                            set: { if !$0 { model.toDelete = nil } }),
                             presenting: model.toDelete) { meeting in
@@ -37,7 +49,13 @@ public struct MeetingTesterView: View {
         switch model.phase {
         case .idle:
             line("Records a meeting on this Mac, and writes the text after you stop. All of it stays on this Mac.")
-            Button("Record a Meeting…") { model.choose() }
+            HStack {
+                Button("Record a Meeting…") {
+                    voices.hideList()
+                    model.choose()
+                }
+                if voices.hasVoices { Button("Remembered Voices…") { voices.showList() } }
+            }
         case .choosing(let apps):
             line("Which app is the meeting in? Apps that use the microphone now are listed.")
             ForEach(apps) { app in Button(app.name) { model.pick(app) } }
@@ -113,7 +131,21 @@ public struct MeetingTesterView: View {
             Text("The text is not saved. Copy what you want to keep.").foregroundStyle(.secondary)
         }
         if let message = model.message { line(message.line).foregroundStyle(.orange) }
-        FileTranscriptView(model: model.text, title: model.meetings.first { $0.id == model.textOf }.map { name($0) }, choose: nil)
+        if voices.hasVoices { knownVoices }
+        FileTranscriptView(model: model.text, title: model.meetings.first { $0.id == model.textOf }.map { name($0) },
+                           below: { AnyView(SpeakerVoiceRow(voices: voices, turn: $0)) }, choose: nil)
+            .task(id: isTextDone) { await voices.textIsReady() }
+    }
+
+    private var isTextDone: Bool { if case .done = model.text.state { true } else { false } }
+
+    @ViewBuilder private var knownVoices: some View {
+        HStack {
+            Button("Look for Known Voices") { Task { await voices.look() } }.disabled(!isTextDone || voices.isBusy)
+            Button("Remembered Voices…") { voices.showList() }
+            if voices.isBusy { ProgressView().controlSize(.small) }
+        }
+        if let message = voices.message { line(message).foregroundStyle(.secondary) }
     }
 
     private func name(_ meeting: SavedMeeting) -> String {

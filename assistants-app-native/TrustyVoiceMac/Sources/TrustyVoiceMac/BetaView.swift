@@ -11,11 +11,14 @@ import VoiceMacCore
     var shown = BetaTester.conversation
     let conversation: ConversationTesterModel
     let meeting: MeetingTesterModel
+    /// The remembered voices, for the text of a meeting only.
+    let voices: MeetingVoices
 
     /// What a tester needs beyond `app`, such as an engine, comes as one more argument here.
     init(app: DictationController) {
         conversation = ConversationTesterModel(desk: app.desk) { app.copy($0, done: $1) }
         meeting = MeetingTesterModel(desk: app.desk, usesAppleSpeech: { app.usesAppleSpeech }, copyText: { app.copy($0, done: $1) })
+        voices = MeetingVoices(text: meeting.text)
     }
 }
 
@@ -37,7 +40,7 @@ struct BetaView: View {
             Divider()
             switch testers.shown {
             case .conversation: ConversationTesterView(model: testers.conversation)
-            case .meeting: MeetingTesterView(model: testers.meeting)
+            case .meeting: MeetingTesterView(model: testers.meeting, voices: testers.voices)
             }
         }
         .padding(16)

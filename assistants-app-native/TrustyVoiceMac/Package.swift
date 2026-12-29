@@ -34,7 +34,9 @@ let package = Package(
                                                            "ConversationTester", "MeetingTester"]),
         // The Beta section of Full: one target for each tester, with its view and its model.
         .target(name: "ConversationTester", dependencies: ["VoiceMacCore", .product(name: "TrustyVoiceKit", package: "TrustyVoiceKit")]),
-        .target(name: "MeetingTester", dependencies: ["VoiceMacCore", "FileTranscript"]),
+        // The remembered voices: the rules, and the sealed file with its key.
+        .target(name: "NamedVoices"),
+        .target(name: "MeetingTester", dependencies: ["VoiceMacCore", "FileTranscript", "NamedVoices"]),
         // Draws the sound pictures into files on another Mac; not part of the app.
         .executableTarget(name: "scope-preview", dependencies: ["VoiceMacCore", "SoundScope"], path: "Sources/ScopePreview"),
         // Tries the real models on another Mac; not part of the app.
@@ -49,7 +51,8 @@ let package = Package(
         .testTarget(name: "ConversationTesterTests", dependencies: [
             "ConversationTester", "VoiceMacCore", .product(name: "TrustyVoiceKit", package: "TrustyVoiceKit")
         ]),
-        .testTarget(name: "MeetingTesterTests", dependencies: ["MeetingTester", "VoiceMacCore", "FileTranscript"]),
+        .testTarget(name: "MeetingTesterTests", dependencies: ["MeetingTester", "VoiceMacCore", "FileTranscript", "NamedVoices"]),
+        .testTarget(name: "NamedVoicesTests", dependencies: ["NamedVoices"]),
         .testTarget(name: "ScriptGateTests", dependencies: ["ScriptGate"]),
         .testTarget(name: "VoiceMacCoreTests", dependencies: [
             "VoiceMacCore", "FileTranscript", .product(name: "LocalSpeech", package: "TrustyVoiceParakeet"),

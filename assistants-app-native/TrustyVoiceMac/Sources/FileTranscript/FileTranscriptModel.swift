@@ -159,6 +159,32 @@ public enum FileState: Equatable, Sendable {
         state = .done(transcript)
     }
 
+    /// Another number after each new run, start or end of a text. Work for one text must not reach another one.
+    public var textNumber: Int { run }
+
+    /// The sound whose speakers were told apart. Nil for an opened file.
+    public var voiceTrack: URL? { meeting?.others }
+
+    /// A name that the user agreed to with a click, for a speaker without one.
+    public func setName(_ speaker: Int, _ name: String) {
+        guard case .done(var transcript) = state,
+              transcript.turns.contains(where: { $0.speaker == speaker && $0.name == nil }) else { return }
+        transcript.rename(speaker, to: name)
+        copied = nil
+        state = .done(transcript)
+    }
+
+    /// The person was deleted: every speaker with this name has the number again.
+    public func removeName(_ name: String) {
+        cancelNaming()
+        guard case .done(var transcript) = state else { return }
+        for speaker in Set(transcript.turns.filter { $0.name?.lowercased() == name.lowercased() }.compactMap(\.speaker)) {
+            transcript.rename(speaker, to: "")
+        }
+        copied = nil
+        state = .done(transcript)
+    }
+
     /// Esc in the field.
     public func cancelNaming() {
         namingTurn = nil
