@@ -204,6 +204,38 @@ enum OKGStep: Hashable {
     }
 }
 
+/// Whether the Mac closed the knowledge or the session, as the newest answer says (#14439).
+///
+/// Why: entries and lists that were read before stay in memory for the way back; no page must show them after such a refusal.
+/// What: a later answer takes the refusal back; an answer to a read that began before the last one heard counts for nothing.
+/// Test: `PhoneOKGGraphTests.testALateAnswerDoesNotTakeARefusalBack`.
+@MainActor @Observable final class OKGRefusal {
+    private(set) var problem: OKGProblem?
+    @ObservationIgnored private var begun = 0
+    @ObservationIgnored private var heard = 0
+
+    func noting<Answer: Sendable>(_ read: @MainActor () async throws -> Answer) async throws -> Answer {
+        begun += 1
+        let mine = begun
+        do {
+            let answer = try await read()
+            hear(nil, mine)
+            return answer
+        } catch {
+            if let problem = error as? OKGProblem, problem == .off || problem == .session { hear(problem, mine) }
+            throw error
+        }
+    }
+
+    /// Nothing that is still on its way counts.
+    func clear() { (problem, heard) = (nil, begun) }
+
+    private func hear(_ problem: OKGProblem?, _ number: Int) {
+        guard number > heard else { return }
+        (self.problem, heard) = (problem, number)
+    }
+}
+
 /// The knowledge of one assistant as far as it was opened (#14391).
 ///
 /// Why: it can hold text from the owner's messages, so it is only in memory and ends with the page, the session and the assistant.
@@ -216,6 +248,9 @@ enum OKGStep: Hashable {
     let suggestions = OKGList<OKGEntry>()
     let results = OKGList<OKGHit>()
     private(set) var ended = false
+    /// #14439: the entry pages show the graph instead of the list.
+    var graph = false
+    let refusal = OKGRefusal()
     @ObservationIgnored let api: ChatAPI
     @ObservationIgnored private let session: ChatStore?
 
@@ -246,6 +281,16 @@ enum OKGStep: Hashable {
     private func end() {
         ended = true
         clear()
+    }
+
+    enum Instead: Equatable { case loading, refused(OKGProblem) }
+
+    /// #14439: what stands in the place of a list after a refusal; `nil` means its own rows. The rows may hold names that were
+    /// read before, and the refusal can come from any other read.
+    /// Test: `PhoneOKGGraphTests.testARefusedReadLeavesNoNameInTheLists`.
+    func instead<Item>(of list: OKGList<Item>) -> Instead? {
+        guard let problem = refusal.problem else { return nil }
+        return list.loading ? .loading : .refused(problem)
     }
 
     func start() {
@@ -287,6 +332,7 @@ enum OKGStep: Hashable {
 
     func clear() {
         steps = []
+        refusal.clear()
         query = ""
         types.clear()
         suggestions.clear()
@@ -299,11 +345,11 @@ enum OKGStep: Hashable {
     }
 
     private func step(_ entry: OKGEntry) -> OKGStep {
-        let (api, assistant, id) = (api, assistant, entry.id)
+        let (api, assistant, refusal, id) = (api, assistant, refusal, entry.id)
         let state = OKGEntryState(entry) { cursor in
-            try await api.okgWithRetry(.show, assistant, .init(id: id, cursor: cursor))
+            try await refusal.noting { try await api.okgWithRetry(.show, assistant, .init(id: id, cursor: cursor)) }
         } relations: { cursor in
-            try await api.okgWithRetry(.neighbours, assistant, .init(id: id, cursor: cursor))
+            try await refusal.noting { try await api.okgWithRetry(.neighbours, assistant, .init(id: id, cursor: cursor)) }
         }
         if !ended { state.load() }
         return .entry(state)
@@ -311,11 +357,12 @@ enum OKGStep: Hashable {
 
     private func ask<Item>(_ list: OKGList<Item>, _ read: OKGRead, _ fields: OKGFields = .init(), after pause: Duration = .zero) {
         guard !ended else { return }
-        let (api, assistant) = (api, assistant)
+        let (api, assistant, refusal) = (api, assistant, refusal)
         list.ask(after: pause) { cursor in
             var fields = fields
             fields.cursor = cursor
-            return try await api.okgWithRetry(read, assistant, fields)
+            let asked = fields
+            return try await refusal.noting { try await api.okgWithRetry(read, assistant, asked) }
         }
     }
 

@@ -88,6 +88,8 @@ pub const FLEET_CHECK: ShippedSkill = ShippedSkill {
         "b9de2a3d6218fb68e8a99b0c632902d776505d46e4fc4756da45c8929fc9c425",
         // #12897: the text before the relay's `Task: <id>`.
         "8e41b332fcb147ddf9d81d95936315986e5768c4efcd9d91a4149f2e3e7b55fd",
+        // #14264: the text before `copy-mode -q` in the by-hand sends.
+        "7488f9e8a69ba8817caccecb187002b0f5c951b9d6f867ba761cf16a741ac120",
     ],
 };
 
@@ -111,6 +113,8 @@ pub const CONTEXT_REFRESH: ShippedSkill = ShippedSkill {
         "6b0fdc7b311e3272b706a410ab9b6f0f5608623eda9778d8577e1e37452ff014",
         // #11433: the text before the throwaway-credential exception.
         "d23af312879f54dad651abffd290af10a7ff62bcdd5148fa2486ae2f1456b8e0",
+        // #14264: the text before `copy-mode -q` in the by-hand sends.
+        "2a92a066c73c6ebce7b3f07cbf1030936e0aebabf5d4f27d3d3685dc71abce54",
     ],
 };
 
@@ -208,6 +212,8 @@ const TMUX_OPS: ShippedSkill = ShippedSkill {
         "e38c80da0581139ce727e1650cf6404594b2172de0e32077a7cea17956b02382",
         // #12897: the text before the relay's `Task: <id>` and its two flags.
         "4be6fa1b350ef09a43d49dde96870f496a74caac95d493c78fe37a44fa2b159d",
+        // #14264: the text before `copy-mode -q` in the by-hand sends.
+        "5147d19e35a954e3ccaa8a87627cac059764855157e3cf6de6fb40fd5548b27d",
     ],
 };
 

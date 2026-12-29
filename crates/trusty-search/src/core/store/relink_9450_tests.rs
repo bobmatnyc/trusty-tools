@@ -114,8 +114,9 @@ fn the_sweep_relinks_forced_strandings() {
         "the damage must strand at least one node"
     );
 
-    let relinked =
-        relink_stranded(&index, n, BLOBS.dim, 4, "relink test", "test", &read).expect("relink");
+    let relinked = relink_stranded(&index, n, BLOBS.dim, 4, "relink test", "test", &read)
+        .expect("relink")
+        .relinked;
     let after = find_stranded(&index, n, BLOBS.dim, 4, &read).expect("find");
     assert!(
         after.is_empty(),
@@ -172,7 +173,8 @@ fn add_parallel_sweeps_what_the_build_strands() {
         &no_fault(),
         &read,
     )
-    .expect("build");
+    .expect("build")
+    .missing;
     assert_eq!(missing, 0, "every item was present during the add phase");
     let by_churn = stranded_by_churn.load(Ordering::Acquire);
     eprintln!(

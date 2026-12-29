@@ -244,7 +244,8 @@ fn the_wire_structs_match_the_source() {
     for needle in [
         "#[serde(rename_all = \"lowercase\")]\npub enum AskKind {",
         // #13525: `digest`, the kind the console forwards from the page.
-        "    #[default]\n    Ask,\n    /// A brief.\n    Brief,\n    /// #13525: a thread digest that may draft replies: the everyday model,\n    /// and no send, draft-creating or handoff tool for any origin.\n    Digest,\n}",
+        "    #[default]\n    Ask,\n    /// A brief.\n    Brief,\n    /// #13525: a thread digest that may draft replies: the everyday model,\n    /// and no send, draft-creating or handoff tool for any origin.\n    Digest,",
+        "    #[serde(rename = \"shortcut_result\")]\n    ShortcutResult,\n}",
     ] {
         assert!(
             config.contains(needle),
@@ -541,7 +542,11 @@ fn the_wire_shapes_are_pinned() {
     ] {
         assert_eq!(serde_json::to_value(kind).expect("ser"), json!(text));
     }
-    for (kind, text) in [(AskKind::Ask, "ask"), (AskKind::Brief, "brief")] {
+    for (kind, text) in [
+        (AskKind::Ask, "ask"),
+        (AskKind::Brief, "brief"),
+        (AskKind::ShortcutResult, "shortcut_result"),
+    ] {
         assert_eq!(serde_json::to_value(kind).expect("ser"), json!(text));
     }
 }
@@ -1067,6 +1072,34 @@ fn the_check_records_match_the_source() {
     declares(
         CHECK_TICK,
         "origin: Origin::Event,\n        key: slot_key(&plan.id, slot),",
+    );
+}
+
+/// #14492: the `answer` line `architect_answers` reads, and the thread id its
+/// chat key comes from, exist in `ta` with the same names.
+#[test]
+fn the_architect_answer_records_match_the_source() {
+    use super::architect_answers::REQUESTS_FILE;
+    const REQUESTS: &str = "trusty-assistants/src/handoff/architect_requests.rs";
+    declares(
+        REQUESTS,
+        &format!("pub const REQUESTS_FILE: &str = \"{REQUESTS_FILE}\";"),
+    );
+    declares(
+        REQUESTS,
+        "#[serde(tag = \"kind\", rename_all = \"snake_case\")]\npub enum RequestRecord {",
+    );
+    declares(
+        REQUESTS,
+        "    Answer {\n        v: u32,\n        /// When it was posted.\n        at: String,\n        thread: String,",
+    );
+    declares(
+        "trusty-assistants/src/handoff/architect.rs",
+        "format!(\"ta-ask:{id}\")",
+    );
+    declares(
+        "trusty-assistants/src/ask/owner_turns.rs",
+        "format!(\"{}:{key}\", ask_thread_id(instance))",
     );
 }
 

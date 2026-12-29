@@ -167,9 +167,9 @@ struct AskLog {
 /// `POST /api/console/assistants/{id}/ask` — one question to a running instance.
 ///
 /// What: `{"question":"…", "thread_id"?:"thr_…", "thread_key"?:"…",
-/// "client_surface"?:"…", "kind"?:"digest", "attachments"?:["att_…"]}` in
-/// (#14330: upload names of `thread_id`) (#13525: `digest` alone is
-/// accepted and forwarded); `200 {"instance","answer","files"}` out,
+/// "client_surface"?:"…", "kind"?:"digest"|"shortcut_result", "attachments"?:["att_…"]}` in
+/// (#14330: upload names of `thread_id`) (#13525 `digest`, #14459
+/// `shortcut_result`: no other is accepted or forwarded); `200 {"instance","answer","files"}` out,
 /// `files` naming what the ask saved into that thread's store (#12832 Dc4).
 /// `thread_key` (#12453) names the window
 /// thread; it is forwarded to the daemon. `client_surface` (#12945) is
@@ -356,8 +356,11 @@ async fn ask(
         thread_key: parsed.thread_key,
         client_surface: parsed.client_surface,
         reply_feedback: parsed.reply_feedback,
-        // #13525: checked by `parse_question`; only `digest` gets this far.
-        kind: parsed.kind.as_ref().map(|_| super::AskKind::Digest),
+        // #13525, #14459: checked by `parse_question`; two values get this far.
+        kind: parsed.kind.as_deref().map(|k| match k {
+            "shortcut_result" => super::AskKind::ShortcutResult,
+            _ => super::AskKind::Digest,
+        }),
         // #14330: checked by `parse_question`; the daemon checks them again.
         attachments: parsed.attachments,
         identity,

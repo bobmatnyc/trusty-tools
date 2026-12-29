@@ -280,7 +280,7 @@ const PROGRAM_SUFFIXES: [&str; 9] = [
 
 /// Further variables of both kinds: which programs and libraries run, and the
 /// files and directories our tools and their children read that choice from.
-const CHILD_SETTING_NAMES: [&str; 43] = [
+const CHILD_SETTING_NAMES: [&str; 44] = [
     "ANALYZE_LSP_RUST_ANALYZER",
     "ARCHITECT_PROJECT_DIR",
     "AWS_CONFIG_FILE",
@@ -316,6 +316,8 @@ const CHILD_SETTING_NAMES: [&str; 43] = [
     "TA_ASSISTANTS_DIR",
     "TRUSTY_DATA_DIR",
     "TRUSTY_DATA_DIR_OVERRIDE",
+    // #13892: the memory service in use; `memory_rpc::TRUSTY_MEMORY_SOCKET_ENV`.
+    "TRUSTY_MEMORY_SOCKET",
     "TRUSTY_MPM_CONFIG_DIR",
     "TRUSTY_MPM_ROOT",
     "TRUSTY_SUMMARIZER_CONFIG",
@@ -1112,6 +1114,8 @@ mod tests {
             "ORT_DYLIB_PATH",
             "TRUSTY_DATA_DIR",
             "TRUSTY_DATA_DIR_OVERRIDE",
+            // #13892
+            "TRUSTY_MEMORY_SOCKET",
             "TRUSTY_MPM_CONFIG_DIR",
             "TRUSTY_MPM_ROOT",
             "TAGENT_CONFIG_DIR",

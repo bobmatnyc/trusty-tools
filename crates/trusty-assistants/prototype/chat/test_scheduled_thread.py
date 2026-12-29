@@ -14,6 +14,7 @@ Run: ``python3 -m unittest -v test_scheduled_thread`` from this directory.
 from __future__ import annotations
 
 import unittest
+from pathlib import Path
 from typing import Any, Optional
 
 import drawer_routes
@@ -94,6 +95,25 @@ class ScheduledTurnsTests(unittest.TestCase):
     def test_a_thread_with_no_plan_reads_no_turns(self) -> None:
         self.assertEqual(drawer_routes.scheduled_turns(self.console, "uat", "thr_" + "c" * 16), [])
         self.assertEqual(self.console.calls, ["plans"])
+
+    def test_an_answer_of_the_architect_shows_only_in_its_thread(self) -> None:  # #14492
+        turns = [{"at": "2027-01-05T09:00:00+00:00", "question": "q", "answer": a, "origin": "architect", **k}
+                 for a, k in (("for me", {"thread_key": TID}), ("for another", {"thread_key": OTHER}), ("no chat", {}))]
+        client = ConsoleBackend()  # the real client keeps the thread key of these turns only
+        client._call = lambda *_args: {"turns": [*turns, {**run(None, "x", origin="owner"), "thread_key": TID}]}  # type: ignore[method-assign]
+        self.console.turns = lambda limit, instance: ConsoleBackend.turns(client, limit, instance)  # type: ignore[method-assign]
+        want = {"at": "2027-01-05T09:00:00+00:00", "answer": "for me", "architect": True}
+        self.assertEqual(drawer_routes.scheduled_turns(self.console, "uat", TID, True), [want])
+        self.console.plan_list = []
+        self.assertEqual(drawer_routes.scheduled_turns(self.console, "uat", TID, True), [want])
+
+    def test_the_receipt_marks_are_the_ones_ta_writes(self) -> None:  # #14492
+        source = Path(__file__).resolve().parents[2] / "src/ask/architect_messages.rs"
+        text = source.read_text(encoding="utf-8")
+        for name, mark in zip(("SENT_MARK", "EARLIER_MARK"), drawer_routes.SENT_MARKS, strict=True):
+            self.assertIn(f'pub const {name}: &str = "{mark}";', text)
+            self.assertTrue(drawer_routes.asked_architect([{"reply": f"ok\n\n{mark}a1):"}]))
+        self.assertFalse(drawer_routes.asked_architect([{"reply": "Not sent to the Architect: x"}, {"reply": None}]))
 
     def test_a_console_failure_shows_no_scheduled_turns(self) -> None:
         for down in ("plans", "turns"):

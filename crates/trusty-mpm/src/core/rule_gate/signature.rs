@@ -1,4 +1,4 @@
-//! The signature of `rules.toml`, checked before anything in the file is used.
+//! The signatures of `rules.toml` and `approval.toml`, checked before anything in the file is used.
 //!
 //! Why: the file names its own signer, so reading that name first would let
 //! unsigned text steer the check.
@@ -16,17 +16,19 @@ use std::process::Command;
 use std::time::Duration;
 
 use super::CheckRequest;
-use super::error::{GateError, refuse, tool};
+use super::error::{GateError, refuse, refuse_all, tool};
 use super::host::{self, Ended};
 
-/// The signature namespace of a ruleset.
+/// The approval's file name inside the policy folder.
+pub const APPROVAL_FILE: &str = "approval.toml";
+/// The signature namespace of a ruleset and of an approval.
 const NAMESPACE: &str = "trusty-rules";
 /// An absolute path, so no `PATH` entry can stand in for it.
 const SSH_KEYGEN: &str = "/usr/bin/ssh-keygen";
 const TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_OUTPUT: u64 = 1024 * 1024;
 
-/// Ruleset bytes whose signature is verified.
+/// Signed bytes whose signature is verified.
 #[derive(Debug)]
 pub struct Verified {
     pub bytes: Vec<u8>,
@@ -38,30 +40,75 @@ pub struct Verified {
 
 /// Read and verify the ruleset `request` names.
 pub fn verify_policy(request: &CheckRequest, repo_top: &Path) -> Result<Verified, GateError> {
+    let bytes = read(&request.policy.join("rules.toml"))?;
+    verify_file(request, repo_top, "rules.toml", "ruleset", bytes)
+}
+
+/// Read and verify the approval beside the ruleset; `None` when there is none.
+///
+/// What: every refusal is check 8 and names the file. A link to nowhere is an
+/// error, not an absent file.
+/// Test: `an_approval_that_is_absent_unsigned_or_edited_is_refused`.
+pub fn verify_approval(
+    request: &CheckRequest,
+    repo_top: &Path,
+) -> Result<Option<Verified>, GateError> {
+    let Some(bytes) = read_if_present(&request.policy.join(APPROVAL_FILE))? else {
+        return Ok(None);
+    };
+    verify_file(request, repo_top, APPROVAL_FILE, "approval", bytes)
+        .map(Some)
+        .map_err(|e| match e {
+            GateError::Refused(r) => {
+                let named = r.findings.iter().map(|f| format!("{APPROVAL_FILE}: {f}"));
+                refuse_all(8, named.collect())
+            }
+            other => other,
+        })
+}
+
+/// The bytes of `path`, or `None` when no entry has that name.
+pub fn read_if_present(path: &Path) -> Result<Option<Vec<u8>>, GateError> {
+    match path.symlink_metadata() {
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+        _ => read(path).map(Some),
+    }
+}
+
+/// Refuse a host file that the candidate or the policy folder could bring.
+pub fn keep_outside(what: &str, path: &Path, places: &[(&str, &Path)]) -> Result<(), GateError> {
+    for (place, folder) in places {
+        if real(path)?.starts_with(real(folder)?) {
+            return Err(tool(format!("{what} {} is inside {place}", path.display())));
+        }
+    }
+    Ok(())
+}
+
+fn verify_file(
+    request: &CheckRequest,
+    repo_top: &Path,
+    file: &str,
+    kind: &str,
+    bytes: Vec<u8>,
+) -> Result<Verified, GateError> {
     let policy = request.policy.as_path();
-    let bytes = read(&policy.join("rules.toml"))?;
     let signers_path = request
         .signers_root
         .join(&request.project)
         .join("allowed_signers");
     let signers = read(&signers_path)?;
-    for (place, folder) in [("the repository", repo_top), ("the policy folder", policy)] {
-        if real(&signers_path)?.starts_with(real(folder)?) {
-            return Err(tool(format!(
-                "signer list {} is inside {place}",
-                signers_path.display()
-            )));
-        }
-    }
-    let signature = match host::read_regular(&policy.join("rules.toml.sig")) {
+    let places = [("the repository", repo_top), ("the policy folder", policy)];
+    keep_outside("signer list", &signers_path, &places)?;
+    let signature = match host::read_regular(&policy.join(format!("{file}.sig"))) {
         Ok(signature) => signature,
         Err(e) if e.kind() == ErrorKind::NotFound => {
             return Err(refuse(
                 1,
-                "rules.toml.sig is missing: the ruleset is unsigned",
+                format!("{file}.sig is missing: the {kind} is unsigned"),
             ));
         }
-        Err(e) => return Err(tool(format!("cannot read rules.toml.sig: {e}"))),
+        Err(e) => return Err(tool(format!("cannot read {file}.sig: {e}"))),
     };
     verify(Path::new(SSH_KEYGEN), bytes, &signature, &signers)
 }

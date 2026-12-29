@@ -76,6 +76,7 @@ fn rec(
         ephemeral: false,
         workspace_owned: false,
         source_id: source_id.map(Into::into),
+        conversation: Default::default(),
         claude_session_id: None,
         scrollback_path: None,
         last_cwd: None,

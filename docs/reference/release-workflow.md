@@ -15,6 +15,46 @@ e.g. `trusty-mcp-core-v0.2.0`. The version comes from the crate's `Cargo.toml`.
 > the canonical release's URLs and digests, because whichever CI run finished
 > last wrote the formula. Release tags are immutable (#6178).
 
+## A crate outside `crates/`: `trusty-summarizer-convert`
+
+`trusty-summarizer-convert` is in `workers/summarizer-convert`, a Cargo
+workspace of its own (#14506). It gets a release tag like every other published
+crate: `trusty-summarizer-convert-v<version>`.
+
+**How the checks find it.** `scripts/lib/crate_lookup.sh` holds the one rule. A
+release crate is directly under `crates/`, or it is listed in the root
+`Cargo.toml` `[workspace] exclude` and its manifest has its own `[workspace]`
+table. The second kind answers to its package name only, and that name is the
+tag prefix. A name that matches two crates, a manifest that cannot be read, or
+an exclude list that cannot be parsed stops the check.
+
+**What differs in the checks:**
+
+- SemVer (CHECK 5): a recorded skip, because the crate has no library target.
+- Changelog (CHECK 9): the crate keeps no `CHANGELOG.md` and no `changelog.d/`,
+  so preflight prints `[SKIP]`. If it gets either one, CHECK 9 applies in
+  full.
+- Package size (CHECK 10): packaged from the crate's own directory.
+
+**What a tag starts.** `release.yml` treats the crate as library-only and builds
+no binary, because the worker ships in the `trusty-summarizer` release. Its
+publish dry-run covers the crate's workspace dependencies, then the crate. The
+contract and SemVer steps record a skip.
+
+**Steps that stay manual.** `scripts/bump-version.sh` serves `crates/` only. Edit
+the version in `workers/summarizer-convert/Cargo.toml` and in the crate's own
+`Cargo.lock`. Publish `trusty-summarizer` first when its version changes, then:
+
+```bash
+cargo publish --manifest-path workers/summarizer-convert/Cargo.toml
+```
+
+**0.3.0 has no tag.** It was published before the checks could run for this
+crate. Do not add a tag later. `check-publish-ready.sh`,
+`check-tag-publish-parity.sh` and a full preflight fail for 0.3.0 with a missing
+tag, and preflight CHECK 4 also fails because 0.3.0 is live. That is correct:
+0.3.0 cannot be published again. The next version is the first with a tag.
+
 ## Dev lane and release lane
 
 Work runs in one of two lanes. The lane decides what counts as evidence.
@@ -178,6 +218,13 @@ The SMALL/LARGE classification above is the current release gate.
    form.
    A squash merge makes a new commit, so a run on the release branch does not
    cover the merge commit.
+
+   When that run is green, dispatch the pre-publish gate on the same commit and
+   wait for green again. The tag needs this result (step 4c):
+
+   ```bash
+   gh workflow run pre-publish.yml --ref <branch> -f crate=<crate> -f sha="$sha"
+   ```
 4b. Run `scripts/preflight-publish.sh --check-only <crate-name>` — MANDATORY,
    must pass BEFORE tagging (issue #6508). This is the gate that decides
    whether tagging is allowed: tags here are immutable (see
@@ -199,11 +246,35 @@ The SMALL/LARGE classification above is the current release gate.
    step of phase 1, not after the first red `--check-only` run — evidence:
    identical `prepublish-gate` FAIL across all 7 crates on branch
    `chore/release-trusty-mpm-2026-09-13` at `3951537e2` (2026-09-13).
-4c. 🔴 **Check the green regression result at the release commit by hand before
-   you push a release tag** (#14240). The release scripts and workflows do not
-   yet enforce this in every case. Until they do, push no release tag without
-   that check. A reason in `PREFLIGHT_GATE_UNVERIFIED` is not a waiver; only the
-   owner waives regression evidence.
+4c. 🔴 **The order is: dispatch the evidence runs, wait for green, then tag**
+   (#14243). A tag push starts `pre-publish.yml` and `release.yml` together, and
+   `release.yml` does not wait, so the green pre-publish run must exist before
+   the tag. These stops hold, and none of them has a bypass:
+
+   | Where | Stops when |
+   |---|---|
+   | `release.yml`, job `release-evidence`: tag push, or dispatch with `dry_run` off | no green pre-publish run gated the exact commit being built; the tag is not on origin; or the tag points to another commit |
+   | `content-release.yml`, job `evidence`: `dry_run` off | the released commit (`commit`, or main's tip) has no finished, green, full `ci.yml` run, shards included |
+   | `content-release.yml`, job `package` | the named `commit` is not a full sha that was once main's tip; or `check_content.py tree` or `leaks` from `main` fails on that commit's `content/` |
+   | `scripts/preflight-publish.sh`, CHECK 8 | no green pre-publish run gated `HEAD` |
+
+   A pre-publish run counts only if a push or a dispatch in this repository
+   started it, and its own `pre-publish.yml` is the one at the gated commit or its
+   commit is on `main`; any other run is ignored and named in the log. A green run
+   still counts when another run for the same commit is red.
+
+   Absent, red, pending and unreadable evidence, and evidence for another
+   commit, all stop. Read the failed job, get the run green at that commit, then
+   rerun the job. To republish a tag by hand, dispatch `release.yml` with
+   `--ref <tag>`. A dry run needs no evidence and publishes nothing.
+
+   Only the owner may waive regression evidence, and no waiver method exists yet.
+   `PREFLIGHT_GATE_UNVERIFIED` is ignored.
+
+   🔴 **These stops check SMALL-strength evidence only:** the full `ci.yml` run
+   and the pre-publish gate. Nothing records the LARGE additions listed under
+   [Dev lane and release lane](#dev-lane-and-release-lane). For a LARGE release,
+   check those by hand at the release commit before you push the tag.
 5. Create the tag: `git tag <crate-name>-v<version>`.
 6. Push the tag: `git push origin <crate-name>-v<version>`.
 7. Run `scripts/check-publish-ready.sh <crate-name>` (or
@@ -290,7 +361,7 @@ a branch qualifies only when it matches
 `^release/[a-z0-9]+(-[a-z0-9]+)*-MAJOR.MINOR.PATCH(-pre)?$`, so `release/d66`
 and `release/2026-07-07-workspace` do not. A commit on `main` passes by
 reachability. A release `<crate>-vX.Y.Z` from a release branch passes only when
-the commit is that branch's TIP and `crates/<crate>/Cargo.toml` at that commit
+the commit is that branch's TIP and the crate's `Cargo.toml` at that commit
 says `version = "X.Y.Z"`; the callers pass the tag or crate and version. `scripts/check-publish-ready.sh <crate-name-or-dir>` (also
 exposed as `make publish-check CRATE=<crate-name-or-dir>`) is a mandatory
 preflight gate that must pass before running `cargo publish -p <crate-name>`.
@@ -1460,6 +1531,8 @@ cargo mutants --in-diff <scratch>/crate.diff --package <crate> -j <N> -o <scratc
 - Time-box the run to 90 minutes of wall time. At the box, stop your own run with SIGINT and report the results as partial.
 - Keep scratch and target directories outside the checkout, and remove them afterwards.
 - Calibration: the 2026-12 pilot took about 27 s per mutant at `-j 1`, about 108 CPU-minutes and about 395k agent tokens for 111 mutants, confirmation included.
+
+**Proof-covered functions.** A function with a passing Kani proof that asserts its full input-to-output mapping may be excluded from `cargo mutants --in-diff` runs, for example with `--exclude-re`. List each excluded function here with its harness name. Independent mutation sampling still runs for code that no proof covers. Replacement rule and non-vacuity checks: [test-ladder-baseline.md](test-ladder-baseline.md#formal-proofs-kani-when-a-proof-is-written-and-when-a-test-stays).
 
 **Gap to issue.**
 1. A finder agent reads the tests nearest each MISSED mutant and proposes at most 5 candidates.

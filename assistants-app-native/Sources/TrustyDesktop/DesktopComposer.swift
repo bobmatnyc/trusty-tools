@@ -56,6 +56,8 @@ struct DesktopComposer: View {
     var speech: ReplySpeech?
     var sendVoice: (String) -> Void = { _ in }
     var dictationChanged: (Bool) -> Void = { _ in }
+    /// #14631: this view shows the dictation, or has closed; its last words may still be on their way.
+    var dictationShown: (DesktopDictation, Bool) -> Void = { _, _ in }
     var selection: Binding<NSRange?> = .constant(nil)
     /// True while the larger centred editor is open; `ComposerStage` places it.
     var expanded: Binding<Bool> = .constant(false)
@@ -125,11 +127,13 @@ struct DesktopComposer: View {
         .onChange(of: handsFree.wrappedValue) { _, on in if on { dictation.finishNow() } }
         .onChange(of: dictation.active) { _, active in dictationChanged(active) }
         .onExitCommand(perform: canCancelListening || expanded.wrappedValue ? { _ = escape() } : nil)
-        .onDisappear { dictation.finishNow(); dictationChanged(false) }
+        .onAppear { dictationShown(dictation, true); dictation.prepareModel() }
+        .onDisappear { dictation.finishNow(); dictationShown(dictation, false); dictationChanged(false) }
     }
 
     private var voicePlaceholder: String {
         if let hint = dictation.inputHint { return hint }
+        if dictation.starting { return "Starting microphone…" }
         guard handsFree.wrappedValue, voiceAvailable, !muted.wrappedValue,
               !speaking, speech?.activeID == nil else { return placeholder }
         if !dialogueMicrophone.capturing { return "Starting microphone…" }
@@ -137,12 +141,12 @@ struct DesktopComposer: View {
     }
 
     private var canCancelListening: Bool {
-        dictation.active || (handsFree.wrappedValue && !muted.wrappedValue && !speaking && speech?.activeID == nil)
+        dictation.listening || (handsFree.wrappedValue && !muted.wrappedValue && !speaking && speech?.activeID == nil)
     }
 
     private func cancelListening() -> Bool {
         guard canCancelListening else { return false }
-        if dictation.active { dictation.finishNow() }
+        if dictation.listening { dictation.finishNow() }
         else { cancelFromEditor.send() }
         return true
     }
@@ -201,8 +205,8 @@ struct DesktopComposer: View {
         .padding(.leading, 18).padding(.trailing, expanded.wrappedValue ? 18 : 6)
         .padding(.top, 5).padding(.bottom, expanded.wrappedValue ? 14 : 5)
         .overlay(alignment: .bottomLeading) {
-            if let issue = dictation.issue {
-                Text(issue).font(.caption).foregroundStyle(Foundry.text)
+            if let caption = dictation.caption {
+                Text(caption).font(.caption).foregroundStyle(Foundry.text)
                     .padding(6).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6))
                     .alignmentGuide(.bottom) { $0[.top] - 4 }
             }
@@ -216,12 +220,12 @@ struct DesktopComposer: View {
                 dictation.toggle(keep: keepWords)
                 dictationChanged(dictation.active)
             } label: {
-                Image(systemName: dictation.active ? "mic.fill" : "mic")
-                    .foregroundStyle(dictation.active ? accent : Foundry.secondary)
+                Image(systemName: dictation.capturing ? "mic.fill" : "mic") // #14218: filled when sound arrives.
+                    .foregroundStyle(dictation.capturing ? accent : Foundry.secondary)
                     .frame(width: 34, height: 36).contentShape(Rectangle())
             }.buttonStyle(.plain)
-                .help(dictation.active ? "Finish dictation" : "Dictate into the message box")
-                .accessibilityLabel(dictation.active ? "Finish dictation" : "Dictate into the message box")
+                .help(dictation.buttonHelp)
+                .accessibilityLabel(dictation.buttonLabel)
         }
         WakeDialogue(enabled: handsFree, muted: muted, wakeOnly: wakeOnly, acceptingMessage: $acceptingMessage, parkVoice: parkVoice, draft: $draft, available: voiceAvailable && !imports.busy,
                      speaking: speaking, speech: speech, submit: sendVoice, report: report, microphone: dialogueMicrophone, cancelFromEditor: cancelFromEditor)

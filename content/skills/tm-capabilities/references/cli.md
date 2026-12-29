@@ -127,6 +127,7 @@ Generated from `Cli::command()` (clap's command-tree introspection) — every `t
     - `sync` — Regenerate a tracker's `phases` block from its live child issues
   - `injection-report` — Print the prompt-injection scan's positives, grouped by issue and rule
   - `next` — List the ready issues to take next, ranked by goal, priority and age
+  - `owner` — Say who owns an issue: free, mine, owned or unclear (read-only, #8250)
   - `repair` — Resolve a mid-transition issue carrying multiple state labels
   - `seed-config` — Write the default lifecycle model and the `agents.ticketing` block to the user config path
   - `seed-labels` — Create any missing labels (states + extra families) in the repo
@@ -238,6 +239,7 @@ Generated from `Cli::command()` (clap's command-tree introspection) — every `t
 - `restart` — Stop the running daemon and start a fresh one
 - `rm` — Remove a managed alias: deregister and delete its project dir (DOC-24)
 - `rules` — Check a business-rule change against a signed approval (no daemon)
+  - `approval-text` — Print the approval of every rule change between the pin and a commit
   - `check` — Compare a candidate commit with the signed baseline and rules
 - `run` — Start a session for a GitHub repo (`<owner>/<repo>`) or a managed alias
 - `savings` — Tool-output savings read side (#11033)

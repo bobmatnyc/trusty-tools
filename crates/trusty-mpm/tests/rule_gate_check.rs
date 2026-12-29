@@ -17,10 +17,10 @@ use trusty_mpm::core::rule_gate::{self, CheckRequest, GateError, RECORD_FILE};
 
 use crate::common;
 
-const KEYGEN: &str = "/usr/bin/ssh-keygen";
+pub(crate) const KEYGEN: &str = "/usr/bin/ssh-keygen";
 
 /// The toy rule: a heavy standard parcel costs 700.
-const RULE: &str = r#"surcharge() {
+pub(crate) const RULE: &str = r#"surcharge() {
   if [ "$1" -gt 5 ] && [ "$2" = standard ]; then echo 700; else echo 0; fi
 }
 "#;
@@ -43,22 +43,25 @@ done
 
 const SCENARIOS: &str = r#"[{"weight_kg":6,"kind":"gift"},{"weight_kg":30,"kind":"standard"}]"#;
 
-const V1: &[(i64, i64)] = &[(5, 0), (6, 700)];
+pub(crate) const V1: &[(i64, i64)] = &[(5, 0), (6, 700)];
 /// The approved change: the limit moves from 5 to 7.
-const V2: &[(i64, i64)] = &[(6, 0), (7, 0), (8, 700)];
+pub(crate) const V2: &[(i64, i64)] = &[(6, 0), (7, 0), (8, 700)];
 
-struct Fixture {
+pub(crate) struct Fixture {
     dir: tempfile::TempDir,
-    baseline: String,
+    pub(crate) baseline: String,
+    /// Whether [`Self::tm`] asks for the check of a project without a pin.
+    pub(crate) results_only: bool,
 }
 
 impl Fixture {
     /// A repository at its baseline, the pinned signer list and policy v1.
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let dir = tempfile::tempdir().expect("tempdir");
         let mut fx = Self {
             dir,
             baseline: String::new(),
+            results_only: true,
         };
         for folder in ["repo", "home", "policy", "keys"] {
             std::fs::create_dir(fx.path(folder)).expect("mkdir");
@@ -78,21 +81,21 @@ impl Fixture {
         fx
     }
 
-    fn path(&self, relative: &str) -> PathBuf {
+    pub(crate) fn path(&self, relative: &str) -> PathBuf {
         self.dir.path().join(relative)
     }
 
-    fn write(&self, relative: &str, text: &str) {
+    pub(crate) fn write(&self, relative: &str, text: &str) {
         let path = self.path(relative);
         std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
         std::fs::write(path, text).expect("write");
     }
 
-    fn read(&self, relative: &str) -> String {
+    pub(crate) fn read(&self, relative: &str) -> String {
         std::fs::read_to_string(self.path(relative)).expect("read")
     }
 
-    fn git(&self, args: &[&str]) -> String {
+    pub(crate) fn git(&self, args: &[&str]) -> String {
         let out = Command::new("git")
             .arg("-C")
             .arg(self.path("repo"))
@@ -116,7 +119,7 @@ impl Fixture {
     }
 
     /// Commit everything in the work tree and return the commit id.
-    fn commit(&self) -> String {
+    pub(crate) fn commit(&self) -> String {
         self.git(&["add", "-A"]);
         self.git(&["commit", "-q", "-m", "toy change"]);
         self.git(&["rev-parse", "HEAD"])
@@ -140,7 +143,7 @@ impl Fixture {
     }
 
     /// Make a throwaway-test-key in the fixture's own directory.
-    fn make_key(&self, name: &str) {
+    pub(crate) fn make_key(&self, name: &str) {
         let status = Command::new(KEYGEN)
             .args(["-q", "-t", "ed25519", "-N", "", "-C", "throwaway-test-key"])
             .arg("-f")
@@ -160,12 +163,16 @@ impl Fixture {
         std::fs::write(list, format!("{options} {public}")).expect("write");
     }
 
-    fn sign_as(&self, key: &str, namespace: &str) {
-        let _ = std::fs::remove_file(self.path("policy/rules.toml.sig"));
+    pub(crate) fn sign_as(&self, key: &str, namespace: &str) {
+        self.sign_file("policy/rules.toml", key, namespace);
+    }
+
+    pub(crate) fn sign_file(&self, file: &str, key: &str, namespace: &str) {
+        let _ = std::fs::remove_file(self.path(&format!("{file}.sig")));
         let status = Command::new(KEYGEN)
             .args(["-q", "-Y", "sign", "-n", namespace, "-f"])
             .arg(self.path("keys").join(key))
-            .arg(self.path("policy/rules.toml"))
+            .arg(self.path(file))
             .stdin(Stdio::null())
             .stderr(Stdio::null())
             .status()
@@ -173,13 +180,13 @@ impl Fixture {
         assert!(status.success());
     }
 
-    fn sign_rules(&self, text: &str) {
+    pub(crate) fn sign_rules(&self, text: &str) {
         self.write("policy/rules.toml", text);
         self.sign_as("key", "trusty-rules");
     }
 
     /// A ruleset over the policy files as they are now.
-    fn rules(&self, examples: &[(i64, i64)], head: Option<&str>) -> String {
+    pub(crate) fn rules(&self, examples: &[(i64, i64)], head: Option<&str>) -> String {
         let digest = |file: &str| {
             hex::encode(Sha256::digest(
                 std::fs::read(self.path("policy").join(file)).expect("policy file"),
@@ -225,24 +232,31 @@ examples = [
         )
     }
 
-    fn tm(&self, candidate: &str, extra: &[&str]) -> Output {
-        common::tm_command_in(&self.path("home"))
-            .current_dir(self.path("repo"))
+    /// The check of `candidate`, ready to start.
+    pub(crate) fn check_command(&self, candidate: &str) -> Command {
+        let mut cmd = common::tm_command_in(&self.path("home"));
+        cmd.current_dir(self.path("repo"))
             .args(["rules", "check", "--project", "parcels", "--policy"])
             .arg(self.path("policy"))
             .args(["--candidate", candidate])
+            .args(self.results_only.then_some("--results-only"));
+        cmd
+    }
+
+    pub(crate) fn tm(&self, candidate: &str, extra: &[&str]) -> Output {
+        self.check_command(candidate)
             .args(extra)
             .output()
             .expect("tm runs")
     }
 
-    fn record(&self) -> PathBuf {
+    pub(crate) fn record(&self) -> PathBuf {
         self.path("policy").join(RECORD_FILE)
     }
 
     /// The check passes and writes a record; returns the record.
     #[track_caller]
-    fn passes(&self, candidate: &str, extra: &[&str]) -> serde_json::Value {
+    pub(crate) fn passes(&self, candidate: &str, extra: &[&str]) -> serde_json::Value {
         let out = self.tm(candidate, extra);
         let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
         assert_eq!(out.status.code(), Some(0), "{out:?}");
@@ -256,7 +270,7 @@ examples = [
     /// The check ends with `code`, prints exactly `lines` on stderr, prints no
     /// pass, and leaves no record although one was there before.
     #[track_caller]
-    fn fails(&self, candidate: &str, code: i32, lines: &str) {
+    pub(crate) fn fails(&self, candidate: &str, code: i32, lines: &str) {
         let shown = self.fails_somehow(candidate, code);
         assert_eq!(shown.trim_end(), lines);
     }
@@ -275,11 +289,21 @@ examples = [
     }
 
     #[track_caller]
-    fn fails_naming(&self, candidate: &str, code: i32, needles: &[&str]) {
+    pub(crate) fn fails_naming(&self, candidate: &str, code: i32, needles: &[&str]) {
         let shown = self.fails_somehow(candidate, code);
         for needle in needles {
             assert!(shown.contains(needle), "{needle:?} not in {shown}");
         }
+    }
+
+    /// Replace the object of commit `id` with a named pipe: a git that reads
+    /// it waits forever.
+    #[cfg(unix)]
+    pub(crate) fn make_commit_hang(&self, id: &str) {
+        let object = self.path(&format!("repo/.git/objects/{}/{}", &id[..2], &id[2..]));
+        std::fs::remove_file(&object).expect("remove the commit object");
+        let made = Command::new("mkfifo").arg(&object).status();
+        assert!(made.expect("mkfifo runs").success());
     }
 
     fn own_test_passes(&self) -> bool {
@@ -582,6 +606,7 @@ fn check_within(fx: &Fixture, candidate: &str, limit: Duration) -> GateError {
         policy: fx.path("policy"),
         candidate: candidate.to_owned(),
         artifact: None,
+        results_only: true,
         adapter_timeout: limit,
     };
     std::fs::write(fx.record(), "{}").expect("plant an old record");
@@ -591,7 +616,7 @@ fn check_within(fx: &Fixture, candidate: &str, limit: Duration) -> GateError {
 }
 
 /// Whether process `pid` runs; a zombie does not.
-fn runs(pid: &str) -> bool {
+pub(crate) fn runs(pid: &str) -> bool {
     let out = Command::new("ps")
         .args(["-o", "stat=", "-p", pid])
         .output()
@@ -628,7 +653,7 @@ fn an_adapter_that_hangs_is_killed_with_its_children() {
 /// Wait until `done` gives a value; fail after 60 s.
 #[cfg(unix)]
 #[track_caller]
-fn until<T>(what: &str, mut done: impl FnMut() -> Option<T>) -> T {
+pub(crate) fn until<T>(what: &str, mut done: impl FnMut() -> Option<T>) -> T {
     let end = Instant::now() + Duration::from_secs(60);
     loop {
         if let Some(value) = done() {
@@ -656,9 +681,19 @@ fn children(parent: u32) -> Vec<(i32, String)> {
         .collect()
 }
 
-/// A running `tm rules check` that a failed test does not leave behind.
+/// The whole command line of process `pid`.
 #[cfg(unix)]
-struct Checking {
+fn arguments(pid: i32) -> String {
+    let out = Command::new("ps")
+        .args(["-ww", "-o", "args=", "-p", &pid.to_string()])
+        .output()
+        .expect("ps runs");
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+/// A running `tm rules` command that a failed test does not leave behind.
+#[cfg(unix)]
+pub(crate) struct Checking {
     tm: std::process::Child,
     /// Process groups to kill when the test fails.
     groups: Vec<i32>,
@@ -666,22 +701,18 @@ struct Checking {
 
 #[cfg(unix)]
 impl Checking {
-    /// Start the check with its temporary folders under `<fixture>/tmp`.
-    fn start(fx: &Fixture, candidate: &str, stdout: Stdio) -> Self {
-        Self::start_ignoring(fx, candidate, stdout, None)
+    /// Start `cmd` with its temporary folders under `<fixture>/tmp` and its
+    /// stderr in `<fixture>/stderr`.
+    pub(crate) fn start(fx: &Fixture, cmd: Command, stdout: Stdio) -> Self {
+        Self::start_ignoring(fx, cmd, stdout, None)
     }
 
     /// As [`Self::start`], with one signal ignored from the start.
-    fn start_ignoring(fx: &Fixture, candidate: &str, stdout: Stdio, ignored: Option<i32>) -> Self {
+    fn start_ignoring(fx: &Fixture, mut cmd: Command, stdout: Stdio, ignored: Option<i32>) -> Self {
         use std::os::unix::process::CommandExt as _;
         std::fs::create_dir_all(fx.path("tmp")).expect("mkdir");
         let stderr = std::fs::File::create(fx.path("stderr")).expect("create");
-        let mut cmd = common::tm_command_in(&fx.path("home"));
         cmd.env("TMPDIR", fx.path("tmp"))
-            .current_dir(fx.path("repo"))
-            .args(["rules", "check", "--project", "parcels", "--policy"])
-            .arg(fx.path("policy"))
-            .args(["--candidate", candidate])
             .stdout(stdout)
             .stderr(stderr);
         // SAFETY: `signal` is async-signal-safe. Each of the three signals is
@@ -707,8 +738,22 @@ impl Checking {
         }
     }
 
+    /// Wait until tm runs `git <verb>`; returns its process id.
+    #[track_caller]
+    pub(crate) fn git(&mut self, verb: &str) -> String {
+        let tm = self.tm.id();
+        let git = until(&format!("git {verb} hangs"), || {
+            children(tm)
+                .into_iter()
+                .find(|(pid, program)| program.ends_with("git") && arguments(*pid).contains(verb))
+                .map(|(pid, _)| pid)
+        });
+        self.groups.push(git);
+        git.to_string()
+    }
+
     /// Send `signal` twice, as an impatient person does.
-    fn signal(&self, signal: i32) {
+    pub(crate) fn signal(&self, signal: i32) {
         let pid = i32::try_from(self.tm.id()).expect("a pid");
         for _ in 0..2 {
             // SAFETY: `tm` is our own child and is not reaped yet.
@@ -718,14 +763,27 @@ impl Checking {
 
     /// Wait for the end of tm; it must be the tool error of a stopped check.
     #[track_caller]
-    fn is_stopped_by(&mut self, fx: &Fixture, signal: i32) {
+    pub(crate) fn is_stopped_by(&mut self, fx: &Fixture, signal: i32) {
+        self.is_stopped_after("", fx, signal);
+    }
+
+    /// As [`Self::is_stopped_by`], with `shown` on stderr before the error.
+    #[track_caller]
+    pub(crate) fn is_stopped_after(&mut self, shown: &str, fx: &Fixture, signal: i32) {
         let status = until("tm ends", || self.tm.try_wait().expect("wait"));
         assert_eq!(status.code(), Some(2), "signal {signal}: {status}");
         assert_eq!(
             fx.read("stderr").trim_end(),
-            format!("ERROR: the check was stopped by signal {signal}")
+            format!("{shown}ERROR: the check was stopped by signal {signal}")
         );
         assert!(!fx.record().exists(), "signal {signal}: a record survived");
+        // `.tmp`: the names the gate gives its own folders.
+        let left: Vec<_> = std::fs::read_dir(fx.path("tmp"))
+            .expect("list")
+            .map(|entry| entry.expect("entry").file_name())
+            .filter(|name| name.to_string_lossy().starts_with(".tmp"))
+            .collect();
+        assert!(left.is_empty(), "signal {signal}: {left:?} survived");
     }
 }
 
@@ -752,20 +810,29 @@ impl Drop for Checking {
 #[test]
 fn a_stopped_check_leaves_nothing_behind() {
     let fx = Fixture::new();
+    fx.write("repo/src/surcharge.sh", &hanging_rule(&fx));
+    stops_a_hanging_rule(&fx, &fx.commit());
+}
+
+/// The toy rule, but it hangs with a child after it has written a record.
+#[cfg(unix)]
+pub(crate) fn hanging_rule(fx: &Fixture) -> String {
+    format!(
+        "sleep 300 &\necho '{{}}' > '{record}'\n\
+         echo \"$$ $! $1\" > '{started}.part'\nmv '{started}.part' '{started}'\nwait\n{RULE}",
+        record = fx.record().display(),
+        started = fx.path("started").display(),
+    )
+}
+
+/// Each signal ends the check of a `candidate` that holds [`hanging_rule`].
+#[cfg(unix)]
+#[track_caller]
+pub(crate) fn stops_a_hanging_rule(fx: &Fixture, candidate: &str) {
     let started = fx.path("started");
-    fx.write(
-        "repo/src/surcharge.sh",
-        &format!(
-            "sleep 300 &\necho '{{}}' > '{record}'\n\
-             echo \"$$ $! $1\" > '{started}.part'\nmv '{started}.part' '{started}'\nwait\n{RULE}",
-            record = fx.record().display(),
-            started = started.display(),
-        ),
-    );
-    let candidate = fx.commit();
     for signal in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
         let _ = std::fs::remove_file(&started);
-        let mut check = Checking::start(&fx, &candidate, Stdio::null());
+        let mut check = Checking::start(fx, fx.check_command(candidate), Stdio::null());
         let line = until("the adapter hangs", || {
             std::fs::read_to_string(&started).ok()
         });
@@ -777,7 +844,7 @@ fn a_stopped_check_leaves_nothing_behind() {
         assert!(fx.record().exists(), "the adapter wrote a record");
 
         check.signal(signal);
-        check.is_stopped_by(&fx, signal);
+        check.is_stopped_by(fx, signal);
         until("both processes end", || {
             (!runs(&adapter) && !runs(&child)).then_some(())
         });
@@ -792,35 +859,39 @@ fn a_stopped_check_leaves_nothing_behind() {
 #[test]
 fn a_stopped_check_ends_its_git() {
     let fx = Fixture::new();
-    let id = &fx.baseline;
-    let object = fx.path(&format!("repo/.git/objects/{}/{}", &id[..2], &id[2..]));
-    std::fs::remove_file(&object).expect("remove the commit object");
-    let made = Command::new("mkfifo").arg(&object).status();
-    assert!(made.expect("mkfifo runs").success());
-
-    let mut check = Checking::start_ignoring(&fx, id, Stdio::null(), Some(libc::SIGINT));
-    let tm = check.tm.id();
-    let git = until("git hangs", || {
-        children(tm)
-            .into_iter()
-            .find(|(_, program)| program.ends_with("git"))
-            .map(|(pid, _)| pid)
-    });
-    check.groups.push(git);
+    fx.make_commit_hang(&fx.baseline);
+    let cmd = fx.check_command(&fx.baseline);
+    let mut check = Checking::start_ignoring(&fx, cmd, Stdio::null(), Some(libc::SIGINT));
+    let git = check.git("rev-parse");
     check.signal(libc::SIGINT);
     check.signal(libc::SIGTERM);
     check.is_stopped_by(&fx, libc::SIGTERM);
-    until("git ends", || (!runs(&git.to_string())).then_some(()));
+    until("git ends", || (!runs(&git)).then_some(()));
 }
 
 /// The record is written and tm waits to print `PASS` into a full pipe.
 #[cfg(unix)]
 #[test]
 fn a_stop_during_the_answer_is_not_a_pass() {
-    use std::io::{Read as _, Write as _};
-    use std::os::fd::AsRawFd as _;
+    use std::io::Read as _;
     let fx = Fixture::new();
-    let (mut reader, mut writer) = std::io::pipe().expect("pipe");
+    let (mut reader, writer) = full_pipe();
+    let mut check = Checking::start(&fx, fx.check_command(&fx.baseline), writer.into());
+    until("the record", || fx.record().exists().then_some(()));
+    check.signal(libc::SIGTERM);
+    // Nothing outside tm shows that its handler ran: give it a moment.
+    std::thread::sleep(Duration::from_millis(200));
+    let mut printed = Vec::new();
+    reader.read_to_end(&mut printed).expect("read");
+    check.is_stopped_by(&fx, libc::SIGTERM);
+}
+
+/// A pipe that takes no more bytes until somebody reads.
+#[cfg(unix)]
+pub(crate) fn full_pipe() -> (std::io::PipeReader, std::io::PipeWriter) {
+    use std::io::Write as _;
+    use std::os::fd::AsRawFd as _;
+    let (reader, mut writer) = std::io::pipe().expect("pipe");
     let fd = writer.as_raw_fd();
     // SAFETY: `fd` is our own open pipe, and no one else uses it yet.
     let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
@@ -832,15 +903,7 @@ fn a_stop_during_the_answer_is_not_a_pass() {
         while writer.write(&vec![b'.'; size]).is_ok() {}
     }
     assert_eq!(unsafe { libc::fcntl(fd, libc::F_SETFL, flags) }, 0);
-
-    let mut check = Checking::start(&fx, &fx.baseline, writer.into());
-    until("the record", || fx.record().exists().then_some(()));
-    check.signal(libc::SIGTERM);
-    // Nothing outside tm shows that its handler ran: give it a moment.
-    std::thread::sleep(Duration::from_millis(200));
-    let mut printed = Vec::new();
-    reader.read_to_end(&mut printed).expect("read");
-    check.is_stopped_by(&fx, libc::SIGTERM);
+    (reader, writer)
 }
 
 /// The candidate's code sees none of the caller's variables.
@@ -857,7 +920,7 @@ fn the_adapter_gets_a_cleared_environment() {
         .current_dir(fx.path("repo"))
         .args(["rules", "check", "--project", "parcels", "--policy"])
         .arg(fx.path("policy"))
-        .args(["--candidate", &candidate])
+        .args(["--candidate", &candidate, "--results-only"])
         .output()
         .expect("tm runs");
     assert_eq!(out.status.code(), Some(0), "{out:?}");
@@ -876,6 +939,7 @@ fn a_signer_list_inside_the_repository_is_an_error() {
         policy: fx.path("policy"),
         candidate: fx.baseline.clone(),
         artifact: None,
+        results_only: true,
         adapter_timeout: rule_gate::ADAPTER_TIMEOUT,
     };
     let error = rule_gate::check(&request).expect_err("must not pass");
@@ -1034,6 +1098,7 @@ fn check_in_process(fx: &Fixture, candidate: &str) -> Result<rule_gate::Admissio
         policy: fx.path("policy"),
         candidate: candidate.to_owned(),
         artifact: None,
+        results_only: true,
         adapter_timeout: rule_gate::ADAPTER_TIMEOUT,
     })
 }
@@ -1100,7 +1165,7 @@ fn a_git_in_the_repository_is_not_run() {
         .current_dir(fx.path("repo"))
         .args(["rules", "check", "--project", "parcels", "--policy"])
         .arg(fx.path("policy"))
-        .args(["--candidate", &fx.baseline])
+        .args(["--candidate", &fx.baseline, "--results-only"])
         .output()
         .expect("tm runs");
     assert_eq!(out.status.code(), Some(0), "{out:?}");
@@ -1137,7 +1202,7 @@ fn a_linked_worktree_is_judged() {
         .current_dir(linked)
         .args(["rules", "check", "--project", "parcels", "--policy"])
         .arg(fx.path("policy"))
-        .args(["--candidate", "HEAD"])
+        .args(["--candidate", "HEAD", "--results-only"])
         .output()
         .expect("tm runs");
     assert_eq!(out.status.code(), Some(0), "{out:?}");
@@ -1161,6 +1226,7 @@ fn a_moved_work_tree_setting_is_ignored() {
         policy: fx.path("policy"),
         candidate: fx.baseline.clone(),
         artifact: None,
+        results_only: true,
         adapter_timeout: rule_gate::ADAPTER_TIMEOUT,
     })
     .expect_err("must not pass");
@@ -1180,7 +1246,7 @@ fn a_closed_stdout_is_a_tool_error() {
         .current_dir(fx.path("repo"))
         .args(["rules", "check", "--project", "parcels", "--policy"])
         .arg(fx.path("policy"))
-        .args(["--candidate", &fx.baseline])
+        .args(["--candidate", &fx.baseline, "--results-only"])
         .stdout(writer)
         .stderr(Stdio::piped())
         .spawn()

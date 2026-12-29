@@ -168,42 +168,30 @@ set -- $POSITIONAL
 CRATE_INPUT="$1"
 VERSION_ARG="${2:-}"
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 if [ -n "$REPO_ARG" ]; then
   REPO_ROOT="$(cd "$REPO_ARG" && pwd)"
 else
-  SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
   REPO_ROOT="$(git -C "$SCRIPT_DIR" rev-parse --show-toplevel)"
 fi
 cd "$REPO_ROOT"
 
-# resolve_crate_dir / the version read below are deliberate third copies of
-# check-publish-ready.sh's and preflight-publish.sh's resolvers. Each of the
-# three has to run standalone from any cwd with no sourcing contract between
-# them, and the logic is a two-line grep over a manifest; a shared lib here
-# would buy nothing and add a load-order dependency to the release path.
-resolve_crate_dir() {
-  local input="$1" manifest dir
-  if [ -f "${REPO_ROOT}/crates/${input}/Cargo.toml" ]; then
-    echo "$input"
-    return 0
-  fi
-  for manifest in "${REPO_ROOT}"/crates/*/Cargo.toml; do
-    [ -f "$manifest" ] || continue
-    if grep -qE "^name[[:space:]]*=[[:space:]]*\"${input}\"" "$manifest"; then
-      dir="$(basename "$(dirname "$manifest")")"
-      echo "$dir"
-      return 0
-    fi
-  done
-  return 1
-}
+# #14506: name or directory -> crate directory, shared by every release check.
+# shellcheck source=lib/crate_lookup.sh
+. "${SCRIPT_DIR}/lib/crate_lookup.sh"
 
-CRATE_DIR=""
-if ! CRATE_DIR="$(resolve_crate_dir "$CRATE_INPUT")"; then
+LOOKUP_RC=0
+FOUND="$(crate_lookup "$REPO_ROOT" "$CRATE_INPUT")" || LOOKUP_RC=$?
+if [ "$LOOKUP_RC" -eq 1 ]; then
   echo "check-tag-publish-parity: ERROR: no crate found matching '${CRATE_INPUT}'" >&2
-  exit 2
 fi
-MANIFEST="${REPO_ROOT}/crates/${CRATE_DIR}/Cargo.toml"
+[ "$LOOKUP_RC" -eq 0 ] || exit 2
+CRATE_REL="${FOUND%% *}"
+CRATE_DIR="${FOUND#* }"
+MANIFEST="${REPO_ROOT}/${CRATE_REL}/Cargo.toml"
+# Where cargo runs for this crate: a standalone crate has its own target/.
+CARGO_ROOT="$REPO_ROOT"
+if crate_is_standalone "$CRATE_REL"; then CARGO_ROOT="${REPO_ROOT}/${CRATE_REL}"; fi
 
 PKG_NAME="$(grep -m1 -E '^name[[:space:]]*=[[:space:]]*"' "$MANIFEST" \
   | sed -E 's/^name[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/')"
@@ -352,14 +340,14 @@ cargo_target_dir() {
     return 0
   fi
   if command -v cargo >/dev/null 2>&1; then
-    meta="$(cargo metadata --no-deps --format-version 1 2>/dev/null || true)"
+    meta="$(cd "$CARGO_ROOT" && cargo metadata --no-deps --format-version 1 2>/dev/null || true)"
     dir="$(printf '%s' "$meta" | sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p' | head -1)"
     if [ -n "$dir" ]; then
       echo "$dir"
       return 0
     fi
   fi
-  echo "${REPO_ROOT}/target"
+  echo "${CARGO_ROOT}/target"
 }
 
 # sha256_of <file> — prints the hex digest; sha256sum (Linux) or shasum (macOS).

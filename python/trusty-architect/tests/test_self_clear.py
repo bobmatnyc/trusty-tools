@@ -206,12 +206,23 @@ if "display-message" in a:
 elif "capture-pane" in a:
     rule = "\\u2500" * 40
     print("done\\n" + rule + "\\n\\u276f " + typed + "\\n" + rule + "\\n  footer")
-elif "send-keys" in a:
+elif "send-keys" in a and "copy-mode" in a:   # #14264: a scrolled-up pane loses any other send
     if "-l" in a:
         open({state!r}, "w").write(a[a.index("-l") + 1])
     elif "Enter" in a:
         open({state!r}, "w").write("")
 '''
+
+
+def test_a_clear_left_in_the_box_after_enter_is_not_logged_as_sent_14264(tmp_path):
+    env = _arch(tmp_path, _fake_datg(0))
+    shutil.copy(os.path.join(SCRIPTS, "input-state.py"), tmp_path / "scripts" / "input-state.py")
+    (tmp_path / "bin" / "tmux").write_text(_STATEFUL_TMUX.format(
+        python=sys.executable, log=str(tmp_path / "tmux.log"), state=str(tmp_path / "box"),
+    ).replace('elif "Enter" in a:', 'elif "never" in a:'))   # Enter exits 0 and changes nothing
+    r = subprocess.run(["bash", _install(tmp_path), "--live"], env=env, capture_output=True, text=True, timeout=60)
+    log = (tmp_path / "inbox" / "self-clear.log").read_text()
+    assert r.returncode == 1 and "not delivered: /clear" in log and "sent /clear" not in log, log
 
 
 def test_every_tmux_call_uses_the_given_socket_and_pane(tmp_path):

@@ -305,6 +305,15 @@ class MobileGateway(access_log.AccessLogged, Gateway):
                 self.headers.get("X-TA-Session", ""), workspace=bool(workspace_route.fullmatch(self.path))
             )
 
+    def authenticate_empty(self):
+        """The status of a signed request that carries no body: 200, or the refusal to send."""
+        if self.headers.get("Transfer-Encoding") or self.headers.get("Content-Length", "0") != "0":
+            return 400
+        try:
+            return self.authenticate(b"")
+        except (TypeError, ValueError, InvalidSignature):
+            return 401
+
     def mobile(self):
         # #14306: no dot segment is ever forwarded; the route patterns alone admit "..".
         if not {".", ".."}.isdisjoint(self.path.split("/")):
@@ -318,13 +327,11 @@ class MobileGateway(access_log.AccessLogged, Gateway):
         # #14392: the phone's reads of a knowledge tree.
         if okg_reads.matches(self.command, self.path):
             return okg_reads.serve(self)
+        if self.command == "GET" and self.path == "/api/speech/controls":
+            status = self.authenticate_empty()
+            return marin_speech.send_controls(self) if status == 200 else self.send_error(status)
         if self.command == "POST" and self.path == "/api/speech/prepare":
-            if self.headers.get("Transfer-Encoding") or self.headers.get("Content-Length", "0") != "0":
-                return self.send_error(400)
-            try:
-                status = self.authenticate(b"")
-            except (TypeError, ValueError, InvalidSignature):
-                status = 401
+            status = self.authenticate_empty()
             if status != 200:
                 return self.send_error(status)
             try:
@@ -336,12 +343,7 @@ class MobileGateway(access_log.AccessLogged, Gateway):
             return
         warm = re.fullmatch(r"/api/assistants/([a-zA-Z0-9_-]{1,64})/runner/warm", self.path)
         if self.command == "POST" and warm:
-            if self.headers.get("Transfer-Encoding") or self.headers.get("Content-Length", "0") != "0":
-                return self.send_error(400)
-            try:
-                status = self.authenticate(b"")
-            except (TypeError, ValueError, InvalidSignature):
-                status = 401
+            status = self.authenticate_empty()
             if status != 200:
                 return self.send_error(status)
             ready = warm_runner(warm[1])

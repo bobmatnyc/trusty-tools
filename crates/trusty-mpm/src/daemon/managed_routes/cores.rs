@@ -633,6 +633,7 @@ mod cores_tests {
             ephemeral: false,
             workspace_owned: false,
             source_id: None,
+            conversation: Default::default(),
             claude_session_id: None,
             scrollback_path: None,
             last_cwd: None,

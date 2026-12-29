@@ -5,8 +5,11 @@
 //   with a copy of the extension granted `http://127.0.0.1/*`, serves one fixture page on loopback, attaches to
 //   the extension's service worker over --remote-debugging-pipe and hands the body `run(fn, arg)`, which
 //   evaluates `fn(arg)` in the worker, and `openPage(file, width, height)` for an extension page (#13420).
+//   `press(url, {x, y})` is the user's mouse on the tab at `url`, sent past the extension's own debugger (#12983).
+//   `shoot(url, clip)` is what the user sees of that tab.
 //   `restartWorker()` stops the worker, wakes it and hands back the new one's `run` (#14102). `prelude` is source
-//   that runs first in every worker of the copy; `hosts` replaces the granted hosts. The
+//   that runs first in every worker of the copy; `hosts` replaces the granted hosts; `serve(req, res)` answers
+//   every request in place of the fixture page (#14546). The
 //   browser, server and copy are removed afterwards.
 // Test: `a background tab's read returns the streamed content, not the fallback`,
 //   `a trusted click lands on a link and a button in a background tab`,
@@ -135,7 +138,7 @@ export async function paintedRead(run, script, arg) {
 
 // `limit` is how long the browser and its helpers may take to exit, in ms, before the test fails (#14416).
 export async function withChromium(t, fixture, body,
-  {prelude = "", hosts = ["http://127.0.0.1/*"], limit = 10000} = {}) {
+  {prelude = "", hosts = ["http://127.0.0.1/*"], limit = 10000, serve = null} = {}) {
   const binary = chromium();
   assert.ok(binary, "no Chromium: run `python -m playwright install chromium` or set TRUSTY_CHROMIUM");
   const work = mkdtempSync(join(tmpdir(), "trusty-browser-chromium-"));
@@ -146,8 +149,8 @@ export async function withChromium(t, fixture, body,
   writeFileSync(join(extension, "manifest.json"), JSON.stringify(manifest));
   const worker = join(extension, "worker.js");
   if (prelude) writeFileSync(worker, prelude + "\n" + readFileSync(worker, "utf8"));
-  const page = readFileSync(fixture);
-  const server = createServer((_, res) => { res.writeHead(200, {"Content-Type":"text/html; charset=utf-8"}); res.end(page); });
+  const page = serve ? null : readFileSync(fixture);
+  const server = createServer(serve ?? ((_, res) => { res.writeHead(200, {"Content-Type":"text/html; charset=utf-8"}); res.end(page); }));
   await new Promise(done => server.listen(0, "127.0.0.1", done));
   const args = ["--headless=new", "--remote-debugging-pipe", `--user-data-dir=${join(work, "profile")}`,
     "--no-first-run", "--no-default-browser-check",
@@ -200,6 +203,31 @@ export async function withChromium(t, fixture, body,
         await loaded();
       }};
     };
+    // A picture of the box `clip` of the tab at `url`, as a base64 PNG; no debugger bar, no concealed marks (#12983).
+    const shoot = async (url, {x, y, width, height}) => {
+      const target = (await send("Target.getTargets")).targetInfos.find(info => info.type === "page" && info.url === new URL(url).href);
+      const session = (await send("Target.attachToTarget", {targetId:target.targetId, flatten:true})).sessionId;
+      try {
+        return (await send("Page.captureScreenshot", {format:"png", clip:{x, y, width, height, scale:1}}, session)).data;
+      } finally { await send("Target.detachFromTarget", {sessionId:session}).catch(() => {}); }
+    };
+    // `touch`: a finger; `held`: how long it is down, in ms; null leaves it down;
+    //   `twice`: a mouse presses again that many ms after its release, as in a double-click.
+    const press = async (url, {x, y}, {touch = false, held = 0, twice = null} = {}) => {
+      const target = (await send("Target.getTargets")).targetInfos.find(info => info.type === "page" && info.url === new URL(url).href);
+      const session = (await send("Target.attachToTarget", {targetId:target.targetId, flatten:true})).sessionId;
+      for (const [type, finger] of [["mousePressed", "touchStart"], ["mouseReleased", "touchEnd"]]) {
+        if (finger === "touchEnd" && held === null) return;
+        if (finger === "touchEnd") await sleep(held);
+        if (touch) await send("Input.dispatchTouchEvent", {type:finger, touchPoints:finger === "touchStart" ? [{x, y}] : []}, session);
+        else await send("Input.dispatchMouseEvent", {type, x, y, button:"left", clickCount:1}, session);
+      }
+      if (twice !== null) {
+        await sleep(twice);
+        for (const type of ["mousePressed", "mouseReleased"]) await send("Input.dispatchMouseEvent", {type, x, y, button:"left", clickCount:2}, session);
+      }
+      await send("Target.detachFromTarget", {sessionId:session}).catch(() => {});
+    };
     // #14102: a caller proves that the new worker is another one by a global the old one held.
     const restartWorker = async () => {
       const workers = async () => (await send("Target.getTargets")).targetInfos
@@ -213,7 +241,7 @@ export async function withChromium(t, fixture, body,
       await send("Target.createTarget", {url:old.url.replace(/worker\.js$/, "setup.html")});
       return runIn(await attachWorker(send));
     };
-    return await body({run, openPage, restartWorker, url:`http://127.0.0.1:${server.address().port}/`});
+    return await body({run, openPage, press, shoot, restartWorker, url:`http://127.0.0.1:${server.address().port}/`});
   } catch (error) {
     failed = true;
     throw error;

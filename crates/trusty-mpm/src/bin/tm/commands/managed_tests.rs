@@ -1520,6 +1520,7 @@ fn ls_session(name: &str, slot: u32) -> trusty_mpm::client::ManagedSessionSummar
         source_id: None,
         task: Some("do the thing".into()),
         cwd: None,
+        conversation_lost: None,
         claude_session_id: None,
         deliverable_id: None,
         pane_id: None,
@@ -1587,6 +1588,51 @@ fn ls_row_colors_num_and_name_in_distinct_hues() {
         "\u{1b}[35m", "\u{1b}[36m",
         "NUM and NAME must not share a hue"
     );
+}
+
+/// #14511 criterion 3: a row whose session did not resume its conversation
+/// says so with the daemon's reason; a row from an older daemon does not.
+/// What: both rows are parsed from wire JSON, as `tm session ls` gets them.
+/// Test: this test.
+#[test]
+fn ls_row_says_why_a_conversation_was_not_resumed_14511() {
+    let mut json = serde_json::json!({ "id": "a", "name": "tm-x-01", "state": "active" });
+    let row = |json: &serde_json::Value| {
+        let s: trusty_mpm::client::ManagedSessionSummary =
+            serde_json::from_value(json.clone()).expect("summary");
+        format_ls_row(&s, false, 14, None)
+    };
+    assert!(!row(&json).contains("not resumed"), "{}", row(&json));
+
+    json["conversation_lost"] = "no conversation id was stored".into();
+    let row = row(&json);
+    assert!(
+        row.ends_with("[conversation not resumed: no conversation id was stored]"),
+        "{row}"
+    );
+}
+
+/// #14511: the Architect's row ends with the whole reason its restart failed,
+/// which the TASK column cuts off. Another session's row is unchanged.
+/// Test: this test.
+#[test]
+fn ls_row_says_why_the_architects_restart_failed_14511() {
+    let note = "[error: its poller is down: the script failed (exit status: 7)]";
+    let row = |kind: &str| {
+        let s: trusty_mpm::client::ManagedSessionSummary =
+            serde_json::from_value(serde_json::json!({
+                "id": "a", "name": "tm-architect", "state": "active", "kind": kind,
+                "task": format!("the Architect (tm fleet init) {note}"),
+            }))
+            .expect("summary");
+        format_ls_row(&s, false, 14, None)
+    };
+    let architect =
+        serde_json::to_value(trusty_mpm::session_manager::SessionKind::Architect).expect("kind");
+    let architect = row(architect.as_str().expect("a string"));
+    assert!(architect.ends_with(note), "{architect}");
+    let ordinary = row("ordinary");
+    assert!(!ordinary.contains("exit status"), "{ordinary}");
 }
 
 /// Why: `NO_COLOR`, a pipe, and every scripted reader must see exactly the

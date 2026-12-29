@@ -296,6 +296,7 @@ fn architect_record(
         // #1511: tm did not provision the directory; nothing may delete it.
         workspace_owned: false,
         source_id: None,
+        conversation: prior.map(|p| p.conversation.clone()).unwrap_or_default(),
         claude_session_id: prior.and_then(|p| p.claude_session_id.clone()),
         scrollback_path: None,
         last_cwd: None,

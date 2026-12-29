@@ -28,7 +28,7 @@ import XCTest
 
     func testWordsJoinTheirOwnThreadsDraftHoweverListeningEnds() {
         let endings: [(String, PhoneVoice.Mode, (PhoneVoiceChat) -> Void)] = [
-            ("silence", .dictation, { $0.voice.simulateTurnEnd() }),
+            ("end of dictation", .dictation, { $0.voice.simulateTurnEnd() }),
             ("stop", .dictation, { $0.voice.stop() }),
             ("failure", .dictation, { $0.voice.simulateFailure() }),
             ("thread change or lock", .dictation, { $0.disconnect() }),

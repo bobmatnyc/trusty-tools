@@ -10,6 +10,10 @@
 //! bare router on `127.0.0.1:0` with neither guard.
 //! Test: this file IS the test.
 
+// #14582: own HOME and PATH, set before any test runs.
+#[path = "support/isolation.rs"]
+mod isolation;
+
 use std::net::SocketAddr;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -327,6 +331,24 @@ async fn ask_forwards_kind_digest_and_refuses_any_other_kind() {
     assert_eq!(
         daemon.await.expect("daemon task").request,
         json!({ "protocol": 2, "question": "digest", "kind": "digest", "origin": "chat" })
+    );
+}
+
+/// #14459: the chat server's `shortcut_result` kind is forwarded as is, at
+/// protocol 2, so a daemon that does not know it refuses the ask.
+#[tokio::test]
+async fn ask_forwards_kind_shortcut_result() {
+    let fx = Fixture::new(&["izzie"]);
+    let reply = reply_line(&json!({
+        "protocol": 2, "daemon_pid": 4242, "outcome": "answer", "answer": "noted"
+    }));
+    let daemon = fake_daemon(&fx.socket("izzie"), Duration::ZERO, reply);
+    let body = json!({ "question": "result", "kind": "shortcut_result" }).to_string();
+    let (status, got) = post_ask(fx.state(), "izzie", &body, Some(ORIGIN)).await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    assert_eq!(
+        daemon.await.expect("daemon task").request,
+        json!({ "protocol": 2, "question": "result", "kind": "shortcut_result", "origin": "chat" })
     );
 }
 

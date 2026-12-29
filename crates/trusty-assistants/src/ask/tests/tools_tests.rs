@@ -207,6 +207,8 @@ const ASK_NATIVE_TOOLS: &[&str] = &[
     "service_directory",
     // #13437: the read-only native task lists.
     crate::tasks::TASK_LISTS_TOOL_NAME,
+    // #13773: overlap and duration minutes; pure, registered with no grant.
+    crate::ask::time_overlap::TIME_OVERLAP_TOOL_NAME,
     WEB_SEARCH_TOOL_NAME,
 ];
 

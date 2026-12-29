@@ -222,6 +222,52 @@ fn api_debug_of_value_carrying_types_hides_the_value() {
     assert!(!shown.contains(FAKE_VALUE), "{shown}");
 }
 
+/// Why: a grant token must never reach `Debug` output, and output that is
+/// empty or drops the field must not pass as redacted.
+/// What: each type is checked on its own, in `{:?}` and `{:#?}`.
+/// Test: itself.
+#[test]
+fn api_debug_of_token_carrying_types_hides_the_token() {
+    use super::methods::{ExecGrantResponse, ResolveRequest, RevokeRequest};
+    let granted: ExecGrantResponse = serde_json::from_str(&format!(
+        r#"{{"token":"{FAKE_TOKEN}","expires_at":7,"ttl_secs":60}}"#
+    ))
+    .unwrap();
+    let resolve = ResolveRequest::new(FAKE_TOKEN, SecretKey::new("API_KEY").unwrap());
+    let revoke = RevokeRequest::new(FAKE_TOKEN);
+    for token in [&granted.token, &resolve.token, &revoke.token] {
+        assert_eq!(token, FAKE_TOKEN, "the type carries it");
+    }
+    for (name, compact, pretty) in [
+        (
+            "ExecGrantResponse",
+            format!("{granted:?}"),
+            format!("{granted:#?}"),
+        ),
+        (
+            "ResolveRequest",
+            format!("{resolve:?}"),
+            format!("{resolve:#?}"),
+        ),
+        (
+            "RevokeRequest",
+            format!("{revoke:?}"),
+            format!("{revoke:#?}"),
+        ),
+    ] {
+        for (form, shown) in [("compact", compact), ("pretty", pretty)] {
+            assert!(
+                !shown.contains(FAKE_TOKEN),
+                "{name} {form} debug output shows the token: {shown:?}"
+            );
+            assert!(
+                shown.starts_with(name) && shown.contains(r#"token: "<redacted>""#),
+                "{name} {form} debug output lacks the redacted token field: {shown:?}"
+            );
+        }
+    }
+}
+
 /// Why: #9073 — callers build requests through constructors, so a
 /// constructor's defaults must equal what the wire decodes when the optional
 /// fields are omitted, and its output must decode on a server that denies

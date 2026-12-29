@@ -159,7 +159,11 @@ fn fake(
             .collect::<Vec<String>>()
     };
     match method {
-        "search.index.status" => Ok(json!({ "root_path": okg, "status": "ready" })),
+        "search.index.status" => {
+            let files = snapshot.map_or_else(|| indexed(okg), held);
+            Ok(json!({ "root_path": okg, "status": "ready", "chunk_count": files.len() }))
+        }
+        "search.index.config.get" => Ok(json!({ "extensions": ["md"] })),
         "search.query" => {
             let text = body["text"].as_str().unwrap_or_default();
             let top_k = body["top_k"].as_u64().map_or(10, |k| k as usize);

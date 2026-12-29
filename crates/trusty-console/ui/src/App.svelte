@@ -15,6 +15,8 @@
   // #6929: the Disk view — projects and worktrees by size and staleness.
   // Display-only (DOC-73 §13); the clear action is #6930.
   import DiskTab from './DiskTab.svelte';
+  // #11038: the 14-day compression savings.
+  import SavingsTab from './SavingsTab.svelte';
   // #6908: the console's own row opens a details pane for the console itself.
   import ConsoleTab from './ConsoleTab.svelte';
   import ThemeSelector from './ThemeSelector.svelte';
@@ -32,6 +34,7 @@
   import { fetchServices } from './servicesList.js';
   // #6909: the labels the tab bar used to carry, now the breadcrumb's.
   import { viewLabel } from './consoleNav.js';
+  import * as nav from './consoleNav.js';
   // #13252: rows that open a separate console page (Trusty Assistants).
   import { SERVICE_PAGE_MAP, servicePageUrl } from './assistantsNav.js';
   // #6908: the console's version and uptime, read from the one `/health` probe.
@@ -51,7 +54,8 @@
   // #6909: which view the panel renders. The tab bar that used to set this is
   // gone — the Services list sets it for a service, the header's Config action
   // sets it for Config, and the breadcrumb sets it back to 'overview'.
-  let view = $state('overview');
+  // #11038: `/?view=<id>` opens a view directly.
+  let view = $state(nav.viewFromSearch(window.location.search));
   // #6642: the 1 s machine-status window every graph on this page draws from,
   // and the single stream that fills it. Not `$state` — nothing renders it.
   let history = $state(initialState());
@@ -236,6 +240,16 @@
       >
         Disk
       </button>
+      <!-- #11038: the Savings view, reached the same way. -->
+      <button
+        type="button"
+        class="header-action"
+        class:active={view === 'savings'}
+        aria-current={view === 'savings' ? 'page' : undefined}
+        onclick={() => (view = 'savings')}
+      >
+        Savings
+      </button>
       <button
         type="button"
         class="header-action"
@@ -287,6 +301,8 @@
       />
     {:else if view === 'disk'}
       <DiskTab />
+    {:else if view === 'savings'}
+      <SavingsTab />
     {:else if view === 'config'}
       <ConfigTab />
     {/if}

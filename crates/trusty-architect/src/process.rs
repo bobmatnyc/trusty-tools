@@ -158,6 +158,22 @@ pub(crate) fn run_bounded_group_input(
     run_inner(cmd, Some(input), timeout, Kill::GroupAlways)
 }
 
+/// [`run_bounded_group_input`] with stdin closed (null) instead of piped.
+///
+/// Why: a helper the command leaves behind must neither hold the caller's
+/// lock past the bound nor go on after the result is reported.
+/// Output not read to EOF within the bound is [`RunFailure::Timeout`].
+/// Test: `a_helper_left_behind_does_not_hold_the_wake`.
+// #14516: `codex queue`.
+pub(crate) fn run_bounded_group_closed(
+    mut cmd: Command,
+    timeout: Duration,
+) -> Result<Finished, RunFailure> {
+    use std::os::unix::process::CommandExt;
+    cmd.process_group(0);
+    run_inner(cmd, None, timeout, Kill::GroupAlways).map_err(plain)
+}
+
 fn run_inner(
     mut cmd: Command,
     input: Option<Vec<u8>>,

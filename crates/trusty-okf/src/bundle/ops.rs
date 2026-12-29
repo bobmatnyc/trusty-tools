@@ -264,8 +264,10 @@ pub(crate) fn walk_seam(path: &std::path::Path) {
 /// Bring `rel` to `bytes` (`None` removes it).
 ///
 /// #10746: a removal is the source path of a move whose post-image already
-/// lives at the target, or a file the operation itself created and a roll
-/// back reverses; never a concept's only copy.
+/// lives at the target, a file the operation itself created and a roll back
+/// reverses, or (#14482) an entry an import run created and its undo takes
+/// back while its bytes are still the run's own; never a concept's only copy
+/// otherwise.
 pub(crate) fn put_file(b: &Bundle, rel: &str, bytes: Option<&[u8]>) -> Result<(), OkfError> {
     let path = confined_file(b.root(), rel)?;
     io_seam(rel)?;
@@ -549,10 +551,21 @@ pub(crate) mod fail {
     type Hook = Box<dyn FnMut(&str) -> bool>;
     type Mutate = Box<dyn FnMut(&str, &mut Vec<u8>)>;
     type ReadHook = Box<dyn FnMut(&std::path::Path)>;
+    type Shared = std::sync::Arc<dyn Fn(Seam, &std::path::Path) + Send + Sync>;
+
+    /// #14449: which seam a hook of [`set_shared`] was reached from.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub(crate) enum Seam {
+        /// [`super::walk_seam`].
+        Walk,
+        /// [`super::read_seam`].
+        Read,
+    }
 
     thread_local! {
         static READ: RefCell<Option<ReadHook>> = const { RefCell::new(None) };
         static WALK: RefCell<Option<ReadHook>> = const { RefCell::new(None) };
+        static SHARED: RefCell<Option<Shared>> = const { RefCell::new(None) };
         static MUTATE: RefCell<Option<Mutate>> = const { RefCell::new(None) };
         static IO: RefCell<Option<Hook>> = const { RefCell::new(None) };
         static HOOK: RefCell<Option<Hook>> = const { RefCell::new(None) };
@@ -571,6 +584,30 @@ pub(crate) mod fail {
         MUTATE.with(|h| *h.borrow_mut() = None);
         READ.with(|h| *h.borrow_mut() = None);
         WALK.with(|h| *h.borrow_mut() = None);
+        share(None);
+    }
+
+    /// #14449: install a hook for both path seams that the threads of a
+    /// parallel tree read take over from this thread; every other hook stays
+    /// on the thread that set it.
+    pub(crate) fn set_shared(f: impl Fn(Seam, &std::path::Path) + Send + Sync + 'static) {
+        share(Some(std::sync::Arc::new(f)));
+    }
+
+    /// The shared hook of this thread, to hand to a new one.
+    pub(crate) fn shared() -> Option<Shared> {
+        SHARED.with(|h| h.borrow().clone())
+    }
+
+    /// Take over a shared hook.
+    pub(crate) fn share(hook: Option<Shared>) {
+        SHARED.with(|h| *h.borrow_mut() = hook);
+    }
+
+    fn run_shared(seam: Seam, path: &std::path::Path) {
+        if let Some(f) = shared() {
+            f(seam, path);
+        }
     }
 
     /// #10746 S9 fix round: install a hook that runs at [`super::walk_seam`].
@@ -579,6 +616,7 @@ pub(crate) mod fail {
     }
 
     pub(crate) fn before_walk(path: &std::path::Path) {
+        run_shared(Seam::Walk, path);
         WALK.with(|h| {
             if let Some(f) = h.borrow_mut().as_mut() {
                 f(path);
@@ -592,6 +630,7 @@ pub(crate) mod fail {
     }
 
     pub(crate) fn before_read(path: &std::path::Path) {
+        run_shared(Seam::Read, path);
         READ.with(|h| {
             if let Some(f) = h.borrow_mut().as_mut() {
                 f(path);

@@ -221,6 +221,8 @@ async fn approve_runs_the_stored_arguments_once_after_presence() {
     }
     assert_eq!(runner.seen(), vec![milk()]);
     assert_eq!(gate.asked().len(), 1);
+    let named = format!("approve request `{id}`: Delete a task: fields \"");
+    assert!(gate.asked()[0].starts_with(&named), "{:?}", gate.asked());
     assert!(
         calls.lock().expect("calls").is_empty(),
         "the wrapper never runs it"
