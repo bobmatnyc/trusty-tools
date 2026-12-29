@@ -1,0 +1,290 @@
+//! The manifest's memory permissions on the ask path (#12453 G3).
+//!
+//! Why: the ask offered its memory tools by the turn's origin alone. The
+//! agent manifest's `memory.read` and `memory.write` scopes, its
+//! `[tools].allow` list and the knowledge mutation guard were checked only by
+//! `BoundMemory::execute`, which no ask calls, so an assistant without
+//! `memory.write` could still save on an owner turn.
+//! What: [`MemoryGrants`] reads the instance's manifest with the checks
+//! `BoundMemory` uses ([`scope_granted`], [`allow_patterns`],
+//! [`allow_patterns_grant`]); a tool it refuses is not registered. Each call
+//! passes [`checked_call`] first: a write takes the mutation guard, then the
+//! grants are read again. A manifest that cannot be read grants nothing. These
+//! checks only narrow what the origin rules
+//! ([`super::super::memory_write::tools_for`]) allow.
+//! Test: `crate::ask::tests::memory_permissions_tests` — the whole module.
+
+use std::fs::File;
+use std::path::PathBuf;
+
+use trusty_code::mcp::composed_name;
+
+use super::super::memory_read::{MEMORY_READ_TOOLS, MEMORY_SERVER};
+use super::super::memory_write::{MEMORY_FORGET_TOOL_NAME, MEMORY_REMEMBER_TOOL_NAME};
+use crate::agents::AgentConfig;
+use crate::assistants::AssistantHome;
+use crate::tools::assistant_memory::{allow_patterns_grant, scope_granted};
+
+/// The scope every memory read of the ask needs.
+const READ_SCOPE: &str = "memory.read";
+/// The scope a save or a forget needs.
+const WRITE_SCOPE: &str = "memory.write";
+
+/// Whether `name` is one of the ask's memory writes: a save or a forget.
+fn is_write(name: &str) -> bool {
+    matches!(name, MEMORY_REMEMBER_TOOL_NAME | MEMORY_FORGET_TOOL_NAME)
+}
+
+/// Whether `name` is a loaded trusty-memory read ([`MEMORY_READ_TOOLS`]).
+/// Test: `crate::ask::tests::memory_read_tests::a_memory_read_the_manifest_does_not_grant_is_not_offered`.
+pub(crate) fn is_mcp_read(name: &str) -> bool {
+    MEMORY_READ_TOOLS
+        .iter()
+        .any(|tool| composed_name(MEMORY_SERVER, tool) == name)
+}
+
+/// What one manifest grants the ask's memory tools.
+#[derive(Debug, Clone)]
+struct Granted {
+    /// `memory.read` is among the effective scopes.
+    read: bool,
+    /// `memory.write` is among the effective scopes.
+    write: bool,
+    /// `[tools].allow` with `[skills].allow` expanded; `None`: neither is set.
+    patterns: Option<Vec<String>>,
+}
+
+/// The memory permissions of one assistant's manifest, read once.
+#[derive(Debug, Clone)]
+pub(crate) struct MemoryGrants {
+    /// What the manifest grants, or why it could not be read.
+    granted: Result<Granted, String>,
+}
+
+impl MemoryGrants {
+    /// The grants of `home`'s instance, from the agent directories.
+    pub(crate) fn for_home(home: &AssistantHome) -> Self {
+        Self::in_dirs(&agent_dirs(home), home.id().as_str())
+    }
+
+    /// The grants of `assistant`'s manifest in `dirs`. An unreadable or
+    /// invalid manifest grants nothing, and that is logged.
+    /// Test: `crate::ask::tests::memory_permissions_tests::an_invalid_or_missing_manifest_gets_no_memory_tool`.
+    pub(crate) fn in_dirs(dirs: &[PathBuf], assistant: &str) -> Self {
+        let granted = AgentConfig::by_name_in(dirs, assistant)
+            .map_err(|e| format!("the assistant manifest cannot be read ({e})"))
+            .and_then(|config| {
+                let patterns = allow_patterns(&config)
+                    .map_err(|e| format!("the allow list cannot be resolved ({e})"))?;
+                Ok(Granted {
+                    read: scope_granted(&config, READ_SCOPE),
+                    write: scope_granted(&config, WRITE_SCOPE),
+                    patterns,
+                })
+            });
+        if let Err(reason) = &granted {
+            tracing::warn!(assistant = %assistant, reason = %reason, "ask: no memory tool is granted");
+        }
+        Self { granted }
+    }
+
+    /// Why the manifest refuses memory tool `name`, or `None` when it grants
+    /// it. What: the tool's scope (`memory.write` for a save or a forget,
+    /// else `memory.read`), then, when an allow list is set, a pattern that
+    /// matches `name` or its bare trusty-memory tool name. The reason names no
+    /// memory text.
+    /// Test: `crate::ask::tests::memory_permissions_tests::an_owner_turn_without_memory_write_gets_no_write_tool`,
+    /// `crate::ask::tests::memory_permissions_tests::a_memory_tool_missing_from_tools_allow_is_not_offered`.
+    pub(crate) fn refusal(&self, name: &str) -> Option<String> {
+        let granted = match &self.granted {
+            Ok(granted) => granted,
+            Err(reason) => return Some(format!("refused: {reason}")),
+        };
+        let (scope, held) = match is_write(name) {
+            true => (WRITE_SCOPE, granted.write),
+            false => (READ_SCOPE, granted.read),
+        };
+        if !held {
+            return Some(format!(
+                "refused: the assistant manifest does not grant {scope}"
+            ));
+        }
+        let prefix = composed_name(MEMORY_SERVER, "");
+        let bare = name.strip_prefix(prefix.as_str()).unwrap_or(name);
+        match &granted.patterns {
+            Some(patterns)
+                if !allow_patterns_grant(name, patterns)
+                    && !allow_patterns_grant(bare, patterns) =>
+            {
+                Some(format!("refused: [tools].allow does not name {bare}"))
+            }
+            _ => None,
+        }
+    }
+
+    /// Whether memory tool `name` may be offered: [`Self::refusal`] is `None`.
+    pub(crate) fn allows(&self, name: &str) -> bool {
+        match self.refusal(name) {
+            None => true,
+            Some(reason) => {
+                tracing::debug!(tool = %name, reason = %reason, "ask: memory tool not offered");
+                false
+            }
+        }
+    }
+}
+
+/// Refuse a call of memory tool `name` that `home`'s manifest does not grant
+/// now; `replaces` says a save names drawers it corrects, which also needs
+/// the forget grant (#13138).
+///
+/// What: a write first takes the knowledge mutation guard and returns it, so
+/// the caller holds it to the end of the call, as `BoundMemory::execute` does;
+/// the grants are read under it, so Settings cannot revoke them mid-write. A
+/// read takes no guard. The `Err` names no memory text.
+/// Test: `crate::ask::tests::memory_permissions_tests::a_refusing_mutation_guard_stops_the_write`,
+/// `crate::ask::tests::memory_permissions_tests::a_forced_call_to_a_refused_memory_tool_writes_nothing`,
+/// `crate::ask::tests::memory_permissions_tests::a_correction_without_the_forget_grant_is_refused_before_any_write`.
+pub(crate) async fn checked_call(
+    home: &AssistantHome,
+    name: &str,
+    replaces: bool,
+) -> Result<Option<File>, String> {
+    let dirs = agent_dirs(home);
+    let assistant = home.id().as_str().to_string();
+    let guard = if is_write(name) {
+        let Some((manifest, _)) =
+            crate::operations::agent_paths::resolve_agent_paths(&dirs, &assistant)
+        else {
+            return Err("refused: the assistant manifest is unavailable".into());
+        };
+        let guard = crate::knowledge::execution::mutation_guard(&manifest)
+            .await
+            .map_err(|e| format!("refused: the knowledge mutation guard refused ({e})"))?;
+        Some(guard)
+    } else {
+        None
+    };
+    // #7396: the manifest read and the skill walk stay off the runtime worker.
+    let grants = tokio::task::spawn_blocking(move || MemoryGrants::in_dirs(&dirs, &assistant))
+        .await
+        .map_err(|e| format!("refused: the memory permissions could not be read ({e})"))?;
+    if let Some(refused) = grants.refusal(name) {
+        return Err(refused);
+    }
+    if replaces && let Some(refused) = grants.refusal(MEMORY_FORGET_TOOL_NAME) {
+        return Err(format!("{refused}; a correction removes drawers"));
+    }
+    Ok(guard)
+}
+
+/// `config`'s `[tools].allow` with its `[skills].allow` expanded; `None` when
+/// neither is set. Shared with `BoundMemory`'s `operation_granted`. Without
+/// `[skills].allow` the skill catalog is not read; the ask calls this per ask.
+/// Test: `crate::ask::tests::memory_permissions_tests::a_memory_tool_missing_from_tools_allow_is_not_offered`.
+pub(crate) fn allow_patterns(config: &AgentConfig) -> std::io::Result<Option<Vec<String>>> {
+    let root = std::env::current_dir()?;
+    let Some(skills) = config.skills.allow.as_ref() else {
+        return Ok(config.tools.allow.clone());
+    };
+    let catalog = crate::skills::manifest::SkillCatalog::builtin().with_authored(
+        crate::skills::manifest::authored::load_from_paths(
+            &crate::skills::sources::SkillSourceRegistry::load(&root).resolved_paths(),
+        ),
+    );
+    let (patterns, _) = crate::skills::manifest::effective_tool_patterns(
+        config.tools.allow.as_ref(),
+        Some(skills),
+        &catalog,
+    );
+    Ok(patterns)
+}
+
+/// The agent directories the manifest of `home` is read from.
+#[cfg(not(test))]
+fn agent_dirs(_home: &AssistantHome) -> Vec<PathBuf> {
+    crate::agents::agents_dir_candidates()
+}
+
+/// The agent directories a test installed for `home`, else
+/// [`test_seam::granting_dir`].
+#[cfg(test)]
+fn agent_dirs(home: &AssistantHome) -> Vec<PathBuf> {
+    test_seam::dirs_for(home)
+}
+
+/// The per-home agent directories tests install (#12453 G3).
+///
+/// Why: a test home has no manifest in the production agent directories, and
+/// a task-local does not reach the `spawn_blocking` of [`checked_call`].
+/// What: [`install`] points one home's grants at its directories until the
+/// guard drops. Any other home reads its own [`granting_dir`], whose real
+/// manifest grants every memory tool, so a test about something else keeps
+/// the tools it had. Compiled only under `cfg(test)`.
+#[cfg(test)]
+pub(crate) mod test_seam {
+    use std::hash::{Hash, Hasher};
+    use std::path::PathBuf;
+    use std::sync::{Mutex, OnceLock};
+
+    use crate::assistants::AssistantHome;
+
+    /// The directories installed per home path.
+    static INSTALLED: Mutex<Vec<(PathBuf, Vec<PathBuf>)>> = Mutex::new(Vec::new());
+
+    /// A manifest granting both memory scopes, with no allow list.
+    const GRANTING: &str = "[agent]\nname='{id}'\nrole='assistant'\nmodel='fixture'\n\
+        description='Synthetic'\n[llm]\nmax_tokens=128\ntemperature=0.0\n[system_prompt]\n\
+        content='Synthetic'\n[tools]\nscopes=['memory.read','memory.write']\n";
+
+    /// Removes its home's directories when dropped.
+    pub(crate) struct Installed(PathBuf);
+
+    impl Drop for Installed {
+        fn drop(&mut self) {
+            if let Ok(mut all) = INSTALLED.lock() {
+                all.retain(|(home, _)| home != &self.0);
+            }
+        }
+    }
+
+    /// Read `home`'s grants from `dirs` until the result drops.
+    pub(crate) fn install(home: &AssistantHome, dirs: Vec<PathBuf>) -> Installed {
+        let path = home.path().to_path_buf();
+        INSTALLED
+            .lock()
+            .expect("the seam lock")
+            .push((path.clone(), dirs));
+        Installed(path)
+    }
+
+    /// The directories installed for `home`, else its [`granting_dir`].
+    pub(super) fn dirs_for(home: &AssistantHome) -> Vec<PathBuf> {
+        let installed = INSTALLED.lock().ok().and_then(|all| {
+            all.iter()
+                .find(|(path, _)| path == home.path())
+                .map(|(_, dirs)| dirs.clone())
+        });
+        installed.unwrap_or_else(|| vec![granting_dir(home)])
+    }
+
+    /// A directory of `home`'s own holding a [`GRANTING`] manifest for it;
+    /// one per home, so no two tests share its mutation guard.
+    pub(crate) fn granting_dir(home: &AssistantHome) -> PathBuf {
+        static ROOT: OnceLock<tempfile::TempDir> = OnceLock::new();
+        let root = ROOT.get_or_init(|| tempfile::tempdir().expect("the grants fixture root"));
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        home.path().hash(&mut hasher);
+        let dir = root.path().join(format!("{:016x}", hasher.finish()));
+        let id = home.id().as_str();
+        let manifest = dir.join(format!("{id}.toml"));
+        if !manifest.is_file() {
+            std::fs::create_dir_all(&dir).expect("the grants fixture dir");
+            // Staged, then renamed, so a parallel reader never sees half a file.
+            let staged = dir.join(format!("{id}.toml.{}", uuid::Uuid::new_v4()));
+            std::fs::write(&staged, GRANTING.replace("{id}", id)).expect("write the fixture");
+            std::fs::rename(&staged, &manifest).expect("place the fixture");
+        }
+        dir
+    }
+}
