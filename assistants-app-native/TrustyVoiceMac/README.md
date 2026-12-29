@@ -11,7 +11,7 @@ scripts/build.sh test    # builds dist/test/Trusty Voice.app; opens and installs
 open "dist/test/Trusty Voice.app"   # starts it; quit an older copy first
 swift test -j 2                     # rules only, with fakes; no microphone, no key press
 scripts/remote-program.sh <tar> <sha256> <folder>   # only the program, on another Mac; it prints the build.sh line for here
-scripts/remote-test.sh <tar> <sha256>   # the same tests on another Mac
+scripts/remote-test.sh <tar> <sha256>   # the same tests on another Mac; TrustyVoiceParakeet as a third word tests that package
 scripts/remote-model-test.sh <tar> <sha256>   # there too, optional: Parakeet with its real model, 464 MB
 scripts/remote-speaker-test.sh <tar> <sha256>   # there too, optional: speaker labels against known turns, 78 MB
 ```
@@ -19,7 +19,7 @@ scripts/remote-speaker-test.sh <tar> <sha256>   # there too, optional: speaker l
 | Part | Contents |
 | --- | --- |
 | `Sources/VoiceMacCore` | All rules, behind protocols (`Ports.swift`) |
-| `Sources/SpeechEngines` | Parakeet through FluidAudio, and the download |
+| `Sources/SpeechEngines` | The engines with a model of their own. Parakeet and its download are in [TrustyVoiceParakeet](../TrustyVoiceParakeet/README.md) |
 | `Sources/EngineCheck` | A command line check of the real model; not in the app |
 | `Sources/FileTranscript` | Text and estimated speaker labels of a sound file: rules, engines behind protocols, and the view |
 | `Sources/SpeakerScore`, `Sources/SpeakerCheck` | Compares speaker labels with known turns; not in the app |
@@ -114,7 +114,7 @@ Selecting, starting and dictating download nothing; a button with the size does,
 Apple does not tell the size of its model.
 
 Parakeet is NVIDIA's TDT 0.6B v2, English only, 464 MB. `ParakeetModel.current` is the one line that
-changes it to v3 with 25 languages, 483 MB; change `Licenses/Parakeet-CREDITS.txt` and
+changes it to v3 with 25 languages, 483 MB; change `../TrustyVoiceParakeet/Licenses/Parakeet-CREDITS.txt` and
 `THIRD_PARTY_NOTICES.md` with it. The app checks the SHA-256 of all files after the download and before
 each load. They are in `~/Library/Application Support/io.trusty.voice.mac/Models`, outside the backup.
 Parakeet keeps its sound in memory and recognizes it after Stop. A recording ends by itself after 60 minutes,
