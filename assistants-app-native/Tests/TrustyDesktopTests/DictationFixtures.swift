@@ -75,9 +75,22 @@ func tone(seconds: Double, rate: Double) -> [Float] {
     (0..<Int(seconds * rate)).map { Float(0.5 * sin(2 * .pi * 440 * Double($0) / rate)) }
 }
 
-/// Accepts every turn and counts them.
+/// Accepts every turn and every file, and counts the turns.
 final class CountingTransport: URLProtocol, @unchecked Sendable {
     nonisolated(unsafe) static var turns = 0
+    /// Requests with this in their path get no answer until it changes.
+    nonisolated(unsafe) static var held: String?
+    nonisolated(unsafe) static var refusesTurns = false
+    /// The size that the receipt of a file names.
+    static let fileBytes = 4
+
+    static func reset() {
+        turns = 0
+        held = nil
+        refusesTurns = false
+    }
+
+    private static func holds(_ path: String) -> Bool { held.map(path.contains) ?? false }
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() {
@@ -85,13 +98,18 @@ final class CountingTransport: URLProtocol, @unchecked Sendable {
         var type = "application/json", text = "{}", code = 404
         if path.hasSuffix("/chat/turn") {
             Self.turns += 1
+            code = Self.refusesTurns ? 503 : 200
+            text = Self.refusesTurns ? #"{"error":"unavailable"}"#
+                : #"{"turn_id":"v","thread":{"id":"one","assistant":"sample","name":"Test","project":"Inbox"}}"#
+        } else if path.contains("/chat/attach/") {
             code = 200
-            text = #"{"turn_id":"v","thread":{"id":"one","assistant":"sample","name":"Test","project":"Inbox"}}"#
+            text = #"{"id":"f","name":"notes.txt","size":\#(Self.fileBytes)}"#
         } else if path.hasSuffix("/stream/v") {
             code = 200
             type = "text/event-stream"
             text = "event: chunk\ndata: {\"text\":\"Hello\"}\n\nevent: done\ndata: {}\n\n"
         }
+        while Self.holds(path) { usleep(5000) }
         let response = HTTPURLResponse(url: request.url!, statusCode: code, httpVersion: "HTTP/1.1",
                                        headerFields: ["Content-Type": type])!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)

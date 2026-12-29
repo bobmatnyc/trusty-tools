@@ -10,15 +10,28 @@ import SwiftUI
 @MainActor @Observable
 final class DraftBox {
     var drafts: [ThreadKey: String] = [:] {
-        didSet { if let kept, drafts[kept.key] != kept.text { dropKept(kept.key) } }
+        didSet {
+            if let kept, drafts[kept.key] != kept.text { dropKept(kept.key) }
+            untouched = untouched.filter { drafts[$0, default: ""].hasPrefix(sending[$0, default: ""]) }
+        }
     }
     /// The text of which a sealed copy is on the device, and what deletes that copy (#14459).
     @ObservationIgnored var kept: (key: ThreadKey, text: String, drop: @MainActor () -> Void)?
     /// The text on its way to the Mac. It is still in `drafts` until the receipt, and must not be kept.
     @ObservationIgnored var sending: [ThreadKey: String] = [:]
+    /// The threads whose box has begun with the text in `sending` ever since it was sent.
+    @ObservationIgnored private var untouched: Set<ThreadKey> = []
     func sends(_ text: String, of key: ThreadKey) {
         sending[key] = text
+        untouched.insert(key)
         dropKept(key)
+    }
+    /// The Mac has `text`. What was said or typed after it stays in the box, and nothing else (#14631).
+    /// A box in which the sent text itself was changed is a new message and stays whole.
+    /// Test: `testOnlyWhatCameAfterTheMessageStaysInTheBox`.
+    func accepted(_ text: String, of key: ThreadKey) {
+        guard untouched.remove(key) != nil, let draft = drafts[key], draft.hasPrefix(text) else { return }
+        drafts[key] = String(draft.dropFirst(text.count).drop(while: \.isWhitespace))
     }
     /// The text is sent or no longer the same: an old copy must not bring it back.
     private func dropKept(_ key: ThreadKey) {

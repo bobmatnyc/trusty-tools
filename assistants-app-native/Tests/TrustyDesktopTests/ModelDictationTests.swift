@@ -18,7 +18,7 @@ import XCTest
 
     override func setUp() async throws {
         _ = NSApplication.shared
-        CountingTransport.turns = 0
+        CountingTransport.reset()
         gate = SessionGate()
         try unlock()
         store.drafts = [one: "Typed", two: "Other"]
@@ -26,6 +26,7 @@ import XCTest
     }
 
     override func tearDown() async throws {
+        CountingTransport.reset()
         model.finishAll()
         window?.contentView = nil
         window?.orderOut(nil)
@@ -244,6 +245,90 @@ import XCTest
         try await Task.sleep(for: .milliseconds(200))
         XCTAssertEqual(CountingTransport.turns, 1)
         XCTAssertEqual(store.drafts[one], "")
+    }
+
+    /// Return for the first recording, then a second one whose words are ready first. The Mac holds the message.
+    private func sendTheFirstAndKeepTheSecond() async throws {
+        CountingTransport.held = "/chat/turn"
+        let mic = try await recognize()
+        try pressReturn()
+        try pressMicrophone()
+        try mic.hearVoice()
+        model.answer = .success("second words")
+        try pressMicrophone()
+        try await until("the model has both") { model.heard.count == 2 }
+        model.finish("first words")
+        try await until("the message is on its way, and the second words are in the box") {
+            CountingTransport.turns == 1 && store.drafts[one] == "Typed first words second words"
+        }
+    }
+
+    func testWordsAfterReturnStayInTheBoxAndTheSentOnesLeaveIt() async throws {
+        try await sendTheFirstAndKeepTheSecond()
+        CountingTransport.held = nil
+        try await until("one message went out") { sent(one) == ["Typed first words"] }
+        XCTAssertEqual(store.drafts[one], "second words")
+        try await until("the reply has ended") { !store.busy.contains(one) }
+        try await settle()
+        XCTAssertEqual(try editor().string, "second words")
+        XCTAssertEqual(CountingTransport.turns, 1)
+        try pressReturn()
+        try await until("the next message has only the new words") { sent(one) == ["Typed first words", "second words"] }
+        XCTAssertEqual(store.drafts[one], "")
+    }
+
+    func testARefusedMessageStaysInTheBoxOnceWithTheWordsAfterIt() async throws {
+        CountingTransport.refusesTurns = true
+        try await sendTheFirstAndKeepTheSecond()
+        CountingTransport.held = nil
+        try await until("it is refused") { store.errors[one] != nil && !store.busy.contains(one) }
+        XCTAssertEqual(sent(one), [])
+        XCTAssertEqual(store.drafts[one], "Typed first words second words")
+        CountingTransport.refusesTurns = false
+        try await settle()
+        try pressReturn()
+        try await until("everything goes out once") { sent(one) == ["Typed first words second words"] }
+        XCTAssertEqual(store.drafts[one], "")
+    }
+
+    func testOnlyWhatCameAfterTheMessageStaysInTheBox() async throws {
+        let changes: [(String, (ChatStore, ThreadKey) -> Void, String)] = [
+            ("nothing", { _, _ in }, ""),
+            ("dictated", { $0.draftBox.append("more words", to: $1) }, "more words"),
+            ("typed", { $0.drafts[$1] = "Typed\nmore" }, "more"),
+            ("changed inside", { $0.drafts[$1] = "Typing" }, "Typing"),
+            ("emptied and typed again", { $0.drafts[$1] = ""; $0.drafts[$1] = "Typed again" }, "Typed again"),
+        ]
+        for (name, change, rest) in changes {
+            // A slow file: the text was taken before its upload.
+            CountingTransport.held = "/chat/attach/"
+            store.messages[one] = []
+            store.drafts[one] = "Typed"
+            store.addAttachments([DraftAttachment(name: "notes.txt", data: Data(count: CountingTransport.fileBytes))], to: one)
+            let sending = Task { await store.send(one) }
+            try await until(name + ": the file is on its way") { store.draftBox.sending[one] == "Typed" }
+            change(store, one)
+            CountingTransport.held = nil
+            await sending.value
+            XCTAssertEqual(sent(one), ["Typed"], name)
+            XCTAssertEqual(store.drafts[one], rest, name)
+            XCTAssertEqual(store.attachments[one]?.count, 0, name)
+        }
+        XCTAssertEqual(CountingTransport.turns, changes.count)
+    }
+
+    func testAWaitThatEndsAsTheWordsSettleLeavesNoNote() async throws {
+        let queue = DictationQueue()
+        var messages = 0
+        queue.open()
+        queue.send(within: .milliseconds(500)) { messages += 1 }
+        try await Task.sleep(for: .milliseconds(20)) // The wait has begun.
+        func holdTheMainThread() { usleep(700_000) } // It ends, and cannot say so yet.
+        holdTheMainThread()
+        queue.close("words", deliver: { _ in })
+        XCTAssertEqual(messages, 1)
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertFalse(queue.late)
     }
 
     func testAfterItsLimitTheMessageIsHeldBackWithAReason() async throws {

@@ -60,6 +60,7 @@ typealias RecordingOutcome = (words: String?, note: String?)
         limit?.cancel()
         limit = Task {
             do { try await Task.sleep(for: wait) } catch { return }
+            guard !Task.isCancelled else { return } // The words settled, or a new wait began, just as this one ended.
             message = nil
             late = true
         }
