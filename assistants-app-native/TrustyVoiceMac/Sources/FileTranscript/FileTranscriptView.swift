@@ -3,16 +3,20 @@ import SwiftUI
 
 /// Why: the user reads who said what in a recording that they opened.
 /// What: the progress, one plain line about a problem, or the turns. Each turn has its label in words beside the
-/// colour; a click on it opens a field for a name. The colours are for text on the background of this window, in light and in dark mode.
+/// colour; a click on it opens a field for a name. All below the title scrolls, so a low window cuts nothing.
+/// The colours are for text on the background of this window, in light and in dark mode.
 /// Test: by hand on a Mac; its state in `FileTranscriptModelTests`.
 public struct FileTranscriptView: View {
+    /// The title, the line below it and a little more. The padding is not in it.
+    nonisolated public static let minHeight: CGFloat = 60
+
     private let model: FileTranscriptModel
     private let title: String?
     private let choose: (@MainActor () -> Void)?
     private enum Focus: Hashable { case name, label(Int) }
     @FocusState private var focus: Focus?
 
-    /// A recorded meeting gives a `title` and no `choose`: there is no file to open here.
+    /// A recorded meeting gives a `title` and no `choose`: there is no file to open here, and the view around it has the padding.
     public init(model: FileTranscriptModel, title: String? = nil, choose: (@MainActor () -> Void)?) {
         self.model = model
         self.title = title
@@ -23,13 +27,19 @@ public struct FileTranscriptView: View {
         VStack(alignment: .leading, spacing: 12) {
             header
             Divider()
-            if model.hasClearedNames {
-                line("The names were cleared, because the speakers were told apart anew. Click a label to name a speaker.").foregroundStyle(.orange)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    if model.hasClearedNames {
+                        line("The names were cleared, because the speakers were told apart anew. Click a label to name a speaker.")
+                            .foregroundStyle(.orange)
+                    }
+                    content
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            content
         }
-        .padding(16)
-        .frame(minWidth: 480, maxWidth: .infinity, minHeight: 320, maxHeight: .infinity, alignment: .topLeading)
+        .frame(minWidth: 448, maxWidth: .infinity, minHeight: Self.minHeight, maxHeight: .infinity, alignment: .topLeading)
+        .padding(choose == nil ? 0 : 16)
         .background(Color(nsColor: .textBackgroundColor))
     }
 
@@ -100,10 +110,8 @@ public struct FileTranscriptView: View {
         ForEach(transcript.repeatedLabels, id: \.self) { label in
             line("More than one speaker is called \u{201C}\(label)\u{201D}. They are still different speakers, each with an own colour.")
         }
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 14) {
-                ForEach(transcript.turns) { row($0) }
-            }
+        LazyVStack(alignment: .leading, spacing: 14) {
+            ForEach(transcript.turns) { row($0) }
         }
     }
 

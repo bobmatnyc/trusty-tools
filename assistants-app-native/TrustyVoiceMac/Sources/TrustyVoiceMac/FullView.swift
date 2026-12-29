@@ -20,9 +20,9 @@ struct FullView: View {
                 .frame(height: FullLayout.waveHeight)
                 .padding(.horizontal, FullLayout.waveEdge)
                 .padding(.vertical, FullLayout.gap)
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 0) {
                 controls
-                SessionNotes(app: app, openSettings: openSettings)
+                messages
             }
             .buttonStyle(.glass)
             .padding(.horizontal, FullLayout.edge)
@@ -31,7 +31,7 @@ struct FullView: View {
             part.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
         // Room for the title and all parts in the toolbar.
-        .frame(minWidth: 720, minHeight: 560)
+        .frame(minWidth: 720, minHeight: FullLayout.windowHeight)
         .toolbar {
             ToolbarItem(placement: .principal) {
                 Picker("Part", selection: Binding(get: { app.section }, set: { app.choose($0) })) {
@@ -44,6 +44,21 @@ struct FullView: View {
             // The circle is glass itself.
             .sharedBackgroundVisibility(.hidden)
         }
+    }
+
+    /// As high as its content, up to a limit; then it scrolls. Without a message its height is 0.
+    private var messages: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                // Gives the room above the first message, and only then.
+                Color.clear.frame(height: 0)
+                SessionNotes(app: app, openSettings: openSettings)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(maxHeight: FullLayout.messagesHeight, alignment: .top)
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     /// The time is before the word, so it moves nothing when it comes.

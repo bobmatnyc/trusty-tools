@@ -52,7 +52,7 @@ let package = Package(
         .testTarget(name: "MeetingTesterTests", dependencies: ["MeetingTester", "VoiceMacCore", "FileTranscript"]),
         .testTarget(name: "ScriptGateTests", dependencies: ["ScriptGate"]),
         .testTarget(name: "VoiceMacCoreTests", dependencies: [
-            "VoiceMacCore", .product(name: "LocalSpeech", package: "TrustyVoiceParakeet"),
+            "VoiceMacCore", "FileTranscript", .product(name: "LocalSpeech", package: "TrustyVoiceParakeet"),
             .product(name: "LocalSpeechFakes", package: "TrustyVoiceParakeet")
         ]),
         .testTarget(name: "FileTranscriptTests", dependencies: ["FileTranscript"]),
