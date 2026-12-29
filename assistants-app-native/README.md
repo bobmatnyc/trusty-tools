@@ -11,6 +11,9 @@ It is not a cargo workspace member and has no `Cargo.toml`. Tracking issue:
 | `Sources/TrustyDesktop`, `Tests/TrustyDesktopTests` | macOS app, Swift package `TrustyDesktop` (`Package.swift`) |
 | `iPhone/` | iPhone views, assets and tests; built from `project.yml` |
 | `BedrockTurn/` | Swift package for Bedrock turns |
+| `TrustyVoiceKit/` | Swift package for voice capture, shared with the Trusty Voice app |
+| `TrustyVoice/` | Trusty Voice iPhone app; built from its own `project.yml` |
+| `TrustyVoiceMac/` | Mac menu bar app for dictation into the active text field |
 | `NativeSession/` | Mac session gateway scripts and `build-app.sh` |
 | `Config/` | xcconfig for local signing settings |
 
