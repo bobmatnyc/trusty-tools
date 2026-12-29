@@ -127,6 +127,20 @@ import Testing
         #expect(!rig.app.history.entries[0].shown.contains("secret"), "the list goes on hiding it")
     }
 
+    @Test func aHiddenTextHasNoInsert() async {
+        await keepText()
+        #expect(rig.app.canInsertHeldText)
+        rig.mac.fields[2]?.isSecure = true
+        rig.app.lookForPasswordField()
+        rig.mac.fields[2]?.isSecure = false
+        #expect(!rig.app.canInsertHeldText)
+        rig.app.insertHeldText()
+        await rig.app.settle()
+        #expect(rig.mac.presses == 0 && rig.app.phase == .held("secret words", .focusMoved))
+        rig.app.toggle()
+        #expect(rig.app.blockedLine == "This text waits first: copy or discard it.")
+    }
+
     @Test func aHiddenTextStaysHiddenWhenItMakesRoom() async {
         await keepText()
         rig.mac.fields[2]?.isSecure = true

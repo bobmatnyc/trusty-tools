@@ -47,7 +47,7 @@ in the pane beside it. Full is an ordinary window with a toolbar. A dictation, a
 A kept text has a notice of its own: the pane, in the upper middle of the screen that the user works on, over every app, also one
 that fills the screen. It is there whenever Full does not have the keyboard, so also over an open Full. It says that the text was not
 inserted, why, and what to do, and stays until Insert, Copy, Discard or a new recording. Insert puts the text into the field that has the focus
-at the click; it is not offered when the text may have arrived. The notice never takes the keyboard, and no key belongs to
+at the click; it is not offered when the text may have arrived or is hidden. The notice never takes the keyboard, and no key belongs to
 it. When a password field is or was near, no window shows the text, also not Full and the list, and it stays hidden; Copy still
 works. While the notice is there, the app looks twice a second for such a field. A refused start or quit brings it to the user again.
 

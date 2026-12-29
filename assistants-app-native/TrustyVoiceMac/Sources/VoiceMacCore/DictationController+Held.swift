@@ -12,10 +12,10 @@ extension DictationController {
         return !(isFullVisible && fullHasKeyboard) && !isEditedInFull
     }
 
-    /// Not when the text may be in the field already: it could go in twice.
+    /// Not when the text may be in the field already: it could go in twice. Not blindly either, while the text is hidden.
     public var canInsertHeldText: Bool {
         guard case .held(_, let reason) = phase else { return false }
-        return reason != .unconfirmed && draft == nil
+        return reason != .unconfirmed && draft == nil && !isHeldTextHidden
     }
 
     /// The Insert button: into the field that has the focus at this click. The notice does not take the focus from it.
