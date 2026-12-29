@@ -242,4 +242,52 @@ import Testing
         _ = MeetingVoices(text: rig.text, store: rig.store, embedder: rig.embedder)
         #expect(rig.keys.keys.count == 1 && rig.saved == [ben])
     }
+
+    @Test func anOlderFailureOfRememberDoesNotHideAnUnreadableStore() async throws {
+        let rig = try await VoiceRig(stored: [ben])
+        rig.name(1, "Anna")
+        rig.embedder.fails = true
+        await rig.remember(1)
+        #expect(rig.voices.message != nil)
+        rig.keys.refuses = true
+        rig.voices.showList()
+        #expect(rig.voices.message == MeetingVoices.unreadable)
+    }
+
+    @Test func anOlderFailureOfRememberDoesNotHideAFailedDelete() async throws {
+        let rig = try await VoiceRig(stored: [ben])
+        rig.name(1, "Anna")
+        rig.embedder.fails = true
+        await rig.remember(1)
+        #expect(rig.voices.message != nil)
+        rig.keys.refuses = true
+        rig.voices.delete("Ben")
+        #expect(rig.voices.message == MeetingVoices.notDeleted)
+    }
+
+    @Test func theTextOfTheFirstRememberedVoiceIsNotCompared() async throws {
+        let rig = try await VoiceRig()
+        rig.name(1, "Anna")
+        await rig.remember(1)
+        #expect(rig.voices.hasVoices && rig.voices.dueText == nil)
+        await rig.open()
+        #expect(rig.voices.dueText != nil)
+    }
+
+    @Test func afterAFailedOpeningNoTextIsComparedUntilTheUserOpens() async throws {
+        let rig = try await VoiceRig(stored: [anna])
+        rig.keys.refuses = true
+        await rig.voices.compareIfDue()
+        #expect(rig.voices.message == MeetingVoices.unreadable)
+        await rig.open()
+        let before = rig.keys.touched
+        #expect(rig.voices.dueText == nil)
+        await rig.voices.compareIfDue()
+        #expect(rig.keys.touched == before && rig.voices.message == nil)
+        rig.keys.refuses = false
+        rig.voices.showList()
+        #expect(rig.voices.dueText != nil)
+        await rig.voices.compareIfDue()
+        #expect(rig.voices.suggestion(for: 1) == "Anna")
+    }
 }
