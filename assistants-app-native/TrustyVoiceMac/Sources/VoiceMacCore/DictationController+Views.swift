@@ -5,7 +5,7 @@ public enum ViewMode: String, Sendable { case mini, full }
 
 /// What Full shows. The names of the parts are here so that the menu and the window agree.
 public enum FullSection: String, CaseIterable, Sendable {
-    case dictation, file, history, words
+    case dictation, file, history, words, beta
 
     public var name: String {
         switch self {
@@ -13,6 +13,7 @@ public enum FullSection: String, CaseIterable, Sendable {
         case .file: "Sound File"
         case .history: "Past Transcriptions"
         case .words: "Words"
+        case .beta: "Beta"
         }
     }
 }
@@ -43,8 +44,10 @@ extension DictationController {
         return isViewOpen || isPaneVisible
     }
 
-    /// What the robot in the menu bar shows while Full is open, because another window can cover it.
+    /// What the robot in the menu bar shows while Full is open or a tester runs, because another window can cover it.
     public var menuSign: MenuSign {
+        // A tester goes on with the microphone while Full is covered, or, for a meeting, away.
+        if desk.holder != nil { return .recording }
         guard isFullVisible else { return .none }
         switch phase {
         case .recording: return .recording
@@ -101,6 +104,7 @@ extension DictationController {
         guard isAway != isFullAway else { return }
         isFullAway = isAway
         if isAway, draft != nil { cancelDraft() }
+        if isAway { desk.askToEnd(.fullAway) }
     }
 
     /// To Mini when Full is open, and otherwise to Full, whatever the user used last.
@@ -111,6 +115,7 @@ extension DictationController {
         ports.store.viewMode = mode
         isViewOpen = true
         isFullAway = false
+        if mode == .mini { desk.askToEnd(.fullClosed) }
         askForFull()
     }
 
@@ -143,6 +148,7 @@ extension DictationController {
             isHistoryOpen = false
             return
         }
+        desk.askToEnd(.fullClosed)
         isViewOpen = false
         isPaneOpen = false
         isHistoryOpen = false
@@ -153,8 +159,19 @@ extension DictationController {
         if isPaneOpen { isPaneOpen = false } else { openDetails() }
     }
 
+    /// The microphone belongs to a dictation, or will in a moment.
+    var isDictating: Bool {
+        switch phase {
+        case .starting, .preparing, .recording, .transcribing, .inserting: true
+        case .idle, .notice, .held: false
+        }
+    }
+
+    /// Recording of any kind.
+    public var isMicrophoneOpen: Bool { phase == .recording || desk.holder != nil }
+
     public var mainButton: MainButton {
-        guard draft == nil else { return .busy }
+        guard draft == nil, desk.holder == nil else { return .busy }
         return switch phase {
         case .idle, .notice, .held: .start
         case .recording: .stop
@@ -171,7 +188,8 @@ extension DictationController {
 
     /// One or two words for the face; the pane has the sentence.
     public var statusWord: String {
-        switch phase {
+        if let tester = desk.holder { return tester.name }
+        return switch phase {
         case .idle: "Ready"
         case .starting: "Starting"
         case .preparing: "Preparing"

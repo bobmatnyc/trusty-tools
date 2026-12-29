@@ -66,6 +66,8 @@ public enum Phase: Equatable, Sendable {
     public internal(set) var isFullAway = false
     /// The file panel is open. What it chooses is shown in Full.
     public var isChoosingFile = false
+    /// The testers of the Beta section take the microphone here.
+    public let desk = MicrophoneDesk()
     /// Counts the wishes to have Full in front.
     public internal(set) var fullRequests = 0
     /// The start of the recording that runs or was the last one.
@@ -134,6 +136,7 @@ public enum Phase: Equatable, Sendable {
         isAccessibilityMissing = !ports.permissions.accessibility
         isPaneOpen = showsClashNote
         syncHotKeys()
+        desk.isDictating = { [weak self] in self?.isDictating == true }
         refreshEngine()
         // The engine that is not chosen may have left something too.
         for engine in EngineID.allCases {
@@ -154,6 +157,7 @@ public enum Phase: Equatable, Sendable {
     /// The Mac goes to sleep, or its screen is locked. The microphone must not stay open or open again
     /// later, and text must not go anywhere without the user. What they said so far stays in the pane.
     public func interrupt() {
+        desk.askToEnd(.asleep)
         switch phase {
         case .starting, .preparing: cancel()
         case .recording: stop(early: true, isLocked: true)
@@ -165,6 +169,7 @@ public enum Phase: Equatable, Sendable {
     /// The shortcut, the Stop button and the menu.
     public func toggle() {
         guard draft == nil else { return }
+        guard desk.holder == nil else { return desk.askToEnd(.shortcut) }
         switch phase {
         case .idle, .notice: start()
         case .recording: stop(early: false)
@@ -216,6 +221,7 @@ public enum Phase: Equatable, Sendable {
             isBlockedByHeldText = true
             return false
         }
+        desk.askToEnd(.quit)
         cancel()
         downloadWork?.cancel()
         insertion.restoreClipboard()

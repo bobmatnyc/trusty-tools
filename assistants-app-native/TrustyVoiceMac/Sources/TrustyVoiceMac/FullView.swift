@@ -3,12 +3,13 @@ import SwiftUI
 import VoiceMacCore
 
 /// Why: some work needs room: a longer text to read, a sound file with its speakers, the lists of past texts and of own words.
-/// What: four parts, chosen in the toolbar, which macOS draws in glass. Above them, in every part, is the running
+/// What: five parts, chosen in the toolbar, which macOS draws in glass. Above them, in every part, is the running
 /// dictation. Texts have a plain background.
 /// Test: by hand on a Mac; its rules in `ViewModeTests`.
 struct FullView: View {
     let app: DictationController
     let file: FileTranscriptModel
+    let beta: BetaTesters
     let openRecording: @MainActor () -> Void
     let openSettings: @MainActor (SystemPermissions.Page) -> Void
 
@@ -53,8 +54,8 @@ struct FullView: View {
                 .frame(maxWidth: .infinity)
                 .frame(height: 72)
             VStack(alignment: .trailing, spacing: 4) {
-                Label(app.statusWord, systemImage: app.phase == .recording ? "record.circle.fill" : "waveform")
-                    .foregroundStyle(app.phase == .recording ? Color.red : Color.primary)
+                Label(app.statusWord, systemImage: app.isMicrophoneOpen ? "record.circle.fill" : "waveform")
+                    .foregroundStyle(app.isMicrophoneOpen ? Color.red : Color.primary)
                 Elapsed(app: app)
                 ShortcutButton(app: app)
             }
@@ -72,6 +73,7 @@ struct FullView: View {
                 .padding(16)
                 .background(Color(nsColor: .textBackgroundColor))
         case .words: WordsView(words: app.words)
+        case .beta: BetaView(testers: beta)
         }
     }
 

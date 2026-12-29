@@ -49,7 +49,8 @@ import VoiceMacCore
         self.mini = mini
         draftKeys = DraftKeys(app: app)
         pane = Pane(app: app, face: mini, openRecording: { recording.choose() }) { [permissions] in permissions.openSettings($0) }
-        full = FullWindow(app: app, file: recording.model, presence: presence, openRecording: { recording.choose() }) { [permissions] in
+        full = FullWindow(app: app, file: recording.model, beta: BetaTesters(desk: app.desk), presence: presence,
+                          openRecording: { recording.choose() }) { [permissions] in
             permissions.openSettings($0)
         }
         let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -166,7 +167,7 @@ import VoiceMacCore
         }
         let isRecording = app.phase == .recording
         add(to: menu, "\(isRecording ? "Stop" : "Start") Dictation (\(app.shortcut.symbols))", #selector(toggle),
-            enabled: app.draft == nil)
+            enabled: app.draft == nil && app.desk.holder == nil)
         add(to: menu, "Show Trusty Voice", #selector(showPane))
         add(to: menu, app.isFullVisible ? "Switch to Mini" : "Switch to Full", #selector(switchView))
         add(to: menu, "Past Transcriptions", #selector(showHistory))
