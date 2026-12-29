@@ -24,6 +24,23 @@ SPEECH_KEY = "OPENAI_API_KEY=OPENAI.OPENAI-TRUSTY-ASSISTANTS-SPEECH"
 UNAVAILABLE = "Marin is unavailable. Try again shortly."
 INTERRUPTED = "Marin’s audio stream was interrupted. Try reading the reply again."
 PART_UNSPOKEN = "Marin left out part of this reply. Read it in the chat."
+BAD_CONTROLS = "Unknown or invalid voice setting."
+INSTRUCTIONS = "Speak exactly the supplied text, from its first word to its last."
+# The voice controls of a speech request. The app sends a name; the sentence for it is fixed here.
+TONES = {
+    "today": "",
+    "warm": " Use a warm and friendly voice.",
+    "calm": " Use a calm and quiet voice.",
+    "cheerful": " Use a bright and cheerful voice.",
+    "serious": " Use a serious and factual voice.",
+}
+PAUSES = (0, 250, 500, 750, 1000)  # milliseconds of silence between sentences
+# Common abbreviations of four or more letters: the "." after them may not end a sentence.
+ABBREVIATIONS = frozenset("""
+    appt approx ariz asst assn assoc atty benj bldg blvd brig bros calif capt cert chap chas cmdr colo comdr conn
+    corp dept dist elec engr esqs estd excl figs gens geog govt hosp incl inst intl lieut mass messrs mich minn misc
+    miss natl nebr okla penn pres prof profs prov regt reps resp robt secs secy sens sept supp supt temp tenn thos
+    thur thurs treas tues univ vols wash weds""".split())
 
 
 # Synthesis ended without matching audio; `reason` is its log code.
@@ -180,17 +197,80 @@ def speech_passages(text):
     yield from passages(text[end:], limit=240)
 
 
+def without_quotes(text):
+    """`text` with each quote overwritten by "#", at the same length; "" if the quote marks do not pair."""
+    pieces, end, start = [], 0, None
+    for mark in re.finditer('["“”„«»]', text):
+        before, after = text[max(mark.start() - 1, 0):mark.start()], text[mark.end():mark.end() + 1]
+        opens = mark[0] in "“„«" or mark[0] == '"' and (not before.strip() or before in "([—–-") and bool(after.strip())
+        closes = mark[0] in "”»" or mark[0] == '"' and bool(before.strip()) and not after.isalnum()
+        if opens == closes or opens != (start is None):
+            return ""
+        if opens:
+            start = mark.start()
+        else:
+            pieces += [text[end:start], "#" * (mark.end() - start)]
+            end, start = mark.end(), None
+    # A single mark may be an apostrophe, so everything from the first opening one to the last closing one counts.
+    return "" if start is not None else re.sub(
+        r"(?<!\w)['‘’](?=\S)(?:.*['’](?!\w)|.*)", lambda quote: "#" * len(quote[0]),
+        "".join(pieces) + text[end:], count=1, flags=re.DOTALL)
+
+
+# Why: silence inside a number, a name or a quote would change how the reply is understood.
+# What: cuts `text` after a paragraph, and after "." or "?" behind a word of four letters that is no listed
+# abbreviation, before a capital letter. In doubt there is no cut. "!" is no place: it can belong to a name.
+# Test: `test_safe_places`, `test_no_pause_in_doubt`, `test_every_word_is_kept_in_order`
+def pause_parts(text):
+    parts, start = [], 0
+    for place in re.finditer(r"\n\s*\n|(?<![\w.@/\\])([^\W\d_]{4,})[.?]\s+(?=(\S))", without_quotes(text)):
+        paragraph = place[1] is None or re.search(r"\n\s*\n", place[0])
+        if not paragraph and (place[1].casefold() in ABBREVIATIONS or not place[2].isupper()):
+            continue
+        parts.append(text[start:place.end()].strip())
+        start = place.end()
+    return [part for part in [*parts, text[start:].strip()] if part]
+
+
+def controlled_passages(text, pause):
+    """Each passage, and whether a pause belongs before it."""
+    for number, part in enumerate(pause_parts(text) if pause else [text]):
+        for index, passage in enumerate(passages(part, limit=240) if number else speech_passages(part)):
+            yield number > 0 and index == 0, passage
+
+
+# The controls that differ from today's speech, or ValueError.
+def checked_controls(value):
+    if not isinstance(value, dict) or value.keys() - {"pause_ms", "tone"}:
+        raise ValueError("Unknown control")
+    pause, tone = value.get("pause_ms", 0), value.get("tone", "today")
+    if type(pause) is not int or pause not in PAUSES or not isinstance(tone, str) or tone not in TONES:
+        raise ValueError("Invalid control")
+    return ({"pause_ms": pause} if pause else {}) | ({"tone": tone} if tone != "today" else {})
+
+
+def audio_frames(audio):
+    for start in range(0, len(audio), 8192):
+        yield {"audio": base64.b64encode(audio[start:start + 8192]).decode("ascii")}
+
+
 # Why: one refused passage ended the whole request after its first clause (#14217).
 # What: yields audio frames in order, and {"skipped": n} where n refused passages are left out. A passage gets one
 # more try first. Nothing is yielded before there is audio. If any passage was left out, `SpeechRefused` is raised
 # after the last one: a gap is never reported as success, because the apps show only errors.
-# Test: `test_refused_passage_does_not_end_the_request`, `test_refused_first_passage_is_never_a_success`
-def render(ws, text):
-    produced, skipped = False, 0
-    for passage in speech_passages(text):
+# `controls` come from `checked_controls`. A pause is silence just before the next audio. The second try leaves the
+# tone out, so a tone loses no more passages than today.
+# Test: `test_refused_passage_does_not_end_the_request`, `test_refused_first_passage_is_never_a_success`,
+# `test_messages_and_stream_are_the_recorded_ones`, `test_second_try_uses_todays_instructions`
+def render(ws, text, controls=None):
+    controls = controls or {}
+    pause, instructions = controls.get("pause_ms", 0), INSTRUCTIONS + TONES[controls.get("tone", "today")]
+    produced, skipped, paused = False, 0, False
+    for new_part, passage in controlled_passages(text, pause):
+        paused = paused or new_part
         if not spoken_words(passage):
             continue
-        audio = render_passage(ws, passage) or render_passage(ws, passage)
+        audio = render_passage(ws, passage, instructions) or render_passage(ws, passage, INSTRUCTIONS)
         if audio is None:
             skipped += 1
             if produced:
@@ -198,18 +278,19 @@ def render(ws, text):
             continue
         if skipped and not produced:
             yield {"skipped": skipped}
-        produced = True
-        for start in range(0, len(audio), 8192):
-            yield {"audio": base64.b64encode(audio[start:start + 8192]).decode("ascii")}
+        if paused and produced:
+            yield from audio_frames(bytes(pause * 48))  # 24 kHz, 16 bit
+        produced, paused = True, False
+        yield from audio_frames(audio)
     if skipped:
         raise SpeechRefused("Speech did not match the reply")
 
 
-def render_passage(ws, passage):
+def render_passage(ws, passage, instructions=INSTRUCTIONS):
     ws.send(json.dumps({"type": "response.create", "response": {
         "conversation": "none", "output_modalities": ["audio"], "max_output_tokens": 4096,
         "audio": {"output": {"voice": "marin", "format": {"type": "audio/pcm", "rate": 24000}}},
-        "instructions": "Speak exactly the supplied text, from its first word to its last.",
+        "instructions": instructions,
         "input": [{"type": "message", "role": "user", "content": [{"type": "input_text", "text": passage}]}],
     }}))
     # Audio deltas have no word boundaries. Release a short passage only once
@@ -256,7 +337,7 @@ def worker(fd):
                     return
                 request = json.loads(raw)
                 threading.Thread(target=watch_peer, daemon=True).start()
-                for event in render(ws, request["text"]):
+                for event in render(ws, request["text"], request.get("controls")):
                     channel.sendall(line(event))
                     produced = True
             channel.sendall(line({"done": True}))
@@ -364,9 +445,9 @@ def log_end(reason, status, started=None, characters=0, frames=0, audio_bytes=0,
         pass  # no usable stderr; a log failure must not end the request
 
 
-def response(handler, code, message):
+def response(handler, code, message, reason="other", characters=0):
     """Refuse a request before any speech work, and log it."""
-    log_end("other", code)
+    log_end(reason, code, characters=characters)
     send_error(handler, code, message)
 
 
@@ -403,6 +484,14 @@ def serve(handler, body):
             raise ValueError
     except (KeyError, IndexError, TypeError, ValueError, RecursionError):
         return response(handler, 400, "Supply nonempty text to read aloud.")
+    request = {"text": text}
+    if "controls" in value:
+        try:
+            controls = checked_controls(value["controls"])
+        except ValueError:
+            return response(handler, 400, BAD_CONTROLS, "bad_controls", len(text))
+        if controls:
+            request["controls"] = controls
 
     started = done = False
     proc = None
@@ -415,7 +504,7 @@ def serve(handler, body):
             relay.setblocking(False)
             # Sending in the select loop also permits cancellation before the
             # worker is ready to read a large reply from the local socket.
-            pending = memoryview(line({"text": text}))
+            pending = memoryview(line(request))
             buffer = bytearray()
             deadline = time.monotonic() + 45
             handler.connection.settimeout(20)

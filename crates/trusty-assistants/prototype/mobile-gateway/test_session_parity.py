@@ -166,11 +166,13 @@ class SessionParity(unittest.TestCase):
     def test_speech_relay_matches(self):
         """Only the repository lookup of the worker may differ (#14217)."""
         native, prototype = self.native.gateway.marin_speech, self.prototype.gateway.marin_speech
-        for name in ("AFTERNOON", "REASONS", "UNAVAILABLE", "INTERRUPTED", "PART_UNSPOKEN"):
+        for name in ("AFTERNOON", "REASONS", "UNAVAILABLE", "INTERRUPTED", "PART_UNSPOKEN",
+                     "BAD_CONTROLS", "INSTRUCTIONS", "TONES", "PAUSES", "ABBREVIATIONS"):
             with self.subTest(name=name):
                 self.assertEqual(getattr(native, name), getattr(prototype, name))
         for name in ("passages", "speech_passages", "ungrouped", "certain_form", "same_reading", "render",
-                     "worker", "log_end", "send_frame", "serve"):
+                     "worker", "log_end", "send_frame", "serve", "response", "without_quotes", "pause_parts",
+                     "controlled_passages", "checked_controls", "audio_frames"):
             with self.subTest(function=name):
                 self.assertEqual(shape(getattr(native, name).__code__), shape(getattr(prototype, name).__code__))
 
