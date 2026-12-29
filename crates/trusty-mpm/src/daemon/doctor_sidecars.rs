@@ -21,6 +21,8 @@
 
 use std::path::{Path, PathBuf};
 
+use trusty_common::search_index::unloaded_index_at;
+
 use crate::core::doctor::{CheckStatus, DoctorCheck};
 
 use super::super::search_rpc;
@@ -379,12 +381,14 @@ fn interpret_health(
 /// and no `~/.trusty-search/http_addr` to read since ADR-0032 — calls
 /// `search.health` (a refusal or a transport failure is `Fail`), then calls
 /// `search.indexes.list` for the index id [`expected_search_index_id`] resolves
-/// for `project_dir`. A healthy service missing that index is `Warn`.
+/// for `project_dir`. A healthy service missing that index is `Warn`. An index
+/// at the project's root that is only unloaded is there: `Ok` (#14528).
 ///
 /// `home` is unused now and stays in the signature because `run_checks` threads
 /// one `home` into every check.
 /// Test: `search_unreachable_is_fail`, `search_reports_the_expected_index`,
-/// `search_without_the_expected_index_is_warn`.
+/// `search_without_the_expected_index_is_warn`,
+/// `search_reports_an_unloaded_index_as_registered_14528`.
 pub(super) async fn check_search(_home: &Path, project_dir: Option<&Path>) -> DoctorCheck {
     let socket = match search_rpc::search_socket() {
         Ok(socket) => socket,
@@ -437,14 +441,24 @@ pub(super) async fn check_search(_home: &Path, project_dir: Option<&Path>) -> Do
                 format!("trusty-search healthy at {at}, `{found}` index present"),
             )
         }
-        Ok(_) => DoctorCheck::new(
-            "search",
-            CheckStatus::Warn,
-            format!(
-                "trusty-search healthy at {at} but the `{}` index is missing",
-                accepted.first().map_or("<unknown>", String::as_str)
+        Ok(body) => match unloaded_index_at(&body, &project_root(project_dir)) {
+            Some(id) => DoctorCheck::new(
+                "search",
+                CheckStatus::Ok,
+                format!(
+                    "trusty-search healthy at {at}, `{id}` index is registered and loads at the \
+                     first search"
+                ),
             ),
-        ),
+            None => DoctorCheck::new(
+                "search",
+                CheckStatus::Warn,
+                format!(
+                    "trusty-search healthy at {at} but the `{}` index is missing",
+                    accepted.first().map_or("<unknown>", String::as_str)
+                ),
+            ),
+        },
         Err(e) => DoctorCheck::new(
             "search",
             CheckStatus::Warn,
@@ -476,6 +490,15 @@ pub(super) fn expected_search_index_id(project_dir: Option<&Path>) -> String {
         .unwrap_or_default()
 }
 
+/// The git root of `project_dir`, or of the process cwd when it is `None`.
+fn project_root(project_dir: Option<&Path>) -> PathBuf {
+    let start = match project_dir {
+        Some(dir) => dir.to_path_buf(),
+        None => std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
+    };
+    trusty_common::resolve_project_root(&start)
+}
+
 /// Every index id the doctor accepts as this project's index (#10530).
 ///
 /// Why: until index naming adopts the registry id (D7), an index may exist under
@@ -484,11 +507,7 @@ pub(super) fn expected_search_index_id(project_dir: Option<&Path>) -> String {
 /// registry id for a registered project and the legacy basename, deduplicated.
 /// Test: `accepted_ids_include_legacy_and_registry_forms`.
 pub(super) fn accepted_search_index_ids(project_dir: Option<&Path>) -> Vec<String> {
-    let start = match project_dir {
-        Some(dir) => dir.to_path_buf(),
-        None => std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
-    };
-    let root = trusty_common::resolve_project_root(&start);
+    let root = project_root(project_dir);
     let registered =
         crate::project::registered_project_for_root_in(&crate::project::registry_data_dir(), &root);
     crate::project::accepted_index_ids_for(&root, registered.as_ref())

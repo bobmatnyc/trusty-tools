@@ -78,8 +78,7 @@ pub use sandbox_settings::{
     SandboxInputs, SandboxRole, SandboxSettingsError, apply_launch_sandbox, launch_sandbox_inputs,
     project_policy, sandbox_role_for, user_policy, verify_sandbox_settings, write_sandbox_settings,
 };
-mod search_index;
-pub(crate) use search_index::registered_project_for;
+pub(crate) mod search_index;
 mod settings;
 mod skills;
 // #12077: the launch-time `statusLine` writer (`statusline.rs`) is retired;

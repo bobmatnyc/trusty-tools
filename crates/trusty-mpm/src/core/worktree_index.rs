@@ -45,7 +45,8 @@ pub fn is_git_worktree(path: &Path) -> bool {
 /// which the session start reports with the command that builds it. A test
 /// process sends nothing.
 /// Test: `a_session_worktree_gets_one_first_build_14528`,
-/// `a_worktree_whose_index_exists_is_not_built_again_14528`.
+/// `a_worktree_whose_index_exists_is_not_built_again_14528`,
+/// `a_worktree_session_is_pinned_to_its_own_unloaded_index_14528`.
 pub(crate) fn build_session_worktree_index(worktree: &Path) -> Option<String> {
     let missing = |why: String| {
         let at = worktree.display();
