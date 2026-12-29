@@ -1,0 +1,46 @@
+{
+  "title": "Health overview (synthetic example)",
+  "notice": "SYNTHETIC - not real data",
+  "sections": [
+    {
+      "title": "Daily measures",
+      "fields": [
+        {"name": "Resting heart rate", "source": "data/vitals.json", "path": "resting_heart_rate", "unit": "bpm", "max_age_days": 7, "date_path": "as_of"},
+        {"name": "Blood pressure", "source": "data/vitals.json", "path": "blood_pressure", "unit": "mmHg", "max_age_days": 7, "date_path": "as_of"},
+        {"name": "Steps, 7-day average", "source": "data/vitals.json", "path": "steps.seven_day_average", "max_age_days": 7, "date_path": "as_of"},
+        {"name": "Sleep, average", "source": "data/vitals.json", "path": "sleep.hours_average", "unit": "h", "max_age_days": 7, "date_path": "as_of"},
+        {"name": "Body weight", "source": "data/scale.json", "path": "weight_kg", "unit": "kg", "max_age_days": 30, "date_path": "as_of"}
+      ]
+    },
+    {
+      "title": "Latest lab panel",
+      "fields": [
+        {"name": "Fasting glucose", "source": "data/lab-panel.json", "path": "results.glucose_fasting", "unit": "mg/dL", "max_age_days": 365, "date_path": "as_of"},
+        {"name": "A1c", "source": "data/lab-panel.json", "path": "results.a1c", "unit": "%", "max_age_days": 365, "date_path": "as_of"},
+        {"name": "LDL", "source": "data/lab-panel.json", "path": "results.ldl", "unit": "mg/dL", "max_age_days": 365, "date_path": "as_of"},
+        {"name": "HDL", "source": "data/lab-panel.json", "path": "results.hdl", "unit": "mg/dL", "max_age_days": 365, "date_path": "as_of"},
+        {"name": "Flu shot", "source": "data/immunizations.json", "path": "influenza.last_date", "max_age_days": 365}
+      ]
+    },
+    {
+      "title": "Lab history (wide table, scrolls sideways)",
+      "table": {
+        "source": "data/lab-series.csv",
+        "max_age_days": 365,
+        "date_path": "-1.date",
+        "columns": [
+          {"name": "Date", "key": "date"},
+          {"name": "Glucose mg/dL", "key": "glucose_mg_dl"},
+          {"name": "A1c %", "key": "a1c_pct"},
+          {"name": "LDL mg/dL", "key": "ldl_mg_dl"},
+          {"name": "HDL mg/dL", "key": "hdl_mg_dl"},
+          {"name": "Triglycerides mg/dL", "key": "triglycerides_mg_dl"},
+          {"name": "TSH mIU/L", "key": "tsh_miu_l"},
+          {"name": "Vitamin D ng/mL", "key": "vitamin_d_ng_ml"},
+          {"name": "Hemoglobin g/dL", "key": "hemoglobin_g_dl"},
+          {"name": "Note", "key": "note"}
+        ]
+      }
+    }
+  ]
+}
