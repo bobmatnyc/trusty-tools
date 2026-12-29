@@ -45,6 +45,16 @@ pub struct SessionRow {
     pub last_seen: LastSeen,
 }
 
+/// The answer of `DELETE /sessions/{id}` that a client acts on (#14627).
+/// Test: `clients_do_not_report_a_kill_that_left_the_session_running_14627`.
+#[derive(Debug, Deserialize)]
+pub(super) struct RemovedSession {
+    /// Why a tmux session of the row's name was left running; absent when none
+    /// was, and from an older daemon.
+    #[serde(default)]
+    pub(super) runtime_left_running: Option<String>,
+}
+
 /// Serde shape for `SystemTime` as emitted by the daemon.
 ///
 /// Why: `serde` serializes `SystemTime` as a struct, not a plain integer; only

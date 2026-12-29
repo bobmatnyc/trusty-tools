@@ -742,7 +742,7 @@ pub async fn get_session(
     Ok(Json(sessions_ops::get_session(&state, &id)?))
 }
 
-/// `DELETE /sessions/:id` — deregister a session AND kill its tmux host.
+/// `DELETE /sessions/:id` — deregister a session AND end its own tmux host.
 ///
 /// Why: a DELETE must actually tear the session down — dropping only the
 /// registry entry leaks a live managed (`tm-*`/`tmpm-*`) tmux session on every call (the
@@ -751,9 +751,11 @@ pub async fn get_session(
 /// What: resolves `id` as a UUID *or* a friendly `tmux_name` (#7834 — the
 /// name-only form used to 400 here while `session info` resolved it), removes
 /// the legacy registry entry (404 if neither form resolves),
-/// then best-effort kills the tmux session by the entry's `tmux_name` and
-/// reconciles the SessionManager store by decommissioning any managed record
-/// that shares that exact `tmux_name`. Both teardown steps are best-effort:
+/// then ends what belongs to that entry (#14627). A live entry's tmux session
+/// is killed and its managed record on the same server decommissioned. A
+/// stopped entry ends only a leftover pane that is provably its own; a tmux
+/// session left running is named in `runtime_left_running`. Both teardown
+/// steps are best-effort:
 /// the session may already be gone, so a kill/decommission failure is logged
 /// (to stderr via `tracing` — never stdout, which carries MCP framing) and does
 /// NOT fail the HTTP response. The registry removal having succeeded is the
@@ -767,7 +769,7 @@ pub async fn get_session(
     tag = "sessions",
     params(("id" = String, Path, description = "Session UUID or friendly tmux name")),
     responses(
-        (status = 200, description = "Session removed and tmux host killed"),
+        (status = 200, description = "Session removed; `runtime_left_running` names a tmux session of its name that was not ended"),
         (status = 404, description = "No session with that id or name"),
     )
 )]

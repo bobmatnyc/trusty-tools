@@ -69,7 +69,7 @@ impl SessionManager {
                 ));
             }
         }
-        match same_server(record, name, pane_id, &*tmux) {
+        match same_server(record.tmux_server.as_deref(), name, pane_id, &*tmux) {
             RuntimeOwnership::Owned { pane_id, .. } => Ok(pane_id),
             RuntimeOwnership::Foreign(why) => Err(refusal(
                 id,

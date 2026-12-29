@@ -33,6 +33,9 @@ pub mod sessions_legacy;
 /// HTTP handlers both call, so one route has one implementation.
 pub mod sessions_legacy_ops;
 
+/// #14627: what `mpm.sessions.delete` ends in tmux and the managed store.
+pub(crate) mod session_delete;
+
 // #13910: the record a SessionStart leaves — its workdir and supersession.
 #[cfg(test)]
 #[path = "session_start_record_tests.rs"]

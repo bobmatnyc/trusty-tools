@@ -472,16 +472,26 @@ impl DaemonClient {
     /// Why: the dashboard's `x` key and the `/kill` command stop a session.
     /// What: sends a DELETE to the session endpoint; returns `Ok(true)` when the
     /// session existed, `Ok(false)` on a 404, `Err` on transport failure. Any
-    /// other status is an `Err` with the daemon's reason (#14104).
-    /// Test: covered by the executor's kill tests.
+    /// other status is an `Err` with the daemon's reason (#14104), and so is a
+    /// removed row whose tmux session was left running (#14627).
+    /// Test: covered by the executor's kill tests;
+    /// `clients_do_not_report_a_kill_that_left_the_session_running_14627`.
     pub async fn kill_session(&self, id: &str) -> anyhow::Result<bool> {
         let url = format!("/sessions/{id}");
         let resp = self.delete(&url).send().await?;
         if resp.status() == reqwest::StatusCode::NOT_FOUND {
             return Ok(false);
         }
-        error::response_or_body_error(resp).await?;
-        Ok(true)
+        let resp = error::response_or_body_error(resp).await?;
+        // #14627: the row is gone, but nothing was stopped.
+        match resp
+            .json::<types::RemovedSession>()
+            .await?
+            .runtime_left_running
+        {
+            Some(why) => anyhow::bail!("session {id} was removed from the list only: {why}"),
+            None => Ok(true),
+        }
     }
 
     /// Stop a session, discarding the found/missing distinction.

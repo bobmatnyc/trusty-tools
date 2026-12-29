@@ -489,11 +489,13 @@ pub(crate) async fn stop_then_delete(
 /// is already `Stopped`) issues `DELETE /sessions/{id}` — the same full-removal
 /// path `tm session stop` uses for a local session, reused rather than
 /// duplicated — and reports `Deleted { local: true }` (name falls back to the
-/// id; the local endpoint returns no body to read a display name from).
+/// id; the local endpoint returns no display name) with the daemon's note about
+/// a tmux session it left running (#14627).
 /// Test: `local_delete_refuses_running_session_without_force`,
 /// `local_delete_allows_stopped_session_without_force`,
 /// `local_delete_force_bypasses_guard_on_running_session` (real-HTTP round trip
-/// against a loopback daemon) in `tests_behavior_d_tests.rs`.
+/// against a loopback daemon) in `tests_behavior_d_tests.rs`;
+/// `a_local_delete_carries_the_left_running_note_14627`.
 async fn delete_local(
     daemon: &trusty_mpm::client::DaemonClient,
     id: &str,
@@ -516,12 +518,17 @@ async fn delete_local(
     if resp.status() == reqwest::StatusCode::NOT_FOUND {
         return Ok(DeleteReport::NotFound);
     }
-    resp.error_for_status()?;
+    let body: serde_json::Value = resp.error_for_status()?.json().await?;
+    // #14627: the daemon ends only a pane it can prove is this row's.
+    let note = body
+        .get("runtime_left_running")
+        .and_then(|v| v.as_str())
+        .map(str::to_owned);
     Ok(DeleteReport::Deleted {
         name: id.to_string(),
         prior_state,
         local: true,
-        note: None,
+        note,
     })
 }
 

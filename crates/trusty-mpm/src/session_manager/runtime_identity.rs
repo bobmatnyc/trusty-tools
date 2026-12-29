@@ -70,33 +70,64 @@ impl RuntimeOwnership {
     }
 }
 
-/// Classify the live tmux state against `record`'s runtime (#8935).
-///
-/// Why: see the module doc — the name alone cannot say whose session it is.
-/// What: `Absent` when no session carries `record.tmux_name`. Otherwise
-/// `Foreign` when the session's pane list lacks `record.pane_id`, and
-/// `Unverifiable` when the record has no pane id or the pane list cannot be
-/// read. A listed pane is then checked against the live server (#9004):
-/// `Owned` only when the pane's identity reads, its server is
-/// `record.tmux_server` and its session is the named one; `Foreign` when the
-/// server differs; `Unverifiable` when the record has no server, the
-/// identity cannot be read, or the session name differs. `Err` only when the
-/// session probe itself fails, so each caller picks its own direction for
-/// "cannot tell" (#5859). #10101: every probe goes to the record's own tmux
-/// server, and a server that cannot be reached is that `Err`.
+/// What a managed record or a project row recorded about its own pane, the
+/// input of [`pane_ownership`] (#14627).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct PaneClaim<'a> {
+    /// The tmux session name.
+    pub(crate) name: &'a str,
+    /// The tmux server's socket; `None` is the default server.
+    pub(crate) socket: Option<&'a std::path::Path>,
+    /// The `%N` pane id.
+    pub(crate) pane_id: Option<&'a str>,
+    /// The server instance the pane was read on.
+    pub(crate) server: Option<&'a str>,
+}
+
+/// `pane_ownership` of a managed record's runtime (#8935).
 /// Test: `runtime_identity_tests.rs`, `server_route_tests.rs`.
 pub fn runtime_ownership(
     record: &SessionRecord,
     tmux: &dyn ManagedTmuxDriver,
 ) -> Result<RuntimeOwnership, ManagedError> {
+    let claim = PaneClaim {
+        name: &record.tmux_name,
+        socket: record.tmux_socket.as_deref(),
+        pane_id: record.pane_id.as_deref(),
+        server: record.tmux_server.as_deref(),
+    };
+    pane_ownership(&claim, tmux)
+}
+
+/// Classify the live tmux state against the pane `claim` records (#8935).
+///
+/// Why: see the module doc — the name alone cannot say whose session it is.
+/// #14627: a project row is judged by the same rules as a managed record.
+/// What: `Absent` when no session carries `claim.name`. Otherwise
+/// `Foreign` when the session's pane list lacks `claim.pane_id`, and
+/// `Unverifiable` when the claim has no pane id or the pane list cannot be
+/// read. A listed pane is then checked against the live server (#9004):
+/// `Owned` only when the pane's identity reads, its server is
+/// `claim.server` and its session is the named one; `Foreign` when the
+/// server differs; `Unverifiable` when the record has no server, the
+/// identity cannot be read, or the session name differs. `Err` only when the
+/// session probe itself fails, so each caller picks its own direction for
+/// "cannot tell" (#5859). #10101: every probe goes to the record's own tmux
+/// server, and a server that cannot be reached is that `Err`.
+/// Test: `runtime_identity_tests.rs`, `server_route_tests.rs`,
+/// `session_delete_tests.rs`.
+pub(crate) fn pane_ownership(
+    claim: &PaneClaim<'_>,
+    tmux: &dyn ManagedTmuxDriver,
+) -> Result<RuntimeOwnership, ManagedError> {
     // See #10101: never the default server for a named-server record.
-    let routed = super::tmux_route::route(tmux, record)?;
+    let routed = super::tmux_route::route_to(tmux, claim.name, claim.socket)?;
     let tmux: &dyn ManagedTmuxDriver = &*routed;
-    let name = record.tmux_name.as_str();
+    let name = claim.name;
     if !tmux.session_exists_checked(name)? {
         return Ok(RuntimeOwnership::Absent);
     }
-    let Some(pane_id) = record.pane_id.as_deref() else {
+    let Some(pane_id) = claim.pane_id else {
         return Ok(RuntimeOwnership::Unverifiable(format!(
             "tmux session '{name}' is live, and this record carries no pane id \
              to prove the session is its own"
@@ -117,7 +148,7 @@ pub fn runtime_ownership(
             )));
         }
     }
-    Ok(same_server(record, name, pane_id, tmux))
+    Ok(same_server(claim.server, name, pane_id, tmux))
 }
 
 /// The verdict for a record whose pane id `name`'s session lists (#9004):
@@ -129,14 +160,14 @@ pub fn runtime_ownership(
 /// `an_unreadable_pane_identity_leaves_the_runtime_running`,
 /// `a_pane_identity_naming_another_session_leaves_the_runtime_running`.
 pub(crate) fn same_server(
-    record: &SessionRecord,
+    recorded_server: Option<&str>,
     name: &str,
     pane_id: &str,
     tmux: &dyn ManagedTmuxDriver,
 ) -> RuntimeOwnership {
     // #9004: a record written before the server identity existed cannot tell
     // its pane from a restarted server's pane with the same id.
-    let Some(server) = record.tmux_server.as_deref() else {
+    let Some(server) = recorded_server else {
         return RuntimeOwnership::Unverifiable(format!(
             "tmux session '{name}' holds a pane {pane_id}, and this record has no \
              tmux server identity to prove the pane is not a restarted server's"

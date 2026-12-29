@@ -178,9 +178,9 @@ pub fn classify_target<'a, T: Resolvable>(items: &'a [T], query: &str) -> Target
 /// Why: a verb may try the project-session route for an ambiguous prefix, but
 /// for a name two sessions hold it must act on neither.
 /// What: names the count and every full id. It says "use a full id" only for
-/// live rows: a project delete by a stopped row's id ends the tmux session of
-/// that name, which may be another one's. The text never contains "not found",
-/// which the proxy reads as a vanished session.
+/// live rows: a project delete by a stopped row's id leaves another
+/// session of that name running (#14627), so it stops nothing. The text never
+/// contains "not found", which the proxy reads as a vanished session.
 /// Test: `shared_name_refusal_lists_full_ids_and_ignores_a_prefix_14104`,
 /// `a_refusal_of_stopped_rows_does_not_tell_to_use_an_id_14104`.
 pub fn shared_name_refusal<T: Resolvable>(rows: &[&T], query: &str) -> Option<String> {
@@ -523,7 +523,7 @@ mod tests {
     }
 
     /// #14104: "use a full id" is said of live rows only; a delete by the id of
-    /// a stopped row can end another session of that name.
+    /// a stopped row ends no other session of that name (#14627).
     #[test]
     fn a_refusal_of_stopped_rows_does_not_tell_to_use_an_id_14104() {
         let rows = shared(&[

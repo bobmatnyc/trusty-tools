@@ -263,6 +263,10 @@ pub struct RegisterSessionResponse {
 pub struct RemoveSessionResponse {
     /// The id of the removed session.
     pub removed: String,
+    /// Why a tmux session with the row's name was left running; absent when
+    /// none was (#14627). The row is removed either way.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime_left_running: Option<String>,
 }
 
 /// Response of `DELETE /sessions/dead`.

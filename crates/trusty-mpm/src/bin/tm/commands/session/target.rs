@@ -148,7 +148,8 @@ pub(crate) async fn stop_target(
 /// server. A managed row without it comes from an older daemon: its server is
 /// unknown, and a guess could leave the live session running, so that is an
 /// error too. The text advises the project id only when every managed record is
-/// stored as stopped, because the project delete decommissions the others.
+/// stored as stopped, because the project delete may decommission another one
+/// on its own server (#14627).
 /// Test: `stop_of_a_stopped_record_goes_past_its_twin_on_one_server_14104`,
 /// `stop_refuses_a_live_project_session_on_another_or_unknown_server_14104`,
 /// `stop_advises_an_id_only_when_no_record_can_be_lost_14104`.

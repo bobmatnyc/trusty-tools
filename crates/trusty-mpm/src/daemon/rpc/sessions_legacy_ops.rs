@@ -276,8 +276,12 @@ pub fn get_session(state: &Arc<DaemonState>, id: &str) -> Result<Session, Daemon
         .ok_or_else(|| DaemonError::SessionNotFound { id: id.to_string() })
 }
 
-/// Deregister a session AND kill its tmux host (`DELETE /sessions/{id}`,
+/// Deregister a session AND end its own tmux host (`DELETE /sessions/{id}`,
 /// `mpm.sessions.delete`).
+///
+/// What: removes the row, then `rpc::session_delete` ends what belongs to
+/// it. A tmux session of the name that was not ended is named in
+/// `runtime_left_running` (#14627).
 ///
 /// Why the teardown is best-effort: the registry removal having succeeded is the
 /// contract the caller relies on, and the tmux host may already be gone. The
@@ -312,60 +316,13 @@ pub async fn remove_session(
             id: key.to_string(),
         })?;
 
-    let tmux_name = removed.tmux_name.clone();
-    // #10101: on the session's own server, never a same-named default one.
-    TmuxService::kill_best_effort_on(&tmux_name, removed.tmux_socket.as_deref());
-    reconcile_managed_store_on_delete(state, &tmux_name).await;
+    // #14627: only what belongs to this row, never a session of the same name.
+    let runtime_left_running = super::session_delete::end_runtime(state, &removed).await;
 
     Ok(RemoveSessionResponse {
         removed: key.to_string(),
+        runtime_left_running,
     })
-}
-
-/// Decommission any SessionManager record that shares `tmux_name`, best-effort.
-///
-/// Why: the legacy `DaemonState` registry and the `SessionManager` store are two
-/// registries that can both track a session under the same tmux name. A delete
-/// against the legacy registry must not leave the managed store pointing at a
-/// now-dead tmux host, or the orphan-GC and `ls` would show a phantom (#1454).
-/// What: lists the managed store, finds records whose `tmux_name` matches and
-/// that are not already terminal (Stopped/Decommissioned), and decommissions
-/// each. Every step is best-effort: a store-read or decommission failure is
-/// logged to stderr via `tracing` and swallowed so the delete still succeeds.
-/// Idempotent — already-terminal records are skipped.
-/// Test: exercised by `full_user_cycle`; the managed-store decommission path
-/// itself is unit-tested in `session_manager::tests`.
-async fn reconcile_managed_store_on_delete(state: &Arc<DaemonState>, tmux_name: &str) {
-    let mgr = state.session_manager().await;
-    for record in mgr.list().await {
-        if record.tmux_name != tmux_name {
-            continue;
-        }
-        if matches!(
-            record.state,
-            crate::session_manager::ManagedSessionState::Stopped
-                | crate::session_manager::ManagedSessionState::Decommissioned
-        ) {
-            continue;
-        }
-        let policy = crate::session_manager::decommission_force::ProvisioningDirt::Refuse;
-        match mgr.decommission_reporting(&record.id, None, policy).await {
-            // #8663: a workspace kept for its content is named, not dropped.
-            Ok(report) => {
-                if let Some(reason) = report.workspace_kept_reason {
-                    tracing::warn!(
-                        name = %tmux_name,
-                        "delete reconcile: decommissioned the managed record but kept its \
-                         workspace: {reason}"
-                    );
-                }
-            }
-            Err(e) => tracing::warn!(
-                name = %tmux_name,
-                "delete reconcile: decommission of managed record failed (may already be gone): {e}"
-            ),
-        }
-    }
 }
 
 /// Reap registry entries with no live tmux session (`DELETE /sessions/dead`,

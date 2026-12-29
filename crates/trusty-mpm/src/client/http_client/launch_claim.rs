@@ -467,9 +467,10 @@ impl DaemonClient {
 /// Why: a record left behind names a session that never ran; the failure
 /// must say what it left, or leave nothing.
 /// What: [`Self::fail`] sends `DELETE /sessions/{id}` and returns `err`
-/// extended with the outcome. No id (the session already existed) undoes
-/// nothing.
-/// Test: `a_failed_create_removes_the_registration`.
+/// extended with the outcome, a tmux session left running included (#14627).
+/// No id (the session already existed) undoes nothing.
+/// Test: `a_failed_create_removes_the_registration`,
+/// `clients_do_not_report_a_kill_that_left_the_session_running_14627`.
 pub struct Registered<'a> {
     daemon: &'a DaemonClient,
     id: Option<SessionId>,
@@ -481,22 +482,28 @@ impl<'a> Registered<'a> {
         Self { daemon, id }
     }
 
+    /// Send the DELETE; `Some` is why a tmux session was left running (#14627).
+    async fn remove(&self, id: &SessionId) -> anyhow::Result<Option<String>> {
+        let resp = self
+            .daemon
+            .delete(format!("/sessions/{}", id.0))
+            .send()
+            .await?;
+        let body: super::types::RemovedSession = resp.error_for_status()?.json().await?;
+        Ok(body.runtime_left_running)
+    }
+
     /// `err`, after removing the registration; the message names what is left.
     pub async fn fail(&self, err: anyhow::Error) -> anyhow::Error {
         let Some(id) = &self.id else {
             return err;
         };
-        let removed = match self
-            .daemon
-            .delete(format!("/sessions/{}", id.0))
-            .send()
-            .await
-        {
-            Ok(resp) => resp.error_for_status().map(drop),
-            Err(e) => Err(e.into()),
-        };
-        match removed {
-            Ok(()) => anyhow::anyhow!("{err:#}; its registration {} was removed", id.0),
+        match self.remove(id).await {
+            Ok(None) => anyhow::anyhow!("{err:#}; its registration {} was removed", id.0),
+            // #14627: say what the daemon did not end.
+            Ok(Some(why)) => {
+                anyhow::anyhow!("{err:#}; its registration {} was removed, but {why}", id.0)
+            }
             Err(e) => anyhow::anyhow!(
                 "{err:#}; its registration {} could not be removed ({e:#}), so the daemon \
                  still lists it",
