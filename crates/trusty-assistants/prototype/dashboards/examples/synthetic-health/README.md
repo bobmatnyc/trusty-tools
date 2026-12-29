@@ -18,36 +18,33 @@ not part of it.
 | `test_example.py` | Checks the criteria below. |
 
 `data/immunizations.json` does not exist on purpose: the "Flu shot" value
-shows as **missing**. `data/scale.json` is dated 2026-10-02 with a 30-day
-limit: "Body weight" shows as **old** on 2026-12-29.
+shows as **missing**. `data/scale.json` is dated more than 30 days before the
+page's date and has a 30-day limit: "Body weight" shows as **old**.
 
 ## Rebuild
 
 From `crates/trusty-assistants/prototype/dashboards/`:
 
 ```bash
-python3 make_dashboard.py examples/synthetic-health/dashboard.json --today 2026-12-29
+python3 make_dashboard.py examples/synthetic-health/dashboard.json --today YYYY-MM-DD
 ```
 
-The dates are inside the data files, so a rebuild gives the same bytes on any
-checkout.
+Use the date the committed page states ("Ages measured on ..."). The dates are
+inside the data files, so a rebuild gives the same bytes on any checkout.
 
 ## See it on the iPad
 
 The page is one file with no script and no remote load, so it opens in the
 app's file preview (Quick Look) with no new app build.
 
-1. On the Mac, copy this folder (or only `dashboard.html`) into a folder
-   under one of the chat server's `--doc-root` folders, the QA doc root, for
-   example `<QA doc root>/synthetic-health/dashboards/dashboard.html`. No new
-   grant is needed for a folder under an existing doc root. The preview
+1. On the Mac, copy this folder (or only `dashboard.html`) into the folder
+   the viewer app serves, for example
+   `<served folder>/synthetic-health/dashboards/dashboard.html`. The preview
    reads files up to 5 MB; this page is far smaller.
-2. Check first: build 28 is on the iPad; on the Mac, Paired Devices allows
-   workspace access for this iPad; the Mac is awake.
-3. On the iPad: grid icon (Workspace) > Threads and files > Media > menu
-   "Thread files" > Folders > the doc root > `synthetic-health` >
+2. On the iPad: grid icon (Workspace) > Threads and files > Media > menu
+   "Thread files" > Folders > the served folder > `synthetic-health` >
    `dashboards` > `dashboard.html`.
-4. Turn the iPad to check portrait and landscape; swipe the "Lab history"
+3. Turn the iPad to check portrait and landscape; swipe the "Lab history"
    table sideways. To see new values after a file changes, rebuild the page,
    then close and open it again.
 
@@ -64,5 +61,6 @@ app's file preview (Quick Look) with no new app build.
    `find_unsafe` check.
 5. The "Lab history" table scrolls sideways on an iPad in portrait; the page
    is readable in portrait and landscape (checked by a person on the device).
-6. `dashboard.html` equals a fresh rebuild with `--today 2026-12-29`.
+6. `dashboard.html` equals a fresh rebuild with `--today` set to the date the
+   page states.
 7. `python3 -m unittest` in this folder passes.

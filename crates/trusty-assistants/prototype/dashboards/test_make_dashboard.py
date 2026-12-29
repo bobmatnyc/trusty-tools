@@ -11,6 +11,7 @@ import json
 import os
 import re
 import tempfile
+import time
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
@@ -175,6 +176,31 @@ class MarkTests(TempCase):
                        "2 ok, 2 missing, 1 old"):
             self.assertIn(needle, text)
 
+    def test_absent_table_cell_marks_the_table_missing(self) -> None:
+        cols = self.fx.definition["sections"][1]["table"]["columns"]
+        cols.append({"name": "Gamma", "key": "gamma"})
+        table = self.build().sections[1].table
+        assert table is not None
+        self.assertEqual((table.status, table.reason), ("missing", "no value in column Gamma"))
+
+    def test_csv_with_byte_order_mark_reads_first_column(self) -> None:
+        _write(self.fx.root / "data" / "series.csv", "\ufeffweek,alpha,beta\n2030-06-16,1,2\n")
+        table = self.build().sections[1].table
+        assert table is not None
+        self.assertEqual(table.rows[0][0], "2030-06-16")
+
+    def test_float_keeps_full_precision(self) -> None:
+        _write(self.fx.root / "data" / "counts.json", {"as_of": "2030-06-28", "widgets": {"built": 1234567.8}})
+        self.assertEqual(self.rows()["Built"].value, "1234567.8")
+
+    def test_unreadable_file_is_marked_and_page_still_written(self) -> None:
+        (self.fx.root / "data" / "counts.json").write_bytes(b"{\xff not json")
+        out = self.fx.root / "dashboard.html"
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            code = make_dashboard.main([str(self.fx.def_path), "--today", TODAY.isoformat(), "--out", str(out)])
+        self.assertEqual(code, 0)
+        self.assertIn('missing<span class="why">file unreadable</span>', out.read_text(encoding="utf-8"))
+
     def test_unknown_keys_are_refused(self) -> None:
         self.fx.definition["sections"][0]["fields"][0]["colour"] = "red"
         with self.assertRaises(make_dashboard.DashboardError):
@@ -221,9 +247,18 @@ class ProbeTests(TempCase):
         self.assertNotIn("Content-Security-Policy", text)
 
     def test_probe_url_must_be_plain_http(self) -> None:
-        for bad in ("javascript:alert(1)", "http://h/a'b", "ftp://h/", "http://h/<x>"):
+        for bad in ("javascript:alert(1)", "http://h/a'b", "ftp://h/", "http://h/<x>",
+                    "https://192.0.2.10:8765"):
             with self.assertRaises(make_dashboard.DashboardError, msg=bad):
                 self.fx.make(probe_url=bad)
+
+    def test_probe_may_not_write_the_normal_page(self) -> None:
+        out = self.fx.root / "dashboard.html"
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            code = make_dashboard.main([str(self.fx.def_path), "--today", TODAY.isoformat(),
+                                        "--probe-url", "http://192.0.2.10:8765", "--out", str(out)])
+        self.assertEqual(code, 2)
+        self.assertFalse(out.exists())
 
     def test_cli_probe_mode_writes_probe_html(self) -> None:
         with redirect_stdout(io.StringIO()):
@@ -244,6 +279,95 @@ class DeterminismTests(TempCase):
             outs.append(out.read_bytes())
         self.assertEqual(outs[0], outs[1])
         self.assertNotIn(str(self.fx.root).encode(), outs[0], "the page must not name a local path")
+
+
+class WriteTests(TempCase):
+    def test_planted_temp_symlink_is_not_followed(self) -> None:
+        target = self.outside / "other.json"
+        before = target.read_bytes()
+        (self.fx.root / ".dashboard.html.tmp").symlink_to(target)
+        with redirect_stdout(io.StringIO()):
+            code = make_dashboard.main([str(self.fx.def_path), "--today", TODAY.isoformat()])
+        self.assertEqual(code, 0)
+        self.assertEqual(target.read_bytes(), before)
+        out = self.fx.root / "dashboard.html"
+        self.assertFalse(out.is_symlink())
+        self.assertIn("Widget board", out.read_text(encoding="utf-8"))
+
+
+class DateTests(TempCase):
+    """One zone (UTC) for every date; future and unparseable dates are missing."""
+
+    def queue(self, today: dt.date = TODAY) -> dashboard_html.FieldRow:
+        return make_dashboard.Builder(self.fx.root, today).build(self.fx.definition).sections[0].fields[2]
+
+    def set_queue_date(self, raw: str) -> None:
+        _write(self.fx.root / "data" / "stale.json", {"as_of": raw, "queue": 7})
+
+    def test_parse_date_reads_full_iso_values(self) -> None:
+        parse = make_dashboard.parse_date
+        self.assertEqual(parse("2030-06-28"), dt.date(2030, 6, 28))
+        self.assertEqual(parse("2030-06-28T23:30:00-05:00"), dt.date(2030, 6, 29))
+        self.assertEqual(parse("2030-06-28T23:30:00"), dt.date(2030, 6, 28))
+        for bad in ("2030-06-28junk", "2030-06-28 is the date", "28/06/2030", 20300628, None):
+            self.assertIsNone(parse(bad), repr(bad))
+
+    def test_trailing_junk_date_is_marked_missing(self) -> None:
+        self.set_queue_date("2030-06-28junk")
+        row = self.queue()
+        self.assertEqual((row.status, row.reason), ("missing", "date unreadable"))
+
+    def test_future_date_is_marked_missing(self) -> None:
+        self.set_queue_date("2030-07-02")
+        row = self.queue()
+        self.assertEqual((row.status, row.reason), ("missing", "date in the future"))
+
+    def _with_zone(self, zone: str) -> None:
+        os.environ["TZ"] = zone
+        time.tzset()
+
+    @staticmethod
+    def _restore_zone(saved: str | None) -> None:
+        if saved is None:
+            os.environ.pop("TZ", None)
+        else:
+            os.environ["TZ"] = saved
+        time.tzset()
+
+    def _queue_by_file_time(self, stamp: float) -> None:
+        field = self.fx.definition["sections"][0]["fields"][2]
+        del field["date_path"]
+        field["max_age_days"] = 0
+        _write(self.fx.def_path, self.fx.definition)
+        os.utime(self.fx.root / "data" / "stale.json", (stamp, stamp))
+
+    def test_pinned_today_and_file_time_across_a_day_edge(self) -> None:
+        late = dt.datetime(2030, 6, 30, 23, 30, tzinfo=dt.timezone.utc).timestamp()
+        self._queue_by_file_time(late)
+        saved = os.environ.get("TZ")
+        try:
+            for zone in ("Etc/GMT+12", "Etc/GMT-14", "UTC"):
+                self._with_zone(zone)
+                row = self.queue(dt.date(2030, 6, 30))
+                self.assertEqual((row.file_date, row.status), ("2030-06-30", "ok"), zone)
+        finally:
+            self._restore_zone(saved)
+
+    def test_default_today_and_file_time_share_utc(self) -> None:
+        self._queue_by_file_time(time.time())
+        saved = os.environ.get("TZ")
+        try:
+            for zone in ("Etc/GMT+12", "Etc/GMT-14"):
+                self._with_zone(zone)
+                out = self.fx.root / "dashboard.html"
+                with redirect_stdout(io.StringIO()):
+                    self.assertEqual(make_dashboard.main([str(self.fx.def_path), "--out", str(out)]), 0)
+                utc_day = dt.datetime.now(dt.timezone.utc).date().isoformat()
+                text = out.read_text(encoding="utf-8")
+                self.assertIn(f"Ages measured on {utc_day}.", text, zone)
+                self.assertIn("1 ok, 4 missing, 0 old", text, zone)
+        finally:
+            self._restore_zone(saved)
 
 
 class ListenerTests(unittest.TestCase):

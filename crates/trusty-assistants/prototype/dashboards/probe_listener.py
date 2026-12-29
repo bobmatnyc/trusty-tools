@@ -2,8 +2,7 @@
 """Log every HTTP request the viewer probe page makes, and answer 204.
 
 Why: an unreachable remote load looks the same whether the viewer blocked it
-or tried it (plan review, fault 4); a listener under our control records each
-attempt.
+or tried it; a listener under our control records each attempt.
 What: binds the address and port given on the command line (no default
 address), appends one tab-separated line per request (UTC time, method, path,
 user agent) to the log file, and answers `204 No Content` with no body. It

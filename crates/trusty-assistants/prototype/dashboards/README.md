@@ -20,12 +20,12 @@ tool and has its own README and acceptance criteria.
 ## Use
 
 ```bash
-python3 make_dashboard.py <project>/dashboard.json --today 2026-12-29
+python3 make_dashboard.py <project>/dashboard.json --today YYYY-MM-DD
 ```
 
 - `--project DIR`: the project folder. Default: the definition's own folder.
   The definition must sit inside it.
-- `--today YYYY-MM-DD`: the date ages are measured on. Default: today.
+- `--today YYYY-MM-DD`: the date ages are measured on. Default: today in UTC.
 - `--out FILE`: default `dashboard.html` beside the definition.
 - `--probe-url URL`: probe mode, see below. Default output `probe.html`.
 
@@ -62,18 +62,26 @@ and writes nothing.
   names which one it used.
 - `max_age_days`: a value whose file date is more days before `--today` than
   this is marked **old**.
+- Dates: all in UTC. A file time is converted to UTC; `--today` defaults to
+  today in UTC. A recorded date is a full ISO date or datetime; one with an
+  offset is converted to UTC, one without is taken as UTC. A date that
+  cannot be parsed (trailing text included) or lies after `--today` marks the
+  value **missing**, with the reason.
 - Unknown keys are refused, so a typo does not silently drop a value.
 
 A value is **missing** when its file does not exist, cannot be read, has
-nothing at `path`, or holds an empty or non-single value there.
+nothing at `path`, or holds an empty or non-single value there. A table is
+**missing** when any cell is absent or empty; the reason names the column.
+An unreadable file still gives a page (exit 0) with the mark
+"missing: file unreadable".
 
 ## Source limit
 
 Every source must lie inside the project folder. The tool refuses an absolute
 path, any `..` segment, and any path whose real path (all symlinks resolved,
 also a dangling one) is outside the real path of the project folder. It checks
-every source before it reads any file. This answers fault 3 of the plan review:
-a definition cannot put another folder's data on its page.
+every source before it reads any file, so a definition cannot put another
+folder's data on its page.
 
 ## The page
 
@@ -93,7 +101,7 @@ Before it writes a normal page, the tool runs `find_unsafe`: every tag and
 attribute must be on a short allowlist, the CSP must be present, and the style
 block may load nothing. A page that fails is not written.
 
-## Viewer probe (plan review, fault 4)
+## Viewer probe
 
 An unreachable remote image looks the same whether the viewer blocked the load
 or tried it. The probe uses a listener under our control instead.
@@ -104,6 +112,8 @@ or tried it. The probe uses a listener under our control instead.
    answers 204. It has no default address.
 2. Make the probe page from any definition:
    `python3 make_dashboard.py <definition> --probe-url http://<address>:<port>`.
+   Only `http://` is accepted: the listener speaks no TLS. The probe may not
+   write `dashboard.html`.
    It writes `probe.html`: the normal page without the CSP, plus a remote
    image (`/probe/image.png`), a remote script (`/probe/script.js`) and an
    inline script. If the inline script runs, the page reads "SCRIPT RAN" and
@@ -113,6 +123,11 @@ or tried it. The probe uses a listener under our control instead.
    load. "the script did not run" on the page means no script ran.
 
 No `probe.html` is committed: its URL is only known at the booked place.
+
+## Known limits
+
+- A source swapped for a symlink between the path check and the read is not caught (check-then-read race).
+- The probe page carries no CSP on purpose, so it tests the viewer alone.
 
 ## Acceptance criteria (generic tool)
 

@@ -22,6 +22,7 @@ import json
 import os
 import re
 import sys
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -35,7 +36,9 @@ _SECTION_KEYS = {"title", "fields", "table"}
 _FIELD_KEYS = {"name", "source", "path", "max_age_days", "unit", "date_path"}
 _TABLE_KEYS = {"source", "rows_path", "columns", "max_age_days", "date_path"}
 _COLUMN_KEYS = {"name", "key"}
-_PROBE_URL = re.compile(r"^https?://[A-Za-z0-9.\-:\[\]]+(/[A-Za-z0-9._~\-/]*)?$")
+_PROBE_URL = re.compile(r"^http://[A-Za-z0-9.\-:\[\]]+(/[A-Za-z0-9._~\-/]*)?$")
+PAGE_NAME = "dashboard.html"
+PROBE_NAME = "probe.html"
 
 
 class DashboardError(Exception):
@@ -55,8 +58,7 @@ class Loaded:
 def resolve_source(project: Path, rel: object) -> Path:
     """Return the real path of `rel` inside `project`, or raise DashboardError.
 
-    Why: a definition must not pull data from any other folder onto its page
-    (plan review, fault 3).
+    Why: a definition must not pull data from any other folder onto its page.
     What: refuses a non-string or empty path, an absolute path, any `..`
     segment, and any path whose real path (symlinks resolved, also for a
     dangling link) is not inside the real path of `project`.
@@ -101,43 +103,66 @@ def lookup(data: Any, path: str) -> tuple[bool, Any]:
     return True, node
 
 
+def utc_today() -> dt.date:
+    """Return today's date in UTC, the one zone used for every date and age."""
+    return dt.datetime.now(dt.timezone.utc).date()
+
+
 def _read(project: Path, rel: str) -> Loaded:
     path = resolve_source(project, rel)
-    if not path.is_file():
-        return Loaded(rel, None, "file not found", None)
-    stamp = dt.datetime.fromtimestamp(path.stat().st_mtime, dt.timezone.utc).date()
     try:
-        with path.open(encoding="utf-8", newline="") as handle:
+        if not path.is_file():
+            return Loaded(rel, None, "file not found", None)
+        stamp = dt.datetime.fromtimestamp(path.stat().st_mtime, dt.timezone.utc).date()
+        # utf-8-sig: a byte-order mark would otherwise stick to the first CSV column name.
+        with path.open(encoding="utf-8-sig", newline="") as handle:
             if path.suffix.lower() == ".json":
                 data: Any = json.load(handle)
             else:
                 data = list(csv.DictReader(handle))
     except (OSError, UnicodeDecodeError, ValueError, csv.Error) as exc:
         print(f"make_dashboard: warning: {rel}: unreadable ({type(exc).__name__})", file=sys.stderr)
-        return Loaded(rel, None, "file unreadable", stamp)
+        return Loaded(rel, None, "file unreadable", None)
     return Loaded(rel, data, "", stamp)
 
 
-def _parse_date(raw: Any) -> dt.date | None:
-    if not isinstance(raw, str) or len(raw) < 10:
+def parse_date(raw: Any) -> dt.date | None:
+    """Return the UTC date of a full ISO date or datetime string, else None.
+
+    What: `YYYY-MM-DD`, or an ISO datetime; a datetime with an offset is
+    converted to UTC, one without is taken as UTC. Any trailing text fails.
+    Test: `test_make_dashboard.DateTests.test_parse_date_reads_full_iso_values`
+    """
+    if not isinstance(raw, str):
         return None
+    text = raw.strip()
     try:
-        return dt.date.fromisoformat(raw[:10])
+        if len(text) == 10:
+            return dt.date.fromisoformat(text)
+        stamp = dt.datetime.fromisoformat(text)
     except ValueError:
         return None
+    if stamp.tzinfo is not None:
+        stamp = stamp.astimezone(dt.timezone.utc)
+    return stamp.date()
 
 
-def _file_date(src: Loaded, date_path: str | None) -> tuple[dt.date | None, str]:
-    """Return the file's date and its basis: a recorded date in the data, or the file time."""
+def _file_date(src: Loaded, date_path: str | None) -> tuple[dt.date | None, str, str]:
+    """Return (date, basis, problem): a recorded date in the data, or the file time."""
     if date_path is None:
-        return src.modified, "file modified"
+        return src.modified, "file modified", ""
     found, raw = lookup(src.data, date_path)
-    return (_parse_date(raw) if found else None), "date in file"
+    if not found:
+        return None, "date in file", f"no date at {date_path!r}"
+    when = parse_date(raw)
+    return when, "date in file", "" if when else "date unreadable"
 
 
-def _age_status(when: dt.date | None, limit: int, today: dt.date) -> tuple[str, str]:
-    if when is None:
-        return page.STATUS_OLD, "no readable date"
+def _age_status(when: dt.date | None, problem: str, limit: int, today: dt.date) -> tuple[str, str]:
+    if problem or when is None:
+        return page.STATUS_MISSING, problem or "no date"
+    if when > today:
+        return page.STATUS_MISSING, "date in the future"
     age = (today - when).days
     if age > limit:
         return page.STATUS_OLD, f"{age} days old, limit {limit}"
@@ -151,7 +176,7 @@ def _text(value: Any) -> str | None:
     if isinstance(value, bool):
         return "yes" if value else "no"
     if isinstance(value, float):
-        return f"{value:g}"
+        return repr(value)
     text = str(value).strip()
     return text or None
 
@@ -190,11 +215,12 @@ class Builder:
 
     def field(self, spec: dict[str, Any]) -> page.FieldRow:
         src = self.source(spec["source"])
-        when, basis = _file_date(src, spec.get("date_path")) if not src.error else (src.modified, "")
+        when, basis, problem = (src.modified, "", "")
         value: str | None = None
         if src.error:
             status, reason = page.STATUS_MISSING, src.error
         else:
+            when, basis, problem = _file_date(src, spec.get("date_path"))
             found, raw = lookup(src.data, spec["path"])
             value = _text(raw) if found else None
             if not found:
@@ -202,7 +228,7 @@ class Builder:
             elif value is None:
                 status, reason = page.STATUS_MISSING, "empty or not a single value"
             else:
-                status, reason = _age_status(when, spec["max_age_days"], self.today)
+                status, reason = _age_status(when, problem, spec["max_age_days"], self.today)
         return page.FieldRow(
             name=spec["name"], value=value or "", unit=spec.get("unit", ""),
             status=status, reason=reason, source=spec["source"],
@@ -221,15 +247,22 @@ class Builder:
         if src.error:
             status, reason = page.STATUS_MISSING, src.error
         else:
-            when, basis = _file_date(src, spec.get("date_path"))
+            when, basis, problem = _file_date(src, spec.get("date_path"))
             found, raw = lookup(src.data, spec.get("rows_path", ""))
             if not found or not isinstance(raw, list) or not raw:
                 status, reason = page.STATUS_MISSING, "no rows"
             else:
+                empty: list[str] = []
                 for item in raw:
-                    cells = [lookup(item, c["key"]) for c in cols]
-                    rows.append(tuple((_text(v) if ok else None) or "-" for ok, v in cells))
-                status, reason = _age_status(when, spec["max_age_days"], self.today)
+                    texts = [_text(v) if ok else None for ok, v in (lookup(item, c["key"]) for c in cols)]
+                    for col, text in zip(cols, texts):
+                        if text is None and col["name"] not in empty:
+                            empty.append(col["name"])
+                    rows.append(tuple(t or "-" for t in texts))
+                if empty:
+                    status, reason = page.STATUS_MISSING, "no value in column " + ", ".join(empty)
+                else:
+                    status, reason = _age_status(when, problem, spec["max_age_days"], self.today)
         return page.TableBlock(
             columns=tuple(c["name"] for c in cols), rows=tuple(rows), status=status,
             reason=reason, source=spec["source"],
@@ -286,7 +319,7 @@ def make(definition_path: Path, project: Path | None, today: dt.date, probe_url:
     built = Builder(root, today).build(definition)
     if probe_url is not None:
         if not _PROBE_URL.match(probe_url):
-            raise DashboardError("--probe-url must be http:// or https://, a host, and a plain path")
+            raise DashboardError("--probe-url must be http:// (the listener speaks no TLS), a host, and a plain path")
         return page.render_probe(built, probe_url)
     text = page.render_page(built)
     problems = page.find_unsafe(text)
@@ -296,27 +329,43 @@ def make(definition_path: Path, project: Path | None, today: dt.date, probe_url:
 
 
 def write_atomic(out: Path, text: str) -> None:
-    """Write `text` to `out` through a temporary file and one rename."""
-    tmp = out.with_name(f".{out.name}.tmp")
-    tmp.write_text(text, encoding="utf-8")
-    os.replace(tmp, out)
+    """Write `text` to `out` through a fresh temporary file and one rename.
+
+    Why: a fixed temporary name would follow a planted symlink out of the folder.
+    What: `mkstemp` creates a new file with an unpredictable name (O_EXCL), and
+    `os.replace` renames it over `out`, replacing a symlink rather than following it.
+    Test: `test_make_dashboard.WriteTests.test_planted_temp_symlink_is_not_followed`
+    """
+    fd, tmp = tempfile.mkstemp(dir=out.parent, prefix=f".{out.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text)
+        os.replace(tmp, out)
+    except BaseException:
+        if os.path.lexists(tmp):
+            os.unlink(tmp)
+        raise
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Make one static HTML dashboard page.")
     parser.add_argument("definition", type=Path, help="dashboard definition (JSON)")
     parser.add_argument("--project", type=Path, help="project folder; default: the definition's folder")
-    parser.add_argument("--today", help="date ages are measured on, YYYY-MM-DD; default: today")
+    parser.add_argument("--today", help="date ages are measured on, YYYY-MM-DD; default: today in UTC")
     parser.add_argument("--out", type=Path, help="output file; default dashboard.html (probe.html with --probe-url)")
     parser.add_argument("--probe-url", help="probe mode: base URL of the request listener")
     args = parser.parse_args(argv)
     try:
-        today = dt.date.fromisoformat(args.today) if args.today else dt.date.today()
+        today = dt.date.fromisoformat(args.today) if args.today else utc_today()
     except ValueError:
         print("make_dashboard: --today must be YYYY-MM-DD", file=sys.stderr)
         return 2
-    default_name = "probe.html" if args.probe_url is not None else "dashboard.html"
+    default_name = PROBE_NAME if args.probe_url is not None else PAGE_NAME
     out = args.out or args.definition.parent / default_name
+    if args.probe_url is not None and out.name == PAGE_NAME:
+        # The probe page holds scripts; it must never overwrite the normal page.
+        print(f"make_dashboard: refused: --probe-url may not write {PAGE_NAME}", file=sys.stderr)
+        return 2
     try:
         text = make(args.definition, args.project, today, args.probe_url)
     except DashboardError as exc:
