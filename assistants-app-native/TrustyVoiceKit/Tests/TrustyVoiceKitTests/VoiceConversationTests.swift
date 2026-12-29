@@ -332,6 +332,19 @@ struct VoiceConversationTests {
         try engine.stop()
     }
 
+    /// Only for `EchoHandling.noInterruption`.
+    @Test func theMicrophoneIsSilentWhileAReplyPlays() {
+        var mute = ReplyMute()
+        // Before the first reply, in it, with its last sound still in the room, and after that; then once more.
+        let steps = [(false, 1_000), (true, 2_000), (false, 2_499), (false, 2_500), (true, 3_000), (false, 3_100)]
+        var states: [Bool] = []
+        for (isPlaying, time) in steps { states.append(mute.isOn(isPlaying: isPlaying, at: .milliseconds(time))) }
+        #expect(states == [false, true, true, false, true, true])
+        let sound = buffer([0.5, -0.5, 0.5], rate: 16_000)
+        VoiceEngine.silence(sound)
+        #expect(sound.floatChannelData?[0][1] == 0 && sound.floatChannelData?[0][2] == 0)
+    }
+
     @Test func conversationSessionUsesVoiceChat() {
         let session = AudioSessionPolicy.Configuration.conversation
         #expect(session.category == .playAndRecord)

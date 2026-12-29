@@ -94,13 +94,15 @@ public final class VoiceConversation: @unchecked Sendable {
     /// that no longer change, and then hands them out as a turn that is not complete.
     /// `keepsReply` names turns that the app will not answer. Such a turn does not replace a reply that has not
     /// played. It is asked on the conversation's own queue and must return at once.
+    /// `echo` says how the conversation avoids hearing itself, for a device on which echo cancellation does not start.
     public convenience init(recognizer: any DictationRecognizer, speech: any SpeechSource,
                             session: AudioSessionPolicy = .managed(.conversation),
                             turnSilence: Duration = VoiceConversation.defaultTurnSilence,
                             allowsServerRecognition: Bool = false,
-                            keepsReply: @escaping @Sendable (String) -> Bool = { _ in false }) {
+                            keepsReply: @escaping @Sendable (String) -> Bool = { _ in false },
+                            echo: EchoHandling = .systemRemoval) {
         self.init(recognizer: recognizer, speech: speech,
-                  audio: EngineVoiceAudio(session: session, sampleRate: speech.sampleRate),
+                  audio: EngineVoiceAudio(session: session, sampleRate: speech.sampleRate, echo: echo),
                   clock: SystemDictationClock(), turnSilence: turnSilence,
                   allowsServerRecognition: allowsServerRecognition, keepsReply: keepsReply)
     }

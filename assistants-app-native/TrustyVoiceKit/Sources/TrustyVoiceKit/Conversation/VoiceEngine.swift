@@ -11,7 +11,9 @@ final class VoiceEngine: CaptureSource, @unchecked Sendable {
     private typealias Done = @Sendable (Bool) -> Void
 
     private let policy: AudioSessionPolicy
+    private let echo: EchoHandling
     private let format: AVAudioFormat
+    private let clock = SystemDictationClock()
     private let lock = NSLock()
     // All are guarded by lock.
     private var engine: AVAudioEngine?
@@ -24,13 +26,20 @@ final class VoiceEngine: CaptureSource, @unchecked Sendable {
     private var processingFailure: (any Error)?
     /// Audio that the player has not played yet.
     private let waiting = OSAllocatedUnfairLock<[UUID: Done]>(initialState: [:])
+    private let mute = OSAllocatedUnfairLock(initialState: ReplyMute())
+    #if os(macOS)
+    /// The delays since the last start. Read by the conversation, which must not wait for `lock`.
+    private let delays = OSAllocatedUnfairLock(initialState: VoiceLatency())
+    var latency: VoiceLatency { delays.withLock { $0 } }
+    #endif
 
     private struct VoiceProcessingOff: LocalizedError {
         var errorDescription: String? { "The system left voice processing off." }
     }
 
-    init(policy: AudioSessionPolicy, sampleRate: Double) {
+    init(policy: AudioSessionPolicy, sampleRate: Double, echo: EchoHandling = .systemRemoval) {
         self.policy = policy
+        self.echo = echo
         format = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 1)!
     }
 
@@ -52,13 +61,20 @@ final class VoiceEngine: CaptureSource, @unchecked Sendable {
         self.engine = engine
         self.receive = receive
         isPaused = false
-        try policy.activate(AVAudioSession.sharedInstance())
-        do {
-            try engine.inputNode.setVoiceProcessingEnabled(true)
-            guard engine.inputNode.isVoiceProcessingEnabled else { throw VoiceProcessingOff() }
-        } catch {
-            processingFailure = error
-            throw error
+        try policy.activateShared()
+        if echo == .systemRemoval {
+            do {
+                try engine.inputNode.setVoiceProcessingEnabled(true)
+                guard engine.inputNode.isVoiceProcessingEnabled else { throw VoiceProcessingOff() }
+            } catch {
+                processingFailure = error
+                throw error
+            }
+            #if os(macOS)
+            // Other apps stay as loud as macOS allows.
+            engine.inputNode.voiceProcessingOtherAudioDuckingConfiguration =
+                .init(enableAdvancedDucking: false, duckingLevel: .min)
+            #endif
         }
         player = AVAudioPlayerNode()
         engine.attach(player)
@@ -70,7 +86,13 @@ final class VoiceEngine: CaptureSource, @unchecked Sendable {
             guard let engine = note.object as? AVAudioEngine, !engine.isRunning else { return }
             receive(.configurationChanged)
         }
-        try run(engine, receive)
+        do { try run(engine, receive) } catch {
+            #if os(macOS)
+            // The Mac says only here that its microphone and speaker do not work together with voice processing.
+            if echo == .systemRemoval, !(error is MicrophoneSource.Failure) { processingFailure = error }
+            #endif
+            throw error
+        }
     }
 
     /// The reply's queued audio does not survive a restart; its owner is told.
@@ -83,7 +105,7 @@ final class VoiceEngine: CaptureSource, @unchecked Sendable {
         player.stop()
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
-        try policy.activate(AVAudioSession.sharedInstance())
+        try policy.activateShared()
         try run(engine, receive)
     }
 
@@ -108,7 +130,7 @@ final class VoiceEngine: CaptureSource, @unchecked Sendable {
         engine.stop()
         self.engine = nil
         isPaused = false
-        try policy.release(AVAudioSession.sharedInstance())
+        try policy.releaseShared()
     }
 
     /// Call with the lock held.
@@ -121,8 +143,12 @@ final class VoiceEngine: CaptureSource, @unchecked Sendable {
         self.drainer = drainer
         // Short buffers notice the user sooner. The system may choose a longer one.
         input.installTap(onBus: 0, bufferSize: AVAudioFrameCount(hardware.sampleRate / 50), format: nil) {
-            @Sendable buffer, time in
+            @Sendable [echo, waiting, mute, clock] buffer, time in
             guard let copy = Self.firstChannel(of: buffer) else { return }
+            if echo == .noInterruption {
+                let isPlaying = waiting.withLock { !$0.isEmpty }, now = clock.now
+                if mute.withLock({ $0.isOn(isPlaying: isPlaying, at: now) }) { Self.silence(copy) }
+            }
             receive(.buffer(copy))
             let start = time.isHostTimeValid ? time.hostTime : mach_absolute_time()
             let length = AVAudioTime.hostTime(forSeconds: Double(buffer.frameLength) / buffer.format.sampleRate)
@@ -130,6 +156,17 @@ final class VoiceEngine: CaptureSource, @unchecked Sendable {
         }
         engine.prepare()
         try engine.start()
+        #if os(macOS)
+        let buffer = Duration.milliseconds(20)
+        let now = VoiceLatency(input: .seconds(input.presentationLatency) + buffer,
+                               output: .seconds(engine.outputNode.presentationLatency), buffer: buffer)
+        delays.withLock { $0 = now }
+        #endif
+    }
+
+    static func silence(_ buffer: AVAudioPCMBuffer) {
+        guard let samples = buffer.floatChannelData?[0] else { return }
+        for frame in 0..<Int(buffer.frameLength) { samples[frame] = 0 }
     }
 
     /// Voice processing may add channels of its own; the first one is the cleaned voice.

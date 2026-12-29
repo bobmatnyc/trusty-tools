@@ -3,7 +3,8 @@
 Swift package with the voice engine shared by the Trusty Voice and Trusty
 Assistants iOS apps. It does three things: a two-way voice conversation, dictation, and the streaming capture
 under them.
-iOS 18, Swift 6, no dependencies.
+iOS 18 and macOS 15, Swift 6, no dependencies. On the Mac there is no audio session: `session:` has no effect there
+(`MacAudioSession.swift`). The tests run on iOS.
 
 ## Conversation
 
@@ -46,7 +47,8 @@ await conversation.stop()                      // ends everything
   throws `.noVoice`. `AppleVoice.inUse(for:)` names the voice. Novelty and personal voices are never chosen.
 - A voice of your own implements `SpeechSource`.
 - With `session: .appOwned` the app activates `.playAndRecord` with `.voiceChat` before `start()`.
-- A conversation needs the system's echo cancellation and does not start without it.
+- A conversation needs the system's echo cancellation and does not start without it. `echo: .headphones` and
+  `echo: .noInterruption` start without it. With the second one the microphone's sound counts as silence while a reply plays.
 - Do not run it at the same time as a `Dictation` or a `StreamingCapture`.
 
 Known limit: when a reply ends without a pause, up to 0.3 s of the user's voice just before its end is not
