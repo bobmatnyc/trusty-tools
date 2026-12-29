@@ -15,6 +15,7 @@
 <key>NSAppleScriptEnabled</key><true/>
 <key>OSAScriptingDefinition</key><string>TrustyVoice.sdef</string>
 <key>NSHighResolutionCapable</key><true/>
-<key>NSMicrophoneUsageDescription</key><string>Trusty Voice listens while you dictate or speak with it. The sound stays on this Mac and is not saved.</string>
+<key>NSMicrophoneUsageDescription</key><string>Trusty Voice listens while you dictate or speak with it, and saves nothing of that sound. It records your voice in a meeting only after you press Start, and keeps that recording. All sound stays on this Mac.</string>
+<key>NSAudioCaptureUsageDescription</key><string>Trusty Voice records the sound of the one app that you choose for a meeting, after you press Start. The recording stays on this Mac.</string>
 <key>NSSpeechRecognitionUsageDescription</key><string>Trusty Voice writes down what you say. This happens on this Mac only.</string>
 </dict></plist>

@@ -124,6 +124,23 @@ With the words of Apple's or Parakeet's recognition it is not measured. A name g
 `speaker-check` prints numbers and sets no limit. Its public sample is a part of the meeting ES2004a of the AMI
 Meeting Corpus, CC BY 4.0, https://groups.inf.ed.ac.uk/ami/corpus/. It is never in the repository or the app.
 
+## Meeting tester (Beta)
+
+It records a meeting and writes the text after the user presses Stop. It is in Full only.
+
+- The user chooses the app of the meeting, or “In person”, reads the notice and presses Start. macOS is asked for the
+  microphone and for the sound of the app only then. Safari and FaceTime are not offered.
+- The microphone is one track and the sound of the app another. In the text the microphone is “You”, and the speakers
+  of the other track are told apart. In person, the speakers of the microphone are told apart. Without headphones, the
+  words of the others can appear as “You”.
+- Everything stays on this Mac. The sound lies in `~/Library/Application Support/io.trusty.voice.mac/Meetings`, only for
+  the user's account and excluded from backup, until the user deletes it in the list. The text is not saved.
+- Only one of dictation and the two testers has the microphone. The recording goes on while Full is covered, in the
+  Dock or on another desktop, and the robot in the menu bar has its red point. Closing Full, changing to Mini, sleep, a
+  dark or locked screen and quitting close the files at once.
+- A limit of 3 hours. A start needs 1.2 GB free.
+- There is no text during the meeting.
+
 ## Speech engines
 
 The pane chooses between Apple, the default, Parakeet and Whisper. Only the chosen engine is in memory. The app never changes the engine by itself.
@@ -252,6 +269,7 @@ field. When no field is found, the pane names the case without any text of the a
 
 ## Permissions
 
-The microphone, asked at the first recording. Speech recognition, asked at the first conversation. Accessibility, which the user switches on in System Settings.
+The microphone, asked at the first recording. Speech recognition, asked at the first conversation. The sound of another
+app, asked when a meeting is first started in the Beta section. Accessibility, which the user switches on in System Settings.
 The ad hoc signature changes with each build, so both must be allowed again after a rebuild.
 `TRUSTY_VOICE_SIGN=developer scripts/build.sh <stage>` keeps them; macOS may ask once for the key.

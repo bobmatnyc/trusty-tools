@@ -34,7 +34,7 @@ let package = Package(
                                                            "ConversationTester", "MeetingTester"]),
         // The Beta section of Full: one target for each tester, with its view and its model.
         .target(name: "ConversationTester", dependencies: ["VoiceMacCore", .product(name: "TrustyVoiceKit", package: "TrustyVoiceKit")]),
-        .target(name: "MeetingTester", dependencies: ["VoiceMacCore"]),
+        .target(name: "MeetingTester", dependencies: ["VoiceMacCore", "FileTranscript"]),
         // Draws the sound pictures into files on another Mac; not part of the app.
         .executableTarget(name: "scope-preview", dependencies: ["VoiceMacCore", "SoundScope"], path: "Sources/ScopePreview"),
         // Tries the real models on another Mac; not part of the app.
@@ -49,7 +49,7 @@ let package = Package(
         .testTarget(name: "ConversationTesterTests", dependencies: [
             "ConversationTester", "VoiceMacCore", .product(name: "TrustyVoiceKit", package: "TrustyVoiceKit")
         ]),
-        .testTarget(name: "MeetingTesterTests", dependencies: ["MeetingTester", "VoiceMacCore"]),
+        .testTarget(name: "MeetingTesterTests", dependencies: ["MeetingTester", "VoiceMacCore", "FileTranscript"]),
         .testTarget(name: "ScriptGateTests", dependencies: ["ScriptGate"]),
         .testTarget(name: "VoiceMacCoreTests", dependencies: [
             "VoiceMacCore", .product(name: "LocalSpeech", package: "TrustyVoiceParakeet"),
