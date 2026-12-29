@@ -283,6 +283,19 @@ import Testing
         #expect(rig.desk.holder == nil && rig.recorder.meetings.count == 1)
     }
 
+    /// The menu of the robot offers "Stop Meeting" while this is true.
+    @Test func aMeetingRunsFromStartUntilItsDevicesAreClosed() async {
+        let rig = Rig()
+        await rig.ask()
+        #expect(!rig.recorder.isRunning, "a question is not a meeting")
+        rig.recorder.confirm()
+        #expect(rig.recorder.isRunning)
+        await rig.wait { rig.recorder.phase == .recording(zoom) }
+        #expect(rig.recorder.isRunning)
+        await rig.stop()
+        #expect(!rig.recorder.isRunning)
+    }
+
     @Test func inPersonRecordsTheMicrophoneOnly() async throws {
         let rig = Rig()
         await rig.ask()

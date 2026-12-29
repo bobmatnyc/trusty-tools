@@ -168,6 +168,7 @@ import VoiceMacCore
         let isRecording = app.phase == .recording
         add(to: menu, "\(isRecording ? "Stop" : "Start") Dictation (\(app.shortcut.symbols))", #selector(toggle),
             enabled: app.draft == nil && app.desk.holder == nil)
+        if let item = full?.meetingPanel.menuItem() { menu.addItem(item) }
         add(to: menu, "Show Trusty Voice", #selector(showPane))
         add(to: menu, app.isFullVisible ? "Switch to Mini" : "Switch to Full", #selector(switchView))
         add(to: menu, "Past Transcriptions", #selector(showHistory))
