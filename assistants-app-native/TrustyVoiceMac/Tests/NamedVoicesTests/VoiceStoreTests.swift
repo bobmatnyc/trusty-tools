@@ -95,7 +95,8 @@ struct VoiceStoreTests {
         try store.write([anna, ben])
         keys.keepsAll = true
         try store.write([ben])
-        #expect(try keys.keys.count == 2 && store.read() == [ben])
+        #expect(keys.keys.count == 2)
+        #expect(try store.read() == [ben])
         keys.keepsAll = false
         try store.write([ben])
         #expect(keys.keys.count == 1)
