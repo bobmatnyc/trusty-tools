@@ -14,10 +14,15 @@
 //! (issue #1924 stands — nothing here enters the cache). #6928: the report
 //! also carries this daemon's own RAM footprint and the palace store's disk
 //! size, from [`usage`] — the two figures the console's memory tab exists to
-//! display.
+//! display. #14646: the figures are gathered in timed phases under one reply
+//! deadline by [`collect`]; a reply that ran out of time says so with
+//! `partial: true` and `missing_phases`, and its unfinished figures are null.
 //! Test: `cargo test -p trusty-memory -- console_metrics` exercises the
 //! descriptor shape and handler via the existing `dispatch_tool` harness.
 
+mod collect;
+#[cfg(test)]
+mod collect_tests;
 // #9141: also read by the recall-all fan-out to skip empty palaces unopened.
 pub(crate) mod disk_stats;
 mod usage;
@@ -43,30 +48,6 @@ const MAX_PALACES_IN_REPORT: usize = 20;
 // compiles it without this handler; re-exported to keep this path.
 pub use crate::tools::console_metrics_definitions::descriptor;
 
-/// Computed per-palace statistics across every palace on disk.
-///
-/// Why (#6372): the totals and the per-palace rows used to cover only
-/// cache-resident palaces, so a host with 94 palaces and 2 resident reported 2
-/// palaces' worth of drawers as if that were the machine's memory. The counts
-/// now cover every palace that could be read, cached or not, and
-/// `counted_palace_count` says how many that was.
-/// What: Holds per-palace JSON entries (limited to MAX_PALACES_IN_REPORT), the
-/// true on-disk palace count, how many palaces contributed to the totals
-/// (`counted_palace_count`), how many of those were resident
-/// (`cached_palace_count`), and the totals themselves.
-/// Test: Exercised transitively by `handle_console_metrics_returns_valid_report`
-/// and `console_metrics_reports_real_counts_for_an_uncached_palace`.
-struct PalaceStats {
-    palace_count: usize,
-    counted_palace_count: usize,
-    cached_palace_count: usize,
-    total_drawers: usize,
-    total_vectors: usize,
-    total_rooms: usize,
-    total_kg_triples: usize,
-    palace_entries: Vec<Value>,
-}
-
 /// One palace's counts plus where they came from.
 ///
 /// Why (#6372): "not in the cache" and "could not be read" are different facts,
@@ -87,6 +68,9 @@ enum PalaceCounts {
     Unavailable(String),
 }
 
+/// What a row that was not counted before the deadline carries as its reason.
+const NOT_COUNTED: &str = "not counted before the reply deadline";
+
 /// MCP `console_metrics` handler — build and return a `ConsoleMetricsReport`.
 ///
 /// Why: The trusty-console metrics poller calls this tool via a supervised
@@ -105,70 +89,35 @@ enum PalaceCounts {
 /// redb files when it is not. Nothing here calls `open_palace`, so no palace
 /// enters the cache. A palace whose files cannot be read (a writer in another
 /// process holds them, or they are missing) reports `stats_source:
-/// "unavailable"` with null counts rather than a zero. Always returns `Ok` so
+/// "unavailable"` with null counts rather than a zero. #14646: all of it runs
+/// under [`collect::REPLY_DEADLINE`]; see [`collect`]. Always returns `Ok` so
 /// the caller receives valid JSON. Returns a raw `serde_json::Value` (not the
 /// MCP content envelope) — the dispatcher in `transport/rpc.rs` wraps it.
 /// Test: `handle_console_metrics_returns_valid_report`,
 /// `console_metrics_reports_real_counts_for_an_uncached_palace`, and
-/// `console_metrics_uses_cache_only_and_does_not_evict` in tests below.
+/// `console_metrics_uses_cache_only_and_does_not_evict` in tests below;
+/// `a_blocked_count_answers_partial_within_the_deadline` for the deadline.
 pub async fn handle_console_metrics(state: &AppState, _args: Value) -> Result<Value> {
-    let root = state.data_root.clone();
+    console_metrics_with(state, collect::Plan::production()).await
+}
 
-    // List all palaces from disk on the blocking pool (PalaceRegistry::list_palaces
-    // does synchronous filesystem I/O).
-    let palace_infos =
-        match tokio::task::spawn_blocking(move || PalaceRegistry::list_palaces(&root))
-            .await
-            .map_err(|e| anyhow::anyhow!("join list_palaces: {e}"))?
-        {
-            Ok(v) => v,
-            Err(e) => {
-                tracing::warn!("console_metrics: list_palaces failed: {e:#}");
-                Vec::new()
-            }
-        };
-
-    // #6372: the uncached arm reads redb files, so the whole aggregation moves
-    // to the blocking pool. The cached arm is still just `peek` — a
-    // `parking_lot::Mutex` lock plus an `Arc` clone with no I/O.
-    // #6928: the size walks are filesystem I/O too, so they ride the same hop
-    // rather than adding a second one.
-    let registry = state.registry.clone();
-    let data_root = state.data_root.clone();
-    let (stats, usage) = tokio::task::spawn_blocking(move || {
-        (
-            collect_palace_stats(&registry, &palace_infos),
-            usage::sample(&data_root),
-        )
-    })
-    .await
-    .map_err(|e| anyhow::anyhow!("join collect_palace_stats: {e}"))?;
-
-    let mut metrics = json!({
-        "palace_count": stats.palace_count,
-        "counted_palace_count": stats.counted_palace_count,
-        "cached_palace_count": stats.cached_palace_count,
-        "total_drawers": stats.total_drawers,
-        "total_vectors": stats.total_vectors,
-        "total_rooms": stats.total_rooms,
-        "total_kg_triples": stats.total_kg_triples,
-        // #6928: the tab's two headline figures. `disk_bytes` is always a
-        // number — a walk that reads nothing is a real zero. `ram_bytes` is
-        // `null` where the OS has no footprint counter.
-        "ram_bytes": usage.ram_bytes,
-        "disk_bytes": usage.disk_bytes,
-        "data_root": state.data_root.display().to_string(),
-        "palaces": stats.palace_entries,
-    });
-    // #6928: the heap / file-backed / compressed split is OMITTED rather than
-    // nulled where the OS does not supply it, so a console can tell "this
-    // build reports no breakdown" from "the breakdown is zero".
-    insert_ram_breakdown(&mut metrics, &usage);
+/// Build the report under `plan`: the handler's body, with its deadline and
+/// walks as a parameter.
+///
+/// Why (#14646): the regression tests need a short deadline and a slow walk
+/// they control, through the same code the handler runs.
+/// What: [`collect::collect`], then [`render_metrics`] and the report envelope.
+/// Test: `a_slow_store_walk_yields_a_partial_reply_within_the_deadline`.
+async fn console_metrics_with(state: &AppState, plan: collect::Plan) -> Result<Value> {
+    let collected = collect::collect(state, plan).await;
+    let metrics = render_metrics(state, &collected);
 
     let report = make_report(
         "trusty-memory",
         "Trusty Memory",
         env!("CARGO_PKG_VERSION"),
+        // #14646: a partial reply stays `Ok`; the daemon answered, and the
+        // console's service state must not flap on a slow poll.
         ServiceHealth::Ok,
         metrics,
         // Schema bumped 2 -> 3 (#6372): added `counted_palace_count`,
@@ -181,10 +130,75 @@ pub async fn handle_console_metrics(state: &AppState, _args: Value) -> Result<Va
         // optional `ram_heap_bytes` / `ram_file_backed_bytes` /
         // `ram_compressed_bytes` split, and per-palace `disk_bytes`. Additive
         // only, for the same reason.
+        // #14646: still 5. A full reply is unchanged; only a partial one adds
+        // `partial` and `missing_phases` and nulls what did not finish.
         5,
     );
 
     Ok(serde_json::to_value(&report)?)
+}
+
+/// Render the `metrics` object from what the collection finished.
+///
+/// Why (#14646): a figure that did not finish before the deadline must read as
+/// unknown. A zero or a partial sum would be shown, and recorded, as complete.
+/// What: every figure whose phase finished is a number, as before; one whose
+/// phase did not is `null`. Rows not counted are `stats_source:
+/// "unavailable"`, and rows whose usage was not read have null `disk_bytes`
+/// and `last_used_unix`. A partial reply adds `partial: true` and
+/// `missing_phases`; a full one carries neither key.
+/// Test: `a_slow_store_walk_yields_a_partial_reply_within_the_deadline`,
+/// `a_blocked_count_answers_partial_within_the_deadline`.
+fn render_metrics(state: &AppState, collected: &collect::Collected) -> Value {
+    let palaces = collected.palaces.as_deref().map_or(&[][..], Vec::as_slice);
+    let totals = collected.totals;
+    let entries: Vec<Value> = palaces
+        .iter()
+        .take(MAX_PALACES_IN_REPORT)
+        .enumerate()
+        .map(|(rank, info)| {
+            palace_entry(
+                info,
+                collected.row_counts.get(rank),
+                collected.row_usage.get(rank),
+            )
+        })
+        .collect();
+
+    let mut metrics = json!({
+        "palace_count": collected.palaces.as_ref().map(|p| p.len()),
+        "counted_palace_count": totals.map(|t| t.counted),
+        "cached_palace_count": totals.map(|t| t.cached),
+        "total_drawers": totals.map(|t| t.drawers),
+        "total_vectors": totals.map(|t| t.vectors),
+        "total_rooms": totals.map(|t| t.rooms),
+        "total_kg_triples": totals.map(|t| t.kg_triples),
+        // #6928: the tab's two headline figures. `disk_bytes` is a number
+        // whenever the walk finished — a walk that reads nothing is a real
+        // zero. `ram_bytes` is `null` where the OS has no footprint counter.
+        "ram_bytes": collected.ram.and_then(|u| u.ram_bytes),
+        "disk_bytes": collected.disk_bytes,
+        "data_root": state.data_root.display().to_string(),
+        "palaces": entries,
+    });
+    // #6928: the heap / file-backed / compressed split is OMITTED rather than
+    // nulled where the OS does not supply it, so a console can tell "this
+    // build reports no breakdown" from "the breakdown is zero".
+    if let Some(usage) = &collected.ram {
+        insert_ram_breakdown(&mut metrics, usage);
+    }
+
+    // #14646: only a partial reply carries these keys.
+    let missing = collected.missing();
+    if missing.is_empty() {
+        return metrics;
+    }
+    if let Some(map) = metrics.as_object_mut() {
+        let names: Vec<&str> = missing.iter().map(|p| p.name()).collect();
+        map.insert("partial".into(), json!(true));
+        map.insert("missing_phases".into(), json!(names));
+    }
+    metrics
 }
 
 /// Add the RAM breakdown fields, or leave them out entirely.
@@ -342,63 +356,6 @@ fn cached_field(
     })
 }
 
-/// Aggregate drawer / vector / room / KG statistics over every palace on disk.
-///
-/// Why (issue #1924, amended by #6372): the loop that used to run past
-/// `MAX_PALACES_IN_REPORT` called `registry.open_palace()` purely to count a
-/// palace, thrashing the LRU cache every poll. That is still forbidden and
-/// still absent — [`count_palace`] reads a closed palace's files directly
-/// rather than opening it, so the totals are complete without any palace
-/// entering the cache.
-/// What: Iterates `palace_infos`; every palace contributes to the totals, and
-/// the first MAX_PALACES_IN_REPORT also produce a JSON entry in
-/// `palace_entries`. An entry that could not be read carries null counts and
-/// `stats_error`, so the dashboard can render "unknown" without mistaking it
-/// for "empty".
-/// Test: `handle_console_metrics_returns_valid_report` (empty case),
-/// `console_metrics_reports_real_counts_for_an_uncached_palace`, and
-/// `console_metrics_uses_cache_only_and_does_not_evict`.
-fn collect_palace_stats(
-    registry: &PalaceRegistry,
-    palace_infos: &[crate::engine::palace::Palace],
-) -> PalaceStats {
-    let palace_count = palace_infos.len();
-    let mut stats = PalaceStats {
-        palace_count,
-        counted_palace_count: 0,
-        cached_palace_count: 0,
-        total_drawers: 0,
-        total_vectors: 0,
-        total_rooms: 0,
-        total_kg_triples: 0,
-        palace_entries: Vec::with_capacity(palace_count.min(MAX_PALACES_IN_REPORT)),
-    };
-
-    for (rank, info) in palace_infos.iter().enumerate() {
-        let counts = count_palace(registry, info);
-        if let PalaceCounts::Counted {
-            cached,
-            drawers,
-            vectors,
-            rooms,
-            kg_triples,
-        } = &counts
-        {
-            stats.counted_palace_count += 1;
-            stats.cached_palace_count += usize::from(*cached);
-            stats.total_drawers += drawers;
-            stats.total_vectors += vectors;
-            stats.total_rooms += rooms;
-            stats.total_kg_triples += kg_triples;
-        }
-        if rank < MAX_PALACES_IN_REPORT {
-            stats.palace_entries.push(palace_entry(info, &counts));
-        }
-    }
-
-    stats
-}
-
 /// Render one palace's row for the `palaces` array.
 ///
 /// Why (#6372): the row has to say where its numbers came from. `cached` is
@@ -407,27 +364,32 @@ fn collect_palace_stats(
 /// row shows `—`, a `disk` row shows real numbers with no badge claiming they
 /// are missing.
 /// What: null counts plus `stats_error` for an unreadable palace; real counts
-/// otherwise.
+/// otherwise. #14646: `counts` is `None` for a row not counted before the
+/// deadline, which renders as unavailable; `usage` is `None` for a row whose
+/// last-used stamp and size were not read, which renders both as null.
 /// Test: `console_metrics_reports_real_counts_for_an_uncached_palace`,
-/// `console_metrics_marks_an_unreadable_palace_unavailable`.
-fn palace_entry(info: &crate::engine::palace::Palace, counts: &PalaceCounts) -> Value {
+/// `console_metrics_marks_an_unreadable_palace_unavailable`,
+/// `a_blocked_count_answers_partial_within_the_deadline`.
+fn palace_entry(
+    info: &crate::engine::palace::Palace,
+    counts: Option<&PalaceCounts>,
+    usage: Option<&collect::RowUsage>,
+) -> Value {
     let id = info.id.as_str().to_string();
-    // #6424: one small file read per palace, on the same blocking pool as the
-    // counts. Null for a palace never used since the stamp shipped — the tab
-    // renders that as "never" and sorts it last.
-    let last_used_unix = crate::palace_last_used::read(&info.data_dir);
-    // #6928: the per-palace half of the tab's disk figure. Measured off the
-    // directory, so a palace whose redb counts are unreadable still reports a
-    // size — the two failures are unrelated.
-    let disk_bytes = usage::palace_disk_bytes(&info.data_dir);
+    // #6424: null for a palace never used since the stamp shipped — the tab
+    // renders that as "never" and sorts it last. #6928: the per-palace half of
+    // the tab's disk figure, measured off the directory, so a palace whose
+    // redb counts are unreadable still reports a size.
+    let last_used_unix = usage.and_then(|u| u.last_used_unix);
+    let disk_bytes = usage.map(|u| u.disk_bytes);
     match counts {
-        PalaceCounts::Counted {
+        Some(PalaceCounts::Counted {
             cached,
             drawers,
             vectors,
             rooms,
             kg_triples,
-        } => json!({
+        }) => json!({
             "id": id,
             "name": info.name,
             "drawer_count": drawers,
@@ -439,24 +401,38 @@ fn palace_entry(info: &crate::engine::palace::Palace, counts: &PalaceCounts) -> 
             "last_used_unix": last_used_unix,
             "disk_bytes": disk_bytes,
         }),
-        PalaceCounts::Unavailable(reason) => json!({
-            "id": id,
-            "name": info.name,
-            "drawer_count": Value::Null,
-            "vector_count": Value::Null,
-            "room_count": Value::Null,
-            "kg_triple_count": Value::Null,
-            "cached": false,
-            "stats_source": "unavailable",
-            "stats_error": reason,
-            // #6424: the stamp is a separate file from the redb corpus, so a
-            // palace whose counts are unreadable can still report when it was
-            // last used. #6928: the directory's size is readable for the same
-            // reason.
-            "last_used_unix": last_used_unix,
-            "disk_bytes": disk_bytes,
-        }),
+        Some(PalaceCounts::Unavailable(reason)) => {
+            unavailable_entry(id, info, reason, last_used_unix, disk_bytes)
+        }
+        None => unavailable_entry(id, info, NOT_COUNTED, last_used_unix, disk_bytes),
     }
+}
+
+/// The row for a palace with no counts: null counts and the reason.
+fn unavailable_entry(
+    id: String,
+    info: &crate::engine::palace::Palace,
+    reason: &str,
+    last_used_unix: Option<u64>,
+    disk_bytes: Option<u64>,
+) -> Value {
+    json!({
+        "id": id,
+        "name": info.name,
+        "drawer_count": Value::Null,
+        "vector_count": Value::Null,
+        "room_count": Value::Null,
+        "kg_triple_count": Value::Null,
+        "cached": false,
+        "stats_source": "unavailable",
+        "stats_error": reason,
+        // #6424: the stamp is a separate file from the redb corpus, so a
+        // palace whose counts are unreadable can still report when it was
+        // last used. #6928: the directory's size is readable for the same
+        // reason.
+        "last_used_unix": last_used_unix,
+        "disk_bytes": disk_bytes,
+    })
 }
 
 // ─── tests ──────────────────────────────────────────────────────────────────
@@ -579,6 +555,9 @@ mod tests {
         assert_eq!(result["metrics"]["total_kg_triples"], 0);
         assert!(result["metrics"]["palaces"].is_array());
         assert_eq!(result["metrics"]["palaces"].as_array().unwrap().len(), 0);
+        // #14646: a full reply keeps the schema-5 shape, with no partial keys.
+        assert!(result["metrics"].get("partial").is_none());
+        assert!(result["metrics"].get("missing_phases").is_none());
     }
 
     /// Why (#6928): the console memory tab renders disk and RAM usage and

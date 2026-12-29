@@ -8,7 +8,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { UNKNOWN, countCell, sourceBadge, statsSource } from './palaceRows.js';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+
+import {
+  UNKNOWN,
+  countCell,
+  palaceTally,
+  sourceBadge,
+  statsSource,
+  totalCell,
+} from './palaceRows.js';
 
 test('a palace counted off disk shows its real numbers, not a dash', () => {
   // The defect this prevents (#6372): the tab printed `—` for every row whose
@@ -73,4 +83,42 @@ test('only the unreadable row carries a warning, and it quotes the daemon', () =
 test('a missing entry never claims to be counted', () => {
   assert.equal(statsSource(undefined), 'unavailable');
   assert.equal(countCell(undefined, 'drawer_count'), UNKNOWN);
+});
+
+test('a total the daemon did not finish shows unknown, not zero (#14646)', () => {
+  // A partial reply nulls every total whose count did not finish.
+  const partial = { partial: true, total_drawers: null, total_vectors: null };
+  assert.equal(totalCell(partial, 'total_drawers'), UNKNOWN);
+  assert.equal(totalCell(partial, 'total_vectors'), UNKNOWN);
+  assert.equal(totalCell({ total_drawers: 0 }, 'total_drawers'), '0');
+  assert.equal(totalCell(undefined, 'total_drawers'), UNKNOWN);
+});
+
+test('the palace tally is unknown for a partial reply, not 0/N (#14646)', () => {
+  assert.deepEqual(
+    palaceTally({ counted_palace_count: null, cached_palace_count: null, palace_count: 151 }),
+    { counted: UNKNOWN, total: '151' },
+  );
+  assert.deepEqual(
+    palaceTally({ counted_palace_count: null, cached_palace_count: null, palace_count: null }),
+    { counted: UNKNOWN, total: UNKNOWN },
+  );
+  assert.deepEqual(
+    palaceTally({ counted_palace_count: 150, cached_palace_count: 3, palace_count: 151 }),
+    { counted: '150', total: '151' },
+  );
+  // A pre-schema-3 daemon sends no counted figure; the cached one stands in.
+  assert.deepEqual(palaceTally({ cached_palace_count: 2, palace_count: 94 }), {
+    counted: '2',
+    total: '94',
+  });
+});
+
+test('the Memory tab defaults no metric to zero (#14646)', () => {
+  const source = readFileSync(
+    fileURLToPath(new URL('./MemoryTab.svelte', import.meta.url)),
+    'utf8',
+  );
+  const zeroDefaults = source.match(/metrics\?\.\w+\s*\?\?\s*0\b/g) ?? [];
+  assert.deepEqual(zeroDefaults, [], 'a missing figure must render as unknown');
 });

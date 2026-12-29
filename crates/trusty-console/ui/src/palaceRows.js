@@ -9,8 +9,8 @@
  * inline in the template — is what makes it testable without a browser, and
  * keeps the "unknown" case from silently becoming the "zero" case again.
  *
- * What: two pure functions over one entry of `report.metrics.palaces`. No
- * fetch, no DOM.
+ * What: pure functions over one entry of `report.metrics.palaces`, and two
+ * over `report.metrics` itself for the stat cards (#14646). No fetch, no DOM.
  * Test: `palaceRows.test.js` — run `node --test src/palaceRows.test.js` from
  * `crates/trusty-console/ui`.
  */
@@ -71,4 +71,35 @@ export function sourceBadge(palace) {
           'Counts could not be read from this palace right now.',
       };
   }
+}
+
+/**
+ * The text for one aggregate figure in the stat cards (#14646).
+ *
+ * A trusty-memory reply that ran out of time sends `null` for a total it did
+ * not finish. That is unknown, not zero, so it renders as [`UNKNOWN`]: the
+ * same rule `countCell` applies to a row.
+ */
+export function totalCell(metrics, field) {
+  const value = metrics?.[field];
+  return typeof value === 'number' ? String(value) : UNKNOWN;
+}
+
+/**
+ * The "counted / total" palace figure (#14646).
+ *
+ * A daemon older than metrics schema 3 sends no `counted_palace_count`, so
+ * the cached count stands in for it. A `null` count, sent by a reply that
+ * ran out of time, renders as [`UNKNOWN`] and never falls back to another
+ * figure.
+ */
+export function palaceTally(metrics) {
+  const counted =
+    metrics && 'counted_palace_count' in metrics
+      ? metrics.counted_palace_count
+      : metrics?.cached_palace_count;
+  return {
+    counted: typeof counted === 'number' ? String(counted) : UNKNOWN,
+    total: totalCell(metrics, 'palace_count'),
+  };
 }
