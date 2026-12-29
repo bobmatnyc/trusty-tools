@@ -28,7 +28,7 @@ let package = Package(
         // Who said what in a sound file. Its links lead to the iPhone app and TrustyVoiceKit; see README.md.
         .target(name: "FileTranscript", dependencies: [.product(name: "FluidAudio", package: "FluidAudio")]),
         // SpeechResampler.swift and TailDrain.swift are links to TrustyVoiceKit, which is iOS only.
-        .executableTarget(name: "TrustyVoiceMac", dependencies: ["VoiceMacCore", "SpeechEngines", "FileTranscript", "SoundScope"]),
+        .executableTarget(name: "TrustyVoiceMac", dependencies: ["VoiceMacCore", "SpeechEngines", "FileTranscript", "SoundScope", "ScriptGate"]),
         // Draws the sound pictures into files on another Mac; not part of the app.
         .executableTarget(name: "scope-preview", dependencies: ["VoiceMacCore", "SoundScope"], path: "Sources/ScopePreview"),
         // Tries the real models on another Mac; not part of the app.
@@ -36,6 +36,11 @@ let package = Package(
         // Compares the speaker labels with known turns on another Mac; not part of the app.
         .target(name: "SpeakerScore"),
         .executableTarget(name: "speaker-check", dependencies: ["FileTranscript", "SpeakerScore"], path: "Sources/SpeakerCheck"),
+        // Who sends an Apple event, and the one answer that this build gives. It opens no file.
+        .target(name: "ScriptGate"),
+        // Tries the gate with real programs on another Mac; not part of the app.
+        .executableTarget(name: "gate-probe", dependencies: ["ScriptGate"], path: "Sources/GateProbe"),
+        .testTarget(name: "ScriptGateTests", dependencies: ["ScriptGate"]),
         .testTarget(name: "VoiceMacCoreTests", dependencies: [
             "VoiceMacCore", .product(name: "LocalSpeech", package: "TrustyVoiceParakeet"),
             .product(name: "LocalSpeechFakes", package: "TrustyVoiceParakeet")

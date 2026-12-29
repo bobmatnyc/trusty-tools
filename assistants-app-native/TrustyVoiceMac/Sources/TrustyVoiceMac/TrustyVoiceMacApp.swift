@@ -1,4 +1,5 @@
 import AppKit
+import ScriptGate
 import VoiceMacCore
 
 /// Why: dictation belongs to no window, so with Mini the app is only an item in the menu bar.
@@ -23,9 +24,13 @@ import VoiceMacCore
         withExtendedLifetime(delegate) { NSApplication.shared.run() }
     }
 
+    func applicationWillFinishLaunching(_ notification: Notification) { EventGate.close() }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
+        let log = SystemLog()
+        if !EventGate.close() { log.note(.scriptDictionaryMissing) }
         guard waitForOtherCopy() else { return NSApplication.shared.terminate(nil) }
-        let log = SystemLog(), engines = Engines(log: log)
+        let engines = Engines(log: log)
         let app = DictationController(.init(
             hotKeys: HotKeyCenter(), permissions: permissions, focus: AccessibilityFocus(),
             clipboard: PasteboardClipboard(.general), pasteKey: CommandV(), microphone: MicrophoneCapture(),

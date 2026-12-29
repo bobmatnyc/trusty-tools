@@ -153,6 +153,8 @@ public enum LogEvent: Equatable, Sendable {
     case shortcutRefused, shortcutChanged
     case microphoneFailed(code: Int), recognitionFailed(code: Int), downloadFailed(code: Int)
     case prepareFailed(code: Int), removeFailed(code: Int)
+    /// Calls from other apps are then all refused.
+    case scriptDictionaryMissing
 }
 
 @MainActor public protocol EventLog: AnyObject {

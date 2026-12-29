@@ -164,6 +164,14 @@ used, because it can replace words that nobody entered.
   without it and the file stays; "Start a New List" gives it another name and deletes nothing.
 - Texts of opened sound files are not changed.
 
+## Calls from other apps
+
+`Resources/TrustyVoice.sdef` has one command, and this build refuses every call: 10001, or 10003 when the caller cannot be
+identified. It opens no file. `Sources/ScriptGate` reads from the token of macOS which program sent the event. When the
+dictionary cannot be loaded, every caller gets 10003 and the log gets the line `scriptDictionaryMissing`. The design is
+`docs/specs/trusty-voice-mac-scripting.md`. `scripts/script-gate-check.sh <tar> <sha256>` tries the gate with real programs
+on another Mac; it never starts Trusty Voice and never makes macOS ask.
+
 ## Two apps with the same shortcut
 
 Measured on macOS 26.6 with `RegisterEventHotKey` in two processes:

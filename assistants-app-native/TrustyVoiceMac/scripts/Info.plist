@@ -12,6 +12,8 @@
 <key>CFBundleVersion</key><string>11</string>
 <key>LSMinimumSystemVersion</key><string>26.0</string>
 <key>LSUIElement</key><true/>
+<key>NSAppleScriptEnabled</key><true/>
+<key>OSAScriptingDefinition</key><string>TrustyVoice.sdef</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSMicrophoneUsageDescription</key><string>Trusty Voice records while you dictate. The sound stays on this Mac and is not saved.</string>
 <key>NSSpeechRecognitionUsageDescription</key><string>Trusty Voice writes down what you dictate. This happens on this Mac only.</string>

@@ -61,7 +61,7 @@ mkdir -p "$next/Contents/MacOS" "$next/Contents/Resources" "dist/$stage"
 cp scripts/Info.plist "$next/Contents/Info.plist"
 cp "$program" "$next/Contents/MacOS/TrustyVoiceMac"
 chmod 755 "$next/Contents/MacOS/TrustyVoiceMac"
-cp "Resources/$icon.icns" Resources/MenuMark{,@2x}.png "$next/Contents/Resources/"
+cp "Resources/$icon.icns" Resources/MenuMark{,@2x}.png Resources/TrustyVoice.sdef "$next/Contents/Resources/"
 cp -R "$speakers/SpeakerModels" "$next/Contents/Resources/SpeakerModels"
 cp "$speakers/SpeakerModels.sha256" "$next/Contents/Resources/SpeakerModels.sha256"
 (cd "$next/Contents/Resources/SpeakerModels" && shasum -a 256 --check --strict --quiet ../SpeakerModels.sha256)
