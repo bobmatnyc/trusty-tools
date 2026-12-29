@@ -53,22 +53,22 @@ struct FullLayoutTests {
     @Test func theNoticeIsWholeInTheSmallestWindowAndTheKeptTextGivesWay() {
         let window = FullLayout.windowHeight
         for hasMessage in [false, true] {
-            let limit = FullLayout.messagesLimit(window: window, isNoticeShown: true, hasNoticeMessage: hasMessage)
+            let limit = FullLayout.messagesLimit(window: window, isMeetingFirst: true, hasMeetingMessage: hasMessage)
             #expect(FullLayout.height + limit + 1 + notice + (hasMessage ? 44 : 0) <= window)
             #expect(limit >= 40, "the reason and the start of the text are still seen")
         }
-        let limit = FullLayout.messagesLimit(window: window, isNoticeShown: true, hasNoticeMessage: false)
+        let limit = FullLayout.messagesLimit(window: window, isMeetingFirst: true, hasMeetingMessage: false)
         #expect(FullLayout.keptTextHeight(limit: limit) < 64 && kept(limit) <= limit, "Copy and Discard are seen too")
         // The notice closes.
-        let after = FullLayout.messagesLimit(window: window, isNoticeShown: false, hasNoticeMessage: false)
+        let after = FullLayout.messagesLimit(window: window, isMeetingFirst: false, hasMeetingMessage: false)
         #expect(after == FullLayout.messagesHeight && FullLayout.keptTextHeight(limit: after) == 64)
     }
 
     @Test func inTheUsualWindowTheNoticeAndTheWholeKeptTextFit() {
-        let limit = FullLayout.messagesLimit(window: 620, isNoticeShown: true, hasNoticeMessage: false)
+        let limit = FullLayout.messagesLimit(window: 620, isMeetingFirst: true, hasMeetingMessage: false)
         #expect(FullLayout.height + limit + 1 + notice <= 620)
         #expect(FullLayout.keptTextHeight(limit: limit) == 64 && kept(limit) <= limit)
-        #expect(FullLayout.messagesLimit(window: 900, isNoticeShown: true, hasNoticeMessage: true) == FullLayout.messagesHeight)
+        #expect(FullLayout.messagesLimit(window: 900, isMeetingFirst: true, hasMeetingMessage: true) == FullLayout.messagesHeight)
     }
 
     /// In Mini the circle cuts the wave; its line keeps its place.

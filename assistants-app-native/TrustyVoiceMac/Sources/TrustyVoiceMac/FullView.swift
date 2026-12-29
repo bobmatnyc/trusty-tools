@@ -50,11 +50,11 @@ struct FullView: View {
     }
 
     /// As high as its content, up to a limit; then it scrolls. Without a message its height is 0.
-    /// The notice before a meeting must be whole, so meanwhile a kept text is lower.
+    /// The notice before a meeting and Stop in it must be whole, so meanwhile a kept text is lower.
     private func messages(window: CGFloat) -> some View {
-        let isNoticeShown = app.section == .beta && beta.shown == .meeting && beta.meeting.isBeforeStart
-        let limit = FullLayout.messagesLimit(window: window, isNoticeShown: isNoticeShown,
-                                             hasNoticeMessage: beta.meeting.message != nil)
+        let isMeetingFirst = app.section == .beta && beta.shown == .meeting && beta.meeting.needsRoom
+        let limit = FullLayout.messagesLimit(window: window, isMeetingFirst: isMeetingFirst,
+                                             hasMeetingMessage: beta.meeting.message != nil)
         return ScrollView {
             VStack(alignment: .leading, spacing: 10) {
                 // Gives the room above the first message, and only then.

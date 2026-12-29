@@ -117,6 +117,8 @@ import VoiceMacCore
         case .idle, .starting, .recording, .stopping: false
         }
     }
+    /// The notice and Stop must be seen whole. Until the end of the recording the list is away, and a kept text gives way.
+    public var needsRoom: Bool { isBeforeStart || isRunning }
     /// Where the sound of the meetings lies.
     public var folder: URL { store.root }
 
@@ -125,6 +127,8 @@ import VoiceMacCore
     /// "Record a Meeting…". Nothing is chosen for the user, and nothing asks macOS for a permission.
     public func choose() {
         guard phase == .idle else { return }
+        // Its stop button is in the list, which goes away now.
+        stopPlaying()
         message = nil
         phase = .choosing([])
         loop?.cancel()

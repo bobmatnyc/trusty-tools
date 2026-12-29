@@ -39,17 +39,50 @@ import Testing
         #expect(rig.capture.started == [zoom])
     }
 
-    /// Full makes room for the notice as long as this is true.
-    @Test func theNoticeHasItsRoomOnlyUntilStartOrCancel() async {
+    /// While `needsRoom` is true the list is away and Full makes room.
+    @Test func theMeetingHasItsRoomFromTheChoiceToTheEnd() async {
         let rig = Rig()
         await rig.recorder.settle()
-        #expect(!rig.recorder.isBeforeStart)
-        await rig.ask()
-        #expect(rig.recorder.isBeforeStart)
+        #expect(!rig.recorder.isBeforeStart && !rig.recorder.needsRoom)
+        rig.recorder.choose()
+        #expect(rig.recorder.isBeforeStart && rig.recorder.needsRoom, "the choice of the app")
+        await rig.wait { rig.recorder.phase == .choosing([zoom]) }
+        rig.recorder.pick(zoom)
+        #expect(rig.recorder.isBeforeStart && rig.recorder.needsRoom, "the notice")
         rig.recorder.cancel()
-        #expect(!rig.recorder.isBeforeStart)
+        #expect(!rig.recorder.isBeforeStart && !rig.recorder.needsRoom)
         await rig.record()
-        #expect(!rig.recorder.isBeforeStart)
+        #expect(!rig.recorder.isBeforeStart && rig.recorder.needsRoom)
+        rig.recorder.stop()
+        await rig.recorder.settle()
+        #expect(!rig.recorder.needsRoom)
+    }
+
+    /// The smallest Full with a kept text. The rows are estimates, on the high side: 16 points for each 90 letters.
+    @Test(arguments: [[TrackWarning.microphoneSilent, .othersSilent], [.microphoneSilent, .othersQuiet, .othersMissing]])
+    func stopIsSeenInTheSmallestWindow(warnings: [TrackWarning]) async {
+        let rig = Rig()
+        await rig.record()
+        let window = FullLayout.windowHeight
+        let messages = FullLayout.messagesLimit(window: window, isMeetingFirst: rig.recorder.needsRoom, hasMeetingMessage: false)
+        let lines = warnings.reduce(CGFloat(0)) { (sum: CGFloat, warning: TrackWarning) -> CGFloat in
+            sum + CGFloat((warning.line.count + 89) / 90) * 16 + 12
+        }
+        // What Beta always has, the title, the time and Stop.
+        let beta: CGFloat = 16 + 28 + 12 + 1 + 12 + 16, recording: CGFloat = 16 + 12 + 32 + 12 + 28
+        #expect(FullLayout.height + messages + 1 + beta + recording + lines <= window)
+        await rig.stop()
+    }
+
+    @Test func aNewMeetingEndsThePlayingOne() async throws {
+        let rig = Rig()
+        await rig.recordOne()
+        let meeting = try #require(rig.recorder.meetings.first)
+        rig.recorder.play(meeting)
+        #expect(rig.recorder.playing == meeting.id)
+        rig.recorder.choose()
+        #expect(rig.recorder.playing == nil && rig.player.files.isEmpty)
+        rig.recorder.cancel()
     }
 
     @Test func aRecordingHasBothTracksAndNothingAfterStop() async throws {
