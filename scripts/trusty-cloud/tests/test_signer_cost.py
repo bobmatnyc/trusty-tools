@@ -212,7 +212,7 @@ class SignerCostTest(LogCase):
 
     def test_a_log_that_is_gone_is_never_a_cost_of_zero(self):
         self.call("pm", (1000, 100, 0, 0))
-        self.log.unlink()
+        self.log.unlink(missing_ok=True)
         turns = {"turns": [{**turn("pm", 9, 9), "cost_usd": 0.5}, {**turn("coder", 9, 9), "cost_usd": 0.5}]}
         for transcript in ({"turns": [turn("pm", 9, 9), turn("coder", 9, 9)]}, turns):
             cost = self.doc(transcript, teardown={"result": "clean", "leftover": []})["cost"]
@@ -228,7 +228,7 @@ class CompletedRunTest(RealSigner, CompletionCase):
     def test_the_status_after_the_signers_end_settles_the_total_in_metrics_json(self):
         """A call the stop cut is logged after the run's last write; `status` is the last step of a decommission."""
         log = self.tmp / "signer.jsonl"
-        log.unlink()
+        log.unlink(missing_ok=True)
         proc = self.start_signer(log)
         self.run_to_its_end()
         self.assert_completed(["done"])

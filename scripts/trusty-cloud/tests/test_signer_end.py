@@ -136,9 +136,10 @@ class CrashTest(OwnSigner, RealAgentCase):
                 _, out, err = self.verb(verb, self.state["run_id"])
                 self.assert_signer_gone()
                 self.assert_ended_by(f"tc-run {verb}")
-                if verb != "finalize":                  # it keeps the node's containers, as before
-                    self.assertIn("signer=ended\n", out, err)
-                    self.assert_nothing_left()
+                self.assertIn("signer=ended\n", out, err)
+                if verb == "finalize":                  # it keeps the node's containers, as before
+                    self.verb("cleanup", self.state["run_id"])
+                self.assert_nothing_left()
 
     def test_cleanup_all_after_a_kill_of_the_driver(self):
         self.crash()
@@ -177,6 +178,9 @@ class CrashInTheTestStepTest(OwnSigner, RealAgentCase):
                 self.assertIn("run.work_status=done", self.verb("status", self.state["run_id"])[1])
                 if verb == "finalize":                  # it tests the saved patch: the container is gone
                     self.assertEqual((state["test_run"]["exit_code"], bool(state["finalized_at"])), (0, True))
+                    code, out, err = self.verb("cleanup", self.state["run_id"])
+                    self.assertEqual((code, "cleanup:clean" in out), (0, True), out + err)
+                    self.assert_nothing_left()
                 else:
                     self.assertEqual((state["stop"]["patch_saved"], doc["test"]["exit_code"]), (True, "unknown"))
                     self.assert_nothing_left()
