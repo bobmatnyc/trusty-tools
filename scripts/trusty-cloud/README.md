@@ -183,8 +183,10 @@ some seconds after the run's deadline.
   `cancel` and `follow-up` never do.
 - Which process: `start` records the pid from the signer's log and that process's start time in `run.json`
   `signer_process`. Right before each signal tc-run reads the process again. It signals only that pid with that start time and
-  a signer's command, never by port or name. On another start time or no answer from `ps` it sends nothing. `start` refuses a
-  signer that another run in the same runs directory has recorded.
+  a signer's command, never by port or name. On another start time it sends nothing. When `ps` gives no answer it looks again
+  for 3 s (at least twice), then sends nothing.
+- `start` refuses, before any call is paid, a signer that another run in the same runs directory has recorded, and one whose
+  start time it cannot record: tc-run could never end it. The message says why; run `start` again.
 - How: SIGTERM. The signer closes its port, waits up to 5 s for calls in flight, and logs them and its `stop` line. After 10 s
   tc-run sends SIGKILL; such a signer has no `stop` line, so the cost total stays `"unknown"`.
 - Proof: no process has the pid, or the pid now has another start time and is no signer with this run's log. Nothing else counts.
@@ -195,13 +197,17 @@ some seconds after the run's deadline.
 - Printed: `signer=ended`, `alive (pid, port, deadline, tunnel)` or `unknown (why)`, then `signer_end=...`. While it is not
   `ended`, `fully_decommissioned=no: <why>` follows, and `stop`, `teardown`, `cleanup` and `finalize` exit 1. `status` prints
   the same and exits 0. A signer that had ended before counts as ended, with exit 0. Run the verb again: it tries again.
+- Not looked at is not ended: when another verb holds the run for more than 30 s, or `run.json` cannot be read or written, the
+  verb names the run and exits 1. `cleanup --all` then still ends the signers of all other runs. Only a run without a signer, and
+  a `finalize` that the living agent answers, need no proof.
 
 What stays with the operator:
 
 - The agent was killed, and nobody runs one of the verbs above: then only the signer's own deadline ends it (at most 30 min
   after its start). A spent budget signs nothing more, but the signer lives until then.
-- A run directory from before #14626, or one whose `start` could not read the process (`signer_process.why`): tc-run sends no
-  signal and says so, with the pid. Look at it with `ps -ww -o pid,lstart,command -p <pid>`, then `kill <pid>`.
+- A run directory from before #14626: tc-run sends no signal and says so, with the pid. Look at it with
+  `ps -ww -o pid,lstart,command -p <pid>`, then `kill <pid>`. When the log's signer started after that run, it can be a later
+  run's, so tc-run names no pid.
 - A refused `start` has no run, so its signer stays: use it for the next `start`, or end it.
 - A signer on another host: the list of processes is this host's only.
 
@@ -237,7 +243,7 @@ only whether the containers are proven gone. `stop`, `teardown`, `cleanup <run-i
 `status` prints it and exits 0. After a kill of the agent, `stop`, `teardown` and `cleanup` do not try to save, so they
 report the last copy in the same way. When the agent had saved `patch.diff` before the kill, e.g. in the test step, `run.json`
 says so since that moment (`patch.tasks`: how many tasks it covers, #14626): the work counts as saved, `stop.patch_saved` is
-true, and `finalize` tests that patch until the run's deadline. On `--node local` the work directory stays in the run directory, where `finalize`
+true, and `finalize` tests that patch until the run's deadline, after it has removed the killed run's own test container. On `--node local` the work directory stays in the run directory, where `finalize`
 reads it, so nothing counts as lost there. The driver never tests or applies `recovered.diff`: look at it, then use
 `git apply` on the pinned SHA.
 
