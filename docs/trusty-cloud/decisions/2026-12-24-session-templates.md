@@ -1,7 +1,7 @@
 # Start a cloud session from a session template
 
 - **Date:** 2026-12-24
-- **State:** decided by the owner for the form (2026-12-25); the first part is built, not merged; the rest is proposed
+- **State:** decided by the owner for the form (2026-12-25); the first part is built; the rest is proposed
 - **Follow-up:** [#14197](https://github.com/bobmatnyc/trusty-tools/issues/14197)
 
 ## Decision

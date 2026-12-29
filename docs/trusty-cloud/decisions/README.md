@@ -22,4 +22,4 @@ Decision records for trusty-cloud. Each record states a decision, or an open que
 | [2026-12-23-work-status-and-node-status](./2026-12-23-work-status-and-node-status.md) | Keep work status apart from node status | decided |
 | [2026-12-24-claude-code-second-engine](./2026-12-24-claude-code-second-engine.md) | Evaluate Claude Code as a second engine | under evaluation at the owner's request; mechanism proposed |
 | [2026-12-24-host-cost-apart-from-inference](./2026-12-24-host-cost-apart-from-inference.md) | Show host cost apart from inference cost | requested by the owner; mechanism proposed |
-| [2026-12-24-session-templates](./2026-12-24-session-templates.md) | Start a cloud session from a session template | form decided; first part built, not merged; the rest proposed |
+| [2026-12-24-session-templates](./2026-12-24-session-templates.md) | Start a cloud session from a session template | form decided; first part built; the rest proposed |

@@ -137,7 +137,9 @@ FORMS = {
     "`:` or `=`": (*(f"{label}: {HUNTER}" for label in LABELS), *(f"{label.upper()}S={HUNTER}" for label in LABELS), *(f"db{label}s = {HUNTER}" for label in LABELS),
                    *(f"my_{label.title()} := '{HUNTER}'" for label in LABELS)),
     "also in bold or italics": ("Pass" + f"word: **{HUNTER}**", "- **Pass" + f"word**: **{HUNTER}**", "API_" + f"KEY = *{HUNTER}*",
-                               "pass" + f"word:\n* {HUNTER}", "**Tok" + f"en:** **{HUNTER}**"),
+                               "pass" + f"word:\n* {HUNTER}", "**Tok" + f"en:** **{HUNTER}**",
+                               *(f"_{label}_: _{HUNTER}_" for label in LABELS), *(f"- __{label.title()}s__ = __{HUNTER}__" for label in LABELS),
+                               "**_API_" + f"KEY_**: {HUNTER}", "_Author" + f"ization_: _Bearer {HUNTER}_", "__Author" + f"ization:__ __Basic {HUNTER}__"),
     "also with a backslash before it": ('curl -d "{\\"pass' + f'word\\": \\"{HUNTER}\\"}}"', "{\\'api_" + f"key\\': \\'{HUNTER}\\'}}",
                                        '"{\\"Author' + f'ization\\": \\"Bearer {HUNTER}\\"}}"'),
     "a bracket or a quote": (f"config['pass" + f"word'] = '{HUNTER}'", f'env["API_TOK' + f'EN"]: {HUNTER}', f"`pass" + f"word`: {HUNTER}"),
@@ -388,7 +390,8 @@ class RefusalTest(TemplateCase):
         for text in ("ssh://git" + AT + "host.invalid/x", URL + "git" + AT + "host.invalid/x", "docker run -u 1000:1000 x", '-v "$PWD":/work', "pass" + "word: ****",
                      "\u26a0\ufe0f", "/home/agent/x", "Use `--pass" + "word`, or --tok" + "en, or --api-key.", "tool --show-keys --all", "tool --keys", "(--tokens)",
                      "--pass" + "word -", "A well-known-key point.", "- name: build\n  value: 3", '-v \\"$PWD\\":/work', "Use --max-tok" + "ens. Then go on.",
-                     "See --auth.tok" + "en. Then go on.", "--auth.tok" + "en --all", "--config.file x", "sort -u names.txt", "-user x"):
+                     "See --auth.tok" + "en. Then go on.", "--auth.tok" + "en --all", "--config.file x", "my_tok" + "en_count: 5, key_id = 7",
+                     "The _key_ point: be brief. Name it __tok" + "en_limit__: a number.", "sort -u names.txt", "-user x"):
             with self.subTest(text=ascii(text)):
                 self.assertIsNone(template.problem(text))
 
@@ -483,8 +486,8 @@ class RefusalTest(TemplateCase):
 
     def test_a_large_file_of_near_misses_is_read_fast(self):
         parts = ("key", "://", "~", "sk-", "git@", "://git@", "-u ", "-u", "-u`", "-u a", "--", "--a-", "--pass", "name: ", "name:", "value:", "value:\n", "name: a", "name: key ", "value: a ", "name: key\n", "-key", "--key ", "-key-", "'", "a:", "-u'", "eyJa", "eyJ.", "-", "- ",
-                 "--a.", ".-", "-.", "--key.", "--key=", "--key=-", "key: *", "key:* ", "key\\", "key\\\":", "* ", "\\", "authorization\\", "#", "=", ":", "*", "\n", " ", "\u00a0", "/", ".", "a", "eyJ", "/home/", "/home/agent/", "/users/", "authorization:", "?", "&x-a", '"', "$HOME", "0", "\ufdfa", "\u0301")
-        heads = ("", "key", "://", "git@", "-u", "--", "--pass", "name:", "value:", "name: a", "authorization:", "/home/agent/", "?", "eyJ", "--key", "--.", "--key.", "--key=", "key:", "key\\", "authorization\\", "-u'", "value: a", "name: key ")
+                 "--a.", ".-", "-.", "--key.", "--key=", "--key=-", "key: *", "key:* ", "key\\", "key\\\":", "key_", "_", "authorization_", "authorization:_", "* ", "\\", "authorization\\", "#", "=", ":", "*", "\n", " ", "\u00a0", "/", ".", "a", "eyJ", "/home/", "/home/agent/", "/users/", "authorization:", "?", "&x-a", '"', "$HOME", "0", "\ufdfa", "\u0301")
+        heads = ("", "key", "://", "git@", "-u", "--", "--pass", "name:", "value:", "name: a", "authorization:", "/home/agent/", "?", "eyJ", "--key", "--.", "--key.", "--key=", "key:", "key\\", "authorization\\", "key_", "authorization:_", "-u'", "value: a", "name: key ")
         texts = [head + part * (32700 // len(part.encode())) for part in parts for head in heads]
         texts += ["-----BEGIN " + "A" * 32000, "://" + "a" * 32000 + " ", "/home/agent/" + "a/" * 16000 + ".", "key:" + "*" * 16000 + " " * 16000 + "*",
                   "key:" + "* " * 16000]

@@ -70,8 +70,8 @@ RULES = [
     # `git@host` alone is no sign-in; one more `@` before the path is.
     ("url-sign-in", re.compile(r":(?:\\?/){2}(?!git@[^\s/@]*(?![^\s/]))[^\s/]*@|git@[^\s/@]+@")),
     ("url-signature", re.compile(r"(?i)[?&;](?:x-[a-z]{1,8}-)?sig(?:nature)?=[^\s&]")),
-    ("authorization", re.compile(r"(?i)authorization[\"'`*\])\\]*\s*[:=,][\"'`*\s\\]*(?:bearer|basic)\s+\S")),
-    ("secret-assignment", re.compile(rf"(?i){LABEL}s?[\"'`*\])\\]*\s*[:=][=>]?[\s*]*[^\s*]")),
+    ("authorization", re.compile(r"(?i)authorization[\"'`*_\])\\]*\s*[:=,][\"'`*_\s\\]*(?:bearer|basic)\s+\S")),
+    ("secret-assignment", re.compile(rf"(?i){LABEL}s?[\"'`*_\])\\]*\s*[:=][=>]?[\s*]*[^\s*]")),
     # `(?>...)`: only the first of a line is tried, else a line of many would take the square of its length.
     ("secret-name-and-value", re.compile(rf"(?im)^(?>[^\n]*?{NAMED}){NEXT}{VALUED}|^(?>[^\n]*?{VALUED}){NEXT}{NAMED}")),
     # A name with dots is a second form: one form for both would start again at each `-` after a dot. A last dot ends a sentence.
