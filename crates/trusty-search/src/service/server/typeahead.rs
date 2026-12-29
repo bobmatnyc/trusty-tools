@@ -5,7 +5,7 @@
 //! (2) richer in blended mode for debounced invocations (semantic + KG).
 //! A separate core keeps the main search body uncomplicated.
 //! What: [`typeahead_report`] takes `q`, `limit` and `mode`, runs
-//! `CodeIndexer::search` with the appropriate `SearchStage`, and maps the
+//! `CodeIndexer::search_once` with the appropriate `SearchStage`, and maps the
 //! results to `TypeaheadHit` slices via the shared `TypeaheadHit::from_chunk`
 //! constructor. #9535 deleted the HTTP handler that wrapped it.
 //! Test: `typeahead_tests.rs`.
@@ -55,8 +55,9 @@ pub struct TypeaheadParams {
 /// Why: per-keystroke autocomplete needs a sub-30 ms answer in lexical mode
 /// (no embedding call); blended mode adds the vector lane for richer
 /// suggestions when the client debounces input.
-/// What: short-circuits on empty/whitespace `q`, clamps `limit`, calls
-/// `CodeIndexer::search` with the lexical stage or, for blended, the unpinned
+/// What: short-circuits on empty/whitespace `q`, clamps `limit`, refuses an
+/// index whose corpus failed to open with `503` (#4087, #5917), calls
+/// `CodeIndexer::search_once` with the lexical stage or, for blended, the unpinned
 /// hybrid stage without KG expansion (#13406), and maps chunks to
 /// `TypeaheadHit`s. A refusal keeps its status beside its body, because that
 /// status is what [`crate::service::rpc::error::rpc_error_from_http`] turns
@@ -64,7 +65,9 @@ pub struct TypeaheadParams {
 /// Test: `typeahead_over_the_socket_matches_the_http_body`,
 /// `an_unknown_index_reports_not_found_on_every_query_method`,
 /// `typeahead_unknown_index_returns_404`,
-/// `typeahead_blended_keeps_the_hybrid_ranking_and_lexical_tags`.
+/// `typeahead_blended_keeps_the_hybrid_ranking_and_lexical_tags`,
+/// `typeahead_over_an_index_whose_corpus_failed_to_open_returns_503`,
+/// `typeahead_over_a_healthy_empty_index_answers_empty`.
 pub(crate) async fn typeahead_report(
     state: &Arc<SearchAppState>,
     id: &str,
@@ -97,6 +100,11 @@ pub(crate) async fn typeahead_report(
             ))
         }
     };
+
+    // #5917: such an index holds no rows, so its search answers "no matches".
+    if let Some((status, body)) = super::degraded::corpus_failure_response(id, &handle).await {
+        return Err((status, body.0));
+    }
 
     // Build the SearchQuery. Lexical mode skips the ONNX embedding call
     // entirely; blended runs the hybrid pipeline.
