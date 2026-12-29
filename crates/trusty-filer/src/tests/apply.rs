@@ -67,7 +67,8 @@ fn apply_refuses_a_symlink_swapped_in() {
 
 #[test]
 fn apply_refuses_a_plan_edited_to_leave_the_scope() {
-    let (tree, plan) = two();
+    let tree = Tree::new(&[("a.pdf", "1"), ("Docs/x", "")]);
+    let plan = tree.plan(&[by_extension("pdf", "Docs")]);
     let outside = Tree::new(&[]);
     for target in [
         outside.at("a.pdf"),
@@ -75,11 +76,12 @@ fn apply_refuses_a_plan_edited_to_leave_the_scope() {
         tree.at("Docs/../../a.pdf"),
     ] {
         let mut edited = plan.clone();
-        let Some(Op::Move { to, .. }) = edited.ops.get_mut(1) else {
+        let Some(Op::Move { to, .. }) = edited.ops.get_mut(0) else {
             panic!("{edited:?}");
         };
         *to = target;
-        refusal(&tree, &edited, &Fake::default());
+        let error = refusal(&tree, &edited, &Fake::default());
+        assert!(matches!(error, FilerError::OutsideScope { .. }), "{error}");
     }
 }
 
