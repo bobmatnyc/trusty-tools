@@ -16,13 +16,13 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::io;
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use rusqlite::{Connection, ErrorCode, Transaction, TransactionBehavior, params};
 
-use super::{FileStoreError, PruneBounds, RECORD_FILE};
+use super::private::{private_dir, private_file};
+use super::{FileStoreError, RECORD_FILE};
 
 /// The schema; every statement is idempotent.
 const SCHEMA: &str = "
@@ -31,6 +31,8 @@ CREATE TABLE IF NOT EXISTS files (
     kind TEXT NOT NULL,
     size INTEGER NOT NULL,
     mtime_ns INTEGER NOT NULL,
+    ctime_ns INTEGER NOT NULL,
+    inode INTEGER NOT NULL,
     sha256 TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS changes (
@@ -48,10 +50,19 @@ CREATE TABLE IF NOT EXISTS changes (
 );
 CREATE INDEX IF NOT EXISTS changes_at ON changes(at);
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS scans (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    scan_id TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    status TEXT NOT NULL,
+    seen INTEGER NOT NULL,
+    blind INTEGER NOT NULL,
+    errors INTEGER NOT NULL,
+    hashed INTEGER NOT NULL,
+    full_rehash INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS scans_at ON scans(at);
 ";
-
-/// The `meta` key set once the first scan wrote its baseline.
-const BASELINE_KEY: &str = "baselined_at";
 
 /// What a tracked path is: a regular file or a symbolic link (never followed).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,6 +95,9 @@ pub struct FileRow {
     /// Bytes; for a link, the length of its target.
     pub size: u64,
     pub mtime_ns: i64,
+    /// Status-change time; see [`super::hash::Stamp`].
+    pub ctime_ns: i64,
+    pub inode: i64,
     /// Hex sha256 of the content; for a link, of its target path.
     pub sha256: String,
 }
@@ -245,6 +259,11 @@ impl Record {
         &self.path
     }
 
+    /// The connection, for the record's sibling modules.
+    pub(super) fn connection(&self) -> &Connection {
+        &self.conn
+    }
+
     /// Begin the one write transaction (`BEGIN IMMEDIATE`).
     pub(crate) fn begin(&mut self) -> Result<Tx<'_>, FileStoreError> {
         let tx = self
@@ -259,7 +278,7 @@ impl Record {
 
     /// Every tracked path and its state.
     pub fn tracked(&self) -> Result<BTreeMap<String, FileRow>, FileStoreError> {
-        load_files(&self.conn, &self.path)
+        load_files(&self.conn, &self.path, None)
     }
 
     /// The newest `limit` changes, newest first.
@@ -340,31 +359,38 @@ impl RawChange {
 
 /// The one write transaction; dropped without [`Tx::commit`], it rolls back.
 pub(crate) struct Tx<'c> {
-    tx: Transaction<'c>,
-    path: &'c Path,
+    pub(super) tx: Transaction<'c>,
+    pub(super) path: &'c Path,
 }
 
 impl Tx<'_> {
-    fn fail(&self) -> impl Fn(rusqlite::Error) -> FileStoreError + '_ {
+    pub(super) fn fail(&self) -> impl Fn(rusqlite::Error) -> FileStoreError + '_ {
         move |e| sql_error(self.path, e)
     }
 
     /// Every tracked path, read inside the transaction.
     pub(crate) fn files(&self) -> Result<BTreeMap<String, FileRow>, FileStoreError> {
-        load_files(&self.tx, self.path)
+        load_files(&self.tx, self.path, None)
+    }
+
+    /// One tracked path's state, read inside the transaction.
+    pub(crate) fn file(&self, path: &str) -> Result<Option<FileRow>, FileStoreError> {
+        Ok(load_files(&self.tx, self.path, Some(path))?.remove(path))
     }
 
     /// Insert or replace one path's state.
     pub(crate) fn upsert(&self, path: &str, row: &FileRow) -> Result<(), FileStoreError> {
         self.tx
             .execute(
-                "INSERT OR REPLACE INTO files (path, kind, size, mtime_ns, sha256) \
-                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                "INSERT OR REPLACE INTO files (path, kind, size, mtime_ns, ctime_ns, inode, \
+                 sha256) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
                 params![
                     path,
                     row.kind.as_str(),
                     to_i64(row.size),
                     row.mtime_ns,
+                    row.ctime_ns,
+                    row.inode,
                     row.sha256
                 ],
             )
@@ -403,51 +429,6 @@ impl Tx<'_> {
         Ok(())
     }
 
-    /// Whether a first scan already wrote its baseline.
-    pub(crate) fn baselined(&self) -> Result<bool, FileStoreError> {
-        let n: i64 = self
-            .tx
-            .query_row(
-                "SELECT COUNT(*) FROM meta WHERE key = ?1",
-                [BASELINE_KEY],
-                |r| r.get(0),
-            )
-            .map_err(self.fail())?;
-        Ok(n > 0)
-    }
-
-    /// Mark the baseline as written.
-    pub(crate) fn set_baselined(&self, at_ms: i64) -> Result<(), FileStoreError> {
-        self.tx
-            .execute(
-                "INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)",
-                params![BASELINE_KEY, at_ms.to_string()],
-            )
-            .map_err(self.fail())?;
-        Ok(())
-    }
-
-    /// Drop change rows older than the age bound, then all but the newest
-    /// `max_rows`; the number of rows dropped.
-    /// Test: `super::tests::pruning_drops_rows_past_the_age_or_count_bound`.
-    pub(crate) fn prune(&self, now_ms: i64, bounds: PruneBounds) -> Result<usize, FileStoreError> {
-        let age_ms = i64::try_from(bounds.max_age.as_millis()).unwrap_or(i64::MAX);
-        let cutoff = now_ms.saturating_sub(age_ms);
-        let by_age = self
-            .tx
-            .execute("DELETE FROM changes WHERE at < ?1", [cutoff])
-            .map_err(self.fail())?;
-        let by_count = self
-            .tx
-            .execute(
-                "DELETE FROM changes WHERE seq <= \
-                 (SELECT seq FROM changes ORDER BY seq DESC LIMIT 1 OFFSET ?1)",
-                [to_i64(bounds.max_rows)],
-            )
-            .map_err(self.fail())?;
-        Ok(by_age + by_count)
-    }
-
     /// Commit everything this transaction wrote.
     pub(crate) fn commit(self) -> Result<(), FileStoreError> {
         let path = self.path;
@@ -455,96 +436,56 @@ impl Tx<'_> {
     }
 }
 
-/// Read the `files` table through any connection or transaction.
+/// Read the `files` table (or the one row of `only`) through any
+/// connection or transaction.
 fn load_files(
     conn: &Connection,
     record: &Path,
+    only: Option<&str>,
 ) -> Result<BTreeMap<String, FileRow>, FileStoreError> {
     let fail = |e| sql_error(record, e);
     let mut stmt = conn
-        .prepare("SELECT path, kind, size, mtime_ns, sha256 FROM files")
+        .prepare(
+            "SELECT path, kind, size, mtime_ns, ctime_ns, inode, sha256 FROM files \
+             WHERE ?1 IS NULL OR path = ?1",
+        )
         .map_err(fail)?;
     let rows = stmt
-        .query_map([], |r| {
+        .query_map([only], |r| {
             Ok((
                 r.get::<_, String>(0)?,
                 r.get::<_, String>(1)?,
                 r.get::<_, i64>(2)?,
-                r.get::<_, i64>(3)?,
-                r.get::<_, String>(4)?,
+                [
+                    r.get::<_, i64>(3)?,
+                    r.get::<_, i64>(4)?,
+                    r.get::<_, i64>(5)?,
+                ],
+                r.get::<_, String>(6)?,
             ))
         })
         .map_err(fail)?;
     let mut out = BTreeMap::new();
     for row in rows {
-        let (path, kind, size, mtime_ns, sha256) = row.map_err(fail)?;
+        let (path, kind, size, [mtime_ns, ctime_ns, inode], sha256) = row.map_err(fail)?;
         let kind = EntryKind::parse(&kind).ok_or_else(|| FileStoreError::Corrupt {
             path: record.to_path_buf(),
             reason: format!("tracked path has an unknown kind `{kind}`"),
         })?;
         let size = u64::try_from(size).unwrap_or(0);
-        out.insert(
-            path,
-            FileRow {
-                kind,
-                size,
-                mtime_ns,
-                sha256,
-            },
-        );
+        let row = FileRow {
+            kind,
+            size,
+            mtime_ns,
+            ctime_ns,
+            inode,
+            sha256,
+        };
+        out.insert(path, row);
     }
     Ok(out)
 }
 
-fn to_i64(n: u64) -> i64 {
+pub(super) fn to_i64(n: u64) -> i64 {
     i64::try_from(n).unwrap_or(i64::MAX)
-}
-
-/// Create `dir` 0700, or check an existing one is a real directory and set it 0700.
-fn private_dir(dir: &Path) -> Result<(), FileStoreError> {
-    let fail = |what: &'static str, source: io::Error| FileStoreError::Io {
-        what,
-        path: dir.to_path_buf(),
-        source,
-    };
-    match fs::DirBuilder::new().mode(0o700).create(dir) {
-        Ok(()) => {}
-        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
-        Err(e) => return Err(fail("create the record directory", e)),
-    }
-    let meta = fs::symlink_metadata(dir).map_err(|e| fail("read the record directory", e))?;
-    if !meta.is_dir() {
-        return Err(fail(
-            "use the record directory",
-            io::Error::other("it is not a directory (a link is not followed)"),
-        ));
-    }
-    fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
-        .map_err(|e| fail("set the record directory to 0700", e))
-}
-
-/// Create `path` 0600 without following a link, or check and set an existing one.
-fn private_file(path: &Path) -> Result<(), FileStoreError> {
-    let fail = |what: &'static str, source: io::Error| FileStoreError::Io {
-        what,
-        path: path.to_path_buf(),
-        source,
-    };
-    let file = fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(path)
-        .map_err(|e| fail("open the record", e))?;
-    let meta = file.metadata().map_err(|e| fail("read the record", e))?;
-    if !meta.is_file() {
-        return Err(fail(
-            "use the record",
-            io::Error::other("it is not a regular file"),
-        ));
-    }
-    file.set_permissions(fs::Permissions::from_mode(0o600))
-        .map_err(|e| fail("set the record to 0600", e))
 }

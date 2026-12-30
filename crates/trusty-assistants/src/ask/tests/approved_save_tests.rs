@@ -519,3 +519,38 @@ async fn a_refused_duplicate_save_cites_the_existing_file_without_a_no_file_note
     assert!(answer.contains(&format!("`{named}`")), "{answer}");
     assert_eq!(snapshot(&project).len(), 1);
 }
+
+/// Why: the file store — an approved category save lands in the store, so it
+/// is ta's own write: one `who = assistant` row, and the next scan adds none.
+/// Fails before the save was routed through the file store writer: that
+/// save left no row, and the next scan recorded it as `outside`.
+#[tokio::test]
+async fn an_approved_category_save_is_recorded_as_the_assistants() {
+    use crate::filestore::{ChangeKind, FileStore, Options, Record, Who, scan};
+    let tmp = tempfile::tempdir().unwrap();
+    let (home, _project) = project_home(&tmp);
+    let store = FileStore::for_home(&home).expect("store");
+    assert!(
+        scan(&store, &Options::default())
+            .expect("baseline")
+            .baseline
+    );
+
+    let out = approved(&home, brief_args()).await;
+    assert_eq!(out["status"], "saved", "{out}");
+    assert!(out.get("file_store_warning").is_none(), "{out}");
+    let record =
+        Record::open(store.record_dir(), std::time::Duration::from_secs(1)).expect("record");
+    let rows = record.recent(10).expect("rows");
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert_eq!(
+        (rows[0].kind, rows[0].who),
+        (ChangeKind::Add, Who::Assistant)
+    );
+    assert_eq!(rows[0].path, format!("media/briefs/{}.md", brief_id()));
+    assert_eq!(rows[0].sha256, Some(sha(labelled(BRIEF).as_bytes())));
+
+    let after = scan(&store, &Options::default()).expect("scan");
+    assert_eq!((after.changes(), after.hashed), (0, 0), "{after:?}");
+    assert_eq!(record.recent(10).expect("rows").len(), 2);
+}

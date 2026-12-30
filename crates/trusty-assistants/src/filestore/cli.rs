@@ -8,13 +8,16 @@
 //! with a record). `scan` prints one summary per store and each path it
 //! could not read on stderr; a scan error or an unread path fails the
 //! command after the other stores ran. `log` prints the newest `--limit`
-//! (default 20) changes, newest first: never file contents.
+//! (default 20) changes and incomplete scans, newest first: never file
+//! contents.
 //! Test: `super::tests::log_lines_show_no_content`.
 
 use anyhow::{Result, bail};
 use chrono::{SecondsFormat, TimeZone, Utc};
 
-use super::{Change, FILESTORE_DIR, FileStoreError, Options, Record, scan_home};
+use super::{
+    Change, ChangeKind, FILESTORE_DIR, FileStoreError, Options, Record, ScanRow, scan_home,
+};
 use crate::assistants::{AssistantHome, AssistantInstanceId};
 
 /// `ta files --help`.
@@ -29,7 +32,8 @@ since the last scan (add, modify, delete, rename) as `outside`; ta's own\n\
 writes are recorded as `assistant` when they happen. The record is\n\
 <home>/filestore/filestore.sqlite3, outside the store; .git and secret\n\
 names are skipped and links are never followed. log prints recent changes\n\
-with sizes and sha256 digests, never file contents. Without --assistant,\n\
+with sizes and sha256 digests, never file contents, and each scan that\n\
+could not read the whole store (it records no delete). Without --assistant,\n\
 every instance is used.\n",
 );
 
@@ -156,8 +160,21 @@ fn log_all(homes: &[AssistantHome], limit: usize) -> Result<()> {
             }
             continue;
         };
-        for change in record.recent(limit)? {
-            let line = log_line(&change);
+        // Changes and incomplete scans, newest first, `limit` in all.
+        let mut lines: Vec<(i64, String)> = record
+            .recent(limit)?
+            .iter()
+            .map(|c| (c.at_ms, log_line(c)))
+            .chain(
+                record
+                    .incomplete_scans(limit)?
+                    .iter()
+                    .map(|r| (r.at_ms, scan_line(r))),
+            )
+            .collect();
+        lines.sort_by(|a, b| b.0.cmp(&a.0));
+        lines.truncate(limit);
+        for (_, line) in lines {
             if prefix {
                 println!("{id}\t{line}");
             } else {
@@ -168,15 +185,31 @@ fn log_all(homes: &[AssistantHome], limit: usize) -> Result<()> {
     Ok(())
 }
 
+/// An incomplete scan as one line: no delete was recorded by it.
+/// Test: `super::tests::an_incomplete_scan_is_logged_and_records_no_delete`.
+pub fn scan_line(r: &ScanRow) -> String {
+    format!(
+        "scan\t{}\tincomplete\tseen={}\tblind={}\terrors={}\thashed={}\t(no delete recorded)",
+        rfc3339(r.at_ms),
+        r.seen,
+        r.blind,
+        r.errors,
+        r.hashed
+    )
+}
+
+fn rfc3339(at_ms: i64) -> String {
+    Utc.timestamp_millis_opt(at_ms)
+        .single()
+        .map(|t| t.to_rfc3339_opts(SecondsFormat::Secs, true))
+        .unwrap_or_else(|| at_ms.to_string())
+}
+
 /// One change as a tab-separated line: seq, time, kind, who, path, size and
 /// the first 12 hex digits of each digest. Paths are escaped for the terminal.
 /// Test: `super::tests::log_lines_show_no_content`.
 pub fn log_line(c: &Change) -> String {
-    let at = Utc
-        .timestamp_millis_opt(c.at_ms)
-        .single()
-        .map(|t| t.to_rfc3339_opts(SecondsFormat::Secs, true))
-        .unwrap_or_else(|| c.at_ms.to_string());
+    let at = rfc3339(c.at_ms);
     let short = |d: &Option<String>| {
         d.as_deref()
             .map(|d| d.chars().take(12).collect::<String>())
@@ -188,8 +221,14 @@ pub fn log_line(c: &Change) -> String {
         None => c.path.escape_debug().to_string(),
     };
     let size = c.size.map_or_else(|| "-".into(), |s| s.to_string());
+    // A baseline row's size is the number of tracked paths, not bytes.
+    let label = if c.kind == ChangeKind::Baseline {
+        "files"
+    } else {
+        "size"
+    };
     format!(
-        "{}\t{at}\t{}\t{}\t{path}\tsize={size}\tsha256={}\tprev={}",
+        "{}\t{at}\t{}\t{}\t{path}\t{label}={size}\tsha256={}\tprev={}",
         c.seq,
         c.kind.as_str(),
         c.who.as_str(),

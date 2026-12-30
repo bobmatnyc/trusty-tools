@@ -1,29 +1,29 @@
-//! ta's one writer into a store: the only change recorded as `who = assistant`.
+//! ta's writes into a store: the only changes recorded as `who = assistant`.
 //!
 //! Why: a scan cannot know who wrote a difference, so ta's own writes must
 //! be recorded when they happen; the next scan then finds no difference.
-//! What: [`write_file`] takes the record's write lock first (so no scan
-//! runs between the write and its record), writes a temp file beside the
-//! target and renames it over the target, then upserts `files` and appends
-//! one `add` or `modify` row in the same transaction. A path that is not
-//! plain and relative, is excluded, or passes through a link is refused, so
-//! a write never leaves the store. Unchanged content writes no row.
-//! If the commit fails after the rename, the error is returned and the next
-//! scan records the content as `outside`.
+//! What: [`write_recorded`] takes the record's write lock first (so no scan
+//! runs between a write and its record), runs the caller's write, then hashes
+//! the written file from disk and upserts `files` and appends one `add` or
+//! `modify` row in the same transaction; unchanged content writes no row.
+//! Each ta path that writes into a store goes through it: [`write_file`] (a
+//! temp file renamed over the target) and the approved `save_markdown`
+//! category save. A path that is not plain and relative, is excluded, or
+//! passes through a link is refused, so a write never leaves the store.
 //! Test: `super::tests::a_ta_write_gives_one_assistant_row_and_the_next_scan_adds_none`,
 //! `super::tests::the_writer_refuses_paths_outside_or_excluded`,
-//! `super::tests::a_locked_record_is_an_error_and_state_does_not_advance`.
+//! `super::tests::a_locked_record_is_an_error_and_state_does_not_advance`,
+//! `crate::ask::tests::approved_save_tests::an_approved_category_save_is_recorded_as_the_assistants`.
 
 use std::fs;
 use std::io::{self, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
-use sha2::{Digest, Sha256};
-
 use super::exclude::{TEMP_PREFIX, path_excluded};
-use super::record::{ChangeKind, EntryKind, FileRow, NewChange, Record, Who};
-use super::scan::{hex, mtime_ns};
+use super::hash::hash_file;
+use super::record::{ChangeKind, EntryKind, FileRow, NewChange, Record, Tx, Who};
+use super::walk::row;
 use super::{FileStore, FileStoreError, Options};
 
 /// What one write recorded.
@@ -34,54 +34,62 @@ pub struct WriteOutcome {
     pub sha256: String,
 }
 
-/// Write `bytes` to the store-relative `rel` and record it as the assistant's.
+/// Why a [`write_recorded`] call did not both write and record.
+#[derive(Debug)]
+pub enum RecordedWriteError<E> {
+    /// The path was refused or the record could not be locked; nothing was written.
+    NotStarted(FileStoreError),
+    /// The caller's write failed; nothing was recorded.
+    Write(E),
+    /// The write landed but its record failed; the next scan records it as `outside`.
+    NotRecorded(FileStoreError),
+}
+
+/// Run `write`, which creates or replaces the store-relative `rel`, under
+/// the record's lock, and record the result as the assistant's.
 /// Test: see the module doc.
-pub fn write_file(
+pub fn write_recorded<T, E>(
     store: &FileStore,
     rel: &str,
-    bytes: &[u8],
     options: &Options,
-) -> Result<WriteOutcome, FileStoreError> {
-    let refused = |reason: &str| FileStoreError::Refused {
-        path: rel.escape_debug().to_string(),
-        reason: reason.to_string(),
-    };
-    let parts = plain_parts(rel).ok_or_else(|| refused("not a plain relative path"))?;
+    write: impl FnOnce() -> Result<T, E>,
+) -> Result<(T, WriteOutcome), RecordedWriteError<E>> {
+    use RecordedWriteError::{NotRecorded, NotStarted};
+    let parts =
+        plain_parts(rel).ok_or_else(|| NotStarted(refused(rel, "not a plain relative path")))?;
     if path_excluded(rel) {
-        return Err(refused("the name is excluded from the store"));
+        return Err(NotStarted(refused(
+            rel,
+            "the name is excluded from the store",
+        )));
     }
-    let target = store.root().join(rel);
-    match fs::symlink_metadata(&target) {
-        Ok(meta) if meta.file_type().is_symlink() => {
-            return Err(refused("the target is a link; links are not followed"));
-        }
-        Ok(meta) if !meta.is_file() => return Err(refused("the target is not a regular file")),
-        Ok(_) => {}
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-        Err(e) => return Err(io_error("read the target", &target, e)),
-    }
-
     // The lock first: no scan can see the new content before it is recorded.
-    let mut record = Record::open(store.record_dir(), options.busy_timeout)?;
-    let tx = record.begin()?;
-    let parent = ensure_parents(store.root(), &parts).map_err(|e| match e {
-        Parent::Link => refused("a parent directory is a link; links are not followed"),
-        Parent::NotDir => refused("a parent is not a directory"),
-        Parent::Io(path, e) => io_error("create the parent directory", &path, e),
-    })?;
-    let sha256 = hex(&Sha256::digest(bytes));
-    let prev = tx.files()?.remove(rel);
-    replace(&parent, &target, bytes)?;
-    let meta =
-        fs::symlink_metadata(&target).map_err(|e| io_error("read the target", &target, e))?;
-    let row = FileRow {
-        kind: EntryKind::File,
-        size: meta.len(),
-        mtime_ns: mtime_ns(&meta),
-        sha256: sha256.clone(),
-    };
-    tx.upsert(rel, &row)?;
-    let kind = match &prev {
+    let mut record = Record::open(store.record_dir(), options.busy_timeout).map_err(NotStarted)?;
+    let tx = record.begin().map_err(NotStarted)?;
+    let prev = tx.file(rel).map_err(NotStarted)?;
+    let value = write().map_err(RecordedWriteError::Write)?;
+
+    let recorded = record_write(&tx, store.root(), &parts, rel, prev.as_ref());
+    let outcome = recorded.map_err(NotRecorded)?;
+    tx.commit().map_err(NotRecorded)?;
+    Ok((value, outcome))
+}
+
+/// Hash the written `rel` from disk and record it in `tx` as the assistant's.
+fn record_write(
+    tx: &Tx<'_>,
+    root: &Path,
+    parts: &[&str],
+    rel: &str,
+    prev: Option<&FileRow>,
+) -> Result<WriteOutcome, FileStoreError> {
+    check_parents(root, parts, rel)?;
+    let target = root.join(rel);
+    let (stamp, sha256) =
+        hash_file(&target).map_err(|e| io_error("read the written file", &target, e))?;
+    let now = row(EntryKind::File, stamp, sha256.clone());
+    tx.upsert(rel, &now)?;
+    let kind = match prev {
         None => Some(ChangeKind::Add),
         Some(old) if old.sha256 == sha256 && old.kind == EntryKind::File => None,
         Some(_) => Some(ChangeKind::Modify),
@@ -91,17 +99,81 @@ pub fn write_file(
             kind,
             path: rel,
             old_path: None,
-            size: Some(row.size),
+            size: Some(now.size),
             sha256: Some(&sha256),
-            prev_sha256: prev.as_ref().map(|p| p.sha256.as_str()),
-            mtime_ns: Some(row.mtime_ns),
+            prev_sha256: prev.map(|p| p.sha256.as_str()),
+            mtime_ns: Some(now.mtime_ns),
             who: Who::Assistant,
             scan_id: None,
         };
         tx.append(&change, chrono::Utc::now().timestamp_millis())?;
     }
-    tx.commit()?;
     Ok(WriteOutcome { kind, sha256 })
+}
+
+/// Write `bytes` to the store-relative `rel` (a temp file renamed over it)
+/// and record it as the assistant's. Any failure is returned; one after the
+/// rename leaves the content for the next scan to record as `outside`.
+/// Test: see the module doc.
+pub fn write_file(
+    store: &FileStore,
+    rel: &str,
+    bytes: &[u8],
+    options: &Options,
+) -> Result<WriteOutcome, FileStoreError> {
+    let target = store.root().join(rel);
+    let write = || -> Result<(), FileStoreError> {
+        let parts = plain_parts(rel).ok_or_else(|| refused(rel, "not a plain relative path"))?;
+        match fs::symlink_metadata(&target) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                return Err(refused(rel, "the target is a link; links are not followed"));
+            }
+            Ok(meta) if !meta.is_file() => {
+                return Err(refused(rel, "the target is not a regular file"));
+            }
+            Ok(_) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(io_error("read the target", &target, e)),
+        }
+        let parent = ensure_parents(store.root(), &parts).map_err(|e| parent_error(rel, e))?;
+        replace(&parent, &target, bytes)
+    };
+    match write_recorded(store, rel, options, write) {
+        Ok(((), outcome)) => Ok(outcome),
+        Err(
+            RecordedWriteError::NotStarted(e)
+            | RecordedWriteError::Write(e)
+            | RecordedWriteError::NotRecorded(e),
+        ) => Err(e),
+    }
+}
+
+fn refused(rel: &str, reason: &str) -> FileStoreError {
+    FileStoreError::Refused {
+        path: rel.escape_debug().to_string(),
+        reason: reason.to_string(),
+    }
+}
+
+fn parent_error(rel: &str, e: Parent) -> FileStoreError {
+    match e {
+        Parent::Link => refused(rel, "a parent directory is a link; links are not followed"),
+        Parent::NotDir => refused(rel, "a parent is not a directory"),
+        Parent::Io(path, e) => io_error("create the parent directory", &path, e),
+    }
+}
+
+/// Refuse when any parent of `rel` under `root` is a link or not a directory.
+fn check_parents(root: &Path, parts: &[&str], rel: &str) -> Result<(), FileStoreError> {
+    let mut dir = root.to_path_buf();
+    for name in parts.iter().take(parts.len().saturating_sub(1)) {
+        dir.push(name);
+        let meta = fs::symlink_metadata(&dir).map_err(|e| io_error("read", &dir, e))?;
+        if !meta.is_dir() {
+            return Err(parent_error(rel, Parent::Link));
+        }
+    }
+    Ok(())
 }
 
 /// The `/`-separated components of `rel` when every one is a plain name

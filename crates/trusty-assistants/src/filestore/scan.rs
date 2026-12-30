@@ -4,24 +4,19 @@
 //! seen only by comparing the tree with the record. A scan at start and on an
 //! interval loses no change across restarts.
 //! What: [`scan`] takes the record's write lock first, so ta's writer and a
-//! scan never interleave; walks the tree with `lstat` only (links recorded,
-//! never followed; excluded names never touched; sockets, FIFOs and devices
-//! skipped); hashes a file only when its kind, size or mtime differ from the
-//! record; then writes the diff and prunes the log in the same transaction.
-//! A path or directory that cannot be read is a [`ScanIssue`]: its recorded
-//! state is kept (never read as a delete) and the report says so.
+//! scan never interleave; [`super::walk`] reads the tree; the diff, a
+//! `scans` row and the log bound are written in the same transaction. Every
+//! [`FileStore::full_rehash_every`]-th scan hashes every file, which finds a
+//! replacement whose stamp did not move. A path or directory that cannot be
+//! read is a [`ScanIssue`]: its recorded state is kept, the scan row says
+//! `incomplete`, and that scan records no delete.
 //! Test: `super::tests` — every acceptance check and error arm.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
-use std::io::{self, Read};
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
-use std::path::Path;
 
-use sha2::{Digest, Sha256};
-
-use super::exclude::is_excluded;
-use super::record::{ChangeKind, EntryKind, FileRow, NewChange, Record, Who};
+use super::record::{ChangeKind, FileRow, NewChange, Record, Who};
+use super::scans::ScanRow;
+use super::walk::{Walk, walk};
 use super::{FileStore, FileStoreError, Options};
 
 /// One path the scan could not read; its recorded state did not advance.
@@ -38,6 +33,10 @@ pub struct ScanReport {
     pub scan_id: String,
     /// This scan wrote the baseline.
     pub baseline: bool,
+    /// Every directory and path was read; only then are deletes recorded.
+    pub complete: bool,
+    /// This scan hashed every file.
+    pub full_rehash: bool,
     /// Paths tracked after the scan.
     pub tracked: usize,
     /// Files (and links) whose content was hashed.
@@ -66,6 +65,12 @@ impl ScanReport {
         if self.baseline {
             line.push_str("; baseline written");
         }
+        if self.full_rehash {
+            line.push_str("; full rehash");
+        }
+        if !self.complete {
+            line.push_str("; INCOMPLETE, no delete recorded");
+        }
         if !self.issues.is_empty() {
             line.push_str(&format!("; {} path(s) not read", self.issues.len()));
         }
@@ -90,7 +95,10 @@ pub(crate) fn scan_with(
     let mut record = Record::open(store.record_dir(), options.busy_timeout)?;
     let tx = record.begin()?;
     let prev = tx.files()?;
-    let walk = walk(store.root(), &prev)?;
+    let since_full = tx.scans_since_full()?;
+    let every = store.full_rehash_every();
+    let full = every > 0 && since_full.saturating_add(1) >= every;
+    let walk = walk(store.root(), &prev, full)?;
     let now = chrono::Utc::now().timestamp_millis();
     let scan_id = uuid::Uuid::new_v4().to_string();
     let baseline = !tx.baselined()?;
@@ -98,6 +106,8 @@ pub(crate) fn scan_with(
     let mut report = ScanReport {
         scan_id: scan_id.clone(),
         baseline,
+        complete: walk.complete(),
+        full_rehash: full,
         hashed: walk.hashed,
         issues: walk.issues.clone(),
         ..ScanReport::default()
@@ -125,12 +135,13 @@ pub(crate) fn scan_with(
         ));
     }
     for (path, row, before) in &diff.modified {
+        let before = Some(before.as_str());
         rows.push(change(
             ChangeKind::Modify,
             path,
             None,
             Some(row),
-            Some(before.as_str()),
+            before,
             &scan_id,
         ));
     }
@@ -146,29 +157,28 @@ pub(crate) fn scan_with(
         ));
     }
     for (old, new) in &diff.renamed {
-        let row = walk.seen.get(new.as_str()).map(|s| &s.row);
+        let row = walk.seen.get(new.as_str());
         let before = prev.get(old.as_str()).map(|r| r.sha256.as_str());
-        rows.push(change(
-            ChangeKind::Rename,
-            new,
-            Some(old.as_str()),
-            row,
-            before,
-            &scan_id,
-        ));
+        let old = Some(old.as_str());
+        rows.push(change(ChangeKind::Rename, new, old, row, before, &scan_id));
     }
     let tracked = prev.len() + diff.added.len() - diff.removed.len();
+    let mut n = 0;
     if baseline {
-        // The first scan's changes are the baseline itself: one row, no others.
-        let count = u64::try_from(tracked).unwrap_or(u64::MAX);
+        // The first scan's changes are the baseline row; writer rows made
+        // before it keep their diff rows too (none on an empty record).
+        let files = count(tracked);
         let mut row = change(ChangeKind::Baseline, "", None, None, None, &scan_id);
-        row.size = Some(count);
-        fault(0)?;
+        row.size = Some(files);
+        fault(n)?;
+        n += 1;
         tx.append(&row, now)?;
         tx.set_baselined(now)?;
-    } else {
-        for (n, row) in rows.iter().enumerate() {
+    }
+    if !baseline || !prev.is_empty() {
+        for row in &rows {
             fault(n)?;
+            n += 1;
             tx.append(row, now)?;
         }
         report.added = diff.added.len();
@@ -176,10 +186,29 @@ pub(crate) fn scan_with(
         report.deleted = diff.removed.len();
         report.renamed = diff.renamed.len();
     }
+    tx.add_scan(&ScanRow {
+        scan_id: scan_id.clone(),
+        at_ms: now,
+        complete: report.complete,
+        seen: count(walk.seen.len()),
+        blind: count(walk.blind.len()),
+        errors: count(walk.issues.len()),
+        hashed: count(walk.hashed),
+        full_rehash: full,
+    })?;
+    tx.set_scans_since_full(if full {
+        0
+    } else {
+        since_full.saturating_add(1)
+    })?;
     report.pruned = tx.prune(now, options.prune)?;
     tx.commit()?;
     report.tracked = tracked;
     Ok(report)
+}
+
+fn count(n: usize) -> u64 {
+    u64::try_from(n).unwrap_or(u64::MAX)
 }
 
 /// A change row built from a path's new state and its previous sha256.
@@ -204,188 +233,32 @@ fn change<'a>(
     }
 }
 
-/// One path the walk saw, with its state now.
-#[derive(Debug, Clone)]
-struct Seen {
-    row: FileRow,
-}
-
-/// What the walk found.
-#[derive(Debug, Default)]
-struct Walk {
-    seen: BTreeMap<String, Seen>,
-    /// Paths seen but not read: their recorded state is kept.
-    kept: BTreeSet<String>,
-    /// Directories not read: nothing recorded under them is a delete.
-    blind: Vec<String>,
-    issues: Vec<ScanIssue>,
-    hashed: usize,
-}
-
-impl Walk {
-    fn issue(&mut self, path: &str, reason: impl std::fmt::Display) {
-        self.issues.push(ScanIssue {
-            path: path.to_string(),
-            reason: reason.to_string(),
-        });
-    }
-
-    /// Whether `path`'s absence may be read as a delete.
-    fn may_delete(&self, path: &str) -> bool {
-        // A blind root ("") covers every path.
-        !self.kept.contains(path)
-            && !self.blind.iter().any(|dir| {
-                dir.is_empty()
-                    || path
-                        .strip_prefix(dir.as_str())
-                        .is_some_and(|rest| rest.starts_with('/'))
-            })
-    }
-}
-
-/// Walk `root` without following a link; hash only what differs from `prev`.
-fn walk(root: &Path, prev: &BTreeMap<String, FileRow>) -> Result<Walk, FileStoreError> {
-    let mut w = Walk::default();
-    let mut dirs = vec![String::new()];
-    while let Some(rel) = dirs.pop() {
-        let dir = if rel.is_empty() {
-            root.to_path_buf()
-        } else {
-            root.join(&rel)
-        };
-        let entries = match fs::read_dir(&dir) {
-            Ok(entries) => entries,
-            // The root itself: no scan, so nothing reads as deleted.
-            Err(e) if rel.is_empty() => {
-                return Err(FileStoreError::Io {
-                    what: "read the store",
-                    path: dir,
-                    source: e,
-                });
-            }
-            Err(e) => {
-                w.issue(&rel, format!("directory not read ({e})"));
-                w.blind.push(rel);
-                continue;
-            }
-        };
-        for entry in entries {
-            let entry = match entry {
-                Ok(entry) => entry,
-                Err(e) => {
-                    w.issue(&rel, format!("directory not fully read ({e})"));
-                    w.blind.push(rel.clone());
-                    break;
-                }
-            };
-            let name = entry.file_name();
-            let Some(name) = name.to_str() else {
-                let shown = join(&rel, &name.to_string_lossy());
-                w.issue(&shown, "the name is not UTF-8; not tracked");
-                continue;
-            };
-            // The name is checked before anything else is read about the entry.
-            if is_excluded(name) {
-                continue;
-            }
-            let path = join(&rel, name);
-            let file_type = match entry.file_type() {
-                Ok(t) => t,
-                Err(e) => {
-                    w.issue(&path, format!("not read ({e})"));
-                    w.kept.insert(path);
-                    continue;
-                }
-            };
-            if file_type.is_dir() {
-                dirs.push(path);
-            } else if file_type.is_symlink() {
-                observe(&mut w, prev, &path, &root.join(&path), EntryKind::Link);
-            } else if file_type.is_file() {
-                observe(&mut w, prev, &path, &root.join(&path), EntryKind::File);
-            }
-            // Sockets, FIFOs and devices are never opened and not tracked.
-        }
-    }
-    Ok(w)
-}
-
-/// `lstat` one path and hash it when its kind, size or mtime changed.
-fn observe(
-    w: &mut Walk,
-    prev: &BTreeMap<String, FileRow>,
-    path: &str,
-    abs: &Path,
-    kind: EntryKind,
-) {
-    let meta = match fs::symlink_metadata(abs) {
-        Ok(meta) => meta,
-        // Gone since the directory was listed: absent, so a delete if recorded.
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return,
-        Err(e) => {
-            w.issue(path, format!("not read ({e})"));
-            w.kept.insert(path.to_string());
-            return;
-        }
-    };
-    let size = meta.len();
-    let mtime_ns = mtime_ns(&meta);
-    if let Some(old) = prev.get(path)
-        && old.kind == kind
-        && old.size == size
-        && old.mtime_ns == mtime_ns
-    {
-        w.seen.insert(path.to_string(), Seen { row: old.clone() });
-        return;
-    }
-    let hashed = match kind {
-        EntryKind::File => hash_file(abs),
-        EntryKind::Link => hash_link(abs).map(|(size, sha)| (size, mtime_ns, sha)),
-    };
-    match hashed {
-        Ok((size, mtime_ns, sha256)) => {
-            w.hashed += 1;
-            let row = FileRow {
-                kind,
-                size,
-                mtime_ns,
-                sha256,
-            };
-            w.seen.insert(path.to_string(), Seen { row });
-        }
-        Err(e) => {
-            w.issue(path, format!("not hashed ({e})"));
-            w.kept.insert(path.to_string());
-        }
-    }
-}
-
 /// The diff between the record and the walk.
 #[derive(Debug, Default)]
-struct Diff {
+pub(super) struct Diff {
     /// Every path whose `files` row is written.
-    upserts: Vec<(String, FileRow)>,
-    added: Vec<(String, FileRow)>,
+    pub(super) upserts: Vec<(String, FileRow)>,
+    pub(super) added: Vec<(String, FileRow)>,
     /// `(path, new state, previous sha256)`.
-    modified: Vec<(String, FileRow, String)>,
-    removed: Vec<String>,
+    pub(super) modified: Vec<(String, FileRow, String)>,
+    pub(super) removed: Vec<String>,
     /// `(old path, new path)`.
-    renamed: Vec<(String, String)>,
+    pub(super) renamed: Vec<(String, String)>,
 }
 
 /// Compare; pair deletes and adds of one sha256 and kind as renames, in path order.
-fn diff(prev: &BTreeMap<String, FileRow>, walk: &Walk) -> Diff {
+pub(super) fn diff(prev: &BTreeMap<String, FileRow>, walk: &Walk) -> Diff {
     let mut d = Diff::default();
     let mut added = Vec::new();
-    for (path, seen) in &walk.seen {
+    for (path, now) in &walk.seen {
         match prev.get(path) {
-            None => added.push((path.clone(), seen.row.clone())),
-            Some(old) if *old == seen.row => {}
+            None => added.push((path.clone(), now.clone())),
+            Some(old) if old == now => {}
             Some(old) => {
-                d.upserts.push((path.clone(), seen.row.clone()));
-                if old.sha256 != seen.row.sha256 || old.kind != seen.row.kind {
+                d.upserts.push((path.clone(), now.clone()));
+                if old.sha256 != now.sha256 || old.kind != now.kind {
                     d.modified
-                        .push((path.clone(), seen.row.clone(), old.sha256.clone()));
+                        .push((path.clone(), now.clone(), old.sha256.clone()));
                 }
             }
         }
@@ -421,58 +294,4 @@ fn diff(prev: &BTreeMap<String, FileRow>, walk: &Walk) -> Diff {
     }
     d.removed = removed;
     d
-}
-
-/// Join a store-relative directory and a name with `/`.
-fn join(rel: &str, name: &str) -> String {
-    if rel.is_empty() {
-        name.to_string()
-    } else {
-        format!("{rel}/{name}")
-    }
-}
-
-/// Nanoseconds since the epoch from a metadata's mtime.
-pub(crate) fn mtime_ns(meta: &fs::Metadata) -> i64 {
-    meta.mtime()
-        .saturating_mul(1_000_000_000)
-        .saturating_add(meta.mtime_nsec())
-}
-
-/// Hex of a sha256 digest.
-pub(crate) fn hex(digest: &[u8]) -> String {
-    digest.iter().map(|b| format!("{b:02x}")).collect()
-}
-
-/// Open without following a link (and without blocking on a FIFO swapped
-/// in), check it is still a regular file, and hash it; `(size, mtime, sha)`
-/// from the open file.
-fn hash_file(abs: &Path) -> io::Result<(u64, i64, String)> {
-    let mut file = fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(abs)?;
-    let meta = file.metadata()?;
-    if !meta.is_file() {
-        return Err(io::Error::other("no longer a regular file"));
-    }
-    let mut hasher = Sha256::new();
-    let mut buf = vec![0u8; 64 * 1024];
-    loop {
-        let n = file.read(&mut buf)?;
-        if n == 0 {
-            break;
-        }
-        hasher.update(&buf[..n]);
-    }
-    Ok((meta.len(), mtime_ns(&meta), hex(&hasher.finalize())))
-}
-
-/// A link's target, read without following it: `(target length, sha256 of target)`.
-fn hash_link(abs: &Path) -> io::Result<(u64, String)> {
-    use std::os::unix::ffi::OsStrExt;
-    let target = fs::read_link(abs)?;
-    let bytes = target.as_os_str().as_bytes();
-    let size = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
-    Ok((size, hex(&Sha256::digest(bytes))))
 }

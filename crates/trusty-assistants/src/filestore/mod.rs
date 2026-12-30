@@ -17,9 +17,13 @@
 
 pub mod cli;
 mod exclude;
+mod hash;
 pub(crate) mod periodic;
+mod private;
 mod record;
 mod scan;
+mod scans;
+mod walk;
 mod writer;
 
 #[cfg(test)]
@@ -35,7 +39,8 @@ use crate::assistants::{AssistantError, AssistantHome};
 pub use exclude::{is_excluded, path_excluded};
 pub use record::{Change, ChangeKind, EntryKind, FileRow, Record, Who};
 pub use scan::{ScanIssue, ScanReport, scan};
-pub use writer::{WriteOutcome, write_file};
+pub use scans::ScanRow;
+pub use writer::{RecordedWriteError, WriteOutcome, write_file, write_recorded};
 
 /// The record directory under an assistant's ta home.
 pub const FILESTORE_DIR: &str = "filestore";
@@ -45,6 +50,38 @@ pub const RECORD_FILE: &str = "filestore.sqlite3";
 
 /// How often the Runner scans each store.
 pub const SCAN_INTERVAL: Duration = Duration::from_secs(600);
+
+/// The default for `[filestore] full_rehash_every`: every 144th scan, about
+/// once a day at [`SCAN_INTERVAL`].
+pub const FULL_REHASH_EVERY: u32 = 144;
+
+/// The `[filestore]` table of an assistant's `config.toml`.
+///
+/// Why: a replacement that keeps size, mtime, ctime and inode (a restore
+/// tool, a clock change) is found only by hashing every file now and then.
+/// What: `full_rehash_every` = N hashes every file on every Nth scan; 0
+/// never does. Absent means [`FULL_REHASH_EVERY`].
+/// Test: `tests::a_full_rehash_finds_a_change_the_stamp_missed`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(default)]
+pub struct FileStoreSettings {
+    pub full_rehash_every: u32,
+}
+
+impl Default for FileStoreSettings {
+    fn default() -> Self {
+        Self {
+            full_rehash_every: FULL_REHASH_EVERY,
+        }
+    }
+}
+
+/// The part of `config.toml` the file store reads; other keys are ignored.
+#[derive(Debug, Default, serde::Deserialize)]
+struct SettingsFile {
+    #[serde(default)]
+    filestore: FileStoreSettings,
+}
 
 /// Why a file store operation did not complete. No variant leaves a partly
 /// written record: each scan and each write is one transaction.
@@ -134,6 +171,7 @@ pub struct FileStore {
     id: String,
     root: PathBuf,
     record_dir: PathBuf,
+    full_rehash_every: u32,
 }
 
 impl FileStore {
@@ -151,7 +189,10 @@ impl FileStore {
         let Some(dir) = config.and_then(|c| c.project_dir) else {
             return Err(FileStoreError::NoProjectDir { id });
         };
-        Self::at(&id, &dir, &home.path().join(FILESTORE_DIR))
+        let settings = read_settings(home)?;
+        // The record follows the resolved home (`assistants_root`), never a fixed path.
+        Ok(Self::at(&id, &dir, &home.path().join(FILESTORE_DIR))?
+            .with_full_rehash_every(settings.full_rehash_every))
     }
 
     /// The store at `root` with its record in `record_dir`.
@@ -206,7 +247,19 @@ impl FileStore {
             id: id.to_string(),
             root,
             record_dir,
+            full_rehash_every: FULL_REHASH_EVERY,
         })
+    }
+
+    /// The same store with a full rehash every `n`th scan (0: never).
+    pub fn with_full_rehash_every(mut self, n: u32) -> Self {
+        self.full_rehash_every = n;
+        self
+    }
+
+    /// Every how many scans a scan hashes every file (0: never).
+    pub fn full_rehash_every(&self) -> u32 {
+        self.full_rehash_every
     }
 
     /// The assistant's id.
@@ -229,6 +282,34 @@ impl FileStore {
 /// Test: `tests::the_runner_scans_at_start_and_again_each_interval`.
 pub fn scan_home(home: &AssistantHome, options: &Options) -> Result<ScanReport, FileStoreError> {
     scan(&FileStore::for_home(home)?, options)
+}
+
+/// The `[filestore]` settings of `home`'s `config.toml` (defaults when absent).
+fn read_settings(home: &AssistantHome) -> Result<FileStoreSettings, FileStoreError> {
+    let path = home.config_path();
+    let raw = match std::fs::read_to_string(&path) {
+        Ok(raw) => raw,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(FileStoreSettings::default());
+        }
+        Err(e) => {
+            return Err(FileStoreError::Io {
+                what: "read",
+                path,
+                source: e,
+            });
+        }
+    };
+    toml::from_str::<SettingsFile>(&raw)
+        .map(|f| f.filestore)
+        .map_err(|e| FileStoreError::InvalidStore {
+            id: home.id().to_string(),
+            path,
+            reason: format!(
+                "the `[filestore]` table is invalid ({})",
+                e.to_string().lines().next().unwrap_or("invalid TOML")
+            ),
+        })
 }
 
 /// `dir` canonical when it exists, else its canonical parent joined with its

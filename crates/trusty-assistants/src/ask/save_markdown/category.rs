@@ -13,7 +13,9 @@
 //! [`write_new`] creates `media` and the kind directory, refuses a symlink at
 //! either, checks each still sits directly under its parent, and writes the
 //! file create-new with `O_NOFOLLOW`, so an existing file or a symlink is
-//! never written through.
+//! never written through. [`write_new_recorded`] runs that write through the
+//! file store writer when the instance has a store (a `project_dir`), so the
+//! save is recorded as the assistant's, not as an outside change.
 //! Test: `crate::ask::tests::approved_save_tests` — the whole module.
 
 use std::io::Write as _;
@@ -23,6 +25,7 @@ use std::path::{Path, PathBuf};
 use crate::assistants::AssistantHome;
 use crate::assistants::project::read_home_config;
 use crate::attachments::markdown::file_name_for;
+use crate::filestore::{FileStore, FileStoreError, Options, RecordedWriteError, write_recorded};
 
 /// Longest category (kind) name accepted.
 pub const MAX_CATEGORY_CHARS: usize = 64;
@@ -243,6 +246,56 @@ pub fn write_new(target: &ProjectTarget, bytes: &[u8]) -> Result<PathBuf, String
         return Err(format!("`{}` could not be written: {e}", target.relative()));
     }
     Ok(path)
+}
+
+/// [`write_new`], recorded in the instance's file store as `who = assistant`.
+///
+/// Why: an approved category save lands in the store; written past the file
+/// store writer, the next scan would record it as an outside change.
+/// What: no `project_dir` means no store, so a plain [`write_new`]. Otherwise
+/// the write runs under the record's lock ([`write_recorded`]); a store that
+/// cannot be used, or a lock not taken, writes nothing. A save that landed
+/// but was not recorded returns its path and a warning, because the file is
+/// there; the next scan then records it as `outside`.
+/// Test: `crate::ask::tests::approved_save_tests::an_approved_category_save_is_recorded_as_the_assistants`.
+pub fn write_new_recorded(
+    home: &AssistantHome,
+    target: &ProjectTarget,
+    bytes: &[u8],
+) -> Result<(PathBuf, Option<String>), String> {
+    let store = match FileStore::for_home(home) {
+        Ok(store) => store,
+        Err(FileStoreError::NoProjectDir { .. }) => {
+            return write_new(target, bytes).map(|p| (p, None));
+        }
+        Err(e) => {
+            return Err(format!(
+                "the file store cannot record this save ({e}); nothing was saved"
+            ));
+        }
+    };
+    if store.root() != target.root {
+        return Err("the project root is not the file store's root; nothing was saved".into());
+    }
+    let rel = target.relative();
+    match write_recorded(&store, &rel, &Options::default(), || {
+        write_new(target, bytes)
+    }) {
+        Ok((path, _)) => Ok((path, None)),
+        Err(RecordedWriteError::NotStarted(e)) => Err(format!(
+            "the file store could not record this save ({e}); nothing was saved"
+        )),
+        Err(RecordedWriteError::Write(e)) => Err(e),
+        Err(RecordedWriteError::NotRecorded(e)) => {
+            tracing::warn!(file = %rel, error = %e, "ask: a saved category file was not recorded in the file store");
+            Ok((
+                target.path(),
+                Some(format!(
+                    "saved, but the file store did not record it ({e}); its next scan records it as outside"
+                )),
+            ))
+        }
+    }
 }
 
 /// Remove a partly written file, logging a failure.

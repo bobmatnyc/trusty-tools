@@ -13,9 +13,11 @@ use std::time::{Duration, SystemTime};
 
 use sha2::{Digest, Sha256};
 
-use super::scan::{hex, scan_with};
+use super::hash::hex;
+use super::scan::{diff, scan_with};
+use super::walk::Walk;
 use super::*;
-use crate::assistants::{AssistantHome, AssistantInstanceId};
+use crate::assistants::{ASSISTANTS_DIR_ENV, AssistantHome, AssistantInstanceId};
 use crate::runner::log::InstanceLog;
 
 struct Fixture {
@@ -648,4 +650,178 @@ async fn the_runner_scans_at_start_and_again_each_interval() {
     let logged = fs::read_to_string(&log_path).expect("log");
     assert!(logged.contains("baseline written"), "{logged}");
     assert!(logged.contains("1 added"), "{logged}");
+}
+
+// Fix round: an entry whose type cannot be read may be a directory.
+#[test]
+fn an_unread_entry_type_blocks_deletes_under_it() {
+    let row = |sha: &str| FileRow {
+        kind: EntryKind::File,
+        size: 1,
+        mtime_ns: 1,
+        ctime_ns: 1,
+        inode: 1,
+        sha256: sha.to_string(),
+    };
+    let prev: BTreeMap<String, FileRow> =
+        [("d/x".to_string(), row("aa")), ("d".to_string(), row("bb"))]
+            .into_iter()
+            .collect();
+    // The entry `d` alone in `kept`, as the type-error arm left it before
+    // the fix: `d/x` must still not read as deleted.
+    let mut walk = Walk::default();
+    walk.kept.insert("d".to_string());
+    assert!(!walk.may_delete("d/x"));
+    assert!(!walk.may_delete("d"));
+    assert!(diff(&prev, &walk).removed.is_empty());
+}
+
+// Architect item (a): a replacement that keeps size and mtime.
+#[test]
+fn a_replacement_with_the_same_size_and_mtime_is_recorded() {
+    let f = fixture();
+    put(f.root(), "a.txt", b"aaaa");
+    scan(&f.store, &opts()).expect("baseline");
+    let path = f.root().join("a.txt");
+    let mtime = fs::metadata(&path)
+        .expect("meta")
+        .modified()
+        .expect("mtime");
+    fs::write(&path, b"bbbb").expect("replace");
+    let file = fs::File::options().write(true).open(&path).expect("open");
+    file.set_modified(mtime).expect("set mtime back");
+    drop(file);
+    assert_eq!(
+        fs::metadata(&path)
+            .expect("meta")
+            .modified()
+            .expect("mtime"),
+        mtime
+    );
+
+    let report = scan(&f.store, &opts()).expect("scan");
+    assert_eq!(report.modified, 1, "{report:?}");
+    let last = changes(&f).pop().expect("row");
+    assert_eq!(last.kind, ChangeKind::Modify);
+    assert_eq!(last.sha256, Some(sha(b"bbbb")));
+    assert_eq!(last.prev_sha256, Some(sha(b"aaaa")));
+}
+
+// Architect item (a): the periodic full rehash.
+#[test]
+fn a_full_rehash_finds_a_change_the_stamp_missed() {
+    let base = fixture();
+    let f = Fixture {
+        store: base.store.clone().with_full_rehash_every(3),
+        base: base.base,
+    };
+    put(f.root(), "a.txt", b"a");
+    assert!(!scan(&f.store, &opts()).expect("scan 1").full_rehash);
+    // A change the stamp cannot show: the record's digest is made stale.
+    let conn = rusqlite::Connection::open(f.store.record_dir().join(RECORD_FILE)).expect("conn");
+    conn.execute("UPDATE files SET sha256 = 'stale' WHERE path = 'a.txt'", [])
+        .expect("tamper");
+    drop(conn);
+    let second = scan(&f.store, &opts()).expect("scan 2");
+    assert_eq!(
+        (second.full_rehash, second.hashed, second.changes()),
+        (false, 0, 0)
+    );
+
+    let third = scan(&f.store, &opts()).expect("scan 3");
+    assert!(third.full_rehash);
+    assert_eq!((third.hashed, third.modified), (1, 1), "{third:?}");
+    let last = changes(&f).pop().expect("row");
+    assert_eq!(last.prev_sha256.as_deref(), Some("stale"));
+    assert_eq!(last.sha256, Some(sha(b"a")));
+    assert!(!scan(&f.store, &opts()).expect("scan 4").full_rehash);
+}
+
+// Architect item (b): an incomplete scan is recorded and records no delete.
+#[test]
+fn an_incomplete_scan_is_logged_and_records_no_delete() {
+    let f = fixture();
+    put(f.root(), "a.txt", b"a");
+    put(f.root(), "sub/x.txt", b"x");
+    assert!(scan(&f.store, &opts()).expect("baseline").complete);
+    fs::remove_file(f.root().join("a.txt")).expect("rm");
+    chmod(&f.root().join("sub"), 0o000);
+    let report = scan(&f.store, &opts());
+    chmod(&f.root().join("sub"), 0o755);
+    let report = report.expect("scan");
+
+    assert!(!report.complete);
+    assert_eq!(report.deleted, 0, "an incomplete scan records no delete");
+    assert!(report.summary().contains("INCOMPLETE"));
+    assert_eq!(keys(&f), ["a.txt", "sub/x.txt"]);
+    assert_eq!(changes(&f).len(), 1);
+    let scans = record(&f).incomplete_scans(10).expect("scans");
+    assert_eq!(scans.len(), 1, "{scans:?}");
+    assert_eq!((scans[0].blind, scans[0].errors), (1, 1));
+    assert_eq!(scans[0].scan_id, report.scan_id);
+    let line = cli::scan_line(&scans[0]);
+    assert!(
+        line.contains("\tincomplete\t") && line.contains("blind=1"),
+        "{line}"
+    );
+
+    let healed = scan(&f.store, &opts()).expect("scan");
+    assert!(healed.complete);
+    assert_eq!(healed.deleted, 1);
+    assert_eq!(record(&f).incomplete_scans(10).expect("scans").len(), 1);
+}
+
+/// Sets an environment variable for one `#[serial]` test, restoring it on drop.
+struct EnvGuard {
+    key: &'static str,
+    prev: Option<std::ffi::OsString>,
+}
+
+impl EnvGuard {
+    fn set(key: &'static str, value: &Path) -> Self {
+        let prev = std::env::var_os(key);
+        // SAFETY: the only caller is `#[serial]`, as every test that sets this variable is.
+        unsafe { std::env::set_var(key, value) };
+        Self { key, prev }
+    }
+}
+
+impl Drop for EnvGuard {
+    fn drop(&mut self) {
+        // SAFETY: as in `set`.
+        unsafe {
+            match &self.prev {
+                Some(v) => std::env::set_var(self.key, v),
+                None => std::env::remove_var(self.key),
+            }
+        }
+    }
+}
+
+// The record sits under ta's resolved assistants root, never a fixed path.
+#[test]
+#[serial_test::serial]
+fn the_record_follows_an_overridden_assistants_root() {
+    let base = tempfile::tempdir().expect("tempdir");
+    let root = base.path().join("scratch-assistants");
+    let store = base.path().join("store");
+    put(&store, "a.txt", b"a");
+    let _root = EnvGuard::set(ASSISTANTS_DIR_ENV, &root);
+    let home = AssistantHome::for_instance("t").expect("home");
+    assert_eq!(home.path(), root.join("t"));
+    fs::create_dir_all(home.path()).expect("home dir");
+    let config = format!(
+        "id = \"t\"\nproject_dir = {:?}\n",
+        store.display().to_string()
+    );
+    fs::write(home.config_path(), config).expect("config");
+
+    assert!(scan_home(&home, &opts()).expect("scan").baseline);
+    assert!(
+        root.join("t")
+            .join(FILESTORE_DIR)
+            .join(RECORD_FILE)
+            .is_file()
+    );
+    assert!(!store.join(FILESTORE_DIR).exists());
 }

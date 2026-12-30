@@ -23,7 +23,7 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use trusty_code::tools::ToolResult;
 
-use super::category::{ALREADY_SAVED, ProjectTarget, project_root, write_new};
+use super::category::{ALREADY_SAVED, ProjectTarget, project_root, write_new_recorded};
 use super::{
     Body, Found, SAVE_MARKDOWN_TOOL_NAME, SaveMarkdownTool, found, labelled, provenance,
     read_source, retyped_document, text_arg,
@@ -221,7 +221,15 @@ pub async fn execute(tool: &SaveMarkdownTool, args: Value) -> ToolResult {
                         (title.or(exported.heading.clone()), provenance(&exported))
                     }
                 };
-                project(&ctx, root, &category, title.as_deref(), &text, approval)
+                project(
+                    &ctx,
+                    &home,
+                    root,
+                    &category,
+                    title.as_deref(),
+                    &text,
+                    approval,
+                )
             }
             Gated::Restore {
                 name,
@@ -284,6 +292,7 @@ fn gate(
 /// `crate::ask::tests::approved_save_tests::a_second_save_of_the_same_text_is_refused_before_any_proposal`.
 fn project(
     ctx: &ApprovalCtx,
+    home: &crate::assistants::AssistantHome,
     root: std::path::PathBuf,
     category: &str,
     title: Option<&str>,
@@ -311,11 +320,12 @@ fn project(
     if let Some(proposed) = gate(ctx, KIND_PROJECT_SAVE, &payload, approval)? {
         return Ok(proposed);
     }
-    let path = write_new(&target, text.as_bytes())
+    // The save is recorded in the instance's file store as the assistant's.
+    let (path, unrecorded) = write_new_recorded(home, &target, text.as_bytes())
         .map_err(|e| format!("{e}; the permission was used; a new approval is needed"))?;
     tracing::info!(category = %target.category, file = %target.file, bytes = text.len(), "ask: {SAVE_MARKDOWN_TOOL_NAME} wrote an approved project file");
     // #12795: the reply names the doc id, the saved file's stem.
-    Ok(json!({
+    let mut saved = json!({
         "status": "saved",
         "doc_id": target.doc_id,
         "file": target.file,
@@ -323,7 +333,11 @@ fn project(
         "path": path.display().to_string(),
         "bytes": text.len(),
         "sha256": sha,
-    }))
+    });
+    if let Some(warning) = unrecorded {
+        saved["file_store_warning"] = json!(warning);
+    }
+    Ok(saved)
 }
 
 /// A revision restore: propose, or restore after permission.
