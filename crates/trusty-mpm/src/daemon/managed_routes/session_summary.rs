@@ -118,6 +118,11 @@ pub struct SessionSummary {
     /// or process-env-var match alone is provably insufficient).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pane_id: Option<String>,
+    /// The socket of the tmux server this session runs on (#14104); mirrors
+    /// `SessionRecord::tmux_socket`. `null` is the default server. Never
+    /// skipped, so a client can tell it from an older daemon's missing key.
+    /// Test: `a_managed_summary_names_its_tmux_server_14104` in `super::tests`.
+    pub tmux_socket: Option<std::path::PathBuf>,
     /// Delivery status of the turnkey `--task` pane injection, if injection
     /// was ever attempted for this session (additive; #2364).
     ///

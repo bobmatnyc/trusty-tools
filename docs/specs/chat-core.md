@@ -123,7 +123,7 @@ compares in place without allocating) and `resolve_name()`. Precedence is fixed:
 
 The trait is implemented for both `SessionRow` (project sessions) and
 `ManagedSessionSummary` (managed sessions), so one precedence definition serves both
-families. The executor's project-session `resolve_session` and the managed verbs both
+families. The executor's project-session `/send` and the managed verbs both
 delegate here.
 
 **Phasing note.** Phase 1A provides the canonical resolver and adopts it inside the

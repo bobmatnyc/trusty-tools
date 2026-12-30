@@ -1436,7 +1436,7 @@ async fn the_oldest_kept_headless_run_is_reaped_past_the_bound_9879() {
     );
     let result = state.reap_against(&std::collections::HashSet::new());
     assert_eq!(result.reaped, 1, "{result:?}");
-    assert!(state.find_session(&oldest.0.to_string()).is_none());
+    assert!(state.find_session(&oldest.0.to_string()).is_err());
     let kept = state
         .find_session(&newest.0.to_string())
         .expect("the newest run is still found");

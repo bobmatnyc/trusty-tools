@@ -291,7 +291,8 @@ pub fn get_session(state: &Arc<DaemonState>, id: &str) -> Result<Session, Daemon
 /// # Errors
 ///
 /// [`DaemonError::SessionNotFound`] when neither the UUID nor the friendly name
-/// resolves.
+/// resolves; [`DaemonError::Unprocessable`] when several live sessions share the
+/// name, before anything is removed or decommissioned (#14104).
 ///
 /// Test: `remove_session_by_name_removes_legacy_registry_record`,
 /// `remove_session_by_id_still_removes_legacy_registry_record`,
