@@ -1,0 +1,5 @@
+Added
+
+- The tm daemon records each managed session it spawns: the pane process (pid and start time), the session kind, and the palace id, resolved once at spawn and kept in memory only. The palace does not change when the session's directory, pin file or git remote changes later. A resume keeps the palace and moves the pane process; a daemon restart forgets every binding, so every session then reads unbound.
+- New socket methods `scope.binding_lookup` (which session a process chain belongs to), `scope.grant_issue`, `scope.grant_revoke`, `scope.grant_check` and `scope.grant_list`. Only a PM session may issue a grant; the daemon finds the issuer from the caller's kernel peer and process ancestry, never from a parameter. A grant names one grantee session, one palace and `read` or `read,write`; it lasts at most 8 hours and ends when the grantee session stops. Every issue, refused issue, revoke and drop is logged on the `scope_audit` target with issuer and grantee.
+- `tm scope grant --to <session_id> --palace <palace_id> --verbs read[,write] --ttl <duration>`, `tm scope revoke <grant_id>` and `tm scope grants` run these methods from a PM session.

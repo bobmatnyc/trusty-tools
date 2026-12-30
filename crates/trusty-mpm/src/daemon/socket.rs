@@ -86,6 +86,8 @@ fn build_router(state: &Arc<DaemonState>) -> RpcRouter {
     let router = rpc::ta_result::register(router, state);
     // #9758: the PM ledger writer.
     let router = rpc::dbatg::register(router);
+    // #14699: session binding and per-palace grants; socket only.
+    let router = rpc::scope::register(router, state);
     // #10063: the Architect dashboard store.
     let router = rpc::architect_dashboard::register(router, state);
     // #8878 PR2b-1b: presence-device approvals (in-memory ceremony state).
