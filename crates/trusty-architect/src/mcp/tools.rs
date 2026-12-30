@@ -222,10 +222,13 @@ pub fn send(
         let _ = writeln!(err, "architect-mcp: full-body store failed: {}", bare(&e));
     }
     // #14516: after the queue write, so a failed record never refuses the message.
-    record_thread(inbox, &mid, sender, meta, err);
-    Ok(format!(
-        "queued id={mid} kind={kind}. {NOT_OWNER} Read the answer with architect_get_reply(id)."
-    ))
+    let next = match record_thread(inbox, &mid, meta, err) {
+        Ok(()) => "Read the answer with architect_get_reply(id).".to_owned(),
+        Err(why) => format!(
+            "The thread that asked is NOT recorded ({why}): every reply to this message is held and this thread cannot fetch it. Repair that, then send the message again."
+        ),
+    };
+    Ok(format!("queued id={mid} kind={kind}. {NOT_OWNER} {next}"))
 }
 
 /// One status command's body; [`Fault::Value`] for output that is not UTF-8.

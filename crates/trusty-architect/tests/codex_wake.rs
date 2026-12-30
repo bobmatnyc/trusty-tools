@@ -1106,17 +1106,111 @@ fn two_threads_for_one_message_get_nothing() {
     assert_eq!(rig.calls().len(), 1);
 }
 
+/// The switch decides about pushing alone: sent, answered and read with it off.
 #[test]
-fn with_the_switch_off_only_a_message_from_a_thread_is_reported() {
+fn with_the_switch_off_the_thread_that_asked_can_still_fetch_its_reply() {
     let rig = Rig::new();
-    let (mid, plain) = (rig.ask(Some(THREAD)), rig.ask(None));
-    rig.store_only(&mid, TEXT);
     fs::remove_file(rig.path("codex-push.on")).unwrap();
+    let mid = rig.ask(Some(THREAD));
     assert_eq!(
-        rig.say(&plain, TEXT, &[]),
+        rig.text("codex-threads.jsonl"),
+        format!("{{\"id\": \"{mid}\", \"thread\": \"{THREAD}\"}}\n")
+    );
+    assert_eq!(
+        rig.say(&mid, TEXT, &[]),
+        format!(
+            "replied and acked {mid}\ncodex wake: not sent: codex-push.on is absent, so waking \
+             is off; the reply is stored and the thread {THREAD} can fetch it\n"
+        )
+    );
+    let get = |thread: &str| {
+        rig.serve(
+            &json!({"name": "architect_get_reply", "arguments": {"id": mid},
+            "_meta": {"threadId": thread}}),
+        )
+    };
+    assert!(get(THREAD).contains(TEXT));
+    assert!(get(OTHER).starts_with("refused: "));
+    assert!(rig.calls().is_empty() && !rig.path(OUTBOX).exists());
+}
+
+/// A Codex message without a thread on record; a script reads its own reply, so
+/// nothing is said about that one.
+#[test]
+fn with_the_switch_off_a_reply_that_no_thread_can_fetch_is_held() {
+    let rig = Rig::new();
+    fs::remove_file(rig.path("codex-push.on")).unwrap();
+    let mid = rig.ask(None);
+    assert_eq!(
+        rig.say(&mid, TEXT, &[]),
+        format!(
+            "replied and acked {mid}\ncodex wake: not sent: held, no Codex thread is recorded \
+             for {mid}\n"
+        )
+    );
+    let said = rig.serve(&json!({"name": "architect_send",
+        "arguments": {"text": "please finish this", "sender": "script-a"}}));
+    let plain = &said.strip_prefix("queued id=").unwrap()[..12];
+    assert_eq!(
+        rig.say(plain, TEXT, &[]),
         format!("replied and acked {plain}\n")
     );
     assert!(rig.calls().is_empty());
+}
+
+/// The sender learns it with the send, the Architect with the reply; the message
+/// is stored either way.
+#[test]
+fn a_thread_that_is_not_recorded_is_told_so_at_once() {
+    for (thread, blocked) in [("no-uuid", false), (THREAD, true)] {
+        let rig = Rig::new();
+        fs::remove_file(rig.path("codex-push.on")).unwrap();
+        if blocked {
+            fs::create_dir(rig.path("codex-threads.jsonl")).unwrap();
+        }
+        let req = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+            "name": "architect_send", "_meta": {"threadId": thread},
+            "arguments": {"text": "please finish this", "sender": "codex"}}});
+        let o = rig.run(&["serve"], &format!("{req}\n"));
+        let v: Value = serde_json::from_slice(&o.stdout).unwrap();
+        let said = v["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(
+            said.contains("The thread that asked is NOT recorded (") && said.contains(" is held "),
+            "{said}"
+        );
+        assert!(!said.contains("Read the answer with"), "{said}");
+        assert_eq!(v["result"]["isError"], json!(false));
+        let mid = &said.strip_prefix("queued id=").unwrap()[..12];
+        assert!(rig.text("mcp-messages.jsonl").contains(mid));
+        assert_eq!(rig.text("pm-messages.jsonl").lines().count(), 1);
+        let said = rig.say(mid, TEXT, &[]);
+        assert!(said.contains("codex wake: not sent: held, "), "{said}");
+    }
+}
+
+/// A row glued to the one before would be unreadable, and that holds every reply.
+#[test]
+fn a_thread_row_after_a_cut_line_end_holds_no_reply() {
+    let rig = Rig::new();
+    let a = rig.ask(Some(THREAD));
+    let threads = rig.path("codex-threads.jsonl");
+    let before = rig.text("codex-threads.jsonl");
+    fs::write(&threads, before.trim_end()).unwrap();
+    let b = rig.ask(Some(OTHER));
+    let after = rig.text("codex-threads.jsonl");
+    assert!(
+        after.starts_with(&before) && after.lines().count() == 2,
+        "{after}"
+    );
+    rig.say(&a, TEXT, &[]);
+    rig.say(&b, TEXT, &[]);
+    assert_eq!(
+        rig.calls(),
+        [
+            sent(THREAD, &full(&a, 1, "", TEXT)),
+            sent(OTHER, &full(&b, 1, "", TEXT))
+        ]
+    );
 }
 
 /// The Python sender's `<mid>-<n>` rows, in each state it leaves behind. Its

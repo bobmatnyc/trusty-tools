@@ -716,9 +716,11 @@ trusty-architect-mcp redirect <id> <thread id> --reference <text>
   body in `inbox/mcp-messages.jsonl`), `architect_status` (the IL digest and
   the dashboard summary, capped at 8 KB) and `architect_get_reply` (rows of
   `inbox/mcp-replies.jsonl`, polled every 2 s up to `wait_seconds`, max 120).
-- Codex records (#14516): while `inbox/codex-push.on` exists, a send from a
-  `codex*` sender whose call carries `_meta.threadId` adds `{id, thread}` to
-  `inbox/codex-threads.jsonl`. Each `architect_get_reply` that delivered
+- Codex records (#14516): a send whose call carries `_meta.threadId` adds
+  `{id, thread}` to `inbox/codex-threads.jsonl`, with or without
+  `inbox/codex-push.on` and whatever the sender calls itself. When that fails, or
+  the id is no uuid, the message is stored and the answer to the send says that
+  replies to it are held. Each `architect_get_reply` that delivered
   replies adds `{id, replies}` to `inbox/codex-acks.jsonl`. A failed record is
   one stderr line. The server never queues anything into a Codex thread.
 - `architect_get_reply` with `ack: "<event id>"` adds `{id, event}` to
@@ -740,16 +742,20 @@ trusty-architect-mcp redirect <id> <thread id> --reference <text>
   - Send, repeat, fetch and ack check this again. With no origin, two of them, one
     by hand only, or a row in either file that cannot be read, the reply is stored
     and nothing is sent: the output says `not sent: held, <why>`.
+  - The switch decides about pushing alone: without `inbox/codex-push.on` the
+    output says so, and the thread on record can fetch the reply.
   - `architect_get_reply` answers and acks only for the thread that gets the
     replies, by the call's `_meta.threadId`. A call without a thread id reads only
     messages without a recorded thread. A Codex thread cannot read the answer to a
-    message sent while `inbox/codex-push.on` was absent; the reply stays stored.
+    message whose thread is not on record, such as one that an older build stored
+    while the switch was off; the reply stays stored and is shown as held.
 - Codex wake (#14516): every `reply` is stored first, then sent once to the one
   Codex thread that gets the replies to the message, with `codex queue` (20 s bound;
   `CODEX_PUSH_CMD` replaces the default `/opt/homebrew/bin/codex`). It needs
   `inbox/codex-push.on`. The `codex wake:` output line says what was sent, or
   why nothing was: no thread, two threads, the switch off, a failure. With the
-  switch off, no thread on record and no Codex option, there is no such line.
+  switch off, a sender not named `codex*`, no thread on record and no Codex option,
+  there is no such line.
 - Tasks (#14516): `reply` with `--task` or `--done` adds `{id, thread, task, ts}`
   to `inbox/codex-tasks.jsonl` after the reply is stored and before it is sent.
   A row that cannot be written is a `codex task:` output line; the same command

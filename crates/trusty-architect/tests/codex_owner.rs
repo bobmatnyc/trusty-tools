@@ -2008,6 +2008,26 @@ fn an_unreadable_redirect_record_holds_every_reply() {
     assert_eq!(receivers(&rig, TEXT), [B, A]);
 }
 
+/// Point 7: a last row without its line end can still be read; the next one must
+/// not be glued to it, for that would hold every reply after a reported success.
+#[test]
+fn a_redirect_after_a_cut_line_end_holds_no_reply() {
+    let rig = Rig::with(&[B, C]);
+    let (m, other) = (rig.ask(A), rig.ask(A));
+    assert_eq!(rig.redirect(&m, B).0, 0);
+    let first = rig.text(REDIRECTS);
+    fs::write(rig.path(REDIRECTS), first.trim_end()).unwrap();
+    assert_eq!(rig.redirect(&other, C).0, 0);
+    let both = rig.text(REDIRECTS);
+    assert!(
+        both.starts_with(&first) && both.ends_with('\n') && both.lines().count() == 2,
+        "{both}"
+    );
+    rig.say(&m, TEXT, &[]);
+    rig.say(&other, TEXT, &[]);
+    assert_eq!(receivers(&rig, TEXT), [B, C]);
+}
+
 /// Point 7: a message id alone opens nothing, before and after a redirect.
 #[test]
 fn only_the_origin_or_the_target_can_fetch_and_ack() {

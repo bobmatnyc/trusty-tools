@@ -51,6 +51,7 @@ use super::Deps;
 use super::claims::{
     MAX_TRIES, covered_by_done_claim, load_outbox, may_name, never_started, tries_used,
 };
+use super::codex::is_codex;
 use super::frame::{Event, full, pointer, pointer_reason};
 use super::owed::{Sent, linked, record_task};
 use super::route::{Route, origin, route};
@@ -271,12 +272,21 @@ fn queue(argv: &[String]) -> (&'static str, String) {
     }
 }
 
+/// Whether the sender of `mid` calls itself Codex, so a thread is waiting.
+fn from_codex(inbox: &Inbox, mid: &str) -> bool {
+    let messages = inbox.messages();
+    let sender = messages.iter().find(|m| m.id == mid);
+    as_str(sender.and_then(|m| m.field("sender"))).is_some_and(is_codex)
+}
+
 /// Why: a thread gets a reply once, whoever runs the command and how often.
 /// What: finds the stored reply and so its event id, then under the lock
 /// asks [`route`] for the receiver, saves the claim (`queuing`, fsynced and
 /// renamed) BEFORE the command runs, and its result after. `Ok(Some)` is the
-/// text of an attempt that ran, `Err` why none did. `Ok(None)` means there is nothing to say: the
-/// switch is off, no thread is on record and no Codex option was given.
+/// text of an attempt that ran, `Err` why none did. With the switch off the thread
+/// on record can still fetch the reply, and the line says so; without one it says
+/// `held`. `Ok(None)` means there is nothing to say: the switch is off, the sender
+/// is not Codex, no thread is on record and no Codex option was given.
 /// Test: `the_claim_is_on_disk_before_the_queue_command_runs`,
 /// `two_processes_with_one_reply_send_it_once`,
 /// `concurrent_replies_are_each_sent_once`,
@@ -289,7 +299,8 @@ fn queue(argv: &[String]) -> (&'static str, String) {
 /// `a_claim_that_cannot_be_saved_queues_nothing_and_keeps_the_reply`,
 /// `a_result_that_cannot_be_saved_is_never_queued_again`,
 /// `a_redirected_send_killed_after_the_claim_is_never_queued_again`,
-/// `with_the_switch_off_only_a_message_from_a_thread_is_reported`,
+/// `with_the_switch_off_the_thread_that_asked_can_still_fetch_its_reply`,
+/// `with_the_switch_off_a_reply_that_no_thread_can_fetch_is_held`,
 /// `without_a_thread_or_the_switch_the_reply_is_stored_and_nothing_is_queued`.
 fn wake(
     mid: &str,
@@ -298,19 +309,25 @@ fn wake(
     d: &Deps<'_>,
     inbox: &Inbox,
 ) -> Result<Option<String>, String> {
-    let on = inbox
-        .path("codex-push.on")
-        .try_exists()
-        .map_err(|e| format!("codex-push.on cannot be checked: {e}"))?;
-    if !on {
-        let plain = opts.done.is_none() && opts.task.is_none() && !opts.pointer;
-        if plain && matches!(origin(inbox, mid), Ok(None)) {
-            return Ok(None);
+    let off = match inbox.path("codex-push.on").try_exists() {
+        Ok(true) => None,
+        Ok(false) => {
+            let plain = opts.done.is_none() && opts.task.is_none() && !opts.pointer;
+            if plain && !from_codex(inbox, mid) && matches!(origin(inbox, mid), Ok(None)) {
+                return Ok(None);
+            }
+            Some("codex-push.on is absent, so waking is off".to_owned())
         }
-        return Err("codex-push.on is absent, so waking is off".to_owned());
+        Err(e) => Some(format!("codex-push.on cannot be checked: {e}")),
+    };
+    // A reply that goes to no thread is held, whatever the switch says, and must
+    // not wait for the lock.
+    let to = route(inbox, mid)?.to;
+    if let Some(why) = off {
+        return Err(format!(
+            "{why}; the reply is stored and the thread {to} can fetch it"
+        ));
     }
-    // A reply that goes to no thread must not wait for the lock.
-    route(inbox, mid)?;
 
     let replies = stored_replies(&inbox.path("mcp-replies.jsonl"), mid)?;
     // Every row that holds this text: --force, or two processes at once, stores it again.

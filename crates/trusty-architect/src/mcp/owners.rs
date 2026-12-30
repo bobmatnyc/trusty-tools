@@ -236,7 +236,7 @@ pub(super) fn check_recorded(inbox: &Inbox, thread: &str) -> Result<(), String> 
     const THREADS: &str = "codex-threads.jsonl";
     let unknown = || {
         Err(format!(
-            "the message server has not recorded the thread {thread}; it must send a message first, while codex-push.on exists"
+            "the message server has not recorded the thread {thread}; it must send a message first"
         ))
     };
     let bytes = match std::fs::read(inbox.path(THREADS)) {

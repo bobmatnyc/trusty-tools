@@ -19,7 +19,7 @@ use super::owners::{check_recorded, check_thread_id, is_stamp, locked, verb};
 use super::{Deps, id_ok};
 use crate::classify::alerts::iso;
 use crate::inbox::cursor::{Inbox, text_lines};
-use crate::inbox::receipt::append_read_back;
+use crate::ledger::store::write_atomic;
 use crate::profiles::odict::{as_str, dict, text};
 use crate::pyjson_load::{PyValue, loads};
 use crate::pyval::{dumps, get};
@@ -186,13 +186,15 @@ fn check_reference(s: &str) -> Result<(), String> {
 }
 
 /// Why: only the owner may send a reply to another thread than the one that asked.
-/// What: appends one row for `mid`, under the lock [`super::wake`] sends under.
+/// What: adds one row for `mid`, under the lock [`super::wake`] sends under. The
+/// file is replaced as a whole, with every earlier row, so no cut row can come of it.
 /// Refused: a missing reference, a message without one recorded origin and a
 /// thread the server has not recorded. Nothing is written when the replies go to
 /// `thread` already. A row that a later one replaced is refused, so a repeated
 /// old command never undoes a later redirect.
 /// Test: `a_redirect_is_refused_without_a_reference_a_known_message_and_a_known_target`,
-/// `a_repeated_redirect_writes_nothing_and_undoes_nothing`.
+/// `a_repeated_redirect_writes_nothing_and_undoes_nothing`,
+/// `a_redirect_after_a_cut_line_end_holds_no_reply`.
 fn redirect(
     inbox: &Inbox,
     mid: &str,
@@ -228,8 +230,18 @@ fn redirect(
         ("reference", text(reference)),
         ("ts", text(&iso(now))),
     ]);
-    let line = format!("{}\n", dumps(&row, None, false));
-    append_read_back(&inbox.path(REDIRECTS), line.as_bytes()).map_err(|e| {
+    let path = inbox.path(REDIRECTS);
+    let mut all = match std::fs::read_to_string(&path) {
+        Ok(s) => s,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(format!("{REDIRECTS} cannot be read: {e}")),
+    };
+    if !all.is_empty() && !all.ends_with('\n') {
+        all.push('\n');
+    }
+    all.push_str(&dumps(&row, None, false));
+    all.push('\n');
+    write_atomic(&path, all).map_err(|e| {
         format!("the redirect of {mid} may not be recorded ({e}); check {REDIRECTS}")
     })?;
     Ok(format!(
