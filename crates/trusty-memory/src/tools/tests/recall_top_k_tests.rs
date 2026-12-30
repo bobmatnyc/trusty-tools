@@ -266,3 +266,139 @@ async fn a_tools_call_recall_returns_the_matched_drawer_at_top_k_one() {
         }
     }
 }
+
+/// The query of [`bm25_decides_the_one_slot`]: a stop word, so it gives no
+/// drawer a closet or id boost in the vector lane
+/// (`engine::dream::helpers::STOP_WORDS`, `extract_keywords`), while the BM25
+/// tokenizer (`trusty_common::bm25::tokenize`) keeps it.
+const SPLIT_QUERY: &str = "shall";
+
+/// The vector lane's winner: no BM25 token of [`SPLIT_QUERY`].
+const VECTOR_WINNER: &str = "The ferry timetable lists harbour departures every morning";
+
+/// The BM25 lane's only hit, a little below [`VECTOR_WINNER`] by vector.
+const LEXICAL_WINNER: &str = "Visitors shall sign the register before entering the north wing";
+
+/// A unit vector whose cosine with `query` is exactly `cos`; `seed` sets the
+/// orthogonal part (the `recall_switch_off_14232` construction).
+fn at_cosine(query: &[f32], seed: usize, cos: f32) -> Vec<f32> {
+    let unit = |v: Vec<f32>| {
+        let norm = v.iter().map(|x| x * x).sum::<f32>().sqrt();
+        v.into_iter().map(|x| x / norm).collect::<Vec<f32>>()
+    };
+    let q = unit(query.to_vec());
+    let raw: Vec<f32> = (0..q.len())
+        .map(|j| ((seed * 31 + j * 7) % 13) as f32 - 6.0)
+        .collect();
+    let dot: f32 = raw.iter().zip(&q).map(|(a, b)| a * b).sum();
+    let ortho = unit(raw.iter().zip(&q).map(|(r, qi)| r - dot * qi).collect());
+    let sin = (1.0 - cos * cos).sqrt();
+    q.iter()
+        .zip(&ortho)
+        .map(|(a, b)| cos * a + sin * b)
+        .collect()
+}
+
+/// A palace with an identity row, [`VECTOR_WINNER`] (`V`) pinned at cosine
+/// 0.80 to [`SPLIT_QUERY`] and [`LEXICAL_WINNER`] (`E`) pinned at 0.79.
+/// Returns `(V, E)`.
+///
+/// Why the gap decides: both drawers have the same importance, age and no
+/// access, and the query earns neither a closet nor an id boost, so the
+/// vector lane scores them `cos * (0.95 + 0.05 * eff_importance)`
+/// (`layers::rank_score`): `V` leads by at most 0.01. BM25 hits `E` alone, at
+/// rank 0, and the fusion adds `1 / 61` (about 0.0164) to it
+/// (`bm25::fuse_bm25_into_recall`), which is more than that lead.
+async fn bm25_split_palace(state: &AppState, name: &str) -> (String, String) {
+    use crate::engine::palace::PalaceId;
+    use crate::engine::store::vector::VectorStore;
+    dispatch_tool(state, "palace_create", json!({"name": name}))
+        .await
+        .expect("palace_create");
+    let id = PalaceId::new(name);
+    let data_dir = state
+        .registry
+        .peek(&id)
+        .and_then(|h| h.data_dir.clone())
+        .expect("palace data dir");
+    crate::engine::store::palace_store::PalaceStore::save_identity(
+        &id,
+        "This palace holds the BM25 split test's facts",
+        &data_dir,
+    )
+    .expect("identity");
+    // The identity loads at open, so reopen before the drawers are pinned.
+    state.registry.remove(&id);
+    let v = remember(state, name, VECTOR_WINNER).await;
+    let e = remember(state, name, LEXICAL_WINNER).await;
+    let handle = state
+        .registry
+        .open_palace(&state.data_root, &id)
+        .expect("open palace");
+    let embedder = crate::engine::retrieval::shared_embedder()
+        .await
+        .expect("mock embedder");
+    let query = embedder
+        .embed_batch(&[SPLIT_QUERY.to_string()])
+        .await
+        .expect("embed the query")
+        .remove(0);
+    for (seed, (drawer, cos)) in [(&v, 0.80), (&e, 0.79)].into_iter().enumerate() {
+        let drawer: uuid::Uuid = drawer.parse().expect("uuid");
+        let pinned = handle
+            .vector_store
+            .upsert(drawer, at_cosine(&query, seed, cos))
+            .await;
+        pinned.expect("pin the vector");
+    }
+    (v, e)
+}
+
+/// Why: Architect, 16:46Z (mm-T0r) — evidence that the BM25 lane decides a
+/// `top_k = 1` answer. The vector lane alone ranks `V` first; with BM25 on,
+/// the fused score puts `E` first. Asserted with each recall tool on the
+/// native path (`dispatch_tool`) and the MCP path (`tools/call`), each case on
+/// a fresh state, so no earlier recall's access boost moves a score.
+/// Catches: the identity row (score 1.0) taking the one slot, and a fusion
+/// that does not reach the match the caller is shown.
+/// Test: itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn bm25_decides_the_one_slot() {
+    for mcp in [false, true] {
+        for tool in ["memory_recall", "memory_recall_deep"] {
+            for bm25 in [false, true] {
+                let (state, _tmp) = test_state();
+                let state = if bm25 {
+                    let lane =
+                        crate::bm25_lane::Bm25Lane::with_limits(state.data_root.clone(), 3, None);
+                    state.with_bm25_lane(lane)
+                } else {
+                    state
+                };
+                let (v, e) = bm25_split_palace(&state, "topk-split").await;
+                let args = json!({"palace": "topk-split", "query": SPLIT_QUERY, "top_k": 1});
+                let out = if mcp {
+                    let call = json!({
+                        "jsonrpc": "2.0",
+                        "id": 1,
+                        "method": "tools/call",
+                        "params": {"name": tool, "arguments": args},
+                    });
+                    tool_result(&crate::handle_message(&state, call).await)
+                } else {
+                    dispatch_tool(&state, tool, args).await.expect("recall")
+                };
+                let want = if bm25 { &e } else { &v };
+                assert_eq!(
+                    ids(results(&out)),
+                    [want.as_str()],
+                    "{tool} mcp={mcp} bm25={bm25}: V={v} E={e}: {out}"
+                );
+                assert!(
+                    ids(context(&out)).contains(&identity_id().as_str()),
+                    "{tool} mcp={mcp} bm25={bm25}: {out}"
+                );
+            }
+        }
+    }
+}
