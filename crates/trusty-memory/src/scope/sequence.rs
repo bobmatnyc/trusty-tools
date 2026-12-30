@@ -35,6 +35,11 @@ use crate::tools::recall_projection::FIRST_FILTERABLE_LAYER;
 /// gate sets it.
 pub const SCOPE_SESSION_ARG: &str = "_scope_session";
 
+/// The key a sequenced recall's handler puts on its response: whether a
+/// query-scored row cleared the floor before the `top_k` cut (mm-T0r).
+/// [`sequenced`] reads it and removes it, so no caller sees it.
+pub const SCOPE_QUERY_HIT: &str = "_scope_query_hit";
+
 /// How long a miss keeps the wider search open for the session.
 pub const WIDEN_TTL: Duration = Duration::from_secs(10 * 60);
 
@@ -101,14 +106,19 @@ pub fn tagged_session(args: &Value) -> Option<String> {
 /// the always-on L0 identity and L1 essential rows, which every recall returns
 /// whatever the query (`engine::retrieval::layers::retrieve_l0_l1`), so they
 /// are no evidence the memory was found.
-/// What: an error is `Failed`. A `results` array with a query-scored row
-/// (layer [`FIRST_FILTERABLE_LAYER`] or up, or a row with no layer) is `Hit`.
+/// mm-T0r (delta critic MEDIUM): with a small `top_k` those rows can fill
+/// every slot and hide a lane hit, so the handler also reports
+/// [`SCOPE_QUERY_HIT`], judged before the cut.
+/// What: an error is `Failed`. A `results` array is `Hit` when
+/// [`SCOPE_QUERY_HIT`] is `true` or a row is query-scored (layer
+/// [`FIRST_FILTERABLE_LAYER`] or up, or a row with no layer).
 /// One with none — empty, or only L0/L1 rows — is `Miss` when `lanes_ready`
 /// (the vector lane was up when the recall started), else `Failed`. A
 /// response with no `results` array (the palace index a call without a
 /// palace gets) is `Failed`.
 /// Test: `outcome_of_classifies_hit_miss_and_failure`,
-/// `every_row_below_the_floor_is_a_miss_and_one_above_is_a_hit`.
+/// `every_row_below_the_floor_is_a_miss_and_one_above_is_a_hit`,
+/// `a_top_k_one_hit_behind_the_identity_row_does_not_widen`.
 pub fn outcome_of(result: &anyhow::Result<Value>, lanes_ready: bool) -> RecallOutcome {
     let Ok(value) = result else {
         return RecallOutcome::Failed;
@@ -118,8 +128,9 @@ pub fn outcome_of(result: &anyhow::Result<Value>, lanes_ready: bool) -> RecallOu
             .and_then(Value::as_u64)
             .is_none_or(|layer| layer >= u64::from(FIRST_FILTERABLE_LAYER))
     };
+    let hit_before_cut = value.get(SCOPE_QUERY_HIT).and_then(Value::as_bool) == Some(true);
     match value.get("results").and_then(Value::as_array) {
-        Some(results) if results.iter().any(query_scored) => RecallOutcome::Hit,
+        Some(results) if hit_before_cut || results.iter().any(query_scored) => RecallOutcome::Hit,
         Some(_) if lanes_ready => RecallOutcome::Miss,
         _ => RecallOutcome::Failed,
     }
@@ -129,8 +140,8 @@ pub fn outcome_of(result: &anyhow::Result<Value>, lanes_ready: bool) -> RecallOu
 ///
 /// Why: a recall that never finishes must not leave an earlier miss standing.
 /// What: records `Failed` first, awaits `recall`, then records
-/// [`outcome_of`] its result. Dropped before the end, the record stays
-/// `Failed`.
+/// [`outcome_of`] its result, and removes [`SCOPE_QUERY_HIT`] from it.
+/// Dropped before the end, the record stays `Failed`.
 /// Test: `widen_after_a_timeout_or_an_error_is_refused`.
 pub async fn sequenced<F>(
     sequence: &RecallSequence,
@@ -142,7 +153,10 @@ where
     F: Future<Output = anyhow::Result<Value>>,
 {
     sequence.record(session, RecallOutcome::Failed);
-    let result = recall.await;
+    let mut result = recall.await;
     sequence.record(session, outcome_of(&result, lanes_ready));
+    if let Ok(Value::Object(response)) = &mut result {
+        response.remove(SCOPE_QUERY_HIT);
+    }
     result
 }

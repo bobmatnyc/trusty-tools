@@ -1245,3 +1245,39 @@ async fn every_row_below_the_floor_is_a_miss_and_one_above_is_a_hit() {
         "one row at or above the floor: no widen"
     );
 }
+
+/// Why: mm-T0r — the handler's before-the-cut verdict decides the outcome
+/// when the L0/L1 rows fill `top_k`, and no caller ever sees the key.
+/// Catches: the key ignored (a crowded hit read as a miss), the key leaking
+/// into the response, or a `false` key turning a visible hit into a miss.
+/// Test: itself.
+#[tokio::test]
+async fn the_before_cut_verdict_decides_and_is_removed() {
+    let sequence = RecallSequence::default();
+    let crowded = |hit: bool| {
+        json!({
+            "results": [{ "drawer_id": "identity", "layer": 0, "score": 1.0 }],
+            SCOPE_QUERY_HIT: hit,
+        })
+    };
+    let out = sequenced(&sequence, "s", true, async {
+        Ok::<_, anyhow::Error>(crowded(true))
+    })
+    .await
+    .expect("recall");
+    assert!(!sequence.may_widen("s"), "a hit behind the identity row");
+    assert!(out.get(SCOPE_QUERY_HIT).is_none(), "{out}");
+
+    let out = sequenced(&sequence, "s", true, async {
+        Ok::<_, anyhow::Error>(crowded(false))
+    })
+    .await
+    .expect("recall");
+    assert!(sequence.may_widen("s"), "a true miss");
+    assert!(out.get(SCOPE_QUERY_HIT).is_none(), "{out}");
+
+    let mut visible = crowded(false);
+    visible["results"] = json!([{ "drawer_id": "d", "layer": 2, "score": 0.5 }]);
+    assert_eq!(outcome_of(&Ok(visible), true), RecallOutcome::Hit);
+    assert_eq!(outcome_of(&Ok(crowded(true)), false), RecallOutcome::Hit);
+}

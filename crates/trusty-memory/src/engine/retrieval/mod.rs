@@ -115,7 +115,7 @@ pub use embedder::{shared_embedder, shared_embedder_initialized};
 // #9390: a committed slot whose verify command was not stored.
 pub use tier_c_verify::VerifyNotStored;
 #[cfg(feature = "server")]
-pub(crate) use types::{CrossPalaceRecall, CrossPalaceResult};
+pub(crate) use types::{CrossPalaceRecall, CrossPalaceResult, L1_CAP};
 pub use types::{ForgetOutcome, RecallResult, RememberOptions};
 
 // Palace handle

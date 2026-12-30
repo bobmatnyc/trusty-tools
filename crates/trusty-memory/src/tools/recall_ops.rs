@@ -55,8 +55,8 @@ use super::recall_supersede_view::{annotate_response, include_superseded_arg, se
 // Owner ruling 2026-09-14: the recall projection — creator-tag hiding and the
 // optional `min_score` floor — applies to every recall response this file emits.
 use super::recall_projection::{
-    RecallProjection, apply_score_floor, attribute_hits, include_creator_tags_arg, min_score_arg,
-    project_tags, serialize_recall, with_access,
+    FIRST_FILTERABLE_LAYER, RecallProjection, apply_score_floor, attribute_hits,
+    include_creator_tags_arg, min_score_arg, project_tags, serialize_recall, with_access,
 };
 use super::wing_ops::resolve_wing_arg;
 
@@ -227,6 +227,16 @@ async fn recall_one_palace(state: &AppState, args: Value, tool: &str, deep: bool
     // #8246: and every recall fetches about 2 * top_k, so demotion can lift a
     // hit from just past the cut.
     let fetch_k = ranking_window(top_k, min_score);
+    // mm-T0r: a recall the scope gate sequences reports whether a query-scored
+    // row cleared the floor before the `top_k` cut. Its lanes get room for
+    // every L0/L1 row, so those rows cannot crowd the lane out at the engine's
+    // own cap (`recall_scoped`) before the handler judges it.
+    let sequenced = crate::scope::tagged_session(&args).is_some();
+    let window = if sequenced {
+        fetch_k.saturating_add(SEQUENCED_WINDOW_PAD)
+    } else {
+        fetch_k
+    };
 
     // #11255: off the worker, bounded; a slow open answers `PalaceOpening`.
     let handle = open_for_recall(state, &palace).await?;
@@ -235,12 +245,13 @@ async fn recall_one_palace(state: &AppState, args: Value, tool: &str, deep: bool
     // that early return would let a scoped recall issued during embedder warmup
     // come back unfiltered.
     let scope = recall_scope(&handle, &args, tool)?;
-    let cut = RecallCut::new(top_k, min_score, include_creator_tags, include_superseded);
+    let mut cut = RecallCut::new(top_k, min_score, include_creator_tags, include_superseded);
+    cut.report_query_hit = sequenced;
     let search = SurfaceQuery {
         query,
         literals: literals.as_deref(),
         scope: &scope,
-        window: fetch_k,
+        window,
         deep,
         include_superseded,
     };
@@ -324,7 +335,15 @@ struct RecallCut {
     include_superseded: bool,
     /// #14232: the exact matches; the default is exact lookup switched off.
     exact: ExactContext,
+    /// mm-T0r: put [`crate::scope::SCOPE_QUERY_HIT`] on the response.
+    report_query_hit: bool,
 }
+
+/// The most L0/L1 rows a recall carries: the identity row and a full L1.
+///
+/// Why: mm-T0r — a sequenced recall widens its lane window by this much, so
+/// the always-on rows cannot take every slot the engine keeps.
+const SEQUENCED_WINDOW_PAD: usize = 1 + crate::engine::retrieval::L1_CAP;
 
 impl RecallCut {
     fn new(
@@ -339,6 +358,7 @@ impl RecallCut {
             include_creator_tags,
             include_superseded,
             exact: ExactContext::default(),
+            report_query_hit: false,
         }
     }
 
@@ -395,6 +415,11 @@ impl RecallCut {
         // #9143 AC2: after the score sort, before the floor and the cut, so
         // the reserved slots sit inside `top_k`.
         apply_rulings_floor(&mut results, &rulings.floored, self.top_k);
+        // mm-T0r: judged before the cut, so `top_k` and the L0/L1 rows that
+        // fill it cannot hide a query-scored row that clears the floor.
+        let query_hit = self
+            .report_query_hit
+            .then(|| self.query_scored_row_clears_the_floor(&results));
         let dropped_below_floor = if self.exact.is_on() {
             weigh_holders(&mut self.exact, now, &sup);
             let kept = &rulings.floored;
@@ -426,7 +451,26 @@ impl RecallCut {
         out["resolved_palace"] = json!(target);
         annotate_response(&mut out, &sup, unverified);
         report_exact(&mut out, self.exact, &shown, lookup_unverified, &rulings);
+        if let Some(hit) = query_hit {
+            out[crate::scope::SCOPE_QUERY_HIT] = json!(hit);
+        }
         (out, served)
+    }
+
+    /// Whether a query-scored row (layer [`FIRST_FILTERABLE_LAYER`] or up) is
+    /// at or above the floor, or is an exact match, which the floor exempts.
+    ///
+    /// Why: mm-T0r — the hit/miss decision behind the recall widen. It reads
+    /// the ranked rows before the `top_k` cut; the floor is the one the cut
+    /// applies, unchanged.
+    /// Test: `a_top_k_one_hit_behind_the_identity_row_does_not_widen`,
+    /// `a_floored_miss_behind_the_identity_row_widens`.
+    fn query_scored_row_clears_the_floor(&self, results: &[RecallResult]) -> bool {
+        results.iter().any(|r| {
+            r.layer >= FIRST_FILTERABLE_LAYER
+                && (self.min_score.is_none_or(|floor| r.score >= floor)
+                    || self.exact.holds(r.drawer.id))
+        })
     }
 }
 

@@ -52,8 +52,8 @@ pub use chain::{ChainLink, MAX_SCOPE_CHAIN};
 pub use engine::ScopeEngine;
 pub use policy::{SCOPE_AUDIT_FILE, SCOPE_CONFIG_FILE, ScopeMode, ScopePolicy};
 pub use sequence::{
-    RecallOutcome, RecallSequence, SCOPE_SESSION_ARG, WIDEN_TTL, outcome_of, sequenced,
-    tagged_session,
+    RecallOutcome, RecallSequence, SCOPE_QUERY_HIT, SCOPE_SESSION_ARG, WIDEN_TTL, outcome_of,
+    sequenced, tagged_session,
 };
 pub use state::StateScope;
 pub use table::{Rule, classify_method, classify_tool};
