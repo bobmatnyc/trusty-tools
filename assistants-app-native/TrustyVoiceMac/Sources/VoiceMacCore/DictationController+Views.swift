@@ -80,12 +80,13 @@ extension DictationController {
     public var isDetailVisible: Bool {
         guard isMiniVisible else { return false }
         switch phase {
-        case .preparing, .notice, .held: return true
-        case .idle, .starting, .recording, .transcribing, .inserting: return draft != nil || isPaneOpen || isHistoryOpen || showsUpdateNotice
+        case .preparing, .notice: return true
+        // Mini shows a kept text itself.
+        case .idle, .starting, .recording, .transcribing, .inserting, .held: return draft != nil || isPaneOpen || isHistoryOpen || showsUpdateNotice
         }
     }
 
-    /// Where the pane comes from. Nil for messages and kept text, which no button opened.
+    /// Where the pane comes from. Nil for messages, which no button opened.
     public var panelButton: PanelButton? {
         if draft != nil { return .shortcut }
         if isHistoryOpen { return .history }
@@ -267,7 +268,7 @@ public enum FacePlace {
         return CGRect(origin: origin, size: size)
     }
 
-    /// The notice of a kept text: in the upper middle of the screen that the user works on, wherever the face is.
+    /// The notice of a kept text while Full is open: in the upper middle of the screen that the user works on.
     public static func notice(_ size: CGSize, in screen: CGRect) -> CGRect {
         CGRect(x: screen.midX - size.width / 2, y: max(screen.maxY - size.height - 24, screen.minY), width: size.width, height: size.height)
     }

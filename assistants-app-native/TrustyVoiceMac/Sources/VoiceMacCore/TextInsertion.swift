@@ -1,7 +1,7 @@
 import Foundation
 
 /// Why the text was not put into the field, or not for certain.
-public enum Reason: Equatable, Sendable {
+public enum Reason: Equatable, CaseIterable, Sendable {
     case accessibilityMissing, noField, focusMoved, secureField
     case clipboardUnreadable, pasteFailed, unconfirmed, stoppedEarly, tooLong, uncertain, noPause
     /// Uncertain only because the sound was quiet.

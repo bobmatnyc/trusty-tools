@@ -44,13 +44,16 @@ in the pane beside it. Full is an ordinary window with a toolbar. A dictation, a
 - Full is in the Dock, hidden or on another Space: Mini stands in for it while something happens. The user's choice stays Full.
 - The user opens Full in a dictation: it comes without the keyboard. A click on the Dock icon always brings Full back.
 
-A kept text has a notice of its own: the pane, in the upper middle of the screen that the user works on, over every app, also one
-that fills the screen. It is there whenever Full does not have the keyboard, so also over an open Full. It says that the text was not
-inserted, why, and what to do, and stays until Insert, Copy, Discard or a new recording. Insert puts the text into the field that has the focus
-at the click; it is not offered when the text may have arrived or is hidden. The notice never takes the keyboard, and no key belongs to
-it. In the first half second after it appears or moves, clicks on it do nothing: they were meant for the app below. When a password field is or may have been near, no window shows the text, also not Full and the list, and it stays hidden; Copy still
-works. While the notice is there, the app looks twice a second for such a field. It shows only the kept text: an open
-list or engine panel waits until it is gone. A refused start or quit brings it to the user again.
+A kept text comes into Mini, in the place of the wave and the paste lines, and Mini does not move: the reason in two short lines, the text,
+and Insert, Copy and Discard (`HeldFace`). It stays until one of them or a new recording. Only while Full is open and the user types in
+another app, a separate notice shows the same in the upper middle of the screen that they work on; with the keyboard in Full, Full shows it.
+`heldPlace` says which one place it is. Insert puts the text into the field that has the focus at the click; where it is missing, because the text
+may have arrived or is hidden, a line says so. Neither Mini nor the notice takes the keyboard, and no key belongs to them.
+In the first half second after the text appears, clicks on the buttons do nothing. In Mini the buttons have a broken edge until then, and an early
+click gets an answer. The buttons in Mini have colours of their own on a solid plate, because macOS can dim its glass in a window that is not active.
+When a password field is or may have been near, no window shows the text, also not Full and the list, and it stays hidden; Copy still
+works. While Mini or the notice shows a text, the app looks twice a second for such a field. Lists and panels open beside Mini as ever, but
+not beside the notice. A refused start or quit brings the text to the user again.
 
 When Full is the active window at the stop, the target field is not, so the text is kept and not inserted. Leaving Full
 hides this app, which gives the keyboard back to the app before. `Trace.swift` is the one place that chooses the drawing of

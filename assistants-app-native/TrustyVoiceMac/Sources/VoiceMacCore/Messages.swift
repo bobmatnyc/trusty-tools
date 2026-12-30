@@ -30,6 +30,67 @@ extension Reason {
     }
 }
 
+/// Why: Mini has room for two short lines.
+/// What: the same as `title` and `line`, in the words that fit there. The first line says what happened, the second what the
+/// user can do.
+/// Test: `HeldFaceTests`
+extension Reason {
+    var faceTitle: String {
+        switch self {
+        case .unconfirmed: "May have arrived"
+        case .tooQuiet: "Too quiet"
+        default: "Not inserted"
+        }
+    }
+
+    var faceLine: String {
+        switch self {
+        case .accessibilityMissing: "Accessibility is off."
+        case .noField: "No text field found."
+        case .focusMoved: "You moved to another place."
+        case .secureField: "It may be a password field."
+        case .clipboardUnreadable: "Your clipboard was not ready."
+        case .pasteFailed: "macOS refused the paste key."
+        case .unconfirmed: "Look at the field first."
+        case .stoppedEarly: "The recording ended early."
+        case .tooLong: "It ended after \(ModelTranscriber.maximumMinutes) minutes."
+        case .uncertain: "Some words were unclear."
+        case .tooQuiet: "The sound was very quiet."
+        case .noPause: "Words may be missing."
+        }
+    }
+
+    /// While Insert is there.
+    var faceStep: String {
+        switch self {
+        case .accessibilityMissing: "Allow it in Settings, or Copy."
+        case .noField: "Click one, then Insert."
+        case .stoppedEarly, .tooLong, .uncertain, .tooQuiet, .noPause: "Check the text, then Insert."
+        case .focusMoved, .secureField, .clipboardUnreadable, .pasteFailed, .unconfirmed: "Click your field, then Insert."
+        }
+    }
+}
+
+extension MissingInsert {
+    /// In Mini, in the place of the step.
+    var faceLine: String {
+        switch self {
+        case .hidden: "No Insert: the text is hidden."
+        case .mayHaveArrived: "No Insert: it may be there."
+        case .shortcutIsEdited: "Insert waits for the shortcut."
+        }
+    }
+
+    /// For VoiceOver.
+    public var spoken: String {
+        switch self {
+        case .hidden: "There is no Insert, because the text is hidden."
+        case .mayHaveArrived: "There is no Insert, because the text may have arrived already."
+        case .shortcutIsEdited: "There is no Insert while the shortcut is edited."
+        }
+    }
+}
+
 extension Notice {
     /// `shortcut` starts a recording.
     public func line(shortcut: String) -> String {

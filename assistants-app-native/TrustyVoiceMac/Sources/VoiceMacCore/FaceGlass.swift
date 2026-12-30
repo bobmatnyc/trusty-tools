@@ -55,3 +55,27 @@ public enum FaceGlass {
     /// What all of them take from the light under the line itself.
     public static let waveShadowInTheMiddle = 1 - pow(1 - waveShadow, Double(waveShadowWidths.count))
 }
+
+/// Why: Mini is never the active window, and macOS may dim its own glass and buttons there.
+/// What: own greys, 0...1, on a solid plate, the same in light and dark mode. A button that does not take clicks yet also has a
+/// broken edge and no fill, so that it does not differ by its grey alone.
+/// Test: `HeldFaceTests`
+public enum HeldColors {
+    public struct Look: Equatable, Sendable { public let fill, label, edge: Double }
+
+    public static let word = 1.0
+    /// "No Insert", which is no button.
+    public static let quiet = 0.8
+
+    public static func plate(hasMoreContrast: Bool) -> Double { hasMoreContrast ? 0 : 0.12 }
+
+    /// Insert is a light disc with dark words.
+    public static func button(isMain: Bool, isReady: Bool, hasMoreContrast: Bool) -> Look {
+        guard isReady else {
+            let grey = hasMoreContrast ? 0.8 : 0.66
+            return Look(fill: plate(hasMoreContrast: hasMoreContrast), label: grey, edge: grey)
+        }
+        if isMain { return hasMoreContrast ? Look(fill: 1, label: 0, edge: 1) : Look(fill: 0.95, label: 0.05, edge: 0.95) }
+        return hasMoreContrast ? Look(fill: 0, label: 1, edge: 1) : Look(fill: 0.2, label: 1, edge: 0.6)
+    }
+}

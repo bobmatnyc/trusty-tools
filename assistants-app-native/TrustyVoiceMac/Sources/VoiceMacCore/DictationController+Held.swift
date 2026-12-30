@@ -1,15 +1,35 @@
 import Foundation
+import Observation
 
 /// Why: a kept text that nobody sees looks like a missed field.
-/// What: when the notice of a kept text is on the screen, and what its buttons do. Nothing here happens by itself, and no
-/// key belongs to the notice.
-/// Test: `HeldNoticeTests`
+/// What: which one place shows a kept text, and what its buttons do. Nothing here happens by itself, and no key belongs to
+/// Mini or the notice.
+/// Test: `HeldNoticeTests`, `HeldFaceTests`
 extension DictationController {
-    /// Full shows a kept text itself, but only a user who works in Full looks at it. In every other case the text is in
-    /// the notice, which floats over the app in front.
-    public var needsHeldNotice: Bool {
-        guard case .held = phase else { return false }
-        return !(isFullVisible && fullHasKeyboard) && !isEditedInFull
+    /// Mini shows it in the place of the wave. Full shows it too, but only a user who works in Full looks at it. While they
+    /// work elsewhere, the notice floats over the app in front.
+    public var heldPlace: HeldPlace? {
+        guard case .held = phase else { return nil }
+        if isMiniVisible { return .mini }
+        return fullHasKeyboard || isEditedInFull ? .full : .notice
+    }
+
+    public var needsHeldNotice: Bool { heldPlace == .notice }
+
+    /// Nil when Mini shows no kept text.
+    public var heldWords: HeldWords? {
+        guard heldPlace == .mini, case .held(_, let reason) = phase else { return nil }
+        let missing = missingInsert
+        let lines = isBlockedByHeldText
+            ? ["This text waits first.", missing == nil ? "Insert, copy or discard it." : "No Insert: copy or discard it."]
+            : [reason.faceLine, missing?.faceLine ?? reason.faceStep]
+        return HeldWords(title: reason.faceTitle, lines: lines, text: heldTextShown, missingInsert: missing)
+    }
+
+    /// The Close button of the pane. A kept text in Mini beside it stays.
+    public func closePane() {
+        if case .held = phase { isPaneOpen = false } else { dismiss() }
+        isHistoryOpen = false
     }
 
     /// The notice floats over another app, so it shows only the kept text, whatever panel is open. The panel comes back after it.
@@ -17,12 +37,19 @@ extension DictationController {
     public var isEngineInPane: Bool { isPaneOpen && !needsHeldNotice }
 
     /// Not when the text may be in the field already: it could go in twice. Not blindly either, while the text is hidden.
-    public var canInsertHeldText: Bool {
-        guard case .held(_, let reason) = phase else { return false }
-        return reason != .unconfirmed && draft == nil && !isHeldTextHidden
+    public var missingInsert: MissingInsert? {
+        guard case .held(_, let reason) = phase else { return nil }
+        if isHeldTextHidden { return .hidden }
+        if reason == .unconfirmed { return .mayHaveArrived }
+        return draft == nil ? nil : .shortcutIsEdited
     }
 
-    /// The Insert button: into the field that has the focus at this click. The notice does not take the focus from it.
+    public var canInsertHeldText: Bool {
+        guard case .held = phase else { return false }
+        return missingInsert == nil
+    }
+
+    /// The Insert button: into the field that has the focus at this click. Neither Mini nor the notice takes the focus from it.
     public func insertHeldText() {
         guard canInsertHeldText, case .held(let text, let old) = phase else { return }
         let field = ports.focus.focusedField(), oldMissing = missingField
@@ -51,7 +78,7 @@ extension DictationController {
         return text
     }
 
-    /// The user can go to a password field while the notice is there. macOS does not tell, so the notice asks again and
+    /// The user can go to a password field while the text is shown. macOS does not tell, so the app asks again and
     /// again; not while the Mac is locked, because the login window protects the keyboard then.
     public func lookForPasswordField() {
         guard heldTextShown != nil, isSecure(ports.focus.focusedField()) else { return }
@@ -66,7 +93,7 @@ extension DictationController {
     /// For VoiceOver. Without the text itself, which other people could hear.
     public var heldAnnouncement: String? {
         guard case .held(_, let reason) = phase else { return nil }
-        return [reason.title + ".", reason.line, blockedLine].compactMap { $0 }.joined(separator: " ")
+        return [reason.title + ".", reason.line, missingInsert?.spoken, blockedLine].compactMap { $0 }.joined(separator: " ")
     }
 
     /// Why a start did nothing.
@@ -109,6 +136,25 @@ extension DictationController {
     }
 }
 
+/// The one place that shows a kept text to the user now.
+public enum HeldPlace: Equatable, Sendable { case mini, notice, full }
+
+/// Why a kept text has no Insert.
+public enum MissingInsert: Equatable, Sendable { case hidden, mayHaveArrived, shortcutIsEdited }
+
+/// All that Mini says about a kept text.
+public struct HeldWords: Equatable, Sendable {
+    public static let hiddenLine = "Hidden: a password field may be near."
+    /// In the place of the second line, after a click that came too early.
+    public static let earlyLine = "One moment, then click again."
+    public let title: String
+    /// What happened, and what the user can do.
+    public let lines: [String]
+    /// Nil while it is hidden.
+    public let text: String?
+    public let missingInsert: MissingInsert?
+}
+
 /// Why: the notice comes by itself, and a click that the user has begun to aim at the app below must not insert or
 /// discard a text.
 /// What: clicks count only half a second after the notice appeared, moved or changed. Times are seconds of system uptime,
@@ -121,4 +167,57 @@ public struct NoticeClicks: Sendable {
     public init() {}
     public mutating func moved(at time: Double) { movedAt = time }
     public func counts(at time: Double) -> Bool { movedAt.map { time - $0 >= Self.wait } ?? true }
+}
+
+/// Why: a click on the buttons in Mini that does nothing yet must not look like one that failed.
+/// What: `NoticeClicks` for the buttons in Mini, and what the user sees of it: whether the buttons are ready, and for a moment
+/// that a click came too early. A signal is a value of `heldSignals`; one that Mini has not told here yet is never ready.
+/// Test: `HeldFaceTests`
+@MainActor @Observable public final class HeldControls {
+    /// Seconds in which the line about an early click stays.
+    static let answer = 1.2
+    public private(set) var wasEarly = false
+    private var ready: Int?
+    @ObservationIgnored private var shown: Int?
+    @ObservationIgnored private var clicks = NoticeClicks()
+    @ObservationIgnored private var wait: Task<Void, Never>?
+    @ObservationIgnored private var answering: Task<Void, Never>?
+    @ObservationIgnored private let pause: @MainActor (Duration) async -> Void
+
+    public init(pause: @escaping @MainActor (Duration) async -> Void) { self.pause = pause }
+
+    public func isReady(_ signal: Int) -> Bool { ready == signal }
+
+    /// The text came into Mini, changed or moved with it. `time` is the system uptime.
+    public func came(_ signal: Int, at time: Double) {
+        gone()
+        shown = signal
+        clicks.moved(at: time)
+        wait = Task { [weak self, pause] in
+            await pause(.seconds(NoticeClicks.wait))
+            guard !Task.isCancelled else { return }
+            self?.ready = signal
+        }
+    }
+
+    public func gone() {
+        wait?.cancel()
+        answering?.cancel()
+        shown = nil
+        ready = nil
+        wasEarly = false
+    }
+
+    /// Whether a click counts. One that does not is answered.
+    public func takes(clickAt time: Double, _ signal: Int) -> Bool {
+        if shown == signal, clicks.counts(at: time) { return true }
+        wasEarly = true
+        answering?.cancel()
+        answering = Task { [weak self, pause] in
+            await pause(.seconds(Self.answer))
+            guard !Task.isCancelled else { return }
+            self?.wasEarly = false
+        }
+        return false
+    }
 }

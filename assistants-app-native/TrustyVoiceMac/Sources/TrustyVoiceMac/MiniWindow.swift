@@ -5,21 +5,34 @@ import VoiceMacCore
 
 /// Why: the face floats over the app that the user types in and must never take its keyboard.
 /// What: a borderless panel that is never the key window and never activates this app. Outside the circle it is
-/// transparent, and macOS gives clicks there to the window behind it. It keeps its place over a restart.
-/// Test: by hand on a Mac; `FacePlaceTests`.
+/// transparent, and macOS gives clicks there to the window behind it. It keeps its place over a restart. A kept text comes into it
+/// without a move, and its buttons take no click in the first half second (`HeldControls`).
+/// Test: by hand on a Mac; `FacePlaceTests`, `HeldFaceTests`.
 @MainActor final class MiniWindow: NSObject, NSWindowDelegate {
     private final class Panel: NSPanel {
         override var canBecomeKey: Bool { false }
         override var canBecomeMain: Bool { false }
         var faceMenu: NSMenu?
+        var takesClick: (NSEvent) -> Bool = { _ in true }
+        private var isDropped = false
 
         /// The whole face has one menu, also over a button, so this comes before SwiftUI. Beside the circle the click is not ours.
         override func sendEvent(_ event: NSEvent) {
             let isForMenu = event.type == .rightMouseDown
                 || (event.type == .leftMouseDown && event.modifierFlags.contains(.control))
             guard isForMenu, let faceMenu, let face = contentView, let outside = face.superview,
-                  face.hitTest(outside.convert(event.locationInWindow, from: nil)) != nil else { return super.sendEvent(event) }
+                  face.hitTest(outside.convert(event.locationInWindow, from: nil)) != nil else { return sendClick(event) }
             NSMenu.popUpContextMenu(faceMenu, with: event, for: face)
+        }
+
+        /// The whole click is dropped, not only its first half.
+        private func sendClick(_ event: NSEvent) {
+            if event.type == .leftMouseDown { isDropped = !takesClick(event) }
+            switch event.type {
+            case .leftMouseDown, .leftMouseDragged, .leftMouseUp: if isDropped { return }
+            default: break
+            }
+            super.sendEvent(event)
         }
     }
 
@@ -41,6 +54,10 @@ import VoiceMacCore
     private let panel: Panel
     private let host: Host
     private var folding: Task<Void, Never>?
+    private let held = HeldControls(pause: { try? await Task.sleep(for: $0) })
+    /// The last signal of a kept text that Mini has told.
+    private var lastSignal = 0
+    private var hasHeldText = false
     /// The pane stays beside the face.
     var moved: @MainActor () -> Void = {}
     /// What is seen of the face, also while the window still has to become smaller.
@@ -53,12 +70,13 @@ import VoiceMacCore
         self.app = app
         panel = Panel(contentRect: FacePlace.window(isOpen: false, at: .zero, in: .zero), styleMask: [.borderless, .nonactivatingPanel],
                       backing: .buffered, defer: true)
-        host = Host(rootView: MiniView(app: app, menu: menu))
+        host = Host(rootView: MiniView(app: app, menu: menu, held: held))
         super.init()
         // The window has its size; the view must not change it.
         host.sizingOptions = []
         panel.contentView = host
         panel.faceMenu = menu
+        panel.takesClick = { [weak self] event in self?.takes(event) ?? true }
         panel.isFloatingPanel = true
         panel.level = .statusBar
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
@@ -74,11 +92,16 @@ import VoiceMacCore
         panel.delegate = self
         panel.setFrameUsingName(Self.place)
         panel.setFrame(FacePlace.window(isOpen: false, at: panel.frame, in: .zero), display: false)
+        NotificationCenter.default.addObserver(self, selector: #selector(screensChanged),
+                                               name: NSApplication.didChangeScreenParametersNotification, object: nil)
         follow()
     }
 
     private func follow() {
-        withObservationTracking { update(isVisible: app.isMiniVisible, isOpen: app.isFaceOpen) } onChange: { [weak self] in
+        withObservationTracking {
+            update(isVisible: app.isMiniVisible, isOpen: app.isFaceOpen)
+            showHeldText(app.heldPlace == .mini ? app.heldSignals : nil)
+        } onChange: { [weak self] in
             Task { @MainActor in self?.follow() }
         }
     }
@@ -96,6 +119,45 @@ import VoiceMacCore
             panel.orderOut(nil)
         }
         moved()
+    }
+
+    /// `signal`: nil without a kept text here. Each new one is told once and starts the wait of the buttons.
+    private func showHeldText(_ signal: Int?) {
+        guard let signal else {
+            if hasHeldText { held.gone() }
+            hasHeldText = false
+            return
+        }
+        let isNew = !hasHeldText, isSignal = signal != lastSignal
+        guard isNew || isSignal else { return }
+        hasHeldText = true
+        lastSignal = signal
+        held.came(signal, at: ProcessInfo.processInfo.systemUptime)
+        guard isSignal else { return }
+        if let words = app.heldAnnouncement { AccessibilityNotification.Announcement(words).post() }
+        // A refused start or quit.
+        guard !isNew, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        panel.alphaValue = 0.4
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.25
+            panel.animator().alphaValue = 1
+        }
+    }
+
+    /// Only the places of the three buttons wait; Stop, the small buttons and a drag work at once.
+    private func takes(_ event: NSEvent) -> Bool {
+        guard app.heldPlace == .mini else { return true }
+        let point = CGPoint(x: event.locationInWindow.x - FacePlace.diameter / 2, y: FacePlace.diameter / 2 - event.locationInWindow.y)
+        return !FaceLayout.isOnHeldButton(point, hasInsert: app.canInsertHeldText) || held.takes(clickAt: event.timestamp, app.heldSignals)
+    }
+
+    /// The display of Mini can go away, and a kept text is only there.
+    @objc private func screensChanged() {
+        guard panel.isVisible else { return }
+        let old = panel.frame
+        bringOnScreen()
+        if host.isOpen { open() }
+        if hasHeldText, panel.frame != old { held.came(lastSignal, at: ProcessInfo.processInfo.systemUptime) }
     }
 
     /// The window has room for the whole circle before the circle grows, and gets smaller after it is folded. A new start in

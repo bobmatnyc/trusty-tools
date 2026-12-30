@@ -5,8 +5,8 @@ import VoiceMacCore
 
 /// Why: the target field must keep the keyboard while the pane is on the screen.
 /// What: the words and lists beside the round face, in a floating panel that never activates the app. It takes the
-/// keyboard only while the shortcut is edited, and gives it back afterwards. For a kept text it is the notice: on the screen
-/// that the user works on, also while Full is open and another app is in front.
+/// keyboard only while the shortcut is edited, and gives it back afterwards. For a kept text while Full is
+/// open and another app is in front it is the notice, on the screen that the user works on.
 /// Test: by hand on a Mac; its place in `FacePlaceTests`.
 @MainActor final class Pane: NSObject, NSWindowDelegate {
     private final class Panel: NSPanel {
@@ -133,9 +133,9 @@ import VoiceMacCore
         Task { @MainActor [weak self] in self?.resize() }
     }
 
-    /// While a kept text can be read over another app: at once, and then twice a second.
+    /// While a kept text can be read over another app, here or in Mini: at once, and then twice a second.
     private func watchForPasswordFields() {
-        guard app.needsHeldNotice, !app.isHeldTextHidden else {
+        guard app.needsHeldNotice || app.heldPlace == .mini, !app.isHeldTextHidden else {
             watch?.cancel()
             watch = nil
             return

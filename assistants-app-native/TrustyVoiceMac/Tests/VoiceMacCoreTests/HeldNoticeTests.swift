@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import VoiceMacCore
 
-/// The notice of a kept text: when it is there, what it says, and what its buttons do.
+/// A kept text: when Mini shows it and when the notice, what it says, and what its buttons do.
 @MainActor struct HeldNoticeTests {
     let rig = Rig()
 
@@ -18,32 +18,33 @@ import Testing
         rig.app.fullIs(inDock: false, hidden: false, onThisSpace: onThisSpace, hasKeyboard: hasKeyboard, covered: covered)
     }
 
-    @Test func aKeptTextHasItsNoticeUnlessTheUserWorksInFull() async {
-        #expect(!rig.app.needsHeldNotice)
+    /// Never two places at once, and never none.
+    @Test func aKeptTextHasItsNoticeOnlyWhileFullIsOpenAndTheUserIsElsewhere() async {
+        #expect(rig.app.heldPlace == nil)
         await keepText()
-        #expect(rig.app.needsHeldNotice, "Mini")
+        #expect(rig.app.heldPlace == .mini && !rig.app.needsHeldNotice)
         rig.app.closeView()
-        #expect(rig.app.needsHeldNotice, "no window")
+        #expect(rig.app.heldPlace == .mini && rig.app.isMiniVisible, "a closed Mini stays while a text waits")
         rig.app.switchView(to: .full)
         full(covered: true)
-        #expect(rig.app.needsHeldNotice, "Full is behind another window")
+        #expect(rig.app.heldPlace == .notice && rig.app.needsHeldNotice, "Full is behind another window")
         full()
-        #expect(rig.app.needsHeldNotice, "Full is seen, but the user types in another app")
+        #expect(rig.app.heldPlace == .notice, "Full is seen, but the user types in another app")
         full(onThisSpace: false)
-        #expect(rig.app.needsHeldNotice, "another app fills the screen")
+        #expect(rig.app.heldPlace == .mini, "another app fills the screen, and Mini stands in")
         full(hasKeyboard: true)
-        #expect(!rig.app.needsHeldNotice, "Full shows the text itself")
+        #expect(rig.app.heldPlace == .full, "Full shows the text itself")
         full()
         rig.app.editShortcut()
-        #expect(!rig.app.needsHeldNotice, "the editor in Full needs the keyboard")
+        #expect(rig.app.heldPlace == .full, "the editor in Full needs the keyboard")
         rig.app.cancelDraft()
-        #expect(rig.app.needsHeldNotice)
+        #expect(rig.app.heldPlace == .notice)
         rig.app.dismiss()
-        #expect(!rig.app.needsHeldNotice)
+        #expect(rig.app.heldPlace == nil && !rig.app.needsHeldNotice)
     }
 
-    @Test(arguments: [ViewMode.mini, .full]) func theNoticeShowsNoListAndNoEngine(view: ViewMode) async {
-        rig.app.switchView(to: view)
+    @Test func theNoticeShowsNoListAndNoEngine() async {
+        rig.app.switchView(to: .full)
         rig.app.openHistory()
         full()
         #expect(rig.app.isListInPane && rig.app.isEngineInPane)
@@ -54,6 +55,21 @@ import Testing
         #expect(!rig.app.isListInPane && !rig.app.isEngineInPane)
         rig.app.dismiss()
         #expect(rig.app.isListInPane, "the list was open before")
+    }
+
+    /// The Close button of the pane must not discard the text beside it.
+    @Test func besideMiniTheListOpensAndClosesAndTheTextStays() async {
+        await keepText()
+        #expect(!rig.app.isDetailVisible, "no second window by itself")
+        rig.app.toggleHistory()
+        rig.app.toggleDetails()
+        #expect(rig.app.isDetailVisible && rig.app.isListInPane && rig.app.isEngineInPane && rig.app.heldPlace == .mini)
+        rig.app.closePane()
+        #expect(!rig.app.isDetailVisible && rig.app.phase == .held("secret words", .focusMoved))
+        rig.app.dismiss()
+        rig.app.toggleHistory()
+        rig.app.closePane()
+        #expect(!rig.app.isDetailVisible && rig.app.phase == .idle, "as before without a text")
     }
 
     @Test func theNoticeSaysWhatHappenedWithoutTheText() async throws {

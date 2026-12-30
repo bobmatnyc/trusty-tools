@@ -2,7 +2,7 @@ import SwiftUI
 import VoiceMacCore
 
 /// Why: a circle has no room for sentences and lists.
-/// What: what the round face cannot say: notices, kept text, the shortcut editor, the engine and past texts. The
+/// What: what the round face cannot say: notices, a kept text while Full is open, the shortcut editor, the engine and past texts. The
 /// background is plain, because this is text; the buttons are glass.
 /// Test: by hand on a Mac; its state is tested in `DictationControllerTests` and `ViewModeTests`.
 struct PaneView: View {
@@ -20,14 +20,11 @@ struct PaneView: View {
                 }
                 if app.isListInPane { HistoryView(app: app, height: 220).buttonStyle(.bordered) }
                 // The notice of a newer build has its own button.
-                if app.phase == .idle || app.phase == .recording, app.draft == nil,
+                if app.phase == .idle || app.phase == .recording || app.heldPlace == .mini, app.draft == nil,
                    !app.showsUpdateNotice || app.isPaneOpen || app.isHistoryOpen {
                     HStack {
                         Spacer()
-                        Button("Close") {
-                            app.dismiss()
-                            if app.isHistoryOpen { app.toggleHistory() }
-                        }
+                        Button("Close") { app.closePane() }
                     }
                 }
             }
@@ -90,6 +87,8 @@ struct SessionNotes: View {
                 Spacer()
                 Button("Close") { app.dismiss() }
             }
+        // Beside Mini, which shows the text itself.
+        case .held where isNotice && !app.needsHeldNotice: EmptyView()
         case .held(_, let reason):
             if isNotice {
                 Label { Text(reason.title) } icon: { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange) }

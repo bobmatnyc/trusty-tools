@@ -315,6 +315,7 @@ struct FakeError: Error {}
     var isHeld = false
     private var waiting: [CheckedContinuation<Void, Never>] = []
     var isWaiting: Bool { !waiting.isEmpty }
+    var waits: Int { waiting.count }
     func pause() async {
         if isHeld { await withCheckedContinuation { waiting.append($0) } } else { await Task.yield() }
     }

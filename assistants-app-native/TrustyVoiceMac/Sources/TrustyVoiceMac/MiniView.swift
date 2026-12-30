@@ -3,7 +3,7 @@ import SwiftUI
 import VoiceMacCore
 
 /// Why: the user wants the dictation as a small round instrument that is in nobody's way.
-/// What: the state, the time and the wave in the upper half, one large button and five small ones in the lower half.
+/// What: the state, the time and the wave in the upper half, or a kept text with its buttons (`HeldFace`), one large button and five small ones in the lower half.
 /// Dragging the face moves the window. A right click or Control click opens the menu of the robot (`MiniWindow`), and for
 /// VoiceOver each button has the action Show Menu, because this window never has the keyboard.
 /// Test: by hand on a Mac; `FaceLayoutTests`, `ViewModeTests`.
@@ -11,6 +11,7 @@ struct MiniView: View {
     static let foldSeconds = 0.28
     let app: DictationController
     let menu: NSMenu
+    let held: HeldControls
     @Environment(\.accessibilityReduceMotion) private var isCalm
     @State private var isVisible = true
     @State private var anchor = MenuAnchor()
@@ -20,10 +21,14 @@ struct MiniView: View {
             face
             if app.isFaceOpen {
                 Group {
-                    words.at(FaceLayout.words)
-                    Trace(app: app, isRound: true, isVisible: isVisible).at(FaceLayout.trace)
-                        .frame(width: FacePlace.diameter, height: FacePlace.diameter)
-                        .clipShape(Circle().inset(by: FacePlace.diameter / 2 - FaceLayout.traceRadius))
+                    if let kept = app.heldWords {
+                        HeldFace(words: kept, isReady: held.isReady(app.heldSignals), wasEarly: held.wasEarly, actions: actions)
+                    } else {
+                        words.at(FaceLayout.words)
+                        Trace(app: app, isRound: true, isVisible: isVisible).at(FaceLayout.trace)
+                            .frame(width: FacePlace.diameter, height: FacePlace.diameter)
+                            .clipShape(Circle().inset(by: FacePlace.diameter / 2 - FaceLayout.traceRadius))
+                    }
                 }
                 .transition(.opacity)
             }
@@ -49,6 +54,11 @@ struct MiniView: View {
 
     private static let recordingSymbol = Color(red: FaceGlass.recordingSymbol.x, green: FaceGlass.recordingSymbol.y,
                                                blue: FaceGlass.recordingSymbol.z)
+
+    /// `MiniWindow` lets a click through to them only when it counts.
+    private var actions: HeldFace.Actions {
+        .init(insert: { app.insertHeldText() }, copy: { app.copyHeldText() }, discard: { app.dismiss() }, openMenu: { anchor.open(menu) })
+    }
 
     private var words: some View {
         HStack(spacing: 5) {
