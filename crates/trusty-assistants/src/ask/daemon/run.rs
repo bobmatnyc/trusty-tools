@@ -98,14 +98,21 @@ pub struct DaemonExitCode(pub i32);
 /// or sends a signal; a signal returns [`DaemonExit::Shutdown`] (#13116).
 /// Lifecycle lines go to stderr, the instance log when spawned. A bind
 /// failure is an error before `ready`, which the client reports with the log
-/// path.
+/// path. Before any of it, a valid id arms the log rotation (#12745), so a
+/// start that fails still bounds the log.
 /// Test: `ask_starts_the_daemon_on_demand_and_it_exits_idle`,
 /// `a_second_ask_reuses_the_running_daemon`, `stopped_stays_stopped`,
 /// `a_signalled_daemon_exits_143`, `a_busy_or_idle_daemon_exits_0`,
-/// `a_declared_aws_profile_that_is_not_defined_fails_the_start` (`tests/ask_daemon.rs`);
+/// `a_declared_aws_profile_that_is_not_defined_fails_the_start`,
+/// `a_daemon_start_rotates_an_oversized_launchd_log` (`tests/ask_daemon.rs`);
 /// the shared MCP set is `engines_sharing_the_set_spawn_each_server_once`.
 pub async fn run_daemon(raw_id: &str) -> Result<DaemonExit, AskDaemonError> {
     init_tracing();
+    // #12745: first, so a start that fails under KeepAlive cannot grow the log.
+    // The watcher lives until this function returns, then stops its ticker.
+    let _rotation = crate::assistants::AssistantInstanceId::new(raw_id)
+        .ok()
+        .and_then(|id| super::log_rotation::arm(&id));
     let home = resolve_home(None, raw_id)?;
     if let Some(reason) = crate::lifecycle::refusal(&home) {
         // #13116: a recorded stop exits 0 so launchd keeps it down; an

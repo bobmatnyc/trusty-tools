@@ -730,6 +730,54 @@ fn a_corrupt_stop_marker_refuses_and_exits_non_zero() {
     assert!(!env.socket().exists(), "no daemon bound");
 }
 
+/// Why: #12745 — under `KeepAlive {SuccessfulExit=false}` a start that fails
+/// (here a corrupt stop marker, exit 1) restarts every 30 s and appends to the
+/// LaunchAgent's `StandardErrorPath` each time. Each start opens the log
+/// afresh, as launchd does; the first finds it past the 8 MiB cap and rotates
+/// it, so the old log moves to `.1` intact and later starts write to a fresh
+/// live log. Pre-fix no `.1` exists and the live log keeps the seed.
+/// Test: itself.
+#[test]
+fn a_daemon_start_rotates_an_oversized_launchd_log() {
+    let env = Env::new();
+    std::fs::write(env.home_of("e2e").join("stopped.json"), b"not json").expect("marker");
+    let dir = env.home.path().join("Library/Logs/trusty-assistants");
+    std::fs::create_dir_all(&dir).expect("log dir");
+    let path = dir.join("ask-daemon-e2e.log");
+    let seed = vec![b'o'; 8 * 1024 * 1024 + 1];
+    std::fs::write(&path, &seed).expect("seed log");
+    for start in 0..3 {
+        let log = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .expect("open log");
+        let out = env
+            .ta()
+            .args(["ask-daemon", "e2e"])
+            .stdin(Stdio::null())
+            .stderr(log)
+            .output()
+            .expect("run ta ask-daemon");
+        assert_eq!(out.status.code(), Some(1), "start {start}: {out:?}");
+    }
+    let rotated = std::fs::read(dir.join("ask-daemon-e2e.log.1")).expect(".1 exists");
+    assert!(rotated == seed, ".1 is the old log, byte for byte");
+    let live = std::fs::read_to_string(&path).expect("live log");
+    assert!(
+        live.len() < 64 * 1024,
+        "live log is small: {} bytes",
+        live.len()
+    );
+    assert!(
+        live.matches("is stopped").count() >= 3,
+        "every start wrote to the fresh live log:\n{live}"
+    );
+    assert!(
+        !dir.join("ask-daemon-e2e.log.2").exists(),
+        "one rotation only"
+    );
+}
+
 /// Why: #13116 — idle (stdin released) and busy (a second daemon on a served
 /// socket) stay terminal: exit 0, so launchd does not respawn them.
 /// Test: itself.
