@@ -160,6 +160,9 @@ fn is_stamp_pair(v: &Value) -> bool {
     matches!(v.as_array().map(Vec::as_slice), Some([t, id]) if t.is_i64() && id.is_string())
 }
 
+/// A field name and the check its JSON value must pass.
+type FieldCheck = (&'static str, fn(&Value) -> bool);
+
 /// Why: a field read as a default would be saved back as that default.
 /// What: `Ok` when the entry has the keys the script reads unguarded (`off`
 /// a non-negative integer, `ino` an integer or null, `last` a list) and
@@ -179,7 +182,7 @@ fn check_entry(v: &Value) -> Result<(), String> {
     if !get("last").is_some_and(Value::is_array) {
         return Err("`last` is not a list".to_owned());
     }
-    let optional: [(&str, fn(&Value) -> bool); 6] = [
+    let optional: [FieldCheck; 6] = [
         ("mtime", Value::is_number),
         ("hi", Value::is_number),
         ("skip", Value::is_number),
