@@ -1,2 +1,3 @@
 Changed
 - Runtime hints (doctor, the legacy-data refusal, the deletion log line, the kuzu import messages) and the `help.yaml` examples name `trusty-memory-admin` for the verbs that moved there (refs [#14699](https://github.com/bobmatnyc/trusty-tools/issues/14699))
+- The `FormatNeedsMigration` message and the palace-format doctor hint name `trusty-memory-admin doctor`, where that check now runs. `docs/trusty-memory/backup-restore-upgrade.md` says that `palace backup` and `palace migrate` go through the daemon and that the offline backup, restore and migrate are `trusty-memory-admin` verbs (refs [#14699](https://github.com/bobmatnyc/trusty-tools/issues/14699))

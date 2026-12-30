@@ -20,7 +20,10 @@ The command writes a consistent backup of one palace. It goes through the
 running daemon when one serves this data root. The palace stays live and
 writers are not paused.
 
-With no daemon, the command opens the palace directly. That open is not
+With no daemon, `trusty-memory palace backup` fails and opens nothing: normal
+access goes through the daemon only. The offline backup is
+`trusty-memory-admin palace backup`, in the operator-only admin binary, which
+refuses to run under an agent. It opens the palace directly. That open is not
 read-only. It takes the exclusive redb lock on `kg.redb` until the backup ends,
 so a daemon started meanwhile cannot open the palace. It never migrates. A
 palace in an older format is refused. Start the daemon, which migrates it, and
@@ -80,7 +83,7 @@ the daemon serving that data root's socket.
 
 ```bash
 trusty-memory stop
-trusty-memory palace restore <SNAPSHOT> [--palace <ID>]
+trusty-memory-admin palace restore <SNAPSHOT> [--palace <ID>]
 ```
 
 After the restore, run `trusty-memory start`. Under launchd on macOS, run
@@ -153,6 +156,9 @@ format 1 to 2 step is on derived data and rewrites no row.
 
 `trusty-memory palace migrate` runs the same chain as the daemon, as a step you
 can preview and check. It is not in trusty-memory 0.35.x. It ships in 0.36.0.
+It runs through the daemon; with the daemon stopped it fails and opens
+nothing. `trusty-memory-admin palace migrate`, with the same arguments,
+migrates offline and refuses to run under an agent.
 
 ```bash
 trusty-memory palace migrate my-palace --dry-run   # preview; writes nothing
@@ -347,7 +353,7 @@ grep -E '"(name|sha256)"' <backup>/MANIFEST | sed -E 's/.*": "([^"]*)".*/\1/' \
 ```
 
 A `palace backup` taken before the upgrade, with a trusty-memory release that
-has the command, restores with `trusty-memory palace restore` instead. Restore
+has the command, restores with `trusty-memory-admin palace restore` instead. Restore
 does not read the migration copy (ADR-0067, Consequences).
 
 A restore never writes `index.usearch.redb`, so none exists in a restored

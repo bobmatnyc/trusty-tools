@@ -460,8 +460,8 @@ fn behind_format_refusals_tell_the_operator_what_to_do() {
          trusty-memory's data root, run `trusty-memory palace migrate p` (add `--dry-run` first \
          to preview it); for any palace, restart the daemon that owns it (the trusty-memory \
          daemon, or `tm daemon run` for the Session Manager and portfolio palaces), which \
-         migrates it at its next open; `trusty-memory doctor` lists palaces still awaiting \
-         migration"
+         migrates it at its next open; `trusty-memory-admin doctor` lists palaces still \
+         awaiting migration"
     );
     // #10094: starting the older release's daemon works on every release; the
     // explicit command only on one that has it.
