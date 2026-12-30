@@ -14,11 +14,12 @@
 //!
 //! Key mode (owner ruling: an inference-only key for the six models, OAuth
 //! for everything else): with `key_profile`, Bedrock inference signs with
-//! `profile`, a `role_arn` profile whose `source_profile` is `key_profile`,
-//! the one profile allowed a static key, and only in `credentials_file`.
-//! `sso_profile` is then the separate SSO sign-in, and `models` the only
-//! Bedrock model ids inference may call. Without `key_profile`, `profile`
-//! is the SSO profile itself and `sso_profile` must be unset.
+//! `profile`, a `role_arn` profile naming role `role_name` exactly, whose
+//! `source_profile` is `key_profile`, the one profile allowed a static key,
+//! and only in `credentials_file`. `sso_profile` is then the separate SSO
+//! sign-in, and `models` the only Bedrock model ids inference may call.
+//! Without `key_profile`, `profile` is the SSO profile itself and
+//! `sso_profile` and `role_name` must be unset.
 //! Test: `super::tests::settings_tests`, `super::tests::key_tests`.
 
 use std::path::{Path, PathBuf};
@@ -75,6 +76,10 @@ pub struct SignInSettings {
     /// Key mode: the source profile whose static key signs inference.
     #[serde(default)]
     pub key_profile: Option<String>,
+    /// Key mode: the IAM role name `profile`'s `role_arn` must name exactly;
+    /// required with `key_profile`.
+    #[serde(default)]
+    pub role_name: Option<String>,
     /// Key mode: the SSO profile of the sign-in; required with `key_profile`.
     #[serde(default)]
     pub sso_profile: Option<String>,
@@ -143,11 +148,17 @@ impl SignInSettings {
             return bad("`models` holds a blank model id");
         }
         let Some(key) = key else {
-            return match self.sso_profile {
-                Some(_) => bad("`sso_profile` is for key mode; set `key_profile` or remove it"),
-                None => Ok(()),
+            return match (&self.sso_profile, &self.role_name) {
+                (None, None) => Ok(()),
+                _ => bad(
+                    "`sso_profile` and `role_name` are for key mode; set `key_profile` or remove them",
+                ),
             };
         };
+        match named(&self.role_name) {
+            Some(role) if !role.contains(['/', ':']) => {}
+            _ => return bad("`key_profile` needs `role_name`, the one IAM role inference assumes"),
+        }
         let Some(sso) = sso else {
             return bad("`key_profile` needs `sso_profile`, the separate SSO sign-in");
         };

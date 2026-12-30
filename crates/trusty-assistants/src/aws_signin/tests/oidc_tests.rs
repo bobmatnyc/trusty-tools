@@ -74,6 +74,26 @@ fn error_answers_map_to_their_class() {
     assert!(!OidcError::Transport("x".into()).ends_session());
 }
 
+// Red first: at 52b62e9bd1 a coded 5xx fell through to the `other` arm
+// (oidc.rs:226) and came back `Refused`.
+#[test]
+fn a_server_error_is_transport_whatever_its_code() {
+    for (status, header, body) in [
+        (500, Some("InternalServerException"), json!(null)),
+        (503, None, json!({"error": "service_unavailable"})),
+        (429, Some("ThrottlingException:x"), json!(null)),
+    ] {
+        let class = classify(status, header, &body);
+        assert!(
+            matches!(class, OidcError::Transport(_)),
+            "{status}: {class:?}"
+        );
+        assert!(!class.ends_session());
+    }
+    assert!(!OidcError::Refused("invalid_client".into()).ends_session());
+    assert!(OidcError::ExpiredToken.ends_session());
+}
+
 #[test]
 fn the_endpoint_is_the_regional_oidc_host() {
     assert_eq!(

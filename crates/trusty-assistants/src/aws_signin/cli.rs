@@ -72,23 +72,33 @@ fn required_keeper() -> Result<(Arc<SignInKeeper>, SignInSettings)> {
 }
 
 /// The keeper for this process's `[aws_signin]` section; `None` without one.
-///
-/// What: the section is checked by [`isolation::check_process`]; notices go
-/// to the local notice file, and also to `extra` when given.
 pub fn process_keeper(
     extra: Option<Arc<dyn OwnerChannel>>,
 ) -> Result<Option<Arc<SignInKeeper>>, SignInError> {
-    let Some(settings) = settings::load_for_process()? else {
-        return Ok(None);
-    };
-    let isolated = isolation::check_process(&settings)?;
+    match settings::load_for_process()? {
+        Some(settings) => keeper_for(&settings, extra).map(Some),
+        None => Ok(None),
+    }
+}
+
+/// The keeper for `settings`.
+///
+/// What: only the sign-in half is checked
+/// ([`isolation::check_sign_in_process`]), so trouble with the inference key
+/// never stops the owner's sign-in or `status`. Notices go to the local
+/// notice file, and also to `extra` when given.
+pub fn keeper_for(
+    settings: &SignInSettings,
+    extra: Option<Arc<dyn OwnerChannel>>,
+) -> Result<Arc<SignInKeeper>, SignInError> {
+    let isolated = isolation::check_sign_in_process(settings)?;
     let dir = BoardStore::dir_for_home(&isolated.home);
     let local: Arc<dyn OwnerChannel> = Arc::new(LocalNotices::in_dir(&dir));
     let channel = match extra {
         Some(extra) => Arc::new(Both(local, extra)) as Arc<dyn OwnerChannel>,
         None => local,
     };
-    Ok(Some(Arc::new(SignInKeeper {
+    Ok(Arc::new(SignInKeeper {
         session: isolated.session,
         cache_file: isolated.cache_file,
         self_start: settings.self_start,
@@ -99,7 +109,7 @@ pub fn process_keeper(
         clock: Arc::new(SystemClock),
         sleeper: Arc::new(TokioSleeper),
         last_flow: Mutex::new(None),
-    })))
+    }))
 }
 
 /// The status text; see the module doc.

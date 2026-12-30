@@ -29,6 +29,8 @@
 #     aws-sso    `--aws-sso` admits an [sso-session] config, refuses a static
 #                key in either file without printing its value, and seeds
 #                [aws_signin], a 0700 HOME and a 0600 token file (Db3)
+#     (aws-sso also refuses a --aws-sso-cache token from the caller's own
+#     ~/.aws, checked with a fake HOME.)
 #     aws-key-mode  `--aws-key-profile` admits the key pair in that one
 #                credentials section only, refuses it elsewhere and a 0644 key
 #                file, and prints no key value (Db3)
@@ -274,6 +276,14 @@ cache="$dir/home/.aws/sso/cache/${tok##*/}"
   && [ -f "$cache" ] && [ "$(perm_of "$dir/home")" = 700 ] \
   && [ "$(perm_of "$cache")" = 600 ]; } \
   || fail "aws-sso: exit $RC, no [aws_signin], 0700 home or 0600 token: $(cat "$WORK/ssook.out")"
+fake_owner="$WORK/fake-owner-home"
+mkdir -p "$fake_owner/.aws/sso/cache"
+cp "$tok" "$fake_owner/.aws/sso/cache/${tok##*/}"
+HOME="$fake_owner" run ssoowned --dir "$WORK/s1" --dry-run --aws-config "$WORK/sso.config" \
+  --aws-credentials "$WORK/sso.creds" --aws-sso assistants \
+  --aws-sso-cache "$fake_owner/.aws/sso/cache/${tok##*/}" personal hi
+{ [ "$RC" -eq 1 ] && grep -q "refusing a token from the caller's own ~/.aws" "$WORK/ssoowned.out"; } \
+  || fail "aws-sso: a token from the caller's ~/.aws exit $RC, want 1: $(cat "$WORK/ssoowned.out")"
 
 # --- aws-key-mode (Db3) -------------------------------------------------
 kd="$WORK/key-aws"; mkdir -p "$kd"; chmod 700 "$kd"

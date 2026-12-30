@@ -16,10 +16,13 @@
 //! the token refused and the sign-in lapsed. Other models pass untouched.
 //!
 //! [`Scope`]: a Bedrock model outside `[aws_signin] models` is refused before
-//! any call. In key mode inference signs with the key chain, so it does not
-//! wait on the sign-in: the gate only starts a background sign-in check, at
-//! most once per [`BACKGROUND_CHECK_SECS`], which keeps the sign-in-needed
-//! state, its one notice and the expiry warning going on their own.
+//! any call. The inference half of the isolation check
+//! ([`super::isolation::check_inference`]) must pass, or every Bedrock call
+//! is refused. In key mode inference signs with the key chain and never
+//! waits on the sign-in: a keeper that could not be built only logs, and a
+//! built one runs a background sign-in check at most once per
+//! [`BACKGROUND_CHECK_SECS`], which keeps the sign-in-needed state, its one
+//! notice and the expiry warning going on their own.
 //! Test: `super::tests::gate_tests`, `super::tests::key_tests`.
 
 use std::sync::atomic::{AtomicI64, Ordering};
@@ -62,7 +65,16 @@ impl Scope {
     }
 }
 
-type Shared = Result<Option<(Arc<SignInKeeper>, Scope)>, String>;
+/// What [`build_shared`] makes once per process.
+struct Parts {
+    /// The sign-in keeper, or why it could not be built.
+    keeper: Result<Arc<SignInKeeper>, String>,
+    scope: Scope,
+    /// The inference half of the isolation check.
+    inference: Result<(), String>,
+}
+
+type Shared = Result<Option<Parts>, String>;
 
 /// Texts of the SDK's SSO token failures in a `MissingCredential` chain
 /// (aws-config 1.8 `sso/token.rs`, `sso/cache.rs`, and the SSO portal's
@@ -84,7 +96,12 @@ static SHARED: OnceLock<Shared> = OnceLock::new();
 pub fn wrap(inner: Arc<dyn InferenceAdapter>) -> Arc<dyn InferenceAdapter> {
     match SHARED.get_or_init(build_shared) {
         Ok(None) => inner,
-        Ok(Some((keeper, scope))) => wrap_scoped(inner, Ok(Arc::clone(keeper)), scope.clone()),
+        Ok(Some(parts)) => gated(
+            inner,
+            parts.keeper.clone(),
+            parts.scope.clone(),
+            parts.inference.clone(),
+        ),
         Err(refusal) => wrap_with(inner, Err(refusal.clone())),
     }
 }
@@ -104,22 +121,61 @@ pub fn wrap_scoped(
     keeper: Result<Arc<SignInKeeper>, String>,
     scope: Scope,
 ) -> Arc<dyn InferenceAdapter> {
+    gated(inner, keeper, scope, Ok(()))
+}
+
+/// Key mode: `inference` is the inference half of the isolation check and
+/// `keeper` the sign-in, each with its own failure.
+/// Test: `super::tests::key_tests::inference_survives_a_broken_sign_in`.
+pub fn wrap_key_mode(
+    inner: Arc<dyn InferenceAdapter>,
+    inference: Result<(), String>,
+    keeper: Result<Arc<SignInKeeper>, String>,
+    models: Vec<String>,
+) -> Arc<dyn InferenceAdapter> {
+    let scope = Scope {
+        key_mode: true,
+        models,
+    };
+    gated(inner, keeper, scope, inference)
+}
+
+fn gated(
+    inner: Arc<dyn InferenceAdapter>,
+    keeper: Result<Arc<SignInKeeper>, String>,
+    scope: Scope,
+    inference: Result<(), String>,
+) -> Arc<dyn InferenceAdapter> {
     Arc::new(GatedAdapter {
         inner,
         keeper,
         scope,
+        inference,
         last_check: AtomicI64::new(i64::MIN),
     })
 }
 
 fn build_shared() -> Shared {
-    let scope = match super::settings::load_for_process() {
-        Ok(Some(settings)) => Scope::of(&settings),
+    let settings = match super::settings::load_for_process() {
+        Ok(Some(settings)) => settings,
         Ok(None) => return Ok(None),
         Err(e) => return Err(e.to_string()),
     };
-    let keeper = super::cli::process_keeper(None).map_err(|e| e.to_string())?;
-    Ok(keeper.map(|k| (k, scope)))
+    let scope = Scope::of(&settings);
+    let keeper = super::cli::keeper_for(&settings, None).map_err(|e| e.to_string());
+    let inference = super::isolation::check_inference_process(&settings)
+        .map(drop)
+        .map_err(|e| e.to_string());
+    if scope.key_mode
+        && let Err(e) = &keeper
+    {
+        tracing::warn!(error = %e, "AWS sign-in: not usable; key-mode inference goes on without it");
+    }
+    Ok(Some(Parts {
+        keeper,
+        scope,
+        inference,
+    }))
 }
 
 /// Whether `error` is a [`SIGN_IN_NEEDED`] refusal of this gate.
@@ -145,6 +201,12 @@ fn refusal(reason: &str) -> InferenceError {
     )))
 }
 
+fn not_isolated(reason: &str) -> InferenceError {
+    InferenceError::from(BedrockError::MissingCredential(format!(
+        "{reason}; Bedrock is not called"
+    )))
+}
+
 fn out_of_scope(model: &str) -> InferenceError {
     InferenceError::from(BedrockError::Other(format!(
         "model `{model}` is outside the assistants' inference scope (`[aws_signin] models`); \
@@ -161,6 +223,7 @@ struct GatedAdapter {
     inner: Arc<dyn InferenceAdapter>,
     keeper: Result<Arc<SignInKeeper>, String>,
     scope: Scope,
+    inference: Result<(), String>,
     /// Key mode: unix seconds of the last background sign-in check.
     last_check: AtomicI64,
 }
@@ -171,14 +234,26 @@ impl GatedAdapter {
         if !routes_to_bedrock(&request.model) {
             return Ok(());
         }
-        let keeper = self.keeper.as_ref().map_err(|r| refusal(r))?;
         if !self.scope.admits(&request.model) {
             return Err(out_of_scope(&request.model));
         }
+        // Without key mode inference is the sign-in, so an isolation fault
+        // is "sign-in needed", as before.
+        if let Err(r) = &self.inference {
+            return Err(if self.scope.key_mode {
+                not_isolated(r)
+            } else {
+                refusal(r)
+            });
+        }
         if self.scope.key_mode {
-            self.check_sign_in_in_background(keeper);
+            // No sign-in state reaches a key-mode call.
+            if let Ok(keeper) = &self.keeper {
+                self.check_sign_in_in_background(keeper);
+            }
             return Ok(());
         }
+        let keeper = self.keeper.as_ref().map_err(|r| refusal(r))?;
         match keeper.ensure_fresh().await {
             Ok(Freshness::Fresh { .. }) => Ok(()),
             Ok(Freshness::SignInNeeded { reason }) => Err(refusal(&reason)),

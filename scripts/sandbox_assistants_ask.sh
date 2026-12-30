@@ -102,7 +102,7 @@
 #   0600 in a 0700 directory (checked before it is read), may hold
 #   aws_access_key_id and aws_secret_access_key in [NAME] only; anywhere else
 #   they refuse. Values are dropped as each line is read, never printed. The
-#   caller seeds [aws_signin] (key_profile, sso_profile, models) first.
+#   caller seeds [aws_signin] (key_profile, role_name, sso_profile, models) first.
 #   Case script: scripts/sandbox_sso_expiry_check.sh.
 #   OpenRouter opt-in: TCODE_OPENROUTER_BASE_URL and OPENROUTER_API_KEY are
 #   forwarded by name, only when the caller exported them non-empty; an unset
@@ -435,6 +435,14 @@ if [ -n "$AWS_SSO_PROFILE$AWS_SSO_CACHE$AWS_KEY_PROFILE" ]; then
     esac
     [ "${#sso_stem}" -eq 40 ] && [ "${AWS_SSO_CACHE##*/}" = "$sso_stem.json" ] \
       || die "--aws-sso-cache: the file name must be <40 hex>.json"
+    # Never the caller's own token cache: a copy would hand the owner's
+    # sign-in to the sandbox.
+    sso_src_dir="$(cd "$(dirname "$AWS_SSO_CACHE")" && pwd -P)" \
+      || die "--aws-sso-cache: cannot resolve the directory of $AWS_SSO_CACHE"
+    owner_aws="$(cd "$HOME" 2>/dev/null && pwd -P)/.aws"
+    case "$sso_src_dir/" in
+      "$owner_aws"/*) die "--aws-sso-cache: refusing a token from the caller's own ~/.aws; copy a test token from elsewhere" ;;
+    esac
   fi
 fi
 # #13322: one provider key by key name; only the name is ever printed.
@@ -640,7 +648,7 @@ if [ -n "$AWS_SSO_PROFILE" ]; then
   mkdir -p "$SANDBOX/home/.trusty-agents"
   signin_cfg="$SANDBOX/home/.trusty-agents/config.toml"
   if [ -n "$AWS_KEY_PROFILE" ] && ! grep -q '^key_profile = "'"$AWS_KEY_PROFILE"'"$' "$signin_cfg" 2>/dev/null; then
-    die "--aws-key-profile: seed [aws_signin] with key_profile = \"$AWS_KEY_PROFILE\", sso_profile and models in $signin_cfg first"
+    die "--aws-key-profile: seed [aws_signin] with key_profile = \"$AWS_KEY_PROFILE\", role_name, sso_profile and models in $signin_cfg first"
   fi
   if ! grep -q aws_signin "$signin_cfg" 2>/dev/null; then
     printf '\n[aws_signin]\nconfig_file = "%s"\ncredentials_file = "%s"\nprofile = "%s"\n' \
@@ -650,8 +658,7 @@ if [ -n "$AWS_SSO_PROFILE" ]; then
   if [ -n "$AWS_SSO_CACHE" ]; then
     (umask 077; mkdir -p "$SANDBOX/home/.aws/sso/cache")
     chmod 700 "$SANDBOX/home/.aws" "$SANDBOX/home/.aws/sso" "$SANDBOX/home/.aws/sso/cache"
-    cp "$AWS_SSO_CACHE" "$SANDBOX/home/.aws/sso/cache/${AWS_SSO_CACHE##*/}"
-    chmod 600 "$SANDBOX/home/.aws/sso/cache/${AWS_SSO_CACHE##*/}"
+    install -m 600 "$AWS_SSO_CACHE" "$SANDBOX/home/.aws/sso/cache/${AWS_SSO_CACHE##*/}"
     echo "sandbox_assistants_ask: --aws-sso-cache: seeded one token file (content not printed)"
   fi
 fi

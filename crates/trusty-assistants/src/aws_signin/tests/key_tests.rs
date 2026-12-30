@@ -17,8 +17,10 @@ use super::{FakeOidc, Fixture, grant, private_dir, t0, token};
 use crate::aws_signin::aws_files::{parse, parse_redacted, resolve_key_chain};
 use crate::aws_signin::channel::FlowOutcome;
 use crate::aws_signin::flow::OwnerStart;
-use crate::aws_signin::gate::{Scope, is_sign_in_needed, wrap_scoped};
-use crate::aws_signin::isolation::{EnvRead, check, pinned_env};
+use crate::aws_signin::gate::{Scope, is_sign_in_needed, wrap_key_mode, wrap_scoped};
+use crate::aws_signin::isolation::{
+    EnvRead, Isolated, SignIn, cache_dir_in, check, check_inference, check_sign_in, pinned_env,
+};
 use crate::aws_signin::oidc::OidcError;
 use crate::aws_signin::settings::{SelfStart, parse as parse_settings};
 use crate::aws_signin::{SignInError, SignInSettings};
@@ -87,6 +89,7 @@ impl KeyLayout {
             session_hours: 168,
             self_start: SelfStart::Notify,
             key_profile: Some("assistants-user".into()),
+            role_name: Some("bedrock-invoke".into()),
             sso_profile: Some("assistants-sso".into()),
             models: vec![MODEL.trim_start_matches("bedrock/").into()],
         };
@@ -99,13 +102,25 @@ impl KeyLayout {
         }
     }
 
-    fn check(&self) -> Result<crate::aws_signin::isolation::Isolated, SignInError> {
+    fn env(&self) -> MapEnv {
         let mut vars = HashMap::new();
         for (name, value) in pinned_env(&self.settings) {
             vars.insert(name.to_owned(), value.display().to_string());
         }
         vars.insert("HOME".into(), self.home.display().to_string());
-        check(&self.settings, &MapEnv(vars), Some(&self.owner))
+        MapEnv(vars)
+    }
+
+    fn check(&self) -> Result<Isolated, SignInError> {
+        check(&self.settings, &self.env(), Some(&self.owner))
+    }
+
+    fn sign_in(&self) -> Result<SignIn, SignInError> {
+        check_sign_in(&self.settings, &self.env(), Some(&self.owner))
+    }
+
+    fn inference(&self) -> Result<Option<Vec<String>>, SignInError> {
+        check_inference(&self.settings, &self.env(), Some(&self.owner))
     }
 }
 
@@ -158,6 +173,7 @@ fn a_redacted_parse_holds_no_key_value() {
         &empty,
         "assistants",
         "assistants-user",
+        "bedrock-invoke",
     ));
     assert!(text.contains("not provisioned"), "{text}");
 }
@@ -205,6 +221,7 @@ fn the_key_chain_has_one_shape() {
             &parse_redacted(&key_file()),
             "assistants",
             "assistants-user",
+            "bedrock-invoke",
         ));
         assert!(text.contains("assistants"), "{text}");
     }
@@ -231,11 +248,19 @@ fn a_wide_key_file_or_directory_is_refused_before_it_is_read() {
 #[test]
 fn key_mode_needs_its_sso_profile_and_models() {
     let base = "[aws_signin]\nconfig_file = \"/i/config\"\ncredentials_file = \"/i/credentials\"\n\
-        profile = \"assistants\"\n";
+        profile = \"assistants\"\nrole_name = \"bedrock-invoke\"\n";
     let ok = format!(
         "{base}key_profile = \"assistants-user\"\nsso_profile = \"assistants-sso\"\nmodels = [\"m\"]\n"
     );
     assert!(parse_settings(&ok).expect("parses").is_some());
+    let no_role = ok.replace("role_name = \"bedrock-invoke\"\n", "");
+    let other_arn = ok.replace("\"bedrock-invoke\"", "\"x/bedrock-invoke\"");
+    for bad in [no_role, other_arn] {
+        assert!(
+            matches!(parse_settings(&bad), Err(SignInError::Settings(_))),
+            "{bad}"
+        );
+    }
     for bad in [
         format!("{base}key_profile = \"assistants-user\"\nmodels = [\"m\"]\n"),
         format!("{base}key_profile = \"assistants-user\"\nsso_profile = \"assistants-sso\"\n"),
@@ -314,17 +339,127 @@ async fn a_model_outside_the_scope_is_refused_before_any_call() {
 
 #[tokio::test]
 async fn an_unisolated_key_mode_refuses_inference() {
+    let fx = Fixture::new(SelfStart::Off);
     let inner = Inner::ok();
-    let gated = wrap_scoped(
+    let gated = wrap_key_mode(
         inner.clone(),
         Err("AWS sign-in isolation refused: test".into()),
-        key_scope(),
+        Ok(fx.keeper()),
+        key_scope().models,
     );
 
     let err = gated.chat(&request(MODEL)).await.expect_err("not isolated");
 
-    assert!(is_sign_in_needed(&err), "{err}");
+    assert!(err.to_string().contains("Bedrock is not called"), "{err}");
+    assert!(!err.is_retryable());
     assert_eq!(inner.calls(), 0);
+}
+
+// Red first: at 52b62e9bd1 `ta aws-sign-in` built its keeper through the full
+// check, whose key-file checks (isolation.rs:131-142) ran before the sign-in
+// checks, so both cases below refused the owner's sign-in.
+#[test]
+fn the_sign_in_survives_a_wide_or_missing_key() {
+    let layout = KeyLayout::new(KEY_CONFIG, &key_file());
+    set_mode(&layout.aws.join("credentials"), 0o644);
+    assert!(matches!(
+        layout.check(),
+        Err(SignInError::InsecurePermissions { .. })
+    ));
+    let sign_in = layout
+        .sign_in()
+        .expect("the sign-in does not read the key file");
+    assert_eq!(sign_in.session.name, "assistants");
+
+    std::fs::write(
+        layout.aws.join("credentials"),
+        "[elsewhere]\nregion = us-east-1\n",
+    )
+    .expect("no key");
+    set_mode(&layout.aws.join("credentials"), 0o600);
+    assert!(layout.inference().is_err(), "no key, no inference");
+    layout.sign_in().expect("the owner can still sign in");
+}
+
+// Red first: at 52b62e9bd1 `GatedAdapter::admit` refused on a keeper error
+// (gate.rs:115, `let keeper = self.keeper.as_ref().map_err(...)?`) before its
+// key-mode branch, so a broken sign-in stopped every key-mode call.
+#[tokio::test]
+async fn inference_survives_a_broken_sign_in() {
+    let no_session = KEY_CONFIG.replace("[sso-session assistants]", "[unused]");
+    let layout = KeyLayout::new(&no_session, &key_file());
+    assert!(layout.sign_in().is_err(), "the sign-in is broken");
+    assert!(layout.inference().expect("inference is isolated").is_some());
+
+    let layout = KeyLayout::new(KEY_CONFIG, &key_file());
+    let cache = private_dir(&cache_dir_in(&layout.home));
+    std::fs::write(cache.join("stray.json"), "{}").expect("a stray cache file");
+    set_mode(&cache.join("stray.json"), 0o644);
+    assert!(matches!(
+        layout.sign_in(),
+        Err(SignInError::InsecurePermissions { .. })
+    ));
+    assert!(
+        layout
+            .inference()
+            .expect("the cache is not inference's")
+            .is_some()
+    );
+
+    let inner = Inner::ok();
+    let gated = wrap_key_mode(
+        inner.clone(),
+        Ok(()),
+        Err("AWS sign-in isolation refused: broken".into()),
+        key_scope().models,
+    );
+    gated
+        .chat(&request(MODEL))
+        .await
+        .expect("no sign-in state stops it");
+    gated.chat(&request(MODEL)).await.expect("again");
+    assert_eq!(inner.calls(), 2);
+}
+
+// Red first: at 52b62e9bd1 the credentials file was checked for the six
+// refused keys only and only `[key_profile]` was read (aws_files.rs:244-329),
+// so each override below passed.
+#[test]
+fn a_credentials_file_cannot_change_the_chain() {
+    let overrides = [
+        (
+            "[assistants]\nrole_arn = arn:aws:iam::000000000000:role/other\n",
+            "role_arn",
+        ),
+        (
+            "[assistants]\nsource_profile = assistants-sso\n",
+            "source_profile",
+        ),
+        ("[assistants-sso]\nsso_role_name = Other\n", "sso_role_name"),
+        (
+            "[assistants-user]\ncredential_process = /bin/true\n",
+            "credential_process",
+        ),
+        ("[elsewhere]\nregion = us-east-1\n", "elsewhere"),
+    ];
+    for (extra, named) in overrides {
+        let layout = KeyLayout::new(KEY_CONFIG, &format!("{}{extra}", key_file()));
+        let text = refusal_text(layout.inference());
+        assert!(text.contains(named), "{named}: {text}");
+    }
+    let other_role = KEY_CONFIG.replace("role/bedrock-invoke", "role/bedrock-invoke-admin");
+    let text = refusal_text(KeyLayout::new(&other_role, &key_file()).inference());
+    assert!(
+        text.contains("must assume role `bedrock-invoke` exactly"),
+        "{text}"
+    );
+
+    let mut layout = KeyLayout::new(KEY_CONFIG, "[assistants-sso]\nsso_role_name = Other\n");
+    layout.settings.key_profile = None;
+    layout.settings.role_name = None;
+    layout.settings.sso_profile = None;
+    layout.settings.profile = "assistants-sso".into();
+    assert!(refusal_text(layout.check()).contains("sso_role_name"));
 }
 
 #[tokio::test]

@@ -71,6 +71,7 @@ impl Layout {
             session_hours: 168,
             self_start: SelfStart::StartDeviceCode,
             key_profile: None,
+            role_name: None,
             sso_profile: None,
             models: Vec::new(),
         };

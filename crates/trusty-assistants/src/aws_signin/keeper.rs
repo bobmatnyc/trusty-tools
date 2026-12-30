@@ -31,7 +31,7 @@ use super::SignInError;
 use super::aws_files::SsoSession;
 use super::board::{Board, BoardStore, PendingFlow};
 use super::channel::{FlowOutcome, Notice, OwnerChannel};
-use super::oidc::SsoOidc;
+use super::oidc::{OidcError, SsoOidc};
 use super::settings::{EXPIRES_SOON_HOURS, SelfStart};
 use super::token_cache::{self, CachedToken};
 
@@ -130,7 +130,8 @@ impl SignInKeeper {
     /// Test: `super::tests::keeper_tests::a_token_near_expiry_is_refreshed_before_the_sdk_would`,
     /// `super::tests::keeper_tests::two_assistants_make_one_refresh`,
     /// `super::tests::keeper_tests::an_ended_session_is_sign_in_needed_with_one_notice`,
-    /// `super::tests::keeper_tests::a_refresh_lost_in_transit_changes_no_state`.
+    /// `super::tests::keeper_tests::a_refresh_lost_in_transit_changes_no_state`,
+    /// `super::tests::keeper_tests::a_server_error_on_refresh_keeps_the_token`.
     pub async fn ensure_fresh(self: &Arc<Self>) -> Result<Freshness, SignInError> {
         let now = self.clock.now();
         let board = self.board.read()?;
@@ -177,6 +178,8 @@ impl SignInKeeper {
                 tracing::info!("AWS sign-in: token refreshed ahead of expiry");
                 self.valid(new.expires_at).await
             }
+            // Only a definite end (`invalid_grant`, `expired_token`) is a lapse
+            // while the token is still valid; a server error never is.
             Err(e) if e.ends_session() => {
                 self.board
                     .update(|b| b.rejected_expiry = Some(token.expires_at))?;
@@ -186,7 +189,14 @@ impl SignInKeeper {
                 tracing::warn!(error = %e, "AWS sign-in: refresh failed; the current token is still valid");
                 self.valid(token.expires_at).await
             }
-            Err(e) => Err(SignInError::Oidc(e)),
+            Err(e @ (OidcError::Transport(_) | OidcError::Malformed)) => Err(SignInError::Oidc(e)),
+            // The token has expired and the refresh was refused outright.
+            Err(_) => {
+                self.board
+                    .update(|b| b.rejected_expiry = Some(token.expires_at))?;
+                self.lapse("the sign-in has expired and its refresh was refused")
+                    .await
+            }
         }
     }
 

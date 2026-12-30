@@ -1,6 +1,6 @@
 Added
-- The assistants reach Bedrock through an IAM Identity Center (SSO) sign-in,
-  with no long-lived key. A new `[aws_signin]` section of the assistants'
+- The assistants reach Bedrock through an IAM Identity Center (SSO) sign-in
+  or, in key mode (below), an inference-only key. A new `[aws_signin]` section of the assistants'
   `config.toml` names the isolated AWS config and credentials files (both
   required, so a key file beside the config is never read) and the profile. At start,
   ta refuses a Bedrock engine whose profile resolves outside that file, ends at
@@ -20,12 +20,19 @@ Added
   runs an ask on the SSO sign-in with an owner-only sandbox HOME and its own
   token cache; `scripts/sandbox_sso_expiry_check.sh` checks a lapsed sign-in
   end to end: "AWS sign-in needed", one notice, no model call.
-- Key mode (`key_profile`, `sso_profile`, `models` in `[aws_signin]`): Bedrock
-  inference signs with one dedicated chain, a `role_arn` profile over a source
+- Key mode (`key_profile`, `role_name`, `sso_profile`, `models` in
+  `[aws_signin]`): Bedrock inference signs with one dedicated chain, a
+  `role_arn` profile naming role `role_name` exactly over a source
   profile whose static key may sit only in that profile of the isolated
   credentials file (0600 in a 0700 directory, checked before it is read; key
   values are never kept or logged). A static key anywhere else is still
   refused, and a Bedrock model outside `models` is refused before any call.
-  The SSO sign-in runs beside it, checked in the background, so a lapsed
-  sign-in never stops inference. `--aws-key-profile NAME` in
+  The credentials file may hold only key pairs and a region: a `role_arn`,
+  `source_profile`, `credential_process` or `sso_*` key there is refused, and
+  in key mode so is any section but the key profile. The inference and
+  sign-in checks are separate: key trouble never stops a sign-in, and no
+  sign-in state (missing, refused, broken cache, lapsed) stops key-mode
+  inference. An SSO-OIDC server error (5xx, 429) keeps the current token and
+  records no lapse; only `invalid_grant` or `expired_token` ends a sign-in.
+  `--aws-sso-cache` refuses a token from the caller's own `~/.aws`. `--aws-key-profile NAME` in
   `scripts/sandbox_assistants_ask.sh` admits that one key section.

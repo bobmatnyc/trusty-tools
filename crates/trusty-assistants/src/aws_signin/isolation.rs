@@ -16,6 +16,10 @@
 //! Key mode adds the inference chain ([`super::aws_files::resolve_key_chain`])
 //! and requires the credentials file 0600 in a 0700 directory, checked
 //! before it is read; the file is read keeping only whether each value is set.
+//! The two halves are separate: [`check_sign_in`] never opens the
+//! credentials file and [`check_inference`] never reads the token cache, so
+//! key trouble cannot stop a sign-in and, in key mode, no sign-in state can
+//! stop inference. [`check`] runs both.
 //! Test: `super::tests::isolation_tests`, `super::tests::key_tests`.
 
 use std::path::{Path, PathBuf};
@@ -83,7 +87,36 @@ pub fn check_process(settings: &SignInSettings) -> Result<Isolated, SignInError>
     check(settings, &ProcessEnv, owner.as_deref())
 }
 
-/// Check that the sign-in is isolated; see the module doc.
+/// [`check_sign_in`] on the process environment.
+pub fn check_sign_in_process(settings: &SignInSettings) -> Result<SignIn, SignInError> {
+    let owner = owner_home();
+    check_sign_in(settings, &ProcessEnv, owner.as_deref())
+}
+
+/// [`check_inference`] on the process environment.
+pub fn check_inference_process(
+    settings: &SignInSettings,
+) -> Result<Option<Vec<String>>, SignInError> {
+    let owner = owner_home();
+    check_inference(settings, &ProcessEnv, owner.as_deref())
+}
+
+/// The sign-in half of [`Isolated`]: what the keeper and `ta aws-sign-in` use.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SignIn {
+    /// The sign-in profile chain.
+    pub chain: Vec<String>,
+    /// The `sso-session` the chain ends at.
+    pub session: SsoSession,
+    /// The isolated HOME.
+    pub home: PathBuf,
+    /// `<home>/.aws/sso/cache`.
+    pub cache_dir: PathBuf,
+    /// The session's token cache file.
+    pub cache_file: PathBuf,
+}
+
+/// Both halves: [`check_inference`], then [`check_sign_in`]; see the module doc.
 ///
 /// Test: `super::tests::isolation_tests::the_cache_resolves_under_the_isolated_home`,
 /// `super::tests::isolation_tests::the_owners_home_is_refused`,
@@ -94,6 +127,90 @@ pub fn check(
     env: &dyn EnvRead,
     owner_home: Option<&Path>,
 ) -> Result<Isolated, SignInError> {
+    // The inference chain first, so a refusal names the inference profile.
+    let key_chain = check_inference(settings, env, owner_home)?;
+    let sign_in = check_sign_in(settings, env, owner_home)?;
+    Ok(Isolated {
+        chain: sign_in.chain,
+        session: sign_in.session,
+        home: sign_in.home,
+        cache_dir: sign_in.cache_dir,
+        cache_file: sign_in.cache_file,
+        key_chain,
+    })
+}
+
+/// The sign-in half: the shared env and HOME checks, the SSO profile chain in
+/// the config file, and the owner-only token cache. It never opens the
+/// credentials file, so trouble with the inference key cannot stop the
+/// owner's sign-in or `ta aws-sign-in status`.
+/// Test: `super::tests::key_tests::the_sign_in_survives_a_wide_or_missing_key`.
+pub fn check_sign_in(
+    settings: &SignInSettings,
+    env: &dyn EnvRead,
+    owner_home: Option<&Path>,
+) -> Result<SignIn, SignInError> {
+    let home = checked_home(settings, env, owner_home)?;
+    let config = read_sections(&settings.config_file, true, false)?;
+    let resolved = aws_files::resolve_allowing(
+        &config,
+        &aws_files::Sections::new(),
+        settings.sign_in_profile(),
+        settings.key_profile.as_deref(),
+    )?;
+    let cache_dir = cache_dir_in(&home);
+    let cache_file = cache_file_in(&cache_dir, &resolved.session.name);
+    check_cache_dir(&cache_dir)?;
+    Ok(SignIn {
+        chain: resolved.chain,
+        session: resolved.session,
+        home,
+        cache_dir,
+        cache_file,
+    })
+}
+
+/// The inference half: the shared env and HOME checks and the chain the SDK
+/// signs Bedrock with. Key mode: the key file 0600 in a 0700 directory
+/// (checked before it is read), then [`aws_files::resolve_key_chain`]; it
+/// never reads the token cache, so no sign-in state stops key-mode
+/// inference. Without key mode inference IS the sign-in chain, resolved over
+/// both files. Returns the key chain in key mode.
+/// Test: `super::tests::key_tests::inference_survives_a_broken_sign_in`.
+pub fn check_inference(
+    settings: &SignInSettings,
+    env: &dyn EnvRead,
+    owner_home: Option<&Path>,
+) -> Result<Option<Vec<String>>, SignInError> {
+    checked_home(settings, env, owner_home)?;
+    let credentials = settings.credentials_path();
+    let Some(key) = settings.key_profile.as_deref() else {
+        let config = read_sections(&settings.config_file, true, false)?;
+        let credentials = read_sections(&credentials, false, true)?;
+        aws_files::resolve_allowing(&config, &credentials, &settings.profile, None)?;
+        return Ok(None);
+    };
+    // The key file is checked owner-only before it is read at all.
+    owner_only(&credentials, 0o177)?;
+    owner_only(credentials.parent().unwrap_or(Path::new("/")), 0o077)?;
+    let config = read_sections(&settings.config_file, true, false)?;
+    let credentials = read_sections(&credentials, true, true)?;
+    let role = settings
+        .role_name
+        .as_deref()
+        .map(str::trim)
+        .unwrap_or_default();
+    aws_files::resolve_key_chain(&config, &credentials, &settings.profile, key, role).map(Some)
+}
+
+/// The checks both halves share: the pinned files, no key in the
+/// environment, `AWS_PROFILE`, and an owner-only HOME that is not the
+/// owner's. Returns the canonical HOME.
+fn checked_home(
+    settings: &SignInSettings,
+    env: &dyn EnvRead,
+    owner_home: Option<&Path>,
+) -> Result<PathBuf, SignInError> {
     for (name, want) in pinned_env(settings) {
         match env.var(name) {
             Some(value) if Path::new(&value) == want => {}
@@ -126,37 +243,7 @@ pub fn check(
     let home = canonical(&home)?;
     refuse_owner_paths(settings, &home, owner_home)?;
     owner_only(&home, 0o077)?;
-    let key_profile = settings.key_profile.as_deref();
-    let credentials = settings.credentials_path();
-    if key_profile.is_some() {
-        // The key file is checked owner-only before it is read at all.
-        owner_only(&credentials, 0o177)?;
-        let dir = credentials.parent().unwrap_or(Path::new("/"));
-        owner_only(dir, 0o077)?;
-    }
-    let config = read_sections(&settings.config_file, true, false)?;
-    let credentials = read_sections(&credentials, key_profile.is_some(), true)?;
-    // The inference chain first, so a refusal names the inference profile.
-    let key_chain = key_profile
-        .map(|key| aws_files::resolve_key_chain(&config, &credentials, &settings.profile, key))
-        .transpose()?;
-    let resolved = aws_files::resolve_allowing(
-        &config,
-        &credentials,
-        settings.sign_in_profile(),
-        key_profile,
-    )?;
-    let cache_dir = cache_dir_in(&home);
-    let cache_file = cache_file_in(&cache_dir, &resolved.session.name);
-    check_cache_dir(&cache_dir)?;
-    Ok(Isolated {
-        chain: resolved.chain,
-        session: resolved.session,
-        home,
-        cache_dir,
-        cache_file,
-        key_chain,
-    })
+    Ok(home)
 }
 
 /// `<home>/.aws/sso/cache`, the SDK's token cache directory.

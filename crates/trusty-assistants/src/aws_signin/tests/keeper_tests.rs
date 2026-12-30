@@ -12,7 +12,7 @@ use crate::aws_signin::board::{Board, BoardStore, PendingFlow};
 use crate::aws_signin::channel::{FlowOutcome, Notice};
 use crate::aws_signin::flow::OwnerStart;
 use crate::aws_signin::keeper::{Freshness, LapseAction, decide};
-use crate::aws_signin::oidc::OidcError;
+use crate::aws_signin::oidc::{OidcError, classify};
 use crate::aws_signin::settings::SelfStart;
 
 fn needed(f: &Result<Freshness, SignInError>) -> bool {
@@ -125,6 +125,40 @@ async fn an_expired_token_that_cannot_refresh_is_sign_in_needed() {
     assert!(fx.channel.kinds().is_empty(), "`off` only reports");
     assert_eq!(FakeOidc::count(&fx.oidc.refreshes), 0);
     assert!(keeper.take_flow().is_none());
+}
+
+// Red first: at 52b62e9bd1 `classify` made `InternalServerException` a
+// `Refused` (oidc.rs:226) and `ends_session` counted every `Refused`
+// (oidc.rs:125), so the arm at keeper.rs:180 lapsed a valid token.
+#[tokio::test]
+async fn a_server_error_on_refresh_keeps_the_token() {
+    let fx = Fixture::new(SelfStart::Notify);
+    *fx.oidc.refresh_answer.lock().expect("lock") = Err(classify(
+        500,
+        Some("InternalServerException"),
+        &serde_json::Value::Null,
+    ));
+    let near = token(t0() + Duration::minutes(4), true);
+    fx.seed(&near);
+    let keeper = fx.keeper();
+
+    let still = keeper
+        .ensure_fresh()
+        .await
+        .expect("the token is still valid");
+
+    assert_eq!(
+        still,
+        Freshness::Fresh {
+            expires_at: near.expires_at
+        }
+    );
+    let board = fx.board();
+    assert_eq!(board.rejected_expiry, None, "the token is not refused");
+    assert!(!board.lapsed);
+    assert_eq!(board.lapse, 0);
+    assert!(fx.channel.kinds().is_empty());
+    assert_eq!(fx.cached(), Some(near));
 }
 
 #[tokio::test]

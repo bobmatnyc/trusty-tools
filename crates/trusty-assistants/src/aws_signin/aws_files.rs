@@ -39,6 +39,12 @@ const REFUSED_KEYS: [&str; 6] = [
 /// The static key pair the key profile alone may hold.
 const KEY_PAIR: [&str; 2] = ["aws_access_key_id", "aws_secret_access_key"];
 
+/// The only keys a credentials file may hold besides [`KEY_PAIR`]: the SDK
+/// merges a credentials-file section over the config profile of that name,
+/// so a `role_arn`, `source_profile`, `credential_process` or `sso_*` there
+/// would change the chain the config file shows.
+const CREDENTIALS_ALLOWED: [&str; 1] = ["region"];
+
 /// What [`parse_redacted`] keeps of a non-empty value.
 const SET: &str = "set";
 
@@ -136,6 +142,7 @@ pub fn resolve_allowing(
 ) -> Result<Resolved, SignInError> {
     refuse_defaults(config, credentials)?;
     refuse_static_keys(config, credentials, key_profile)?;
+    refuse_credential_overrides(credentials, key_profile)?;
     let mut chain: Vec<String> = Vec::new();
     let mut name = profile.to_owned();
     loop {
@@ -264,19 +271,28 @@ fn refuse_static_keys(
     Ok(())
 }
 
-/// The key-mode inference chain: `[profile <profile>]` assumes a role from
-/// `source_profile = <key_profile>`, and only `[<key_profile>]` of the
-/// credentials file holds the key pair. Returns `[profile, key_profile]`.
+/// The key-mode inference chain: `[profile <profile>]` assumes the role
+/// named `role_name` exactly from `source_profile = <key_profile>`, and the
+/// credentials file holds `[<key_profile>]` only, with the key pair.
+/// Returns `[profile, key_profile]`.
 /// Test: `super::tests::key_tests::the_inference_chain_resolves_from_the_one_key_profile`,
-/// `super::tests::key_tests::a_static_key_anywhere_else_is_refused`.
+/// `super::tests::key_tests::a_static_key_anywhere_else_is_refused`,
+/// `super::tests::key_tests::a_credentials_file_cannot_change_the_chain`.
 pub fn resolve_key_chain(
     config: &Sections,
     credentials: &Sections,
     profile: &str,
     key_profile: &str,
+    role_name: &str,
 ) -> Result<Vec<String>, SignInError> {
     refuse_defaults(config, credentials)?;
     refuse_static_keys(config, credentials, Some(key_profile))?;
+    refuse_credential_overrides(credentials, Some(key_profile))?;
+    if let Some(other) = credentials.keys().find(|h| h.as_str() != key_profile) {
+        return Err(refused(format!(
+            "the isolated AWS credentials file has `[{other}]`; in key mode it holds `[{key_profile}]` only"
+        )));
+    }
     let section = config.get(&format!("profile {profile}")).ok_or_else(|| {
         refused(format!(
             "profile `{profile}` is not defined in the isolated AWS config file"
@@ -288,6 +304,17 @@ pub fn resolve_key_chain(
         return Err(refused(format!(
             "profile `{profile}` must assume a role (`role_arn`) from \
              `source_profile = {key_profile}`, the inference key"
+        )));
+    }
+    // The role is named exactly: a config edit cannot swap in another role.
+    let named = section
+        .get("role_arn")
+        .filter(|arn| arn.starts_with("arn:aws"))
+        .and_then(|arn| arn.rsplit_once(":role/"))
+        .map(|(_, name)| name);
+    if named != Some(role_name) {
+        return Err(refused(format!(
+            "profile `{profile}` must assume role `{role_name}` exactly; its `role_arn` names another role"
         )));
     }
     if let Some(key) = section.keys().find(|k| k.starts_with("sso_")) {
@@ -326,6 +353,28 @@ pub fn resolve_key_chain(
         )));
     }
     Ok(vec![profile.to_owned(), key_profile.to_owned()])
+}
+
+/// A credentials file holds key pairs and a region only; anything else would
+/// change the chain the config file shows.
+fn refuse_credential_overrides(
+    credentials: &Sections,
+    key_profile: Option<&str>,
+) -> Result<(), SignInError> {
+    for (header, keys) in credentials {
+        let pair_ok = key_profile == Some(header.as_str());
+        let found = keys.keys().find(|k| {
+            let k = k.as_str();
+            !CREDENTIALS_ALLOWED.contains(&k) && !(pair_ok && KEY_PAIR.contains(&k))
+        });
+        if let Some(key) = found {
+            return Err(refused(format!(
+                "`[{header}]` in the isolated AWS credentials file sets `{key}`; \
+                 the credentials file may hold only the key pair of the key profile and a region"
+            )));
+        }
+    }
+    Ok(())
 }
 
 fn kept(value: &str, redact: bool) -> String {

@@ -118,27 +118,38 @@ impl SignInError {
 /// What: with no `[aws_signin]` section nothing is checked (an install that
 /// does not use the sign-in is unchanged). Otherwise the declared
 /// `aws_profile` must be the section's `profile`, and
-/// [`isolation::check_process`] must pass. A lapsed sign-in does not refuse
-/// the start: the daemon must run to start the device-code flow.
-/// Test: `tests::isolation_tests::a_declared_profile_other_than_the_settings_is_refused`.
+/// [`isolation::check_inference_process`] must pass. Without key mode the
+/// sign-in half must pass too, since inference is the sign-in. In key mode
+/// a sign-in fault only logs: it must never stop inference. A lapsed
+/// sign-in never refuses the start: the daemon must run to start the
+/// device-code flow.
+/// Test: `tests::isolation_tests::a_declared_profile_other_than_the_settings_is_refused`,
+/// `tests::key_tests::inference_survives_a_broken_sign_in`.
 pub fn check_at_start(declared_profile: Option<&str>) -> Result<(), SignInError> {
     let Some(settings) = settings::load_for_process()? else {
         return Ok(());
     };
     check_declared(&settings, declared_profile)?;
-    let isolated = isolation::check_process(&settings)?;
+    let key_chain = isolation::check_inference_process(&settings)?;
     settings::warn_short_session(&settings);
-    match &isolated.key_chain {
-        Some(chain) => tracing::info!(
+    let sign_in = isolation::check_sign_in_process(&settings);
+    match (key_chain, sign_in) {
+        (None, Err(e)) => return Err(e),
+        (None, Ok(sign_in)) => tracing::info!(
+            "AWS sign-in: profile `{}` resolves through sso-session `{}`; token cache under the isolated home",
+            settings.profile,
+            sign_in.session.name
+        ),
+        (Some(chain), Ok(sign_in)) => tracing::info!(
             "AWS sign-in: inference signs with the key chain `{}`; profile `{}` signs in through sso-session `{}`",
             chain.join(" <- "),
             settings.sign_in_profile(),
-            isolated.session.name
+            sign_in.session.name
         ),
-        None => tracing::info!(
-            "AWS sign-in: profile `{}` resolves through sso-session `{}`; token cache under the isolated home",
-            settings.profile,
-            isolated.session.name
+        (Some(chain), Err(e)) => tracing::warn!(
+            error = %e,
+            "AWS sign-in: inference signs with the key chain `{}`; the SSO sign-in is not usable and does not stop it",
+            chain.join(" <- ")
         ),
     }
     Ok(())

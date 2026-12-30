@@ -118,12 +118,11 @@ pub enum OidcError {
 
 impl OidcError {
     /// Whether the error says the sign-in itself is over, so a person must
-    /// sign in again.
+    /// sign in again: only a definite `invalid_grant` or `expired_token`.
+    /// Any other answer, a server error included, keeps the current token.
+    /// Test: `super::tests::keeper_tests::a_server_error_on_refresh_keeps_the_token`.
     pub fn ends_session(&self) -> bool {
-        matches!(
-            self,
-            Self::AccessDenied | Self::ExpiredToken | Self::InvalidGrant | Self::Refused(_)
-        )
+        matches!(self, Self::ExpiredToken | Self::InvalidGrant)
     }
 }
 
@@ -208,13 +207,19 @@ pub fn endpoint_for(region: &str) -> String {
 
 /// The [`OidcError`] of an error answer.
 ///
-/// What: the OAuth `error` field wins, then the `x-amzn-ErrorType` header
-/// (its part before `:`); a 5xx with neither is [`OidcError::Transport`].
-/// Test: `super::tests::oidc_tests::error_answers_map_to_their_class`.
+/// What: a 5xx or a 429 is [`OidcError::Transport`] (retryable) whatever
+/// its code. Otherwise the OAuth `error` field wins, then the
+/// `x-amzn-ErrorType` header (its part before `:`).
+/// Test: `super::tests::oidc_tests::error_answers_map_to_their_class`,
+/// `super::tests::oidc_tests::a_server_error_is_transport_whatever_its_code`.
 pub fn classify(status: u16, error_type: Option<&str>, body: &Value) -> OidcError {
     let field = body.get("error").and_then(Value::as_str);
     let header = error_type.map(|t| t.split(':').next().unwrap_or(t));
     let code = field.or(header).unwrap_or_default();
+    if status >= 500 || status == 429 {
+        let code: String = code.chars().take(64).collect();
+        return OidcError::Transport(format!("HTTP {status} {code}").trim_end().to_owned());
+    }
     match code {
         "authorization_pending" | "AuthorizationPendingException" => {
             OidcError::AuthorizationPending
@@ -223,7 +228,6 @@ pub fn classify(status: u16, error_type: Option<&str>, body: &Value) -> OidcErro
         "access_denied" | "AccessDeniedException" => OidcError::AccessDenied,
         "expired_token" | "ExpiredTokenException" => OidcError::ExpiredToken,
         "invalid_grant" | "InvalidGrantException" => OidcError::InvalidGrant,
-        "" if status >= 500 => OidcError::Transport(format!("HTTP {status}")),
         "" => OidcError::Refused(format!("HTTP {status}")),
         other => OidcError::Refused(other.chars().take(64).collect()),
     }
