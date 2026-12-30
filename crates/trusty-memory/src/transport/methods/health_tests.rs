@@ -165,6 +165,39 @@ async fn health_reports_stall_tracking_that_stopped() {
     );
 }
 
+/// Why (#14581): a status that is already `degraded` must not drop the text
+/// that names palaces the root leaves out.
+/// What: a stopped stall ticker makes the status `degraded`; a palace `palaces`
+/// with `work-beta` inside it is a layout problem. The detail names both.
+/// Test: this test.
+#[tokio::test]
+async fn a_degraded_health_keeps_its_detail_and_names_palaces_not_served() {
+    let state = test_state();
+    for dir in ["palaces", "palaces/work-beta"] {
+        let dir = state.data_root.join(dir);
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        std::fs::write(dir.join("palace.json"), b"{}").expect("write");
+    }
+    let stale = std::time::Instant::now()
+        .checked_sub(std::time::Duration::from_secs(3600))
+        .expect("the monotonic clock has an hour of history");
+    state
+        .lock_stalls
+        .beat(stale, std::time::Duration::from_secs(30));
+
+    let v: Value = super::health::health(&state, HealthQuery::default())
+        .await
+        .expect("health answers");
+
+    assert_eq!(v["status"], "degraded", "got {v:?}");
+    let detail = v["detail"].as_str().unwrap_or_default();
+    assert!(detail.contains("ticker"), "the first cause stays: {detail}");
+    assert!(
+        detail.contains("not served: work-beta"),
+        "the layout problem is kept: {detail}"
+    );
+}
+
 /// Why (issue #4001): THE regression lock. During the #3992 incident the HTTP
 /// listener answered normally while six threads sat parked and a
 /// `memory_remember` had been hung ~1800 s, and `/health` reported `"ok"` —

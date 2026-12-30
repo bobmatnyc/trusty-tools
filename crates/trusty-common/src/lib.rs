@@ -1184,6 +1184,18 @@ pub use palace_resolve::{
 /// palace_alias::tests`.
 pub mod palace_alias;
 
+/// Palace ids reserved for trusty-memory's own folders (#14581).
+///
+/// Why: every way to make a palace, and the choice of the palace root, must
+/// read one list of the names the service uses itself.
+/// What: exposes [`palace_reserved::check_new_palace_id`],
+/// [`palace_reserved::palace_ids_in`] and
+/// [`palace_reserved::palace_layout_problem`]. Always compiled, like
+/// [`palace_alias`].
+/// Test: `cargo test -p trusty-common --features unconditional-only --
+/// palace_reserved::tests`.
+pub mod palace_reserved;
+
 /// Shared GitHub `owner/repo` path derivation (issue #1220).
 ///
 /// Why: trusty-mpm's managed-session workspace root

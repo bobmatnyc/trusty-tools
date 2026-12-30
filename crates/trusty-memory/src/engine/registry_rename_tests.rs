@@ -673,3 +673,71 @@ fn rename_palace_refuses_while_a_kg_file_lock_outlasts_the_wait() {
         "the probe created the vector file"
     );
 }
+
+/// Why (#14581): the rule lives in the primitive too, before the alias write.
+/// Test: itself.
+#[test]
+fn rename_palace_refuses_a_reserved_target() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path();
+    let reg = PalaceRegistry::new();
+    drop(create(&reg, root, "old-p"));
+    for new in trusty_common::palace_reserved::RESERVED_PALACE_IDS {
+        let err = reg.rename_palace(root, "old-p", new, &opts()).unwrap_err();
+        assert!(
+            matches!(&err, PalaceRenameError::InvalidTarget { reason, .. }
+                if reason.contains("is reserved")),
+            "{err:?}"
+        );
+        assert!(!root.join(new).exists());
+    }
+    assert_eq!(json_id(root, "old-p").0, "old-p");
+    assert!(aliases(root).is_empty());
+}
+
+/// Why (#14581): palaces inside the folder would move along with it and no
+/// root would serve them afterwards.
+/// Test: itself.
+#[test]
+fn rename_palace_refuses_a_source_that_holds_palaces() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path();
+    let reg = PalaceRegistry::new();
+    drop(create(&reg, root, "old-p"));
+    drop(create(&reg, &root.join("old-p"), "inner"));
+    let err = reg
+        .rename_palace(root, "old-p", "new-p", &opts())
+        .unwrap_err();
+    assert!(
+        matches!(&err, PalaceRenameError::SourceHoldsPalaces { inside, .. }
+            if *inside == ["inner"]),
+        "{err:?}"
+    );
+    assert!(err.is_conflict() && err.to_string().contains("inner"));
+    assert!(root.join("old-p/inner/palace.json").exists());
+    assert!(!root.join("new-p").exists());
+    assert!(aliases(root).is_empty());
+}
+
+/// Why (#14581): a source folder that cannot be listed may hold palaces.
+/// What: a folder inside whose `palace.json` link points at itself makes the
+/// listing fail for every user, root included (a mode bit does not stop root).
+/// Test: itself.
+#[cfg(unix)]
+#[test]
+fn rename_palace_refuses_a_source_it_cannot_list() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path();
+    let reg = PalaceRegistry::new();
+    drop(create(&reg, root, "old-p"));
+    let looped = root.join("old-p/looped");
+    std::fs::create_dir(&looped).unwrap();
+    std::os::unix::fs::symlink("palace.json", looped.join("palace.json")).unwrap();
+    let err = reg
+        .rename_palace(root, "old-p", "new-p", &opts())
+        .unwrap_err();
+    assert!(matches!(err, PalaceRenameError::Io { .. }), "{err:?}");
+    assert!(root.join("old-p/palace.json").exists());
+    assert!(!root.join("new-p").exists());
+    assert!(aliases(root).is_empty());
+}
