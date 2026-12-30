@@ -248,8 +248,7 @@ class Agent:
             watch.start()
 
     def open_link(self) -> None:
-        """Hold the signer (#14692), clear this run's stale socket, start the tunnel, wait for the bind, watch it by pid."""
-        self.held_signer = signer_end.claim(self.state, self.save)      # for the life of this process: its end ends the signer
+        """Clear this run's stale socket, start the tunnel, wait for the bind, watch it by pid."""
         self.node.prepare_link()
         self.gate.spawn("tunnel", self.node.spawn_tunnel)
         with self.lock:
@@ -273,7 +272,9 @@ class Agent:
         self.gate.end(*LINKS)
 
     def boot(self) -> None:
-        """Start the node, check out, run the first task, attach."""
+        """Hold the signer, start the node, check out, run the first task, attach."""
+        # #14692: held before a clone that can take long, and for the life of this process: its end ends the signer.
+        self.held_signer = signer_end.claim(self.state, self.save) if self.node.has_link() else None
         with self.lock:
             ops.prepare_source(self.state, self.rd, self.gate)
             self.save()

@@ -127,6 +127,71 @@ class SignerEndTest(CrashCase):
         self.assert_nothing_left()
 
 
+# A git remote over "ssh" that waits until the file `go` is there; the text `fail` in it breaks the clone.
+SLOW_REMOTE = """touch "$0.at"
+n=0
+while [ ! -e "$0.go" ] && [ -e "$0" ] && [ $n -lt 600 ]; do sleep 0.1; n=$((n+1)); done
+[ "$(cat "$0.go")" != fail ] || { echo "no such host" >&2; exit 128; }
+for last; do :; done
+eval "exec $last"
+"""
+
+
+class SlowCloneTest(CrashCase):
+    """A clone may take up to 1800 s, so the driver holds its signer before it."""
+
+    def clone(self):
+        """`tc-run start` of a repository that must be cloned first, up to the middle of that clone."""
+        shutil.rmtree(self.runs, True)
+        remote = self.tmp / "remote"
+        for path in self.tmp.glob("remote*"):
+            path.unlink()
+        remote.write_text(SLOW_REMOTE)
+        self.go = Path(f"{remote}.go")
+        env = mock.patch.dict(os.environ, GIT_SSH_COMMAND=f"/bin/sh {remote}", GIT_SSH_VARIANT="simple")
+        env.start()
+        self.addCleanup(env.stop)
+        self.new_signer()
+        self.new_node(**RUNNING)
+        self.start_verb = subprocess.Popen([str(TC_RUN), *self.start_args("--repo", f"ssh://node.invalid{self.repo}")],
+                                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.addCleanup(self.start_verb.communicate)
+        self.addCleanup(lambda: self.start_verb.poll() is None and self.start_verb.kill())
+        self.assertTrue(wait_until(Path(f"{remote}.at").exists, LIMIT_S), "the clone was not reached")
+        (self.rd,) = [rundir.RunDir(p) for p in self.runs.iterdir()]
+        self.state, seen = self.rd.load(), time.time()
+        pid = self.state["agent_pid"]
+        self.addCleanup(lambda: same_process(pid, seen) and os.kill(pid, signal.SIGKILL))
+
+    def test_a_kill_during_the_clone_ends_the_signer(self):
+        self.clone()
+        self.assert_signer_ends_by_itself(self.kill())
+        self.go.write_text("fail")
+
+    def test_a_long_clone_changes_nothing_for_the_run(self):
+        self.clone()
+        time.sleep(5)                                   # longer than any wait for the hold itself
+        self.assertEqual([row["event"] for row in self.rows()], ["start"])
+        self.go.touch()
+        out, err = self.start_verb.communicate(timeout=LIMIT_S)
+        self.assertEqual(self.start_verb.returncode, 0, out + err)
+        self.assertIsNone(self.signer.poll())
+        code, out, err = self.verb("stop", self.rd.path.name)
+        self.assertEqual(code, 0, out + err)
+        self.assert_ended_by("tc-run agent")
+        self.assert_nothing_left()
+
+    def test_a_clone_that_fails_ends_the_signer_as_any_failed_boot(self):
+        self.clone()
+        self.go.write_text("fail")
+        out, err = self.start_verb.communicate(timeout=LIMIT_S)
+        self.assertEqual(self.start_verb.returncode, 1, out + err)
+        self.gone(self.state["agent_pid"])
+        stop = self.rd.load()["stop"]
+        self.assertEqual((stop["by"], "git clone failed" in stop["reason"]), ("boot", True), stop)
+        self.assert_ended_by("tc-run agent")
+
+
 class TwoRunsTest(CrashCase):
     """A signer has one driver. A run that is not it never ends it, with no verb (the review of #14692)."""
 
