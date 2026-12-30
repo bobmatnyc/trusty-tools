@@ -227,8 +227,15 @@ fn a_failed_batch_write_leaves_no_partial_rows_and_a_retry_writes_them_once() {
     let before = std::fs::read_to_string(&day).expect("read");
     // Lands the first row's line, then fails as a full disk would.
     let calls = std::cell::Cell::new(0);
-    let failing = |file: &mut std::fs::File, buf: &[u8]| {
+    let locked_while_writing = std::cell::Cell::new(false);
+    let failing = |file: &mut std::fs::File, buf: &[u8]| -> std::io::Result<usize> {
         calls.set(calls.get() + 1);
+        // #14808: another handle cannot take the lock while the batch is written.
+        let other = std::fs::File::open(&day)?;
+        locked_while_writing.set(matches!(
+            other.try_lock(),
+            Err(std::fs::TryLockError::WouldBlock)
+        ));
         if calls.get() > 1 {
             return Err(std::io::Error::other("injected write failure"));
         }
@@ -242,6 +249,10 @@ fn a_failed_batch_write_leaves_no_partial_rows_and_a_retry_writes_them_once() {
         .expect_err("the injected failure is reported");
     assert!(error.to_string().contains("removed"), "{error}");
     assert_eq!(calls.get(), 2, "the first row landed before the failure");
+    assert!(
+        locked_while_writing.get(),
+        "the write holds the day file's lock"
+    );
     assert_eq!(
         std::fs::read_to_string(&day).expect("read"),
         before,
@@ -258,4 +269,40 @@ fn a_failed_batch_write_leaves_no_partial_rows_and_a_retry_writes_them_once() {
         .filter_map(|v| v["row"].as_str().map(str::to_string))
         .collect();
     assert_eq!(rows, ["earlier", "r-1", "r-2"], "each row once");
+}
+
+/// #14808: a day file another writer holds locked is never written: the batch
+/// waits at most `DAY_FILE_LOCK_WAIT`, fails with `WouldBlock` and leaves the
+/// file as it was; once the lock is released the same batch lands once.
+#[test]
+fn a_day_file_locked_by_another_writer_is_never_written() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let ts = "2026-12-07T10:00:00Z";
+    let earlier = [serde_json::json!({"ts": ts, "row": "earlier"})];
+    let turn = [serde_json::json!({"ts": ts, "row": "r-1"})];
+    append_day_lines(dir.path(), ts, &earlier, 1 << 20, 14).expect("first");
+    let day = dir.path().join("2026-12-07.jsonl");
+    let before = std::fs::read_to_string(&day).expect("read");
+    let holder = std::fs::File::open(&day).expect("open holder");
+    holder.lock().expect("the other writer's lock");
+    let started = std::time::Instant::now();
+    let error = append_day_lines(dir.path(), ts, &turn, 1 << 20, 14)
+        .expect_err("a held lock refuses the write");
+    assert_eq!(error.kind(), std::io::ErrorKind::WouldBlock, "{error}");
+    assert!(
+        started.elapsed() >= DAY_FILE_LOCK_WAIT,
+        "it waited for the holder"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&day).expect("read"),
+        before,
+        "nothing written"
+    );
+    holder.unlock().expect("release");
+    assert_eq!(
+        append_day_lines(dir.path(), ts, &turn, 1 << 20, 14).expect("after release"),
+        OpportunityAppend::Written
+    );
+    let text = std::fs::read_to_string(&day).expect("read");
+    assert_eq!(text.matches("r-1").count(), 1, "{text}");
 }

@@ -1,7 +1,7 @@
 //! Unit tests for [`super`] — the per-turn ledger (#12897).
 
 use super::*;
-use crate::core::turn_ledger_read::{list_turns, render_turns};
+use crate::core::turn_ledger_read::{list_turns, list_turns_with, render_turns};
 
 /// One assistant transcript line in Claude Code's shape.
 fn assistant(id: &str, stop: &str, input: u64, output: u64) -> String {
@@ -902,5 +902,56 @@ fn a_turn_limit_never_returns_half_a_turn() {
         list_turns(root.path(), None, 0).rows.len(),
         6,
         "0 keeps all"
+    );
+}
+
+/// #14808 read bound: with four days on disk, a small limit opens only the
+/// newest day(s) its whole turns need; `0` opens every day.
+#[test]
+fn a_small_limit_reads_only_the_newest_days() {
+    let root = tempfile::tempdir().expect("root");
+    let dir = turns_dir_in(root.path());
+    let days = ["2026-12-04", "2026-12-05", "2026-12-06", "2026-12-07"];
+    for (turn, day) in (1..).zip(days) {
+        let mut first = TurnRecord::new("s1", turn, TurnKind::Pm);
+        first.ts = format!("{day}T10:00:00Z");
+        first.request_id = Some(format!("r-{turn}a"));
+        let mut second = first.clone();
+        second.request_id = Some(format!("r-{turn}b"));
+        let rows = [first, second];
+        assert_eq!(
+            append_turns_bounded(&dir, &rows, TURNS_DAY_CAP_BYTES, TURNS_KEEP_DAYS),
+            Stored::Written
+        );
+    }
+    let opened = std::cell::RefCell::new(Vec::new());
+    let counting = |path: &Path| -> std::io::Result<String> {
+        opened.borrow_mut().push(path.to_path_buf());
+        std::fs::read_to_string(path)
+    };
+    for (limit, want_days, want_turns) in [
+        (1, 1, vec![4, 4]),
+        (2, 2, vec![3, 3, 4, 4]),
+        (0, 4, vec![1, 1, 2, 2, 3, 3, 4, 4]),
+    ] {
+        opened.borrow_mut().clear();
+        let listing = list_turns_with(root.path(), Some("s1"), limit, &counting);
+        let turns: Vec<u64> = listing.rows.iter().map(|r| r.turn).collect();
+        assert_eq!(turns, want_turns, "limit {limit}");
+        let read = opened.borrow().len();
+        assert_eq!(
+            read,
+            want_days,
+            "limit {limit} opened {:?}",
+            opened.borrow()
+        );
+    }
+    assert_eq!(
+        opened
+            .borrow()
+            .last()
+            .map(|p| p.ends_with("2026-12-04.jsonl")),
+        Some(true),
+        "newest first, so the oldest day is read last"
     );
 }
