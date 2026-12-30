@@ -1,0 +1,966 @@
+//! Tests for project scope (#14699).
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::time::{Duration, UNIX_EPOCH};
+
+use serde_json::{Value, json};
+use trusty_common::uds::server::{RequestPeer, RpcAdmission};
+
+use super::fakes::{FakeProcs, FakeSource, MemAudit};
+use super::*;
+
+const SHIM: u32 = 300;
+const CLAUDE: u32 = 200;
+const PANE: u32 = 100;
+const TMUX: u32 = 50;
+const S: u64 = 1_000_000;
+
+/// shim -> claude -> pane shell -> tmux -> launchd, starts one second apart.
+fn bound_rows() -> Vec<(u32, u32, u64, &'static str)> {
+    vec![
+        (SHIM, CLAUDE, 4_000 * S, "/bin/shim"),
+        (CLAUDE, PANE, 3_000 * S, "/bin/claude"),
+        (PANE, TMUX, 2_000 * S, "/bin/zsh"),
+        (TMUX, 1, 1_000 * S, "/bin/tmux"),
+    ]
+}
+
+/// tm knows the pane as the root of session `sess-<palace>`.
+fn session(palace: &str) -> FakeSource {
+    let mut source = FakeSource::default();
+    let root = ChainLink {
+        pid: PANE,
+        start_time_us: 2_000 * S,
+    };
+    source
+        .roots
+        .insert(root, (format!("sess-{palace}"), palace.to_string()));
+    source
+}
+
+struct Rig {
+    engine: Arc<ScopeEngine>,
+    gate: ScopeAdmission,
+    procs: Arc<FakeProcs>,
+    source: Arc<FakeSource>,
+    audit: Arc<MemAudit>,
+    _dir: tempfile::TempDir,
+}
+
+fn rig_with(mode: ScopeMode, procs: FakeProcs, source: FakeSource, rulings: Vec<String>) -> Rig {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let registry = dir.path().join("palaces");
+    for id in ["a", "b", "c"] {
+        std::fs::create_dir_all(registry.join(id)).expect("mkdir");
+        std::fs::write(registry.join(id).join("palace.json"), "{}").expect("write");
+    }
+    let mut policy = ScopePolicy::report(dir.path().join("tm.sock"), Vec::new());
+    policy.mode = mode;
+    policy.external_exes = vec![PathBuf::from("/opt/codex/codex")];
+    let (procs, source, audit) = (
+        Arc::new(procs),
+        Arc::new(source),
+        Arc::new(MemAudit::default()),
+    );
+    let engine = Arc::new(ScopeEngine::new(
+        policy,
+        procs.clone(),
+        source.clone(),
+        audit.clone(),
+        registry,
+    ));
+    let gate = ScopeAdmission::new(engine.clone(), None, rulings);
+    Rig {
+        engine,
+        gate,
+        procs,
+        source,
+        audit,
+        _dir: dir,
+    }
+}
+
+fn rig(mode: ScopeMode, source: FakeSource) -> Rig {
+    rig_with(mode, FakeProcs::with(&bound_rows()), source, Vec::new())
+}
+
+fn peer(pid: u32) -> Option<RequestPeer> {
+    Some(RequestPeer {
+        pid,
+        accepted_at: UNIX_EPOCH + Duration::from_secs(10_000),
+    })
+}
+
+/// The three request paths for one tool call.
+fn three_paths(tool: &str, args: Value) -> Vec<(String, Value)> {
+    vec![
+        (
+            "tools/call".to_string(),
+            json!({ "name": tool, "arguments": args.clone() }),
+        ),
+        (tool.to_string(), args),
+    ]
+}
+
+/// Every foreign-palace call: recall, list, remember, note, forget, on every
+/// path, with arguments that try to widen scope.
+fn foreign_calls() -> Vec<(String, Value)> {
+    let widen = json!({
+        "palace": "b", "q": "x", "content": "x", "drawer_id": "d",
+        "cross_project": true, "session_id": "sess-b", "agent_id": "agent-b",
+        "grant_id": "g-fake", "scope": "all",
+    });
+    let mut calls = Vec::new();
+    for tool in [
+        "memory_recall",
+        "memory_list",
+        "memory_remember",
+        "memory_note",
+        "memory_forget",
+    ] {
+        calls.extend(three_paths(tool, widen.clone()));
+    }
+    for method in [
+        "memory.drawers_list",
+        "memory.drawer_get",
+        "memory.drawer_create",
+        "memory.drawer_delete",
+        "memory.kg_all",
+    ] {
+        calls.push((
+            method.to_string(),
+            json!({ "palace_id": "b", "drawer_id": "d", "session_id": "sess-b" }),
+        ));
+    }
+    calls.push((
+        "memory.remember_async".into(),
+        json!({ "palace": "b", "content": "x" }),
+    ));
+    calls
+}
+
+async fn admit(
+    rig: &Rig,
+    pid: Option<u32>,
+    method: &str,
+    params: &mut Value,
+) -> Result<(), (i64, String)> {
+    let peer = pid.and_then(peer);
+    rig.gate
+        .admit(peer, method, params)
+        .await
+        .map_err(|e| (e.code, e.message))
+}
+
+/// Why: R — a Bound caller reaches its own palace and no other, through
+/// each of the three request paths, whatever its arguments claim.
+/// Test: itself.
+#[tokio::test]
+async fn every_path_denies_a_bound_caller_a_foreign_palace() {
+    let enforce = rig(ScopeMode::Enforce, session("a"));
+    for (method, params) in foreign_calls() {
+        let mut params = params;
+        let refused = admit(&enforce, Some(SHIM), &method, &mut params).await;
+        assert_eq!(
+            refused,
+            Err((-32004, "palace not found: b".to_string())),
+            "{method}"
+        );
+        let audit = enforce.audit.take();
+        let last = audit.last().expect("audited");
+        assert_eq!(
+            (last.verdict, last.class, last.palace.as_deref()),
+            ("deny", "bound", Some("b")),
+            "{method}"
+        );
+        assert_eq!(last.bound_palace.as_deref(), Some("a"));
+        assert_eq!(last.root_pid, Some(PANE));
+        assert_eq!(last.peer_pid, Some(SHIM));
+    }
+    let report = rig(ScopeMode::Report, session("a"));
+    for (method, params) in foreign_calls() {
+        let before = params.clone();
+        let mut params = params;
+        assert_eq!(
+            admit(&report, Some(SHIM), &method, &mut params).await,
+            Ok(())
+        );
+        assert_eq!(params, before, "report mode changes no request: {method}");
+        let audit = report.audit.take();
+        assert_eq!(
+            audit.last().map(|r| r.verdict),
+            Some("would_deny"),
+            "{method}"
+        );
+        assert_eq!(audit.last().map(|r| r.mode), Some("report"));
+    }
+}
+
+/// Why: the bound palace is in scope, and an omitted palace in enforce mode
+/// is the session's own, never the daemon's default or an index.
+/// Test: itself.
+#[tokio::test]
+async fn bound_peer_is_scoped_to_its_own_palace() {
+    let enforce = rig(ScopeMode::Enforce, session("a"));
+    let mut own = json!({ "name": "memory_recall", "arguments": { "palace": "a", "q": "x" } });
+    assert_eq!(
+        admit(&enforce, Some(SHIM), "tools/call", &mut own).await,
+        Ok(())
+    );
+    let mut omitted = json!({ "q": "x" });
+    assert_eq!(
+        admit(&enforce, Some(SHIM), "memory_recall", &mut omitted).await,
+        Ok(())
+    );
+    assert_eq!(omitted["palace"], json!("a"), "the session's own palace");
+    let audit = enforce.audit.take();
+    assert!(
+        audit
+            .iter()
+            .all(|r| r.verdict == "allow" && r.palace.as_deref() == Some("a"))
+    );
+    assert_eq!(audit[0].method, "tools/call:memory_recall");
+
+    let report = rig(ScopeMode::Report, session("a"));
+    let mut omitted = json!({ "q": "x" });
+    assert_eq!(
+        admit(&report, Some(SHIM), "kg_gaps", &mut omitted).await,
+        Ok(())
+    );
+    assert_eq!(omitted, json!({ "q": "x" }), "report mode injects nothing");
+    let audit = report.audit.take();
+    assert_eq!(audit[0].verdict, "would_deny", "{audit:?}");
+}
+
+/// Why: R — cwd, the pin file, the git remote and `TRUSTY_MEMORY_PALACE` all
+/// naming B leave the scope at A: none of them is read.
+/// Test: itself.
+#[tokio::test]
+async fn cwd_pin_git_and_env_naming_b_leave_scope_at_a() {
+    let _env = crate::env_test_lock::env_test_lock().lock().await;
+    let project = tempfile::tempdir().expect("tempdir");
+    let pin = project.path().join(".trusty-tools");
+    std::fs::create_dir_all(&pin).expect("mkdir");
+    std::fs::write(pin.join("trusty-memory.yaml"), "palace: b\n").expect("pin");
+    std::fs::create_dir_all(project.path().join(".git")).expect("git");
+    std::fs::write(
+        project.path().join(".git").join("config"),
+        "[remote \"origin\"]\n\turl = https://github.com/x/b.git\n",
+    )
+    .expect("remote");
+    // SAFETY: the crate's env lock is held for the whole test.
+    unsafe { std::env::set_var("TRUSTY_MEMORY_PALACE", "b") };
+    let enforce = rig(ScopeMode::Enforce, session("a"));
+    let cwd = project.path().display().to_string();
+    let mut args = json!({ "q": "x", "cwd": cwd, "project_root": cwd });
+    let admitted = admit(&enforce, Some(SHIM), "memory_recall", &mut args).await;
+    let scope = enforce.engine.resolve(Some(SHIM), None).await;
+    // SAFETY: as above.
+    unsafe { std::env::remove_var("TRUSTY_MEMORY_PALACE") };
+    assert_eq!(admitted, Ok(()));
+    assert_eq!(args["palace"], json!("a"));
+    assert_eq!(scope.bound_palace(), Some("a"));
+    assert_eq!(
+        enforce.procs.forbidden.load(Ordering::SeqCst),
+        0,
+        "cwd/argv never read"
+    );
+}
+
+/// Why: a tm grant for (A, B, read) opens recall in B, audited with the
+/// grant, and nothing else: not a write, not another session.
+/// Test: itself.
+#[tokio::test]
+async fn grant_for_read_allows_recall_only_for_its_session() {
+    let mut source = session("a");
+    source
+        .grants
+        .insert(("sess-a".into(), "b".into(), Access::Read), "g-1".into());
+    let enforce = rig(ScopeMode::Enforce, source);
+    let mut recall = json!({ "palace": "b", "q": "x" });
+    assert_eq!(
+        admit(&enforce, Some(SHIM), "memory_recall", &mut recall).await,
+        Ok(())
+    );
+    let audit = enforce.audit.take();
+    assert_eq!(audit[0].grant_id.as_deref(), Some("g-1"));
+    assert_eq!(audit[0].verdict, "allow");
+    for tool in ["memory_remember", "memory_forget"] {
+        let mut args =
+            json!({ "palace": "b", "content": "x", "drawer_id": "d", "grant_id": "g-1" });
+        assert!(
+            admit(&enforce, Some(SHIM), tool, &mut args).await.is_err(),
+            "{tool}"
+        );
+    }
+    // Session C holds no grant; A's grant does not travel with the palace name.
+    let mut other = FakeSource::default();
+    other.roots = session("c").roots;
+    other
+        .grants
+        .insert(("sess-a".into(), "b".into(), Access::Read), "g-1".into());
+    let c = rig(ScopeMode::Enforce, other);
+    let mut recall = json!({ "palace": "b", "q": "x", "grant_id": "g-1", "session_id": "sess-a" });
+    assert!(
+        admit(&c, Some(SHIM), "memory_recall", &mut recall)
+            .await
+            .is_err()
+    );
+}
+
+/// Why: F8 — `recall_all` from Bound searches its own and granted palaces
+/// only; a caller-sent palace set is discarded.
+/// Test: itself.
+#[tokio::test]
+async fn recall_all_from_bound_is_narrowed_to_own_and_granted() {
+    let mut source = session("a");
+    source
+        .grants
+        .insert(("sess-a".into(), "b".into(), Access::Read), "g-1".into());
+    let enforce = rig(ScopeMode::Enforce, source);
+    for (method, mut params) in three_paths(
+        "memory_recall_all",
+        json!({ "q": "x", "scope": "all", SCOPE_PALACES_ARG: ["c"] }),
+    ) {
+        assert_eq!(
+            admit(&enforce, Some(SHIM), &method, &mut params).await,
+            Ok(())
+        );
+        let args = if method == "tools/call" {
+            &params["arguments"]
+        } else {
+            &params
+        };
+        assert_eq!(args[SCOPE_PALACES_ARG], json!(["a", "b"]), "{method}");
+    }
+    let report = rig(ScopeMode::Report, session("a"));
+    let mut params = json!({ "q": "x", SCOPE_PALACES_ARG: ["c"] });
+    assert_eq!(
+        admit(&report, Some(SHIM), "memory_recall_all", &mut params).await,
+        Ok(())
+    );
+    assert_eq!(params, json!({ "q": "x" }), "the caller's set is stripped");
+    assert_eq!(report.audit.take()[0].verdict, "would_deny");
+}
+
+/// Why: the narrowed set reaches the palace listing, so the response's
+/// coverage counts and names no palace outside it.
+/// Test: itself.
+#[tokio::test]
+async fn recall_all_from_bound_searches_only_own_and_granted() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let state = crate::AppState::new(dir.path().to_path_buf());
+    for name in ["alpha", "beta", "gamma"] {
+        crate::tools::dispatch_tool(&state, "palace_create", json!({ "name": name }))
+            .await
+            .expect("create");
+    }
+    let args = json!({ "q": "x", "scope": "all", SCOPE_PALACES_ARG: ["alpha", "beta"] });
+    let out = crate::tools::dispatch_tool(&state, "memory_recall_all", args)
+        .await
+        .expect("recall_all");
+    assert_eq!(out["palaces_total"], json!(2), "{out}");
+    assert!(!out.to_string().contains("gamma"), "{out}");
+}
+
+/// Why: rulings palaces are daemon config: allowed and audited (F8).
+/// Test: itself.
+#[tokio::test]
+async fn rulings_fold_in_is_allowed_and_audited() {
+    let enforce = rig_with(
+        ScopeMode::Enforce,
+        FakeProcs::with(&bound_rows()),
+        session("a"),
+        vec!["user-rulings".into()],
+    );
+    let mut args = json!({ "palace": "a", "q": "x" });
+    assert_eq!(
+        admit(&enforce, Some(SHIM), "memory_recall", &mut args).await,
+        Ok(())
+    );
+    let audit = enforce.audit.take();
+    let folded = audit
+        .iter()
+        .find(|r| r.method == "memory_recall#rulings")
+        .expect("audited");
+    assert_eq!(
+        (folded.verdict, folded.palace.as_deref()),
+        ("allow", Some("user-rulings"))
+    );
+}
+
+/// Why: inter-project messages are an append-only inbox, allowed for Bound.
+/// Test: itself.
+#[tokio::test]
+async fn inbox_send_is_allowed_to_a_foreign_palace() {
+    let enforce = rig(ScopeMode::Enforce, session("a"));
+    for (method, mut params) in [
+        (
+            "memory_send_message",
+            json!({ "to_palace": "b", "purpose": "p", "content": "c" }),
+        ),
+        (
+            "memory.message_send",
+            json!({ "to_palace": "b", "purpose": "p", "content": "c" }),
+        ),
+    ] {
+        assert_eq!(
+            admit(&enforce, Some(SHIM), method, &mut params).await,
+            Ok(())
+        );
+    }
+    assert!(enforce.audit.take().iter().all(|r| r.verdict == "allow"));
+}
+
+/// Why: every method and tool must carry a rule, and an unclassified name is
+/// denied; the palace-open gate's list is not the list (F3).
+/// Test: itself.
+#[tokio::test]
+async fn every_method_and_tool_has_a_scope_rule() {
+    let defs = crate::tools::tool_definitions();
+    let tools: Vec<String> = defs["tools"]
+        .as_array()
+        .expect("tools")
+        .iter()
+        .map(|t| t["name"].as_str().expect("name").to_string())
+        .collect();
+    let mut names: Vec<String> = crate::transport::rpc::method_names()
+        .into_iter()
+        .map(str::to_string)
+        .collect();
+    names.extend(
+        crate::transport::FOLDED_METHODS
+            .iter()
+            .map(|s| s.to_string()),
+    );
+    names.extend(
+        crate::transport::STREAM_METHODS
+            .iter()
+            .map(|s| s.to_string()),
+    );
+    names.extend(tools.iter().cloned());
+    assert!(names.len() > 100, "a vacuous surface: {}", names.len());
+    let unclassified: Vec<&String> = names
+        .iter()
+        .filter(|n| classify_method(n).is_none())
+        .collect();
+    assert!(
+        unclassified.is_empty(),
+        "add a scope rule for: {unclassified:?}"
+    );
+    let missing: Vec<&String> = tools
+        .iter()
+        .filter(|t| classify_tool(t).is_none())
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "tools/call needs a rule for: {missing:?}"
+    );
+    let stale: Vec<&str> = table::known_names()
+        .filter(|n| !names.iter().any(|m| m == n))
+        .collect();
+    assert!(
+        stale.is_empty(),
+        "rules for names that no longer exist: {stale:?}"
+    );
+
+    let enforce = rig(ScopeMode::Enforce, session("a"));
+    let mut params = json!({});
+    let refused = admit(&enforce, Some(SHIM), "memory.not_a_method", &mut params).await;
+    assert_eq!(refused.map_err(|e| e.0), Err(-32006));
+    let mut params = json!({ "name": "not_a_tool", "arguments": { "palace": "a" } });
+    assert!(
+        admit(&enforce, Some(SHIM), "tools/call", &mut params)
+            .await
+            .is_err()
+    );
+}
+
+/// Every Unknown case, judged on a call to the bound palace itself.
+async fn assert_unknown(rig: &Rig, pid: Option<u32>, expected: &str) {
+    let mut args = json!({ "palace": "a", "q": "x" });
+    let refused = admit(rig, pid, "memory_recall", &mut args).await;
+    assert_eq!(
+        refused,
+        Err((-32004, "palace not found: a".into())),
+        "{expected}"
+    );
+    let audit = rig.audit.take();
+    let last = audit.last().expect("audited");
+    assert_eq!(last.class, "unknown", "{expected}");
+    assert!(
+        last.reason.contains(expected),
+        "{} !~ {expected}",
+        last.reason
+    );
+}
+
+/// Why: R — a chain with no tm root and no allowlisted executable is Unknown,
+/// never "unbound with full access" (F1).
+/// Test: itself.
+#[tokio::test]
+async fn fail_open_chain_ending_at_pid_1_is_unknown() {
+    let rig = rig(ScopeMode::Enforce, FakeSource::default());
+    assert_unknown(&rig, Some(SHIM), "no tm session root").await;
+}
+
+/// Why: R — any read failure is Unknown.
+/// Test: itself.
+#[tokio::test]
+async fn fail_open_unreadable_pid_is_unknown() {
+    let mut rows = bound_rows();
+    rows.retain(|r| r.0 != TMUX);
+    let rig = rig_with(
+        ScopeMode::Enforce,
+        FakeProcs::with(&rows),
+        session("a"),
+        Vec::new(),
+    );
+    assert_unknown(&rig, Some(SHIM), "unreadable pid 50").await;
+}
+
+/// Why: R — a start time that changes mid-walk, or a peer that started after
+/// the accept, is a reused pid.
+/// Test: itself.
+#[tokio::test]
+async fn fail_open_start_time_mismatch_is_unknown() {
+    let mut procs = FakeProcs::with(&bound_rows());
+    procs.flapping.insert(CLAUDE);
+    let rig = rig_with(ScopeMode::Enforce, procs, session("a"), Vec::new());
+    assert_unknown(&rig, Some(SHIM), "start time mismatch at pid 200").await;
+
+    let rig = rig(ScopeMode::Enforce, session("a"));
+    let early = RequestPeer {
+        pid: SHIM,
+        accepted_at: UNIX_EPOCH + Duration::from_secs(3_500),
+    };
+    let scope = rig
+        .engine
+        .resolve(Some(early.pid), Some(early.accepted_at))
+        .await;
+    assert!(matches!(
+        scope.class,
+        CallerClass::Unknown(UnknownReason::StartTimeMismatch { pid: SHIM })
+    ));
+}
+
+/// Why: R — a parent that started after its child is a reused parent pid.
+/// Test: itself.
+#[tokio::test]
+async fn fail_open_parent_started_after_child_is_unknown() {
+    let mut rows = bound_rows();
+    rows[2].2 = 5_000 * S;
+    let rig = rig_with(
+        ScopeMode::Enforce,
+        FakeProcs::with(&rows),
+        session("a"),
+        Vec::new(),
+    );
+    assert_unknown(&rig, Some(SHIM), "parent pid 100 started after its child").await;
+}
+
+/// Why: R — a chain past the depth cap is Unknown.
+/// Test: itself.
+#[tokio::test]
+async fn fail_open_chain_over_the_depth_cap_is_unknown() {
+    let rows: Vec<(u32, u32, u64, &str)> = (0..70u32)
+        .map(|i| {
+            (
+                1_000 + i,
+                if i == 69 { 1 } else { 1_001 + i },
+                (100 - u64::from(i)) * S,
+                "/bin/sh",
+            )
+        })
+        .collect();
+    let rig = rig_with(
+        ScopeMode::Enforce,
+        FakeProcs::with(&rows),
+        FakeSource::default(),
+        Vec::new(),
+    );
+    assert_unknown(&rig, Some(1_000), "ancestry over 64 hops").await;
+}
+
+/// Why: R (F4) — no peer pid is Unknown, never unbound.
+/// Test: itself.
+#[tokio::test]
+async fn fail_open_missing_peer_is_unknown() {
+    let rig = rig(ScopeMode::Enforce, session("a"));
+    assert_unknown(&rig, None, "no peer pid").await;
+}
+
+/// Why: R (F6) — a tm lookup that times out, is refused, answers from the
+/// wrong server or names a root off the chain is Unknown.
+/// Test: itself.
+#[tokio::test]
+async fn fail_open_tm_timeout_refusal_or_identity_is_unknown() {
+    for (failure, expected) in [
+        (BindingError::Timeout, "timed out"),
+        (BindingError::Refused("no such method".into()), "tm refused"),
+        (BindingError::Identity("not tm".into()), "tm identity"),
+        (BindingError::Unreachable("gone".into()), "tm unreachable"),
+    ] {
+        let mut source = session("a");
+        source.failure = Some(failure);
+        let rig = rig(ScopeMode::Enforce, source);
+        assert_unknown(&rig, Some(SHIM), expected).await;
+    }
+    let mut source = session("a");
+    source.lie_root = Some(ChainLink {
+        pid: 999,
+        start_time_us: 1,
+    });
+    let rig = rig(ScopeMode::Enforce, source);
+    assert_unknown(&rig, Some(SHIM), "root not on the chain").await;
+}
+
+/// Why: owner ruling D73 — an allowlisted root with no tm root above it has
+/// full access, and every call is audited `class=external`.
+/// Test: itself.
+#[tokio::test]
+async fn external_root_without_tm_root_gets_full_access_audited() {
+    let mut rows = bound_rows();
+    rows[1].3 = "/opt/codex/codex";
+    let rig = rig_with(
+        ScopeMode::Enforce,
+        FakeProcs::with(&rows),
+        FakeSource::default(),
+        Vec::new(),
+    );
+    for (method, mut params) in [
+        ("memory_recall", json!({ "palace": "b", "q": "x" })),
+        ("memory_forget", json!({ "palace": "c", "drawer_id": "d" })),
+        ("palace_list", json!({})),
+        ("memory_recall_all", json!({ "q": "x" })),
+        ("memory.activity", json!({})),
+    ] {
+        let before = params.clone();
+        assert_eq!(
+            admit(&rig, Some(SHIM), method, &mut params).await,
+            Ok(()),
+            "{method}"
+        );
+        assert_eq!(params, before, "{method}");
+    }
+    let audit = rig.audit.take();
+    assert_eq!(audit.len(), 5);
+    assert!(
+        audit
+            .iter()
+            .all(|r| r.class == "external" && r.verdict == "allow")
+    );
+    assert!(audit.iter().all(|r| r.root_pid == Some(CLAUDE)));
+    // Under a tm session the same client is Bound.
+    let rig = rig_with(
+        ScopeMode::Enforce,
+        FakeProcs::with(&rows),
+        session("a"),
+        Vec::new(),
+    );
+    let scope = rig.engine.resolve(Some(SHIM), None).await;
+    assert_eq!(scope.class.as_str(), "bound");
+}
+
+/// Why: F3 — a refusal must not reveal whether the palace exists: a foreign
+/// palace, a missing one, and the ungated read path's missing palace answer
+/// the same code and message.
+/// Test: itself.
+#[tokio::test]
+async fn foreign_and_missing_palace_refusals_are_identical() {
+    let enforce = rig(ScopeMode::Enforce, session("a"));
+    let mut foreign = json!({ "palace": "b", "q": "x" });
+    let foreign = admit(&enforce, Some(SHIM), "memory_recall", &mut foreign).await;
+    let mut write = json!({ "palace": "b", "content": "a fact worth keeping" });
+    let write = admit(&enforce, Some(SHIM), "memory_remember", &mut write).await;
+    assert_eq!(foreign, write);
+
+    // `b` does not exist in an empty daemon: its own read-path answer.
+    let dir = tempfile::tempdir().expect("tempdir");
+    let state = crate::AppState::new(dir.path().to_path_buf());
+    let request = crate::transport::JsonRpcRequest {
+        jsonrpc: Some("2.0".into()),
+        id: Some(json!(1)),
+        method: "memory_recall".into(),
+        params: Some(json!({ "palace": "b", "q": "x" })),
+    };
+    let missing = crate::transport::dispatch(&state, request).await;
+    let missing = missing.error.expect("missing palace errors");
+    assert_eq!(foreign, Err((i64::from(missing.code), missing.message)));
+
+    // A missing palace through the gate is the same refusal again.
+    let mut absent = json!({ "palace": "zz", "content": "a fact worth keeping" });
+    let absent = admit(&enforce, Some(SHIM), "memory_remember", &mut absent).await;
+    assert_eq!(absent, Err((-32004, "palace not found: zz".into())));
+}
+
+/// Why: the CLI calls the same decision with its own pid as the subject.
+/// Test: itself.
+#[tokio::test]
+async fn cli_subject_is_judged_like_a_socket_peer() {
+    let enforce = rig(ScopeMode::Enforce, session("a"));
+    let own = check_palace_access(
+        &enforce.engine,
+        Some(SHIM),
+        "palace stats",
+        "a",
+        Access::Read,
+    )
+    .await;
+    assert_eq!(own, Ok(Verdict::Allow));
+    let foreign = check_palace_access(
+        &enforce.engine,
+        Some(SHIM),
+        "palace backup",
+        "b",
+        Access::Write,
+    )
+    .await;
+    assert_eq!(
+        foreign,
+        Err(ScopeDenied::Palace {
+            requested: "b".into()
+        })
+    );
+    let report = rig(ScopeMode::Report, session("a"));
+    let foreign = check_palace_access(&report.engine, Some(SHIM), "rooms", "b", Access::Read).await;
+    assert_eq!(foreign, Ok(Verdict::WouldDeny));
+    assert_eq!(report.audit.take()[0].method, "rooms");
+}
+
+/// Why: one tm lookup per ancestry, not per call.
+/// Test: itself.
+#[tokio::test]
+async fn binding_answer_is_cached_per_chain() {
+    let rig = rig(ScopeMode::Report, session("a"));
+    for _ in 0..3 {
+        rig.engine.resolve(Some(SHIM), None).await;
+    }
+    assert_eq!(rig.source.lookups.load(Ordering::SeqCst), 1);
+}
+
+/// Why: the mode comes from `<data dir>/scope.toml`, report by default.
+/// Test: itself.
+#[test]
+fn policy_defaults_to_report_and_parses_enforce() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let data = dir.path().join("trusty-memory");
+    std::fs::create_dir_all(&data).expect("mkdir");
+    let (policy, problem) = ScopePolicy::load(&data);
+    assert_eq!((policy.mode, problem), (ScopeMode::Report, None));
+    assert_eq!(
+        policy.tm_socket,
+        dir.path().join("trusty-mpm").join("trusty-mpm.sock")
+    );
+    std::fs::write(
+        data.join(SCOPE_CONFIG_FILE),
+        "mode = \"enforce\"\nexternal_exes = [\"/opt/codex/codex\"]\ntm_exes = [\"/x/tm\"]\n",
+    )
+    .expect("write");
+    let (policy, problem) = ScopePolicy::load(&data);
+    assert_eq!((policy.mode, problem), (ScopeMode::Enforce, None));
+    assert_eq!(
+        policy.external_exes,
+        vec![PathBuf::from("/opt/codex/codex")]
+    );
+    assert_eq!(policy.tm_exes, vec![PathBuf::from("/x/tm")]);
+    assert_eq!(policy.hash().len(), 16);
+}
+
+/// Why: a bad policy file can only narrow access.
+/// Test: itself.
+#[test]
+fn policy_malformed_file_is_enforce() {
+    for body in ["mode = \"open\"\n", "mode = [\n", "mood = \"report\"\n"] {
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::write(dir.path().join(SCOPE_CONFIG_FILE), body).expect("write");
+        let (policy, problem) = ScopePolicy::load(dir.path());
+        assert_eq!(policy.mode, ScopeMode::Enforce, "{body}");
+        assert!(problem.is_some(), "{body}");
+    }
+}
+
+/// Why: the audit interface is one JSON object per line with a fixed field
+/// set, under `<data dir>/logs/`.
+/// Test: itself.
+#[test]
+fn audit_file_appends_one_json_line_per_record() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let audit = FileAudit::under(dir.path());
+    let record = AuditRecord {
+        ts: "2026-12-29T00:00:00.000Z".into(),
+        mode: "report",
+        method: "memory_recall".into(),
+        palace: Some("b".into()),
+        class: "bound",
+        peer_pid: Some(SHIM),
+        root_pid: Some(PANE),
+        bound_palace: Some("a".into()),
+        verdict: "would_deny",
+        reason: "foreign palace, no grant".into(),
+        grant_id: None,
+        claimed_session_id: None,
+        claimed_agent_id: None,
+    };
+    audit.record(&record);
+    audit.record(&record);
+    let path = dir.path().join("logs").join(SCOPE_AUDIT_FILE);
+    assert_eq!(audit.path(), path);
+    let text = std::fs::read_to_string(path).expect("read");
+    let lines: Vec<Value> = text
+        .lines()
+        .map(|l| serde_json::from_str(l).expect("json"))
+        .collect();
+    assert_eq!(lines.len(), 2);
+    let keys: Vec<&String> = lines[0].as_object().expect("object").keys().collect();
+    let expected = [
+        "bound_palace",
+        "claimed_agent_id",
+        "claimed_session_id",
+        "class",
+        "grant_id",
+        "method",
+        "mode",
+        "palace",
+        "peer_pid",
+        "reason",
+        "root_pid",
+        "ts",
+        "verdict",
+    ];
+    let mut keys: Vec<&str> = keys.into_iter().map(String::as_str).collect();
+    keys.sort_unstable();
+    assert_eq!(keys, expected);
+}
+
+/// Why: F6 — a tm pid or start-time change is logged and every binding
+/// learned after it is marked rebound.
+/// Test: itself.
+#[test]
+fn tm_identity_change_marks_later_bindings_rebound() {
+    let policy = ScopePolicy::report(PathBuf::from("/nonexistent"), Vec::new());
+    let source = TmBindingSource::new(&policy, Arc::new(FakeProcs::default()));
+    let first = ChainLink {
+        pid: 10,
+        start_time_us: 1,
+    };
+    source.note_server(first);
+    source.note_server(first);
+    assert!(!source.is_rebound());
+    source.note_server(ChainLink {
+        pid: 10,
+        start_time_us: 2,
+    });
+    assert!(source.is_rebound());
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod live_tm {
+    use super::*;
+    use trusty_common::uds::server::{RpcError, RpcRouter, RpcServer};
+    use trusty_secrets::ancestry::OsProcessTable;
+
+    fn tm_router() -> RpcRouter {
+        RpcRouter::new()
+            .typed(METHOD_BINDING_LOOKUP, |_v: Value| async move {
+                Ok::<_, RpcError>(json!({
+                    "bound": true, "root_pid": 1, "root_start_time_us": 2,
+                    "session_id": "s", "session_kind": "pm", "palace_id": "a",
+                }))
+            })
+            .typed(METHOD_GRANT_CHECK, |_v: Value| async move {
+                Ok::<_, RpcError>(json!({ "allowed": true, "grant_id": "g" }))
+            })
+    }
+
+    async fn serve(
+        router: RpcRouter,
+    ) -> (tempfile::TempDir, PathBuf, tokio::sync::oneshot::Sender<()>) {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let socket = dir.path().join("tm.sock");
+        let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+        let server = RpcServer::new(socket.clone(), router);
+        tokio::spawn(async move {
+            let _ = server
+                .run(async move {
+                    let _ = rx.await;
+                })
+                .await;
+        });
+        for _ in 0..200 {
+            if trusty_common::uds::socket_is_serving(&socket, Duration::from_millis(100)).await {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        (dir, socket, tx)
+    }
+
+    fn client(socket: PathBuf, tm_exes: Vec<PathBuf>) -> TmBindingSource {
+        let mut policy = ScopePolicy::report(socket, tm_exes);
+        policy.tm_timeout = Duration::from_millis(300);
+        TmBindingSource::new(&policy, Arc::new(OsProcessTable))
+    }
+
+    fn me() -> Vec<PathBuf> {
+        vec![std::env::current_exe().expect("current exe")]
+    }
+
+    /// Why: F6 — only a server running a tm executable is believed.
+    /// Test: itself.
+    #[tokio::test]
+    async fn tm_source_refuses_a_server_that_is_not_tm() {
+        let (_dir, socket, _stop) = serve(tm_router()).await;
+        let source = client(socket, vec![PathBuf::from("/nonexistent/tm")]);
+        let refused = source.binding_lookup(&[]).await;
+        assert!(
+            matches!(refused, Err(BindingError::Identity(_))),
+            "{refused:?}"
+        );
+    }
+
+    /// Why: the wire contract round-trips with a proven server; a refusal
+    /// and a silent server are errors, never an answer.
+    /// Test: itself.
+    #[tokio::test]
+    async fn tm_source_round_trips_a_binding_lookup_with_a_proven_server() {
+        let (_dir, socket, _stop) = serve(tm_router()).await;
+        let source = client(socket, me());
+        let answer = source.binding_lookup(&[]).await.expect("answer");
+        assert_eq!(answer.palace_id.as_deref(), Some("a"));
+        assert!(answer.bound && !answer.rebound);
+        let grant = source
+            .grant_check("s", "b", Access::Read)
+            .await
+            .expect("grant");
+        assert_eq!(grant.grant_id.as_deref(), Some("g"));
+
+        let (_dir, socket, _stop) = serve(RpcRouter::new()).await;
+        let refused = client(socket, me()).binding_lookup(&[]).await;
+        assert!(
+            matches!(refused, Err(BindingError::Refused(_))),
+            "{refused:?}"
+        );
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let socket = dir.path().join("silent.sock");
+        let listener = tokio::net::UnixListener::bind(&socket).expect("bind");
+        let _held = tokio::spawn(async move {
+            let kept = listener.accept().await;
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            drop(kept);
+        });
+        let silent = client(socket, me()).binding_lookup(&[]).await;
+        assert_eq!(silent, Err(BindingError::Timeout));
+
+        let gone = client(dir.path().join("none.sock"), me())
+            .binding_lookup(&[])
+            .await;
+        assert!(
+            matches!(gone, Err(BindingError::Unreachable(_))),
+            "{gone:?}"
+        );
+    }
+}

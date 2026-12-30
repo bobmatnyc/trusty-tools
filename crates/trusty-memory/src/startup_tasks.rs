@@ -45,6 +45,8 @@ pub(crate) fn daemon_state(
         .with_bm25_lane_from_env()
         .with_multi_tenant_mode_from_env()
         .with_rulings_palaces_from_env()
+        // #14699: the project-scope gate, from `<data dir>/scope.toml`.
+        .with_scope_from_data_dir()
 }
 
 /// Why: startup tasks (palace hydration, alias discovery, pin scan, and the

@@ -12144,6 +12144,7 @@ dependencies = [
  "trusty-common",
  "trusty-mcp",
  "trusty-memory",
+ "trusty-secrets",
  "unicode-normalization",
  "uuid",
 ]

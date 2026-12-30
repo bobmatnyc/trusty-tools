@@ -477,6 +477,20 @@ async fn recall_all_without_embedder(
     (merged, palaces)
 }
 
+/// The palace set the scope gate wrote for a narrowed recall (#14699).
+///
+/// What: `None` when the argument is absent; only the gate sets it, after
+/// removing any caller-sent copy (`scope::SCOPE_PALACES_ARG`).
+fn scope_palaces(args: &Value) -> Option<Vec<String>> {
+    let list = args.get(crate::scope::SCOPE_PALACES_ARG)?.as_array()?;
+    Some(
+        list.iter()
+            .filter_map(Value::as_str)
+            .map(str::to_string)
+            .collect(),
+    )
+}
+
 /// MCP `memory_recall_all`: cross-palace recall with a scope and a coverage
 /// report (ADR-0071, #9299).
 ///
@@ -493,6 +507,9 @@ async fn recall_all_without_embedder(
 /// `recall_all_rejects_an_unknown_scope`,
 /// `both_scopes_demote_a_superseded_drawer`.
 pub(crate) async fn handle_memory_recall_all(state: &AppState, args: Value) -> Result<Value> {
+    // #14699: the scope gate's palace set for a Bound caller in enforce mode.
+    let narrowed = scope_palaces(&args).map(|set| state.clone().with_palace_filter(set));
+    let state = narrowed.as_ref().unwrap_or(state);
     let query = args
         .get("q")
         .and_then(|v| v.as_str())
