@@ -71,6 +71,8 @@ mod repair;
 // `tm rules check`: the signed-approval gate.
 mod rules;
 // #7521: `tm secrets` — a client of the trusty-secrets socket.
+// #14699: `tm scope grant|revoke|grants`.
+mod scope;
 mod secrets;
 mod services;
 mod sessctl;
@@ -131,6 +133,7 @@ pub(crate) use reinstall::ReinstallArgs;
 pub(crate) use repair::RepairAction;
 pub(crate) use rules::{RulesAction, RulesCheckArgs, RulesTextArgs};
 pub(crate) use savings::{SavingsAction, SavingsGroupArg, SavingsRecordKind};
+pub(crate) use scope::ScopeAction;
 pub(crate) use secrets::{ArgText, ImportFormat, SecretsAction};
 pub(crate) use services::ServicesAction;
 pub(crate) use sessctl::SessctlAction;

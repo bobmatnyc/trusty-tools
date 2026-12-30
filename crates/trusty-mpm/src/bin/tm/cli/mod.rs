@@ -1057,6 +1057,15 @@ pub(crate) enum Command {
         #[command(subcommand)]
         action: EnvAction,
     },
+    /// Per-palace grants from this PM session: `grant`, `revoke`, `grants`.
+    ///
+    /// The daemon finds the issuing session from this process.
+    // #14699. Test: `cli_parses_every_scope_verb`.
+    Scope {
+        /// Scope action to perform.
+        #[command(subcommand)]
+        action: ScopeAction,
+    },
     /// Store project secrets and list key names: `set`, `list`, `remove`, `import`, `copy`, `assign`, `doctor`.
     /// No verb prints a value.
     ///

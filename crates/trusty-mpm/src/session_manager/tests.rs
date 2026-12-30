@@ -179,6 +179,8 @@ pub struct FakeTmuxDriver {
     /// #13927: session names whose `session_exists_checked` probe errors,
     /// so a test can fail one record's liveness probe and not the others.
     pub probe_fails_for: Mutex<Vec<String>>,
+    /// #14699: what `pane_pid` answers; `None` (the trait default) unless set.
+    pub pane_pid_override: Mutex<Option<u32>>,
 }
 
 impl FakeTmuxDriver {
@@ -216,6 +218,7 @@ impl FakeTmuxDriver {
             capture_script: Mutex::new(std::collections::VecDeque::new()),
             escaped_capture_script: Mutex::new(std::collections::VecDeque::new()),
             probe_fails_for: Mutex::new(Vec::new()),
+            pane_pid_override: Mutex::new(None),
         })
     }
 }
@@ -402,6 +405,11 @@ impl ManagedTmuxDriver for FakeTmuxDriver {
     fn get_pane_id(&self, name: &str) -> Option<String> {
         *self.pane_session.lock().unwrap() = Some(name.to_owned());
         self.pane_id_override.lock().unwrap().clone()
+    }
+
+    /// #14699: the controllable `pane_pid_override`.
+    fn pane_pid(&self, _pane_id: &str) -> Option<u32> {
+        *self.pane_pid_override.lock().unwrap()
     }
 
     /// Report the controllable `pane_exists_override` (sibling-window hijack
