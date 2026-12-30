@@ -21,9 +21,9 @@ use super::rollback_hashes_13888_tests::{
 use super::spawn_reindex_awaitable;
 use crate::core::corpus::CorpusStore;
 use crate::core::embed::{Embedder, MockEmbedder};
-use crate::core::indexer::{warm_corpus, RedbChunkDelete, SearchQuery};
+use crate::core::indexer::{warm_corpus, RedbChunkDelete, SearchQuery, TEST_REHYDRATE_DELAY_MS};
 use crate::core::memguard::{current_rss_mb, set_index_memory_limit_mb};
-use crate::core::registry::{IndexHandle, IndexRegistry};
+use crate::core::registry::{IndexHandle, IndexRegistry, StageStatus};
 use crate::service::colocated_storage::COLOCATED_DIR_NAME;
 use crate::service::corpus_reopen::{reopen_guarded, ReopenOutcome, REOPEN_ATTEMPT_BUDGET};
 use crate::service::server::SearchAppState;
@@ -335,20 +335,14 @@ async fn parked_run(
     (run, progress, release)
 }
 
-/// Why: the reported case, a run stopped at the memory limit.
-/// What: as `a_reindex_after_a_memory_stop_indexes_every_file`: allocate past
-/// the limit while the run is parked in its batch commit, then retry.
-/// Test: this function IS the test.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-// Sets the process-wide index memory limit.
-#[serial_test::serial]
-async fn a_retry_after_a_memory_stop_drops_old_chunks() {
-    let fx = Fixture::new("stale-memory-13894").await;
-    fx.edit_disk();
+/// Run a reindex that stops at the memory limit after its batch commit.
+///
+/// Sets the process-wide index memory limit, so callers are `#[serial]`.
+async fn stopped_at_the_memory_limit(fx: &Fixture) {
     let restore = NoIndexLimit;
     let rss = current_rss_mb().expect("RSS is readable");
     set_index_memory_limit_mb(Some(rss + 256));
-    let (run, stopped, release) = parked_run(&fx).await;
+    let (run, stopped, release) = parked_run(fx).await;
     // Other tests free memory meanwhile, so grow until the RSS is past the limit.
     let mut ballast = Vec::new();
     while current_rss_mb().expect("RSS is readable") < rss + 512 && ballast.len() < 32 {
@@ -363,9 +357,90 @@ async fn a_retry_after_a_memory_stop_drops_old_chunks() {
         ReindexStatus::AbortedMemory,
         "test setup: the run stops at the memory limit"
     );
+}
+
+/// Why: the reported case, a run stopped at the memory limit.
+/// What: as `a_reindex_after_a_memory_stop_indexes_every_file`: allocate past
+/// the limit while the run is parked in its batch commit, then retry.
+/// Test: this function IS the test.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+// Sets the process-wide index memory limit.
+#[serial_test::serial]
+async fn a_retry_after_a_memory_stop_drops_old_chunks() {
+    let fx = Fixture::new("stale-memory-13894").await;
+    fx.edit_disk();
+    stopped_at_the_memory_limit(&fx).await;
     fx.assert_rolled_back().await;
 
     fx.retry_and_assert().await;
+}
+
+/// Makes every cache reload take 1 s while a reader waits 5 ms for it, as a
+/// reload longer than the 9 s wait does in production; undone on drop.
+struct SlowReload(Option<String>);
+
+impl SlowReload {
+    fn set() -> Self {
+        let prev = std::env::var("TRUSTY_REHYDRATE_WAIT_MS").ok();
+        // SAFETY: the caller is `#[serial_test::serial]`, as every test that
+        // sets this variable is.
+        unsafe { std::env::set_var("TRUSTY_REHYDRATE_WAIT_MS", "5") };
+        TEST_REHYDRATE_DELAY_MS.store(1_000, Ordering::Relaxed);
+        Self(prev)
+    }
+}
+
+impl Drop for SlowReload {
+    fn drop(&mut self) {
+        TEST_REHYDRATE_DELAY_MS.store(0, Ordering::Relaxed);
+        // SAFETY: as in `set`.
+        match self.0.take() {
+            Some(v) => unsafe { std::env::set_var("TRUSTY_REHYDRATE_WAIT_MS", v) },
+            None => unsafe { std::env::remove_var("TRUSTY_REHYDRATE_WAIT_MS") },
+        }
+    }
+}
+
+/// The graph stage, and whether the serving graph holds each `*_text_13894`
+/// function: `[old, gone, changed]`.
+async fn graph_state(handle: &Arc<IndexHandle>) -> (StageStatus, [bool; 3]) {
+    let graph = handle.indexer.read().await.snapshot_symbol_graph().await;
+    let nodes = graph.all_nodes();
+    let holds = |name: &str| nodes.iter().any(|(symbol, ..)| symbol.as_str() == name);
+    let status = handle.stages.read().await.graph.status;
+    let held = ["old_text_13894", "gone_text_13894", "changed_text_13894"].map(holds);
+    (status, held)
+}
+
+/// Why: the rollback leaves the caches evicted. With a reload longer than a
+/// reader's wait, the graph rebuild at the end of the run gave up and the
+/// graph stage stayed `Failed` until the next reindex.
+/// What: stop a run at the memory limit with such a reload; the graph stage
+/// must be `Ready` over a graph of the live corpus. The next reindex must
+/// leave it `Ready` over the current files.
+/// Test: this function IS the test.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+// Sets the process-wide index memory limit and the environment.
+#[serial_test::serial]
+async fn a_memory_stop_over_a_slow_reload_leaves_the_graph_ready() {
+    let fx = Fixture::new("stale-graph-13894").await;
+    fx.edit_disk();
+    let slow = SlowReload::set();
+    stopped_at_the_memory_limit(&fx).await;
+    drop(slow);
+    assert_eq!(
+        graph_state(&fx.handle).await,
+        (StageStatus::Ready, [true, true, false]),
+        "after the stop: the graph of the live corpus"
+    );
+    fx.assert_rolled_back().await;
+
+    reindex(&fx.handle, false).await;
+    assert_eq!(
+        graph_state(&fx.handle).await,
+        (StageStatus::Ready, [false, false, true]),
+        "after the next reindex: the graph of the current files"
+    );
 }
 
 /// Why: a run whose task dies rolls back through its termination guard.
