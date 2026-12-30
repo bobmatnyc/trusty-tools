@@ -3,7 +3,6 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use async_trait::async_trait;
@@ -167,6 +166,3 @@ impl MemAudit {
         std::mem::take(&mut *self.records.lock())
     }
 }
-
-/// Shorthand for tests holding the parts.
-pub(crate) type Parts = (Arc<FakeProcs>, Arc<FakeSource>, Arc<MemAudit>);
