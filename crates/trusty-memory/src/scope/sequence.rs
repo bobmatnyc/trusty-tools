@@ -36,7 +36,8 @@ use crate::tools::recall_projection::FIRST_FILTERABLE_LAYER;
 pub const SCOPE_SESSION_ARG: &str = "_scope_session";
 
 /// The key a sequenced recall's handler puts on its response: whether a
-/// query-scored row cleared the floor before the `top_k` cut (mm-T0r).
+/// query-scored row cleared the floor, judged past the `top_k` cut, or `null`
+/// when that could not be judged (mm-T0r).
 /// [`sequenced`] reads it and removes it, so no caller sees it.
 pub const SCOPE_QUERY_HIT: &str = "_scope_query_hit";
 
@@ -108,7 +109,8 @@ pub fn tagged_session(args: &Value) -> Option<String> {
 /// are no evidence the memory was found.
 /// mm-T0r (delta critic MEDIUM): with a small `top_k` those rows can fill
 /// every slot and hide a lane hit, so the handler also reports
-/// [`SCOPE_QUERY_HIT`], judged before the cut.
+/// [`SCOPE_QUERY_HIT`], judged past the cut (`tools::recall_widen_probe`);
+/// `null` there means that look failed, which is `Failed`.
 /// What: an error is `Failed`. A `results` array is `Hit` when
 /// [`SCOPE_QUERY_HIT`] is `true` or a row is query-scored (layer
 /// [`FIRST_FILTERABLE_LAYER`] or up, or a row with no layer).
@@ -128,6 +130,10 @@ pub fn outcome_of(result: &anyhow::Result<Value>, lanes_ready: bool) -> RecallOu
             .and_then(Value::as_u64)
             .is_none_or(|layer| layer >= u64::from(FIRST_FILTERABLE_LAYER))
     };
+    // mm-T0r: `null` means the handler's look past the cut failed.
+    if value.get(SCOPE_QUERY_HIT).is_some_and(Value::is_null) {
+        return RecallOutcome::Failed;
+    }
     let hit_before_cut = value.get(SCOPE_QUERY_HIT).and_then(Value::as_bool) == Some(true);
     match value.get("results").and_then(Value::as_array) {
         Some(results) if hit_before_cut || results.iter().any(query_scored) => RecallOutcome::Hit,

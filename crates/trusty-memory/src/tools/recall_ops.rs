@@ -37,6 +37,8 @@ use super::recall_exact::{
     AcrossSearch, cut, fuse_uncut, literals_arg, report_exact, weigh_holders,
 };
 use super::recall_open::open_for_recall;
+// mm-T0r: the recall-widen verdict's look past the cut.
+use super::recall_widen_probe::{LaneProbe, settle_query_hit};
 // #6318: the read tools below fall back to a palace index instead of erroring
 // when the caller names no palace and the server has no default.
 use super::palace_index::{PalaceScope, resolve_palace_or_index};
@@ -228,15 +230,9 @@ async fn recall_one_palace(state: &AppState, args: Value, tool: &str, deep: bool
     // hit from just past the cut.
     let fetch_k = ranking_window(top_k, min_score);
     // mm-T0r: a recall the scope gate sequences reports whether a query-scored
-    // row cleared the floor before the `top_k` cut. Its lanes get room for
-    // every L0/L1 row, so those rows cannot crowd the lane out at the engine's
-    // own cap (`recall_scoped`) before the handler judges it.
+    // row cleared the floor (`scope::SCOPE_QUERY_HIT`); everything the caller
+    // sees is computed exactly as for any other recall.
     let sequenced = crate::scope::tagged_session(&args).is_some();
-    let window = if sequenced {
-        fetch_k.saturating_add(SEQUENCED_WINDOW_PAD)
-    } else {
-        fetch_k
-    };
 
     // #11255: off the worker, bounded; a slow open answers `PalaceOpening`.
     let handle = open_for_recall(state, &palace).await?;
@@ -251,7 +247,7 @@ async fn recall_one_palace(state: &AppState, args: Value, tool: &str, deep: bool
         query,
         literals: literals.as_deref(),
         scope: &scope,
-        window,
+        window: fetch_k,
         deep,
         include_superseded,
     };
@@ -262,7 +258,7 @@ async fn recall_one_palace(state: &AppState, args: Value, tool: &str, deep: bool
     // #4836: gate on the embedder's real state, not the readiness latch alone —
     // this fallback ignores the query, so entering it while the embedder is live
     // makes every query return the same drawers.
-    let (results, fold, exact) = if !vector_lane_available(state) {
+    let (results, fold, exact, probe) = if !vector_lane_available(state) {
         let results = recall_without_embedder(state, &handle, query, &scope, fetch_k).await;
         // #14232: the text scan needs no embedder, so it runs here too.
         let (results, exact) = recall_window_cold(&handle, &search, results).await;
@@ -270,7 +266,7 @@ async fn recall_one_palace(state: &AppState, args: Value, tool: &str, deep: bool
         // rulings leg here: it needs the embedder this path is waiting for.
         // #13536: no leg ran, so every hit is an own hit.
         let fold = RulingsFold::unfolded(&results);
-        (results, fold, exact)
+        (results, fold, exact, None)
     } else {
         let embedder = state.embedder().await?;
         // Issue #156: when the BM25 lane is enabled, run it in parallel
@@ -298,19 +294,21 @@ async fn recall_one_palace(state: &AppState, args: Value, tool: &str, deep: bool
         let (vector_res, bm25_res, rulings) = tokio::join!(vector_fut, bm25_fut, rulings_fut);
         let (mut results, exact) =
             vector_res.context(if deep { "recall_deep" } else { "recall" })?;
+        // mm-T0r: what the widen probe needs, kept only for a sequenced recall.
+        let probe = sequenced.then(|| (embedder.clone(), bm25_res.clone().unwrap_or_default()));
         if let Some(bm25_hits) = bm25_res {
             fuse_uncut(&mut results, &bm25_hits, fetch_k, &exact);
         }
         // #9143: user-scope rulings join at L1, after fusion so they compete on
         // the fused scale; failed rulings palaces are reported, never fatal.
         let fold = fold_rulings(&mut results, rulings, query, top_k, min_score);
-        (results, fold, exact)
+        (results, fold, exact, probe)
     };
     let sup = supersessions_for(&handle, &results).await;
     // Owner ruling 2026-09-14: the floor runs AFTER fusion — the RRF bonus is
     // part of the score the caller set a bar against, so filtering before it
     // would judge a hit on a number the response never shows.
-    let (out, served) = cut.with_exact(exact).rank_and_serialize(
+    let (mut out, served) = cut.with_exact(exact).rank_and_serialize(
         &palace,
         handle.id.as_str(),
         query,
@@ -319,6 +317,14 @@ async fn recall_one_palace(state: &AppState, args: Value, tool: &str, deep: bool
         sup,
     );
     served.record(state, &handle); // #9881
+    if let Some((embedder, bm25_hits)) = probe {
+        let lane = LaneProbe {
+            min_score,
+            include_superseded,
+            bm25_hits: &bm25_hits,
+        };
+        settle_query_hit(&mut out, &handle, embedder.as_ref(), &search, &lane).await;
+    }
     Ok(out)
 }
 
@@ -338,12 +344,6 @@ struct RecallCut {
     /// mm-T0r: put [`crate::scope::SCOPE_QUERY_HIT`] on the response.
     report_query_hit: bool,
 }
-
-/// The most L0/L1 rows a recall carries: the identity row and a full L1.
-///
-/// Why: mm-T0r — a sequenced recall widens its lane window by this much, so
-/// the always-on rows cannot take every slot the engine keeps.
-const SEQUENCED_WINDOW_PAD: usize = 1 + crate::engine::retrieval::L1_CAP;
 
 impl RecallCut {
     fn new(

@@ -88,8 +88,11 @@ pub(crate) mod palace_gate;
 pub(crate) mod recall_exact;
 #[cfg(feature = "server")]
 pub mod recall_ops;
+// mm-T0r: the recall-widen verdict's look at the lanes past the `top_k` cut.
 #[cfg(feature = "server")]
 pub mod recall_projection;
+#[cfg(feature = "server")]
+pub(crate) mod recall_widen_probe;
 // #8246 / #9143: stale-snapshot demotion and the user-scope rulings leg.
 #[cfg(feature = "server")]
 pub(crate) mod recall_rank;

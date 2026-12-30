@@ -115,7 +115,7 @@ pub use embedder::{shared_embedder, shared_embedder_initialized};
 // #9390: a committed slot whose verify command was not stored.
 pub use tier_c_verify::VerifyNotStored;
 #[cfg(feature = "server")]
-pub(crate) use types::{CrossPalaceRecall, CrossPalaceResult, L1_CAP};
+pub(crate) use types::{CrossPalaceRecall, CrossPalaceResult};
 pub use types::{ForgetOutcome, RecallResult, RememberOptions};
 
 // Palace handle
@@ -194,6 +194,8 @@ pub(crate) use layers::retrieve_l2_pooled;
 pub(crate) use layers::{
     recall, recall_across_palaces_with_default_embedder, recall_deep, recall_deep_in_room,
     recall_in_room, rescore_l1_by_similarity, retrieve_l0_l1, retrieve_l2, retrieve_l3,
-    retrieve_l3_scoped,
 };
+// mm-T0r: the recall-widen probe reads the lanes without the L0/L1 merge.
 pub use layers::{recall_deep_with_default_embedder, recall_with_default_embedder};
+#[cfg(any(test, feature = "server"))]
+pub(crate) use layers::{retrieve_l2_scoped, retrieve_l3_scoped};

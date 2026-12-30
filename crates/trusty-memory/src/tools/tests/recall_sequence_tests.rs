@@ -281,3 +281,36 @@ async fn a_floored_miss_behind_the_identity_row_widens() {
         "a true miss: {out}"
     );
 }
+
+/// Why: mm-T0r (delta critic HIGH) — with the opt-in BM25 lane on, the fused
+/// rows are cut again before the handler judges them, so the verdict must not
+/// depend on what that cut keeps. A `top_k = 1` recall whose only slot holds
+/// the identity row, with a matching drawer in both lanes, is a hit.
+/// Catches: a verdict read off the cut rows on the BM25 fusion path.
+/// Test: itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_bm25_fused_hit_behind_the_identity_row_does_not_widen() {
+    let (state, _tmp) = test_state();
+    let lane = crate::bm25_lane::Bm25Lane::with_limits(state.data_root.clone(), 3, None);
+    let state = state.with_bm25_lane(lane);
+    crowded_palace(&state, "seq-crowd-bm25").await;
+    let out = dispatch_tool(
+        &state,
+        "memory_recall",
+        top_one("seq-crowd-bm25", "Quokkas marsupials Australia", None),
+    )
+    .await
+    .expect("memory_recall");
+    let rows = out["results"].as_array().expect("results");
+    assert_eq!(rows.len(), 1, "top_k is unchanged: {out}");
+    assert_eq!(
+        rows[0]["layer"],
+        json!(0),
+        "the identity row takes the slot: {out}"
+    );
+    assert!(out.get(crate::scope::SCOPE_QUERY_HIT).is_none(), "{out}");
+    assert!(
+        !state.scope.sequence.may_widen("sess-a"),
+        "both lanes found the drawer: a hit, no widen: {out}"
+    );
+}

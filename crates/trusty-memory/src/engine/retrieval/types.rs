@@ -64,7 +64,7 @@ impl ForgetOutcome {
 }
 
 /// Maximum number of drawers held in the L1 cache.
-pub(crate) const L1_CAP: usize = 15;
+pub(super) const L1_CAP: usize = 15;
 
 /// Re-export so `retrieval`'s call sites keep reading `super::types::…`.
 ///
