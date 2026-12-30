@@ -101,6 +101,8 @@ fs4 = "1.0"
 regex = "1"
 dirs = "5"
 sha2 = "0.10"
+# The file store record (`src/filestore/`); the workspace pin, already in Cargo.lock.
+rusqlite = { workspace = true }
 # #13772: decodes a Gmail message body for the code facts source.
 base64 = { workspace = true }
 # #14461: the charsets of encoded names in mail headers; already in Cargo.lock.
