@@ -63,12 +63,12 @@ fn an_agent_package_that_does_not_load_is_an_error() {
     let dir = agents_dir(&tmp);
 
     assert_eq!(
-        declared_aws_in(&[dir.clone()], &home).expect("no config"),
+        declared_aws_in(std::slice::from_ref(&dir), &home).expect("no config"),
         DeclaredAws::default()
     );
 
     write(&dir.join("izzie.toml"), DECLARING);
-    let flat = declared_aws_in(&[dir.clone()], &home).expect("a flat config loads");
+    let flat = declared_aws_in(std::slice::from_ref(&dir), &home).expect("a flat config loads");
     assert_eq!(flat.profile.as_deref(), Some("missing-14745"));
     assert_eq!(flat.region.as_deref(), Some("us-west-2"));
     assert_eq!(flat.source, Some(dir.join("izzie.toml")));
@@ -102,7 +102,7 @@ fn a_declared_profile_gates_only_a_bedrock_ask() {
     for model in ["anthropic/claude-sonnet-4-6", "lemonade/qwen3"] {
         ask_model(&home, model);
         assert!(
-            production_client_in(&[dir.clone()], &home).is_ok(),
+            production_client_in(std::slice::from_ref(&dir), &home).is_ok(),
             "a {model} ask must not be refused for the AWS profile"
         );
     }
