@@ -36,8 +36,7 @@ use crate::tools::recall_projection::FIRST_FILTERABLE_LAYER;
 pub const SCOPE_SESSION_ARG: &str = "_scope_session";
 
 /// The key a sequenced recall's handler puts on its response: whether a
-/// query-scored row cleared the floor, judged past the `top_k` cut, or `null`
-/// when that could not be judged (mm-T0r).
+/// query match cleared the floor before the `top_k` cut (mm-T0r).
 /// [`sequenced`] reads it and removes it, so no caller sees it.
 pub const SCOPE_QUERY_HIT: &str = "_scope_query_hit";
 
@@ -103,18 +102,18 @@ pub fn tagged_session(args: &Value) -> Option<String> {
 /// result after the floor recall already applies; no new threshold. The
 /// response already leaves out every row below that floor and counts them in
 /// `dropped_below_floor` (`tools::recall_projection::apply_score_floor`,
-/// `tools::recall_exact::cut`). What it still carries outside the floor are
-/// the always-on L0 identity and L1 essential rows, which every recall returns
-/// whatever the query (`engine::retrieval::layers::retrieve_l0_l1`), so they
-/// are no evidence the memory was found.
-/// mm-T0r (delta critic MEDIUM): with a small `top_k` those rows can fill
-/// every slot and hide a lane hit, so the handler also reports
-/// [`SCOPE_QUERY_HIT`], judged past the cut (`tools::recall_widen_probe`);
-/// `null` there means that look failed, which is `Failed`.
+/// `tools::recall_exact::cut`). Bob's ruling (mm-T0r, 16:09:54Z): `results`
+/// holds the query matches, at most `top_k`, and the always-on L0 identity and
+/// L1 essential rows ride apart in `context`, so they take no slot and are no
+/// evidence the memory was found. The user-scope rulings join `results` at
+/// layer 1 and are not counted as a hit either. A lifted ruling can take the
+/// one slot of a `top_k = 1` recall, so the handler also reports
+/// [`SCOPE_QUERY_HIT`], judged in the same pass on the match set it cuts
+/// `results` from.
 /// What: an error is `Failed`. A `results` array is `Hit` when
 /// [`SCOPE_QUERY_HIT`] is `true` or a row is query-scored (layer
 /// [`FIRST_FILTERABLE_LAYER`] or up, or a row with no layer).
-/// One with none — empty, or only L0/L1 rows — is `Miss` when `lanes_ready`
+/// One with none — empty, or only layer-1 rulings — is `Miss` when `lanes_ready`
 /// (the vector lane was up when the recall started), else `Failed`. A
 /// response with no `results` array (the palace index a call without a
 /// palace gets) is `Failed`.
@@ -130,10 +129,6 @@ pub fn outcome_of(result: &anyhow::Result<Value>, lanes_ready: bool) -> RecallOu
             .and_then(Value::as_u64)
             .is_none_or(|layer| layer >= u64::from(FIRST_FILTERABLE_LAYER))
     };
-    // mm-T0r: `null` means the handler's look past the cut failed.
-    if value.get(SCOPE_QUERY_HIT).is_some_and(Value::is_null) {
-        return RecallOutcome::Failed;
-    }
     let hit_before_cut = value.get(SCOPE_QUERY_HIT).and_then(Value::as_bool) == Some(true);
     match value.get("results").and_then(Value::as_array) {
         Some(results) if hit_before_cut || results.iter().any(query_scored) => RecallOutcome::Hit,

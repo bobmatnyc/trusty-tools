@@ -195,7 +195,9 @@ pub(crate) async fn recall_window(
     }
     handle.touch();
     let found = look_up(&q.lookup(handle, Budgets::default()), embedder).await?;
-    handle.log_recall(q.query, &found.ranked[..found.ranked.len().min(q.window)]);
+    // mm-T0r: the first `window` matches, as the non-exact path logs them.
+    let logged = crate::engine::retrieval::l1::matches_prefix(&found.ranked, q.window);
+    handle.log_recall(q.query, logged);
     Ok(ExactContext::split(found))
 }
 

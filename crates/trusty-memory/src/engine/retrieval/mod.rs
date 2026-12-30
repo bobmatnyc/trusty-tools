@@ -165,6 +165,9 @@ pub(crate) use scope::scope_admits;
 // #9719: L0 + L1 under a recall scope; the BM25 warming lane uses it.
 #[cfg(any(test, feature = "server"))]
 pub(crate) use l1::retrieve_l0_l1_scoped;
+// mm-T0r: `top_k` counts query matches; L0/L1 rows are context.
+#[cfg(feature = "server")]
+pub(crate) use l1::{keep_matches, split_context};
 
 // #9390: the expired-slot refill bound the BM25 warming lane also applies.
 #[cfg(feature = "server")]
@@ -194,8 +197,6 @@ pub(crate) use layers::retrieve_l2_pooled;
 pub(crate) use layers::{
     recall, recall_across_palaces_with_default_embedder, recall_deep, recall_deep_in_room,
     recall_in_room, rescore_l1_by_similarity, retrieve_l0_l1, retrieve_l2, retrieve_l3,
+    retrieve_l3_scoped,
 };
-// mm-T0r: the recall-widen probe reads the lanes without the L0/L1 merge.
 pub use layers::{recall_deep_with_default_embedder, recall_with_default_embedder};
-#[cfg(any(test, feature = "server"))]
-pub(crate) use layers::{retrieve_l2_scoped, retrieve_l3_scoped};

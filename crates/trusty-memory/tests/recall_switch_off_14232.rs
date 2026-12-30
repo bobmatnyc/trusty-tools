@@ -141,8 +141,11 @@ async fn the_engine_recall_is_unchanged_with_the_switch_off() {
             recall_with_default_embedder(&handle, QUERY, TOP_K).await
         }
         .expect("recall");
+        // mm-T0r: the engine list also carries the L0/L1 rows, which take no
+        // `top_k` slot; the hits compared are the query matches.
         let got: Vec<_> = hits
             .iter()
+            .filter(|h| h.layer >= 2)
             .map(|h| (h.drawer.id.to_string(), f64::from(h.score), h.layer.into()))
             .collect();
         assert_expected("engine", &got, &ids, if deep { 3 } else { 2 });

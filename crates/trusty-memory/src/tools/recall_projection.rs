@@ -336,28 +336,10 @@ pub(crate) fn serialize_recall(
     hits: Vec<AttributedHit>,
     projection: &RecallProjection,
 ) -> Value {
+    let creator_tags = projection.include_creator_tags;
     let payload: Vec<Value> = hits
         .iter()
-        .map(
-            |AttributedHit {
-                 palace_id,
-                 result: r,
-             }| {
-                with_access(
-                    json!({
-                        "palace_id": palace_id,
-                        "drawer_id": r.drawer.id.to_string(),
-                        "content":   r.drawer.content(),
-                        "score":     r.score,
-                        "layer":     r.layer,
-                        "tags":      project_tags(&r.drawer.tags, projection.include_creator_tags),
-                        "importance": r.drawer.importance,
-                        "drawer_type": r.drawer.drawer_type.as_str(),
-                    }),
-                    &r.drawer,
-                )
-            },
-        )
+        .map(|hit| recall_row(&hit.palace_id, &hit.result, creator_tags))
         .collect();
     let mut envelope = json!({
         "palace": palace,
@@ -370,4 +352,42 @@ pub(crate) fn serialize_recall(
         envelope["rulings_degraded"] = json!(projection.rulings_degraded);
     }
     envelope
+}
+
+/// One recall row: the hit's palace and the drawer's fields hoisted.
+fn recall_row(palace_id: &str, r: &RecallResult, include_creator_tags: bool) -> Value {
+    with_access(
+        json!({
+            "palace_id": palace_id,
+            "drawer_id": r.drawer.id.to_string(),
+            "content":   r.drawer.content(),
+            "score":     r.score,
+            "layer":     r.layer,
+            "tags":      project_tags(&r.drawer.tags, include_creator_tags),
+            "importance": r.drawer.importance,
+            "drawer_type": r.drawer.drawer_type.as_str(),
+        }),
+        &r.drawer,
+    )
+}
+
+/// The `context` array of a single-palace recall: its L0/L1 rows.
+///
+/// Why: Bob's ruling (mm-T0r, refs #14699) — `top_k` counts query matches
+/// only, and the identity and essential rows are still delivered, apart from
+/// the matches, so a caller that asked for one result gets the matching
+/// memory in `results`.
+/// What: one row per context hit, in the `results` row shape, labelled with
+/// `target`, the palace searched: L0 and L1 come only from it.
+/// Test: `a_top_k_one_recall_returns_the_matched_drawer_on_both_tools`.
+pub(crate) fn serialize_context(
+    target: &str,
+    context: &[RecallResult],
+    include_creator_tags: bool,
+) -> Value {
+    let rows: Vec<Value> = context
+        .iter()
+        .map(|r| recall_row(target, r, include_creator_tags))
+        .collect();
+    json!(rows)
 }

@@ -453,3 +453,50 @@ fn an_adoption_that_overran_its_budget_never_commits() {
         "#9722: a late adoption wrote a snapshot-only row"
     );
 }
+
+/// Why: mm-T0r (Bob's ruling) — `top_k` counts query matches only.
+/// What: with L0/L1 rows ahead of and between the matches, `keep_matches`
+/// keeps every context row and the first `top_k` matches in order;
+/// `split_context` parts them; `matches_prefix` ends before the next match.
+/// Test: itself.
+#[test]
+fn keep_matches_counts_only_query_matches() {
+    let row = |id: u128, layer: u8| {
+        let mut drawer = Drawer::new(Uuid::nil(), "a row");
+        drawer.id = Uuid::from_u128(id);
+        RecallResult {
+            drawer,
+            score: 1.0,
+            layer,
+        }
+    };
+    let ids = |rows: &[RecallResult]| {
+        rows.iter()
+            .map(|r| r.drawer.id.as_u128())
+            .collect::<Vec<_>>()
+    };
+    let rows = || {
+        vec![
+            row(0, 0),
+            row(1, 1),
+            row(2, 2),
+            row(3, 1),
+            row(4, 3),
+            row(5, 4),
+        ]
+    };
+    let mut cut = rows();
+    super::l1::keep_matches(&mut cut, 1);
+    assert_eq!(ids(&cut), [0, 1, 2, 3]);
+    let mut none = rows();
+    super::l1::keep_matches(&mut none, 0);
+    assert_eq!(ids(&none), [0, 1, 3]);
+    let (matches, context) = super::l1::split_context(rows());
+    assert_eq!(
+        (ids(&matches), ids(&context)),
+        (vec![2, 4, 5], vec![0, 1, 3])
+    );
+    let all = rows();
+    assert_eq!(ids(super::l1::matches_prefix(&all, 1)), [0, 1, 2, 3]);
+    assert_eq!(ids(super::l1::matches_prefix(&all, 3)), [0, 1, 2, 3, 4, 5]);
+}

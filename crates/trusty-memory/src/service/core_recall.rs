@@ -18,7 +18,7 @@
 
 use crate::engine::retrieval::{
     ExactMatch, RecallResult, RecallScope, SurfaceQuery, TextSearchReason, TextSearchReport,
-    TextSearchState, exact_lookup_configured, recall_window, shared_embedder,
+    TextSearchState, exact_lookup_configured, recall_window, shared_embedder, split_context,
 };
 use serde_json::{Value, json};
 
@@ -40,7 +40,11 @@ use crate::tools::recall_supersede_view::settle_superseded;
 /// memories could not be checked.
 #[derive(Debug, Default)]
 pub(crate) struct RankedRecall {
+    /// The query matches, at most `top_k` (mm-T0r).
     pub(crate) hits: Vec<RankedHit>,
+    /// mm-T0r: the L0 identity and L1 essential rows, which take no `top_k`
+    /// slot; none of them is also in `hits`.
+    pub(crate) context: Vec<RecallResult>,
     /// `None` with exact lookup off.
     pub(crate) text_search: Option<TextSearchReport>,
     /// #10609: replaced drawers may be among the hits.
@@ -63,7 +67,8 @@ impl MemoryService {
     /// open wait it fails with `ServiceError::PalaceOpening`), runs the
     /// shallow or deep vector recall and the
     /// optional BM25 lane over a [`ranking_window`] of candidates, RRF-fuses
-    /// them, demotes stale snapshots, and cuts to `top_k`.
+    /// them, demotes stale snapshots, and cuts to `top_k` query matches
+    /// (mm-T0r: the L0/L1 context rows are not in this list).
     /// #14232: [`Self::recall_ranked_checked`] without its report. The list
     /// cannot carry the report, so an incomplete text search is logged.
     /// Test: `demotion_applies_on_every_recall_surface`,
@@ -119,9 +124,12 @@ impl MemoryService {
             let embedder = shared_embedder().await?;
             recall_window(&handle, embedder.as_ref(), &search).await
         };
-        let (mut results, mut exact) = recalled
+        let (results, mut exact) = recalled
             .await
             .map_err(|e: anyhow::Error| ServiceError::internal(format!("recall: {e:#}")))?;
+        // mm-T0r (Bob's ruling): `top_k` counts query matches; the L0/L1 rows
+        // are set aside before the fusion and the cut.
+        let (mut results, mut context) = split_context(results);
         // #5036: the lexical lane, keyed on the RESOLVED palace id, never the
         // caller's slug — `open_handle` follows aliases. `fuse_bm25_into_recall`
         // only BOOSTS drawers the vector lane already returned, so it has no
@@ -133,13 +141,16 @@ impl MemoryService {
             fuse_uncut(&mut results, &hits, window, &exact);
         }
         // #8246: same stale-snapshot demotion as the MCP recall handlers.
-        let lookup = supersessions_for(&handle, &results).await;
+        let both: Vec<RecallResult> = results.iter().chain(&context).cloned().collect();
+        let lookup = supersessions_for(&handle, &both).await;
         let mut sup = lookup.edges;
         exact.share_replacements(&mut sup);
         // #10609: a replaced fact never reaches the chat or in-process caller.
         settle_superseded(&mut results, &mut sup, false);
+        settle_superseded(&mut context, &mut sup, false);
         let now = chrono::Utc::now();
         demote_stale_snapshots(&mut results, now, &sup);
+        demote_stale_snapshots(&mut context, now, &sup);
         if exact.is_on() {
             weigh_holders(&mut exact, now, &sup);
             cut(&mut results, &exact, None, top_k, &[]);
@@ -154,6 +165,7 @@ impl MemoryService {
             })
             .collect();
         let shown: Vec<_> = hits.iter().map(|h| h.result.drawer.id).collect();
+        context.retain(|r| !shown.contains(&r.drawer.id));
         let mut text_search = exact.into_report(shown);
         if lookup.unverified
             && let Some(report) = &mut text_search
@@ -162,6 +174,7 @@ impl MemoryService {
         }
         Ok(RankedRecall {
             hits,
+            context,
             supersession_unverified: lookup.unverified
                 || text_search.as_ref().is_some_and(replaced_unread),
             text_search,
