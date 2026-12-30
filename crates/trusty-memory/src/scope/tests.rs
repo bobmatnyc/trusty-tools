@@ -528,8 +528,8 @@ async fn fail_open_unreadable_pid_is_unknown() {
 async fn fail_open_start_time_mismatch_is_unknown() {
     let mut procs = FakeProcs::with(&bound_rows());
     procs.flapping.insert(CLAUDE);
-    let rig = rig_with(ScopeMode::Enforce, procs, session("a"), Vec::new());
-    assert_unknown(&rig, Some(SHIM), "start time mismatch at pid 200").await;
+    let flapping = rig_with(ScopeMode::Enforce, procs, session("a"), Vec::new());
+    assert_unknown(&flapping, Some(SHIM), "start time mismatch at pid 200").await;
 
     let rig = rig(ScopeMode::Enforce, session("a"));
     let early = RequestPeer {
