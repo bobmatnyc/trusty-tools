@@ -17,8 +17,9 @@
 //!      `mcp_registration`)
 //!   7. No palace's drawer count dropped further than its deletion journal
 //!      explains (#9283, `drawer_counts`)
-//!   8. Every palace is at this binary's format, or is named as needing the
-//!      daemon's migration (#9274, `palace_format`)
+//!   8. Moved to `trusty-memory-admin doctor` (mm-T0r), because both open
+//!      palace stores: every palace at this binary's format (#9274,
+//!      `palace_format`), and each palace's embedder stamp (#12271)
 //!   9. The daemon can read every memory of its open palaces, with the model
 //!      and text index it has loaded (#14232, `recall_state`)
 //!
@@ -332,12 +333,6 @@ pub async fn handle_doctor() -> Result<()> {
     // #9283: a drawer-count drop the deletion journal does not explain.
     results.push(check_drawer_counts());
 
-    // #9274: a palace the daemon has yet to migrate, or one it refuses.
-    results.push(check_palace_formats());
-
-    // #12271: a palace stamped by another embedder, unstamped, or mixed precision.
-    results.push(embedder_identity::check_embedder_identity());
-
     // Check 5 (#4890): Tier S facts overdue for re-affirmation. Report only.
     results.push(check_tier_s_reaffirmation().await);
 
@@ -348,13 +343,45 @@ pub async fn handle_doctor() -> Result<()> {
         crate::commands::setup::MCP_SERVER_KEY,
     ));
 
-    for r in &results {
+    // mm-T0r: the checks that open palace stores run only in the admin binary.
+    println!(
+        "{} palace format and embedder identity open palace stores: run \
+         `trusty-memory-admin doctor` (operator only)\n",
+        "·".dimmed()
+    );
+    report(&results)
+}
+
+/// Entry point for `trusty-memory-admin doctor` (mm-T0r).
+///
+/// Why: owner direction 2026-12-30 — normal access never opens a store, so
+/// the doctor checks that do (the format check opens `kg.redb` read-only, the
+/// embedder check reads an observer copy of the vector store) moved to the
+/// operator-only binary.
+/// What: runs [`check_palace_formats`] and the embedder-identity check, prints
+/// them and exits like [`handle_doctor`].
+/// Test: the checks are unit-tested in `palace_format_tests.rs` and
+/// `embedder_identity_tests.rs`; `normal_doctor_runs_no_store_check` proves
+/// the normal doctor no longer runs them.
+pub fn handle_store_doctor() -> Result<()> {
+    println!("{} Running trusty-memory store checks…\n", "·".dimmed());
+    // #9274: a palace the daemon has yet to migrate, or one it refuses.
+    // #12271: a palace stamped by another embedder, unstamped, or mixed precision.
+    report(&[
+        check_palace_formats(),
+        embedder_identity::check_embedder_identity(),
+    ])
+}
+
+/// Print `results` and the summary; exit 1 unless they are healthy.
+fn report(results: &[CheckResult]) -> Result<()> {
+    for r in results {
         r.print();
     }
 
     // #4005 gave indeterminate checks their own column; #4001 stops them
     // ending the run green, since a timed-out probe has not passed.
-    let summary = checks::summarize(&results);
+    let summary = checks::summarize(results);
 
     println!();
     if summary.healthy {

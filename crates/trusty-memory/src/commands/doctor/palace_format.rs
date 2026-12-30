@@ -25,7 +25,8 @@ use super::CheckResult;
 
 const LABEL: &str = "palace format";
 
-/// `trusty-memory doctor`'s palace-format check, on this machine's data dir.
+/// `trusty-memory-admin doctor`'s palace-format check, on this machine's data
+/// dir (mm-T0r: it opens `kg.redb`, so the normal doctor no longer runs it).
 pub fn check_palace_formats() -> CheckResult {
     let data_dir = match trusty_common::resolve_data_dir("trusty-memory") {
         Ok(d) => d,
@@ -87,7 +88,7 @@ pub(super) fn palace_format_verdict(root: &Path) -> CheckResult {
     if !unverified.is_empty() {
         warnings.push(format!(
             "format could not be verified (kg.redb is held by a running daemon or needs crash \
-             repair; stop the daemon and re-run doctor to read it): {}",
+             repair; stop the daemon and re-run `trusty-memory-admin doctor` to read it): {}",
             unverified.join(", ")
         ));
     }

@@ -939,3 +939,37 @@ fn normal_cli_moved_verb_points_at_the_admin_binary() {
     );
     assert_eq!(sized_tree(&palaces), before);
 }
+
+/// Why (mm-T0r): normal doctor opens no palace store. The format check
+/// (`kg.redb` read-only) and the embedder check (an observer copy of the
+/// vector store) run only in `trusty-memory-admin doctor`.
+/// Catches: either store check put back in the normal doctor, which on this
+/// seeded palace would print its row.
+/// Test: itself.
+#[test]
+fn normal_doctor_runs_no_store_check() {
+    let src = tempfile::tempdir().expect("src");
+    seed_on_disk(src.path(), "cli-doctor");
+    let palaces = data_dir(src.path()).join("palaces");
+    let before = sized_tree(&palaces);
+    let out = Command::new(normal_bin())
+        .arg("doctor")
+        .current_dir(src.path())
+        .env("HOME", src.path())
+        .env("TRUSTY_DATA_DIR_OVERRIDE", src.path())
+        .env("RUST_LOG", "warn")
+        .env("NO_COLOR", "1")
+        .output()
+        .expect("spawn trusty-memory");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    // `CheckResult::print` writes `<glyph> <label> — <detail>`.
+    for label in ["palace format —", "embedder identity —"] {
+        assert!(!stdout.contains(label), "{label}: {}", text(&out));
+    }
+    assert!(
+        stdout.contains("`trusty-memory-admin doctor`"),
+        "{}",
+        text(&out)
+    );
+    assert_eq!(sized_tree(&palaces), before);
+}

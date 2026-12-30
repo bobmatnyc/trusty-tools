@@ -31,6 +31,7 @@ fn every_admin_verb_parses() {
         &["palace", "migrate", "--all", "--dry-run"],
         &["audit", "secrets", "--count-only"],
         &["backfill-report", "--palace", "p", "--json"],
+        &["doctor"],
     ];
     for args in cases {
         let argv = std::iter::once(ADMIN_BIN).chain(args.iter().copied());

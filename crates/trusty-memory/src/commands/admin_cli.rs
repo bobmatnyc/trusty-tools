@@ -92,6 +92,10 @@ pub enum AdminCommand {
 
     /// Rank drawers by how often they are injected (ADR-0028). Read-only.
     BackfillReport(ReportOptions),
+
+    /// The doctor checks that open palace stores: palace format and embedder
+    /// identity (mm-T0r). `trusty-memory doctor` runs the rest.
+    Doctor,
 }
 
 /// Run one admin verb, after the agent check.
@@ -120,6 +124,7 @@ pub async fn run_admin(command: AdminCommand) -> Result<()> {
         AdminCommand::BackfillReport(options) => {
             super::backfill_report::handle_backfill_report(options).await
         }
+        AdminCommand::Doctor => super::doctor::handle_store_doctor(),
     }
 }
 
