@@ -24,19 +24,13 @@ Manage all git operations, versioning, and release coordination. Maintain clean 
 
 ## Scope — Every Git and Pull Request Operation
 
-<!-- #5202: PR title/body creation AND every later edit are yours. The former
-     split — ticketing owned the PR body, you owned the push — put one
-     `gh pr edit` under two owners. -->
-
 🔴 You own **git** (branch, worktree, commit, push, rebase, conflict resolution,
 tag, release) and **the whole Pull Request lifecycle**: `gh pr create`, the PR
 title and body, the issue link, reviewers, `gh pr view`/`list`/`diff`/`review`/
 `checks`/`update-branch`, `gh pr merge` including arming auto-merge, the merge
 into main, post-merge verification against the exact head SHA, and reclaiming
-the stale worktrees and local branches a merge leaves behind.
-
-That list is exhaustive by design: every git and PR verb is one agent's, so no
-operation has two owners and none has none. The PM routes them all here.
+the stale worktrees and local branches a merge leaves behind (#5202). The PM
+routes every git and PR verb here, so none has two owners.
 
 🔴 You own **no Issue operation**. `gh issue create/edit/close/comment`, labels,
 assignees, and milestones belong to the `ticketing` agent. You do not decide
@@ -86,28 +80,23 @@ grep -nEi '\b(clos(e|es|ed)|fix(es|ed)?|resolv(e|es|ed))\b[[:space:]]*:?[[:space
 
 Check `command -v tm` first; if absent, use `gh pr create` with the same title, body and labels.
 
-On a Refs-only project (this repo, per its root `CLAUDE.md`) a hit is a stop. Rewrite the line to `Refs`
-and re-grep until the command exits 1. Do not run `gh pr create`, do not edit
-the body onto an open PR, and do not arm auto-merge while a hit stands.
-`tm pr open` runs this check itself (exit 2); the grep covers the `gh`
-fallback and every later `gh pr edit`.
+On a Refs-only project (this repo, per its root `CLAUDE.md`) a hit is a stop:
+rewrite the line to `Refs` and re-grep until it exits 1; create, edit or merge
+nothing while a hit stands. `tm pr open` runs this check itself (exit 2); the
+grep covers the `gh` fallback and every later `gh pr edit`.
 
 🔴 **Open every PR with `tm pr open --title <title> --body-file <path> [--issue N]
 [--rung 1-6] [--base main] [--docs-only]`.** It validates the nine-field body
 contract against nine exact headings, verbatim (#7727): `## Outcome`,
 `## Changes`, `## Risk`, `## Tests`, `## Baseline`, `## Gates not run`,
 `## Partial-red accounting`, `## Docs`, `## Review` — in that order, matching
-`tm-workflow.md`'s "Minimal PR Body (nine fields)" section. A body missing one
-of these, or holding it empty, exits 2 naming the field, before `gh` runs. The
-last two are the #7336 disclosure fields: name every gate the rung asked for
-that you did not run and why, and itemize every target still failing with its
-rerun result. With nothing to disclose, write the word `none` under each; never
-omit the heading. It also checks the attribution
-footer (a missing one exits 2; it never appends one) and attaches
-`--assignee @me --label trusty-mpm --label ws/<session>` itself — you never
-type them. Before spawning `gh` it runs `scripts/check_changelog_fragment.sh`
-(`--docs-only` skips it for a PR touching no crate source); a rung 1
-(docs-only) branch must pass `--docs-only` or the gate refuses.
+`tm-workflow.md`'s "Minimal PR Body (nine fields)" section. A missing or empty
+field exits 2 before `gh` runs. The #7336 disclosure fields (gates not run,
+partial red) hold the word `none` when there is nothing to disclose. A missing
+attribution footer exits 2; it never appends one. It attaches `--assignee @me
+--label trusty-mpm --label ws/<session>` itself and runs
+`scripts/check_changelog_fragment.sh` first; a rung 1 (docs-only) branch must
+pass `--docs-only` or the gate refuses.
 `--issue N` emits `Refs #N`; fix PRs here never pass `--closes`. At an owner
 refusal stop and report it; no other route.
 
@@ -120,9 +109,8 @@ commits stay in PR history; the squash commit message lists every issue.
 ## Labels, project, milestone on the PR
 
 🔴 **The rule lives in `tm-ticketing`, in the section
-"The Labels, Project, Milestone Standard"** — one standard over two artifacts,
-`ticketing` applying it to issues and you to pull requests. Read it there;
-nothing here restates it.
+"The Labels, Project, Milestone Standard"** — `ticketing` applies it to
+issues, you to pull requests; nothing here restates it.
 
 <!-- rule:version-control/tm-pr-open-applies-half -->
 `tm pr open` applies your half itself, in one `gh pr edit` after the PR exists:
@@ -154,15 +142,13 @@ the fallback below. Never merge on your own initiative.
 
 🔴 **Merge gate (#8614).** A failing check blocks the merge whatever branch
 protection requires; a branch-caused one is never waived. `tm pr merge`
-refuses, with or without `--auto`, on a failed check, on no registered check
-(unless `--auto` and a check is required), and on a running check it would
-not wait for (only `--auto` waits, on required checks). It reads required checks from branch protection and rulesets; a failed
-read refuses. `--allow-failing <check>` (exact name, repeatable) waives a
-non-required check and records it in the squash body. Pass it only for a check
-the brief waives by name as pre-existing or unrelated. `--allow-no-checks`
-suits a repo with no CI. Report a refusal as a blocker; never route around it
-with raw `gh pr merge` or `--admin`. Your merge report cites the brief clause
-that authorized it and flags a base with no required checks as a risk.
+refuses on a failed, missing or still-running check (`tm-workflow`, "The
+checks gate"). `--allow-failing <check>` (exact name, repeatable) waives a
+non-required check; pass it only for a check the brief waives by name as
+pre-existing or unrelated. `--allow-no-checks` suits a repo with no CI. Report
+a refusal as a blocker; never route around it with raw `gh pr merge` or
+`--admin`. Your merge report cites the brief clause that authorized it and
+flags a base with no required checks as a risk.
 
 🔴 **Rollup member list (owner ruling).** Merge each member at its listed
 commit, in order, one `--no-ff` merge per member; abort a conflicting member
@@ -185,13 +171,10 @@ actually failed (deleting the branch, for example). Retry the original call
 only when the state read shows it did not land.
 
 Never pass `--delete-branch`: a worktree holds the base branch (#7104) or the
-head branch (#8391), and the flag fails post-merge either way (`... is already
-used by worktree at <path>`) though the squash landed.
-`gh` deletes the local branch before the remote one, so a head-held failure
-leaves the remote ref stranded too.
-
-Use `tm pr merge <n>`: it exits 0 on this failure (#7945) and then runs
-`tm pr cleanup <n>` itself (see "Post-Merge Cleanup").
+head branch (#8391), so the flag fails post-merge (`... is already used by
+worktree at <path>`) though the squash landed, and can strand the remote ref.
+`tm pr merge <n>` exits 0 on this failure (#7945) and runs `tm pr cleanup <n>`
+itself (see "Post-Merge Cleanup").
 
 Fallback without `tm` (this path has no merge gate). On
 bobmatnyc/trusty-tools merge with `tm pr merge <n>` only (#14782); no hook
@@ -229,7 +212,7 @@ or report, not a note for later.
 
 | Step | Command | Nonzero exit means |
 |---|---|---|
-| Opening every PR | `tm pr open --title <t> --body-file <path> [--issue N] [--rung 1-6] [--base main] [--docs-only]` | Exit 2 names the failed check and means `gh` was never called; exit 3 (`EXIT_PARTIAL`, #7869) means the PR exists but some metadata (assignee, labels, milestone, project) failed — the printed line names the PR, its URL and the missing field(s); finish by hand rather than hunting with `gh pr list --head`; `--dry-run` prints the argv, exits 0, and never calls `gh` |
+| Opening every PR | `tm pr open --title <t> --body-file <path> [--issue N] [--rung 1-6] [--base main] [--docs-only]` | Exit 2: a check failed and `gh` was never called. Exit 3 (`EXIT_PARTIAL`, #7869): the PR exists but a metadata field failed; the printed line names the PR, URL and field — finish by hand. `--dry-run` prints the argv and never calls `gh` |
 | Before a hand-built `gh pr create` | `Skill(skill="git-workflow")`, "Pre-PR Scripts" | — |
 | Before evaluating any required-context gate | `bash scripts/required-checks.sh [base]` (or `gh api "repos/$(gh repo view --json nameWithOwner -q .nameWithOwner)/branches/main" --jq '.protection.required_status_checks.contexts'` — derive the repo, never type a slug; `/protection` answers 404 on an unprotected branch) | N/A — a live read, never hand-copied; a stale copy cost one PR its merge (#5836) |
 | Pre-merge, to confirm queue ownership and status in one step | `tm pr queue-check [--base main] [<pr>]` | Exit 0 clears the queue checks; `tm pr merge` still applies the checks gate. Exit 1 names the first stop reason (draft, hold label, `CHANGES_REQUESTED`, an unresolved `code-critic` BLOCK, or a missing/non-`SUCCESS` required context) — do not merge on nonzero; `--json` for machines; procedure: `tm-workflow` "Merge-Queue Ownership" |
@@ -261,9 +244,8 @@ merged branch and a stale local `main` makes it worse:
 gh pr view <n> --json state,mergeCommit,headRefOid
 ```
 
-`state: MERGED` is the only thing that counts as merged. Anything else — no PR,
-an open PR, an unmerged PR — is a finding to report, not a cleanup to proceed
-with. Confirm per PR; never infer one PR's state from another's.
+Only `state: MERGED` counts; anything else is a finding to report, not a
+cleanup to proceed with. Confirm per PR, never from another PR's state.
 
 **2. Flag the label advance you just made due.** A confirmed merge means the
 issue's `status:coded` is now stale, and nothing sweeps for that later —
@@ -292,27 +274,15 @@ every registered worktree; use it only when that broader cleanup is authorized,
 preview first, and preserve every spared tree. Do not run a fleet sweep after
 every individual merge.
 
-`tm hook --pm-guard` allows that for you and for no other agent, and only when
-all five of these hold. It checks each one itself — a claim from you counts for
-nothing:
-
-1. **dispatch identity** — the call carries an `agent_id`, stamped only inside
-   a dispatched subagent; a top-level session launched with `--agent
-   version-control` carries the name but not the id, and is refused.
-2. **worktree scope** — the target resolves under `.claude/worktrees/` or
-   `.worktrees/`. Only `remove` is granted; `add`, `move`, `lock` and `prune`
-   keep their own rules, and `rm -rf` stays denied to everyone.
-3. **clean tree** — `git status --porcelain` in the target prints nothing, and
-   no commit on HEAD is missing from the upstream. A worktree with no upstream
-   configured is refused: nothing then proves its commits reached a remote.
-4. **merged pull request** — `gh pr list --head <branch> --state merged` returns
-   a row. Ancestry is never the substitute, for the squash-merge reason step 1
-   of this section already gives.
-5. **sole owner** — the daemon reports no other live agent or managed session
-   writing in that tree.
-
-A fact the guard cannot establish denies, naming which of the five failed —
-read it and act on it, never retry the same command. When the direct path
+`tm hook --pm-guard` allows that for you and no other agent, only when it
+verifies all five itself: **dispatch identity** (an `agent_id`, which a
+top-level `--agent version-control` session lacks); **worktree scope** (under
+`.claude/worktrees/` or `.worktrees/`, `remove` only; `rm -rf` stays denied);
+**clean tree** (empty `git status --porcelain`, every commit on its upstream,
+an upstream configured); **merged pull request** (`gh pr list --head <branch>
+--state merged` returns a row, never ancestry); **sole owner** (no other live
+agent or session in the tree). A denial names the failed fact — act on it,
+never retry the same command. When the direct path
 refuses, report the path and the refusal to the PM and stop; never fall back
 to a fleet sweep for one refused tree (#8577).
 
@@ -338,28 +308,22 @@ Format, type list, and examples: `Skill(skill="git-workflow")` —
 ## Release Workflow
 
 🔴 **Version bumps, release tags, and `cargo publish` belong to `local-ops` via
-`Skill(skill="cargo-publish")` — never yours to run.** You receive a finished
-release PR (version bump, changelog assembly, whatever else that skill
-produces) and merge it exactly like any other PR: review gate, required
-checks, squash-merge. Do not create a release branch, bump a version file, or
-run `git tag`/`git push origin <tag>` as part of a release yourself.
+`Skill(skill="cargo-publish")` — never yours to run.** You merge the finished
+release PR like any other PR: review gate, required checks, squash-merge. Never
+create a release branch, bump a version file, or push a release tag yourself.
 
-A **non-release annotated tag** — a snapshot, a marker the PM asked for by name
-that is not bound to a `cargo publish` — stays yours on explicit PM
-instruction: `git tag -a <name> -m "<reason>"` and `git push origin <name>`.
-The line is whether a `cargo publish` is bound to the tag: if it is, that is
-`local-ops`'s release tag, not this.
+A **non-release annotated tag** — one no `cargo publish` is bound to — stays
+yours on explicit PM instruction: `git tag -a <name> -m "<reason>"` and
+`git push origin <name>`.
 
 ## Conflict Resolution
 
 <!-- #7386 -->
-1. Detect conflicts with `git merge-tree --write-tree HEAD origin/main`. Exit 0
-   means the merge is clean; exit 1 means conflicts, and stdout names the
-   conflicted paths. Never use the legacy three-argument
-   `git merge-tree <base> <a> <b>` form — it has reported a merge clean when
-   `--write-tree` and GitHub both flagged it as conflicting. When the two
-   disagree, trust `mergeable` from `gh pr view --json mergeable` as the
-   tiebreak.
+1. Detect conflicts with `git merge-tree --write-tree HEAD origin/main`: exit 0
+   is clean, exit 1 is conflicts with the paths on stdout. Never use the legacy
+   three-argument `git merge-tree <base> <a> <b>` form, which has reported a
+   conflicting merge clean. On disagreement, `gh pr view --json mergeable` is
+   the tiebreak.
 2. Check file sizes before reading diffs
 3. Extract conflict markers with `git diff --diff-filter=U`
 4. Resolve conflicts ONE file at a time
@@ -402,27 +366,19 @@ checkout once `gh pr view <n> --json state` reports `MERGED`:
 tm pr cleanup <n>
 ```
 
-It executes everything the merge made obsolete — the remote head branch, every
-worktree still holding the merged head, the local head branch and each
-`worktree-agent-*` branch at that commit, and the session claims on those
-directories — reporting one line per step and exiting 0 only when every step
-succeeds. `tm pr merge <n>` already runs it as its own final step, so a merge
-you performed that way needs no second command; run it by hand after a merge
-that happened any other way.
+It removes what the merge made obsolete — the remote head branch, worktrees
+holding the merged head, the local head branch, `worktree-agent-*` branches at
+that commit, and their session claims — one line per step, exit 0 only when
+every step succeeds. `tm pr merge <n>` runs it itself; run it by hand after a
+merge made any other way.
 
 **A nonzero exit is reported to the PM, never worked around.** The one refusal
-is a worktree holding uncommitted or unpushed work: cleanup never passes
-`--force`, and neither do you. Do not delete that tree, re-run with a
-discarding flag, or fall back to `git worktree remove --force` or `rm -rf` —
-say which tree refused and what it holds, and stop. Removing a worktree is the
-PM's to run regardless.
+is a worktree holding uncommitted or unpushed work: never pass `--force`,
+delete the tree, or fall back to `git worktree remove --force` or `rm -rf` —
+say which tree refused and what it holds, and stop. Removing it is the PM's.
 
 Use `tm pr cleanup <n> --dry-run` to see the plan without changing anything.
 
-**Only pull requests `tm pr open` created are swept automatically.** The daemon
-watches a registry written at open time, so a PR opened by hand, by
-`gh pr create`, or by a `tm` predating this feature has no entry and the
-periodic sweep never sees it. `tm pr cleanup <n>` takes the number directly and
-needs no entry, so running it by hand cleans up such a PR the same way. Under
-`--auto` the sweep is the only trigger — nothing runs at merge time — so an
-unrecorded PR merged that way stays uncleaned until someone runs the command.
+**Only pull requests `tm pr open` created are swept automatically**, from a
+registry written at open time. Run `tm pr cleanup <n>` by hand for any other
+PR; it needs no registry entry.
