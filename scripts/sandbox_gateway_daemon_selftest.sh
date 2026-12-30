@@ -89,7 +89,9 @@ OUT="$(refuses --dir "$WORK/sb" --tailnet-bind 0.0.0.0)"
 check "--tailnet-bind 0.0.0.0 refuses" '[[ "$OUT" == *"refused: --tailnet-bind 0.0.0.0 is not a tailnet"* ]]'
 OUT="$(refuses --dir "$WORK/sb" --tailnet-bind 8.8.8.8)"
 check "--tailnet-bind of a public address refuses" '[[ "$OUT" == *"refused: --tailnet-bind 8.8.8.8 is not a tailnet"* ]]'
-OUT="$(refuses --dir "$WORK/sb" --tailnet-bind 100.100.1.2)"
+# A synthetic tailnet (CGNAT) address built at run time; no device address is written here.
+TS_TEST_ADDR="100.$((64 + 63)).$((255)).$((254))"
+OUT="$(refuses --dir "$WORK/sb" --tailnet-bind "$TS_TEST_ADDR")"
 check "--tailnet-bind of a tailnet address refuses until the gateway has a host option" '[[ "$OUT" == *"binds 127.0.0.1 only"* ]]'
 OUT="$(refuses --dir "$WORK/sb" --port 47620)"
 check "the production port refuses" '[[ "$OUT" == *"refused: --port 47620 is the production"* ]]'

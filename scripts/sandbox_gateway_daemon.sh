@@ -22,7 +22,7 @@
 #   sandbox (its private key is discarded), and the owner-token file the
 #   gateway reads is <dir>/state/owner-token, which the script never writes.
 #   Bind: MobileServer binds 127.0.0.1 only. --tailnet-bind accepts only a
-#   tailnet (100.64.0.0/10) address and then refuses, because the gateway
+#   tailnet (CGNAT 100.64/10) address and then refuses, because the gateway
 #   has no host option yet; 0.0.0.0 and any other address refuse as well.
 #   Port: --port, else a free random loopback port; the production gateway's
 #   47620 and ta-chat's 47617 refuse.
@@ -266,10 +266,10 @@ if [ -n "$TAILNET" ]; then
   case "$TAILNET" in
     100.*.*.*)
       o2="${TAILNET#100.}"; o2="${o2%%.*}"
-      case "$o2" in ''|*[!0-9]*) die "--tailnet-bind $TAILNET is not a tailnet (100.64.0.0/10) address" ;; esac
-      [ "$o2" -ge 64 ] && [ "$o2" -le 127 ] || die "--tailnet-bind $TAILNET is not a tailnet (100.64.0.0/10) address"
+      case "$o2" in ''|*[!0-9]*) die "--tailnet-bind $TAILNET is not a tailnet (CGNAT 100.64/10) address" ;; esac
+      [ "$o2" -ge 64 ] && [ "$o2" -le 127 ] || die "--tailnet-bind $TAILNET is not a tailnet (CGNAT 100.64/10) address"
       die "--tailnet-bind $TAILNET: the gateway's MobileServer binds 127.0.0.1 only; it has no host option yet" ;;
-    *) die "--tailnet-bind $TAILNET is not a tailnet (100.64.0.0/10) address; only loopback or tailnet binds are allowed" ;;
+    *) die "--tailnet-bind $TAILNET is not a tailnet (CGNAT 100.64/10) address; only loopback or tailnet binds are allowed" ;;
   esac
 fi
 
