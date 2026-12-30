@@ -124,6 +124,8 @@ pub mod gw_scope;
 pub mod lemonade;
 // #12832: handoff claims checked against the approvals ledger.
 pub mod handoff_claims;
+// #14751: `[ask] local_only`, answered by a model on this machine only.
+pub mod local_only;
 // #12830: tool-call logging and the live-state answer check.
 pub mod live_state;
 // #12850: natural live-state task questions get the engine read too.

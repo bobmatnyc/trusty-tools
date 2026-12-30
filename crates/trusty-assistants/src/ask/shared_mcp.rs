@@ -213,11 +213,17 @@ impl AskEngine {
     /// `super::tests::connector_scope_tests::a_malformed_mcp_table_refuses_the_mcp_load`,
     /// `super::tests::connector_scope_tests::a_refusal_never_echoes_the_servers_file`.
     /// #14134: `only`, when set, narrows the spawn to those servers (a retry).
+    /// #14751: a home with `[ask] local_only = true` spawns none
+    /// (`super::tests::local_only_tests::a_local_only_ask_starts_no_mcp_server`).
     async fn load_mcp(
         &self,
         project_root: &Path,
         only: Option<&[String]>,
     ) -> Result<LoadedMcp, AskError> {
+        // #14751: a local-only home spawns no MCP server; each may reach the network.
+        if super::local_only::is_on(&self.home) {
+            return Ok(LoadedMcp::default());
+        }
         let read = read_overrides(&self.home);
         if read.error.is_some() {
             // #12453 M39: was a warning and the global servers. The detail is

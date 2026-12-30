@@ -245,12 +245,24 @@ impl AskEngine {
     /// What: a [`LemonadeAdapter`] on `limits.base_url` (set only for a
     /// `lemonade/` model) when this engine routes Lemonade itself, wrapped in
     /// the usage log when one is set; otherwise the engine's own adapter.
-    /// Test: `super::tests::lemonade_tests::two_instances_reach_their_own_servers`.
+    /// #14751: a local-only ask always takes the `base_url` route, whatever
+    /// the engine's own adapter is, and never falls back to that adapter.
+    /// Test: `super::tests::lemonade_tests::two_instances_reach_their_own_servers`,
+    /// `super::tests::local_only_tests::a_failed_local_runtime_fails_plainly_with_no_other_call`.
     pub(super) fn llm_for(
         &self,
         limits: &AskLimits,
     ) -> Result<Arc<dyn InferenceAdapter>, AskError> {
-        let Some(base_url) = limits.base_url.as_deref().filter(|_| self.lemonade) else {
+        let route = self.lemonade || limits.local_only;
+        let Some(base_url) = limits.base_url.as_deref().filter(|_| route) else {
+            if limits.local_only {
+                // #14751: unreachable after `local_only::check`; refused, never routed elsewhere.
+                return Err(AskError::InvalidSetting {
+                    path: self.home.config_path(),
+                    key: "base_url",
+                    reason: "`[ask] local_only` is on and no local address is set".into(),
+                });
+            }
             return Ok(Arc::clone(&self.llm));
         };
         let adapter =

@@ -49,6 +49,8 @@ mod gw_scope_tests;
 mod handoff_status_tool_tests;
 // #12453 M1.4: `lemonade/` models over a loopback Lemonade stub.
 mod lemonade_tests;
+// #14751: `[ask] local_only`, over a loopback stub runtime.
+mod local_only_tests;
 // #12830: live-state answers after replayed turns.
 mod live_state_tests;
 mod live_state_unit_tests;
