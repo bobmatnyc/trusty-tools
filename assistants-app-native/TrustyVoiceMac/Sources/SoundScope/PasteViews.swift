@@ -52,7 +52,7 @@ package struct PasteDrawing: View {
     }
 
     private var lines: [PasteLines.Line] {
-        isCalm ? PasteLines.still : PasteLines.lines(at: date.timeIntervalSince(roll.began), endedAt: roll.ended?.timeIntervalSince(roll.began))
+        isCalm ? PasteLines.still : roll.lines(at: date)
     }
 
     package var body: some View {

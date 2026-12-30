@@ -15,6 +15,11 @@ public struct PasteRoll: Equatable, Sendable {
         self.ended = ended
     }
 
+    /// Not a question of `isPaste`, so the turn goes on unchanged when the paste begins.
+    public func lines(at date: Date) -> [PasteLines.Line] {
+        PasteLines.lines(at: date.timeIntervalSince(began), endedAt: ended?.timeIntervalSince(began))
+    }
+
     /// For VoiceOver, in the place of the wave.
     public var label: String { ended != nil ? "Not recording." : isPaste ? "Pasting" : "Writing" }
 }
@@ -27,8 +32,9 @@ public enum Band: Equatable, Sendable {
 
 /// Why: writing and pasting must look like something else than a recording.
 /// What: level lines on a tube that lies on its side and turns, so that they go up at the front, into the field. They sit at
-/// even angles; seen from the front they are closer together, thinner and fainter near both edges of the band. The far side
-/// is not drawn. The whole tube is there at full strength from the first moment, so no picture is empty.
+/// even angles; seen from the front they are closer together, thinner and fainter near both edges of the band, but still well
+/// seen there, so that the band looks as high as the wave. The far side is not drawn. The whole tube is there at full strength
+/// from the first moment, so no picture is empty.
 /// Test: `PasteBandTests`, `PasteTubeTests`
 public enum PasteLines {
     public struct Line: Equatable, Sendable {
@@ -46,6 +52,8 @@ public enum PasteLines {
     /// Seconds for half a turn, from the lower to the upper edge.
     static let rise = 1.2
     private static let spacing = rise / Double(count)
+    /// The part of the front half in which a line comes at the lower edge or goes at the upper one: 12 degrees, about one point.
+    private static let edge = 1.0 / 15
     /// How long the last lines are seen after the paste. A paste can take only 0.2 seconds, too short to be seen well.
     static let tail = 0.5
 
@@ -59,22 +67,24 @@ public enum PasteLines {
             guard way >= 0, way < 1, rest > 0, Double(id) * spacing <= end ?? .infinity else { return nil }
             // 0 at both edges, 1 nearest to the eye.
             let front = sin(.pi * way)
-            return Line(id: id, height: (1 - cos(.pi * way)) / 2, opacity: pow(front, 1.5) * rest, width: 0.6 + 0.6 * front)
+            return Line(id: id, height: (1 - cos(.pi * way)) / 2, opacity: smooth(min(way, 1 - way) / edge) * light(front) * rest,
+                        width: 0.6 + 0.6 * front)
         }
     }
 
-    /// For Reduce Motion: a few lines at even heights, about as close as the turning ones in the middle, which stand still.
-    public static let still = (0..<6).map { (id: Int) -> Line in
-        let height = (Double(id) + 0.5) / 6
-        return Line(id: id, height: height, opacity: smooth(height / 0.2) * smooth((1 - height) / 0.45), width: 1)
+    /// For Reduce Motion: lines at even heights from edge to edge, about as close as the turning ones in the middle, which stand still.
+    public static let still = (0...6).map { (id: Int) -> Line in
+        let height = Double(id) / 6, side = 2 * height - 1
+        return Line(id: id, height: height, opacity: light((1 - side * side).squareRoot()), width: 1)
     }
+
+    /// `front`: 0 at both edges, 1 nearest to the eye.
+    private static func light(_ front: Double) -> Double { 0.5 + 0.5 * front }
 
     /// The left and the right end of a line in a band of this size.
     public static func ends(of line: Line, in size: CGSize, _ form: StandingWave.Form) -> (left: CGPoint, right: CGPoint) {
-        // Half the widest stroke of the wave.
-        let margin: CGFloat = 4, side = CGFloat(StandingWave.sideMargin(form))
-        let y = margin + (size.height - 2 * margin) * CGFloat(1 - line.height)
-        return (CGPoint(x: side, y: y), CGPoint(x: size.width - side, y: y))
+        let height = 2 * line.height - 1
+        return (StandingWave.point(at: 0, height: height, in: size, form), StandingWave.point(at: 1, height: height, in: size, form))
     }
 
     private static func smooth(_ value: Double) -> Double {

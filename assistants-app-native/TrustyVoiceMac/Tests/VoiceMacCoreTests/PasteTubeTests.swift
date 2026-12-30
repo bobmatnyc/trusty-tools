@@ -35,7 +35,7 @@ struct PasteTubeTests {
                 #expect(nearer.opacity >= farther.opacity - 1e-9 && nearer.width >= farther.width - 1e-9)
             }
             #expect((lines.first?.opacity ?? 0) > 0.94 && (lines.first?.width ?? 0) > 1.17)
-            for line in lines where abs(degrees(line)) > 80 { #expect(line.opacity < 0.1 && line.width < 0.72) }
+            for line in lines where abs(degrees(line)) > 80 { #expect(line.opacity < 0.6 && line.width < 0.72) }
         }
     }
 
@@ -51,7 +51,7 @@ struct PasteTubeTests {
     @Test func theWholeTubeIsThereFromTheFirstMoment() {
         for time in [0, 0.001, 0.016, 0.05] {
             let seen = PasteLines.lines(at: time).map(\.opacity).filter { $0 > 0.1 }
-            #expect(seen.count >= 7 && (seen.max() ?? 0) > 0.94)
+            #expect(seen.count >= 8 && (seen.max() ?? 0) > 0.94)
         }
     }
 
@@ -68,8 +68,31 @@ struct PasteTubeTests {
                 #expect(ends.left.y - half >= 0 && ends.left.y + half <= size.height)
             }
         }
-        let low = PasteLines.ends(of: PasteLines.still[0], in: size, form), high = PasteLines.ends(of: PasteLines.still[5], in: size, form)
+        let low = PasteLines.ends(of: PasteLines.still[0], in: size, form), high = PasteLines.ends(of: PasteLines.still[6], in: size, form)
         #expect(low.left.y > high.left.y, "up in the band is up on the screen")
+    }
+
+    /// The area of the wave is 82 points high in Mini and 64 in Full, four points from the edges of its frame. The lines have the same
+    /// one. At each moment those that are well seen fill it but for a few points, as the loudest wave does.
+    @Test func theBandIsAsHighAsTheWaveAndAtItsPlace() throws {
+        let bands: [(form: StandingWave.Form, size: CGSize, upper: CGFloat, lower: CGFloat)] = [
+            (.dome, FaceLayout.trace.size, 4, 86), (.line, FullLayout.wave(width: 760).size, 4, 68)
+        ]
+        for (form, size, upper, lower) in bands {
+            #expect(StandingWave.point(at: 0.5, height: 1, in: size, form) == CGPoint(x: size.width / 2, y: upper))
+            #expect(StandingWave.point(at: 0.5, height: -1, in: size, form) == CGPoint(x: size.width / 2, y: lower))
+            func edges(_ lines: [PasteLines.Line]) throws -> (upper: CGFloat, lower: CGFloat) {
+                let places = lines.filter { $0.opacity > 0.3 }.map { PasteLines.ends(of: $0, in: size, form).left.y }
+                return (try #require(places.min()), try #require(places.max()))
+            }
+            for time in times {
+                let seen = try edges(PasteLines.lines(at: time))
+                #expect(seen.upper >= upper && seen.lower <= lower)
+                #expect(seen.lower - seen.upper > 0.93 * (lower - upper))
+            }
+            let still = try edges(PasteLines.still)
+            #expect(abs(still.upper - upper) < 1e-9 && abs(still.lower - lower) < 1e-9)
+        }
     }
 
     /// In the middle of the band, in points. The dark shadow of a line in Mini is up to 9.6 wide, so some glass stays free.
@@ -90,10 +113,10 @@ struct PasteTubeTests {
 
     /// Reduce Motion.
     @Test func theStillLinesHaveEvenHeights() {
-        #expect(PasteLines.still.map(\.id) == Array(0..<6) && PasteLines.still.allSatisfy { $0.width == 1 })
-        let opacities = [0.376157, 1, 1, 0.984352, 0.58299, 0.090179]
+        #expect(PasteLines.still.map(\.id) == Array(0...6) && PasteLines.still.allSatisfy { $0.width == 1 })
+        let opacities = [0.5, 0.872678, 0.971405, 1, 0.971405, 0.872678, 0.5]
         for (line, opacity) in zip(PasteLines.still, opacities) {
-            #expect(abs(line.height - (Double(line.id) + 0.5) / 6) < 1e-9)
+            #expect(abs(line.height - Double(line.id) / 6) < 1e-9)
             #expect(abs(line.opacity - opacity) < 1e-5)
         }
     }

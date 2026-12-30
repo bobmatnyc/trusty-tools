@@ -15,6 +15,16 @@ public struct StandingWave: Sendable {
     /// How far the line stays away from the left and the right edge of its frame. In Full it touches the edges of the window.
     public static func sideMargin(_ form: Form) -> Double { form == .line ? 0 : 4 }
 
+    /// Above and below the wave: half its widest stroke.
+    public static let margin: CGFloat = 4
+
+    /// Where the wave and the lines after it are drawn in a frame of this size, so both have the same height and place. `place`: 0...1
+    /// from left to right. `height`: -1 is the lower edge of their area, 1 the upper one.
+    public static func point(at place: Double, height: Double, in size: CGSize, _ form: Form) -> CGPoint {
+        let side = CGFloat(sideMargin(form)), width = max(size.width - 2 * side, 0), room = max(size.height / 2 - margin, 0)
+        return CGPoint(x: side + width * CGFloat(place), y: size.height / 2 - CGFloat(height) * room)
+    }
+
     /// How far a place, 0...1 from left to right, is from the newest sound, 0...1.
     public static func distance(at place: Double) -> Double { min(abs(2 * place - 1), 1) }
 

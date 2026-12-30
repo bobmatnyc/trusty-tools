@@ -143,6 +143,31 @@ import Testing
         #expect(rig.app.phase == .idle && hasNoLines)
     }
 
+    /// Angle, height, strength and thickness: the key press changes only the words.
+    @Test(arguments: [0.4, 1, 7.3]) func thePasteGoesOnInTheTurnOfTheWriting(seconds: Double) async throws {
+        await stopAndWrite()
+        let writing = try #require(rig.app.pasteRoll)
+        rig.pauses.isHeld = true
+        rig.transcriber.releaseFinish()
+        await rig.wait { rig.pauses.isWaiting }
+        let pasting = try #require(rig.app.pasteRoll), moment = writing.began.addingTimeInterval(seconds)
+        #expect(!writing.isPaste && pasting.isPaste)
+        let old = writing.lines(at: moment), new = pasting.lines(at: moment.addingTimeInterval(1.0 / 60))
+        #expect(pasting.lines(at: moment) == old)
+        func angle(_ line: PasteLines.Line) -> Double { acos(1 - 2 * line.height) * 180 / .pi }
+        for line in new {
+            guard let before = old.first(where: { $0.id == line.id }) else {
+                #expect(line.opacity < 0.1, "a new line comes at the lower edge")
+                continue
+            }
+            #expect(abs(angle(line) - angle(before) - 2.5) < 1e-3, "150 degrees a second")
+            #expect(abs(line.opacity - before.opacity) < 0.2 && abs(line.width - before.width) < 0.03)
+        }
+        for line in old where !new.contains(where: { $0.id == line.id }) { #expect(line.opacity < 0.1) }
+        rig.pauses.release()
+        await rig.app.settle()
+    }
+
     /// The tube of a minute turns as in its first second.
     @Test(arguments: [0.1, 1, 60]) func theTubeDoesNotJumpHoweverLongItTurns(start: Double) {
         for step in 0..<240 {

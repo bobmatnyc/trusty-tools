@@ -204,10 +204,10 @@ import Testing
         }
     }
 
-    @Test func sevenOrEightLinesAreSeenAtEachMoment() {
+    @Test func eightOrNineLinesAreSeenAtEachMoment() {
         for time in times {
             let seen = PasteLines.lines(at: time).filter { $0.opacity > 0.1 }
-            #expect((7...8).contains(seen.count))
+            #expect((8...9).contains(seen.count))
         }
     }
 
