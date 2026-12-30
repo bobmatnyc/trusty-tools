@@ -556,6 +556,56 @@ fn a_command_that_is_not_a_heavy_build_is_refused() {
     assert!(err.contains("not a heavy build"), "{err}");
 }
 
+/// #14268: `tm build-lease` runs an install that names its crate version, and
+/// still refuses the install forms that only print.
+///
+/// What: the stand-in `cargo` is a symlink to `/bin/sh`, so `cargo install …`
+/// runs the script `install` in the build's directory, which records its
+/// arguments. No written file is executed, so no `ETXTBSY` race.
+#[test]
+fn a_versioned_install_runs_under_the_lease_14268() {
+    let home = home_with_ceiling(2, "");
+    let config = home.path().join(MPM_DIR_NAME).join("config.toml");
+    let body = std::fs::read_to_string(&config).expect("config");
+    let body = body.replace("[\"sleep\"", "[\"cargo install\", \"sleep\"");
+    assert!(body.contains("cargo install"), "{body}");
+    std::fs::write(&config, body).expect("config");
+    let cargo = home.path().join("cargo");
+    std::os::unix::fs::symlink("/bin/sh", &cargo).expect("stand-in cargo");
+    std::fs::write(home.path().join("install"), "echo \"$*\" > ran\n").expect("script");
+    let ran = home.path().join("ran");
+    let run = |args: &[&str]| {
+        build_lease(home.path())
+            .args(["--wait-secs", "5", "--"])
+            .arg(&cargo)
+            .args(args)
+            .output()
+            .expect("run")
+    };
+    for args in [
+        &["install", "x", "--version", "1.2.3", "--locked"][..],
+        &["install", "--version", "1.2.3", "x"][..],
+        &["install", "x", "--version=1.2.3"][..],
+        &["install", "x", "--vers", "1.2.3"][..],
+        &["install", "x", "--vers=1.2.3"][..],
+    ] {
+        let out = run(args);
+        assert_eq!(out.status.code(), Some(0), "{args:?}: {}", stderr(&out));
+        let got = std::fs::read_to_string(&ran).expect("the install ran");
+        assert_eq!(got.trim(), args[1..].join(" "));
+        std::fs::remove_file(&ran).expect("reset");
+    }
+    for args in [
+        &["--version"][..],
+        &["install", "--help"][..],
+        &["install", "--list"][..],
+    ] {
+        let out = run(args);
+        assert_eq!(out.status.code(), Some(64), "{args:?}: {}", stderr(&out));
+        assert!(!ran.exists(), "{args:?} must not run");
+    }
+}
+
 /// #8969, the Fail-Open Check's error arm at run time: a lease standing in a
 /// directory other than the one the hook resolved for the command's `cd`
 /// refuses with exit 78 and never starts the build — it never builds another
