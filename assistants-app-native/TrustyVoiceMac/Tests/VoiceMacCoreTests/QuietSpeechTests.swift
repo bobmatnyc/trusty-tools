@@ -1,0 +1,131 @@
+import Foundation
+import LocalSpeech
+import Testing
+@testable import VoiceMacCore
+
+private let sure = WindowNumbers(noSpeech: 0.05, meanLogProbability: -0.2, compression: 1.2, temperature: 0)
+private func window(noSpeech: Float? = 0.05, mean: Float? = -0.2, compression: Float? = 1.2, temperature: Float? = 0) -> WindowNumbers {
+    WindowNumbers(noSpeech: noSpeech, meanLogProbability: mean, compression: compression, temperature: temperature)
+}
+
+/// Two seconds whose tenths change between background and words.
+private let words: [Float] = (0..<10).flatMap { _ in sound(0.1, 0.001) + sound(0.1, 0.012) }
+private let click = sound(1, 0.001) + sound(0.1, 0.015) + sound(0.9, 0.001)
+
+/// One row of the table in the scope: one part for each window, two seconds each.
+struct QuietCase: Sendable {
+    let samples: [Float], windows: [WindowNumbers], verdict: QuietVerdict
+    init(_ samples: [Float], _ windows: [WindowNumbers], _ verdict: QuietVerdict) {
+        self.samples = samples
+        self.windows = windows
+        self.verdict = verdict
+    }
+}
+
+private let cases: [QuietCase] = [
+    QuietCase(sound(2, 0.015), [sure], .nearBackground), QuietCase(words, [sure], .insert),
+    QuietCase(words, [window(mean: -0.6)], .unsure), QuietCase(words, [window(noSpeech: 0.4)], .unsure),
+    QuietCase(words, [window(compression: 2.5)], .unsure), QuietCase(words, [window(temperature: 0.2)], .unsure),
+    QuietCase(words, [window(mean: nil)], .numberMissing), QuietCase(words, [window(noSpeech: .nan)], .numberMissing),
+    QuietCase(click, [sure], .nearBackground), QuietCase(words + words, [sure, window(mean: -0.6)], .unsure),
+    QuietCase(words + words, [sure, window(noSpeech: nil)], .numberMissing)
+]
+
+@MainActor struct QuietSpeechTests {
+    let recognizer = FakePartRecognizer()
+
+    // MARK: The rule
+
+    @Test func theRuleIsNotSwitchedOnYet() { #expect(!QuietSpeech.isSwitchedOn) }
+
+    /// The rows of the table in the scope, with the switch in both positions.
+    @Test(arguments: cases) func aQuietTextGoesInOnlyWithTheRuleAndAllItsSigns(_ row: QuietCase) async throws {
+        let samples = row.samples, verdict = row.verdict
+        recognizer.found = row.windows.enumerated().map { index, window in
+            SpokenPart(" Yes.", from: Double(index) * 2, to: Double(index) * 2 + 1.9, window: window)
+        }
+        let today = try await recognizer.recognition(of: samples, quietRuleIsOn: false)
+        #expect(today.isUncertain && today.doubts == [.quietRecording] && today.numbers.quietVerdict == verdict)
+        #expect(try await recognizer.recognition(of: samples) == today)
+        let later = try await recognizer.recognition(of: samples, quietRuleIsOn: true)
+        #expect(later.isUncertain == (verdict != .insert) && later.doubts == (verdict == .insert ? [] : [.quietRecording]))
+        #expect(later.text == today.text && later.numbers == today.numbers)
+    }
+
+    @Test(arguments: [false, true]) func silenceNeverReachesWhisper(ruleIsOn: Bool) async throws {
+        recognizer.found = [SpokenPart(" Thank you.", from: 0, to: 2, window: sure)]
+        let found = try await recognizer.recognition(of: sound(2, 0.003), quietRuleIsOn: ruleIsOn)
+        #expect(found.text.isEmpty && recognizer.asked == 0)
+        #expect(found.numbers == RecognitionNumbers(loudest: 0.003, background: 0.003))
+    }
+
+    /// Above the limit for speech the rule changes nothing, in either position.
+    @Test func aLoudRecordingIsNotJudged() async throws {
+        recognizer.found = [SpokenPart(" Yes.", from: 0, to: 2, window: window(temperature: 1))]
+        let off = try await recognizer.recognition(of: sound(2, 0.1), quietRuleIsOn: false)
+        #expect(!off.isUncertain && off.numbers.quietVerdict == nil)
+        #expect(try await recognizer.recognition(of: sound(2, 0.1), quietRuleIsOn: true) == off)
+    }
+
+    /// One part without its own sound holds the whole text.
+    @Test func eachPartMustBeAboveTheBackground() async throws {
+        let samples = words + sound(2, 0.0035)
+        recognizer.found = [SpokenPart(" Yes.", from: 0, to: 1.9, window: sure), SpokenPart(" Thank you.", from: 2.1, to: 3.9, window: sure)]
+        let found = try await recognizer.recognition(of: samples, quietRuleIsOn: true)
+        #expect(found.isUncertain && found.numbers.quietVerdict == .nearBackground)
+    }
+
+    @Test func eachLimitIsPartOfTheAllowedSide() {
+        func verdict(rise: Float = 4, noSpeech: Float = 0.3, mean: Float = -0.5, compression: Float = 2.4, temperature: Float = 0,
+                     loudest: Float = 0.012, background: Float = 0.001, doubts: Set<Doubt> = [.quietRecording]) -> QuietVerdict? {
+            QuietSpeech.verdict(on: RecognitionNumbers(loudest: loudest, background: background, noSpeech: noSpeech, meanLogProbability: mean,
+                                                       compression: compression, temperature: temperature, rise: rise), doubts: doubts)
+        }
+        #expect(verdict() == .insert)
+        #expect(verdict(rise: Float(4).nextDown) == .nearBackground)
+        #expect(verdict(noSpeech: Float(0.3).nextUp) == .unsure && verdict(mean: Float(-0.5).nextDown) == .unsure)
+        #expect(verdict(compression: Float(2.4).nextUp) == .unsure && verdict(temperature: 0.2) == .unsure)
+        // Impossible values, also straight from an engine.
+        #expect(verdict(noSpeech: 1.1) == .numberMissing && verdict(noSpeech: -0.1) == .numberMissing)
+        #expect(verdict(mean: 0.1) == .numberMissing && verdict(mean: .nan) == .numberMissing && verdict(rise: .infinity) == .numberMissing)
+        #expect(verdict(compression: 0) == .numberMissing && verdict(compression: .infinity) == .numberMissing)
+        #expect(verdict(temperature: -1) == .numberMissing && verdict(loudest: 0) == .numberMissing && verdict(background: 0) == .numberMissing)
+        for doubt in Doubt.allCases where doubt != .quietRecording {
+            #expect(verdict(doubts: [.quietRecording, doubt]) == .otherDoubt && verdict(doubts: [doubt]) == nil)
+        }
+        #expect(verdict(doubts: []) == nil)
+    }
+
+    // MARK: The numbers
+
+    /// The worst window of the words that stay. A part that is dropped does not count.
+    @Test func theNumbersAreThoseOfTheWorstWindow() async throws {
+        recognizer.found = [SpokenPart(" One.", from: 0, to: 1.9, window: window(noSpeech: 0.2, mean: -0.1, compression: 1.5, temperature: 0)),
+                            SpokenPart(" two.", from: 2, to: 3.9, window: window(noSpeech: 0.1, mean: -0.4, compression: 1.1, temperature: 0.4)),
+                            SpokenPart(" [Music]", from: 2, to: 3.9, window: window(noSpeech: 0.9, mean: -3, compression: 9, temperature: 1))]
+        let found = try await recognizer.recognition(of: words + words).numbers
+        #expect(found.noSpeech == 0.2 && found.meanLogProbability == -0.4 && found.compression == 1.5 && found.temperature == 0.4)
+        #expect(found.loudest == 0.012 && found.background == 0.001)
+        // Without words the numbers of all windows are there, for the measurement.
+        recognizer.found = [SpokenPart(" [Music]", from: 0, to: 2, window: window(noSpeech: 0.9))]
+        let none = try await recognizer.recognition(of: words)
+        #expect(none.text.isEmpty && none.numbers.noSpeech == 0.9 && none.numbers.quietVerdict == nil)
+    }
+
+    @Test func aNumberThatIsMissingInOneWindowIsMissing() async throws {
+        recognizer.found = [SpokenPart(" One.", from: 0, to: 1.9, window: sure),
+                            SpokenPart(" two.", from: 2, to: 3.9, window: window(noSpeech: .nan, mean: -.infinity, compression: .infinity, temperature: nil))]
+        let found = try await recognizer.recognition(of: words + words).numbers
+        #expect(found.noSpeech == nil && found.meanLogProbability == nil && found.compression == nil && found.temperature == nil)
+        #expect(found.loudest != nil && found.background != nil)
+        let broken = try await recognizer.recognition(of: words + [.nan] + words).numbers
+        #expect(broken.loudest == nil && broken.background == nil && broken.rise == nil)
+    }
+
+    /// Two of 20 tenths are quieter, so the third one is the background. It is never below its floor.
+    @Test func theBackgroundIsTheLevelThatATenthStaysBelow() {
+        #expect(Loudness(sound(0.2, 0.001) + sound(0.3, 0.002) + sound(1.5, 0.01)).background == 0.002)
+        #expect(Loudness(sound(1, 0) + sound(1, 0.01)).background == 0.0005)
+        #expect(Loudness([]).background == nil)
+    }
+}

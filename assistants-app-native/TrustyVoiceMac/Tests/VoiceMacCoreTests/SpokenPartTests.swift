@@ -182,7 +182,9 @@ func sound(_ seconds: Double, _ level: Float) -> [Float] {
         for (start, end) in [(Double.nan, 2.0), (2, .nan), (.infinity, .infinity), (-.infinity, 2), (2, .infinity),
                              (2, 1.5), (1e300, 1e300)] {
             recognizer.found = [SpokenPart(" Yes.", from: start, to: end)]
-            #expect(try await recognizer.recognition(of: samples) == Recognition("Yes.", isUncertain: true, doubts: [.partWithoutPlace]))
+            let found = try await recognizer.recognition(of: samples)
+            #expect(found.text == "Yes." && found.isUncertain && !found.mayMissWords && found.doubts == [.partWithoutPlace])
+            #expect(found.numbers.rise == nil && found.numbers.quietVerdict == nil)
             recognizer.found = [SpokenPart(" No.", from: 1.5, to: 1.5), SpokenPart(" Yes.", from: start, to: end)]
             #expect(try await recognizer.text(of: samples).hasSuffix("Yes."))
         }

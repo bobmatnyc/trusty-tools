@@ -6,11 +6,14 @@ public struct SpokenPart: Equatable, Sendable {
     public let text: String
     public let start: Double
     public let end: Double
+    /// Of the window the piece is from.
+    public let window: WindowNumbers
 
-    public init(_ text: String, from start: Double, to end: Double) {
+    public init(_ text: String, from start: Double, to end: Double, window: WindowNumbers = WindowNumbers()) {
         self.text = text
         self.start = start
         self.end = end
+        self.window = window
     }
 }
 
@@ -19,7 +22,7 @@ public struct SpokenPart: Equatable, Sendable {
 /// What: a `Recognizer` that says where it heard each part. Only silence is left out, before and after the
 /// recognition. Quiet sound makes the text uncertain, so that it waits in the pane; so does a long stretch
 /// without a pause, where a word may be missing. Marks and descriptions of noise are no words; a part in round
-/// brackets can be both, so it is uncertain.
+/// brackets can be both, so it is uncertain. `QuietSpeech` has the rule for a quiet recording, which is switched off.
 /// Test: `SpokenPartTests`
 public protocol PartRecognizer: Recognizer {
     /// `edges` are the samples at which a long sound is cut, in order; empty when it is not cut.
@@ -30,25 +33,34 @@ extension PartRecognizer {
     public func text(of samples: [Float]) async throws -> String { try await recognition(of: samples).text }
 
     public func recognition(of samples: [Float]) async throws -> Recognition {
+        try await recognition(of: samples, quietRuleIsOn: QuietSpeech.isSwitchedOn)
+    }
+
+    func recognition(of samples: [Float], quietRuleIsOn: Bool) async throws -> Recognition {
         let sound = Loudness(samples)
-        guard !sound.isSilent else { return Recognition("") }
+        guard !sound.isSilent else { return Recognition("", numbers: RecognitionNumbers(sound, [])) }
         let windows = SoundWindows(samples)
-        var text = "", doubts: Set<Doubt> = []
+        var text = "", doubts: Set<Doubt> = [], kept: [SpokenPart] = []
         if !sound.hasSpeech { doubts.insert(.quietRecording) }
         if windows.hasLongStretch { doubts.insert(.noPause) }
+        let all = try await parts(of: samples, edges: windows.edges)
         // A part without words must not end the search for the sound of the part before it.
-        let found = try await parts(of: samples, edges: windows.edges)
-            .map { (part: $0, words: Words($0.text)) }.filter { !$0.words.text.isEmpty }
+        let found = all.map { (part: $0, words: Words($0.text)) }.filter { !$0.words.text.isEmpty }
         for (index, (part, words)) in found.enumerated() {
             let next = index + 1 < found.count ? found[index + 1].part : nil
             guard !sound.isSilent(from: part, to: next) else { continue }
             text += words.text
+            kept.append(part)
             if let doubt = sound.doubt(about: part) { doubts.insert(doubt) }
             if words.isInRoundBrackets { doubts.insert(.roundBrackets) }
         }
         text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return Recognition("") }
-        return Recognition(text, isUncertain: !doubts.isEmpty, mayMissWords: windows.hasLongStretch, doubts: doubts)
+        guard !text.isEmpty else { return Recognition("", numbers: RecognitionNumbers(sound, all)) }
+        // Only the windows of words that stay.
+        var numbers = RecognitionNumbers(sound, kept)
+        numbers.quietVerdict = QuietSpeech.verdict(on: numbers, doubts: doubts)
+        if quietRuleIsOn, numbers.quietVerdict == .insert { doubts = [] }
+        return Recognition(text, isUncertain: !doubts.isEmpty, mayMissWords: windows.hasLongStretch, doubts: doubts, numbers: numbers)
     }
 }
 
@@ -77,11 +89,15 @@ struct Loudness {
     /// About -50 dB, where the wave is flat too.
     static let silence: Float = 0.003
     private let pieces: [Float]
-    private let loudest: Float
+    let loudest: Float
+    /// The level that a tenth of all pieces stay below. Nil without sound, or when a piece is not finite.
+    let background: Float?
 
     init(_ samples: [Float]) {
         pieces = Self.levels(samples, piece: Self.piece)
         loudest = pieces.max() ?? 0
+        let isKnown = !pieces.isEmpty && pieces.allSatisfy(\.isFinite)
+        background = isKnown ? max(pieces.sorted()[pieces.count / 10], QuietSpeech.Limit.background) : nil
     }
 
     static func levels(_ samples: [Float], piece: Int) -> [Float] {
@@ -115,6 +131,13 @@ struct Loudness {
         guard let place = place(of: part) else { return .partWithoutPlace }
         if pieces[place].contains(where: { $0 >= min(Self.speech, loudest / 10) }) { return nil }
         return part.start == part.end ? .quietPartWithoutEnd : .quietPart
+    }
+
+    /// See `RecognitionNumbers.rise`. Nil when the background or the place is not known.
+    func rise(of part: SpokenPart) -> Float? {
+        guard let background, let place = place(of: part) else { return nil }
+        let levels = pieces[place].sorted(by: >), tenths = QuietSpeech.Limit.tenths
+        return levels.count >= tenths ? levels[tenths - 1] / background : 0
     }
 
     /// Nil when the times are not finite, reversed or after the sound.
