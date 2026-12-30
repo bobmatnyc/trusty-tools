@@ -79,7 +79,7 @@ const PY_SIGNATURE: &str = "d2544c740b32cff7d25f3594ccfa88643eda6b5d56cfa22aef97
 /// reload of netcapture.js, moved, which the console read uses too;
 /// #13300: the Architect panel's page is redesigned: a compact header, a history in place of the thread tabs, and a
 /// lost answer no longer reads as a message that was not sent.
-const EMBEDDED_SIGNATURE: &str = "4c41ab291e7796a3c934ab2fa3d552e6b1c3d65877d1d037a00b3c97e6575e5b";
+const EMBEDDED_SIGNATURE: &str = "53f0ca974741c01014f045eb015807fb6e3342e904f007c6eca7bb4091d278ee";
 /// The state path of the Python capture (`tests/fixtures/install/*`).
 const PY_STATE: &str = "/private/tmp/p4-cap/home/.trusty/browser";
 const PY_EXE: &str = "/tmp/tb-venv-p1/bin/python3";

@@ -665,3 +665,64 @@ test("a message that settles does not move a reader", {timeout:90000}, t =>
     const after = await page.run(line);
     assert.ok(Math.abs(after - before) <= 1, "the text moved from " + before + " to " + after);
   }));
+
+// The line of message `i` and the list, when a pointer rests on the part of the message that is on screen.
+async function hovered(page, i) {
+  const at = await page.run(`i => {
+    const body = document.querySelectorAll(".body")[i].getBoundingClientRect(), list = document.querySelector("main").getBoundingClientRect();
+    return {x:body.left + 5, y:(Math.max(body.top, list.top) + Math.min(body.bottom, list.bottom)) / 2};
+  }`, i);
+  await page.cdp("Input.dispatchMouseEvent", {type:"mouseMoved", ...at});
+  return page.run(`i => {
+    const meta = document.querySelectorAll(".meta")[i], line = meta.getBoundingClientRect(), list = document.querySelector("main").getBoundingClientRect();
+    return {shown:getComputedStyle(meta).opacity === "1", height:line.height, inside:line.top >= list.top && line.bottom <= list.bottom,
+      line:[line.top, line.bottom], list:[list.top, list.bottom]};
+  }`, i);
+}
+const TALL = Array.from({length:80}, (_, i) => "line " + i).join("\n");
+test("the line of a tall last reply lies inside the list", {timeout:90000}, t =>
+  withChromium(t, UNUSED, async ({run, openPage}) => {
+    for (const width of [320, 375]) {
+      const page = await onlinePanel(run, openPage, width);
+      await run(PUSH, {thread:"t-1", reply_id:"tall", text:TALL});
+      sees(await shows(page, TALL), "the end of a tall reply", false);
+      const arrived = await hovered(page, 20);
+      assert.ok(arrived.shown && arrived.height > 10 && arrived.inside, width + " px, arrived: " + JSON.stringify(arrived));
+      await page.run(CLICK, "Thread 2");
+      await shows(page, "message 0 of the thread");
+      await page.run(CLICK, "Thread 1");
+      await shows(page, TALL);
+      const opened = await hovered(page, 20);
+      assert.ok(opened.shown && opened.inside, width + " px, opened: " + JSON.stringify(opened));
+    }
+  }));
+
+test("the line of the first message is not clipped", {timeout:90000}, t =>
+  withChromium(t, UNUSED, async ({run, openPage}) => {
+    for (const width of [320, 375]) {
+      const page = await onlinePanel(run, openPage, width);
+      await page.run(SCROLL, 0);
+      const first = await hovered(page, 0);
+      assert.ok(first.shown && first.height > 10 && first.inside, width + " px: " + JSON.stringify(first));
+    }
+  }));
+
+test("the message being read settles in place", {timeout:90000}, t =>
+  withChromium(t, UNUSED, async ({run, openPage}) => {
+    await run(`text => chrome.storage.local.set({architect_panel:{seen:[], threads:[{id:"t-1", title:"Thread 1", created:1,
+      messages:Array.from({length:12}, (_, i) => ({key:"m-" + i, role:"owner", text:i ? "message " + i : text, state:i ? "answered" : "sent",
+        task_id:i ? "x" : "pn-T01@1", at:1}))}]}})`, TALL);
+    const page = await openPage("architect_panel.html", 375, 700);
+    await until(page, "opening did not show the latest message", v => v.endShown);
+    // The reader is in the middle of the text, so the top edge of the list cuts the message that settles.
+    await page.run(SCROLL, 400);
+    const look = () => page.run(`() => { const body = document.querySelector(".body").getBoundingClientRect(), list = document.querySelector("main").getBoundingClientRect();
+      return {top:body.top, cut:body.top < list.top && body.bottom > list.top, settled:!!document.querySelector(".message").matches(".settled")}; }`);
+    const before = await look();
+    assert.deepEqual([before.cut, before.settled], [true, false]);
+    await run(PUSH, {thread:"t-1", reply_id:"settles it"});
+    await shows(page, "settles it");
+    const after = await look();
+    assert.deepEqual([after.cut, after.settled], [true, true]);
+    assert.ok(Math.abs(after.top - before.top) <= 1, "the text moved from " + before.top + " to " + after.top);
+  }));

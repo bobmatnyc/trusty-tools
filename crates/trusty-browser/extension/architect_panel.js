@@ -12,8 +12,8 @@ const $ = id => document.getElementById(id);
 const STATES = {
   disconnected:{label:"Browser disconnected", send:false,
     detail:"Open Trusty Browser and select Connect."},
-  unconfigured:{label:"Panel not configured", send:false,
-    detail:"Configure the Architect panel on this machine."},
+  unconfigured:{label:"Panel not ready", send:false, // No configuration, or saved panel state the service cannot read (src/panel.rs).
+    detail:"Check the Architect panel setup on this machine."},
   architect_down:{label:"Architect not running", send:true,
     detail:"Send now; messages queue until it starts."},
   architect_unknown:{label:"Architect status unknown", send:true,
@@ -140,18 +140,20 @@ function messageItem(m) {
 // Why: a new reply must be on screen for a reader at the end, and must not move one who scrolled up (#13420).
 // What: rebuilds the list only when the open thread or its messages changed. Opening a thread starts from its
 //   latest message. `block:"nearest"` shows the end of a short message and the start of one taller than the list.
-//   A reader who scrolled up keeps the message at the top of the view: one above it can settle and lose its line.
+//   A reader who scrolled up keeps the text at the top of the view: its message, or one above it, can settle and lose
+//   its line.
 // Test: `a new reply scrolls into view when the list is at the bottom`, `opening a thread shows its latest message
-//   and follows it`, `a message that settles does not move a reader`.
+//   and follows it`, `a message that settles does not move a reader`,
+//   `the message being read settles in place`.
 function renderMessages(thread) {
   const messages = thread?.messages ?? [], next = JSON.stringify([selected, messages]);
   if (next === shown) return;
   shown = next;
   readScroll();
   waits = [];
-  const list = $("messages"), topOf = i => list.children[i].getBoundingClientRect().top;
+  const list = $("messages"), bodyOf = li => li.children[1].getBoundingClientRect(), topOf = i => bodyOf(list.children[i]).top;
   const edge = $("scroller").getBoundingClientRect().top, reading = !following && shownThread === selected;
-  const at = reading ? [...list.children].findIndex(li => li.getBoundingClientRect().bottom > edge) : -1;
+  const at = reading ? [...list.children].findIndex(li => bodyOf(li).bottom > edge) : -1;
   const from = at < 0 ? 0 : topOf(at), held = at < 0 ? -1 : messages.findIndex(m => m.key === shownKeys[at]);
   list.replaceChildren(...messages.map(messageItem));
   shownKeys = messages.map(m => m.key);

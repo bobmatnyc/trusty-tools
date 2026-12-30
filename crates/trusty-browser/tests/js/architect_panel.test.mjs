@@ -590,10 +590,12 @@ test("text for a chat that is no longer stored waits for the next new chat", asy
 });
 
 test("a state in which messages queue says so and the others name the step to take", async () => {
-  const says = {disconnected:/^Open .* and select Connect\.$/, unconfigured:/^Configure /, architect_down:/messages queue/, architect_unknown:/messages queue/};
+  const says = {disconnected:/^Open .* and select Connect\.$/, unconfigured:/^Check the Architect panel setup on this machine\.$/, architect_down:/messages queue/, architect_unknown:/messages queue/};
   for (const [state, detail] of Object.entries(says)) {
     const page = await panelPage({data:oneThread(), state});
     assert.match(page.el("status").children[1].textContent, detail, state);
+    // The service answers this for a missing configuration and for unreadable panel state alike.
+    if (state === "unconfigured") assert.doesNotMatch(page.el("status").textContent, /not configured/i);
     assert.equal(/queue/.test(page.el("status").children[1].textContent), !page.el("send").disabled, state);
   }
 });

@@ -55,7 +55,8 @@ main:focus-visible { outline-offset: -2px; }
 #empty { display: grid; align-content: center; gap: 6px; min-height: 100%; text-align: center; text-wrap: balance; color: var(--muted); }
 #empty h2 { font-size: 18px; font-weight: 500; color: var(--text); }
 #messages { list-style: none; margin: 0 auto; padding: 0; max-width: 720px; }
-.message { position: relative; margin: 0 0 26px; scroll-margin-bottom: 12px; }
+/* The top scroll margin holds the line of a settled message, which sits above it. */
+.message { position: relative; margin: 0 0 26px; scroll-margin-block: 24px 12px; }
 .message:last-child { margin-bottom: 8px; }
 .meta { margin-bottom: 4px; font-size: 12px; line-height: 1.4; color: var(--muted); }
 /* A settled message shows no line of its own. The line stays in the accessibility tree and appears in the gap above the
