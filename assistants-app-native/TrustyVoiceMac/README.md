@@ -335,13 +335,15 @@ thread. An error, a first answer later than a fifth of a second, a key press or 
 (`passwordUnknown` in the log): a text that goes in is still inserted, but not listed, and a kept text is hidden and can be copied. An app that
 answers that it has no field, as the desktop does, counts as no password field. Each entry shows its engine and the time from Stop to the text. "Copy Last Text" copies the newest entry.
 
-A password field is not seen in these cases. A protected keyboard is, at the start, the stop and the insertion.
-- In the moment before the first answer an app moves the focus by itself, or the user clicks with another button than left or right.
-- The user leaves the field with a key after the stop, before this app has handled the stop.
-- The Accessibility permission is missing. Only the protected keyboard counts then.
-- The app gives no answer in time at the start or before the insertion.
-- The field had the focus only in the middle of the recording.
-- The field does not say that it is one, such as a password prompt in a terminal.
+Two exceptions: without an answer the text is still listed when the Accessibility permission is missing, or when the app in front does
+not answer in time at the start or just before the insertion. The protected keyboard is read there too, and then the text is private.
+
+Two blind spots: a password field that had the focus only in the middle of the recording, and a field that does not say that it is
+one, such as a password prompt in a terminal.
+
+Three rare cases in the moment around the stop are not seen either, unless the keyboard is protected at the stop: an app moves the
+focus by itself before the first answer, the user clicks there with another button than left or right, or leaves the field with a key
+before this app has handled the stop.
 
 The shortcut starts a new recording while a kept text waits, if that text is in this list at that moment. If it is not,
 because a password field was near or the user removed it, nothing starts and the notice says so. The Start button and the menu always

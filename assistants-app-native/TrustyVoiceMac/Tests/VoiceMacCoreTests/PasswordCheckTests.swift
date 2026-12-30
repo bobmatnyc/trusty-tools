@@ -191,6 +191,45 @@ import Testing
         #expect(rig.app.heldTextShown == "secret words" && rig.app.history.entries.count == 1)
     }
 
+    // The two exceptions: the text is listed without an answer, but never when the keyboard was protected.
+
+    /// At the stop only. `aProtectedKeyboardCountsWithoutAccessibility` has the start.
+    @Test(arguments: [false, true]) func withoutThePermissionTheProtectedKeyboardCountsAtTheStop(isProtected: Bool) async {
+        rig.permissions.accessibility = false
+        await rig.record()
+        rig.mac.isKeyboardProtected = isProtected
+        rig.keys.press(13, .option)
+        rig.mac.isKeyboardProtected = false
+        await rig.app.settle()
+        #expect(rig.app.history.entries.isEmpty == isProtected && (rig.app.heldTextShown == nil) == isProtected)
+    }
+
+    @Test(arguments: [false, true]) func aTimeOutAtTheStartLeavesTheProtectedKeyboard(isProtected: Bool) async {
+        rig.mac.emptyLooks = 1
+        rig.mac.isKeyboardProtected = isProtected
+        rig.keys.press(13, .option)
+        rig.mac.isKeyboardProtected = false
+        await rig.app.settle()
+        #expect(rig.app.phase == .recording && rig.mac.emptyLooks == 0)
+        await rig.optionW()
+        #expect(rig.app.history.entries.isEmpty == isProtected)
+    }
+
+    @Test(arguments: [false, true]) func aTimeOutBeforeTheInsertionLeavesTheProtectedKeyboard(isProtected: Bool) async {
+        await rig.record()
+        rig.transcriber.hangs = true
+        rig.keys.press(13, .option)
+        await rig.wait { rig.transcriber.isFinishing }
+        // The check of the stop is over.
+        await rig.letOthersRun()
+        rig.mac.emptyLooks = 1
+        rig.mac.isKeyboardProtected = isProtected
+        rig.transcriber.releaseFinish()
+        await rig.app.settle()
+        #expect(rig.mac.emptyLooks == 0 && !rig.log.events.contains(.passwordUnknown))
+        #expect(rig.app.history.entries.isEmpty == isProtected)
+    }
+
     @Test func anAnswerAfterACancelChangesNothing() async {
         await rig.record()
         rig.mac.hangs = true
