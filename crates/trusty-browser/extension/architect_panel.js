@@ -39,6 +39,10 @@ let data = {threads:[], seen:[]}, selected = null, state = "disconnected", busy 
 //   `listTop` the last scroll position the panel knows.
 let shown = "", shownThread = null, following = true, waits = [], listTop = 0;
 let shownState = null, shownThreads = "", historyOpen = false;
+// The composer holds the text and the notice of the chat `composing`; `drafts` holds those of every other chat, in this
+//   page only. The key null is the chat not made yet; `creating` is true while a send makes it.
+const drafts = new Map();
+let composing = null, note = "", creating = false;
 
 function node(tag, className, text) {
   const el = document.createElement(tag);
@@ -52,7 +56,7 @@ function metaText(m) {
   if (m.role === "architect") return "Architect · task " + m.task_id;
   if (m.state === "sent") return "You · sent · task " + m.task_id;
   if (m.state === "answered") return "You · answered · task " + m.task_id;
-  if (m.state === "failed") return "You · failed: " + m.error;
+  if (m.state === "failed") return "You · " + (REFUSED.has(m.error) ? "not sent: " : "not confirmed: ") + m.error;
   return "You · sending…";
 }
 // #13420: how long an unanswered message has waited. It says nothing about receipt, which the panel cannot know.
@@ -96,8 +100,12 @@ function renderStatus() {
     $("text").placeholder = s.send ? "Message the Architect" : "Cannot send: " + s.label;
   });
 }
-function say(text) {
-  resized(() => { $("notice").textContent = text; });
+function say(text, error = true) {
+  if ($("notice").textContent === text) return; // Written again, it would be announced again.
+  resized(() => {
+    $("notice").className = error ? "error" : "";
+    $("notice").textContent = text;
+  });
 }
 // Fits the composer to its text, up to MAX_ROWS lines. Measuring at one row can clamp the list, so its place is put back.
 function fitText() {
@@ -185,6 +193,30 @@ function markRead() {
   // A lost message leaves the mark stored; the next render or reopen sends it again.
   chrome.runtime.sendMessage({type:"panel_read", thread:thread.id, reply_id:thread.unread}).catch(() => {});
 }
+const joined = (a, b) => ({text:[a.text, b.text].filter(Boolean).join("\n\n"), note:a.note || b.note});
+const draftOf = id => drafts.get(id) ?? {text:"", note:""};
+// Why: text written for one chat must not be sent to another, and must not be lost.
+// What: puts the composer's text away under its chat and shows that of the selected one. Text typed before there was
+//   any chat goes along to the first one shown, unless a send is making its chat.
+// Test: `text put back after a lost answer stays with its chat`, `a switch while the first chat is made keeps each text
+//   with its chat`.
+function switchDraft() {
+  if (composing === selected) return;
+  const held = {text:$("text").value, note}, along = composing === null && !creating;
+  if (!along) drafts.set(composing, held);
+  const next = along ? joined(held, draftOf(selected)) : draftOf(selected);
+  drafts.delete(selected);
+  composing = selected;
+  note = next.note;
+  setText(next.text);
+  say(note);
+}
+// The new chat `id` takes the text held for a chat not made yet.
+function adopt(id) {
+  if (creating || !drafts.has(null)) return;
+  drafts.set(id, joined(draftOf(null), draftOf(id)));
+  drafts.delete(null);
+}
 function open(id) {
   selected = id;
   showHistory(false);
@@ -233,11 +265,12 @@ function renderThreads() {
 }
 const threadButtons = () => [...$("threads").children].map(li => li.children[0]);
 function render() {
-  if (!current()) selected = (data.threads.find(t => t.id === data.selected) ?? data.threads[0])?.id ?? null;
+  if (!current() && !creating) selected = (data.threads.find(t => t.id === data.selected) ?? data.threads[0])?.id ?? null;
   renderThreads();
   const thread = current();
   $("empty").hidden = !!thread?.messages?.length;
   renderMessages(thread);
+  switchDraft();
   renderComposer();
   markRead();
 }
@@ -262,16 +295,22 @@ async function poll() {
   } catch { state = "disconnected"; }
   renderStatus();
 }
+// Makes a chat and answers its id; the caller selects it.
 async function newThread() {
   const reply = await chrome.runtime.sendMessage({type:"panel_thread"});
   if (reply?.ok !== true) throw new Error(reply?.error || "Could not create a thread");
-  selected = reply.thread;
   await load();
+  return reply.thread;
 }
 $("new-thread").addEventListener("click", () => {
   if (historyOpen) showHistory(false);
-  say("");
-  newThread().then(focusComposer, error => say("Could not start a new chat: " + error.message));
+  say(note);
+  newThread().then(id => {
+    adopt(id);
+    selected = id;
+    render();
+    focusComposer();
+  }).catch(error => say("Could not start a new chat: " + error.message));
 });
 $("history-toggle").addEventListener("click", () => {
   showHistory(!historyOpen);
@@ -295,30 +334,59 @@ $("connection").addEventListener("click", () => {
   if (dot.ariaDisabled !== "true") resized(() => { dot.ariaExpanded = String(dot.ariaExpanded !== "true"); });
 });
 $("text").addEventListener("input", fitText);
-// Why: a message the worker did not store must not lose the owner's text, and only a known refusal proves that it was
-//   not delivered. What: sends `text`; answers the notice to show, empty when the message is stored, where its own
-//   entry shows any error. Text typed while the send was open stays below the text put back.
-// Test: `a refused send keeps the text and says it was not sent`, `a lost answer never says the message was not sent`.
-async function sendText(text) {
-  if (!current()) {
-    try { await newThread(); } catch (error) { return "Not sent. Could not start a new chat: " + error.message; }
+// Shows how a send to `to` ended. The notice stays outside the history, and names the chat when another one is open.
+function sayResult(to, text, error) {
+  const chat = data.threads.find(t => t.id === to);
+  const result = to === composing || !chat ? text : chat.title + ": " + text;
+  say(note && note !== result ? note + " " + result : result, error || !!note);
+}
+// Puts the text of a send that nothing stored back with its chat, above any text typed since.
+function putBack(to, text, why) {
+  const back = {text, note:why};
+  if (to !== composing) {
+    drafts.set(to, joined(back, draftOf(to)));
+    return sayResult(to, why + (to === null ? " The text is kept for your next new chat." : " The text is kept in that chat."), true);
   }
-  setText("");
-  const reply = await chrome.runtime.sendMessage({type:"panel_send", thread:selected, text}).catch(() => null);
-  if (reply?.ok === true || reply?.key) return "";
-  const typed = $("text").value;
-  setText(typed ? text + "\n\n" + typed : text);
-  return failText(reply?.error);
+  setText(joined(back, {text:$("text").value, note:""}).text);
+  note = why;
+  say(note);
+}
+// Why: a message the worker did not store must not lose the owner's text, and only a known refusal proves that it was
+//   not delivered. What: sends `text` to the chat `to`, or to a new one when `to` is null, whichever chat is open by
+//   then. A stored message shows its result in the list, which nobody sees or hears under the history or behind another
+//   chat; then the notice says it.
+// Test: `a refused send keeps the text and says it was not sent`, `a lost answer never says the message was not sent`,
+//   `a first chat that cannot be made keeps the text and says so`, `the result of a send shows while the history is open`.
+async function sendText(to, text) {
+  if (to === null) {
+    creating = true;
+    try {
+      to = await newThread();
+    } catch (error) {
+      creating = false;
+      putBack(null, text, "Not sent. Could not start a new chat: " + error.message);
+      return render();
+    }
+    creating = false;
+    adopt(to);
+    selected ??= to;
+    render();
+  }
+  const reply = await chrome.runtime.sendMessage({type:"panel_send", thread:to, text}).catch(() => null);
+  if (reply?.ok !== true && !reply?.key) return putBack(to, text, failText(reply?.error));
+  if (historyOpen || to !== composing) sayResult(to, reply.ok ? "Message sent." : failText(reply.error), !reply.ok);
 }
 $("composer").addEventListener("submit", event => {
   event.preventDefault();
   const text = $("text").value;
   if (!text.trim() || busy) return;
   busy = true;
+  note = "";
   say("");
+  setText("");
   $("text").focus(); // The send button is about to be disabled, which would drop the focus.
   renderComposer();
-  void sendText(text).then(say).finally(() => {
+  void sendText(composing, text).finally(() => {
     busy = false;
     renderComposer();
   });

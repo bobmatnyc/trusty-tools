@@ -31,22 +31,23 @@
       </div>
       <ol id="messages" aria-live="polite"></ol>
     </main>
-    <form id="composer">
-      <output id="notice"></output>
-      <div class="box">
-        <textarea id="text" rows="1" maxlength="4000" placeholder="Checking the connection…"
-          aria-label="Message to the Architect" aria-describedby="notice"></textarea>
-        <button id="send" type="submit" title="Send message" aria-label="Send message" disabled>
-          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 16V4.5M5 9.5l5-5 5 5"/></svg>
-        </button>
-      </div>
-    </form>
     <nav id="history" aria-label="Chat history" hidden>
       <h2>Chats</h2>
       <p id="no-threads">No chats yet.</p>
       <ul id="threads"></ul>
     </nav>
   </div>
+  <!-- Outside the composer, which is inert while the history is open: a send can end then. -->
+  <output id="notice"></output>
+  <form id="composer">
+    <div class="box">
+      <textarea id="text" rows="1" maxlength="4000" placeholder="Checking the connection…"
+        aria-label="Message to the Architect" aria-describedby="notice"></textarea>
+      <button id="send" type="submit" title="Send message" aria-label="Send message" disabled>
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 16V4.5M5 9.5l5-5 5 5"/></svg>
+      </button>
+    </div>
+  </form>
   <script src="architect_panel.js"></script>
 </body>
 </html>

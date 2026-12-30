@@ -62,8 +62,10 @@ main:focus-visible { outline-offset: -2px; }
 .note { margin-top: 4px; font-size: 12px; line-height: 1.4; text-align: right; color: var(--error); }
 
 form { box-sizing: border-box; width: 100%; max-width: 752px; margin: 0 auto; padding: 4px 12px 12px; }
-output { display: block; font-size: 13px; line-height: 1.4; color: var(--error); }
-output:not(:empty) { padding: 0 4px 6px; }
+#composer[inert] { visibility: hidden; }
+output { display: block; box-sizing: border-box; width: 100%; max-width: 720px; margin: 0 auto; font-size: 13px; line-height: 1.4; color: var(--muted); }
+output.error { color: var(--error); }
+output:not(:empty) { padding: 6px 16px 4px; }
 .box { display: flex; align-items: flex-end; gap: 6px; padding: 6px; border: 1px solid var(--line); border-radius: 18px; background: var(--surface); box-shadow: 0 1px 4px rgb(0 0 0 / .06); }
 .box:focus-within { border-color: var(--edge); }
 textarea { flex: 1; min-width: 0; min-height: 32px; box-sizing: border-box; padding: 5px 0 5px 8px; border: 0; outline: 0; resize: none; font: inherit; color: inherit; background: none; }

@@ -526,3 +526,34 @@ test("the composer grows with its text and keeps the reader's place", {timeout:9
     await type("x\n".repeat(31));
     assert.equal((await page.run(VIEW)).top, top);
   }));
+
+test("the result of a send shows while the history is open", {timeout:90000}, t =>
+  withChromium(t, UNUSED, async ({run, openPage}) => {
+    const page = await onlinePanel(run, openPage);
+    // What is on screen and in the accessibility tree, and how often the live notice was filled.
+    const look = async () => ({...await page.run(`() => {
+      const el = document.getElementById("notice"), box = el.getBoundingClientRect();
+      return {text:el.textContent, filled:window.filled,
+        seen:box.height > 0 && el.contains(document.elementFromPoint(box.left + 24, box.top + box.height / 2))};
+    }`), exposed:(await page.cdp("Accessibility.getFullAXTree")).nodes.filter(n => !n.ignored && n.role?.value === "status").length});
+    await page.run(`() => {
+      window.filled = 0;
+      new MutationObserver(() => { if (document.getElementById("notice").textContent) window.filled++; })
+        .observe(document.getElementById("notice"), {childList:true, characterData:true, subtree:true});
+      const real = chrome.runtime.sendMessage.bind(chrome.runtime);
+      chrome.runtime.sendMessage = msg => msg.type === "panel_send" ? new Promise(done => { window.answer = done; }) : real(msg);
+    }`);
+    for (const [reply, says] of [[null, /^No confirmation came back/], [{ok:false, error:"InvalidRequest"}, /^Not sent\. /],
+      [{ok:false, key:"m", error:"Timeout"}, /^No confirmation came back/], [{ok:true, key:"m"}, /^Message sent\.$/]]) {
+      await page.run(`() => { document.getElementById("text").value = "hello"; document.getElementById("composer").requestSubmit();
+        window.filled = 0; document.getElementById("history-toggle").click(); }`);
+      await page.run(`async reply => { window.answer(reply); await (${FRAMES})(); }`, reply);
+      const open = await look();
+      assert.match(open.text, says);
+      // The connection status and the notice are the page's two status regions.
+      assert.deepEqual([open.seen, open.exposed, open.filled], [true, 2, 1], JSON.stringify([reply, open]));
+      await press(page, "Escape");
+      const closed = await look();
+      assert.deepEqual([closed.text, closed.seen, closed.filled], [open.text, true, 1], "closing says nothing again");
+    }
+  }));
