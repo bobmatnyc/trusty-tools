@@ -4,7 +4,7 @@ use crate::aws_signin::SignInError;
 use crate::aws_signin::settings::{DEFAULT_SESSION_HOURS, SelfStart, load_from_home, parse};
 
 const MINIMAL: &str = "[aws_signin]\nconfig_file = \"/isolated/aws/config\"\n\
-    credentials_file = \"/isolated/home/credentials\"\nprofile = \"assistants\"\n";
+    credentials_file = \"/isolated/keys/credentials\"\nprofile = \"assistants\"\n";
 
 #[test]
 fn the_defaults_are_seven_days_and_start_device_code() {
@@ -14,7 +14,7 @@ fn the_defaults_are_seven_days_and_start_device_code() {
     assert_eq!(settings.self_start, SelfStart::StartDeviceCode);
     assert_eq!(
         settings.credentials_path(),
-        std::path::PathBuf::from("/isolated/home/credentials")
+        std::path::PathBuf::from("/isolated/keys/credentials")
     );
     for (text, mode) in [
         ("off", SelfStart::Off),
@@ -34,7 +34,7 @@ fn an_out_of_range_setting_is_refused() {
         MINIMAL.replace("\"assistants\"", "\"default\""),
         // No default credentials file: an old key file beside the config is
         // never read unless it is named.
-        MINIMAL.replace("credentials_file = \"/isolated/home/credentials\"\n", ""),
+        MINIMAL.replace("credentials_file = \"/isolated/keys/credentials\"\n", ""),
         format!("{MINIMAL}session_hours = 0\n"),
         format!("{MINIMAL}session_hours = 2161\n"),
         format!("{MINIMAL}self_start = \"always\"\n"),
