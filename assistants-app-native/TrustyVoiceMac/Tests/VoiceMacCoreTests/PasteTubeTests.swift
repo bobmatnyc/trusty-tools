@@ -13,8 +13,8 @@ struct PasteTubeTests {
     @Test func theHeightsFollowTheRoundSurface() {
         for time in times {
             for line in PasteLines.lines(at: time) {
-                // A line comes each 0.2 seconds and turns by 150 degrees a second.
-                let angle = -90 + 150 * (time - 0.2 * Double(line.id))
+                // 18 lines: one comes each 2/15 seconds and turns by 150 degrees a second.
+                let angle = -90 + 150 * (time - 2.0 / 15 * Double(line.id))
                 #expect(abs(line.height - (1 + sin(angle * .pi / 180)) / 2) < 1e-6)
             }
         }
@@ -23,8 +23,8 @@ struct PasteTubeTests {
     @Test func theLinesSitAtEvenAngles() {
         for time in times {
             let angles = PasteLines.lines(at: time).map { degrees($0) }.sorted()
-            #expect(angles.count >= 5)
-            for (lower, upper) in zip(angles, angles.dropFirst()) { #expect(abs(upper - lower - 30) < 1e-3) }
+            #expect(angles.count >= 8)
+            for (lower, upper) in zip(angles, angles.dropFirst()) { #expect(abs(upper - lower - 20) < 1e-3) }
         }
     }
 
@@ -42,8 +42,8 @@ struct PasteTubeTests {
     @Test func theFarSideIsNotDrawn() {
         for time in times {
             let lines = PasteLines.lines(at: time)
-            #expect(lines.filter { $0.opacity > 1e-9 }.count <= 6)
-            for line in lines { #expect(time - 0.2 * Double(line.id) < 1.2 + 1e-9, "half a turn, then it is behind the tube") }
+            #expect(lines.filter { $0.opacity > 1e-9 }.count <= 9)
+            for line in lines { #expect(time - 2.0 / 15 * Double(line.id) < 1.2 + 1e-9, "half a turn, then it is behind the tube") }
         }
     }
 
@@ -51,7 +51,7 @@ struct PasteTubeTests {
     @Test func theWholeTubeIsThereFromTheFirstMoment() {
         for time in [0, 0.001, 0.016, 0.05] {
             let seen = PasteLines.lines(at: time).map(\.opacity).filter { $0 > 0.1 }
-            #expect(seen.count >= 5 && (seen.max() ?? 0) > 0.94)
+            #expect(seen.count >= 7 && (seen.max() ?? 0) > 0.94)
         }
     }
 
@@ -68,15 +68,33 @@ struct PasteTubeTests {
                 #expect(ends.left.y - half >= 0 && ends.left.y + half <= size.height)
             }
         }
-        let low = PasteLines.ends(of: PasteLines.still[0], in: size, form), high = PasteLines.ends(of: PasteLines.still[3], in: size, form)
+        let low = PasteLines.ends(of: PasteLines.still[0], in: size, form), high = PasteLines.ends(of: PasteLines.still[5], in: size, form)
         #expect(low.left.y > high.left.y, "up in the band is up on the screen")
     }
 
-    /// Reduce Motion: the values of build 17.
-    @Test func theStillLinesAreAsTheyWere() {
-        #expect(PasteLines.still.map(\.id) == [0, 1, 2, 3])
-        #expect(PasteLines.still.map(\.height) == [0.125, 0.375, 0.625, 0.875])
-        #expect(PasteLines.still.map(\.width) == [1, 1, 1, 1])
-        for (line, opacity) in zip(PasteLines.still, [0.683594, 1, 0.925926, 0.188615]) { #expect(abs(line.opacity - opacity) < 1e-5) }
+    /// In the middle of the band, in points. The dark shadow of a line in Mini is up to 9.6 wide, so some glass stays free.
+    @Test func theLinesAreCloserAndStillApart() {
+        let bands: [(form: StandingWave.Form, size: CGSize, limits: ClosedRange<Double>)] = [
+            (.dome, FaceLayout.trace.size, 13...14.5), (.line, FullLayout.wave(width: 760).size, 10...11.5)
+        ]
+        for (form, size, limits) in bands {
+            func places(_ lines: [PasteLines.Line]) -> [Double] { lines.map { Double(PasteLines.ends(of: $0, in: size, form).left.y) }.sorted() }
+            for time in times {
+                let middle = places(PasteLines.lines(at: time).filter { abs(degrees($0)) <= 20.001 })
+                for (upper, lower) in zip(middle, middle.dropFirst()) { #expect(limits.contains(lower - upper)) }
+            }
+            let still = places(PasteLines.still)
+            for (upper, lower) in zip(still, still.dropFirst()) { #expect(limits.contains(lower - upper)) }
+        }
+    }
+
+    /// Reduce Motion.
+    @Test func theStillLinesHaveEvenHeights() {
+        #expect(PasteLines.still.map(\.id) == Array(0..<6) && PasteLines.still.allSatisfy { $0.width == 1 })
+        let opacities = [0.376157, 1, 1, 0.984352, 0.58299, 0.090179]
+        for (line, opacity) in zip(PasteLines.still, opacities) {
+            #expect(abs(line.height - (Double(line.id) + 0.5) / 6) < 1e-9)
+            #expect(abs(line.opacity - opacity) < 1e-5)
+        }
     }
 }

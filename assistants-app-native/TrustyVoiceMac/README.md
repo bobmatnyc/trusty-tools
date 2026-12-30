@@ -312,11 +312,11 @@ field, each rule that made a text uncertain, and a press of the shortcut that di
 - With Reduce Motion it draws once per buffer, without swing or glow. A broken line means that nothing is recorded.
 
 From the end of a recording until the text is pasted, level lines turn in the place of the wave as on a tube that lies on its side
-(`PasteBand`). The word is "Writing", and "Pasting" only from the moment macOS took Command-V. The tube has 12 lines and turns once in 2.4 seconds, up at the front. At most six are seen: bright and thicker in
+(`PasteBand`). The word is "Writing", and "Pasting" only from the moment macOS took Command-V. The tube has 18 lines and turns once in 2.4 seconds, up at the front. At most nine are drawn: bright and thicker in
 the middle, faint near both edges; the far side is not drawn. The whole tube is there in the first picture after the wave, and it turns on without a new start, however
 long the writing takes. Without a paste (a kept text, nothing heard, an error, a cancel) the lines go at once. The Insert button of a
 kept text shows them from Command-V on; a copy shows none. The question for a password field at the stop runs beside the main
-thread, so an app that hangs does not hold the lines. With Reduce Motion four lines stand still.
+thread, so an app that hangs does not hold the lines. With Reduce Motion six lines stand still.
 When the text arrived the app is idle at once, and the last lines rise out within half a second. A new recording ends that.
 
 `PastePictureTests` draws the band while it records, writes and pastes, for a kept text and with Reduce Motion into PNG files, when

@@ -42,7 +42,7 @@ public enum PasteLines {
     }
 
     /// On the front half; the whole tube has twice as many.
-    static let count = 6
+    static let count = 9
     /// Seconds for half a turn, from the lower to the upper edge.
     static let rise = 1.2
     private static let spacing = rise / Double(count)
@@ -63,9 +63,9 @@ public enum PasteLines {
         }
     }
 
-    /// For Reduce Motion: a few lines at even heights, which stand still.
-    public static let still = (0..<4).map { (id: Int) -> Line in
-        let height = (Double(id) + 0.5) / 4
+    /// For Reduce Motion: a few lines at even heights, about as close as the turning ones in the middle, which stand still.
+    public static let still = (0..<6).map { (id: Int) -> Line in
+        let height = (Double(id) + 0.5) / 6
         return Line(id: id, height: height, opacity: smooth(height / 0.2) * smooth((1 - height) / 0.45), width: 1)
     }
 
