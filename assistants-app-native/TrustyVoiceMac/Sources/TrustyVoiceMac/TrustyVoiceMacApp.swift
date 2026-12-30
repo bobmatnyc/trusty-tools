@@ -17,6 +17,8 @@ import VoiceMacCore
     private var status: NSStatusItem?
     private var mainMenu: MainMenu?
     private var isAskingAboutQuit = false
+    private var isCheckingForUpdates = false
+    private var updateAnswer: UpdateAnswer?
 
     static func main() {
         let delegate = TrustyVoiceMacApp()
@@ -164,23 +166,28 @@ import VoiceMacCore
         return .terminateNow
     }
 
-    /// The recording goes on meanwhile. After "Keep" the app in front gets the keyboard back, so that the text can still go in.
+    /// The recording goes on meanwhile.
     private func wantsQuit(_ question: QuitQuestion) -> Bool {
         isAskingAboutQuit = true
         defer { isAskingAboutQuit = false }
-        let front = NSWorkspace.shared.frontmostApplication
         let alert = NSAlert()
         alert.messageText = question.title
         alert.informativeText = question.line
         alert.addButton(withTitle: question.keep)
         alert.addButton(withTitle: "Quit")
+        return showInFront(alert) == .alertSecondButtonReturn
+    }
+
+    /// The app in front gets the keyboard back afterwards, so that a dictated text can still go in.
+    private func showInFront(_ alert: NSAlert) -> NSApplication.ModalResponse {
+        let front = NSWorkspace.shared.frontmostApplication
         NSApplication.shared.activate()
-        if alert.runModal() == .alertSecondButtonReturn { return true }
+        let answer = alert.runModal()
         if let front, front != .current {
             NSApplication.shared.yieldActivation(to: front)
             front.activate(from: .current)
         }
-        return false
+        return answer
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
@@ -211,6 +218,8 @@ import VoiceMacCore
         if app.isAccessibilityMissing { add(to: menu, "Accessibility Is Off. Open Settings", #selector(openAccessibility)) }
         add(to: menu, "Credits and Licenses", #selector(showCredits))
         add(to: menu, "Version \(Self.version)", nil, enabled: false)
+        add(to: menu, isCheckingForUpdates ? "Checking for Updates…" : "Check for Updates", #selector(checkForUpdates),
+            enabled: !isCheckingForUpdates && app.canCheckForUpdates)
         add(to: menu, "Quit Trusty Voice", #selector(quit))
     }
 
@@ -254,5 +263,25 @@ import VoiceMacCore
     @objc private func showCredits() {
         if let file = Bundle.main.url(forResource: "Credits", withExtension: "txt") { NSWorkspace.shared.open(file) }
     }
+    /// Only at this click. The answer opens from the run loop: a window that waits for a click inside a task would hold all others.
+    @objc private func checkForUpdates() {
+        isCheckingForUpdates = true
+        Task {
+            updateAnswer = await BuildSignature.check()
+            isCheckingForUpdates = false
+            perform(#selector(showUpdateAnswer), with: nil, afterDelay: 0)
+        }
+    }
+
+    @objc private func showUpdateAnswer() {
+        // A dictation that began meanwhile goes first; the user can check again.
+        guard let answer = updateAnswer, app?.canCheckForUpdates == true else { return }
+        updateAnswer = nil
+        let alert = NSAlert()
+        alert.messageText = answer.title
+        alert.informativeText = answer.line + " This is version \(Self.version)."
+        _ = showInFront(alert)
+    }
+
     @objc private func quit() { NSApplication.shared.terminate(nil) }
 }

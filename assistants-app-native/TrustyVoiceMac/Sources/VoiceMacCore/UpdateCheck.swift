@@ -1,0 +1,98 @@
+import Foundation
+
+public struct ReadyBuild: Equatable, Sendable {
+    public let number: Int
+    public let place: URL
+}
+
+/// What a check found, in the words for the user.
+public enum UpdateAnswer: Equatable, Sendable {
+    case ready(ReadyBuild), upToDate, failed
+
+    public var title: String {
+        switch self {
+        case .ready(let build): "Build \(build.number) is ready."
+        case .upToDate: "There is no newer build."
+        case .failed: "The check for updates failed."
+        }
+    }
+
+    public var line: String {
+        switch self {
+        case .ready(let build): "It is in \(build.place.path(percentEncoded: false)). Nothing was installed."
+        case .upToDate: "Trusty Voice looked for builds on this Mac only."
+        case .failed: "The folder for new builds or a build in it could not be read, a build is damaged or from another signer, or this copy of Trusty Voice has no signature of its own. Nothing was changed."
+        }
+    }
+}
+
+/// Why: a build made on this Mac should be found without a server, and a wrong one must never be offered.
+/// What: looks once into one folder with a signed app per build, `build-20` and so on. The app's own Info.plist is the description,
+/// because its signature covers it. Only a newer number counts, for this processor and this macOS, and only when `isTrusted` says
+/// yes, which is asked last because it reads the whole app. It changes nothing and asks no server.
+/// Test: `UpdateCheckTests`
+public struct UpdateFolder: Sendable {
+    private let folder: URL
+    /// The number of the running build, and macOS as three numbers.
+    private let running: Int, system: [Int]
+    /// Whole, not changed since it was signed, and from the team of the running app.
+    private let isTrusted: @Sendable (URL) -> Bool
+    private let runsHere: @Sendable (URL) -> Bool
+
+    public init(_ folder: URL, running: Int, system: [Int], isTrusted: @escaping @Sendable (URL) -> Bool,
+                runsHere: @escaping @Sendable (URL) -> Bool) {
+        self.folder = folder
+        self.running = running
+        self.system = system
+        self.isTrusted = isTrusted
+        self.runsHere = runsHere
+    }
+
+    public func look() -> UpdateAnswer {
+        let places: [URL]
+        do {
+            places = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            return .upToDate
+        } catch {
+            return .failed
+        }
+        var best: ReadyBuild?, isWrong = false
+        // A copy that is not finished has another name.
+        for place in places where place.lastPathComponent.hasPrefix("build-") {
+            guard let found = Description(place) else {
+                isWrong = true
+                continue
+            }
+            guard found.number > max(running, best?.number ?? 0), !system.lexicographicallyPrecedes(found.system), runsHere(place) else { continue }
+            if isTrusted(place), Description(place) == found { best = ReadyBuild(number: found.number, place: place) } else { isWrong = true }
+        }
+        return best.map { .ready($0) } ?? (isWrong ? .failed : .upToDate)
+    }
+
+    private struct Description: Equatable {
+        let number: Int, system: [Int]
+
+        init?(_ place: URL) {
+            guard let data = try? Data(contentsOf: place.appending(path: "Contents/Info.plist")),
+                  let list = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+                  let number = (list["CFBundleVersion"] as? String).flatMap({ Int($0) }),
+                  let system = list["LSMinimumSystemVersion"] as? String else { return nil }
+            let parts = system.split(separator: ".").map { Int($0) }
+            guard !parts.isEmpty, !parts.contains(nil) else { return nil }
+            self.number = number
+            self.system = parts.compactMap { $0 }
+        }
+    }
+}
+
+extension DictationController {
+    /// The answer comes in a window of its own, which must not come over a dictation.
+    public var canCheckForUpdates: Bool {
+        guard draft == nil, desk.holder == nil else { return false }
+        switch phase {
+        case .idle, .notice, .held: return true
+        case .starting, .preparing, .recording, .transcribing, .inserting: return false
+        }
+    }
+}

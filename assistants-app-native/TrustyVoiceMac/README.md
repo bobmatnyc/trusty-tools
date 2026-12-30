@@ -67,6 +67,11 @@ Full, and the VoiceOver action Show Menu on each button of Mini. Mini never has 
 robot in the menu bar. The menu has the version with its build and Quit. Every quit goes through `prepareToQuit`: a kept text refuses
 it, and a dictation or the recording of a meeting is ended only after a question (`QuitQuestion`).
 
+"Check for Updates" in that menu looks once into `~/Library/Application Support/io.trusty.voice.mac/Updates`, where each new build is a
+signed app in a folder such as `build-20`. `UpdateFolder` offers only a newer number for this processor and this macOS, signed by the
+team of the running app and not changed since. It asks no server and installs nothing. When something there is damaged, unreadable or
+from another signer and no good build is newer, the check says that it failed; an ad hoc copy has no team, so its check always fails.
+
 With Full the app is an ordinary one: the name menu, File with Quit, a Dock icon and a place in the app switcher. With Mini
 it is an accessory without them. `isOrdinaryApp` decides, and `Presence` tells macOS. The change can move the keyboard, so it
 waits until a dictation has ended: Full opened meanwhile gets its menu bar after the insertion, and after a
