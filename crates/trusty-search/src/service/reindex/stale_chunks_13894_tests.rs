@@ -290,6 +290,39 @@ async fn a_reopen_of_an_empty_corpus_drops_the_staged_chunks() {
     assert_map_is_the_corpus(&handle).await;
 }
 
+/// Why: a write path can record a hash while the index is quarantined, and the
+/// next reindex replaces the cache at its start, so only a look at the cache
+/// before it shows the clear of the re-open.
+/// What: fail a rollback's re-open, plant a cache entry, re-open, and assert
+/// the entry is gone.
+/// Test: this function IS the test.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[serial_test::parallel]
+async fn a_reopen_empties_the_hash_cache() {
+    let fx = Fixture::new("stale-reopen-hashes-13894").await;
+    let tmp = fx.staged_edits(false).await;
+    let live = fx.root().join(COLOCATED_DIR_NAME).join(REDB_FILE);
+    let holder = CorpusStore::open(&live).expect("hold the live corpus");
+    resolve(&fx.handle, &tmp, &rollback(), false).await;
+    assert!(
+        fx.handle.indexer.read().await.is_write_quarantined(),
+        "test setup: the failed re-open quarantines"
+    );
+    drop(holder);
+    let cache = super::hash::hashes_for(&fx.handle.id);
+    cache.insert(PathBuf::from("ghost.rs"), "stale".into());
+
+    let reopened = reopen_guarded(&fx.registry, &fx.handle, REOPEN_ATTEMPT_BUDGET).await;
+    assert!(
+        matches!(reopened, ReopenOutcome::Reopened { .. }),
+        "test setup: {reopened:?}"
+    );
+    assert!(
+        !cache.contains_key(Path::new("ghost.rs")),
+        "the re-open keeps no hash from the quarantine"
+    );
+}
+
 /// Why: the whole path of a failed run: its batches, its prune and its
 /// rollback, as `finish_reindex` runs them.
 /// What: 129 new files make two batches and the embedder panics on the

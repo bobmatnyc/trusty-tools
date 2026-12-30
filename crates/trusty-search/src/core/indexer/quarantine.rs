@@ -477,7 +477,8 @@ impl CodeIndexer {
     /// holds a corpus or is not quarantined, which the invariant rules out.
     /// Test: `a_corpus_that_cannot_be_read_back_stays_quarantined`,
     /// `the_sweep_lifts_a_contention_quarantine_once_the_lock_is_released`,
-    /// `a_reopen_of_an_empty_corpus_drops_the_staged_chunks`.
+    /// `a_reopen_of_an_empty_corpus_drops_the_staged_chunks`,
+    /// `a_reopen_empties_the_hash_cache`.
     pub(crate) async fn reattach_corpus(
         &mut self,
         corpus: std::sync::Arc<crate::core::corpus::CorpusStore>,
