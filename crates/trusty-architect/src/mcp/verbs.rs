@@ -46,7 +46,7 @@ fn field(v: &PyValue, k: &str) -> String {
 }
 
 /// `strptime` of a row's `ts` in the UTC stamp shape, as seconds since the epoch.
-fn unix_ts(ts: Option<&PyValue>) -> Option<f64> {
+pub(super) fn unix_ts(ts: Option<&PyValue>) -> Option<f64> {
     crate::pystrptime::strptime(as_str(ts)?, "%Y-%m-%dT%H:%M:%SZ")
         .map(|(micros, _)| micros as f64 / 1e6)
 }
@@ -56,6 +56,16 @@ fn unix_ts(ts: Option<&PyValue>) -> Option<f64> {
 /// the crash text of an unreadable file.
 // #14516: a reply's position here is the `n` of its event id.
 pub(super) fn stored_replies(path: &Path, mid: &str) -> Result<Vec<(Option<f64>, String)>, String> {
+    let rows = stored_replies_where(path, |id| id == mid)?;
+    Ok(rows.into_iter().map(|(_, at, t)| (at, t)).collect())
+}
+
+/// [`stored_replies`] for every message id that `wanted` accepts, with that id, in one read.
+/// Test: `linked_messages_get_one_text_once`, `the_hook_block_grows_linearly_with_the_inbox`.
+pub(super) fn stored_replies_where(
+    path: &Path,
+    wanted: impl Fn(&str) -> bool,
+) -> Result<Vec<(String, Option<f64>, String)>, String> {
     let bytes = match std::fs::read(path) {
         Ok(b) => b,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -67,12 +77,12 @@ pub(super) fn stored_replies(path: &Path, mid: &str) -> Result<Vec<(Option<f64>,
     Ok(crate::writers::universal_newlines(t)
         .split('\n')
         .filter_map(|l| loads(l).ok())
-        .filter(|v| matches!(get(v, "id"), Some(PyValue::Str(s)) if s == mid))
-        .map(|v| {
+        .filter_map(|v| {
+            let id = as_str(get(&v, "id")).filter(|id| wanted(id))?.to_owned();
             let t = get(&v, "text")
                 .filter(|t| truthy(t))
                 .map_or_else(String::new, py_str);
-            (unix_ts(get(&v, "ts")), t)
+            Some((id, unix_ts(get(&v, "ts")), t))
         })
         .collect())
 }

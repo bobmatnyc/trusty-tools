@@ -153,6 +153,14 @@ pub fn line(m: &Message) -> String {
     format!("{} {text}", bits.join(" "))
 }
 
+/// `pm-messages.jsonl` as read.
+pub(crate) struct Queue {
+    /// The messages, in order.
+    pub messages: Vec<Message>,
+    /// The lines that are not blank and hold no JSON object.
+    pub unreadable: Vec<String>,
+}
+
 /// The inbox directory and its files.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Inbox {
@@ -180,15 +188,25 @@ impl Inbox {
     /// Test: `messages_time_grows_linearly_with_distinct_rows`,
     /// `messages_and_unread_keep_order_and_the_first_of_equal_rows`.
     pub fn messages(&self) -> Vec<Message> {
-        let Ok(bytes) = std::fs::read(self.path("pm-messages.jsonl")) else {
-            return Vec::new();
-        };
+        self.read_messages()
+            .map_or_else(|_| Vec::new(), |q| q.messages)
+    }
+
+    /// [`Inbox::messages`] with the failures it hides: a file that cannot be
+    /// read is an error, and the lines it skips are returned (#14516).
+    /// Test: `an_unreadable_record_is_reported_and_not_read_as_nothing_owed`.
+    pub(crate) fn read_messages(&self) -> std::io::Result<Queue> {
+        let bytes = std::fs::read(self.path("pm-messages.jsonl"))?;
         let text = String::from_utf8_lossy(&bytes).replace("\r\n", "\n");
         let mut out: Vec<Message> = Vec::new();
+        let mut unreadable = Vec::new();
         // #14597: a set, not a search of `out`; the hook reads the whole queue on every call.
         let mut seen: HashSet<String> = HashSet::new();
         for l in splitlines(&text) {
             let Ok(msg @ PyValue::Dict(_)) = loads(l) else {
+                if !l.trim().is_empty() {
+                    unreadable.push(l.to_owned());
+                }
                 continue;
             };
             let id: String = sha1_hex(l.as_bytes()).chars().take(12).collect();
@@ -196,7 +214,10 @@ impl Inbox {
                 out.push(Message { id, msg });
             }
         }
-        out
+        Ok(Queue {
+            messages: out,
+            unreadable,
+        })
     }
 
     /// `acked_ids()`.
@@ -213,10 +234,15 @@ impl Inbox {
     /// Test: `unread_wake_only_keeps_an_mcp_hold_row` (tests/inbox_mcp_hold_13300.rs),
     /// `unread_time_grows_linearly_with_messages_and_acks`.
     pub fn unread(&self, wake_only: bool) -> Vec<Message> {
+        self.unread_in(self.messages(), wake_only)
+    }
+
+    /// [`Inbox::unread`] over messages already read.
+    // #14516: the hook reads the queue once for both of its lists.
+    pub(crate) fn unread_in(&self, msgs: Vec<Message>, wake_only: bool) -> Vec<Message> {
         // #14597: a set, not a search of the ack list per message.
         let done: HashSet<String> = self.acked_ids().into_iter().collect();
-        self.messages()
-            .into_iter()
+        msgs.into_iter()
             // #13300: an outside agent waits on an MCP reply whatever the kind (pin R9).
             .filter(|m| !done.contains(&m.id) && (!wake_only || m.cls() == "wake" || m.is_mcp()))
             .collect()
