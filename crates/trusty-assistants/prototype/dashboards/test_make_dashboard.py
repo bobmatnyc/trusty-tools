@@ -10,6 +10,7 @@ import io
 import json
 import os
 import re
+import shutil
 import tempfile
 import time
 import unittest
@@ -24,7 +25,7 @@ HERE = Path(__file__).resolve().parent
 TODAY = dt.date(2030, 6, 30)
 
 # Stored reversed so this file does not hold the words it searches for.
-_REVERSED_TERMS = ("htlaeh", "lacidem", "tneitap", "bal", "doolb", "rotcod", "sisongaid")
+_REVERSED_TERMS = ("htlaeh", "lacidem", "tneitap", "bal", "doolb", "rotcod", "sisongaid", "tegdub")
 TERMS = tuple(t[::-1] for t in _REVERSED_TERMS)
 
 
@@ -391,6 +392,35 @@ class ExamplePagesTests(unittest.TestCase):
             fresh = make_dashboard.make(html_path.parent / "dashboard.json", None,
                                         dt.date.fromisoformat(match.group(1)), None)
             self.assertEqual(fresh, text, f"rebuild {html_path.parent.name}/dashboard.html")
+
+
+class ReuseTests(unittest.TestCase):
+    """One generator builds every example, each into one self-contained file."""
+
+    def test_each_example_builds_into_one_file_with_no_network_fetch(self) -> None:
+        examples = sorted(p.parent for p in (HERE / "examples").glob("*/dashboard.json"))
+        self.assertGreaterEqual(len(examples), 2)
+        titles = set()
+        for example in examples:
+            with self.subTest(example=example.name), tempfile.TemporaryDirectory() as tmp:
+                project = Path(tmp) / "project"
+                shutil.copytree(example, project, ignore=shutil.ignore_patterns("*.html", "__pycache__"))
+                before = set(project.rglob("*"))
+                committed = (example / "dashboard.html").read_text(encoding="utf-8")
+                match = re.search(r"Ages measured on (\d{4}-\d{2}-\d{2})\.", committed)
+                assert match is not None
+                with redirect_stdout(io.StringIO()):
+                    code = make_dashboard.main([str(project / "dashboard.json"), "--today", match.group(1)])
+                self.assertEqual(code, 0)
+                self.assertEqual(set(project.rglob("*")) - before, {project / "dashboard.html"})
+                text = (project / "dashboard.html").read_text(encoding="utf-8")
+                self.assertTrue(text.startswith("<!DOCTYPE html>"))
+                self.assertTrue(text.endswith("</html>\n"))
+                self.assertNotRegex(text, re.compile(
+                    r"""\b(src|href)\s*=\s*["']?\s*(https?:)?//|url\(|@import|<\s*(script|link)\b"""
+                    r"""|\bfetch\s*\(|XMLHttpRequest""", re.I))
+                titles.add(re.search(r"<title>(.*?)</title>", text).group(1))
+        self.assertEqual(len(titles), len(examples))
 
 
 class GenericTermsTests(unittest.TestCase):
