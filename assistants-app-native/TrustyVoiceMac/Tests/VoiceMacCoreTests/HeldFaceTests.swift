@@ -84,6 +84,55 @@ import Testing
         #expect(rig.app.heldWords?.text == nil && rig.app.heldWords?.lines.last == "No Insert: the text is hidden.")
     }
 
+    /// Insert is there, because it works as soon as the cause is gone. The old clipboard is back meanwhile.
+    @Test(arguments: [
+        (.clipboardUnreadable, "Your clipboard was not ready.", "Click your field, then Insert."),
+        (.pasteFailed, "macOS refused the paste key.", "Click your field, then Insert."),
+        (.accessibilityMissing, "Accessibility is off.", "Allow it in Settings, or Copy.")
+    ] as [(Reason, String, String)])
+    func whatTheMacRefusedIsNamedAndInsertWorksAfterIt(reason: Reason, line: String, step: String) async {
+        say()
+        rig.mac.isReadable = reason != .clipboardUnreadable
+        rig.mac.acceptsKey = reason != .pasteFailed
+        rig.permissions.accessibility = reason != .accessibilityMissing
+        await dictate()
+        #expect(rig.app.phase == .held("sample words", reason) && rig.mac.hasOldClipboard)
+        expectWhole("Not inserted", line, step)
+        rig.app.insertHeldText()
+        await rig.app.settle()
+        expectWhole("Not inserted", line, step)
+        rig.mac.isReadable = true
+        rig.mac.acceptsKey = true
+        rig.permissions.accessibility = true
+        rig.app.insertHeldText()
+        await rig.app.settle()
+        #expect(rig.mac.fields[1]?.text == "sample words" && rig.app.heldWords == nil && !rig.app.isFaceOpen)
+    }
+
+    /// The login window protects the keyboard while the Mac is locked. Afterwards an ordinary field has the focus.
+    @Test(arguments: [false, true]) func aKeptTextOutlastsALockAndAHiddenOneStaysHidden(isHidden: Bool) async throws {
+        say()
+        rig.mac.fields[2]?.isSecure = isHidden
+        await dictate(endIn: 2)
+        let words = try #require(rig.app.heldWords), signals = rig.app.heldSignals
+        #expect(words.text == (isHidden ? nil : "sample words"))
+        rig.app.interrupt()
+        rig.mac.isKeyboardProtected = true
+        rig.app.refreshPermissions()
+        await rig.app.settle()
+        #expect(rig.app.heldWords == words && rig.app.isMiniVisible)
+        rig.mac.isKeyboardProtected = false
+        rig.mac.fields[2]?.isSecure = false
+        rig.app.refreshPermissions()
+        rig.app.lookForPasswordField()
+        #expect(rig.app.heldWords == words && rig.app.isMiniVisible && rig.app.isFaceOpen && rig.app.heldSignals == signals)
+        #expect(rig.app.canInsertHeldText == !isHidden)
+        if isHidden { rig.app.copyHeldText() } else { rig.app.insertHeldText() }
+        await rig.app.settle()
+        #expect(rig.app.phase == .idle && rig.mac.fields[2]?.text == (isHidden ? "" : "sample words"))
+        #expect(rig.mac.clipboardText == (isHidden ? "sample words" : "old"))
+    }
+
     /// The lines of the paste come in the same place, and then Mini folds.
     @Test func insertShowsThePasteAndFolds() async {
         say()
@@ -152,6 +201,51 @@ import Testing
         #expect(rig.app.heldWords == nil && rig.app.needsHeldNotice)
         rig.app.setFullAway(true)
         #expect(rig.app.heldWords?.text == "sample words" && !rig.app.needsHeldNotice)
+    }
+
+    // MARK: The place
+
+    private static let laptop = CGRect(x: 0, y: 0, width: 1_440, height: 900)
+    private static let side = CGRect(x: 1_440, y: -200, width: 1_920, height: 1_080)
+
+    /// The menu bar and the Dock take a part of it.
+    private func screen(_ whole: CGRect) -> (whole: CGRect, free: CGRect) {
+        (whole, CGRect(x: whole.minX, y: whole.minY + 70, width: whole.width, height: whole.height - 94))
+    }
+
+    /// Where Mini is while it shows a kept text, for a window that was at `frame`.
+    private func place(_ frame: CGRect, on screens: [CGRect]) -> CGRect? {
+        guard rig.app.heldPlace == .mini, rig.app.isFaceOpen else { return nil }
+        let all = screens.map { screen($0) }
+        return FacePlace.open(at: frame, screens: all, main: all.first?.free)
+    }
+
+    /// Folded near an edge, or dragged over it while it was open.
+    @Test(arguments: [(-200.0, 300.0), (1_300, 300), (1_435, 890), (600, -60), (600, 880), (-140, -140)])
+    func atAnEdgeOfTheScreenAllOfMiniIsSeen(x: Double, y: Double) async throws {
+        say()
+        await dictate(endIn: 2)
+        for height in [144.0, 288] {
+            let open = try #require(place(CGRect(x: x, y: y, width: 288, height: height), on: [Self.laptop]))
+            #expect(screen(Self.laptop).free.contains(open) && open.size == CGSize(width: 288, height: 288))
+        }
+    }
+
+    /// The last one is on both displays, mostly on the one that goes away.
+    @Test(arguments: [(2_000.0, 300.0), (3_000, -100), (1_441, 100), (1_400, 300)])
+    func afterItsDisplayIsGoneMiniShowsTheTextOnTheOtherOne(x: Double, y: Double) async throws {
+        say()
+        await dictate(endIn: 2)
+        let words = rig.app.heldWords, old = CGRect(x: x, y: y, width: 288, height: 288)
+        let before = try #require(place(old, on: [Self.laptop, Self.side]))
+        #expect(screen(Self.side).free.contains(before))
+        #expect(place(before, on: [Self.laptop, Self.side]) == before, "it does not jump")
+        for last in [before, old] {
+            let after = try #require(place(last, on: [Self.laptop]))
+            #expect(screen(Self.laptop).free.contains(after) && after.size == before.size)
+        }
+        #expect(place(before, on: []) == nil, "a Mac without a display moves nothing")
+        #expect(words != nil && rig.app.heldWords == words)
     }
 
     // MARK: Clicks
