@@ -61,7 +61,9 @@ extension ReadyBuild {
             answer.yield(.failed)
         }
         defer { end.cancel() }
-        return await answers.first { _ in true } ?? .failed
+        // Not `first(where:)`: it runs outside the main actor, and Swift 6 lets no closure of the main actor go there.
+        for await answer in answers { return answer }
+        return .failed
     }
 
     private func begin() -> Task<UpdateAnswer, Never> {
