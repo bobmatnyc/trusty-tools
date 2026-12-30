@@ -212,6 +212,8 @@ pub mod threads;
 pub mod time_overlap;
 // #13322: outside tool results reach the model inside the untrusted fence.
 pub mod tool_fence;
+// #14169: model call text is removed from the answer.
+pub mod tool_markup;
 pub mod tools;
 pub mod turn_log;
 // #12832: split out to keep this file under the SLOC cap.
@@ -887,9 +889,11 @@ impl AskEngine {
         tracing::info!("ask: tool calls={}", calls.len());
         // #13419: the post-model checks, moved out for the SLOC cap; each is timed.
         let summary = output.summary.is_some();
+        // #14169: call markup the model wrote as text never reaches the answer.
         let content = final_message(&transcript, text_mark, &output.content, summary);
+        let content = tool_markup::stripped(content.trim());
         let answer = self
-            .checked_answer(content.trim(), question, window, &lookup, &calls, attached)
+            .checked_answer(&content, question, window, &lookup, &calls, attached)
             .await?;
         let turn = live_state::Turn {
             engine_read,
@@ -898,11 +902,5 @@ impl AskEngine {
             file: attached.and_then(|a| a.read()),
         };
         Ok((answer, turn))
-    }
-
-    /// The project root `config.toml` names, read for [`AskEngine::start_mcp`].
-    fn project_root(&self) -> Result<PathBuf, AskError> {
-        let config = read_home_config(&self.home).map_err(AskError::Config)?;
-        Ok(project_root_of(&self.home, config.as_ref()))
     }
 }
