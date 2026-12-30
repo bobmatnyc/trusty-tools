@@ -6,36 +6,84 @@
 //! so the poller cutover swaps one path. #12032 groups both with the task
 //! scripts, so they share this binary.
 //! What: [`run`] parses argv as argparse does and calls the view ports
-//! (`dashboard::views::{feed, feed_store, board}`). Until the poller flip,
-//! every write goes to the trial store: the defaults of `--out`, `--state`
+//! (`dashboard::views::{feed, feed_store, board}`). Without live mode every
+//! write goes to the trial store: the defaults of `--out`, `--state`
 //! and `--store-root` sit under `<checkout>/local/cache/shadow/`, and a value
-//! outside it is refused with exit 2 (#12292 item 3). The token watcher's
-//! state, the hourly rollup, the usage ledger, the session registry and the
-//! transcripts are read only. The boards come from the rig table's `boards`
+//! outside it is refused with exit 2 (#12292 item 3). Live mode is on only
+//! while [`LIVE_ENV`] is exactly `1`; the defaults are then the scripts' own
+//! paths and any path is taken, as the scripts do (#14224). `dashboard-feed`
+//! writes the `accounts` documents, `board-feed` the `board` field of the
+//! `sessions` documents. The token watcher's state, the hourly rollup, the
+//! usage ledger, the session registry, the live tmux names and the
+//! transcripts are read only. `board-feed` makes no gh call while the GitHub
+//! cooldown stamp is in force. The boards come from the rig table's `boards`
 //! key, never a constant. A `dashboard-feed` exception the script lets
 //! escape prints `dashboard_feed: <Class>: <message>` (exit 1), the last
 //! line of its traceback; `board-feed` prints `board_feed: ERROR ...` and
-//! exits 0, as the script's `main` does.
+//! exits 0, as the script's `main` does. In live mode a board table that is
+//! missing, does not load or lists no boards ends `board-feed` with exit 1
+//! before any gh call or write; the script holds its table in its code.
 //! Known gap: the store stamps every write with the run's start time.
 //! Test: `cli_feeds_write_only_under_the_shadow_dir`,
-//! `cli_feeds_refuse_a_live_path` (tests/tasks_feeds_cli.rs) and the replay
-//! recordings in tests/replay_feeds.rs.
+//! `cli_feeds_refuse_a_live_path` (tests/tasks_feeds_cli.rs), the replay
+//! recordings in tests/replay_feeds.rs, and
+//! `live_dashboard_feed_replays_the_python_recordings_on_the_live_paths`
+//! (tests/feeds_live_14224.rs).
 // #12299: W4b slice 5, the feed entry points.
 
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::Arc;
+use std::time::Duration;
 
 use super::cli::{CLAUDE_CONFIG_REL, Deps, config_base};
 use super::shadow::ShadowRoot;
+use crate::architect_config::{ConfigError, Rig, load_rig};
 use crate::argparse::{self, HELP, Opt, Parsed};
 use crate::dashboard::views::board::{self, BoardOut, BoardRun};
 use crate::dashboard::views::board_gh::SystemGh;
 use crate::dashboard::views::feed::{FeedInputs, build_feed};
 use crate::dashboard::views::feed_store::{FeedStore, latest_accounts, write_accounts, write_feed};
 use crate::dashboard::views::{ViewsError, load_json};
+use crate::gh_limit;
+use crate::process::run_bounded;
 use crate::pyjson_load::PyValue;
 use crate::writers::{Outcome, outcome};
 use crate::{Clock, FakeClock};
+
+/// The one switch of live mode: on when its value is exactly `1`.
+// #14224: unset, empty or any other value is off, so a typo never goes live.
+const LIVE_ENV: &str = "TRUSTY_ARCHITECT_FEEDS_LIVE";
+
+/// `token_watch.live_tmux_sessions`'s `timeout=3`.
+const TMUX_TIMEOUT: Duration = Duration::from_secs(3);
+
+fn live_mode(deps: &Deps<'_>) -> bool {
+    (deps.env)(LIVE_ENV).as_deref() == Some("1")
+}
+
+/// `token_watch.INBOX`: `SUPERVISOR_INBOX_DIR`, else `<checkout>/inbox`.
+fn inbox_of(checkout: &Path, deps: &Deps<'_>) -> PathBuf {
+    (deps.env)("SUPERVISOR_INBOX_DIR")
+        .filter(|v| !v.is_empty())
+        .map_or_else(|| checkout.join("inbox"), PathBuf::from)
+}
+
+/// `token_watch.live_tmux_sessions()`: empty when tmux cannot be asked.
+// #14224: the script's exact command line (`SystemTmux` adds `-u`), so a recorded call replays.
+fn live_tmux() -> Vec<String> {
+    let mut cmd = Command::new("tmux");
+    cmd.args(["list-sessions", "-F", "#{session_name}"]);
+    match run_bounded(cmd, TMUX_TIMEOUT) {
+        Ok(done) if done.status.success() => String::from_utf8_lossy(&done.stdout)
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .map(str::to_owned)
+            .collect(),
+        _ => Vec::new(),
+    }
+}
 
 const fn opt(long: &'static str, value: bool) -> Opt {
     Opt {
@@ -87,14 +135,26 @@ pub(super) fn run(
     };
     let cwd = std::env::current_dir().unwrap_or_else(|_| checkout.to_path_buf());
     let path_of = |i: usize, default: PathBuf| a.values[i].clone().map_or(default, PathBuf::from);
-    let store_root = path_of(
-        4 - usize::from(verb == "dashboard-feed"),
-        shadow.owner_queue(),
-    );
-    let out = if verb == "dashboard-feed" {
-        path_of(1, shadow.dashboard_feed())
+    let live = live_mode(deps);
+    // #14224: in live mode the defaults are `ds.DEFAULT_ROOT`, `OUT_PATH` and `STATE_PATH`.
+    let (d_store, d_feed, d_state) = if live {
+        (
+            checkout.join("local").join("owner-queue"),
+            inbox_of(checkout, deps).join("dashboard-feed.json"),
+            checkout.join("inbox").join("board-feed-state.json"),
+        )
     } else {
-        path_of(3, shadow.board_feed_state())
+        (
+            shadow.owner_queue(),
+            shadow.dashboard_feed(),
+            shadow.board_feed_state(),
+        )
+    };
+    let store_root = path_of(4 - usize::from(verb == "dashboard-feed"), d_store);
+    let out = if verb == "dashboard-feed" {
+        path_of(1, d_feed)
+    } else {
+        path_of(3, d_state)
     };
     for (opt, p) in [
         (
@@ -107,7 +167,7 @@ pub(super) fn run(
         ),
         ("--store-root", &store_root),
     ] {
-        if !under(shadow.dir(), &cwd.join(p)) {
+        if !live && !under(shadow.dir(), &cwd.join(p)) {
             // #12292 item 3: no writer reaches a live store before the poller flip.
             let msg = format!(
                 "{}: refusing {opt} {}: writes go only to {} until the poller flip\n",
@@ -135,7 +195,26 @@ pub(super) fn run(
         };
         dashboard_feed(&paths, checkout, now, deps, &open)
     } else {
-        board_feed(a.flags[1], a.flags[2], &out, checkout, now, deps, &open)
+        let rig = load_rig(checkout, env);
+        // #14224: stricter than the script, whose table is in its code and cannot be missing.
+        let problem = match &rig {
+            Err(e) => Some(e.to_string()),
+            Ok(t) if t.boards.is_empty() => {
+                Some(format!("{}: missing, or it lists no boards", t.path))
+            }
+            Ok(_) => None,
+        };
+        if let Some(p) = problem.filter(|_| live) {
+            let msg = format!("board_feed: {p}; live mode needs a board table\n");
+            return outcome(String::new(), msg, 1);
+        }
+        // #14224: `gh_limit.skip_line`: no gh call while the cooldown stamp is in force.
+        let stamp = gh_limit::stamp_path(checkout, env);
+        match gh_limit::skip_line("board_feed", now, &stamp) {
+            Ok(None) => board_feed(a.flags[1], a.flags[2], &out, rig, now, deps, &open),
+            Ok(Some(held)) => outcome(format!("{held}\n"), String::new(), 0),
+            Err(e) => outcome(String::new(), format!("board_feed: {e}\n"), 1),
+        }
     }
 }
 
@@ -214,7 +293,7 @@ fn dashboard_feed(
             Err(e) => return crash(stdout, stderr, &e),
         },
     };
-    let inbox = env("SUPERVISOR_INBOX_DIR").map_or_else(|| checkout.join("inbox"), PathBuf::from);
+    let inbox = inbox_of(checkout, deps);
     let mut bases = vec![base];
     if let Some(home) = deps.home.as_deref() {
         bases.push(
@@ -227,8 +306,8 @@ fn dashboard_feed(
     let inp = FeedInputs {
         now,
         bases,
-        // #12294 C4a: no tmux seam here yet; the feed keeps registry names (no live restore).
-        names: crate::poller::token::session_names(&sessions, &[])
+        // #14224: a registry name cut at 23 characters is restored from live tmux.
+        names: crate::poller::token::session_names(&sessions, &live_tmux())
             .into_iter()
             .collect(),
         state_path: inbox
@@ -289,13 +368,13 @@ fn board_feed(
     dry_run: bool,
     force: bool,
     state: &Path,
-    checkout: &Path,
+    rig: Result<Rig, ConfigError>,
     now: f64,
     deps: &Deps<'_>,
     open: &dyn Fn(Option<&str>) -> Result<FeedStore, ViewsError>,
 ) -> Outcome {
     let mut log = String::new();
-    let boards = match crate::architect_config::load_rig(checkout, deps.env) {
+    let boards = match rig {
         Ok(rig) => rig.boards,
         Err(e) => {
             return outcome(
