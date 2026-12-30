@@ -186,14 +186,20 @@ fn a_stderr_that_is_not_the_log_renames_nothing() {
             "{label}"
         );
         assert!(
-            arm_with(fd, &[path.clone()], CAP, Duration::from_secs(3600)).is_none(),
+            arm_with(
+                fd,
+                std::slice::from_ref(&path),
+                CAP,
+                Duration::from_secs(3600)
+            )
+            .is_none(),
             "{label}: no watcher is armed"
         );
     }
     assert_eq!(read(&path), seed, "the log is untouched");
     assert_eq!(
         names_in(dir.path()),
-        vec!["foreground.log", LOG_NAME],
+        vec![LOG_NAME, "foreground.log"],
         "nothing was renamed"
     );
 }
@@ -477,7 +483,8 @@ fn the_ticker_rotates_a_running_log_and_stops_with_its_watcher() {
     let dir = tempfile::tempdir().expect("tempdir");
     let path = live(dir.path());
     let mut file = open_append(&path);
-    let watcher = arm_with(file.as_raw_fd(), &[path.clone()], CAP, TICK).expect("armed");
+    let watcher =
+        arm_with(file.as_raw_fd(), std::slice::from_ref(&path), CAP, TICK).expect("armed");
     assert!(!generation(&path, 1).exists(), "under the cap at arm");
 
     file.write_all(&vec![b'r'; CAP as usize + 1])
