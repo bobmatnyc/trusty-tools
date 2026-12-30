@@ -296,8 +296,7 @@ async fn grant_for_read_allows_recall_only_for_its_session() {
         );
     }
     // Session C holds no grant; A's grant does not travel with the palace name.
-    let mut other = FakeSource::default();
-    other.roots = session("c").roots;
+    let mut other = session("c");
     other
         .grants
         .insert(("sess-a".into(), "b".into(), Access::Read), "g-1".into());
@@ -671,7 +670,9 @@ async fn external_root_without_tm_root_gets_full_access_audited() {
 #[tokio::test]
 async fn foreign_and_missing_palace_refusals_are_identical() {
     let enforce = rig(ScopeMode::Enforce, session("a"));
-    let mut foreign = json!({ "palace": "b", "q": "x" });
+    // #14699: `query` is the handler's argument name; with `q` the read path
+    // below failed on the missing argument before it opened the palace.
+    let mut foreign = json!({ "palace": "b", "query": "x" });
     let foreign = admit(&enforce, Some(SHIM), "memory_recall", &mut foreign).await;
     let mut write = json!({ "palace": "b", "content": "a fact worth keeping" });
     let write = admit(&enforce, Some(SHIM), "memory_remember", &mut write).await;
@@ -684,7 +685,7 @@ async fn foreign_and_missing_palace_refusals_are_identical() {
         jsonrpc: Some("2.0".into()),
         id: Some(json!(1)),
         method: "memory_recall".into(),
-        params: Some(json!({ "palace": "b", "q": "x" })),
+        params: Some(json!({ "palace": "b", "query": "x" })),
     };
     let missing = crate::transport::dispatch(&state, request).await;
     let missing = missing.error.expect("missing palace errors");
