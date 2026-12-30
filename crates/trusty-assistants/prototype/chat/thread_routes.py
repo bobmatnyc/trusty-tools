@@ -171,6 +171,7 @@ def serve_global(handler: Any) -> bool:
     items = [t for a in listed for t in a.threads.summaries()]
     items.sort(key=lambda t: t["updated"], reverse=True)
     names = [r["name"] for r in handler.server.doc_roots.describe()] + [t["project"] for t in items]
+    names += [t["suggestion"]["project"] for t in items if t.get("suggestion")]  # #14797: a suggestion's title too
     handler._json(HTTPStatus.OK, {"threads": items, "assistants": [a.id for a in listed],
                                   "projects": project_entries(handler.server, names)})  # #14069: labels only, no discovery
     return True

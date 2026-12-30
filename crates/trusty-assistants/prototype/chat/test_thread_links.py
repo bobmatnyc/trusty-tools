@@ -80,6 +80,14 @@ class LinkTests(ChatCase):
         self.assertEqual(self.root_turn(tid)["suggestion"], {"project": "notes", "source": "root"})
         self.assertEqual(self.history(tid), [])
 
+    def test_a_suggested_project_is_listed_before_any_thread_uses_it(self) -> None:
+        # #14797: the phone takes a suggestion's title from /api/threads ``projects``
+        self.restart({"mock-a": "Planning"})
+        self.turn("mock-a", "hello")
+        status, d = self.call("/api/threads")
+        self.assertEqual(status, 200, d)
+        self.assertIn("Planning", [p["name"] for p in d["projects"]])
+
     def test_accept_or_dismiss_without_a_suggestion_is_refused(self) -> None:
         tid = self.turn("mock-a", "hello")["thread"]["id"]
         for action in ("accept", "dismiss"):
