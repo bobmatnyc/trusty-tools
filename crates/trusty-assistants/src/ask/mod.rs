@@ -583,12 +583,8 @@ impl AskEngine {
         if let Some(reason) = crate::lifecycle::refusal(&self.home) {
             return Err(AskError::Stopped(reason));
         }
-        let question = question.trim();
-        if question.is_empty() {
-            return Err(AskError::EmptyQuestion);
-        }
-        // #14169: a sandbox's unusable fixed clock refuses before any read.
-        prompt_clock::now().map_err(AskError::SandboxClock)?;
+        // #14169: an empty question, then an unusable sandbox clock, refuses here.
+        let question = prompt_clock::askable(question)?;
         // #12453: checked before any read, so a bad key changes nothing.
         check_thread_key(self.thread_key.as_deref(), self.thread.is_some())?;
         // #13350, #13600: a typed decline, or a yes to a memory change; no model runs.

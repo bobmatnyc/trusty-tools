@@ -17,6 +17,8 @@ use std::ffi::OsStr;
 use chrono::{DateTime, Utc};
 use trusty_common::credentials::{SANDBOX_ENV_VAR, sandbox_flag_set};
 
+use super::AskError;
+
 /// The variable naming the fixed instant, honoured only in a sandbox.
 pub const ASK_NOW_ENV: &str = "TA_ASK_NOW";
 
@@ -28,6 +30,21 @@ pub fn now() -> Result<DateTime<Utc>, &'static str> {
     let sandbox = std::env::var_os(SANDBOX_ENV_VAR);
     let fixed = std::env::var_os(ASK_NOW_ENV);
     fixed_or(sandbox.as_deref(), fixed.as_deref(), Utc::now())
+}
+
+/// `question` trimmed, once an ask may run on it.
+///
+/// Why: both refusals come before any read, and `ask/mod.rs` is at its SLOC cap.
+/// What: [`AskError::EmptyQuestion`] for a blank question, else
+/// [`AskError::SandboxClock`] when [`now`] refuses the clock (#14169).
+/// Test: `super::tests::prompt_clock_tests::an_ask_with_an_unparsable_instant_is_refused`.
+pub(super) fn askable(question: &str) -> Result<&str, AskError> {
+    let question = question.trim();
+    if question.is_empty() {
+        return Err(AskError::EmptyQuestion);
+    }
+    now().map_err(AskError::SandboxClock)?;
+    Ok(question)
 }
 
 /// The fixed instant in `fixed` when `sandbox` is the sandbox flag, else `real`.
