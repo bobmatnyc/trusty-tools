@@ -109,6 +109,11 @@ class NodeCase(unittest.TestCase):
         os.environ.update(FAKE_NODE=str(self.evo), FAKE_NODE_SERVE=json.dumps(
             ["/usr/bin/env", *knobs, sys.executable, str(HERE / "fake_tcode.py")]))
 
+    def new_hanging_node(self):
+        """#14692: without a hang the tunnel ends itself after a crash, and a verb has nothing to end."""
+        self.new_node()
+        (self.evo / "keeps").touch()
+
     def end_processes(self, evo):
         """Each noted process that still lives, with its session: a container's children are not noted (#14626)."""
         ours = set(self.pids(evo))
@@ -307,7 +312,7 @@ class KillTest(RealAgentCase):
                 for fail, want in (("rmdir", "leftovers"), ("ls -A", "unproven")):
                     with self.subTest(verb=verb, agent=agent, fail=fail):
                         shutil.rmtree(self.runs, True)
-                        self.new_node()
+                        self.new_hanging_node()         # else the tunnel's own text removes the folder
                         self.start()
                         if agent == "killed":
                             os.kill(self.state["agent_pid"], signal.SIGKILL)
@@ -359,7 +364,7 @@ class KillTest(RealAgentCase):
         for verb in ("stop", "teardown", "cleanup"):
             with self.subTest(verb=verb):
                 shutil.rmtree(self.runs, True)
-                self.new_node()
+                self.new_hanging_node()
                 self.start()
                 os.kill(self.state["agent_pid"], signal.SIGKILL)
                 self.gone(self.state["agent_pid"])
@@ -375,6 +380,7 @@ class KillTest(RealAgentCase):
                 self.assertEqual((state["stop"]["by"], state["cleanup"]["result"]), ("operator", "clean"))
 
     def test_a_tunnel_that_ignores_sigterm_is_killed_by_the_next_verb(self):
+        self.new_hanging_node()
         self.start()
         os.kill(self.state["agent_pid"], signal.SIGKILL)
         self.gone(self.state["agent_pid"])
@@ -593,7 +599,7 @@ class NotGoneTest(RealAgentCase):
         for verb in self.ENDING:
             with self.subTest(verb=verb):
                 shutil.rmtree(self.runs, True)
-                self.new_node()
+                self.new_hanging_node()
                 self.start()
                 pid, run_id = self.state["agent_pid"], self.state["run_id"]
                 os.kill(pid, signal.SIGKILL)
@@ -618,7 +624,7 @@ class TunnelProofTest(RealAgentCase):
 
     def killed(self):
         shutil.rmtree(self.runs, True)
-        self.new_node()
+        self.new_hanging_node()
         self.start()
         os.kill(self.state["agent_pid"], signal.SIGKILL)
         self.gone(self.state["agent_pid"])

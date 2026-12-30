@@ -321,6 +321,8 @@ class FailureTest(CompletionCase):
             with self.subTest(fail=fail):
                 self.launch()
                 (self.evo / "fail").write_text(fail)
+                if fail == "rmdir":
+                    (self.evo / "keeps").touch()        # #14692: else the tunnel's own text removes the folder
                 self.thread.start()
                 self.join()
                 state = self.assert_completed(["done"], cleanup=want)
