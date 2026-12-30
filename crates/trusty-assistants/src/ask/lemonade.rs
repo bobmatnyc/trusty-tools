@@ -160,13 +160,39 @@ pub struct LemonadeAdapter {
 impl LemonadeAdapter {
     /// An adapter on `base_url`, the API root `/chat/completions` is added to.
     pub fn new(base_url: &str) -> Result<Self, InferenceError> {
-        let inner = OpenAiCompatAdapter::new(OpenAiCompatConfig {
+        Self::build(base_url, false)
+    }
+
+    /// [`Self::new`] on a client that ignores every proxy setting.
+    ///
+    /// Why: #14751 — under `[ask] local_only`, `HTTP_PROXY`, `HTTPS_PROXY` or
+    /// `ALL_PROXY` must not forward the loopback request off this machine.
+    /// What: the inner adapter is `OpenAiCompatAdapter::new_without_proxy`.
+    /// Test: `super::tests::local_only_tests::a_local_only_adapter_ignores_every_proxy`,
+    /// `local_only_ask_ignores_a_dead_proxy` (`tests/local_only_proxy.rs`).
+    pub fn without_proxy(base_url: &str) -> Result<Self, InferenceError> {
+        Self::build(base_url, true)
+    }
+
+    /// Whether this adapter's client ignores proxy settings (#14751).
+    pub fn is_proxy_free(&self) -> bool {
+        self.inner.is_proxy_free()
+    }
+
+    /// The constructor behind [`Self::new`] and [`Self::without_proxy`].
+    fn build(base_url: &str, proxy_free: bool) -> Result<Self, InferenceError> {
+        let config = OpenAiCompatConfig {
             name: "lemonade".to_string(),
             base_url: base_url.to_string(),
             api_key: SecretString::new(LOCAL_PLACEHOLDER_KEY),
             extra_headers: Vec::new(),
             capabilities: *capabilities(ProviderId::Local),
-        })?;
+        };
+        let inner = if proxy_free {
+            OpenAiCompatAdapter::new_without_proxy(config)?
+        } else {
+            OpenAiCompatAdapter::new(config)?
+        };
         Ok(Self {
             inner,
             base_url: base_url.to_string(),
@@ -239,6 +265,20 @@ impl InferenceAdapter for LemonadeAdapter {
     }
 }
 
+/// The adapter for the `base_url` route; proxy-free when `local_only` (#14751).
+/// Test: `super::tests::local_only_tests::a_local_only_adapter_ignores_every_proxy`.
+pub(super) fn route_adapter(
+    base_url: &str,
+    local_only: bool,
+) -> Result<LemonadeAdapter, InferenceError> {
+    // #14751: a local-only ask never goes through a proxy.
+    if local_only {
+        LemonadeAdapter::without_proxy(base_url)
+    } else {
+        LemonadeAdapter::new(base_url)
+    }
+}
+
 impl AskEngine {
     /// The adapter one ask runs on.
     ///
@@ -265,8 +305,8 @@ impl AskEngine {
             }
             return Ok(Arc::clone(&self.llm));
         };
-        let adapter =
-            LemonadeAdapter::new(base_url).map_err(|e| AskError::Client(e.to_string()))?;
+        let adapter = route_adapter(base_url, limits.local_only)
+            .map_err(|e| AskError::Client(e.to_string()))?;
         tracing::debug!(endpoint = adapter.endpoint(), "ask: lemonade route");
         Ok(request_usage::wrap(
             Arc::new(adapter),

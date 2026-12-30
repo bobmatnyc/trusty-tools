@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 
 use super::{Scripted, empty_servers, instance, text};
 use crate::agents::FALLBACK_MODEL;
+use crate::ask::lemonade::route_adapter;
 use crate::ask::local_only::LOCAL_TOOLS;
 use crate::ask::web_search::WEB_SEARCH_TOOL_NAME;
 use crate::ask::{AskEngine, AskError, AskKind, AskOrigin, AskSettings, TurnLog};
@@ -353,5 +354,69 @@ async fn the_mode_is_off_by_default() {
     assert!(
         offered.iter().any(|t| t == WEB_SEARCH_TOOL_NAME),
         "the usual tools stay offered: {offered:?}"
+    );
+}
+
+/// Criterion 3, by construction: the local-only route builds a client with
+/// no proxy; the plain `lemonade/` route keeps its client unchanged.
+#[test]
+fn a_local_only_adapter_ignores_every_proxy() {
+    let base = "http://127.0.0.1:1/v1";
+    assert!(route_adapter(base, true).unwrap().is_proxy_free());
+    assert!(!route_adapter(base, false).unwrap().is_proxy_free());
+}
+
+/// The daemon gap: one engine, one shared MCP set, the mode switched on, off
+/// and on again in `config.toml`. Each ask follows the file as it stands,
+/// with no restart: no server while on, the servers again once off.
+#[tokio::test]
+async fn a_running_engine_follows_the_mode_with_no_restart() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    let original = std::fs::read_to_string(home.config_path()).unwrap();
+    let (base, seen) = local_stub("local answer").await;
+    let marker = tmp.path().join("trusty-search.started");
+    let script = tmp.path().join("trusty-search.sh");
+    // #10248: no write fd to the stub in this process.
+    trusty_common::exec_stub::write_executable(
+        &script,
+        format!("#!/bin/sh\ntouch '{}'\n", marker.display()),
+    )
+    .unwrap();
+    let servers = tmp.path().join("servers.toml");
+    std::fs::write(
+        &servers,
+        format!(
+            "[[servers]]\nname = \"trusty-search\"\n[servers.transport]\ntype = \"stdio\"\ncommand = {:?}\n",
+            script.display().to_string()
+        ),
+    )
+    .unwrap();
+    let own = Arc::new(Scripted::new(vec![text("from the usual client")]));
+    let engine = AskEngine::new(home.clone(), own.clone()).with_mcp_config(servers);
+    let set_config = |table: &str| {
+        std::fs::write(home.config_path(), format!("{original}{table}")).unwrap();
+    };
+
+    set_config(&local_table(&base));
+    assert_eq!(engine.ask("one").await.unwrap(), "local answer");
+    assert!(!marker.exists(), "on: no MCP server is started");
+
+    set_config("");
+    assert_eq!(engine.ask("two").await.unwrap(), "from the usual client");
+    assert!(
+        marker.exists(),
+        "off: the servers load again, with no restart"
+    );
+
+    std::fs::remove_file(&marker).unwrap();
+    set_config(&local_table(&base));
+    assert_eq!(engine.ask("three").await.unwrap(), "local answer");
+    assert!(!marker.exists(), "on again: nothing is started");
+    assert_eq!(seen.lock().unwrap().len(), 2);
+    assert_eq!(
+        own.requests().len(),
+        1,
+        "only the off ask used the usual client"
     );
 }

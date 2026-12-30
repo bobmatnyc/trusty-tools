@@ -173,8 +173,19 @@ impl AskEngine {
     /// #12453 M39: a failed load leaves the cell empty, so the next ask retries.
     /// #14134: a later caller first retries the servers that did not connect,
     /// when their backoff allows ([`AskEngine::retry_unconnected`]).
-    /// Test: `super::tests::mcp_retry_tests::a_server_that_times_out_first_joins_a_later_ask`.
+    /// #14751: read per call, so a running daemon follows `[ask] local_only`
+    /// with no restart: while it is on, the shared set is reset (stopping any
+    /// server loaded before) and an empty set is returned, never cached; once
+    /// it is off, the next caller loads the servers as usual.
+    /// Test: `super::tests::mcp_retry_tests::a_server_that_times_out_first_joins_a_later_ask`,
+    /// `super::tests::local_only_tests::a_local_only_ask_starts_no_mcp_server`,
+    /// `super::tests::local_only_tests::a_running_engine_follows_the_mode_with_no_restart`.
     pub(super) async fn mcp_tools(&self, project_root: &Path) -> Result<Arc<LoadedMcp>, AskError> {
+        // #14751: spawn nothing in local-only mode; each MCP server may reach the network.
+        if super::local_only::is_on(&self.home) {
+            self.mcp_set.reset();
+            return Ok(Arc::new(LoadedMcp::default()));
+        }
         // #12453: the cell is taken once, so a reset cannot swap it mid-load.
         let cell = self.mcp_set.cell();
         let policy = self.mcp_set.policy;
@@ -213,17 +224,11 @@ impl AskEngine {
     /// `super::tests::connector_scope_tests::a_malformed_mcp_table_refuses_the_mcp_load`,
     /// `super::tests::connector_scope_tests::a_refusal_never_echoes_the_servers_file`.
     /// #14134: `only`, when set, narrows the spawn to those servers (a retry).
-    /// #14751: a home with `[ask] local_only = true` spawns none
-    /// (`super::tests::local_only_tests::a_local_only_ask_starts_no_mcp_server`).
     async fn load_mcp(
         &self,
         project_root: &Path,
         only: Option<&[String]>,
     ) -> Result<LoadedMcp, AskError> {
-        // #14751: a local-only home spawns no MCP server; each may reach the network.
-        if super::local_only::is_on(&self.home) {
-            return Ok(LoadedMcp::default());
-        }
         let read = read_overrides(&self.home);
         if read.error.is_some() {
             // #12453 M39: was a warning and the global servers. The detail is
