@@ -21,6 +21,7 @@
 //! Test: `tests/codex_owner.rs`.
 
 use std::collections::HashMap;
+use std::ops::ControlFlow;
 
 use super::Deps;
 use super::codex::is_thread_id;
@@ -29,7 +30,8 @@ use super::tools::ToolFail;
 use super::verbs::unix_ts;
 use super::wake::{LOCK_WAIT, check_task_id};
 use crate::classify::alerts::iso;
-use crate::inbox::cursor::{Inbox, text_lines};
+use crate::inbox::cursor::Inbox;
+use crate::inbox::lines::scan_text_lines;
 use crate::ledger::store::{FlockGuard, lock, write_atomic};
 use crate::profiles::odict::{as_str, dict, pairs, set, text};
 use crate::pyjson_load::{PyInt, PyValue, loads};
@@ -239,21 +241,24 @@ pub(super) fn check_recorded(inbox: &Inbox, thread: &str) -> Result<(), String> 
             "the message server has not recorded the thread {thread}; it must send a message first"
         ))
     };
-    let bytes = match std::fs::read(inbox.path(THREADS)) {
-        Ok(b) => b,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return unknown(),
-        Err(e) => return Err(format!("{THREADS} cannot be read: {e}")),
-    };
     let by_server = |row: &PyValue| {
         as_str(get(row, "thread")) == Some(thread)
             && as_str(get(row, "id")).is_some_and(id_ok)
             && get(row, "ts").is_none()
     };
-    let found = text_lines(&bytes)
-        .iter()
-        .filter_map(|l| loads(l).ok())
-        .any(|row| by_server(&row));
-    if found { Ok(()) } else { unknown() }
+    // ar-Tpx: one line at a time, and none parsed after a match. The rest is
+    // still read: a read error anywhere was the answer when the file was read whole.
+    let mut found = false;
+    let read = scan_text_lines(&inbox.path(THREADS), |l| {
+        found = found || loads(l).is_ok_and(|row| by_server(&row));
+        ControlFlow::<()>::Continue(())
+    });
+    match read {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => unknown(),
+        Err(e) => Err(format!("{THREADS} cannot be read: {e}")),
+        Ok(_) if found => Ok(()),
+        Ok(_) => unknown(),
+    }
 }
 
 /// `Err` unless `thread` has the shape of a Codex thread id.

@@ -24,6 +24,7 @@ use super::owners::{claim_tool, owner_tool, release_tool};
 use super::tools::{ToolFail, get_reply, send, status, unhashable};
 use super::{Deps, Fault};
 use crate::inbox::cursor::Inbox;
+use crate::inbox::lines::KEEP;
 use crate::inbox::receipt::py_os_error;
 use crate::profiles::odict::{dict, text};
 use crate::pyjson_load::{PyInt, PyValue, loads};
@@ -174,8 +175,10 @@ fn parse_error() -> PyValue {
 }
 
 /// Why: `serve(inp, out)`; the loop a spawned MCP client talks to.
-/// What: as the module doc says; returns at EOF.
-/// Test: the `serve-*` recordings, `serve_reports_a_broken_stdout`.
+/// What: as the module doc says; returns at EOF. It holds one request line at
+/// a time and frees a buffer grown past 64 KiB before reading the next.
+/// Test: the `serve-*` recordings, `serve_reports_a_broken_stdout`,
+/// `serve_keeps_no_long_request_buffer_between_requests`.
 ///
 /// # Errors
 /// [`Fault::Crash`] for an uncaught exception in a request, stdin that is
@@ -191,6 +194,10 @@ pub fn serve(
     let mut buf = Vec::new();
     loop {
         buf.clear();
+        // ar-Tpx: a long request's buffer is not kept for the rest of the session.
+        if buf.capacity() > KEEP {
+            buf = Vec::new();
+        }
         if input.read_until(b'\n', &mut buf).map_err(crash)? == 0 {
             return Ok(());
         }
