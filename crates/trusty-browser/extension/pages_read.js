@@ -17,6 +17,8 @@ globalThis.TrustyPageRead = (() => {
   //   #11359: an entry listed only for onclick, tabindex >= 0 or its own cursor:pointer carries
   //   `hint:"clickable"`; `hidden` names why an entry shows nothing; `covered:true` when its centre hits another.
   //   #12777: with `attributes`, an entry also carries `class` and `id` (see named below).
+  //   #14810: `include_text` covers every root the walk enters, and `text_omitted` counts what it left out (see
+  //   pageText below).
   // Test: tests/extension/test_read_clickables.py `test_read_lists_non_semantic_clickables_with_a_hint`,
   //   `test_read_reports_hidden_state`, `test_read_reports_covered_from_the_centre_hit_test` (#11359);
   //   tests/test_pages_dom.py `test_read_reports_elements_and_bounds_size`,
@@ -322,15 +324,122 @@ globalThis.TrustyPageRead = (() => {
     // #11290: `root` (itself included) and everything under it in document order, descending into each open
     // shadow root after its host and each shown same-origin frame. A closed shadow root is invisible to page
     // script and a cross-origin frame's contentDocument is null, so both are skipped.
-    function* walk(root) {
+    // #14810: `seen`, when given, hears of each root before the walk enters it, and of each one it does not enter.
+    function* walk(root, seen = null) {
       for (const el of root.nodeType === 1 ? [root, ...root.querySelectorAll("*")] : root.querySelectorAll("*")) {
         yield el;
-        if (el.shadowRoot) yield* walk(el.shadowRoot);
-        if (el.localName !== "iframe" && el.localName !== "frame" || !shown(el)) continue;
+        if (el.shadowRoot) {
+          seen?.entered(el, el.shadowRoot);
+          yield* walk(el.shadowRoot, seen);
+        } else seen?.unentered(el);
+        if (el.localName !== "iframe" && el.localName !== "frame") continue;
+        const visible = shown(el);
+        if (!visible && !seen) continue;
         let inner = null;
         try { inner = el.contentDocument; } catch { inner = null; }
-        if (inner) yield* walk(inner);
+        if (visible && inner) {
+          seen?.entered(el, inner);
+          yield* walk(inner, seen);
+        } else seen?.skipped(inner, visible);
       }
+    }
+    const styleOf = el => el.ownerDocument.defaultView.getComputedStyle(el);
+    // #14810: false when `el` is not rendered, where innerText answers the raw text of everything under it. An element
+    // with display:contents has no box of its own, so its flat-tree parent answers; an unslotted one is never drawn.
+    function rendered(el) {
+      let node = el;
+      while (node.ownerDocument?.defaultView && styleOf(node).display === "contents") {
+        const parent = node.assignedSlot ?? node.parentElement ?? node.getRootNode().host;
+        if (!parent) return true;
+        if (parent.shadowRoot && parent === node.parentElement && !node.assignedSlot) return false;
+        node = parent;
+      }
+      return node.checkVisibility?.() !== false;
+    }
+    // #14810: false when a same-origin frame that holds `el` is not shown; the document inside cannot tell.
+    function onPage(el) {
+      const above = node => node.ownerDocument?.defaultView?.frameElement;
+      for (let frame = above(el); frame; frame = above(frame)) if (!shown(frame) || !rendered(frame)) return false;
+      return true;
+    }
+    // #14810: true when a secret field holds `el`, through every shadow host and frame element above it:
+    // node.contains stops at a shadow boundary, so redacted cannot see that field.
+    function guarded(el) {
+      for (let node = el; node;) {
+        if (secret(node)) return true;
+        node = node.parentElement ?? node.getRootNode().host ?? node.ownerDocument.defaultView?.frameElement;
+      }
+      return false;
+    }
+    // #14810: the text drawn directly under `parent`, a shadow root or an element without innerText (an SVG): such a
+    // node has no innerText, so its text nodes and elements are read one by one, each with its secrets removed first.
+    function drawnText(parent) {
+      const css = styleOf(parent.host ?? parent);
+      let out = "";
+      const spaced = () => /\s/.test(out.at(-1) ?? "");
+      for (const node of parent.childNodes) {
+        if (node.nodeType === 3) {
+          const range = node.ownerDocument.createRange();
+          range.selectNodeContents(node);
+          if (css.visibility !== "visible" || !range.getClientRects().length) continue;
+          const line = node.data.replace(/\s+/g, " ");
+          out += /^(pre|break)/.test(css.whiteSpace) ? node.data : spaced() ? line.trimStart() : line;
+          continue;
+        }
+        if (node.nodeType !== 1 || ["style","script","template","noscript"].includes(node.localName)) continue;
+        if (node.localName === "br") { out += "\n"; continue; }
+        if (!rendered(node) || secret(node)) continue;
+        const text = node.innerText === undefined ? drawnText(node) : redacted(node);
+        if (!text) continue;
+        out += !styleOf(node).display.startsWith("inline") ? (out && !out.endsWith("\n") ? "\n" : "") + text + "\n" :
+          spaced() ? text.trimStart() : text;
+      }
+      return out;
+    }
+    // Why: innerText holds neither a shadow root's own content nor a frame's document, so their text was missing from
+    //   a read that looked complete (#14810).
+    // What: the text of `scope` (else the body), then of each open shadow root and shown same-origin frame the walk
+    //   enters, in walk order, each after a "[within <path> #<n>]" line: `path` as an entry's `within`, `n` counting
+    //   these parts. Slotted text belongs to its host's document only. Undrawn text and secret fields are left out in
+    //   every root. `omitted` counts what was not collected: `closed_shadow` roots (known only where chrome.dom is, so
+    //   never in a bare page), `hidden_frame` and `unreadable_frame`, a shown frame or object not entered; pages.js
+    //   replaces that last count when it read child frames too. A scoped read reads no cross-origin frame, so it
+    //   counts the hidden ones as well. Stops collecting past `max` characters.
+    // Test: tests/extension/test_read_text_roots.py `test_each_entered_root_gives_its_text_once_after_a_marker`,
+    //   `test_every_secret_stays_withheld_in_each_root`, `test_text_not_collected_is_counted_without_a_cut`.
+    function pageText(scope, max) {
+      const counts = {closed_shadow:0, hidden_frame:0, unreadable_frame:0};
+      const main = scope ?? document.body;
+      let text = main && rendered(main) && onPage(main) && !(scope && guarded(scope)) ? redacted(main) : "", parts = 0;
+      const add = (el, path, own) => {
+        if (!own.trim()) return;
+        text = text.trimEnd();
+        text += (text ? "\n\n" : "") + "[within " + path + " #" + ++parts + "]\n" + own.trim();
+      };
+      const seen = {
+        entered(el, root) {
+          if (!onPage(el)) return;
+          if (!root.host && !rendered(el)) { counts.hidden_frame++; return; } // Such as in a closed <details>.
+          if (text.length > max || guarded(el)) return;
+          const path = hops(el), at = (path ? path + "/" : "") + (root.host ? "shadow" : "iframe");
+          if (!root.host) add(el, at, root.body && rendered(root.body) ? redacted(root.body) : "");
+          else if (rendered(el) && styleOf(el).contentVisibility !== "hidden") add(el, at, drawnText(root));
+        },
+        unentered(el) {
+          if (el.localName === "object") { if (el.contentDocument && shown(el)) counts.unreadable_frame++; return; }
+          if (el === globalThis.trustyOverlay?.host) return; // #12983: our own marks are not the page's.
+          let root = null;
+          try { root = globalThis.chrome?.dom?.openOrClosedShadowRoot?.(el); } catch { root = null; }
+          if (root?.hasChildNodes() && styleOf(el).visibility === "visible" && rendered(el)) counts.closed_shadow++;
+        },
+        skipped(inner, visible) {
+          if (visible) counts.unreadable_frame++;
+          else if (inner ? inner.body?.hasChildNodes() : scope) counts.hidden_frame++;
+        },
+      };
+      for (const el of walk(scope ?? document, seen)) void el;
+      const omitted = Object.entries(counts).filter(([, count]) => count > 0).map(([kind, count]) => ({kind, count}));
+      return {text, omitted};
     }
     // #11288: drop-named elements count once any walked node, light DOM, open shadow root or same-origin
     // frame, is draggable; the check covers the whole document, so a scoped read sees the same set.
@@ -378,8 +487,9 @@ globalThis.TrustyPageRead = (() => {
     // #11284: with include_text, the text keeps up to half the budget before elements fill the rest.
     let text = "";
     if (options.include_text) {
-      const source = scope ?? document.body;
-      text = cut(source ? redacted(source) : "", 65536); // #12246
+      const found = pageText(scope, 65536);
+      text = cut(found.text, 65536);
+      if (found.omitted.length) result.text_omitted = found.omitted; // #14810
     }
     const share = Math.min(Math.floor(budget / 2), bytes(text) - 2);
     // Elements fill the budget nearest the viewport first, then return in document order.
@@ -400,7 +510,15 @@ globalThis.TrustyPageRead = (() => {
       if (!result.text && result.elements.length) { result.elements.pop(); continue; }
       const key = ["text", "title", "url"].find(k => result[k]);
       if (!key) break;
-      result[key] = result[key].slice(0, Math.max(0, result[key].length - over));
+      // #14810: the longest start that fits; one character can take several bytes, as each marker's line breaks do.
+      const whole = result[key];
+      let low = 0, high = whole.length - 1;
+      while (low < high) {
+        const middle = Math.ceil((low + high) / 2);
+        result[key] = whole.slice(0, middle);
+        if (bytes(result) <= budget) low = middle; else high = middle - 1;
+      }
+      result[key] = whole.slice(0, low);
     }
     result.truncated = truncated;
     return result;
@@ -410,30 +528,57 @@ globalThis.TrustyPageRead = (() => {
   //   is cross-origin; only a root's read is reported, since a root's walk already covers its same-origin
   //   descendants. A root also lists `children`: the declared origins (from `src`) of the shown cross-origin
   //   http(s) frames its walk reaches, at most 50, for the denied list. Reads no page content.
-  // Test: tests/extension/test_frames.mjs `a granted child frame is read with attribution`.
+  //   #14810: `path` is this frame's place, the index of each window in its parent's down from the top, or null
+  //   below a frame in a shadow tree, which its parent's index leaves out. `hidden` lists the frames the walk found
+  //   not shown and `unread` the shown ones it could not enter, each as {key, origin}: `key` is the frame's path, else
+  //   its declared origin.
+  // Test: tests/extension/test_frames.mjs `a granted child frame is read with attribution`;
+  //   tests/extension/test_read_text_frames.py `test_a_hidden_permitted_frame_gives_no_text`.
   function pageFrames() {
     let root = window === window.top;
     if (!root) {
       try { root = window.parent.location.origin !== location.origin; } catch { root = true; }
     }
-    const children = new Set();
+    const children = new Set(), hidden = [], unread = [];
+    const indexIn = (parent, view) => {
+      for (let i = 0; i < parent.length; i++) if (parent[i] === view) return i;
+      return -1;
+    };
+    const placeOf = view => {
+      const path = [];
+      for (; view !== view.top; view = view.parent) {
+        const index = indexIn(view.parent, view);
+        if (index < 0) return null;
+        path.unshift(index);
+      }
+      return path.join("/");
+    };
+    const note = (list, el, origin) => list.push({key:(el.contentWindow && placeOf(el.contentWindow)) ?? origin, origin});
+    const declared = el => {
+      try {
+        const url = new URL(el.getAttribute("src") || "about:blank", el.ownerDocument.baseURI);
+        return url.protocol === "https:" || url.protocol === "http:" ? url.origin : "null";
+      } catch { return "null"; } // An unparsable src names no origin.
+    };
     const shown = el => el.getClientRects().length > 0 &&
       el.ownerDocument.defaultView.getComputedStyle(el).visibility === "visible";
     function scan(node) {
       for (const el of node.querySelectorAll("*")) {
         if (el.shadowRoot) scan(el.shadowRoot);
-        if (el.localName !== "iframe" && el.localName !== "frame" || !shown(el)) continue;
+        if (el.localName !== "iframe" && el.localName !== "frame") continue;
+        const origin = declared(el);
+        if (!shown(el)) { note(hidden, el, origin); continue; }
+        if (el.checkVisibility?.() === false) note(hidden, el, origin); // Such as in a closed <details>.
         let inner = null;
         try { inner = el.contentDocument; } catch { inner = null; }
         if (inner) { scan(inner); continue; }
-        try {
-          const url = new URL(el.getAttribute("src") || "about:blank", el.ownerDocument.baseURI);
-          if (url.protocol === "https:" || url.protocol === "http:") children.add(url.origin);
-        } catch { /* An unparsable src names no origin. */ }
+        note(unread, el, origin);
+        if (origin !== "null") children.add(origin);
       }
     }
     if (root) scan(document);
-    return {origin:location.origin, url:location.href.slice(0, 2048), root, children:[...children].slice(0, 50)};
+    return {origin:location.origin, url:location.href.slice(0, 2048), root, children:[...children].slice(0, 50),
+      path:placeOf(window), hidden, unread};
   }
   // In-page entry point for tests and the live check; the worker injects pageInspect itself.
   const pageRead = (reserve, options = {}) => pageInspect("read", reserve, options);

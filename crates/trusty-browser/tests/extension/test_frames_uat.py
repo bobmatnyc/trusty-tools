@@ -74,7 +74,33 @@ def pages(port):
         ("b.test", "/editor"): EDITOR,
         ("a.test", "/spoof"): SPOOF % port,
         ("a.test", "/sibling"): SIBLING,
+        # #14810: text in shadow roots and frames, driven by test_read_text_roots.py.
+        ("a.test", "/roots"): ROOTS.replace("PORT", str(port)),
+        ("a.test", "/same"): "<title>Same</title><p>SAME-FRAME-TEXT</p><div id=c></div><script>"
+        "c.attachShadow({mode:'closed'}).innerHTML = '<p>CLOSED-IN-FRAME</p>';</script>",
+        ("b.test", "/roots"): "<title>Child</title><button>Child button</button><p>CHILD-TEXT</p><div id=h></div>"
+        "<iframe src='/inner'></iframe><script>h.attachShadow({mode:'open'}).innerHTML = "
+        "'<p>CHILD-SHADOW-TEXT</p><input type=password value=LEAK-PW>';</script>",
+        ("b.test", "/inner"): "<title>Inner</title><p>CHILD-INNER-TEXT</p>",
+        ("b.test", "/unshown"): "<title>Unshown</title><button>Unshown button</button><p>LEAK-UNSHOWN-FRAME</p>",
     }
+
+
+# #14810: a shown b.test child, two hidden ones, a frame no script can enter, one that fails to load, two closed
+# shadow roots (one empty) and an open shadow root with a same-origin frame inside.
+ROOTS = """<title>Roots</title><button>Top button</button><p>TOP-TEXT</p>
+<div id="open"></div><div id="closed"></div><div id="empty"></div>
+<iframe id="shown" src="https://b.test:PORT/roots" width="500" height="200"></iframe>
+<iframe src="https://b.test:PORT/unshown" style="visibility:hidden"></iframe>
+<iframe src="https://b.test:PORT/unshown" style="display:none"></iframe>
+<iframe src="data:text/html,<p>DATA-TEXT</p>"></iframe>
+<iframe src="https://b.test:1/refused"></iframe>
+<script>
+open_ = document.getElementById("open").attachShadow({mode:"open"});
+open_.innerHTML = '<p>SHADOW-TEXT</p><iframe src="/same"></iframe>';
+document.getElementById("closed").attachShadow({mode:"closed"}).innerHTML = "<p>CLOSED-TEXT</p>";
+document.getElementById("empty").attachShadow({mode:"closed"});
+</script>"""
 
 
 SPOOF = """<title>Top</title><p id="log"></p>

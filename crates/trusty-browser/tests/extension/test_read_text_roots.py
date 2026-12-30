@@ -1,0 +1,211 @@
+"""The text of open shadow roots and same-origin frames in page_read, in headless Chromium (#14810).
+
+Why: `include_text` returned the top document's innerText only, which holds neither a shadow root's own content
+nor a frame's document, and the reply looked complete. Which text a page draws, only a real browser knows.
+What: injects the shipped extension/pages_read.js into inline pages and reads them. test_read_text_frames.py has the
+cases with cross-origin frames and the shipped extension.
+Run: python3 -m pytest crates/trusty-browser/tests/extension/test_read_text_roots.py
+"""
+
+import json
+import re
+import time
+from pathlib import Path
+
+import pytest
+
+from chromium_args import with_keychain
+
+sync_api = pytest.importorskip("playwright.sync_api")
+
+SCRIPT = Path(__file__).resolve().parents[2] / "extension" / "pages_read.js"
+# Shadow roots and same-origin frames are built from <template data-shadow> and <iframe srcdoc>, nested ones too.
+BUILD = """() => {
+  const build = root => {
+    for (const t of [...root.querySelectorAll("template[data-shadow]")]) {
+      const shadow = t.parentElement.attachShadow({mode:t.dataset.shadow});
+      shadow.append(t.content.cloneNode(true));
+      t.remove();
+      build(shadow);
+    }
+  };
+  build(document);
+}"""
+
+
+@pytest.fixture(scope="module")
+def browser():
+    with sync_api.sync_playwright() as driver:
+        chromium = driver.chromium.launch(args=with_keychain())
+        try:
+            yield chromium
+        finally:
+            chromium.close()
+
+
+@pytest.fixture()
+def show(browser):
+    """Load `body` in a page with the shipped reader; returns the page."""
+    opened = []
+
+    def load(body):
+        tab = browser.new_page(viewport={"width": 1000, "height": 800})
+        opened.append(tab)
+        tab.set_content("<!doctype html><title>T</title><body>" + body, wait_until="load")
+        for _ in range(3):  # A built shadow root can bring in a frame, which then has roots of its own.
+            for frame in tab.frames:
+                frame.evaluate(BUILD)
+            tab.wait_for_timeout(50)
+        tab.add_script_tag(path=str(SCRIPT))
+        return tab
+
+    yield load
+    for tab in opened:
+        tab.close()
+
+
+def read(tab, **options):
+    return tab.evaluate("o => TrustyPageRead.pageRead(512, {include_text:true, ...o})", options)
+
+
+def shadow(content, mode="open", light="", attrs=""):
+    return f'<div {attrs}><template data-shadow="{mode}">{content}</template>{light}</div>'
+
+
+def framed(content, attrs=""):
+    return f'<iframe {attrs} srcdoc="{content.replace(chr(34), "&quot;")}"></iframe>'
+
+
+def test_each_entered_root_gives_its_text_once_after_a_marker(show):
+    tab = show("<p>TOP</p>" + shadow("<p>SHADOW-A</p>" + shadow("<p>NESTED</p>") + framed("<p>FRAME-IN-SHADOW</p>"))
+               + framed("<p>FRAME</p>") + "<p>END</p>")
+    result = read(tab)
+    assert result["text"] == (
+        "TOP\n\nEND\n\n[within shadow #1]\nSHADOW-A\n\n[within shadow/shadow #2]\nNESTED\n\n"
+        "[within shadow/iframe #3]\nFRAME-IN-SHADOW\n\n[within iframe #4]\nFRAME"), result["text"]
+    assert "text_omitted" not in result and result["truncated"] is False
+    assert read(tab)["text"] == result["text"]
+    assert read(tab, include_text=False)["text"] == ""
+
+
+def test_slotted_text_comes_once_and_fallback_only_when_drawn(show):
+    tab = show(shadow("<h2>CARD</h2><slot></slot><slot name=empty>FALLBACK</slot><slot name=used>UNUSED</slot>",
+                      light="<p>SLOTTED</p><i slot=used>USED</i><b slot=none>UNSLOTTED</b>"))
+    text = read(tab)["text"]
+    for word in ["CARD", "SLOTTED", "FALLBACK", "USED"]:
+        assert len(re.findall(rf"\b{word}\b", text)) == 1, (word, text)
+    assert "UNUSED" not in text and "UNSLOTTED" not in text, text
+
+
+def test_text_directly_in_a_shadow_root_reads_as_the_page_shows_it(show):
+    tab = show(shadow("Direct\n   text<b> bold</b> tail <i> it </i> end<br>next line<div>BLOCK</div>after"
+                      "<svg width=90 height=20><title>SVG-TITLE</title><text y=15>SVG-TEXT</text></svg>"))
+    assert read(tab)["text"] == ("[within shadow #1]\nDirect text bold tail it end\nnext line\nBLOCK\nafterSVG-TEXT")
+
+
+HIDDEN = ("<style>LEAK-STYLE{}</style><script>'LEAK-SCRIPT'</script><template>LEAK-TEMPLATE</template>"
+          "<noscript>LEAK-NOSCRIPT</noscript><p style='display:none'>LEAK-NONE</p>"
+          "<p style='visibility:hidden'>LEAK-INVISIBLE</p><p>SHOWN</p>")
+
+
+@pytest.mark.parametrize("wrap", [shadow, framed], ids=["shadow", "frame"])
+def test_no_undrawn_text_comes_from_an_entered_root(show, wrap):
+    text = read(show(wrap(HIDDEN)))["text"]
+    assert "SHOWN" in text and "LEAK" not in text, text
+
+
+def test_no_text_comes_from_a_root_that_is_not_shown(show):
+    inner = "LEAK-DIRECT<p>LEAK-CHILD</p>" + shadow("LEAK-DEEP<p>LEAK-DEEPER</p>")
+    contents = 'style="display:contents"'
+    tab = show("<p>TOP</p>" + shadow(inner, attrs='style="display:none"')
+               + '<div style="display:none">' + shadow(inner, attrs=contents) + "</div>"
+               + shadow(inner, attrs='style="visibility:hidden"')
+               + shadow(inner, attrs='style="content-visibility:hidden"')
+               + "<details><summary>SUM</summary>" + shadow(inner) + framed("<p>LEAK-CLOSED</p>" + framed("LEAK-X"))
+               + "</details>" + shadow("<p>HOST</p>", light=shadow(inner, attrs=contents))
+               + shadow("<p>CONTENTS</p>direct", attrs=contents))
+    result = read(tab)
+    assert "LEAK" not in result["text"], result["text"]
+    assert "HOST" in result["text"] and "CONTENTS\ndirect" in result["text"]
+    assert result["text_omitted"] == [{"kind": "hidden_frame", "count": 1}]
+
+
+SECRETS = ('<input type="password" value="LEAK-PW"><input autocomplete="one-time-code" value="LEAK-OTP">'
+           '<input autocomplete="cc-number" value="LEAK-CARD"><textarea autocomplete="cc-csc">LEAK-CSC</textarea>'
+           '<div contenteditable="true" autocomplete="one-time-code">LEAK-EDIT</div>'
+           '<section>Code: <span contenteditable="true" autocomplete="new-password">LEAK-SPAN</span></section>'
+           '<select autocomplete="cc-exp-month" size="3"><option>LEAK-04</option><option selected>LEAK-05</option></select>'
+           '<p>PLAIN</p>and <i><b contenteditable="true" autocomplete="one-time-code"> LEAK-SPACE</b></i>')
+
+
+@pytest.mark.parametrize("wrap", [shadow, framed, lambda s: shadow(framed(shadow(s)))],
+                         ids=["shadow", "frame", "shadow-frame-shadow"])
+def test_every_secret_stays_withheld_in_each_root(show, wrap):
+    result = read(show(wrap(SECRETS)))
+    assert "PLAIN" in result["text"] and "Code:" in result["text"]
+    assert "LEAK" not in result["text"], result["text"]
+    assert not any("LEAK" in str(e.get("value")) + e["name"] for e in result["elements"]), result["elements"]
+
+
+def test_a_root_inside_a_secret_field_gives_no_text(show):
+    tab = show("<p>TOP</p>" + shadow("<b>LEAK-A</b>", attrs='autocomplete="one-time-code"')
+               + '<div contenteditable="true" autocomplete="cc-number"><span>' + shadow("LEAK-B" + framed("LEAK-C"))
+               + "</span></div>")
+    assert read(tab)["text"] == "TOP"
+
+
+def test_a_scoped_read_covers_the_roots_of_its_scope_only(show):
+    tab = show("<p>OUTSIDE</p>" + shadow("<p>OTHER</p>")
+               + '<div role="button">SCOPE' + shadow("<p>IN-SHADOW</p>" + framed("<p>IN-FRAME</p>")) + "</div>"
+               + shadow('<button style="display:block">DEEP' + shadow("<p>DEEPER</p>") + "</button>"))
+    refs = {e["name"]: e["ref"] for e in read(tab)["elements"]}
+    assert read(tab, scope_ref=refs["SCOPE"])["text"] == (
+        "SCOPE\n\n[within shadow #1]\nIN-SHADOW\n\n[within shadow/iframe #2]\nIN-FRAME")
+    assert read(tab, scope_ref=refs["DEEP"])["text"] == "DEEP\n\n[within shadow/shadow #1]\nDEEPER"
+
+
+def test_a_scope_hidden_since_its_ref_gives_no_text(show):
+    tab = show("<button>LEAK-ONE</button>" + framed("<button>LEAK-TWO</button>"))
+    refs = {e["name"]: e["ref"] for e in read(tab)["elements"]}
+    tab.evaluate("() => { document.querySelector('iframe').style.visibility = 'hidden'; }")
+    assert read(tab, scope_ref=refs["LEAK-TWO"])["text"] == ""
+    tab.evaluate("() => { document.querySelector('button').style.display = 'none'; }")
+    result = read(tab, scope_ref=refs["LEAK-ONE"])
+    assert result["text"] == "", result
+
+
+def test_text_not_collected_is_counted_without_a_cut(show):
+    tab = show("<p>TOP</p>" + framed("<p>LEAK-1</p>", 'style="display:none"')
+               + framed("<p>LEAK-2</p>", 'style="visibility:hidden"') + '<iframe style="display:none"></iframe>'
+               + framed("<p>LEAK-3</p>", "sandbox") + shadow(framed("<p>LEAK-4</p>", "sandbox")))
+    result = read(tab)
+    assert result["text"] == "TOP"
+    assert result["text_omitted"] == [{"kind": "hidden_frame", "count": 2}, {"kind": "unreadable_frame", "count": 2}]
+    assert result["truncated"] is False
+    assert "text_omitted" not in read(tab, include_text=False)
+
+
+@pytest.mark.parametrize("limit", [1000, 5000])
+def test_the_bound_holds_with_many_roots(show, limit):
+    tab = show("".join(shadow(f"<p>ROOT-{i} é</p><button>B{i}</button>") for i in range(300))
+               + framed("<p>x</p>", "sandbox"))
+    result = read(tab, max_chars=limit)
+    assert len(json.dumps(result, separators=(",", ":"), ensure_ascii=False).encode()) <= limit
+    assert result["truncated"] is True and "ROOT-0" in result["text"]
+    assert result["text_omitted"] == [{"kind": "unreadable_frame", "count": 1}]
+
+
+def test_a_large_page_with_many_shadow_roots_reads_quickly(show):
+    tab = show('<main id="m"></main>')
+    tab.evaluate("""() => { for (let i = 0; i < 5000; i++) {
+      const host = m.appendChild(document.createElement("div"));
+      host.attachShadow({mode:"open"}).innerHTML = "<style>p{margin:0}</style><p>Row " + i + "</p><b>x</b><i>y</i>";
+    } }""")
+    started = time.monotonic()
+    plain = read(tab, include_text=False)
+    middle = time.monotonic()
+    result = read(tab)
+    ended = time.monotonic()
+    print(f"plain {middle - started:.2f} s, with text {ended - middle:.2f} s")
+    assert plain["text"] == "" and "[within shadow #5000]" not in result["text"] and result["truncated"] is True
+    assert ended - middle < 5

@@ -76,6 +76,42 @@ globalThis.TrustyFrameActs = (() => {
     return out;
   }
 
+  // Why: a frame cannot tell that its page hides it, nor a page that a frame inside it was never read (#14810).
+  // What: from the pageFrames `hits` and those of the documents to read (`read`): `hidden(id)`, true when a frame
+  //   element on the way to frame `id` is not shown; `unread`, the shown frames of `read` Chrome did not inject into.
+  //   A frame in a shadow tree has no path, so it is matched by its origin: when one of two such frames of an origin
+  //   is hidden, both count as hidden.
+  // Test: tests/js/text_omitted.test.mjs.
+  function textGaps(hits, read) {
+    const keyOf = hit => hit.result?.path ?? hit.result?.origin;
+    const unshown = hits.flatMap(hit => hit.result?.hidden ?? []).map(f => f.key), known = new Set(hits.map(keyOf));
+    return {
+      hidden(id) {
+        const key = keyOf(hits.find(hit => hit.frameId === id));
+        return unshown.some(k => key === k || key.startsWith(k + "/"));
+      },
+      unread:read.flatMap(hit => hit.result.unread ?? []).filter(f => !known.has(f.key)),
+    };
+  }
+  // The longest start of `text`, shorter than it, that `fits` accepts; "" when none does (#14810).
+  function longest(text, fits) {
+    let low = 0, high = text.length - 1;
+    while (low < high) {
+      const middle = Math.ceil((low + high) / 2);
+      if (fits(text.slice(0, middle))) low = middle; else high = middle - 1;
+    }
+    return text.slice(0, low);
+  }
+  // The `text_omitted` field of a read, summed by kind from the lists of its documents, or no field when all is zero.
+  // `unread`, when given, replaces their unreadable_frame counts (#14810).
+  function tally(lists, unread = null) {
+    const text_omitted = ["closed_shadow", "hidden_frame", "unreadable_frame"].map(kind => ({kind,
+      count:kind === "unreadable_frame" && unread !== null ? unread :
+        lists.flatMap(list => list ?? []).reduce((sum, e) => e.kind === kind ? sum + e.count : sum, 0)}))
+      .filter(e => e.count > 0);
+    return text_omitted.length ? {text_omitted} : {};
+  }
+
   // Why: an action on a frame-scoped ref must run only in the child document a read reported, only while the
   //   lease's top document is current and the extension holds host permission for the child's own origin
   //   (#11808); it must never fall back to the top frame, and its refusals must name that child.
@@ -235,5 +271,5 @@ globalThis.TrustyFrameActs = (() => {
     return {of, tag, lost, locate, watch, witnessed};
   }
 
-  return {pageWitness, pageWitnessTop, pageWitnessed, pageSettle, FRAME_REF, worker};
+  return {pageWitness, pageWitnessTop, pageWitnessed, pageSettle, FRAME_REF, textGaps, longest, tally, worker};
 })();

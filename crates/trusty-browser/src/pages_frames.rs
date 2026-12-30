@@ -9,6 +9,7 @@
 //! hosts of the child frames a result read, for the `frames` audit field.
 //! [`acted`] (#11808) splits the `frame` an action on a frame-scoped ref ran
 //! in off its result, so the op's shape check and the audit both see it.
+//! [`omitted`] (#14810) checks a read's optional `text_omitted` counts.
 //! Test: `a_result_with_frames_passes_and_an_unknown_field_still_refuses`,
 //! `child_hosts_names_each_child_frame_once`,
 //! `an_action_result_names_its_frame_or_is_refused` below.
@@ -84,6 +85,40 @@ pub fn framed(value: &Json, shape: Shape) -> Result<Json, Refusal> {
         }
     }
     Ok(value.clone())
+}
+
+/// One `text_omitted` entry (#14810).
+pub const OMITTED: Shape = &[("kind", &[Ty::Str]), ("count", &[Ty::Int])];
+/// The kinds of text a read may say it did not collect (#14810).
+pub const OMITTED_KINDS: &[&str] = &["closed_shadow", "hidden_frame", "unreadable_frame"];
+
+/// Why: a read names the text it did not collect (#14810); an older extension
+/// sends no such field, and every other unknown key must still be refused.
+/// What: splits the optional `text_omitted` off a `page_read` result and
+/// returns the rest, for [`framed`], and the list. The list holds one to
+/// three entries, each exactly [`OMITTED`] with a kind of [`OMITTED_KINDS`]
+/// named once and a count above 0, else `BrowserRefused`. With `read` false
+/// nothing is split, so the op's shape check refuses the key.
+/// Test: `a_read_may_count_omitted_text_and_nothing_else`.
+pub fn omitted(raw: &Json, read: bool) -> Result<(Json, Option<Json>), Refusal> {
+    let (true, Json::Object(pairs), Some(list)) = (read, raw, raw.get("text_omitted")) else {
+        return Ok((raw.clone(), None));
+    };
+    let mut kinds: Vec<&str> = Vec::new();
+    for entry in entries(Some(list), OMITTED_KINDS.len())? {
+        pages::shaped(entry, OMITTED)?;
+        let kind = entry.get("kind").and_then(Json::as_str);
+        let kind = kind.filter(|k| OMITTED_KINDS.contains(k) && !kinds.contains(k));
+        if !matches!(entry.get("count"), Some(Json::Int(n)) if *n > 0) {
+            return Err(refused());
+        }
+        kinds.push(kind.ok_or_else(refused)?);
+    }
+    if kinds.is_empty() {
+        return Err(refused());
+    }
+    let rest = pairs.iter().filter(|(k, _)| k != "text_omitted").cloned();
+    Ok((Json::Object(rest.collect()), Some(list.clone())))
 }
 
 /// Why a tab gave no frame (#12440): the `reason` of [`NOT_PAINTED`]. A
@@ -281,6 +316,37 @@ mod tests {
         }
         let found = r#"{"document":"D","origin":"https://a.test","matches":[],"truncated":false,"frames":[{"id":0,"origin":"o","url":"u","document":"D"}],"denied_frames":[]}"#;
         assert!(framed(&parse(found), pages::FOUND).is_ok());
+    }
+
+    // #14810: an older extension's read has no `text_omitted`; a newer one's is checked entry by entry.
+    #[test]
+    fn a_read_may_count_omitted_text_and_nothing_else() {
+        let old = parse(&format!("{{{READ}}}"));
+        assert_eq!(omitted(&old, true), Ok((old.clone(), None)));
+        let list = r#"[{"kind":"closed_shadow","count":2},{"kind":"unreadable_frame","count":1}]"#;
+        let new = parse(&format!(r#"{{{READ},"text_omitted":{list}}}"#));
+        assert_eq!(omitted(&new, true), Ok((old, Some(parse(list)))));
+        // page_find carries no text, so its shape check still refuses the key.
+        let (kept, none) = omitted(&new, false).expect("unsplit");
+        assert!(none.is_none() && framed(&kept, pages::READ).is_err());
+        for bad in [
+            "[]",
+            "null",
+            "{}",
+            r#"[{"kind":"canvas","count":1}]"#,
+            r#"[{"kind":"hidden_frame","count":0}]"#,
+            r#"[{"kind":"hidden_frame","count":-1}]"#,
+            r#"[{"kind":"hidden_frame","count":"1"}]"#,
+            r#"[{"kind":"hidden_frame"}]"#,
+            r#"[{"kind":"hidden_frame","count":1,"text":"x"}]"#,
+            r#"[{"kind":"hidden_frame","count":1},{"kind":"hidden_frame","count":1}]"#,
+        ] {
+            let raw = parse(&format!(r#"{{{READ},"text_omitted":{bad}}}"#));
+            assert!(omitted(&raw, true).is_err(), "{bad}");
+        }
+        let extra = parse(&format!(r#"{{{READ},"text_omitted":{list},"extra":1}}"#));
+        let (rest, _) = omitted(&extra, true).expect("split");
+        assert!(framed(&rest, pages::READ).is_err());
     }
 
     #[test]
