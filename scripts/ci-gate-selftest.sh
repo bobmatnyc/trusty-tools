@@ -270,6 +270,56 @@ assert_eq "website-tests.yml no longer defines the corpus job" "0" \
 
 # ---------------------------------------------------------------------------
 echo
+echo "dispatch base:"
+# #14760: the manual run's `base` input, wiring first.
+assert_eq "workflow_dispatch declares the base input" "1" \
+  "$(sed -n '/^  workflow_dispatch:$/,/^[a-z]/p' "$ci" | grep -c '^      base:$')"
+assert_eq "all three base readers take the input first" "3" \
+  "$(printf '%s\n' "$cf_job" | grep -cE "^          (BASE|[A-Z_]+_BASE): \\$\{\{ inputs\.base && \(steps\.base-ref\.outputs\.sha \|\| 'refs/dispatch-base-unresolved'\) \|\|")"
+assert_eq "a given base is resolved by the script" "1" \
+  "$(printf '%s\n' "$cf_job" | grep -c '^            exec bash scripts/ci-dispatch-base\.sh$')"
+# shellcheck disable=SC2016  # a literal `${{ }}` expression, matched as text
+assert_eq "the input reaches the shell through env only" "0" \
+  "$(grep -F '${{ inputs.base' "$ci" | grep -vcE '^          [A-Z_]+: \$\{\{ inputs\.base')"
+assert_eq "a base on a main dispatch is refused" "1" \
+  "$(grep -cF "github.event_name == 'workflow_dispatch' && inputs.base != '' && github.ref == 'refs/heads/main'" "$ci")"
+# The script, in a clone of a fixture: `main` is one commit behind `side`.
+DB="$(mktemp -d)"
+dbg() { git -C "$DB/repo" -c user.name=selftest -c user.email=selftest "$@" >/dev/null 2>&1; }
+git init -q "$DB/repo"
+dbg checkout -b main
+dbg commit --allow-empty -m one
+dbg checkout -b side
+dbg commit --allow-empty -m two
+git clone -q "file://$DB/repo" "$DB/clone" >/dev/null 2>&1
+# dbase <input>: "ok <sha>" or "fail".
+dbase() {
+  local out
+  : >"$DB/out"
+  if (cd "$DB/clone" && DISPATCH_BASE="$1" GITHUB_OUTPUT="$DB/out" \
+    "$REPO_ROOT/scripts/ci-dispatch-base.sh" >/dev/null 2>&1); then
+    out="ok $(sed -n 's/^sha=//p' "$DB/out")"
+  else
+    out="fail$(cat "$DB/out")"
+  fi
+  printf '%s' "$out"
+}
+git -C "$DB/clone" checkout -q --detach origin/side
+base_sha="$(git -C "$DB/repo" rev-parse main)"
+assert_eq "full SHA" "ok ${base_sha}" "$(dbase "$base_sha")"
+assert_eq "abbreviated SHA" "ok ${base_sha}" "$(dbase "${base_sha:0:12}")"
+assert_eq "branch name" "ok ${base_sha}" "$(dbase main)"
+assert_eq "unknown SHA" "fail" "$(dbase 0123456789012345678901234567890123456789)"
+assert_eq "unknown ref" "fail" "$(dbase no-such-branch)"
+assert_eq "empty input" "fail" "$(dbase '')"
+assert_eq "option-shaped input" "fail" "$(dbase '--upload-pack=x')"
+assert_eq "shell metacharacters" "fail" "$(dbase 'main;echo')"
+assert_eq "refspec" "fail" "$(dbase 'main:refs/heads/x')"
+assert_eq "base equal to HEAD" "fail" "$(dbase side)"
+rm -rf "$DB"
+
+# ---------------------------------------------------------------------------
+echo
 echo "vmtest-harness:"
 vm_pr="$(sed -n '/^  pull_request:$/,/^[a-z]/p' .github/workflows/vmtest-harness.yml)"
 assert_eq "pull_request is path-filtered to the harness" "1" \
