@@ -1,6 +1,9 @@
 //! `undo`: the old state comes back, and nothing newer is lost.
 
+use std::os::unix::fs::symlink;
+
 use super::*;
+use crate::undo::undo_on;
 use crate::{RECEIPT_FORMAT, Receipt, StepState, apply, undo};
 
 /// Applies `Docs` and `Text` rules and returns the state before.
@@ -161,4 +164,38 @@ fn a_chain_without_its_intent_lines_is_not_complete_after_undo() {
     assert_eq!(receipt.steps[1].state, StepState::Done);
     let report = undo(&tree.scope(), &receipt).unwrap();
     assert!(!report.is_complete(), "{report:?}");
+}
+
+/// #14734: the swap happens after the check, just before the removal. A
+/// removal by path would follow the link and remove the outside folder.
+#[test]
+fn a_parent_swapped_for_a_symlink_during_undo_keeps_outside_folders() {
+    let (tree, receipt, _) = applied();
+    let outside = Tree::new(&[("keep", "")]);
+    std::fs::create_dir(outside.at("2026")).unwrap();
+    let before = outside.state();
+    let (created, real, aside) = (tree.at("Docs/2026"), tree.at("Docs"), tree.at("aside"));
+    let link = outside.root.clone();
+    let host = Fake {
+        before_remove: Some(Box::new(move |dir: &Path| {
+            if dir == created {
+                std::fs::rename(&real, &aside)?;
+                symlink(&link, &real)?;
+            }
+            Ok(())
+        })),
+        ..Fake::default()
+    };
+    let report = undo_on(&host, &tree.scope(), &receipt).unwrap();
+    assert_eq!(outside.state(), before, "{report:?}");
+    // The folder that was opened, now at `aside`, lost its empty `2026`.
+    assert!(
+        report.removed_folders.contains(&tree.at("Docs/2026")),
+        "{report:?}"
+    );
+    let state = tree.state();
+    assert_eq!((&*state["aside"], &*state["in/a.pdf"]), ("<dir>", "1"));
+    assert!(!state.contains_key("aside/2026"));
+    // `Docs` is a link now, so it is kept and reported.
+    assert!(!report.is_complete());
 }

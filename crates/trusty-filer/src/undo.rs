@@ -261,8 +261,9 @@ fn remove_folder(
             return;
         }
     }
-    // `remove_dir` fails on a folder that is not empty.
-    match std::fs::remove_dir(path) {
+    // Fails on a folder that is not empty.
+    // #14734: in the parent held open, so a symlink swapped in cannot redirect it.
+    match facts.remove_dir(parent, name) {
         Ok(()) => report.removed_folders.push(path.to_path_buf()),
         Err(e) => {
             report.kept_folders.push(kept(e.to_string()));

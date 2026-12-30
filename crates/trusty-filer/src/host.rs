@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 
 use crate::error::is_not_found;
 use crate::names::fold_key;
-use rustix::fs::{RenameFlags, renameat_with, statfs};
+use rustix::fs::{AtFlags, RenameFlags, renameat_with, statfs, unlinkat};
 
 /// A name in a folder that is held open.
 ///
@@ -48,7 +48,7 @@ pub(crate) struct Volume {
     pub kind: VolumeKind,
 }
 
-/// The questions and the two changes that tests replace.
+/// The questions and the three changes that tests replace.
 pub(crate) trait Host {
     /// The volume that holds the folder `dir`.
     fn volume(&self, dir: &Path) -> Result<Volume, String>;
@@ -61,6 +61,8 @@ pub(crate) trait Host {
     /// Moves `from` to `to` within their open folders, and fails when `to`
     /// exists.
     fn rename(&self, from: Entry<'_>, to: Entry<'_>) -> io::Result<()>;
+    /// Removes the empty folder `dir` from its open parent.
+    fn remove_dir(&self, dir: Entry<'_>) -> io::Result<()>;
     /// Writes a line of the receipt file. An error can leave a part of it.
     fn append(&self, file: &mut File, line: &[u8]) -> io::Result<()>;
 }
@@ -161,6 +163,12 @@ impl Host for Os {
         // #14734: relative to the open folders, so no name above them is looked up again.
         renameat_with(from.dir, from.name, to.dir, to.name, RenameFlags::NOREPLACE)
             .map_err(io::Error::from)
+    }
+
+    fn remove_dir(&self, dir: Entry<'_>) -> io::Result<()> {
+        debug_assert_eq!(dir.path.file_name(), Some(OsStr::new(dir.name)));
+        // #14734: relative to the open parent, like a move.
+        unlinkat(dir.dir, dir.name, AtFlags::REMOVEDIR).map_err(io::Error::from)
     }
 
     fn append(&self, file: &mut File, line: &[u8]) -> io::Result<()> {

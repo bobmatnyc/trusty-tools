@@ -223,13 +223,32 @@ impl<'a> Facts<'a> {
 
     /// Creates the folder `name` in `dir`, which must exist.
     ///
-    /// Test: `apply_moves_the_files_and_keeps_their_dates`.
+    /// Test: `apply_moves_the_files_and_keeps_their_dates`,
+    /// `make_dir_creates_nothing_through_a_parent_swapped_for_a_symlink`.
     pub(crate) fn make_dir(&self, dir: &Path, name: &str) -> Result<(), FilerError> {
         self.check_resolved(dir)?;
         // #14734: in the folder held open, like a move.
         let fd = self.open_dir(dir)?;
         mkdirat(fd, name, Mode::RWXU | Mode::RWXG | Mode::RWXO)
             .map_err(|e| FilerError::io(&dir.join(name), e.into()))
+    }
+
+    /// Removes the empty folder `name` from `dir`, the caller having checked
+    /// `dir`.
+    ///
+    /// Test: `a_parent_swapped_for_a_symlink_during_undo_keeps_outside_folders`.
+    pub(crate) fn remove_dir(&self, dir: &Path, name: &str) -> Result<(), FilerError> {
+        // #14734: in the folder held open, like a move.
+        let fd = self.open_dir(dir)?;
+        let path = dir.join(name);
+        let entry = Entry {
+            dir: fd.as_fd(),
+            name,
+            path: &path,
+        };
+        self.host
+            .remove_dir(entry)
+            .map_err(|e| FilerError::io(&path, e))
     }
 
     /// Opens `dir` from its granted root, one folder at a time, following no
@@ -241,8 +260,9 @@ impl<'a> Facts<'a> {
     /// name, and a `dir` outside the granted folders. A folder moved away
     /// whole after it was opened takes the moved file with it, as it takes the
     /// files already inside.
-    /// Test: `a_parent_swapped_for_a_symlink_during_the_move_keeps_files_in_scope`.
-    fn open_dir(&self, dir: &Path) -> Result<OwnedFd, FilerError> {
+    /// Test: `a_parent_swapped_for_a_symlink_during_the_move_keeps_files_in_scope`,
+    /// `open_dir_refuses_a_symlink_on_the_way`.
+    pub(crate) fn open_dir(&self, dir: &Path) -> Result<OwnedFd, FilerError> {
         let root = self.scope.root_of(dir)?;
         let outside = || FilerError::OutsideScope {
             path: dir.to_path_buf(),

@@ -3,6 +3,7 @@
 
 mod apply;
 mod cloud;
+mod facts;
 mod plan;
 mod receipt;
 mod rules;
@@ -27,6 +28,7 @@ use crate::{FilerError, Job, Op, Organize, Plan, Scope, SkipReason};
 const MARCH: u64 = 1_772_668_800;
 
 type OnRename = Box<dyn Fn(usize, &Path, &Path) -> io::Result<()>>;
+type OnRemove = Box<dyn Fn(&Path) -> io::Result<()>>;
 
 /// [`Os`] with set answers.
 #[derive(Default)]
@@ -40,6 +42,8 @@ struct Fake {
     /// Runs after the rename.
     after_rename: Option<OnRename>,
     renames: Cell<usize>,
+    /// Runs before a folder is removed; an error replaces the removal.
+    before_remove: Option<OnRemove>,
     /// The number, from 0, of the receipt line that is cut in half and fails.
     torn_line: Option<usize>,
     lines: Cell<usize>,
@@ -83,6 +87,13 @@ impl Host for Fake {
             Some(hook) => hook(n, from.path, to.path),
             None => Ok(()),
         }
+    }
+
+    fn remove_dir(&self, dir: Entry<'_>) -> io::Result<()> {
+        if let Some(hook) = &self.before_remove {
+            hook(dir.path)?;
+        }
+        Os.remove_dir(dir)
     }
 
     fn append(&self, file: &mut File, line: &[u8]) -> io::Result<()> {
