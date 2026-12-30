@@ -25,8 +25,8 @@
   // renders. The decision is a tested pure function, not template logic.
   // #14646: the stat cards read through the same rule, so a total a partial
   // reply left null shows as unknown rather than 0.
-  // #14646: a palace list or a row's usage the reply did not finish reads as
-  // "unknown", never as "No palaces found." or "never".
+  // #14646: an unfinished palace list shows PALACES_UNKNOWN, not the empty
+  // message, and a row whose usage was not read shows "unknown", not "never".
   import {
     countCell,
     palaceLastUsedCell,
