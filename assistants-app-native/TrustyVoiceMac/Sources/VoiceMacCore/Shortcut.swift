@@ -62,6 +62,8 @@ public struct Shortcut: Codable, Equatable, Sendable {
     var viewMode: ViewMode { get set }
     /// How clear Mini is; nil until the user chooses.
     var clearness: Double? { get set }
+    /// The highest build that the user was told about; 0 at first.
+    var noticedBuild: Int { get set }
 }
 
 @MainActor public final class DefaultsStore: SettingsStore {
@@ -96,6 +98,11 @@ public struct Shortcut: Codable, Equatable, Sendable {
     public var viewMode: ViewMode {
         get { defaults.string(forKey: "viewMode").flatMap(ViewMode.init) ?? .mini }
         set { defaults.set(newValue.rawValue, forKey: "viewMode") }
+    }
+
+    public var noticedBuild: Int {
+        get { defaults.integer(forKey: "noticedBuild") }
+        set { defaults.set(newValue, forKey: "noticedBuild") }
     }
 
     public var clearness: Double? {

@@ -19,6 +19,7 @@ import VoiceMacCore
     private var isAskingAboutQuit = false
     private var isCheckingForUpdates = false
     private var updateAnswer: UpdateAnswer?
+    private let updates = UpdateWatch(check: { await BuildSignature.check() }, pause: { try? await Task.sleep(for: $0) })
 
     static func main() {
         let delegate = TrustyVoiceMacApp()
@@ -72,7 +73,15 @@ import VoiceMacCore
         Task { [weak self] in
             while let app = self?.app {
                 app.refreshPermissions()
+                app.offerUpdateNotice()
                 try? await Task.sleep(for: .seconds(1))
+            }
+        }
+        app.openUpdateDetails = { [weak self] in self?.checkForUpdates() }
+        Task { [weak self] in
+            while let self {
+                self.app?.learn(await updates.look())
+                try? await Task.sleep(for: .seconds(3_600))
             }
         }
     }
@@ -218,6 +227,10 @@ import VoiceMacCore
         if app.isAccessibilityMissing { add(to: menu, "Accessibility Is Off. Open Settings", #selector(openAccessibility)) }
         add(to: menu, "Credits and Licenses", #selector(showCredits))
         add(to: menu, "Version \(Self.version)", nil, enabled: false)
+        if let build = app.readyBuild {
+            add(to: menu, "Build \(build.number) Is Ready. Show Where", #selector(checkForUpdates),
+                enabled: !isCheckingForUpdates && app.canCheckForUpdates)
+        }
         add(to: menu, isCheckingForUpdates ? "Checking for Updates…" : "Check for Updates", #selector(checkForUpdates),
             enabled: !isCheckingForUpdates && app.canCheckForUpdates)
         add(to: menu, "Quit Trusty Voice", #selector(quit))
@@ -263,11 +276,15 @@ import VoiceMacCore
     @objc private func showCredits() {
         if let file = Bundle.main.url(forResource: "Credits", withExtension: "txt") { NSWorkspace.shared.open(file) }
     }
-    /// Only at this click. The answer opens from the run loop: a window that waits for a click inside a task would hold all others.
+    /// Also for the line and the notice of a ready build, so its signature is checked again. The answer opens from the run
+    /// loop: a window that waits for a click inside a task would hold all others.
     @objc private func checkForUpdates() {
+        guard !isCheckingForUpdates else { return }
         isCheckingForUpdates = true
         Task {
-            updateAnswer = await BuildSignature.check()
+            let answer = await updates.look()
+            app?.learn(answer, isAsked: true)
+            updateAnswer = answer
             isCheckingForUpdates = false
             perform(#selector(showUpdateAnswer), with: nil, afterDelay: 0)
         }

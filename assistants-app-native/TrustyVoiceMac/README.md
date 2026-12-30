@@ -71,6 +71,16 @@ it, and a dictation or the recording of a meeting is ended only after a question
 signed app in a folder such as `build-20`. `UpdateFolder` offers only a newer number for this processor and this macOS, signed by the
 team of the running app and not changed since. It asks no server and installs nothing. When something there is damaged, unreadable or
 from another signer and no good build is newer, the check says that it failed; an ad hoc copy has no team, so its check always fails.
+A folder that does not answer within 20 seconds is a failed check too, and the main thread never waits for it.
+
+The app also looks by itself, at the start and once an hour. For a newer build it shows one notice (`UpdateNotice`), once for each
+number, and only while nothing else happens: no dictation, kept text, tester or open list. The notice says that a restart empties the list of
+past texts and that nothing happens by itself. After "Put Away" only a line in the menu is left. That line and "Show Where" check the build
+again before they say where it is. A failed look shows no notice.
+
+`scripts/publish-local.sh <stage> <sha256> released` puts a signed build of `dist` into that folder, by hand and only when it is released
+for the user. The sum is that of the program after signing. It replaces nothing and does not touch the running app; a build is taken back by
+removing its folder.
 
 With Full the app is an ordinary one: the name menu, File with Quit, a Dock icon and a place in the app switcher. With Mini
 it is an accessory without them. `isOrdinaryApp` decides, and `Presence` tells macOS. The change can move the keyboard, so it

@@ -81,7 +81,7 @@ extension DictationController {
         guard isMiniVisible else { return false }
         switch phase {
         case .preparing, .notice, .held: return true
-        case .idle, .starting, .recording, .transcribing, .inserting: return draft != nil || isPaneOpen || isHistoryOpen
+        case .idle, .starting, .recording, .transcribing, .inserting: return draft != nil || isPaneOpen || isHistoryOpen || showsUpdateNotice
         }
     }
 

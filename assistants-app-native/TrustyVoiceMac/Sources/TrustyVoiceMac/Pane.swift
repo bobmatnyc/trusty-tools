@@ -90,7 +90,7 @@ import VoiceMacCore
         _ = (app.phase, app.draftProblem, app.isBlockedByHeldText, app.isShortcutRefused, app.showsClashNote,
              app.isAccessibilityMissing, app.isHistoryOpen, app.isPaneOpen, app.history.entries.count, app.engine,
              app.model, app.isPreparing, app.download?.engine, app.engineProblem, app.isHeldTextHidden, app.heldSignals,
-             app.hasEarlierText, app.quitLine)
+             app.hasEarlierText, app.quitLine, app.showsUpdateNotice)
         watchForPasswordFields()
         guard app.isDetailVisible || app.needsHeldNotice else {
             panel.takesKeys = false

@@ -55,6 +55,12 @@ public enum Phase: Equatable, Sendable {
     /// The entry that was copied last, so that its button can say so.
     public internal(set) var copiedID: Int?
 
+    /// The newer build of the last look, and the notice about one; see UpdateNotice.swift.
+    public internal(set) var readyBuild: ReadyBuild?
+    public internal(set) var updateNotice: ReadyBuild?
+    /// Checks again and says where the build is.
+    @ObservationIgnored public var openUpdateDetails: @MainActor () -> Void = {}
+
     // The cue of the folded Mini; see DictationController+Ready.swift.
     var placeAcceptsText = false
     var isKeyboardProtected = false

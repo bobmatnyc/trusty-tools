@@ -9,15 +9,20 @@ import VoiceMacCore
 enum BuildSignature {
     static let folder = URL.applicationSupportDirectory.appending(path: "io.trusty.voice.mac/Updates")
 
-    /// Off the main thread, because a signature is checked against every file of the app.
+    /// Off the main thread, because a signature is checked against every file of the app. On a thread of its own, because a disk that
+    /// does not answer can hold it for ever.
     static func check() async -> UpdateAnswer {
-        await Task.detached(priority: .utility) {
-            guard let team = ownTeam(), let running = (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String).flatMap({ Int($0) })
-            else { return .failed }
-            let system = ProcessInfo.processInfo.operatingSystemVersion
-            return UpdateFolder(folder, running: running, system: [system.majorVersion, system.minorVersion, system.patchVersion],
-                                isTrusted: { isSigned($0, by: team) }, runsHere: { hasOwnProcessor($0) }).look()
-        }.value
+        await withCheckedContinuation { done in
+            DispatchQueue.global(qos: .utility).async { done.resume(returning: look()) }
+        }
+    }
+
+    private static func look() -> UpdateAnswer {
+        guard let team = ownTeam(), let running = (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String).flatMap({ Int($0) })
+        else { return .failed }
+        let system = ProcessInfo.processInfo.operatingSystemVersion
+        return UpdateFolder(folder, running: running, system: [system.majorVersion, system.minorVersion, system.patchVersion],
+                            isTrusted: { isSigned($0, by: team) }, runsHere: { hasOwnProcessor($0) }).look()
     }
 
     private static func ownTeam() -> String? {

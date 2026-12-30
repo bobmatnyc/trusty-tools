@@ -19,7 +19,9 @@ struct PaneView: View {
                     Button("Open a recording…", action: openRecording)
                 }
                 if app.isListInPane { HistoryView(app: app, height: 220).buttonStyle(.bordered) }
-                if app.phase == .idle || app.phase == .recording, app.draft == nil {
+                // The notice of a newer build has its own button.
+                if app.phase == .idle || app.phase == .recording, app.draft == nil,
+                   !app.showsUpdateNotice || app.isPaneOpen || app.isHistoryOpen {
                     HStack {
                         Spacer()
                         Button("Close") {
@@ -70,7 +72,8 @@ struct SessionNotes: View {
 
     @ViewBuilder private var content: some View {
         switch app.phase {
-        case .idle, .starting, .recording, .transcribing, .inserting: EmptyView()
+        case .idle: if app.showsUpdateNotice, let build = app.updateNotice { updateNotice(build) }
+        case .starting, .recording, .transcribing, .inserting: EmptyView()
         case .preparing:
             HStack {
                 ProgressView().controlSize(.small)
@@ -117,6 +120,16 @@ struct SessionNotes: View {
                 line("An earlier text was not inserted either. It is in Past Transcriptions; the buttons here do not concern it.")
                     .foregroundStyle(.secondary)
             }
+        }
+    }
+
+    @ViewBuilder private func updateNotice(_ build: ReadyBuild) -> some View {
+        Text(build.title).font(.headline).accessibilityAddTraits(.isHeader)
+        line(ReadyBuild.restartLine)
+        HStack {
+            Button("Show Where") { app.showUpdatePlace() }
+            Spacer()
+            Button("Put Away") { app.putUpdateNoticeAway() }
         }
     }
 

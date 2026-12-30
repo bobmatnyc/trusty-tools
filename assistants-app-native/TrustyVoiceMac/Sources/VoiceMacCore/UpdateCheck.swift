@@ -19,7 +19,7 @@ public enum UpdateAnswer: Equatable, Sendable {
 
     public var line: String {
         switch self {
-        case .ready(let build): "It is in \(build.place.path(percentEncoded: false)). Nothing was installed."
+        case .ready(let build): "It is in \(build.place.path(percentEncoded: false)). Nothing was installed. \(ReadyBuild.restartLine)"
         case .upToDate: "Trusty Voice looked for builds on this Mac only."
         case .failed: "The folder for new builds or a build in it could not be read, a build is damaged or from another signer, or this copy of Trusty Voice has no signature of its own. Nothing was changed."
         }

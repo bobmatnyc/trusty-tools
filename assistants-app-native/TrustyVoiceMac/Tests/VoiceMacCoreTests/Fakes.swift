@@ -300,6 +300,7 @@ struct FakeError: Error {}
     var engine = EngineID.apple
     var viewMode = ViewMode.mini
     var clearness: Double?
+    var noticedBuild = 0
 }
 
 @MainActor final class FakeLog: EventLog {
