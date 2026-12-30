@@ -105,7 +105,8 @@ pub enum AdminCommand {
 /// What: [`admin_caller_check`]; a refusal is the error (exit 1). Then one
 /// arm per [`AdminCommand`], each calling the handler the verb used before.
 /// Test: `every_admin_verb_parses`; the check itself in
-/// `agent_ancestor_is_refused`, `unreadable_ancestry_is_refused`.
+/// `agent_ancestor_is_refused`, `unreadable_ancestry_is_refused`; that it runs
+/// before the verb in `admin_binary_refuses_an_agent_marker_before_any_verb_runs`.
 pub async fn run_admin(command: AdminCommand) -> Result<()> {
     admin_caller_check()?;
     // Seam for check (3), operator presence (macOS LocalAuthentication) per

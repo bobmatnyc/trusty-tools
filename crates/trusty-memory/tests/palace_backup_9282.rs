@@ -973,3 +973,61 @@ fn normal_doctor_runs_no_store_check() {
     );
     assert_eq!(sized_tree(&palaces), before);
 }
+
+/// Every path under `dir` with its length and modification time.
+fn stamped_tree(dir: &Path) -> Vec<(PathBuf, u64, std::time::SystemTime)> {
+    sized_tree(dir)
+        .into_iter()
+        .map(|(path, len)| {
+            let mtime = std::fs::symlink_metadata(&path)
+                .and_then(|m| m.modified())
+                .expect("mtime");
+            (path, len, mtime)
+        })
+        .collect()
+}
+
+/// Why (mm-T0r): the agent check must run before any verb. With an agent
+/// marker set, `trusty-memory-admin palace backup` must refuse and write
+/// nothing.
+/// Catches: the check removed from `run_admin`, or moved after the dispatch:
+/// on this seeded palace the backup would then succeed and write a directory.
+/// Under an agent shell the ancestry check refuses first, so the marker path
+/// itself is proved only in CI or on EVO.
+/// Test: itself.
+#[test]
+fn admin_binary_refuses_an_agent_marker_before_any_verb_runs() {
+    let src = tempfile::tempdir().expect("src");
+    seed_on_disk(src.path(), "cli-agent");
+    let dd = data_dir(src.path());
+    let before = stamped_tree(&dd.join("palaces"));
+    for (marker, value) in [
+        ("CLAUDECODE", "1"),
+        ("TM_MANAGED_SESSION_ID", "tm-session-x"),
+    ] {
+        let out = Command::new(bin())
+            .args(["palace", "backup", "cli-agent"])
+            .current_dir(src.path())
+            .env("TRUSTY_DATA_DIR_OVERRIDE", src.path())
+            .env("TRUSTY_SKIP_PALACE_ENFORCEMENT", "1")
+            .env("RUST_LOG", "warn")
+            .env(marker, value)
+            .output()
+            .expect("spawn trusty-memory-admin");
+        assert!(!out.status.success(), "{marker}: {}", text(&out));
+        assert!(
+            text(&out).contains("trusty-memory-admin refuses"),
+            "{marker}: {}",
+            text(&out)
+        );
+        assert!(
+            !legacy_manual(&dd).join("cli-agent").exists(),
+            "{marker}: no backup written"
+        );
+    }
+    assert_eq!(
+        stamped_tree(&dd.join("palaces")),
+        before,
+        "the palace is untouched"
+    );
+}
