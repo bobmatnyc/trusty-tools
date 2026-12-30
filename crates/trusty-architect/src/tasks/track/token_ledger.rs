@@ -11,11 +11,15 @@
 //! takes the last `Task:` prompt of its session within 12 h; a subagent turn
 //! takes its dispatch prompt's id, else its parent's task at its first line.
 //! The state file is a writer: it loads from and saves to a
-//! [`ShadowRoot`] only (#12292 item 3).
-//! Test: `token_ledger_matches_python` (tests/tasks_track_part2.rs).
+//! [`ShadowRoot`] only (#12292 item 3). A replaced, cut or returned
+//! transcript is reread whole and its counted turns (up to `hi`) skipped;
+//! each discovery prunes the file state (`token_prune`). See
+//! Architect df1e618b8c, 9222f6e13b.
+//! Test: `token_ledger_matches_python`, `token_reread_matches_python`,
+//! `token_prune_matches_python` (tests/tasks_track_part2.rs).
 // #12292: W3d1 part 2.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::io::{Read as _, Seek as _, SeekFrom};
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
@@ -27,6 +31,7 @@ use serde_json::Value;
 use super::events::is_truthy;
 use super::iso::{epoch, hour_epoch, hour_key};
 use super::shadow::ShadowRoot;
+use super::token_prune::prune_files;
 use super::tokens::{
     UNATTRIBUTED, effort_of, prompt_task, split_key, thinking_tokens, unit, usage_counts,
 };
@@ -43,7 +48,9 @@ pub const SAVE_S: f64 = 30.0;
 pub const MAX_TIMELINE: usize = 400;
 
 pub use super::ledger_files::{Counts, FileState, Found, discover, raw_total};
-use super::ledger_files::{ascii, has, split_lines};
+use super::ledger_files::{
+    ascii, has, num, py_max, py_mtime, reread_skip, split_lines, stamp, zero,
+};
 
 /// The incremental ledger. `rows` is `{"hour|session|task|effort": counts}`.
 pub struct TokenLedger {
@@ -114,8 +121,10 @@ impl TokenLedger {
             st.get("files").and_then(Value::as_object),
             st.get("rows").and_then(Value::as_object),
         ) {
+            // An entry that is not an object with a string `kind` is skipped.
             self.files = files
                 .iter()
+                .filter(|(_, v)| v.get("kind").is_some_and(Value::is_string))
                 .map(|(k, v)| (k.clone(), FileState::from_json(v)))
                 .collect();
             self.rows = rows
@@ -223,11 +232,19 @@ impl TokenLedger {
             })
     }
 
+    /// `_turn(st, d, now)`. Every turn line raises `hi`; a turn at or before
+    /// `skip` was counted before a reread and adds nothing (Architect
+    /// 9222f6e13b).
     fn turn(&mut self, path: &str, d: &Value, now: f64) {
         let msg = d.get("message").filter(|m| is_truthy(m));
         let u = msg.and_then(|m| m.get("usage")).filter(|u| u.is_object());
-        let ts = d.get("timestamp").and_then(Value::as_str).and_then(epoch);
-        let (Some(u), Some(ts)) = (u, ts) else { return };
+        let at = d.get("timestamp").and_then(Value::as_str).and_then(stamp);
+        let (Some(u), Some(at)) = (u, at) else { return };
+        let Some(st) = self.files.get_mut(path) else {
+            return;
+        };
+        st.hi = Some(py_max(st.hi.take().unwrap_or_else(zero), num(at)));
+        let ts = at as i64; // `int()` truncates toward zero
         if (ts as f64) < now - HORIZON_S as f64 {
             return;
         }
@@ -236,15 +253,24 @@ impl TokenLedger {
             .filter(|v| is_truthy(v))
             .or_else(|| d.get("uuid").filter(|v| is_truthy(v)))
             .cloned();
-        let Some(st) = self.files.get(path) else {
-            return;
-        };
         if mid.as_ref().is_some_and(|m| st.last.contains(m)) {
+            return;
+        }
+        if let Some(m) = mid {
+            st.last = vec![m];
+        }
+        if at
+            <= st
+                .skip
+                .as_ref()
+                .and_then(serde_json::Number::as_f64)
+                .unwrap_or(0.0)
+        {
             return;
         }
         let (kind, session) = (st.kind.clone(), st.session.clone().unwrap_or_default());
         let task = if kind == "sub" {
-            if !st.bound() {
+            if !self.files.get(path).is_some_and(FileState::bound) {
                 let t = self.bind_sub(path, &session, ts);
                 if let Some(st) = self.files.get_mut(path) {
                     st.bind = Some(t);
@@ -256,14 +282,11 @@ impl TokenLedger {
                 .and_then(|s| s.bind.clone())
                 .unwrap_or_default()
         } else {
-            match &st.cur {
+            match self.files.get(path).and_then(|s| s.cur.as_ref()) {
                 Some((t, tid)) if (0..=STICKY_MAX_S).contains(&(ts - t)) => tid.clone(),
                 _ => UNATTRIBUTED.to_owned(),
             }
         };
-        if let (Some(m), Some(st)) = (mid, self.files.get_mut(path)) {
-            st.last = vec![m];
-        }
         let key = format!("{}|{session}|{task}|{}", hour_key(ts), effort_of(d));
         self.add(key, usage_counts(u), thinking_tokens(u));
     }
@@ -314,10 +337,14 @@ impl TokenLedger {
         let Ok(meta) = std::fs::metadata(path) else {
             return false;
         };
-        if st.ino.is_some() && (Some(meta.ino()) != st.ino || meta.len() < st.off) {
+        // Architect df1e618b8c, 9222f6e13b: replaced, cut or returned from
+        // missing (no inode): reread it all, skipping the turns counted.
+        if st.off > 0 && (meta.len() < st.off || Some(meta.ino()) != st.ino) {
+            st.skip = Some(reread_skip(st));
             st.off = 0;
         }
         st.ino = Some(meta.ino());
+        st.mtime = Some(num(py_mtime(&meta)));
         if meta.len() == st.off {
             return false;
         }
@@ -325,7 +352,8 @@ impl TokenLedger {
         let off = st.off;
         let ok = std::fs::File::open(path).and_then(|mut fh| {
             fh.seek(SeekFrom::Start(off))?;
-            fh.take(meta.len() - off).read_to_end(&mut data)
+            fh.take(meta.len().saturating_sub(off))
+                .read_to_end(&mut data)
         });
         if ok.is_err() {
             return false;
@@ -355,20 +383,25 @@ impl TokenLedger {
     /// row changed. A budget stops early; the next call resumes.
     pub fn refresh(&mut self, budget: Option<Duration>) -> bool {
         let (t0, now) = (Instant::now(), (self.clock)());
+        let mut pruned_files = false;
         if now - self.discovered >= DISCOVER_S || self.list.is_empty() {
             self.discovered = now;
             let found = discover(&self.base, now - HORIZON_S as f64);
-            let known: Vec<Found> = self
-                .files
-                .iter()
-                .filter(|(p, _)| !found.iter().any(|f| &f.0 == *p))
-                .filter_map(|(p, s)| {
-                    let kind = if s.kind == "sub" { "sub" } else { "main" };
-                    s.session
-                        .clone()
-                        .map(|sess| (p.clone(), kind, s.project.clone(), sess))
-                })
-                .collect();
+            // The prune runs first, so a dropped entry is not read this sweep.
+            let known: Vec<Found> = {
+                let seen: HashSet<&str> = found.iter().map(|f| f.0.as_str()).collect();
+                pruned_files = prune_files(&mut self.files, &seen, now - HORIZON_S as f64);
+                self.files
+                    .iter()
+                    .filter(|(p, _)| !seen.contains(p.as_str()))
+                    .filter_map(|(p, s)| {
+                        let kind = if s.kind == "sub" { "sub" } else { "main" };
+                        s.session
+                            .clone()
+                            .map(|sess| (p.clone(), kind, s.project.clone(), sess))
+                    })
+                    .collect()
+            };
             let mut all = found;
             all.extend(known);
             all.sort_by(|a, b| (a.1 != "main", &a.0).cmp(&(b.1 != "main", &b.0)));
@@ -392,6 +425,8 @@ impl TokenLedger {
         self.order.retain(|k| rows.contains_key(k));
         if changed {
             self.generation += 1;
+        }
+        if changed || pruned_files {
             self.save_shadow(false);
         }
         changed
