@@ -94,7 +94,17 @@ fn basename(t: &str) -> &str {
 /// spelling keeps its tokens, so it keeps its old verdict.
 /// Test: `the_documented_copy_mode_send_gets_the_plain_send_verdict_14264`.
 fn without_copy_mode(tok: Vec<String>) -> Vec<String> {
-    let documented = match tok.as_slice() {
+    if !documented_send(&tok) {
+        return tok;
+    }
+    let mut plain = tok;
+    plain.drain(1..6);
+    plain
+}
+
+/// Whether `tok` starts `tmux copy-mode -q -t T ; send-keys -t T`.
+fn documented_send(tok: &[String]) -> bool {
+    match tok {
         [tmux, mode, q, t, to, semi, send, t2, to2, ..] => {
             tmux == "tmux"
                 && mode == "copy-mode"
@@ -106,13 +116,20 @@ fn without_copy_mode(tok: Vec<String>) -> Vec<String> {
                 && to2 == to
         }
         _ => false,
-    };
-    if !documented {
-        return tok;
     }
-    let mut plain = tok;
-    plain.drain(1..6);
-    plain
+}
+
+/// The target of the skills' submit step, `tmux copy-mode -q -t T ;
+/// send-keys -t T Enter`, exactly; `None` for any other command.
+///
+/// Why: the skills send Enter as its own call after the typed text (#14264
+/// AC3). The relay rule looks for a class line in the last word, so it
+/// refused the bare `Enter`.
+/// What: `Some(T)` (as [`target`] reads it) for those ten words and no other.
+/// Test: `the_documented_enter_step_is_allowed_14264`.
+fn documented_enter(tok: &[String]) -> Option<String> {
+    let enter = tok.len() == 10 && tok[9] == "Enter" && documented_send(tok);
+    enter.then(|| target(&tok[4]))
 }
 
 /// `_bash(cmd, user, ctx, d, deny, allow)`.
@@ -142,6 +159,16 @@ pub(crate) fn bash(cmd: Option<&PyValue>, user: &User, ctx: &Context) -> Result<
     let Ok(tok) = split(cmd) else {
         return Ok(deny(ctx, "SU-19", "unparseable command"));
     };
+    // #14264 AC3: the documented submit step, and nothing wider.
+    if let Some(tgt) = documented_enter(&tok) {
+        let mut d = if user.sessions.contains(&tgt) {
+            allow(ctx)
+        } else {
+            deny(ctx, "SU-10", "target session is not whitelisted")
+        };
+        d.target_session = tgt;
+        return Ok(d);
+    }
     // #14264: the documented by-hand send leaves copy mode first.
     let tok = without_copy_mode(tok);
     let Some(first) = tok.first() else {
@@ -234,7 +261,7 @@ mod tests {
     #[test]
     fn the_documented_copy_mode_send_gets_the_plain_send_verdict_14264() {
         let cm = "tmux copy-mode -q -t '=tm-dummy-01:' \\; ";
-        for text in ["'class: research req r1 look'", "'look'", "Enter"] {
+        for text in ["'class: research req r1 look'", "'look'"] {
             let plain = format!("tmux send-keys -t '=tm-dummy-01:' {text}");
             let documented = format!("{cm}send-keys -t '=tm-dummy-01:' {text}");
             assert_eq!(verdict(&documented), verdict(&plain), "{documented}");
@@ -252,6 +279,29 @@ mod tests {
             "tmux copy-mode -q -t '=tm-dummy-01:'",
         ] {
             assert_eq!(verdict(cmd).0, "deny", "{cmd}");
+        }
+    }
+
+    /// 🔴 REGRESSION (#14264 AC3): the skills' submit step, a separate
+    /// `copy-mode -q … ; send-keys … Enter`, was refused for want of a class
+    /// line. That exact step is allowed; every other spelling keeps its deny.
+    #[test]
+    fn the_documented_enter_step_is_allowed_14264() {
+        let cm = "tmux copy-mode -q -t '=tm-dummy-01:' \\; ";
+        assert_eq!(
+            verdict(&format!("{cm}send-keys -t '=tm-dummy-01:' Enter")),
+            ("allow", "SU-19".to_owned())
+        );
+        for cmd in [
+            "tmux send-keys -t '=tm-dummy-01:' Enter".to_owned(),
+            format!("{cm}send-keys -t '=tm-dummy-01:' Enter Enter"),
+            format!("{cm}send-keys -t '=tm-dummy-01:' -l Enter"),
+            format!("{cm}send-keys -t '=tm-dummy-01:' Down"),
+            format!("{cm}send-keys -t '=tm-dummy-01:' C-c"),
+            "tmux copy-mode -q -t '=tm-other:' \\; send-keys -t '=tm-other:' Enter".to_owned(),
+            "tmux copy-mode -q -t '=tm-other:' \\; send-keys -t '=tm-dummy-01:' Enter".to_owned(),
+        ] {
+            assert_eq!(verdict(&cmd).0, "deny", "{cmd}");
         }
     }
 }

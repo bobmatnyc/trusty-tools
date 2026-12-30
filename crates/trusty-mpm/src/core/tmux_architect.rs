@@ -8,9 +8,11 @@
 //! `send-keys` to an Architect session, in one tmux call. An Architect
 //! session is [`DEFAULT_ARCHITECT_SESSION`] or any name a launch sidecar
 //! records ([`recorded_session_names`], `tm fleet init --session`). A text
-//! that ends in `;` gets `\;`, or tmux would drop it.
+//! that ends in `;` gets `\;`, or tmux would drop it. Sidecars that do not
+//! read fail closed: every send then leaves copy mode first.
 //! Test: `only_a_send_to_the_architect_leaves_copy_mode_first`,
-//! `a_send_to_a_recorded_architect_session_leaves_copy_mode_first_14264`.
+//! `a_send_to_a_recorded_architect_session_leaves_copy_mode_first_14264`,
+//! `an_unreadable_sidecar_keeps_copy_mode_handling_14264`.
 
 use std::path::{Path, PathBuf};
 
@@ -24,15 +26,21 @@ pub(crate) fn argv(cmd: &TmuxCommand) -> Vec<String> {
 
 /// The framework root whose launch sidecars name the Architect's session.
 ///
-/// What: `~/.trusty-mpm` (under the configured config dir) when the home is
-/// absolute, else `None`. The lib's own unit tests get `None`, so none reads
-/// the operator's real state.
+/// What: [`root_under`] of the home directory. The lib's own unit tests get
+/// `None`, so none reads the operator's real state.
 fn host_root() -> Option<PathBuf> {
     #[cfg(test)]
     return None;
     #[cfg(not(test))]
-    dirs::home_dir()
-        .filter(|home| home.is_absolute())
+    root_under(dirs::home_dir())
+}
+
+/// `~/.trusty-mpm` (under the configured config dir) of an absolute `home`,
+/// else `None`.
+///
+/// Test: `the_host_root_is_the_framework_root_of_an_absolute_home_14264`.
+fn root_under(home: Option<PathBuf>) -> Option<PathBuf> {
+    home.filter(|home| home.is_absolute())
         .map(|home| crate::core::config_base::framework_root_under(&home))
 }
 
@@ -62,8 +70,10 @@ fn argv_at(cmd: &TmuxCommand, root: Option<&Path>) -> Vec<String> {
 /// Whether tmux session `session` is the Architect's.
 ///
 /// What: `true` for [`DEFAULT_ARCHITECT_SESSION`] and for a name a sidecar
-/// under `root` records. Sidecars that do not read are logged and count as
-/// no name, so the send keeps its plain argv.
+/// under `root` records. When the sidecars do not read, `true` for every
+/// session (fail closed, logged): `copy-mode -q` leaves a pane that is in no
+/// mode as it is, and `\;` types the `;` tmux would drop, so the send stays
+/// whole, while a plain send to a scrolled-up renamed Architect is lost.
 fn is_architect_session(session: &str, root: Option<&Path>) -> bool {
     // #14264: the Architect is who the launch record names, not one fixed name.
     if session == DEFAULT_ARCHITECT_SESSION {
@@ -75,8 +85,9 @@ fn is_architect_session(session: &str, root: Option<&Path>) -> bool {
     match recorded_session_names(root) {
         Ok(names) => names.iter().any(|name| name == session),
         Err(why) => {
-            tracing::warn!(%why, "#14264: Architect launch sidecars unreadable; plain send-keys");
-            false
+            // #14264: fail closed; an unreadable sidecar may name this session.
+            tracing::warn!(%why, "#14264: Architect launch sidecars unreadable; copy-mode send");
+            true
         }
     }
 }
@@ -140,5 +151,40 @@ mod tests {
             let send = enter(TmuxTarget::pane(other, "%8"));
             assert_eq!(argv_at(&send, Some(&root)), tmux_argv(&send), "{other}");
         }
+    }
+
+    /// 🔴 REGRESSION (#14264 review, Fail-Open): one sidecar that does not
+    /// parse turned copy-mode handling off for every renamed Architect.
+    #[test]
+    fn an_unreadable_sidecar_keeps_copy_mode_handling_14264() {
+        let dir = tempfile::tempdir().expect("scratch");
+        let root = dir.path().join(".trusty-mpm");
+        let launch = root.join(crate::core::architect_launch::ARCHITECT_DIR);
+        std::fs::create_dir_all(&launch).expect("launch dir");
+        std::fs::write(launch.join("1.architect-session"), "not json").expect("sidecar");
+        assert!(
+            recorded_session_names(&root).is_err(),
+            "the sidecar must not read"
+        );
+        for session in ["tm-supervisor", "tm-api"] {
+            let send = enter(TmuxTarget::pane(session, "%9"));
+            assert_eq!(
+                argv_at(&send, Some(&root)).join(" "),
+                "copy-mode -q -t %9 ; send-keys -t %9 Enter",
+                "{session}"
+            );
+        }
+    }
+
+    /// The production root is the framework root of an absolute home only.
+    #[test]
+    fn the_host_root_is_the_framework_root_of_an_absolute_home_14264() {
+        let home = PathBuf::from("/Users/someone");
+        assert_eq!(
+            root_under(Some(home.clone())),
+            Some(crate::core::config_base::framework_root_under(&home))
+        );
+        assert_eq!(root_under(Some(PathBuf::from("relative/home"))), None);
+        assert_eq!(root_under(None), None);
     }
 }
