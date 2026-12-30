@@ -786,3 +786,121 @@ fn an_agent_row_keeps_the_bound_task_when_the_handback_names_another() {
         assert_eq!(row.agent_id.as_deref(), Some("a1"));
     }
 }
+
+/// #14808: a day of request rows at the planned volume fits twice under the
+/// day cap. The row is a full per-request row with long ids and both gaps;
+/// the volume is the measured busy day's estimate in `TURNS_DAY_CAP_BYTES`.
+#[test]
+fn a_busy_day_of_request_rows_fits_twice_under_the_day_cap() {
+    const PLANNED_ROWS_PER_DAY: u64 = 128_700;
+    const ROW_BUDGET_BYTES: u64 = 600;
+    let mut row = TurnRecord::new(
+        "0f8c2a4e-1b2d-4c6e-9a7b-3d5f7e9a1c2b",
+        1234,
+        TurnKind::Agent,
+    );
+    row.agent_id = Some("a0123456789abcdef".into());
+    row.task = Some("zz-T00@0101".into());
+    row.requested_task = row.task.clone();
+    row.tokens = TurnTokens {
+        input_tokens: 123_456,
+        cache_creation_input_tokens: 123_456,
+        cache_read_input_tokens: 12_345_678,
+        output_tokens: 123_456,
+    };
+    row.request_id = Some("req_011CWabcdefghijklmnopqrstu".into());
+    row.request_ts = Some("2026-12-29T23:59:59.123Z".into());
+    row.model = Some("claude-opus-5-5".into());
+    row.message_id = Some("msg_01ABCDEFGHIJKLMNOPQRSTUVWX".into());
+    row.gap = vec![
+        GAP_ATTEMPT_IDS_NOT_EXPOSED.into(),
+        GAP_REQUEST_ID_MISSING.into(),
+    ];
+    let line = serde_json::to_string(&row).expect("json").len() as u64 + 1;
+    assert!(line <= ROW_BUDGET_BYTES, "a request row is {line} B");
+    // The larger of the measured row and its budget, so the check moves with the row.
+    let day = PLANNED_ROWS_PER_DAY * line.max(ROW_BUDGET_BYTES);
+    assert!(
+        2 * day <= TURNS_DAY_CAP_BYTES,
+        "the cap holds the planned day ({day} B) twice"
+    );
+}
+
+/// #14808: `requested_task` and the credited `task` are both set, to the
+/// stamp on a PM row and to the binding on an agent row.
+#[test]
+fn pm_and_agent_rows_carry_the_requested_and_the_credited_task() {
+    let root = tempfile::tempdir().expect("root");
+    let (cfg, transcript) = config_with_transcript();
+    let fin = requested("m-1", "r-1", "end_turn", 2);
+    let pm = pm_turn(
+        root.path(),
+        cfg.path(),
+        &transcript,
+        &[PROMPT, fin.as_str()],
+    );
+    let agent_dir = cfg.path().join("projects/p/s1/subagents");
+    std::fs::create_dir_all(&agent_dir).expect("mkdir subagents");
+    let agent_path = agent_dir.join("agent-a1.jsonl");
+    std::fs::write(&agent_path, format!("{fin}\n")).expect("agent transcript");
+    let raw = agent_path.to_str().expect("utf-8");
+    let bound = Some("zz-T01@0101");
+    let agent = record_agent_stop(
+        root.path(),
+        Some(cfg.path()),
+        "s1",
+        Some("a1"),
+        bound,
+        Some(raw),
+    )
+    .expect("an agent row");
+    let rows = list_turns(root.path(), None, 0).rows;
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert_eq!(rows, [pm.records, agent.records].concat());
+    let tasks: Vec<_> = rows
+        .iter()
+        .map(|r| (r.kind, r.requested_task.as_deref(), r.task.as_deref()))
+        .collect();
+    let expected = [
+        (TurnKind::Pm, Some("zz-T00@0101"), Some("zz-T00@0101")),
+        (TurnKind::Agent, bound, bound),
+    ];
+    assert_eq!(tasks, expected);
+}
+
+/// #14808: `limit` counts whole turns, so the listing never starts partway
+/// through one; the row-count limit returned half of the oldest turn shown.
+#[test]
+fn a_turn_limit_never_returns_half_a_turn() {
+    let root = tempfile::tempdir().expect("root");
+    let dir = turns_dir_in(root.path());
+    for turn in 1..=3 {
+        let mut first = TurnRecord::new("s1", turn, TurnKind::Pm);
+        first.ts = "2026-12-07T10:00:00Z".into();
+        first.request_id = Some(format!("r-{turn}a"));
+        let mut second = first.clone();
+        second.request_id = Some(format!("r-{turn}b"));
+        let rows = [first, second];
+        assert_eq!(
+            append_turns_bounded(&dir, &rows, TURNS_DAY_CAP_BYTES, TURNS_KEEP_DAYS),
+            Stored::Written
+        );
+    }
+    for (limit, want) in [
+        (1, vec![3, 3]),
+        (2, vec![2, 2, 3, 3]),
+        (3, vec![1, 1, 2, 2, 3, 3]),
+    ] {
+        let turns: Vec<u64> = list_turns(root.path(), Some("s1"), limit)
+            .rows
+            .iter()
+            .map(|r| r.turn)
+            .collect();
+        assert_eq!(turns, want, "limit {limit}");
+    }
+    assert_eq!(
+        list_turns(root.path(), None, 0).rows.len(),
+        6,
+        "0 keeps all"
+    );
+}

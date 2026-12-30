@@ -36,7 +36,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::core::savings_opportunity::{
-    OPPORTUNITY_DAY_CAP_BYTES, OPPORTUNITY_KEEP_DAYS, OpportunityAppend, append_day_lines,
+    OPPORTUNITY_KEEP_DAYS, OpportunityAppend, append_day_lines,
 };
 use crate::core::session_record::{
     contained_transcript_path, read_session_record, session_record_path_in,
@@ -49,10 +49,19 @@ pub use crate::core::turn_ledger_fold::{RequestFold, TurnFold, fold_turn};
 
 /// Largest a day's turns file may grow before further rows are dropped.
 ///
-/// Why: PM decision for #12897 — the same bound as the sibling opportunity
-/// ledger, under its own name so the two can diverge later.
-/// Test: `a_full_day_is_not_written_and_reads_as_undercounted`.
-pub const TURNS_DAY_CAP_BYTES: u64 = OPPORTUNITY_DAY_CAP_BYTES;
+/// Why: #14808 — one row per model request multiplies the rows a day holds,
+/// so the 8 MiB bound #12897 shared with the opportunity ledger would drop
+/// most turns of a busy day.
+/// What: 160 MiB, sized from a measured busy day: 9,351 one-per-turn rows at
+/// about 295 B each (6,072 PM, 3,279 agent). Per request, assume 5 requests per
+/// PM turn and 30 per agent stop: 30,360 + 98,370 = about 128,700 rows. A
+/// request row is about 485 B (295 B plus about 190 B of request keys); with a
+/// 600 B budget per row the day is about 77 MB, so 160 MiB (167.8 MB) holds
+/// it twice over. At the 14-day retention the ledger stays under 2.2 GiB.
+/// Test: `a_busy_day_of_request_rows_fits_twice_under_the_day_cap`,
+/// `a_full_day_is_not_written_and_reads_as_undercounted`.
+// #14808: no longer the opportunity ledger's cap.
+pub const TURNS_DAY_CAP_BYTES: u64 = 160 * 1024 * 1024;
 
 /// How many day files the turns ledger keeps; older ones are deleted.
 pub const TURNS_KEEP_DAYS: usize = OPPORTUNITY_KEEP_DAYS;
@@ -143,7 +152,8 @@ impl TurnTokens {
 /// line when empty, so a row written before them reads and re-serializes
 /// unchanged.
 /// Test: `a_record_round_trips_through_the_reader_with_a_null_task`,
-/// `an_old_row_without_request_fields_parses_and_reserializes_unchanged`.
+/// `an_old_row_without_request_fields_parses_and_reserializes_unchanged`,
+/// `pm_and_agent_rows_carry_the_requested_and_the_credited_task`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TurnRecord {
     /// RFC 3339 UTC timestamp; its date names the day file.
@@ -157,7 +167,9 @@ pub struct TurnRecord {
     /// The subagent's id; `null` on a PM row.
     #[serde(default)]
     pub agent_id: Option<String>,
-    /// The task id (`<id>@MMDD` or `<id>`), or `null`.
+    /// The CREDITED task: the task id (`<id>@MMDD` or `<id>`) this row's
+    /// tokens count toward, or `null`. #14808: on hook rows it is the PM
+    /// turn's stamp or the agent's binding, as before; see `requested_task`.
     #[serde(default)]
     pub task: Option<String>,
     /// Token sums over distinct assistant messages.
@@ -187,6 +199,11 @@ pub struct TurnRecord {
     /// #14808: ids the row cannot carry, e.g. [`GAP_ATTEMPT_IDS_NOT_EXPOSED`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub gap: Vec<String>,
+    /// #14808: the REQUESTED task, as the stamp (PM) or binding (agent) named
+    /// it. Hook rows credit that same task today, so it equals `task`; the
+    /// two keys let a later credit rule differ without a schema change.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requested_task: Option<String>,
 }
 
 impl TurnRecord {
@@ -208,6 +225,7 @@ impl TurnRecord {
             model: None,
             message_id: None,
             gap: Vec::new(),
+            requested_task: None,
         }
     }
 }
@@ -462,6 +480,8 @@ fn record_pm_stop_with(
     if !state.stopped {
         record.turn = state.turn;
         record.task = state.task.clone();
+        // #14808: the stamp is both the requested and the credited task.
+        record.requested_task = state.task.clone();
     }
     let (end, requests) = apply_fold(&mut record, config_dir, transcript_path, state.offset, true);
     if record.error.is_none() {
@@ -513,6 +533,8 @@ pub fn record_agent_stop(
     let mut record = TurnRecord::new(session_id, state.turn, TurnKind::Agent);
     record.agent_id = agent_id.map(str::to_string);
     record.task = task.map(str::to_string);
+    // #14808: the binding is both the requested and the credited task.
+    record.requested_task = task.map(str::to_string);
     // #12897: fold only what followed this agent's previous row.
     let key = agent_id.map(|agent| format!("{session_id}-{agent}"));
     let offset = key

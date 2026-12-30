@@ -253,8 +253,11 @@ pub fn append_day_line<T: Serialize>(
 /// per row could store part of a turn.
 /// What: [`append_day_line`]'s rules, checked once for the whole batch: a day
 /// at its cap drops the batch and counts one drop; otherwise all rows leave in
-/// one `write_all`, so the batch may pass the cap by its own size, as one row can.
-/// Test: `a_full_day_drops_every_row_of_a_turn`.
+/// one buffer, so the batch may pass the cap by its own size, as one row can.
+/// A write that fails partway cuts the file back to its length before the
+/// batch ([`write_batch`]), so a retry of the same rows never counts them twice.
+/// Test: `a_full_day_drops_every_row_of_a_turn`,
+/// `a_failed_batch_write_leaves_no_partial_rows_and_a_retry_writes_them_once`.
 pub fn append_day_lines<T: Serialize>(
     dir: &Path,
     ts: &str,
@@ -262,9 +265,24 @@ pub fn append_day_lines<T: Serialize>(
     day_cap: u64,
     keep_days: usize,
 ) -> std::io::Result<OpportunityAppend> {
-    append_day_lines_with(dir, ts, rows, day_cap, keep_days, &|p| {
-        std::fs::remove_file(p)
-    })
+    append_day_lines_with(
+        dir,
+        ts,
+        rows,
+        day_cap,
+        keep_days,
+        &|p| std::fs::remove_file(p),
+        &write_chunk,
+    )
+}
+
+/// One `write` of a batch's remaining bytes; a parameter so a test can fail it.
+type WriteChunk = dyn Fn(&mut std::fs::File, &[u8]) -> std::io::Result<usize>;
+
+/// The real [`WriteChunk`]: one `write(2)` on the append-mode file.
+fn write_chunk(file: &mut std::fs::File, buf: &[u8]) -> std::io::Result<usize> {
+    use std::io::Write as _;
+    file.write(buf)
 }
 
 fn append_day_line_with<T: Serialize>(
@@ -282,6 +300,7 @@ fn append_day_line_with<T: Serialize>(
         day_cap,
         keep_days,
         remove,
+        &write_chunk,
     )
 }
 
@@ -292,8 +311,8 @@ fn append_day_lines_with<T: Serialize>(
     day_cap: u64,
     keep_days: usize,
     remove: &dyn Fn(&Path) -> std::io::Result<()>,
+    write: &WriteChunk,
 ) -> std::io::Result<OpportunityAppend> {
-    use std::io::Write as _;
     let day = ts.get(..10).filter(|d| is_day(d)).unwrap_or("unknown-day");
     let path = dir.join(format!("{day}.jsonl"));
     crate::core::home_write_fence::check(&path); // #8545
@@ -317,8 +336,61 @@ fn append_day_lines_with<T: Serialize>(
         .create(true)
         .append(true)
         .open(&path)?;
-    file.write_all(&batch)?;
+    // #14808: a failed write never leaves part of a turn behind.
+    write_batch(&mut file, &batch, write)?;
     Ok(OpportunityAppend::Written)
+}
+
+/// Write all of `batch` to `file`; on failure, remove the part that landed.
+///
+/// Why: #14808 — a batch is a whole turn. A write that fails partway used to
+/// leave its first rows on disk while the caller saw an error and kept its
+/// fold offset, so the next stop wrote those rows a second time.
+/// What: notes the file length, then writes in a loop (retrying
+/// `Interrupted`). On an error, or a write of zero bytes, it cuts the file back
+/// to the noted length with `set_len`, but only when the file is exactly that
+/// length plus the bytes this batch wrote, so another writer's rows are never
+/// cut. Best effort: the returned error says whether the part was removed.
+/// Test: `a_failed_batch_write_leaves_no_partial_rows_and_a_retry_writes_them_once`.
+fn write_batch(file: &mut std::fs::File, batch: &[u8], write: &WriteChunk) -> std::io::Result<()> {
+    let before = file.metadata()?.len();
+    let mut done = 0;
+    while let Some(rest) = batch.get(done..).filter(|rest| !rest.is_empty()) {
+        match write(&mut *file, rest) {
+            Ok(0) => {
+                let error = std::io::Error::from(std::io::ErrorKind::WriteZero);
+                return Err(undo_partial(file, before, done, error));
+            }
+            Ok(n) => done += n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(undo_partial(file, before, done, e)),
+        }
+    }
+    Ok(())
+}
+
+/// Cut `file` back to `before` after a failed batch, and say so in the error.
+fn undo_partial(
+    file: &std::fs::File,
+    before: u64,
+    done: usize,
+    error: std::io::Error,
+) -> std::io::Error {
+    if done == 0 {
+        return error;
+    }
+    let landed = before + done as u64;
+    let outcome = match file.metadata().map(|meta| meta.len()) {
+        Ok(len) if len == landed => match file.set_len(before) {
+            Ok(()) => format!("partial batch of {done} byte(s) removed"),
+            Err(e) => format!("partial batch of {done} byte(s) left: {e}"),
+        },
+        Ok(len) => {
+            format!("partial batch of {done} byte(s) left: the file is {len} bytes, not {landed}")
+        }
+        Err(e) => format!("partial batch of {done} byte(s) left: {e}"),
+    };
+    std::io::Error::new(error.kind(), format!("{error}; {outcome}"))
 }
 
 /// Count one dropped row for `day`; the day's first drop also writes the sentinel.

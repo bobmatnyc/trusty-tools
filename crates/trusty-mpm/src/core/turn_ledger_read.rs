@@ -23,7 +23,7 @@ use crate::core::turn_ledger::{TurnKind, TurnRecord, turns_dir_in};
 /// What `tm turns` shows.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize)]
 pub struct TurnListing {
-    /// Matching rows, oldest first, at most the requested limit.
+    /// Matching rows, oldest first, at most the requested number of turns.
     pub rows: Vec<TurnRecord>,
     /// Days whose file hit the cap and dropped rows (`<day>.dropped` exists).
     pub undercounted_days: Vec<String>,
@@ -34,11 +34,12 @@ pub struct TurnListing {
 /// Read the turns ledger under `root`.
 ///
 /// What: `session` keeps only that session's rows; `limit` keeps the newest
-/// `limit` of them (`0` keeps all). An absent or unreadable directory or day
+/// `limit` turns, each with all its rows (`0` keeps all; #14808). An absent or unreadable directory or day
 /// file reads as empty; a line that does not parse is counted in
 /// `skipped_lines` and the listing goes on. The `day_full` sentinel line is
 /// skipped without counting.
-/// Test: `a_malformed_ledger_line_is_skipped_by_the_reader`.
+/// Test: `a_malformed_ledger_line_is_skipped_by_the_reader`,
+/// `a_turn_limit_never_returns_half_a_turn`.
 pub fn list_turns(root: &Path, session: Option<&str>, limit: usize) -> TurnListing {
     let dir = turns_dir_in(root);
     let mut listing = TurnListing::default();
@@ -73,11 +74,48 @@ pub fn list_turns(root: &Path, session: Option<&str>, limit: usize) -> TurnListi
             }
         }
     }
-    if limit > 0 && listing.rows.len() > limit {
-        let excess = listing.rows.len() - limit;
-        listing.rows.drain(..excess);
-    }
+    // #14808: rows are per request; the limit keeps whole turns.
+    let keep_from = newest_turns_start(&listing.rows, limit);
+    listing.rows.drain(..keep_from);
     listing
+}
+
+/// Index of the first row of the newest `limit` turns in `rows`; `0` keeps all.
+///
+/// Why: #14808 — a turn is several rows, and a row limit could start the
+/// listing partway through one, so a per-turn sum of the oldest turn shown
+/// would be wrong.
+/// What: a turn is a run of consecutive rows sharing `session_id`, `turn`,
+/// `kind` and `agent_id`; the walk goes from the newest row back and stops
+/// at the start of the `limit`-th run. `limit` `0` keeps every row.
+/// Test: `a_turn_limit_never_returns_half_a_turn`.
+fn newest_turns_start(rows: &[TurnRecord], limit: usize) -> usize {
+    if limit == 0 {
+        return 0;
+    }
+    let key = |row: &TurnRecord| {
+        (
+            row.session_id.clone(),
+            row.turn,
+            row.kind,
+            row.agent_id.clone(),
+        )
+    };
+    let mut turns = 0;
+    let mut start = rows.len();
+    let mut current = None;
+    for (index, row) in rows.iter().enumerate().rev() {
+        let this = key(row);
+        if current.as_ref() != Some(&this) {
+            if turns == limit {
+                break;
+            }
+            turns += 1;
+            current = Some(this);
+        }
+        start = index;
+    }
+    start
 }
 
 /// Whether `line` is the day file's `day_full` sentinel.
