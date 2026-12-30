@@ -705,9 +705,8 @@ fn savings_segment_counts_a_row_with_an_unknown_cost() {
 /// passed in rather than read from the process.
 ///
 /// Why: the tests must not read `TRUSTY_MPM_BASH_REWRITE` or the wall clock.
-/// What: at the pre-fix commit no entry point takes either value, so this
-/// forwards to `savings_segment_at_in` and ignores them; the fix wires both
-/// through.
+/// What: forwards to [`savings_segment_in`]. (At the pre-fix commit it
+/// forwarded to `savings_segment_at_in` and ignored both values.)
 fn segment_with(
     root: &Path,
     ledger: &Path,
@@ -715,8 +714,7 @@ fn segment_with(
     rewrite_on: bool,
     now: chrono::DateTime<chrono::Utc>,
 ) -> Option<String> {
-    let _ = (rewrite_on, now);
-    savings_segment_at_in(root, ledger, session_id)
+    savings_segment_in(root, ledger, session_id, rewrite_on, now)
 }
 
 /// The fixed instant the #14766 tests render at.
@@ -757,7 +755,7 @@ fn rewrite_off_with_no_own_rows_renders_off() {
     let ledger = savings_log_in(dir.path());
     assert_eq!(
         segment_with(dir.path(), &ledger, "claude-new", false, fixed_now()).as_deref(),
-        Some("\u{1f4b8}off"),
+        Some(OFF_STATE),
         "no rows anywhere and the rewrite off must read off"
     );
 
@@ -772,7 +770,7 @@ fn rewrite_off_with_no_own_rows_renders_off() {
     trusty_mpm::core::session_links::record_link(dir.path(), "managed-1", "claude-new");
     assert_eq!(
         segment_with(dir.path(), &ledger, "claude-new", false, fixed_now()).as_deref(),
-        Some("\u{1f4b8}off"),
+        Some(OFF_STATE),
         "a linked id's figure must not stand in for this session's off state"
     );
 }
