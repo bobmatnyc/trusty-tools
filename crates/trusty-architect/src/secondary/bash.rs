@@ -5,8 +5,11 @@
 //! session, a granted class and the live request id (SPEC SU-10, SU-16, SU-19).
 //! What: [`bash`] applies `DENY_PATTERNS` to the lowered command, then
 //! `_scan_shell`, then `shlex.split` and the tmux / relay / script rules;
-//! [`relay`] is `_relay`.
-//! Test: the `bash-*` and `relay-*` goldens in `tests/secondary_parity.rs`.
+//! [`relay`] is `_relay`. The by-hand send the Architect's skills name,
+//! `tmux copy-mode -q -t T \; send-keys -t T …`, is judged as the plain
+//! `send-keys` it wraps (#14264 AC3).
+//! Test: the `bash-*` and `relay-*` goldens in `tests/secondary_parity.rs`;
+//! `the_documented_copy_mode_send_gets_the_plain_send_verdict_14264`.
 
 use super::decide::Decision;
 use super::pyerr::PyErr;
@@ -80,6 +83,38 @@ fn basename(t: &str) -> &str {
     t.rsplit('/').next().unwrap_or(t)
 }
 
+/// `tok` without a leading `copy-mode -q -t T ;` whose `send-keys` targets
+/// the same `T` (#14264 AC3); any other `tok` as it is.
+///
+/// Why: the skills tell the Architect to leave copy mode in the same tmux
+/// call as the send, so a scrolled-up pane opens no prompt. The allowlist
+/// knew only a bare `send-keys`, so it refused the documented command.
+/// What: `[tmux, copy-mode, -q, -t, T, ;, send-keys, -t, T, …]` becomes
+/// `[tmux, send-keys, -t, T, …]`, which the relay rule then judges. Any other
+/// spelling keeps its tokens, so it keeps its old verdict.
+/// Test: `the_documented_copy_mode_send_gets_the_plain_send_verdict_14264`.
+fn without_copy_mode(tok: Vec<String>) -> Vec<String> {
+    let documented = match tok.as_slice() {
+        [tmux, mode, q, t, to, semi, send, t2, to2, ..] => {
+            tmux == "tmux"
+                && mode == "copy-mode"
+                && q == "-q"
+                && t == "-t"
+                && semi == ";"
+                && send == "send-keys"
+                && t2 == "-t"
+                && to2 == to
+        }
+        _ => false,
+    };
+    if !documented {
+        return tok;
+    }
+    let mut plain = tok;
+    plain.drain(1..6);
+    plain
+}
+
 /// `_bash(cmd, user, ctx, d, deny, allow)`.
 ///
 /// # Errors
@@ -107,6 +142,8 @@ pub(crate) fn bash(cmd: Option<&PyValue>, user: &User, ctx: &Context) -> Result<
     let Ok(tok) = split(cmd) else {
         return Ok(deny(ctx, "SU-19", "unparseable command"));
     };
+    // #14264: the documented by-hand send leaves copy mode first.
+    let tok = without_copy_mode(tok);
     let Some(first) = tok.first() else {
         return Err(PyErr::msg("IndexError", "list index out of range"));
     };
@@ -168,4 +205,53 @@ pub(crate) fn bash(cmd: Option<&PyValue>, user: &User, ctx: &Context) -> Result<
         "SU-19",
         "command not on the secondary-user allowlist (default deny)",
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn verdict(cmd: &str) -> (&'static str, String) {
+        let user = User {
+            name: "zz-test".into(),
+            active: true,
+            channel_ids: vec![],
+            sessions: vec!["tm-dummy-01".into()],
+            classes: vec!["research".into()],
+            palaces: vec![],
+        };
+        let ctx = Context {
+            request_id: "r1".into(),
+            user: "zz-test".into(),
+            channel: "gchat".into(),
+        };
+        let d = bash(Some(&PyValue::Str(cmd.into())), &user, &ctx).expect("decision");
+        (d.decision, d.rule)
+    }
+
+    /// 🔴 REGRESSION (#14264 AC3): the skills' by-hand send was refused as
+    /// "tmux verb not allowed"; it now gets the plain `send-keys` verdict.
+    #[test]
+    fn the_documented_copy_mode_send_gets_the_plain_send_verdict_14264() {
+        let cm = "tmux copy-mode -q -t '=tm-dummy-01:' \\; ";
+        for text in ["'class: research req r1 look'", "'look'", "Enter"] {
+            let plain = format!("tmux send-keys -t '=tm-dummy-01:' {text}");
+            let documented = format!("{cm}send-keys -t '=tm-dummy-01:' {text}");
+            assert_eq!(verdict(&documented), verdict(&plain), "{documented}");
+        }
+        assert_eq!(
+            verdict(&format!(
+                "{cm}send-keys -t '=tm-dummy-01:' -l 'class: research req r1 a'"
+            )),
+            ("allow", "SU-19".to_owned())
+        );
+        // A session off the whitelist, a split target and a bare copy-mode stay refused.
+        for cmd in [
+            "tmux copy-mode -q -t '=tm-other:' \\; send-keys -t '=tm-other:' 'class: research req r1 a'",
+            "tmux copy-mode -q -t '=tm-other:' \\; send-keys -t '=tm-dummy-01:' 'class: research req r1 a'",
+            "tmux copy-mode -q -t '=tm-dummy-01:'",
+        ] {
+            assert_eq!(verdict(cmd).0, "deny", "{cmd}");
+        }
+    }
 }
