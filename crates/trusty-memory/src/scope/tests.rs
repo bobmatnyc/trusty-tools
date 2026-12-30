@@ -1191,3 +1191,51 @@ async fn a_miss_on_a_granted_palace_does_not_widen() {
     );
     assert_eq!(tagged_session(&own).as_deref(), Some("sess-a"));
 }
+
+/// Why: Architect ruling 2026-12-30 14:26Z (mm-T0r) — a miss is an empty
+/// result after the floor recall already applies. The response leaves the
+/// below-floor rows out and counts them in `dropped_below_floor`; the L0/L1
+/// rows it still carries come back for every query, so they are not a hit.
+/// Catches: an always-on identity or essential row read as a hit (no palace
+/// with one could ever widen), or a query-scored row read as a miss.
+/// Test: itself.
+#[tokio::test]
+async fn every_row_below_the_floor_is_a_miss_and_one_above_is_a_hit() {
+    let floored = json!({
+        "results": [
+            { "drawer_id": "identity", "layer": 0, "score": 1.0 },
+            { "drawer_id": "essential", "layer": 1, "score": 0.9 },
+        ],
+        "dropped_below_floor": 3,
+    });
+    let one_above = json!({
+        "results": [
+            { "drawer_id": "essential", "layer": 1, "score": 0.9 },
+            { "drawer_id": "hit", "layer": 2, "score": 0.41 },
+        ],
+        "dropped_below_floor": 2,
+    });
+    assert_eq!(outcome_of(&Ok(floored.clone()), true), RecallOutcome::Miss);
+    assert_eq!(
+        outcome_of(&Ok(floored.clone()), false),
+        RecallOutcome::Failed
+    );
+    assert_eq!(outcome_of(&Ok(one_above.clone()), true), RecallOutcome::Hit);
+
+    let enforce = rig(ScopeMode::Enforce, session("a"));
+    let sequence = enforce.gate.sequence().clone();
+    let _ = sequenced(&sequence, "sess-a", true, async { Ok(floored) }).await;
+    let mut widen = json!({ "q": "x" });
+    assert_eq!(
+        admit(&enforce, Some(SHIM), "memory_recall_all", &mut widen).await,
+        Ok(()),
+        "every row below the floor: widen allowed"
+    );
+    let _ = sequenced(&sequence, "sess-a", true, async { Ok(one_above) }).await;
+    let mut widen = json!({ "q": "x" });
+    assert_eq!(
+        admit(&enforce, Some(SHIM), "memory_recall_all", &mut widen).await,
+        widen_refused(),
+        "one row at or above the floor: no widen"
+    );
+}

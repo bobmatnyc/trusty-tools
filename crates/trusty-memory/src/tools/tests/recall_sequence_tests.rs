@@ -106,3 +106,64 @@ async fn a_miss_on_an_empty_palace_opens_the_widen() {
         "an error closes it"
     );
 }
+
+/// Why: mm-T0r — the real recall path must leave the below-floor rows out of
+/// `results`, or the sequence would read them as a hit. With `min_score` above
+/// any similarity, the remembered drawer is cut and counted, and the recall is
+/// a miss; without a floor the same recall is a hit.
+/// Catches: a recall path that keeps below-floor rows in `results`, or an
+/// L0/L1 row read as a hit.
+/// Test: itself.
+#[tokio::test]
+async fn a_recall_whose_rows_all_fall_below_the_floor_opens_the_widen() {
+    let (state, _tmp) = test_state();
+    dispatch_tool(&state, "palace_create", json!({"name": "seq-floor"}))
+        .await
+        .expect("palace_create");
+    dispatch_tool(
+        &state,
+        "memory_remember",
+        json!({
+            "palace": "seq-floor",
+            "text": "Quokkas are the happiest marsupials in Australia by general consensus",
+            "room": "General",
+        }),
+    )
+    .await
+    .expect("memory_remember");
+    let recall = |min_score: Option<f64>| {
+        let mut args = json!({ "palace": "seq-floor", "query": "Quokkas marsupials Australia" });
+        args[SCOPE_SESSION_ARG] = json!("sess-a");
+        if let Some(floor) = min_score {
+            args["min_score"] = json!(floor);
+        }
+        args
+    };
+    let floored = dispatch_tool(&state, "memory_recall", recall(Some(2.0)))
+        .await
+        .expect("memory_recall");
+    let rows = floored["results"].as_array().expect("results");
+    assert!(
+        rows.iter()
+            .all(|r| r["layer"].as_u64().is_some_and(|l| l < 2)),
+        "only L0/L1 rows pass a floor above any similarity: {floored}"
+    );
+    assert!(
+        floored["dropped_below_floor"].as_u64().unwrap_or(0) >= 1,
+        "{floored}"
+    );
+    assert!(state.scope.sequence.may_widen("sess-a"), "a floored miss");
+
+    let hit = dispatch_tool(&state, "memory_recall", recall(None))
+        .await
+        .expect("memory_recall");
+    assert!(
+        hit["results"]
+            .as_array()
+            .expect("results")
+            .iter()
+            .any(|r| r["layer"].as_u64().is_some_and(|l| l >= 2)),
+        "{hit}"
+    );
+    assert!(!state.scope.sequence.may_widen("sess-a"), "a hit closes it");
+}

@@ -28,6 +28,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
+use crate::tools::recall_projection::FIRST_FILTERABLE_LAYER;
+
 /// The argument the gate sets on a Bound caller's single-palace recall: its
 /// tm session id. Removed from every caller's arguments first, so only the
 /// gate sets it.
@@ -91,17 +93,33 @@ pub fn tagged_session(args: &Value) -> Option<String> {
 
 /// Classify one recall's result.
 ///
-/// What: an error is `Failed`. A `results` array with an entry is `Hit`; an
-/// empty one is `Miss` only when `lanes_ready` (the vector lane was up when
-/// the recall started), else `Failed`. A response with no `results` array
-/// (the palace index a call without a palace gets) is `Failed`.
-/// Test: `outcome_of_classifies_hit_miss_and_failure`.
+/// Why: Architect ruling 2026-12-30 14:26Z (mm-T0r) — a miss is an empty
+/// result after the floor recall already applies; no new threshold. The
+/// response already leaves out every row below that floor and counts them in
+/// `dropped_below_floor` (`tools::recall_projection::apply_score_floor`,
+/// `tools::recall_exact::cut`). What it still carries outside the floor are
+/// the always-on L0 identity and L1 essential rows, which every recall returns
+/// whatever the query (`engine::retrieval::layers::retrieve_l0_l1`), so they
+/// are no evidence the memory was found.
+/// What: an error is `Failed`. A `results` array with a query-scored row
+/// (layer [`FIRST_FILTERABLE_LAYER`] or up, or a row with no layer) is `Hit`.
+/// One with none — empty, or only L0/L1 rows — is `Miss` when `lanes_ready`
+/// (the vector lane was up when the recall started), else `Failed`. A
+/// response with no `results` array (the palace index a call without a
+/// palace gets) is `Failed`.
+/// Test: `outcome_of_classifies_hit_miss_and_failure`,
+/// `every_row_below_the_floor_is_a_miss_and_one_above_is_a_hit`.
 pub fn outcome_of(result: &anyhow::Result<Value>, lanes_ready: bool) -> RecallOutcome {
     let Ok(value) = result else {
         return RecallOutcome::Failed;
     };
+    let query_scored = |row: &Value| {
+        row.get("layer")
+            .and_then(Value::as_u64)
+            .is_none_or(|layer| layer >= u64::from(FIRST_FILTERABLE_LAYER))
+    };
     match value.get("results").and_then(Value::as_array) {
-        Some(results) if !results.is_empty() => RecallOutcome::Hit,
+        Some(results) if results.iter().any(query_scored) => RecallOutcome::Hit,
         Some(_) if lanes_ready => RecallOutcome::Miss,
         _ => RecallOutcome::Failed,
     }
