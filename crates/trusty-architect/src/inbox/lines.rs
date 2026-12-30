@@ -1,4 +1,4 @@
-//! The lines of an inbox record, one at a time (ar-Tpx, pooling design step 1).
+//! The lines of an inbox record, one at a time (#14795, pooling design step 1).
 //!
 //! Why: the MCP server lives as long as its session and reads JSONL records
 //! that only grow (`mcp-replies.jsonl`, `codex-threads.jsonl`) on every poll

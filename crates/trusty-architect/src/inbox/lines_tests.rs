@@ -1,4 +1,4 @@
-//! The streamed lines are the lines of the whole text (ar-Tpx).
+//! The streamed lines are the lines of the whole text (#14795).
 //!
 //! Why: every MCP reader moved from [`text_lines`] to [`scan_reader`]; a row
 //! split differently would change what a tool answers.

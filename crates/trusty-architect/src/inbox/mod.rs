@@ -18,7 +18,7 @@ pub mod digest; // #12301 wire-2: pm-digest.py
 pub mod escalate;
 pub mod hook;
 pub mod install;
-pub(crate) mod lines; // ar-Tpx: stream inbox records line by line
+pub(crate) mod lines; // #14795: stream inbox records line by line
 #[cfg(test)]
 mod lines_tests;
 pub mod receipt;

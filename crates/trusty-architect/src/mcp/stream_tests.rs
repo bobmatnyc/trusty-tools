@@ -1,4 +1,4 @@
-//! The MCP server holds one line of a record or a request, never all of it (ar-Tpx).
+//! The MCP server holds one line of a record or a request, never all of it (#14795).
 //!
 //! Why: the server lives as long as its session and `architect_get_reply`
 //! reads `mcp-replies.jsonl` and `codex-threads.jsonl` on every 2 s poll.
@@ -126,7 +126,7 @@ fn other_id(i: usize) -> String {
 }
 
 /// Why: the replies record only grows; a copy of it per poll is the
-/// footprint an idle session keeps (ar-Tpx). Red while `read_replies` and
+/// footprint an idle session keeps (#14795). Red while `read_replies` and
 /// `route::origin` read their records whole.
 /// Test: itself.
 #[test]
@@ -201,7 +201,7 @@ impl BufRead for Probe {
 }
 
 /// Why: one long request must not stay in the server's heap for the rest
-/// of its session (ar-Tpx). Red while `serve` keeps its line buffer's capacity.
+/// of its session (#14795). Red while `serve` keeps its line buffer's capacity.
 /// Test: itself.
 #[test]
 fn serve_keeps_no_long_request_buffer_between_requests() {

@@ -63,7 +63,7 @@ impl Redirect {
 }
 
 /// Why: one line that is no JSON is an error, for it could be about any message;
-/// the record only grows, so it is read one line at a time (ar-Tpx).
+/// the record only grows, so it is read one line at a time (#14795).
 /// What: hands each row of a JSONL record that is not blank to `f`; no row when
 /// the file does not exist. Once `f` fails it is not called again, but the rest
 /// is still read: a read error, then a row that is no JSON, then the first
@@ -166,7 +166,7 @@ pub(super) fn route(inbox: &Inbox, mid: &str) -> Result<Route, String> {
     let origin = origin(inbox, mid)
         .map_err(held)?
         .ok_or_else(|| held(format!("no Codex thread is recorded for {mid}")))?;
-    // ar-Tpx: keep the newest redirect of `mid` only, not every row.
+    // #14795: keep the newest redirect of `mid` only, not every row.
     let mut newest = None;
     each_redirect(inbox, |r| {
         if r.id == mid {

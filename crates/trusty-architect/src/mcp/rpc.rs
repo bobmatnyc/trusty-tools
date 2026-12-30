@@ -194,7 +194,7 @@ pub fn serve(
     let mut buf = Vec::new();
     loop {
         buf.clear();
-        // ar-Tpx: a long request's buffer is not kept for the rest of the session.
+        // #14795: a long request's buffer is not kept for the rest of the session.
         if buf.capacity() > KEEP {
             buf = Vec::new();
         }

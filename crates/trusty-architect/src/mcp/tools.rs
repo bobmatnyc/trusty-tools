@@ -300,7 +300,7 @@ pub fn status(d: &Deps<'_>) -> Result<String, Fault> {
 /// the record cannot be read.
 /// Test: `get_reply_holds_no_copy_of_its_records`, the `serve-get-reply-*` recordings.
 fn read_replies(inbox: &Inbox, mid: &str) -> Vec<PyValue> {
-    // ar-Tpx: one line at a time; the whole record was four copies at once.
+    // #14795: one line at a time; the whole record was four copies at once.
     let mut found = Vec::new();
     let read = scan_text_lines(&inbox.path("mcp-replies.jsonl"), |l| {
         if let Ok(r) = loads(l)

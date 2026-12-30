@@ -246,7 +246,7 @@ pub(super) fn check_recorded(inbox: &Inbox, thread: &str) -> Result<(), String> 
             && as_str(get(row, "id")).is_some_and(id_ok)
             && get(row, "ts").is_none()
     };
-    // ar-Tpx: one line at a time, and none parsed after a match. The rest is
+    // #14795: one line at a time, and none parsed after a match. The rest is
     // still read: a read error anywhere was the answer when the file was read whole.
     let mut found = false;
     let read = scan_text_lines(&inbox.path(THREADS), |l| {
