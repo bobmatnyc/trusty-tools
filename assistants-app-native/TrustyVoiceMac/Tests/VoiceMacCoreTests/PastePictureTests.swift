@@ -7,7 +7,7 @@ import Testing
 /// Why: the look of a paste can be judged without the app, a window or a screen capture.
 /// What: brings the real controller on a fake Mac into each state, and draws its band and its word with the drawings of the
 /// app into PNG files, in the places of Mini and of Full. A file cannot hold the glass of macOS, so Mini is only its film
-/// here; buttons and the notice of a kept text are not drawn. `TRUSTY_VOICE_PICTURES` names the folder.
+/// here; the buttons of its lower half and the notice of a kept text are not drawn. `TRUSTY_VOICE_PICTURES` names the folder.
 @MainActor struct PastePictureTests {
     nonisolated static let folder = ProcessInfo.processInfo.environment["TRUSTY_VOICE_PICTURES"]
 
@@ -16,6 +16,8 @@ import Testing
         var seconds = 0.0, isCalm = false
         /// Drawn by the view of the app for a window that counts as hidden.
         var isHidden = false
+        /// In Mini in the place of the band.
+        var held: HeldWords?
     }
 
     @Test(.enabled(if: PastePictureTests.folder != nil)) func theStatesAreDrawnIntoFiles() async throws {
@@ -66,7 +68,7 @@ import Testing
         await other.record()
         other.mac.focused = 2
         await other.optionW()
-        shots.append(Shot(name: "7-kept-text", band: other.app.band, word: other.app.statusWord))
+        shots.append(Shot(name: "7-kept-text", band: other.app.band, word: other.app.statusWord, held: other.app.heldWords))
         return shots
     }
 
@@ -91,15 +93,19 @@ import Testing
             let trace = FaceLayout.trace, words = FaceLayout.words
             return ZStack {
                 Circle().fill(.black.opacity(1 - FaceGlass.clearness))
-                band(.dome)
-                    .frame(width: trace.width, height: trace.height)
-                    .offset(x: trace.midX, y: trace.midY)
-                    .frame(width: FacePlace.diameter, height: FacePlace.diameter)
-                    .clipShape(Circle().inset(by: FacePlace.diameter / 2 - FaceLayout.traceRadius))
-                    .environment(\.colorScheme, .dark)
-                Text(shot.word).font(.caption.weight(.semibold)).foregroundStyle(Color.white)
-                    .shadow(color: .black.opacity(FaceGlass.shadow), radius: FaceGlass.shadowRadii.soft)
-                    .offset(x: words.midX, y: words.midY)
+                if let held = shot.held {
+                    HeldFace(words: held, isReady: true, isPicture: true)
+                } else {
+                    band(.dome)
+                        .frame(width: trace.width, height: trace.height)
+                        .offset(x: trace.midX, y: trace.midY)
+                        .frame(width: FacePlace.diameter, height: FacePlace.diameter)
+                        .clipShape(Circle().inset(by: FacePlace.diameter / 2 - FaceLayout.traceRadius))
+                        .environment(\.colorScheme, .dark)
+                    Text(shot.word).font(.caption.weight(.semibold)).foregroundStyle(Color.white)
+                        .shadow(color: .black.opacity(FaceGlass.shadow), radius: FaceGlass.shadowRadii.soft)
+                        .offset(x: words.midX, y: words.midY)
+                }
                 Circle().strokeBorder(shot.band == .recording ? Color.red : Color.gray,
                                       lineWidth: shot.band == .recording ? FaceLayout.recordingEdge : 1)
             }
