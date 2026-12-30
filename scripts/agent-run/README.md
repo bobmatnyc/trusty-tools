@@ -46,5 +46,16 @@ The log is the agent's own word: it can change it, and with it the tokens and th
 with the fake model and the fake agent, and those that need it: `AGENT_RUN_TEST_REAL=1 TC_NODE_HOST=<host> python3 -m
 unittest -v tests.test_real_node tests.test_flow tests.test_hostile`.
 
-Not proven until that run: the bwrap blocks (home, keys, other repositories, network), the real control group kill, the
-CPU and memory limits, `ssh -R` to the node. Not proven at all yet: Claude Code itself in this sandbox, a real model.
+One run on the real node, 2026-12-30, commit `78e68c7d5a`, with the fake model and the fake agent: 40 tests, 26 passed,
+0 failed, 14 skipped (13 call the node program on the caller's machine, 1 would take the node off the network). It showed:
+
+- Sandbox: every way out that `test_the_sandbox_blocks_each_way_out` tries was blocked, among them home, keys, other
+  repositories, a network connection and a name lookup.
+- Kill: a child in its own session ends with the agent, at the time limit, on `stop`, after a lost link, and when the
+  supervisor is killed (`test_flow`, `test_a_killed_supervisor_leaves_no_agent_and_the_folder_goes_after_keep_s`).
+- Limits: with `--mem 256M` a program that wants 400 MiB is stopped; with `--cpus 0.5` two busy processes together get
+  less than 3 s of CPU time in 4 s (`test_real_node`).
+- Socket forwarding: the fake agent reaches the fake model through `ssh -R` (`test_the_work_and_the_figures_come_back`), and
+  the socket's folder is open to the node's user only (`test_the_model_socket_is_the_node_users_only`).
+
+Not proven yet: Claude Code itself in this sandbox, a real model.
