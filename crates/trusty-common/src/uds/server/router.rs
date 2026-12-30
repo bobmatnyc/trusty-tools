@@ -37,6 +37,8 @@ use async_trait::async_trait;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
+use super::RequestPeer;
+use super::admission::RpcAdmission;
 use super::stream::{RpcOutcome, RpcStreamMethod, typed_stream_method};
 use super::wire::{
     CODE_INVALID_REQUEST, CODE_PARSE_ERROR, JSONRPC_VERSION, RpcError, RpcRequest, RpcResponse,
@@ -200,6 +202,8 @@ pub struct RpcRouter {
     read_only: BTreeSet<String>,
     /// #12019: cancel-safe names with side effects, also cancelled on hang-up.
     cancel_on_hangup: BTreeSet<String>,
+    /// #14699: the check every request passes before any handler.
+    admission: Option<Arc<dyn RpcAdmission>>,
 }
 
 impl std::fmt::Debug for RpcRouter {
@@ -216,6 +220,7 @@ impl std::fmt::Debug for RpcRouter {
                 &self.cancel_on_hangup.iter().collect::<Vec<_>>(),
             )
             .field("fallback", &self.fallback.is_some())
+            .field("admission", &self.admission.is_some())
             .finish()
     }
 }
@@ -432,6 +437,21 @@ impl RpcRouter {
         self.stream_method(name, typed_stream_method::<Req, F, Fut>(call))
     }
 
+    /// Run `admission` before every request, replacing any previous one
+    /// (#14699).
+    ///
+    /// Why: see [`RpcAdmission`] — one check that the unary methods, the
+    /// streams and the fallback all pass.
+    /// What: the router calls it after the envelope checks and before the
+    /// method lookup. A refusal answers in the shape the caller asked for: one
+    /// error frame, or a terminal error frame for a stream request.
+    /// Test: `admission_runs_before_every_route_and_sees_the_accept_peer`,
+    /// `admission_refusal_is_a_terminal_stream_frame_for_a_stream_request`.
+    pub fn admission(mut self, admission: impl RpcAdmission) -> Self {
+        self.admission = Some(Arc::new(admission));
+        self
+    }
+
     /// Serve every unregistered method through `fallback`, replacing any
     /// previous one (#6286).
     ///
@@ -503,10 +523,14 @@ impl RpcRouter {
     ///
     /// [`fallback`]: RpcRouter::fallback
     pub async fn dispatch(&self, frame: &[u8]) -> RpcResponse {
-        let request = match self.envelope(frame) {
+        let mut request = match self.envelope(frame) {
             Ok(request) => request,
             Err(response) => return response,
         };
+        // #14699: a direct call has no socket peer.
+        if let Err(error) = self.admit(None, &mut request).await {
+            return RpcResponse::failure(request.id, error);
+        }
 
         // A caller of `dispatch` writes one frame and reads one frame, so a
         // streaming method has to refuse in that shape rather than answer in a
@@ -562,18 +586,48 @@ impl RpcRouter {
     /// `unary_request_for_a_streaming_method_is_refused_in_one_frame`,
     /// `stream_opt_in_is_read_from_the_request_frame`.
     pub async fn dispatch_streaming(&self, frame: &[u8]) -> RpcOutcome {
-        let request = match self.envelope(frame) {
+        self.dispatch_streaming_from(frame, None).await
+    }
+
+    /// [`Self::dispatch_streaming`] for a request whose connection's peer is
+    /// known (#14699).
+    ///
+    /// Why: [`RpcAdmission`] judges the process behind the connection, and
+    /// [`super::handle_connection`] reads that peer at accept. Passing it as
+    /// a value keeps the check off any task-local a spawned task cannot see.
+    /// What: the envelope checks, then the admission check with `peer`, then
+    /// the same routing as [`Self::dispatch_streaming`]. A refusal is one
+    /// error frame, or a terminal error frame for a stream request.
+    /// Test: `admission_runs_before_every_route_and_sees_the_accept_peer`,
+    /// `admission_refusal_is_a_terminal_stream_frame_for_a_stream_request`.
+    pub async fn dispatch_streaming_from(
+        &self,
+        frame: &[u8],
+        peer: Option<RequestPeer>,
+    ) -> RpcOutcome {
+        let mut request = match self.envelope(frame) {
             Ok(request) => request,
             Err(response) => return RpcOutcome::Single(response),
         };
 
+        // The `stream` flag is read only when a streaming method exists; see
+        // the table above.
+        let wants_stream = !self.streams.is_empty()
+            && serde_json::from_slice::<StreamOptIn>(frame)
+                .map(|opt_in| opt_in.stream)
+                .unwrap_or(false);
+
+        if let Err(error) = self.admit(peer, &mut request).await {
+            return if wants_stream {
+                RpcOutcome::refused(request.id, error)
+            } else {
+                RpcOutcome::Single(RpcResponse::failure(request.id, error))
+            };
+        }
+
         if self.streams.is_empty() {
             return RpcOutcome::Single(self.call_unary(request).await);
         }
-
-        let wants_stream = serde_json::from_slice::<StreamOptIn>(frame)
-            .map(|opt_in| opt_in.stream)
-            .unwrap_or(false);
 
         match (wants_stream, self.streams.get(&request.method)) {
             (true, Some(handler)) => {
@@ -642,6 +696,23 @@ impl RpcRouter {
         }
 
         Ok(request)
+    }
+
+    /// Run the mounted [`RpcAdmission`], if any, on one request (#14699).
+    async fn admit(
+        &self,
+        peer: Option<RequestPeer>,
+        request: &mut RpcRequest,
+    ) -> Result<(), RpcError> {
+        match self.admission.as_ref() {
+            Some(admission) => {
+                let admission = Arc::clone(admission);
+                admission
+                    .admit(peer, &request.method, &mut request.params)
+                    .await
+            }
+            None => Ok(()),
+        }
     }
 
     /// Run one already-checked request against the unary method table, falling
