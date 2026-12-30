@@ -646,8 +646,9 @@ assert_eq "ci.yml classifies the push range instead of forcing full Cargo" "1" \
 # deliberately structural rather than string-matched on the old wording — the
 # short-circuit was written twice, and a third detector would inherit it.
 changes_job="$(sed -n '/^  changes:/,/^  fmt:/p' "${ci_wf}")"
-assert_eq "changes job never branches on the activity type (#5407)" "0" \
-  "$(grep -c 'github\.event\.action' <<<"${changes_job}" || true)"
+# The job-level `if:` skips a title/body edit whole; no STEP may branch on it.
+assert_eq "changes steps never branch on the activity type (#5407)" "0" \
+  "$(sed -n '/^    steps:/,$p' <<<"${changes_job}" | grep -c 'github\.event\.action' || true)"
 # Only the FAIL-OPEN verdicts are banned as literals: a skip must be something a
 # detector concluded from a diff. The fail-CLOSED literals on the push path
 # (docs_only=false, embedder_cuda_relevant=true) stay, and are asserted below.
