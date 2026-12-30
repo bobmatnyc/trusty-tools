@@ -496,8 +496,9 @@ pub(crate) fn build_registry_with(
     let store_tools = scope == ToolScope::Full;
     let mut loaded = diagnostics.tools.clone();
     // #12453 G3: read once per ask; a memory read it refuses is never offered.
-    let grants = memory_permissions::MemoryGrants::for_home(home);
-    loaded.retain(|name| !memory_permissions::is_mcp_read(name) || grants.allows(name));
+    // Its own name: the `[grants]` table below is `grants` (WriteGrants).
+    let memory_grants = memory_permissions::MemoryGrants::for_home(home);
+    loaded.retain(|name| !memory_permissions::is_mcp_read(name) || memory_grants.allows(name));
     if store_tools {
         // #12832 crit 7: `save_markdown` sees which documents this ask read.
         scratch.register(Arc::new(
@@ -576,7 +577,7 @@ pub(crate) fn build_registry_with(
     let memory_tools: Vec<&str> = memory_write::tools_for(&turn)
         .iter()
         .copied()
-        .filter(|tool| grants.allows(tool))
+        .filter(|tool| memory_grants.allows(tool))
         .collect();
     if !memory_tools.is_empty() {
         // #12453 M47: refused when another instance claims the palace.
