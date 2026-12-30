@@ -11,6 +11,7 @@ import importlib.util
 import io
 import json
 import os
+import shutil
 import sqlite3
 import tempfile
 import unittest
@@ -21,6 +22,8 @@ SCRIPTS = Path(__file__).resolve().parents[1]
 _spec = importlib.util.spec_from_file_location("ta_state_copy", SCRIPTS / "ta-state-copy.py")
 tool = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(tool)
+# scripts/ta_state_counts.py, loaded by the CLI; a one-file script (before the split) is its own.
+counts = getattr(tool, "counts", tool)
 
 SECRET = "owner-token-secret-0123456789abcdef"
 THREAD_TEXT = "thread text that must never be read"
@@ -66,6 +69,13 @@ class Fixture:
         token.write_text(SECRET)
         token.chmod(0o600)
         self.token = token
+        self.data = self.home / "Library/Application Support/trusty-agents"
+        (self.data / "private-profiles").mkdir(parents=True)
+        (self.data / "private-profiles" / "izzie.json").write_text("0123456789")  # 10 bytes
+        (self.data / "private-profiles" / "session.tmp").write_text("never copied")
+        (self.data / "private-profiles" / ".env.local").write_text("never copied")
+        (self.data / "okf-index-state").write_text("seen")                         # 4 bytes
+        (self.data / "trusty-agents-izzie.sock").write_text("not an entry")
         conn = sqlite3.connect(str(self.gateway / "devices.sqlite3"))
         conn.executescript("CREATE TABLE devices (id TEXT); CREATE TABLE okg_switch (on_ INTEGER);"
                            "INSERT INTO devices VALUES ('a'), ('b'), ('c'); INSERT INTO okg_switch VALUES (1);")
@@ -73,6 +83,7 @@ class Fixture:
         conn.close()
 
     def args(self, *extra):
+        # The data dir is the default one under `home`, so the argv also runs an older script.
         return ["--assistants-dir", str(self.assistants), "--gateway-dir", str(self.gateway), *extra]
 
 
@@ -141,7 +152,7 @@ class Counts(Base):
         self.assertFalse(self.dry()[0]["gateway"]["owner_token"]["present"])
 
     def test_the_devices_database_is_opened_read_only(self):
-        with mock.patch.object(tool.sqlite3, "connect", wraps=sqlite3.connect) as connect:
+        with mock.patch.object(counts.sqlite3, "connect", wraps=sqlite3.connect) as connect:
             self.dry()
         uri = connect.call_args[0][0]
         self.assertTrue(uri.startswith("file://") and uri.endswith("?mode=ro"), uri)
@@ -157,7 +168,8 @@ class Counts(Base):
         self.assertEqual(code, 0, err)
         report = json.loads(out)
         self.assertEqual(sorted(report["homes"]), ["dot", "izzie"])
-        self.assertEqual(report["inputs"], {"assistants_dir": "default", "gateway_dir": "default"})
+        self.assertEqual(report["inputs"], {"assistants_dir": "default", "data_dir": "default",
+                                            "gateway_dir": "default"})
 
     def test_summary_is_short_text(self):
         _, err = self.dry()
@@ -182,8 +194,8 @@ class Exclusions(Base):
 
     def test_excluded_names_match_case_insensitively(self):
         for name in ("izzie CHAT notes.md", "Dot chat x.md", "login.keychain-db", "x.SEALED", "a.lock"):
-            self.assertIsNotNone(tool.excluded_rule(name), name)
-        self.assertIsNone(tool.excluded_rule("plans.jsonl"))
+            self.assertIsNotNone(counts.excluded_rule(name), name)
+        self.assertIsNone(counts.excluded_rule("plans.jsonl"))
 
     def test_an_input_under_downloads_is_refused(self):
         downloads = self.fx.home / "Downloads" / "trusty-agents"
@@ -259,13 +271,15 @@ class Verify(Base):
         for key in ("inputs", "exclude", "copied"):
             del snap[key]
         snap.update({"tool": "ta-backup-snapshot", "mode": "snapshot", "snapshot": "20261229T000000Z",
-                     "never_copy": [], "data_dir": {}})
+                     "never_copy": []})
+        data_dir = snap.pop("data_dir")
         target = Path(self._tmp.name) / "counts.json"
         target.write_text(json.dumps(snap))
         code, out, err = run(["--verify-against", str(source), "--counts", str(target)], self.fx.home)
-        self.assertEqual((code, json.loads(out)["differences"]), (tool.EXIT_MISMATCH, [
-            {"key": "data_dir", "source": "absent", "target": {}}]), err)
-        del snap["data_dir"]
+        self.assertEqual(code, tool.EXIT_MISMATCH, err)
+        self.assertIn({"key": "data_dir.okf-index-state.present", "source": True, "target": "absent"},
+                      json.loads(out)["differences"])
+        snap["data_dir"] = data_dir
         target.write_text(json.dumps(snap))
         code, out, err = run(["--verify-against", str(source), "--counts", str(target)], self.fx.home)
         self.assertEqual((code, json.loads(out)["verify"]), (0, "match"), err)
@@ -367,7 +381,7 @@ class ExitCodes(Base):
         self.addCleanup(conn.close)
         conn.execute("BEGIN EXCLUSIVE")
         self.addCleanup(conn.execute, "ROLLBACK")
-        with mock.patch.object(tool, "SQLITE_TIMEOUT_S", 0.05):
+        with mock.patch.object(counts, "SQLITE_TIMEOUT_S", 0.05):
             self.assertRefused(self.fx.args(), tool.EXIT_LOCKED, "lock held")
 
 
@@ -398,16 +412,16 @@ class FailClosed(Base):
     def test_every_section_in_either_file_is_compared(self):
         source = self._counts("source.json")
         data = json.loads(source.read_text())
-        data["data_dir"] = {"files": 3, "bytes": 30}
+        data["extra"] = {"files": 3, "bytes": 30}
         code, report, err = self.verify(self.write("dir.json", data), source)
         self.assertEqual((code, report["verify"]), (tool.EXIT_MISMATCH, "mismatch"), err)
-        self.assertEqual(report["differences"], [{"key": "data_dir.bytes", "source": 30, "target": "absent"},
-                                                 {"key": "data_dir.files", "source": 3, "target": "absent"}])
-        data["data_dir"], data["extra"] = {}, 0
+        self.assertEqual(report["differences"], [{"key": "extra.bytes", "source": 30, "target": "absent"},
+                                                 {"key": "extra.files", "source": 3, "target": "absent"}])
+        data["extra"], data["more"] = {}, 0
         code, report, err = self.verify(source, self.write("dir.json", data))
         self.assertEqual((code, report["differences"]), (tool.EXIT_MISMATCH, [
-            {"key": "data_dir", "source": "absent", "target": {}},
-            {"key": "extra", "source": "absent", "target": 0}]), err)
+            {"key": "extra", "source": "absent", "target": {}},
+            {"key": "more", "source": "absent", "target": 0}]), err)
         future = json.loads(source.read_text())
         future["format"] = tool.FORMAT_VERSION + 1
         future = self.write("future.json", future)
@@ -494,16 +508,138 @@ class FailClosed(Base):
         self.refused(self.fx.args(), tool.EXIT_LOCKED, "devices.sqlite3-wal holds writes")
         self.assertEqual(db_files(self.fx.gateway), before)
 
-    def test_a_checkpointed_live_wal_database_is_counted_and_left_byte_identical(self):
-        _, conn = self._wal()
-        self.addCleanup(conn.close)
+    def test_a_stopped_wal_database_is_counted_and_its_files_left_byte_identical(self):
+        db, conn = self._wal()
         conn.execute("INSERT INTO devices VALUES ('d')")
         conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        held = Path(self._tmp.name) / "held"
+        held.mkdir()
+        for name in ("devices.sqlite3", "devices.sqlite3-wal", "devices.sqlite3-shm"):
+            shutil.copy2(str(self.fx.gateway / name), str(held / name))
+        conn.close()  # the writer stops; its -wal and -shm stay, as after a crash
+        for name in ("devices.sqlite3", "devices.sqlite3-wal", "devices.sqlite3-shm"):
+            shutil.copy2(str(held / name), str(self.fx.gateway / name))
         before = db_files(self.fx.gateway)
         self.assertEqual(sorted(before), ["devices.sqlite3", "devices.sqlite3-shm", "devices.sqlite3-wal"])
         report, _ = self.dry()
         self.assertEqual(report["gateway"]["devices"]["tables"], {"devices": 4, "okg_switch": 1})
-        self.assertEqual(db_files(self.fx.gateway), before)
+        self.assertEqual(db_files(self.fx.gateway), before)  # a `?mode=ro` read rewrites the -shm
+
+
+def channels_db(data):
+    """telegram/channels.sqlite in the ta data dir, two rows, rollback journal."""
+    (data / "telegram").mkdir()
+    conn = sqlite3.connect(str(data / "telegram" / "channels.sqlite"))
+    conn.executescript("CREATE TABLE channels (id TEXT); INSERT INTO channels VALUES ('a'), ('b');")
+    conn.commit()
+    conn.close()
+
+
+class DataDirLinksAndTypes(Base):
+    """#14732 last round: data_dir in the snapshot's shape, every link refused, wrong types refused."""
+
+    def refused(self, code, needle):
+        got, out, err = run(self.fx.args(), self.fx.home)
+        self.assertEqual((got, out), (code, ""), err)
+        self.assertIn(needle, err)
+        self.assertEqual(len(err.splitlines()), 1, err)
+        for name in THREAD_NAMES:
+            self.assertNotIn(name, err)
+
+    def snapshot(self, report):
+        """counts.json as backup/counts.rs `build` writes it for the fixture's data (6ebcb9fdc0)."""
+        data_dir = {"private-profiles": {"present": True, "files": 1, "bytes": 10},
+                    "okf-index-state": {"present": True, "files": 1, "bytes": 4},
+                    "telegram/channels.sqlite": {"present": True, "tables": {"channels": 2}}}
+        path = Path(self._tmp.name) / "counts.json"
+        path.write_text(json.dumps({
+            "tool": "ta-backup-snapshot", "format": 1, "mode": "snapshot", "snapshot": "20261230T000000Z",
+            "never_copy": [], "never_scanned": ["~/Downloads"], "homes": report["homes"],
+            "data_dir": data_dir, "excluded_found": {},
+            "gateway": {"devices": report["gateway"]["devices"], "other_files": {"files": 1, "bytes": 4}}}))
+        return path
+
+    def verify(self, snapshot):
+        code, out, err = run(self.fx.args("--verify-against", str(snapshot)), self.fx.home)
+        return code, json.loads(out)["differences"], err
+
+    def test_a_snapshot_shaped_count_file_matches_and_a_lost_data_dir_entry_does_not(self):
+        channels_db(self.fx.data)
+        snapshot = self.snapshot(self.dry()[0])
+        code, differences, err = self.verify(snapshot)
+        self.assertEqual((code, differences), (0, []), err)
+        (self.fx.data / "private-profiles" / "izzie.json").unlink()
+        code, differences, err = self.verify(snapshot)
+        self.assertEqual((code, differences), (tool.EXIT_MISMATCH, [
+            {"key": "data_dir.private-profiles.bytes", "source": 10, "target": 0},
+            {"key": "data_dir.private-profiles.files", "source": 1, "target": 0}]), err)
+        shutil.rmtree(str(self.fx.data / "telegram"))
+        code, differences, err = self.verify(snapshot)
+        self.assertIn({"key": "data_dir.telegram/channels.sqlite.present", "source": True, "target": False},
+                      differences)
+
+    def test_two_dry_runs_carry_data_dir(self):
+        report, _ = self.dry()
+        self.assertEqual(report["data_dir"], {"private-profiles": {"present": True, "files": 1, "bytes": 10},
+                                              "okf-index-state": {"present": True, "files": 1, "bytes": 4},
+                                              "telegram/channels.sqlite": {"present": False}})
+        self.assertEqual(report["data_dir_excluded_found"], {"chat-token": 1, "in-flight": 1})
+        source = self._counts("source.json")
+        (self.fx.data / "okf-index-state").unlink()
+        code, out, err = run(["--verify-against", str(source), "--counts", str(self._counts("t.json"))],
+                             self.fx.home)
+        self.assertEqual(code, tool.EXIT_MISMATCH, err)
+        self.assertIn({"key": "data_dir.okf-index-state.present", "source": True, "target": False},
+                      json.loads(out)["differences"])
+
+    def test_a_link_anywhere_in_the_walk_is_refused(self):
+        stores = self.fx.assistants / "izzie" / "stores"
+        gone = Path(self._tmp.name) / "gone"
+        cases = (("store folder", stores / "contacts", self.fx.home, "contacts is a symbolic link"),
+                 ("folder in threads", self.fx.threads / "linked-dir", gone, "threads holds a symbolic link"),
+                 ("file in a store", stores / "contacts" / "c2.jsonl", gone, "contacts holds a symbolic link"),
+                 ("file in a home", self.fx.assistants / "izzie" / "notes.md", gone, "notes.md is a symbolic link"),
+                 ("data dir entry", self.fx.data / "private-profiles" / "p.json", gone,
+                  "private-profiles holds a symbolic link"),
+                 ("gateway file", self.fx.gateway / "extra.json", gone, "extra.json is a symbolic link"))
+        for name, link, target, needle in cases:
+            with self.subTest(name):
+                moved = None
+                if link.is_dir() and not link.is_symlink():
+                    moved = link.with_name(link.name + ".moved")
+                    link.rename(moved)
+                link.symlink_to(target, target_is_directory=target.is_dir())
+                try:
+                    self.refused(tool.EXIT_UNREADABLE, needle)
+                finally:
+                    link.unlink()
+                    if moved is not None:
+                        moved.rename(link)
+
+    def test_a_wrong_file_type_at_an_expected_path_is_refused(self):
+        stores = self.fx.assistants / "izzie" / "stores"
+        plans = stores / "plans.jsonl"
+        plans.unlink()
+        plans.mkdir()
+        self.refused(tool.EXIT_UNREADABLE, "plans.jsonl is not a regular file")
+        plans.rmdir()
+        for name, path in (("threads as a file", self.fx.assistants / "dot" / "stores" / "threads"),
+                           ("runtime as a file", None)):
+            with self.subTest(name):
+                if path is None:
+                    shutil.rmtree(str(self.fx.gateway / "runtime"))
+                    path = self.fx.gateway / "runtime"
+                path.write_text("x")
+                self.refused(tool.EXIT_UNREADABLE, "is not a directory")
+                path.unlink()
+        fifo = stores / "contacts" / "pipe"
+        os.mkfifo(str(fifo))
+        self.refused(tool.EXIT_UNREADABLE, "contacts holds a socket, FIFO or device file")
+        fifo.unlink()
+        db = self.fx.gateway / "devices.sqlite3"
+        db.unlink()
+        db.mkdir()
+        self.refused(tool.EXIT_UNREADABLE, "not a SQLite database file")
 
 
 def tree(root):
@@ -523,7 +659,7 @@ class OwnerConditions(Base):
     def test_unsafe_kinds_count_as_other(self):
         for kind, want in (("created", "created"), ("a.b-c_9", "a.b-c_9"), ("k" * 40, "k" * 40),
                            ("k" * 41, "other"), ("fired; rm", "other"), ("", "other"), ("ü", "other")):
-            self.assertEqual(tool._kind_of(plan(kind).encode()), want, kind)
+            self.assertEqual(counts._kind_of(plan(kind).encode()), want, kind)
 
     def test_bad_lines_are_counted_and_never_echoed(self):
         report, err = self.dry()
@@ -561,13 +697,13 @@ class OwnerConditions(Base):
             c.set_trace_callback(statements.append)
             return c
 
-        with mock.patch.object(tool.sqlite3, "connect", traced):
+        with mock.patch.object(counts.sqlite3, "connect", traced):
             report, _ = self.dry()
         self.assertEqual(report["gateway"]["devices"]["tables"], {"devices": 3, "okg_switch": 1, 'we"ird': 2})
         (uri, as_uri), = uris
         self.assertTrue(uri.startswith("file:") and uri.endswith("?mode=ro") and as_uri, uri)
         selects = [s for s in statements if s.lstrip().upper().startswith("SELECT")]
-        self.assertEqual(selects[0], tool.TABLES_SQL)
+        self.assertEqual(selects[0], counts.TABLES_SQL)
         self.assertEqual(selects[1:], ['SELECT COUNT(*) FROM "devices"', 'SELECT COUNT(*) FROM "okg_switch"',
                                        'SELECT COUNT(*) FROM "we""ird"'])
         self.assertEqual(set(statements) - set(selects), {"BEGIN", "COMMIT"})
@@ -580,7 +716,7 @@ class OwnerConditions(Base):
         self.assertNotIn(str(self.fx.home), out)
         report, _ = self.dry()
         self.assertEqual(report["inputs"], {"assistants_dir": str(self.fx.assistants),
-                                            "gateway_dir": str(self.fx.gateway)})
+                                            "data_dir": "default", "gateway_dir": str(self.fx.gateway)})
 
     @unittest.skipIf(os.geteuid() == 0, "root lists a mode-0000 directory")
     def test_an_error_inside_threads_names_no_thread_file(self):
