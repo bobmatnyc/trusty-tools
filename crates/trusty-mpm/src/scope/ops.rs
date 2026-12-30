@@ -146,6 +146,9 @@ async fn issue_inner(
         caller_binding(env.registry(), env.table(), peer).map_err(|r| ("unbound".to_owned(), r))?;
     let label = issuer.session_id.to_string();
     let fail = |r: Refusal| (label.clone(), r);
+    // #14699: a worker (any non-PM) is refused before the grantee is read,
+    // so the refusal says nothing about other sessions.
+    require_pm(&issuer).map_err(fail)?;
     if live(env, &issuer.session_id).await != Liveness::Live {
         return Err(fail(Refusal::CallerUnbound(
             "the caller's session is not running".to_owned(),

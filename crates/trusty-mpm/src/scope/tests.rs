@@ -982,6 +982,9 @@ fn a_worker_is_refused_issue_to_another_session_and_to_itself() {
     // To itself, for another palace and for its own.
     assert_eq!(issue(worker, "palace-a"), Err(Refusal::NotPm("worker")));
     assert_eq!(issue(worker, "palace-w"), Err(Refusal::NotPm("worker")));
+    // To a session that is not bound: still not_pm, never grantee_not_bound.
+    let stranger = ManagedSessionId::new();
+    assert_eq!(issue(stranger, "palace-a"), Err(Refusal::NotPm("worker")));
     // Nothing was issued.
     for (session, palace) in [
         (w.b, "palace-b"),
