@@ -355,11 +355,23 @@ class SessionRequests(unittest.TestCase):
         tid = "thr_0123456789abcdef"
         for method, tail, body in [("GET", "projects", b""), ("POST", f"threads/{tid}/project", b'{"project":"notes"}'),
                                    ("POST", f"threads/{tid}/feedback", b'{"turn_id":"turn_1","feedback":"up"}'),
-                                   ("POST", f"threads/{tid}/delete", b"{}")]:
+                                   ("POST", f"threads/{tid}/delete", b"{}"),
+                                   # #14797: the owner accepts, dismisses or removes a thread's project
+                                   *(("POST", f"threads/{tid}/project/{action}", b"{}") for action in ("accept", "dismiss", "unlink"))]:
             path = "/api/assistants/assistant/" + tail
             self.upstream.return_value.getresponse.return_value.read1.side_effect = [b"{}", b""]
             self.assertEqual(self.request(method, path, {}, body), 401)
             self.assertEqual(self.request(method, path, self.headers(method, path, body), body), 200)
+
+    def test_paths_near_a_project_action_stay_refused(self):
+        # See #14797: only the three project actions are forwarded, spelled exactly.
+        base = "/api/assistants/izzie/threads/thr_0123456789abcdef/project/"
+        self.server.owner_admin = True
+        for path in (base + "acceptx", base + "accept/x", base + "remove", base, base + "accept?x=1", base + "%61ccept",
+                     base.replace("thr_0123456789abcdef", "..") + "accept"):
+            with self.subTest(path=path):
+                self.assertEqual(self.request("POST", path, self.headers("POST", path, b"{}"), b"{}"), 404)
+        self.upstream.return_value.request.assert_not_called()
 
     def test_a_question_is_answered_or_dismissed_by_a_signed_post_only(self):
         # See #14331: the same signature, owner token and body cap as the other thread posts.

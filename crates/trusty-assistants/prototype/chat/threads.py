@@ -14,11 +14,10 @@ is a ``ThreadError`` 500. Thread ids match
 ``THREAD_RE`` before they are joined to a path. A thread's name starts as the
 start of its first message (``name_source: "first-message"``) and becomes the
 model's name once a reply carries one (``"model"``); a title the owner sets
-(``"manual"``, ``set_name``) is never replaced by a model name. Its project is set at
-creation from the assistant's default or ``Unsorted``, raised to a document
-root's name by the first root-bearing file (``"root"``), and set by the owner
-(``"manual"``); ``AUTO_RANK`` makes an automatic choice replace only a weaker
-automatic one, so a manual choice is never overridden.
+(``"manual"``, ``set_name``) is never replaced by a model name. A new thread
+is ``Unsorted``; #14797: the assistant's default and a document root's name
+are only suggestions (``thread_links.py``), and the project changes only by
+the owner's choice, accept or unlink, each change one ``project_history`` row.
 #12453 Part F: a finished turn may hold one ``request`` (``owner_requests.py``);
 answering or dismissing it changes the same thread file, and a summary's
 ``waiting`` counts the open ones. A turn still ``open`` at start is saved
@@ -45,6 +44,7 @@ from pathlib import Path
 from typing import Any, Iterable, Optional
 
 import request_state
+import thread_links
 from request_state import ThreadError
 from workspace import collapse
 
@@ -53,10 +53,9 @@ UNSORTED = "Unsorted"
 MAX_PROJECT = 80
 MAX_TITLE_START = 60
 MAX_TITLE = 200  # #12453: an owner-set thread title
-# #12617: automatic sources by strength; "manual" is not automatic and is never replaced by one.
-AUTO_RANK = {"unsorted": 0, "assistant-default": 1, "root": 2}
-SUMMARY_KEYS = ("id", "assistant", "name", "name_source", "project", "project_source", "parent", "origin",
-                "from_turn", "from_part", "created", "updated")
+# #14797: ``suggestion`` is None for a thread without one, a record from before #14797 included.
+SUMMARY_KEYS = ("id", "assistant", "name", "name_source", "project", "project_source", "suggestion", "parent",
+                "origin", "from_turn", "from_part", "created", "updated")
 # #12616: "Branch from here" on the owner's message, or on the assistant's turn (its reply, failed or not).
 BRANCH_PARTS = ("message", "reply")
 # #12617: a record missing one of these is a bad file; ``updated`` orders the list.
@@ -224,13 +223,13 @@ class ThreadStore:
 
     def create(self, default_project: Optional[str] = None, parent: Optional[str] = None,
                origin: str = "owner", from_turn: Optional[str] = None, from_part: str = "reply") -> dict[str, Any]:
-        """A new thread, its project chosen with no input: the assistant default, else ``Unsorted``.
+        """A new ``Unsorted`` thread; #14797: the assistant's default is its first suggestion.
 
         Why: "New thread" and "Branch from here" never ask for a project (#12616, #12617).
         What: ``parent`` must be one of this assistant's threads; it is recorded with ``from_turn``.
         A branch with ``from_turn`` holds the parent's turns up to and including that turn
         (``branch_turns``); with no ``from_turn``, and for any other origin, the thread is empty.
-        Test: ``test_threads.ProjectTests.test_new_thread_takes_the_assistant_default_else_unsorted``,
+        Test: ``test_threads.ProjectTests.test_new_thread_is_unsorted_and_the_default_is_its_first_suggestion``,
         ``test_threads_view.ThreadRouteTests.test_branch_from_here_copies_the_transcript_up_to_that_message``.
         """
         if origin not in ("owner", "branch", "task"):
@@ -242,11 +241,12 @@ class ThreadStore:
         now = time.time()
         item = {
             "id": "thr_" + secrets.token_hex(8), "assistant": self.assistant, "name": "New thread",
-            "name_source": "new", "project": default_project or UNSORTED,
-            "project_source": "assistant-default" if default_project else "unsorted",
+            "name_source": "new", "project": UNSORTED, "project_source": "unsorted", "suggestion": None,
             "parent": None, "origin": origin, "from_turn": None, "from_part": None, "created": now, "updated": now,
             "turns": [],
         }
+        if default_project:  # #14797: a configured default is suggested, never linked
+            thread_links.suggest(item, default_project, "assistant-default")
         with self._lock:
             if parent is not None:
                 source = self._get(parent)
@@ -278,6 +278,7 @@ class ThreadStore:
         """The whole thread, turns included (a deep copy)."""
         with self._lock:
             item = json.loads(json.dumps(self._get(tid)))
+        item.setdefault("project_history", [])  # #14797: a record without one answers an empty history; the file is unchanged
         for turn in item["turns"]:
             if "request" in turn:
                 turn["request"] = request_state.view(turn["request"])  # #14459: no claim token leaves
@@ -287,21 +288,15 @@ class ThreadStore:
         with self._lock:
             return sorted({t["project"] for t in self._items.values()})
 
-    def _auto_project(self, item: dict[str, Any], project: str, source: str) -> None:
-        """#12617: an automatic choice replaces only a weaker automatic one; never a manual one."""
-        current = item.get("project_source")
-        if current in AUTO_RANK and AUTO_RANK[source] > AUTO_RANK[current]:
-            item["project"], item["project_source"] = project, source
-
     def add_turn(self, tid: Any, turn_id: str, text: str, atts: list[dict[str, Any]],
                  answers: Optional[tuple] = None) -> dict[str, Any]:
-        """Record the owner's message; the first one names the thread and a root file sets its project.
+        """Record the owner's message; the first one names the thread and a root file suggests its project.
 
         #12453 Part F: ``answers`` is ``(request turn id, request id, values[, token])``,
         applied by ``request_state.take`` in the same write that records this turn,
         so either both are kept or neither is.
         Test: ``test_threads.StreamNameTests.test_first_message_names_the_thread_until_a_model_name``,
-        ``test_threads.ProjectTests.test_first_root_file_sets_the_project``,
+        ``test_threads.ProjectTests.test_first_root_file_suggests_the_project``,
         ``test_requests.AnswerRouteTests.test_an_answer_posts_one_owner_turn_and_marks_the_request``.
         """
         project = root_project(atts)  # #12617: refused before anything changes
@@ -311,8 +306,8 @@ class ThreadStore:
                 request_state.take(_turn(item, answers[0]), answers[1], turn_id, *answers[2:])
             if not item["turns"] and item["name_source"] == "new":
                 item["name"], item["name_source"] = first_words(text, atts), "first-message"
-            if project:
-                self._auto_project(item, project, "root")
+            if project:  # #14797: inference suggests; it never links
+                thread_links.suggest(item, project, "root")
             item["turns"].append({"turn_id": turn_id, "text": text, "attachments": atts, "at": time.time(),
                                   "reply": "", "viz": None, "state": "open"})
             self._save(item)
@@ -444,14 +439,26 @@ class ThreadStore:
             return self._summary(item)
 
     def set_project(self, tid: Any, project: Any) -> dict[str, Any]:
-        """The owner's choice; recorded as ``manual`` and kept from then on.
+        """The owner's choice; recorded as ``manual`` and kept from then on, with one history row (#14797).
 
-        Test: ``test_threads.ProjectTests.test_manual_choice_survives_a_later_root_file``.
+        Test: ``test_threads.ProjectTests.test_manual_choice_survives_a_later_root_file``,
+        ``test_thread_links.LinkTests.test_change_and_unlink_each_add_one_history_row``.
         """
         choice = check_project(project)
         with self._lock:
             item = self._copy(tid)
-            item["project"], item["project_source"] = choice, "manual"
+            thread_links.link(item, choice, "manual", "manual")
+            self._save(item)
+            return self._summary(item)
+
+    def project_action(self, tid: Any, action: str) -> dict[str, Any]:
+        """#14797: the owner's ``accept``, ``dismiss`` or ``unlink`` (``thread_links.act``); its summary.
+
+        Test: ``test_thread_links.LinkTests``.
+        """
+        with self._lock:
+            item = self._copy(tid)
+            thread_links.act(item, action)
             self._save(item)
             return self._summary(item)
 

@@ -8,8 +8,8 @@ crate, is read by this test and by the Rust test of the terminal view model
 here until the fixture is captured again, and the Rust test then shows what
 the terminal makes of it.
 What: ``scenario`` drives the real routes of a mock-mode server: a turn on
-``mock-a`` with a file from a document root (project from the root), its
-stream, a branched child thread, a turn on ``mock-b`` that produces an
+``mock-a`` with a file from a document root (the root suggests the project),
+its stream, the owner accepting that suggestion (#14797), a branched child thread, a turn on ``mock-b`` that produces an
 image, a manual project choice, then the list, both threads and the
 projects. ``ContractTests`` runs it on an in-process server and compares the
 JSON shape (keys and value types, never values) with the fixture's.
@@ -60,6 +60,7 @@ def scenario(call: Call, stream: Stream, attach: Attach) -> dict[str, Any]:
     turn_a = ok(*call("/api/assistants/mock-a/chat/turn", {"text": "What is on this week?", "attachments": [att["id"]]}))
     tid_a = turn_a["thread"]["id"]
     stream_a = stream("mock-a", turn_a["turn_id"])
+    ok(*call(f"/api/assistants/mock-a/threads/{tid_a}/project/accept", {}))  # #14797: a root only suggests
     child = ok(*call("/api/assistants/mock-a/threads", {"parent": tid_a, "from_turn": turn_a["turn_id"]}))
     turn_b = ok(*call("/api/assistants/mock-b/chat/turn", {"text": "Show the board", "attachments": []}))
     tid_b = turn_b["thread"]["id"]
@@ -136,7 +137,7 @@ class ContractTests(ChatCase):
         self.assertNotIn("thread-name", text)  # the server strips it; the terminal never sees it
         image = fixture["thread_b"]["turns"][0]["files"][0]
         self.assertEqual((image["kind"], image["width"], image["height"]), ("image", 24, 16))
-        self.assertEqual(fixture["thread_a"]["project_source"], "root")
+        self.assertEqual(fixture["thread_a"]["project_source"], "accepted")  # #14797
         self.assertEqual(fixture["thread_b"]["project_source"], "manual")
         self.assertEqual(fixture["child"]["parent"], fixture["thread_a"]["id"])
 
