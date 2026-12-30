@@ -173,10 +173,11 @@ import Testing
         for step in 0..<240 {
             let time = start + Double(step) / 60
             let old = PasteLines.lines(at: time), new = PasteLines.lines(at: time + 1.0 / 60)
-            #expect(old.filter { $0.opacity > 0.1 }.count >= 5)
+            #expect(old.filter { $0.opacity > 0.1 }.count >= 8)
             for line in new {
                 guard let before = old.first(where: { $0.id == line.id }) else { continue }
-                #expect(line.height > before.height && line.height - before.height < 0.03)
+                // 2.5 degrees of the turn; at the front that is the most, 0.0218 of the band.
+                #expect(line.height > before.height && line.height - before.height < 0.022)
             }
         }
     }
