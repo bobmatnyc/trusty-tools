@@ -1428,3 +1428,34 @@ fn many_brace_arguments_stay_in_the_work_budget_14108() {
         assert!(left, "{shown}");
     }
 }
+
+/// The verdict of `command` run from working directory `cwd`.
+fn bash_in(fx: &Fixture, cwd: &Path, command: &str) -> Option<String> {
+    let mut call = payload(fx, "Bash", json!({ "command": command }));
+    call["cwd"] = json!(cwd.display().to_string());
+    evaluate(&call, &pm_env(fx), MpmConfig::default)
+}
+
+/// 🔴 REGRESSION (#14108 input 5): `repeat 2 { tee config.toml; . ./x.sh }`.
+/// From the anchor directory the trust-anchor rule refuses it. Criterion 2:
+/// the body is walked like a `do`/`done` body, so the #13972 mark goes first
+/// in it. The second pass's `tee` runs after the source, and a relative write
+/// in a plain directory is refused, where the same two commands in a line,
+/// write first, keep their allow.
+#[test]
+fn a_write_before_a_source_in_a_brace_loop_is_denied_14108() {
+    // #14108: input 5 of the issue, the ordering of #13972 inside a brace body.
+    let fx = fixture();
+    let looped = "repeat 2 { tee config.toml; . ./x.sh }";
+    let anchor_dir = fx.anchor.parent().expect("anchor parent");
+    let at_anchor = bash_in(&fx, anchor_dir, looped)
+        .unwrap_or_else(|| panic!("allowed in the anchor directory: {looped}"));
+    assert!(
+        at_anchor.starts_with("Trust-anchor write denied"),
+        "{looped}: {at_anchor}"
+    );
+    assert_eq!(bash_in(&fx, &fx.cwd, "tee config.toml; . ./x.sh"), None);
+    let in_work = bash_in(&fx, &fx.cwd, looped)
+        .unwrap_or_else(|| panic!("allowed in the working directory: {looped}"));
+    assert!(in_work.contains("#13972"), "{looped}: {in_work}");
+}
