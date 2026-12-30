@@ -261,6 +261,16 @@ class ProbeTests(TempCase):
         self.assertEqual(code, 2)
         self.assertFalse(out.exists())
 
+    def test_probe_refuses_the_reserved_name_in_any_case(self) -> None:
+        page = self.fx.root / "dashboard.html"
+        page.write_text("normal page", encoding="utf-8")
+        for name in ("Dashboard.html", "DASHBOARD.HTML", "dashboard.Html"):
+            with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                code = make_dashboard.main([str(self.fx.def_path), "--today", TODAY.isoformat(), "--probe-url",
+                                            "http://192.0.2.10:8765", "--out", str(self.fx.root / name)])
+            self.assertEqual(code, 2, name)
+            self.assertEqual(page.read_text(encoding="utf-8"), "normal page", name)
+
     def test_cli_probe_mode_writes_probe_html(self) -> None:
         with redirect_stdout(io.StringIO()):
             code = make_dashboard.main([str(self.fx.def_path), "--today", TODAY.isoformat(),
@@ -296,6 +306,20 @@ class WriteTests(TempCase):
         self.assertIn("Widget board", out.read_text(encoding="utf-8"))
 
 
+    def test_output_mode_is_0600_on_create_and_overwrite(self) -> None:
+        out = self.fx.root / "dashboard.html"
+        saved = os.umask(0o277)  # would leave a new file at 0400
+        try:
+            for step in ("create", "overwrite"):
+                with redirect_stdout(io.StringIO()):
+                    code = make_dashboard.main([str(self.fx.def_path), "--today", TODAY.isoformat()])
+                self.assertEqual(code, 0)
+                self.assertEqual(out.stat().st_mode & 0o777, 0o600, step)
+                out.chmod(0o644)
+        finally:
+            os.umask(saved)
+
+
 class DateTests(TempCase):
     """One zone (UTC) for every date; future and unparseable dates are missing."""
 
@@ -317,6 +341,12 @@ class DateTests(TempCase):
         self.set_queue_date("2030-06-28junk")
         row = self.queue()
         self.assertEqual((row.status, row.reason), ("missing", "date unreadable"))
+
+    def test_extreme_offset_is_marked_missing_without_a_crash(self) -> None:
+        for raw in ("0001-01-01T00:00:00+23:59", "9999-12-31T23:59:59-23:59"):
+            self.set_queue_date(raw)
+            row = self.queue()
+            self.assertEqual((row.status, row.reason), ("missing", "date unreadable"), raw)
 
     def test_future_date_is_marked_missing(self) -> None:
         self.set_queue_date("2030-07-02")
@@ -421,6 +451,22 @@ class ReuseTests(unittest.TestCase):
                     r"""|\bfetch\s*\(|XMLHttpRequest""", re.I))
                 titles.add(re.search(r"<title>(.*?)</title>", text).group(1))
         self.assertEqual(len(titles), len(examples))
+
+
+class ReadmeTests(unittest.TestCase):
+    def read(self, rel: str) -> str:
+        return " ".join((HERE / rel).read_text(encoding="utf-8").split())
+
+    def test_probe_page_data_exposure_is_stated(self) -> None:
+        text = self.read("README.md")
+        self.assertIn("a script served from the probe address can read every value", text)
+        self.assertNotIn("from any definition", text)
+
+    def test_example_copy_step_names_no_machine_type(self) -> None:
+        pages = sorted((HERE / "examples").glob("*/README.md"))
+        self.assertTrue(pages)
+        for path in pages:
+            self.assertNotIn("On the Mac", path.read_text(encoding="utf-8"), path.parent.name)
 
 
 class GenericTermsTests(unittest.TestCase):

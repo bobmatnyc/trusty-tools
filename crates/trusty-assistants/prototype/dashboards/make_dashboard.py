@@ -130,7 +130,8 @@ def parse_date(raw: Any) -> dt.date | None:
     """Return the UTC date of a full ISO date or datetime string, else None.
 
     What: `YYYY-MM-DD`, or an ISO datetime; a datetime with an offset is
-    converted to UTC, one without is taken as UTC. Any trailing text fails.
+    converted to UTC, one without is taken as UTC. Any trailing text fails,
+    and so does a value whose UTC form falls outside years 1 to 9999.
     Test: `test_make_dashboard.DateTests.test_parse_date_reads_full_iso_values`
     """
     if not isinstance(raw, str):
@@ -140,10 +141,11 @@ def parse_date(raw: Any) -> dt.date | None:
         if len(text) == 10:
             return dt.date.fromisoformat(text)
         stamp = dt.datetime.fromisoformat(text)
-    except ValueError:
+        if stamp.tzinfo is not None:
+            # OverflowError: the offset moves the value outside years 1 to 9999.
+            stamp = stamp.astimezone(dt.timezone.utc)
+    except (ValueError, OverflowError):
         return None
-    if stamp.tzinfo is not None:
-        stamp = stamp.astimezone(dt.timezone.utc)
     return stamp.date()
 
 
@@ -334,11 +336,13 @@ def write_atomic(out: Path, text: str) -> None:
     Why: a fixed temporary name would follow a planted symlink out of the folder.
     What: `mkstemp` creates a new file with an unpredictable name (O_EXCL), and
     `os.replace` renames it over `out`, replacing a symlink rather than following it.
+    The file is set to mode 0600, whatever the umask or the old file's mode.
     Test: `test_make_dashboard.WriteTests.test_planted_temp_symlink_is_not_followed`
     """
     fd, tmp = tempfile.mkstemp(dir=out.parent, prefix=f".{out.name}.", suffix=".tmp")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            os.fchmod(handle.fileno(), 0o600)  # mkstemp's mode is cut by the umask
             handle.write(text)
         os.replace(tmp, out)
     except BaseException:
@@ -362,8 +366,9 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     default_name = PROBE_NAME if args.probe_url is not None else PAGE_NAME
     out = args.out or args.definition.parent / default_name
-    if args.probe_url is not None and out.name == PAGE_NAME:
-        # The probe page holds scripts; it must never overwrite the normal page.
+    if args.probe_url is not None and out.name.casefold() == PAGE_NAME:
+        # The probe page holds scripts; it must never overwrite the normal page,
+        # also under another letter case on a case-insensitive file system.
         print(f"make_dashboard: refused: --probe-url may not write {PAGE_NAME}", file=sys.stderr)
         return 2
     try:

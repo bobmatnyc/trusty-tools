@@ -37,7 +37,7 @@ inside the data files, so a rebuild gives the same bytes on any checkout.
 The page is one file with no script and no remote load, so it opens in the
 app's file preview (Quick Look) with no new app build.
 
-1. On the Mac, copy this folder (or only `dashboard.html`) into the folder
+1. On the computer that holds the served folder, copy this folder (or only `dashboard.html`) into the folder
    the viewer app serves, for example
    `<served folder>/synthetic-health/dashboards/dashboard.html`. The preview
    reads files up to 5 MB; this page is far smaller.

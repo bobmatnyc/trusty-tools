@@ -110,7 +110,7 @@ or tried it. The probe uses a listener under our control instead.
    `python3 probe_listener.py --bind <address> --port <port> --log probe-requests.log`.
    It logs one line per request (UTC time, method, path, user agent) and
    answers 204. It has no default address.
-2. Make the probe page from any definition:
+2. Make the probe page from a synthetic definition:
    `python3 make_dashboard.py <definition> --probe-url http://<address>:<port>`.
    Only `http://` is accepted: the listener speaks no TLS. The probe may not
    write `dashboard.html`.
@@ -128,6 +128,9 @@ No `probe.html` is committed: its URL is only known at the booked place.
 
 - A source swapped for a symlink between the path check and the read is not caught (check-then-read race).
 - The probe page carries no CSP on purpose, so it tests the viewer alone.
+- The probe page holds every value of its definition. `probe_listener.py`
+  answers 204 and serves no script, but a script served from the probe address
+  can read every value and send it anywhere. Never probe with real data.
 
 ## Acceptance criteria (generic tool)
 
