@@ -996,7 +996,7 @@ class RealTcodeTest(LocalCase):
     """
 
     INSTALL = ('case "$HOME" in /tmp/tc-mock-home-*) ;; *) echo "not the home of a mock run" >&2; exit 1;; esac; '
-               'mkdir -p "$HOME/.trusty-mpm/content" && cp "$1"/content-* "$HOME/.trusty-mpm/content/" && shift && exec "$@"')
+               'mkdir -p "$HOME/.trusty-mpm/content" && cp "$1"/content-* "$HOME/.trusty-mpm/content/" && shift && exec "$@"')  # path-literal: allow (throwaway home of a mock run, not this host's install)
 
     def bundle(self):
         root, out = HERE.parents[2], self.tmp / "bundle"
