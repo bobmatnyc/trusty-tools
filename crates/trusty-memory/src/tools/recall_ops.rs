@@ -20,9 +20,9 @@
 
 use crate::engine::palace::{Drawer, RoomType};
 use crate::engine::retrieval::{
-    CrossPalaceRecall, ExactContext, ExactPalaces, PalaceHandle, RecallResult, RecallScope,
-    SurfaceQuery, exact_lookup_configured, keep_matches, recall_window, recall_window_cold,
-    split_context,
+    CrossPalaceRecall, CrossPalaceResult, ExactContext, ExactPalaces, PalaceHandle, RecallResult,
+    RecallScope, SurfaceQuery, exact_lookup_configured, keep_matches, keep_matches_by,
+    recall_window, recall_window_cold, split_context,
 };
 use crate::{AppState, DaemonReadiness};
 use anyhow::{Context, Result, anyhow};
@@ -492,10 +492,7 @@ async fn recall_all_without_embedder(
     state: &AppState,
     handles: &[std::sync::Arc<crate::engine::retrieval::PalaceHandle>],
     search: &SurfaceQuery<'_>,
-) -> (
-    Vec<crate::engine::retrieval::CrossPalaceResult>,
-    ExactPalaces,
-) {
+) -> (Vec<CrossPalaceResult>, ExactPalaces) {
     let (query, top_k) = (search.query, search.window);
     let mut palaces = ExactPalaces::default();
     let mut merged = Vec::new();
@@ -505,13 +502,10 @@ async fn recall_all_without_embedder(
         // #14232: the text scan needs no embedder.
         let (hits, exact) = recall_window_cold(handle, search, hits).await;
         palaces.add(&palace_id, exact);
-        merged.extend(
-            hits.into_iter()
-                .map(|result| crate::engine::retrieval::CrossPalaceResult {
-                    palace_id: palace_id.clone(),
-                    result,
-                }),
-        );
+        merged.extend(hits.into_iter().map(|result| CrossPalaceResult {
+            palace_id: palace_id.clone(),
+            result,
+        }));
     }
     merged.sort_by(|a, b| {
         b.result
@@ -519,7 +513,8 @@ async fn recall_all_without_embedder(
             .partial_cmp(&a.result.score)
             .unwrap_or(std::cmp::Ordering::Equal)
     });
-    merged.truncate(top_k);
+    // mm-T0r: `top_k` query matches; every palace's L0/L1 rows stay.
+    keep_matches_by(&mut merged, top_k, |r| r.result.layer);
     (merged, palaces)
 }
 
@@ -546,8 +541,9 @@ fn scope_palaces(args: &Value) -> Option<Vec<String>> {
 /// `all` for the streamed walk; anything else is an error), runs
 /// `recall_all_scoped`, leaves superseded drawers out unless
 /// `include_superseded` (#10609), demotes stale snapshots and any superseded
-/// drawer kept (#9421) in either scope, cuts to `top_k`, and returns
-/// `query`, `results` and the ADR-0071 D4 coverage fields.
+/// drawer kept (#9421) in either scope, cuts to `top_k` query matches, and
+/// returns `query`, `results`, `context` (the L0/L1 rows, mm-T0r) and the
+/// ADR-0071 D4 coverage fields.
 /// Test: `default_scope_opens_no_palace_and_keeps_the_resident_set`,
 /// `open_failure_is_reported_on_every_surface`,
 /// `recall_all_rejects_an_unknown_scope`,
@@ -632,27 +628,28 @@ pub(crate) async fn handle_memory_recall_all(state: &AppState, args: Value) -> R
     // #9881 (Q4): per owning palace. #11255: no reopen after a deadline hit.
     record_served_across(state, results, !outcome.coverage.deadline_exceeded);
 
-    let payload: Vec<Value> = results
-        .iter()
-        .map(|r| {
-            with_access(
-                json!({
-                    "palace_id":  r.palace_id,
-                    "drawer_id":  r.result.drawer.id.to_string(),
-                    "content":    r.result.drawer.content(),
-                    "importance": r.result.drawer.importance,
-                    "tags":       project_tags(&r.result.drawer.tags, include_creator_tags),
-                    "score":      r.result.score,
-                    "layer":      r.result.layer,
-                    "drawer_type": r.result.drawer.drawer_type.as_str(),
-                }),
-                &r.result.drawer,
-            )
-        })
-        .collect();
+    let row = |r: &CrossPalaceResult| {
+        with_access(
+            json!({
+                "palace_id":  r.palace_id,
+                "drawer_id":  r.result.drawer.id.to_string(),
+                "content":    r.result.drawer.content(),
+                "importance": r.result.drawer.importance,
+                "tags":       project_tags(&r.result.drawer.tags, include_creator_tags),
+                "score":      r.result.score,
+                "layer":      r.result.layer,
+                "drawer_type": r.result.drawer.drawer_type.as_str(),
+            }),
+            &r.result.drawer,
+        )
+    };
+    let payload: Vec<Value> = results.iter().map(row).collect();
+    // mm-T0r: the L0/L1 rows of the searched palaces, apart from the matches.
+    let context: Vec<Value> = ranked.context.iter().map(row).collect();
     let mut out = serde_json::Map::new();
     out.insert("query".into(), json!(query));
     out.insert("results".into(), json!(payload));
+    out.insert("context".into(), json!(context));
     // #9299 (ADR-0071 D4): scope and coverage on every response.
     outcome.coverage.insert_into(scope, &mut out);
     let mut out = Value::Object(out);

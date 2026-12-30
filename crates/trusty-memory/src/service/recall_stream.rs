@@ -32,7 +32,9 @@
 
 use crate::AppState;
 use crate::engine::palace::{Palace, PalaceId};
-use crate::engine::retrieval::{CrossPalaceRecall, CrossPalaceResult, PalaceHandle};
+use crate::engine::retrieval::{
+    CrossPalaceRecall, CrossPalaceResult, PalaceHandle, keep_matches_by,
+};
 use anyhow::{Result, bail};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -652,7 +654,8 @@ impl Merger {
                 .partial_cmp(&a.result.score)
                 .unwrap_or(std::cmp::Ordering::Equal)
         });
-        self.merged.truncate(top_k);
+        // mm-T0r: `top_k` query matches; the L0/L1 rows stay as context.
+        keep_matches_by(&mut self.merged, top_k, |r| r.result.layer);
         self.merged
     }
 }

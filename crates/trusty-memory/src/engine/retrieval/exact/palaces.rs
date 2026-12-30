@@ -16,13 +16,14 @@ use uuid::Uuid;
 use super::lookup::{Budgets, Replaced};
 use super::place::ExactMatches;
 use super::question::Question;
-use super::recall::{RecallHit, RecallRequest, log_state, window};
+use super::recall::{RecallHit, RecallRequest, beside, log_state, window};
 use super::report::TextSearchReport;
 use super::switch::exact_lookup_configured;
 use crate::engine::EngineError;
 use crate::engine::embed::Embedder;
 use crate::engine::retrieval::embedder::shared_embedder;
 use crate::engine::retrieval::handle::PalaceHandle;
+use crate::engine::retrieval::l1::split_context;
 use crate::engine::retrieval::layers::rank_order;
 use crate::engine::retrieval::types::{CrossPalaceRecall, CrossPalaceResult, RecallResult};
 
@@ -33,7 +34,8 @@ pub(super) const PALACES_AT_ONCE: usize = 4;
 #[derive(Debug, Clone, Default)]
 #[non_exhaustive]
 pub struct CheckedPalaces {
-    /// Best first, each with the id of the palace it came from.
+    /// Best first, each with the id of the palace it came from: at most
+    /// `top_k` query matches, then (mm-T0r) the L0/L1 rows not among them.
     pub hits: Vec<(String, RecallHit)>,
     /// `None` when exact lookup is off for every palace. When it is on and no
     /// palace could be searched, the state is `Failed`.
@@ -176,8 +178,12 @@ pub(super) async fn recall_all(
     let matches = ExactMatches::merged(sets);
     let mut ranked: Vec<RecallResult> = best.values().map(|(_, hit)| hit.clone()).collect();
     ranked.sort_by(rank_order);
-    let placed = matches.place(ranked, request.min_score, request.top_k);
+    // mm-T0r: `top_k` query matches; each palace's L0/L1 rows follow them.
+    let (ranked, context) = split_context(ranked);
+    let mut placed = matches.place(ranked, request.min_score, request.top_k);
     let shown: Vec<Uuid> = placed.iter().map(|r| r.drawer.id).collect();
+    let context = beside(&placed, context);
+    placed.extend(context);
     let text_search = if reports.is_empty() {
         unsearched(not_searched)
     } else {

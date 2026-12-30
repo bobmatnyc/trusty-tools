@@ -197,7 +197,7 @@ pub(super) async fn recall_request(
 ///
 /// Why: mm-T0r — a drawer that is a match and an essential row is shown
 /// once, as a match.
-fn beside(placed: &[RecallResult], mut context: Vec<RecallResult>) -> Vec<RecallResult> {
+pub(super) fn beside(placed: &[RecallResult], mut context: Vec<RecallResult>) -> Vec<RecallResult> {
     context.retain(|c| !placed.iter().any(|p| p.drawer.id == c.drawer.id));
     context
 }

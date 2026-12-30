@@ -941,7 +941,8 @@ pub(crate) async fn recall_across_palaces_reporting(
             .partial_cmp(&a.result.score)
             .unwrap_or(std::cmp::Ordering::Equal)
     });
-    merged.truncate(top_k);
+    // mm-T0r: `top_k` query matches; every palace's L0/L1 rows stay.
+    super::l1::keep_matches_by(&mut merged, top_k, |r| r.result.layer);
     Ok(CrossPalaceRecall {
         results: merged,
         failed,

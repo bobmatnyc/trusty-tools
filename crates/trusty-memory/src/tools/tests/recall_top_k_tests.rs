@@ -402,3 +402,65 @@ async fn bm25_decides_the_one_slot() {
         }
     }
 }
+
+/// Why: mm-T0r owner default (b) — `memory_recall_all` follows the same rule
+/// as the single-palace tools: `top_k` counts query matches only, and each
+/// palace's L0/L1 rows come back in a separate `context` array. Two crowded
+/// palaces each carry an identity row (score 1.0) and an essential row, which
+/// filled a `top_k = 1` cross-palace answer before.
+/// Catches: an identity or essential row taking the one slot at any of the
+/// cross-palace cuts (per palace, the batch merge, or the final rank), on the
+/// MCP tool or on `MemoryService::recall_all_scoped`.
+/// Test: itself.
+#[tokio::test]
+async fn recall_all_counts_matches_only_and_returns_the_context_apart() {
+    let (state, _tmp) = test_state();
+    let quokka = crowded_palace(&state, "topk-all-a").await;
+    crowded_palace_without_quokka(&state, "topk-all-b").await;
+    let check = |label: &str, out: &Value| {
+        assert_eq!(ids(results(out)), [quokka.as_str()], "{label}: {out}");
+        let context = context(out);
+        assert!(
+            context
+                .iter()
+                .all(|r| r["layer"].as_u64().is_some_and(|l| l < 2)),
+            "{label}: only L0/L1 rows in context: {out}"
+        );
+        assert!(
+            ids(context).contains(&identity_id().as_str()),
+            "{label}: the identity row is still delivered: {out}"
+        );
+        assert!(
+            context.iter().all(|r| r["palace_id"].is_string()),
+            "{label}: every context row names its palace: {out}"
+        );
+    };
+    for deep in [false, true] {
+        let args = json!({"q": QUOKKA, "top_k": 1, "deep": deep, "scope": "all"});
+        let out = dispatch_tool(&state, "memory_recall_all", args)
+            .await
+            .expect("memory_recall_all");
+        check(&format!("memory_recall_all deep={deep}"), &out);
+    }
+    let out = crate::service::MemoryService::new(state.clone())
+        .recall_all_scoped(
+            QUOKKA,
+            1,
+            false,
+            crate::service::recall_stream::RecallAllScope::All,
+        )
+        .await;
+    check("MemoryService::recall_all_scoped", &out);
+}
+
+/// A second crowded palace: identity and an essential note, no quokka.
+async fn crowded_palace_without_quokka(state: &AppState, name: &str) {
+    let other = crowded_palace(state, name).await;
+    dispatch_tool(
+        state,
+        "memory_forget",
+        json!({"palace": name, "drawer_id": other}),
+    )
+    .await
+    .expect("memory_forget");
+}

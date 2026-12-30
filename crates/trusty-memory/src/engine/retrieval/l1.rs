@@ -105,15 +105,29 @@ pub(crate) const FIRST_MATCH_LAYER: u8 = 2;
 /// What: the order is kept; each match after the `top_k`-th is dropped.
 /// Test: `keep_matches_counts_only_query_matches`.
 pub(crate) fn keep_matches(rows: &mut Vec<RecallResult>, top_k: usize) {
+    keep_matches_by(rows, top_k, |r| r.layer);
+}
+
+/// [`keep_matches`] over any row that knows its layer.
+///
+/// Why: mm-T0r — the cross-palace merges (`memory_recall_all`, the service's
+/// `recall_all`) cut a list of palace-tagged rows by the same rule.
+/// Test: `keep_matches_counts_only_query_matches`.
+pub(crate) fn keep_matches_by<T>(rows: &mut Vec<T>, top_k: usize, layer: impl Fn(&T) -> u8) {
     let mut kept = 0;
     rows.retain(|r| {
-        if r.layer < FIRST_MATCH_LAYER {
+        if layer(r) < FIRST_MATCH_LAYER {
             return true;
         }
         kept += 1;
         kept <= top_k
     });
-    debug_assert!(rows.iter().filter(|r| r.layer >= FIRST_MATCH_LAYER).count() <= top_k);
+    debug_assert!(
+        rows.iter()
+            .filter(|r| layer(r) >= FIRST_MATCH_LAYER)
+            .count()
+            <= top_k
+    );
 }
 
 /// Split `rows` into its query matches and its context rows, each in order.

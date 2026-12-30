@@ -17,8 +17,9 @@
 //! `recall_all_never_opens_an_empty_palace` (#9141).
 
 use crate::engine::retrieval::{
-    ExactMatch, RecallResult, RecallScope, SurfaceQuery, TextSearchReason, TextSearchReport,
-    TextSearchState, exact_lookup_configured, recall_window, shared_embedder, split_context,
+    CrossPalaceResult, ExactMatch, RecallResult, RecallScope, SurfaceQuery, TextSearchReason,
+    TextSearchReport, TextSearchState, exact_lookup_configured, recall_window, shared_embedder,
+    split_context,
 };
 use serde_json::{Value, json};
 
@@ -218,8 +219,9 @@ impl MemoryService {
     /// to an object.
     /// What: runs `recall_all_scoped` over a [`ranking_window`] of candidates,
     /// demotes stale snapshots (#8246) and superseded drawers (#9421) in either
-    /// scope, cuts to `top_k`, and returns
-    /// `{"results": [...]}` plus the D4 coverage fields. Each hit carries its
+    /// scope, cuts to `top_k` query matches, and returns
+    /// `{"results": [...], "context": [...]}` plus the D4 coverage fields;
+    /// `context` holds the L0/L1 rows (mm-T0r). Each hit carries its
     /// palace id. A listing or search error returns `{"error": ...}`.
     /// Test: `demotion_applies_on_every_recall_surface`;
     /// `open_failure_is_reported_on_every_surface`;
@@ -257,23 +259,23 @@ impl MemoryService {
             Ok(outcome) => {
                 // #8246: same demotion as `memory_recall_all`, then the cut.
                 let ranked = found.rank(outcome.results, &outcome.coverage, false, top_k);
-                let rows: Vec<Value> = ranked
-                    .results
-                    .iter()
-                    .map(|r| {
-                        json!({
-                            "palace_id": r.palace_id,
-                            "drawer_id": r.result.drawer.id.to_string(),
-                            "content": r.result.drawer.content(),
-                            "importance": r.result.drawer.importance,
-                            "tags": r.result.drawer.tags,
-                            "score": r.result.score,
-                            "layer": r.result.layer,
-                        })
+                let row = |r: &CrossPalaceResult| {
+                    json!({
+                        "palace_id": r.palace_id,
+                        "drawer_id": r.result.drawer.id.to_string(),
+                        "content": r.result.drawer.content(),
+                        "importance": r.result.drawer.importance,
+                        "tags": r.result.drawer.tags,
+                        "score": r.result.score,
+                        "layer": r.result.layer,
                     })
-                    .collect();
+                };
+                let rows: Vec<Value> = ranked.results.iter().map(row).collect();
+                // mm-T0r: the L0/L1 rows, apart from the `top_k` matches.
+                let context: Vec<Value> = ranked.context.iter().map(row).collect();
                 let mut out = serde_json::Map::new();
                 out.insert("results".into(), json!(rows));
+                out.insert("context".into(), json!(context));
                 outcome.coverage.insert_into(scope, &mut out);
                 let mut out = Value::Object(out);
                 ranked.annotate(&mut out);
