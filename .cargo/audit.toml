@@ -43,6 +43,11 @@
 # credentials only, so no RSA decryption runs; no RSA credential is stored or
 # used at approval. Review by 2027-02-07 (owner
 # ruling D72, #8878 PR2b-1b). Same reason as in `deny.toml`.
+#
+# RUSTSEC-2026-0733 — REVIEW BY 2027-01-28. eventsource-stream 0.2.3 panics on a
+# stream that starts with a byte order mark; no fixed release exists. In the
+# lock only through trusty-search (direct) and trusty-assistants
+# (async-openai). See #14737.
 ignore = [
   "RUSTSEC-2023-0071",
   "RUSTSEC-2026-0429",
@@ -53,4 +58,5 @@ ignore = [
   "RUSTSEC-2026-0546",
   "RUSTSEC-2026-0547",
   "RUSTSEC-2026-0548",
+  "RUSTSEC-2026-0733",
 ]
