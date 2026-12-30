@@ -655,3 +655,30 @@ fn a_damaged_repository_inside_another_is_an_error_14431() {
         .expect("the outer one");
     assert_eq!(canon(&root), canon(&outer));
 }
+
+/// #14431: git's message is the same for both, so the files decide: a damaged
+/// bare repository and the folders below it are unreadable, a plain folder and
+/// a checkout are no bare repository.
+#[test]
+fn a_damaged_bare_repository_is_told_from_a_plain_folder_14431() {
+    let tmp = crate::test_support::hermetic_temp_dir();
+    let bare = tmp.path().join("foo.git");
+    std::fs::create_dir_all(&bare).unwrap();
+    git(&bare, &["init", "-q", "--bare"]);
+    assert_eq!(read_bare_repository(&bare), Some(Ok(())));
+    std::fs::write(bare.join("HEAD"), "garbage\n").unwrap();
+    for dir in [bare.clone(), bare.join("refs")] {
+        let why = read_bare_repository(&dir)
+            .expect("a bare repository")
+            .expect_err("git cannot read it");
+        assert!(why.contains("not a git repository"), "{why}");
+    }
+
+    let plain = tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let repo = tmp.path().join("proj");
+    init_repo(&repo);
+    for dir in [&plain, &repo] {
+        assert_eq!(read_bare_repository(dir), None, "{}", dir.display());
+    }
+}

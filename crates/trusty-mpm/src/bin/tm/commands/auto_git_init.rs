@@ -22,6 +22,9 @@
 //! scan that could not finish.
 //! #9495: git's "no repository" wording is corroborated by an ancestor-`.git`
 //! witness before it counts as absence; see [`classify_rev_parse_failure`].
+//! #14431: git uses that wording for a bare repository it cannot read, too.
+//! There nothing is initialized, and the start is refused when an owner policy
+//! could be missed; see [`repo_context`].
 //! Test: `auto_git_init_tests.rs`.
 
 use std::path::{Path, PathBuf};
@@ -29,6 +32,7 @@ use std::path::{Path, PathBuf};
 use trusty_mpm::core::child_repo_scan::{
     ChildRepoScan, PROJECT_SCAN_BUDGET, ScanIncomplete, scan_for_child_repo_within,
 };
+use trusty_mpm::core::{harness_root::read_bare_repository, launch_policy::refuse_unknown_owner};
 
 /// The git executable this module drives.
 const GIT_PROGRAM: &str = "git";
@@ -59,12 +63,14 @@ const NO_REPO_STDERR_PREFIX: &str = "not a git repository (or any ";
 /// Test: `auto_init_leaves_a_repo_root_alone`,
 /// `auto_init_does_not_init_inside_another_work_tree`,
 /// `auto_init_leaves_a_bare_repository_alone`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum RepoContext {
     /// Git reports a repository for this directory.
     Present,
     /// Git reports no repository at or above this directory.
     Absent,
+    /// #14431: this directory is in a bare repository git cannot read; why.
+    UnreadableBare(String),
 }
 
 /// Why a sanity guard refused to create a repository.
@@ -89,6 +95,9 @@ pub(crate) enum AutoInitRefusal {
     /// #7749: the downward scan stopped before checking everything, so a child
     /// repository cannot be ruled out. Fails closed — nothing is initialized.
     ScanIncomplete(ScanIncomplete),
+    /// #14431: the directory is in a bare repository git cannot read. Carries
+    /// git's reason. A repository created there would hide the damaged one.
+    UnreadableRepository(String),
 }
 
 /// The decision [`ensure_git_repo`] acts on.
@@ -117,6 +126,20 @@ pub(crate) enum AutoInitOutcome {
     NotADirectory,
 }
 
+impl AutoInitOutcome {
+    /// Whether the directory is in a bare repository git cannot read (#14431).
+    ///
+    /// Why: no origin can be read there either, so a caller starts its session
+    /// in place instead of asking git for one.
+    /// Test: `a_damaged_bare_repository_is_reported_when_no_policy_is_at_risk_14431`.
+    pub(crate) fn is_unreadable_repository(&self) -> bool {
+        matches!(
+            self,
+            Self::Refused(AutoInitRefusal::UnreadableRepository(_))
+        )
+    }
+}
+
 /// Does a failed `git rev-parse` stderr mean "there is no repository here"?
 ///
 /// Why: see [`NO_REPO_STDERR_PREFIX`] — a substring test on the short phrase
@@ -139,8 +162,9 @@ pub(crate) fn stderr_means_no_repository(stderr: &str) -> bool {
 /// every arm is asserted directly. `context` is checked FIRST so a home
 /// directory (or `/`) that IS already a repository keeps behaving exactly as it
 /// does today — the guards only ever prevent a NEW repository.
-/// What: `AlreadyGit` when git reports a repository; `Refuse` when `dir` is the
-/// filesystem root or the home directory; `Init` otherwise. #7749: `Init` is
+/// What: `AlreadyGit` when git reports a repository; `Refuse` when `dir` is in
+/// a bare repository git cannot read (#14431), the filesystem root or the home
+/// directory; `Init` otherwise. #7749: `Init` is
 /// reached only through `scan`, which is `Clear` exactly when a completed walk
 /// found no repository beneath `dir` — `Found` and `Incomplete` both refuse, so
 /// a workspace parent never gets a `.git` and an unfinished walk never reads as
@@ -158,8 +182,12 @@ pub(crate) fn plan_auto_init(
     context: RepoContext,
     scan: impl FnOnce() -> ChildRepoScan,
 ) -> AutoInitPlan {
-    if context == RepoContext::Present {
-        return AutoInitPlan::AlreadyGit;
+    match context {
+        RepoContext::Present => return AutoInitPlan::AlreadyGit,
+        RepoContext::UnreadableBare(why) => {
+            return AutoInitPlan::Refuse(AutoInitRefusal::UnreadableRepository(why));
+        }
+        RepoContext::Absent => {}
     }
     if dir.parent().is_none() {
         return AutoInitPlan::Refuse(AutoInitRefusal::FilesystemRoot);
@@ -203,7 +231,8 @@ pub(crate) fn initialized_message(dir: &Path) -> String {
 /// Test: `refusal_message_names_the_home_directory`,
 /// `refusal_message_names_the_filesystem_root`,
 /// `refusal_message_names_the_child_repository`,
-/// `refusal_message_says_what_stopped_the_scan`.
+/// `refusal_message_says_what_stopped_the_scan`,
+/// `a_damaged_bare_repository_is_reported_when_no_policy_is_at_risk_14431`.
 pub(crate) fn refusal_message(refusal: &AutoInitRefusal, dir: &Path) -> String {
     // #7749: a directory tm cannot rule out is still one the operator can
     // settle themselves, so the scan arms point at `git init` here first and
@@ -234,6 +263,10 @@ pub(crate) fn refusal_message(refusal: &AutoInitRefusal, dir: &Path) -> String {
         AutoInitRefusal::ScanIncomplete(stop) => (
             format!("tm could not rule out git repositories beneath it ({stop})"),
             scan_remedy,
+        ),
+        AutoInitRefusal::UnreadableRepository(why) => (
+            format!("a bare repository is there that git cannot read ({why})"),
+            "Repair the repository.".to_string(),
         ),
     };
     format!(
@@ -287,15 +320,27 @@ fn run_git(program: &str, dir: &Path, args: &[&str]) -> anyhow::Result<std::proc
 /// Ask git whether `dir` already has a repository.
 ///
 /// What: `git -C <dir> rev-parse --git-dir`. Success is [`RepoContext::Present`];
-/// a failure is classified by [`classify_rev_parse_failure`].
+/// a failure is classified by [`classify_rev_parse_failure`]. #14431: before
+/// that, the files are asked for a bare repository: one git cannot read is
+/// [`RepoContext::UnreadableBare`] whatever git said, and a readable one is
+/// never [`RepoContext::Absent`].
 /// Test: `auto_init_leaves_a_bare_repository_alone`,
-/// `auto_init_initializes_a_plain_directory`.
+/// `auto_init_initializes_a_plain_directory`,
+/// `auto_init_never_initializes_in_a_damaged_bare_repository_14431`,
+/// `auto_init_leaves_a_bare_repository_git_did_not_find_alone_14431`.
 fn repo_context(program: &str, dir: &Path) -> anyhow::Result<RepoContext> {
     let out = run_git(program, dir, &["rev-parse", "--git-dir"])?;
     if out.status.success() {
         return Ok(RepoContext::Present);
     }
-    classify_rev_parse_failure(dir, &String::from_utf8_lossy(&out.stderr))
+    let bare = read_bare_repository(dir);
+    if let Some(Err(why)) = bare {
+        return Ok(RepoContext::UnreadableBare(why));
+    }
+    match classify_rev_parse_failure(dir, &String::from_utf8_lossy(&out.stderr))? {
+        RepoContext::Absent if bare.is_some() => Ok(RepoContext::Present),
+        context => Ok(context),
+    }
 }
 
 /// What a failed `git rev-parse --git-dir` means for `dir`.
@@ -358,8 +403,9 @@ fn classify_rev_parse_failure(dir: &Path, stderr: &str) -> anyhow::Result<RepoCo
 /// [`plan_auto_init`] consults is [`scan_for_child_repo_within`] over `dir`
 /// itself with [`PROJECT_SCAN_BUDGET`] (#10461),
 /// evaluated only when no cheaper guard already decided. Errors only when `git`
-/// is missing (see [`missing_git_error`]), when git's verdict is unreadable, or
-/// when `git init` itself fails.
+/// is missing (see [`missing_git_error`]), when git's verdict is unreadable,
+/// when `git init` itself fails, or when `dir` is in a bare repository git
+/// cannot read and an owner policy could be missed (#14431).
 /// Test: `auto_init_initializes_a_plain_directory`,
 /// `auto_init_refuses_a_workspace_parent_with_a_deep_child_repository`,
 /// `auto_init_refuses_when_the_downward_scan_cannot_finish`,
@@ -381,6 +427,22 @@ pub(crate) fn ensure_git_repo_with(
     home: Option<&Path>,
     program: &str,
 ) -> anyhow::Result<AutoInitOutcome> {
+    ensure_git_repo_checked(dir, home, program, |cwd| Ok(refuse_unknown_owner(cwd)?))
+}
+
+/// [`ensure_git_repo_with`] with the owner check injected.
+///
+/// Why: the production check reads the host's repos root and owner configs.
+/// What: `owner_known` runs only for a bare repository git cannot read, before
+/// anything is printed or written; its error is this function's (#14431).
+/// Test: `a_damaged_bare_repository_is_refused_when_a_policy_is_at_risk_14431`,
+/// `a_damaged_bare_repository_is_reported_when_no_policy_is_at_risk_14431`.
+fn ensure_git_repo_checked(
+    dir: &Path,
+    home: Option<&Path>,
+    program: &str,
+    owner_known: impl FnOnce(&Path) -> anyhow::Result<()>,
+) -> anyhow::Result<AutoInitOutcome> {
     // A path that is not an existing directory is the caller's error to
     // report — `tm launch --dir /nope` already says so, and creating anything
     // there would be worse than that message.
@@ -388,6 +450,9 @@ pub(crate) fn ensure_git_repo_with(
         return Ok(AutoInitOutcome::NotADirectory);
     }
     let context = repo_context(program, dir)?;
+    if matches!(context, RepoContext::UnreadableBare(_)) {
+        owner_known(dir)?;
+    }
     let canonical = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
     let home_canonical = home.map(|h| h.canonicalize().unwrap_or_else(|_| h.to_path_buf()));
     // #7749: the downward scan is the last guard consulted, so it runs only for

@@ -309,17 +309,7 @@ pub fn provision_settings_at(inputs: &CarrierInputs<'_>) -> Result<LaunchSetting
         state_root: inputs.state_root,
     });
     // #14431: an unknown owner whose policy could be missed refuses before any write.
-    if let Outcome::Unresolved {
-        reason,
-        at_risk: Some(at_risk),
-    } = &resolution.outcome
-    {
-        return Err(ProvisionError::OwnerUnresolved {
-            cwd: inputs.cwd.to_path_buf(),
-            reason: reason.clone(),
-            at_risk: at_risk.clone(),
-        });
-    }
+    resolution.refuse_unknown_owner(inputs.cwd)?;
     let mut notices: Vec<String> = resolution_notice(&resolution).into_iter().collect();
     notices.extend(project.warning);
     // #12077 part 4c: built at carrier time on every launch, never recorded.

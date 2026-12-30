@@ -16,8 +16,8 @@ use std::process::Command;
 
 use super::{
     AutoInitOutcome, AutoInitPlan, AutoInitRefusal, RepoContext, classify_rev_parse_failure,
-    ensure_git_repo_with, initialized_message, missing_git_error, plan_auto_init, refusal_message,
-    stderr_means_no_repository,
+    ensure_git_repo_checked, ensure_git_repo_with, initialized_message, missing_git_error,
+    plan_auto_init, refusal_message, stderr_means_no_repository,
 };
 use trusty_mpm::core::child_repo_scan::{
     ChildRepoScan, PROJECT_SCAN_BUDGET, ScanIncomplete, WORKSPACE_SCAN_BUDGET,
@@ -761,4 +761,67 @@ fn auto_init_leaves_a_bare_repository_git_did_not_find_alone_14431() {
 
     assert_eq!(outcome, AutoInitOutcome::AlreadyGit);
     assert!(!bare.join(INIT_MARKER).exists());
+}
+
+/// Fail-Open Check (#14431): the owner check's refusal is the call's error, and
+/// nothing is created.
+#[test]
+fn a_damaged_bare_repository_is_refused_when_a_policy_is_at_risk_14431() {
+    let tmp = hermetic_temp_dir();
+    let bare = damaged_bare(tmp.path());
+
+    let err = ensure_git_repo_checked(&bare, Some(tmp.path()), "git", |cwd| {
+        anyhow::bail!("a policy could be missed in {}", cwd.display())
+    })
+    .expect_err("the owner check refuses");
+
+    assert!(
+        err.to_string().contains("a policy could be missed"),
+        "{err}"
+    );
+    assert!(!bare.join(".git").exists());
+}
+
+/// #14431: with no policy at risk the outcome names the damage, for a broken
+/// `HEAD` and for a broken `config`, where git's wording is another one.
+#[test]
+fn a_damaged_bare_repository_is_reported_when_no_policy_is_at_risk_14431() {
+    for (file, git_says) in [
+        ("HEAD", "not a git repository"),
+        ("config", "bad config line"),
+    ] {
+        let tmp = hermetic_temp_dir();
+        let bare = tmp.path().join("tool.git");
+        std::fs::create_dir(&bare).unwrap();
+        git_ok(&bare, &["init", "--bare"]);
+        std::fs::write(bare.join(file), "[garbage\n").unwrap();
+
+        let outcome = ensure_git_repo_checked(&bare, Some(tmp.path()), "git", |_| Ok(())).unwrap();
+
+        assert!(outcome.is_unreadable_repository(), "{file}: {outcome:?}");
+        assert!(!bare.join(".git").exists(), "{file}");
+        let AutoInitOutcome::Refused(refusal) = outcome else {
+            unreachable!("checked above");
+        };
+        let msg = refusal_message(&refusal, &bare);
+        assert!(msg.contains(git_says), "{msg}");
+        assert!(msg.contains("Repair the repository"), "{msg}");
+    }
+}
+
+/// #14431: the owner check runs only for a damaged bare repository, so an
+/// owner config never stops the `git init` of a plain folder.
+#[test]
+fn a_plain_folder_is_initialized_without_an_owner_check_14431() {
+    let tmp = hermetic_temp_dir();
+    let dir = tmp.path().join("plain");
+    std::fs::create_dir(&dir).unwrap();
+
+    let outcome = ensure_git_repo_checked(&dir, Some(tmp.path()), "git", |_| {
+        panic!("a plain folder needs no owner check")
+    })
+    .unwrap();
+
+    assert_eq!(outcome, AutoInitOutcome::Initialized);
+    assert!(dir.join(".git").is_dir());
 }

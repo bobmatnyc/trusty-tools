@@ -80,12 +80,19 @@ pub(crate) async fn launch(
     // the origin remote of a real repository instead of failing on "not a git
     // repo". A fresh repo has no origin, and since #6276 step 2 starts a session
     // in that checkout rather than stopping there.
-    // #7749: a refusal is NOT an error here — the outcome is deliberately
+    // #7749: any other refusal is NOT an error here — the outcome is
     // discarded, and step 2 then reads `Ok(None)` from a directory with no
     // repository at all, which is the live-checkout plan. That route is pinned
     // by `launch_route_after_a_scan_refusal_falls_through_to_the_live_checkout`;
     // the refusal `ensure_git_repo` prints is the operator's explanation.
-    super::auto_git_init::ensure_git_repo(&live_path)?;
+    // #14431: in a bare repository git cannot read, it errors when an owner
+    // policy could be missed; otherwise the session starts in place, because
+    // step 2 could not read an origin there.
+    if super::auto_git_init::ensure_git_repo(&live_path)?.is_unreadable_repository() {
+        super::launch_twin::refuse_live_checkout(twin)?;
+        let dir = Some(live_path.to_string_lossy().into_owned());
+        return connect(client, url, dir, home, handoff).await;
+    }
 
     // Auto-register the git project root as a local path alias (non-fatal, silent).
     super::managed_root::try_register_alias(&live_path);

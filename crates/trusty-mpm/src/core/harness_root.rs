@@ -472,6 +472,18 @@ pub(crate) fn bare_git_dir_outside_a_checkout(dir: &Path) -> Option<PathBuf> {
     Some(git_dir.to_path_buf())
 }
 
+/// Whether git can read the bare repository `dir` is in, outside any checkout.
+///
+/// Why: git says "not a git repository" for a plain folder and for a bare
+/// repository it cannot read, and `git init` in the second hides it (#14431).
+/// What: `None` where the files show no such repository; `Some(Err)` with the
+/// reason when they show one git cannot read; `Some(Ok)` for a readable one.
+/// Test: `a_damaged_bare_repository_is_told_from_a_plain_folder_14431`.
+pub fn read_bare_repository(dir: &Path) -> Option<Result<(), String>> {
+    bare_git_dir_outside_a_checkout(dir)?;
+    Some(try_harness_root_for(dir).map(|_| ()))
+}
+
 /// Refuse a launch from a bare-shaped folder that lies inside a checkout.
 ///
 /// Why: git in the launched session would take that folder's configuration, not
