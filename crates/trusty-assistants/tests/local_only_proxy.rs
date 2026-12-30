@@ -17,6 +17,11 @@ use serde_json::json;
 use trusty_assistants::ask::lemonade::LemonadeAdapter;
 use trusty_code::llm::{ChatMessage, ChatRequest, InferenceAdapter};
 
+// #14751: the process-start HOME sandbox, as every test target installs it
+// (`tests/bin_spawn_guard.rs`). It runs before `main` and scrubs no proxy
+// variable, so the proxy variables this test sets stay as set.
+mod common;
+
 /// Every proxy variable reqwest reads, in both spellings.
 const PROXY_VARS: &[&str] = &[
     "HTTP_PROXY",
