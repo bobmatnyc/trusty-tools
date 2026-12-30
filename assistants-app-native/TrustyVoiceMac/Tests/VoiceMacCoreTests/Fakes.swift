@@ -108,11 +108,12 @@ import Foundation
     }
     /// Reads the field in its task, as the real one does, and not at the call.
     func askForSecureField() -> Task<SecureAnswer, Never> {
-        let isLate = hangs
+        let isLate = hangs, inputs = inputCount
         return Task {
             if isLate { await withCheckedContinuation { asking = $0 } }
             var isSecond = false
-            return PasswordCheck.answer(elapsed: { isLate ? .seconds(1) : .zero }, isSame: { $0 == $1 }) {
+            return PasswordCheck.answer(elapsed: { isLate ? .seconds(1) : .zero }, inputs: { inputCount - inputs },
+                                        isSame: { $0 == $1 }) {
                 if isSecond { betweenChecks() }
                 isSecond = true
                 return lookForPassword()

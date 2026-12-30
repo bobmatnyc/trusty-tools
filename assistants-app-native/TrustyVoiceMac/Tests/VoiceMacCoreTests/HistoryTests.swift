@@ -89,13 +89,11 @@ import Testing
         rig.mac.fields[2]?.isSecure = true
         await rig.record()
         rig.mac.focused = 2
-        rig.mac.hangs = true
         rig.keys.press(13, .option)
         rig.mac.focused = 1
-        await rig.wait { rig.mac.isAsked }
-        rig.mac.answer()
+        rig.mac.inputCount += 1
         await rig.app.settle()
-        #expect(texts.isEmpty, "the look came too late to know the field of the stop")
+        #expect(texts.isEmpty)
     }
 
     @Test func aStopInAPasswordFieldCountsAfterALock() async {

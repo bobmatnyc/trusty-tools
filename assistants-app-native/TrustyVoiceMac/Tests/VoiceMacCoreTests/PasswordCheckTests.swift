@@ -6,9 +6,9 @@ import Testing
 @MainActor struct PasswordCheckTests {
     let rig = Rig()
 
-    private func answer(after time: Duration = .zero, _ first: FocusLook<Int>, _ second: FocusLook<Int>) -> SecureAnswer {
+    private func answer(after time: Duration = .zero, inputs: Int = 0, _ first: FocusLook<Int>, _ second: FocusLook<Int>) -> SecureAnswer {
         var looks = [first, second]
-        return PasswordCheck.answer(elapsed: { time }, isSame: { $0 == $1 }) { looks.removeFirst() }
+        return PasswordCheck.answer(elapsed: { time }, inputs: { inputs }, isSame: { $0 == $1 }) { looks.removeFirst() }
     }
 
     /// The text went into the field, and nothing in this app has it any more.
@@ -40,6 +40,12 @@ import Testing
         #expect(answer(after: .seconds(1), .nothing, .nothing) == .unknown)
     }
 
+    /// A Tab or a click before the first look, wherever that look finds the focus.
+    @Test func aKeyPressOrClickBeforeTheFirstLookIsNoAnswer() {
+        let field = FocusLook.found(1, isPassword: false)
+        #expect(answer(inputs: 1, field, field) == .unknown && answer(inputs: 1, .nothing, .nothing) == .unknown)
+    }
+
     /// `cannotComplete` is a time-out or an app that ended, `invalidUIElement` a field or an app that is gone.
     @Test(arguments: [AXError.cannotComplete, .invalidUIElement, .failure, .apiDisabled, .notImplemented])
     func anErrorOfMacOSIsNotAnEmptyAnswer(error: AXError) {
@@ -56,6 +62,35 @@ import Testing
         await rig.optionW()
         #expect(rig.app.history.entries.map(\.text) == ["secret words"] && rig.app.lastText == "secret words")
         #expect(!rig.log.events.contains(.passwordUnknown))
+    }
+
+    /// The user leaves a password field with Tab, faster than the app can be asked.
+    @Test func aTabRightAfterTheStopKeepsTheTextOutOfTheList() async {
+        await rig.record()
+        rig.mac.focused = 2
+        rig.mac.inputCount += 1
+        rig.keys.press(13, .option)
+        rig.mac.inputCount += 1
+        rig.mac.focused = 1
+        await rig.app.settle()
+        expectInsertedAndNotKept()
+    }
+
+    /// The press itself is counted before the stop. A held key repeats only after the first look.
+    @Test(arguments: [0, 1, 5]) func theKeyPressOfTheStopDoesNotCount(repeats: Int) async {
+        await rig.record()
+        rig.mac.betweenChecks = { [mac = rig.mac] in mac.inputCount += repeats }
+        rig.mac.inputCount += 1
+        await rig.optionW()
+        #expect(rig.app.phase == .idle && rig.app.history.entries.count == 1 && !rig.log.events.contains(.passwordUnknown))
+    }
+
+    @Test func theClickOfTheStopDoesNotCount() async {
+        await rig.record()
+        rig.mac.inputCount += 1
+        rig.app.toggle()
+        await rig.app.settle()
+        #expect(rig.app.phase == .idle && rig.app.history.entries.count == 1 && !rig.log.events.contains(.passwordUnknown))
     }
 
     /// Codex or Chrome that hides its fields, and the desktop. The text can be read, inserted and found in the list.

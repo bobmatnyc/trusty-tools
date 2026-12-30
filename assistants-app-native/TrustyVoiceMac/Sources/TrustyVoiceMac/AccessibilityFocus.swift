@@ -43,7 +43,7 @@ import VoiceMacCore
     }
 
     func askForSecureField() -> Task<SecureAnswer, Never> {
-        let asked = ContinuousClock.now, window = ownKeyWindow
+        let asked = ContinuousClock.now, inputs = inputCount, window = ownKeyWindow
         if FocusWay.choose(frontApp: frontApp(), ownApp: getpid(), hasKeyWindow: window != nil) == .ownWindow {
             let isSecure = ownField(in: window)?.isSecure == true
             return Task { isSecure ? .password : .noPassword }
@@ -52,8 +52,8 @@ import VoiceMacCore
         let (answers, answer) = AsyncStream<SecureAnswer>.makeStream()
         // A thread of its own: a busy engine must not make the first look late.
         DispatchQueue.global(qos: .userInitiated).async {
-            answer.yield(PasswordCheck.answer(elapsed: { asked.duration(to: .now) }, isSame: { CFEqual($0, $1) },
-                                              look: { Self.lookAtFocus(front) }))
+            answer.yield(PasswordCheck.answer(elapsed: { asked.duration(to: .now) }, inputs: { Self.countInputs() - inputs },
+                                              isSame: { CFEqual($0, $1) }, look: { Self.lookAtFocus(front) }))
             answer.finish()
         }
         return Task { await answers.first { _ in true } ?? .unknown }
@@ -139,7 +139,10 @@ import VoiceMacCore
     }
 
     /// Needs no permission and tells nothing about which key it was.
-    var inputCount: Int {
+    var inputCount: Int { Self.countInputs() }
+
+    /// A number that macOS keeps anyway. Asks no app, so any thread can read it.
+    private nonisolated static func countInputs() -> Int {
         [CGEventType.keyDown, .leftMouseDown, .rightMouseDown].reduce(0) {
             $0 + Int(CGEventSource.counterForEventType(.combinedSessionState, eventType: $1))
         }

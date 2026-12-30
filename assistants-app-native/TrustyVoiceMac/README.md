@@ -330,9 +330,11 @@ quiet, normal and loud speech, a hum and an "s" into two PNG files.
 The pane lists finished dictations, also those that were not inserted. They are in memory only: at most
 50 texts and 100,000 characters. A cancelled dictation is not listed, nor one where a password field had the focus, or
 an app protected the keyboard, at the start, the stop or the insertion. The check at the stop asks macOS twice beside the main
-thread. An error, a first answer later than a quarter of a second, or another field or app in the second answer counts as a password field
+thread. An error, a first answer later than a fifth of a second, a key press or click before it, or another field or app at the end counts as a password field
 (`passwordUnknown` in the log): the text is still inserted, but not listed, and a kept text is hidden and can be copied. An app that
-answers that it has no field, as the desktop does, counts as no password field. Each entry shows its engine and the time from Stop to the text. "Copy Last Text" copies the newest entry.
+answers that it has no field, as the desktop does, counts as no password field. Not seen: a focus
+that an app moves by itself in the moment before the first answer, a click there with another button than left or right, and a key
+pressed before this app has handled the stop. A protected keyboard is seen at the stop itself. Each entry shows its engine and the time from Stop to the text. "Copy Last Text" copies the newest entry.
 
 The shortcut starts a new recording while a kept text waits, if that text is in this list at that moment. If it is not,
 because a password field was near or the user removed it, nothing starts and the notice says so. The Start button and the menu always
