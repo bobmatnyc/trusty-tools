@@ -7,8 +7,9 @@
 //! `TRUSTY_SANDBOX` exactly `1` and [`TOOL_FIXTURE_ENV`] naming a JSON
 //! [`Fixture`], every registered tool is replaced by a [`FixtureTool`] with the
 //! same schema, so no real executor is reachable. A call is answered, in
-//! order: a fixture write tool gets [`PENDING_APPROVAL`]; a call whose name and
-//! arguments equal a recorded read gets that result; `okg_search` searches
+//! order: a call whose name and arguments equal a recorded read gets that
+//! result (so a read through a tool that also writes is replayed); a fixture
+//! write tool gets [`PENDING_APPROVAL`]; `okg_search` searches
 //! the sandbox home's OKG copy ([`okg_lines`]); anything else gets
 //! [`NO_RECORD`]. A fixture that cannot be read, has another version, or holds
 //! an unverified read leaves every tool answering [`FIXTURE_UNREADABLE`].
@@ -46,7 +47,8 @@ const MAX_OKG_LINES: usize = 40;
 const MAX_OKG_FILES: usize = 400;
 
 /// One replayed case's tool answers.
-/// Test: `super::tests::fixture_tools_tests::a_recorded_read_is_replayed_and_a_write_is_pending`.
+/// Test: `super::tests::fixture_tools_tests::a_recorded_read_is_replayed_and_a_write_is_pending`,
+/// `super::tests::fixture_tools_tests::a_recorded_read_wins_over_the_write_answer_of_the_same_tool`.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Fixture {
@@ -176,9 +178,6 @@ impl ToolExecutor for FixtureTool {
         let Some(fixture) = &self.answers.fixture else {
             return refuse(FIXTURE_UNREADABLE);
         };
-        if fixture.writes.iter().any(|w| *w == self.name) {
-            return ToolResult::ok(PENDING_APPROVAL);
-        }
         if let Some(read) = fixture
             .reads
             .iter()
@@ -188,6 +187,9 @@ impl ToolExecutor for FixtureTool {
                 true => refuse(&read.result),
                 false => ToolResult::ok(read.result.clone()),
             };
+        }
+        if fixture.writes.iter().any(|w| *w == self.name) {
+            return ToolResult::ok(PENDING_APPROVAL);
         }
         if self.name == OKG_SEARCH_TOOL_NAME {
             let query = args["query"].as_str().unwrap_or_default();

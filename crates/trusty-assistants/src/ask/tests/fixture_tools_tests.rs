@@ -120,6 +120,29 @@ async fn a_recorded_read_is_replayed_and_a_write_is_pending() {
     assert_eq!(sent, (true, PENDING_APPROVAL.into()));
 }
 
+/// Why: a tool that both reads and writes (`own_calendar`) replays its
+/// recorded read and answers any other call as a pending write.
+#[tokio::test]
+async fn a_recorded_read_wins_over_the_write_answer_of_the_same_tool() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let fixture = Fixture {
+        version: 1,
+        case: "q04".into(),
+        reads: vec![read(
+            "own_calendar",
+            json!({"action": "list"}),
+            RECORDED,
+            false,
+        )],
+        writes: vec!["own_calendar".into()],
+    };
+    let reg = registry(&[schema("own_calendar")], Some(fixture), tmp.path());
+    let listed = run(&reg, "own_calendar", json!({"action": "list"})).await;
+    assert_eq!(listed, (true, RECORDED.into()));
+    let created = run(&reg, "own_calendar", json!({"action": "create"})).await;
+    assert_eq!(created, (true, PENDING_APPROVAL.into()));
+}
+
 /// Why: the model must see the same tool list a live ask offers.
 #[test]
 fn every_offered_tool_is_replaced_and_keeps_its_schema() {
