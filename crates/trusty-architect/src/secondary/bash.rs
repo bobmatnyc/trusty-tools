@@ -9,7 +9,8 @@
 //! `tmux copy-mode -q -t T \; send-keys -t T …`, is judged as the plain
 //! `send-keys` it wraps (#14264 AC3).
 //! Test: the `bash-*` and `relay-*` goldens in `tests/secondary_parity.rs`;
-//! `the_documented_copy_mode_send_gets_the_plain_send_verdict_14264`.
+//! `the_documented_copy_mode_send_gets_the_plain_send_verdict_14264`,
+//! `the_documented_enter_step_needs_a_granted_class_14264`.
 
 use super::decide::Decision;
 use super::pyerr::PyErr;
@@ -126,7 +127,8 @@ fn documented_send(tok: &[String]) -> bool {
 /// AC3). The relay rule looks for a class line in the last word, so it
 /// refused the bare `Enter`.
 /// What: `Some(T)` (as [`target`] reads it) for those ten words and no other.
-/// Test: `the_documented_enter_step_is_allowed_14264`.
+/// Test: `the_documented_enter_step_is_allowed_14264`,
+/// `the_documented_enter_step_needs_a_granted_class_14264`.
 fn documented_enter(tok: &[String]) -> Option<String> {
     let enter = tok.len() == 10 && tok[9] == "Enter" && documented_send(tok);
     enter.then(|| target(&tok[4]))
