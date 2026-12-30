@@ -572,6 +572,7 @@ sed "s#/opt/homebrew/bin/python3#$TOOLS/buildpython#g" "$SRC" > "$N/NativeSessio
 cat > "$TOOLS/buildpython" <<'STUB'
 #!/bin/bash
 case "$*" in
+  *"local_ids.py TA_PASSKEY_DOMAIN"*) echo "${STUB_PASSKEY_DOMAIN:-}" ;;
   *local_ids.py*) echo org.example ;;
   "-I -c "*) ;;
   *) exec "$REAL_PYTHON" "$@" ;;
@@ -670,6 +671,10 @@ for package in $packages; do
 done
 BUILD_DOES=edit build
 check "records no commit after a change during the build" no_commit
+# Red when: a passkey domain is signed without the profile macOS needs for it.
+STUB_PASSKEY_DOMAIN=passkeys.example.test build
+check "a passkey domain without a profile stops" is "$RC" 1
+check "a passkey domain without a profile names it" says TRUSTY_MAC_PROVISIONING_PROFILE
 
 if [ -n "$FAILED" ]; then
   echo "install_ta_mac_app_selftest: FAILED: $(tr ' ' '\n' <<< "$FAILED" | uniq | xargs)" >&2
