@@ -10,8 +10,9 @@
 //! What: [`check`] judges a call every earlier rule allowed, for every caller.
 //! A Bash command is read through `plain_reading` and `shell_segments_map`
 //! (segments, `bash -c` and `eval` strings, substitutions), each segment's
-//! program by `resolve_program_word`. It denies `gh pr merge` unless it
-//! carries `--disable-auto` (the hold, which stays open), a `gh api` call
+//! program by `resolve_program_word` past leading shell keywords and `(`
+//! (`do`, `then`, `{`, `!`; critic C2). It denies `gh pr merge` unless its
+//! one flag is `--disable-auto` (the hold, which stays open), a `gh api` call
 //! that is not a GET to `repos/<o>/<r>/pulls/<n>/merge`, a GraphQL
 //! `mergePullRequest` or `enablePullRequestAutoMerge`, a `curl` or `wget` URL
 //! to that endpoint, and an MCP tool named `merge_pull_request` or
@@ -19,10 +20,13 @@
 //! as raw words. It reads no network. `tm pr merge` runs `gh` as its own
 //! child, which no hook sees.
 //! Ruling 8 (Architect 14:26Z): the rule binds only the repositories in
-//! `batch_gate::GATED_REPOS` (trusty-tools). The repository is the one the call
-//! names (`-R`/`--repo`, an endpoint's `repos/<o>/<r>`, an MCP tool's
-//! `owner`/`repo`), else the `origin` of the payload's `cwd` (a local `git
-//! config` read). A repository it cannot name is gated (fail closed).
+//! `batch_gate::GATED_REPOS` (trusty-tools). The repositories are every one the
+//! call names: `-R`/`--repo` in each spelling at any position, `GH_REPO=`, a PR
+//! URL, an endpoint's `repos/<o>/<r>`, an MCP tool's `owner`/`repo`. With none
+//! named, the `origin` of the payload's `cwd` (a local `git config` read)
+//! decides, unless the command changes directory. A name that is not a literal
+//! `owner/repo` (`{owner}`, `$OWNER`), a GraphQL mutation, and a command that
+//! changes directory are gated (fail closed, critic C4).
 //! Residuals, each on purpose: a script run by path (its body is not read),
 //! aliases, functions and `gh alias`, `gh` extensions, an endpoint built from
 //! variables, a GraphQL query read from a file. Branch protection still
@@ -35,10 +39,11 @@ use serde_json::Value;
 use crate::commands::egress_guard::{BASH_TOOL, Verdict};
 use crate::commands::hook_stdin::HookStdinError;
 use crate::commands::pm_guard_bash::{
-    UnplaceableWrite, plain_reading, shell_segments_map, split_heredoc_bodies, tokenize,
+    UnplaceableWrite, keyword_words, plain_reading, shell_segments_map, split_heredoc_bodies,
+    tokenize,
 };
 use crate::commands::pm_guard_work_budget as work_budget;
-use crate::commands::pr::batch_gate::is_gated;
+use crate::commands::pr::batch_gate::{is_gated, literal_repo};
 use crate::commands::program_word::{Unresolved, resolve_program_word};
 
 /// The audit slug of this rule; GP-058 in the guard policy table.
@@ -53,18 +58,19 @@ const MERGE_TOOLS: [&str; 2] = ["merge_pull_request", "enable_pull_request_auto_
 /// The `gh api` flags that add a field, which makes the default method POST.
 const FIELD_FLAGS: [&str; 5] = ["-f", "-F", "--field", "--raw-field", "--input"];
 
-/// A merge found in a call, and the repository it names when it names one.
+/// A merge found in a call, and every repository it names.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Found {
     /// What merges, as the deny text names it.
     pub(crate) what: String,
-    /// The `owner/repo` the call itself names.
-    pub(crate) repo: Option<String>,
+    /// Each repository the call names: `Some(owner/repo)` for a literal name,
+    /// `None` for one this rule cannot read, which is gated.
+    pub(crate) repos: Vec<Option<String>>,
 }
 
 impl Found {
-    fn new(what: String, repo: Option<String>) -> Self {
-        Self { what, repo }
+    fn new(what: String, repos: Vec<Option<String>>) -> Self {
+        Self { what, repos }
     }
 }
 
@@ -72,7 +78,8 @@ impl Found {
 ///
 /// Test: `merge_outside_tm_binds_trusty_tools_only_14782`, `merge_outside_tm_denies_each_shape_14782`,
 /// `merge_outside_tm_allows_reads_and_holds_14782`,
-/// `merge_outside_tm_denies_an_mcp_merge_tool_14782`.
+/// `merge_outside_tm_denies_an_mcp_merge_tool_14782`,
+/// `merge_outside_tm_reads_every_repo_spelling_14782`.
 pub(crate) fn check(first: Verdict, read: &Result<Value, HookStdinError>) -> Verdict {
     let (Verdict::Allow, Ok(payload)) = (&first, read) else {
         return first;
@@ -80,6 +87,10 @@ pub(crate) fn check(first: Verdict, read: &Result<Value, HookStdinError>) -> Ver
     let Some(tool) = payload.get("tool_name").and_then(Value::as_str) else {
         return first;
     };
+    let command = payload
+        .pointer("/tool_input/command")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
     let found = if let Some(name) = MERGE_TOOLS
         .iter()
         .find(|t| tool.rsplit("__").next() == Some(**t))
@@ -87,8 +98,8 @@ pub(crate) fn check(first: Verdict, read: &Result<Value, HookStdinError>) -> Ver
         let field = |k: &str| payload.pointer(&format!("/tool_input/{k}"))?.as_str();
         let repo = field("owner")
             .zip(field("repo"))
-            .map(|(o, r)| format!("{o}/{r}"));
-        Some(Found::new(format!("the MCP tool `{name}`"), repo))
+            .and_then(|(o, r)| literal_repo(&format!("{o}/{r}")));
+        Some(Found::new(format!("the MCP tool `{name}`"), vec![repo]))
     } else if tool == BASH_TOOL {
         // Its own budget: what the rules before it spent must not refuse a call here.
         work_budget::open(work_budget::CALL_LIMIT);
@@ -98,16 +109,21 @@ pub(crate) fn check(first: Verdict, read: &Result<Value, HookStdinError>) -> Ver
     } else {
         None
     };
-    let Some(found) = found else {
+    let Some(mut found) = found else {
         return first;
     };
-    let repo = found.repo.clone().or_else(|| cwd_repo(payload));
-    // #14782 ruling 8: a repository it cannot name is gated (fail closed).
-    if repo.as_deref().is_none_or(is_gated) {
-        deny(&found.what)
+    // #14782 critic C4: `GH_REPO=` anywhere in the command names a repository too.
+    found.repos.extend(gh_repo_names(command));
+    let gated = if found.repos.is_empty() {
+        // #14782 critic C4: after a `cd` the `cwd` origin is not the repository.
+        moves_cwd(command) || cwd_repo(payload).as_deref().is_none_or(is_gated)
     } else {
-        first
-    }
+        found
+            .repos
+            .iter()
+            .any(|r| r.as_deref().is_none_or(is_gated))
+    };
+    if gated { deny(&found.what) } else { first }
 }
 
 /// The `owner/repo` of the payload `cwd`'s `origin`, or `None`.
@@ -116,16 +132,29 @@ pub(crate) fn check(first: Verdict, read: &Result<Value, HookStdinError>) -> Ver
 fn cwd_repo(payload: &Value) -> Option<String> {
     let cwd = payload.get("cwd")?.as_str()?;
     let path = trusty_common::github_path::derive_github_path(std::path::Path::new(cwd))?;
-    Some(format!("{}/{}", path.owner, path.repo))
+    literal_repo(&format!("{}/{}", path.owner, path.repo))
 }
 
-/// The `owner/repo` of a `-R` value (`[HOST/]OWNER/REPO`).
-fn flag_repo(value: &str) -> Option<String> {
-    let parts: Vec<&str> = value.trim_end_matches('/').split('/').collect();
-    match parts.as_slice() {
-        [.., o, r] if !o.is_empty() && !r.is_empty() => Some(format!("{o}/{r}")),
-        _ => None,
-    }
+/// Each `GH_REPO=<value>` in `command`, read as [`literal_repo`] reads it.
+fn gh_repo_names(command: &str) -> Vec<Option<String>> {
+    command
+        .match_indices("GH_REPO")
+        .map(|(at, _)| {
+            let value = command[at + "GH_REPO".len()..].strip_prefix('=');
+            let value = value.map(|v| {
+                let end = v.find(|c: char| c.is_whitespace() || c == ';' || c == '&' || c == '|');
+                v[..end.unwrap_or(v.len())].trim_matches(['\'', '"'])
+            });
+            value.and_then(literal_repo)
+        })
+        .collect()
+}
+
+/// Whether `command` changes directory (`cd`, `pushd`) before it can merge.
+fn moves_cwd(command: &str) -> bool {
+    command
+        .split(|c: char| c.is_whitespace() || matches!(c, ';' | '&' | '|' | '(' | ')' | '{' | '}'))
+        .any(|w| w == "cd" || w == "pushd")
 }
 
 /// The deny for a merge found as `what`.
@@ -164,7 +193,20 @@ fn segment_merge(segment: &str) -> Option<Found> {
     let Ok(argv) = tokenize(&text) else {
         return raw_merge(segment);
     };
-    let at = match resolve_program_word(&argv) {
+    // #14782 critic C2: `do gh pr merge`, `then …`, `{ …; }`, `! …`, `( … )`.
+    let mut skip = 0;
+    loop {
+        let mut next = skip + keyword_words(&argv, skip).0;
+        while argv.get(next).is_some_and(|w| w == "(") {
+            next += 1;
+        }
+        if next == skip {
+            break;
+        }
+        skip = next;
+    }
+    let argv = argv.get(skip..).unwrap_or_default();
+    let at = match resolve_program_word(argv) {
         Ok(word) if word.lookup => return None,
         Ok(word) => word.index,
         Err(Unresolved) => return raw_merge(&argv.join(" ")),
@@ -175,61 +217,72 @@ fn segment_merge(segment: &str) -> Option<Found> {
         "curl" | "wget" => rest
             .iter()
             .find(|w| w.contains("api.github.com/") && is_merge_endpoint(w))
-            .map(|w| Found::new(format!("a request to `{w}`"), endpoint_repo(w))),
+            .map(|w| Found::new(format!("a request to `{w}`"), vec![endpoint_repo(w)])),
         _ => None,
     }
 }
 
-/// The merge `gh <rest>` runs, or `None`.
-fn gh_merge(rest: &[String], bodies: &[String]) -> Option<Found> {
+/// `gh` words split into the repositories `-R`/`--repo` name (each spelling,
+/// any position), the positional words and the other flags.
+fn gh_words(words: &[String]) -> (Vec<Option<String>>, Vec<&str>, Vec<&str>) {
+    let (mut repos, mut pos, mut flags) = (Vec::new(), Vec::new(), Vec::new());
     let mut i = 0;
-    let mut repo = None;
-    while let Some(w) = rest.get(i) {
-        match w.as_str() {
-            "-R" | "--repo" => {
-                repo = rest.get(i + 1).and_then(|v| flag_repo(v));
-                i += 2;
-            }
-            _ if w.starts_with("--repo=") || (w.starts_with("-R") && w.len() > 2) => {
-                repo = flag_repo(w.trim_start_matches("--repo=").trim_start_matches("-R"));
-                i += 1;
-            }
-            _ => break,
+    while let Some(w) = words.get(i).map(String::as_str) {
+        i += 1;
+        if w == "-R" || w == "--repo" {
+            repos.push(words.get(i).and_then(|v| literal_repo(v)));
+            i += 1;
+        } else if let Some(v) = w.strip_prefix("--repo=") {
+            repos.push(literal_repo(v));
+        } else if let Some(v) = w.strip_prefix("-R").filter(|v| !v.is_empty()) {
+            // `-Rowner/repo` and `-R=owner/repo` (critic C4).
+            repos.push(literal_repo(v.strip_prefix('=').unwrap_or(v)));
+        } else if w.len() > 1 && w.starts_with('-') {
+            flags.push(w);
+        } else {
+            pos.push(w);
         }
     }
-    let words = rest.get(i..).unwrap_or_default();
-    match (
-        words.first().map(String::as_str),
-        words.get(1).map(String::as_str),
-    ) {
-        (Some("pr"), Some("merge")) if !words.iter().any(|w| w == "--disable-auto") => {
-            // `gh pr merge 5 -R o/r`: the flag may follow the verb.
-            let after = words.iter().position(|w| w == "-R" || w == "--repo");
-            let after = after
-                .and_then(|at| words.get(at + 1))
-                .and_then(|v| flag_repo(v));
-            let joined = words
-                .iter()
-                .find_map(|w| w.strip_prefix("--repo="))
-                .and_then(flag_repo);
-            Some(Found::new(
-                "`gh pr merge`".to_string(),
-                after.or(joined).or(repo),
-            ))
+    (repos, pos, flags)
+}
+
+/// The merge `gh <rest>` runs, or `None`.
+fn gh_merge(rest: &[String], bodies: &[String]) -> Option<Found> {
+    // #14782 critic C1: `gh pr -R o/r merge 1` puts the flag between the words.
+    let (mut repos, pos, flags) = gh_words(rest);
+    match (pos.first().copied(), pos.get(1).copied()) {
+        (Some("pr"), Some("merge")) => {
+            // #14782 critic M2: the hold is `--disable-auto` alone, beside `-R`.
+            if flags == ["--disable-auto"] && pos.len() <= 3 {
+                return None;
+            }
+            for p in pos.iter().skip(2) {
+                if p.contains("://") || p.contains("/pull/") {
+                    repos.push(literal_repo(p));
+                }
+            }
+            Some(Found::new("`gh pr merge`".to_string(), repos))
         }
-        (Some("api"), _) => api_merge(&words[1..], bodies, repo),
+        (Some("api"), _) => {
+            let at = rest.iter().position(|w| w == "api")?;
+            api_merge(rest.get(at + 1..).unwrap_or_default(), bodies, repos)
+        }
         _ => None,
     }
 }
 
 /// The merge `gh api <args>` runs, or `None`.
-fn api_merge(args: &[String], bodies: &[String], repo: Option<String>) -> Option<Found> {
+fn api_merge(args: &[String], bodies: &[String], repos: Vec<Option<String>>) -> Option<Found> {
     let texts = args.iter().chain(bodies);
     if let Some(m) = texts
         .flat_map(|t| MERGE_MUTATIONS.iter().filter(move |m| t.contains(**m)))
         .next()
     {
-        return Some(Found::new(format!("the GraphQL mutation `{m}`"), repo));
+        // A mutation names a PR by node id, so its repository is unknown: gated.
+        return Some(Found::new(
+            format!("the GraphQL mutation `{m}`"),
+            vec![None],
+        ));
     }
     let endpoint = args
         .iter()
@@ -240,27 +293,37 @@ fn api_merge(args: &[String], bodies: &[String], repo: Option<String>) -> Option
             .iter()
             .any(|f| w == f || (w.starts_with(f) && w.len() > f.len()))
     });
+    let mut repos = repos;
+    repos.push(endpoint_repo(endpoint));
     match method.as_deref() {
         Some(m) if m.eq_ignore_ascii_case("GET") => None,
         None if !has_field => None,
-        _ => Some(Found::new(
-            format!("`gh api` to `{endpoint}`"),
-            endpoint_repo(endpoint),
-        )),
+        _ => Some(Found::new(format!("`gh api` to `{endpoint}`"), repos)),
     }
 }
 
-/// The `-X` / `--method` value of a `gh api` argv, in any spelling.
+/// The `-X` / `--method` value of a `gh api` argv, in any spelling, a short
+/// cluster behind `-i` included (`-iX PUT`, critic M2).
 fn method_of(args: &[String]) -> Option<String> {
     for (i, w) in args.iter().enumerate() {
-        if w == "-X" || w == "--method" {
+        if w == "--method" {
             return args.get(i + 1).cloned();
         }
         if let Some(v) = w.strip_prefix("--method=") {
             return Some(v.to_string());
         }
-        if let Some(v) = w.strip_prefix("-X") {
-            return Some(v.trim_start_matches('=').to_string());
+        if w.starts_with("--") {
+            continue;
+        }
+        if let Some(cluster) = w.strip_prefix('-')
+            && let Some(v) = cluster.trim_start_matches('i').strip_prefix('X')
+        {
+            let v = v.strip_prefix('=').unwrap_or(v);
+            return if v.is_empty() {
+                args.get(i + 1).cloned()
+            } else {
+                Some(v.to_string())
+            };
         }
     }
     None
@@ -276,12 +339,13 @@ fn is_merge_endpoint(word: &str) -> bool {
     )
 }
 
-/// The `owner/repo` of a `.../repos/<o>/<r>/pulls/<n>/merge` word.
+/// The literal `owner/repo` of a `.../repos/<o>/<r>/pulls/<n>/merge` word;
+/// `None` for a placeholder or variable (`{owner}`, `$REPO`; critic C4).
 fn endpoint_repo(word: &str) -> Option<String> {
     let path = word.split(['?', '#']).next().unwrap_or_default();
     let parts: Vec<&str> = path.trim_end_matches('/').split('/').collect();
     match parts.as_slice() {
-        [.., "repos", o, r, "pulls", _, "merge"] => Some(format!("{o}/{r}")),
+        [.., "repos", o, r, "pulls", _, "merge"] => literal_repo(&format!("{o}/{r}")),
         _ => None,
     }
 }
@@ -293,27 +357,27 @@ fn basename(word: &str) -> &str {
 }
 
 /// The fail-closed scan of a text the parsers cannot read: raw words with
-/// their quotes removed.
+/// their quotes removed. Its repository is unknown, so it is gated.
 fn raw_merge(text: &str) -> Option<Found> {
     if let Some(m) = MERGE_MUTATIONS.iter().find(|m| text.contains(**m)) {
-        return Some(Found::new(format!("the GraphQL mutation `{m}`"), None));
+        return Some(Found::new(
+            format!("the GraphQL mutation `{m}`"),
+            vec![None],
+        ));
     }
     let words: Vec<String> = text
         .split_whitespace()
         .map(|w| w.replace(['\'', '"', '\\'], ""))
         .collect();
-    let gh_pr_merge = words
-        .windows(3)
-        .any(|w| basename(&w[0]) == "gh" && w[1] == "pr" && w[2] == "merge")
-        && !words.iter().any(|w| w == "--disable-auto");
-    if gh_pr_merge {
-        // The raw scan names no repository: the `cwd` one decides.
-        return Some(Found::new("`gh pr merge`".to_string(), None));
+    if let Some(at) = words.iter().position(|w| basename(w) == "gh")
+        && let Some(found) = gh_merge(&words[at + 1..], &[])
+    {
+        return Some(Found::new(found.what, vec![None]));
     }
     words
         .iter()
         .find(|w| w.contains("pulls/") && is_merge_endpoint(w))
-        .map(|w| Found::new(format!("a request to `{w}`"), endpoint_repo(w)))
+        .map(|w| Found::new(format!("a request to `{w}`"), vec![None]))
 }
 
 #[cfg(test)]

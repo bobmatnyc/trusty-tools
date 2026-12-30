@@ -47,6 +47,123 @@ fn merge_outside_tm_denies_each_shape_14782() {
     }
 }
 
+/// A Bash payload whose `cwd` is a checkout of `someone/else`, which is not
+/// gated: only a repository the call itself names can gate it.
+fn bash_in_other(command: &str, dir: &std::path::Path) -> Value {
+    json!({"tool_name": "Bash", "cwd": dir.display().to_string(),
+        "tool_input": {"command": command}})
+}
+
+/// A `git init` whose `origin` is `someone/else`.
+fn other_checkout() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().expect("tempdir");
+    for args in [
+        &["init", "-q"][..],
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://github.com/someone/else.git",
+        ],
+    ] {
+        let status = std::process::Command::new("git")
+            .args(args)
+            .current_dir(dir.path())
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_COMMON_DIR")
+            .status()
+            .expect("run git");
+        assert!(status.success(), "git {args:?}");
+    }
+    dir
+}
+
+/// FAILS ON 713ee76e83 (critic C1): a `-R` between `pr` and `merge` hid it.
+#[test]
+fn merge_outside_tm_reads_a_flag_between_pr_and_merge_14782() {
+    for command in [
+        "gh pr -R bobmatnyc/trusty-tools merge 1",
+        "gh pr --repo=bobmatnyc/trusty-tools merge 1",
+        "gh pr -R=bobmatnyc/trusty-tools merge 1",
+        "gh pr --repo bobmatnyc/trusty-tools merge 1 --squash",
+    ] {
+        assert!(denied(bash(command)), "{command}");
+    }
+    let other = other_checkout();
+    assert!(!denied(bash_in_other(
+        "gh pr -R someone/else merge 1",
+        other.path()
+    )));
+}
+
+/// FAILS ON 713ee76e83 (critic C2): a shell keyword or brace hid the merge.
+#[test]
+fn merge_outside_tm_reads_past_shell_keywords_14782() {
+    for command in [
+        "for n in 1 2; do gh pr merge $n --squash; done",
+        "if true; then gh pr merge 1; fi",
+        "until gh pr merge 1; do sleep 30; done",
+        "while true; do gh pr merge 1 && break; done",
+        "{ gh pr merge 1; }",
+        "! gh pr merge 1",
+        "( gh pr merge 1 )",
+    ] {
+        assert!(denied(bash(command)), "{command}");
+    }
+}
+
+/// FAILS ON 713ee76e83 (critic C4): from a checkout of another repository, a
+/// call naming trusty-tools in any spelling, or naming a repository that is
+/// not a literal `owner/repo`, is denied; a GraphQL mutation names none.
+#[test]
+fn merge_outside_tm_reads_every_repo_spelling_14782() {
+    let other = other_checkout();
+    for command in [
+        "gh api -X PUT repos/{owner}/{repo}/pulls/42/merge",
+        "gh api -X PUT repos/$OWNER/$REPO/pulls/42/merge",
+        "gh pr merge 5 -R \"$OWNER/$REPO\"",
+        "gh -R=bobmatnyc/trusty-tools pr merge 1",
+        "gh pr merge 5 -Rbobmatnyc/trusty-tools",
+        "gh pr merge 5 -R=bobmatnyc/trusty-tools",
+        "gh pr merge 5 --repo https://github.com/bobmatnyc/trusty-tools.git",
+        "GH_REPO=bobmatnyc/trusty-tools gh pr merge 5",
+        "export GH_REPO=bobmatnyc/trusty-tools; gh pr merge 5",
+        "gh pr merge https://github.com/bobmatnyc/trusty-tools/pull/5",
+        "cd /Users/x/trusty-tools && gh pr merge 5",
+        "gh api graphql -f query='mutation { mergePullRequest(input: {}) { x } }'",
+    ] {
+        assert!(denied(bash_in_other(command, other.path())), "{command}");
+    }
+    for command in [
+        "gh pr merge 5",
+        "gh pr merge 5 -R someone/else",
+        "gh pr merge https://github.com/someone/else/pull/5",
+        "GH_REPO=someone/else gh pr merge 5",
+    ] {
+        assert!(!denied(bash_in_other(command, other.path())), "{command}");
+    }
+}
+
+/// FAILS ON 713ee76e83 (critic M2): `--disable-auto` as a flag value read as
+/// the hold, and `-iX PUT` read as no method.
+#[test]
+fn merge_outside_tm_reads_the_hold_and_a_method_cluster_exactly_14782() {
+    for command in [
+        "gh pr merge 1 --squash --body \"--disable-auto\"",
+        "gh pr merge 1 --squash --disable-auto",
+        "gh api -iX PUT repos/bobmatnyc/trusty-tools/pulls/1/merge",
+        "gh api -iXPUT repos/bobmatnyc/trusty-tools/pulls/1/merge",
+    ] {
+        assert!(denied(bash(command)), "{command}");
+    }
+    for command in [
+        "gh pr merge 1 --disable-auto -R bobmatnyc/trusty-tools",
+        "gh api -iX GET repos/bobmatnyc/trusty-tools/pulls/1/merge",
+    ] {
+        assert!(!denied(bash(command)), "{command}");
+    }
+}
+
 /// Reads, the `--disable-auto` hold and `tm pr merge` itself run.
 #[test]
 fn merge_outside_tm_allows_reads_and_holds_14782() {

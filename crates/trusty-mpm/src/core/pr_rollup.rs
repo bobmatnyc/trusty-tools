@@ -119,15 +119,6 @@ impl RollupEntry {
         !self.settled()
     }
 
-    /// When this run started; `None` when it names no valid start.
-    ///
-    /// #14782: `tm pr merge` refuses a merge whose base moved after its checks
-    /// started.
-    /// Test: `pr_14782_a_single_whose_base_moved_after_its_checks_refuses`.
-    pub fn started(&self) -> Option<DateTime<Utc>> {
-        parse_stamp(self.started_at.as_deref())
-    }
-
     /// `(<status>, started <startedAt>)` for a pending-reason message.
     ///
     /// Test: `queue_duplicate_success_then_queued_is_pending`.
