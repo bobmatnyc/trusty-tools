@@ -42,7 +42,9 @@ let package = Package(
         // Draws the sound pictures into files on another Mac; not part of the app.
         .executableTarget(name: "scope-preview", dependencies: ["VoiceMacCore", "SoundScope"], path: "Sources/ScopePreview"),
         // Tries the real models on another Mac; not part of the app.
-        .executableTarget(name: "engine-check", dependencies: ["VoiceMacCore", "SpeechEngines"], path: "Sources/EngineCheck"),
+        .executableTarget(name: "engine-check", dependencies: [
+            "VoiceMacCore", "SpeechEngines", .product(name: "LocalSpeech", package: "TrustyVoiceParakeet")
+        ], path: "Sources/EngineCheck"),
         // Compares the speaker labels with known turns on another Mac; not part of the app.
         .target(name: "SpeakerScore"),
         .executableTarget(name: "speaker-check", dependencies: ["FileTranscript", "SpeakerScore"], path: "Sources/SpeakerCheck"),
