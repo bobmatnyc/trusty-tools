@@ -48,6 +48,8 @@ pub mod note;
 pub mod palace;
 // #9282: `palace backup` and `palace restore`.
 pub mod palace_backup;
+// mm-T0q: the normal binary's daemon-only `palace` verbs.
+pub mod palace_client;
 // #10094: `palace migrate` — the explicit format migration, and its text.
 pub mod palace_migrate;
 pub(crate) mod palace_migrate_render;

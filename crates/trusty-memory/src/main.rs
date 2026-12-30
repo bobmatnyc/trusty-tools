@@ -29,13 +29,15 @@ use clap::{Parser, Subcommand};
 // #6652: `PalaceAction` lives beside its handlers in the library so this file
 // stays under the 500-SLOC production cap.
 use std::net::SocketAddr;
+use trusty_memory::commands::admin_cli::moved_to_admin;
 use trusty_memory::commands::inbox_check::handle_inbox_check;
-use trusty_memory::commands::kuzu_import::{ImportSource, handle_import};
+use trusty_memory::commands::kuzu_import::ImportSource;
 use trusty_memory::commands::link::handle_link;
 use trusty_memory::commands::migrate::{MigrateTarget, handle_migrate};
 use trusty_memory::commands::note::handle_note;
 use trusty_memory::commands::palace::PalaceAction;
 use trusty_memory::commands::prompt_context::run_prompt_context_and_exit;
+use trusty_memory::commands::rooms::RoomsAction;
 use trusty_memory::commands::send_message::handle_send_message;
 use trusty_memory::commands::service::{ServiceAction, handle_service};
 use trusty_memory::commands::setup::{handle_setup, handle_setup_gui_client};
@@ -188,10 +190,10 @@ enum Command {
         limit: Option<usize>,
     },
 
-    /// Import memories from another memory system.
-    ///
-    /// #277: `import kuzu` discovers kuzu-memory stores and imports memories
-    /// and knowledge-graph edges idempotently.
+    /// Moved to `trusty-memory-admin import` (mm-T0q): it opens palace stores
+    /// directly. Kept parseable so a call gets the pointer, not a usage error.
+    #[allow(dead_code, reason = "parsed only to answer the admin pointer (mm-T0q)")]
+    #[command(hide = true)]
     Import {
         #[command(subcommand)]
         source: ImportSource,
@@ -362,144 +364,51 @@ enum Command {
         tags: Vec<String>,
     },
 
-    /// Re-run auto-KG extraction across every drawer in a palace.
-    ///
-    /// Why: Issue #97 — `memory_remember` now extracts triples on write,
-    /// but existing palaces sit at zero auto-extracted triples until
-    /// back-filled. `kg-rebuild` walks every drawer and re-asserts the
-    /// heuristic triples so the visual graph view is immediately useful.
-    /// What: Loads palaces from disk, processes each palace (or just one
-    /// when `--palace` is supplied), and prints a per-palace summary plus
-    /// an aggregate total. Failures on individual asserts are logged but
-    /// never abort the run.
-    /// Test: `commands::kg_rebuild::tests::kg_rebuild_processes_all_drawers`.
+    /// Moved to `trusty-memory-admin kg-rebuild` (mm-T0q).
     // #5401: --dry-run previews whichever maintenance pass was asked for, so it
     // requires the GROUP rather than one named flag.
+    #[allow(dead_code, reason = "parsed only to answer the admin pointer (mm-T0q)")]
     #[command(
         name = "kg-rebuild",
+        hide = true,
         group = clap::ArgGroup::new("kg_maintenance")
             .args(["purge_stale_subjects", "merge_punctuated_twins"])
             .multiple(true)
     )]
-    KgRebuild {
-        /// Restrict the rebuild to a single palace id. When omitted, every
-        /// palace under the data root is processed.
-        #[arg(long, value_name = "ID")]
-        palace: Option<String>,
+    KgRebuild(trusty_memory::commands::kg_rebuild::KgRebuildOptions),
 
-        /// Also DELETE auto-extracted subjects the #4678 token filter now
-        /// rejects (pronouns, prepositions, one- and two-character tokens).
-        ///
-        /// Destructive and off by default. The forward filter only stops new
-        /// garbage; a plain rebuild re-asserts and never retracts, so triples
-        /// already in the graph need this pass to leave. Every subject is
-        /// printed as it goes. Pair with --dry-run to see the list first.
-        #[arg(long = "purge-stale-subjects")]
-        purge_stale_subjects: bool,
-
-        /// Also MERGE each auto-extracted triple off a punctuated entity node
-        /// (`` `redb` ``) onto its cleaned twin (`redb`), in both the subject
-        /// and the object position.
-        ///
-        /// Destructive and off by default. #4678's trim fixed extraction going
-        /// forward and left every pre-fix entity split across two nodes; a
-        /// plain rebuild only widens the split. Each move is printed. Pair with
-        /// --dry-run to see the list first.
-        #[arg(long = "merge-punctuated-twins")]
-        merge_punctuated_twins: bool,
-
-        /// Report what the selected maintenance pass would do and write nothing
-        /// at all — the re-assert pass is skipped too.
-        #[arg(long = "dry-run", requires = "kg_maintenance")]
-        dry_run: bool,
-    },
-
-    /// Inspect or apply the ADR-0027 room registry back-fill.
-    ///
-    /// The back-fill runs automatically the first time a palace is opened, so
-    /// this command exists to audit it against a live palace BEFORE it writes:
-    /// `--dry-run` prints the label each room would be given, by which
-    /// confidence step, and how many drawers sit behind it, then exits without
-    /// writing. `--apply` is required to write. Nothing here ever moves,
-    /// reassigns, or rewrites a drawer.
-    ///
-    ///   trusty-memory rooms backfill --dry-run
-    ///   trusty-memory rooms backfill --palace trusty-tools --apply
-    #[command(subcommand_required = true)]
+    /// Moved to `trusty-memory-admin rooms` (mm-T0q).
+    #[allow(dead_code, reason = "parsed only to answer the admin pointer (mm-T0q)")]
+    #[command(subcommand_required = true, hide = true)]
     Rooms {
         #[command(subcommand)]
         action: RoomsAction,
     },
 
-    /// Inspect and reclaim a palace's knowledge-graph store, `kg.redb` (#6652).
+    /// Palace backup and format migration, through the daemon only (mm-T0q).
     ///
-    /// redb never returns freed pages to the filesystem — a retracted fact, a
-    /// forgotten drawer and a dropped table all release pages into redb's own
-    /// free list — so a palace's `kg.redb` only ever grows. `stats` reports
-    /// what is actually in the file; `compact` rewrites it into a fresh file
-    /// and renames that into place, dropping stale history rows on the way.
+    /// `backup` and `migrate` call the running daemon and fail with a clear
+    /// error when it is down. The store-maintenance verbs (stats, compact,
+    /// legacy-kg, deletions, reclaim, restore) moved to `trusty-memory-admin
+    /// palace`, the operator-only binary.
     ///
-    ///   trusty-memory palace stats trusty-tools
-    ///   trusty-memory palace compact trusty-tools --dry-run
+    ///   trusty-memory palace backup trusty-tools
+    ///   trusty-memory palace migrate --all --dry-run
     #[command(subcommand_required = true)]
     Palace {
         #[command(subcommand)]
         action: PalaceAction,
     },
 
-    /// Read-only audits of stored drawers (#8645).
-    ///
-    ///   trusty-memory audit secrets --count-only
+    /// Moved to `trusty-memory-admin audit` (mm-T0q).
+    #[allow(dead_code, reason = "parsed only to answer the admin pointer (mm-T0q)")]
+    #[command(hide = true)]
     Audit(trusty_memory::commands::audit_secrets::AuditArgs),
 
-    /// Rank existing drawers by how often they are actually injected, so a
-    /// human can decide which deserve an `expires_at` (ADR-0028, Migration).
-    ///
-    /// READ-ONLY. This never writes a drawer, never sets `expires_at`, and
-    /// never retires anything — ADR-0028 makes backfill human-gated, and a
-    /// tool that applied its own recommendations would violate that outright.
-    ///
-    /// ADR-0028 does NOT migrate the drawers already on disk. They keep
-    /// competing in L1 exactly as they do today, so this report is the only
-    /// path by which the estate's existing problem drawers get addressed —
-    /// and only when a human acts on a row.
-    ///
-    /// Ranking is by injection frequency because that is the cost the ADR
-    /// cares about: a stale drawer nobody retrieves is free, while the
-    /// motivating case is a 19-day-old session checkpoint reaching 44.8% of
-    /// turns. Counts are measured from the enriched-prompt hook logs; with no
-    /// logs present every count is 0, which the report says out loud rather
-    /// than reporting as "nothing is stale".
-    ///
-    /// No tier is suggested. ADR-0028 §C4 measured why: `resume-target` splits
-    /// 71/26 across tiers, so a tag-derived verdict would be wrong for a
-    /// quarter of rows while looking as confident as the rest. The evidence is
-    /// listed; the call is yours.
-    ///
-    ///   trusty-memory backfill-report
-    ///   trusty-memory backfill-report --palace trusty-tools --min-injections 50
-    ///   trusty-memory backfill-report --json --limit 200
-    BackfillReport {
-        /// Restrict the report to one palace slug.
-        #[arg(long, value_name = "ID")]
-        palace: Option<String>,
-
-        /// Maximum drawers to print (default 25).
-        #[arg(long, value_name = "N")]
-        limit: Option<usize>,
-
-        /// Hide drawers injected fewer than N times.
-        #[arg(long, value_name = "N", default_value_t = 1)]
-        min_injections: u64,
-
-        /// Emit JSON instead of the human-readable stanzas.
-        #[arg(long)]
-        json: bool,
-
-        /// Override the hook-log directory (default `<data_root>/logs`).
-        #[arg(long, value_name = "DIR")]
-        logs_dir: Option<std::path::PathBuf>,
-    },
+    /// Moved to `trusty-memory-admin backfill-report` (mm-T0q).
+    #[allow(dead_code, reason = "parsed only to answer the admin pointer (mm-T0q)")]
+    #[command(hide = true)]
+    BackfillReport(trusty_memory::commands::backfill_report::ReportOptions),
 
     /// Pin this project's palace slug in `.trusty-tools/trusty-memory.yaml`.
     ///
@@ -595,25 +504,6 @@ enum Command {
     /// `config keys set/list/test/unset` surface shared by every trusty-*
     /// binary (epic #2400 Wave 1, #2405).
     Config(trusty_common::inference::config::ConfigCommand),
-}
-
-/// Actions under `trusty-memory rooms`.
-#[derive(Debug, Subcommand)]
-enum RoomsAction {
-    /// Register a row for every room the palace's drawers already sit in.
-    Backfill {
-        /// Restrict to a single palace id (default: every palace on disk).
-        #[arg(long, value_name = "ID")]
-        palace: Option<String>,
-
-        /// Print the plan and exit without writing. This is the default.
-        #[arg(long)]
-        dry_run: bool,
-
-        /// Write the plan. Required — the command never writes without it.
-        #[arg(long, conflicts_with = "dry_run")]
-        apply: bool,
-    },
 }
 
 /// Target surface for the `monitor` subcommand.
@@ -771,8 +661,13 @@ async fn run() -> Result<()> {
             from,
             palace,
             limit,
-        } => handle_migrate(target, dry_run, config_only, from, palace, limit),
-        Command::Import { source } => handle_import(source).await,
+        } => match target {
+            // mm-T0q: the deprecated alias of `import kuzu` opens stores.
+            MigrateTarget::KuzuData => Err(moved_to_admin("import kuzu")),
+            target => handle_migrate(target, dry_run, config_only, from, palace, limit),
+        },
+        // mm-T0q: the store-opening verbs answer a pointer to the admin binary.
+        Command::Import { .. } => Err(moved_to_admin("import")),
         // #6307: `--client <name>` emits a GUI client's registration instead of
         // running the local install phases, which a GUI client does not need.
         Command::Setup { client } => match client {
@@ -799,45 +694,13 @@ async fn run() -> Result<()> {
             palace,
             tags,
         } => handle_note(content, palace, tags).await,
-        Command::KgRebuild {
-            palace,
-            purge_stale_subjects,
-            merge_punctuated_twins,
-            dry_run,
-        } => {
-            trusty_memory::commands::kg_rebuild::handle_kg_rebuild_with(
-                trusty_memory::commands::kg_rebuild::KgRebuildOptions {
-                    palace,
-                    purge_stale_subjects,
-                    merge_punctuated_twins,
-                    dry_run,
-                },
-            )
-            .await
+        Command::KgRebuild(_) => Err(moved_to_admin("kg-rebuild")),
+        Command::Rooms { .. } => Err(moved_to_admin("rooms backfill")),
+        Command::Palace { action } => {
+            trusty_memory::commands::palace_client::dispatch(action).await
         }
-        Command::Rooms {
-            action: RoomsAction::Backfill { palace, apply, .. },
-        } => trusty_memory::commands::rooms::handle_rooms_backfill(palace, apply).await,
-        Command::Palace { action } => trusty_memory::commands::palace::dispatch(action).await,
-        Command::Audit(args) => trusty_memory::commands::audit_secrets::dispatch(args).await,
-        Command::BackfillReport {
-            palace,
-            limit,
-            min_injections,
-            json,
-            logs_dir,
-        } => {
-            trusty_memory::commands::backfill_report::handle_backfill_report(
-                trusty_memory::commands::backfill_report::ReportOptions {
-                    palace,
-                    limit,
-                    min_injections,
-                    json,
-                    logs_dir,
-                },
-            )
-            .await
-        }
+        Command::Audit(_) => Err(moved_to_admin("audit")),
+        Command::BackfillReport(_) => Err(moved_to_admin("backfill-report")),
         Command::Link {
             path,
             slug,

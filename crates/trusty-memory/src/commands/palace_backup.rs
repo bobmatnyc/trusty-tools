@@ -14,6 +14,8 @@
 //! palace id and a live or unknown daemon before PR 1's
 //! `restore_palace_snapshot` verifies and writes. Every refusal is a typed
 //! [`RestoreError`] and nothing is written.
+//! mm-T0q: [`handle_backup`] and [`handle_restore`] are the admin binary's;
+//! `trusty-memory palace backup` is [`backup_via_daemon_at`], daemon only.
 //! Test: `palace_backup_9282.rs` (the binary end to end) and
 //! `palace_backup_tests.rs` (the typed refusals).
 
@@ -97,13 +99,7 @@ pub async fn handle_backup(name: String, dest: Option<PathBuf>) -> Result<()> {
         check_backup_name(d).with_context(|| format!("back up palace {name}: --dest"))?;
     }
     let report = if crate::client::is_running().await {
-        let mut params = json!({ "palace": name });
-        if let Some(d) = &dest {
-            let d = d
-                .to_str()
-                .with_context(|| format!("--dest {} is not UTF-8", d.display()))?;
-            params["dest"] = json!(d);
-        }
+        let params = backup_params(&name, dest.as_deref())?;
         // #9282: a daemon is up, so its answer is final; no direct-open fallback.
         crate::client::call_with_timeout("palace_backup", params, BACKUP_CALL_TIMEOUT).await?
     } else {
@@ -114,6 +110,43 @@ pub async fn handle_backup(name: String, dest: Option<PathBuf>) -> Result<()> {
     };
     print!("{}", render_backup(&report));
     Ok(())
+}
+
+/// `trusty-memory palace backup`: through the daemon at `socket` only
+/// (mm-T0q). Returns the text to print.
+///
+/// Why: owner direction 2026-12-30 — normal access is daemon-only; the
+/// offline backup is `trusty-memory-admin palace backup` ([`handle_backup`]).
+/// What: refuses a bad `--dest` first, then `palace_backup` on the daemon via
+/// `client::call_daemon_only_at`. With the daemon down that is
+/// `client::DaemonDown`; nothing on disk is opened.
+/// Test: `normal_cli_with_the_daemon_down_errors_and_leaves_the_store_alone`,
+/// `daemon_only_verbs_with_the_daemon_down_error_and_leave_the_store_alone`.
+pub async fn backup_via_daemon_at(
+    socket: &Path,
+    name: &str,
+    dest: Option<&Path>,
+) -> Result<String> {
+    if let Some(d) = dest {
+        check_backup_name(d).with_context(|| format!("back up palace {name}: --dest"))?;
+    }
+    let params = backup_params(name, dest)?;
+    let report =
+        crate::client::call_daemon_only_at(socket, "palace_backup", params, BACKUP_CALL_TIMEOUT)
+            .await?;
+    Ok(render_backup(&report))
+}
+
+/// The `palace_backup` tool arguments for `name` and `dest`.
+fn backup_params(name: &str, dest: Option<&Path>) -> Result<Value> {
+    let mut params = json!({ "palace": name });
+    if let Some(d) = dest {
+        let d = d
+            .to_str()
+            .with_context(|| format!("--dest {} is not UTF-8", d.display()))?;
+        params["dest"] = json!(d);
+    }
+    Ok(params)
 }
 
 /// Back up `palace` with no daemon running.

@@ -1,8 +1,8 @@
 //! The scope engine: resolve a caller once, decide each palace (#14699).
 //!
-//! Why: the daemon's router gate and the trusty-memory CLI must make the same
-//! decision from the same evidence, so both call [`check_palace_access`] or
-//! the engine methods behind it.
+//! Why: every route of the daemon must make the same decision from the same
+//! evidence. mm-T0q: the trusty-memory CLI opens no store, so the daemon's
+//! router gate is the only caller; the CLI-side check is gone.
 //! What: [`ScopeEngine`] holds the policy, the process table, the binding
 //! source, the audit sink and the registry directory aliases resolve under.
 //! [`ScopeEngine::resolve`] classifies a pid; [`ScopeEngine::decide`] judges
@@ -19,7 +19,7 @@ use trusty_secrets::ancestry::{OsProcessTable, ProcessTable};
 
 use super::{
     Access, AuditRecord, AuditSink, Binding, BindingAnswer, BindingError, BindingSource,
-    CallerClass, CallerScope, ChainLink, Decision, FileAudit, ScopeDenied, ScopeMode, ScopePolicy,
+    CallerClass, CallerScope, ChainLink, Decision, FileAudit, ScopeMode, ScopePolicy,
     TmBindingSource, UnknownReason, Verdict, chain,
 };
 
@@ -32,7 +32,7 @@ const CACHE_CAP: usize = 4096;
 
 type Cached = (Instant, Result<BindingAnswer, BindingError>);
 
-/// The engine one daemon (or one CLI run) decides scope with.
+/// The engine one daemon decides scope with.
 pub struct ScopeEngine {
     policy: ScopePolicy,
     procs: Arc<dyn ProcessTable>,
@@ -70,10 +70,10 @@ impl ScopeEngine {
         }
     }
 
-    /// The live engine for a daemon or CLI run.
+    /// The live engine for a daemon run.
     ///
-    /// Why: one constructor, so the daemon and the CLI read the same policy
-    /// file and audit to the same place.
+    /// Why: one constructor, so every daemon reads its policy file and audits
+    /// to the same place.
     /// What: the policy from `<data_dir>/scope.toml`, the host process table,
     /// the tm client and `<data_dir>/logs/scope-audit.jsonl`; aliases resolve
     /// under `registry_dir` (the palace root). Logs the mode and the policy
@@ -226,7 +226,7 @@ impl ScopeEngine {
 
     /// Judge one alias-resolved palace for `scope`.
     ///
-    /// Why: one rule for every route and the CLI.
+    /// Why: one rule for every route.
     /// What: External is allowed (D73). Unknown is denied. For Bound, an
     /// absent palace is denied (unless `creates`), the bound palace is
     /// allowed, and any other palace needs tm's grant for this session and
@@ -300,34 +300,6 @@ impl ScopeEngine {
             claimed_agent_id: None,
         });
         verdict
-    }
-}
-
-/// The one scope decision the daemon gate and the CLI share.
-///
-/// Why: the CLI opens stores in-process, so it must run the same check the
-/// daemon runs, with its own pid (`getpid()`) as the subject.
-/// What: resolves `subject_pid`, alias-resolves `palace` (as the caller named
-/// it) under the engine's registry directory, decides `access`, writes one
-/// audit line and returns the verdict. `Err` only in enforce mode, and then a
-/// foreign palace and a missing one give the same [`ScopeDenied`].
-/// Test: `cli_subject_is_judged_like_a_socket_peer`,
-/// `foreign_and_missing_palace_refusals_are_identical`.
-pub async fn check_palace_access(
-    engine: &ScopeEngine,
-    subject_pid: Option<u32>,
-    method: &str,
-    palace: &str,
-    access: Access,
-) -> Result<Verdict, ScopeDenied> {
-    let scope = engine.resolve(subject_pid, None).await;
-    let canonical = engine.canonical_palace(palace);
-    let decision = engine.decide(&scope, &canonical, access, false).await;
-    match engine.conclude(&scope, method, Some(&canonical), &decision) {
-        Verdict::Deny => Err(ScopeDenied::Palace {
-            requested: palace.to_string(),
-        }),
-        verdict => Ok(verdict),
     }
 }
 

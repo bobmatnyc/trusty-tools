@@ -223,7 +223,7 @@ fn a_daemon_without_palace_migrate_is_explained() {
     assert!(shown.contains("predates `palace migrate`"), "{shown}");
     assert!(shown.contains("restart it on this release"), "{shown}");
     assert!(
-        shown.contains("re-run this command, which then migrates offline"),
+        shown.contains("`trusty-memory-admin palace migrate`, which migrates offline"),
         "{shown}"
     );
     assert!(

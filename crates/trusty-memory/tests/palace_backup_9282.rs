@@ -506,7 +506,15 @@ async fn palace_backup_refuses_dotdot_after_a_missing_component() {
 
 // --------------------------------------------------------------------- CLI
 
+/// mm-T0q: the offline backup and restore moved to the operator-only admin
+/// binary, which refuses to run under an agent (a Claude Code ancestor or
+/// marker), so these CLI tests run in CI or on EVO, not from an agent shell.
 fn bin() -> PathBuf {
+    PathBuf::from(env!("CARGO_BIN_EXE_trusty-memory-admin"))
+}
+
+/// The normal, daemon-only binary.
+fn normal_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_trusty-memory"))
 }
 
@@ -844,4 +852,90 @@ fn cli_backup_long_s_and_cwd_names_land_under_the_backup_root() {
         trusty_common::palace_alias::palace_registry_dir_from(root.clone()),
         root
     );
+}
+
+/// Run the NORMAL binary like [`run`].
+fn run_normal(override_dir: &Path, args: &[&str]) -> Output {
+    Command::new(normal_bin())
+        .args(args)
+        .current_dir(override_dir)
+        .env("TRUSTY_DATA_DIR_OVERRIDE", override_dir)
+        .env("TRUSTY_SKIP_PALACE_ENFORCEMENT", "1")
+        .env("RUST_LOG", "warn")
+        .output()
+        .expect("spawn trusty-memory")
+}
+
+/// Every path under `dir` with its length, for a before/after comparison.
+fn sized_tree(dir: &Path) -> Vec<(PathBuf, u64)> {
+    let mut out = Vec::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        for entry in std::fs::read_dir(&d).expect("read_dir") {
+            let path = entry.expect("entry").path();
+            let len = std::fs::symlink_metadata(&path).expect("stat").len();
+            if path.is_dir() {
+                stack.push(path.clone());
+            }
+            out.push((path, len));
+        }
+    }
+    out.sort();
+    out
+}
+
+/// Why (mm-T0q, owner direction 2026-12-30): normal access is daemon-only. With
+/// the daemon down, `trusty-memory palace backup` and `palace migrate` must
+/// fail with a clear error and must not open the store, as both did before.
+/// Catches: a reintroduced direct-open fallback, which on this seeded palace
+/// would succeed and write a backup directory.
+/// Test: itself.
+#[test]
+fn normal_cli_with_the_daemon_down_errors_and_leaves_the_store_alone() {
+    let src = tempfile::tempdir().expect("src");
+    seed_on_disk(src.path(), "cli-down");
+    let dd = data_dir(src.path());
+    let before = sized_tree(&dd.join("palaces"));
+    for args in [
+        &["palace", "backup", "cli-down"][..],
+        &["palace", "migrate", "cli-down"][..],
+    ] {
+        let out = run_normal(src.path(), args);
+        assert!(!out.status.success(), "{args:?}: {}", text(&out));
+        assert!(
+            text(&out).contains("daemon is not running"),
+            "{args:?}: {}",
+            text(&out)
+        );
+    }
+    assert_eq!(
+        sized_tree(&dd.join("palaces")),
+        before,
+        "the palace is untouched"
+    );
+    assert!(
+        !legacy_manual(&dd).join("cli-down").exists(),
+        "no backup written"
+    );
+    assert!(!dd.join("backups").join("format-migration").exists());
+}
+
+/// Why (mm-T0q): a verb that moved to the admin binary answers a pointer
+/// from the normal binary, and opens nothing.
+/// Catches: a moved verb still dispatched to its store-opening handler.
+/// Test: itself.
+#[test]
+fn normal_cli_moved_verb_points_at_the_admin_binary() {
+    let src = tempfile::tempdir().expect("src");
+    seed_on_disk(src.path(), "cli-moved");
+    let palaces = data_dir(src.path()).join("palaces");
+    let before = sized_tree(&palaces);
+    let out = run_normal(src.path(), &["palace", "stats", "cli-moved"]);
+    assert!(!out.status.success(), "{}", text(&out));
+    assert!(
+        text(&out).contains("trusty-memory-admin palace stats"),
+        "{}",
+        text(&out)
+    );
+    assert_eq!(sized_tree(&palaces), before);
 }

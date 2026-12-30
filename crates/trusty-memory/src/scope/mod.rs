@@ -13,9 +13,10 @@
 //!     Bound, External (an allowlisted executable with no tm root above it,
 //!     full access and audited, owner ruling D73) or Unknown (everything
 //!     else, including every read error).
-//!   - [`check_palace_access`] decides one palace and verb, audits it, and in
-//!     enforce mode refuses with [`ScopeDenied`]. The daemon's router gate
-//!     ([`ScopeAdmission`]) and the CLI share it.
+//!   - [`ScopeEngine::decide`] and [`ScopeEngine::conclude`] judge one palace
+//!     and verb and audit it; the daemon's router gate ([`ScopeAdmission`])
+//!     refuses in enforce mode with [`ScopeDenied`]. mm-T0q: the CLI opens no
+//!     store, so it has no scope check of its own.
 //!
 //! In [`ScopeMode::Report`] every call keeps today's answer and a call enforce
 //! would refuse is audited `would_deny`.
@@ -43,7 +44,7 @@ pub use binding::{
     METHOD_GRANT_CHECK,
 };
 pub use chain::{ChainLink, MAX_SCOPE_CHAIN};
-pub use engine::{ScopeEngine, check_palace_access};
+pub use engine::ScopeEngine;
 pub use policy::{SCOPE_AUDIT_FILE, SCOPE_CONFIG_FILE, ScopeMode, ScopePolicy};
 pub use state::StateScope;
 pub use table::{Rule, classify_method, classify_tool};

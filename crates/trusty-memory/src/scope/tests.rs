@@ -697,40 +697,6 @@ async fn foreign_and_missing_palace_refusals_are_identical() {
     assert_eq!(absent, Err((-32004, "palace not found: zz".into())));
 }
 
-/// Why: the CLI calls the same decision with its own pid as the subject.
-/// Test: itself.
-#[tokio::test]
-async fn cli_subject_is_judged_like_a_socket_peer() {
-    let enforce = rig(ScopeMode::Enforce, session("a"));
-    let own = check_palace_access(
-        &enforce.engine,
-        Some(SHIM),
-        "palace stats",
-        "a",
-        Access::Read,
-    )
-    .await;
-    assert_eq!(own, Ok(Verdict::Allow));
-    let foreign = check_palace_access(
-        &enforce.engine,
-        Some(SHIM),
-        "palace backup",
-        "b",
-        Access::Write,
-    )
-    .await;
-    assert_eq!(
-        foreign,
-        Err(ScopeDenied::Palace {
-            requested: "b".into()
-        })
-    );
-    let report = rig(ScopeMode::Report, session("a"));
-    let foreign = check_palace_access(&report.engine, Some(SHIM), "rooms", "b", Access::Read).await;
-    assert_eq!(foreign, Ok(Verdict::WouldDeny));
-    assert_eq!(report.audit.take()[0].method, "rooms");
-}
-
 /// Why: one tm lookup per ancestry, not per call.
 /// Test: itself.
 #[tokio::test]

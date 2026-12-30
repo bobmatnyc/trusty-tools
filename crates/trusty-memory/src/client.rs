@@ -142,6 +142,47 @@ pub async fn is_running() -> bool {
     trusty_common::uds::socket_is_serving(&socket, Duration::from_millis(500)).await
 }
 
+/// Why the daemon could not be reached by a daemon-only CLI verb (mm-T0q).
+#[derive(Debug, thiserror::Error)]
+#[error(
+    "the trusty-memory daemon is not running (nothing serves {socket}). `trusty-memory` \
+     reaches palaces only through the daemon and never opens a store itself: start it with \
+     `trusty-memory start`. Offline maintenance and recovery are `trusty-memory-admin` \
+     (operator only)"
+)]
+pub struct DaemonDown {
+    /// The socket that answered nothing.
+    pub socket: String,
+}
+
+/// [`call_at`] for a CLI verb that has no direct-store fallback (mm-T0q).
+///
+/// Why: owner direction 2026-12-30 — normal memory access is daemon-only. A
+/// verb that used to open the store when the daemon was down now answers a
+/// clear error instead, and only the daemon's own answer is ever returned.
+/// What: probes `socket` first; a socket the kernel proves unserved is
+/// [`DaemonDown`]. A serving or inconclusive probe goes on to [`call_at`],
+/// whose dial or daemon error is returned as is. No branch opens anything
+/// but the socket.
+/// Test: `daemon_only_verbs_with_the_daemon_down_error_and_leave_the_store_alone`.
+pub async fn call_daemon_only_at(
+    socket: &Path,
+    method: &str,
+    params: Value,
+    timeout: Duration,
+) -> Result<Value> {
+    let probe = timeout.min(Duration::from_millis(500));
+    if trusty_common::uds::probe_socket_verdict(socket, probe).await
+        == trusty_common::uds::SocketVerdict::NotServing
+    {
+        return Err(DaemonDown {
+            socket: socket.display().to_string(),
+        }
+        .into());
+    }
+    call_at(socket, method, params, timeout).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

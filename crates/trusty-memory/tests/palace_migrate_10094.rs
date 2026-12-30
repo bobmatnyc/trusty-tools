@@ -93,8 +93,11 @@ async fn palace_migrate_tool_dispatches_and_rejects_a_bad_mode() {
     assert!(bad.contains("'mode' must be"), "{bad}");
 }
 
+/// mm-T0q: this verb moved to the operator-only admin binary, which refuses
+/// to run under an agent, so these tests run in CI or on EVO, not from an
+/// agent shell.
 fn bin() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_trusty-memory"))
+    PathBuf::from(env!("CARGO_BIN_EXE_trusty-memory-admin"))
 }
 
 /// Run the binary with `override_dir` as `TRUSTY_DATA_DIR_OVERRIDE`.
