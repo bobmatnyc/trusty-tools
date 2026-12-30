@@ -16,7 +16,8 @@
 //! - `run` — [`run_daemon`], the `ta ask-daemon` body;
 //! - `status` — [`query_status`]: the build a running daemon reports (#13064);
 //! - `turn_timing` — the one `ask turn timing:` line per ask (#13441);
-//! - `activity` — the opt-in model and tool step lines of a turn (#14098).
+//! - `activity` — the opt-in model and tool step lines of a turn (#14098);
+//! - `log_rotation` — the daemon rotates its own stderr log (#12745).
 //!
 //! Wire protocol: one connection carries one ask. The client writes one
 //! newline-terminated [`AskRequest`] and keeps its write half OPEN; the daemon
@@ -34,6 +35,7 @@
 pub mod activity;
 mod backlog;
 mod client;
+mod log_rotation;
 mod run;
 mod server;
 mod status;
