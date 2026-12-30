@@ -12,6 +12,7 @@ struct FullView: View {
     let app: DictationController
     let file: FileTranscriptModel
     let beta: BetaTesters
+    let menu: NSMenu
     let openRecording: @MainActor () -> Void
     let openSettings: @MainActor (SystemPermissions.Page) -> Void
     @State private var isVisible = true
@@ -87,6 +88,7 @@ struct FullView: View {
             Label(app.statusWord, systemImage: app.isMicrophoneOpen ? "record.circle.fill" : "waveform")
                 .foregroundStyle(app.isMicrophoneOpen ? Color.red : Color.primary)
             ShortcutButton(app: app)
+            MenuButton(menu: menu)
         }
         .font(.callout.weight(.semibold))
         .frame(height: FullLayout.controlsHeight)

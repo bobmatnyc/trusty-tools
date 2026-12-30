@@ -239,7 +239,7 @@ import Testing
         rig.keys.press(13, .option)
         await rig.wait { rig.pauses.isWaiting }
         #expect(rig.mac.transient == (isLast ? ["secret words"] : []))
-        #expect(rig.app.prepareToQuit())
+        #expect(rig.app.prepareToQuit(isConfirmed: true))
         #expect(rig.mac.hasOldClipboard)
         rig.mac.emptyLooks = 0
         rig.pauses.release()

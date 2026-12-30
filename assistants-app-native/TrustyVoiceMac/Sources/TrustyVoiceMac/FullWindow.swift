@@ -22,7 +22,7 @@ import VoiceMacCore
     /// As this class left it. The window itself also counts as not visible while the user hides the app.
     private var isOpen = false
 
-    init(app: DictationController, file: FileTranscriptModel, beta: BetaTesters, presence: Presence,
+    init(app: DictationController, file: FileTranscriptModel, beta: BetaTesters, presence: Presence, menu: NSMenu,
          openRecording: @escaping @MainActor () -> Void,
          openSettings: @escaping @MainActor (SystemPermissions.Page) -> Void) {
         self.app = app
@@ -30,7 +30,7 @@ import VoiceMacCore
         self.presence = presence
         meeting = beta.meeting
         meetingPanel = MeetingPanel(app: app, meeting: beta.meeting)
-        let content = NSHostingController(rootView: FullView(app: app, file: file, beta: beta, openRecording: openRecording,
+        let content = NSHostingController(rootView: FullView(app: app, file: file, beta: beta, menu: menu, openRecording: openRecording,
                                                                 openSettings: openSettings))
         content.sizingOptions = [.minSize]
         content.sceneBridgingOptions = [.toolbars]

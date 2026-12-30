@@ -11,6 +11,16 @@ import VoiceMacCore
     private final class Panel: NSPanel {
         override var canBecomeKey: Bool { false }
         override var canBecomeMain: Bool { false }
+        var faceMenu: NSMenu?
+
+        /// The whole face has one menu, also over a button, so this comes before SwiftUI. Beside the circle the click is not ours.
+        override func sendEvent(_ event: NSEvent) {
+            let isForMenu = event.type == .rightMouseDown
+                || (event.type == .leftMouseDown && event.modifierFlags.contains(.control))
+            guard isForMenu, let faceMenu, let face = contentView, let outside = face.superview,
+                  face.hitTest(outside.convert(event.locationInWindow, from: nil)) != nil else { return super.sendEvent(event) }
+            NSMenu.popUpContextMenu(faceMenu, with: event, for: face)
+        }
     }
 
     private final class Host: NSHostingView<MiniView> {
@@ -39,15 +49,16 @@ import VoiceMacCore
         return host.isOpen ? panel.frame : FacePlace.window(isOpen: false, at: panel.frame, in: .zero)
     }
 
-    init(app: DictationController) {
+    init(app: DictationController, menu: NSMenu) {
         self.app = app
         panel = Panel(contentRect: FacePlace.window(isOpen: false, at: .zero, in: .zero), styleMask: [.borderless, .nonactivatingPanel],
                       backing: .buffered, defer: true)
-        host = Host(rootView: MiniView(app: app))
+        host = Host(rootView: MiniView(app: app, menu: menu))
         super.init()
         // The window has its size; the view must not change it.
         host.sizingOptions = []
         panel.contentView = host
+        panel.faceMenu = menu
         panel.isFloatingPanel = true
         panel.level = .statusBar
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]

@@ -62,6 +62,11 @@ window. The panels for engine, shortcut and past
 texts slide out at their own button, above the folded face or below the open one, and never cover the wave. With Reduce Motion
 all of this happens at once. The open face is moved onto the screen when its place is too near an edge.
 
+The menu of the robot opens in three more ways: a right click or Control click anywhere on Mini, the round button with three points in
+Full, and the VoiceOver action Show Menu on each button of Mini. Mini never has the keyboard; with keys only, Control-F8 reaches the
+robot in the menu bar. The menu has the version with its build and Quit. Every quit goes through `prepareToQuit`: a kept text refuses
+it, and a dictation or the recording of a meeting is ended only after a question (`QuitQuestion`).
+
 With Full the app is an ordinary one: the name menu, File with Quit, a Dock icon and a place in the app switcher. With Mini
 it is an accessory without them. `isOrdinaryApp` decides, and `Presence` tells macOS. The change can move the keyboard, so it
 waits until a dictation has ended: Full opened meanwhile gets its menu bar after the insertion, and after a

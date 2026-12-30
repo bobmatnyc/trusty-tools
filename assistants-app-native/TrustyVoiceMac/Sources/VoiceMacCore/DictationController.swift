@@ -276,8 +276,9 @@ public enum Phase: Equatable, Sendable {
         }
     }
 
-    /// False while text waits that the user has not copied or discarded.
-    public func prepareToQuit() -> Bool {
+    /// The one check of every way to quit. False while text waits that the user has not copied or discarded, and in the middle of
+    /// a recording until the user has said yes to `quitQuestion`.
+    public func prepareToQuit(isConfirmed: Bool = false) -> Bool {
         if case .held = phase {
             refuseForHeldText()
             return false
@@ -289,6 +290,7 @@ public enum Phase: Equatable, Sendable {
             return false
         }
         if refusesQuitForEarlierText() { return false }
+        guard isConfirmed || quitQuestion == nil else { return false }
         desk.askToEnd(.quit)
         cancel()
         downloadWork?.cancel()

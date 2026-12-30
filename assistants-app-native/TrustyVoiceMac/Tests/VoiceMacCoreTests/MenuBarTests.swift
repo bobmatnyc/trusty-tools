@@ -144,7 +144,7 @@ import Testing
         await rig.record()
         _ = main.perform(action)
         await rig.app.settle()
-        #expect(answers.all == [false, true] && rig.app.phase == .idle && !rig.microphone.isOpen, "a recording is cancelled")
+        #expect(answers.all == [false, false] && rig.app.phase == .recording && rig.microphone.isOpen, "a recording needs a yes")
     }
 
     @Test func quitIsOffWhenTheAppIsNotInFront() throws {

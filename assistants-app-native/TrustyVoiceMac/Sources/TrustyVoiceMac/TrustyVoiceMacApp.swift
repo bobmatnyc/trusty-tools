@@ -16,6 +16,7 @@ import VoiceMacCore
     private var recording: RecordingFile?
     private var status: NSStatusItem?
     private var mainMenu: MainMenu?
+    private var isAskingAboutQuit = false
 
     static func main() {
         let delegate = TrustyVoiceMacApp()
@@ -45,21 +46,23 @@ import VoiceMacCore
         NSApplication.shared.mainMenu = mainMenu.menu
         // Without a Help menu macOS puts its search field into another one, unless there is one outside the menu bar.
         NSApplication.shared.helpMenu = NSMenu()
-        let presence = Presence(app: app), recording = RecordingFile(app: app, presence: presence), mini = MiniWindow(app: app)
+        // One menu for the robot, Mini and Full. It is made new each time it opens.
+        let menu = NSMenu()
+        menu.delegate = self
+        menu.autoenablesItems = false
+        menu.allowsContextMenuPlugIns = false
+        let presence = Presence(app: app), recording = RecordingFile(app: app, presence: presence), mini = MiniWindow(app: app, menu: menu)
         self.recording = recording
         self.mini = mini
         focusWatcher = FocusWatcher(app: app)
         draftKeys = DraftKeys(app: app)
         pane = Pane(app: app, face: mini, openRecording: { recording.choose() }) { [permissions] in permissions.openSettings($0) }
-        full = FullWindow(app: app, file: recording.model, beta: BetaTesters(app: app, live: engines.live), presence: presence,
+        full = FullWindow(app: app, file: recording.model, beta: BetaTesters(app: app, live: engines.live), presence: presence, menu: menu,
                           openRecording: { recording.choose() }) { [permissions] in
             permissions.openSettings($0)
         }
         let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         status.button?.image = Self.menuMark()
-        let menu = NSMenu()
-        menu.delegate = self
-        menu.autoenablesItems = false
         status.menu = menu
         self.status = status
         followSign()
@@ -144,15 +147,40 @@ import VoiceMacCore
             suspensionBehavior: .deliverImmediately)
     }
 
-    /// Held text is not lost by quitting: the pane asks for Copy or Discard first.
+    /// Every way to quit comes here. Held text is not lost by quitting: the pane asks for Copy or Discard first. A recording
+    /// is not cut off without a question.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard app?.prepareToQuit() != false else {
+        guard let app else { return .terminateNow }
+        guard !isAskingAboutQuit else { return .terminateCancel }
+        let question = app.quitQuestion
+        if let question, !wantsQuit(question) { return .terminateCancel }
+        // While the question was there, the dictation may have become a kept text.
+        guard app.prepareToQuit(isConfirmed: question != nil) else {
             // Full can be covered, and its question must be seen.
-            app?.bringFullBack()
+            app.bringFullBack()
             return .terminateCancel
         }
         recording?.model.quit()
         return .terminateNow
+    }
+
+    /// The recording goes on meanwhile. After "Keep" the app in front gets the keyboard back, so that the text can still go in.
+    private func wantsQuit(_ question: QuitQuestion) -> Bool {
+        isAskingAboutQuit = true
+        defer { isAskingAboutQuit = false }
+        let front = NSWorkspace.shared.frontmostApplication
+        let alert = NSAlert()
+        alert.messageText = question.title
+        alert.informativeText = question.line
+        alert.addButton(withTitle: question.keep)
+        alert.addButton(withTitle: "Quit")
+        NSApplication.shared.activate()
+        if alert.runModal() == .alertSecondButtonReturn { return true }
+        if let front, front != .current {
+            NSApplication.shared.yieldActivation(to: front)
+            front.activate(from: .current)
+        }
+        return false
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {

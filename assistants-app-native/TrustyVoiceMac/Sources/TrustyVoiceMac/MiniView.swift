@@ -4,13 +4,16 @@ import VoiceMacCore
 
 /// Why: the user wants the dictation as a small round instrument that is in nobody's way.
 /// What: the state, the time and the wave in the upper half, one large button and five small ones in the lower half.
-/// Dragging the face moves the window.
+/// Dragging the face moves the window. A right click or Control click opens the menu of the robot (`MiniWindow`), and for
+/// VoiceOver each button has the action Show Menu, because this window never has the keyboard.
 /// Test: by hand on a Mac; `FaceLayoutTests`, `ViewModeTests`.
 struct MiniView: View {
     static let foldSeconds = 0.28
     let app: DictationController
+    let menu: NSMenu
     @Environment(\.accessibilityReduceMotion) private var isCalm
     @State private var isVisible = true
+    @State private var anchor = MenuAnchor()
 
     var body: some View {
         ZStack {
@@ -70,11 +73,15 @@ struct MiniView: View {
 
     private var buttons: some View {
         ZStack {
-            MainControl(app: app, size: FaceLayout.main.width, isOnGlass: true).at(FaceLayout.main)
+            MainControl(app: app, size: FaceLayout.main.width, isOnGlass: true)
+                .accessibilityAction(.showMenu) { anchor.open(menu) }
+                .background(MenuPlace(anchor: anchor))
+                .at(FaceLayout.main)
             ForEach(Array(small.enumerated()), id: \.offset) { index, button in
                 let place = FaceLayout.small(index)
                 RoundButton(name: button.name, symbol: button.symbol, size: place.width, isOnGlass: true, action: button.action)
                     .disabled(!button.isEnabled)
+                    .accessibilityAction(.showMenu) { anchor.open(menu) }
                     .at(place)
             }
         }
