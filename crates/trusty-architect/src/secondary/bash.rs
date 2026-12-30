@@ -160,7 +160,8 @@ pub(crate) fn bash(cmd: Option<&PyValue>, user: &User, ctx: &Context) -> Result<
         return Ok(deny(ctx, "SU-19", "unparseable command"));
     };
     // #14264 AC3: the documented submit step, and nothing wider.
-    if let Some(tgt) = documented_enter(&tok) {
+    // #14264: with no granted class, Enter takes the plain send path and its deny.
+    if let Some(tgt) = documented_enter(&tok).filter(|_| !user.classes.is_empty()) {
         let mut d = if user.sessions.contains(&tgt) {
             allow(ctx)
         } else {
@@ -239,12 +240,17 @@ mod tests {
     use super::*;
 
     fn verdict(cmd: &str) -> (&'static str, String) {
+        verdict_with(cmd, &["research"])
+    }
+
+    /// The verdict for `cmd` from a user granted exactly `classes`.
+    fn verdict_with(cmd: &str, classes: &[&str]) -> (&'static str, String) {
         let user = User {
             name: "zz-test".into(),
             active: true,
             channel_ids: vec![],
             sessions: vec!["tm-dummy-01".into()],
-            classes: vec!["research".into()],
+            classes: classes.iter().map(|c| (*c).to_owned()).collect(),
             palaces: vec![],
         };
         let ctx = Context {
@@ -303,5 +309,17 @@ mod tests {
         ] {
             assert_eq!(verdict(&cmd).0, "deny", "{cmd}");
         }
+    }
+
+    /// 🔴 REGRESSION (#14264): the documented Enter step needs a granted
+    /// class; a user with none is refused as a classless send is.
+    #[test]
+    fn the_documented_enter_step_needs_a_granted_class_14264() {
+        let cmd = "tmux copy-mode -q -t '=tm-dummy-01:' \\; send-keys -t '=tm-dummy-01:' Enter";
+        assert_eq!(
+            verdict_with(cmd, &[]),
+            verdict_with("tmux send-keys -t '=tm-dummy-01:' Enter", &[])
+        );
+        assert_eq!(verdict_with(cmd, &[]).0, "deny", "{cmd}");
     }
 }
