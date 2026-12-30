@@ -6,14 +6,30 @@
 //! the cause, and every caller refuses on it.
 //! Test: `src/tests/` implements the trait over [`Os`].
 
+use std::ffi::OsStr;
 use std::fs::{File, Metadata};
 use std::io::{self, Write};
+use std::os::fd::BorrowedFd;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use crate::error::is_not_found;
 use crate::names::fold_key;
-use rustix::fs::{CWD, RenameFlags, renameat_with, statfs};
+use rustix::fs::{RenameFlags, renameat_with, statfs};
+
+/// A name in a folder that is held open.
+///
+/// Why: a rename by path looks the folders up again, and a folder swapped for
+/// a symlink in the meantime sends the file elsewhere (#14734).
+/// What: `dir` is the open folder and `name` the entry in it; `path` is the
+/// same entry by path, for messages and tests only.
+/// Test: `a_parent_swapped_for_a_symlink_during_the_move_keeps_files_in_scope`.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Entry<'a> {
+    pub dir: BorrowedFd<'a>,
+    pub name: &'a str,
+    pub path: &'a Path,
+}
 
 /// What kind of volume a folder is on.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,8 +58,9 @@ pub(crate) trait Host {
     fn is_dataless(&self, path: &Path, meta: &Metadata) -> bool;
     /// Whether the Finder's bundle bit is set on a folder.
     fn has_bundle_bit(&self, dir: &Path) -> Result<bool, String>;
-    /// Moves `from` to `to`, and fails when `to` exists.
-    fn rename(&self, from: &Path, to: &Path) -> io::Result<()>;
+    /// Moves `from` to `to` within their open folders, and fails when `to`
+    /// exists.
+    fn rename(&self, from: Entry<'_>, to: Entry<'_>) -> io::Result<()>;
     /// Writes a line of the receipt file. An error can leave a part of it.
     fn append(&self, file: &mut File, line: &[u8]) -> io::Result<()>;
 }
@@ -137,8 +154,13 @@ impl Host for Os {
         }
     }
 
-    fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
-        renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE).map_err(io::Error::from)
+    fn rename(&self, from: Entry<'_>, to: Entry<'_>) -> io::Result<()> {
+        for entry in [from, to] {
+            debug_assert_eq!(entry.path.file_name(), Some(OsStr::new(entry.name)));
+        }
+        // #14734: relative to the open folders, so no name above them is looked up again.
+        renameat_with(from.dir, from.name, to.dir, to.name, RenameFlags::NOREPLACE)
+            .map_err(io::Error::from)
     }
 
     fn append(&self, file: &mut File, line: &[u8]) -> io::Result<()> {

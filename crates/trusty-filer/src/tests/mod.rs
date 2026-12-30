@@ -18,7 +18,7 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use tempfile::TempDir;
 
-use crate::host::{Host, Os, Volume};
+use crate::host::{Entry, Host, Os, Volume};
 use crate::plan::plan_on;
 use crate::rules::{Match, Rule};
 use crate::{FilerError, Job, Op, Organize, Plan, Scope, SkipReason};
@@ -72,15 +72,15 @@ impl Host for Fake {
         Os.has_bundle_bit(dir)
     }
 
-    fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
+    fn rename(&self, from: Entry<'_>, to: Entry<'_>) -> io::Result<()> {
         let n = self.renames.get();
         self.renames.set(n + 1);
         if let Some(hook) = &self.before_rename {
-            hook(n, from, to)?;
+            hook(n, from.path, to.path)?;
         }
         Os.rename(from, to)?;
         match &self.after_rename {
-            Some(hook) => hook(n, from, to),
+            Some(hook) => hook(n, from.path, to.path),
             None => Ok(()),
         }
     }

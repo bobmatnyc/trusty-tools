@@ -78,10 +78,9 @@ fn run(facts: &Facts<'_>, op: &Op) -> Result<(), (StepState, String)> {
     let not_started = |e: FilerError| (StepState::NotStarted, e.to_string());
     match op {
         Op::MakeDir { path } => {
-            if let Some(parent) = path.parent() {
-                facts.check_resolved(parent).map_err(not_started)?;
-            }
-            std::fs::create_dir(path).map_err(|e| not_started(FilerError::io(path, e)))
+            // #14734: created in the parent held open, not by path.
+            let (parent, name) = parts(path).map_err(not_started)?;
+            facts.make_dir(parent, name).map_err(not_started)
         }
         Op::Move {
             from, to, stamp, ..

@@ -9,16 +9,20 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fs::Metadata;
 use std::io;
+use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 
+use rustix::fs::{CWD, Mode, OFlags, mkdirat, openat};
+use rustix::io::Errno;
 use trusty_common::integrity::Sha256Digest;
 
 use crate::error::{FilerError, is_not_found};
-use crate::host::{Host, Probe, VolumeKind, probe};
+use crate::host::{Entry, Host, Probe, VolumeKind, probe};
 use crate::model::{Stamp, StampKind};
 use crate::names::{has_hidden_flag, is_dot_name, is_package_name, is_skill_file};
 use crate::scope::{Scope, resolve_local};
+use crate::view::split;
 
 /// Where a folder lies. Two folders with equal places allow a move.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -189,15 +193,76 @@ impl<'a> Facts<'a> {
     ///
     /// What: the operating system makes the move and the test for the name one
     /// action, so a file created at `to` in the meantime is never replaced.
-    /// Test: `a_destination_taken_in_a_race_is_not_overwritten`.
+    /// The move is made within the two folders as [`Self::open_dir`] opened
+    /// them, so a folder swapped for a symlink later cannot redirect it.
+    /// Test: `a_destination_taken_in_a_race_is_not_overwritten`,
+    /// `a_parent_swapped_for_a_symlink_during_the_move_keeps_files_in_scope`.
     pub(crate) fn move_exclusive(&self, from: &Path, to: &Path) -> Result<(), FilerError> {
-        for parent in [from, to].into_iter().filter_map(Path::parent) {
+        let plain = |path: &Path| FilerError::refused(path, "not a plain path");
+        let (from_dir, from_name) = split(from).ok_or_else(|| plain(from))?;
+        let (to_dir, to_name) = split(to).ok_or_else(|| plain(to))?;
+        for parent in [from_dir, to_dir] {
             self.check_resolved(parent)?;
         }
-        // #14734: a parent folder swapped for a symlink between the check above and this rename goes unnoticed.
+        // #14734: hold both folders open, so the names above them are not looked up again.
+        let (from_fd, to_fd) = (self.open_dir(from_dir)?, self.open_dir(to_dir)?);
+        let source = Entry {
+            dir: from_fd.as_fd(),
+            name: from_name,
+            path: from,
+        };
+        let target = Entry {
+            dir: to_fd.as_fd(),
+            name: to_name,
+            path: to,
+        };
         self.host
-            .rename(from, to)
+            .rename(source, target)
             .map_err(|e| FilerError::io(to, e))
+    }
+
+    /// Creates the folder `name` in `dir`, which must exist.
+    ///
+    /// Test: `apply_moves_the_files_and_keeps_their_dates`.
+    pub(crate) fn make_dir(&self, dir: &Path, name: &str) -> Result<(), FilerError> {
+        self.check_resolved(dir)?;
+        // #14734: in the folder held open, like a move.
+        let fd = self.open_dir(dir)?;
+        mkdirat(fd, name, Mode::RWXU | Mode::RWXG | Mode::RWXO)
+            .map_err(|e| FilerError::io(&dir.join(name), e.into()))
+    }
+
+    /// Opens `dir` from its granted root, one folder at a time, following no
+    /// symlink.
+    ///
+    /// Why: a check by path and a later change by path can meet two different
+    /// folders (#14734).
+    /// What: refuses a part that is a symlink, not a folder or not a plain
+    /// name, and a `dir` outside the granted folders. A folder moved away
+    /// whole after it was opened takes the moved file with it, as it takes the
+    /// files already inside.
+    /// Test: `a_parent_swapped_for_a_symlink_during_the_move_keeps_files_in_scope`.
+    fn open_dir(&self, dir: &Path) -> Result<OwnedFd, FilerError> {
+        let root = self.scope.root_of(dir)?;
+        let outside = || FilerError::OutsideScope {
+            path: dir.to_path_buf(),
+        };
+        let below = dir.strip_prefix(root).map_err(|_| outside())?;
+        let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+        let failed = |e: Errno| match e {
+            Errno::LOOP | Errno::NOTDIR => {
+                FilerError::refused(dir, "a folder on the way is a symlink or not a folder")
+            }
+            e => FilerError::io(dir, e.into()),
+        };
+        let mut fd = openat(CWD, root, flags, Mode::empty()).map_err(failed)?;
+        for part in below.components() {
+            let Component::Normal(name) = part else {
+                return Err(outside());
+            };
+            fd = openat(fd.as_fd(), name, flags, Mode::empty()).map_err(failed)?;
+        }
+        Ok(fd)
     }
 
     /// Hashes a regular file.

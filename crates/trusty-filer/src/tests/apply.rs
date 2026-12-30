@@ -214,6 +214,46 @@ fn a_destination_taken_in_a_race_is_not_overwritten() {
     assert_eq!((&*state["a.pdf"], &*state["Docs/a.pdf"]), ("1", "theirs"));
 }
 
+/// #14734: the swap happens after every check, just before the rename. A
+/// rename by path would follow the link out of the granted folder.
+#[test]
+fn a_parent_swapped_for_a_symlink_during_the_move_keeps_files_in_scope() {
+    for dir in ["Docs", "in"] {
+        let tree = Tree::new(&[("in/a.pdf", "1"), ("Docs/x", "")]);
+        // Outside, a file the source link would bring in.
+        let outside = Tree::new(&[("a.pdf", "theirs"), ("keep", "")]);
+        let plan = tree.plan(&[by_extension("pdf", "Docs")]);
+        assert_eq!(moves(&tree, &plan), [pair("in/a.pdf", "Docs/a.pdf")]);
+        if dir == "Docs" {
+            std::fs::remove_file(outside.at("a.pdf")).unwrap();
+        }
+        let before = outside.state();
+        let (real, aside, link) = (tree.at(dir), tree.at("aside"), outside.root.clone());
+        let host = Fake {
+            before_rename: Some(Box::new(move |n, _, _| {
+                if n == 0 {
+                    std::fs::rename(&real, &aside)?;
+                    symlink(&link, &real)?;
+                }
+                Ok(())
+            })),
+            ..Fake::default()
+        };
+        let receipt = apply_on(&host, &tree.scope(), &plan, &tree.receipt()).unwrap();
+        assert_eq!(outside.state(), before, "{dir}: {receipt:?}");
+        let state = tree.state();
+        if dir == "Docs" {
+            // Moved into the folder that was opened, which is now `aside`; the
+            // check after the move cannot find it, and the way back is a link.
+            assert_eq!(state["aside/a.pdf"], "1");
+            assert_eq!(receipt.steps[0].state, StepState::Unclear);
+        } else {
+            assert_eq!(state["Docs/a.pdf"], "1");
+            assert!(receipt.is_complete(), "{receipt:?}");
+        }
+    }
+}
+
 #[test]
 fn apply_stops_at_the_first_failure_and_undo_restores() {
     let (tree, plan) = two();
