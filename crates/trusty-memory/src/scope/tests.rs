@@ -1153,3 +1153,41 @@ async fn the_gate_tags_a_bound_recall_and_strips_a_forged_tag() {
     let _ = admit(&report, Some(999), "memory_recall", &mut unknown).await;
     assert!(unknown.get(SCOPE_SESSION_ARG).is_none(), "{unknown}");
 }
+
+/// Why: mm-T0r — only a miss on the session's own selected palace opens the
+/// widen. A granted palace is readable, but a miss there says nothing about
+/// the selected one.
+/// Catches: the gate tagging a granted-palace recall, so its empty answer
+/// would record a miss and let `memory_recall_all` through.
+/// Test: itself.
+#[tokio::test]
+async fn a_miss_on_a_granted_palace_does_not_widen() {
+    let mut source = session("a");
+    source
+        .grants
+        .insert(("sess-a".into(), "b".into(), Access::Read), "g-1".into());
+    let enforce = rig(ScopeMode::Enforce, source);
+    let mut granted = json!({ "palace": "b", "query": "x" });
+    assert_eq!(
+        admit(&enforce, Some(SHIM), "memory_recall", &mut granted).await,
+        Ok(())
+    );
+    assert_eq!(tagged_session(&granted), None, "{granted}");
+    // The handler records only for a tagged recall, so nothing opens the widen.
+    let mut widen = json!({ "q": "x" });
+    assert_eq!(
+        admit(&enforce, Some(SHIM), "memory_recall_all", &mut widen).await,
+        widen_refused()
+    );
+    let record = enforce.audit.take().pop().expect("audited");
+    assert_eq!(record.verdict, "deny");
+
+    // The same recall of the own palace is tagged: the refusal above is the
+    // granted palace's doing.
+    let mut own = json!({ "palace": "a", "query": "x" });
+    assert_eq!(
+        admit(&enforce, Some(SHIM), "memory_recall", &mut own).await,
+        Ok(())
+    );
+    assert_eq!(tagged_session(&own).as_deref(), Some("sess-a"));
+}

@@ -11,8 +11,8 @@
 //! [`super::ScopeDenied`]. In enforce mode a Bound caller that omits the
 //! palace gets its own, and its `memory_recall_all` is narrowed to its own and
 //! granted palaces through [`SCOPE_PALACES_ARG`]. mm-T0q: a Bound caller's
-//! `memory_recall_all` is allowed only after a real miss on the palace it
-//! recalled first ([`RecallSequence`]); the gate tags its single-palace recalls
+//! `memory_recall_all` is allowed only after a real miss on its own selected
+//! palace ([`RecallSequence`]); the gate tags its recalls of that palace
 //! with [`SCOPE_SESSION_ARG`] so the handler records the outcome. Apart from
 //! that internal tag, report mode changes no request.
 //! Test: `scope::tests` (`bound_*`, `recall_all_*`, `every_path_*`).
@@ -155,27 +155,38 @@ impl ScopeAdmission {
                 }
             }
         }
-        let mut all_allowed = true;
+        // mm-T0r: the recall is tagged only when every palace it reaches is
+        // allowed and is the session's own selected palace.
+        let mut own_and_allowed = true;
         for requested in named {
             let canonical = self.engine.canonical_palace(&requested);
             let decision = self.engine.decide(scope, &canonical, access, creates).await;
             let verdict = self
                 .engine
                 .conclude(scope, label, Some(&canonical), &decision);
-            all_allowed &= verdict == Verdict::Allow;
+            own_and_allowed &= verdict == Verdict::Allow && self.is_own_palace(scope, &canonical);
             refuse(verdict, || ScopeDenied::Palace { requested })?;
         }
         self.audit_rulings(scope, label);
-        if all_allowed {
+        if own_and_allowed {
             self.tag_session(scope, label, args);
         }
         Ok(())
     }
 
-    /// Tag a Bound caller's in-scope single-palace recall with its tm session,
-    /// so the handler records the outcome for [`RecallSequence`] (mm-T0q). An
-    /// out-of-scope recall (allowed only in report mode) is not tagged: its
-    /// miss is no evidence about the selected palace.
+    /// Whether `canonical` is a Bound caller's own selected palace.
+    fn is_own_palace(&self, scope: &CallerScope, canonical: &str) -> bool {
+        matches!(&scope.class, CallerClass::Bound(binding)
+            if self.engine.canonical_palace(&binding.palace_id) == canonical)
+    }
+
+    /// Tag a Bound caller's recall of its own selected palace with its tm
+    /// session, so the handler records the outcome for [`RecallSequence`]
+    /// (mm-T0q). A recall of a granted palace, or an out-of-scope one (allowed
+    /// only in report mode), is not tagged: its miss says nothing about the
+    /// selected palace, so it must not open the widen (mm-T0r).
+    /// Test: `the_gate_tags_a_bound_recall_and_strips_a_forged_tag`,
+    /// `a_miss_on_a_granted_palace_does_not_widen`.
     fn tag_session(&self, scope: &CallerScope, label: &str, args: &mut Value) {
         let tool = label.strip_prefix("tools/call:").unwrap_or(label);
         if let (true, CallerClass::Bound(binding)) = (RULINGS_TOOLS.contains(&tool), &scope.class) {
@@ -253,8 +264,8 @@ impl ScopeAdmission {
         label: &str,
         args: &mut Value,
     ) -> Result<(), ScopeDenied> {
-        // mm-T0q: a Bound caller widens only after a real miss on the palace
-        // it recalled first; access rights are unchanged (own and granted).
+        // mm-T0q: a Bound caller widens only after a real miss on its own
+        // selected palace; access rights are unchanged (own and granted).
         let decision = match (&scope.class, self.engine.mode()) {
             (CallerClass::External { .. }, _) => Decision::allow("external: full access (D73)"),
             (CallerClass::Unknown(reason), _) => Decision::deny(format!("unknown: {reason}")),
