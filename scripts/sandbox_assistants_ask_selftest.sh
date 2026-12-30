@@ -252,7 +252,7 @@ run awsdef --dir "$WORK/s1" --dry-run --aws-config "$WORK/aws.config" \
   || fail "aws-files: a [default] config exit $RC, want 1: $(cat "$WORK/awsdef.out")"
 
 # --- aws-sso (Db3) ------------------------------------------------------
-perm_of() { stat -f %Lp "$1" 2>/dev/null || stat -c %a "$1"; }
+perm_of() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
 printf '[profile assistants]\nsso_session = s\nsso_account_id = 000000000000\nsso_role_name = r\n[sso-session s]\nsso_start_url = https://portal.example.invalid/start\nsso_region = us-east-1\n' > "$WORK/sso.config"
 : > "$WORK/sso.creds"
 printf '[assistants]\naws_access_key_id = AKIAFAKEVALUE\n' > "$WORK/sso.keyed"

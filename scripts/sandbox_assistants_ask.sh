@@ -410,7 +410,7 @@ if [ -n "$AWS_CONFIG_OPT$AWS_CREDS_OPT" ]; then
   case "$AWS_CONFIG_OPT" in /*) ;; *) AWS_CONFIG_OPT="$CALLER_CWD/$AWS_CONFIG_OPT" ;; esac
   case "$AWS_CREDS_OPT" in /*) ;; *) AWS_CREDS_OPT="$CALLER_CWD/$AWS_CREDS_OPT" ;; esac
   # Db3 key mode: the key file is checked owner-only before it is read.
-  perm_of() { stat -f %Lp "$1" 2>/dev/null || stat -c %a "$1"; }
+  perm_of() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
   if [ -n "$AWS_KEY_PROFILE" ]; then
     case "$AWS_KEY_PROFILE" in *[!A-Za-z0-9._-]*|default) die "--aws-key-profile must be [A-Za-z0-9._-] and not default" ;; esac
     [ -f "$AWS_CREDS_OPT" ] || die "--aws-key-profile: no credentials file $AWS_CREDS_OPT"

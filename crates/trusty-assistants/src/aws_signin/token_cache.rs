@@ -8,7 +8,7 @@
 //! reads (`accessToken`, `expiresAt`, `refreshToken`, `clientId`,
 //! `clientSecret`, `registrationExpiresAt`, `region`, `startUrl`); times are
 //! RFC 3339 UTC. [`read`] refuses a file with any group or other bit before
-//! it reads a byte. [`write`] writes a 0600 temp file in a 0700 directory,
+//! it reads a byte. [`write()`] writes a 0600 temp file in a 0700 directory,
 //! syncs it, and renames it over the old one. `Debug` prints no secret.
 //! Test: `super::tests::cache_tests`.
 
