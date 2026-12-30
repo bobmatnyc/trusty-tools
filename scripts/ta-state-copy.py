@@ -8,10 +8,15 @@ What: walks the assistants dir and the mobile gateway dir and reports counts:
   per assistant home: plan records by `kind` in stores/plans.jsonl, files and
   bytes in stores/threads, files and bytes per other stores entry, and files
   and bytes outside stores;
-  gateway: rows per table of devices.sqlite3 (a `file:...?mode=ro` URI; the
-  only SELECTs are TABLES_SQL on sqlite_master and `SELECT COUNT(*) FROM "<t>"`),
-  owner-token presence and permission bits (os.stat only, never opened),
-  runtime file count, and other gateway files.
+  gateway: rows per table of devices.sqlite3 (the only SELECTs are TABLES_SQL and
+  `SELECT COUNT(*) FROM "<t>"`), owner-token presence and permission bits (os.stat
+  only, never opened), runtime file count, and other gateway files.
+SQLite: no -wal or -shm is ever created or changed. A rollback-journal database is
+read `?mode=ro` under SQLite's shared lock; a WAL one (or one with a -wal or -shm) is
+read `?mode=ro&immutable=1`, refused (exit 5) when its -wal or -journal is non-empty
+or a file changes during the read. Stores are found by lstat or open, never exists():
+a permission error, a dangling link or a symlinked store (a home, stores, plans.jsonl,
+threads, runtime, the database files) is exit 4, as a copy carries a link, not its data.
 From plans.jsonl only `kind` leaves, as a count; an unsafe kind (KIND_SAFE)
 counts as "other", a line that does not parse as "bad", and neither the line
 nor a parser message is kept. The JSON holds counts, sizes, table names, kinds,
@@ -22,16 +27,18 @@ plans.jsonl itself are probed with a shared non-blocking flock; a held lock
 fails the run. The only file written is --output, refused inside an input root.
 `--verify-against SOURCE.json` compares a source count file with this host's
 counts, or with `--counts TARGET.json` when given (no scan); either file may come
-from this tool or from `ta backup snapshot` (COUNT_TOOLS). The NOT_COMPARED
-gateway keys are skipped and listed under `not_compared`. `--copy` refuses.
+from this tool or from `ta backup snapshot` (COUNT_TOOLS). Every section outside
+DESCRIPTIVE is compared; one in a single file differs. The NOT_COMPARED gateway keys
+and an unknown format are listed under `not_compared`; the latter is "not comparable".
+A count file not of SCHEMA shape is refused (exit 4). `--copy` refuses.
 Stdlib only, Python 3.9+, safe under `python3 -I`.
 Test: scripts/tests/test_ta_state_copy.py.
 Usage: scripts/ta-state-copy.py [--assistants-dir DIR] [--gateway-dir DIR] [--output FILE]
        scripts/ta-state-copy.py --verify-against SOURCE.json [--counts TARGET.json]
   JSON goes to stdout (or --output FILE); the short summary goes to stderr.
-  Exit 0 ok or match; 1 verify mismatch; 2 usage, --copy, a Downloads input, or --output in an input root;
-  3 missing input dir or devices.sqlite3; 4 unreadable store or count file;
-  5 lock held.
+  Exit 0 ok or match; 1 verify mismatch or not comparable; 2 usage, --copy, a Downloads input,
+  or --output in an input root; 3 missing input dir or devices.sqlite3; 4 unreadable or
+  symlinked store, or a malformed count file; 5 lock held or uncheckpointed SQLite writes.
 """
 from __future__ import annotations
 
@@ -63,8 +70,16 @@ NOT_COMPARED = {
     "gateway.runtime": "per host: each Mac installs its own gateway runtime",
     "gateway.other_files": "per host: the gateway folder's other files hold the owner token and runtime",
 }
+_SKIP_PATHS = tuple(tuple(key.split(".")) for key in NOT_COMPARED)
+# Top-level keys that describe a count file, not a store; every other section is compared.
+DESCRIPTIVE = frozenset({"tool", "mode", "format", "copied", "inputs", "exclude", "never_scanned",
+                         "excluded_found", "snapshot", "never_copy"})
+# The shape --verify-against requires; anything else is a malformed count file (#14732).
+SCHEMA = "an object with string `tool` and `mode`, integer `format`, object `homes` of objects, " \
+         "and object `gateway` with object `devices.tables`"
 KIND_SAFE = re.compile(r"[A-Za-z0-9_.-]{1,40}")
 TABLES_SQL = "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
+SQLITE_MAGIC = b"SQLite format 3\x00"
 
 # Matched case-insensitively against a file or directory basename.
 EXCLUDE = (
@@ -111,6 +126,27 @@ def _open_ro(path: Path, label: Path) -> int:
         return os.open(str(path), os.O_RDONLY | getattr(os, "O_CLOEXEC", 0))
     except OSError as err:
         raise Refusal(EXIT_UNREADABLE, f"unreadable store: {label}: {err.strerror}")
+
+
+def _lstat(path: Path) -> os.stat_result | None:
+    """lstat, or None when nothing is there; a symlink or any other lstat error is refused."""
+    # #14732: never exists()/is_dir(), which turn a permission error or a dangling link into "absent".
+    try:
+        st = os.lstat(str(path))
+    except FileNotFoundError:
+        return None
+    except OSError as err:
+        raise Refusal(EXIT_UNREADABLE, f"unreadable store: {path}: {err.strerror}")
+    if stat.S_ISLNK(st.st_mode):
+        raise Refusal(EXIT_UNREADABLE, f"unsupported store: {path} is a symbolic link; "
+                                       "a copy carries the link, not its data")
+    return st
+
+
+def _kind(path: Path) -> str | None:
+    """By _lstat: "dir", "file" (anything not a directory), or None when absent."""
+    st = _lstat(path)
+    return None if st is None else ("dir" if stat.S_ISDIR(st.st_mode) else "file")
 
 
 def _shared_lock(fd: int, path: Path) -> None:
@@ -186,10 +222,16 @@ def count_plans(path: Path) -> dict:
     (KIND_SAFE); any other kind counts as "other". A line that does not parse
     counts in `bad`; neither the line nor the parser's message is ever kept.
     """
-    result = {"present": path.exists(), "records": 0, "by_kind": {}, "bad": 0}
-    if not result["present"]:
+    result = {"present": False, "records": 0, "by_kind": {}, "bad": 0}
+    try:  # #14732: open first; only "no such entry" means absent
+        fd = os.open(str(path), os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0))
+    except FileNotFoundError:
         return result
-    fd = _open_ro(path, path)
+    except OSError as err:
+        if err.errno == errno.ELOOP:
+            _kind(path)  # refuses the symlink by name
+        raise Refusal(EXIT_UNREADABLE, f"unreadable store: {path}: {err.strerror}")
+    result["present"] = True
     try:
         _shared_lock(fd, path)
         stream = os.fdopen(fd, "rb")
@@ -227,8 +269,11 @@ def _kind_of(raw: bytes) -> str | None:
 def count_home(home: Path, walker: Walker) -> dict:
     """One assistant home: plans, threads, other stores, files outside stores."""
     stores = home / "stores"
-    result = {"stores_present": stores.is_dir(), "plans": count_plans(stores / "plans.jsonl"),
-              "threads": {"present": (stores / "threads").is_dir(), "files": 0, "bytes": 0},
+    present = _kind(stores) == "dir"
+    plans = count_plans(stores / "plans.jsonl") if present else {"present": False, "records": 0,
+                                                                  "by_kind": {}, "bad": 0}
+    result = {"stores_present": present, "plans": plans,
+              "threads": {"present": present and _kind(stores / "threads") == "dir", "files": 0, "bytes": 0},
               "stores": {}, "home_files": {"files": 0, "bytes": 0}}
     for entry in _listdir(home):
         if entry.name == "stores" and result["stores_present"]:
@@ -262,10 +307,48 @@ def _listdir(path: Path) -> list:
 
 
 def count_devices(path: Path) -> dict:
-    """Rows per user table of devices.sqlite3, read-only, in one read transaction."""
-    if not path.is_file():
+    """Rows per user table of devices.sqlite3, in one read transaction; writes no file beside it."""
+    # #14732: `?mode=ro` alone creates -wal and -shm for a WAL database, and
+    # `immutable=1` alone drops commits still in the -wal.
+    kind = _kind(path)
+    if kind is None:
         raise Refusal(EXIT_MISSING, f"missing input: {path} (gateway devices database)")
-    uri = path.resolve().as_uri() + "?mode=ro"
+    header = _read_header(path) if kind == "file" else b""
+    if kind != "file" or (header and not header.startswith(SQLITE_MAGIC)):
+        raise Refusal(EXIT_UNREADABLE, f"unreadable store: {path}: not a SQLite database file")
+    sides = [Path(str(path) + suffix) for suffix in ("-wal", "-journal", "-shm")]
+    before = _fingerprint([path] + sides)
+    immutable = (len(header) >= 20 and 2 in header[18:20]) or bool(before[1] or before[3])
+    for side, facts in zip(sides[:2], before[1:3]):
+        if facts is not None and facts[1] > 0 and (immutable or side is sides[0]):
+            raise Refusal(EXIT_LOCKED, f"lock held: {side} holds writes not yet in the database; "
+                                       "stop the gateway so it checkpoints, and re-run")
+    tables = _count_tables(path, "?mode=ro&immutable=1" if immutable else "?mode=ro")
+    if immutable and _fingerprint([path] + sides) != before:
+        raise Refusal(EXIT_LOCKED, f"lock held: {path} changed while it was read; stop the gateway and re-run")
+    return {"tables": tables}
+
+
+def _read_header(path: Path) -> bytes:
+    """The first 100 bytes of a database file, read without following a link."""
+    try:
+        fd = os.open(str(path), os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0))
+        try:
+            return os.read(fd, 100)
+        finally:
+            os.close(fd)
+    except OSError as err:
+        raise Refusal(EXIT_UNREADABLE, f"unreadable store: {path}: {err.strerror}")
+
+
+def _fingerprint(paths: list) -> list:
+    """(inode, size, mtime_ns) per path from lstat, None when absent; a symlink is refused."""
+    stats = [_lstat(path) for path in paths]
+    return [None if st is None else (st.st_ino, st.st_size, st.st_mtime_ns) for st in stats]
+
+
+def _count_tables(path: Path, query: str) -> dict:
+    uri = path.resolve().as_uri() + query
     try:
         conn = sqlite3.connect(uri, uri=True, timeout=SQLITE_TIMEOUT_S, isolation_level=None)
     except sqlite3.Error as err:
@@ -284,7 +367,7 @@ def count_devices(path: Path) -> dict:
         raise Refusal(EXIT_UNREADABLE, f"unreadable store: {path}: {err}")
     finally:
         conn.close()
-    return {"tables": tables}
+    return tables
 
 
 def token_facts(path: Path) -> dict:
@@ -303,7 +386,7 @@ def count_gateway(gateway: Path, walker: Walker) -> dict:
     runtime = gateway / "runtime"
     result = {"devices": count_devices(gateway / "devices.sqlite3"),
               "owner_token": token_facts(gateway / "owner-token"),
-              "runtime": {"present": runtime.is_dir(), "files": 0, "bytes": 0},
+              "runtime": {"present": _kind(runtime) == "dir", "files": 0, "bytes": 0},
               "other_files": {"files": 0, "bytes": 0}}
     if result["runtime"]["present"]:
         result["runtime"].update(walker.entry(runtime))
@@ -343,7 +426,8 @@ def dry_run(assistants: Path, gateway: Path, shown: dict) -> dict:
     walker = Walker()
     homes = {}
     for entry in _listdir(assistants):
-        if entry.is_dir() and not entry.is_symlink() and not entry.name.startswith("."):
+        # #14732: a symlinked home is refused by _kind, never skipped uncounted.
+        if not entry.name.startswith(".") and _kind(entry) == "dir":
             rule = excluded_rule(entry.name)
             if rule is None:
                 homes[entry.name] = count_home(entry, walker)
@@ -356,48 +440,68 @@ def dry_run(assistants: Path, gateway: Path, shown: dict) -> dict:
             "homes": homes, "gateway": gateway_counts, "excluded_found": walker.excluded}
 
 
-def flatten(value: object, prefix: str, out: dict) -> dict:
-    if isinstance(value, dict):
+def flatten(value: object, path: tuple, out: dict) -> dict:
+    """Leaves by key path; an empty object is a leaf, so `{}` and an absent key differ."""
+    if isinstance(value, dict) and value:
         for key in value:
-            flatten(value[key], f"{prefix}.{key}" if prefix else str(key), out)
+            flatten(value[key], path + (key,), out)
     else:
-        out[prefix] = value
+        out[path] = value
     return out
 
 
 def compare(source: dict, target: dict) -> dict:
-    """Differences in the copied counts (homes, gateway); paths and exclusions are host-local.
-
-    The NOT_COMPARED keys are skipped and listed in the result, never dropped silently.
-    """
+    """Differences in every section outside DESCRIPTIVE in either file; see the module docstring."""
+    # #14732: a skipped key is listed under not_compared, never dropped silently.
     left, right = {}, {}
-    for section in ("homes", "gateway"):
-        flatten(source.get(section, {}), section, left)
-        flatten(target.get(section, {}), section, right)
-    differences = [{"key": key, "source": left.get(key, ABSENT), "target": right.get(key, ABSENT)}
+    for data, out in ((source, left), (target, right)):
+        for section in data:
+            if section not in DESCRIPTIVE:
+                flatten(data[section], (section,), out)
+    differences = [{"key": ".".join(key), "source": left.get(key, ABSENT), "target": right.get(key, ABSENT)}
                    for key in sorted(set(left) | set(right))
                    if left.get(key, ABSENT) != right.get(key, ABSENT) and not _not_compared(key)]
+    not_compared = [{"key": key, "reason": why} for key, why in NOT_COMPARED.items()]
+    formats = sorted({source["format"], target["format"]})
+    blocked = formats != [FORMAT_VERSION]
+    if blocked:
+        not_compared.append({"key": "format", "blocks": True, "reason": f"count file format {formats} "
+                             f"is not format {FORMAT_VERSION}; its sections cannot be compared"})
+    verdict = "mismatch" if differences else ("not comparable" if blocked else "match")
     return {"tool": "ta-state-copy", "format": FORMAT_VERSION, "mode": "verify",
-            "verify": "match" if not differences else "mismatch", "differences": differences,
-            "not_compared": [{"key": key, "reason": why} for key, why in NOT_COMPARED.items()]}
+            "verify": verdict, "differences": differences, "not_compared": not_compared}
 
 
-def _not_compared(key: str) -> bool:
-    return any(key == skip or key.startswith(skip + ".") for skip in NOT_COMPARED)
+def _not_compared(key: object) -> bool:
+    """True for a NOT_COMPARED key or one under it; `key` is a dotted string or a key path."""
+    path = tuple(key.split(".")) if isinstance(key, str) else key
+    return any(path[:len(skip)] == skip for skip in _SKIP_PATHS)
 
 
 def load_counts(path: str) -> dict:
+    """A count file of the SCHEMA shape; anything else is refused with one line (#14732)."""
     try:
         with open(path, encoding="utf-8") as stream:
             data = json.load(stream)
     except FileNotFoundError:
         raise Refusal(EXIT_MISSING, f"missing input: {path} (count file)")
-    except (OSError, ValueError) as err:
+    except (OSError, ValueError, RecursionError) as err:
         raise Refusal(EXIT_UNREADABLE, f"unreadable count file: {path}: {err}")
-    tool = data.get("tool") if isinstance(data, dict) else None
-    if tool not in COUNT_TOOLS or data.get("mode") != COUNT_TOOLS[tool]:
-        raise Refusal(EXIT_UNREADABLE, f"unreadable count file: {path}: not a ta-state-copy or ta-backup-snapshot count file")
+    if not _schema_ok(data):
+        raise Refusal(EXIT_UNREADABLE, f"unreadable count file: {path}: not a ta-state-copy or "
+                                       f"ta-backup-snapshot count file ({SCHEMA})")
     return data
+
+
+def _schema_ok(data: object) -> bool:
+    if not isinstance(data, dict) or not isinstance(data.get("tool"), str) or data["tool"] not in COUNT_TOOLS:
+        return False
+    fmt, homes, gateway = data.get("format"), data.get("homes"), data.get("gateway")
+    devices = gateway.get("devices") if isinstance(gateway, dict) else None
+    return (data.get("mode") == COUNT_TOOLS[data["tool"]]
+            and isinstance(fmt, int) and not isinstance(fmt, bool)
+            and isinstance(homes, dict) and all(isinstance(h, dict) for h in homes.values())
+            and isinstance(devices, dict) and isinstance(devices.get("tables"), dict))
 
 
 def summary(report: dict) -> str:

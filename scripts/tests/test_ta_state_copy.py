@@ -104,6 +104,12 @@ class Base(unittest.TestCase):
         self.assertEqual(code, 0, err)
         return json.loads(out), err
 
+    def _counts(self, name):
+        path = Path(self._tmp.name) / name
+        code, _, err = run(self.fx.args("--output", str(path)), self.fx.home)
+        self.assertEqual(code, 0, err)
+        return path
+
 
 class Counts(Base):
     def test_plans_are_counted_by_kind(self):
@@ -224,12 +230,6 @@ class NeverReads(Base):
 
 
 class Verify(Base):
-    def _counts(self, name):
-        path = Path(self._tmp.name) / name
-        code, _, err = run(self.fx.args("--output", str(path)), self.fx.home)
-        self.assertEqual(code, 0, err)
-        return path
-
     def test_identical_counts_match(self):
         source = self._counts("source.json")
         code, out, err = run(["--verify-against", str(source), "--counts", str(source)], self.fx.home)
@@ -261,6 +261,11 @@ class Verify(Base):
         snap.update({"tool": "ta-backup-snapshot", "mode": "snapshot", "snapshot": "20261229T000000Z",
                      "never_copy": [], "data_dir": {}})
         target = Path(self._tmp.name) / "counts.json"
+        target.write_text(json.dumps(snap))
+        code, out, err = run(["--verify-against", str(source), "--counts", str(target)], self.fx.home)
+        self.assertEqual((code, json.loads(out)["differences"]), (tool.EXIT_MISMATCH, [
+            {"key": "data_dir", "source": "absent", "target": {}}]), err)
+        del snap["data_dir"]
         target.write_text(json.dumps(snap))
         code, out, err = run(["--verify-against", str(source), "--counts", str(target)], self.fx.home)
         self.assertEqual((code, json.loads(out)["verify"]), (0, "match"), err)
@@ -295,12 +300,12 @@ class Verify(Base):
         code, out, _ = run(["--verify-against", str(source), "--counts", str(target)], self.fx.home)
         self.assertEqual((code, json.loads(out)["differences"]), (tool.EXIT_MISMATCH, [
             {"key": "gateway.devices.tables.devices", "source": 3, "target": 2}]))
-        data["gateway"] = None
+        data["gateway"]["devices"]["tables"] = {}
         target.write_text(json.dumps(data))
         code, out, _ = run(["--verify-against", str(source), "--counts", str(target)], self.fx.home)
         self.assertEqual(code, tool.EXIT_MISMATCH)
         differences = json.loads(out)["differences"]
-        self.assertIn({"key": "gateway", "source": "absent", "target": None}, differences)
+        self.assertIn({"key": "gateway.devices.tables", "source": "absent", "target": {}}, differences)
         self.assertIn({"key": "gateway.devices.tables.devices", "source": 3, "target": "absent"}, differences)
         self.assertFalse([d for d in differences if tool._not_compared(d["key"])])
 
@@ -364,6 +369,141 @@ class ExitCodes(Base):
         self.addCleanup(conn.execute, "ROLLBACK")
         with mock.patch.object(tool, "SQLITE_TIMEOUT_S", 0.05):
             self.assertRefused(self.fx.args(), tool.EXIT_LOCKED, "lock held")
+
+
+def db_files(gateway):
+    """{name: (bytes, mtime_ns)} for devices.sqlite3 and every file named after it."""
+    return {p.name: (p.read_bytes(), p.stat().st_mtime_ns)
+            for p in sorted(gateway.iterdir()) if p.name.startswith("devices.sqlite3")}
+
+
+class FailClosed(Base):
+    """#14732 review: every section is compared, and no unreadable store counts as 0."""
+
+    def refused(self, argv, code, needle):
+        got, out, err = run(argv, self.fx.home)
+        self.assertEqual((got, out), (code, ""), err)
+        self.assertIn(needle, err)
+        self.assertEqual(len(err.splitlines()), 1, err)
+
+    def verify(self, source, target):
+        code, out, err = run(["--verify-against", str(source), "--counts", str(target)], self.fx.home)
+        return code, json.loads(out) if out else None, err
+
+    def write(self, name, data):
+        path = Path(self._tmp.name) / name
+        path.write_text(json.dumps(data))
+        return path
+
+    def test_every_section_in_either_file_is_compared(self):
+        source = self._counts("source.json")
+        data = json.loads(source.read_text())
+        data["data_dir"] = {"files": 3, "bytes": 30}
+        code, report, err = self.verify(self.write("dir.json", data), source)
+        self.assertEqual((code, report["verify"]), (tool.EXIT_MISMATCH, "mismatch"), err)
+        self.assertEqual(report["differences"], [{"key": "data_dir.bytes", "source": 30, "target": "absent"},
+                                                 {"key": "data_dir.files", "source": 3, "target": "absent"}])
+        data["data_dir"], data["extra"] = {}, 0
+        code, report, err = self.verify(source, self.write("dir.json", data))
+        self.assertEqual((code, report["differences"]), (tool.EXIT_MISMATCH, [
+            {"key": "data_dir", "source": "absent", "target": {}},
+            {"key": "extra", "source": "absent", "target": 0}]), err)
+        future = json.loads(source.read_text())
+        future["format"] = tool.FORMAT_VERSION + 1
+        future = self.write("future.json", future)
+        code, report, err = self.verify(future, future)
+        self.assertEqual((code, report["verify"], report["differences"]),
+                         (tool.EXIT_MISMATCH, "not comparable", []), err)
+        self.assertIn({"key": "format", "blocks": True}, [{k: n[k] for k in n if k != "reason"}
+                                                          for n in report["not_compared"]])
+
+    def test_a_symlinked_assistant_home_is_refused(self):
+        elsewhere = Path(self._tmp.name) / "elsewhere"
+        (elsewhere / "stores").mkdir(parents=True)
+        (elsewhere / "stores" / "plans.jsonl").write_text(plan("created") + "\n")
+        link = self.fx.assistants / "linked"
+        link.symlink_to(elsewhere, target_is_directory=True)
+        self.refused(self.fx.args(), tool.EXIT_UNREADABLE, "linked is a symbolic link")
+        link.unlink()
+        link.symlink_to(Path(self._tmp.name) / "gone", target_is_directory=True)
+        self.refused(self.fx.args(), tool.EXIT_UNREADABLE, "linked is a symbolic link")
+
+    def test_a_dangling_plans_store_is_an_error_not_zero_counts(self):
+        plans = self.fx.assistants / "izzie" / "stores" / "plans.jsonl"
+        plans.unlink()
+        plans.symlink_to(plans.with_name("gone.jsonl"))
+        self.refused(self.fx.args(), tool.EXIT_UNREADABLE, "plans.jsonl is a symbolic link")
+
+    @unittest.skipIf(os.geteuid() == 0, "root searches a mode-0600 directory")
+    def test_an_unsearchable_store_or_assistants_dir_is_an_error(self):
+        stores = self.fx.assistants / "solo" / "stores"
+        stores.mkdir(parents=True)
+        (stores / "plans.jsonl").write_text(plan("created") + "\n")
+        self.chmod(stores, 0o600)  # listable, but no entry in it can be opened
+        self.refused(self.fx.args(), tool.EXIT_UNREADABLE, "unreadable store")
+        self._restore_modes()
+        self._chmods.clear()
+        self.chmod(self.fx.assistants, 0o600)
+        self.refused(self.fx.args(), tool.EXIT_UNREADABLE, "unreadable store")
+
+    def test_a_malformed_count_file_exits_4_with_one_line(self):
+        good = json.loads(self._counts("source.json").read_text())
+        cases = {"no homes": ("homes", None), "no gateway": ("gateway", None), "null gateway": ("gateway", "null"),
+                 "homes list": ("homes", []), "home not object": ("homes", {"izzie": 1}),
+                 "tool list": ("tool", []), "format text": ("format", "1"), "format bool": ("format", True),
+                 "no tables": ("gateway", {"devices": {}})}
+        for name, (key, value) in cases.items():
+            with self.subTest(name):
+                data = dict(good)
+                if value is None:
+                    del data[key]
+                else:
+                    data[key] = None if value == "null" else value
+                bad = self.write("bad.json", data)
+                self.refused(["--verify-against", str(bad), "--counts", str(bad)], tool.EXIT_UNREADABLE,
+                             "unreadable count file")
+        bad = self.write("bad.json", [])
+        self.refused(["--verify-against", str(bad), "--counts", str(bad)], tool.EXIT_UNREADABLE, "count file")
+
+    def _wal(self):
+        db = self.fx.gateway / "devices.sqlite3"
+        conn = sqlite3.connect(str(db), isolation_level=None)
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA wal_autocheckpoint=0")
+        return db, conn
+
+    def test_a_wal_database_read_creates_no_wal_or_shm(self):
+        db, conn = self._wal()
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        conn.close()
+        for suffix in ("-wal", "-shm"):
+            Path(str(db) + suffix).unlink(missing_ok=True)
+        before = db_files(self.fx.gateway)
+        self.assertEqual(list(before), ["devices.sqlite3"])
+        report, _ = self.dry()
+        self.assertEqual(report["gateway"]["devices"]["tables"], {"devices": 3, "okg_switch": 1})
+        self.assertEqual(db_files(self.fx.gateway), before)
+
+    def test_a_commit_only_in_the_wal_is_refused_and_no_file_changes(self):
+        _, conn = self._wal()
+        self.addCleanup(conn.close)
+        conn.execute("INSERT INTO devices VALUES ('d')")  # committed, not checkpointed
+        before = db_files(self.fx.gateway)
+        self.assertEqual(sorted(before), ["devices.sqlite3", "devices.sqlite3-shm", "devices.sqlite3-wal"])
+        self.assertTrue(before["devices.sqlite3-wal"][0])
+        self.refused(self.fx.args(), tool.EXIT_LOCKED, "devices.sqlite3-wal holds writes")
+        self.assertEqual(db_files(self.fx.gateway), before)
+
+    def test_a_checkpointed_live_wal_database_is_counted_and_left_byte_identical(self):
+        _, conn = self._wal()
+        self.addCleanup(conn.close)
+        conn.execute("INSERT INTO devices VALUES ('d')")
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        before = db_files(self.fx.gateway)
+        self.assertEqual(sorted(before), ["devices.sqlite3", "devices.sqlite3-shm", "devices.sqlite3-wal"])
+        report, _ = self.dry()
+        self.assertEqual(report["gateway"]["devices"]["tables"], {"devices": 4, "okg_switch": 1})
+        self.assertEqual(db_files(self.fx.gateway), before)
 
 
 def tree(root):
