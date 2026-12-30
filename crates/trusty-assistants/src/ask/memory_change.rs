@@ -34,6 +34,7 @@ use super::memory_write::{
     write_palace,
 };
 use super::owner_turns::{AskTurn, answer_words, in_turn, is_yes, owner_part};
+use super::tools::memory_permissions::change_guard;
 use super::{AskEngine, AskError, TurnLog, turn_for};
 use crate::assistants::AssistantHome;
 use crate::settings::{self, SettingsError};
@@ -66,6 +67,9 @@ pub(crate) const UNREAD_APPROVAL: &str =
     "Not saved and nothing forgotten: I couldn't read what you approved.";
 /// The reply to a yes the approval gate refused.
 const NOT_USED: &str = "I couldn't use that yes, so nothing was forgotten. Ask me again.";
+/// The reply to a yes whose change the manifest no longer grants (#12453).
+pub(crate) const NOT_PERMITTED: &str =
+    "I'm not allowed to change my memory now, so nothing was forgotten.";
 
 /// The lead of the texts a yes stored.
 pub(crate) const SAVED: &str = "Saved:";
@@ -409,9 +413,12 @@ impl AskEngine {
 ///
 /// What: every drawer is read again and must hold the shown text, and the
 /// memory service must answer, before [`approval::permission`] uses up the
-/// yes; a typed yes is enough on every owner channel. Then [`run`] changes the
-/// memory.
+/// yes; a typed yes is enough on every owner channel. #12453: so must the
+/// manifest's grants ([`change_guard`]); a refusal leaves the yes unused,
+/// since no change ran, and every later yes is checked again. Then [`run`]
+/// changes the memory under that one mutation guard.
 /// Test: `super::tests::memory_change_tests::a_fact_changed_since_the_question_is_kept`,
+/// `super::tests::memory_permissions_tests::a_forget_whose_grant_is_revoked_before_the_yes_deletes_nothing`,
 /// `super::tests::memory_change_tests::a_typed_console_yes_is_enough_and_works_once`.
 async fn carry_out(home: &AssistantHome, turn: &AskTurn, id: &str, payload: Value) -> String {
     let assistant = home.id().as_str();
@@ -440,6 +447,19 @@ async fn carry_out(home: &AssistantHome, turn: &AskTurn, id: &str, payload: Valu
         tracing::warn!(error = %e, "ask: the memory service did not answer before a save");
         return reworded(NOTHING_FORGOTTEN, saves, forgets);
     }
+    // #12453: the grants, before the yes is used up; the guard is held across
+    // `run`. The reason is logged; it names no memory text.
+    let _guard = match change_guard(home, saves, forgets).await {
+        Ok(guard) => guard,
+        Err(refused) => {
+            let tool = match forgets {
+                true => MEMORY_FORGET_TOOL_NAME,
+                false => MEMORY_REMEMBER_TOOL_NAME,
+            };
+            let _ = plain_error(tool, NOT_PERMITTED, &refused);
+            return reworded(NOT_PERMITTED, saves, forgets);
+        }
+    };
     let (ctx, action) = (ctx(home, turn, &own), id.to_string());
     let granted = tokio::task::spawn_blocking(move || {
         approval::permission(&ctx, CHANGE_KIND, &action, &payload)
