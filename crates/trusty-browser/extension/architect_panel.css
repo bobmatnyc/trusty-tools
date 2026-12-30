@@ -1,32 +1,33 @@
 /* #13300: the Architect side panel. Text and icon colours meet WCAG AA on the surfaces they sit on, in both schemes. */
 :root {
   color-scheme: light dark;
-  --canvas: #faf9f5; --surface: #ffffff; --soft: #efede4; --line: #dddad0; --edge: #8d897d;
-  --text: #1f1e1b; --muted: #66635a; --accent: #a8492a; --on-accent: #ffffff; --error: #a32a1c;
-  --online: #2f7a3d; --down: #a15c00; --unknown: #757167; --off: #c0392b;
+  --canvas: #fafaf9; --surface: #ffffff; --soft: #eeedea; --line: #dad9d5; --edge: #8d897d; --card: #f5ecdc; --idle: #dedddb;
+  --text: #292928; --muted: #64615b; --accent: #ab4828; --on-accent: #ffffff; --error: #a32a1c;
+  --online: #388763; --off: #b9742e; --unset: #c0392b; --down: #2f6fb3; --unknown: #757167;
   color: var(--text); background: var(--canvas);
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --canvas: #262624; --surface: #30302e; --soft: #3a3937; --line: #45443f; --edge: #8d897d;
+    --canvas: #262624; --surface: #30302e; --soft: #3a3937; --line: #45443f; --edge: #8d897d; --card: #40372a; --idle: #55544f;
     --text: #f3f1ea; --muted: #b5b2a7; --accent: #e79475; --on-accent: #1f1e1b; --error: #ff9d8c;
-    --online: #6fc07d; --down: #e3a54a; --unknown: #a5a196; --off: #f0796a;
+    --online: #6fc07d; --off: #e3a54a; --unset: #f0796a; --down: #7fb2ec; --unknown: #a5a196;
   }
 }
 /* Chrome gives an extension page's body its own font size, 75%; the font set here replaces it. */
-body { margin: 0; font: 14px/1.5 system-ui, sans-serif; display: flex; flex-direction: column; height: 100vh; overflow-wrap: anywhere; }
+body { margin: 0; font: 15px/23px system-ui, sans-serif; display: flex; flex-direction: column; height: 100vh; overflow-wrap: anywhere; }
 [hidden] { display: none !important; }
 h1, h2, p { margin: 0; }
 button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
 button:disabled, button[aria-disabled="true"] { cursor: default; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-svg { display: block; width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+svg { display: block; width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 
-header { display: flex; align-items: center; gap: 4px; padding: 6px 8px; }
-h1 { font-size: 15px; font-weight: 600; margin-left: 4px; }
-.icon { flex: none; display: flex; align-items: center; gap: 4px; height: 32px; padding: 0 6px; border-radius: 8px; color: var(--muted); }
-.icon:hover, .icon[aria-expanded="true"] { color: var(--text); background: var(--soft); }
-#new-thread { margin-left: auto; }
+header { display: flex; align-items: center; padding: 14px 14px 9px 20px; }
+h1 { font-size: 15px; font-weight: 600; }
+.icon { flex: none; display: flex; align-items: center; gap: 4px; height: 32px; padding: 0 6px; border-radius: 8px; }
+.icon:hover, .icon[aria-expanded="true"] { background: var(--soft); }
+#history-toggle { margin-left: auto; }
+#history-toggle svg, #send svg { width: 22px; height: 22px; }
 .badge {
   box-sizing: border-box; min-width: 16px; height: 16px; padding: 0 4px;
   border-radius: 8px; color: var(--on-accent); background: var(--accent); font-size: 11px; font-weight: 700; line-height: 16px;
@@ -37,43 +38,53 @@ h1 { font-size: 15px; font-weight: 600; margin-left: 4px; }
 .connection.online::before { border-color: var(--online); }
 .connection.architect_down::before { border-color: var(--down); }
 .connection.architect_unknown::before { border-width: 2px; }
-.connection.unconfigured::before, .connection.disconnected::before { border-color: var(--off); }
+.connection.unconfigured::before { border-color: var(--unset); }
+.connection.disconnected::before { border-color: var(--off); }
 
-.status { padding: 8px 16px; border-block: 1px solid var(--line); background: var(--soft); font-size: 13px; line-height: 1.4; }
-.status strong { display: block; font-weight: 600; }
+.status { box-sizing: border-box; width: calc(100% - 32px); max-width: 720px; margin: 0 auto 20px; padding: 10px 14px; border-radius: 12px; background: var(--card); font-size: 14px; line-height: 22px; color: var(--muted); }
+.status.online { background: var(--soft); }
+.status strong { display: block; font-size: 15px; font-weight: 600; color: var(--text); }
 /* Closed, the status leaves the view but stays in the accessibility tree, so a change is announced. */
-.status:empty, header:has(#connection[aria-expanded="false"]) + .status {
-  position: absolute; width: 1px; height: 1px; padding: 0; border: 0; overflow: hidden; clip-path: inset(50%);
+.status:empty, header:has(#connection[aria-expanded="false"]) ~ .status {
+  position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%);
 }
 
 .stage { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
-main { flex: 1; min-height: 0; overflow-y: auto; padding: 12px 16px 8px; }
+main { flex: 1; min-height: 0; overflow-y: auto; padding: 24px 20px 12px; }
 main:focus-visible { outline-offset: -2px; }
 #empty { display: grid; align-content: center; gap: 6px; min-height: 100%; text-align: center; text-wrap: balance; color: var(--muted); }
 #empty h2 { font-size: 18px; font-weight: 500; color: var(--text); }
 #messages { list-style: none; margin: 0 auto; padding: 0; max-width: 720px; }
-.message { margin: 0 0 20px; }
+.message { position: relative; margin: 0 0 26px; scroll-margin-bottom: 12px; }
+.message:last-child { margin-bottom: 8px; }
 .meta { margin-bottom: 4px; font-size: 12px; line-height: 1.4; color: var(--muted); }
+/* A settled message shows no line of its own. The line stays in the accessibility tree and appears in the gap above the
+   message, moving nothing: for a pointer on that message, for the keyboard on all of them while the list has the focus. */
+.settled .meta {
+  position: absolute; top: -21px; left: 0; right: 0; margin: 0; opacity: 0; pointer-events: none;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; overflow: hidden;
+}
+.settled:hover .meta, main:focus-visible .settled .meta { opacity: 1; }
 .body { white-space: pre-wrap; }
 .owner { display: flex; flex-direction: column; align-items: flex-end; padding-left: 32px; }
 .owner .meta { text-align: right; }
-.owner .body { box-sizing: border-box; max-width: 100%; padding: 8px 12px; border-radius: 14px; background: var(--soft); }
+.owner .body { box-sizing: border-box; max-width: 100%; padding: 11px 16px; border-radius: 17px; background: var(--soft); }
 .failed .body { box-shadow: inset 0 0 0 1px var(--error); }
 .note { margin-top: 4px; font-size: 12px; line-height: 1.4; text-align: right; color: var(--error); }
 
-form { box-sizing: border-box; width: 100%; max-width: 752px; margin: 0 auto; padding: 4px 12px 12px; }
+form { box-sizing: border-box; width: 100%; max-width: 752px; margin: 0 auto; padding: 0 16px 17px; }
 #composer[inert] { visibility: hidden; }
 output { display: block; box-sizing: border-box; width: 100%; max-width: 720px; margin: 0 auto; font-size: 13px; line-height: 1.4; color: var(--muted); }
 output.error { color: var(--error); }
-output:not(:empty) { padding: 6px 16px 4px; }
-.box { display: flex; align-items: flex-end; gap: 6px; padding: 6px; border: 1px solid var(--line); border-radius: 18px; background: var(--surface); box-shadow: 0 1px 4px rgb(0 0 0 / .06); }
+output:not(:empty) { padding: 6px 20px 10px; }
+.box { display: flex; flex-direction: column; padding: 11px 12px; border: 1px solid var(--line); border-radius: 17px; background: var(--surface); }
 .box:focus-within { border-color: var(--edge); }
-textarea { flex: 1; min-width: 0; min-height: 32px; box-sizing: border-box; padding: 5px 0 5px 8px; border: 0; outline: 0; resize: none; font: inherit; color: inherit; background: none; }
+textarea { flex: none; box-sizing: border-box; width: 100%; padding: 1px 4px 18px; border: 0; outline: 0; resize: none; font: inherit; color: inherit; background: none; }
 textarea::placeholder { color: var(--muted); opacity: 1; }
-#send { flex: none; display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border-radius: 12px; color: var(--on-accent); background: var(--accent); }
-#send:disabled { color: var(--muted); background: var(--soft); }
+#send { flex: none; align-self: flex-end; display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border-radius: 50%; color: var(--on-accent); background: var(--accent); }
+#send:disabled { color: var(--surface); background: var(--idle); }
 
-#history { position: absolute; inset: 0; overflow-y: auto; padding: 8px; background: var(--canvas); }
+#history { position: absolute; inset: 0; overflow-y: auto; padding: 8px 10px; background: var(--canvas); }
 #history h2, #no-threads { padding: 4px 10px; font-size: 12px; font-weight: 600; color: var(--muted); }
 #no-threads { font-weight: 400; }
 #threads { list-style: none; margin: 0; padding: 0; }

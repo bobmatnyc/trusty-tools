@@ -495,12 +495,19 @@ test("icons, dots and text meet the WCAG AA contrast in both schemes", {timeout:
         };
         const ratio = (a, b) => { const [x, y] = [light(a), light(b)].sort((m, n) => n - m); return (x + 0.05) / (y + 0.05); };
         const text = [["--text", "--canvas"], ["--text", "--soft"], ["--muted", "--canvas"], ["--muted", "--soft"], ["--muted", "--surface"],
-          ["--error", "--canvas"], ["--accent", "--canvas"], ["--accent", "--soft"], ["--on-accent", "--accent"]];
-        const marks = ["--online", "--down", "--unknown", "--off", "--accent"].map(name => [name, "--canvas"]);
+          ["--error", "--canvas"], ["--accent", "--canvas"], ["--accent", "--soft"], ["--on-accent", "--accent"],
+          ["--text", "--card"], ["--muted", "--card"], ["--text", "--surface"]];
+        const marks = ["--online", "--off", "--unset", "--down", "--unknown", "--accent"].map(name => [name, "--canvas"]);
         return [...text.map(p => [p.join(), ratio(...p), 4.5]), ...marks.map(p => [p.join(), ratio(...p), 3])];
       }`);
       for (const [pair, got, need] of ratios) assert.ok(got >= need, value + " " + pair + " is " + got.toFixed(2) + ", needs " + need);
     }
+    const dots = new Set();
+    for (const state of ["online", "disconnected", "unconfigured", "architect_down", "architect_unknown"]) {
+      await stateOf(page, state);
+      dots.add(await page.run(`() => getComputedStyle(document.getElementById("connection"), "::before").borderTopColor`));
+    }
+    assert.equal(dots.size, 5, "each state has its own dot colour");
     // The focus ring is drawn on every header button.
     await page.run(`() => document.getElementById("text").focus()`);
     for (let i = 0; i < 6; i++) {
@@ -556,4 +563,105 @@ test("the result of a send shows while the history is open", {timeout:90000}, t 
       const closed = await look();
       assert.deepEqual([closed.text, closed.seen, closed.filled], [open.text, true, 1], "closing says nothing again");
     }
+  }));
+
+test("the offline card sits above the composer and never covers the last message", {timeout:90000}, t =>
+  withChromium(t, UNUSED, async ({run, openPage}) => {
+    for (const width of [320, 375]) {
+      const page = await onlinePanel(run, openPage, width);
+      const layout = () => page.run(`() => {
+        const box = q => { const {top, bottom, left, right} = document.querySelector(q).getBoundingClientRect(); return {top, bottom, left, right}; };
+        return {card:box("#status"), form:box("#composer"), field:box(".box"), last:box("#messages > :last-child"), list:box("main"), header:box("header"),
+          radius:parseFloat(getComputedStyle(document.getElementById("status")).borderTopLeftRadius)};
+      }`);
+      for (const state of ["disconnected", "unconfigured", "architect_down", "architect_unknown"]) {
+        await stateOf(page, state);
+        const what = width + " px, " + state, on = await layout(), view = await page.run(VIEW);
+        assert.ok(on.card.bottom <= on.form.top && on.form.top - on.card.bottom <= 24, says(what + " above the composer " + JSON.stringify(on), view));
+        assert.ok(on.last.bottom <= on.card.top - 8 && on.list.bottom <= on.card.top, says(what + " covers the last message", view));
+        assert.ok(on.card.top > on.header.bottom + 100 && on.radius >= 8, what + " is a card, not a band under the header");
+        assert.deepEqual([on.card.left, on.card.right], [on.field.left, on.field.right], what + " lines up with the composer");
+        sees(view, what);
+        await run(PUSH, {thread:"t-1", reply_id:what});
+        sees(await shows(page, what), "a reply beside the card, " + what);
+        await stateOf(page, "online");
+        sees(await page.run(VIEW), "the card gone, " + what);
+      }
+      // A reader who scrolled up stays there when the card comes and goes.
+      await page.run(SCROLL, 200);
+      for (const state of ["disconnected", "online"]) {
+        await stateOf(page, state);
+        stays(await page.run(VIEW), 200, width + " px, reading, " + state);
+      }
+    }
+  }));
+
+test("a draft stays visible and unchanged across a disconnect", {timeout:90000}, t =>
+  withChromium(t, UNUSED, async ({run, openPage}) => {
+    const page = await onlinePanel(run, openPage);
+    const look = () => page.run(`() => {
+      const text = document.getElementById("text"), send = document.getElementById("send"), box = text.getBoundingClientRect();
+      const {color, opacity} = getComputedStyle(text), at = send.getBoundingClientRect(), field = document.querySelector(".box").getBoundingClientRect();
+      return {value:text.value, color, opacity, shown:document.elementFromPoint(box.left + 20, box.top + 8) === text, clipped:text.scrollHeight > text.clientHeight,
+        off:[text.disabled, send.disabled], fill:getComputedStyle(send).backgroundColor,
+        corner:field.right - at.right < 20 && field.bottom - at.bottom < 20 && at.top >= box.bottom - 1, tall:field.height};
+    }`);
+    await page.run(`() => { setText("Keep this draft\\nfor later"); }`);
+    const before = await look();
+    assert.deepEqual([before.value, before.off, before.clipped], ["Keep this draft\nfor later", [false, false], false]);
+    assert.ok(before.corner && before.tall >= 96, JSON.stringify(before));
+    await stateOf(page, "disconnected");
+    const during = await look();
+    assert.deepEqual(during, {...before, off:[true, true], fill:during.fill});
+    assert.notEqual(during.fill, before.fill, "the send button turns grey");
+    await stateOf(page, "online");
+    assert.deepEqual(await look(), before);
+  }));
+
+const SETTLED = `() => chrome.storage.local.set({architect_panel:{seen:[], threads:[{id:"t-1", title:"Thread 1", created:1, messages:[
+  {key:"a", role:"owner", text:"q", state:"answered", task_id:"pn-T01@1", at:1}, {key:"b", role:"architect", text:"r", task_id:"pn-T01@1", at:1},
+  {key:"c", role:"owner", text:"s", state:"sending", at:1}, {key:"d", role:"owner", text:"w", state:"sent", task_id:"pn-T02@1", at:1},
+  {key:"e", role:"owner", text:"t", state:"failed", error:"Timeout", at:1}, {key:"f", role:"owner", text:"n", state:"failed", error:"InvalidRequest", at:1}]}]}})`;
+test("the line of a settled message is out of view and in reach", {timeout:90000}, t =>
+  withChromium(t, UNUSED, async ({run, openPage}) => {
+    await run(SETTLED);
+    const page = await openPage("architect_panel.html", 375, 700);
+    await page.cdp("Emulation.setFocusEmulationEnabled", {enabled:true});
+    await until(page, "never loaded", v => v.selected === "Thread 1");
+    await stateOf(page, "online");
+    const look = () => page.run(`() => ({seen:[...document.querySelectorAll(".meta")].map(m => getComputedStyle(m).opacity === "1"),
+      tops:[...document.querySelectorAll(".body")].map(b => b.getBoundingClientRect().top)})`);
+    const quiet = await look();
+    assert.deepEqual(quiet.seen, [false, false, true, true, true, true]);
+    const {nodes} = await page.cdp("Accessibility.getFullAXTree");
+    const spoken = nodes.filter(n => !n.ignored).map(n => n.name?.value);
+    for (const line of ["You · answered · task pn-T01@1", "Architect · task pn-T01@1"]) assert.ok(spoken.includes(line), line);
+    // A pointer on a message shows its line only; the keyboard shows them all; neither moves the text.
+    const at = await page.run(`() => { const b = document.querySelectorAll(".body")[1].getBoundingClientRect(); return {x:b.left + 5, y:b.top + 5}; }`);
+    await page.cdp("Input.dispatchMouseEvent", {type:"mouseMoved", ...at});
+    assert.deepEqual(await look(), {...quiet, seen:[false, true, true, true, true, true]});
+    await page.cdp("Input.dispatchMouseEvent", {type:"mouseMoved", x:5, y:5});
+    await page.run(`() => document.getElementById("new-thread").focus()`);
+    await press(page, "Tab");
+    assert.equal(await page.run("() => document.activeElement.id"), "scroller");
+    assert.deepEqual(await look(), {...quiet, seen:Array(6).fill(true)});
+    // No line lies over the text of a message.
+    const over = await page.run(`() => { const all = q => [...document.querySelectorAll(q)].map(e => e.getBoundingClientRect());
+      return all(".meta").some(m => all(".body").some(b => m.top < b.bottom - 1 && b.top < m.bottom - 1)); }`);
+    assert.equal(over, false);
+  }));
+
+test("a message that settles does not move a reader", {timeout:90000}, t =>
+  withChromium(t, UNUSED, async ({run, openPage}) => {
+    await run(`() => chrome.storage.local.set({architect_panel:{seen:[], threads:[{id:"t-1", title:"Thread 1", created:1,
+      messages:Array.from({length:30}, (_, i) => ({key:"m-" + i, role:"owner", text:"message " + i, state:i ? "answered" : "sent", task_id:i ? "x" : "pn-T01@1", at:1}))}]}})`);
+    const page = await openPage("architect_panel.html", 375, 700);
+    await until(page, "opening did not show the latest message", v => v.endShown);
+    await page.run(SCROLL, 300);
+    const line = "() => document.querySelectorAll('.body')[8].getBoundingClientRect().top", before = await page.run(line);
+    await run(PUSH, {thread:"t-1", reply_id:"settles it"});
+    sees(await shows(page, "settles it"), "a reader who scrolled up", false);
+    assert.equal(await page.run("() => document.querySelectorAll('.settled').length"), 31, "the first message settled");
+    const after = await page.run(line);
+    assert.ok(Math.abs(after - before) <= 1, "the text moved from " + before + " to " + after);
   }));

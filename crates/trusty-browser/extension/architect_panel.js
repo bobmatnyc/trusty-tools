@@ -10,14 +10,14 @@ const KEY = "architect_panel", POLL_MS = 15000, NEAR_END_PX = 48, MAX_ROWS = 8;
 const $ = id => document.getElementById(id);
 // One entry per offline state the worker reports; `send` says whether the composer may send.
 const STATES = {
-  disconnected:{label:"Not connected", send:false,
-    detail:"The Trusty Browser native host is not connected. Open the extension popup and click Connect."},
+  disconnected:{label:"Browser disconnected", send:false,
+    detail:"Open Trusty Browser and select Connect."},
   unconfigured:{label:"Panel not configured", send:false,
-    detail:"The Trusty Browser service answers, but the Architect panel is not configured on this machine."},
+    detail:"Configure the Architect panel on this machine."},
   architect_down:{label:"Architect not running", send:true,
-    detail:"Messages wait in the Architect inbox until its session starts."},
+    detail:"Send now; messages queue until it starts."},
   architect_unknown:{label:"Architect status unknown", send:true,
-    detail:"The service cannot tell whether the Architect session is running."},
+    detail:"Send now; messages queue in its inbox."},
   online:{label:"Architect online", send:true, detail:"The Architect session is running. Messages go to its inbox."},
 };
 // The refusals that prove a message was not delivered. Any other error (Timeout, NotConnected, SendFailed, a worker that
@@ -38,7 +38,7 @@ let data = {threads:[], seen:[]}, selected = null, state = "disconnected", busy 
 //   `waits` the elements whose figure advances.
 //   `listTop` the last scroll position the panel knows.
 let shown = "", shownThread = null, following = true, waits = [], listTop = 0;
-let shownState = null, shownThreads = "", historyOpen = false;
+let shownKeys = [], shownState = null, shownThreads = "", historyOpen = false;
 // The composer holds the text and the notice of the chat `composing`; `drafts` holds those of every other chat, in this
 //   page only. The key null is the chat not made yet; `creating` is true while a send makes it.
 const drafts = new Map();
@@ -51,7 +51,10 @@ function node(tag, className, text) {
   return el;
 }
 const current = () => data.threads.find(t => t.id === selected) ?? null;
-// The line above each message: who wrote it, its state and its task id.
+// A settled message needs nothing more from anybody: an Architect reply, or a message that has its answer.
+const settled = m => m.role === "architect" || m.state === "answered";
+// The line above each message: who wrote it, its state and its task id. The style sheet hides a settled one from view
+//   only. Test: `the line of a settled message is out of view and in reach`.
 function metaText(m) {
   if (m.role === "architect") return "Architect · task " + m.task_id;
   if (m.state === "sent") return "You · sent · task " + m.task_id;
@@ -81,7 +84,7 @@ function resized(change) {
   change();
   if ($("scroller").clientHeight !== height) follow();
 }
-// Why: the dot alone tells nobody the state. What: the label and detail stay on screen in every state but `online`,
+// Why: the dot alone tells nobody the state. What: the card above the composer shows the label and detail in every state but `online`,
 //   where the dot's button shows them. An unchanged state is not rebuilt, so a poll does not announce it again.
 // Test: `every offline state shows its explanation without a click`, `the online detail opens from the dot`.
 function renderStatus() {
@@ -121,7 +124,8 @@ function setText(value) {
   fitText();
 }
 function messageItem(m) {
-  const li = node("li", "message " + (m.role === "architect" ? "architect" : "owner") + (m.state === "failed" ? " failed" : ""));
+  const li = node("li", "message " + (m.role === "architect" ? "architect" : "owner") + (m.state === "failed" ? " failed" : "")
+    + (settled(m) ? " settled" : ""));
   const meta = node("div", "meta", metaText(m));
   if (m.role === "owner" && m.state === "sent" && Number.isFinite(m.at)) {
     const el = node("span", "wait", waitText(m.at));
@@ -136,15 +140,25 @@ function messageItem(m) {
 // Why: a new reply must be on screen for a reader at the end, and must not move one who scrolled up (#13420).
 // What: rebuilds the list only when the open thread or its messages changed. Opening a thread starts from its
 //   latest message. `block:"nearest"` shows the end of a short message and the start of one taller than the list.
+//   A reader who scrolled up keeps the message at the top of the view: one above it can settle and lose its line.
 // Test: `a new reply scrolls into view when the list is at the bottom`, `opening a thread shows its latest message
-//   and follows it`.
+//   and follows it`, `a message that settles does not move a reader`.
 function renderMessages(thread) {
   const messages = thread?.messages ?? [], next = JSON.stringify([selected, messages]);
   if (next === shown) return;
   shown = next;
   readScroll();
   waits = [];
-  $("messages").replaceChildren(...messages.map(messageItem));
+  const list = $("messages"), topOf = i => list.children[i].getBoundingClientRect().top;
+  const edge = $("scroller").getBoundingClientRect().top, reading = !following && shownThread === selected;
+  const at = reading ? [...list.children].findIndex(li => li.getBoundingClientRect().bottom > edge) : -1;
+  const from = at < 0 ? 0 : topOf(at), held = at < 0 ? -1 : messages.findIndex(m => m.key === shownKeys[at]);
+  list.replaceChildren(...messages.map(messageItem));
+  shownKeys = messages.map(m => m.key);
+  if (held >= 0 && Math.abs(topOf(held) - from) >= 1) {
+    $("scroller").scrollTop += topOf(held) - from;
+    listTop = $("scroller").scrollTop;
+  }
   if (shownThread !== selected) {
     shownThread = selected;
     following = true;
@@ -194,6 +208,8 @@ function markRead() {
   chrome.runtime.sendMessage({type:"panel_read", thread:thread.id, reply_id:thread.unread}).catch(() => {});
 }
 const joined = (a, b) => ({text:[a.text, b.text].filter(Boolean).join("\n\n"), note:a.note || b.note});
+// Text for a chat that is no longer stored goes to the next new chat, the key null.
+const homeOf = id => data.threads.some(t => t.id === id) ? id : null;
 const draftOf = id => drafts.get(id) ?? {text:"", note:""};
 // Why: text written for one chat must not be sent to another, and must not be lost.
 // What: puts the composer's text away under its chat and shows that of the selected one. Text typed before there was
@@ -203,7 +219,7 @@ const draftOf = id => drafts.get(id) ?? {text:"", note:""};
 function switchDraft() {
   if (composing === selected) return;
   const held = {text:$("text").value, note}, along = composing === null && !creating;
-  if (!along) drafts.set(composing, held);
+  if (!along) drafts.set(homeOf(composing), joined(held, draftOf(homeOf(composing))));
   const next = along ? joined(held, draftOf(selected)) : draftOf(selected);
   drafts.delete(selected);
   composing = selected;
@@ -214,8 +230,17 @@ function switchDraft() {
 // The new chat `id` takes the text held for a chat not made yet.
 function adopt(id) {
   if (creating || !drafts.has(null)) return;
-  drafts.set(id, joined(draftOf(null), draftOf(id)));
+  const held = draftOf(null);
   drafts.delete(null);
+  addText(id, held);
+}
+// Puts `held` above the text of the chat `id`: in the composer when that chat is open, else in its draft.
+function addText(id, held) {
+  if (id !== composing) return void drafts.set(id, joined(held, draftOf(id)));
+  const all = joined(held, {text:$("text").value, note});
+  note = all.note;
+  setText(all.text);
+  say(note);
 }
 function open(id) {
   selected = id;
@@ -342,14 +367,9 @@ function sayResult(to, text, error) {
 }
 // Puts the text of a send that nothing stored back with its chat, above any text typed since.
 function putBack(to, text, why) {
-  const back = {text, note:why};
-  if (to !== composing) {
-    drafts.set(to, joined(back, draftOf(to)));
-    return sayResult(to, why + (to === null ? " The text is kept for your next new chat." : " The text is kept in that chat."), true);
-  }
-  setText(joined(back, {text:$("text").value, note:""}).text);
-  note = why;
-  say(note);
+  to = homeOf(to);
+  addText(to, {text, note:why});
+  if (to !== composing) sayResult(to, why + (to === null ? " The text is kept for your next new chat." : " The text is kept in that chat."), true);
 }
 // Why: a message the worker did not store must not lose the owner's text, and only a known refusal proves that it was
 //   not delivered. What: sends `text` to the chat `to`, or to a new one when `to` is null, whichever chat is open by

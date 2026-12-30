@@ -10,21 +10,20 @@
   <!-- #13300: the Architect side panel. Every message renders as text; architect_panel.js builds no markup. The icons
        are static and drawn here; each button's name is its aria-label. -->
   <header>
+    <h1>Architect</h1>
+    <button class="connection" id="connection" type="button" title="Connection" aria-label="Connection: checking"
+      aria-expanded="false" aria-controls="status"></button>
     <button class="icon" id="history-toggle" type="button" title="Chat history" aria-label="Chat history"
       aria-expanded="false" aria-controls="history">
       <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.5 10a6.5 6.5 0 1 0 2-4.7L3.5 7.2M3.5 3.6v3.6h3.6M10 6.4V10l2.6 1.6"/></svg>
       <span class="badge" id="unread-badge" aria-hidden="true" hidden></span>
     </button>
-    <h1>Architect</h1>
-    <button class="connection" id="connection" type="button" title="Connection" aria-label="Connection: checking"
-      aria-expanded="false" aria-controls="status"></button>
     <button class="icon" id="new-thread" type="button" title="New chat" aria-label="New chat">
-      <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M9 4H5.5A2.5 2.5 0 0 0 3 6.5v8A2.5 2.5 0 0 0 5.5 17h8a2.5 2.5 0 0 0 2.5-2.5V11M8 12l.5-2.5 6.3-6.3a1.4 1.4 0 0 1 2 2L10.5 11.5z"/></svg>
+      <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3v14M3 10h14"/></svg>
     </button>
   </header>
-  <div id="status" class="status" role="status" aria-live="polite"></div>
   <div class="stage">
-    <main id="scroller">
+    <main id="scroller" tabindex="0" aria-label="Messages">
       <div id="empty">
         <h2>Message the Architect</h2>
         <p>Ask a question or hand over work. Replies appear in this chat.</p>
@@ -39,6 +38,7 @@
   </div>
   <!-- Outside the composer, which is inert while the history is open: a send can end then. -->
   <output id="notice"></output>
+  <div id="status" class="status" role="status" aria-live="polite"></div>
   <form id="composer">
     <div class="box">
       <textarea id="text" rows="1" maxlength="4000" placeholder="Checking the connection…"

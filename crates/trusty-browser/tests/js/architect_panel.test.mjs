@@ -164,7 +164,8 @@ function fakeDom() {
       set textContent(v) { this.own = String(v); this.children = []; },
       set innerHTML(_) { throw new Error("innerHTML used"); },
       append(...c) { this.children.push(...c); }, replaceChildren(...c) { this.own = ""; this.children = c; },
-      addEventListener(type, fn) { this.on[type] = fn; }, scrollIntoView() {}, focus() {}};
+      addEventListener(type, fn) { this.on[type] = fn; }, scrollIntoView() {}, focus() {},
+      getBoundingClientRect:() => ({top:0, bottom:0})};
     created.push(el);
     return el;
   };
@@ -554,4 +555,45 @@ test("a first chat that cannot be made keeps the text and says so", async () => 
   other.el("new-thread").on.click();
   await settle();
   assert.deepEqual([other.selected(), other.el("text").value], [["Thread 2"], "hello"]);
+});
+
+test("text held for a new chat joins the composer when that chat is already open", async () => {
+  const f = await codeFixture(), made = gate();
+  const page = await panelPage({f, onSend:() => ({ok:true, key:"m-1", task_id:"pn-T01@1"}),
+    onThread:async () => { const reply = await ask(f, {type:"panel_thread"}); await made.until; return reply; }});
+  await submit(page, "first");
+  page.el("text").value = "typed before";
+  // The worker's write shows the chat in the history before its answer comes.
+  page.open("Thread 1");
+  page.el("text").value = "typed after";
+  await made.open();
+  assert.equal(page.el("text").value, "typed before\n\ntyped after");
+  await push(f, {thread:"t-other", task_id:"pn-T09@1", reply_id:"rep-o", text:"other"});
+  page.open("t-other");
+  page.open("Thread 1");
+  assert.equal(page.el("text").value, "typed before\n\ntyped after", "a switch and back keeps it");
+});
+
+test("text for a chat that is no longer stored waits for the next new chat", async () => {
+  const f = await withOldState(), answered = gate();
+  const page = await panelPage({f, onSend:async () => { await answered.until; return {ok:false, error:"UnknownThread"}; }});
+  await submit(page, "homeless");
+  page.open("Thread 2");
+  await settle();
+  await f.chrome.storage.local.set({architect_panel:{seen:[], threads:oldState().threads.slice(1)}});
+  await answered.open();
+  assert.equal(page.el("text").value, "");
+  assert.equal(page.el("notice").textContent, "Not sent. This chat is no longer stored. The text is kept for your next new chat.");
+  page.el("new-thread").on.click();
+  await settle();
+  assert.equal(page.el("text").value, "homeless");
+});
+
+test("a state in which messages queue says so and the others name the step to take", async () => {
+  const says = {disconnected:/^Open .* and select Connect\.$/, unconfigured:/^Configure /, architect_down:/messages queue/, architect_unknown:/messages queue/};
+  for (const [state, detail] of Object.entries(says)) {
+    const page = await panelPage({data:oneThread(), state});
+    assert.match(page.el("status").children[1].textContent, detail, state);
+    assert.equal(/queue/.test(page.el("status").children[1].textContent), !page.el("send").disabled, state);
+  }
 });
