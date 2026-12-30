@@ -74,6 +74,8 @@ const USAGE: &str = concat!(
     env!("TA_BIN_NAME"),
     " tui [--url <server>]  The chat in the terminal, a client of the chat server\n  ",
     env!("TA_BIN_NAME"),
+    " aws-sign-in status|start\n                        The assistants' AWS sign-in; start shows the approval code\n  ",
+    env!("TA_BIN_NAME"),
     " okg ingest <instance> --root <dir> --source-id <id> [--ext …] [--exclude …]\n                        Ingest a document root into an assistant's OKG, no model turn\n  ",
     env!("TA_BIN_NAME"),
     " okg import-mail <instance> --account <sign-in> [--dry-run]\n                        Import the owner's sent mail into an assistant's OKG\n  ",
@@ -121,6 +123,8 @@ pub fn run_to_completion() -> Result<()> {
     if let Some(code) = crate::okg_import::drive::child_exit(&argv) {
         std::process::exit(code);
     }
+    // Db3: the isolated AWS files, pinned while the process has one thread.
+    crate::aws_signin::pin_process_env();
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -224,6 +228,8 @@ enum Command {
     Settings,
     /// `files scan|log`, the assistant file store.
     Files,
+    /// Db3: `aws-sign-in status|start`, the assistants' AWS sign-in.
+    AwsSignIn,
     Unknown(String),
 }
 
@@ -263,6 +269,7 @@ fn classify(args: &[String]) -> Command {
         Some("runner") => Command::Runner,
         Some("settings") => Command::Settings,
         Some("files") => Command::Files,
+        Some("aws-sign-in") => Command::AwsSignIn,
         Some(other) => Command::Unknown(other.to_string()),
     }
 }
@@ -325,6 +332,7 @@ pub async fn run() -> Result<()> {
         Command::Runner => crate::runner::cli(&args[2..]).await,
         Command::Settings => crate::settings::cli::run(&args[2..]).await,
         Command::Files => crate::filestore::cli::run(&args[2..]).await,
+        Command::AwsSignIn => crate::aws_signin::cli::run(&args[2..]).await,
         Command::Unknown(arg) => {
             eprint!("{USAGE}");
             anyhow::bail!(

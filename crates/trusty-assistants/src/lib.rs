@@ -31,6 +31,8 @@ pub mod attachments;
 // #4652: last-human-turn timeout — the only signal that can tell a human
 // attending an instance from the assistant's own activity (owner decision D3).
 pub mod attendance;
+// Db3: the assistants' AWS SSO sign-in, its refresh and its one approval flow.
+pub mod aws_signin;
 pub mod build_info;
 pub mod bus;
 // #7427: one `ChannelAdapter` per channel provider, behind a registry.

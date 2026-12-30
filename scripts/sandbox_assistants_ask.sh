@@ -89,6 +89,21 @@
 #   when either is missing, or when either holds a [default] or
 #   [profile default] section, an [sso-session] section, an sso_* key or
 #   credential_process, so the child reaches only the profiles in the files.
+#   --aws-sso PROFILE (Db3, with --aws-config/--aws-credentials): the SSO
+#   sign-in. The config may then hold [sso-session] and sso_* keys; either
+#   file setting aws_access_key_id, aws_secret_access_key or
+#   aws_session_token refuses. <dir>/home is made 0700, and when
+#   <dir>/home/.trusty-agents/config.toml has no aws_signin text an
+#   [aws_signin] section is appended: config_file, credentials_file (the two
+#   files) and profile PROFILE. The SSO token cache is
+#   <dir>/home/.aws/sso/cache, never the real one. --aws-sso-cache FILE copies
+#   FILE (named <sha1 of the session>.json) there, 0600 in 0700 directories.
+#   --aws-key-profile NAME (key mode, with --aws-sso): the credentials file,
+#   0600 in a 0700 directory (checked before it is read), may hold
+#   aws_access_key_id and aws_secret_access_key in [NAME] only; anywhere else
+#   they refuse. Values are dropped as each line is read, never printed. The
+#   caller seeds [aws_signin] (key_profile, sso_profile, models) first.
+#   Case script: scripts/sandbox_sso_expiry_check.sh.
 #   OpenRouter opt-in: TCODE_OPENROUTER_BASE_URL and OPENROUTER_API_KEY are
 #   forwarded by name, only when the caller exported them non-empty; an unset
 #   one stays unset. No value is written in this script, and the --dry-run and
@@ -149,6 +164,7 @@
 #            [--role personal|cto] [--mcp-stubs] [--warm] [--runner OTHER] [--allow-stale]
 #            [--aws-profile NAME --aws-region REGION]
 #            [--aws-config FILE --aws-credentials FILE]
+#            [--aws-sso PROFILE [--aws-sso-cache FILE] [--aws-key-profile NAME]]
 #            [--provider-key KEY] [--ingest PATH]
 #            [--memory-daemon [--memory-bin PATH]] [--dry-run]
 #            INSTANCE QUESTION
@@ -220,7 +236,7 @@ usage() {
   echo "  install paths (#11821): [--projects-root PATH] [--config-dir PATH], inside --dir" >&2
   echo "  --bin defaults to the build lease's \$CARGO_TARGET_DIR/debug/ta; OPENROUTER_API_KEY and TCODE_OPENROUTER_BASE_URL are forwarded by name when exported (values never printed)" >&2
   echo "  --provider-key KEY takes a bare key name of the current checkout's vault, for example OPENROUTER_API_KEY; not a secret:// reference or a <vault>/<key> path" >&2
-  echo "usage: scripts/sandbox_assistants_ask.sh [--bin PATH] [--dir DIR] [--role personal|cto] [--mcp-stubs] [--warm] [--runner OTHER] [--allow-stale] [--aws-profile NAME --aws-region REGION] [--aws-config FILE --aws-credentials FILE] [--provider-key KEY] [--ingest PATH] [--memory-daemon [--memory-bin PATH]] [--dry-run] INSTANCE QUESTION" >&2
+  echo "usage: scripts/sandbox_assistants_ask.sh [--bin PATH] [--dir DIR] [--role personal|cto] [--mcp-stubs] [--warm] [--runner OTHER] [--allow-stale] [--aws-profile NAME --aws-region REGION] [--aws-config FILE --aws-credentials FILE] [--aws-sso PROFILE [--aws-sso-cache FILE] [--aws-key-profile NAME]] [--provider-key KEY] [--ingest PATH] [--memory-daemon [--memory-bin PATH]] [--dry-run] INSTANCE QUESTION" >&2
   echo "       scripts/sandbox_assistants_ask.sh --plan-tick [--bin PATH] [--dir DIR] [--role personal|cto] [--allow-stale] [--dry-run] INSTANCE" >&2
   exit 2
 }
@@ -299,6 +315,9 @@ AWS_PROFILE_OPT=""
 AWS_REGION_OPT=""
 AWS_CONFIG_OPT=""
 AWS_CREDS_OPT=""
+AWS_SSO_PROFILE=""
+AWS_SSO_CACHE=""
+AWS_KEY_PROFILE=""
 PROVIDER_KEY_REF=""
 INGEST_PATH=""
 # See #12453 R2: opt-in isolated trusty-memory.
@@ -318,6 +337,9 @@ while [ "$#" -gt 0 ]; do
     --aws-region) [ "$#" -ge 2 ] || usage; AWS_REGION_OPT="$2"; shift 2 ;;
     --aws-config) [ "$#" -ge 2 ] || usage; AWS_CONFIG_OPT="$2"; shift 2 ;;
     --aws-credentials) [ "$#" -ge 2 ] || usage; AWS_CREDS_OPT="$2"; shift 2 ;;
+    --aws-sso) [ "$#" -ge 2 ] || usage; AWS_SSO_PROFILE="$2"; shift 2 ;;
+    --aws-sso-cache) [ "$#" -ge 2 ] || usage; AWS_SSO_CACHE="$2"; shift 2 ;;
+    --aws-key-profile) [ "$#" -ge 2 ] || usage; AWS_KEY_PROFILE="$2"; shift 2 ;;
     --provider-key) [ "$#" -ge 2 ] || usage; PROVIDER_KEY_REF="$2"; shift 2 ;;
     --ingest) [ "$#" -ge 2 ] || usage; INGEST_PATH="$2"; shift 2 ;;
     --memory-daemon) MEMORY_DAEMON=1; shift ;;
@@ -336,7 +358,7 @@ done
 # #12836: --plan-tick asks nothing, so it takes no QUESTION.
 if [ "$PLAN_TICK" -eq 1 ]; then
   [ "${#POSITIONAL[@]}" -eq 1 ] || usage
-  [ "$WARM$MCP_STUBS$MEMORY_DAEMON" = 000 ] && [ -z "$RUNNER_OTHER$AWS_PROFILE_OPT$AWS_REGION_OPT$AWS_CONFIG_OPT$AWS_CREDS_OPT$PROVIDER_KEY_REF$INGEST_PATH$MEMORY_BIN$SIP_PROJECTS$SIP_CONFIG" ] \
+  [ "$WARM$MCP_STUBS$MEMORY_DAEMON" = 000 ] && [ -z "$RUNNER_OTHER$AWS_PROFILE_OPT$AWS_REGION_OPT$AWS_CONFIG_OPT$AWS_CREDS_OPT$AWS_SSO_PROFILE$AWS_SSO_CACHE$AWS_KEY_PROFILE$PROVIDER_KEY_REF$INGEST_PATH$MEMORY_BIN$SIP_PROJECTS$SIP_CONFIG" ] \
     || die "--plan-tick combines only with --bin, --dir, --role, --allow-stale and --dry-run"
   POSITIONAL+=("")
 fi
@@ -353,10 +375,13 @@ if [ -n "$AWS_PROFILE_OPT$AWS_REGION_OPT" ]; then
 fi
 # #14745: refuse an AWS file with a default profile, SSO or credential_process.
 check_aws_file() {
-  local line name
+  local line name="" key
   [ -f "$2" ] && [ -r "$2" ] || die "$1: no readable file $2"
   while IFS= read -r line || [ -n "$line" ]; do
     line="${line#"${line%%[![:space:]]*}"}"
+    # Db3: a value is dropped at once; only section and key names are kept.
+    case "$line" in '['*) ;; *) line="${line%%=*}" ;; esac
+    key="${line%%[ =]*}"
     case "$line" in
       '['*)
         name="${line#\[}"
@@ -365,9 +390,17 @@ check_aws_file() {
         name="${name%"${name##*[![:space:]]}"}"
         case "$name" in
           default|'profile default') die "$1: $2 has a [$name] section" ;;
-          sso-session*) die "$1: $2 has an [sso-session] section" ;;
+          sso-session*) [ -n "$AWS_SSO_PROFILE" ] || die "$1: $2 has an [sso-session] section" ;;
         esac ;;
-      sso_*|credential_process*) die "$1: $2 sets ${line%%[ =]*}" ;;
+      credential_process*) die "$1: $2 sets ${line%%[ =]*}" ;;
+      sso_*) [ -n "$AWS_SSO_PROFILE" ] || die "$1: $2 sets ${line%%[ =]*}" ;;
+      aws_access_key_id*|aws_secret_access_key*)
+        # Db3 key mode: the pair only, only in [--aws-key-profile] of the credentials file.
+        if [ -n "$AWS_KEY_PROFILE" ] && [ "$1" = --aws-credentials ] && [ "$name" = "$AWS_KEY_PROFILE" ]; then :
+        elif [ -n "$AWS_SSO_PROFILE" ]; then die "$1: $2 sets $key in [$name]; --aws-sso takes no static key outside the --aws-key-profile section (${AWS_KEY_PROFILE:-none}) of --aws-credentials"
+        fi ;;
+      aws_session_token*)
+        [ -z "$AWS_SSO_PROFILE" ] || die "$1: $2 sets $key; --aws-sso takes no session token" ;;
     esac
   done < "$2"
 }
@@ -376,8 +409,33 @@ if [ -n "$AWS_CONFIG_OPT$AWS_CREDS_OPT" ]; then
   # The child runs from <dir>/home, so a relative path is made absolute here.
   case "$AWS_CONFIG_OPT" in /*) ;; *) AWS_CONFIG_OPT="$CALLER_CWD/$AWS_CONFIG_OPT" ;; esac
   case "$AWS_CREDS_OPT" in /*) ;; *) AWS_CREDS_OPT="$CALLER_CWD/$AWS_CREDS_OPT" ;; esac
+  # Db3 key mode: the key file is checked owner-only before it is read.
+  perm_of() { stat -f %Lp "$1" 2>/dev/null || stat -c %a "$1"; }
+  if [ -n "$AWS_KEY_PROFILE" ]; then
+    case "$AWS_KEY_PROFILE" in *[!A-Za-z0-9._-]*|default) die "--aws-key-profile must be [A-Za-z0-9._-] and not default" ;; esac
+    [ -f "$AWS_CREDS_OPT" ] || die "--aws-key-profile: no credentials file $AWS_CREDS_OPT"
+    [ "$(perm_of "$AWS_CREDS_OPT")" = 600 ] || die "--aws-key-profile: $AWS_CREDS_OPT must be mode 600"
+    [ "$(perm_of "${AWS_CREDS_OPT%/*}")" = 700 ] || die "--aws-key-profile: ${AWS_CREDS_OPT%/*} must be mode 700"
+  fi
   check_aws_file --aws-config "$AWS_CONFIG_OPT"
   check_aws_file --aws-credentials "$AWS_CREDS_OPT"
+fi
+# Db3: the SSO sign-in rides on the two isolated files.
+if [ -n "$AWS_SSO_PROFILE$AWS_SSO_CACHE$AWS_KEY_PROFILE" ]; then
+  [ -n "$AWS_SSO_PROFILE" ] || die "--aws-sso-cache and --aws-key-profile need --aws-sso"
+  [ -n "$AWS_CONFIG_OPT" ] || die "--aws-sso needs --aws-config and --aws-credentials"
+  case "$AWS_SSO_PROFILE" in *[!A-Za-z0-9._-]*|default) die "--aws-sso must be [A-Za-z0-9._-] and not default" ;; esac
+  case "$AWS_CONFIG_OPT$AWS_CREDS_OPT" in *'"'*|*\\*) die "--aws-sso: an AWS file path holds a quote or backslash" ;; esac
+  if [ -n "$AWS_SSO_CACHE" ]; then
+    [ -f "$AWS_SSO_CACHE" ] && [ -r "$AWS_SSO_CACHE" ] || die "--aws-sso-cache: no readable file $AWS_SSO_CACHE"
+    sso_stem="${AWS_SSO_CACHE##*/}"
+    sso_stem="${sso_stem%.json}"
+    case "$sso_stem" in
+      *[!0-9a-f]*) die "--aws-sso-cache: the file name must be <40 hex>.json" ;;
+    esac
+    [ "${#sso_stem}" -eq 40 ] && [ "${AWS_SSO_CACHE##*/}" = "$sso_stem.json" ] \
+      || die "--aws-sso-cache: the file name must be <40 hex>.json"
+  fi
 fi
 # #13322: one provider key by key name; only the name is ever printed.
 PROVIDER_KEY_NAME=OPENROUTER_API_KEY
@@ -576,6 +634,27 @@ fi
 sip_write sandbox_assistants_ask "$SANDBOX" || exit 1
 
 mkdir -p "$INSTANCE_HOME" "$SANDBOX/data"
+# Db3: an isolated, owner-only HOME; its SSO token cache is the sandbox's own.
+if [ -n "$AWS_SSO_PROFILE" ]; then
+  chmod 700 "$SANDBOX/home"
+  mkdir -p "$SANDBOX/home/.trusty-agents"
+  signin_cfg="$SANDBOX/home/.trusty-agents/config.toml"
+  if [ -n "$AWS_KEY_PROFILE" ] && ! grep -q '^key_profile = "'"$AWS_KEY_PROFILE"'"$' "$signin_cfg" 2>/dev/null; then
+    die "--aws-key-profile: seed [aws_signin] with key_profile = \"$AWS_KEY_PROFILE\", sso_profile and models in $signin_cfg first"
+  fi
+  if ! grep -q aws_signin "$signin_cfg" 2>/dev/null; then
+    printf '\n[aws_signin]\nconfig_file = "%s"\ncredentials_file = "%s"\nprofile = "%s"\n' \
+      "$AWS_CONFIG_OPT" "$AWS_CREDS_OPT" "$AWS_SSO_PROFILE" >> "$signin_cfg"
+    echo "sandbox_assistants_ask: --aws-sso: wrote [aws_signin] for profile $AWS_SSO_PROFILE"
+  fi
+  if [ -n "$AWS_SSO_CACHE" ]; then
+    (umask 077; mkdir -p "$SANDBOX/home/.aws/sso/cache")
+    chmod 700 "$SANDBOX/home/.aws" "$SANDBOX/home/.aws/sso" "$SANDBOX/home/.aws/sso/cache"
+    cp "$AWS_SSO_CACHE" "$SANDBOX/home/.aws/sso/cache/${AWS_SSO_CACHE##*/}"
+    chmod 600 "$SANDBOX/home/.aws/sso/cache/${AWS_SSO_CACHE##*/}"
+    echo "sandbox_assistants_ask: --aws-sso-cache: seeded one token file (content not printed)"
+  fi
+fi
 if [ -n "$ROLE" ] && [ ! -f "$INSTANCE_HOME/instructions.md" ]; then
   [ -f "$TEMPLATES/$ROLE.md" ] || die "no role template at $TEMPLATES/$ROLE.md"
   cp "$TEMPLATES/$ROLE.md" "$INSTANCE_HOME/instructions.md"
