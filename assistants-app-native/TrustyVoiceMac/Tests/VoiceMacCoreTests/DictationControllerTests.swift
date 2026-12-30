@@ -355,7 +355,7 @@ import Testing
 
     @Test func everyReasonSaysWhereTheTextIs() {
         let reasons: [Reason] = [.accessibilityMissing, .noField, .focusMoved, .secureField, .clipboardUnreadable,
-                                 .pasteFailed, .unconfirmed, .stoppedEarly, .tooLong, .uncertain, .noPause]
+                                 .pasteFailed, .unconfirmed, .stoppedEarly, .tooLong, .uncertain, .tooQuiet, .noPause]
         for reason in reasons { #expect(reason.line.contains("copy")) }
     }
 }

@@ -113,16 +113,25 @@ public struct Transcript: Equatable, Sendable {
     public let isUncertain: Bool
     /// The engine may have lost a word of an uncertain text.
     public let mayMissWords: Bool
-    /// Each reason why it is uncertain, for the log only.
+    /// Each reason why it is uncertain, for the log and the words of the notice.
     public let doubts: Set<Doubt>
+    /// Nothing is decided by them.
+    public let numbers: RecognitionNumbers
     public init(text: String, isComplete: Bool, isTooLong: Bool = false, isUncertain: Bool = false,
-                mayMissWords: Bool = false, doubts: Set<Doubt> = []) {
+                mayMissWords: Bool = false, doubts: Set<Doubt> = [], numbers: RecognitionNumbers = RecognitionNumbers()) {
         self.text = text
         self.isComplete = isComplete
         self.isTooLong = isTooLong
         self.isUncertain = isUncertain
         self.mayMissWords = mayMissWords
         self.doubts = doubts
+        self.numbers = numbers
+    }
+
+    /// Every doubt is about quiet sound. A part without an end is not enough: only its start was measured.
+    public var isOnlyTooQuiet: Bool {
+        !doubts.isDisjoint(with: [.quietRecording, .quietPart])
+            && doubts.isSubset(of: [.quietRecording, .quietPart, .quietPartWithoutEnd])
     }
 }
 
@@ -166,7 +175,7 @@ public enum LogEvent: Equatable, Sendable {
     case held(Reason)
     /// After `held(.noField)`.
     case noField(NoFieldCause)
-    /// After `held(.uncertain)` and `held(.noPause)`, one for each reason.
+    /// After `held(.uncertain)`, `held(.tooQuiet)` and `held(.noPause)`, one for each reason.
     case doubt(Doubt)
     /// Nobody knows whether a password field had the focus at the stop, so the text is not in the list.
     case passwordUnknown

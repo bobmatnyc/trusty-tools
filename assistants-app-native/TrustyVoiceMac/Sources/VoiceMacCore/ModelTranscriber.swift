@@ -120,7 +120,8 @@ private struct HeardSound {
         do {
             let found = try result.get()
             return Transcript(text: found.text, isComplete: heard.isComplete, isTooLong: heard.isTooLong,
-                              isUncertain: found.isUncertain, mayMissWords: found.mayMissWords, doubts: found.doubts)
+                              isUncertain: found.isUncertain, mayMissWords: found.mayMissWords, doubts: found.doubts,
+                              numbers: found.numbers)
         } catch {
             log.note(.recognitionFailed(code: (error as NSError).code))
             return Transcript(text: "", isComplete: false)

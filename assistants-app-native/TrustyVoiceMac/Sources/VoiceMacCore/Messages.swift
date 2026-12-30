@@ -4,7 +4,13 @@ import LocalSpeech
 /// Test: `everyReasonSaysWhereTheTextIs`
 extension Reason {
     /// The first thing the user reads in the notice.
-    public var title: String { self == .unconfirmed ? "Your text may not have arrived" : "Your text was not inserted" }
+    public var title: String {
+        switch self {
+        case .unconfirmed: "Your text may not have arrived"
+        case .tooQuiet: "Too quiet"
+        default: "Your text was not inserted"
+        }
+    }
 
     public var line: String {
         switch self {
@@ -17,6 +23,7 @@ extension Reason {
         case .unconfirmed: "The text was sent, but the app did not confirm it. Look at the field first; you can copy the text."
         case .stoppedEarly: "Not inserted: recording ended early, for example because the Mac slept or was locked. The text may be incomplete. You can copy it."
         case .uncertain: "Not inserted: some words were very quiet or unclear. Check the text. You can copy it."
+        case .tooQuiet: "Not inserted: the sound was very quiet. Check the text. You can copy it."
         case .noPause: "Not inserted: there was no silent pause for more than 30 seconds, so words may be missing. Check the text. You can copy it."
         case .tooLong: "Not inserted: the recording reached the limit of \(ModelTranscriber.maximumMinutes) minutes and ended. This is the text up to there. You can copy it."
         }

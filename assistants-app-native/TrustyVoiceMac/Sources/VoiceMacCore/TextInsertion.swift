@@ -4,6 +4,8 @@ import Foundation
 public enum Reason: Equatable, Sendable {
     case accessibilityMissing, noField, focusMoved, secureField
     case clipboardUnreadable, pasteFailed, unconfirmed, stoppedEarly, tooLong, uncertain, noPause
+    /// Uncertain only because the sound was quiet.
+    case tooQuiet
 }
 
 /// Why: text goes in once or not at all, and the clipboard stays as it was.

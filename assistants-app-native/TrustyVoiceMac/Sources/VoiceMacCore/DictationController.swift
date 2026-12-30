@@ -523,13 +523,20 @@ public enum Phase: Equatable, Sendable {
         }
         if field?.isSecure == true { isPrivate = true }
         guard transcript.isComplete, !brokeEarly else {
-            return hold(text, transcript.isTooLong ? .tooLong : .stoppedEarly, isPrivate ? nil : remember(text, seconds))
+            let reason = transcript.isTooLong ? Reason.tooLong : .stoppedEarly
+            let listed = isPrivate ? nil : remember(text, seconds)
+            hold(text, reason, listed)
+            if listed != nil { dictationEnded(transcript.numbers, kept: reason) }
+            return
         }
         if isSecure(ports.focus.focusedField()) { isPrivate = true }
         guard !transcript.isUncertain else {
-            hold(text, transcript.mayMissWords ? .noPause : .uncertain, isPrivate ? nil : remember(text, seconds))
+            let reason = transcript.mayMissWords ? Reason.noPause : transcript.isOnlyTooQuiet ? .tooQuiet : .uncertain
+            let listed = isPrivate ? nil : remember(text, seconds)
+            hold(text, reason, listed)
             // In the order of the names, because a set has none.
             for doubt in Doubt.allCases where transcript.doubts.contains(doubt) { ports.log.note(.doubt(doubt)) }
+            if listed != nil { dictationEnded(transcript.numbers, kept: reason) }
             return
         }
         insertion.begin()
@@ -540,6 +547,7 @@ public enum Phase: Equatable, Sendable {
         if reason != .noField { missingField = nil } else if isLate { missingField = .tooLate }
         let id = isPrivate || reason == .secureField ? nil : remember(text, seconds)
         finish(text, reason, id, hasField: field != nil)
+        if id != nil { dictationEnded(transcript.numbers, kept: reason) }
     }
 
     /// After an insertion; no reason means that the text arrived. `id` is its entry in the list.

@@ -25,12 +25,16 @@ public struct Recognition: Equatable, Sendable {
     public let mayMissWords: Bool
     /// Each reason of the two flags, for a log. Nothing is decided by it.
     public let doubts: Set<Doubt>
+    /// Nothing is decided by them.
+    public let numbers: RecognitionNumbers
 
-    public init(_ text: String, isUncertain: Bool = false, mayMissWords: Bool = false, doubts: Set<Doubt> = []) {
+    public init(_ text: String, isUncertain: Bool = false, mayMissWords: Bool = false, doubts: Set<Doubt> = [],
+                numbers: RecognitionNumbers = RecognitionNumbers()) {
         self.text = text
         self.isUncertain = isUncertain
         self.mayMissWords = mayMissWords
         self.doubts = doubts
+        self.numbers = numbers
     }
 }
 
