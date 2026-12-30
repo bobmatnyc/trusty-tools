@@ -237,7 +237,7 @@ fn refusal_of(gh: &BatchGh) -> String {
     match super::gate(gh, &args(false), "bobmatnyc/trusty-tools", &view, &verdicts).expect("gate") {
         super::BatchGate::Refuse(reason) => reason,
         super::BatchGate::Pass { record, .. } => {
-            batch_stale::refusal(gh, "bobmatnyc/trusty-tools", &view, record.as_ref())
+            batch_stale::refusal(gh, "bobmatnyc/trusty-tools", &view, record.as_deref())
                 .expect("stale read")
                 .expect("a refusal")
         }
@@ -730,7 +730,7 @@ fn pr_14782_another_repo_is_not_gated() {
     assert!(super::is_gated("BobMatNYC/Trusty-Tools"));
     assert!(!super::is_gated("bobmatnyc/other"));
     let peer = listed(7, false, &["trusty-mpm"], GROUPED);
-    let refused = BatchGh::new("fix/x", "main", Vec::new(), &[peer.clone()]);
+    let refused = BatchGh::new("fix/x", "main", Vec::new(), std::slice::from_ref(&peer));
     assert_eq!(
         merge::run(&refused, &args(false)).expect("runs"),
         EXIT_BLOCKED
@@ -794,7 +794,7 @@ fn pr_14782_every_spelling_of_the_repo_is_gated() {
         "github.com/bobmatnyc/trusty-tools",
         "https://github.com/bobmatnyc/trusty-tools",
     ] {
-        let base = BatchGh::new("fix/x", "main", Vec::new(), &[peer.clone()]);
+        let base = BatchGh::new("fix/x", "main", Vec::new(), std::slice::from_ref(&peer));
         let read = verdicts(&base);
         let needle = format!("pr view 42 --repo {spelling} --json headRefOid,comments,reviews");
         let gh = base.route(&needle, read);

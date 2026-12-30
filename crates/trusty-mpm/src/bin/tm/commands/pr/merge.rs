@@ -573,7 +573,7 @@ pub(crate) fn run<R: GhRunner>(gh: &R, args: &PrMergeArgs) -> anyhow::Result<i32
     // #14782: last, so the base and member heads are read as the merge is
     // called; ruling 8: in a gated repository only.
     if batch_gate::is_gated(&slug) {
-        let stale = batch_stale::refusal(gh, &slug, &view, record.as_ref())
+        let stale = batch_stale::refusal(gh, &slug, &view, record.as_deref())
             .context("cannot confirm that the tested base and heads are current")?;
         if let Some(reason) = stale {
             return Ok(refuse(args.pr, &reason));

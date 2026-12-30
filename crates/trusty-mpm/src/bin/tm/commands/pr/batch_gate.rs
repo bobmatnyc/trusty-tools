@@ -63,10 +63,11 @@ const LIST_LIMIT: usize = 100;
 /// What [`gate`] concluded.
 #[derive(Debug, Clone)]
 pub(crate) enum BatchGate {
-    /// Merge. `note` heads the squash body; `record` is the checked record.
+    /// Merge. `note` heads the squash body; `record` is the checked record,
+    /// boxed so `Refuse` does not carry its size (`clippy::large_enum_variant`).
     Pass {
         note: String,
-        record: Option<BatchRecord>,
+        record: Option<Box<BatchRecord>>,
     },
     /// Do not merge; the reason starts with its slug.
     Refuse(String),
@@ -184,7 +185,7 @@ pub(crate) fn gate<R: GhRunner>(
             record.members.len(),
             record.base_sha
         ),
-        record: Some(record),
+        record: Some(Box::new(record)),
     })
 }
 
