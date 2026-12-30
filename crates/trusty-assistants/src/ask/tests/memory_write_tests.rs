@@ -69,7 +69,7 @@ pub(super) fn remember_words(calls: &[(&str, Value)]) -> String {
 /// message is [`remember_words`] and whose model makes each of `calls`,
 /// against the daemon at `socket`. Returns the tool names offered and the tool
 /// results, in call order.
-async fn ask(
+pub(super) async fn ask(
     tmp: &tempfile::TempDir,
     home: &AssistantHome,
     origin: Option<AskOrigin>,
@@ -146,14 +146,14 @@ pub(super) fn rows(drawers: &Drawers) -> Vec<(String, String)> {
 }
 
 /// Whether `offered` holds every memory write tool.
-fn holds_writes(offered: &[String]) -> bool {
+pub(super) fn holds_writes(offered: &[String]) -> bool {
     MEMORY_WRITE_TOOLS
         .iter()
         .all(|tool| offered.iter().any(|n| n == tool))
 }
 
 /// Whether `offered` holds any memory write tool.
-fn holds_any_write(offered: &[String]) -> bool {
+pub(super) fn holds_any_write(offered: &[String]) -> bool {
     MEMORY_WRITE_TOOLS
         .iter()
         .any(|tool| offered.iter().any(|n| n == tool))

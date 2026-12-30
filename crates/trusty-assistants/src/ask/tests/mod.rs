@@ -60,6 +60,8 @@ mod mail_tests;
 mod memory_read_tests;
 // #12453 M47: own-palace memory writes on an owner-channel ask.
 mod memory_write_tests;
+// #12453 G3: the manifest's memory scopes and allow list on the ask path.
+mod memory_permissions_tests;
 // #13600: a memory change waits for the owner's yes, and the engine runs it.
 mod memory_change_tests;
 // #13600: only the owner's typed words are saved without his yes.
