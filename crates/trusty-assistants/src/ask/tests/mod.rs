@@ -47,6 +47,8 @@ mod google_writes_tests;
 mod gw_scope_tests;
 // #12797: an owner turn reads a keyed handoff's state without dispatching.
 mod handoff_status_tool_tests;
+// #14745: the declared AWS profile and region of an assistant.
+mod declared_aws_tests;
 // #12453 M1.4: `lemonade/` models over a loopback Lemonade stub.
 mod lemonade_tests;
 // #14751: `[ask] local_only`, over a loopback stub runtime.

@@ -463,6 +463,10 @@ pub(crate) fn render() -> String {
 }
 
 #[cfg(test)]
+#[path = "doctor_home_child_tests.rs"]
+mod home_child;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use trusty_mpm::daemon::doctor::run_doctor;
@@ -508,8 +512,20 @@ mod tests {
     /// "unit test asserting the generator's doctor list length == the
     /// doctor's actual check count" the issue #2913 brief requires — and
     /// goes further by also asserting name equality, not just length.
-    #[tokio::test]
-    async fn doctor_checks_match_run_doctor_names() {
+    /// #14697: the battery runs in a child process under a temp home, because
+    /// its manifest walk reads the whole home directory and can block there.
+    /// The child is killed at the limit, far above the 15 s a doctor run has.
+    #[test]
+    fn doctor_checks_match_run_doctor_names() {
+        if !super::home_child::in_child() {
+            let limit = std::time::Duration::from_secs(120);
+            super::home_child::run_in_temp_home(
+                "tests::doctor_checks_match_run_doctor_names",
+                limit,
+            )
+            .unwrap_or_else(|e| panic!("{e}"));
+            return;
+        }
         // #8415 owner rule: the bin builds the library without `cfg(test)`, so
         // point the `launchd_process_type` row at a temp path that does not
         // exist, never the operator's real `~/Library/LaunchAgents`. An
@@ -520,7 +536,11 @@ mod tests {
                 std::process::id()
             )),
         );
-        let report = run_doctor(None, None, &[], None).await;
+        let report = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime")
+            .block_on(run_doctor(None, None, &[], None));
         let actual: Vec<&str> = report.checks.iter().map(|c| c.name.as_str()).collect();
         let expected: Vec<&str> = DOCTOR_CHECKS.iter().map(|(name, _)| *name).collect();
         assert_eq!(

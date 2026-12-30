@@ -388,6 +388,11 @@ pub enum AskDaemonError {
     #[error("cannot resolve the trusty-agents data directory: {0}")]
     DataDir(String),
 
+    /// #14745: the instance's engine cannot be built (an undefined declared
+    /// AWS profile, an agent config that does not load); nothing is bound.
+    #[error("the ask engine for `{id}` cannot start, so nothing is served: {reason}")]
+    EngineStart { id: String, reason: String },
+
     /// The daemon could not bind its socket. Never retried unhardened.
     #[error("cannot bind the ask socket {}: {source}", socket.display())]
     Bind {

@@ -116,6 +116,8 @@ pub mod conflicts;
 pub mod coverage_totals;
 // #11650: slice 3b, the per-instance daemon and the `ta ask` client.
 pub mod daemon;
+// #14745: an assistant's declared `[llm] aws_profile` / `aws_region`.
+pub(crate) mod declared_aws;
 pub mod error;
 pub mod gw_backend;
 // #12453: the gworkspace read tools, forced onto the bound account.
@@ -404,15 +406,19 @@ impl AskEngine {
 
     /// An engine with the production inference client and MCP config.
     ///
-    /// What: `trusty_code::task::mock_llm::build_llm_client`, which touches no
-    /// credential at construction and honours `TCODE_MOCK_LLM` for offline
+    /// What: `trusty_code::task::mock_llm::build_llm_client_for_bedrock` on the
+    /// assistant's declared `[llm] aws_region` / `aws_profile`
+    /// (`declared_aws::production_client`, #14745), which
+    /// touches no credential at construction, refuses an undefined declared
+    /// profile when an `[ask]` model routes to Bedrock, and honours
+    /// `TCODE_MOCK_LLM` for offline
     /// runs. #11650: the daemon builds one per ask. #12453 M1.4: the real
     /// client also routes `lemonade/` asks ([`lemonade`]); a mock wins.
     /// Test: `ask_starts_the_daemon_on_demand_and_it_exits_idle` (`tests/ask_daemon.rs`),
     /// `tests::lemonade_tests::production_routes_lemonade_unless_a_mock_is_set`.
     pub fn production(home: AssistantHome) -> Result<Self, AskError> {
-        let llm = trusty_code::task::mock_llm::build_llm_client()
-            .map_err(|e| AskError::Client(e.to_string()))?;
+        // #14745: the client carries the declared AWS profile and region.
+        let llm = declared_aws::production_client(&home)?;
         Ok(Self::with_production_client(home, llm))
     }
 

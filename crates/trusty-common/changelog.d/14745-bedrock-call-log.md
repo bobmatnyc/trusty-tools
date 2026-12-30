@@ -1,0 +1,2 @@
+Added
+- Each Bedrock `Converse` and `ConverseStream` send logs one INFO line on the `trusty_common::bedrock` target with the model id sent (ARN account ids masked), region, declared AWS profile name, AWS request id, status (`ok` or the error kind) and latency in milliseconds. The line carries no prompt, message, system or response text ([#14745](https://github.com/bobmatnyc/trusty-tools/issues/14745)).
