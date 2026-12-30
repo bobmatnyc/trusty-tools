@@ -13,7 +13,7 @@
 //! What: [`run`] reads the PR once
 //! (`gh pr view <n> --json
 //! number,title,body,isDraft,labels,reviewDecision,mergeStateStatus,mergeable,headRefName,
-//! state,statusCheckRollup,baseRefName`),
+//! state,statusCheckRollup,baseRefName,url`),
 //! re-validates the body with [`body::validate`] — reporting the nine-field
 //! gaps and refusing only on a missing attribution footer, which is the half
 //! that belongs to the commit message this command writes (#7868) — applies
@@ -113,6 +113,10 @@ pub(crate) struct MergeView {
     /// The base branch whose protection names the required checks (#8614).
     #[serde(default, rename = "baseRefName")]
     pub(crate) base_ref_name: String,
+    /// The PR's own URL; it names the repository the merge runs on (#14782
+    /// critic C3: `--repo` and `GH_REPO` spell it many ways).
+    #[serde(default)]
+    pub(crate) url: String,
 }
 
 /// What [`decide`] concluded.
@@ -293,7 +297,7 @@ fn pr_view<R: GhRunner>(gh: &R, args: &PrMergeArgs) -> anyhow::Result<MergeView>
     // #10796 review: `headRefOid` binds this read to the verdict read.
     a.push(
         "number,title,body,isDraft,labels,reviewDecision,mergeStateStatus,mergeable,headRefName,\
-         headRefOid,state,statusCheckRollup,baseRefName"
+         headRefOid,state,statusCheckRollup,baseRefName,url"
             .to_string(),
     );
     let stdout = gh.run(&a)?.stdout_ok(&a)?;
@@ -518,7 +522,16 @@ pub(crate) fn run<R: GhRunner>(gh: &R, args: &PrMergeArgs) -> anyhow::Result<i32
     // #14782: open PRs reach the base in tested batches. A read that fails is
     // an error and nothing merges, so an unanswered question never reads as
     // "no peer waits".
-    let slug = repo_slug(gh, args.repo.as_deref())?;
+    // #14782 critic C3: the repository is the one the PR's own URL names, so
+    // `--repo github.com/o/r`, a URL or `GH_REPO` gate the repository that merges.
+    let slug = match batch_gate::literal_repo(&view.url) {
+        Some(slug) if view.url.contains("/pull/") => slug,
+        // A view with no URL (a fixture): the spelling given, read the same way.
+        _ => {
+            let raw = repo_slug(gh, args.repo.as_deref())?;
+            batch_gate::literal_repo(&raw).unwrap_or(raw)
+        }
+    };
     let (note, record) = match batch_gate::gate(gh, args, &slug, &view, &verdicts)
         .context("cannot confirm the batch rule for this merge")?
     {

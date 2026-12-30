@@ -232,6 +232,12 @@ impl BatchRecord {
             stamp(&self.grouped_at).is_some(),
             "grouped_at is not an RFC 3339 time".to_string(),
         );
+        // #14782 critic H1: a grouping time in the future waives no peer; the
+        // lower bound (the base commit) is read with the tip (`batch_stale`).
+        need(
+            stamp(&self.grouped_at).is_none_or(|t| t <= Utc::now()),
+            format!("grouped_at {} is in the future", self.grouped_at.trim()),
+        );
         need(!self.members.is_empty(), "members is empty".to_string());
         for m in &self.members {
             need(
@@ -294,6 +300,16 @@ impl BatchRecord {
             need(
                 !r.why.trim().is_empty(),
                 format!("reused `{}` gives no `why`", r.check),
+            );
+            // #14782 AC9 (critic H3): a member-head result is never reused for
+            // the combined head.
+            need(
+                !self.members.iter().any(|m| m.head == r.from),
+                format!(
+                    "reused `{}` is from member head {}; a member-head result is never \
+                     reused for a combined head",
+                    r.check, r.from
+                ),
             );
         }
     }

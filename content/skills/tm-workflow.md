@@ -362,17 +362,21 @@ rustdoc link ratchet from rung 3 (#12452).
 COLLABORATOR posts one PR comment holding the line `<!-- tm-batch-record v1 -->`
 and, after it, one ```` ```json ```` block with exactly these keys (unknown keys
 refuse): `version` 1; `mode` `live`; `repo`; `base`; `base_sha` (the base tip
-tested); `grouped_at` (RFC 3339; a peer opened later does not hold the batch);
+tested); `grouped_at` (RFC 3339, not before the `base_sha` commit and not in the
+future; a peer opened later does not hold the batch);
 `members` (`number`, `head`, optional `position`, `tree`, `on_warn`);
 `excluded` (`number`, `reason`, optional `head`, `detail`); `combined_head`
-(the PR head); `tier` (1–3); `evidence.rerun` (`check`, `head`: each check
+(the PR head, built on `base_sha` from every member head); `tier` (1–3); `evidence.rerun` (`check`, `head`: each check
 green on the combined head) and `evidence.reused` (`check`, `from` sha,
-`why`); `load_tests` (`required`, `why`, `results` with `name`, `run`, `head`,
+never a member head, `why`); `load_tests` (`required`, `why`, `results` with `name`, `run`, `head`,
 `result` `pass`; no tier requires them yet, so write `required: false` and the
 reason); `review` (`verdict` APPROVE or WARN, equal to the critic verdict on
 the head; `head`; `comment` link). `tm pr queue-check --batch --json` supplies `base_sha` and `members`. A
 member is grouped before its push, so it starts no CI run of its own; the gate
-accepts a member PR head that is behind the recorded head. The record heads
+accepts a member PR head that is behind the recorded head, unless the member
+was force-pushed after `grouped_at`. A single PR merges only when its head
+contains the base tip; re-running its checks does not test a newer base, so
+update the branch. The record heads
 the squash commit body.
 
 **Build.**

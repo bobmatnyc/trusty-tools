@@ -21,6 +21,8 @@ const HEAD: &str = "0a400b509db40cb102929fa28341367b1ddc8840";
 const PEER_HEAD: &str = "608d739081ed23fbc8703847ff08d17adeaeaa74";
 /// A head #7 was pushed to after grouping.
 const MOVED_HEAD: &str = "9b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c";
+/// An earlier combined head a check result is reused from (DOC-98).
+const PRIOR_HEAD: &str = "3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c";
 /// The base tip the batch was tested on.
 const BASE: &str = "1111111111111111111111111111111111111111";
 /// A later base tip.
@@ -63,6 +65,7 @@ impl BatchGh {
         let view = json!({"number": 42, "title": "fix: x", "headRefOid": HEAD,
             "body": ATTRIBUTION_FOOTER, "state": "OPEN", "headRefName": head_ref,
             "baseRefName": base, "mergeable": "MERGEABLE",
+            "url": "https://github.com/bobmatnyc/trusty-tools/pull/42",
             "labels": [{"name": "trusty-mpm"}],
             "statusCheckRollup": [{"__typename": "CheckRun", "name": "CI gate",
                 "status": "COMPLETED", "conclusion": "SUCCESS", "startedAt": STARTED}]});
@@ -81,10 +84,25 @@ impl BatchGh {
             .route(VERDICT_READ, ok(&verdicts.to_string()))
             .route("pr list", ok(&Value::Array(rows.to_vec()).to_string()))
             .route("api graphql", ok(&tip(BASE, "2026-12-30T10:00:00Z")))
+            .route("api repos/bobmatnyc/trusty-tools/compare/", ok("ahead\n"))
+            .route("/timeline", ok(""))
             .route(
                 "pr view 7 --repo bobmatnyc/trusty-tools --json state,headRefOid",
                 ok(&json!({"state": "OPEN", "headRefOid": PEER_HEAD}).to_string()),
             )
+    }
+
+    /// The PR view with `url` as the PR's own URL.
+    fn with_url(mut self, url: &str) -> Self {
+        let (_, run) = self
+            .routes
+            .iter_mut()
+            .find(|(n, _)| n == "pr view 42 ")
+            .expect("the view route");
+        let mut view: Value = serde_json::from_str(&run.stdout).expect("view JSON");
+        view["url"] = json!(url);
+        run.stdout = view.to_string();
+        self
     }
 
     /// A route that wins over every earlier one with a matching needle.
@@ -167,7 +185,7 @@ fn record() -> Value {
         "combined_head": HEAD,
         "tier": 2,
         "evidence": {"rerun": [{"check": "CI gate", "head": HEAD}],
-            "reused": [{"check": "trusty-mpm gate row", "from": PEER_HEAD,
+            "reused": [{"check": "trusty-mpm gate row", "from": PRIOR_HEAD,
                 "why": "DOC-98 section 3: no change to the crate since"}]},
         "load_tests": {"required": false, "why": "tier 2 requires none"},
         "review": {"verdict": "APPROVE", "head": HEAD, "comment": "https://x/review/1"}
@@ -318,7 +336,7 @@ fn pr_14782_a_moved_member_head_refuses() {
             ok(&json!({"state": "OPEN", "headRefOid": MOVED_HEAD}).to_string()),
         )
         .route(
-            "api repos/bobmatnyc/trusty-tools/compare/",
+            &format!("compare/{MOVED_HEAD}...{PEER_HEAD}"),
             ok("diverged\n"),
         );
     let reason = refusal_of(&gh);
@@ -361,14 +379,77 @@ fn pr_14782_an_unpushed_member_behind_the_record_merges() {
     assert!(gh.called(&compare), "{:?}", gh.seen.borrow());
 }
 
-/// Ruling 5: a single with no peer refuses once the base moved after its checks.
+/// Ruling 5: a single with no peer refuses once the base moved past its head.
 #[test]
 fn pr_14782_a_single_whose_base_moved_after_its_checks_refuses() {
     let gh = BatchGh::new("fix/x", "main", Vec::new(), &[])
-        .route("api graphql", ok(&tip(MOVED_BASE, "2026-12-30T12:10:00Z")));
+        .route("api graphql", ok(&tip(MOVED_BASE, "2026-12-30T12:10:00Z")))
+        .route(&format!("compare/{MOVED_BASE}...{HEAD}"), ok("diverged\n"));
+    let reason = refusal_of(&gh);
+    assert!(reason.starts_with("stale-evidence: the head"), "{reason}");
+    assert!(reason.contains("update-branch 42"), "{reason}");
+}
+
+/// FAILS ON 713ee76e83 (critic H4): a re-run starts after the base commit but
+/// tests the old merge ref; the head does not contain the tip, so it refuses.
+#[test]
+fn pr_14782_a_rerun_on_an_old_base_refuses() {
+    let gh = BatchGh::new("fix/x", "main", Vec::new(), &[])
+        .route("api graphql", ok(&tip(MOVED_BASE, "2026-12-30T10:00:00Z")))
+        .route(&format!("compare/{MOVED_BASE}...{HEAD}"), ok("behind\n"));
+    let reason = refusal_of(&gh);
+    assert!(reason.starts_with("stale-evidence: the head"), "{reason}");
+    assert!(reason.contains(MOVED_BASE), "{reason}");
+}
+
+/// FAILS ON 713ee76e83 (critic H1): a `grouped_at` before the base commit, or
+/// in the future, waived every peer.
+#[test]
+fn pr_14782_a_grouped_at_outside_its_bounds_refuses() {
+    for (at, needle) in [
+        ("2000-01-01T00:00:00Z", "is before the base commit"),
+        ("2999-01-01T00:00:00Z", "is in the future"),
+    ] {
+        let gh = rollup_with(&with(record(), "grouped_at", Some(json!(at))));
+        let reason = refusal_of(&gh);
+        assert!(
+            reason.starts_with("batch-record-incomplete:"),
+            "{at}: {reason}"
+        );
+        assert!(reason.contains(needle), "{at}: {reason}");
+    }
+}
+
+/// FAILS ON 713ee76e83 (critic H2): a combined head that does not contain a
+/// member head, or is not built on `base_sha`, merged.
+#[test]
+fn pr_14782_a_combined_head_missing_a_member_or_the_base_refuses() {
+    let gh =
+        rollup_with(&record()).route(&format!("compare/{PEER_HEAD}...{HEAD}"), ok("diverged\n"));
     let reason = refusal_of(&gh);
     assert!(
-        reason.starts_with("stale-evidence: the base `main` moved"),
+        reason.starts_with("stale-evidence: member #7 at")
+            && reason.contains("not in the combined head"),
+        "{reason}"
+    );
+    let gh = rollup_with(&record()).route(&format!("compare/{BASE}...{HEAD}"), ok("behind\n"));
+    let reason = refusal_of(&gh);
+    assert!(reason.contains("is not built on base_sha"), "{reason}");
+}
+
+/// FAILS ON 713ee76e83 (critic M1): a member force-pushed back after grouping
+/// also reads `ahead`, as an unpushed one does.
+#[test]
+fn pr_14782_a_rewound_member_refuses() {
+    let gh = rollup_with(&record())
+        .route(
+            "pr view 7 --repo bobmatnyc/trusty-tools --json state,headRefOid",
+            ok(&json!({"state": "OPEN", "headRefOid": MOVED_HEAD}).to_string()),
+        )
+        .route("issues/7/timeline", ok("2026-12-30T11:30:00Z\n"));
+    let reason = refusal_of(&gh);
+    assert!(
+        reason.starts_with("stale-evidence: member #7 was force-pushed"),
         "{reason}"
     );
 }
@@ -434,7 +515,7 @@ fn pr_14782_record_refuses_each_missing_field() {
             with(
                 record(),
                 "evidence.reused",
-                Some(json!([{"check": "x", "from": PEER_HEAD, "why": " "}])),
+                Some(json!([{"check": "x", "from": PRIOR_HEAD, "why": " "}])),
             ),
             "gives no `why`",
         ),
@@ -489,6 +570,17 @@ fn pr_14782_record_refuses_each_missing_field() {
         );
         assert!(reason.contains(needle), "{what}: {reason}");
     }
+}
+
+/// FAILS ON 713ee76e83 (critic H3, AC9): a member-head result is never
+/// reused for a combined head.
+#[test]
+fn pr_14782_a_member_head_result_is_not_reused() {
+    let reused = json!([{"check": "trusty-mpm gate row", "from": PEER_HEAD, "why": "DOC-98"}]);
+    let gh = rollup_with(&with(record(), "evidence.reused", Some(reused)));
+    let reason = refusal_of(&gh);
+    assert!(reason.starts_with("batch-record-incomplete:"), "{reason}");
+    assert!(reason.contains("from member head"), "{reason}");
 }
 
 /// A record by a role that is not trusted is no record.
@@ -643,15 +735,17 @@ fn pr_14782_another_repo_is_not_gated() {
         merge::run(&refused, &args(false)).expect("runs"),
         EXIT_BLOCKED
     );
-    let gh = BatchGh::new("fix/x", "main", Vec::new(), &[peer]).route(
-        "pr view 42 --repo bobmatnyc/other --json headRefOid,comments,reviews",
-        refused
-            .routes
-            .iter()
-            .find(|(n, _)| n == VERDICT_READ)
-            .map(|(_, r)| r.clone())
-            .expect("verdict route"),
-    );
+    let gh = BatchGh::new("fix/x", "main", Vec::new(), &[peer])
+        .with_url("https://github.com/bobmatnyc/other/pull/42")
+        .route(
+            "pr view 42 --repo bobmatnyc/other --json headRefOid,comments,reviews",
+            refused
+                .routes
+                .iter()
+                .find(|(n, _)| n == VERDICT_READ)
+                .map(|(_, r)| r.clone())
+                .expect("verdict route"),
+        );
     for auto in [false, true] {
         let code = merge::run(&gh, &args_in("bobmatnyc/other", auto)).expect("runs");
         assert_eq!(code, EXIT_OK, "auto={auto}: {:?}", gh.seen.borrow());
@@ -663,4 +757,59 @@ fn pr_14782_another_repo_is_not_gated() {
     );
     let body = gh.merge_body.borrow().clone().expect("a body");
     assert!(!body.contains("#14782"), "{body}");
+}
+
+/// FAILS ON 713ee76e83 (critic C3): `--repo github.com/…`, a URL or
+/// `GH_REPO` (the PR view names trusty-tools while `gh repo view` names the
+/// checkout) skipped every batch and staleness check.
+#[test]
+fn pr_14782_every_spelling_of_the_repo_is_gated() {
+    for gated in [
+        "github.com/bobmatnyc/trusty-tools",
+        "https://github.com/bobmatnyc/trusty-tools.git",
+        "git@github.com:bobmatnyc/trusty-tools.git",
+        "https://github.com/bobmatnyc/trusty-tools/pull/5",
+        "{owner}/{repo}",
+        "$REPO",
+        "",
+    ] {
+        assert!(super::is_gated(gated), "{gated}");
+    }
+    for free in ["bobmatnyc/other", "github.com/someone/else"] {
+        assert!(!super::is_gated(free), "{free}");
+    }
+    assert_eq!(
+        super::literal_repo("github.com/bobmatnyc/trusty-tools").as_deref(),
+        Some("bobmatnyc/trusty-tools")
+    );
+    let verdicts = |gh: &BatchGh| {
+        gh.routes
+            .iter()
+            .find(|(n, _)| n == VERDICT_READ)
+            .map(|(_, r)| r.clone())
+            .expect("verdict route")
+    };
+    let peer = listed(7, false, &["trusty-mpm"], GROUPED);
+    for spelling in [
+        "github.com/bobmatnyc/trusty-tools",
+        "https://github.com/bobmatnyc/trusty-tools",
+    ] {
+        let base = BatchGh::new("fix/x", "main", Vec::new(), &[peer.clone()]);
+        let read = verdicts(&base);
+        let needle = format!("pr view 42 --repo {spelling} --json headRefOid,comments,reviews");
+        let gh = base.route(&needle, read);
+        let code = merge::run(&gh, &args_in(spelling, false)).expect("runs");
+        assert_eq!(code, EXIT_BLOCKED, "{spelling}: {:?}", gh.seen.borrow());
+        assert!(!gh.merged(), "{spelling}");
+    }
+    // `GH_REPO=bobmatnyc/trusty-tools` from a checkout of `someone/else`.
+    let base = BatchGh::new("fix/x", "main", Vec::new(), &[peer]);
+    let read = verdicts(&base);
+    let gh = base
+        .route("pr view 42 --json headRefOid,comments,reviews", read)
+        .route("repo view", ok("someone/else\n"));
+    let mut no_repo = args(false);
+    no_repo.repo = None;
+    assert_eq!(merge::run(&gh, &no_repo).expect("runs"), EXIT_BLOCKED);
+    assert!(!gh.merged(), "{:?}", gh.seen.borrow());
 }

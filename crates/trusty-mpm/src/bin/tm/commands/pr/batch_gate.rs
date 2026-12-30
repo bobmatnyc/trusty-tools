@@ -188,13 +188,44 @@ pub(crate) fn gate<R: GhRunner>(
     })
 }
 
-/// Whether the batch rule binds `slug` (`owner/repo`, any case).
+/// Whether the batch rule binds `slug`, in any spelling [`literal_repo`]
+/// reads; a spelling it cannot read is gated (#14782 critic C3, C4).
 ///
 /// Test: `pr_14782_another_repo_is_not_gated`,
+/// `pr_14782_every_spelling_of_the_repo_is_gated`,
 /// `merge_outside_tm_binds_trusty_tools_only_14782`.
 pub(crate) fn is_gated(slug: &str) -> bool {
-    let slug = slug.trim().trim_end_matches(".git");
-    GATED_REPOS.iter().any(|r| r.eq_ignore_ascii_case(slug))
+    literal_repo(slug).is_none_or(|slug| GATED_REPOS.iter().any(|r| r.eq_ignore_ascii_case(&slug)))
+}
+
+/// The `owner/repo` a repository spelling names, or `None` when it is not a
+/// literal one.
+///
+/// What: reads `OWNER/REPO`, `HOST/OWNER/REPO`, a `https://` or `ssh://` URL,
+/// `git@HOST:OWNER/REPO`, each with or without `.git`, and a PR URL
+/// (`…/OWNER/REPO/pull/N`). A placeholder or variable (`{owner}`, `$REPO`),
+/// an `=`, a glob and an empty part are `None`, which [`is_gated`] gates.
+/// Test: `pr_14782_every_spelling_of_the_repo_is_gated`.
+pub(crate) fn literal_repo(value: &str) -> Option<String> {
+    let v = value.trim().trim_matches(['\'', '"']);
+    let v = v.split_once("://").map_or(v, |(_, rest)| rest);
+    let v = v
+        .strip_prefix("git@")
+        .map_or_else(|| v.to_string(), |r| r.replacen(':', "/", 1));
+    let mut parts: Vec<&str> = v.trim_end_matches('/').split('/').collect();
+    if let Some(at) = parts.iter().position(|p| *p == "pull" || *p == "pulls") {
+        parts.truncate(at);
+    }
+    let [.., owner, repo] = parts[..] else {
+        return None;
+    };
+    let repo = repo.strip_suffix(".git").unwrap_or(repo);
+    let ok = |p: &str| {
+        !p.is_empty()
+            && p.chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+    };
+    (ok(owner) && ok(repo)).then(|| format!("{owner}/{repo}"))
 }
 
 fn pass(note: String) -> BatchGate {
