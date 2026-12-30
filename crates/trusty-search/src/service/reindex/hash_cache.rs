@@ -41,7 +41,8 @@ use crate::core::registry::IndexHandle;
 /// surface it in SSE events for operator observability (issue #840 Part 2).
 /// An error is logged at `warn`, empties the map and returns 0 — a miss just
 /// causes a re-embed, a stale hit loses the file.
-/// Test: `load_into_cache_populates_map` below,
+/// Test: `load_into_cache_populates_map` and
+/// `a_failed_hash_read_empties_the_cache` below,
 /// `loading_the_cache_drops_a_hash_the_corpus_does_not_hold`.
 pub(super) async fn load_into_cache(
     handle: &IndexHandle,
@@ -55,8 +56,21 @@ pub(super) async fn load_into_cache(
         // BM25-only / no durable corpus — nothing to load.
         return 0;
     };
-    let result = tokio::task::spawn_blocking(move || corpus.load_file_hashes()).await;
-    match result {
+    let loaded = tokio::task::spawn_blocking(move || corpus.load_file_hashes()).await;
+    fill_cache(map, loaded)
+}
+
+/// What `load_file_hashes` answered on its blocking worker.
+type LoadedHashes = Result<anyhow::Result<Vec<(String, String)>>, tokio::task::JoinError>;
+
+/// Put the outcome of the hash load into `map`; returns the number loaded.
+///
+/// Why: the read error and the panicked worker must both empty the map
+/// (#13888); apart from the load, a test can hand in either one.
+/// Test: `a_failed_hash_read_empties_the_cache`,
+/// `a_panicked_hash_load_empties_the_cache`.
+fn fill_cache(map: &Arc<DashMap<PathBuf, String>>, loaded: LoadedHashes) -> usize {
+    match loaded {
         Ok(Ok(entries)) => {
             let count = entries.len();
             super::checkpoint::seed_hash_cache_from_staging(map, &entries);
@@ -310,6 +324,53 @@ mod tests {
                 .unwrap(),
             "bbb"
         );
+    }
+
+    /// Why: #13888, a hash left in the cache by an earlier run makes this run
+    /// skip a file whose chunks may be gone, so an unreadable table must not
+    /// keep it.
+    /// What: replace the `file_hashes` table with one of another value type, so
+    /// redb refuses the read; seed the cache, load, and assert it is empty.
+    /// Test: this test.
+    #[tokio::test]
+    #[serial_test::parallel]
+    async fn a_failed_hash_read_empties_the_cache() {
+        const HASHES: redb::TableDefinition<&str, &[u8]> =
+            redb::TableDefinition::new("file_hashes");
+        const DECOY: redb::TableDefinition<&str, u64> = redb::TableDefinition::new("file_hashes");
+        let dir = tempfile::tempdir().unwrap();
+        let handle = make_handle_with_corpus(&dir);
+        let corpus = handle.indexer.read().await.corpus_store().unwrap();
+        corpus.upsert_file_hashes(&[("src/a.rs", "aaa")]).unwrap();
+        let txn = corpus.db().begin_write().unwrap();
+        txn.delete_table(HASHES).unwrap();
+        txn.open_table(DECOY).unwrap();
+        txn.commit().unwrap();
+        assert!(corpus.load_file_hashes().is_err(), "test setup");
+
+        let map: Arc<DashMap<PathBuf, String>> = Arc::new(DashMap::new());
+        map.insert(PathBuf::from("ghost.rs"), "stale".into());
+        assert_eq!(load_into_cache(&handle, &map).await, 0);
+        assert!(map.is_empty(), "the stale hash is gone: {map:?}");
+    }
+
+    /// Why: as above, for a load whose blocking worker panicked.
+    /// What: hand `fill_cache` the `JoinError` of a real panicked worker over a
+    /// seeded cache, and assert the cache is empty.
+    /// Test: this test.
+    #[tokio::test]
+    // #11445: untagged tests are refused in a file that reaches the identity.
+    #[serial_test::parallel]
+    async fn a_panicked_hash_load_empties_the_cache() {
+        let load =
+            || -> anyhow::Result<Vec<(String, String)>> { panic!("simulated load panic (#13888)") };
+        let loaded = tokio::task::spawn_blocking(load).await;
+        assert!(loaded.is_err(), "test setup");
+
+        let map: Arc<DashMap<PathBuf, String>> = Arc::new(DashMap::new());
+        map.insert(PathBuf::from("ghost.rs"), "stale".into());
+        assert_eq!(fill_cache(&map, loaded), 0);
+        assert!(map.is_empty(), "the stale hash is gone: {map:?}");
     }
 
     /// Why: `persist_batch` must write new hashes to the corpus store so

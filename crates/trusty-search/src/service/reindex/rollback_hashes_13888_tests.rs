@@ -312,6 +312,30 @@ async fn a_reindex_after_a_dropped_run_indexes_the_discarded_put() {
     );
 }
 
+/// Why: every reindex replaces the cache at its start, so the tests that run
+/// one stay green without the rollback's own clear; this one runs none.
+/// What: put during a staged run, check that the cache names the put, roll
+/// back, and assert the cache is empty.
+/// Test: this function IS the test.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[serial_test::parallel]
+async fn a_rollback_empties_the_hash_cache() {
+    let id = "rollback-clear-13888";
+    let (_dir, _registry, handle, state) = registered(id).await;
+    let tmp = begin(&handle, false).await;
+    put_generation(&state, id).await;
+    let cache = hashes_for(&handle.id);
+    assert!(
+        cache.contains_key(Path::new(PUSHED)),
+        "test setup: the put recorded its hash"
+    );
+
+    resolve(&handle, &tmp, &rollback(), false).await;
+
+    let left: Vec<PathBuf> = cache.iter().map(|e| e.key().clone()).collect();
+    assert_eq!(left, Vec::<PathBuf>::new(), "hashes left by the rollback");
+}
+
 /// Why: the watcher's rescan skips through the same cache, so a stale hash
 /// also kept it from repairing the file.
 /// What: roll back a staged run that took a put, then run the rescan; the

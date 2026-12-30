@@ -711,8 +711,7 @@ async fn rename_staging_over_live(
 /// When the live path is unresolvable or the re-open fails, no corpus is
 /// attached, so the index is quarantined (#7920).
 /// Test: `incremental_reindex_carryover_failure_aborts`,
-/// `a_rescan_after_a_rollback_indexes_the_discarded_put`,
-/// `a_rollback_after_a_rescan_batch_leaves_no_stale_hash`,
+/// `a_rollback_empties_the_hash_cache`,
 /// `shutdown_flush_after_failed_reattach_leaves_chunks_json_byte_identical`.
 pub(super) async fn abort_staged_corpus_swap(
     handle: &IndexHandle,
