@@ -460,7 +460,8 @@ async fn a_redirect_from_the_local_runtime_is_not_followed() {
     add_table(&home, &local_table(&base));
     let own = Arc::new(Scripted::new(vec![text("must not be used")]));
 
-    let asked = engine(&home, &own, &tmp).ask("hi");
+    let eng = engine(&home, &own, &tmp);
+    let asked = eng.ask("hi");
     let err = tokio::time::timeout(std::time::Duration::from_secs(10), asked)
         .await
         .expect("the redirect is not followed")
