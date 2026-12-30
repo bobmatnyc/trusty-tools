@@ -563,11 +563,13 @@ fn the_canary_sync_waits_for_its_store_lock() {
 }
 
 /// The paths on which the item is made and the round trip ends before it has
-/// seen it.
-const ENDED_EARLY: [(&str, &str); 3] = [
-    ("datg", "echo oops"),
-    ("sync", "exec sleep 30"),
-    ("python", "touch applied; exit 3"),
+/// seen it; `None` removes the program, so its start raises.
+// #14595: no path waits for the child limit, so the limit can stay long and
+// a short stall of another child cannot reach it.
+const ENDED_EARLY: [(&str, Option<&str>); 3] = [
+    ("datg", Some("echo oops")),
+    ("sync", None),
+    ("python", Some("touch applied; exit 3")),
 ];
 
 #[test]
@@ -587,17 +589,21 @@ fn a_short_stall_of_dashboard_db_still_deletes_the_canary_item() {
 
 /// Runs the canary once per `(stub, body)` path, with `stall` first in the db
 /// stub, and checks the last db call deleted the item.
-fn deleted_on(paths: &[(&str, &str)], stall: &str) {
+fn deleted_on(paths: &[(&str, Option<&str>)], stall: &str) {
     for &(name, body) in paths {
-        let mut w = World::new();
-        w.limits.child = Duration::from_secs(3);
-        w.stub(name, body);
+        let w = World::new();
+        match body {
+            Some(body) => w.stub(name, body),
+            None => std::fs::remove_file(w.bin.join(name)).expect("rm stub"),
+        }
         let db = w.db_stub();
         w.stub("db", &format!("{stall}\necho \"$*\" >> db-args\n{db}"));
         let out = w.canary();
         assert!(out.starts_with("canary: "), "{name}: {out}");
         assert!(!out.contains("deleted"), "{name}: {out}");
-        let args = std::fs::read_to_string(w.root.join("db-args")).expect("args");
+        // #14595: a db that never wrote its args shows the canary's own line.
+        let args = std::fs::read_to_string(w.root.join("db-args"))
+            .unwrap_or_else(|e| panic!("{name}: no db-args ({e}); the canary said: {out}"));
         let last = args.lines().last();
         let want = Some("--actor selftest delete items D01");
         assert_eq!(last, want, "{name}");
