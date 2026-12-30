@@ -30,6 +30,11 @@
 #   <dir>/state, <dir>/home or <dir>/logs, or a --gateway that is or lies
 #   inside a path of PROD_PATHS below, a --dir that is the real home or
 #   holds it, and any dot-env-local file at or above <dir>/home (its cwd).
+#   Each check compares file identity (`-ef`) up the ancestor chain from the
+#   nearest existing parent, so case, a /System/Volumes/Data prefix, a
+#   symlink or a not-yet-made subfolder cannot pass it. Every refusal exits 1
+#   before the script writes anything. SANDBOX_GATEWAY_EXTRA_REFUSE adds one
+#   more path to refuse (the selftest uses it); nothing removes one.
 #   Limit: an authenticated request is still forwarded to ta-chat on
 #   127.0.0.1:47617 (Gateway.upstream_port); with the throwaway enrollment
 #   no device can be approved, so none is.
@@ -71,6 +76,7 @@ die() {
 usage() {
   echo "usage: scripts/sandbox_gateway_daemon.sh [--python PATH] [--gateway PATH] [--dir DIR]" >&2
   echo "           [--port N] [--tailnet-bind ADDR] [--dry-run]" >&2
+  echo "  --tailnet-bind ADDR always refuses today: the gateway binds 127.0.0.1 only" >&2
   echo "       scripts/sandbox_gateway_daemon.sh --stop DIR" >&2
   exit 2
 }
@@ -101,12 +107,46 @@ inside() {
   [ "$1" = "$2" ] || [ "${1#"$2"/}" != "$1" ]
 }
 
+# nearest_existing PATH: sets $NEAREST to PATH or its closest existing ancestor.
+NEAREST=""
+nearest_existing() {
+  local a="$1"
+  while [ ! -e "$a" ] && [ "$a" != / ]; do
+    a="${a%/*}"
+    [ -n "$a" ] || a=/
+  done
+  NEAREST="$a"
+}
+
+# same_or_below PATH ROOT: PATH (or, if missing, its nearest existing ancestor)
+# is the same file as ROOT or lies below it. #14756: compared with -ef, so case,
+# a /System/Volumes/Data prefix or a symlink cannot change the answer.
+same_or_below() {
+  local a
+  lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
+  inside "$(lower "$1")" "$(lower "$2")" && return 0
+  [ -e "$2" ] || return 1
+  nearest_existing "$1"
+  a="$NEAREST"
+  while :; do
+    [ ! "$a" -ef "$2" ] || return 0
+    [ "$a" != / ] || return 1
+    a="${a%/*}"
+    [ -n "$a" ] || a=/
+  done
+}
+
 # prod_check LABEL PATH: refuse PATH when it is or lies inside a PROD_PATHS entry.
 prod_check() {
   local p
   for p in "${PROD_PATHS[@]}"; do
-    ! inside "$2" "$p" || die "$1 $2 lies inside the production gateway path $p"
+    ! same_or_below "$2" "$p" || die "$1 $2 lies inside the production gateway path $p"
   done
+}
+
+# home_check LABEL PATH: refuse PATH when it is the real home or holds it.
+home_check() {
+  ! same_or_below "$REAL_HOME" "$2" || die "$1 $2 is or holds the real home"
 }
 
 # owned_tmp DIR: DIR is a dir this script made with mktemp.
@@ -217,6 +257,8 @@ PROD_PATHS=(
   "$REAL_HOME/Library/Application Support/trusty-agents"
   "$REAL_HOME/Library/LaunchAgents"
 )
+# Test hook: SANDBOX_GATEWAY_EXTRA_REFUSE only ADDS a path to refuse; it can never remove one.
+[ -z "${SANDBOX_GATEWAY_EXTRA_REFUSE:-}" ] || PROD_PATHS+=("$SANDBOX_GATEWAY_EXTRA_REFUSE")
 
 # Bind: loopback only (#14756). A tailnet address is named, never 0.0.0.0.
 BIND=127.0.0.1
@@ -252,6 +294,7 @@ prod_check "--gateway" "$GATEWAY"
 if [ -n "$DIR" ]; then
   case "$DIR" in /*) LEXICAL="$DIR" ;; *) LEXICAL="$PWD/$DIR" ;; esac
   prod_check "--dir" "${LEXICAL%/}"
+  home_check "--dir" "${LEXICAL%/}"
   resolve "$DIR"
   SANDBOX="$RESOLVED"
   [ -n "$SANDBOX" ] || die "--dir is not an existing directory: $DIR"
@@ -267,13 +310,14 @@ else
 fi
 
 if [ "${SANDBOX#<}" = "$SANDBOX" ]; then
-  ! inside "$REAL_HOME" "$SANDBOX" || die "--dir $SANDBOX is or holds the real home"
+  home_check "--dir" "$SANDBOX"
   prod_check "--dir" "$SANDBOX"
   for sub in state home logs; do
     if [ -e "$SANDBOX/$sub" ] || [ -L "$SANDBOX/$sub" ]; then
       resolve "$SANDBOX/$sub"
       [ -n "$RESOLVED" ] || die "<dir>/$sub exists but is not a directory"
       [ "$RESOLVED" = "$SANDBOX/$sub" ] || die "<dir>/$sub is a symlink to $RESOLVED"
+      prod_check "<dir>/$sub" "$RESOLVED"
     fi
   done
   # #9161: no dot-env-local file at or above the gateway's cwd.

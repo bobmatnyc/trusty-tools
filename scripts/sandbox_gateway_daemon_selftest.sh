@@ -94,6 +94,32 @@ check "--tailnet-bind of a tailnet address refuses until the gateway has a host 
 OUT="$(refuses --dir "$WORK/sb" --port 47620)"
 check "the production port refuses" '[[ "$OUT" == *"refused: --port 47620 is the production"* ]]'
 
+# #14756 fix round: the refusal compares file identity, not spelling. A stand-in
+# production dir (SANDBOX_GATEWAY_EXTRA_REFUSE only adds to the list) is reached
+# by other spellings; each real (not dry) run must exit 1 and write nothing.
+PRODX="$WORK/ProdState"
+mkdir -p "$PRODX/sub"
+ln -s "$PRODX" "$WORK/prodlink"
+DATA="/System/Volumes/Data$(cd "$WORK" && pwd -P)"
+spelled() {
+  local rc=0
+  OUT="$(SANDBOX_GATEWAY_EXTRA_REFUSE="$PRODX" "$LAUNCHER" --python "$FAKE" --gateway "$GW" --port 40126 --dir "$1" 2>&1)" || rc=$?
+  [ "$rc" -eq 1 ] && [[ "$OUT" == *"refused: --dir "*"lies inside the production gateway path"* ]] \
+    && [ "$(cd "$PRODX" && ls -A)" = sub ]
+}
+check "prod-case: a differently cased spelling refuses" 'spelled "$WORK/prodstate/sub"'
+check "prod-symlink: a symlink to a production path refuses" 'spelled "$WORK/prodlink"'
+check "prod-missing: a not-yet-existing subfolder under a production path refuses" 'spelled "$WORK/prodlink/new/deeper"'
+if [ -d "$DATA" ]; then
+  check "prod-data-prefix: the /System/Volumes/Data spelling refuses" 'spelled "$DATA/ProdState/sub"'
+  check "prod-data-missing: a missing subfolder under the Data spelling refuses" 'spelled "$DATA/ProdState/new"'
+  HOMEDATA="/System/Volumes/Data$(cd "$HOME" && pwd -P)"
+  OUT="$(refuses --dir "$HOMEDATA")"
+  check "home-data-prefix: the real home under the Data spelling refuses" '[[ "$OUT" == *"is or holds the real home"* ]]'
+else
+  echo "skip - /System/Volumes/Data spellings: no such volume path"
+fi
+
 # stop_case LOG: wait for the launcher's pidfile, --stop it, prove nothing is left.
 stop_case() {
   local label="$1" log="$2" bg="$3" dir="" pid="" i
@@ -146,6 +172,11 @@ if [ -n "$REAL_PY" ] && [ -x /usr/sbin/lsof ] && env -i PATH=/usr/bin:/bin "$REA
     code="$(curl -s --noproxy '*' -m 5 -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/api/threads" || true)"
     check "real: listens on 127.0.0.1:$port only" '[[ -n "$port" && "$listen" == "127.0.0.1:$port" ]]'
     check "real: an unsigned loopback request is refused ($code)" '[[ "$code" == 401 || "$code" == 403 || "$code" == 404 ]]'
+    # Upstream: no device can pair under the throwaway enrollment, so nothing reaches ta-chat.
+    enroll="$(curl -s --noproxy '*' -m 5 -o /dev/null -w '%{http_code}' -X POST -d '{}' "http://127.0.0.1:$port/mobile/enroll" || true)"
+    devices="$(env -i PATH=/usr/bin:/bin "$REAL_PY" -I -c 'import sqlite3, sys; print(sqlite3.connect(sys.argv[1]).execute("select count(*) from devices").fetchone()[0])' "$dir/state/devices.sqlite3" 2>&1 || true)"
+    upstream="$(/usr/sbin/lsof -nP -a -p "$pid" -iTCP:47617 2>/dev/null || true)"
+    check "real-upstream: pairing refused ($enroll), 0 devices ($devices), no ta-chat connection" '[[ "$enroll" == 4* && "$devices" == 0 && -z "$upstream" ]]'
   }
   READY=real_ready
   stop_case "real" "$WORK/real.log" $!
