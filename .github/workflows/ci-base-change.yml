@@ -31,6 +31,6 @@ jobs:
           OLD_BASE: ${{ github.event.changes.base.ref.from }}
           NEW_BASE: ${{ github.event.pull_request.base.ref }}
         run: |
-          msg="Base changed from ${OLD_BASE} to ${NEW_BASE}; CI has not run for this PR against it, so the PR stays blocked until it does. Close and reopen the PR to run CI against ${NEW_BASE} (a push also starts a run)."
+          msg="Base changed from ${OLD_BASE} to ${NEW_BASE}; a PR with no CI run against ${NEW_BASE} misses the required CI gate check and stays blocked until one runs; earlier results from a run against ${NEW_BASE} still count. To run CI now, close and reopen the PR (a push also starts a run)."
           echo "::warning::${msg}"
           echo "${msg}" >> "$GITHUB_STEP_SUMMARY"
