@@ -11,7 +11,7 @@ use crate::aws_signin::SignInError;
 use crate::aws_signin::board::{Board, BoardStore, PendingFlow};
 use crate::aws_signin::channel::{FlowOutcome, Notice};
 use crate::aws_signin::flow::OwnerStart;
-use crate::aws_signin::keeper::{Freshness, LapseAction, decide};
+use crate::aws_signin::keeper::{Clock as _, Freshness, LapseAction, decide};
 use crate::aws_signin::oidc::{OidcError, classify};
 use crate::aws_signin::settings::SelfStart;
 

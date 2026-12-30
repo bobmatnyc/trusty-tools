@@ -11571,6 +11571,7 @@ dependencies = [
  "async-trait",
  "aws-config",
  "aws-credential-types",
+ "aws-runtime",
  "aws-smithy-runtime-api",
  "aws-smithy-types",
  "axum",

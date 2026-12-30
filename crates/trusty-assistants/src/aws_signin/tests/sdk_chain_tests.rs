@@ -13,9 +13,9 @@ use std::sync::{Arc, Mutex};
 
 use aws_config::Region;
 use aws_config::profile::ProfileFileCredentialsProvider;
-use aws_config::profile::profile_file::{ProfileFileKind, ProfileFiles};
 use aws_config::provider_config::ProviderConfig;
 use aws_credential_types::provider::ProvideCredentials as _;
+use aws_runtime::env_config::file::{EnvConfigFileKind, EnvConfigFiles};
 use aws_smithy_runtime_api::client::http::{
     HttpClient, HttpConnector, HttpConnectorFuture, HttpConnectorSettings, SharedHttpConnector,
 };
@@ -117,9 +117,9 @@ async fn the_sdk_signs_inference_as_the_assumed_role() {
         ),
     )
     .expect("fake key file");
-    let files = ProfileFiles::builder()
-        .with_file(ProfileFileKind::Config, aws.join("config"))
-        .with_file(ProfileFileKind::Credentials, aws.join("credentials"))
+    let files = EnvConfigFiles::builder()
+        .with_file(EnvConfigFileKind::Config, aws.join("config"))
+        .with_file(EnvConfigFileKind::Credentials, aws.join("credentials"))
         .build();
     let sts = FakeSts::default();
     let provider_config = ProviderConfig::without_region()

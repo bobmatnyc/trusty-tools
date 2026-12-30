@@ -210,6 +210,10 @@ trusty-channels = { path = "../trusty-channels", version = "0.4.0", features = [
 aws-config = { workspace = true }
 aws-credential-types = { workspace = true }
 aws-smithy-runtime-api = "1.12"
+# The SDK's own profile-file types (`EnvConfigFiles`); aws-config's
+# `profile_file` aliases for them are deprecated. Already in the graph
+# through aws-config, and it has no default features.
+aws-runtime = "1.7"
 aws-smithy-types = { workspace = true }
 
 [lints.clippy]
