@@ -8,18 +8,25 @@
 //! appends to the log on each start. macOS newsyslog has no copytruncate, so
 //! only the process holding the log can rotate it without losing writes.
 //! What: [`arm`] runs one [`check`] at daemon start and then repeats it on a
-//! thread every [`CHECK_INTERVAL`]. A check acts only when fd 2 is the regular
-//! file at one of the two log paths. Past [`CAP_BYTES`] it renames `.1` to
-//! `.2` and the live file to `.1`, opens a fresh live file and `dup2`s it onto
-//! fd 2, so every later write follows. Two generations are kept. No code path
-//! truncates or deletes a log; the only loss is the old `.2` a rename
-//! replaces. A failed rename, open or `dup2` leaves fd 2 writing to a file, is
-//! written once to stderr by [`FailureLog`], and is retried on the next check.
+//! thread every [`CHECK_INTERVAL`] until its [`Watcher`] drops. The start
+//! check acts only when fd 2 is the regular file at one of the two log paths.
+//! Past [`CAP_BYTES`] it renames `.1` to `.2` and the live file to `.1`, opens
+//! a fresh live file and `dup2`s it onto fd 2, so every later write follows.
+//! Two generations are kept. No code path truncates or deletes a log; the only
+//! loss is the old `.2` a rename replaces. A failed rename, open or `dup2`
+//! leaves fd 2 writing to a file, is written once to stderr by [`FailureLog`],
+//! and is retried on the next check. Once armed, an fd that no longer names
+//! the live log or `.1` (moved to `.2`, or unlinked) is reopened onto the live
+//! path. A symlink at a log path is not rotated.
 //! Test: `a_restart_loop_keeps_the_live_log_bounded_with_two_generations`,
 //! `writes_past_the_cap_keep_every_file_bounded`,
 //! `lines_written_across_a_rotation_all_land_in_a_file`,
 //! `a_failed_rename_keeps_writing_to_the_live_log_and_retries_next_check`,
+//! `a_failed_live_rename_keeps_writing_to_the_live_log_and_retries_next_check`,
+//! `a_failed_dup2_keeps_the_fd_on_dot_1_and_retries_next_check`,
 //! `a_failed_reopen_keeps_the_old_fd_and_retries_next_check`,
+//! `an_armed_fd_left_on_dot_2_or_unlinked_is_reopened_onto_the_live_log`,
+//! `the_ticker_rotates_a_running_log_and_stops_with_its_watcher`,
 //! `a_daemon_start_rotates_an_oversized_launchd_log` (`tests/ask_daemon.rs`).
 
 // #12745: copied from trusty-browser stderr_rotation.rs (#13767), which copied
@@ -29,12 +36,15 @@ use std::io::Write as _;
 use std::os::fd::{AsRawFd as _, RawFd};
 use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use crate::assistants::AssistantInstanceId;
 
 /// Size past which the live log is rotated: 8 MiB, under the issue's 10 MB
-/// trigger. With `.1` and `.2` an instance holds at most about 24 MiB.
+/// trigger. Each file can reach the cap plus one check interval (or one
+/// start) of writes, so an instance holds about 24 MiB for a slow writer.
 pub const CAP_BYTES: u64 = 8 * 1024 * 1024;
 
 /// How often a running daemon checks the live log's size.
@@ -63,8 +73,9 @@ pub enum Outcome {
     UnderCap,
     /// The generations shifted and the fd now writes to a fresh live file.
     Rotated,
-    /// An earlier reopen failed after the shift, or another process rotated
-    /// the shared log; the fd now writes to the fresh live file.
+    /// An earlier reopen failed after the shift, another process rotated the
+    /// shared log, or an armed fd lost its name; the fd now writes to the
+    /// fresh live file.
     Reopened,
 }
 
@@ -78,6 +89,42 @@ pub struct RotationError {
     pub path: PathBuf,
     /// The OS error.
     pub source: std::io::Error,
+}
+
+/// The two OS calls a rotation can fail in after its checks: the seam the
+/// error-arm tests inject a failure through.
+///
+/// Why: #12745 — the live-file rename and the `dup2` cannot be made to fail
+/// from a test's file layout alone.
+/// What: [`Ops::REAL`] is `std::fs::rename` and `libc::dup2`.
+/// Test: `a_failed_live_rename_keeps_writing_to_the_live_log_and_retries_next_check`,
+/// `a_failed_dup2_keeps_the_fd_on_dot_1_and_retries_next_check`.
+#[derive(Debug, Clone, Copy)]
+pub struct Ops {
+    /// Rename `from` to `to`.
+    pub rename: fn(&Path, &Path) -> std::io::Result<()>,
+    /// Make `to` refer to the file `from` refers to.
+    pub dup2: fn(RawFd, RawFd) -> std::io::Result<()>,
+}
+
+impl Ops {
+    /// The real calls.
+    pub const REAL: Self = Self {
+        rename: real_rename,
+        dup2: real_dup2,
+    };
+}
+
+fn real_rename(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::rename(from, to)
+}
+
+fn real_dup2(from: RawFd, to: RawFd) -> std::io::Result<()> {
+    // SAFETY: `dup2` reads no memory; an invalid descriptor is an error return.
+    if unsafe { libc::dup2(from, to) } == -1 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
 }
 
 /// `fstat(fd)`, or `None` when the call fails.
@@ -99,9 +146,11 @@ fn identity(st: &libc::stat) -> (u64, u64) {
     (st.st_dev as u64, st.st_ino as u64)
 }
 
-/// True when `path` names the file with identity `id`. Any `stat` error is false.
+/// True when `path` itself (not a symlink's target) names the file with
+/// identity `id`. Any `lstat` error is false.
 fn names(path: &Path, id: (u64, u64)) -> bool {
-    std::fs::metadata(path).is_ok_and(|m| (m.dev(), m.ino()) == id)
+    // #12745: lstat, so a symlinked log is never renamed away from its target.
+    std::fs::symlink_metadata(path).is_ok_and(|m| (m.dev(), m.ino()) == id)
 }
 
 /// `<path>.<n>`.
@@ -115,9 +164,9 @@ pub(crate) fn generation(path: &Path, n: u8) -> PathBuf {
 ///
 /// What: a failed first rename leaves every file in place; a failed second
 /// rename leaves the live file in place with `.1` already moved to `.2`.
-fn shift(path: &Path) -> Result<(), RotationError> {
+fn shift(ops: &Ops, path: &Path) -> Result<(), RotationError> {
     let one = generation(path, 1);
-    match std::fs::rename(&one, generation(path, 2)) {
+    match (ops.rename)(&one, &generation(path, 2)) {
         Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(source) => {
@@ -128,7 +177,7 @@ fn shift(path: &Path) -> Result<(), RotationError> {
             });
         }
     }
-    std::fs::rename(path, &one).map_err(|source| RotationError {
+    (ops.rename)(path, &one).map_err(|source| RotationError {
         step: "rename",
         path: path.to_path_buf(),
         source,
@@ -140,7 +189,7 @@ fn shift(path: &Path) -> Result<(), RotationError> {
 /// What: the open happens first, so an open failure leaves `fd` untouched.
 /// `dup2` replaces `fd` atomically; `fd` is never closed. The temporary
 /// descriptor closes on return.
-fn reopen(fd: RawFd, path: &Path) -> Result<(), RotationError> {
+fn reopen(ops: &Ops, fd: RawFd, path: &Path) -> Result<(), RotationError> {
     let file = std::fs::OpenOptions::new()
         .append(true)
         .create(true)
@@ -151,32 +200,45 @@ fn reopen(fd: RawFd, path: &Path) -> Result<(), RotationError> {
             path: path.to_path_buf(),
             source,
         })?;
-    // SAFETY: both descriptors are open for the duration of the call.
-    if unsafe { libc::dup2(file.as_raw_fd(), fd) } == -1 {
-        return Err(RotationError {
-            step: "dup2",
-            path: path.to_path_buf(),
-            source: std::io::Error::last_os_error(),
-        });
-    }
-    Ok(())
+    (ops.dup2)(file.as_raw_fd(), fd).map_err(|source| RotationError {
+        step: "dup2",
+        path: path.to_path_buf(),
+        source,
+    })
+}
+
+/// One start check of `fd` against the log at `path`, with the real calls.
+/// Test: `a_restart_loop_keeps_the_live_log_bounded_with_two_generations`.
+pub fn check(fd: RawFd, path: &Path, cap: u64) -> Result<Outcome, RotationError> {
+    check_with(&Ops::REAL, fd, path, cap, false)
 }
 
 /// One rotation check of `fd` against the log at `path`.
 ///
 /// Why: fd 2 is launchd's (or the spawner's) open log; only the daemon can
 /// move it without losing a write.
-/// What: [`Outcome::NotOurs`] unless `fd` is a regular file that `path` (or
-/// `<path>.1`, after a failed reopen or another process's rotation) names.
-/// Over `cap` bytes it shifts the generations and reopens `path` onto `fd`.
-/// When `<path>.1` names `fd`, only the reopen is done. A failure returns
-/// `Err` with `fd` still writing to a file; it never panics.
+/// What: [`Outcome::NotOurs`] unless `fd` is a regular file. When `path`
+/// names `fd` and it is over `cap` bytes, it shifts the generations and
+/// reopens `path` onto `fd`. When `<path>.1` names `fd` (a failed reopen, or
+/// another process rotated), only the reopen is done. `armed` means an
+/// earlier check verified `fd` as this log, so a regular `fd` that `path` and
+/// `.1` no longer name (moved to `.2`, or unlinked) is reopened too (#12745).
+/// A failure returns `Err` with `fd` still writing to a file; it never panics.
 /// Test: `a_restart_loop_keeps_the_live_log_bounded_with_two_generations`,
 /// `writes_past_the_cap_keep_every_file_bounded`,
 /// `a_stderr_that_is_not_the_log_renames_nothing`,
 /// `a_failed_rename_keeps_writing_to_the_live_log_and_retries_next_check`,
-/// `a_failed_reopen_keeps_the_old_fd_and_retries_next_check`.
-pub fn check(fd: RawFd, path: &Path, cap: u64) -> Result<Outcome, RotationError> {
+/// `a_failed_live_rename_keeps_writing_to_the_live_log_and_retries_next_check`,
+/// `a_failed_dup2_keeps_the_fd_on_dot_1_and_retries_next_check`,
+/// `a_failed_reopen_keeps_the_old_fd_and_retries_next_check`,
+/// `an_armed_fd_left_on_dot_2_or_unlinked_is_reopened_onto_the_live_log`.
+pub fn check_with(
+    ops: &Ops,
+    fd: RawFd,
+    path: &Path,
+    cap: u64,
+    armed: bool,
+) -> Result<Outcome, RotationError> {
     let Some(st) = fstat(fd) else {
         return Ok(Outcome::NotOurs);
     };
@@ -189,12 +251,12 @@ pub fn check(fd: RawFd, path: &Path, cap: u64) -> Result<Outcome, RotationError>
         if size <= cap {
             return Ok(Outcome::UnderCap);
         }
-        shift(path)?;
-        reopen(fd, path)?;
+        shift(ops, path)?;
+        reopen(ops, fd, path)?;
         return Ok(Outcome::Rotated);
     }
-    if names(&generation(path, 1), id) {
-        reopen(fd, path)?;
+    if armed || names(&generation(path, 1), id) {
+        reopen(ops, fd, path)?;
         return Ok(Outcome::Reopened);
     }
     Ok(Outcome::NotOurs)
@@ -206,7 +268,8 @@ pub fn check(fd: RawFd, path: &Path, cap: u64) -> Result<Outcome, RotationError>
 /// the log the rotation cannot bound while it fails.
 /// What: [`FailureLog::line`] returns a line for the first error and for each
 /// change of error, none for a repeat, and one recovery line for the first
-/// success after a failure.
+/// check after a failure that acted on the log; [`Outcome::NotOurs`] is not a
+/// recovery.
 /// Test: `a_repeated_failure_is_logged_once_and_recovery_is_logged`.
 #[derive(Debug, Default)]
 pub struct FailureLog {
@@ -228,6 +291,8 @@ impl FailureLog {
                 self.failing = Some(msg);
                 Some(line)
             }
+            // #12745: a check that did not act on the log proves no recovery.
+            Ok(Outcome::NotOurs) => None,
             Ok(_) => self
                 .failing
                 .take()
@@ -236,23 +301,67 @@ impl FailureLog {
     }
 }
 
-/// Check once and write any [`FailureLog`] line; true unless `fd` is not the log.
+/// One check and its [`FailureLog`] line; true unless `fd` is not the log.
 ///
 /// What: the line goes to stderr, the log itself; a failed write of it is
 /// dropped, because stderr is the only place it could be reported.
-fn check_and_log(fd: RawFd, path: &Path, cap: u64, log: &mut FailureLog) -> bool {
-    let result = check(fd, path, cap);
+fn check_and_log(
+    ops: &Ops,
+    fd: RawFd,
+    path: &Path,
+    cap: u64,
+    armed: bool,
+    log: &mut FailureLog,
+) -> bool {
+    let result = check_with(ops, fd, path, cap, armed);
     if let Some(line) = log.line(&result) {
         let _ = writeln!(std::io::stderr(), "{line}");
     }
     !matches!(result, Ok(Outcome::NotOurs))
 }
 
-/// The watcher thread's body: sleep, check, forever.
-fn watch(fd: RawFd, path: PathBuf, cap: u64, interval: Duration, mut log: FailureLog) {
+/// The running ticker; dropping it stops the thread and waits for it.
+///
+/// Why: #12745 — the ticker must end with the daemon, not outlive it.
+/// What: `Drop` sets the stop flag, unparks the thread and joins it; a
+/// panicked ticker is written to stderr.
+/// Test: `the_ticker_rotates_a_running_log_and_stops_with_its_watcher`.
+#[derive(Debug)]
+pub struct Watcher {
+    stop: Arc<AtomicBool>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Drop for Watcher {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        if let Some(thread) = self.thread.take() {
+            thread.thread().unpark();
+            if thread.join().is_err() {
+                let _ = writeln!(
+                    std::io::stderr(),
+                    "ask daemon: log rotation panicked (#12745)"
+                );
+            }
+        }
+    }
+}
+
+/// The ticker's body: wait one interval (or an unpark), stop or check.
+fn watch(
+    fd: RawFd,
+    path: PathBuf,
+    cap: u64,
+    interval: Duration,
+    stop: Arc<AtomicBool>,
+    mut log: FailureLog,
+) {
     loop {
-        std::thread::sleep(interval);
-        check_and_log(fd, &path, cap, &mut log);
+        std::thread::park_timeout(interval);
+        if stop.load(Ordering::SeqCst) {
+            return;
+        }
+        check_and_log(&Ops::REAL, fd, &path, cap, true, &mut log);
     }
 }
 
@@ -262,9 +371,10 @@ fn watch(fd: RawFd, path: PathBuf, cap: u64, interval: Duration, mut log: Failur
 /// the log, and a start that fails restarts every 30 s under launchd.
 /// What: [`arm_with`] on fd 2 with [`CAP_BYTES`] and [`CHECK_INTERVAL`], for
 /// the launchd log under `$HOME` and the spawned log under the data dir; a
-/// path that cannot be resolved is skipped.
+/// path that cannot be resolved is skipped. Keep the [`Watcher`] for the
+/// daemon's lifetime.
 /// Test: `a_daemon_start_rotates_an_oversized_launchd_log` (`tests/ask_daemon.rs`).
-pub fn arm(id: &AssistantInstanceId) -> bool {
+pub fn arm(id: &AssistantInstanceId) -> Option<Watcher> {
     let mut candidates = Vec::with_capacity(2);
     if let Some(home) = dirs::home_dir() {
         candidates.push(launchd_log_in(&home, id));
@@ -277,32 +387,42 @@ pub fn arm(id: &AssistantInstanceId) -> bool {
 
 /// Run one check now per candidate path, then watch the first that is `fd`.
 ///
-/// What: returns `false`, starting nothing, when no candidate names `fd` (a
-/// tty, a pipe or a daemon run by hand). A first check that fails still starts
-/// the watcher, which retries. A thread that cannot start is written to
-/// stderr and the daemon runs on unbounded.
-/// Test: `a_restart_loop_keeps_the_live_log_bounded_with_two_generations`,
-/// `a_stderr_that_is_not_the_log_renames_nothing`.
-pub fn arm_with(fd: RawFd, candidates: &[PathBuf], cap: u64, interval: Duration) -> bool {
+/// What: `None`, starting nothing, when no candidate names `fd` (a tty, a
+/// pipe or a daemon run by hand). A first check that fails still starts the
+/// ticker, which retries. A thread that cannot start is written to stderr and
+/// the daemon runs on unbounded.
+/// Test: `a_stderr_that_is_not_the_log_renames_nothing`,
+/// `arm_rotates_and_watches_the_candidate_that_names_the_fd`,
+/// `the_ticker_rotates_a_running_log_and_stops_with_its_watcher`.
+pub fn arm_with(
+    fd: RawFd,
+    candidates: &[PathBuf],
+    cap: u64,
+    interval: Duration,
+) -> Option<Watcher> {
     let mut log = FailureLog::default();
-    let Some(path) = candidates
+    let path = candidates
         .iter()
-        .find(|path| check_and_log(fd, path, cap, &mut log))
-        .cloned()
-    else {
-        return false;
-    };
+        .find(|path| check_and_log(&Ops::REAL, fd, path, cap, false, &mut log))
+        .cloned()?;
+    let stop = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&stop);
     let spawned = std::thread::Builder::new()
         .name("log-rotation".to_owned())
-        .spawn(move || watch(fd, path, cap, interval, log));
-    if let Err(e) = spawned {
-        let _ = writeln!(
-            std::io::stderr(),
-            "ask daemon: log rotation not started: {e}; the log is unbounded (#12745)"
-        );
-        return false;
+        .spawn(move || watch(fd, path, cap, interval, flag, log));
+    match spawned {
+        Ok(thread) => Some(Watcher {
+            stop,
+            thread: Some(thread),
+        }),
+        Err(e) => {
+            let _ = writeln!(
+                std::io::stderr(),
+                "ask daemon: log rotation not started: {e}; the log is unbounded (#12745)"
+            );
+            None
+        }
     }
-    true
 }
 
 #[cfg(test)]

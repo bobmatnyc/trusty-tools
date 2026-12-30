@@ -186,7 +186,7 @@ fn a_stderr_that_is_not_the_log_renames_nothing() {
             "{label}"
         );
         assert!(
-            !arm_with(fd, &[path.clone()], CAP, Duration::from_secs(3600)),
+            arm_with(fd, &[path.clone()], CAP, Duration::from_secs(3600)).is_none(),
             "{label}: no watcher is armed"
         );
     }
@@ -215,7 +215,7 @@ fn arm_rotates_and_watches_the_candidate_that_names_the_fd() {
         CAP,
         Duration::from_secs(3600),
     );
-    assert!(armed, "the spawned log names the fd");
+    assert!(armed.is_some(), "the spawned log names the fd");
     file.write_all(b"new").expect("write");
     assert_eq!(
         read(&generation(&spawned, 1)),
@@ -323,4 +323,201 @@ fn a_repeated_failure_is_logged_once_and_recovery_is_logged() {
         .expect("recovery is written");
     assert!(recovered.contains("recovered"), "{recovered}");
     assert!(log.line(&Ok(Outcome::UnderCap)).is_none());
+    // #12745: a check that did not act on the log is no recovery.
+    assert!(log.line(&fail()).is_some());
+    assert!(
+        log.line(&Ok(Outcome::NotOurs)).is_none(),
+        "NotOurs is silent"
+    );
+    assert!(log.line(&fail()).is_none(), "the failure is still pending");
+}
+
+/// Ops whose live-file rename fails: `.1` -> `.2` still runs for real.
+fn live_rename_fails() -> Ops {
+    fn rename(from: &Path, to: &Path) -> std::io::Result<()> {
+        if from.extension().is_some_and(|e| e == "log") {
+            return Err(std::io::Error::from_raw_os_error(libc::EACCES));
+        }
+        std::fs::rename(from, to)
+    }
+    Ops {
+        rename,
+        ..Ops::REAL
+    }
+}
+
+/// Ops whose `dup2` always fails.
+fn dup2_fails() -> Ops {
+    fn dup2(_from: RawFd, _to: RawFd) -> std::io::Result<()> {
+        Err(std::io::Error::from_raw_os_error(libc::EBADF))
+    }
+    Ops { dup2, ..Ops::REAL }
+}
+
+/// #12745 error arm: the live-to-`.1` rename fails after `.1` moved to `.2`.
+/// The error names the live path and is written; the live log keeps every
+/// byte and the fd still writes to it; the next check rotates it.
+/// Test: this test.
+#[test]
+fn a_failed_live_rename_keeps_writing_to_the_live_log_and_retries_next_check() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = live(dir.path());
+    let seed = seed_oversized(&path);
+    std::fs::write(generation(&path, 1), b"older").expect("seed .1");
+    let mut file = open_append(&path);
+    let fd = file.as_raw_fd();
+
+    let result = check_with(&live_rename_fails(), fd, &path, CAP, false);
+    let err = result.as_ref().expect_err("the live rename must fail");
+    assert_eq!((err.step, err.path.as_path()), ("rename", path.as_path()));
+    let line = FailureLog::default()
+        .line(&result)
+        .expect("the failure is written");
+    assert!(line.contains("log rotation failed: rename"), "{line}");
+    file.write_all(b"after").expect("write");
+    let mut expected = seed.clone();
+    expected.extend_from_slice(b"after");
+    assert_eq!(read(&path), expected, "the live log keeps every byte");
+    assert!(!generation(&path, 1).exists(), "no new .1 was made");
+    assert_eq!(read(&generation(&path, 2)), b"older", "nothing was lost");
+
+    assert_eq!(check(fd, &path, CAP).expect("retry"), Outcome::Rotated);
+    assert_eq!(read(&generation(&path, 1)), expected);
+    assert_eq!(read(&generation(&path, 2)), b"older");
+}
+
+/// #12745 error arm: the `dup2` fails after the shift and the open. The error
+/// is written; the fd still writes to `.1`; the next check only reopens, with
+/// no second shift.
+/// Test: this test.
+#[test]
+fn a_failed_dup2_keeps_the_fd_on_dot_1_and_retries_next_check() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = live(dir.path());
+    let seed = seed_oversized(&path);
+    let mut file = open_append(&path);
+    let fd = file.as_raw_fd();
+
+    let result = check_with(&dup2_fails(), fd, &path, CAP, false);
+    assert_eq!(result.as_ref().expect_err("dup2 must fail").step, "dup2");
+    assert!(FailureLog::default().line(&result).is_some(), "written");
+    file.write_all(b"held").expect("write");
+    let mut expected = seed.clone();
+    expected.extend_from_slice(b"held");
+    assert_eq!(
+        read(&generation(&path, 1)),
+        expected,
+        "fd still writes to .1"
+    );
+    assert!(read(&path).is_empty(), "the fresh live log has no line yet");
+
+    assert_eq!(check(fd, &path, CAP).expect("retry"), Outcome::Reopened);
+    file.write_all(b"fresh").expect("write");
+    assert_eq!(read(&path), b"fresh", "fd now writes to the live log");
+    assert_eq!(read(&generation(&path, 1)), expected);
+    assert!(!generation(&path, 2).exists(), "no second shift");
+}
+
+/// #12745: once armed, an fd whose file moved to `.2` (two rotations by
+/// another process between checks) or was unlinked is reopened onto the live
+/// path; unarmed, the same fd is not ours.
+/// Test: this test.
+#[test]
+fn an_armed_fd_left_on_dot_2_or_unlinked_is_reopened_onto_the_live_log() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = live(dir.path());
+
+    let mut moved = open_append(&path);
+    std::fs::rename(&path, generation(&path, 2)).expect("move to .2");
+    assert_eq!(
+        check(moved.as_raw_fd(), &path, CAP).expect("unarmed"),
+        Outcome::NotOurs
+    );
+    let reopened = check_with(&Ops::REAL, moved.as_raw_fd(), &path, CAP, true);
+    assert_eq!(reopened.expect("armed"), Outcome::Reopened);
+    moved.write_all(b"one").expect("write");
+    assert_eq!(read(&path), b"one", "fd writes to the live log again");
+
+    std::fs::remove_file(&path).expect("unlink");
+    let reopened = check_with(&Ops::REAL, moved.as_raw_fd(), &path, CAP, true);
+    assert_eq!(reopened.expect("armed"), Outcome::Reopened);
+    moved.write_all(b"two").expect("write");
+    assert_eq!(read(&path), b"two", "fd writes to a named file again");
+}
+
+/// #12745: a symlink at the log path is not rotated, so its target is never
+/// left outside the generations.
+/// Test: this test.
+#[test]
+fn a_symlinked_log_is_not_rotated() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let target = dir.path().join("target.log");
+    let seed = seed_oversized(&target);
+    let path = live(dir.path());
+    std::os::unix::fs::symlink(&target, &path).expect("symlink");
+    let file = open_append(&target);
+
+    assert_eq!(
+        check(file.as_raw_fd(), &path, CAP).expect("check"),
+        Outcome::NotOurs
+    );
+    assert_eq!(read(&target), seed);
+    assert!(!generation(&path, 1).exists());
+}
+
+/// #12745 AC1: the ticker itself bounds a running daemon's log, and it stops
+/// when its [`Watcher`] drops, as at daemon exit.
+///
+/// Why: every other bound test calls `check` directly; this one guards the
+/// ticker's own call.
+/// Test: this test.
+#[test]
+fn the_ticker_rotates_a_running_log_and_stops_with_its_watcher() {
+    const TICK: Duration = Duration::from_millis(20);
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = live(dir.path());
+    let mut file = open_append(&path);
+    let watcher = arm_with(file.as_raw_fd(), &[path.clone()], CAP, TICK).expect("armed");
+    assert!(!generation(&path, 1).exists(), "under the cap at arm");
+
+    file.write_all(&vec![b'r'; CAP as usize + 1])
+        .expect("write past the cap");
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while !generation(&path, 1).exists() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the ticker never rotated"
+        );
+        std::thread::sleep(TICK);
+    }
+
+    let started = std::time::Instant::now();
+    drop(watcher);
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "drop stops the ticker"
+    );
+    file.write_all(&vec![b's'; CAP as usize + 1])
+        .expect("write past the cap");
+    // A negative check: ten ticks with no ticker must leave the log alone.
+    std::thread::sleep(TICK * 10);
+    assert!(!generation(&path, 2).exists(), "no rotation after the stop");
+    assert!(len(&path) > CAP, "the live log was not rotated again");
+}
+
+/// #12745 F1: the spawner appends to an instance log over the old 1 MiB cap
+/// instead of truncating it; the daemon's rotation bounds the file.
+/// Test: this test.
+#[test]
+fn the_spawner_appends_to_an_oversized_log() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("trusty-agents-e2e.log");
+    let seed = vec![b'o'; 2 * 1024 * 1024];
+    std::fs::write(&path, &seed).expect("seed log");
+
+    let mut file = crate::ask::daemon::client::open_log(&path).expect("open");
+    file.write_all(b"new").expect("write");
+    let mut expected = seed;
+    expected.extend_from_slice(b"new");
+    assert!(read(&path) == expected, "the old lines are kept");
 }

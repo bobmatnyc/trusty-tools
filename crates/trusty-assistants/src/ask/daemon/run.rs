@@ -109,9 +109,10 @@ pub struct DaemonExitCode(pub i32);
 pub async fn run_daemon(raw_id: &str) -> Result<DaemonExit, AskDaemonError> {
     init_tracing();
     // #12745: first, so a start that fails under KeepAlive cannot grow the log.
-    if let Ok(id) = crate::assistants::AssistantInstanceId::new(raw_id) {
-        super::log_rotation::arm(&id);
-    }
+    // The watcher lives until this function returns, then stops its ticker.
+    let _rotation = crate::assistants::AssistantInstanceId::new(raw_id)
+        .ok()
+        .and_then(|id| super::log_rotation::arm(&id));
     let home = resolve_home(None, raw_id)?;
     if let Some(reason) = crate::lifecycle::refusal(&home) {
         // #13116: a recorded stop exits 0 so launchd keeps it down; an
