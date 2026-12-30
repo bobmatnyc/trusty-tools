@@ -825,3 +825,109 @@ fn the_record_follows_an_overridden_assistants_root() {
     );
     assert!(!store.join(FILESTORE_DIR).exists());
 }
+
+// Bounded round, red-first: on 8f81a1a6a1 the walk resolved `root` by path,
+// so `read_dir` followed the link, the scan returned `Ok`, recorded
+// `secret.txt` from outside and deleted `a.txt`; the `matches!` fails there.
+#[test]
+fn a_store_root_swapped_for_a_link_is_never_read() {
+    let f = fixture();
+    put(f.root(), "a.txt", b"a");
+    scan(&f.store, &opts()).expect("baseline");
+    let outside = f.base.path().join("outside");
+    put(&outside, "secret.txt", b"secret");
+    fs::rename(f.root(), f.base.path().join("store-moved")).expect("move store");
+    symlink(&outside, f.root()).expect("swap in a link");
+
+    let swapped = scan(&f.store, &opts());
+    assert!(
+        matches!(swapped, Err(FileStoreError::Io { .. })),
+        "{swapped:?}"
+    );
+    assert_eq!(keys(&f), ["a.txt"], "nothing outside is recorded");
+    assert_eq!(changes(&f).len(), 1, "no add and no delete");
+}
+
+// Bounded round: a directory listed as a directory, then swapped for a link
+// just before the walk opens it, is refused and reported, never read.
+#[test]
+fn a_directory_swapped_for_a_link_mid_walk_is_never_read() {
+    let f = fixture();
+    put(f.root(), "d/x.txt", b"x");
+    scan(&f.store, &opts()).expect("baseline");
+    let outside = f.base.path().join("outside");
+    put(&outside, "secret.txt", b"secret");
+    let (root, base, target) = (
+        f.root().to_path_buf(),
+        f.base.path().to_path_buf(),
+        outside.clone(),
+    );
+    super::walk::seam::BEFORE_DIR.with(|hook| {
+        *hook.borrow_mut() = Some(Box::new(move |rel: &str| {
+            if rel == "d" {
+                fs::rename(root.join("d"), base.join("d-moved")).expect("move d");
+                symlink(&target, root.join("d")).expect("swap in a link");
+            }
+        }));
+    });
+    let report = scan(&f.store, &opts());
+    super::walk::seam::BEFORE_DIR.with(|hook| *hook.borrow_mut() = None);
+    let report = report.expect("scan");
+
+    assert!(!report.complete, "{report:?}");
+    assert!(
+        report.issues.iter().any(|i| i.path == "d"),
+        "{:?}",
+        report.issues
+    );
+    assert_eq!(keys(&f), ["d/x.txt"], "nothing outside, and no delete");
+    assert_eq!(changes(&f).len(), 1);
+    assert_eq!(
+        fs::read(outside.join("secret.txt")).expect("read"),
+        b"secret"
+    );
+}
+
+// Bounded round, red-first: on 8f81a1a6a1 the writer took `prev` from the
+// record, so it wrote one `assistant` modify with prev A and no `outside`
+// row; `rows.len() == 2` fails there. The second half wrote no row at all.
+#[test]
+fn an_outside_edit_before_a_ta_write_is_recorded_first() {
+    let f = fixture();
+    put(f.root(), "a.md", b"A");
+    scan(&f.store, &opts()).expect("baseline");
+    fs::write(f.root().join("a.md"), b"BB").expect("outside edit");
+
+    write_file(&f.store, "a.md", b"CCC", &opts()).expect("write");
+    let rows: Vec<Change> = changes(&f).into_iter().skip(1).collect();
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert_eq!(
+        (rows[0].kind, rows[0].who),
+        (ChangeKind::Modify, Who::Outside)
+    );
+    assert_eq!(rows[0].sha256, Some(sha(b"BB")));
+    assert_eq!(rows[0].prev_sha256, Some(sha(b"A")));
+    assert_eq!(
+        (rows[1].kind, rows[1].who),
+        (ChangeKind::Modify, Who::Assistant)
+    );
+    assert_eq!(rows[1].sha256, Some(sha(b"CCC")));
+    assert_eq!(rows[1].prev_sha256, Some(sha(b"BB")));
+    assert_eq!(scan(&f.store, &opts()).expect("scan").changes(), 0);
+
+    // An outside delete, then a write of the bytes the record already holds.
+    fs::remove_file(f.root().join("a.md")).expect("outside delete");
+    write_file(&f.store, "a.md", b"CCC", &opts()).expect("write");
+    let rows: Vec<Change> = changes(&f).into_iter().skip(3).collect();
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert_eq!(
+        (rows[0].kind, rows[0].who),
+        (ChangeKind::Delete, Who::Outside)
+    );
+    assert_eq!(rows[0].prev_sha256, Some(sha(b"CCC")));
+    assert_eq!(
+        (rows[1].kind, rows[1].who),
+        (ChangeKind::Add, Who::Assistant)
+    );
+    assert_eq!(rows[1].prev_sha256, None);
+}

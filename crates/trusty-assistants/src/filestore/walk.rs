@@ -3,27 +3,72 @@
 //! Why: the scan compares the tree with the record; the walk must never
 //! follow a link, open an excluded name, block on a FIFO, or read an unread
 //! directory as empty.
-//! What: [`walk`] lists the tree depth-first. A file or link whose stamp
+//! What: [`walk`] opens the store root once with `O_NOFOLLOW` and lists the
+//! tree depth-first through directory handles: each directory is opened
+//! relative to its parent's handle with `O_DIRECTORY|O_NOFOLLOW`, each entry
+//! is read with `statat(AT_SYMLINK_NOFOLLOW)`, and each file is opened
+//! relative to its directory with `O_NOFOLLOW`. No path string is resolved
+//! again after the root, so a directory swapped for a link during the walk
+//! is refused (`blind`), never followed. A file or link whose stamp
 //! ([`Stamp`]: kind, size, mtime, ctime, inode) equals the recorded one is
 //! taken from the record unhashed, unless `full` asks for a full rehash. A
 //! directory that cannot be read, or an entry whose type cannot be read, is
 //! `blind` (nothing recorded under it is a delete); a path that cannot be
 //! read is `kept` (its recorded state stays). Either makes the walk
 //! incomplete.
-//! Test: `super::tests::an_unreadable_file_is_reported_and_its_state_does_not_advance`,
+//! Test: `super::tests::a_store_root_swapped_for_a_link_is_never_read`,
+//! `super::tests::a_directory_swapped_for_a_link_mid_walk_is_never_read`,
+//! `super::tests::an_unreadable_file_is_reported_and_its_state_does_not_advance`,
 //! `super::tests::an_unread_entry_type_blocks_deletes_under_it`,
 //! `super::tests::excluded_names_are_never_recorded_or_opened`.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
+use std::ffi::CStr;
+use std::fs::File;
 use std::io;
+use std::os::fd::{AsFd, BorrowedFd};
 use std::path::Path;
+
+use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags, open, openat, readlinkat, statat};
+use rustix::io::Errno;
 
 use super::FileStoreError;
 use super::exclude::is_excluded;
-use super::hash::{Stamp, hash_file, hash_link};
+use super::hash::{Stamp, hash_open, hash_target};
 use super::record::{EntryKind, FileRow};
 use super::scan::ScanIssue;
+
+/// How a directory is opened: to list it, never through a link.
+fn dir_flags() -> OFlags {
+    OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC
+}
+
+/// A test hook run with a directory's store-relative path just before the
+/// walk opens it, so a test can swap the directory for a link at that point.
+#[cfg(test)]
+pub(crate) mod seam {
+    use std::cell::RefCell;
+
+    type Hook = Box<dyn FnMut(&str)>;
+
+    thread_local! {
+        pub(crate) static BEFORE_DIR: RefCell<Option<Hook>> = const { RefCell::new(None) };
+    }
+
+    pub(super) fn before_dir(rel: &str) {
+        BEFORE_DIR.with(|hook| {
+            if let Some(hook) = hook.borrow_mut().as_mut() {
+                hook(rel);
+            }
+        });
+    }
+}
+
+/// Production: no hook.
+#[cfg(not(test))]
+mod seam {
+    pub(super) fn before_dir(_rel: &str) {}
+}
 
 /// What the walk found.
 #[derive(Debug, Default)]
@@ -76,97 +121,104 @@ pub(super) fn walk(
     prev: &BTreeMap<String, FileRow>,
     full: bool,
 ) -> Result<Walk, FileStoreError> {
+    // The root: no scan, so nothing reads as deleted.
+    let fail = |e: Errno| FileStoreError::Io {
+        what: "read the store (a link is not followed)",
+        path: root.to_path_buf(),
+        source: io::Error::from(e),
+    };
+    let dir = open(root, dir_flags(), Mode::empty()).map_err(fail)?;
     let mut w = Walk::default();
-    let mut dirs = vec![String::new()];
-    while let Some(rel) = dirs.pop() {
-        let dir = if rel.is_empty() {
-            root.to_path_buf()
-        } else {
-            root.join(&rel)
-        };
-        let entries = match fs::read_dir(&dir) {
-            Ok(entries) => entries,
-            // The root itself: no scan, so nothing reads as deleted.
-            Err(e) if rel.is_empty() => {
-                return Err(FileStoreError::Io {
-                    what: "read the store",
-                    path: dir,
-                    source: e,
-                });
-            }
-            Err(e) => {
-                w.issue(&rel, format!("directory not read ({e})"));
-                w.blind.push(rel);
-                continue;
-            }
-        };
-        for entry in entries {
-            let entry = match entry {
-                Ok(entry) => entry,
-                Err(e) => {
-                    w.issue(&rel, format!("directory not fully read ({e})"));
-                    w.blind.push(rel.clone());
-                    break;
-                }
-            };
-            let name = entry.file_name();
-            let Some(name) = name.to_str() else {
-                let shown = join(&rel, &name.to_string_lossy());
-                w.issue(&shown, "the name is not UTF-8; not tracked");
-                continue;
-            };
-            // The name is checked before anything else is read about the entry.
-            if is_excluded(name) {
-                continue;
-            }
-            let path = join(&rel, name);
-            let file_type = match entry.file_type() {
-                Ok(t) => t,
-                Err(e) => {
-                    // It may be a directory: nothing under it is a delete either.
-                    w.issue(&path, format!("type not read ({e})"));
-                    w.blind.push(path.clone());
-                    w.kept.insert(path);
-                    continue;
-                }
-            };
-            let kind = if file_type.is_dir() {
-                dirs.push(path);
-                continue;
-            } else if file_type.is_symlink() {
-                EntryKind::Link
-            } else if file_type.is_file() {
-                EntryKind::File
-            } else {
-                // Sockets, FIFOs and devices are never opened and not tracked.
-                continue;
-            };
-            observe(&mut w, prev, &path, &root.join(&path), kind, full);
-        }
-    }
+    list(&mut w, dir.as_fd(), "", prev, full).map_err(fail)?;
     Ok(w)
 }
 
-/// `lstat` one path; hash it when its stamp differs from the record or `full`.
+/// List the open directory `dir` (store-relative `rel`) and everything below
+/// it; `Err` only when `dir` itself cannot be listed.
+fn list(
+    w: &mut Walk,
+    dir: BorrowedFd<'_>,
+    rel: &str,
+    prev: &BTreeMap<String, FileRow>,
+    full: bool,
+) -> Result<(), Errno> {
+    for entry in Dir::read_from(dir)? {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(e) => {
+                w.issue(
+                    rel,
+                    format!("directory not fully read ({})", io::Error::from(e)),
+                );
+                w.blind.push(rel.to_string());
+                break;
+            }
+        };
+        let raw = entry.file_name();
+        if matches!(raw.to_bytes(), b"." | b"..") {
+            continue;
+        }
+        let Ok(name) = raw.to_str() else {
+            let shown = join(rel, &raw.to_string_lossy());
+            w.issue(&shown, "the name is not UTF-8; not tracked");
+            continue;
+        };
+        // The name is checked before anything else is read about the entry.
+        if is_excluded(name) {
+            continue;
+        }
+        let path = join(rel, name);
+        let stat = match statat(dir, raw, AtFlags::SYMLINK_NOFOLLOW) {
+            Ok(stat) => stat,
+            // Gone since the directory was listed: absent, so a delete if recorded.
+            Err(Errno::NOENT) => continue,
+            Err(e) => {
+                // It may be a directory: nothing under it is a delete either.
+                w.issue(&path, format!("type not read ({})", io::Error::from(e)));
+                w.blind.push(path.clone());
+                w.kept.insert(path);
+                continue;
+            }
+        };
+        let stamp = Stamp::of_stat(&stat);
+        match FileType::from_raw_mode(stat.st_mode) {
+            FileType::Directory => {
+                seam::before_dir(&path);
+                let listed = openat(dir, raw, dir_flags(), Mode::empty())
+                    .and_then(|sub| list(w, sub.as_fd(), &path, prev, full));
+                if let Err(e) = listed {
+                    // LOOP or NOTDIR: swapped for a link since it was listed.
+                    w.issue(
+                        &path,
+                        format!("directory not read ({})", io::Error::from(e)),
+                    );
+                    w.blind.push(path);
+                }
+            }
+            FileType::Symlink => observe(w, prev, dir, raw, &path, EntryKind::Link, stamp, full),
+            FileType::RegularFile => {
+                observe(w, prev, dir, raw, &path, EntryKind::File, stamp, full);
+            }
+            // Sockets, FIFOs and devices are never opened and not tracked.
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// One file or link: taken from the record when its stamp is unchanged
+/// (and not `full`), else hashed relative to `dir` without following a link.
+#[allow(clippy::too_many_arguments)]
 fn observe(
     w: &mut Walk,
     prev: &BTreeMap<String, FileRow>,
+    dir: BorrowedFd<'_>,
+    raw: &CStr,
     path: &str,
-    abs: &Path,
     kind: EntryKind,
+    stamp: Stamp,
     full: bool,
 ) {
-    let meta = match fs::symlink_metadata(abs) {
-        Ok(meta) => meta,
-        // Gone since the directory was listed: absent, so a delete if recorded.
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return,
-        Err(e) => {
-            w.issue(path, format!("not read ({e})"));
-            w.kept.insert(path.to_string());
-            return;
-        }
-    };
-    let stamp = Stamp::of(&meta);
     if let Some(old) = prev.get(path)
         && !full
         && old.kind == kind
@@ -176,14 +228,23 @@ fn observe(
         return;
     }
     let hashed = match kind {
-        EntryKind::File => hash_file(abs),
-        EntryKind::Link => hash_link(abs).map(|sha| (stamp, sha)),
+        EntryKind::File => {
+            let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
+            openat(dir, raw, flags, Mode::empty())
+                .map_err(io::Error::from)
+                .and_then(|fd| hash_open(File::from(fd)))
+        }
+        EntryKind::Link => readlinkat(dir, raw, Vec::new())
+            .map_err(io::Error::from)
+            .map(|target| (stamp, hash_target(target.as_bytes()))),
     };
     match hashed {
         Ok((stamp, sha256)) => {
             w.hashed += 1;
             w.seen.insert(path.to_string(), row(kind, stamp, sha256));
         }
+        // Gone since it was listed: absent, so a delete if recorded.
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
         Err(e) => {
             w.issue(path, format!("not hashed ({e})"));
             w.kept.insert(path.to_string());
