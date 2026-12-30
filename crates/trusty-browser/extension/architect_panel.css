@@ -1,34 +1,83 @@
-/* #13300: the Architect side panel. */
-:root { font: 14px/1.45 system-ui, sans-serif; color: #38281e; background: #fffaf3; }
-body { margin: 0; display: flex; flex-direction: column; height: 100vh; }
-[hidden] { display: none !important; }
-header { padding: 10px 12px 6px; border-bottom: 1px solid #ead9c8; }
-h1 { margin: 0 0 6px; font-size: 15px; font-weight: 650; }
-.status { padding: 6px 8px; border-radius: 6px; color: white; font-size: 12px; }
-.status strong { display: block; }
-.status.online { background: #2f6b2f; }
-.status.architect_unknown { background: #6f6157; }
-.status.architect_down { background: #8a5a00; }
-.status.unconfigured { background: #7a3b6b; }
-.status.disconnected { background: #902f0a; }
-nav { padding: 6px 12px; border-bottom: 1px solid #ead9c8; }
-#threads { list-style: none; margin: 0 0 6px; padding: 0; display: flex; flex-wrap: wrap; gap: 4px; }
-.thread { width: auto; min-height: 26px; padding: 2px 8px; font-weight: 500; }
-.thread.selected { background: #a73b0d; color: white; }
-.unread { font-weight: 700; }
-main { flex: 1; overflow-y: auto; padding: 8px 12px; }
-#messages { list-style: none; margin: 0; padding: 0; }
-.message { margin: 0 0 8px; padding: 6px 8px; border-radius: 6px; background: #f1e7da; }
-.message.architect { background: #e6eef6; }
-.message.failed { outline: 1px solid #902f0a; }
-.meta { font-size: 11px; color: #6f6157; }
-.body { white-space: pre-wrap; overflow-wrap: anywhere; }
-form { padding: 8px 12px 12px; border-top: 1px solid #ead9c8; }
-textarea { box-sizing: border-box; width: 100%; font: inherit; resize: vertical; }
-output { display: block; font-size: 12px; color: #902f0a; }
-button {
-  display: block; width: 100%; min-height: 30px; margin-top: 4px; padding: 4px 10px; border: 1px solid #93360d;
-  border-radius: 7px; color: white; background: #a73b0d; font: inherit; font-weight: 650; cursor: pointer;
+/* #13300: the Architect side panel. Text and icon colours meet WCAG AA on the surfaces they sit on, in both schemes. */
+:root {
+  color-scheme: light dark;
+  --canvas: #faf9f5; --surface: #ffffff; --soft: #efede4; --line: #dddad0; --edge: #8d897d;
+  --text: #1f1e1b; --muted: #66635a; --accent: #a8492a; --on-accent: #ffffff; --error: #a32a1c;
+  --online: #2f7a3d; --down: #a15c00; --unknown: #757167; --off: #c0392b;
+  color: var(--text); background: var(--canvas);
 }
-button:disabled { opacity: .65; cursor: default; }
-.secondary { background: transparent; color: #68361d; border-color: #cdb6a4; }
+@media (prefers-color-scheme: dark) {
+  :root {
+    --canvas: #262624; --surface: #30302e; --soft: #3a3937; --line: #45443f; --edge: #8d897d;
+    --text: #f3f1ea; --muted: #b5b2a7; --accent: #e79475; --on-accent: #1f1e1b; --error: #ff9d8c;
+    --online: #6fc07d; --down: #e3a54a; --unknown: #a5a196; --off: #f0796a;
+  }
+}
+/* Chrome gives an extension page's body its own font size, 75%; the font set here replaces it. */
+body { margin: 0; font: 14px/1.5 system-ui, sans-serif; display: flex; flex-direction: column; height: 100vh; overflow-wrap: anywhere; }
+[hidden] { display: none !important; }
+h1, h2, p { margin: 0; }
+button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+button:disabled, button[aria-disabled="true"] { cursor: default; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+svg { display: block; width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+
+header { display: flex; align-items: center; gap: 4px; padding: 6px 8px; }
+h1 { font-size: 15px; font-weight: 600; margin-left: 4px; }
+.icon { flex: none; display: flex; align-items: center; gap: 4px; height: 32px; padding: 0 6px; border-radius: 8px; color: var(--muted); }
+.icon:hover, .icon[aria-expanded="true"] { color: var(--text); background: var(--soft); }
+#new-thread { margin-left: auto; }
+.badge {
+  box-sizing: border-box; min-width: 16px; height: 16px; padding: 0 4px;
+  border-radius: 8px; color: var(--on-accent); background: var(--accent); font-size: 11px; font-weight: 700; line-height: 16px;
+}
+/* The dot is 8px; the button around it is a 24px target. */
+.connection { flex: none; display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border-radius: 50%; }
+.connection::before { content: ""; box-sizing: border-box; width: 8px; height: 8px; border: 4px solid var(--unknown); border-radius: 50%; }
+.connection.online::before { border-color: var(--online); }
+.connection.architect_down::before { border-color: var(--down); }
+.connection.architect_unknown::before { border-width: 2px; }
+.connection.unconfigured::before, .connection.disconnected::before { border-color: var(--off); }
+
+.status { padding: 8px 16px; border-block: 1px solid var(--line); background: var(--soft); font-size: 13px; line-height: 1.4; }
+.status strong { display: block; font-weight: 600; }
+/* Closed, the status leaves the view but stays in the accessibility tree, so a change is announced. */
+.status:empty, header:has(#connection[aria-expanded="false"]) + .status {
+  position: absolute; width: 1px; height: 1px; padding: 0; border: 0; overflow: hidden; clip-path: inset(50%);
+}
+
+.stage { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+main { flex: 1; min-height: 0; overflow-y: auto; padding: 12px 16px 8px; }
+main:focus-visible { outline-offset: -2px; }
+#empty { display: grid; align-content: center; gap: 6px; min-height: 100%; text-align: center; text-wrap: balance; color: var(--muted); }
+#empty h2 { font-size: 18px; font-weight: 500; color: var(--text); }
+#messages { list-style: none; margin: 0 auto; padding: 0; max-width: 720px; }
+.message { margin: 0 0 20px; }
+.meta { margin-bottom: 4px; font-size: 12px; line-height: 1.4; color: var(--muted); }
+.body { white-space: pre-wrap; }
+.owner { display: flex; flex-direction: column; align-items: flex-end; padding-left: 32px; }
+.owner .meta { text-align: right; }
+.owner .body { box-sizing: border-box; max-width: 100%; padding: 8px 12px; border-radius: 14px; background: var(--soft); }
+.failed .body { box-shadow: inset 0 0 0 1px var(--error); }
+.note { margin-top: 4px; font-size: 12px; line-height: 1.4; text-align: right; color: var(--error); }
+
+form { box-sizing: border-box; width: 100%; max-width: 752px; margin: 0 auto; padding: 4px 12px 12px; }
+output { display: block; font-size: 13px; line-height: 1.4; color: var(--error); }
+output:not(:empty) { padding: 0 4px 6px; }
+.box { display: flex; align-items: flex-end; gap: 6px; padding: 6px; border: 1px solid var(--line); border-radius: 18px; background: var(--surface); box-shadow: 0 1px 4px rgb(0 0 0 / .06); }
+.box:focus-within { border-color: var(--edge); }
+textarea { flex: 1; min-width: 0; min-height: 32px; box-sizing: border-box; padding: 5px 0 5px 8px; border: 0; outline: 0; resize: none; font: inherit; color: inherit; background: none; }
+textarea::placeholder { color: var(--muted); opacity: 1; }
+#send { flex: none; display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border-radius: 12px; color: var(--on-accent); background: var(--accent); }
+#send:disabled { color: var(--muted); background: var(--soft); }
+
+#history { position: absolute; inset: 0; overflow-y: auto; padding: 8px; background: var(--canvas); }
+#history h2, #no-threads { padding: 4px 10px; font-size: 12px; font-weight: 600; color: var(--muted); }
+#no-threads { font-weight: 400; }
+#threads { list-style: none; margin: 0; padding: 0; }
+.thread { display: block; box-sizing: border-box; width: 100%; padding: 9px 32px 9px 10px; border-radius: 8px; text-align: left; position: relative; }
+.thread:hover, .thread.selected { background: var(--soft); }
+.thread:focus-visible { outline-offset: -2px; }
+.thread.selected { font-weight: 600; }
+.thread.selected::after { content: "✓" / ""; position: absolute; right: 12px; }
+.unread { font-weight: 700; color: var(--accent); }

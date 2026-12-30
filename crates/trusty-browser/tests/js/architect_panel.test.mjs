@@ -164,7 +164,7 @@ function fakeDom() {
       set textContent(v) { this.own = String(v); this.children = []; },
       set innerHTML(_) { throw new Error("innerHTML used"); },
       append(...c) { this.children.push(...c); }, replaceChildren(...c) { this.own = ""; this.children = c; },
-      addEventListener(type, fn) { this.on[type] = fn; }, scrollIntoView() {}};
+      addEventListener(type, fn) { this.on[type] = fn; }, scrollIntoView() {}, focus() {}};
     created.push(el);
     return el;
   };
@@ -175,7 +175,8 @@ function fakeDom() {
 const pageSource = await readFile(new URL("../../extension/architect_panel.js", import.meta.url), "utf8");
 // `clock.now` is the page's Date.now(). `f` binds the page to a worker fixture: it reads that worker's storage,
 //   hears its writes and sends it every message but panel_status.
-async function panelPage({data, state = "online", clock = {now:0}, f} = {}) {
+// `onSend` answers panel_send, or throws as a stopped worker does.
+async function panelPage({data, state = "online", clock = {now:0}, f, onSend} = {}) {
   const dom = fakeDom(), sent = [], intervals = [], ticks = [], heard = [];
   const {local:store} = f?.chrome.storage ?? {};
   const local = f ? {...store} : {get:async () => ({architect_panel:structuredClone(data)})};
@@ -191,6 +192,7 @@ async function panelPage({data, state = "online", clock = {now:0}, f} = {}) {
   }
   const chrome = {storage:{local, onChanged:{addListener(fn) { heard.push(fn); }}},
     runtime:{sendMessage:async msg => { sent.push(plain(msg));
+      if (onSend && msg.type === "panel_send") return onSend(plain(msg));
       return msg.type === "panel_status" ? {ok:true, state} : f ? ask(f, plain(msg)) : {ok:true}; }}};
   vm.runInNewContext(pageSource, {document:dom.document, chrome, Date:{now:() => clock.now}, ResizeObserver:class { observe() {} },
     setInterval:(fn, ms) => { intervals.push(ms); ticks.push(fn); return 0; }});
@@ -399,4 +401,73 @@ test("saving the selection and read marks never overwrites a reply stored at the
   assert.equal(stored(f).selected, "t-1", "the last click wins");
   assert.deepEqual(page.titles(), ["Thread 1", "Thread 2 · new reply"].map((t, i) => stored(f).threads[i].unread ? t : t.split(" · ")[0]));
   assert.equal(stored(f).threads[0].unread, undefined, "the open thread is read");
+});
+
+// #13300: the redesigned page. Its keyboard, focus and layout are tested in tests/extension/test_architect_panel.mjs.
+const oneThread = (messages = []) => ({threads:[{id:"t-1", title:"Thread 1", messages}], seen:[]});
+async function submit(page, text) {
+  page.el("text").value = text;
+  page.el("composer").on.submit({preventDefault() {}});
+  await settle();
+}
+const DENIES = /not sent|not delivered|did not reach|not reach/i;
+
+test("a refused send keeps the text and says it was not sent", async () => {
+  const f = await withOldState();
+  const page = await panelPage({f});
+  await submit(page, "bad \u0001 text");
+  assert.equal(page.el("text").value, "bad \u0001 text");
+  assert.match(page.el("notice").textContent, /^Not sent\. The text is too long or holds characters/);
+  assert.deepEqual(page.texts(), ["first", "old answer"], "nothing was stored");
+  assert.equal(page.el("send").disabled, false, "the owner can correct it and send again");
+  // Text typed while the send was open is kept too.
+  let refuse;
+  const typing = await panelPage({data:oneThread(), onSend:() => new Promise(done => { refuse = done; })});
+  await submit(typing, "one");
+  assert.equal(typing.el("send").disabled, true);
+  typing.el("text").value = "two";
+  refuse({ok:false, error:"UnknownThread"});
+  await settle();
+  assert.equal(typing.el("text").value, "one\n\ntwo");
+});
+
+test("a lost answer never says the message was not sent", async () => {
+  // A worker that stopped, no answer, and a write that failed after the request: each can follow a delivery.
+  const lost = {stopped:() => { throw new Error("The message port closed before a response was received."); },
+    silent:() => undefined, late:() => ({ok:false, error:"Failed"})};
+  for (const [name, onSend] of Object.entries(lost)) {
+    const page = await panelPage({data:oneThread(), onSend});
+    await submit(page, "hello");
+    assert.equal(page.el("text").value, "hello", name);
+    assert.match(page.el("notice").textContent, /may have reached the Architect/, name);
+    assert.doesNotMatch(page.el("notice").textContent, DENIES, name);
+  }
+});
+
+test("a stored failure explains its error and claims non-delivery only for a refusal", async () => {
+  const refused = ["PanelNotConfigured", "PanelStateUnavailable", "PanelInboxUnavailable", "PanelTaskIdsExhausted", "InvalidRequest"];
+  const open = ["Timeout", "NotConnected", "SendFailed", "constructor"];
+  const messages = [...refused, ...open].map((error, i) => ({key:"m" + i, role:"owner", text:"x", state:"failed", error, at:1}));
+  const page = await panelPage({data:oneThread(messages)});
+  const notes = page.el("messages").children.map(li => li.children[2]?.textContent ?? "");
+  for (const [i, error] of refused.entries()) assert.match(notes[i], /^Not sent\. ./, error);
+  for (const [i, error] of open.entries()) {
+    assert.match(notes[refused.length + i], /may have reached the Architect/, error);
+    assert.doesNotMatch(notes[refused.length + i], DENIES, error);
+  }
+});
+
+test("markup in a title, a message and an error renders as text", async () => {
+  const payload = "<img src=x onerror=alert(1)>";
+  const data = {seen:[], threads:[{id:"t-1", title:payload, messages:[{key:"m", role:"owner", text:payload, state:"failed", error:payload}]}]};
+  const page = await panelPage({data});
+  assert.deepEqual([page.titles(), page.texts(), page.metas()], [[payload], [payload], ["You · failed: " + payload]]);
+  assert.equal(page.created.some(el => el.tagName === "IMG"), false);
+});
+
+test("a poll that finds the same state does not announce it again", async () => {
+  const page = await panelPage({data:oneThread(), state:"architect_down"});
+  const label = page.el("status").children[0];
+  await page.tick();
+  assert.equal(page.el("status").children[0], label);
 });

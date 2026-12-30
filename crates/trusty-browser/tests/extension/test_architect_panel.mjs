@@ -1,4 +1,4 @@
-// #13420: the Architect panel page and the worker behind it, in real Chromium with a temporary profile.
+// #13300, #13420: the Architect panel page and the worker behind it, in real Chromium with a temporary profile.
 // Why: the fake DOM has no layout, so it cannot show whether a reply is on screen; the fake storage cannot show
 //   that Chrome's own local storage area keeps a reply written beside a selection.
 // What: seeds the stored threads, opens architect_panel.html at a side panel's size and hands the worker's panel
@@ -314,4 +314,215 @@ test("selection and unread marks survive a real reload beside concurrent replies
     await page.run(CLICK, "Thread 1");
     const read = await until(page, "the mark did not clear", v => v.threads[0] === "Thread 1");
     assert.deepEqual([read.text, read.endShown], ["last", true], says("opening the unread thread", read));
+  }));
+
+// #13300: the redesigned page: history, states, composer and width.
+const KEYS = {Escape:27, Enter:13, Tab:9, ArrowDown:40, ArrowUp:38, Home:36, End:35};
+async function press(page, key, modifiers = 0) {
+  const event = {key, code:key, modifiers, windowsVirtualKeyCode:KEYS[key], ...(key === "Enter" ? {text:"\r"} : {})};
+  await page.cdp("Input.dispatchKeyEvent", {type:"keyDown", ...event});
+  await page.cdp("Input.dispatchKeyEvent", {type:"keyUp", ...event});
+}
+// The page with its status poll replaced: no native host is connected here, so every real poll says `disconnected`.
+async function stateOf(page, state) {
+  await page.run(`() => { poll = async () => {}; }`);
+  await sleep(200); // A poll already on its way ends first.
+  await page.run(`name => { state = name; renderStatus(); }`, state);
+}
+async function onlinePanel(run, openPage, width = 375) {
+  await run(SEED, 20);
+  const page = await openPage("architect_panel.html", width, 700);
+  await page.cdp("Emulation.setFocusEmulationEnabled", {enabled:true});
+  await until(page, "never loaded", v => v.selected === "Thread 1");
+  await stateOf(page, "online");
+  return page;
+}
+// What the owner can see and where the focus is. `seen` needs a box in the window with nothing over its centre.
+const CHROME = `() => {
+  const seen = id => {
+    const el = document.getElementById(id), box = el?.getBoundingClientRect();
+    if (!box?.width || !box.height) return false;
+    const top = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+    return !!top && (el.contains(top) || top.contains(el) && top !== document.body && top !== document.documentElement);
+  };
+  const at = document.activeElement, toggle = document.getElementById("history-toggle");
+  return {history:seen("history"), expanded:toggle?.getAttribute("aria-expanded"), name:toggle?.getAttribute("aria-label"),
+    badge:seen("unread-badge") && document.getElementById("unread-badge").textContent,
+    focus:at?.classList.contains("thread") ? at.textContent : at?.id,
+    current:[...document.querySelectorAll('.thread[aria-current="true"]')].map(b => b.textContent)};
+}`;
+
+test("the history opens, closes and returns focus by keyboard", {timeout:90000}, t =>
+  withChromium(t, UNUSED, async ({run, openPage}) => {
+    const page = await onlinePanel(run, openPage);
+    const look = () => page.run(CHROME);
+    assert.deepEqual([(await look()).history, (await look()).expanded], [false, "false"], "closed at first");
+    await page.run(`() => document.getElementById("history-toggle").focus()`);
+    await press(page, "Enter");
+    let now = await look();
+    assert.deepEqual([now.history, now.expanded, now.focus, now.current], [true, "true", "Thread 1", ["Thread 1"]]);
+    // The chat under it is out of reach: Tab never lands in the list or the composer.
+    const visited = [];
+    for (let i = 0; i < 8; i++) { await press(page, "Tab"); visited.push((await look()).focus); }
+    assert.ok(!visited.some(id => ["text", "send", "scroller"].includes(id)), visited.join());
+    assert.ok(visited.includes("Thread 2"), visited.join());
+    await press(page, "Escape");
+    now = await look();
+    assert.deepEqual([now.history, now.expanded, now.focus], [false, "false", "history-toggle"], "Escape");
+    // The button closes it too, and keeps the focus.
+    await press(page, "Enter");
+    await page.run(`() => { const b = document.getElementById("history-toggle"); b.focus(); b.click(); }`);
+    now = await look();
+    assert.deepEqual([now.history, now.focus], [false, "history-toggle"], "the button");
+    // Arrow keys move, Enter chooses, and the focus goes to the composer of the chosen thread.
+    await press(page, "Enter");
+    await press(page, "ArrowDown");
+    assert.equal((await look()).focus, "Thread 2");
+    await press(page, "ArrowDown");
+    assert.equal((await look()).focus, "Thread 2", "the last row holds");
+    await press(page, "Home");
+    assert.equal((await look()).focus, "Thread 1");
+    await press(page, "End");
+    await press(page, "Enter");
+    now = await look();
+    assert.deepEqual([now.history, now.focus, now.current], [false, "text", ["Thread 2"]]);
+    assert.equal((await page.run(VIEW)).text, "message 0 of the thread");
+    // With the composer off, the focus goes to the history button instead of nowhere.
+    await stateOf(page, "disconnected");
+    await page.run(`() => document.getElementById("history-toggle").click()`);
+    await press(page, "Enter");
+    assert.equal((await look()).focus, "history-toggle");
+  }));
+
+test("an unread reply in another thread shows while the history is closed", {timeout:90000}, t =>
+  withChromium(t, UNUSED, async ({run, openPage}) => {
+    const page = await onlinePanel(run, openPage);
+    assert.deepEqual([(await page.run(CHROME)).badge, (await page.run(CHROME)).name], [false, "Chat history"]);
+    await run(PUSH, {thread:"t-2", reply_id:"elsewhere"});
+    await until(page, "the other thread was not marked", v => v.threads[1] === "Thread 2 · new reply");
+    const now = await page.run(CHROME);
+    assert.deepEqual([now.history, now.badge, now.name], [false, "1", "Chat history, 1 with a new reply"]);
+    await page.run(CLICK, "Thread 2");
+    await until(page, "the mark did not clear", v => v.threads[1] === "Thread 2");
+    assert.equal((await page.run(CHROME)).badge, false);
+  }));
+
+test("a reply under the open history stays unread", {timeout:90000}, t =>
+  withChromium(t, UNUSED, async ({run, openPage}) => {
+    const page = await onlinePanel(run, openPage);
+    await page.run(`() => document.getElementById("history-toggle").click()`);
+    await press(page, "End");
+    await run(PUSH, {thread:"t-1", reply_id:"covered"});
+    await until(page, "the covered reply was not marked", v => v.threads[0] === "Thread 1 · new reply");
+    assert.equal((await page.run(CHROME)).focus, "Thread 2", "a rebuilt history keeps the focus");
+    assert.equal((await run(STORED)).threads[0].unread, "covered");
+    await press(page, "Escape");
+    sees(await until(page, "the mark did not clear", v => v.threads[0] === "Thread 1"), "the reply once uncovered");
+  }));
+
+// Whether the status text is on screen, and what the dot tells assistive technology.
+const STATUS = `() => {
+  const box = document.getElementById("status"), {width, height, left, top} = box.getBoundingClientRect();
+  const lines = [...box.children].map(c => c.textContent), dot = document.getElementById("connection");
+  return {lines, shown:width > 100 && height > 20 && box.contains(document.elementFromPoint(left + width / 2, top + height / 2)),
+    dot:dot?.getAttribute("aria-label"), expanded:dot?.getAttribute("aria-expanded")};
+}`;
+test("every offline state shows its explanation without a click", {timeout:90000}, t =>
+  withChromium(t, UNUSED, async ({run, openPage}) => {
+    const page = await onlinePanel(run, openPage);
+    for (const state of ["disconnected", "unconfigured", "architect_down", "architect_unknown"]) {
+      await stateOf(page, state);
+      const now = await page.run(STATUS), [label, detail] = await page.run("s => [STATES[s].label, STATES[s].detail]", state);
+      assert.deepEqual(now, {lines:[label, detail], shown:true, dot:"Connection: " + label, expanded:"true"}, state);
+      // A list that got shorter still shows its end to a reader who was there.
+      sees(await page.run(VIEW), state);
+    }
+  }));
+
+test("the online detail opens from the dot", {timeout:90000}, t =>
+  withChromium(t, UNUSED, async ({run, openPage}) => {
+    const page = await onlinePanel(run, openPage);
+    const closed = await page.run(STATUS);
+    assert.deepEqual([closed.shown, closed.lines[0], closed.dot, closed.expanded], [false, "Architect online", "Connection: Architect online", "false"]);
+    // Closed, a screen reader still finds the text.
+    const {nodes} = await page.cdp("Accessibility.getFullAXTree");
+    assert.ok(nodes.some(n => !n.ignored && n.name?.value === closed.lines[1]), "the detail is in the accessibility tree");
+    await page.run(`() => document.getElementById("connection").focus()`);
+    await press(page, "Enter");
+    assert.deepEqual([(await page.run(STATUS)).shown, (await page.run(STATUS)).expanded], [true, "true"]);
+    await press(page, "Enter");
+    assert.equal((await page.run(STATUS)).shown, false);
+  }));
+
+test("nothing overflows sideways at 320 and 375 px and each button has a name", {timeout:90000}, t =>
+  withChromium(t, UNUSED, async ({run, openPage}) => {
+    const long = "w".repeat(300), code = "<b onclick=x()>" + long + "</b>";
+    await run(`text => chrome.storage.local.set({architect_panel:{seen:[], threads:[
+      {id:"t-1", title:text, created:1, messages:[{key:"a", role:"owner", text, state:"failed", error:"Timeout", at:1},
+        {key:"b", role:"owner", text, state:"sent", task_id:text, at:1}, {key:"c", role:"architect", text, task_id:text, at:1}]},
+      {id:"t-2", title:"Thread 2", created:2, unread:"r", messages:[]}]}})`, code);
+    for (const width of [320, 375, 1000]) {
+      const page = await openPage("architect_panel.html", width, 700);
+      await until(page, "never loaded", v => v.text !== undefined);
+      await stateOf(page, "disconnected");
+      await page.run(`text => { document.getElementById("notice").textContent = text; }`, long);
+      for (const history of [false, true]) {
+        if (history) await page.run(`() => document.getElementById("history-toggle").click()`);
+        const wide = await page.run(`() => [document.documentElement, ...document.querySelectorAll("body, body *")]
+          .filter(e => getComputedStyle(e).clipPath === "none" && !e.closest("svg"))
+          .filter(e => e.scrollWidth > e.clientWidth + 1 && e.clientWidth || e.getBoundingClientRect().right > innerWidth + 1)
+          .map(e => e.tagName + "#" + e.id + "." + e.className)`);
+        assert.deepEqual(wide, [], width + " px, history " + history);
+      }
+      const names = await page.run(`() => [...document.querySelectorAll("button")].map(b => b.ariaLabel || b.textContent)`);
+      assert.ok(names.every(Boolean), JSON.stringify(names));
+      assert.equal(await page.run(`() => document.querySelectorAll("b, img").length`), 0, "the message built no element");
+      assert.equal((await page.run(VIEW)).text, code);
+    }
+  }));
+
+test("icons, dots and text meet the WCAG AA contrast in both schemes", {timeout:90000}, t =>
+  withChromium(t, UNUSED, async ({run, openPage}) => {
+    const page = await onlinePanel(run, openPage);
+    for (const value of ["light", "dark"]) {
+      await page.cdp("Emulation.setEmulatedMedia", {features:[{name:"prefers-color-scheme", value}]});
+      const ratios = await page.run(`() => {
+        const css = getComputedStyle(document.documentElement);
+        const light = name => {
+          const [r, g, b] = css.getPropertyValue(name).trim().match(/[0-9a-f]{2}/gi).map(h => parseInt(h, 16) / 255)
+            .map(c => c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+          return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        };
+        const ratio = (a, b) => { const [x, y] = [light(a), light(b)].sort((m, n) => n - m); return (x + 0.05) / (y + 0.05); };
+        const text = [["--text", "--canvas"], ["--text", "--soft"], ["--muted", "--canvas"], ["--muted", "--soft"], ["--muted", "--surface"],
+          ["--error", "--canvas"], ["--accent", "--canvas"], ["--accent", "--soft"], ["--on-accent", "--accent"]];
+        const marks = ["--online", "--down", "--unknown", "--off", "--accent"].map(name => [name, "--canvas"]);
+        return [...text.map(p => [p.join(), ratio(...p), 4.5]), ...marks.map(p => [p.join(), ratio(...p), 3])];
+      }`);
+      for (const [pair, got, need] of ratios) assert.ok(got >= need, value + " " + pair + " is " + got.toFixed(2) + ", needs " + need);
+    }
+    // The focus ring is drawn on every header button.
+    await page.run(`() => document.getElementById("text").focus()`);
+    for (let i = 0; i < 6; i++) {
+      await press(page, "Tab", 8);
+      const ring = await page.run(`() => [document.activeElement.id, getComputedStyle(document.activeElement).outlineStyle]`);
+      if (ring[0]) assert.equal(ring[1], "solid", ring[0]);
+    }
+  }));
+
+test("the composer grows with its text and keeps the reader's place", {timeout:90000}, t =>
+  withChromium(t, UNUSED, async ({run, openPage}) => {
+    const page = await onlinePanel(run, openPage);
+    const type = text => page.run(`async text => {
+      const el = document.getElementById("text"); el.value = text; el.dispatchEvent(new Event("input")); await (${FRAMES})(); return el.rows;
+    }`, text);
+    assert.equal(await type("one"), 1);
+    assert.equal(await type("1\n2\n3\n4"), 4);
+    sees(await page.run(VIEW), "a follower beside a taller composer");
+    assert.equal(await type("x\n".repeat(30)), 8, "the growth is capped");
+    // A reader a little above the end is not moved by the measuring.
+    await page.run(SCROLL, (await page.run(VIEW)).end - 80);
+    const {top} = await page.run(VIEW);
+    await type("x\n".repeat(31));
+    assert.equal((await page.run(VIEW)).top, top);
   }));

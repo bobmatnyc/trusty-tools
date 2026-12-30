@@ -4,9 +4,9 @@
 // What: renders the threads and messages the worker stores under KEY, re-rendering on storage.onChanged; sends
 //   `panel_thread`, `panel_send`, `panel_status`, `panel_select` and `panel_read` to the worker. This page never
 //   writes KEY itself (#13420). Every POLL_MS, only while this page is open, status is polled and the waits advance.
-//   All text goes through textContent; the page builds no markup from data.
+//   All text goes through textContent; the page builds no markup from data. The history covers the chat while it is open.
 // Test: tests/js/architect_panel.test.mjs, tests/extension/test_architect_panel.mjs (layout, in Chromium).
-const KEY = "architect_panel", POLL_MS = 15000, NEAR_END_PX = 48;
+const KEY = "architect_panel", POLL_MS = 15000, NEAR_END_PX = 48, MAX_ROWS = 8;
 const $ = id => document.getElementById(id);
 // One entry per offline state the worker reports; `send` says whether the composer may send.
 const STATES = {
@@ -18,14 +18,27 @@ const STATES = {
     detail:"Messages wait in the Architect inbox until its session starts."},
   architect_unknown:{label:"Architect status unknown", send:true,
     detail:"The service cannot tell whether the Architect session is running."},
-  online:{label:"Architect online", send:true, detail:"Messages reach the live Architect session."},
+  online:{label:"Architect online", send:true, detail:"The Architect session is running. Messages go to its inbox."},
 };
+// The refusals that prove a message was not delivered. Any other error (Timeout, NotConnected, SendFailed, a worker that
+//   stopped) can follow a delivery: the broker appends the inbox row before it answers (src/panel_send.rs).
+const REFUSED = new Map([
+  ["PanelNotConfigured", "The Architect panel is not configured on this machine."],
+  ["PanelStateUnavailable", "The service could not read or save its panel state."],
+  ["PanelInboxUnavailable", "The service could not write to the Architect inbox."],
+  ["PanelTaskIdsExhausted", "The service has no task id left for a new chat."],
+  ["InvalidRequest", "The text is too long or holds characters that cannot be sent."],
+  ["UnknownThread", "This chat is no longer stored."],
+]);
+const UNCONFIRMED = "No confirmation came back, so this message may have reached the Architect. Check before you send it again.";
+const failText = error => REFUSED.has(error) ? "Not sent. " + REFUSED.get(error) : UNCONFIRMED;
 const wellFormed = data => !!data && Array.isArray(data.threads) && Array.isArray(data.seen);
 let data = {threads:[], seen:[]}, selected = null, state = "disconnected", busy = false;
 // #13420: `shown` is the thread and messages on screen, `following` whether the reader is at or near the end,
 //   `waits` the elements whose figure advances.
 //   `listTop` the last scroll position the panel knows.
 let shown = "", shownThread = null, following = true, waits = [], listTop = 0;
+let shownState = null, shownThreads = "", historyOpen = false;
 
 function node(tag, className, text) {
   const el = document.createElement(tag);
@@ -57,15 +70,47 @@ function renderComposer() {
   $("text").disabled = !allowed;
   $("send").disabled = busy || !allowed;
 }
-function renderStatus() {
-  const s = STATES[state] ?? STATES.disconnected;
+// Runs `change`, which may alter the height of the list, and keeps a follower at the end when it did.
+function resized(change) {
   readScroll();
-  const box = $("status"), height = $("scroller").clientHeight;
-  box.className = "status " + (STATES[state] ? state : "disconnected");
-  box.replaceChildren(node("strong", "", s.label), node("span", "", s.detail));
-  renderComposer();
-  // A taller status box shortens the list; a poll that changes nothing must not move the reader.
+  const height = $("scroller").clientHeight;
+  change();
   if ($("scroller").clientHeight !== height) follow();
+}
+// Why: the dot alone tells nobody the state. What: the label and detail stay on screen in every state but `online`,
+//   where the dot's button shows them. An unchanged state is not rebuilt, so a poll does not announce it again.
+// Test: `every offline state shows its explanation without a click`, `the online detail opens from the dot`.
+function renderStatus() {
+  const name = STATES[state] ? state : "disconnected", s = STATES[name], offline = name !== "online";
+  renderComposer();
+  if (name === shownState) return;
+  shownState = name;
+  resized(() => {
+    const box = $("status"), dot = $("connection");
+    box.className = "status " + name;
+    box.replaceChildren(node("strong", "", s.label), node("span", "", s.detail));
+    dot.className = "connection " + name;
+    dot.ariaLabel = "Connection: " + s.label;
+    dot.ariaExpanded = String(offline);
+    dot.ariaDisabled = String(offline); // Nothing to open: the detail is already shown.
+    $("text").placeholder = s.send ? "Message the Architect" : "Cannot send: " + s.label;
+  });
+}
+function say(text) {
+  resized(() => { $("notice").textContent = text; });
+}
+// Fits the composer to its text, up to MAX_ROWS lines. Measuring at one row can clamp the list, so its place is put back.
+function fitText() {
+  resized(() => {
+    const text = $("text"), list = $("scroller"), {scrollTop} = list;
+    text.rows = 1;
+    while (text.rows < MAX_ROWS && text.scrollHeight > text.clientHeight) text.rows++;
+    list.scrollTop = scrollTop;
+  });
+}
+function setText(value) {
+  $("text").value = value;
+  fitText();
 }
 function messageItem(m) {
   const li = node("li", "message " + (m.role === "architect" ? "architect" : "owner") + (m.state === "failed" ? " failed" : ""));
@@ -77,6 +122,7 @@ function messageItem(m) {
     waits.push({el, at:m.at});
   }
   li.append(meta, node("div", "body", m.text));
+  if (m.state === "failed") li.append(node("p", "note", failText(m.error)));
   return li;
 }
 // Why: a new reply must be on screen for a reader at the end, and must not move one who scrolled up (#13420).
@@ -132,31 +178,65 @@ function refreshWaits() {
   list.scrollTop = scrollTop + list.scrollHeight - scrollHeight;
   listTop = list.scrollTop;
 }
-// Tells the worker the open thread's unread reply is on screen; a hidden panel has shown it to nobody.
+// Tells the worker the open thread's unread reply is on screen; a hidden panel or an open history has shown it to nobody.
 function markRead() {
   const thread = current();
-  if (!thread?.unread || document.hidden) return;
+  if (!thread?.unread || document.hidden || historyOpen) return;
   // A lost message leaves the mark stored; the next render or reopen sends it again.
   chrome.runtime.sendMessage({type:"panel_read", thread:thread.id, reply_id:thread.unread}).catch(() => {});
 }
 function open(id) {
   selected = id;
-  render();
+  showHistory(false);
+  focusComposer();
   // If this is lost the panel only reopens on the earlier selection.
   chrome.runtime.sendMessage({type:"panel_select", thread:id}).catch(() => {});
 }
+// A composer that may not send is disabled and takes no focus.
+function focusComposer() {
+  $($("text").disabled ? "history-toggle" : "text").focus();
+}
+// Why: the history covers the chat, so nothing under it may take focus or count as read while it is open.
+// Test: `the history opens, closes and returns focus by keyboard`, `a reply under the open history stays unread`.
+function showHistory(show) {
+  historyOpen = show;
+  $("history").hidden = !show;
+  $("scroller").inert = $("composer").inert = show;
+  $("history-toggle").ariaExpanded = String(show);
+  render();
+}
+function threadRow(t, unseen) {
+  const button = node("button", t.id === selected ? "thread selected" : "thread", t.title);
+  button.type = "button";
+  button.value = t.id;
+  if (t.id === selected) button.ariaCurrent = "true";
+  if (unseen) button.append(node("span", "unread", " · new reply"));
+  button.addEventListener("click", () => open(t.id));
+  const li = node("li");
+  li.append(button);
+  return li;
+}
+// Rebuilds the history only when a row changed, and keeps the focus on the thread that held it.
+function renderThreads() {
+  const rows = data.threads.map(t => ({t, unseen:!!t.unread && (t.id !== selected || historyOpen)}));
+  const next = JSON.stringify([selected, rows.map(({t, unseen}) => [t.id, t.title, unseen])]);
+  if (next === shownThreads) return;
+  shownThreads = next;
+  const held = historyOpen ? document.activeElement?.closest(".thread")?.value : undefined;
+  $("threads").replaceChildren(...rows.map(({t, unseen}) => threadRow(t, unseen)));
+  if (held !== undefined) threadButtons().find(b => b.value === held)?.focus();
+  const count = rows.filter(row => row.unseen).length;
+  $("no-threads").hidden = rows.length > 0;
+  $("unread-badge").hidden = count === 0;
+  $("unread-badge").textContent = count > 9 ? "9+" : count;
+  $("history-toggle").ariaLabel = count ? "Chat history, " + count + " with a new reply" : "Chat history";
+}
+const threadButtons = () => [...$("threads").children].map(li => li.children[0]);
 function render() {
   if (!current()) selected = (data.threads.find(t => t.id === data.selected) ?? data.threads[0])?.id ?? null;
-  $("threads").replaceChildren(...data.threads.map(t => {
-    const button = node("button", t.id === selected ? "thread secondary selected" : "thread secondary", t.title);
-    if (t.unread && t.id !== selected) button.append(node("span", "unread", " · new reply"));
-    button.addEventListener("click", () => open(t.id));
-    const li = node("li");
-    li.append(button);
-    return li;
-  }));
+  renderThreads();
   const thread = current();
-  $("empty").hidden = !!thread;
+  $("empty").hidden = !!thread?.messages?.length;
   renderMessages(thread);
   renderComposer();
   markRead();
@@ -189,33 +269,59 @@ async function newThread() {
   await load();
 }
 $("new-thread").addEventListener("click", () => {
-  newThread().catch(error => { $("notice").textContent = error.message; });
+  if (historyOpen) showHistory(false);
+  say("");
+  newThread().then(focusComposer, error => say("Could not start a new chat: " + error.message));
 });
+$("history-toggle").addEventListener("click", () => {
+  showHistory(!historyOpen);
+  if (historyOpen) (threadButtons().find(b => b.value === selected) ?? $("history-toggle")).focus();
+});
+document.addEventListener("keydown", event => {
+  if (event.key !== "Escape" || !historyOpen) return;
+  event.preventDefault();
+  showHistory(false);
+  $("history-toggle").focus();
+});
+$("threads").addEventListener("keydown", event => {
+  const rows = threadButtons(), at = rows.indexOf(document.activeElement);
+  const to = {ArrowDown:at + 1, ArrowUp:at - 1, Home:0, End:rows.length - 1}[event.key];
+  if (to === undefined) return;
+  event.preventDefault();
+  rows[to]?.focus();
+});
+$("connection").addEventListener("click", () => {
+  const dot = $("connection");
+  if (dot.ariaDisabled !== "true") resized(() => { dot.ariaExpanded = String(dot.ariaExpanded !== "true"); });
+});
+$("text").addEventListener("input", fitText);
+// Why: a message the worker did not store must not lose the owner's text, and only a known refusal proves that it was
+//   not delivered. What: sends `text`; answers the notice to show, empty when the message is stored, where its own
+//   entry shows any error. Text typed while the send was open stays below the text put back.
+// Test: `a refused send keeps the text and says it was not sent`, `a lost answer never says the message was not sent`.
+async function sendText(text) {
+  if (!current()) {
+    try { await newThread(); } catch (error) { return "Not sent. Could not start a new chat: " + error.message; }
+  }
+  setText("");
+  const reply = await chrome.runtime.sendMessage({type:"panel_send", thread:selected, text}).catch(() => null);
+  if (reply?.ok === true || reply?.key) return "";
+  const typed = $("text").value;
+  setText(typed ? text + "\n\n" + typed : text);
+  return failText(reply?.error);
+}
 $("composer").addEventListener("submit", event => {
   event.preventDefault();
   const text = $("text").value;
   if (!text.trim() || busy) return;
   busy = true;
-  $("notice").textContent = "";
+  say("");
+  $("text").focus(); // The send button is about to be disabled, which would drop the focus.
   renderComposer();
-  void (async () => {
-    try {
-      if (!current()) await newThread();
-      $("text").value = "";
-      const reply = await chrome.runtime.sendMessage({type:"panel_send", thread:selected, text});
-      // A send the worker refused before storing it keeps its text; a stored one shows its error inline.
-      if (reply?.ok !== true && !reply?.key) {
-        $("text").value = text;
-        $("notice").textContent = "Not sent: " + (reply?.error || "no answer from the extension");
-      }
-    } catch (error) {
-      $("text").value = text;
-      $("notice").textContent = "Not sent: " + error.message;
-    } finally {
-      busy = false;
-      renderComposer();
-    }
-  })();
+  void sendText(text).then(say).finally(() => {
+    busy = false;
+    renderComposer();
+  });
 });
 void load();
 void poll();
