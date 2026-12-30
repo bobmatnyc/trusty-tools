@@ -115,7 +115,7 @@ public struct Transcript: Equatable, Sendable {
     public let mayMissWords: Bool
     /// Each reason why it is uncertain, for the log and the words of the notice.
     public let doubts: Set<Doubt>
-    /// Nothing is decided by them.
+    /// For the log. Nothing is decided by them from here on.
     public let numbers: RecognitionNumbers
     public init(text: String, isComplete: Bool, isTooLong: Bool = false, isUncertain: Bool = false,
                 mayMissWords: Bool = false, doubts: Set<Doubt> = [], numbers: RecognitionNumbers = RecognitionNumbers()) {
@@ -177,6 +177,8 @@ public enum LogEvent: Equatable, Sendable {
     case noField(NoFieldCause)
     /// After `held(.uncertain)`, `held(.tooQuiet)` and `held(.noPause)`, one for each reason.
     case doubt(Doubt)
+    /// After the events of a dictation with Whisper that has a text. Never when a password field is or may be near.
+    case recognized(LoggedNumbers)
     /// Nobody knows whether a password field had the focus at the stop, so the text is not in the list.
     case passwordUnknown
     /// The shortcut or the button did nothing.
@@ -186,6 +188,35 @@ public enum LogEvent: Equatable, Sendable {
     case prepareFailed(code: Int), removeFailed(code: Int)
     /// Calls from other apps are then all refused.
     case scriptDictionaryMissing
+}
+
+/// Why: the limits for quiet speech need the levels of a real microphone, but no sound and no word.
+/// What: rounded numbers. Nil when a number is missing.
+/// Test: `QuietSpeechTests`
+public struct LoggedNumbers: Equatable, Sendable {
+    /// Below full scale.
+    public let loudestDecibels: Int?, backgroundDecibels: Int?
+    public let noSpeechPercent: Int?
+    public let meanLogProbability: Double?, compression: Double?, temperature: Double?
+    /// False when the text was held, also when nobody knows whether it arrived.
+    public let isInserted: Bool
+    /// What the rule for quiet speech says about the sound and the words, whether it is switched on or not.
+    /// Nil when the recording was not quiet.
+    public let quietRule: QuietVerdict?
+
+    public init(_ numbers: RecognitionNumbers, isInserted: Bool) {
+        func whole(_ value: Double?) -> Int? { value.flatMap { Int(exactly: $0.rounded()) } }
+        func decibels(_ level: Float?) -> Int? { whole(level.map { 20 * log10(Double($0)) }) }
+        func hundredths(_ value: Float?) -> Double? { whole(value.map { Double($0) * 100 }).map { Double($0) / 100 } }
+        loudestDecibels = decibels(numbers.loudest)
+        backgroundDecibels = decibels(numbers.background)
+        noSpeechPercent = whole(numbers.noSpeech.map { Double($0) * 100 })
+        meanLogProbability = hundredths(numbers.meanLogProbability)
+        compression = hundredths(numbers.compression)
+        temperature = hundredths(numbers.temperature)
+        self.isInserted = isInserted
+        quietRule = numbers.quietVerdict
+    }
 }
 
 /// What the app was busy with. `textKept`: the user has to copy or discard a text first.

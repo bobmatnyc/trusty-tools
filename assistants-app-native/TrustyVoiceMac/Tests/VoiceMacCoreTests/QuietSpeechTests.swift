@@ -1,7 +1,20 @@
 import Foundation
 import LocalSpeech
+import LocalSpeechFakes
 import Testing
 @testable import VoiceMacCore
+
+/// The app as it would be with the rule switched on.
+private struct WithQuietRule: Recognizer {
+    let minimumSamples = 0
+    let base: FakePartRecognizer
+    func load(from folder: URL) async throws {}
+    func unload() async {}
+    func text(of samples: [Float]) async throws -> String { try await recognition(of: samples).text }
+    func recognition(of samples: [Float]) async throws -> Recognition {
+        try await base.recognition(of: samples, quietRuleIsOn: true)
+    }
+}
 
 private let sure = WindowNumbers(noSpeech: 0.05, meanLogProbability: -0.2, compression: 1.2, temperature: 0)
 private func window(noSpeech: Float? = 0.05, mean: Float? = -0.2, compression: Float? = 1.2, temperature: Float? = 0) -> WindowNumbers {
@@ -32,7 +45,36 @@ private let cases: [QuietCase] = [
 ]
 
 @MainActor struct QuietSpeechTests {
+    /// Kept for the whole test: its end deletes the files.
+    let model = TemporaryModel()
     let recognizer = FakePartRecognizer()
+
+    private func dictate(_ samples: [Float], _ parts: [SpokenPart], ruleIsOn: Bool, prepare: @MainActor (Rig) -> Void = { _ in },
+                         atStop: @MainActor (Rig) -> Void = { _ in }) async throws -> Rig {
+        let store = FakeStore()
+        try await model.store.download { _ in }
+        store.engine = .whisper
+        recognizer.found = parts
+        let used: any Recognizer = ruleIsOn ? WithQuietRule(base: recognizer) : recognizer
+        let engine = ModelTranscriber(store: model.store, recognizer: used, log: FakeLog()) { _, take in
+            _ = take(samples)
+            return true
+        }
+        let rig = Rig(store: store, third: engine)
+        await rig.app.settle()
+        prepare(rig)
+        await rig.record()
+        atStop(rig)
+        await rig.optionW()
+        return rig
+    }
+
+    private func numbers(_ rig: Rig) -> [LoggedNumbers] {
+        rig.log.events.compactMap { event -> LoggedNumbers? in
+            guard case .recognized(let logged) = event else { return nil }
+            return logged
+        }
+    }
 
     // MARK: The rule
 
@@ -127,5 +169,61 @@ private let cases: [QuietCase] = [
         #expect(Loudness(sound(0.2, 0.001) + sound(0.3, 0.002) + sound(1.5, 0.01)).background == 0.002)
         #expect(Loudness(sound(1, 0) + sound(1, 0.01)).background == 0.0005)
         #expect(Loudness([]).background == nil)
+    }
+
+    // MARK: The app and its log
+
+    @Test(arguments: [false, true]) func theLogGetsOneEventWithRoundedNumbersAndNoWord(ruleIsOn: Bool) async throws {
+        let part = SpokenPart(" secret", from: 0, to: 1.9, window: window(noSpeech: 0.123, mean: -0.2345, compression: 1.234))
+        let rig = try await dictate(words, [part], ruleIsOn: ruleIsOn)
+        #expect(rig.app.phase == (ruleIsOn ? .idle : .held("secret", .tooQuiet)))
+        #expect(rig.mac.fields[1]?.text == (ruleIsOn ? "secret" : "") && rig.mac.presses == (ruleIsOn ? 1 : 0))
+        let logged = try #require(numbers(rig).first)
+        #expect(numbers(rig).count == 1 && rig.log.events.last == .recognized(logged))
+        #expect(logged.loudestDecibels == -38 && logged.backgroundDecibels == -60 && logged.noSpeechPercent == 12)
+        #expect(logged.meanLogProbability == -0.23 && logged.compression == 1.23 && logged.temperature == 0)
+        #expect(logged.isInserted == ruleIsOn && logged.quietRule == .insert)
+        #expect(!String(describing: rig.log.events).contains("secret"))
+    }
+
+    @Test func aLoudDictationIsLoggedWithoutAVerdict() async throws {
+        let rig = try await dictate(sound(2, 0.1), [SpokenPart(" Yes.", from: 0, to: 2)], ruleIsOn: false)
+        #expect(rig.app.phase == .idle)
+        #expect(numbers(rig) == [LoggedNumbers(RecognitionNumbers(loudest: 0.1, background: 0.1), isInserted: true)])
+    }
+
+    /// The rule goes before none of the password rules.
+    @Test(arguments: [false, true]) func nearAPasswordFieldNothingIsLoggedOrInserted(ruleIsOn: Bool) async throws {
+        let part = SpokenPart(" secret", from: 0, to: 1.9, window: sure)
+        let atStart = try await dictate(words, [part], ruleIsOn: ruleIsOn, prepare: { $0.mac.fields[1]?.isSecure = true })
+        let atStop = try await dictate(words, [part], ruleIsOn: ruleIsOn, atStop: { $0.mac.fields[1]?.isSecure = true })
+        let atInsertion = try await dictate(words, [part], ruleIsOn: ruleIsOn, atStop: { rig in
+            rig.mac.whenRead = { [mac = rig.mac] in mac.fields[1]?.isSecure = true }
+        })
+        for rig in [atStart, atStop] {
+            #expect(rig.mac.fields[1]?.text == "" && rig.mac.presses == 0 && rig.app.history.entries.isEmpty)
+            #expect(numbers(rig).isEmpty)
+        }
+        #expect(atInsertion.mac.presses == 0 && numbers(atInsertion).isEmpty == ruleIsOn)
+    }
+
+    @Test(arguments: [false, true]) func withAnUnknownAnswerAboutAPasswordFieldNothingIsLogged(ruleIsOn: Bool) async throws {
+        let rig = try await dictate(words, [SpokenPart(" secret", from: 0, to: 1.9, window: sure)], ruleIsOn: ruleIsOn,
+                                    atStop: { $0.mac.checkFails = true })
+        #expect(rig.log.events.contains(.passwordUnknown) && numbers(rig).isEmpty && rig.app.history.entries.isEmpty)
+    }
+
+    @Test func onlyWhisperLogsNumbers() async {
+        let rig = Rig()
+        await rig.record()
+        await rig.optionW()
+        #expect(rig.app.phase == .idle && rig.log.events == [.started, .stopped, .inserted])
+    }
+
+    @Test func aLoggedNumberIsMissingWhenItCannotBeAWholeNumber() {
+        let none = LoggedNumbers(RecognitionNumbers(), isInserted: false)
+        let odd = LoggedNumbers(RecognitionNumbers(loudest: 0, background: .nan, noSpeech: .infinity, meanLogProbability: -.infinity,
+                                                   compression: .greatestFiniteMagnitude, temperature: .nan), isInserted: false)
+        #expect(none == odd && none.loudestDecibels == nil && none.temperature == nil)
     }
 }

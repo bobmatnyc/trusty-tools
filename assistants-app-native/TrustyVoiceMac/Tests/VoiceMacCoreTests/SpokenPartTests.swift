@@ -167,7 +167,8 @@ func sound(_ seconds: Double, _ level: Float) -> [Float] {
         let rig = try await dictate(sound(20, 0.3) + sound(11, 0.015), SpokenPart(" secret", from: 21, to: 31))
         #expect(rig.app.phase == .held("secret", .noPause))
         #expect(rig.mac.presses == 0)
-        #expect(rig.log.events == [.started, .stopped, .held(.noPause), .doubt(.noPause), .doubt(.quietPart)])
+        let numbers = LoggedNumbers(RecognitionNumbers(loudest: 0.3, background: 0.015), isInserted: false)
+        #expect(rig.log.events == [.started, .stopped, .held(.noPause), .doubt(.noPause), .doubt(.quietPart), .recognized(numbers)])
         #expect(!String(describing: rig.log.events).contains("secret"))
     }
 
