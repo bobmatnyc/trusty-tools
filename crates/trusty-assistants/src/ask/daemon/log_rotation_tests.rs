@@ -1,6 +1,6 @@
 //! Tests for [`super`]: the bound, the no-op cases and the error arms (#12745).
 //!
-//! Each test drives [`check`] on a descriptor it owns, never on fd 2, so a
+//! Each test drives [`check_with`] on a descriptor it owns, never on fd 2, so a
 //! `dup2` lands on the test's own file and the harness output is untouched.
 //! Every file lives in a temp dir.
 

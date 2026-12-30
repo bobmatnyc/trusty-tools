@@ -7,7 +7,7 @@
 //! `ThrottleInterval`, a start that fails runs up to 2,880 times a day and
 //! appends to the log on each start. macOS newsyslog has no copytruncate, so
 //! only the process holding the log can rotate it without losing writes.
-//! What: [`arm`] runs one [`check`] at daemon start and then repeats it on a
+//! What: [`arm`] runs one [`check_with`] at daemon start and then repeats it on a
 //! thread every [`CHECK_INTERVAL`] until its [`Watcher`] drops. The start
 //! check acts only when fd 2 is the regular file at one of the two log paths.
 //! Past [`CAP_BYTES`] it renames `.1` to `.2` and the live file to `.1`, opens
@@ -64,7 +64,7 @@ pub fn launchd_log_in(home: &Path, id: &AssistantInstanceId) -> PathBuf {
         .join(format!("ask-daemon-{id}.log"))
 }
 
-/// What one [`check`] did.
+/// What one [`check_with`] did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outcome {
     /// The fd is not the log file: a tty, pipe, socket or another file.
@@ -209,6 +209,7 @@ fn reopen(ops: &Ops, fd: RawFd, path: &Path) -> Result<(), RotationError> {
 
 /// One start check of `fd` against the log at `path`, with the real calls.
 /// Test: `a_restart_loop_keeps_the_live_log_bounded_with_two_generations`.
+#[cfg(test)]
 pub fn check(fd: RawFd, path: &Path, cap: u64) -> Result<Outcome, RotationError> {
     check_with(&Ops::REAL, fd, path, cap, false)
 }
