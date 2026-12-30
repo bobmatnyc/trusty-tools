@@ -120,11 +120,54 @@ fn each_env_marker_is_refused() {
             "{marker}"
         );
     }
-    assert_eq!(
-        CLAUDE_CHILD_MARKERS.len(),
-        4,
-        "the four Claude Code markers"
+}
+
+/// Why: mm-T0r — the gate must check every marker trusty-mpm scrubs, so a
+/// marker Claude Code adds there cannot be missed here.
+/// What: reads `INHERITED_SESSION_MARKERS` out of trusty-mpm's source,
+/// resolving its `TRANSCRIPT_SUPPRESSING_MARKER` entry, and compares the set
+/// with [`CLAUDE_CHILD_MARKERS`]. A missing source file fails the test: it runs
+/// in the workspace, never from a packaged crate.
+/// Catches: the pinned copy drifting from the source list in either direction.
+/// Test: itself.
+#[test]
+fn markers_match_trusty_mpm_scrub_list() {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../trusty-mpm/src/core/claude_env_scrub.rs"
     );
+    let source = std::fs::read_to_string(path).expect("trusty-mpm's scrub list");
+    let quoted = |text: &str| -> Option<String> {
+        let start = text.find('"')? + 1;
+        let end = start + text[start..].find('"')?;
+        Some(text[start..end].to_string())
+    };
+    let suppressing = source
+        .lines()
+        .find(|l| l.starts_with("pub const TRANSCRIPT_SUPPRESSING_MARKER"))
+        .and_then(quoted)
+        .expect("TRANSCRIPT_SUPPRESSING_MARKER");
+    let block = source
+        .split("pub const INHERITED_SESSION_MARKERS: &[&str] = &[")
+        .nth(1)
+        .and_then(|rest| rest.split("];").next())
+        .expect("INHERITED_SESSION_MARKERS");
+    let mut upstream: Vec<String> = block
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.starts_with("//") && !l.is_empty())
+        .map(|l| {
+            if l.starts_with("TRANSCRIPT_SUPPRESSING_MARKER") {
+                suppressing.clone()
+            } else {
+                quoted(l).unwrap_or_else(|| panic!("unparsed entry: {l}"))
+            }
+        })
+        .collect();
+    let mut pinned: Vec<String> = CLAUDE_CHILD_MARKERS.iter().map(|m| m.to_string()).collect();
+    upstream.sort();
+    pinned.sort();
+    assert_eq!(pinned, upstream);
 }
 
 /// Why: the check must still let an operator in a plain terminal run.

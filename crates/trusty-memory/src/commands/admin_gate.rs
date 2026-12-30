@@ -40,13 +40,21 @@
 use thiserror::Error;
 use trusty_secrets::ancestry::{OsProcessTable, ProcessTable, has_agent_ancestor};
 
-/// The markers Claude Code sets on every child process (trusty-mpm
-/// `core/claude_env_scrub.rs`, the `claude` bundle's child-env injector).
-pub const CLAUDE_CHILD_MARKERS: [&str; 4] = [
-    "CLAUDECODE",
+/// The markers Claude Code sets on every child process.
+///
+/// A pinned copy of trusty-mpm's `INHERITED_SESSION_MARKERS`
+/// (`crates/trusty-mpm/src/core/claude_env_scrub.rs`), which reads them out of
+/// the `claude` bundle's child-env injector. trusty-memory does not depend on
+/// trusty-mpm, so the list is copied and a test compares it with the source
+/// (mm-T0r).
+/// Test: `markers_match_trusty_mpm_scrub_list`, `each_env_marker_is_refused`.
+pub const CLAUDE_CHILD_MARKERS: &[&str] = &[
     "CLAUDE_CODE_CHILD_SESSION",
     "CLAUDE_CODE_SESSION_ID",
+    "CLAUDECODE",
     "CLAUDE_PID",
+    "CLAUDE_EFFORT",
+    "CLAUDE_CODE_EXECPATH",
 ];
 
 /// The variable tm exports into every managed session (trusty-mpm
