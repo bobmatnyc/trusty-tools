@@ -91,7 +91,8 @@ self_start = "notify"
 TOML
 
 seed() {
-  local who="$1" project="$2" inst="$d/home/trusty-agents/$1"
+  local who="$1" project="$2" sbx_home="$d/home"
+  local inst="$sbx_home/trusty-agents/$1"
   mkdir -p "$inst"
   printf 'project_dir = "%s"\n\n[ask]\nmodel = "bedrock/%s"\n' "$project" "$MODEL" > "$inst/config.toml"
   cat > "$d/home/.trusty-agents/agents/$who.toml" <<TOML
