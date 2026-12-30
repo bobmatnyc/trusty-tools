@@ -9,8 +9,9 @@
 #   residency, so the collector uses only file metadata, `palace stats` and one
 #   `memory.status` call.
 # What: samples the 1-minute load average, then reads (a) per-file byte sizes of
-#   each sampled palace and `du -sk` of the data root, (b) `trusty-memory palace
-#   stats <name> --json` for the N largest palaces, one at a time, (c)
+#   each sampled palace and `du -sk` of the data root, (b) `trusty-memory-admin
+#   palace stats <name> --json` (mm-T0r: the verb moved to the operator-only
+#   admin binary, which refuses an agent caller) for the N largest palaces, one at a time, (c)
 #   `memory.status` over the daemon socket (newline-framed JSON-RPC), and (d)
 #   each sampled palace's `dream_stats.json`. It then samples load again and
 #   prints one JSON envelope (schema 1) on stdout, and to --out FILE if given.
@@ -35,7 +36,8 @@
 #                     component must be `trusty-memory`.
 #   --socket PATH     daemon socket (env MEMORY_PERF_SOCKET; default
 #                     <data-root>/trusty-memory.sock)
-#   --bin PATH        trusty-memory binary (env MEMORY_PERF_BIN; default PATH)
+#   --bin PATH        trusty-memory-admin binary, which runs `palace stats`
+#                     (env MEMORY_PERF_BIN; default: trusty-memory-admin on PATH)
 #   --out FILE        also write the JSON to FILE
 #   --commit SHA      commit recorded in the envelope (default: HEAD of the
 #                     checkout that holds this script)
@@ -56,7 +58,7 @@ TOP=10
 LABEL=""
 DATA_ROOT="${MEMORY_PERF_DATA_ROOT:-}"
 SOCKET="${MEMORY_PERF_SOCKET:-}"
-BIN="${MEMORY_PERF_BIN:-trusty-memory}"
+BIN="${MEMORY_PERF_BIN:-trusty-memory-admin}"
 OUT=""
 COMMIT=""
 TOOL_VERSION=""
@@ -94,7 +96,7 @@ case "$LABEL" in mac|evo) ;; *) die "--label must be mac or evo" ;; esac
 for tool in jq nc du stat awk sort; do
   command -v "$tool" >/dev/null 2>&1 || die "required tool missing: $tool"
 done
-command -v "$BIN" >/dev/null 2>&1 || [ -x "$BIN" ] || die "trusty-memory binary not found (use --bin)"
+command -v "$BIN" >/dev/null 2>&1 || [ -x "$BIN" ] || die "trusty-memory-admin binary not found (use --bin)"
 
 # Default data root: the same resolution trusty-common uses, built from $HOME.
 if [ -z "$DATA_ROOT" ]; then
@@ -226,7 +228,7 @@ while IFS="$(printf '\t')" read -r _kb dirname; do
 
   # (c) palace stats, read serially. Failure is a row, not an abort.
   DRAWERS=0
-  if STATS="$("$BIN" palace stats "$(jq -r '.id // empty' "$PDIR/palace.json" 2>/dev/null || echo "$dirname")" --json 2>/dev/null)" &&
+  if STATS="$("$BIN" palace stats "$(jq -r '.id // empty' "$PDIR/palace.json" 2>/dev/null || echo "$dirname")" --json 2>"$SCRATCH/stats.err")" &&
      jq -e . >/dev/null 2>&1 <<<"$STATS"; then
     DRAWERS="$(jq '[.tables[] | select(.name == "drawers") | .rows] | add // 0' <<<"$STATS")"
     SNAP="$(jq -r 'if .from_snapshot then "read from a snapshot (a writer held the file)" else "read in place" end' <<<"$STATS")"
@@ -241,6 +243,11 @@ while IFS="$(printf '\t')" read -r _kb dirname; do
       row storage bytes_per_drawer bytes 1 "$((PALACE_BYTES / DRAWERS))" "palace total bytes / drawers" "$P"
       row indexing index_bytes_per_drawer bytes 1 "$((INDEX_BYTES / DRAWERS))" "index.usearch.redb bytes / drawers" "$P"
     fi
+  elif grep -q 'trusty-memory-admin refuses' "$SCRATCH/stats.err"; then
+    # mm-T0r: the admin binary refuses an agent caller; say so, not "failed".
+    row storage kg_stats_read bool 1 0 "trusty-memory-admin refused an agent caller; run the collector from a plain terminal" "$P"
+  elif grep -q 'moved to the operator-only admin binary' "$SCRATCH/stats.err"; then
+    row storage kg_stats_read bool 1 0 "palace stats moved to trusty-memory-admin; pass --bin trusty-memory-admin" "$P"
   else
     row storage kg_stats_read bool 1 0 "palace stats failed or returned no JSON" "$P"
   fi

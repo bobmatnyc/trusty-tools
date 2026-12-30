@@ -160,7 +160,7 @@ The sampler writes no status file and no committed file.
 
 `scripts/memory_perf_collect.sh` takes the storage, indexing and dream-score rows from a running or stopped trusty-memory data root and prints one envelope (schema 1) on stdout. It adds two fields to the envelope: `idle_gate` (`passed`, `failed` or `skipped`) and `sampled_palaces`. Palace rows carry `palace` (a size-rank label `p01`, `p02`, ...) and, for file rows, `file` (a basename).
 
-Read-only guarantee. The script reads file sizes (`stat`, `du -sk`), runs `trusty-memory palace stats <name> --json` serially, calls `memory.status` once over the socket, and reads each sampled palace's `dream_stats.json`. It never calls `memory_recall`, `memory_recall_all`, `palace_embed_sweep` or any write, compact, dream or reembed verb, and never starts or stops a daemon.
+Read-only guarantee. The script reads file sizes (`stat`, `du -sk`), runs `trusty-memory-admin palace stats <name> --json` serially, calls `memory.status` once over the socket, and reads each sampled palace's `dream_stats.json`. It never calls `memory_recall`, `memory_recall_all`, `palace_embed_sweep` or any write, compact, dream or reembed verb, and never starts or stops a daemon.
 
 Public output. The JSON holds no palace name, project name, host path, user name or host name. The host is `label`, OS name and version, CPU model and RAM GB.
 
@@ -172,11 +172,11 @@ Idle gate. A 1-minute load of 2 or more before the run is a refusal (exit 3). A 
 | `--top N` | palaces sampled, largest by disk bytes (default 10) |
 | `--data-root DIR` | data root, last component `trusty-memory` (env `MEMORY_PERF_DATA_ROOT`) |
 | `--socket PATH` | daemon socket (env `MEMORY_PERF_SOCKET`; default `<data-root>/trusty-memory.sock`) |
-| `--bin PATH` | `trusty-memory` binary (env `MEMORY_PERF_BIN`) |
+| `--bin PATH` | `trusty-memory-admin` binary, which runs `palace stats` (env `MEMORY_PERF_BIN`) |
 | `--out FILE` | also write the JSON to FILE |
 | `--commit SHA`, `--tool-version V`, `--corpus NAME` | envelope fields; defaults are the script checkout's HEAD, the daemon's version, `live` |
 
-Needs `jq`, `nc`, `du`, `stat`, `awk` and `trusty-memory`. With no daemon on the socket, `residency` is null and the file and `palace stats` rows still run.
+Needs `jq`, `nc`, `du`, `stat`, `awk` and `trusty-memory-admin`. The admin binary refuses an agent caller, so run the collector from a plain terminal; from an agent shell each `palace stats` row reads "refused an agent caller". With no daemon on the socket, `residency` is null and the file and `palace stats` rows still run.
 
 Sandbox check: start a daemon with `scripts/sandbox_memory_daemon.sh`, then pass its `data/trusty-memory` dir as `--data-root`.
 
