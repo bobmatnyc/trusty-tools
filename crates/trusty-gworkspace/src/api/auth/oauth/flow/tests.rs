@@ -762,6 +762,7 @@ fn personal_without_profile_is_refused() {
 async fn personal_consent_on_new_host_asks_once_and_copies_no_token() {
     use crate::api::auth::test_support::{EnvGuard, fresh_temp_home};
 
+    let _sandbox = trusty_common::credentials::test_sandbox::CredentialSandbox::enter();
     let _guard = EnvGuard::capture(&[
         "HOME",
         "GOOGLE_OAUTH_CLIENT_ID",
