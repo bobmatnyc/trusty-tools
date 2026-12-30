@@ -28,23 +28,25 @@ public enum UpdateAnswer: Equatable, Sendable {
 
 /// Why: a build made on this Mac should be found without a server, and a wrong one must never be offered.
 /// What: looks once into one folder with a signed app per build, `build-20` and so on. The app's own Info.plist is the description,
-/// because its signature covers it. Only a newer number counts, for this processor and this macOS, and only when `isTrusted` says
-/// yes, which is asked last because it reads the whole app. It changes nothing and asks no server.
+/// because its signature covers it. Only a newer number counts, equal to that of the folder, for this processor and this macOS.
+/// `signed` is asked last because it reads the whole app, and the number that is shown is the signed one. It changes nothing and
+/// asks no server.
 /// Test: `UpdateCheckTests`
 public struct UpdateFolder: Sendable {
     private let folder: URL
     /// The number of the running build, and macOS as three numbers.
     private let running: Int, system: [Int]
-    /// Whole, not changed since it was signed, and from the team of the running app.
-    private let isTrusted: @Sendable (URL) -> Bool
+    /// The description that the signature covers. Nil unless the app is whole, not changed since it was signed, and from the team
+    /// of the running app.
+    private let signed: @Sendable (URL) -> Description?
     private let runsHere: @Sendable (URL) -> Bool
 
-    public init(_ folder: URL, running: Int, system: [Int], isTrusted: @escaping @Sendable (URL) -> Bool,
+    public init(_ folder: URL, running: Int, system: [Int], signed: @escaping @Sendable (URL) -> Description?,
                 runsHere: @escaping @Sendable (URL) -> Bool) {
         self.folder = folder
         self.running = running
         self.system = system
-        self.isTrusted = isTrusted
+        self.signed = signed
         self.runsHere = runsHere
     }
 
@@ -58,26 +60,43 @@ public struct UpdateFolder: Sendable {
             return .failed
         }
         var best: ReadyBuild?, isWrong = false
-        // A copy that is not finished has another name.
-        for place in places where place.lastPathComponent.hasPrefix("build-") {
+        for place in places {
+            // A copy that is not finished has another name.
+            guard let named = Self.number(in: place.lastPathComponent) else { continue }
             guard let found = Description(place) else {
                 isWrong = true
                 continue
             }
-            guard found.number > max(running, best?.number ?? 0), !system.lexicographicallyPrecedes(found.system), runsHere(place) else { continue }
-            if isTrusted(place), Description(place) == found { best = ReadyBuild(number: found.number, place: place) } else { isWrong = true }
+            guard found.number == named, found.number > max(running, best?.number ?? 0), !system.lexicographicallyPrecedes(found.system), runsHere(place) else { continue }
+            // The folder can be exchanged between the two looks.
+            if let sealed = signed(place), sealed == found {
+                best = ReadyBuild(number: sealed.number, place: place)
+            } else {
+                isWrong = true
+            }
         }
         return best.map { .ready($0) } ?? (isWrong ? .failed : .upToDate)
     }
 
-    struct Description: Equatable {
+    /// 20 for "build-20", and nil for every other form.
+    private static func number(in name: String) -> Int? {
+        guard name.hasPrefix("build-"), let number = Int(name.dropFirst(6)), number > 0, name == "build-\(number)" else { return nil }
+        return number
+    }
+
+    public struct Description: Equatable, Sendable {
         static let limit = 64 * 1_024
         let number: Int, system: [Int]
 
         init?(_ place: URL) {
             guard let data = Self.read(place),
-                  let list = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
-                  let number = (list["CFBundleVersion"] as? String).flatMap({ Int($0) }),
+                  let list = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] else { return nil }
+            self.init(list)
+        }
+
+        /// The content of an Info.plist.
+        public init?(_ list: [String: Any]) {
+            guard let number = (list["CFBundleVersion"] as? String).flatMap({ Int($0) }),
                   let system = list["LSMinimumSystemVersion"] as? String else { return nil }
             let parts = system.split(separator: ".").map { Int($0) }
             guard !parts.isEmpty, !parts.contains(nil) else { return nil }

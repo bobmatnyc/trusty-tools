@@ -70,7 +70,7 @@ While the question is there, Esc and Return mean "Keep", and neither the shortcu
 counts only for the work it was asked about. A lock or the sleep of the Mac still ends a recording and keeps its text.
 
 "Check for Updates" in that menu looks once into `~/Library/Application Support/io.trusty.voice.mac/Updates`, where each new build is a
-signed app in a folder such as `build-20`. `UpdateFolder` offers only a newer number for this processor and this macOS, signed by the
+signed app in a folder with its own number, such as `build-20`; other names are ignored. `UpdateFolder` offers only a newer number for this processor and this macOS, signed by the
 team of the running app and not changed since. It asks no server and installs nothing. When something there is damaged, unreadable or
 from another signer and no good build is newer, the check says that it failed; an ad hoc copy has no team, so its check always fails.
 A folder that does not answer within 20 seconds is a failed check too, and the main thread never waits for it.

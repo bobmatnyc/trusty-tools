@@ -17,7 +17,7 @@ import Testing
 
     /// `wrong`: the names whose signature is not ours or not valid. `foreign`: those for another processor.
     private func look(wrong: Set<String> = [], foreign: Set<String> = []) -> UpdateAnswer {
-        UpdateFolder(folder, running: 19, system: [26, 1, 0], isTrusted: { !wrong.contains($0.lastPathComponent) },
+        UpdateFolder(folder, running: 19, system: [26, 1, 0], signed: { wrong.contains($0.lastPathComponent) ? nil : UpdateFolder.Description($0) },
                      runsHere: { !foreign.contains($0.lastPathComponent) }).look()
     }
 
@@ -83,6 +83,21 @@ import Testing
         try FileManager.default.moveItem(at: link, to: target)
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
         #expect(look() == .failed)
+    }
+
+    /// An old genuine build is put in the place of a false "build 999" between the two looks.
+    @Test func aBuildThatWasExchangedMeanwhileIsNotOffered() throws {
+        try put("999")
+        let old = ["CFBundleVersion": "18", "LSMinimumSystemVersion": "26.0"]
+        let answer = UpdateFolder(folder, running: 19, system: [26, 1, 0], signed: { _ in UpdateFolder.Description(old) }, runsHere: { _ in true }).look()
+        #expect(answer == .failed)
+    }
+
+    @Test(arguments: ["build-999", "build-020", "build-+20", "build-20 copy", "build-", "20"]) func aNameWithoutItsOwnNumberIsIgnored(name: String) throws {
+        try put("20", name: name)
+        #expect(look() == .upToDate)
+        try put("20")
+        #expect(number(look()) == 20)
     }
 
     @Test func aCopyThatIsNotFinishedIsNotSeen() throws {

@@ -22,7 +22,7 @@ enum BuildSignature {
         else { return .failed }
         let system = ProcessInfo.processInfo.operatingSystemVersion
         return UpdateFolder(folder, running: running, system: [system.majorVersion, system.minorVersion, system.patchVersion],
-                            isTrusted: { isSigned($0, by: team) }, runsHere: { hasOwnProcessor($0) }).look()
+                            signed: { description(of: $0, by: team) }, runsHere: { hasOwnProcessor($0) }).look()
     }
 
     private static func ownTeam() -> String? {
@@ -36,13 +36,18 @@ enum BuildSignature {
         return team
     }
 
-    private static func isSigned(_ place: URL, by team: String) -> Bool {
+    /// The check and the description come from one code object: macOS gives the Info.plist only when it has the sum in the
+    /// signature that this object holds.
+    private static func description(of place: URL, by team: String) -> UpdateFolder.Description? {
         let rule = "anchor apple generic and identifier \"io.trusty.voice.mac\" and certificate leaf[subject.OU] = \"\(team)\""
-        var file: SecStaticCode?, requirement: SecRequirement?
+        var file: SecStaticCode?, requirement: SecRequirement?, information: CFDictionary?
         guard SecStaticCodeCreateWithPath(place as CFURL, [], &file) == errSecSuccess, let file,
-              SecRequirementCreateWithString(rule as CFString, [], &requirement) == errSecSuccess, let requirement else { return false }
+              SecRequirementCreateWithString(rule as CFString, [], &requirement) == errSecSuccess, let requirement else { return nil }
         let flags = SecCSFlags(rawValue: kSecCSCheckAllArchitectures | kSecCSStrictValidate | kSecCSCheckNestedCode)
-        return SecStaticCodeCheckValidity(file, flags.union(.noNetworkAccess), requirement) == errSecSuccess
+        guard SecStaticCodeCheckValidity(file, flags.union(.noNetworkAccess), requirement) == errSecSuccess,
+              SecCodeCopySigningInformation(file, SecCSFlags(rawValue: kSecCSSigningInformation), &information) == errSecSuccess,
+              let list = (information as? [String: Any])?[kSecCodeInfoPList as String] as? [String: Any] else { return nil }
+        return UpdateFolder.Description(list)
     }
 
     private static func hasOwnProcessor(_ place: URL) -> Bool {

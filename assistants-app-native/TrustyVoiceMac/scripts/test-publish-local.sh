@@ -14,7 +14,7 @@ cat >"$work/bin/codesign" <<'END'
 app=${*: -1}
 team=$(cat "$app/Contents/team" 2>/dev/null)
 if [ "$1" = -dvv ]; then echo "TeamIdentifier=${team:-not set}" >&2; exit 0; fi
-[ ! -e "$app/Contents/broken" ] && [ -n "$team" ] && [[ "$*" == *"= \"$team\""* ]]
+[ ! -e "$app/Contents/broken" ] && [ -n "$team" ] && [[ "$*" == *" --deep --strict "*"= \"$team\""* ]]
 END
 chmod 755 "$work/bin/codesign"
 export PATH="$work/bin:$PATH" TRUSTY_VOICE_INSTALLED="$work/installed.app" TRUSTY_VOICE_UPDATES="$work/support/Updates"

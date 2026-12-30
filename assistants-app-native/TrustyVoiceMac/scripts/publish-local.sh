@@ -26,7 +26,7 @@ team=$(codesign -dvv "$installed" 2>&1 | sed -n 's/^TeamIdentifier=//p') || true
 [[ $team =~ ^[A-Z0-9]{10}$ ]] || fail "the installed app has no team."
 rule="anchor apple generic and identifier \"io.trusty.voice.mac\" and certificate leaf[subject.OU] = \"$team\""
 # sound <app>: ours, whole, and the program that was named.
-sound() { codesign --verify --strict -R="$rule" "$1" 2>/dev/null && [ "$(sum "$1/Contents/MacOS/TrustyVoiceMac")" = "$want" ]; }
+sound() { codesign --verify --deep --strict -R="$rule" "$1" 2>/dev/null && [ "$(sum "$1/Contents/MacOS/TrustyVoiceMac")" = "$want" ]; }
 sound "$app" || fail "the app is damaged, from another signer, or not the program with this sum."
 new=$(number "$app") || new=''
 old=$(number "$installed") || old=''
