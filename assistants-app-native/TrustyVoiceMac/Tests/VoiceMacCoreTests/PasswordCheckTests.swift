@@ -76,10 +76,11 @@ import Testing
         expectInsertedAndNotKept()
     }
 
-    /// The press itself is counted before the stop. A held key repeats only after the first look.
-    @Test(arguments: [0, 1, 5]) func theKeyPressOfTheStopDoesNotCount(repeats: Int) async {
+    /// The press itself is counted before the stop, and macOS does not count the repeats of a held key. What the user types
+    /// after the first look changes nothing while the focus stays.
+    @Test(arguments: [0, 1, 5]) func theKeyPressOfTheStopDoesNotCount(later: Int) async {
         await rig.record()
-        rig.mac.betweenChecks = { [mac = rig.mac] in mac.inputCount += repeats }
+        rig.mac.betweenChecks = { [mac = rig.mac] in mac.inputCount += later }
         rig.mac.inputCount += 1
         await rig.optionW()
         #expect(rig.app.phase == .idle && rig.app.history.entries.count == 1 && !rig.log.events.contains(.passwordUnknown))
@@ -157,6 +158,28 @@ import Testing
         rig.mac.betweenChecks = { [mac = rig.mac] in mac.app = app }
         await rig.optionW()
         #expect(rig.app.history.entries.isEmpty && rig.log.events.contains(.passwordUnknown))
+    }
+
+    /// The user clicks into a password field while speaking, and the lid closes.
+    @Test func aLockInAPasswordFieldKeepsTheTextPrivate() async {
+        rig.mac.fields[2]?.isSecure = true
+        await rig.record()
+        rig.mac.focused = 2
+        rig.app.interrupt()
+        await rig.app.settle()
+        #expect(rig.app.phase == .held("secret words", .stoppedEarly) && rig.app.heldTextShown == nil)
+        #expect(rig.app.history.entries.isEmpty && rig.app.lastText == nil && !rig.app.canInsertHeldText)
+        #expect(rig.mac.presses == 0 && rig.log.events.contains(.passwordUnknown))
+    }
+
+    @Test func aLockDuringAnOrdinaryDictationKeepsTheWordsForCopy() async {
+        await rig.record()
+        rig.app.interrupt()
+        await rig.app.settle()
+        await rig.optionW()
+        #expect(rig.app.phase == .held("secret words", .stoppedEarly), "no new recording takes its place")
+        rig.app.copyHeldText()
+        #expect(rig.mac.clipboardText == "secret words")
     }
 
     /// Nobody can be asked then, as before; the protected keyboard still counts.

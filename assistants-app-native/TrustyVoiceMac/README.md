@@ -293,7 +293,8 @@ When the app in front does not say which field has the focus, it is asked again 
 The old clipboard comes back once the field changed, or after five seconds.
 It stays on this Mac then, so Universal Clipboard no longer offers it to other devices.
 
-Sleep, a dark or locked screen or another user ends the recording. The text waits in the pane.
+Sleep, a dark or locked screen or another user ends the recording. The text waits in the pane, hidden and not listed, because nobody can tell then whether a password
+field had the focus. Copy has it.
 
 The log of macOS, subsystem `io.trusty.voice.mac`, category `dictation`, says why a text was kept: also the cause of a missing
 field, each rule that made a text uncertain, and a press of the shortcut that did nothing. It has fixed names and numbers only.
@@ -330,11 +331,17 @@ quiet, normal and loud speech, a hum and an "s" into two PNG files.
 The pane lists finished dictations, also those that were not inserted. They are in memory only: at most
 50 texts and 100,000 characters. A cancelled dictation is not listed, nor one where a password field had the focus, or
 an app protected the keyboard, at the start, the stop or the insertion. The check at the stop asks macOS twice beside the main
-thread. An error, a first answer later than a fifth of a second, a key press or click before it, or another field or app at the end counts as a password field
-(`passwordUnknown` in the log): the text is still inserted, but not listed, and a kept text is hidden and can be copied. An app that
-answers that it has no field, as the desktop does, counts as no password field. Not seen: a focus
-that an app moves by itself in the moment before the first answer, a click there with another button than left or right, and a key
-pressed before this app has handled the stop. A protected keyboard is seen at the stop itself. Each entry shows its engine and the time from Stop to the text. "Copy Last Text" copies the newest entry.
+thread. An error, a first answer later than a fifth of a second, a key press or click before it, another field or app at the end, or a recording that ended by sleep, a dark or a locked screen counts as a password field
+(`passwordUnknown` in the log): a text that goes in is still inserted, but not listed, and a kept text is hidden and can be copied. An app that
+answers that it has no field, as the desktop does, counts as no password field. Each entry shows its engine and the time from Stop to the text. "Copy Last Text" copies the newest entry.
+
+A password field is not seen in these cases. A protected keyboard is, at the start, the stop and the insertion.
+- In the moment before the first answer an app moves the focus by itself, or the user clicks with another button than left or right.
+- The user leaves the field with a key after the stop, before this app has handled the stop.
+- The Accessibility permission is missing. Only the protected keyboard counts then.
+- The app gives no answer in time at the start or before the insertion.
+- The field had the focus only in the middle of the recording.
+- The field does not say that it is one, such as a password prompt in a terminal.
 
 The shortcut starts a new recording while a kept text waits, if that text is in this list at that moment. If it is not,
 because a password field was near or the user removed it, nothing starts and the notice says so. The Start button and the menu always

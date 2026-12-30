@@ -78,8 +78,9 @@ import VoiceMacCore
         guard owner != getpid() else { return .nothing }
         AXUIElementSetMessagingTimeout(place, 0.5)
         let (kind, subrole) = ask(place, kAXSubroleAttribute)
-        if kind == .failed { return .failed }
-        return .found(place, isPassword: subrole as? String == kAXSecureTextFieldSubrole as String)
+        if kind == .absent { return .found(place, isPassword: false) }
+        guard let subrole = subrole as? String else { return .failed }
+        return .found(place, isPassword: subrole == kAXSecureTextFieldSubrole as String)
     }
 
     private nonisolated static func ask(_ element: AXUIElement, _ name: String) -> (FocusReply, CFTypeRef?) {

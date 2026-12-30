@@ -190,12 +190,12 @@ import Testing
         #expect(!clicks.counts(at: 101.25) && clicks.counts(at: 101.5))
     }
 
-    @Test func aLockedMacDoesNotHideTheText() async {
+    @Test func aLockedMacHidesTheText() async {
         await rig.record()
         rig.mac.isKeyboardProtected = true
         rig.app.interrupt()
         await rig.app.settle()
-        #expect(rig.app.phase == .held("secret words", .stoppedEarly) && !rig.app.isHeldTextHidden)
+        #expect(rig.app.phase == .held("secret words", .stoppedEarly) && rig.app.isHeldTextHidden && rig.app.heldTextShown == nil)
     }
 
     @Test func eachRefusedStartOrQuitCallsForTheEyeAgain() async {

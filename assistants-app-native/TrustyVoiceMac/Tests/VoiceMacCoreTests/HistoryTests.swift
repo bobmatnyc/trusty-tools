@@ -39,12 +39,13 @@ import Testing
         #expect(texts == ["half", "moved", "no permission", "unconfirmed"])
     }
 
-    @Test func aLockedMacKeepsTheTextInTheList() async {
+    /// Nobody knows then which field had the focus. The login window may protect the keyboard already, or not yet.
+    @Test(arguments: [false, true]) func aLockedMacKeepsTheTextOutOfTheList(isProtected: Bool) async {
         await rig.record()
-        rig.mac.isKeyboardProtected = true
+        rig.mac.isKeyboardProtected = isProtected
         rig.app.interrupt()
         await rig.app.settle()
-        #expect(texts == ["secret words"])
+        #expect(texts.isEmpty && rig.app.lastText == nil)
     }
 
     @Test func cancelledTextsAreNotListed() async {

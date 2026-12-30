@@ -25,12 +25,11 @@ public enum FocusLook<Place> { case found(Place, isPassword: Bool), nothing, fai
 /// different places are no answer.
 /// Test: `PasswordCheckTests`
 public enum PasswordCheck {
-    /// Before this time a held shortcut does not repeat: macOS waits 225 ms or more, unless a user has changed that by hand. A
-    /// repeat counts as a key press, and nothing tells it from another key.
+    /// A later look says little about the moment of the stop.
     public static let limit = Duration.milliseconds(200)
 
     /// `elapsed`: the time since the stop. `inputs`: the key presses and clicks since then. The one that made the stop came
-    /// before it, and the release of a key or button is not counted.
+    /// before it. A release and the repeats of a held key are not counted (`CGEventSource.h`).
     public static func answer<Place>(elapsed: () -> Duration, inputs: () -> Int, isSame: (Place, Place) -> Bool,
                                      look: () -> FocusLook<Place>) -> SecureAnswer {
         let first = look()
