@@ -50,8 +50,12 @@ impl Rig {
         }
     }
 
-    /// A message `id` of `thread`, on record for `task`.
+    /// A message `id` of `thread`, on record for `task`. `reply` records a task
+    /// only for a message it finds in the queue, so the queue exists before.
     fn asked(&self, id: &str, thread: &str, task: &str) {
+        if !self.path(QUEUE).exists() {
+            self.report(0, "An earlier message.");
+        }
         self.append(
             TASKS,
             &json!({"id": id, "thread": thread, "task": task, "ts": at(0)}),
@@ -326,6 +330,29 @@ fn an_unreadable_record_is_reported_and_not_read_as_nothing_owed() {
             "{name}: {block}"
         );
     }
+}
+
+/// A task on record proves there was a queue, so a missing one was lost.
+#[test]
+fn a_lost_queue_is_not_known_and_a_new_inbox_owes_nothing() {
+    let rig = Rig::new();
+    assert_eq!(rig.block(), "", "no task and no queue yet");
+
+    rig.asked(MID, THREAD, TASK);
+    assert_eq!(rig.block(), "", "the queue holds no report");
+    let not_known = |what: &str| {
+        let block = rig.block();
+        assert!(
+            block.starts_with(&format!(
+                "CODEX REPLIES OWED: not known, {QUEUE} cannot be read: "
+            )),
+            "{what}: {block}"
+        );
+    };
+    fs::remove_file(rig.path(QUEUE)).unwrap();
+    not_known("lost");
+    fs::create_dir(rig.path(QUEUE)).unwrap();
+    not_known("a directory");
 }
 
 /// An inbox as builds before `codex-tasks.jsonl` left it.
