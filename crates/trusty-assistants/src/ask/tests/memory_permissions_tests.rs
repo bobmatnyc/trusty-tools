@@ -17,7 +17,7 @@ use trusty_code::tools::{ToolRegistry, ToolResult};
 
 use super::memory_change_tests::Rig;
 use super::memory_read_tests::{assert_logged, assert_plain_error, with_error_log};
-use super::memory_write_tests::{ask, holds_any_write, holds_writes, home, rows};
+use super::memory_write_tests::{ask, holds_any_write, holds_writes, home, rows, say_yes};
 use crate::ask::AskOrigin;
 use crate::ask::approval::store_path;
 use crate::ask::memory_read::{checked_palace_of, own_palace_of};
@@ -26,6 +26,7 @@ use crate::ask::owner_turns::in_turn;
 use crate::ask::owner_turns::test_support::engine_turn;
 use crate::ask::tools::memory_permissions::test_seam;
 use crate::assistants::AssistantHome;
+use crate::test_env::bundled_agents_dir;
 use crate::tools::assistant_memory::m47_tests::{Drawers, mock_id, slot_daemon};
 
 /// The owner's terminal.
@@ -135,7 +136,8 @@ async fn the_old_memory_write_entry_keeps_remember_list_and_forget() {
 /// Why: G3 — with an allow list set, a memory write it does not name is not
 /// offered even when the scope is granted; a glob names every match. #12453
 /// (Architect ruling): the list gates writes only, so `memory_list`, a read,
-/// stays with `memory.read` though the list does not name it.
+/// stays with `memory.read` though the list does not name it. #14748: a
+/// `memory_forget` grant does not grant `memory_remember`.
 #[tokio::test]
 async fn a_memory_tool_missing_from_tools_allow_is_not_offered() {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -143,12 +145,12 @@ async fn a_memory_tool_missing_from_tools_allow_is_not_offered() {
     let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
     let daemon = slot_daemon(drawers.clone()).await;
     let scopes = "scopes=['memory.read','memory.write']";
-    let dir = manifest(&tmp, &format!("allow=['memory_remember']\n{scopes}"));
+    let dir = manifest(&tmp, &format!("allow=['memory_forget']\n{scopes}"));
     let _seam = test_seam::install(&a, vec![dir]);
 
     let (offered, _) = ask(&tmp, &a, CLI, false, daemon.socket(), &[]).await;
-    assert!(offers(&offered, "memory_remember"), "{offered:?}");
-    assert!(!offers(&offered, "memory_forget"), "{offered:?}");
+    assert!(!offers(&offered, "memory_remember"), "{offered:?}");
+    assert!(offers(&offered, "memory_forget"), "{offered:?}");
     assert!(offers(&offered, "memory_list"), "a read: {offered:?}");
 
     manifest(&tmp, &format!("allow=['memory_*']\n{scopes}"));
@@ -220,15 +222,16 @@ async fn forced(a: &AssistantHome, socket: &Path, tool: &str, args: Value) -> (T
 
 /// Why: G3 — a memory tool registered for a manifest that does not grant it,
 /// called inside the owner's own turn, is refused by its own check: a save
-/// or a forget without `memory.write`, a list without `memory.read`, a tool
-/// the allow list does not name, and a write with no manifest to guard. Each
+/// or a forget without `memory.write`, a list without `memory.read`, a save
+/// or a forget the allow list does not name (#14748: nor `memory_remember`),
+/// and a write with no manifest to guard. Each
 /// answer is plain words, the drawers are unchanged, and the reason is
 /// logged without the fact.
 #[tokio::test]
 async fn a_forced_call_to_a_refused_memory_tool_writes_nothing() {
     let only_list = "allow=['memory_list']\nscopes=['memory.read','memory.write']";
     let save = json!({ "text": FACT });
-    let cases: [(Option<&str>, &str, Value, &str); 5] = [
+    let cases: [(Option<&str>, &str, Value, &str); 6] = [
         (
             Some("scopes=['memory.read']"),
             "memory_remember",
@@ -252,6 +255,12 @@ async fn a_forced_call_to_a_refused_memory_tool_writes_nothing() {
             "memory_remember",
             save.clone(),
             "[tools].allow does not name memory_remember",
+        ),
+        (
+            Some(only_list),
+            "memory_forget",
+            json!({ "drawer_id": mock_id(0) }),
+            "[tools].allow does not name memory_forget",
         ),
         (
             None,
@@ -327,7 +336,8 @@ async fn a_save_whose_grant_is_revoked_before_the_yes_stores_nothing() {
 }
 
 /// Why: #12453 review — a forget deletes only after the owner's yes; the
-/// allow list no longer naming `memory_forget` by then deletes nothing.
+/// allow list naming neither `memory_forget` nor `memory_remember` (#14748)
+/// by then deletes nothing.
 #[tokio::test]
 async fn a_forget_whose_grant_is_revoked_before_the_yes_deletes_nothing() {
     let rig = Rig::holding(&[FACT]).await;
@@ -337,7 +347,7 @@ async fn a_forget_whose_grant_is_revoked_before_the_yes_deletes_nothing() {
     rig.ask(AskOrigin::Cli, None, ASKED, &forget).await;
     assert_eq!(rig.texts(), [FACT]);
 
-    manifest(&rig.tmp, &format!("allow=['memory_remember']\n{both}"));
+    manifest(&rig.tmp, &format!("allow=['memory_list']\n{both}"));
 
     let detail = "[tools].allow does not name memory_forget";
     assert_yes_refused(&rig, &[FACT], detail).await;
@@ -364,25 +374,55 @@ async fn a_guard_refusing_at_the_yes_changes_nothing() {
     assert_yes_refused(&rig, &[FACT], "mutation guard refused").await;
 }
 
-/// Why: G3 with #13138 — a save that names drawers it corrects removes them,
-/// so without the forget grant it is refused before any write.
+/// Why: #14748 — the shipped `assistant` base and flat `izzie.toml` name
+/// `memory_remember` but not `memory_forget`. Until the manifest rollout that
+/// grant keeps both on an owner turn, and a save that `replaces` a drawer
+/// corrects it after the owner's yes, with the guard and grants read again.
+/// What: each shipped manifest is read from the checkout's roster and placed
+/// in the test's own agents directory, so the guard's lock file lands there.
+/// G3 with #13138: a correction needing a forget grant the manifest lacks is
+/// unreachable while this grant holds; restore that refusal test at #14748.
 #[tokio::test]
-async fn a_correction_without_the_forget_grant_is_refused_before_any_write() {
-    let tmp = tempfile::tempdir().expect("tempdir");
-    let a = home(&tmp, ID);
-    let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
-    let daemon = slot_daemon(drawers.clone()).await;
-    let tools = "allow=['memory_remember','memory_list']\nscopes=['memory.read','memory.write']";
-    let _seam = test_seam::install(&a, vec![manifest(&tmp, tools)]);
-    let id = mock_id(1);
-    let save = [("memory_remember", json!({ "text": FACT, "replaces": [id] }))];
+async fn the_shipped_assistant_and_izzie_manifests_keep_forget_and_the_correction() {
+    let shipped: [(&str, &[&str]); 2] = [
+        (
+            "assistant",
+            &["assistant/agent.toml", "assistant/persona.md"],
+        ),
+        ("izzie", &["izzie.toml"]),
+    ];
+    for (id, files) in shipped {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let a = home(&tmp, id);
+        let own = own_palace_of(&a).expect("own palace");
+        let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
+        let daemon = slot_daemon(drawers.clone()).await;
+        let dir = tmp.path().canonicalize().expect("canonical").join("agents");
+        for file in files {
+            let placed = dir.join(file);
+            std::fs::create_dir_all(placed.parent().expect("a parent")).expect("agents dir");
+            let raw = std::fs::read(bundled_agents_dir().join(file)).expect("a shipped file");
+            std::fs::write(&placed, raw).expect("place the shipped file");
+        }
+        let _seam = test_seam::install(&a, vec![dir]);
+        let first = [("memory_remember", json!({ "text": "Daughter is Ann" }))];
 
-    let ((_, results), flags, log) =
-        with_error_log(ask(&tmp, &a, CLI, false, daemon.socket(), &save)).await;
+        let (offered, _) = ask(&tmp, &a, CLI, false, daemon.socket(), &first).await;
+        assert!(offers(&offered, "memory_remember"), "{id}: {offered:?}");
+        assert!(offers(&offered, "memory_forget"), "{id}: {offered:?}");
 
-    let said = assert_plain_error(&results[0], flags[0], &[], "correction");
-    assert!(said.contains("nothing was saved"), "{said}");
-    assert_logged(&log, "a correction removes drawers");
-    assert_fact_not_logged(&log);
-    assert!(rows(&drawers).is_empty(), "{:?}", rows(&drawers));
+        let old = drawers.lock().expect("lock")[0].1.clone();
+        let fix = [(
+            "memory_remember",
+            json!({ "text": "Daughter is Anna", "replaces": [old] }),
+        )];
+        let (_, results) = ask(&tmp, &a, CLI, false, daemon.socket(), &fix).await;
+        assert!(
+            !results[0].contains("nothing was saved"),
+            "{id}: {results:?}"
+        );
+        say_yes(&tmp, &a, daemon.socket()).await;
+        let only_new = vec![(own, "Daughter is Anna".to_string())];
+        assert_eq!(rows(&drawers), only_new, "{id}");
+    }
 }

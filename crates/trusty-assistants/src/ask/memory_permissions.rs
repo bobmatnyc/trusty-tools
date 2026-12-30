@@ -13,11 +13,11 @@
 //! checks only narrow what the origin rules
 //! ([`super::super::memory_write::tools_for`]) allow. #12453 (Architect
 //! ruling): the allow list gates the writes only, and the old `memory_write`
-//! entry ([`LEGACY_WRITE`]) names both. Every read, native `memory_list` and
-//! the trusty-memory reads, now needs the `memory.read` scope, which is new on
-//! the ask path; the allow list does not gate reads. Every live manifest
-//! grants `memory.read` today, so no assistant loses a read. A uniform allow
-//! list for reads is later work.
+//! entry ([`LEGACY_WRITE`]) names both; until #14748, `memory_remember` names
+//! `memory_forget` too. Every read, native `memory_list` and the trusty-memory
+//! reads, now needs the `memory.read` scope, which is new on the ask path; the
+//! allow list does not gate reads. The shipped `personal-assistant` manifest
+//! grants no `memory.read`. A uniform allow list for reads is later work.
 //! Test: `crate::ask::tests::memory_permissions_tests` — the whole module.
 
 use std::fs::File;
@@ -43,6 +43,19 @@ const LEGACY_WRITE: &str = "memory_write";
 /// Whether `name` is one of the ask's memory writes: a save or a forget.
 fn is_write(name: &str) -> bool {
     matches!(name, MEMORY_REMEMBER_TOOL_NAME | MEMORY_FORGET_TOOL_NAME)
+}
+
+/// Whether allow list `patterns` grant memory write `name`: a pattern names
+/// it, or the [`LEGACY_WRITE`] entry; a `memory_remember` grant also grants
+/// `memory_forget`, so the `replaces` correction too.
+/// Test: `crate::ask::tests::memory_permissions_tests::the_shipped_assistant_and_izzie_manifests_keep_forget_and_the_correction`,
+/// `crate::ask::tests::memory_permissions_tests::a_forced_call_to_a_refused_memory_tool_writes_nothing`.
+fn allow_grants_write(name: &str, patterns: &[String]) -> bool {
+    allow_patterns_grant(name, patterns)
+        || allow_patterns_grant(LEGACY_WRITE, patterns)
+        // #14748: temporary - memory_remember also grants forget until the manifest rollout
+        || (name == MEMORY_FORGET_TOOL_NAME
+            && allow_patterns_grant(MEMORY_REMEMBER_TOOL_NAME, patterns))
 }
 
 /// Whether `name` is a loaded trusty-memory read ([`MEMORY_READ_TOOLS`]).
@@ -100,9 +113,9 @@ impl MemoryGrants {
 
     /// Why the manifest refuses memory tool `name`, or `None` when it grants
     /// it. What: the tool's scope (`memory.write` for a save or a forget,
-    /// else `memory.read`); for a write, when an allow list is set, a pattern
-    /// that matches `name` or the [`LEGACY_WRITE`] entry. A read needs its
-    /// scope only. The reason names no memory text.
+    /// else `memory.read`); for a write, when an allow list is set,
+    /// [`allow_grants_write`]. A read needs its scope only. The reason names
+    /// no memory text.
     /// Test: `crate::ask::tests::memory_permissions_tests::an_owner_turn_without_memory_write_gets_no_write_tool`,
     /// `crate::ask::tests::memory_permissions_tests::a_memory_tool_missing_from_tools_allow_is_not_offered`,
     /// `crate::ask::tests::memory_permissions_tests::the_old_memory_write_entry_keeps_remember_list_and_forget`,
@@ -123,11 +136,7 @@ impl MemoryGrants {
         }
         // #12453: the allow list gates the writes only; a read has its scope.
         match &granted.patterns {
-            Some(patterns)
-                if is_write(name)
-                    && !allow_patterns_grant(name, patterns)
-                    && !allow_patterns_grant(LEGACY_WRITE, patterns) =>
-            {
+            Some(patterns) if is_write(name) && !allow_grants_write(name, patterns) => {
                 Some(format!("refused: [tools].allow does not name {name}"))
             }
             _ => None,
@@ -156,7 +165,7 @@ impl MemoryGrants {
 /// guard. The `Err` names no memory text.
 /// Test: `crate::ask::tests::memory_permissions_tests::a_refusing_mutation_guard_stops_the_write`,
 /// `crate::ask::tests::memory_permissions_tests::a_forced_call_to_a_refused_memory_tool_writes_nothing`,
-/// `crate::ask::tests::memory_permissions_tests::a_correction_without_the_forget_grant_is_refused_before_any_write`.
+/// `crate::ask::tests::memory_permissions_tests::the_shipped_assistant_and_izzie_manifests_keep_forget_and_the_correction`.
 pub(crate) async fn checked_call(
     home: &AssistantHome,
     name: &str,
@@ -166,6 +175,7 @@ pub(crate) async fn checked_call(
     if let Some(refused) = grants.refusal(name) {
         return Err(refused);
     }
+    // #14748: no refusal here while memory_remember grants forget.
     if replaces && let Some(refused) = grants.refusal(MEMORY_FORGET_TOOL_NAME) {
         return Err(format!("{refused}; a correction removes drawers"));
     }
@@ -179,8 +189,8 @@ pub(crate) async fn checked_call(
 /// the grant can be revoked, or the manifest broken, before the yes; the
 /// delete itself runs only after the yes.
 /// What: takes the guard once, then needs the `memory_remember` grant when
-/// `saves` and the `memory_forget` grant when `forgets` (the old
-/// `memory_write` entry names both). The caller holds the guard across every
+/// `saves` and the `memory_forget` grant when `forgets`
+/// ([`allow_grants_write`]). The caller holds the guard across every
 /// save and delete; it takes no second guard, which would wait on this one.
 /// Test: `crate::ask::tests::memory_permissions_tests::a_save_whose_grant_is_revoked_before_the_yes_stores_nothing`,
 /// `crate::ask::tests::memory_permissions_tests::a_forget_whose_grant_is_revoked_before_the_yes_deletes_nothing`,
