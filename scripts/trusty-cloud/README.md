@@ -126,7 +126,9 @@ saved patch until the run's deadline. A stop by the deadline comes just before i
 ### When the driver crashes
 
 A SIGKILL, a panic or the out-of-memory killer lets no code of the agent run. The kernel still closes what the agent held, and
-every part of the run hangs on such a connection (#14692). Nobody has to run a command. Counted from the agent's death:
+every part of the run hangs on such a connection (#14692). Nobody has to run a command. The table has the limits by design,
+counted from the agent's death. So far they were measured with stand-ins only: on the Mac the real agent and signer with a fake
+node, tcode and model service; on the node only the end of the tunnel and its folder, with no real agent, signer or forwarder.
 
 | Part | How it notices | Ends within |
 |---|---|---|
@@ -147,14 +149,15 @@ driver gone`. A verb that comes while the signer still ends waits up to 10 s for
 What does not end this way:
 
 - An agent that is stopped (SIGSTOP), that hangs, or that runs on a sleeping Mac: its connections stay open. Nothing ends until it
-  goes on, or until the time limits: the signer after at most 30 min, the containers at the run's deadline + about 10 s, the
+  goes on, or until the time limits: the signer after at most 30 min of an awake Mac, the containers at the run's deadline + about 10 s, the
   tunnel's text 20 s after the deadline.
 - The Mac loses its power or its network: the node sees no end of any connection, so there only these time limits act. The signer
   is gone with the Mac, or cannot be reached, so no call is paid. All is gone about 30 s after the run's deadline.
   An sshd process of that connection can stay on the node until its TCP gives up; its socket file is gone, so it serves nothing.
 - A signer that hangs notices nothing. It signs nothing either while it hangs; `cleanup` ends it.
 - A kill in the first seconds of the boot, after the node folder was made and before the tunnel runs: the folder stays until `cleanup`.
-  A kill before the agent holds its signer: that signer lives until `cleanup` or its own deadline.
+- A kill before the agent holds its signer, which is the first thing it does in the boot, before it clones the repository: that
+  signer lives until `cleanup` or its own deadline.
 
 `tests/test_crash_end.py` has these ends, without a clean-up command, and `signer/tests/test_tc_signer.py` the signer's own.
 
@@ -228,6 +231,10 @@ before it.
 - `start` refuses, before any call is paid, a signer that another run in the same runs directory has recorded, and one whose
   start time it cannot record: tc-run could never end it. The boot fails when the signer does not take the agent's connection, as one
   from before #14692 (HTTP 403) or one that somebody else holds (HTTP 409): it would outlive a crash. The message says why; run `start` again.
+- Whose signer: the agent holds it before anything else, and only the run that holds it, or held it, signals it (`run.json`
+  `signer_held`). One that another run's driver holds (HTTP 409) is not this run's: `signer_other` has its pid and why,
+  `signer_process` is empty, no verb of this run signals it, its calls are not in this run's cost, and the verbs print
+  `signer=none (pid <pid> is another run's: ...)`. When the agent was killed before it asked, the verb asks the signer first.
 - How: SIGTERM. The signer closes its port, waits up to 5 s for calls in flight, and logs them and its `stop` line. After 10 s
   tc-run sends SIGKILL; such a signer has no `stop` line, so the cost total stays `"unknown"`.
 - Proof: no process has the pid, or the pid now has another start time and is no signer with this run's log. Nothing else counts.
@@ -245,12 +252,14 @@ before it.
 What stays with the operator:
 
 - The agent is stopped or hangs, and nobody ends it: then only the signer's own deadline ends it (at most 30 min
-  after its start). A spent budget signs nothing more, but the signer lives until then.
+  of an awake Mac after its start). A spent budget signs nothing more, but the signer lives until then.
 - A run directory from before #14626: tc-run sends no signal and says so, with the pid. Look at it with
   `ps -ww -o pid,lstart,command -p <pid>`, then `kill <pid>`. When the log's signer started after that run, it can be a later
   run's, so tc-run names no pid.
 - Another signer that was started into the log of a run: tc-run ends only the one that `start` recorded, and `signer=ended` speaks
   of that one.
+- A signer that its run never held and that does not say that it is free (it does not answer, or is from before #14692): it
+  can be another run's, so tc-run sends no signal and prints the pid.
 - A refused `start` has no run, so its signer stays: use it for the next `start`, or end it.
 - A signer on another host: the list of processes is this host's only.
 
