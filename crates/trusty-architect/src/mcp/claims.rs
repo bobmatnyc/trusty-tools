@@ -4,7 +4,7 @@
 //! may have arrived where.
 //! What: reads the outbox and says what a claim still allows; the states are
 //! those of [`super::wake`], which writes the claims under its lock. The key is
-//! the event id `<mid>-<n>`, with `info:` before it for a copy for information.
+//! the event id `<mid>-<n>`.
 //! Test: `tests/codex_wake.rs`, `tests/codex_owner.rs`.
 
 use crate::inbox::cursor::Inbox;
@@ -32,14 +32,6 @@ pub(super) fn load_outbox(inbox: &Inbox) -> Result<PyValue, String> {
     }
 }
 
-/// What stands before the event id in the claim of a copy for information.
-pub(super) const INFO: &str = "info:";
-
-/// The key of the claim for one copy of `event`.
-pub(super) fn claim_key(event: &str, info: bool) -> String {
-    format!("{}{event}", if info { INFO } else { "" })
-}
-
 /// Whether a claim is for `thread`; one without a thread could be.
 pub(super) fn may_name(row: &PyValue, thread: &str) -> bool {
     as_str(get(row, "thread")).is_none_or(|t| t == thread)
@@ -50,38 +42,23 @@ pub(super) fn never_started(row: &PyValue) -> bool {
     as_str(get(row, "state")) == Some("failed") && get(row, "form").is_some()
 }
 
-/// Why: a thread can become the owner after its copy for information, or lose
-/// the task after it got the owner's copy; the text must not reach it again.
-/// What: an error when the claim at `key`, the other copy of the same event,
-/// says that the text may have reached `to`.
-/// Test: `an_asker_that_becomes_the_owner_gets_no_second_copy`,
-/// `what_the_earlier_owner_got_is_not_sent_again`.
-pub(super) fn not_here_yet(outbox: &PyValue, key: &str, to: &str) -> Result<(), String> {
-    match get(outbox, key) {
-        Some(row) if may_name(row, to) && !never_started(row) => {
-            tries_used(outbox, key, to).map(drop)
-        }
-        _ => Ok(()),
-    }
-}
-
 /// Why: the one decision that keeps a reply from being sent twice.
-/// What: reads the claim at `key`, for a copy to `to`. `Ok` is the number of
+/// What: reads the claim of `event`, now to be sent to `to`. `Ok` is the number of
 /// tries already used, all of them commands that never started; `Err` says why
-/// nothing may be queued. A claim with an unknown state or a bad `tries` is an error, not a
-/// free slot.
+/// nothing may be queued, whichever thread it went to. A claim with an unknown
+/// state or a bad `tries` is an error, not a free slot.
 /// Test: `a_command_that_cannot_start_allows_one_retry`,
+/// `an_event_sent_before_a_redirect_is_not_sent_again`,
 /// `a_claim_never_expires`, `a_claim_of_the_python_sender_stops_its_reply`,
 /// `a_malformed_outbox_refuses_and_is_left_alone`.
-pub(super) fn tries_used(outbox: &PyValue, key: &str, to: &str) -> Result<i64, String> {
-    let Some(row) = get(outbox, key) else {
+pub(super) fn tries_used(outbox: &PyValue, event: &str, to: &str) -> Result<i64, String> {
+    let Some(row) = get(outbox, event) else {
         return Ok(0);
     };
-    let event = key.strip_prefix(INFO).unwrap_or(key);
     match (as_str(get(row, "state")), get(row, "tries")) {
-        (Some("queued" | "acked"), _) if !may_name(row, to) => Err(format!(
-            "{event} was already sent to an earlier owner of its task"
-        )),
+        (Some("queued" | "acked"), _) if !may_name(row, to) => {
+            Err(format!("{event} was already sent, to another thread"))
+        }
         (Some("queued" | "acked"), _) => Err(format!("{event} was already sent to this thread")),
         (Some("queuing" | "unknown"), _) => Err(format!(
             "an earlier wake for {event} ended without a known result; it may have arrived, so it is never repeated"

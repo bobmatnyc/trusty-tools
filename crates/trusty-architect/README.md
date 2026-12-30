@@ -709,6 +709,7 @@ trusty-architect-mcp handoff <task id> <thread id> --generation <current generat
 trusty-architect-mcp import <task id> <thread id> --since <date or time>
 trusty-architect-mcp run-check <task id> --thread <thread id> --due <planned time>
 trusty-architect-mcp run-clear <missed run id>
+trusty-architect-mcp redirect <id> <thread id> --reference <text>
 ```
 
 - Tools: `architect_send` (one line in `inbox/pm-messages.jsonl`, the full
@@ -723,8 +724,28 @@ trusty-architect-mcp run-clear <missed run id>
 - `architect_get_reply` with `ack: "<event id>"` adds `{id, event}` to
   `inbox/codex-acks.jsonl` and answers without the reply text. An event id that
   is not a stored reply to that message is refused and not recorded.
+- Who gets a reply (#14516): the thread that asked, always. Its origin is the one
+  thread the server recorded for the message in `inbox/codex-threads.jsonl`; a row
+  with a `ts` was linked by hand and is no origin. A claim, release, handoff or
+  import of the task changes nothing about it, and nobody gets a copy.
+  - The only exception is the owner's explicit redirect, for one message.
+    `redirect <id> <thread id> --reference <text>` appends `{id, thread, reference,
+    ts}` to `inbox/codex-redirects.jsonl`; the newest row of a message counts. From
+    then on only the target gets its replies, and what was sent before is not sent
+    again. It is a command of the Architect and no tool of the server. A missing
+    reference, a message without one recorded origin and a thread the server has not
+    recorded are refused.
+  - The program checks that the reference is one line of text and keeps it. It does
+    not verify that the owner spoke; the Architect checks the reference.
+  - Send, repeat, fetch and ack check this again. With no origin, two of them, one
+    by hand only, or a row in either file that cannot be read, the reply is stored
+    and nothing is sent: the output says `not sent: held, <why>`.
+  - `architect_get_reply` answers and acks only for the thread that gets the
+    replies, by the call's `_meta.threadId`. A call without a thread id reads only
+    messages without a recorded thread. A Codex thread cannot read the answer to a
+    message sent while `inbox/codex-push.on` was absent; the reply stays stored.
 - Codex wake (#14516): every `reply` is stored first, then sent once to the one
-  Codex thread recorded for the message, with `codex queue` (20 s bound;
+  Codex thread that gets the replies to the message, with `codex queue` (20 s bound;
   `CODEX_PUSH_CMD` replaces the default `/opt/homebrew/bin/codex`). It needs
   `inbox/codex-push.on`. The `codex wake:` output line says what was sent, or
   why nothing was: no thread, two threads, the switch off, a failure. With the
@@ -755,8 +776,7 @@ trusty-architect-mcp run-clear <missed run id>
   may hold a secret (`looks_secret`, `secret_shape`, a `Bearer` or `Basic` token,
   a value on a name such as `"password"` or `AWS_SECRET_ACCESS_KEY`), holds
   `$name` or a markdown link, or holds a control character (tab included), an
-  invisible or a text-direction character; when the thread was linked by hand (its row has a
-  `ts`); or with `--pointer`.
+  invisible or a text-direction character; or with `--pointer`.
 - The event id is `<message id>-<n>`, the reply being the `n`th stored for that
   message. It is claimed in `inbox/codex-outbox.json`, under
   `inbox/codex-push.lock`, before the command runs. Only a command that could
@@ -770,7 +790,8 @@ trusty-architect-mcp run-clear <missed run id>
   that event in every state. A `done:<task>:<thread>` row stops the replies to
   its message that were stored no later than the claim, unless its state is
   `failed`; it stops no later reply.
-- One owner (#14516): `inbox/codex-owners.json` maps a task id to `{thread,
+- One owner (#14516): who owns a task says who does the work, never who gets a
+  reply. `inbox/codex-owners.json` maps a task id to `{thread,
   generation, since, earlier}`; `earlier` lists the former owners with
   `generation`, `since` and `until`. The file is replaced whole under
   `inbox/codex-push.lock`, so a crash leaves the old record or the new one, and
@@ -793,17 +814,8 @@ trusty-architect-mcp run-clear <missed run id>
     an assignment kept by hand at generation 1 when no owner is on record.
   - Only a thread with a row of the server in `inbox/codex-threads.jsonl` can
     own a task; a row linked by hand does not count.
-  - After a handoff a reply to a message of an earlier owner goes to the new
-    owner, and the hook still shows what is owed. An event sent before is not
-    sent again. The owner gets the answer to its own message, also when an
-    earlier owner has the same text.
-  - Every thread that asked and does not own the task gets a copy that says `FOR
-    INFORMATION ONLY` and asks for no `ack`. Its claim is the outbox row
-    `info:<id>-<n>`, which counts for that thread only.
-  - While a task that was given up has no owner, `reply` stores the text, sends
-    the thread that asked its copy for information and says that no owner got it.
-    The same command again, once there is an owner, sends it to the owner.
-  - An `ack` of an older generation is refused; `generation` with `ack` is optional.
+  - `handoff` says in its output that every reply still goes to the thread that
+    asked. The generation counts for claim, release and handoff only.
 - Missed runs (#14516): `run-check` ends with exit 0 only when the thread owns the
   task. Else it ends with exit 1 and a message on stderr and adds `{id, task,
   due, thread, reason, ts}` to `inbox/codex-missed-runs.jsonl`, once for each

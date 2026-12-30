@@ -39,7 +39,7 @@ fn is_codex(sender: &str) -> bool {
 }
 
 /// Whether `v` holds no thread id: null, empty or blank.
-fn is_blank(v: &PyValue) -> bool {
+pub(super) fn is_blank(v: &PyValue) -> bool {
     !truthy(v) || matches!(v, PyValue::Str(s) if strip(s).is_empty())
 }
 

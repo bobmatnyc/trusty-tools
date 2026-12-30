@@ -316,7 +316,7 @@ fn linked_messages_get_one_text_once() {
     assert!(said.contains(&format!("closed {b} without")), "{said}");
     assert_eq!(rig.calls(), [call(THREAD, TASK, &a, 1, TEXT)]);
     // Whoever asks for the closed message still gets the answer.
-    let get = json!({"name": "architect_get_reply", "arguments": {"id": b}});
+    let get = json!({"name": "architect_get_reply", "arguments": {"id": b}, "_meta": {"threadId": THREAD}});
     assert!(rig.serve(&get).contains(TEXT));
 }
 
@@ -727,7 +727,7 @@ fn rows_of_the_python_sender_stay_byte_for_byte() {
 #[test]
 fn without_a_thread_or_the_switch_the_reply_is_stored_and_nothing_is_queued() {
     let rig = Rig::new();
-    let none = "codex wake: not sent: no Codex thread is recorded for ";
+    let none = "codex wake: not sent: held, no Codex thread is recorded for ";
     // No thread list at all, then a list without this message.
     let plain = rig.ask(None);
     assert!(rig.done(&plain, TEXT, TASK).contains(none));
@@ -780,11 +780,11 @@ fn a_claim_never_expires() {
 fn acks_and_the_server_never_queue() {
     let rig = Rig::new();
     let mid = rig.ask(Some(THREAD));
-    let get = json!({"name": "architect_get_reply", "arguments": {"id": mid}});
+    let get = json!({"name": "architect_get_reply", "arguments": {"id": mid}, "_meta": {"threadId": THREAD}});
     rig.store_only(&mid, "Received, working on it.");
     rig.serve(&get);
     let ack = json!({"name": "architect_get_reply",
-        "arguments": {"id": mid, "ack": format!("{mid}-1")}});
+        "arguments": {"id": mid, "ack": format!("{mid}-1")}, "_meta": {"threadId": THREAD}});
     assert_eq!(rig.serve(&ack), format!("acknowledged {mid}-1"));
     rig.ask(Some(THREAD));
     assert!(
@@ -1060,19 +1060,30 @@ fn a_text_that_may_not_go_in_full_sends_a_pointer_without_it() {
 
 /// A row with a `ts` was linked by hand, so nobody saw that thread ask.
 #[test]
-fn a_thread_linked_by_hand_gets_pointers_only() {
+fn a_message_linked_by_hand_has_no_origin() {
     let rig = Rig::new();
     let mid = rig.ask(None);
     rig.append(
         "codex-threads.jsonl",
         &json!({"id": mid, "thread": THREAD, "ts": "2026-11-27T12:00:00Z"}),
     );
-    let said = rig.say(&mid, TEXT, &[]);
-    assert!(
-        said.contains("as a pointer: the thread was linked by hand"),
-        "{said}"
-    );
-    assert_eq!(rig.calls(), [sent(THREAD, &pointer(&mid, 1, ""))]);
+    for more in [&[][..], &["--pointer"][..], &["--force"][..]] {
+        let said = rig.say(&mid, TEXT, more);
+        assert!(
+            said.contains(&format!(
+                "codex wake: not sent: held, the thread of {mid} was linked by hand"
+            )),
+            "{said}"
+        );
+    }
+    let get = json!({"name": "architect_get_reply", "arguments": {"id": mid},
+        "_meta": {"threadId": THREAD}});
+    assert!(rig.serve(&get).starts_with("refused: held, "));
+    assert!(rig.calls().is_empty() && !rig.path(OUTBOX).exists());
+    assert!(rig.text("mcp-replies.jsonl").contains(TEXT));
+    // The command does queue for a message the server recorded.
+    rig.say(&rig.ask(Some(THREAD)), TEXT, &[]);
+    assert_eq!(rig.calls().len(), 1);
 }
 
 #[test]
@@ -1087,7 +1098,7 @@ fn two_threads_for_one_message_get_nothing() {
     let said = rig.say(&mid, TEXT2, &[]);
     assert!(
         said.contains(&format!(
-            "codex wake: not sent: two Codex threads are recorded for {mid}\n"
+            "codex wake: not sent: held, two Codex threads are recorded for {mid}\n"
         )),
         "{said}"
     );
@@ -1179,20 +1190,21 @@ fn an_old_done_claim_that_never_started_covers_nothing() {
     assert_eq!(rig.calls(), [call(THREAD, TASK, &mid, 1, TEXT)]);
 }
 
-/// A server row does not turn a hand-linked thread into one that was seen asking.
+/// The server's row is the origin; a row by hand adds nothing, and one that
+/// names another thread contradicts it.
 #[test]
-fn a_thread_linked_by_the_server_and_by_hand_gets_pointers_only() {
-    let by_hand = |rig: &Rig, mid: &str| {
+fn a_row_by_hand_neither_replaces_nor_weakens_the_origin() {
+    let by_hand = |rig: &Rig, mid: &str, thread: &str| {
         rig.append(
             "codex-threads.jsonl",
-            &json!({"id": mid, "thread": THREAD, "ts": "2026-11-27T12:00:00Z"}),
+            &json!({"id": mid, "thread": thread, "ts": "2026-11-27T12:00:00Z"}),
         );
     };
     let rig = Rig::new();
     let after = rig.ask(Some(THREAD));
-    by_hand(&rig, &after);
+    by_hand(&rig, &after, THREAD);
     let before = rig.ask(None);
-    by_hand(&rig, &before);
+    by_hand(&rig, &before, THREAD);
     rig.append(
         "codex-threads.jsonl",
         &json!({"id": before, "thread": THREAD}),
@@ -1200,13 +1212,48 @@ fn a_thread_linked_by_the_server_and_by_hand_gets_pointers_only() {
     for mid in [&after, &before] {
         rig.say(mid, TEXT, &[]);
     }
-    assert_eq!(
-        rig.calls(),
-        [
-            sent(THREAD, &pointer(&after, 1, "")),
-            sent(THREAD, &pointer(&before, 1, ""))
-        ]
-    );
+    let want = [
+        sent(THREAD, &full(&after, 1, "", TEXT)),
+        sent(THREAD, &full(&before, 1, "", TEXT)),
+    ];
+    assert_eq!(rig.calls(), want);
+    by_hand(&rig, &after, OTHER);
+    let said = rig.say(&after, TEXT2, &[]);
+    assert!(said.contains("held, two Codex threads"), "{said}");
+    assert_eq!(rig.calls(), want);
+}
+
+/// A row that cannot be read could name a second thread for any message.
+#[test]
+fn an_unreadable_thread_record_holds_every_reply() {
+    let rig = Rig::new();
+    let mid = rig.ask(Some(THREAD));
+    let threads = rig.path("codex-threads.jsonl");
+    let good = fs::read_to_string(&threads).unwrap();
+    let get = json!({"name": "architect_get_reply", "arguments": {"id": mid},
+        "_meta": {"threadId": THREAD}});
+    let held = |what: &str| {
+        let said = rig.done(&mid, TEXT, TASK);
+        assert!(
+            said.contains("codex wake: not sent: held, codex-threads.jsonl "),
+            "{what}: {said}"
+        );
+        let said = rig.serve(&get);
+        assert!(said.starts_with("refused: held, "), "{what}: {said}");
+        assert!(rig.calls().is_empty(), "{what}");
+    };
+    for bad in ["{\"id\": \"0123", "7", "{\"thread\": \"x\"}"] {
+        fs::write(&threads, format!("{good}{bad}\n")).unwrap();
+        held(bad);
+    }
+    fs::remove_file(&threads).unwrap();
+    fs::create_dir(&threads).unwrap();
+    held("a directory");
+    fs::remove_dir(&threads).unwrap();
+    fs::write(&threads, good).unwrap();
+    rig.done(&mid, TEXT, TASK);
+    assert_eq!(rig.calls(), [call(THREAD, TASK, &mid, 1, TEXT)]);
+    assert!(rig.serve(&get).contains(TEXT));
 }
 
 /// Nothing shows that such a reply came after the claim, so it counts as covered.
@@ -1400,7 +1447,7 @@ fn two_linked_messages_at_once_make_one_queue_call() {
     assert_eq!(said.matches("codex wake: queued ").count(), 1, "{said}");
     assert_eq!(said.matches("codex wake: closed ").count(), 1, "{said}");
     for mid in &mids {
-        let get = json!({"name": "architect_get_reply", "arguments": {"id": mid}});
+        let get = json!({"name": "architect_get_reply", "arguments": {"id": mid}, "_meta": {"threadId": THREAD}});
         assert!(rig.serve(&get).contains(TEXT));
     }
 }
@@ -1552,7 +1599,7 @@ fn closing_a_linked_message_clears_what_it_is_owed() {
 }
 
 /// A server or a `reply` of the build before reads these files: their rows keep
-/// the keys it knows, and the task record is a file it never opens.
+/// the keys it knows (it never reads the `task` of a claim), and the task record is a file it never opens.
 #[test]
 fn the_rows_an_older_build_reads_keep_their_keys() {
     let rig = Rig::new();
@@ -1563,7 +1610,9 @@ fn the_rows_an_older_build_reads_keep_their_keys() {
     claim.sort();
     assert_eq!(
         claim,
-        ["created", "form", "id", "last", "state", "thread", "tries"]
+        [
+            "created", "form", "id", "last", "state", "task", "thread", "tries"
+        ]
     );
     for (name, want) in [
         ("mcp-replies.jsonl", &["from", "id", "text", "ts"][..]),

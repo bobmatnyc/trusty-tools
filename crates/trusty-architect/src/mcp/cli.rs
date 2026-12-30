@@ -1,5 +1,6 @@
 //! `architect-mcp.py`'s command line: `serve`, `reply`, `show`, `list`, `ack` (#12300 W4c),
-//! and the port's own `owner`, `handoff`, `import`, `run-check`, `run-clear` (#14516).
+//! and the port's own `owner`, `handoff`, `import`, `run-check`, `run-clear`,
+//! `redirect` (#14516).
 //!
 //! Why: the stub execs this entry with the script's argv, so a bad command
 //! line must fail with argparse's text and exit 2, and each verb must exit
@@ -15,6 +16,7 @@ use std::io::{BufRead, Write};
 
 use super::missed::{check_run, clear_run};
 use super::owners::{handoff_verb, import_verb, owner_verb};
+use super::route::redirect_verb;
 use super::rpc::serve;
 use super::verbs::{ack, list, show};
 use super::wake::{Options, reply_and_send};
@@ -48,9 +50,9 @@ const fn one(name: &'static str) -> Pos {
     }
 }
 
-const TOP_USAGE: &str = "usage: architect-mcp.py [-h]\n                        {serve,reply,show,list,ack,owner,handoff,import,run-check,run-clear}\n                        ...\n";
+const TOP_USAGE: &str = "usage: architect-mcp.py [-h]\n                        {serve,reply,show,list,ack,owner,handoff,import,run-check,run-clear,redirect}\n                        ...\n";
 
-const SUBS: [Sub; 10] = [
+const SUBS: [Sub; 11] = [
     Sub {
         name: "serve",
         opts: &[HELP],
@@ -138,20 +140,27 @@ const SUBS: [Sub; 10] = [
         usage: "usage: architect-mcp.py run-clear [-h] id\n",
         help: "usage: architect-mcp.py run-clear [-h] id\n\npositional arguments:\n  id          the id of the missed run, as the hook shows it\n\noptions:\n  -h, --help  show this help message and exit\n",
     },
+    Sub {
+        name: "redirect",
+        opts: &[HELP, value("--reference")],
+        pos: &[one("id"), one("thread")],
+        usage: "usage: architect-mcp.py redirect [-h] --reference REFERENCE id thread\n",
+        help: "usage: architect-mcp.py redirect [-h] --reference REFERENCE id thread\n\npositional arguments:\n  id                    the message id\n  thread                the Codex thread that gets its replies from now on\n\noptions:\n  -h, --help            show this help message and exit\n  --reference REFERENCE\n                        where the owner's explicit redirect is on record\n",
+    },
 ];
 
 const CLI: Cli = Cli {
     prog: "architect-mcp.py",
     usage: TOP_USAGE,
     help: "usage: architect-mcp.py [-h]
-                        {serve,reply,show,list,ack,owner,handoff,import,run-check,run-clear}
+                        {serve,reply,show,list,ack,owner,handoff,import,run-check,run-clear,redirect}
                         ...
 
 architect-mcp.py: a local stdio MCP server so an outside agent can talk to the
 Architect.
 
 positional arguments:
-  {serve,reply,show,list,ack,owner,handoff,import,run-check,run-clear}
+  {serve,reply,show,list,ack,owner,handoff,import,run-check,run-clear,redirect}
     serve               run the MCP server on stdio
     reply               Architect side: answer a message id
     show                Architect side: print the full body of a message id
@@ -165,6 +174,8 @@ positional arguments:
     run-check           a scheduled run: exit 1 and record a missed run unless
                         the thread owns the task
     run-clear           Architect side: a missed run is dealt with
+    redirect            Architect side: the owner's explicit redirect of one
+                        message's replies to another Codex thread
 
 options:
   -h, --help            show this help message and exit
@@ -182,6 +193,7 @@ options:
         "import",
         "run-check",
         "run-clear",
+        "redirect",
     ],
     required: true,
     subs: &SUBS,
@@ -198,10 +210,10 @@ fn check(cmd: usize, opt: usize, v: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// The `required=True` options of `ack`, `handoff`, `import` and `run-check`.
+/// The `required=True` options of `ack`, `handoff`, `import`, `run-check` and `redirect`.
 fn required(cmd: usize) -> &'static [usize] {
     match cmd {
-        4 | 6 | 7 => &[1],
+        4 | 6 | 7 | 10 => &[1],
         8 => &[1, 2],
         _ => &[],
     }
@@ -285,7 +297,8 @@ pub fn run(
         6 => handoff_verb(&first(0), &first(1), given(1), d, &inbox),
         7 => import_verb(&first(0), &first(1), given(1), &inbox),
         8 => check_run(&first(0), given(1), given(2), d, &inbox),
-        _ => clear_run(&first(0), d, &inbox),
+        9 => clear_run(&first(0), d, &inbox),
+        _ => redirect_verb(&first(0), &first(1), given(1), d, &inbox),
     };
     emit(&o, out, err)
 }

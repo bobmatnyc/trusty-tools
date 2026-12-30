@@ -13,7 +13,7 @@
 //! and that a reply was read, [`wake`] sends that thread each `reply`, and
 //! [`frame`] writes the message, [`claims`] keeps it from being sent twice; [`owed`] keeps the task of each such message
 //! and finds the outcomes still owed, [`owners`] keeps the one owner of a task,
-//! [`route`] says who gets a reply about it, and [`missed`] the scheduled runs that found no assignment (#14516). [`Deps`] carries what one run reads from
+//! [`route`] says who gets a reply, whoever owns the task, and [`missed`] the scheduled runs that found no assignment (#14516). [`Deps`] carries what one run reads from
 //! its surroundings, so the replay driver and the binary differ only there.
 //! No network listener (ADR-0032): stdio only.
 //! Divergences: a run that ends in a Python traceback (an unhashable tool

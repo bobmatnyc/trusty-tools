@@ -1,13 +1,13 @@
 //! Which Codex thread owns a task (#14516, criterion 10).
 //!
-//! Why: two threads that asked for one task could both act on its outcome.
-//! With one owner on record, exactly one thread is in charge of it.
+//! Why: two threads that asked for one task could both do the work. With one
+//! owner on record, exactly one thread is in charge of it. Who owns a task says
+//! nothing about replies: each goes to the thread that asked ([`super::route`]).
 //! What: `codex-owners.json` maps a task id to `{thread, generation, since,
 //! earlier}`; `earlier` lists the former owners, each with its generation,
 //! `since` and `until`. Every write replaces the file whole (fsync, rename)
-//! under the exclusive lock on `codex-push.lock`, which [`super::wake`] holds
-//! while it sends, so a crash leaves the old record or the new one and a reply
-//! never goes to a thread that is losing the task. Nothing removes an entry.
+//! under the exclusive lock on `codex-push.lock`, so a crash
+//! leaves the old record or the new one. Nothing removes an entry.
 //! [`claim`] and [`release`] are the message server's: the first thread wins,
 //! and the owner itself can give its task up. [`hand_over`] and [`import`] are
 //! commands of the Architect and no tools of the server. Nothing else moves a
@@ -20,7 +20,7 @@
 //! never "no owner".
 //! Test: `tests/codex_owner.rs`.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use super::Deps;
 use super::codex::is_thread_id;
@@ -94,16 +94,6 @@ impl Owner {
         self.thread.as_deref() == Some(thread)
     }
 
-    /// Whether `thread` had the task before and does not have it now.
-    pub(super) fn moved_from(&self, thread: &str) -> bool {
-        !self.is_owned_by(thread) && self.earlier.iter().any(|t| t == thread)
-    }
-
-    /// Whether `thread` has the task now or had it before.
-    fn has_had(&self, thread: &str) -> bool {
-        self.is_owned_by(thread) || self.moved_from(thread)
-    }
-
     /// Whether the task has no owner because `thread` gave it up.
     pub(super) fn given_up_by(&self, thread: &str) -> bool {
         self.thread.is_none() && self.earlier.last().is_some_and(|t| t == thread)
@@ -173,48 +163,6 @@ impl Owners {
         self.by_task.get(task)
     }
 
-    /// Whether no task has a record.
-    pub(super) fn is_empty(&self) -> bool {
-        self.by_task.is_empty()
-    }
-
-    /// Why: an outcome belongs to the thread in charge, not to one that lost the task.
-    /// What: the thread in charge of what `asker` asked about `task`: the owner
-    /// when the task moved away from `asker`, else `asker` itself. A task that
-    /// was given up has no thread in charge, so it stays with `asker`.
-    /// Test: `an_owed_outcome_goes_once_to_the_new_owner`,
-    /// `what_is_owed_stays_visible_after_the_task_is_given_up`,
-    /// `a_thread_that_never_owned_the_task_gets_its_answer_for_information`.
-    pub(super) fn receiver<'a>(&'a self, task: &str, asker: &'a str) -> &'a str {
-        self.get(task)
-            .filter(|o| o.moved_from(asker))
-            .and_then(|o| o.thread.as_deref())
-            .unwrap_or(asker)
-    }
-
-    /// Why: a text counts once per task, whichever of its owners got it.
-    /// What: whether what went to `got` for `task` counts for `receiver`: it is
-    /// the same thread, or both have or had the task.
-    /// Test: `an_owner_in_between_counts_for_its_task`,
-    /// `what_went_for_another_task_does_not_count`.
-    pub(super) fn counts_for(&self, task: &str, receiver: &str, got: &str) -> bool {
-        receiver == got
-            || self
-                .get(task)
-                .is_some_and(|o| o.has_had(receiver) && o.has_had(got))
-    }
-
-    /// `thread` and every thread [`Self::counts_for`] can hold for on some task.
-    /// Test: `an_owner_in_between_counts_for_its_task`.
-    pub(super) fn sharers<'a>(&'a self, thread: &'a str) -> HashSet<&'a str> {
-        let mut all = HashSet::from([thread]);
-        for o in self.by_task.values().filter(|o| o.has_had(thread)) {
-            all.extend(o.thread.as_deref());
-            all.extend(o.earlier.iter().map(String::as_str));
-        }
-        all
-    }
-
     /// The rows of the earlier owners of `task`, as recorded.
     fn earlier_rows(&self, task: &str) -> Vec<PyValue> {
         match get(&self.raw, task).and_then(|e| get(e, "earlier")) {
@@ -273,8 +221,8 @@ fn line(task: &str, owner: Option<&Owner>) -> String {
     }
 }
 
-/// The writers' lock, shared with [`super::wake`].
-fn locked(inbox: &Inbox) -> Result<FlockGuard, String> {
+/// The writers' lock, shared with [`super::wake`] and [`super::route`].
+pub(super) fn locked(inbox: &Inbox) -> Result<FlockGuard, String> {
     lock(&inbox.path("codex-push.lock"), Some(LOCK_WAIT))
         .map_err(|e| format!("codex-push.lock: {e}; run this again"))
 }
@@ -284,7 +232,7 @@ fn locked(inbox: &Inbox) -> Result<FlockGuard, String> {
 /// `thread`. A row with a `ts` was linked by hand and does not count.
 /// Test: `only_a_thread_the_server_recorded_can_own_a_task`,
 /// `an_unreadable_thread_record_refuses_every_change`.
-fn check_recorded(inbox: &Inbox, thread: &str) -> Result<(), String> {
+pub(super) fn check_recorded(inbox: &Inbox, thread: &str) -> Result<(), String> {
     const THREADS: &str = "codex-threads.jsonl";
     let unknown = || {
         Err(format!(
@@ -516,6 +464,7 @@ fn parse_generation(s: &str) -> Result<i64, String> {
 }
 
 /// `handoff <task> <thread> --generation <the current one>`: see [`hand_over`].
+/// The output says that the move changes nothing about replies.
 /// Test: `a_handoff_moves_the_task_once_and_keeps_the_earlier_owners`.
 pub(super) fn handoff_verb(
     task: &str,
@@ -525,7 +474,9 @@ pub(super) fn handoff_verb(
     inbox: &Inbox,
 ) -> Outcome {
     let now = d.clock.now_unix();
-    verb(parse_generation(generation).and_then(|from| hand_over(inbox, task, thread, from, now)))
+    let moved =
+        parse_generation(generation).and_then(|from| hand_over(inbox, task, thread, from, now));
+    verb(moved.map(|s| format!("{s}; every reply still goes to the thread that asked")))
 }
 
 /// `import <task> <thread> --since <date>`: see [`import`].
@@ -542,7 +493,7 @@ fn task_arg(args: &PyValue) -> Result<&str, ToolFail> {
 
 /// The optional `generation` argument of a tool call; null is an absent one.
 /// Test: `a_claim_with_an_older_generation_is_refused`.
-pub(super) fn generation_arg(args: &PyValue) -> Result<Option<i64>, ToolFail> {
+fn generation_arg(args: &PyValue) -> Result<Option<i64>, ToolFail> {
     match get(args, "generation") {
         None | Some(PyValue::Null) => Ok(None),
         Some(PyValue::Int(PyInt::Small(g))) if (1..i64::MAX).contains(g) => Ok(Some(*g)),
