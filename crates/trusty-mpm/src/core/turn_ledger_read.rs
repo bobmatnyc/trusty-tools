@@ -88,7 +88,10 @@ fn is_day_full_marker(line: &str) -> bool {
 
 /// The text form of `listing`, one row per line.
 ///
-/// Test: `a_full_day_is_not_written_and_reads_as_undercounted`.
+/// What: #14808 — a row with a `request_id` or `model` adds `req=` and
+/// `model=`; a row without them prints exactly as before.
+/// Test: `a_full_day_is_not_written_and_reads_as_undercounted`,
+/// `a_two_request_turn_writes_one_row_per_request`.
 pub fn render_turns(listing: &TurnListing) -> String {
     let mut out = String::new();
     if listing.rows.is_empty() {
@@ -112,6 +115,13 @@ pub fn render_turns(listing: &TurnListing) -> String {
             row.tokens.cache_read_input_tokens,
             row.tokens.output_tokens,
         );
+        // #14808: a per-request row names its request; an older row prints as before.
+        if let Some(request) = &row.request_id {
+            let _ = write!(out, " req={request}");
+        }
+        if let Some(model) = &row.model {
+            let _ = write!(out, " model={model}");
+        }
         if row.truncated {
             out.push_str(" TRUNCATED");
         }

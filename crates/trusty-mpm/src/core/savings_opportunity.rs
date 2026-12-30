@@ -247,6 +247,26 @@ pub fn append_day_line<T: Serialize>(
     })
 }
 
+/// Append every row of `rows` to the day file of `ts`, in one write, or none.
+///
+/// Why: #14808 — the turns ledger writes a turn as several rows; a cap check
+/// per row could store part of a turn.
+/// What: [`append_day_line`]'s rules, checked once for the whole batch: a day
+/// at its cap drops the batch and counts one drop; otherwise all rows leave in
+/// one `write_all`, so the batch may pass the cap by its own size, as one row can.
+/// Test: `a_full_day_drops_every_row_of_a_turn`.
+pub fn append_day_lines<T: Serialize>(
+    dir: &Path,
+    ts: &str,
+    rows: &[T],
+    day_cap: u64,
+    keep_days: usize,
+) -> std::io::Result<OpportunityAppend> {
+    append_day_lines_with(dir, ts, rows, day_cap, keep_days, &|p| {
+        std::fs::remove_file(p)
+    })
+}
+
 fn append_day_line_with<T: Serialize>(
     dir: &Path,
     ts: &str,
@@ -255,6 +275,25 @@ fn append_day_line_with<T: Serialize>(
     keep_days: usize,
     remove: &dyn Fn(&Path) -> std::io::Result<()>,
 ) -> std::io::Result<OpportunityAppend> {
+    append_day_lines_with(
+        dir,
+        ts,
+        std::slice::from_ref(row),
+        day_cap,
+        keep_days,
+        remove,
+    )
+}
+
+fn append_day_lines_with<T: Serialize>(
+    dir: &Path,
+    ts: &str,
+    rows: &[T],
+    day_cap: u64,
+    keep_days: usize,
+    remove: &dyn Fn(&Path) -> std::io::Result<()>,
+) -> std::io::Result<OpportunityAppend> {
+    use std::io::Write as _;
     let day = ts.get(..10).filter(|d| is_day(d)).unwrap_or("unknown-day");
     let path = dir.join(format!("{day}.jsonl"));
     crate::core::home_write_fence::check(&path); // #8545
@@ -269,11 +308,16 @@ fn append_day_line_with<T: Serialize>(
         }
         Err(e) => return Err(e),
     }
+    // #14808: serialize the whole batch first, so a bad row writes nothing.
+    let mut batch = Vec::new();
+    for row in rows {
+        write_row_line(&mut batch, row)?;
+    }
     let mut file = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
         .open(&path)?;
-    write_row_line(&mut file, row)?;
+    file.write_all(&batch)?;
     Ok(OpportunityAppend::Written)
 }
 

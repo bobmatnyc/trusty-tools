@@ -532,6 +532,8 @@ pub mod standing_rules;
 pub mod turn_task_stamp;
 // #12897: per-turn records (session, turn, task, tokens) and their reader.
 pub mod turn_ledger;
+// #14808: the transcript fold, split per model request.
+pub mod turn_ledger_fold;
 pub mod turn_ledger_read;
 // #12897: the task-id check on relays and PM dispatches, and its setting.
 pub mod task_ref;
