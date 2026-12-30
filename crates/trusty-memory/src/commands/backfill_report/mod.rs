@@ -40,17 +40,25 @@ use log_index::InjectionIndex;
 const DEFAULT_LIMIT: usize = 25;
 
 /// Options for one report run.
-#[derive(Debug, Clone, Default)]
+///
+/// mm-T0q: also the clap arguments of `backfill-report`, shared by
+/// `trusty-memory` (pointer only) and `trusty-memory-admin`.
+#[derive(Debug, Clone, Default, clap::Args)]
 pub struct ReportOptions {
-    /// Restrict to a single palace slug.
+    /// Restrict the report to one palace slug.
+    #[arg(long, value_name = "ID")]
     pub palace: Option<String>,
-    /// Stanzas (or JSON entries) to emit.
+    /// Maximum drawers to print (default 25).
+    #[arg(long, value_name = "N")]
     pub limit: Option<usize>,
-    /// Drop drawers injected fewer than this many times.
+    /// Hide drawers injected fewer than N times.
+    #[arg(long, value_name = "N", default_value_t = 1)]
     pub min_injections: u64,
-    /// Emit JSON instead of stanzas.
+    /// Emit JSON instead of the human-readable stanzas.
+    #[arg(long)]
     pub json: bool,
     /// Override the hook-log directory (default `<data_root>/logs`).
+    #[arg(long, value_name = "DIR")]
     pub logs_dir: Option<std::path::PathBuf>,
 }
 

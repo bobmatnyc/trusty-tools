@@ -1,0 +1,2 @@
+Added
+- `trusty-memory-admin`, an operator-only binary for offline maintenance and recovery: `import`, `kg-rebuild`, `rooms backfill`, `palace stats|compact|legacy-kg|deletions|reclaim|backup|restore|migrate`, `audit` and `backfill-report`, with the arguments they took under `trusty-memory`. It refuses to run when a Claude Code process is in its ancestry, when the ancestry cannot be read, or when a Claude Code child marker or `TM_MANAGED_SESSION_ID` is set (refs [#14699](https://github.com/bobmatnyc/trusty-tools/issues/14699))

@@ -136,6 +136,18 @@ path = "src/bin/mcp_bridge.rs"
 # a `--no-default-features` engine build compiles no binary at all.
 required-features = ["server"]
 
+[[bin]]
+# Why (mm-T0q, refs #14699): owner direction 2026-12-30 — normal memory access
+#      is daemon-only, and the verbs that open palace stores directly (import,
+#      kg-rebuild, rooms backfill, palace stats/compact/legacy-kg/deletions/
+#      reclaim/backup/restore/migrate, audit, backfill-report) live in an
+#      operator-only binary that refuses an agent caller.
+# What: src/bin/admin.rs, a shim over `commands::admin_cli`.
+# Test: `commands::admin_cli::tests`, `commands::admin_gate::tests`.
+name = "trusty-memory-admin"
+path = "src/bin/admin.rs"
+required-features = ["server"]
+
 # Why (issue #1318): the `trusty-console` `[[bin]]` shim was REMOVED here.
 # Single-owner-per-binary — the standalone `trusty-console` crate is now the
 # sole producer of the `trusty-console` binary, so `cargo install trusty-memory`
