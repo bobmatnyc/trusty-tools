@@ -183,8 +183,10 @@ assert_eq "ci-gate also needs the classifier" "1" \
 # shellcheck disable=SC2016  # a literal `${{ }}` expression, matched as text
 assert_eq "ci-gate runs whatever its needs did" "1" \
   "$(printf '%s\n' "$gate_job" | grep -c '^    if: \${{ always() }}$')"
-assert_eq "ci-gate reports as \"CI gate\"" "1" \
-  "$(printf '%s\n' "$gate_job" | grep -c '^    name: CI gate$')"
+# shellcheck disable=SC2016  # a literal `${{ }}` expression, matched as text
+gate_name="    name: \${{ inputs.base != '' && 'CI gate (dispatch base)' || 'CI gate' }}"
+assert_eq "ci-gate reports as \"CI gate\" only without a base" "1" \
+  "$(printf '%s\n' "$gate_job" | grep -cxF "$gate_name")"
 # shellcheck disable=SC2016  # a literal `${{ }}` expression, matched as text
 assert_eq "ci-gate verdict reads the event name (#10631)" "1" \
   "$(printf '%s\n' "$gate_job" | grep -c '^          EVENT_NAME: \${{ github\.event_name }}$')"
@@ -280,43 +282,67 @@ assert_eq "a given base is resolved by the script" "1" \
   "$(printf '%s\n' "$cf_job" | grep -c '^            exec bash scripts/ci-dispatch-base\.sh$')"
 # shellcheck disable=SC2016  # a literal `${{ }}` expression, matched as text
 assert_eq "the input reaches the shell through env only" "0" \
-  "$(grep -F '${{ inputs.base' "$ci" | grep -vcE '^          [A-Z_]+: \$\{\{ inputs\.base')"
+  "$(grep -E '\$\{\{ *(github\.event\.)?inputs\.base' "$ci" | grep -vxF "$gate_name" |
+    grep -vcE '^          [A-Z_]+: \$\{\{ (github\.event\.)?inputs\.base')"
 assert_eq "a base on a main dispatch is refused" "1" \
   "$(grep -cF "github.event_name == 'workflow_dispatch' && inputs.base != '' && github.ref == 'refs/heads/main'" "$ci")"
-# The script, in a clone of a fixture: `main` is one commit behind `side`.
+assert_eq "the main refusal fails the step" "1" \
+  "$(awk '/- name: Refuse a dispatch base on main/ { s = 1; next } s && /^      - / { exit } s' "$ci" |
+    grep -cx '          exit 1')"
+# The script, in a clone of a fixture: `side` is two commits ahead of `main`.
 DB="$(mktemp -d)"
+trap 'rm -rf "$DB"' EXIT
 dbg() { git -C "$DB/repo" -c user.name=selftest -c user.email=selftest "$@" >/dev/null 2>&1; }
 git init -q "$DB/repo"
 dbg checkout -b main
 dbg commit --allow-empty -m one
 dbg checkout -b side
 dbg commit --allow-empty -m two
+dbg commit --allow-empty -m three
+dbg checkout --orphan lone
+dbg commit --allow-empty -m lone
+dbg checkout side
 git clone -q "file://$DB/repo" "$DB/clone" >/dev/null 2>&1
-# dbase <input>: "ok <sha>" or "fail".
+# Tagged after the clone, so the script has to fetch the tags itself.
+dbg tag v1 main
+dbg tag vtip side
+dbg tag vlone lone
+# dbase <input>: "ok <sha>", or "fail: <reason>".
 dbase() {
-  local out
   : >"$DB/out"
   if (cd "$DB/clone" && DISPATCH_BASE="$1" GITHUB_OUTPUT="$DB/out" \
-    "$REPO_ROOT/scripts/ci-dispatch-base.sh" >/dev/null 2>&1); then
-    out="ok $(sed -n 's/^sha=//p' "$DB/out")"
+    "$REPO_ROOT/scripts/ci-dispatch-base.sh" >/dev/null 2>"$DB/err"); then
+    printf 'ok %s' "$(sed -n 's/^sha=//p' "$DB/out")"
   else
-    out="fail$(cat "$DB/out")"
+    printf 'fail%s: %s' "$(cat "$DB/out")" "$(sed -n 's/^::error::dispatch base .*: //p' "$DB/err")"
   fi
-  printf '%s' "$out"
 }
 git -C "$DB/clone" checkout -q --detach origin/side
 base_sha="$(git -C "$DB/repo" rev-parse main)"
-assert_eq "full SHA" "ok ${base_sha}" "$(dbase "$base_sha")"
-assert_eq "abbreviated SHA" "ok ${base_sha}" "$(dbase "${base_sha:0:12}")"
-assert_eq "branch name" "ok ${base_sha}" "$(dbase main)"
-assert_eq "unknown SHA" "fail" "$(dbase 0123456789012345678901234567890123456789)"
-assert_eq "unknown ref" "fail" "$(dbase no-such-branch)"
-assert_eq "empty input" "fail" "$(dbase '')"
-assert_eq "option-shaped input" "fail" "$(dbase '--upload-pack=x')"
-assert_eq "shell metacharacters" "fail" "$(dbase 'main;echo')"
-assert_eq "refspec" "fail" "$(dbase 'main:refs/heads/x')"
-assert_eq "base equal to HEAD" "fail" "$(dbase side)"
-rm -rf "$DB"
+assert_eq "tagged base, full SHA" "ok ${base_sha}" "$(dbase "$base_sha")"
+assert_eq "tagged base, abbreviated SHA" "ok ${base_sha}" "$(dbase "${base_sha:0:12}")"
+assert_eq "tagged base, branch name" "ok ${base_sha}" "$(dbase main)"
+assert_eq "tagged base, tag name" "ok ${base_sha}" "$(dbase v1)"
+assert_eq "untagged ancestor (HEAD~1)" "fail: no tag points at it" \
+  "$(dbase "$(git -C "$DB/repo" rev-parse side~1)")"
+assert_eq "unknown SHA" "fail: origin does not supply it" "$(dbase 0123456789012345678901234567890123456789)"
+assert_eq "unknown ref" "fail: origin does not supply it" "$(dbase no-such-branch)"
+assert_eq "empty input" "fail: not a commit SHA or a safe ref name" "$(dbase '')"
+assert_eq "option-shaped input" "fail: not a commit SHA or a safe ref name" "$(dbase '--upload-pack=x')"
+assert_eq "shell metacharacters" "fail: not a commit SHA or a safe ref name" "$(dbase 'main;echo')"
+assert_eq "refspec" "fail: not a commit SHA or a safe ref name" "$(dbase 'main:refs/heads/x')"
+assert_eq "base equal to HEAD" "fail: it is HEAD, so there is no diff to check" "$(dbase side)"
+assert_eq "base shares no history" "fail: it shares no history with HEAD" "$(dbase lone)"
+git -C "$DB/clone" checkout -q --detach "$base_sha"
+assert_eq "base ahead of HEAD" "fail: it is not an ancestor of HEAD" "$(dbase side)"
+git -C "$DB/clone" checkout -q --detach origin/side
+# A git that errors on `--is-ancestor` alone: no real repository state does.
+mkdir "$DB/bin"
+# shellcheck disable=SC2016  # the shim text is written out unexpanded
+printf '#!/bin/sh\n[ "$2" = --is-ancestor ] && exit 128\nexec "%s" "$@"\n' "$(command -v git)" >"$DB/bin/git"
+chmod +x "$DB/bin/git"
+assert_eq "git cannot compare" "fail: git cannot compare it with HEAD" \
+  "$(PATH="$DB/bin:$PATH" dbase main)"
 
 # ---------------------------------------------------------------------------
 echo
