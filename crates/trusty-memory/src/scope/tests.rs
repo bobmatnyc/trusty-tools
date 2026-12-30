@@ -1043,7 +1043,7 @@ async fn widen_after_a_timeout_or_an_error_is_refused() {
     // An error after a miss.
     sequence.record("sess-a", RecallOutcome::Miss);
     let failed = sequenced(&sequence, "sess-a", true, async {
-        Err(anyhow::anyhow!("palace opening"))
+        Err::<Value, _>(anyhow::anyhow!("palace opening"))
     })
     .await;
     assert!(failed.is_err());
@@ -1066,7 +1066,7 @@ async fn widen_after_a_timeout_or_an_error_is_refused() {
     // The same miss, finished, opens the widen: the refusal above was the
     // failure's doing.
     let missed = sequenced(&sequence, "sess-a", true, async {
-        Ok(json!({ "results": [] }))
+        Ok::<_, anyhow::Error>(json!({ "results": [] }))
     })
     .await;
     assert!(missed.is_ok());
@@ -1224,14 +1224,20 @@ async fn every_row_below_the_floor_is_a_miss_and_one_above_is_a_hit() {
 
     let enforce = rig(ScopeMode::Enforce, session("a"));
     let sequence = enforce.gate.sequence().clone();
-    let _ = sequenced(&sequence, "sess-a", true, async { Ok(floored) }).await;
+    let _ = sequenced(&sequence, "sess-a", true, async {
+        Ok::<_, anyhow::Error>(floored)
+    })
+    .await;
     let mut widen = json!({ "q": "x" });
     assert_eq!(
         admit(&enforce, Some(SHIM), "memory_recall_all", &mut widen).await,
         Ok(()),
         "every row below the floor: widen allowed"
     );
-    let _ = sequenced(&sequence, "sess-a", true, async { Ok(one_above) }).await;
+    let _ = sequenced(&sequence, "sess-a", true, async {
+        Ok::<_, anyhow::Error>(one_above)
+    })
+    .await;
     let mut widen = json!({ "q": "x" });
     assert_eq!(
         admit(&enforce, Some(SHIM), "memory_recall_all", &mut widen).await,
