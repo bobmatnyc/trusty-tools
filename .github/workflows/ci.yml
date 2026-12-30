@@ -168,7 +168,7 @@ on:
   workflow_dispatch:
     inputs:
       base:
-        description: "Optional base for the changelog and content gates: a commit SHA, or a branch or tag on origin. Empty compares with main. Not allowed on main."
+        description: "Optional base for the changelog and content gates: a commit SHA, or a branch or tag on origin, that is tagged and an ancestor of the dispatched ref. Empty compares with main. Not allowed on main."
         required: false
         type: string
         default: ""
@@ -3243,7 +3243,8 @@ jobs:
 
   # --------------------------------------------------------------------------
   ci-gate:
-    name: CI gate
+    # #14760: a run with a `base` input must not report the required context.
+    name: ${{ inputs.base != '' && 'CI gate (dispatch base)' || 'CI gate' }}
     needs:
       [
         changes,
