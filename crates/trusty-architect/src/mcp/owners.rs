@@ -8,22 +8,26 @@
 //! under the exclusive lock on `codex-push.lock`, which [`super::wake`] holds
 //! while it sends, so a crash leaves the old record or the new one and a reply
 //! never goes to a thread that is losing the task. Nothing removes an entry.
-//! [`claim`] is the message server's: the first thread wins. [`hand_over`] and
-//! [`import`] are commands of the Architect and no tools of the server.
+//! [`claim`] and [`release`] are the message server's: the first thread wins,
+//! and the owner itself can give its task up. [`hand_over`] and [`import`] are
+//! commands of the Architect and no tools of the server. Nothing else moves a
+//! task, however long its owner is silent.
+//! A task given up keeps its entry: `thread` is null, `generation` is the last
+//! one used, and `earlier` ends with the thread that gave it up. A build that
+//! does not know this form reads it as an entry it does not understand.
 //! No file means that no task has an owner. A file that cannot be read, or that
 //! holds one entry this build does not understand, is an error for every task,
 //! never "no owner".
 //! Test: `tests/codex_owner.rs`.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 
 use super::Deps;
 use super::codex::is_thread_id;
 use super::id_ok;
-use super::owed::tasks_on_record;
 use super::tools::ToolFail;
 use super::verbs::unix_ts;
-use super::wake::{LOCK_WAIT, check_task_id, load_outbox, recorded_thread};
+use super::wake::{LOCK_WAIT, check_task_id};
 use crate::classify::alerts::iso;
 use crate::inbox::cursor::{Inbox, text_lines};
 use crate::ledger::store::{FlockGuard, lock, write_atomic};
@@ -35,13 +39,14 @@ use crate::writers::{Outcome, outcome};
 /// The ownership record.
 const OWNERS: &str = "codex-owners.json";
 
-/// The recorded owner of one task.
+/// The record of one task.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Owner {
-    pub thread: String,
-    /// 1 for the first owner; each hand-over adds 1.
+    /// `None` when the last owner gave the task up.
+    pub thread: Option<String>,
+    /// 1 for the first owner; each new owner adds 1. Without an owner, the last one used.
     pub generation: i64,
-    /// When this thread became the owner, as recorded.
+    /// When this thread became the owner, or when the last one gave the task up.
     pub since: String,
     /// The threads that owned the task before, oldest first.
     earlier: Vec<String>,
@@ -50,20 +55,31 @@ pub(super) struct Owner {
 impl Owner {
     /// `None` for an entry that no writer here makes.
     fn parse(v: &PyValue) -> Option<Self> {
-        let (thread, generation, since) = holder(v)?;
+        let given_up = matches!(get(v, "thread"), Some(PyValue::Null));
+        let thread = if given_up { None } else { Some(thread_of(v)?) };
+        let (generation, since) = term(v)?;
         let PyValue::List(rows) = get(v, "earlier")? else {
             return None;
         };
         let mut earlier = Vec::new();
         let mut last = 0;
         for row in rows {
-            let (thread, older, _) = holder(row)?;
+            let (thread, (older, _)) = (thread_of(row)?, term(row)?);
             as_str(get(row, "until"))?;
-            if older <= last || older >= generation {
+            if older <= last {
                 return None;
             }
             last = older;
             earlier.push(thread);
+        }
+        // The last generation used is the current owner's, or that of who gave the task up.
+        let whole = if given_up {
+            last == generation
+        } else {
+            last < generation
+        };
+        if !whole {
+            return None;
         }
         Some(Self {
             thread,
@@ -73,26 +89,41 @@ impl Owner {
         })
     }
 
-    /// Whether `thread` lost the task and does not have it now.
-    fn moved_from(&self, thread: &str) -> bool {
-        self.thread != thread && self.earlier.iter().any(|t| t == thread)
+    /// Whether `thread` owns the task now.
+    pub(super) fn is_owned_by(&self, thread: &str) -> bool {
+        self.thread.as_deref() == Some(thread)
+    }
+
+    /// Whether `thread` had the task before and does not have it now.
+    pub(super) fn moved_from(&self, thread: &str) -> bool {
+        !self.is_owned_by(thread) && self.earlier.iter().any(|t| t == thread)
     }
 
     /// Whether `thread` has the task now or had it before.
     fn has_had(&self, thread: &str) -> bool {
-        self.thread == thread || self.moved_from(thread)
+        self.is_owned_by(thread) || self.moved_from(thread)
+    }
+
+    /// Whether the task has no owner because `thread` gave it up.
+    pub(super) fn given_up_by(&self, thread: &str) -> bool {
+        self.thread.is_none() && self.earlier.last().is_some_and(|t| t == thread)
     }
 }
 
-/// `thread`, `generation` and `since` of an entry or of one of its earlier owners.
-fn holder(v: &PyValue) -> Option<(String, i64, String)> {
+/// `thread` of an entry or of one of its earlier owners.
+fn thread_of(v: &PyValue) -> Option<String> {
     let thread = as_str(get(v, "thread")).filter(|t| is_thread_id(t))?;
+    Some(thread.to_owned())
+}
+
+/// `generation` and `since` of an entry or of one of its earlier owners.
+fn term(v: &PyValue) -> Option<(i64, String)> {
     let generation = match get(v, "generation") {
         Some(PyValue::Int(PyInt::Small(n))) if (1..i64::MAX).contains(n) => *n,
         _ => return None,
     };
     let since = as_str(get(v, "since")).filter(|s| is_since(s))?;
-    Some((thread.to_owned(), generation, since.to_owned()))
+    Some((generation, since.to_owned()))
 }
 
 /// Whether `s` is `2026-01-01T12:00:00Z`, exactly.
@@ -142,15 +173,23 @@ impl Owners {
         self.by_task.get(task)
     }
 
+    /// Whether no task has a record.
+    pub(super) fn is_empty(&self) -> bool {
+        self.by_task.is_empty()
+    }
+
     /// Why: an outcome belongs to the thread in charge, not to one that lost the task.
-    /// What: the thread that gets what `asker` asked about `task`: the owner when
-    /// the task moved away from `asker`, else `asker` itself.
+    /// What: the thread in charge of what `asker` asked about `task`: the owner
+    /// when the task moved away from `asker`, else `asker` itself. A task that
+    /// was given up has no thread in charge, so it stays with `asker`.
     /// Test: `an_owed_outcome_goes_once_to_the_new_owner`,
+    /// `what_is_owed_stays_visible_after_the_task_is_given_up`,
     /// `a_thread_that_never_owned_the_task_keeps_its_own_answer`.
     pub(super) fn receiver<'a>(&'a self, task: &str, asker: &'a str) -> &'a str {
         self.get(task)
             .filter(|o| o.moved_from(asker))
-            .map_or(asker, |o| o.thread.as_str())
+            .and_then(|o| o.thread.as_deref())
+            .unwrap_or(asker)
     }
 
     /// Why: a text counts once per task, whichever of its owners got it.
@@ -170,23 +209,45 @@ impl Owners {
     pub(super) fn sharers<'a>(&'a self, thread: &'a str) -> HashSet<&'a str> {
         let mut all = HashSet::from([thread]);
         for o in self.by_task.values().filter(|o| o.has_had(thread)) {
-            all.insert(o.thread.as_str());
+            all.extend(o.thread.as_deref());
             all.extend(o.earlier.iter().map(String::as_str));
         }
         all
     }
 
-    /// Records `thread` as the owner of `task` and saves the file.
+    /// The rows of the earlier owners of `task`, as recorded.
+    fn earlier_rows(&self, task: &str) -> Vec<PyValue> {
+        match get(&self.raw, task).and_then(|e| get(e, "earlier")) {
+            Some(PyValue::List(rows)) => rows.clone(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// [`Self::earlier_rows`] and the owner that loses `task` at `until`, if it has one.
+    fn earlier_with_owner(&self, task: &str, until: &str) -> Vec<PyValue> {
+        let mut earlier = self.earlier_rows(task);
+        if let Some((o, thread)) = self.get(task).and_then(|o| Some((o, o.thread.as_deref()?))) {
+            earlier.push(dict(vec![
+                ("thread", text(thread)),
+                ("generation", PyValue::Int(PyInt::Small(o.generation))),
+                ("since", text(&o.since)),
+                ("until", text(until)),
+            ]));
+        }
+        earlier
+    }
+
+    /// Records `thread`, or nobody, as the owner of `task` and saves the file.
     fn save(
         mut self,
         inbox: &Inbox,
         task: &str,
-        now: (&str, i64, &str),
+        now: (Option<&str>, i64, &str),
         earlier: Vec<PyValue>,
     ) -> Result<(), String> {
         let (thread, generation, since) = now;
         let entry = dict(vec![
-            ("thread", text(thread)),
+            ("thread", thread.map_or(PyValue::Null, text)),
             ("generation", PyValue::Int(PyInt::Small(generation))),
             ("since", text(since)),
             ("earlier", PyValue::List(earlier)),
@@ -202,15 +263,14 @@ impl Owners {
 
 /// The one line that tells who owns `task`.
 fn line(task: &str, owner: Option<&Owner>) -> String {
-    owner.map_or_else(
-        || format!("{task}: no owner"),
-        |o| {
-            format!(
-                "{task}: owner {}, generation {}, since {}",
-                o.thread, o.generation, o.since
-            )
-        },
-    )
+    let Some(o) = owner else {
+        return format!("{task}: no owner");
+    };
+    let (generation, since) = (o.generation, &o.since);
+    match &o.thread {
+        Some(t) => format!("{task}: owner {t}, generation {generation}, since {since}"),
+        None => format!("{task}: no owner, given up at generation {generation}, since {since}"),
+    }
 }
 
 /// The writers' lock, shared with [`super::wake`].
@@ -264,12 +324,14 @@ fn look_up(inbox: &Inbox, task: &str) -> Result<String, String> {
 }
 
 /// Why: when two threads want one task, the first has it and the other knows.
-/// What: records `thread` as the owner with generation 1 when `task` has none.
-/// The owner itself gets the same answer again and nothing is written. Another
-/// thread is refused, and so is a `generation` that is not the current one.
+/// What: records `thread` as the owner when `task` has none, with generation 1,
+/// or the next one when the last owner gave the task up. The owner itself gets
+/// the same answer again and nothing is written. Another thread is refused, and
+/// so is a `generation` that is neither the current one nor the one a claim makes.
 /// Test: `the_first_claim_wins_and_the_second_changes_nothing`,
 /// `two_processes_claiming_at_once_make_one_owner`,
-/// `a_claim_with_an_older_generation_is_refused`.
+/// `a_claim_with_an_older_generation_is_refused`,
+/// `a_task_given_up_gets_its_next_owner_at_the_next_generation`.
 fn claim(
     inbox: &Inbox,
     task: &str,
@@ -283,35 +345,87 @@ fn claim(
     let _held = locked(inbox)?;
     let owners = Owners::load(inbox)?;
     let current = owners.get(task);
-    if let Some(o) = current.filter(|o| o.thread != thread) {
+    let held = current.filter(|o| o.thread.is_some());
+    if let Some(o) = held.filter(|o| !o.is_owned_by(thread)) {
         return Err(format!(
             "{task} has an owner, another thread at generation {}; nothing was changed",
             o.generation
         ));
     }
     // A generation above 1 without a record means that the record was lost.
-    let at = current.map_or(1, |o| o.generation);
+    let at = match (current, held) {
+        (_, Some(o)) => o.generation,
+        (Some(o), None) => o.generation + 1,
+        (None, None) => 1,
+    };
     if let Some(g) = generation.filter(|g| *g != at) {
-        let is = current.map_or("a first claim makes", |_| "the current one is");
+        let is = held.map_or("a claim now makes", |_| "the current one is");
         return Err(format!(
             "generation {g} is not valid for {task}: {is} generation {at}; nothing was changed"
         ));
     }
-    if current.is_some() {
-        return Ok(line(task, current));
+    if held.is_some() {
+        return Ok(line(task, held));
     }
     let since = iso(now);
-    owners.save(inbox, task, (thread, 1, &since), Vec::new())?;
+    let earlier = owners.earlier_rows(task);
+    owners.save(inbox, task, (Some(thread), at, &since), earlier)?;
+    look_up(inbox, task)
+}
+
+/// Why: a thread that cannot go on with its task says so, and another can have it.
+/// What: takes the owner `thread` off `task` when `generation` is the current
+/// one; the generation stays on record as used. The thread that gave the task up
+/// gets the same answer again and nothing is written. Any other thread or
+/// generation is refused. A second read under the lock makes the answer.
+/// Test: `the_owner_gives_its_task_up_once`,
+/// `only_the_owner_with_the_current_generation_can_give_a_task_up`,
+/// `a_release_killed_at_any_moment_gives_the_task_up_once`.
+fn release(
+    inbox: &Inbox,
+    task: &str,
+    thread: &str,
+    generation: i64,
+    now: f64,
+) -> Result<String, String> {
+    check_task_id("release", task)?;
+    check_thread_id(thread)?;
+    let _held = locked(inbox)?;
+    let owners = Owners::load(inbox)?;
+    let current = owners.get(task);
+    if let Some(o) = current.filter(|o| o.given_up_by(thread) && o.generation == generation) {
+        return Ok(line(task, Some(o)));
+    }
+    let Some(o) = current.filter(|o| o.thread.is_some()) else {
+        return Err(format!("{task} has no owner; nothing was changed"));
+    };
+    if !o.is_owned_by(thread) {
+        return Err(format!(
+            "another thread owns {task} at generation {}; nothing was changed",
+            o.generation
+        ));
+    }
+    if o.generation != generation {
+        return Err(format!(
+            "{task} is at generation {}, not {generation}; nothing was changed",
+            o.generation
+        ));
+    }
+    let since = iso(now);
+    let earlier = owners.earlier_with_owner(task, &since);
+    owners.save(inbox, task, (None, generation, &since), earlier)?;
     look_up(inbox, task)
 }
 
 /// Why: a closed or wrong thread must not keep a task.
 /// What: moves `task` from its owner at generation `from` to `thread` at
-/// `from + 1`, in one replaced file. When that very move is on record already,
+/// `from + 1`, in one replaced file; a task given up at `from` gets its new
+/// owner the same way. When that very move is on record already,
 /// nothing is written. Any other current generation is refused, so a repeated
 /// old command never undoes a later move.
 /// Test: `a_handoff_moves_the_task_once_and_keeps_the_earlier_owners`,
-/// `a_handoff_killed_at_any_moment_moves_the_task_once`.
+/// `a_handoff_killed_at_any_moment_moves_the_task_once`,
+/// `the_architect_moves_a_task_that_was_given_up`.
 fn hand_over(
     inbox: &Inbox,
     task: &str,
@@ -327,7 +441,7 @@ fn hand_over(
     let Some(o) = owners.get(task) else {
         return Err(format!("{task} has no owner, so there is nothing to move"));
     };
-    if o.thread == thread && o.generation - 1 == from {
+    if o.is_owned_by(thread) && o.generation - 1 == from {
         return Ok(format!("{} (already moved)", line(task, Some(o))));
     }
     if o.generation != from {
@@ -336,28 +450,18 @@ fn hand_over(
             o.generation
         ));
     }
-    if o.thread == thread {
+    if o.is_owned_by(thread) {
         return Err(format!("{thread} already owns {task}; nothing was changed"));
     }
     let since = iso(now);
-    let entry = get(&owners.raw, task);
-    let mut earlier = match entry.and_then(|e| get(e, "earlier")) {
-        Some(PyValue::List(rows)) => rows.clone(),
-        _ => Vec::new(),
-    };
-    earlier.push(dict(vec![
-        ("thread", text(&o.thread)),
-        ("generation", PyValue::Int(PyInt::Small(from))),
-        ("since", text(&o.since)),
-        ("until", text(&since)),
-    ]));
-    owners.save(inbox, task, (thread, from + 1, &since), earlier)?;
+    let earlier = owners.earlier_with_owner(task, &since);
+    owners.save(inbox, task, (Some(thread), from + 1, &since), earlier)?;
     look_up(inbox, task)
 }
 
 /// Why: assignments kept by hand must become records without a change.
 /// What: records `thread` with generation 1 and `since` as typed, only when
-/// `task` has no owner. The same import again writes nothing.
+/// `task` has no record, so not after it was given up either. The same import again writes nothing.
 /// Test: `an_import_takes_an_assignment_over_unchanged_and_once`.
 fn import(inbox: &Inbox, task: &str, thread: &str, since: &str) -> Result<String, String> {
     check_task_id("import", task)?;
@@ -372,15 +476,20 @@ fn import(inbox: &Inbox, task: &str, thread: &str, since: &str) -> Result<String
     let _held = locked(inbox)?;
     let owners = Owners::load(inbox)?;
     if let Some(o) = owners.get(task) {
-        if o.thread == thread && o.generation == 1 && o.since == since {
+        if o.is_owned_by(thread) && o.generation == 1 && o.since == since {
             return Ok(format!("{} (already imported)", line(task, Some(o))));
         }
         return Err(format!(
-            "an owner is recorded ({}); nothing was changed",
+            "{} ({}); nothing was changed",
+            if o.thread.is_some() {
+                "an owner is recorded"
+            } else {
+                "the task has a record; use handoff"
+            },
             line(task, Some(o))
         ));
     }
-    owners.save(inbox, task, (thread, 1, since), Vec::new())?;
+    owners.save(inbox, task, (Some(thread), 1, since), Vec::new())?;
     look_up(inbox, task)
 }
 
@@ -452,8 +561,16 @@ pub(super) fn owner_tool(args: &PyValue, inbox: &Inbox) -> Result<String, ToolFa
     look_up(inbox, task_arg(args)?).map_err(ToolFail::Refused)
 }
 
-/// `architect_claim_task`: [`claim`] for the calling thread, which only the
-/// call's `_meta` names, so a thread cannot claim for another one.
+/// The calling thread, which only the call's `_meta` names, so no thread can act for another.
+/// Test: `a_claim_counts_for_the_calling_thread_only`.
+fn caller(meta: Option<&PyValue>) -> Result<&str, ToolFail> {
+    let thread = meta.and_then(|m| as_str(get(m, "threadId")));
+    thread.ok_or_else(|| {
+        ToolFail::Refused("the call names no Codex thread in _meta.threadId".to_owned())
+    })
+}
+
+/// `architect_claim_task`: [`claim`] for the calling thread.
 /// Test: `a_claim_counts_for_the_calling_thread_only`.
 ///
 /// # Errors
@@ -464,118 +581,26 @@ pub(super) fn claim_tool(
     d: &Deps<'_>,
     inbox: &Inbox,
 ) -> Result<String, ToolFail> {
-    let task = task_arg(args)?;
-    let generation = generation_arg(args)?;
-    let thread = meta
-        .and_then(|m| as_str(get(m, "threadId")))
-        .ok_or_else(|| {
-            ToolFail::Refused("the call names no Codex thread in _meta.threadId".to_owned())
-        })?;
+    let (task, generation) = (task_arg(args)?, generation_arg(args)?);
+    let thread = caller(meta)?;
     claim(inbox, task, thread, generation, d.clock.now_unix()).map_err(ToolFail::Refused)
 }
 
-/// Where a reply goes.
-pub(super) struct Target {
-    pub thread: String,
-    /// Whether that is not the thread that asked.
-    pub moved: bool,
-    /// The task it is about and its generation, when the receiver owns it.
-    pub owned: Option<(String, i64)>,
-}
-
-/// Why: the outcome of a moved task must not go to a thread that lost it.
-/// What: the receiver of a reply to `mid`, asked by `asker`. `named` is the
-/// task the reply names; without one, the tasks on record for the message
-/// count. Tasks with two receivers are an error, not a guess. The caller holds
-/// the lock.
-/// Test: `an_owed_outcome_goes_once_to_the_new_owner`,
-/// `a_reply_without_a_task_goes_to_the_new_owner_too`,
-/// `an_unreadable_owner_record_sends_nothing_and_keeps_the_reply`.
-pub(super) fn target(
+/// `architect_release_task`: [`release`] for the calling thread.
+/// Test: `the_owner_gives_its_task_up_once`.
+///
+/// # Errors
+/// [`ToolFail::Refused`] for every call that is not granted.
+pub(super) fn release_tool(
+    args: &PyValue,
+    meta: Option<&PyValue>,
+    d: &Deps<'_>,
     inbox: &Inbox,
-    mid: &str,
-    asker: &str,
-    named: Option<&str>,
-) -> Result<Target, String> {
-    let owners = Owners::load(inbox)?;
-    let tasks: BTreeSet<String> = match named {
-        Some(t) => BTreeSet::from([t.to_owned()]),
-        None if owners.by_task.values().any(|o| o.moved_from(asker)) => {
-            tasks_on_record(inbox, mid)?
-        }
-        None => BTreeSet::new(),
-    };
-    let to: BTreeSet<&str> = tasks.iter().map(|t| owners.receiver(t, asker)).collect();
-    if to.len() > 1 {
-        return Err(format!(
-            "the tasks of {mid} belong to different threads; name one with --task or --done"
-        ));
-    }
-    let thread = to.first().copied().unwrap_or(asker);
-    let owned = tasks.first().filter(|_| tasks.len() == 1).and_then(|t| {
-        let o = owners.get(t).filter(|o| o.thread == thread)?;
-        Some((t.clone(), o.generation))
-    });
-    Ok(Target {
-        moved: thread != asker,
-        owned,
-        thread: thread.to_owned(),
-    })
-}
-
-/// Why: a thread that lost the task must not confirm its outcome.
-/// What: an error when the ack of `event`, a reply to `mid`, belongs to an
-/// older generation of the task. The generation is the one `given`, else the
-/// one the event was sent with; an event without either is old when its thread,
-/// or the asker of an event never sent, lost the task. A message about no owned task is acked as before.
-/// Test: `an_ack_with_an_older_generation_is_refused`,
-/// `acks_need_no_generation_without_an_owner`.
-pub(super) fn check_ack(
-    inbox: &Inbox,
-    mid: &str,
-    event: &str,
-    given: Option<i64>,
-) -> Result<(), String> {
-    let owners = Owners::load(inbox)?;
-    if owners.by_task.is_empty() && given.is_none() {
-        return Ok(());
-    }
-    let outbox = load_outbox(inbox)?;
-    let sent = get(&outbox, event);
-    let field = |k: &str| sent.and_then(|row| get(row, k));
-    let tasks = match as_str(field("task")) {
-        Some(t) => BTreeSet::from([t.to_owned()]),
-        None => tasks_on_record(inbox, mid)?,
-    };
-    let held: Vec<(&String, &Owner)> = tasks
-        .iter()
-        .filter_map(|t| Some((t, owners.get(t)?)))
-        .collect();
-    let Some((task, owner)) = held.first() else {
-        return match given {
-            Some(_) => Err(format!(
-                "{event} is about no task with an owner, so it has no generation"
-            )),
-            None => Ok(()),
-        };
-    };
-    let sent_with = match field("generation") {
-        Some(PyValue::Int(PyInt::Small(g))) => Some(*g),
-        _ => None,
-    };
-    let to = match as_str(field("thread")) {
-        Some(t) => Some(t.to_owned()),
-        None => recorded_thread(inbox, mid)?.map(|a| a.thread),
-    };
-    let old = |o: &Owner| match given.or(sent_with) {
-        Some(g) => g != o.generation,
-        None => to.as_deref().is_some_and(|t| o.moved_from(t)),
-    };
-    if held.iter().all(|(_, o)| old(o)) {
-        return Err(format!(
-            "{task} is at generation {}; this ack is of another one",
-            owner.generation
-        ));
-    }
-    Ok(())
+) -> Result<String, ToolFail> {
+    let (task, generation) = (task_arg(args)?, generation_arg(args)?);
+    let generation = generation.ok_or_else(|| {
+        ToolFail::Refused("generation is required: the one the task has now".to_owned())
+    })?;
+    let thread = caller(meta)?;
+    release(inbox, task, thread, generation, d.clock.now_unix()).map_err(ToolFail::Refused)
 }

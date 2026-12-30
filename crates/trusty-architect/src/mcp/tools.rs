@@ -31,7 +31,8 @@ use super::{
     Deps, Fault, MAX_STATUS_BYTES, MAX_TEXT, MAX_WAIT, NOT_OWNER, POLL_SECS, STATUS_TIMEOUT,
     codex::{Ack, record_event_ack, record_thread},
     has_ctrl, id_ok,
-    owners::{check_ack, generation_arg},
+    owners::generation_arg,
+    route::check_ack,
     sender_ok,
     verify::{Cause, Claim, verdict},
 };
@@ -327,7 +328,7 @@ fn wait_secs(v: &PyValue) -> Result<f64, ToolFail> {
 /// Returns the text, with an [`Ack`] when it holds replies. With `ack`, the
 /// event id of a stored reply to this message, it records the ack and answers
 /// at once, without the replies; any other `ack` is refused, and so is one of
-/// an older generation of the task ([`super::owners`]).
+/// an older generation of the task ([`super::route`]).
 /// Test: `an_ack_is_recorded_and_answered_without_the_body`,
 /// `an_ack_for_another_message_or_an_unknown_event_is_refused`, `an_ack_never_waits`, the `serve-get-reply-*` recordings, `get_reply_waits_then_reports_pending`,
 /// `get_reply_records_how_many_replies_it_returned`.

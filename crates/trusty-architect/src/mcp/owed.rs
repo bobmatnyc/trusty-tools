@@ -17,6 +17,7 @@
 //! either: its `done:` names the part that is done.
 //! When a task moved to another owner ([`super::owners`]), what its earlier
 //! owners asked counts as asked by the new one, so the outcome is owed once.
+//! A task that was given up has no owner to answer; its lines stay and say so.
 //! A record that cannot be read is reported in the block, never read as empty.
 //! Test: `tests/codex_owed.rs`, `tests/codex_wake.rs`.
 
@@ -75,11 +76,11 @@ struct Tasks {
 }
 
 impl Tasks {
-    /// The tasks on record for message `id` of `thread`.
-    fn of(&self, id: &str, thread: &str) -> HashSet<&str> {
+    /// The tasks on record for message `id` whose asker is `thread` or shares the task with it.
+    fn shared(&self, id: &str, thread: &str, owners: &Owners) -> HashSet<&str> {
         self.rows
             .iter()
-            .filter(|r| r.id == id && r.thread == thread)
+            .filter(|r| r.id == id && owners.counts_for(&r.task, thread, &r.thread))
             .map(|r| r.task.as_str())
             .collect()
     }
@@ -168,38 +169,58 @@ pub(super) fn record_task(
     append_read_back(&inbox.path(TASKS), line.as_bytes())
 }
 
+/// A stored reply whose claim says that its text may have arrived.
+pub(super) struct Sent {
+    /// The message it answers.
+    pub id: String,
+    pub event: String,
+    /// The thread its claim names, if any.
+    pub to: Option<String>,
+    /// The task its claim names: the one it was sent for.
+    pub task: Option<String>,
+}
+
 /// Why: one result for two messages of one thread and one task is one result.
-/// What: the first of `others` (message id, event id, the thread it went to)
-/// that shares a task of `mid` on `thread` and went to `thread` or to another
-/// owner of that task; `task` is the one named now, on record or not. When none
-/// does but some row cannot be read, that is an error: the row could be the link.
+/// What: the event of the first of `others` that shares a task with `mid` and
+/// went to `to`, else of the first that went to another owner of that task;
+/// and whether it went to `to`. `task` is the one named now, on record or not.
+/// A claim that names its task counts for that task only (#14516); for any
+/// other, the tasks on record for its message count. When none does but some
+/// row cannot be read, that is an error: the row could be the link.
 /// Test: `linked_messages_get_one_text_once`,
 /// `an_owner_in_between_counts_for_its_task`,
+/// `a_claim_counts_only_for_the_task_it_was_sent_for`,
 /// `an_unreadable_task_record_sends_no_second_copy_and_keeps_the_reply`.
 pub(super) fn linked(
     inbox: &Inbox,
     mid: &str,
-    thread: &str,
+    to: &str,
     task: Option<&str>,
-    others: &[(String, String, Option<String>)],
+    others: &[Sent],
     owners: &Owners,
-) -> Result<Option<String>, String> {
-    let tasks = load(inbox)?.redirected(owners);
-    let mut mine = tasks.of(mid, thread);
+) -> Result<Option<(String, bool)>, String> {
+    let tasks = load(inbox)?;
+    let mut mine = tasks.shared(mid, to, owners);
     mine.extend(task);
-    let hit = others.iter().find(|(id, _, to)| {
-        // An event without a thread could have gone to this one.
-        let counts = |t: &str| {
-            to.as_deref()
-                .is_none_or(|to| owners.counts_for(t, thread, to))
+    let hit = |s: &&Sent| {
+        let about = match &s.task {
+            Some(t) => HashSet::from([t.as_str()]),
+            None => tasks.shared(&s.id, to, owners),
         };
-        tasks
-            .of(id, thread)
+        // An event without a thread could have gone to this one.
+        let got = s.to.as_deref().unwrap_or(to);
+        about
             .iter()
-            .any(|t| mine.contains(t) && counts(t))
-    });
-    match hit {
-        Some((_, event, _)) => Ok(Some(event.clone())),
+            .any(|t| mine.contains(t) && owners.counts_for(t, to, got))
+    };
+    let is_here = |s: &&Sent| s.to.as_deref().is_none_or(|t| t == to);
+    let found = others
+        .iter()
+        .filter(is_here)
+        .find(hit)
+        .or_else(|| others.iter().find(hit));
+    match found {
+        Some(s) => Ok(Some((s.event.clone(), is_here(&s)))),
         None if tasks.bad > 0 => Err(format!("{TASKS} has {} unreadable rows", tasks.bad)),
         None => Ok(None),
     }
@@ -244,6 +265,7 @@ fn mark(part: &str) -> Option<(&str, &'static str)> {
 /// Why: the Architect's hook shows on every turn what Codex threads still wait for.
 /// What: as the module doc says; no lines when nothing is owed. A failed read is one line.
 /// Test: `an_outcome_is_owed_until_a_later_reply_also_after_the_ack`,
+/// `what_is_owed_stays_visible_after_the_task_is_given_up`,
 /// `an_unreadable_record_is_reported_and_not_read_as_nothing_owed`,
 /// `the_hook_block_grows_linearly_with_the_inbox`.
 pub(crate) fn owed_lines(inbox: &Inbox, queue: &std::io::Result<Queue>) -> Vec<String> {
@@ -267,7 +289,8 @@ fn owed(inbox: &Inbox, queue: &std::io::Result<Queue>) -> Result<Vec<String>, St
     if tasks.rows.is_empty() {
         return Ok(notes);
     }
-    let tasks = tasks.redirected(&Owners::load(inbox)?);
+    let owners = Owners::load(inbox)?;
+    let tasks = tasks.redirected(&owners);
     let queue = queue
         .as_ref()
         .map_err(|e| format!("pm-messages.jsonl cannot be read: {e}"))?;
@@ -335,8 +358,16 @@ fn owed(inbox: &Inbox, queue: &std::io::Result<Queue>) -> Result<Vec<String>, St
         let flag = if *state == "done" { "--done" } else { "--task" };
         line_of.insert(key, lines.len());
         lines.push(format!(
-            "{} {state} (PM message {}): trusty-architect-mcp reply {} \"<text>\" {flag} {}",
-            r.task, report.id, r.id, r.task
+            "{} {state} (PM message {}{}): trusty-architect-mcp reply {} \"<text>\" {flag} {}",
+            r.task,
+            report.id,
+            if owners.get(&r.task).is_some_and(|o| o.thread.is_none()) {
+                "; the task was given up and has no owner"
+            } else {
+                ""
+            },
+            r.id,
+            r.task
         ));
     }
     if !lines.is_empty() {

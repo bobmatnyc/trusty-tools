@@ -140,12 +140,17 @@ fn run(task: &str, thread: &str, due: &str, now: f64, inbox: &Inbox) -> Result<S
     let reason = match Owners::load(inbox) {
         Err(why) => format!("the owner is not known: {why}"),
         Ok(owners) => match owners.get(task) {
-            Some(o) if o.thread == thread => {
+            Some(o) if o.is_owned_by(thread) => {
                 return Ok(format!(
                     "{task}: owner {thread}, generation {}, since {}",
                     o.generation, o.since
                 ));
             }
+            // #14516: a task that was given up waits for a claim or for the Architect.
+            Some(o) if o.thread.is_none() => format!(
+                "no owner is recorded, it was given up at generation {}",
+                o.generation
+            ),
             Some(o) => format!("another thread owns it at generation {}", o.generation),
             None => "no owner is recorded".to_owned(),
         },
