@@ -272,10 +272,26 @@ landing on `main`.
 
 ```bash
 tm pr merge <PR>                                  # validated body becomes the squash commit (#6808)
-tm pr merge <PR> --auto                           # arm auto-merge; waits only on running required checks
 tm pr cleanup <PR>                                # remote ref, worktree, local branch
-gh pr merge <PR> --squash                         # fallback on a host without `tm` — no --delete-branch, no checks gate
+gh pr merge <PR> --squash                         # fallback on a host without `tm` only — no --delete-branch, no checks gate
 ```
+
+🔴 **The batch rule (#14782), bobmatnyc/trusty-tools only.** In a tm session,
+`tm hook --egress-guard` denies every other merge path in that repository:
+`gh pr merge` (bar `--disable-auto`), a `gh api` or `curl` write to
+`pulls/<n>/merge`, the GraphQL `mergePullRequest` and
+`enablePullRequestAutoMerge`, and an MCP merge tool (GP-058).
+`[pm_guard] enabled = false` does not turn it off; the raw fallback above is
+for a host without `tm`. `tm pr merge` there refuses, with a named reason:
+`auto-merge-refused` (`--auto` arms nothing); `single-with-peer` (an open PR,
+drafts included, shares a crate label with this one and no batch record
+covers it); `batch-record-missing` (a `rollup/*` head with no record);
+`batch-record-incomplete` (a record field is missing or wrong); and
+`stale-evidence` (the base, the PR head or a pushed member head moved after
+the test; a single merge refuses when the base moved after its checks
+started). Allowed and named in the squash body: no compatible peer open, a
+hold label on every peer, a `release/<crate>-<semver>` head, and a base other
+than `main`. Other repositories are not gated until the owner rules.
 
 🔴 **The checks gate (#8614).** `tm pr merge` refuses, with or without
 `--auto`, while any check has failed, while no check has registered (unless
@@ -341,6 +357,23 @@ Architect's pin, and nothing force-pushes to a member branch.
 offers the head, it passes its rung's gate plus `scripts/member-gate-lints.sh
 --rung <N>`, where the project ships one: the seven CI-only lints, with the
 rustdoc link ratchet from rung 3 (#12452).
+
+**Batch record (#14782).** Before `tm pr merge`, an OWNER, MEMBER or
+COLLABORATOR posts one PR comment holding the line `<!-- tm-batch-record v1 -->`
+and, after it, one ```` ```json ```` block with exactly these keys (unknown keys
+refuse): `version` 1; `mode` `live`; `repo`; `base`; `base_sha` (the base tip
+tested); `grouped_at` (RFC 3339; a peer opened later does not hold the batch);
+`members` (`number`, `head`, optional `position`, `tree`, `on_warn`);
+`excluded` (`number`, `reason`, optional `head`, `detail`); `combined_head`
+(the PR head); `tier` (1–3); `evidence.rerun` (`check`, `head`: each check
+green on the combined head) and `evidence.reused` (`check`, `from` sha,
+`why`); `load_tests` (`required`, `why`, `results` with `name`, `run`, `head`,
+`result` `pass`; no tier requires them yet, so write `required: false` and the
+reason); `review` (`verdict` APPROVE or WARN, equal to the critic verdict on
+the head; `head`; `comment` link). `tm pr queue-check --batch --json` supplies `base_sha` and `members`. A
+member is grouped before its push, so it starts no CI run of its own; the gate
+accepts a member PR head that is behind the recorded head. The record heads
+the squash commit body.
 
 **Build.**
 1. Branch `rollup/<name>` from current `origin/main`.

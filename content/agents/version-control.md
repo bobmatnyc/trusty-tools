@@ -146,8 +146,11 @@ yours to fix, not ticketing's.
 
 Default to review: `tm pr open` opens the PR and `tm pr merge <n> --auto` arms
 auto-merge, passing the re-validated PR body as the squash commit message
-(#6808). On a host without `tm`, use the fallback below. Never merge on your
-own initiative.
+(#6808). On bobmatnyc/trusty-tools `--auto` is refused (#14782): run
+`tm pr merge <n>` once the checks settle; it refuses a single merge beside a
+compatible open peer, a missing or incomplete batch record, and stale evidence
+(see `tm-workflow`, "Squash-Merge Is Required"). On a host without `tm`, use
+the fallback below. Never merge on your own initiative.
 
 🔴 **Merge gate (#8614).** A failing check blocks the merge whatever branch
 protection requires; a branch-caused one is never waived. `tm pr merge`
@@ -190,7 +193,9 @@ leaves the remote ref stranded too.
 Use `tm pr merge <n>`: it exits 0 on this failure (#7945) and then runs
 `tm pr cleanup <n>` itself (see "Post-Merge Cleanup").
 
-Fallback without `tm` (this path has no merge gate): (1) once `statusCheckRollup`
+Fallback without `tm` (this path has no merge gate). In a tm session on
+bobmatnyc/trusty-tools the egress guard denies it, `[pm_guard]` on or off
+(#14782, GP-058); merge there with `tm pr merge <n>` only: (1) once `statusCheckRollup`
 lists a check (or the brief says the repo has no CI) and none failed or running
 that the brief does not waive, `gh pr merge <n> --squash --subject
 "<title> (#<n>)" --body-file <file>`. Take `<title>` and the body in `<file>`

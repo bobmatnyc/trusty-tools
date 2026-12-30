@@ -121,3 +121,14 @@ pub static EGRESS_GUARD_PANIC: GuardPolicy = policy(
     true,
     GUARD_STAYS_ON,
 );
+
+/// #14782: a PR merges only through `tm pr merge`, in trusty-tools.
+pub static MERGE_OUTSIDE_TM: GuardPolicy = policy(
+    "GP-058",
+    "merge-outside-tm",
+    "No gh pr merge, gh api merge or auto-merge call, GraphQL mergePullRequest or enablePullRequestAutoMerge, curl or wget to a pulls/<n>/merge URL, or MCP merge tool on bobmatnyc/trusty-tools (or a repository the call does not name); a PR merges through tm pr merge, which checks peers, the batch record and staleness. gh pr merge --disable-auto is allowed. With `[pm_guard] enabled = false` the egress guard still refuses it.",
+    "#14782",
+    ALL,
+    true,
+    GUARD_STAYS_ON,
+);

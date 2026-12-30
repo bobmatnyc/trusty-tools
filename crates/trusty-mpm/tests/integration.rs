@@ -188,6 +188,8 @@ mod tm_hook_pm_guard_trust_anchor_8878;
 // #14510: a shared tmux server kill, typed and in a script, guard on and off.
 mod tm_hook_pm_guard_unquoted_heredoc_expansion;
 mod tm_hook_tmux_kill_server_14510;
+// #14782: a merge outside `tm pr merge`, trusty-tools only, guard on and off.
+mod tm_hook_merge_outside_tm_14782;
 // #13758: a PM or agent session's unreadable payload runs, logged.
 mod tm_hook_pm_guard_unreadable_allow_13758;
 mod tm_hook_work_budget;

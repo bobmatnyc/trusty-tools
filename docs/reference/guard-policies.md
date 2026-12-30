@@ -68,6 +68,7 @@ In a PM or agent Claude Code session a guard that fails (it panics, errors, or, 
 | GP-055 | `process-name-kill` | Agent | yes | - | #12199 | A subagent kills only processes it started: no pkill by name or pattern and no killall <name>; kill by recorded pid or process group, or pkill -f an absolute path under the session's own temp dir. |
 | GP-056 | `computed-command` | PM, Architect, Agent | yes, bar the checks rule key `secrets` lifts (see Rule keys) | secret locations only | #10567 | No sh -c, bash -c or eval string whose command word is an expansion; a variable is not resolved, even one the same command line set to a plain literal. |
 | GP-057 | `task-ref` | PM | no | - | #12897 | With [pm] task_ref_mode = "refuse", no PM Agent or Task dispatch whose prompt has no line starting `Task: <id>` with an Intent Ledger id (`Task: zz-T0x@0101`, `Task: zz-T0x`). |
+| GP-058 | `merge-outside-tm` | PM, Architect, Agent | yes | the guard stays on | #14782 | No gh pr merge, gh api merge or auto-merge call, GraphQL mergePullRequest or enablePullRequestAutoMerge, curl or wget to a pulls/<n>/merge URL, or MCP merge tool on bobmatnyc/trusty-tools (or a repository the call does not name); a PR merges through tm pr merge, which checks peers, the batch record and staleness. gh pr merge --disable-auto is allowed. With `[pm_guard] enabled = false` the egress guard still refuses it. |
 
 ## Rule keys
 
