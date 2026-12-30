@@ -27,6 +27,32 @@ pub fn damaged_bare(dir: &Path) -> PathBuf {
     dir
 }
 
+/// Every way a bare repository can lose some of `HEAD`, `objects` and `refs`.
+pub const MISSING: [&[&str]; 7] = [
+    &["HEAD"],
+    &["objects"],
+    &["refs"],
+    &["HEAD", "objects"],
+    &["HEAD", "refs"],
+    &["objects", "refs"],
+    &["HEAD", "objects", "refs"],
+];
+
+/// [`bare`] with each entry of `missing` removed. git says the same there as
+/// for [`damaged_bare`].
+pub fn bare_without(dir: &Path, missing: &[&str]) -> PathBuf {
+    let dir = bare(dir);
+    for name in missing {
+        let path = dir.join(name);
+        if path.is_dir() {
+            std::fs::remove_dir_all(&path).expect("remove dir");
+        } else {
+            std::fs::remove_file(&path).expect("remove file");
+        }
+    }
+    dir
+}
+
 /// Every path below `dir` with its bytes (`None` for a directory), sorted.
 pub fn tree(dir: &Path) -> Vec<(PathBuf, Option<Vec<u8>>)> {
     let mut found = Vec::new();

@@ -19,7 +19,7 @@ use trusty_mpm::core::doctor::{CheckStatus, DoctorCheck};
 use trusty_mpm::daemon::doctor::run_doctor;
 
 use crate::architect_version_refusal_10459::StubDaemon;
-use crate::common::damaged_bare::{GIT_ERROR, bare, damaged_bare, tree};
+use crate::common::damaged_bare::{GIT_ERROR, MISSING, bare, bare_without, damaged_bare, tree};
 use crate::common::tm_command_in;
 use crate::owner_config_8988::EnvGuard;
 
@@ -365,4 +365,80 @@ async fn tm_doctor_agrees_with_the_launch_before_and_after_it_14431() {
     assert_eq!(after.status, before.status);
     assert!(run.ok, "doctor said it starts; stderr: {}", run.stderr);
     assert!(run.stderr.contains(NOTICE), "{}", run.stderr);
+}
+
+/// Points 1 and 5 for a repository that lost files instead of having a broken
+/// `HEAD`: `tm doctor` says the launch is refused, and the launch is.
+#[tokio::test]
+async fn a_launch_in_a_bare_repository_with_missing_parts_is_refused_14431() {
+    let s = Scratch::new().with_owner_config();
+    for missing in MISSING {
+        let repo = bare_without(&s.work(&format!("no-{}.git", missing.join("-"))), missing);
+        let before = tree(&repo);
+        let row = s.doctor_row(&repo).await;
+        assert_eq!(
+            row.status,
+            CheckStatus::Fail,
+            "{missing:?}: {}",
+            row.message
+        );
+        assert!(row.message.contains(GIT_ERROR), "{}", row.message);
+        let run = s.launch(&["launch", "--detach"], &repo);
+        assert_refused(
+            &format!("tm launch without {missing:?}"),
+            &run,
+            ".trusty-mpm-owner.toml exists",
+            &repo,
+            &before,
+        );
+        let after = s.doctor_row(&repo).await;
+        assert_eq!(after.message, row.message);
+    }
+}
+
+/// Point 2 for missing parts: with no owner config the launch starts with the
+/// notice and creates no repository.
+#[test]
+fn a_launch_in_a_bare_repository_with_missing_parts_starts_with_a_notice_14431() {
+    for missing in &MISSING[..3] {
+        let s = Scratch::new();
+        let repo = bare_without(&s.work("tool.git"), missing);
+        let run = s.launch(&["launch", "--detach"], &repo);
+        let what = format!("tm launch without {missing:?}");
+        assert!(!repo.join(".git").exists(), "{what} ran git init");
+        assert_started(&what, &run);
+        for needle in [NOTICE, GIT_ERROR] {
+            assert!(run.stderr.contains(needle), "{what}: {}", run.stderr);
+        }
+    }
+}
+
+/// Point 3 for missing parts: bare `tm` follows the launch.
+#[test]
+fn bare_tm_in_a_bare_repository_with_missing_parts_is_refused_14431() {
+    let s = Scratch::new().with_owner_config();
+    let repo = bare_without(&s.work("tool.git"), &["HEAD"]);
+    let before = tree(&repo);
+    let id = "14431000-0000-4000-8000-000000000001";
+    let run = s.tm(&repo, &[], &[("TM_MANAGED_SESSION_ID", id)]);
+    assert_refused(
+        "bare tm",
+        &run,
+        ".trusty-mpm-owner.toml exists",
+        &repo,
+        &before,
+    );
+}
+
+/// Point 4: names a bare repository uses do not make an ordinary folder one.
+#[test]
+fn a_folder_with_names_of_a_bare_repository_still_gets_its_git_init_14431() {
+    let s = Scratch::new().with_owner_config();
+    let dir = s.work("ordinary");
+    std::fs::create_dir_all(dir.join("refs")).expect("refs");
+    std::fs::create_dir_all(dir.join("objects")).expect("objects");
+    std::fs::write(dir.join("config"), "[core]\nname = demo\n").expect("config");
+    let run = s.launch(&["launch", "--detach"], &dir);
+    assert_started("an ordinary folder", &run);
+    assert!(dir.join(".git").is_dir(), "{}", run.stderr);
 }

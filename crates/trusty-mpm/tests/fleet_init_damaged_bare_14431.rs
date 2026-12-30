@@ -13,7 +13,7 @@ use std::process::Output;
 
 use trusty_common::install_paths::MPM_DIR_NAME;
 
-use crate::common::damaged_bare::{GIT_ERROR, bare, damaged_bare, tree};
+use crate::common::damaged_bare::{GIT_ERROR, bare, bare_without, damaged_bare, tree};
 use crate::tm_fleet::{FleetEnv, dir_arg, text};
 
 /// `tm fleet init --no-launch` in `dir`, with `<home>/repos` as repos root.
@@ -25,11 +25,8 @@ fn init(env: &FleetEnv, dir: &Path) -> Output {
     )
 }
 
-/// With an owner config on the host, `init` fails with the git error before
-/// its first write.
-#[test]
-fn fleet_init_refuses_a_damaged_bare_repository_when_an_owner_config_exists_14431() {
-    let env = FleetEnv::new();
+/// Put one owner file under the repos root of [`init`].
+fn owner_config(env: &FleetEnv) {
     let owner = env.home.path().join("repos").join("acme");
     std::fs::create_dir_all(&owner).expect("owner dir");
     std::fs::write(
@@ -37,6 +34,14 @@ fn fleet_init_refuses_a_damaged_bare_repository_when_an_owner_config_exists_1443
         "[mcp]\ndeny = [\"heygen\"]\n",
     )
     .expect("owner file");
+}
+
+/// With an owner config on the host, `init` fails with the git error before
+/// its first write.
+#[test]
+fn fleet_init_refuses_a_damaged_bare_repository_when_an_owner_config_exists_14431() {
+    let env = FleetEnv::new();
+    owner_config(&env);
     let dir = damaged_bare(&env.dir());
     let before = tree(&dir);
     let out = init(&env, &dir);
@@ -70,4 +75,18 @@ fn fleet_init_leaves_a_bare_repository_as_it_is_14431() {
     let out = init(&env, &dir);
     assert!(!dir.join(".git").exists(), "ran git init: {}", text(&out));
     assert!(dir.join(".trusty-mpm.toml").exists(), "{}", text(&out));
+}
+
+/// A bare repository that lost its `HEAD` is refused like a damaged one.
+#[test]
+fn fleet_init_refuses_a_bare_repository_without_a_head_14431() {
+    let env = FleetEnv::new();
+    owner_config(&env);
+    let dir = bare_without(&env.dir(), &["HEAD"]);
+    let before = tree(&dir);
+    let out = init(&env, &dir);
+    assert_eq!(tree(&dir), before, "wrote in the folder: {}", text(&out));
+    assert!(!out.status.success(), "{}", text(&out));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains(GIT_ERROR), "{}", text(&out));
 }

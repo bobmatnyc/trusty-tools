@@ -825,3 +825,33 @@ fn a_plain_folder_is_initialized_without_an_owner_check_14431() {
     assert_eq!(outcome, AutoInitOutcome::Initialized);
     assert!(dir.join(".git").is_dir());
 }
+
+/// #14431: a bare repository that lost `HEAD`, `objects` or `refs` gets no
+/// `git init`; an ordinary folder with one of these names still does.
+#[test]
+fn auto_init_tells_missing_parts_from_an_ordinary_folder_14431() {
+    let tmp = hermetic_temp_dir();
+    for name in ["HEAD", "objects", "refs"] {
+        let bare = tmp.path().join(format!("no-{name}.git"));
+        std::fs::create_dir(&bare).unwrap();
+        git_ok(&bare, &["init", "--bare"]);
+        std::fs::rename(bare.join(name), tmp.path().join(format!("lost-{name}"))).unwrap();
+        let outcome = ensure_git_repo_checked(&bare, Some(tmp.path()), "git", |_| Ok(())).unwrap();
+        assert!(outcome.is_unreadable_repository(), "{name}: {outcome:?}");
+        assert!(!bare.join(".git").exists(), "{name}");
+    }
+    for name in ["HEAD", "objects", "refs", "config"] {
+        let dir = tmp.path().join(format!("plain-{name}"));
+        std::fs::create_dir(&dir).unwrap();
+        if matches!(name, "HEAD" | "config") {
+            std::fs::write(dir.join(name), "notes\n").unwrap();
+        } else {
+            std::fs::create_dir(dir.join(name)).unwrap();
+        }
+        let outcome = ensure_git_repo_checked(&dir, Some(tmp.path()), "git", |_| {
+            panic!("a plain folder needs no owner check")
+        })
+        .unwrap();
+        assert_eq!(outcome, AutoInitOutcome::Initialized, "{name}");
+    }
+}
