@@ -12,7 +12,7 @@
 //! the others at.
 //! Test: this IS the test module.
 
-use super::recall_sequence_tests::{QUOKKA, crowded_palace, remember};
+use super::recall_sequence_tests::{QUOKKA, crowded_palace, remember, reopen_writable};
 use super::*;
 use crate::scope::SCOPE_SESSION_ARG;
 
@@ -327,8 +327,8 @@ async fn bm25_split_palace(state: &AppState, name: &str) -> (String, String) {
         &data_dir,
     )
     .expect("identity");
-    // The identity loads at open, so reopen before the drawers are pinned.
-    state.registry.remove(&id);
+    // The identity loads at open, so reopen, writable, before the writes.
+    reopen_writable(state, name).await;
     let v = remember(state, name, VECTOR_WINNER).await;
     let e = remember(state, name, LEXICAL_WINNER).await;
     let handle = state

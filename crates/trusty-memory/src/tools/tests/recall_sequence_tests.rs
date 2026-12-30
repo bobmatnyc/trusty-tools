@@ -202,9 +202,35 @@ pub(super) async fn crowded_palace(state: &AppState, name: &str) -> String {
         &data_dir,
     )
     .expect("identity");
-    // The identity loads at open: drop the cached handle so the recall reopens.
-    state.registry.remove(&id);
+    // The identity loads at open: reopen the palace, writable.
+    reopen_writable(state, name).await;
     quokka
+}
+
+/// Drop the cached handle of palace `name` and reopen it writable.
+///
+/// Why: the identity loads only at open, so a fixture that saves one must
+/// reopen the palace. `registry.remove` drops the cached handle, but the
+/// old handle's KG writer task (`KgWriter::spawn`) still holds the redb file
+/// lock until the runtime polls the aborted task. A reopen in that window
+/// meets the held lock, and the test registry (`OpenIntent::ReadOnlyClient`)
+/// opens a read-only snapshot, which refuses every later write.
+/// What: removes and reopens until the reopened handle is not read-only,
+/// yielding 10 ms between tries; panics after 100 tries.
+/// Test: the fixtures of `top_k_counts_matches_only_behind_crowded_context`,
+/// `bm25_decides_the_one_slot` and
+/// `recall_all_counts_matches_only_and_returns_the_context_apart`.
+pub(super) async fn reopen_writable(state: &AppState, name: &str) {
+    let id = crate::engine::palace::PalaceId::new(name);
+    for _ in 0..100 {
+        state.registry.remove(&id);
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        let handle = open_palace_handle(state, name).expect("reopen palace");
+        if !handle.is_read_only() {
+            return;
+        }
+    }
+    panic!("palace {name} stayed read-only: the old handle still holds the file lock");
 }
 
 /// Remember `text` in `palace` and return the new drawer's id.
