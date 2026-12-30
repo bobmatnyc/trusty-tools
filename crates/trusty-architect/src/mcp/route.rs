@@ -9,9 +9,10 @@
 
 use std::collections::BTreeSet;
 
+use super::claims::load_outbox;
 use super::owed::tasks_on_record;
 use super::owners::{Owner, Owners};
-use super::wake::{load_outbox, recorded_thread};
+use super::wake::recorded_thread;
 use crate::inbox::cursor::Inbox;
 use crate::profiles::odict::as_str;
 use crate::pyjson_load::{PyInt, PyValue};

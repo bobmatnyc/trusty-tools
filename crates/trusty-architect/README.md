@@ -781,6 +781,12 @@ trusty-architect-mcp run-clear <missed run id>
   - The tool `architect_claim_task` claims for the thread in the call's
     `_meta.threadId`. The first claim gets generation 1; the owner gets the same
     answer again; another thread is refused.
+  - The tool `architect_release_task` lets the owner, and only it, give its task
+    up; it needs the current generation, and the same call again changes nothing.
+    The entry stays with `thread` null and the last generation used, and `owner`
+    prints `<task>: no owner, given up at generation <n>, since <time>`. A claim or
+    `handoff` with that generation gives the task its next owner, at the next
+    generation. No task moves because its owner is silent.
   - `handoff` moves a task to another thread at the next generation. The
     generation given is the one the task has now, so the same command again
     moves nothing. It is no tool of the server, nor is `import`, which records
@@ -789,8 +795,15 @@ trusty-architect-mcp run-clear <missed run id>
     own a task; a row linked by hand does not count.
   - After a handoff a reply to a message of an earlier owner goes to the new
     owner, and the hook still shows what is owed. An event sent before is not
-    sent again. A thread that asked and never owned the task gets its own reply.
-    An `ack` of an older generation is refused; `generation` with `ack` is optional.
+    sent again. The owner gets the answer to its own message, also when an
+    earlier owner has the same text.
+  - Every thread that asked and does not own the task gets a copy that says `FOR
+    INFORMATION ONLY` and asks for no `ack`. Its claim is the outbox row
+    `info:<id>-<n>`, which counts for that thread only.
+  - While a task that was given up has no owner, `reply` stores the text, sends
+    the thread that asked its copy for information and says that no owner got it.
+    The same command again, once there is an owner, sends it to the owner.
+  - An `ack` of an older generation is refused; `generation` with `ack` is optional.
 - Missed runs (#14516): `run-check` ends with exit 0 only when the thread owns the
   task. Else it ends with exit 1 and a message on stderr and adds `{id, task,
   due, thread, reason, ts}` to `inbox/codex-missed-runs.jsonl`, once for each

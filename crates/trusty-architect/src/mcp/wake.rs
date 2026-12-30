@@ -40,7 +40,7 @@
 //! A non-zero exit does not prove that nothing was queued, so only a command
 //! that never started is tried again. No state expires and no ack is read.
 //! Rows `done:<task>:<thread>` are claims of the version that sent one pointer
-//! per task; [`covered_by_done_claim`] says what they still stop. An outbox
+//! per task; [`super::claims`] says what they still stop. An outbox
 //! that cannot be read or understood refuses the wake. Every copy has one
 //! `codex wake:` line on stdout; the reply is stored whatever the wake does, so
 //! the exit code is the reply's.
@@ -53,6 +53,10 @@ use std::process::Command;
 use std::time::Duration;
 
 use super::Deps;
+use super::claims::{
+    INFO, MAX_TRIES, claim_key, covered_by_done_claim, load_outbox, may_name, never_started,
+    not_here_yet, tries_used,
+};
 use super::codex::is_thread_id;
 use super::frame::{Event, full, pointer, pointer_reason};
 use super::owed::{Sent, linked, record_task};
@@ -74,11 +78,9 @@ const QUEUE_TIMEOUT: Duration = Duration::from_secs(20);
 /// How long to wait for another writer: longer than two holders with two queue runs each.
 #[cfg(not(test))]
 pub(super) const LOCK_WAIT: Duration = Duration::from_secs(90);
-/// The unit test of an expired wait must not take a minute.
+/// The unit test of an expired wait must not take that long.
 #[cfg(test)]
 pub(super) const LOCK_WAIT: Duration = Duration::from_millis(200);
-/// The first attempt and the one retry after a command that could not start.
-const MAX_TRIES: i64 = 2;
 
 /// The options of one `reply`.
 #[derive(Debug, Default, Clone, Copy)]
@@ -224,91 +226,6 @@ pub(super) fn recorded_thread(inbox: &Inbox, mid: &str) -> Result<Option<Asked>,
     Ok(found)
 }
 
-/// The outbox, `{}` only when the file does not exist. Anything but an object
-/// of objects is an error: read as empty, it would wake every thread again.
-pub(super) fn load_outbox(inbox: &Inbox) -> Result<PyValue, String> {
-    let bad = |why: String| format!("codex-outbox.json {why}; repair it, then run this again");
-    let bytes = match std::fs::read(inbox.path("codex-outbox.json")) {
-        Ok(b) => b,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(dict(Vec::new())),
-        Err(e) => return Err(bad(format!("cannot be read: {e}"))),
-    };
-    let raw = String::from_utf8(bytes).map_err(|_| bad("is not UTF-8".to_owned()))?;
-    let outbox = loads(&raw).map_err(|e| bad(format!("is malformed: {}", e.py_str())))?;
-    match pairs(&outbox) {
-        Some(rows) if rows.iter().all(|(_, r)| matches!(r, PyValue::Dict(_))) => Ok(outbox),
-        _ => Err(bad("is malformed: not an object of objects".to_owned())),
-    }
-}
-
-/// What stands before the event id in the claim of a copy for information.
-const INFO: &str = "info:";
-
-/// The key of the claim for one copy of `event`.
-fn claim_key(event: &str, info: bool) -> String {
-    format!("{}{event}", if info { INFO } else { "" })
-}
-
-/// Whether a claim is for `thread`; one without a thread could be.
-fn may_name(row: &PyValue, thread: &str) -> bool {
-    as_str(get(row, "thread")).is_none_or(|t| t == thread)
-}
-
-/// Whether the command of a claim never started: only then did nothing arrive.
-fn never_started(row: &PyValue) -> bool {
-    as_str(get(row, "state")) == Some("failed") && get(row, "form").is_some()
-}
-
-/// Why: a thread can become the owner after its copy for information, or lose
-/// the task after it got the owner's copy; the text must not reach it again.
-/// What: an error when the claim at `key`, the other copy of the same event,
-/// says that the text may have reached `to`.
-/// Test: `an_asker_that_becomes_the_owner_gets_no_second_copy`,
-/// `what_the_earlier_owner_got_is_not_sent_again`.
-fn not_here_yet(outbox: &PyValue, key: &str, to: &str) -> Result<(), String> {
-    match get(outbox, key) {
-        Some(row) if may_name(row, to) && !never_started(row) => {
-            tries_used(outbox, key, to).map(drop)
-        }
-        _ => Ok(()),
-    }
-}
-
-/// Why: the one decision that keeps a reply from being sent twice.
-/// What: reads the claim at `key`, for a copy to `to`. `Ok` is the number of tries already used,
-/// all of them commands that never started; `Err` says why nothing may be
-/// queued. A claim with an unknown state or a bad `tries` is an error, not a
-/// free slot.
-/// Test: `a_command_that_cannot_start_allows_one_retry`,
-/// `a_claim_never_expires`, `a_claim_of_the_python_sender_stops_its_reply`,
-/// `a_malformed_outbox_refuses_and_is_left_alone`.
-fn tries_used(outbox: &PyValue, key: &str, to: &str) -> Result<i64, String> {
-    let Some(row) = get(outbox, key) else {
-        return Ok(0);
-    };
-    let event = key.strip_prefix(INFO).unwrap_or(key);
-    match (as_str(get(row, "state")), get(row, "tries")) {
-        (Some("queued" | "acked"), _) if !may_name(row, to) => Err(format!(
-            "{event} was already sent to an earlier owner of its task"
-        )),
-        (Some("queued" | "acked"), _) => Err(format!("{event} was already sent to this thread")),
-        (Some("queuing" | "unknown"), _) => Err(format!(
-            "an earlier wake for {event} ended without a known result; it may have arrived, so it is never repeated"
-        )),
-        // #14516: the Python sender calls a non-zero exit `failed`; its rows have no `form`.
-        (Some("failed"), _) if get(row, "form").is_none() => Err(format!(
-            "an earlier wake for {event} by the Python sender failed; it may have arrived, so it is never repeated"
-        )),
-        (Some("failed"), Some(PyValue::Int(PyInt::Small(n)))) if *n >= MAX_TRIES => Err(format!(
-            "the queue command for {event} could not be started {n} times; there is no further attempt"
-        )),
-        (Some("failed"), Some(PyValue::Int(PyInt::Small(n)))) if *n >= 1 => Ok(*n),
-        _ => Err(format!(
-            "the claim for {event} in codex-outbox.json is malformed"
-        )),
-    }
-}
-
 /// Why: one text for two linked messages must enter the thread once.
 /// What: the event under which this text may have reached the thread `to` for a
 /// message linked with `mid`, and whether it was that very thread. For a copy
@@ -398,52 +315,6 @@ fn reached_when_linked(
             first.event
         )
     })
-}
-
-/// Why: a `done:<task>:<thread>` claim stands for a pointer that told the
-/// thread to fetch every reply to the message, and names no reply.
-/// What: refuses a reply to the same message that was stored (`at`) no later
-/// than the claim was made: the pointer covered it. A later reply is free, and
-/// so is every reply when the old command never started (`failed`). A claim
-/// that cannot be read refuses.
-/// Test: `an_old_done_claim_covers_the_replies_stored_before_it_and_no_later_one`,
-/// `an_old_done_claim_that_never_started_covers_nothing`,
-/// `a_malformed_outbox_refuses_and_is_left_alone`.
-fn covered_by_done_claim(
-    outbox: &PyValue,
-    mid: &str,
-    thread: &str,
-    at: Option<f64>,
-) -> Result<(), String> {
-    for (key, row) in pairs(outbox).unwrap_or_default() {
-        if !key.starts_with("done:") {
-            continue;
-        }
-        let bad = || format!("the claim {key} in codex-outbox.json is malformed");
-        match as_str(get(row, "id")) {
-            Some(id) if id == mid => {}
-            // Without an id, only the thread in the key can tell whose it is.
-            None if key.ends_with(thread) => return Err(bad()),
-            _ => continue,
-        }
-        let claimed = match get(row, "last") {
-            Some(PyValue::Float(f)) => *f,
-            Some(PyValue::Int(PyInt::Small(n))) => *n as f64,
-            _ => return Err(bad()),
-        };
-        // `at` is cut to whole seconds, so a reply stored before the claim is never later.
-        if at.is_some_and(|at| at > claimed) {
-            continue;
-        }
-        match as_str(get(row, "state")) {
-            Some("failed") => {}
-            Some("queued" | "queuing" | "unknown") => {
-                return Err("an earlier notice already covers this reply".to_owned());
-            }
-            _ => return Err(bad()),
-        }
-    }
-    Ok(())
 }
 
 /// Runs the queue command once: the claim's new state, and why it is not `queued`.

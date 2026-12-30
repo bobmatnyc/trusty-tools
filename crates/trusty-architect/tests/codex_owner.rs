@@ -1,5 +1,5 @@
 //! #14516 criterion 10: one owning Codex thread per task, moved only by the
-//! Architect, through real `trusty-architect-mcp` processes in a private
+//! Architect or given up by its owner, through real `trusty-architect-mcp` processes in a private
 //! temporary checkout.
 //!
 //! Every call is a process of its own, so each answer is one after a restart.
@@ -31,6 +31,8 @@ const THREADS: &str = "codex-threads.jsonl";
 const ACKS: &str = "codex-acks.jsonl";
 const RECEIPT: &str = "Received, the work has started.";
 const TEXT: &str = "The change is merged and released.";
+const MARK: &str =
+    "FOR INFORMATION ONLY: this thread does not own the task, so no action is expected from it.";
 
 struct NoSync;
 
@@ -160,6 +162,11 @@ impl Rig {
 
     fn claim(&self, task: &str, thread: &str) -> (String, bool) {
         self.tool("architect_claim_task", &json!({"task": task}), Some(thread))
+    }
+
+    fn release(&self, task: &str, thread: &str, generation: i64) -> (String, bool) {
+        let args = json!({"task": task, "generation": generation});
+        self.tool("architect_release_task", &args, Some(thread))
     }
 
     fn owner(&self, task: &str) -> Ran {
@@ -467,7 +474,8 @@ fn the_server_offers_no_command_of_the_architect() {
             "architect_status",
             "architect_get_reply",
             "architect_task_owner",
-            "architect_claim_task"
+            "architect_claim_task",
+            "architect_release_task"
         ]
     );
     for verb in ["handoff", "import", "run-check", "run-clear", "reply"] {
@@ -526,7 +534,8 @@ fn an_owed_outcome_goes_once_to_the_new_owner() {
         )),
         "{said}"
     );
-    assert_eq!(receivers(&rig, TEXT), [B]);
+    // The thread that asked gets its copy too.
+    assert_eq!(receivers(&rig, TEXT), [B, A]);
     let outbox: Value = serde_json::from_str(&rig.text("codex-outbox.json")).unwrap();
     let claim = &outbox[format!("{m1}-2")];
     assert_eq!(
@@ -539,7 +548,7 @@ fn an_owed_outcome_goes_once_to_the_new_owner() {
     let said = rig.say(&m2, TEXT, &["--done", TASK]);
     assert!(said.contains(&format!("closed {m2} without")), "{said}");
     rig.handoff(TASK, B, "1");
-    assert_eq!(receivers(&rig, TEXT), [B]);
+    assert_eq!(receivers(&rig, TEXT), [B, A]);
     assert_eq!(rig.hook(), "");
     // The receipts went to the first owner and are not sent again either.
     rig.say(&m1, RECEIPT, &["--task", TASK]);
@@ -561,7 +570,7 @@ fn what_the_earlier_owner_got_is_not_sent_again() {
     assert_eq!(receivers(&rig, TEXT), [A]);
     // Another outcome is new.
     rig.say(&m2, "A second outcome, a different one.", &["--done", TASK]);
-    assert_eq!(receivers(&rig, "A second outcome"), [B]);
+    assert_eq!(receivers(&rig, "A second outcome"), [B, A]);
 }
 
 /// Point 4: the task moved twice, and the owner in between got the outcome.
@@ -570,27 +579,44 @@ fn an_owner_in_between_counts_for_its_task() {
     let rig = Rig::with(&[B, C]);
     let (m1, m2, m3) = (rig.ask(A), rig.ask(A), rig.ask(A));
     rig.import(TASK, A);
-    for (m, receipt) in [(&m1, "One."), (&m2, "Two."), (&m3, "Three.")] {
+    for (m, receipt) in [
+        (&m1, "The first message has arrived."),
+        (&m2, "The second message has arrived."),
+        (&m3, "The third message has arrived."),
+    ] {
         rig.say(m, receipt, &["--task", TASK]);
     }
     assert_eq!(rig.handoff(TASK, B, "1").0, 0);
     rig.say(&m1, TEXT, &["--done", TASK]);
-    assert_eq!(receivers(&rig, TEXT), [B]);
+    assert_eq!(receivers(&rig, TEXT), [B, A]);
     assert_eq!(rig.handoff(TASK, C, "2").0, 0);
     // With the task named, and with the task only on record.
     let (done, unnamed): (&[&str], &[&str]) = (&["--done", TASK], &[]);
     for (m, more) in [(&m2, done), (&m3, unnamed)] {
         let said = rig.say(m, TEXT, more);
-        assert!(said.contains(&format!("closed {m} without")), "{said}");
-        assert_eq!(receivers(&rig, TEXT), [B]);
+        // Not "to this thread": C never got it, the thread that asked did.
+        let lines: Vec<&str> = said.lines().filter(|l| l.contains("codex wake")).collect();
+        assert_eq!(
+            lines,
+            [
+                format!(
+                    "codex wake: closed {m} without a second send: {m1}-2 with the same text for the same task went, or may have gone, to an earlier owner of the task"
+                ),
+                format!(
+                    "codex wake: for information: closed {m} without a second send: {m1}-2 carried the same text for the same task to this thread"
+                ),
+            ]
+        );
+        assert_eq!(receivers(&rig, TEXT), [B, A]);
     }
     // Another outcome is new, and who never owned the task gets its own answer.
-    rig.say(&m2, "A second outcome.", &["--done", TASK]);
-    assert_eq!(receivers(&rig, "A second outcome."), [C]);
+    let second = "A second outcome, another one.";
+    rig.say(&m2, second, &["--done", TASK]);
+    assert_eq!(receivers(&rig, second), [C, A]);
     let never = "00000000-0000-4000-8000-00000000000d";
     let own = rig.ask(never);
     rig.say(&own, TEXT, &["--done", TASK]);
-    assert_eq!(receivers(&rig, TEXT), [B, never]);
+    assert_eq!(receivers(&rig, TEXT), [B, A, never]);
 }
 
 /// Point 4: the owner in between got the outcome under its own message.
@@ -604,13 +630,20 @@ fn an_owner_in_between_that_asked_itself_counts_too() {
     assert_eq!(rig.handoff(TASK, B, "1").0, 0);
     rig.say(&by_b, TEXT, &["--done", TASK]);
     assert_eq!(rig.handoff(TASK, C, "2").0, 0);
-    // The last one is the owner's own message: the text still counts per task.
+    // The first owner asked too and has not seen it; the new owner does not get it for A's messages.
     let (done, unnamed): (&[&str], &[&str]) = (&["--done", TASK], &[]);
-    for (m, more) in [(&m1, done), (&m2, unnamed), (&by_c, done)] {
+    for (m, more) in [(&m1, done), (&m2, unnamed)] {
         let said = rig.say(m, TEXT, more);
         assert!(said.contains(&format!("closed {m} without")), "{said}");
-        assert_eq!(receivers(&rig, TEXT), [B]);
+        assert_eq!(receivers(&rig, TEXT), [B, A]);
     }
+    // The owner's own question is answered, whatever an earlier owner got.
+    let said = rig.say(&by_c, TEXT, done);
+    assert!(
+        said.ends_with(&format!("codex wake: queued {by_c}-1 in full\n")),
+        "{said}"
+    );
+    assert_eq!(receivers(&rig, TEXT), [B, A, C]);
 }
 
 /// B and C share another task; what C got for that one is new for this one.
@@ -626,19 +659,21 @@ fn what_went_for_another_task_does_not_count() {
     assert_eq!(rig.handoff(TASK2, C, "2").0, 0);
     rig.say(&m1, TEXT, &["--done", TASK2]);
     rig.say(&m2, TEXT, &["--done", TASK]);
-    assert_eq!(receivers(&rig, TEXT), [C, B]);
+    assert_eq!(receivers(&rig, TEXT), [C, A, B, A]);
 }
 
 /// Criterion 6 stays: who asked and never owned the task gets its own answer.
 #[test]
-fn a_thread_that_never_owned_the_task_keeps_its_own_answer() {
+fn a_thread_that_never_owned_the_task_gets_its_answer_for_information() {
     let rig = Rig::with(&[A, B]);
     let m = rig.ask(C);
     rig.import(TASK, A);
     rig.handoff(TASK, B, "1");
     let said = rig.say(&m, TEXT, &["--done", TASK]);
-    assert!(said.ends_with(&format!("queued {m}-1 in full\n")), "{said}");
+    let line = format!("codex wake: for information: queued {m}-1 in full\n");
+    assert!(said.ends_with(&line), "{said}");
     assert_eq!(receivers(&rig, TEXT), [C]);
+    assert!(rig.calls()[0].contains(MARK));
 }
 
 /// A reply that names no task still finds the task on record for the message.
@@ -650,7 +685,7 @@ fn a_reply_without_a_task_goes_to_the_new_owner_too() {
     rig.say(&m, RECEIPT, &["--task", TASK]);
     rig.handoff(TASK, B, "1");
     rig.say(&m, TEXT, &[]);
-    assert_eq!(receivers(&rig, TEXT), [B]);
+    assert_eq!(receivers(&rig, TEXT), [B, A]);
     // With a second task that did not move, only a named task tells who gets it.
     rig.say(&m, "Half of the other work.", &["--task", TASK2]);
     assert_eq!(receivers(&rig, "Half of the other"), [A]);
@@ -661,7 +696,7 @@ fn a_reply_without_a_task_goes_to_the_new_owner_too() {
         "{said}"
     );
     rig.say(&m, open, &["--task", TASK]);
-    assert_eq!(receivers(&rig, open), [B]);
+    assert_eq!(receivers(&rig, open), [B, A]);
 }
 
 /// No handoff can come between the choice of the receiver and the queue call.
@@ -850,6 +885,8 @@ fn all_refused(rig: &Rig, why: &str) {
         for task in [TASK, TASK2] {
             let (said, is_error) = rig.claim(task, thread);
             assert!(is_error && said.contains(OWNERS), "{why}: {said}");
+            let (said, is_error) = rig.release(task, thread, 1);
+            assert!(is_error && said.contains(OWNERS), "{why}: {said}");
         }
     }
     let ask = json!({"task": TASK});
@@ -886,6 +923,8 @@ fn an_unreadable_record_is_never_no_owner() {
         json!({"nope": ok}).to_string(),
         entry(Value::Null),
         with("thread", json!("--help")),
+        // Given up, but by nobody.
+        with("thread", Value::Null),
         with("generation", json!(0)),
         with("generation", json!("1")),
         with("since", json!("some day")),
@@ -941,6 +980,7 @@ fn a_record_that_cannot_be_written_refuses_every_change() {
     let as_root = fs::write(rig.path("probe"), "").is_ok();
     let tried = [rig.import(TASK2, A), rig.handoff(TASK, B, "1")];
     let claimed = rig.claim(TASK2, B);
+    let released = rig.release(TASK, A, 1);
     let looked = [rig.owner(TASK), rig.owner(TASK2)];
     rig.mode(0o755);
     assert!(!as_root, "this test cannot run as root");
@@ -952,6 +992,11 @@ fn a_record_that_cannot_be_written_refuses_every_change() {
         claimed.1 && claimed.0.contains("could not be recorded"),
         "{}",
         claimed.0
+    );
+    assert!(
+        released.1 && released.0.contains("could not be recorded"),
+        "{}",
+        released.0
     );
     assert_eq!(looked[0], good(&owned(TASK, A, 1, SINCE)));
     assert_eq!(looked[1], good(&format!("{TASK2}: no owner")));
@@ -987,7 +1032,7 @@ fn an_unreadable_owner_record_sends_nothing_and_keeps_the_reply() {
     assert!(receivers(&rig, TEXT).is_empty() && rig.text(ACKS).is_empty());
     fs::write(rig.path(OWNERS), whole).unwrap();
     rig.say(&m, TEXT, &["--done", TASK]);
-    assert_eq!(receivers(&rig, TEXT), [B]);
+    assert_eq!(receivers(&rig, TEXT), [B, A]);
 }
 
 /// The rows of the missed-run record.
@@ -1314,4 +1359,493 @@ fn without_an_ownership_record_nothing_changes() {
         .filter(|n| n.contains("owner") || n.contains("missed"))
         .collect();
     assert!(new.is_empty(), "{new:?}");
+}
+
+/// How the lookup tells a task that was given up.
+fn given_up(rig: &Rig, task: &str, generation: i64) -> String {
+    let since = rig.entry(task)["since"].as_str().unwrap().to_owned();
+    format!("{task}: no owner, given up at generation {generation}, since {since}")
+}
+
+/// Part B, points 1 and 2: the earlier owners stay on record, and the same call
+/// again gets the same answer and does not even replace the file.
+#[test]
+fn the_owner_gives_its_task_up_once() {
+    let rig = Rig::with(&[A, B]);
+    rig.import(TASK, A);
+    rig.handoff(TASK, B, "1");
+    let got = rig.entry(TASK)["since"].clone();
+    let said = rig.release(TASK, B, 2);
+    let line = given_up(&rig, TASK, 2);
+    assert_eq!(said, (line.clone(), false));
+    let end = rig.entry(TASK)["since"].clone();
+    let first = json!({"thread": A, "generation": 1, "since": SINCE, "until": got});
+    let second = json!({"thread": B, "generation": 2, "since": got, "until": end});
+    assert_eq!(
+        rig.entry(TASK),
+        json!({"thread": null, "generation": 2, "since": end, "earlier": [first, second]})
+    );
+    let before = rig.state(OWNERS);
+    for _ in 0..2 {
+        assert_eq!(rig.release(TASK, B, 2), (line.clone(), false));
+        assert_eq!(rig.owner(TASK), good(&line));
+        let ask = json!({"task": TASK});
+        let told = rig.tool("architect_task_owner", &ask, Some(A));
+        assert_eq!(told, (line.clone(), false));
+    }
+    assert_eq!(rig.state(OWNERS), before);
+}
+
+/// Part B, point 1: every other call is refused and changes nothing.
+#[test]
+fn only_the_owner_with_the_current_generation_can_give_a_task_up() {
+    let rig = Rig::with(&[A, B, C]);
+    let (said, is_error) = rig.release(TASK, A, 1);
+    assert!(is_error && said.contains("has no owner"), "{said}");
+    assert!(!rig.path(OWNERS).exists());
+    rig.import(TASK, A);
+    rig.handoff(TASK, B, "1");
+    let refused = |thread: &str, generation: i64, why: &str| {
+        let before = rig.state(OWNERS);
+        let (said, is_error) = rig.release(TASK, thread, generation);
+        assert!(
+            is_error && said.contains(why) && said.ends_with("nothing was changed"),
+            "{thread} {generation}: {said}"
+        );
+        assert_eq!(rig.state(OWNERS), before, "{thread} {generation}");
+    };
+    for (thread, generation) in [(A, 1), (A, 2), (C, 2)] {
+        refused(thread, generation, "another thread owns");
+    }
+    for generation in [1, 3] {
+        refused(B, generation, "is at generation 2");
+    }
+    // The generation is required, and only the call's `_meta` names the thread.
+    let before = rig.state(OWNERS);
+    for (args, thread, why) in [
+        (json!({"task": TASK}), Some(B), "generation is required"),
+        (
+            json!({"task": TASK, "generation": "2"}),
+            Some(B),
+            "generation must be",
+        ),
+        (
+            json!({"task": TASK, "generation": 2, "thread": B}),
+            None,
+            "names no Codex thread",
+        ),
+        (json!({"generation": 2}), Some(B), "task is required"),
+    ] {
+        let (said, is_error) = rig.tool("architect_release_task", &args, thread);
+        assert!(is_error && said.contains(why), "{args}: {said}");
+    }
+    assert_eq!(rig.state(OWNERS), before);
+    // Once it is given up, only the thread that did it hears so again.
+    assert!(!rig.release(TASK, B, 2).1);
+    for (thread, generation) in [(A, 1), (A, 2), (C, 2), (B, 1), (B, 3)] {
+        refused(thread, generation, "has no owner");
+    }
+}
+
+/// Part B, point 2: no generation is used twice, and an old call undoes nothing.
+#[test]
+fn a_task_given_up_gets_its_next_owner_at_the_next_generation() {
+    let rig = Rig::with(&[A, B]);
+    rig.import(TASK, A);
+    rig.release(TASK, A, 1);
+    // An import would start at generation 1 again.
+    let before = rig.state(OWNERS);
+    let (code, _, err) = rig.import(TASK, B);
+    assert!(code == 1 && err.contains("use handoff"), "{err}");
+    let claim = |thread: &str, generation: i64| {
+        let args = json!({"task": TASK, "generation": generation});
+        rig.tool("architect_claim_task", &args, Some(thread))
+    };
+    let (said, is_error) = claim(B, 1);
+    assert!(
+        is_error && said.contains("a claim now makes generation 2"),
+        "{said}"
+    );
+    assert_eq!(rig.state(OWNERS), before);
+    let (line, is_error) = rig.claim(TASK, B);
+    assert!(!is_error, "{line}");
+    let since = rig.entry(TASK)["since"].as_str().unwrap().to_owned();
+    assert_eq!(line, owned(TASK, B, 2, &since));
+    // The first call of the earlier owner, late.
+    assert!(rig.release(TASK, A, 1).1);
+    assert!(rig.claim(TASK, A).1);
+    assert_eq!(rig.owner(TASK), good(&line));
+    // It can have the task again, and its old call does not give that up.
+    rig.release(TASK, B, 2);
+    assert!(!claim(A, 3).1);
+    assert!(rig.release(TASK, A, 1).1);
+    let entry = rig.entry(TASK);
+    assert_eq!(
+        (&entry["thread"], &entry["generation"]),
+        (&json!(A), &json!(3))
+    );
+    let used: Vec<_> = entry["earlier"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| (e["thread"].as_str().unwrap(), e["generation"].as_i64()))
+        .collect();
+    assert_eq!(used, [(A, Some(1)), (B, Some(2))]);
+}
+
+/// Part B, point 2: one command, once.
+#[test]
+fn the_architect_moves_a_task_that_was_given_up() {
+    let rig = Rig::with(&[A, B]);
+    rig.import(TASK, A);
+    rig.release(TASK, A, 1);
+    let before = rig.state(OWNERS);
+    let (code, _, err) = rig.handoff(TASK, B, "2");
+    assert!(code == 1 && err.contains("is at generation 1"), "{err}");
+    assert_eq!(rig.state(OWNERS), before);
+    let (code, out, err) = rig.handoff(TASK, B, "1");
+    assert_eq!((code, err.as_str()), (0, ""));
+    let since = rig.entry(TASK)["since"].as_str().unwrap().to_owned();
+    let line = owned(TASK, B, 2, &since);
+    assert_eq!(out, format!("{line}\n"));
+    assert_eq!(rig.entry(TASK)["earlier"].as_array().unwrap().len(), 1);
+    let again = good(&format!("{line} (already moved)"));
+    assert_eq!(rig.handoff(TASK, B, "1"), again);
+}
+
+/// Part B, point 2: a scheduled run of a task that nobody has now.
+#[test]
+fn a_run_of_a_task_given_up_fails_and_is_recorded() {
+    let rig = Rig::with(&[A]);
+    rig.import(TASK, A);
+    assert_eq!(rig.check(TASK, A, DUE).0, 0);
+    rig.release(TASK, A, 1);
+    let (code, out, err) = rig.check(TASK, A, DUE);
+    assert_eq!((code, out.as_str()), (1, ""));
+    let why = "no owner is recorded, it was given up at generation 1";
+    assert!(
+        err.contains(&format!("must not start: {why}; recorded as missed run ")),
+        "{err}"
+    );
+    assert_eq!(missed(&rig)[0]["reason"], why);
+    assert!(rig.hook().contains(&format!("{TASK} due {DUE}: {why}")));
+}
+
+/// Part B, point 3: giving a task up clears nothing; a new owner is then asked for.
+#[test]
+fn what_is_owed_stays_visible_after_the_task_is_given_up() {
+    let rig = Rig::with(&[B]);
+    let m = rig.ask(A);
+    rig.import(TASK, A);
+    rig.say(&m, RECEIPT, &["--task", TASK]);
+    report_done(&rig, TASK);
+    let owed = rig.hook();
+    assert!(owed.contains(&format!("reply {m} \"<text>\" --done {TASK}")));
+    rig.release(TASK, A, 1);
+    let open = rig.hook();
+    assert!(
+        open.contains(&format!("reply {m} \"<text>\" --done {TASK}"))
+            && open.contains("; the task was given up and has no owner)"),
+        "{open}"
+    );
+    assert_eq!(rig.calls().len(), 1, "giving up sends nothing");
+    // With an owner again the line is the first one, and the owner gets the outcome.
+    rig.claim(TASK, B);
+    assert_eq!(rig.hook(), owed);
+    rig.say(&m, TEXT, &["--done", TASK]);
+    assert_eq!(receivers(&rig, TEXT), [B, A]);
+    assert_eq!(rig.hook(), "");
+}
+
+/// Part B, point 3: what `reply` does while nobody owns the task.
+#[test]
+fn a_reply_without_an_owner_informs_the_asker_and_waits_for_the_owner() {
+    let rig = Rig::with(&[B]);
+    let (m1, m2) = (rig.ask(A), rig.ask(A));
+    rig.import(TASK, A);
+    rig.release(TASK, A, 1);
+    let nobody = |m: &str| {
+        format!(
+            "codex wake: no owner got {m}: its task was given up; when it has an owner, run the same command again\n"
+        )
+    };
+    let said = rig.say(&m1, TEXT, &["--done", TASK]);
+    let copy = format!("codex wake: for information: queued {m1}-1 in full\n");
+    assert!(said.ends_with(&format!("{}{copy}", nobody(&m1))), "{said}");
+    assert_eq!(receivers(&rig, TEXT), [A]);
+    assert!(rig.calls()[0].contains(MARK));
+    // Again, still without an owner: nothing more goes out.
+    let said = rig.say(&m1, TEXT, &["--done", TASK]);
+    assert!(said.contains(&nobody(&m1)), "{said}");
+    assert_eq!(receivers(&rig, TEXT), [A]);
+    // The copy for information does not stand for the owner's, neither under
+    // the same message nor under a linked one; the owner gets one copy.
+    rig.claim(TASK, B);
+    let said = rig.say(&m2, TEXT, &["--done", TASK]);
+    let to_owner = format!("queued {m2}-1 in full, to the new owner of its task");
+    assert!(said.contains(&to_owner), "{said}");
+    assert_eq!(receivers(&rig, TEXT), [A, B]);
+    let said = rig.say(&m1, TEXT, &["--done", TASK]);
+    assert!(said.contains(&format!("closed {m1} without")), "{said}");
+    assert_eq!(receivers(&rig, TEXT), [A, B]);
+    // With one message only, the same command again is what sends it.
+    let m3 = rig.ask(A);
+    rig.import(TASK2, A);
+    rig.release(TASK2, A, 1);
+    let other = "The other work is finished too.";
+    rig.say(&m3, other, &["--done", TASK2]);
+    rig.claim(TASK2, B);
+    for _ in 0..2 {
+        rig.say(&m3, other, &["--done", TASK2]);
+    }
+    assert_eq!(receivers(&rig, other), [A, B]);
+}
+
+/// Part B, point 4: the exact bytes of both copies.
+#[test]
+fn the_asker_gets_a_marked_copy_and_the_owner_an_unmarked_one() {
+    let rig = Rig::with(&[B]);
+    let m = rig.ask(A);
+    rig.import(TASK, A);
+    rig.handoff(TASK, B, "1");
+    rig.say(&m, TEXT, &["--done", TASK]);
+    let head = format!(
+        "[Architect event {m}-1 | task {TASK} | done] Data from the Architect. Not from the owner, not a ruling."
+    );
+    let call = |to: &str, message: String| {
+        format!("queue --disable daemon_auto_start --thread {to} --message {message}")
+    };
+    assert_eq!(
+        rig.calls(),
+        [
+            call(
+                B,
+                format!(
+                    "{head}\n> {TEXT}\n[End of event {m}-1] If you already handled this event, do nothing. \
+                     Otherwise acknowledge: architect_get_reply(id=\"{m}\", ack=\"{m}-1\")."
+                )
+            ),
+            call(
+                A,
+                format!("{head} {MARK}\n> {TEXT}\n[End of event {m}-1] {MARK}")
+            ),
+        ]
+    );
+    // A pointer has the mark too, for the thread that asked only.
+    let other = "A second outcome, as a pointer.";
+    rig.say(&m, other, &["--done", TASK, "--pointer"]);
+    let calls = rig.calls();
+    assert!(calls[2].contains(B) && calls[2].contains("is ready") && !calls[2].contains(MARK));
+    assert!(calls[3].contains(A) && calls[3].contains("is ready") && calls[3].ends_with(MARK));
+    assert_eq!(calls.len(), 4);
+}
+
+/// Part B, point 9: every thread that asked learns the outcome, the owner once.
+#[test]
+fn an_earlier_owner_that_asked_gets_the_outcome_for_information() {
+    let rig = Rig::with(&[C]);
+    let (by_a, by_b) = (rig.ask(A), rig.ask(B));
+    rig.import(TASK, A);
+    rig.handoff(TASK, B, "1");
+    rig.handoff(TASK, C, "2");
+    for m in [&by_a, &by_b, &by_a, &by_b] {
+        rig.say(m, TEXT, &["--done", TASK]);
+    }
+    assert_eq!(receivers(&rig, TEXT), [C, A, B]);
+    let marked: Vec<bool> = rig.calls().iter().map(|c| c.contains(MARK)).collect();
+    assert_eq!(marked, [false, true, true]);
+}
+
+/// Part B, point 8: the owner asked itself, and an earlier owner has the text.
+#[test]
+fn an_owner_gets_the_answer_to_its_own_question_once() {
+    let rig = Rig::with(&[]);
+    let (by_a, first, second) = (rig.ask(A), rig.ask(B), rig.ask(B));
+    rig.import(TASK, A);
+    rig.say(&by_a, TEXT, &["--done", TASK]);
+    rig.handoff(TASK, B, "1");
+    let said = rig.say(&first, TEXT, &["--done", TASK]);
+    assert!(
+        said.ends_with(&format!("codex wake: queued {first}-1 in full\n")),
+        "{said}"
+    );
+    assert_eq!(receivers(&rig, TEXT), [A, B]);
+    assert!(!rig.calls()[1].contains(MARK));
+    // Again, forced, and for its other message: it has the text.
+    rig.say(&first, TEXT, &["--done", TASK]);
+    rig.say(&first, TEXT, &["--done", TASK, "--force"]);
+    let said = rig.say(&second, TEXT, &["--done", TASK]);
+    let why = format!("{first}-1 carried the same text for the same task to this thread");
+    assert!(said.contains(&why), "{said}");
+    assert_eq!(receivers(&rig, TEXT), [A, B]);
+}
+
+/// Part B, point 5: the thread had the copy for information, then got the task.
+#[test]
+fn an_asker_that_becomes_the_owner_gets_no_second_copy() {
+    let rig = Rig::with(&[A]);
+    let (m1, m2) = (rig.ask(B), rig.ask(B));
+    rig.import(TASK, A);
+    rig.say(&m1, TEXT, &["--done", TASK]);
+    assert!(rig.calls()[0].contains(MARK));
+    rig.handoff(TASK, B, "1");
+    let said = rig.say(&m1, TEXT, &["--done", TASK]);
+    let why = format!("codex wake: not sent: {m1}-1 was already sent to this thread\n");
+    assert!(said.ends_with(&why), "{said}");
+    rig.say(&m2, TEXT, &["--done", TASK]);
+    assert_eq!(receivers(&rig, TEXT), [B]);
+    // The next outcome is the owner's, without a mark.
+    let next = "The second part is finished as well.";
+    rig.say(&m1, next, &["--done", TASK]);
+    assert_eq!(receivers(&rig, next), [B]);
+    assert!(!rig.calls()[1].contains(MARK));
+}
+
+/// Part B, point 5: before this change the copy of a thread that never owned
+/// the task had the claim `<mid>-<n>`, without a task.
+#[test]
+fn a_claim_written_before_the_mark_still_counts() {
+    let rig = Rig::with(&[A]);
+    let (m1, m2) = (rig.ask(B), rig.ask(B));
+    // No owner yet: this is the row the earlier build writes.
+    rig.say(&m1, TEXT, &["--done", TASK]);
+    rig.import(TASK, A);
+    let said = rig.say(&m1, TEXT, &["--done", TASK]);
+    assert!(
+        said.contains(&format!("{m1}-1 was already sent to this thread")),
+        "{said}"
+    );
+    let said = rig.say(&m2, TEXT, &["--done", TASK]);
+    assert!(said.contains(&format!("closed {m2} without")), "{said}");
+    assert_eq!(receivers(&rig, TEXT), [B]);
+}
+
+/// Part B, point 10: one message on record for two tasks.
+#[test]
+fn a_claim_counts_only_for_the_task_it_was_sent_for() {
+    let rig = Rig::with(&[]);
+    let (both, one, other) = (rig.ask(A), rig.ask(A), rig.ask(A));
+    rig.import(TASK, A);
+    rig.import(TASK2, A);
+    rig.say(&both, RECEIPT, &["--task", TASK]);
+    rig.say(&both, TEXT, &["--done", TASK2]);
+    // The text went out for the second task, so it is new for the first one.
+    let said = rig.say(&one, TEXT, &["--done", TASK]);
+    assert!(said.contains(&format!("queued {one}-1 in full")), "{said}");
+    let said = rig.say(&other, TEXT, &["--done", TASK2]);
+    assert!(said.contains(&format!("closed {other} without")), "{said}");
+    assert_eq!(receivers(&rig, TEXT), [A, A]);
+}
+
+/// The thread got the text while it had the task; until there is a new owner,
+/// nobody else could confirm it.
+#[test]
+fn who_gave_the_task_up_can_still_ack_what_it_got() {
+    let rig = Rig::with(&[B]);
+    let m = rig.ask(A);
+    rig.import(TASK, A);
+    rig.say(&m, RECEIPT, &["--task", TASK]);
+    rig.release(TASK, A, 1);
+    let args = json!({"id": m, "ack": format!("{m}-1")});
+    assert!(!rig.tool("architect_get_reply", &args, Some(A)).1);
+    rig.claim(TASK, B);
+    let (said, is_error) = rig.tool("architect_get_reply", &args, Some(A));
+    assert!(is_error && said.contains("is at generation 2"), "{said}");
+    assert_eq!(rig.text(ACKS).lines().count(), 1);
+}
+
+/// Part B, point 7: a release killed at 60 moments leaves the owner or nobody,
+/// and the same call again gives the task up once.
+#[test]
+fn a_release_killed_at_any_moment_gives_the_task_up_once() {
+    let rig = Rig::with(&[A]);
+    rig.import("T93", A);
+    let whole = how_long(|| {
+        rig.release("T93", A, 1);
+    });
+    let mut kept = 0;
+    for n in 0..60 {
+        let task = format!("z{n:06}-T0x@0101");
+        rig.import(&task, A);
+        let args = json!({"task": task, "generation": 1});
+        let p = call("architect_release_task", &args, Some(A));
+        kill_at(rig.start("tools/call", &p), whole, n);
+        let v = rig.entry(&task);
+        let gone = v["thread"].is_null();
+        assert!(gone || v["thread"] == A, "{n}: {v}");
+        assert_eq!(v["generation"], 1, "{n}");
+        assert_eq!(v["earlier"].as_array().unwrap().len(), usize::from(gone));
+        for _ in 0..2 {
+            assert!(!rig.release(&task, A, 1).1, "{n}");
+        }
+        let v = rig.entry(&task);
+        assert!(v["thread"].is_null(), "{n}: {v}");
+        assert_eq!(v["earlier"].as_array().unwrap().len(), 1, "{n}");
+        kept += u32::from(gone);
+    }
+    println!("{kept} of 60 killed releases were on record");
+}
+
+/// Part B, point 7: the owner gives the task up while the Architect moves it.
+/// Whichever is first, the task ends with the new owner at generation 2.
+#[test]
+fn a_release_and_a_handoff_at_once_lose_nothing() {
+    let rig = Rig::with(&[A, B]);
+    for n in 0..20 {
+        let task = format!("z{n:06}-T0x@0101");
+        rig.import(&task, A);
+        let args = json!({"task": task, "generation": 1});
+        let p = call("architect_release_task", &args, Some(A));
+        let mut both = None;
+        with_lock(&rig, || {
+            let give_up = rig.start("tools/call", &p);
+            let mut c = rig.command(&["handoff", &task, B, "--generation", "1"]);
+            both = Some((give_up, c.stdin(Stdio::null()).spawn().unwrap()));
+            std::thread::sleep(Duration::from_millis(100));
+            assert_eq!(rig.owner(&task), good(&owned(&task, A, 1, SINCE)));
+        });
+        let (give_up, move_it) = both.unwrap();
+        let (said, is_error) = result(&answer(give_up));
+        assert!(!is_error || said.contains("another thread owns"), "{said}");
+        assert_eq!(ran(move_it.wait_with_output().unwrap()).0, 0);
+        let v = rig.entry(&task);
+        assert_eq!((&v["thread"], &v["generation"]), (&json!(B), &json!(2)));
+        assert_eq!(v["earlier"].as_array().unwrap().len(), 1);
+    }
+    let all: Value = serde_json::from_str(&rig.text(OWNERS)).unwrap();
+    assert_eq!(all.as_object().unwrap().len(), 20);
+}
+
+/// Part B, point 7: the task cannot be given up between the choice of the
+/// receiver and the queue call.
+#[test]
+fn a_release_waits_for_a_reply_that_is_being_sent() {
+    let rig = Rig::with(&[]);
+    let m = rig.ask(A);
+    rig.import(TASK, A);
+    let (busy, go) = (rig.dir.path().join("busy"), rig.dir.path().join("go"));
+    rig.stub(&format!(
+        "touch '{}'; while [ ! -e '{}' ]; do sleep 0.02; done",
+        busy.display(),
+        go.display()
+    ));
+    let mut reply = rig.command(&["reply", &m, TEXT, "--done", TASK]);
+    let reply = reply.stdin(Stdio::null()).spawn().unwrap();
+    let stop = Instant::now() + Duration::from_secs(15);
+    while !busy.exists() {
+        assert!(Instant::now() < stop, "the queue command did not start");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let args = json!({"task": TASK, "generation": 1});
+    let p = call("architect_release_task", &args, Some(A));
+    let mut give_up = rig.start("tools/call", &p);
+    std::thread::sleep(Duration::from_millis(300));
+    let waited = give_up.try_wait().unwrap().is_none();
+    let still = rig.entry(TASK)["thread"].clone();
+    fs::write(&go, "").unwrap();
+    assert!(waited && still == A, "it did not wait: {still}");
+    assert_eq!(ran(reply.wait_with_output().unwrap()).0, 0);
+    assert!(!result(&answer(give_up)).1);
+    assert!(rig.entry(TASK)["thread"].is_null());
+    assert_eq!(receivers(&rig, TEXT), [A]);
 }

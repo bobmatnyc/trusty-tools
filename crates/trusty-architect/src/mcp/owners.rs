@@ -184,7 +184,7 @@ impl Owners {
     /// was given up has no thread in charge, so it stays with `asker`.
     /// Test: `an_owed_outcome_goes_once_to_the_new_owner`,
     /// `what_is_owed_stays_visible_after_the_task_is_given_up`,
-    /// `a_thread_that_never_owned_the_task_keeps_its_own_answer`.
+    /// `a_thread_that_never_owned_the_task_gets_its_answer_for_information`.
     pub(super) fn receiver<'a>(&'a self, task: &str, asker: &'a str) -> &'a str {
         self.get(task)
             .filter(|o| o.moved_from(asker))

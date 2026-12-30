@@ -11,7 +11,7 @@
 //! `architect_get_reply`; [`verbs`] holds the Architect-side commands;
 //! [`cli`] is the argparse front; [`codex`] records which Codex thread asked
 //! and that a reply was read, [`wake`] sends that thread each `reply`, and
-//! [`frame`] writes the message; [`owed`] keeps the task of each such message
+//! [`frame`] writes the message, [`claims`] keeps it from being sent twice; [`owed`] keeps the task of each such message
 //! and finds the outcomes still owed, [`owners`] keeps the one owner of a task,
 //! [`route`] says who gets a reply about it, and [`missed`] the scheduled runs that found no assignment (#14516). [`Deps`] carries what one run reads from
 //! its surroundings, so the replay driver and the binary differ only there.
@@ -27,6 +27,7 @@
 //! Test: `tests/replay_architect_mcp.rs` (the recorded sessions),
 //! `tests/mcp_stub.rs` (the stub), and the unit tests in `tests.rs`.
 
+mod claims;
 pub mod cli;
 pub(crate) mod codex;
 mod frame;
