@@ -11551,6 +11551,8 @@ dependencies = [
  "fd-lock",
  "flate2",
  "libc",
+ "redb 4.3.0",
+ "rusqlite",
  "serde",
  "serde_json",
  "tempfile",
