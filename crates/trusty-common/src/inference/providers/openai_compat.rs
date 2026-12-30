@@ -95,9 +95,11 @@ impl OpenAiCompatAdapter {
     ///
     /// Why: #14751 — a caller held to this machine must not have a loopback
     /// request forwarded off it by `HTTP_PROXY`, `HTTPS_PROXY` or `ALL_PROXY`.
-    /// What: the same adapter, its `reqwest::Client` built with `no_proxy()`;
+    /// What: the same adapter, its `reqwest::Client` built with `no_proxy()`
+    /// and no redirect following (a 3xx is returned as an API error);
     /// [`Self::is_proxy_free`] reports it. [`Self::new`] is unchanged.
-    /// Test: `new_without_proxy_builds_a_proxy_free_client`.
+    /// Test: `new_without_proxy_builds_a_proxy_free_client`, and in
+    /// trusty-assistants `a_redirect_from_the_local_runtime_is_not_followed`.
     pub fn new_without_proxy(config: OpenAiCompatConfig) -> Result<Self, InferenceError> {
         Self::build(config, true)
     }
@@ -112,8 +114,11 @@ impl OpenAiCompatAdapter {
         let endpoint = format!("{}/chat/completions", config.base_url.trim_end_matches('/'));
         let mut builder = Client::builder().use_rustls_tls();
         if proxy_free {
-            // #14751: no system or environment proxy, for any scheme.
-            builder = builder.no_proxy();
+            // #14751: no system or environment proxy, for any scheme, and no
+            // redirect, which could send the request to another host.
+            builder = builder
+                .no_proxy()
+                .redirect(reqwest::redirect::Policy::none());
         }
         let http = builder
             .build()

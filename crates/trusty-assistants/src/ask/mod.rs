@@ -613,7 +613,7 @@ impl AskEngine {
         }
         // #12453: loaded (once per engine) before the prompt, which names an
         // MCP tool only when this set loaded it (M24).
-        let loaded = self.loaded_mcp(&project_root).await?;
+        let loaded = self.loaded_mcp(&project_root, limits.local_only).await?; // #14751
         // #12453 M48: the turn-log load and recall are the pre-model memory read.
         clock.mark(ask_timing::PHASE_MEMORY_RECALL_START, "source=turn_log");
         let recall_started = clock.elapsed_ms();
@@ -743,7 +743,9 @@ impl AskEngine {
         // #12453: the home, not only its OKG, so `propose_handoff` is bound to it.
         // #12655: the set is loaded once per engine group, never per ask.
         // #12453 M39: an unresolvable MCP scope refuses the ask here.
-        let mcp = step_timing::timed("mcp_load", self.mcp_tools(project_root)).await?;
+        // #14751: the mode from this ask's one `config.toml` read, never a second.
+        let mcp = self.mcp_tools_for(project_root, limits.local_only);
+        let mcp = step_timing::timed("mcp_load", mcp).await?;
         // See #12453: every gworkspace call runs as the bound account.
         // #12945: through the gate, with this ask's facts for `about_me`.
         // #12832: `save_markdown` writes into this thread's own file store.

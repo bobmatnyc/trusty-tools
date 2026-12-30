@@ -173,16 +173,33 @@ impl AskEngine {
     /// #12453 M39: a failed load leaves the cell empty, so the next ask retries.
     /// #14134: a later caller first retries the servers that did not connect,
     /// when their backoff allows ([`AskEngine::retry_unconnected`]).
-    /// #14751: read per call, so a running daemon follows `[ask] local_only`
-    /// with no restart: while it is on, the shared set is reset (stopping any
-    /// server loaded before) and an empty set is returned, never cached; once
-    /// it is off, the next caller loads the servers as usual.
+    /// #14751: a caller outside an ask (daemon start, `ta approve`) has no
+    /// resolved `[ask]` table, so the mode is read from `config.toml` here;
+    /// an ask passes its own value to [`Self::mcp_tools_for`] instead.
     /// Test: `super::tests::mcp_retry_tests::a_server_that_times_out_first_joins_a_later_ask`,
-    /// `super::tests::local_only_tests::a_local_only_ask_starts_no_mcp_server`,
-    /// `super::tests::local_only_tests::a_running_engine_follows_the_mode_with_no_restart`.
+    /// `super::tests::local_only_tests::a_local_only_ask_starts_no_mcp_server`.
     pub(super) async fn mcp_tools(&self, project_root: &Path) -> Result<Arc<LoadedMcp>, AskError> {
+        let local_only = super::local_only::is_on(&self.home);
+        self.mcp_tools_for(project_root, local_only).await
+    }
+
+    /// [`Self::mcp_tools`] with the mode given by the caller.
+    ///
+    /// Why: #14751 — an ask reads `config.toml` once; a second read here could
+    /// see the mode flipped and start servers for a local-only ask.
+    /// What: with `local_only`, the shared set is reset (stopping any server
+    /// loaded before) and an empty set is returned, never cached; without it,
+    /// the set loads as usual, so a running daemon follows the mode with no
+    /// restart. `config.toml` is not read for the mode.
+    /// Test: `super::tests::local_only_tests::mcp_tools_takes_the_mode_from_the_caller`,
+    /// `super::tests::local_only_tests::a_running_engine_follows_the_mode_with_no_restart`.
+    pub(super) async fn mcp_tools_for(
+        &self,
+        project_root: &Path,
+        local_only: bool,
+    ) -> Result<Arc<LoadedMcp>, AskError> {
         // #14751: spawn nothing in local-only mode; each MCP server may reach the network.
-        if super::local_only::is_on(&self.home) {
+        if local_only {
             self.mcp_set.reset();
             return Ok(Arc::new(LoadedMcp::default()));
         }

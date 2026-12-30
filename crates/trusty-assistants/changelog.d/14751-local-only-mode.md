@@ -8,7 +8,7 @@ Added
   `::1`). A missing model is refused rather than replaced by the default.
   The ask is offered only `save_markdown`, `read_saved_markdown` and
   `time_overlap`. No MCP server is started, and the local request ignores
-  `HTTP_PROXY`, `HTTPS_PROXY` and `ALL_PROXY`. A running daemon reads the key
+  `HTTP_PROXY`, `HTTPS_PROXY` and `ALL_PROXY` and follows no redirect. A running daemon reads the key
   on each ask, so switching it on or off needs no restart. A failed local
   request fails the ask and no other provider is tried. The key is off by
   default; without it, asks behave as before.

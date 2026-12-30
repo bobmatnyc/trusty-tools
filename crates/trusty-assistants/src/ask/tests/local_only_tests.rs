@@ -88,6 +88,29 @@ fn refused_key(toml_text: &str, kind: AskKind) -> Option<&'static str> {
     }
 }
 
+/// A `servers.toml` naming one `trusty-search` stdio server whose script
+/// only touches the returned marker; the marker exists once it was started.
+fn search_stub(tmp: &tempfile::TempDir) -> (std::path::PathBuf, std::path::PathBuf) {
+    let marker = tmp.path().join("trusty-search.started");
+    let script = tmp.path().join("trusty-search.sh");
+    // #10248: no write fd to the stub in this process.
+    trusty_common::exec_stub::write_executable(
+        &script,
+        format!("#!/bin/sh\ntouch '{}'\n", marker.display()),
+    )
+    .unwrap();
+    let servers = tmp.path().join("servers.toml");
+    std::fs::write(
+        &servers,
+        format!(
+            "[[servers]]\nname = \"trusty-search\"\n[servers.transport]\ntype = \"stdio\"\ncommand = {:?}\n",
+            script.display().to_string()
+        ),
+    )
+    .unwrap();
+    (servers, marker)
+}
+
 /// The tool names in one OpenAI-style request body; none is an empty list.
 fn body_tools(body: &Value) -> Vec<String> {
     body["tools"]
@@ -262,23 +285,7 @@ async fn a_local_only_ask_starts_no_mcp_server() {
     let home = instance(&tmp);
     let (base, _seen) = local_stub("ok").await;
     add_table(&home, &local_table(&base));
-    let marker = tmp.path().join("trusty-search.started");
-    let script = tmp.path().join("trusty-search.sh");
-    // #10248: no write fd to the stub in this process.
-    trusty_common::exec_stub::write_executable(
-        &script,
-        format!("#!/bin/sh\ntouch '{}'\n", marker.display()),
-    )
-    .unwrap();
-    let servers = tmp.path().join("servers.toml");
-    std::fs::write(
-        &servers,
-        format!(
-            "[[servers]]\nname = \"trusty-search\"\n[servers.transport]\ntype = \"stdio\"\ncommand = {:?}\n",
-            script.display().to_string()
-        ),
-    )
-    .unwrap();
+    let (servers, marker) = search_stub(&tmp);
     let own = Arc::new(Scripted::new(vec![]));
 
     AskEngine::new(home, own.clone())
@@ -375,23 +382,7 @@ async fn a_running_engine_follows_the_mode_with_no_restart() {
     let home = instance(&tmp);
     let original = std::fs::read_to_string(home.config_path()).unwrap();
     let (base, seen) = local_stub("local answer").await;
-    let marker = tmp.path().join("trusty-search.started");
-    let script = tmp.path().join("trusty-search.sh");
-    // #10248: no write fd to the stub in this process.
-    trusty_common::exec_stub::write_executable(
-        &script,
-        format!("#!/bin/sh\ntouch '{}'\n", marker.display()),
-    )
-    .unwrap();
-    let servers = tmp.path().join("servers.toml");
-    std::fs::write(
-        &servers,
-        format!(
-            "[[servers]]\nname = \"trusty-search\"\n[servers.transport]\ntype = \"stdio\"\ncommand = {:?}\n",
-            script.display().to_string()
-        ),
-    )
-    .unwrap();
+    let (servers, marker) = search_stub(&tmp);
     let own = Arc::new(Scripted::new(vec![text("from the usual client")]));
     let engine = AskEngine::new(home.clone(), own.clone()).with_mcp_config(servers);
     let set_config = |table: &str| {
@@ -419,4 +410,67 @@ async fn a_running_engine_follows_the_mode_with_no_restart() {
         1,
         "only the off ask used the usual client"
     );
+}
+
+/// Review finding: the mode comes from the caller's one read of
+/// `config.toml`, never from a second read inside the MCP load. The file says
+/// one thing and the caller another; the caller wins both ways.
+#[tokio::test]
+async fn mcp_tools_takes_the_mode_from_the_caller() {
+    for (file_on, caller_on) in [(true, false), (false, true)] {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = instance(&tmp);
+        if file_on {
+            add_table(&home, &local_table("http://127.0.0.1:1/v1"));
+        }
+        let (servers, marker) = search_stub(&tmp);
+        let own = Arc::new(Scripted::new(vec![]));
+        let engine = AskEngine::new(home, own).with_mcp_config(servers);
+        let root = engine.project_root().unwrap();
+
+        let set = engine.mcp_tools_for(&root, caller_on).await.unwrap();
+
+        assert_eq!(
+            marker.exists(),
+            !caller_on,
+            "file local_only={file_on}, caller local_only={caller_on}"
+        );
+        if caller_on {
+            assert!(set.diagnostics().statuses.is_empty(), "nothing loaded");
+        }
+    }
+}
+
+/// Review finding: a local runtime that answers with a redirect to another
+/// host is not followed; the ask fails plainly, at once, naming the local
+/// address, and no other provider is asked.
+#[tokio::test]
+async fn a_redirect_from_the_local_runtime_is_not_followed() {
+    use axum::http::{StatusCode, header};
+    // RFC 5737 TEST-NET-1: never routed; a followed redirect would stall here.
+    let remote = "http://192.0.2.1:9/v1/chat/completions";
+    let app = axum::Router::new()
+        .fallback(move || async move { (StatusCode::FOUND, [(header::LOCATION, remote)], "") });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let base = format!("http://{addr}/v1");
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    add_table(&home, &local_table(&base));
+    let own = Arc::new(Scripted::new(vec![text("must not be used")]));
+
+    let asked = engine(&home, &own, &tmp).ask("hi");
+    let err = tokio::time::timeout(std::time::Duration::from_secs(10), asked)
+        .await
+        .expect("the redirect is not followed")
+        .unwrap_err();
+
+    assert!(matches!(err, AskError::Loop(_)), "{err:?}");
+    assert!(
+        err.to_string().contains(&base),
+        "names the local address: {err}"
+    );
+    assert!(!err.to_string().contains("192.0.2.1"), "{err}");
+    assert!(own.requests().is_empty(), "no other provider was asked");
 }
