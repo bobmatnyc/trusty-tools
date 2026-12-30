@@ -150,8 +150,10 @@ config_prefix = "/api/console/assistants/"
 # #14462: the owner's Apple contacts, for the console on this Mac. The phone service never serves these.
 contacts_route = re.compile(config_prefix + r"settings/contacts/(state|preview|apply|undo)")
 CONTACTS_LIMIT = 8 * 1024 * 1024
+# #14672: the memory browser reads one assistant's list and one drawer by UUID; no memory write is forwarded.
+memory_read = r"memory(/[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12})?"
 config_routes = {
-    "GET": re.compile(config_prefix + rf"(settings/(profile|projects)|{config_instance}/(project|search-indexes|skills|sign-ins))"),
+    "GET": re.compile(config_prefix + rf"(settings/(profile|projects)|{config_instance}/(project|search-indexes|skills|sign-ins|{memory_read}))"),
     "PUT": re.compile(config_prefix + config_instance + "/project"),
     "POST": re.compile(config_prefix + r"settings/(projects|contacts/(state|preview|apply|undo))"),
     "PATCH": re.compile(config_prefix + r"settings/(profile|projects)"),
