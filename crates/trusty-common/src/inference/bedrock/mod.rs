@@ -27,7 +27,9 @@
 //! credentials come from the standard AWS credential chain (env,
 //! `~/.aws/credentials`, IMDS, SSO — so `AWS_PROFILE=cto` works with zero code
 //! changes), unless [`BedrockAdapter::with_profile`] declares a profile, which
-//! then supplies them (#14745, the `profile` module). [`register_bedrock_factory`]
+//! then supplies them (#14745, the `profile` module). Each `send()` logs one
+//! INFO line with the model id and AWS request id (#14745, the `call_log`
+//! module). [`register_bedrock_factory`]
 //! wires the adapter into a
 //! [`Configurator`] under [`ProviderId::Bedrock`].
 //! Test: `super::tests::*` (region resolution, message/tool-choice/response
@@ -38,6 +40,7 @@
 
 pub mod arn;
 pub(crate) mod cache;
+mod call_log;
 mod canonical_body;
 pub(crate) mod convert;
 mod profile;
@@ -49,7 +52,7 @@ pub(crate) mod stream;
 // will not be sent.
 pub use cache::{MIN_CACHEABLE_TOKENS, estimate_tokens, estimate_tools_tokens};
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use aws_config::BehaviorVersion;
@@ -363,20 +366,14 @@ impl BedrockAdapter {
         }
 
         // #12661: sort the body's JSON keys so identical requests are byte-identical.
-        let resp = sdk_req
+        let started = Instant::now();
+        let sent = sdk_req
             .customize()
             .interceptor(canonical_body::CanonicalJsonBody)
             .send()
-            .await
-            .map_err(|e| {
-                // #10892: a typed cause, not a flattened `Provider` string.
-                InferenceError::Bedrock(send_error::classify_send_error(
-                    "Converse",
-                    &request.model,
-                    &self.region,
-                    &e,
-                ))
-            })?;
+            .await;
+        // #14745: one log line per call; #10892: a typed failure.
+        let resp = self.finish_send("Converse", &request.model, started, sent)?;
 
         Ok(convert::converse_output_to_chat_response(
             &resp,
@@ -442,21 +439,15 @@ impl BedrockAdapter {
             self.stream_attempt_timeout,
         );
         // #12661: same canonical body as the unary path.
-        let output = sdk_req
+        let started = Instant::now();
+        let sent = sdk_req
             .customize()
             .config_override(attempt_bound)
             .interceptor(canonical_body::CanonicalJsonBody)
             .send()
-            .await
-            .map_err(|e| {
-                // #10892: a typed cause, not a flattened `Provider` string.
-                InferenceError::Bedrock(send_error::classify_send_error(
-                    "ConverseStream",
-                    &request.model,
-                    &self.region,
-                    &e,
-                ))
-            })?;
+            .await;
+        // #14745: one log line per call; #10892: a typed failure.
+        let output = self.finish_send("ConverseStream", &request.model, started, sent)?;
 
         Ok(stream::drive(stream::SdkEventSource::new(
             output,
@@ -694,6 +685,11 @@ mod tests;
 #[cfg(test)]
 #[path = "send_error_tests.rs"]
 mod send_error_tests;
+
+// #14745: one log line per Bedrock call.
+#[cfg(test)]
+#[path = "call_log_tests.rs"]
+mod call_log_tests;
 
 // #14745: a declared AWS profile reaches the client.
 #[cfg(test)]
