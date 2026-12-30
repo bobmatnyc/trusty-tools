@@ -9,7 +9,9 @@
 //! What: [`run`] dispatches `task-progress`, `task-tokens`, `track-gh` and
 //! `task-ingest`. Every verb writes only under the trial store
 //! `<checkout>/local/cache/shadow/` ([`ShadowRoot`]) until the poller flip
-//! (#12292 item 3); a `--db` outside it is refused with exit 2. Live files
+//! (#12292 item 3); a `--db` outside it is refused with exit 2. The one
+//! exception is the live mode of the two feed verbs, off unless its variable
+//! is set (`cli_feeds`, #14224). Live files
 //! (the IL log, the inbox, `tasks.db`, the dashboard store, transcripts) are
 //! read only. `task-progress` pulses a trial ledger (`shadow/il`, copied
 //! from the live `state.json` on every run) and hands [`Deps::sync`] the
