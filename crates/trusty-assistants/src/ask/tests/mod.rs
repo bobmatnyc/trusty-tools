@@ -43,6 +43,8 @@ mod final_message_tests;
 mod tool_markup_tests;
 // #14169: the sandbox-only fixed clock behind the date line.
 mod prompt_clock_tests;
+// #14169: the sandbox-only fixture tool layer.
+mod fixture_tools_tests;
 // #12453 M24: event and unknown-origin turns get a read-only registry.
 mod event_turn_tools_tests;
 // #13317: Google writes behind the approved-write wrapper, per-call classes.

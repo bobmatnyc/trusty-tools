@@ -178,6 +178,8 @@ pub mod request_usage;
 mod prompt;
 // #14169: the sandbox-only fixed clock behind the date line.
 pub mod prompt_clock;
+// #14169: the sandbox-only tool layer that replays recorded results.
+pub mod fixture_tools;
 // #12832 crit 7: the read of a saved file, and the engine's reread of an edited article.
 pub mod read_saved;
 // #12832 crit 9: save claims naming an artifact rather than a file.
