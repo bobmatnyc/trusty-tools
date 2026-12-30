@@ -562,18 +562,38 @@ fn the_canary_sync_waits_for_its_store_lock() {
     assert!(w.calls().contains("sync"), "{}", w.calls());
 }
 
+/// The paths on which the item is made and the round trip ends before it has
+/// seen it.
+const ENDED_EARLY: [(&str, &str); 3] = [
+    ("datg", "echo oops"),
+    ("sync", "exec sleep 30"),
+    ("python", "touch applied; exit 3"),
+];
+
 #[test]
 fn the_canary_item_is_deleted_on_every_path() {
-    // The item is made and the round trip ends before it has seen it.
-    for (name, body) in [
-        ("datg", "echo oops"),
-        ("sync", "exec sleep 30"),
-        ("python", "touch applied; exit 3"),
-    ] {
+    deleted_on(&ENDED_EARLY, "");
+}
+
+/// #14595: the first `dashboard-db` start of each run stalls for 3.5 s, as a
+/// busy disk can make it; the item is still deleted.
+#[test]
+fn a_short_stall_of_dashboard_db_still_deletes_the_canary_item() {
+    deleted_on(
+        &ENDED_EARLY[..1],
+        "[ -f stalled ] || { touch stalled; sleep 3.5; }",
+    );
+}
+
+/// Runs the canary once per `(stub, body)` path, with `stall` first in the db
+/// stub, and checks the last db call deleted the item.
+fn deleted_on(paths: &[(&str, &str)], stall: &str) {
+    for &(name, body) in paths {
         let mut w = World::new();
         w.limits.child = Duration::from_secs(3);
         w.stub(name, body);
-        w.stub("db", &format!("echo \"$*\" >> db-args\n{}", w.db_stub()));
+        let db = w.db_stub();
+        w.stub("db", &format!("{stall}\necho \"$*\" >> db-args\n{db}"));
         let out = w.canary();
         assert!(out.starts_with("canary: "), "{name}: {out}");
         assert!(!out.contains("deleted"), "{name}: {out}");
@@ -991,6 +1011,25 @@ fn a_heartbeat_from_the_future_or_from_shadow_mode_is_a_failure() {
         alive(NOW, "shadow"),
         "poller: the scheduler runs in \"shadow\" mode, and the cutover marker says live\n"
     );
+}
+
+/// #14595: a process outside the child's group holds a copy of its pipes for
+/// 2 s after `ps` ends, as a sibling thread's child does until it execs. The
+/// check waits for it and is not reported as crashed.
+#[test]
+fn a_short_hold_of_the_ps_pipes_outside_the_group_is_not_a_crash() {
+    let w = World::new();
+    rust_poller(&w, 30, 60);
+    // The holder writes `held` only after leaving the group, and the stub
+    // waits for that file, so the group kill cannot race the move.
+    w.stub(
+        "ps",
+        "rm -f held\n\
+         perl -e 'setpgrp(0,0); open(F, \">\", \"held\"); print F $$; close F; select(undef, undef, undef, 2)' &\n\
+         while [ ! -s held ]; do sleep 0.05; done\n\
+         echo '/opt/example/bin/trusty-architect-sched daemon --root /opt/example'",
+    );
+    assert_eq!(w.only("poller"), OK);
 }
 
 #[test]
