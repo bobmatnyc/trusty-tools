@@ -521,12 +521,7 @@ fn login_home_is_the_passwd_home_and_nothing_else_11961() {
 /// A fake `python3` in `dir` that prints `version`, as the probe expects.
 #[cfg(unix)]
 fn fake_python(dir: &Path, version: &str) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::create_dir_all(dir).unwrap();
-    let p = dir.join("python3");
-    std::fs::write(&p, format!("#!/bin/sh\necho {version}\n")).unwrap();
-    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
-    p
+    fake_script(dir, &format!("echo {version}"))
 }
 
 /// #10606: an older python3 first on PATH loses to a >= 3.11 one later; a
@@ -575,14 +570,89 @@ fn the_dashboard_falls_back_to_the_first_python_below_the_floor() {
 }
 
 /// A fake `python3` in `dir` with `body` as its shell script.
+///
+/// Why (#14002): `python::version_with` maps every exec error to `None` on
+/// purpose, because an unusable interpreter counts as below the floor. An
+/// `ETXTBSY` on a stub this process wrote therefore read as a wrong version.
+/// What: `write_executable` leaves this process no write fd a sibling test's
+/// fork can inherit, so the exec cannot fail that way; a failed write panics.
+/// Test: `fake_pythons_exec_while_siblings_spawn_14002`.
 #[cfg(unix)]
 fn fake_script(dir: &Path, body: &str) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
     std::fs::create_dir_all(dir).unwrap();
     let p = dir.join("python3");
-    std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
-    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+    trusty_common::exec_stub::write_executable(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
     p
+}
+
+/// #14002: fake pythons run while sibling threads spawn without pause. With a
+/// stub written by this process, Linux fails some of these execs with
+/// `ETXTBSY`; macOS does not raise it for a script, so there it only proves
+/// that the stubs run.
+///
+/// The body runs in a child process of this test binary, so its spawn load
+/// reaches no sibling test. It execs the stub directly, not through the probe,
+/// so a failure names the exec error.
+#[cfg(unix)]
+#[test]
+fn fake_pythons_exec_while_siblings_spawn_14002() {
+    use std::process::{Command, Stdio};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    const CHILD: &str = "TM_14002_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        // libtest names tests relative to the crate root, without its name.
+        let module = module_path!();
+        let module = module.split_once("::").map_or(module, |(_, rest)| rest);
+        let name = format!("{module}::fake_pythons_exec_while_siblings_spawn_14002");
+        let out = Command::new(std::env::current_exe().unwrap())
+            .args([name.as_str(), "--exact", "--nocapture", "--test-threads=1"])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            out.status.success() && stdout.contains("1 passed"),
+            "child run failed:\n{stdout}\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let stop = AtomicBool::new(false);
+    let failed: Vec<String> = std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                while !stop.load(Ordering::Relaxed) {
+                    let _ = Command::new("/bin/sh").args(["-c", ":"]).status();
+                }
+            });
+        }
+        let writers: Vec<_> = (0..4)
+            .map(|t| {
+                let dir = tmp.path().join(t.to_string());
+                scope.spawn(move || {
+                    // Collected, not asserted: a panic here would leave the
+                    // spawners running and the scope would never end.
+                    (0..100)
+                        .filter_map(|n| {
+                            let py = fake_python(&dir, "3.9");
+                            match Command::new(&py).stdin(Stdio::null()).output() {
+                                Ok(out) if out.stdout == b"3.9\n" => None,
+                                other => Some(format!("exec {n}: {other:?}")),
+                            }
+                        })
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        let results: Vec<_> = writers.into_iter().map(|w| w.join()).collect();
+        stop.store(true, Ordering::Relaxed);
+        results
+            .into_iter()
+            .flat_map(|r| r.unwrap_or_else(|_| vec!["a stub write failed".into()]))
+            .collect()
+    });
+    assert!(failed.is_empty(), "{} failed: {failed:#?}", failed.len());
 }
 
 /// The probe budget for the hang tests, and the slack the runner's pipe-drain
