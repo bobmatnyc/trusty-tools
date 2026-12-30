@@ -243,6 +243,26 @@ public enum FacePlace {
                       y: max(min(frame.minY, screen.maxY - diameter), screen.minY), width: diameter, height: diameter)
     }
 
+    /// The open face, whole in the free part of one screen: the one with the middle of its lower half, else the one that shows most
+    /// of it, else `main`, the free part of the screen for a face that no screen shows. Nil when there is no screen at all.
+    /// Test: `HeldFaceTests`
+    public static func open(at frame: CGRect, screens: [(whole: CGRect, free: CGRect)], main: CGRect?) -> CGRect? {
+        let middle = CGPoint(x: frame.midX, y: frame.minY + diameter / 4)
+        func shown(on screen: CGRect) -> CGFloat {
+            let part = screen.intersection(frame)
+            return part.isNull ? 0 : part.width * part.height
+        }
+        var free = main, most: CGFloat = 0
+        for screen in screens {
+            if screen.whole.contains(middle) { return window(isOpen: true, at: frame, in: screen.free) }
+            let part = shown(on: screen.whole)
+            guard part > most else { continue }
+            free = screen.free
+            most = part
+        }
+        return free.map { window(isOpen: true, at: frame, in: $0) }
+    }
+
     /// `size` is the square around the whole face, with y downwards.
     public static func isOnFace(_ point: CGPoint, in size: CGSize, isOpen: Bool = true) -> Bool {
         guard isOpen || point.y >= size.height / 2 else { return false }

@@ -6,7 +6,7 @@ import VoiceMacCore
 /// Why: the face floats over the app that the user types in and must never take its keyboard.
 /// What: a borderless panel that is never the key window and never activates this app. Outside the circle it is
 /// transparent, and macOS gives clicks there to the window behind it. It keeps its place over a restart. A kept text comes into it
-/// without a move, and its buttons take no click in the first half second (`HeldControls`).
+/// without a move, unless a part of the face is off the screen, and its buttons take no click in the first half second (`HeldControls`).
 /// Test: by hand on a Mac; `FacePlaceTests`, `HeldFaceTests`.
 @MainActor final class MiniWindow: NSObject, NSWindowDelegate {
     private final class Panel: NSPanel {
@@ -132,6 +132,8 @@ import VoiceMacCore
         guard isNew || isSignal else { return }
         hasHeldText = true
         lastSignal = signal
+        // The user may have dragged the open face over an edge, and all buttons must be seen.
+        open()
         held.came(signal, at: ProcessInfo.processInfo.systemUptime)
         guard isSignal else { return }
         if let words = app.heldAnnouncement { AccessibilityNotification.Announcement(words).post() }
@@ -179,9 +181,9 @@ import VoiceMacCore
     func raise() { if panel.isVisible { panel.orderFrontRegardless() } }
 
     private func open() {
-        let middle = NSPoint(x: panel.frame.midX, y: panel.frame.minY + FacePlace.diameter / 4)
-        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(middle) }) ?? panel.screen ?? NSScreen.main else { return }
-        panel.setFrame(FacePlace.window(isOpen: true, at: panel.frame, in: screen.visibleFrame), display: true)
+        let screens = NSScreen.screens.map { (whole: $0.frame, free: $0.visibleFrame) }
+        guard let frame = FacePlace.open(at: panel.frame, screens: screens, main: NSScreen.main?.visibleFrame) else { return }
+        panel.setFrame(frame, display: true)
     }
 
     /// The first time, or when the display of the last place is gone: low on the screen with the pointer.
