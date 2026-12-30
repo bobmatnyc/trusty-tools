@@ -30,7 +30,8 @@ const STARTED: &str = "2026-12-30T12:00:00Z";
 /// When the batch was grouped.
 const GROUPED: &str = "2026-12-30T11:00:00Z";
 /// The verdict read's exact argv.
-const VERDICT_READ: &str = "pr view 42 --repo bobmatnyc/trusty-tools --json headRefOid,comments,reviews";
+const VERDICT_READ: &str =
+    "pr view 42 --repo bobmatnyc/trusty-tools --json headRefOid,comments,reviews";
 
 fn ok(stdout: &str) -> GhRun {
     GhRun {
@@ -210,13 +211,18 @@ fn refusal_of(gh: &BatchGh) -> String {
     assert!(!gh.merged(), "{:?}", gh.seen.borrow());
     let read = gh.run(&argv(&["pr", "view", "42 "])).expect("view");
     let view: merge::MergeView = serde_json::from_str(&read.stdout).expect("view parses");
-    let verdicts = critic_verdict::read(gh, argv(&["pr", "view", "42", "--repo", "bobmatnyc/trusty-tools"]))
-        .expect("verdicts");
+    let verdicts = critic_verdict::read(
+        gh,
+        argv(&["pr", "view", "42", "--repo", "bobmatnyc/trusty-tools"]),
+    )
+    .expect("verdicts");
     match super::gate(gh, &args(false), "bobmatnyc/trusty-tools", &view, &verdicts).expect("gate") {
         super::BatchGate::Refuse(reason) => reason,
-        super::BatchGate::Pass { record, .. } => batch_stale::refusal(gh, "bobmatnyc/trusty-tools", &view, record.as_ref())
-            .expect("stale read")
-            .expect("a refusal"),
+        super::BatchGate::Pass { record, .. } => {
+            batch_stale::refusal(gh, "bobmatnyc/trusty-tools", &view, record.as_ref())
+                .expect("stale read")
+                .expect("a refusal")
+        }
     }
 }
 
@@ -230,12 +236,18 @@ fn pr_14782_a_single_with_a_compatible_peer_refuses_and_names_it() {
         "fix/x",
         "main",
         Vec::new(),
-        &[listed(7, false, &["trusty-mpm"], GROUPED), listed(42, false, &[], GROUPED)],
+        &[
+            listed(7, false, &["trusty-mpm"], GROUPED),
+            listed(42, false, &[], GROUPED),
+        ],
     );
     let reason = refusal_of(&gh);
     assert!(reason.starts_with("single-with-peer:"), "{reason}");
     assert!(reason.contains("#7"), "{reason}");
-    assert!(!reason.contains("#42"), "the PR itself is not a peer: {reason}");
+    assert!(
+        !reason.contains("#42"),
+        "the PR itself is not a peer: {reason}"
+    );
 }
 
 /// FAILS BEFORE #14782: #12404 skipped drafts (rule 2: a draft is a peer).
@@ -291,7 +303,10 @@ fn pr_14782_a_moved_base_refuses() {
     let gh = rollup_with(&record()).route("api graphql", ok(&tip(MOVED_BASE, STARTED)));
     let reason = refusal_of(&gh);
     assert!(reason.starts_with("stale-evidence:"), "{reason}");
-    assert!(reason.contains(BASE) && reason.contains(MOVED_BASE), "{reason}");
+    assert!(
+        reason.contains(BASE) && reason.contains(MOVED_BASE),
+        "{reason}"
+    );
 }
 
 /// FAILS BEFORE #14782: a member pushed after the test still merged.
@@ -302,17 +317,31 @@ fn pr_14782_a_moved_member_head_refuses() {
             "pr view 7 --repo bobmatnyc/trusty-tools --json state,headRefOid",
             ok(&json!({"state": "OPEN", "headRefOid": MOVED_HEAD}).to_string()),
         )
-        .route("api repos/bobmatnyc/trusty-tools/compare/", ok("diverged\n"));
+        .route(
+            "api repos/bobmatnyc/trusty-tools/compare/",
+            ok("diverged\n"),
+        );
     let reason = refusal_of(&gh);
-    assert!(reason.starts_with("stale-evidence: member #7 moved"), "{reason}");
+    assert!(
+        reason.starts_with("stale-evidence: member #7 moved"),
+        "{reason}"
+    );
 }
 
 /// The combined head moved after the record was written.
 #[test]
 fn pr_14782_a_moved_combined_head_refuses() {
     let rec = with(record(), "combined_head", Some(json!(MOVED_HEAD)));
-    let rec = with(rec, "evidence", Some(json!({"rerun": [{"check": "CI gate", "head": MOVED_HEAD}]})));
-    let rec = with(rec, "review", Some(json!({"verdict": "APPROVE", "head": MOVED_HEAD, "comment": "c"})));
+    let rec = with(
+        rec,
+        "evidence",
+        Some(json!({"rerun": [{"check": "CI gate", "head": MOVED_HEAD}]})),
+    );
+    let rec = with(
+        rec,
+        "review",
+        Some(json!({"verdict": "APPROVE", "head": MOVED_HEAD, "comment": "c"})),
+    );
     let gh = rollup_with(&rec);
     assert_eq!(merge::run(&gh, &args(false)).expect("runs"), EXIT_BLOCKED);
     assert!(!gh.merged());
@@ -338,7 +367,10 @@ fn pr_14782_a_single_whose_base_moved_after_its_checks_refuses() {
     let gh = BatchGh::new("fix/x", "main", Vec::new(), &[])
         .route("api graphql", ok(&tip(MOVED_BASE, "2026-12-30T12:10:00Z")));
     let reason = refusal_of(&gh);
-    assert!(reason.starts_with("stale-evidence: the base `main` moved"), "{reason}");
+    assert!(
+        reason.starts_with("stale-evidence: the base `main` moved"),
+        "{reason}"
+    );
 }
 
 /// Ruling 7: `--auto` arms no merge; the hold `--disable-auto` is the hook's.
@@ -367,25 +399,94 @@ fn pr_14782_record_refuses_each_missing_field() {
     let cases: Vec<(&str, Value, &str)> = vec![
         ("base_sha", with(record(), "base_sha", None), "base_sha"),
         ("members", with(record(), "members", None), "members"),
-        ("member head", with(record(), "members", Some(json!([{"number": 7, "head": "abc"}]))), "member #7"),
-        ("combined_head", with(record(), "combined_head", None), "combined_head"),
+        (
+            "member head",
+            with(
+                record(),
+                "members",
+                Some(json!([{"number": 7, "head": "abc"}])),
+            ),
+            "member #7",
+        ),
+        (
+            "combined_head",
+            with(record(), "combined_head", None),
+            "combined_head",
+        ),
         ("tier", with(record(), "tier", Some(json!(9))), "tier 9"),
         ("evidence", with(record(), "evidence", None), "evidence"),
-        ("rerun", with(record(), "evidence.rerun", Some(json!([]))), "evidence.rerun is empty"),
-        ("rerun not green", with(record(), "evidence.rerun", Some(json!([{"check": "nope", "head": HEAD}]))), "not green"),
-        ("reused why", with(record(), "evidence.reused", Some(json!([{"check": "x", "from": PEER_HEAD, "why": " "}]))), "gives no `why`"),
-        ("load why", with(record(), "load_tests.why", None), "gives no `why`"),
-        ("host load reading", with(record(), "load_tests", Some(json!({"required": true, "results": [{"name": "load avg", "run": "", "head": "", "result": "1.2"}]}))), "names no run"),
+        (
+            "rerun",
+            with(record(), "evidence.rerun", Some(json!([]))),
+            "evidence.rerun is empty",
+        ),
+        (
+            "rerun not green",
+            with(
+                record(),
+                "evidence.rerun",
+                Some(json!([{"check": "nope", "head": HEAD}])),
+            ),
+            "not green",
+        ),
+        (
+            "reused why",
+            with(
+                record(),
+                "evidence.reused",
+                Some(json!([{"check": "x", "from": PEER_HEAD, "why": " "}])),
+            ),
+            "gives no `why`",
+        ),
+        (
+            "load why",
+            with(record(), "load_tests.why", None),
+            "gives no `why`",
+        ),
+        (
+            "host load reading",
+            with(
+                record(),
+                "load_tests",
+                Some(
+                    json!({"required": true, "results": [{"name": "load avg", "run": "", "head": "", "result": "1.2"}]}),
+                ),
+            ),
+            "names no run",
+        ),
         ("review", with(record(), "review", None), "review"),
-        ("review verdict", with(record(), "review.verdict", Some(json!("WARN"))), "review.verdict"),
-        ("excluded reason", with(record(), "excluded", Some(json!([{"number": 8, "reason": ""}]))), "excluded #8"),
-        ("replay", with(record(), "mode", Some(json!("replay"))), "replay"),
-        ("unknown key", with(record(), "pin", Some(json!("x"))), "unknown field"),
+        (
+            "review verdict",
+            with(record(), "review.verdict", Some(json!("WARN"))),
+            "review.verdict",
+        ),
+        (
+            "excluded reason",
+            with(
+                record(),
+                "excluded",
+                Some(json!([{"number": 8, "reason": ""}])),
+            ),
+            "excluded #8",
+        ),
+        (
+            "replay",
+            with(record(), "mode", Some(json!("replay"))),
+            "replay",
+        ),
+        (
+            "unknown key",
+            with(record(), "pin", Some(json!("x"))),
+            "unknown field",
+        ),
     ];
     for (what, rec, needle) in cases {
         let gh = rollup_with(&rec);
         let reason = refusal_of(&gh);
-        assert!(reason.starts_with("batch-record-incomplete:"), "{what}: {reason}");
+        assert!(
+            reason.starts_with("batch-record-incomplete:"),
+            "{what}: {reason}"
+        );
         assert!(reason.contains(needle), "{what}: {reason}");
     }
 }
@@ -410,9 +511,18 @@ fn pr_14782_a_complete_current_record_merges_and_lands_in_the_body() {
     let gh = rollup_with(&record());
     assert_eq!(merge::run(&gh, &args(false)).expect("runs"), EXIT_OK);
     let body = gh.merge_body.borrow().clone().expect("a body");
-    assert!(body.starts_with("Batch rule (#14782): batch of 1"), "{body}");
-    assert!(body.contains(MARKER) && body.contains(BASE) && body.contains(PEER_HEAD), "{body}");
-    assert!(body.trim_end().ends_with(ATTRIBUTION_FOOTER.trim_end()), "{body}");
+    assert!(
+        body.starts_with("Batch rule (#14782): batch of 1"),
+        "{body}"
+    );
+    assert!(
+        body.contains(MARKER) && body.contains(BASE) && body.contains(PEER_HEAD),
+        "{body}"
+    );
+    assert!(
+        body.trim_end().ends_with(ATTRIBUTION_FOOTER.trim_end()),
+        "{body}"
+    );
 }
 
 // ── AC5: the allowed singles ────────────────────────────────────────────
@@ -424,7 +534,10 @@ fn pr_14782_a_single_with_no_compatible_peer_merges() {
     let gh = BatchGh::new("fix/x", "main", Vec::new(), &[other_group]);
     assert_eq!(merge::run(&gh, &args(false)).expect("runs"), EXIT_OK);
     let body = gh.merge_body.borrow().clone().expect("a body");
-    assert!(body.starts_with("Batch rule (#14782): no compatible peer"), "{body}");
+    assert!(
+        body.starts_with("Batch rule (#14782): no compatible peer"),
+        "{body}"
+    );
 }
 
 /// A hold on every peer is the recorded exception: the holds are listed.
@@ -441,7 +554,10 @@ fn pr_14782_held_peers_only_merges_and_lists_the_holds() {
     );
     assert_eq!(merge::run(&gh, &args(false)).expect("runs"), EXIT_OK);
     let body = gh.merge_body.borrow().clone().expect("a body");
-    assert!(body.contains("a hold on every peer: #7 (do-not-merge), #8 (hold)"), "{body}");
+    assert!(
+        body.contains("a hold on every peer: #7 (do-not-merge), #8 (hold)"),
+        "{body}"
+    );
 }
 
 /// A release PR is a recorded exception, and reads no peer list.
@@ -471,7 +587,10 @@ fn pr_14782_a_non_main_target_merges_as_an_exception() {
     let gh = BatchGh::new("fix/x", "release/trusty-mpm-2.0.2", Vec::new(), &[peer]);
     assert_eq!(merge::run(&gh, &args(false)).expect("runs"), EXIT_OK);
     let body = gh.merge_body.borrow().clone().expect("a body");
-    assert!(body.contains("exception, target `release/trusty-mpm-2.0.2`"), "{body}");
+    assert!(
+        body.contains("exception, target `release/trusty-mpm-2.0.2`"),
+        "{body}"
+    );
 }
 
 /// A failed peer read is an error, and nothing merges.
@@ -520,22 +639,28 @@ fn pr_14782_another_repo_is_not_gated() {
     assert!(!super::is_gated("bobmatnyc/other"));
     let peer = listed(7, false, &["trusty-mpm"], GROUPED);
     let refused = BatchGh::new("fix/x", "main", Vec::new(), &[peer.clone()]);
-    assert_eq!(merge::run(&refused, &args(false)).expect("runs"), EXIT_BLOCKED);
-    let gh = BatchGh::new("fix/x", "main", Vec::new(), &[peer])
-        .route(
-            "pr view 42 --repo bobmatnyc/other --json headRefOid,comments,reviews",
-            refused
-                .routes
-                .iter()
-                .find(|(n, _)| n == VERDICT_READ)
-                .map(|(_, r)| r.clone())
-                .expect("verdict route"),
-        );
+    assert_eq!(
+        merge::run(&refused, &args(false)).expect("runs"),
+        EXIT_BLOCKED
+    );
+    let gh = BatchGh::new("fix/x", "main", Vec::new(), &[peer]).route(
+        "pr view 42 --repo bobmatnyc/other --json headRefOid,comments,reviews",
+        refused
+            .routes
+            .iter()
+            .find(|(n, _)| n == VERDICT_READ)
+            .map(|(_, r)| r.clone())
+            .expect("verdict route"),
+    );
     for auto in [false, true] {
         let code = merge::run(&gh, &args_in("bobmatnyc/other", auto)).expect("runs");
         assert_eq!(code, EXIT_OK, "auto={auto}: {:?}", gh.seen.borrow());
     }
-    assert!(!gh.called("pr list") && !gh.called("api graphql"), "{:?}", gh.seen.borrow());
+    assert!(
+        !gh.called("pr list") && !gh.called("api graphql"),
+        "{:?}",
+        gh.seen.borrow()
+    );
     let body = gh.merge_body.borrow().clone().expect("a body");
     assert!(!body.contains("#14782"), "{body}");
 }

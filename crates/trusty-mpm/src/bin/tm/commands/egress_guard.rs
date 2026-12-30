@@ -46,12 +46,12 @@ use crate::commands::egress_guard_bash::{
 };
 use crate::commands::egress_guard_families::{Classification, FamilyTable};
 use crate::commands::egress_guard_main_read as main_read;
+use crate::commands::egress_guard_merge as merge_rule;
 use crate::commands::egress_guard_pm_dm as pm_dm;
 use crate::commands::egress_guard_slack_read::{lift, load_allowlist};
 use crate::commands::egress_guard_taint::{
     POLICY_CHECK, TAINT_CHECK, policy_not_ready_reason, taint_verdict,
 };
-use crate::commands::egress_guard_merge as merge_rule;
 use crate::commands::egress_guard_tmux_kill as tmux_kill;
 use crate::commands::egress_verdict_client::cached_policy_ready;
 use crate::commands::hook_stdin::{

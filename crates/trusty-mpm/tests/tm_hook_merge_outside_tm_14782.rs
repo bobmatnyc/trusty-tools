@@ -148,7 +148,11 @@ const MERGES: &[&str] = &[
 ];
 
 /// Calls the rule lets through.
-const ALLOWED: &[&str] = &["gh pr merge 42 --disable-auto", "gh pr view 42", "tm pr merge 42"];
+const ALLOWED: &[&str] = &[
+    "gh pr merge 42 --disable-auto",
+    "gh pr view 42",
+    "tm pr merge 42",
+];
 
 /// FAILS BEFORE #14782: with pm-guard off nothing refused a raw merge.
 #[test]

@@ -34,11 +34,11 @@ use serde_json::Value;
 
 use crate::commands::egress_guard::{BASH_TOOL, Verdict};
 use crate::commands::hook_stdin::HookStdinError;
-use crate::commands::pr::batch_gate::is_gated;
 use crate::commands::pm_guard_bash::{
     UnplaceableWrite, plain_reading, shell_segments_map, split_heredoc_bodies, tokenize,
 };
 use crate::commands::pm_guard_work_budget as work_budget;
+use crate::commands::pr::batch_gate::is_gated;
 use crate::commands::program_word::{Unresolved, resolve_program_word};
 
 /// The audit slug of this rule; GP-058 in the guard policy table.
@@ -85,7 +85,9 @@ pub(crate) fn check(first: Verdict, read: &Result<Value, HookStdinError>) -> Ver
         .find(|t| tool.rsplit("__").next() == Some(**t))
     {
         let field = |k: &str| payload.pointer(&format!("/tool_input/{k}"))?.as_str();
-        let repo = field("owner").zip(field("repo")).map(|(o, r)| format!("{o}/{r}"));
+        let repo = field("owner")
+            .zip(field("repo"))
+            .map(|(o, r)| format!("{o}/{r}"));
         Some(Found::new(format!("the MCP tool `{name}`"), repo))
     } else if tool == BASH_TOOL {
         // Its own budget: what the rules before it spent must not refuse a call here.
@@ -144,9 +146,12 @@ fn deny(what: &str) -> Verdict {
 ///
 /// Test: `merge_outside_tm_denies_each_shape_14782`.
 pub(crate) fn merge_in(command: &str) -> Option<Found> {
-    let walked = shell_segments_map(command, &|segment: &str| -> Result<Vec<Found>, UnplaceableWrite> {
-        Ok(segment_merge(segment).into_iter().collect())
-    });
+    let walked = shell_segments_map(
+        command,
+        &|segment: &str| -> Result<Vec<Found>, UnplaceableWrite> {
+            Ok(segment_merge(segment).into_iter().collect())
+        },
+    );
     match walked {
         Ok(found) => found.into_iter().next(),
         Err(_) => raw_merge(command),
@@ -193,13 +198,24 @@ fn gh_merge(rest: &[String], bodies: &[String]) -> Option<Found> {
         }
     }
     let words = rest.get(i..).unwrap_or_default();
-    match (words.first().map(String::as_str), words.get(1).map(String::as_str)) {
+    match (
+        words.first().map(String::as_str),
+        words.get(1).map(String::as_str),
+    ) {
         (Some("pr"), Some("merge")) if !words.iter().any(|w| w == "--disable-auto") => {
             // `gh pr merge 5 -R o/r`: the flag may follow the verb.
             let after = words.iter().position(|w| w == "-R" || w == "--repo");
-            let after = after.and_then(|at| words.get(at + 1)).and_then(|v| flag_repo(v));
-            let joined = words.iter().find_map(|w| w.strip_prefix("--repo=")).and_then(flag_repo);
-            Some(Found::new("`gh pr merge`".to_string(), after.or(joined).or(repo)))
+            let after = after
+                .and_then(|at| words.get(at + 1))
+                .and_then(|v| flag_repo(v));
+            let joined = words
+                .iter()
+                .find_map(|w| w.strip_prefix("--repo="))
+                .and_then(flag_repo);
+            Some(Found::new(
+                "`gh pr merge`".to_string(),
+                after.or(joined).or(repo),
+            ))
         }
         (Some("api"), _) => api_merge(&words[1..], bodies, repo),
         _ => None,
@@ -227,7 +243,10 @@ fn api_merge(args: &[String], bodies: &[String], repo: Option<String>) -> Option
     match method.as_deref() {
         Some(m) if m.eq_ignore_ascii_case("GET") => None,
         None if !has_field => None,
-        _ => Some(Found::new(format!("`gh api` to `{endpoint}`"), endpoint_repo(endpoint))),
+        _ => Some(Found::new(
+            format!("`gh api` to `{endpoint}`"),
+            endpoint_repo(endpoint),
+        )),
     }
 }
 
@@ -283,9 +302,10 @@ fn raw_merge(text: &str) -> Option<Found> {
         .split_whitespace()
         .map(|w| w.replace(['\'', '"', '\\'], ""))
         .collect();
-    let gh_pr_merge = words.windows(3).any(|w| {
-        basename(&w[0]) == "gh" && w[1] == "pr" && w[2] == "merge"
-    }) && !words.iter().any(|w| w == "--disable-auto");
+    let gh_pr_merge = words
+        .windows(3)
+        .any(|w| basename(&w[0]) == "gh" && w[1] == "pr" && w[2] == "merge")
+        && !words.iter().any(|w| w == "--disable-auto");
     if gh_pr_merge {
         // The raw scan names no repository: the `cwd` one decides.
         return Some(Found::new("`gh pr merge`".to_string(), None));

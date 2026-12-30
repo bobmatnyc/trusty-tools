@@ -15,7 +15,10 @@ fn bash(command: &str) -> Value {
 fn denied(payload: Value) -> bool {
     matches!(
         check(Verdict::Allow, &Ok(payload)),
-        Verdict::Deny { check: MERGE_RULE, .. }
+        Verdict::Deny {
+            check: MERGE_RULE,
+            ..
+        }
     )
 }
 
@@ -116,7 +119,10 @@ fn merge_outside_tm_does_not_read_a_script_run_by_path_14782() {
 /// An earlier rule's deny is kept, and the deny text names the way through.
 #[test]
 fn merge_outside_tm_keeps_an_earlier_deny_and_names_tm_pr_merge_14782() {
-    let earlier = Verdict::Deny { check: "x", reason: "y".to_string() };
+    let earlier = Verdict::Deny {
+        check: "x",
+        reason: "y".to_string(),
+    };
     assert_eq!(check(earlier.clone(), &Ok(bash("gh pr merge 1"))), earlier);
     let Verdict::Deny { reason, .. } = check(Verdict::Allow, &Ok(bash("gh pr merge 1"))) else {
         panic!("a deny");

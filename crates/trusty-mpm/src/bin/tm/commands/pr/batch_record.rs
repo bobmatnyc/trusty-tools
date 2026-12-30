@@ -208,7 +208,10 @@ impl BatchRecord {
                 gaps.push(what);
             }
         };
-        need(self.version == VERSION, format!("version is {}, not {VERSION}", self.version));
+        need(
+            self.version == VERSION,
+            format!("version is {}, not {VERSION}", self.version),
+        );
         need(
             self.mode.as_deref().is_none_or(|m| m == "live"),
             "mode is not `live`: a replay is never a base for a merge".to_string(),
@@ -217,23 +220,49 @@ impl BatchRecord {
             self.repo.eq_ignore_ascii_case(live.repo),
             format!("repo is `{}`, not `{}`", self.repo, live.repo),
         );
-        need(self.base == live.base, format!("base is `{}`, not `{}`", self.base, live.base));
-        need(is_full_sha(&self.base_sha), "base_sha is not a full sha".to_string());
-        need(stamp(&self.grouped_at).is_some(), "grouped_at is not an RFC 3339 time".to_string());
+        need(
+            self.base == live.base,
+            format!("base is `{}`, not `{}`", self.base, live.base),
+        );
+        need(
+            is_full_sha(&self.base_sha),
+            "base_sha is not a full sha".to_string(),
+        );
+        need(
+            stamp(&self.grouped_at).is_some(),
+            "grouped_at is not an RFC 3339 time".to_string(),
+        );
         need(!self.members.is_empty(), "members is empty".to_string());
         for m in &self.members {
-            need(is_full_sha(&m.head), format!("member #{} has no full head sha", m.number));
+            need(
+                is_full_sha(&m.head),
+                format!("member #{} has no full head sha", m.number),
+            );
         }
         let mut seen = std::collections::BTreeSet::new();
-        for n in self.members.iter().map(|m| m.number).chain(self.excluded.iter().map(|e| e.number)) {
+        for n in self
+            .members
+            .iter()
+            .map(|m| m.number)
+            .chain(self.excluded.iter().map(|e| e.number))
+        {
             need(seen.insert(n), format!("PR #{n} is listed twice"));
         }
         for e in &self.excluded {
-            need(!e.reason.trim().is_empty(), format!("excluded #{} has no reason", e.number));
+            need(
+                !e.reason.trim().is_empty(),
+                format!("excluded #{} has no reason", e.number),
+            );
         }
         // The head equal to the PR's is a staleness question (`batch_stale`).
-        need(is_full_sha(&self.combined_head), "combined_head is not a full sha".to_string());
-        need((1..=3).contains(&self.tier), format!("tier {} is not 1, 2 or 3", self.tier));
+        need(
+            is_full_sha(&self.combined_head),
+            "combined_head is not a full sha".to_string(),
+        );
+        need(
+            (1..=3).contains(&self.tier),
+            format!("tier {} is not 1, 2 or 3", self.tier),
+        );
         self.evidence_gaps(live, &mut need);
         self.load_gaps(&mut need);
         self.review_gaps(live, &mut need);
@@ -241,16 +270,31 @@ impl BatchRecord {
     }
 
     fn evidence_gaps(&self, live: &Live<'_>, need: &mut impl FnMut(bool, String)) {
-        need(!self.evidence.rerun.is_empty(), "evidence.rerun is empty".to_string());
+        need(
+            !self.evidence.rerun.is_empty(),
+            "evidence.rerun is empty".to_string(),
+        );
         for r in &self.evidence.rerun {
-            need(r.head == self.combined_head, format!("rerun `{}` is not on the combined head", r.check));
+            need(
+                r.head == self.combined_head,
+                format!("rerun `{}` is not on the combined head", r.check),
+            );
             let runs = deciding_runs(live.rollup, &r.check);
             let green = !runs.is_empty() && runs.iter().all(|e| e.settled() && e.is_success());
-            need(green, format!("rerun `{}` is not green on the head", r.check));
+            need(
+                green,
+                format!("rerun `{}` is not green on the head", r.check),
+            );
         }
         for r in &self.evidence.reused {
-            need(is_full_sha(&r.from), format!("reused `{}` names no full `from` sha", r.check));
-            need(!r.why.trim().is_empty(), format!("reused `{}` gives no `why`", r.check));
+            need(
+                is_full_sha(&r.from),
+                format!("reused `{}` names no full `from` sha", r.check),
+            );
+            need(
+                !r.why.trim().is_empty(),
+                format!("reused `{}` gives no `why`", r.check),
+            );
         }
     }
 
@@ -259,7 +303,10 @@ impl BatchRecord {
         let lt = &self.load_tests;
         need(
             !owed || lt.required,
-            format!("tier {} requires load tests, and load_tests.required is false", self.tier),
+            format!(
+                "tier {} requires load tests, and load_tests.required is false",
+                self.tier
+            ),
         );
         need(
             lt.required || !lt.why.trim().is_empty(),
@@ -274,7 +321,10 @@ impl BatchRecord {
                 let run = !r.run.trim().is_empty() && r.head == self.combined_head;
                 need(
                     run && r.result == "pass",
-                    format!("load test `{}` names no run on the combined head that passed", r.name),
+                    format!(
+                        "load test `{}` names no run on the combined head that passed",
+                        r.name
+                    ),
                 );
             }
         }
@@ -282,9 +332,18 @@ impl BatchRecord {
 
     fn review_gaps(&self, live: &Live<'_>, need: &mut impl FnMut(bool, String)) {
         let r = &self.review;
-        need(r.head == self.combined_head, "review.head is not the combined head".to_string());
-        need(!r.comment.trim().is_empty(), "review.comment is empty".to_string());
-        let stated = CLEARING_VERDICTS.iter().find(|(w, _)| *w == r.verdict).map(|(_, v)| *v);
+        need(
+            r.head == self.combined_head,
+            "review.head is not the combined head".to_string(),
+        );
+        need(
+            !r.comment.trim().is_empty(),
+            "review.comment is empty".to_string(),
+        );
+        let stated = CLEARING_VERDICTS
+            .iter()
+            .find(|(w, _)| *w == r.verdict)
+            .map(|(_, v)| *v);
         need(
             stated.is_some() && stated == live.verdict_on_head,
             format!(
@@ -308,12 +367,15 @@ impl BatchRecord {
     ///
     /// Test: `pr_14782_a_complete_current_record_merges_and_lands_in_the_body`.
     pub(crate) fn render(&self) -> String {
-        let json = serde_json::to_string_pretty(self).unwrap_or_else(|e| format!("{{\"error\":\"{e}\"}}"));
+        let json =
+            serde_json::to_string_pretty(self).unwrap_or_else(|e| format!("{{\"error\":\"{e}\"}}"));
         format!("Batch record (#14782):\n\n{MARKER}\n```json\n{json}\n```")
     }
 }
 
 /// An RFC 3339 time as UTC.
 pub(crate) fn stamp(raw: &str) -> Option<DateTime<Utc>> {
-    DateTime::parse_from_rfc3339(raw.trim()).ok().map(|t| t.with_timezone(&Utc))
+    DateTime::parse_from_rfc3339(raw.trim())
+        .ok()
+        .map(|t| t.with_timezone(&Utc))
 }

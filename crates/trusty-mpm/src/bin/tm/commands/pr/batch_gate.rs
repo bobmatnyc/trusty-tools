@@ -257,7 +257,10 @@ fn crate_labels<'a>(labels: impl Iterator<Item = &'a str>) -> Vec<&'a str> {
 /// group, so a missing label can never let a single merge through.
 /// Test: `pr_14782_same_group_is_crate_label_intersection`.
 pub(crate) fn same_group(a: &[&str], b: &[&str]) -> bool {
-    let (a, b) = (crate_labels(a.iter().copied()), crate_labels(b.iter().copied()));
+    let (a, b) = (
+        crate_labels(a.iter().copied()),
+        crate_labels(b.iter().copied()),
+    );
     a.is_empty() || b.is_empty() || a.iter().any(|l| b.contains(l))
 }
 

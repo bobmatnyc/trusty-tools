@@ -130,7 +130,15 @@ fn member_refusal<R: GhRunner>(
     head: &str,
 ) -> anyhow::Result<Option<String>> {
     let num = n.to_string();
-    let a = argv(&["pr", "view", &num, "--repo", slug, "--json", "state,headRefOid"]);
+    let a = argv(&[
+        "pr",
+        "view",
+        &num,
+        "--repo",
+        slug,
+        "--json",
+        "state,headRefOid",
+    ]);
     let live: MemberLive = serde_json::from_str(&gh.run(&a)?.stdout_ok(&a)?)
         .map_err(|e| anyhow::anyhow!("cannot parse the state of member #{n}: {e}"))?;
     if !live.state.eq_ignore_ascii_case("OPEN") {
