@@ -16,7 +16,7 @@
 #   of the two bugs above. This file is that proof, mirroring
 #   `check_semver_selftest.sh` and `check_semver_types_selftest.sh`.
 #
-# What: two groups of cases.
+# What: three groups of cases.
 #
 #   EXTRACTION (scripts/extract_contracts.py, driven directly — it is the
 #   piece `check_contracts.sh --crate` calls after building rustdoc JSON, and
@@ -44,7 +44,16 @@
 #     8. zero common items — both artifacts are individually valid but name no
 #        item in common, so nothing was actually compared. Exit 3.
 #
-#   Every fail-closed case (2, 3, 4, 7, 8) asserts exit 3 SPECIFICALLY, not
+#   TOOLCHAIN PIN (`check_contracts.sh --crate` with stub `rustup` and `cargo`
+#   on PATH, and the text of pre-publish.yml):
+#     9. --print-toolchain prints one dated nightly.
+#    10. the pinned nightly is missing while others are installed. Exit 3 with
+#        the install command, and cargo is never called.
+#    11. the pinned nightly is installed: cargo is called with exactly it.
+#    12. pre-publish.yml's contracts job installs what --print-toolchain
+#        prints, and the date is written once, in check_contracts.sh.
+#
+#   Every fail-closed case (2, 3, 4, 7, 8, 10) asserts exit 3 SPECIFICALLY, not
 #   merely "nonzero" — case 6 (drift) is also nonzero (exit 1), and confusing
 #   "no verdict was computed" with "a verdict found a problem" is exactly the
 #   distinction this gate exists to keep visible to a caller (preflight-publish.sh
@@ -63,6 +72,8 @@
 #   exercise them completely without a build.
 #
 # Usage:  bash scripts/check_contracts_selftest.sh
+#   CONTRACTS_GATE / CONTRACTS_WORKFLOW point the pin cases at a mutant or an
+#   older copy, to show they can fail. The gate copy must sit in scripts/.
 # Exit:   0 when every case behaves; 1 (naming the case) when one does not.
 #
 # Portability: bash 3.2 (macOS) and bash 5 (Linux CI). Needs python3, which
@@ -72,7 +83,8 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(git -C "$SCRIPT_DIR" rev-parse --show-toplevel)"
-GATE="${REPO_ROOT}/scripts/check_contracts.sh"
+GATE="${CONTRACTS_GATE:-${REPO_ROOT}/scripts/check_contracts.sh}"
+WORKFLOW="${CONTRACTS_WORKFLOW:-${REPO_ROOT}/.github/workflows/pre-publish.yml}"
 EXTRACTOR="${REPO_ROOT}/scripts/extract_contracts.py"
 FIXTURES="${REPO_ROOT}/scripts/test-data/contracts"
 
@@ -242,6 +254,107 @@ elif [[ "$OUT" != *"0 contracted items are present in both artifacts"* ]]; then
   fail_case "comparison/empty-common: refused without saying nothing was shared, so it may be failing for an unrelated reason" "$OUT"
 else
   pass_case "two artifacts with no item in common are refused, not compared (exit 3)"
+fi
+
+# ===========================================================================
+# 9. The pin: --print-toolchain prints one dated nightly.
+# ===========================================================================
+STUB="$(mktemp -d "${TMPDIR:-/tmp}/contracts-selftest.XXXXXX")"
+trap 'rm -rf "$STUB"' EXIT
+CARGO_LOG="${STUB}/cargo.log"
+PIN="$(cd "$REPO_ROOT" && bash "$GATE" --print-toolchain 2>/dev/null)" || true
+if [[ ! "$PIN" =~ ^nightly-[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then
+  fail_case "pin/print: --print-toolchain did not print one dated nightly" "got: '${PIN}'"
+  PIN="nightly-0000-00-00" # so the cases below still run, and fail
+else
+  pass_case "--print-toolchain prints a dated nightly"
+fi
+
+# `rustup toolchain list` prints $TOOLCHAINS. `cargo metadata` names one crate,
+# and every other cargo call is logged and succeeds without writing a file.
+# shellcheck disable=SC2016  # the stubs' own variables, written literally
+printf '%s\n' '#!/usr/bin/env bash' 'printf "%s\n" "$TOOLCHAINS"' >"${STUB}/rustup"
+# shellcheck disable=SC2016
+printf '%s\n' '#!/usr/bin/env bash' \
+  'if [ "$1" = "metadata" ]; then' \
+  '  echo "{\"packages\":[{\"name\":\"contracts-selftest-demo\",\"features\":{\"f\":[]}}]}"' \
+  '  exit 0' \
+  'fi' \
+  'echo "$*" >>"$CARGO_LOG"' >"${STUB}/cargo"
+chmod +x "${STUB}/rustup" "${STUB}/cargo"
+
+# run_gate_crate <toolchain list> — the --crate mode against the stubs.
+run_gate_crate() {
+  RC=0
+  : >"$CARGO_LOG"
+  OUT="$(cd "$REPO_ROOT" && PATH="${STUB}:${PATH}" TOOLCHAINS="$1" CARGO_LOG="$CARGO_LOG" \
+    bash "$GATE" --crate contracts-selftest-demo 2>&1)" || RC=$?
+  CALLS="$(cat "$CARGO_LOG")"
+}
+OTHERS=$'stable-x86_64-unknown-linux-gnu (default)\nnightly-x86_64-unknown-linux-gnu\nnightly-2001-01-01-x86_64-unknown-linux-gnu'
+
+# ===========================================================================
+# 10. The pinned nightly is missing, others are installed: NO VERDICT.
+# ===========================================================================
+run_gate_crate "$OTHERS"
+if [[ -n "$CALLS" ]]; then
+  fail_case "pin/missing: another toolchain was used instead" "cargo ${CALLS}" "$OUT"
+elif [[ "$RC" -ne 3 ]]; then
+  fail_case "pin/missing: expected exit 3 (NO VERDICT), got ${RC}" "$OUT"
+elif [[ "$OUT" != *"NO VERDICT"* ]]; then
+  fail_case "pin/missing: exit 3 without saying NO VERDICT" "$OUT"
+elif [[ "$OUT" != *"rustup toolchain install ${PIN} --profile minimal"* ]]; then
+  fail_case "pin/missing: the message does not give the install command for ${PIN}" "$OUT"
+else
+  pass_case "a missing pinned nightly is refused, no other one is used (exit 3)"
+fi
+
+# ===========================================================================
+# 11. The pinned nightly is installed: cargo runs with exactly it. The stub
+#     writes no JSON, so the gate itself still ends in NO VERDICT.
+# ===========================================================================
+run_gate_crate "${OTHERS}"$'\n'"${PIN}-x86_64-unknown-linux-gnu"
+if [[ "$CALLS" != "+${PIN} rustdoc "* ]]; then
+  fail_case "pin/used: cargo was not called with +${PIN}" "cargo ${CALLS}" "$OUT"
+elif [[ "$OUT" != *"rustdoc JSON (${PIN},"* ]]; then
+  fail_case "pin/used: the output does not name the toolchain" "$OUT"
+elif [[ "$RC" -ne 3 ]]; then
+  fail_case "pin/used: no JSON was written, expected exit 3, got ${RC}" "$OUT"
+else
+  pass_case "rustdoc is built with exactly the pinned nightly"
+fi
+
+# ===========================================================================
+# 12. pre-publish.yml's contracts job installs what the script prints. The
+#     read step's own `run:` body is executed, not only matched.
+# ===========================================================================
+JOB="$(awk '/^  contracts:/ { on = 1; print; next }
+  on && /^  [A-Za-z0-9_-]+:/ { exit }
+  on' "$WORKFLOW" | grep -vE '^[[:space:]]*#' || true)"
+READ_STEP="$(awk '/^        id: contract-nightly$/ { on = 1; next }
+  on && /^      - / { exit }
+  on && /^        run: [|]/ { body = 1; next }
+  body && /^          / { print substr($0, 11) }' <<<"$JOB")"
+: >"${STUB}/github_output"
+(cd "$REPO_ROOT" && GITHUB_OUTPUT="${STUB}/github_output" bash -e -c "$READ_STEP") >/dev/null 2>&1 || true
+STEP_OUT="$(cat "${STUB}/github_output")"
+# The nightly install step: every line from its `uses:` to the next step.
+INSTALLS="$(awk '/uses: dtolnay\/rust-toolchain@(master|nightly)/ { on = 1; print; next }
+  on && /^      - / { on = 0 }
+  on && NF' <<<"$JOB")"
+# shellcheck disable=SC2016  # a literal workflow expression
+WANT_INSTALL='        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ steps.contract-nightly.outputs.toolchain }}'
+DATES="$(cat "$GATE" "$WORKFLOW" | grep -vE '^[[:space:]]*#' | grep -cE 'nightly-[0-9]{4}' || true)"
+if [[ "$STEP_OUT" != "toolchain=${PIN}" ]]; then
+  fail_case "pin/workflow: the read step does not output ${PIN}" "got: '${STEP_OUT}'"
+elif [[ "$INSTALLS" != "$WANT_INSTALL" ]]; then
+  fail_case "pin/workflow: the contracts job does not install the read step's output" "$INSTALLS"
+elif [[ "$DATES" -ne 1 ]]; then
+  fail_case "pin/workflow: a dated nightly is written ${DATES} times in the gate and the workflow, expected 1"
+else
+  pass_case "pre-publish.yml installs the nightly the gate names, written once"
 fi
 
 echo
