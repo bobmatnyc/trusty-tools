@@ -37,9 +37,13 @@ root on the node, the ssh user and containers that mount the run's directory can
   credential from `python3 -I fake_bedrock.py --print-credentials`.
 - **Bind.** The signer listens on 127.0.0.1 only; there is no option to change that. The `Host` header must
   be `127.0.0.1` or `localhost`, with any port.
+- **Driver** (#14692). `GET /tc-run/driver` is answered with 200 and then kept open. `tc-run` holds it for its whole life. When it
+  closes, for whatever cause, the signer logs `ending` with the reason `driver_gone`, admits no call on any connection, and exits 0 within
+  about 5 s. One holder: a second one gets 409 `TC-SIGNER-DRIVER-HELD`, and its end ends nothing. No byte is expected on the
+  connection, so a slow or stopped driver ends nothing. Without a holder only the deadline and a signal end the signer.
 - **Log** (`--log PATH`, default stdout). One JSON line per event: `start` (port, budget, deadline,
   `credential_expires` or `none`, `upstream`, `upstream_fake`, and the signer's `pid`, which `tc-run` watches), `call` (time, model, input/output/cache-read/cache-write tokens, latency_ms, cost_usd,
-  cost_is_worst_case, budget_left_usd, refused, request_id), `refused`, `path_refused`, `stop`. The log holds no
+  cost_is_worst_case, budget_left_usd, refused, request_id), `refused`, `path_refused`, `ending`, `stop`. The log holds no
   credential and no prompt or reply text. AWS error bodies sent to the container have ARNs, 12-digit ids and
   keys masked.
 
@@ -52,7 +56,7 @@ aws configure export-credentials --profile <profile> --format process \
 ```
 
 `tc-run start --signer-log "$RUN_DIR/signer.jsonl" …` then starts the tunnel itself
-(`ssh -N -o ExitOnForwardFailure=yes -o ServerAliveInterval=5 -o ServerAliveCountMax=3 <pinned host-key options> -R <run dir>/signer.sock:127.0.0.1:<signer port> $TC_NODE_HOST`)
+(`ssh -T -o ExitOnForwardFailure=yes -o ServerAliveInterval=5 -o ServerAliveCountMax=3 -o ControlMaster=no -o ControlPath=none <pinned host-key options> -R <run dir>/signer.sock:127.0.0.1:<signer port> -- $TC_NODE_HOST '<rundir.tunnel_text>'`)
 and the forwarder sidecar.
 
 The coder sets `AWS_ENDPOINT_URL_BEDROCK_RUNTIME=http://127.0.0.1:8711` and holds placeholder AWS keys. The AWS
@@ -91,7 +95,8 @@ not block.
 
 **(c) The tunnel drops.** `uds_forward.py` cannot reach the socket, so it resets that connection and exits with
 code 4. Every later call gets connection refused, and the run fails as in (a). The test shows the reset, the
-exit and the refusal, each under 1.0 s (`test_should_fail_fast_then_refuse_when_tunnel_drops`).
+exit and the refusal, each under 1.0 s (`test_should_fail_fast_then_refuse_when_tunnel_drops`). It exits with the same code within
+0.2 s when the socket file is gone, also with an open connection, which would keep the tunnel's ssh alive (#14692).
 
 **(d) A silent partition.** The node's sshd still holds the socket, but nothing answers. `uds_forward.py
 --idle-timeout` (default 300 s, `tc-run --fwd-idle-s`) is the client timeout of a non-streaming call: a
@@ -107,8 +112,7 @@ and the forwarder by pid and ends the run when either exits. The offline proof: 
 **Who ends the signer.** `tc-run` does, as the last step of its run (#14626, `../README.md`, "The end of the signer"). It
 sends SIGTERM to the recorded pid with the recorded start time. The signer then closes its port, waits up to 5 s for
 calls in flight, logs `stop` with the reason `signal`, and exits 0. The log cannot name the sender; `run.json`
-`signer_end` does. When the driver was killed and no verb follows, the signer's own deadline ends it (reason `deadline`,
-exit 3). A signer that no run uses is ended by hand: `kill <pid>`, the pid of its `start` line.
+`signer_end` does. When the driver was killed, the signer ends itself (reason `driver_gone`, exit 0): see "Driver" above. A signer that no run uses is ended by hand: `kill <pid>`, the pid of its `start` line.
 
 **(b) The signer reaches the budget.**
 
