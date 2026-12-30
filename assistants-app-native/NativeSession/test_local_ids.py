@@ -57,7 +57,7 @@ class PasskeyDomain(unittest.TestCase):
 
     def test_a_value_that_is_not_a_bare_host_stops(self):
         for value in ("https://passkeys.example.test", "passkeys.example.test/x", "Passkeys.Example.Test",
-                      "localhost", "-a.example.test", "a b.example.test"):
+                      "localhost", "-a.example.test", "a b.example.test", "passkeys.example.test\n"):
             with self.subTest(value=value), self.assertRaises(SystemExit):
                 local_ids.passkey_domain(local_ids.CONFIG, {"TA_PASSKEY_DOMAIN": value})
 
@@ -76,9 +76,11 @@ class MacEntitlements(unittest.TestCase):
 
     def test_no_domain_or_no_team_stops(self):
         with tempfile.TemporaryDirectory() as tmp:
-            for environ in ({"DEVELOPMENT_TEAM": "TEAMID1234"}, {"TA_PASSKEY_DOMAIN": "passkeys.example.test"}):
-                with self.subTest(environ=environ), self.assertRaises(SystemExit):
-                    local_ids.mac_entitlements(self.TEMPLATE, local_ids.CONFIG.parent / tmp, environ)
+            base = {"TA_APP_ID_PREFIX": "org.example.ta"}
+            for missing, environ in (("TA_PASSKEY_DOMAIN", {"DEVELOPMENT_TEAM": "TEAMID1234"}),
+                                     ("DEVELOPMENT_TEAM", {"TA_PASSKEY_DOMAIN": "passkeys.example.test"})):
+                with self.subTest(missing=missing), self.assertRaisesRegex(SystemExit, missing):
+                    local_ids.mac_entitlements(self.TEMPLATE, Path(tmp), {**base, **environ})
 
     def test_an_unknown_setting_stops(self):
         with self.assertRaises(SystemExit):

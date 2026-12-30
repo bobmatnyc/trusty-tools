@@ -59,7 +59,7 @@ def passkey_domain(config=CONFIG, environ=os.environ):
     """
     value = (environ.get(PASSKEY_DOMAIN) or settings(config / "Local.xcconfig").get(PASSKEY_DOMAIN)
              or settings(config / "Shared.xcconfig").get(PASSKEY_DOMAIN) or "")
-    if value and not HOST.match(value):
+    if value and not HOST.fullmatch(value):
         raise SystemExit(f"{PASSKEY_DOMAIN} must be a bare host name, such as passkeys.example.test.")
     return value
 

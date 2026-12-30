@@ -1,6 +1,10 @@
 import Foundation
 import XCTest
+#if os(iOS)
+@testable import Trusty
+#else
 @testable import TrustyDesktop
+#endif
 
 /// Why: the passkey domain must come only from the `TA_PASSKEY_DOMAIN` build
 /// setting, and an empty setting must leave passkeys off.
