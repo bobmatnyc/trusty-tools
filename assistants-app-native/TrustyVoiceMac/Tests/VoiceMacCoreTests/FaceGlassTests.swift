@@ -27,7 +27,7 @@ struct FaceGlassTests {
         }
     }
 
-    /// Also the large hourglass while the app starts or writes.
+    /// Also the large hourglass while the app starts, and the microphone while it writes.
     @Test func aSymbolThatIsOffIsStillSeenOnEachDesktop() {
         for (desktop, clearness) in desktops.flatMap({ desktop in choices.map { (desktop, $0) } }) {
             let film = desktop * clearness, left = FaceGlass.disabledSymbol

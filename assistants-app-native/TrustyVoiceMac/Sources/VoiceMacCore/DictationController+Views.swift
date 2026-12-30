@@ -201,7 +201,8 @@ extension DictationController {
         case .preparing: "Preparing"
         case .recording: "Recording"
         case .transcribing: "Writing"
-        case .inserting: isPasting ? "Pasting" : "Inserting"
+        // After a recording the app writes until macOS took the key press. The Insert button has nothing to write.
+        case .inserting: isPasting ? "Pasting" : pasteRoll == nil ? "Inserting" : "Writing"
         case .notice: "Message"
         case .held: "Text kept"
         }

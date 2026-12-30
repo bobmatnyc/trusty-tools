@@ -18,6 +18,8 @@ import Testing
         #expect(rig.app.showsBand(isRound: true) == (view == .mini) && rig.app.showsBand(isRound: false) == (view == .full))
         rig.pauses.isHeld = true
         rig.keys.press(13, .option)
+        #expect(rig.app.band != .idle, "the lines after the stop too")
+        #expect(rig.app.showsBand(isRound: true) == (view == .mini) && rig.app.showsBand(isRound: false) == (view == .full))
         await rig.wait { rig.pauses.isWaiting }
         #expect(rig.app.isPasting)
         #expect(rig.app.showsBand(isRound: true) == (view == .mini) && rig.app.showsBand(isRound: false) == (view == .full))

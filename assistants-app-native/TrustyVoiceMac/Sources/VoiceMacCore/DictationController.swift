@@ -26,9 +26,12 @@ public enum Phase: Equatable, Sendable {
 /// Test: `DictationControllerTests`, `ShortcutEditingTests`
 @MainActor @Observable public final class DictationController {
     public internal(set) var phase = Phase.idle {
-        didSet { syncHotKeys() }
+        didSet {
+            syncHotKeys()
+            dropLinesWithoutWork()
+        }
     }
-    /// The paste that runs now, or has just ended; see DictationController+Paste.swift.
+    /// The turning lines while the app writes and pastes, and just after it; see DictationController+Paste.swift.
     public internal(set) var pasteRoll: PasteRoll?
     /// The picture of the sound for `ScopeTrace` and `ScopeWave`.
     public let scope = ScopeModel()
@@ -175,7 +178,7 @@ public enum Phase: Equatable, Sendable {
         isAccessibilityMissing = !ports.permissions.accessibility
         isPaneOpen = showsClashNote
         syncHotKeys()
-        insertion.pressed = { [weak self] in self?.pasteRoll = PasteRoll(began: .now) }
+        insertion.pressed = { [weak self] in self?.beginPaste() }
         desk.isDictating = { [weak self] in self?.isDictating == true }
         refreshEngine()
         // The engine that is not chosen may have left something too.
@@ -454,6 +457,8 @@ public enum Phase: Equatable, Sendable {
         inputs.stop = ports.focus.inputCount
         if !isLocked, isSecure(ports.focus.focusedField()) { isPrivate = true }
         if early { brokeEarly = true }
+        // Together with the phase, so that no picture is between the wave and the lines.
+        pasteRoll = .afterCapture(at: .now)
         phase = .transcribing
         ports.log.note(.stopped)
         enqueue { [weak self] in await self?.deliver(id, stopped) }

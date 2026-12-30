@@ -155,7 +155,7 @@ struct MainControl: View {
             RoundButton(name: "Stop and write", symbol: "stop.fill", size: size, tint: Color(red: 0.8, green: 0.1, blue: 0.12),
                         isOnGlass: isOnGlass) { app.toggle() }
         case .busy:
-            RoundButton(name: "\(app.statusWord), please wait", symbol: "hourglass", size: size, isOnGlass: isOnGlass) {}
+            RoundButton(name: "\(app.statusWord), please wait", symbol: app.busySymbol, size: size, isOnGlass: isOnGlass) {}
                 .disabled(true)
         }
     }

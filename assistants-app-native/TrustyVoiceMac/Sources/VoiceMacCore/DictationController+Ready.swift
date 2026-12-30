@@ -38,9 +38,9 @@ public enum WatchAnswer: Sendable { case attached, notYet, refused }
 extension DictationController {
     public static let readyWords = "Ready to dictate"
 
-    /// The focus is watched only while the cue could be seen.
+    /// The focus is watched only while the cue could be seen, and not while the last lines of a paste rise out.
     public var wantsReadyCue: Bool {
-        phase == .idle && draft == nil && desk.holder == nil && isMiniVisible && !isAccessibilityMissing
+        phase == .idle && pasteRoll == nil && draft == nil && desk.holder == nil && isMiniVisible && !isAccessibilityMissing
     }
 
     public var isReadyToDictate: Bool {

@@ -1,9 +1,9 @@
 import SwiftUI
 import VoiceMacCore
 
-/// Why: a paste is seen in the place of the wave.
+/// Why: the writing and the paste are seen in the place of the wave.
 /// What: the turning tube of lines, at most 60 pictures a second and only in a window that can be seen. With Reduce Motion the lines
-/// stand still; the word "Pasting" is the status word of the app. The view is there only while the paste runs and its last lines rise out.
+/// stand still. The view stays from the end of the recording until the last lines of the paste rise out, so nothing starts again.
 /// Test: by hand on a Mac, and `PastePictureTests`; the lines are tested in `PasteBandTests`.
 public struct PasteBand: View {
     private let roll: PasteRoll
@@ -30,7 +30,7 @@ public struct PasteBand: View {
         // One fixed label, not a new one for each picture.
         .accessibilityElement(children: .ignore)
         .accessibilityAddTraits(.isImage)
-        .accessibilityLabel(roll.ended == nil ? "Pasting" : "Not recording.")
+        .accessibilityLabel(roll.label)
     }
 }
 

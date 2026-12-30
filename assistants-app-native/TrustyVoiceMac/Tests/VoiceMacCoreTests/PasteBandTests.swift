@@ -7,10 +7,20 @@ import Testing
 @MainActor struct PasteBandTests {
     let rig = Rig()
 
-    /// True once `pasteRoll` changed, even for a moment that no test sees.
+    /// True once something happened, even for a moment that no test sees.
     private final class Flag: @unchecked Sendable { var isSet = false }
 
+    /// Set when the app begins to say "Pasting", which only this call does.
     private func watchForPaste() -> Flag {
+        let flag = Flag(), begin = rig.app.insertion.pressed
+        rig.app.insertion.pressed = {
+            flag.isSet = true
+            begin()
+        }
+        return flag
+    }
+
+    private func watchForLines() -> Flag {
         let flag = Flag(), app = rig.app
         withObservationTracking { _ = app.pasteRoll } onChange: { flag.isSet = true }
         return flag
@@ -23,7 +33,7 @@ import Testing
         await rig.wait { rig.pauses.isWaiting }
     }
 
-    @Test func theLinesRunFromTheKeyPressToTheEnd() async {
+    @Test func theWordPastingRunsFromTheKeyPressToTheEnd() async {
         await rig.record()
         #expect(rig.app.band == .recording)
         var isEarly = true
@@ -32,7 +42,7 @@ import Testing
         #expect(!isEarly && rig.mac.presses == 1)
         #expect(rig.app.calmBand == rig.app.band)
         #expect(rig.app.isPasting && rig.app.phase == .inserting && rig.app.statusWord == "Pasting")
-        #expect(rig.app.band != .recording && rig.app.band != .idle)
+        #expect(rig.app.band != .recording && rig.app.band != .idle && rig.app.pasteRoll?.label == "Pasting")
         rig.pauses.release()
         await rig.app.settle()
         #expect(!rig.app.isPasting && rig.app.phase == .idle && rig.app.band == .idle)
@@ -69,19 +79,21 @@ import Testing
         rig.keys.press(13, .option)
         #expect(rig.app.phase == .starting && rig.app.pasteRoll == nil && rig.app.band == .idle)
         // The end of the old lines says nothing about newer ones.
-        let newer = PasteRoll(began: .distantPast)
+        let newer = PasteRoll(began: .distantPast, ended: .distantPast)
         rig.app.pasteRoll = newer
         rig.pauses.release()
         await rig.app.settle()
         #expect(rig.app.pasteRoll == newer && rig.app.phase == .recording)
     }
 
-    @Test func aLongLookBeforeThePasteShowsNoLines() async {
+    /// The lines turn already, but the word does not say that a paste runs.
+    @Test func aLongLookBeforeThePasteSaysWriting() async {
         await rig.record()
         let flag = watchForPaste()
         rig.mac.emptyLooks = 1_000
         await pasteAndWait()
-        #expect(rig.app.phase == .inserting && rig.app.band == .idle && rig.app.statusWord == "Inserting")
+        #expect(rig.app.phase == .inserting && rig.app.band != .idle && rig.app.statusWord == "Writing" && !rig.app.isPasting)
+        #expect(rig.app.pasteRoll?.label == "Writing")
         #expect(!flag.isSet && rig.mac.presses == 0)
         rig.mac.emptyLooks = 0
         rig.pauses.release()
@@ -96,6 +108,7 @@ import Testing
         #expect(rig.app.phase == .held("secret words", .focusMoved) && rig.app.band == .idle)
         rig.pauses.isHeld = true
         rig.app.insertHeldText()
+        #expect(rig.app.phase == .inserting && rig.app.band == .idle && rig.app.statusWord == "Inserting", "no recording has ended")
         await rig.wait { rig.pauses.isWaiting }
         #expect(rig.app.isPasting)
         rig.pauses.release()
@@ -115,7 +128,7 @@ import Testing
     }
 
     @Test(arguments: [Reason.focusMoved, .noField, .secureField, .accessibilityMissing, .clipboardUnreadable, .pasteFailed, .stoppedEarly])
-    func withoutAPasteThereAreNoLinesNotForAMoment(reason: Reason) async {
+    func withoutAPasteTheLinesEndAtOnceAndNothingSaysPasting(reason: Reason) async {
         if reason == .noField { rig.mac.focused = nil }
         await rig.record()
         let flag = watchForPaste()
@@ -130,14 +143,15 @@ import Testing
         }
         if reason == .stoppedEarly { await rig.app.settle() } else { await rig.optionW() }
         #expect(rig.app.phase == .held("secret words", reason))
-        #expect(!flag.isSet && rig.app.band == .idle)
+        #expect(!flag.isSet && rig.app.pasteRoll == nil && rig.app.band == .idle && rig.app.calmBand == .idle)
+        #expect(rig.app.pasteEnd == nil, "no last lines, which would look like a success")
     }
 
     @Test func aCopyShowsNoLines() async {
         await rig.record()
         rig.mac.focused = 2
         await rig.optionW()
-        let flag = watchForPaste()
+        let flag = watchForLines()
         rig.app.copyHeldText()
         rig.app.copyLastText()
         #expect(rig.mac.clipboardText == "secret words" && !flag.isSet && rig.app.band == .idle)

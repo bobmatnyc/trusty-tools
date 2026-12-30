@@ -1,24 +1,34 @@
 import Foundation
 
-/// A paste that macOS has accepted. `DictationController.pasteRoll` has it from the key press to the end of the insertion.
+/// The turning lines, from the end of the capture through the writing and the paste. `DictationController.pasteRoll` has them.
 public struct PasteRoll: Equatable, Sendable {
+    /// Stays the same through all of it, so the lines never start again.
     public let began: Date
+    /// macOS has accepted the key press. Before that the app only writes.
+    public let isPaste: Bool
     /// The text arrived then. The lines that are in the band still rise out of it; nothing is pasted any more.
     public let ended: Date?
 
-    public init(began: Date, ended: Date? = nil) {
+    public init(began: Date, isPaste: Bool = false, ended: Date? = nil) {
         self.began = began
+        self.isPaste = isPaste
         self.ended = ended
     }
+
+    /// Right after a recording. The lines have appeared already, so the wave turns into them without an empty picture.
+    static func afterCapture(at end: Date) -> PasteRoll { PasteRoll(began: end.addingTimeInterval(-PasteLines.fadeIn)) }
+
+    /// For VoiceOver, in the place of the wave.
+    public var label: String { ended != nil ? "Not recording." : isPaste ? "Pasting" : "Writing" }
 }
 
 /// What the band of the wave shows, in Mini and in Full.
 public enum Band: Equatable, Sendable {
     case idle, recording
-    case pasting(PasteRoll)
+    case rolling(PasteRoll)
 }
 
-/// Why: a paste must look like something else than a recording.
+/// Why: writing and pasting must look like something else than a recording.
 /// What: level lines on a tube that lies on its side and turns, so that they go up at the front, into the field. They sit at
 /// even angles; seen from the front they are closer together, thinner and fainter near both edges of the band. The far side
 /// is not drawn. The whole tube is there from the first moment, because a paste is short.
@@ -44,7 +54,7 @@ public enum PasteLines {
     /// Seconds in which the tube appears.
     static let fadeIn = 0.1
 
-    /// `time`: seconds since the key press. After `end` no line comes any more, and all of them fade.
+    /// `time`: seconds since `PasteRoll.began`. After `end` no line comes any more, and all of them fade.
     public static func lines(at time: Double, endedAt end: Double? = nil) -> [Line] {
         let time = time.isFinite ? min(max(time, 0), 1e6) : 0, newest = Int(time / spacing)
         let rest = end.map { min(max(1 - (time - $0) / tail, 0), 1) } ?? 1

@@ -29,7 +29,7 @@ import Testing
                 files += 2
             }
         }
-        #expect(files == 28)
+        #expect(files == 40)
     }
 
     private func shots() async -> [Shot] {
@@ -37,18 +37,27 @@ import Testing
         let rig = Rig()
         await rig.record()
         shots.append(Shot(name: "1-recording", band: rig.app.band, word: rig.app.statusWord))
-        rig.pauses.isHeld = true
+        rig.transcriber.hangs = true
         rig.keys.press(13, .option)
+        // `seconds` counts from `began`, and at the stop the lines have appeared already.
+        shots.append(Shot(name: "8-stopped-first-picture", band: rig.app.band, word: rig.app.statusWord, seconds: PasteLines.fadeIn))
+        shots.append(Shot(name: "9-writing-after-1s", band: rig.app.band, word: rig.app.statusWord, seconds: PasteLines.fadeIn + 1))
+        shots.append(Shot(name: "10-writing-reduce-motion", band: rig.app.calmBand, word: rig.app.statusWord, isCalm: true))
+        await rig.wait { rig.transcriber.isFinishing }
+        rig.pauses.isHeld = true
+        rig.transcriber.releaseFinish()
         await rig.wait { rig.pauses.isWaiting }
+        // So long after the key press, which came one second after the stop.
         for (number, seconds) in [(2, 0.05), (3, 0.1), (4, 0.2)] {
-            shots.append(Shot(name: "\(number)-pasting-\(Int(seconds * 1_000))ms", band: rig.app.band, word: rig.app.statusWord, seconds: seconds))
+            shots.append(Shot(name: "\(number)-pasting-\(Int(seconds * 1_000))ms", band: rig.app.band, word: rig.app.statusWord,
+                              seconds: PasteLines.fadeIn + 1 + seconds))
         }
         shots.append(Shot(name: "5-pasting-reduce-motion", band: rig.app.calmBand, word: rig.app.statusWord, isCalm: true))
         rig.pauses.release()
         await rig.app.settle()
         // The app is idle; the band as it is 0.2 seconds after a paste of 0.2 seconds.
         let began = Date(timeIntervalSinceReferenceDate: 0)
-        shots.append(Shot(name: "6-idle-last-lines", band: .pasting(PasteRoll(began: began, ended: began.addingTimeInterval(0.2))),
+        shots.append(Shot(name: "6-idle-last-lines", band: .rolling(PasteRoll(began: began, isPaste: true, ended: began.addingTimeInterval(0.2))),
                           word: rig.app.statusWord, seconds: 0.4))
         let other = Rig()
         await other.record()
@@ -111,7 +120,7 @@ import Testing
             switch shot.band {
             case .recording:
                 ScopeDrawing(picture: Self.voice, form: form, isRecording: true, isCalm: false, date: Self.voice.arrival.addingTimeInterval(0.12))
-            case .pasting(let roll):
+            case .rolling(let roll):
                 PasteDrawing(roll: roll, form: form, isCalm: shot.isCalm, date: roll.began.addingTimeInterval(shot.seconds))
             case .idle:
                 ScopeDrawing(picture: SoundPicture(), form: form, isRecording: false, isCalm: false)
