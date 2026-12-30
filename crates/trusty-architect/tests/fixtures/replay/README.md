@@ -1398,7 +1398,7 @@ sender, text and id is made up, and no name has the `tm-` session shape
   that commit too.
 - `help*`, `bad-arg-*`: the argparse paths. `--done` in `help-reply` and
   `bad-arg-reply-text-missing` was added by hand: the option is the port's
-  own (#14516).
+  own (#14516). So was the `codex wake:` line of `reply-ok-plain`.
 
 Not recorded: a run that ends in a traceback (see the README's MCP bridge
 departures), and a status command whose output is not UTF-8 (a fake's

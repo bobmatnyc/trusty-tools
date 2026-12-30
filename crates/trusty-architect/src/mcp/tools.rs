@@ -29,15 +29,17 @@ use std::time::{Duration, Instant};
 
 use super::{
     Deps, Fault, MAX_STATUS_BYTES, MAX_TEXT, MAX_WAIT, NOT_OWNER, POLL_SECS, STATUS_TIMEOUT,
-    codex::{Ack, record_event_ack, record_thread},
-    has_ctrl, id_ok, sender_ok,
+    codex::{Ack, is_blank, record_event_ack, record_thread},
+    has_ctrl, id_ok,
+    route::check_caller,
+    sender_ok,
     verify::{Cause, Claim, verdict},
 };
 use crate::classify::alerts::iso;
 use crate::inbox::cursor::{Inbox, text_lines};
 use crate::inbox::receipt::{makedirs, py_os_error};
 use crate::process::{RunFailure, run_bounded};
-use crate::profiles::odict::{dict, text};
+use crate::profiles::odict::{as_str, dict, text};
 use crate::pyjson_load::{PyInt, PyValue, loads};
 use crate::pystr::strip;
 use crate::pyval::{get, py_str, type_name};
@@ -220,10 +222,13 @@ pub fn send(
         let _ = writeln!(err, "architect-mcp: full-body store failed: {}", bare(&e));
     }
     // #14516: after the queue write, so a failed record never refuses the message.
-    record_thread(inbox, &mid, sender, meta, err);
-    Ok(format!(
-        "queued id={mid} kind={kind}. {NOT_OWNER} Read the answer with architect_get_reply(id)."
-    ))
+    let next = match record_thread(inbox, &mid, meta, err) {
+        Ok(()) => "Read the answer with architect_get_reply(id).".to_owned(),
+        Err(why) => format!(
+            "The thread that asked is NOT recorded ({why}): every reply to this message is held and this thread cannot fetch it. Repair that, then send the message again."
+        ),
+    };
+    Ok(format!("queued id={mid} kind={kind}. {NOT_OWNER} {next}"))
 }
 
 /// One status command's body; [`Fault::Value`] for output that is not UTF-8.
@@ -324,7 +329,9 @@ fn wait_secs(v: &PyValue) -> Result<f64, ToolFail> {
 /// deadline (`now + min(wait, 120)`) passes, sleeping 2 s between reads.
 /// Returns the text, with an [`Ack`] when it holds replies. With `ack`, the
 /// event id of a stored reply to this message, it records the ack and answers
-/// at once, without the replies; any other `ack` is refused.
+/// at once, without the replies; any other `ack` is refused. `meta` is the
+/// call's `_meta`: every read and every ack is refused unless its thread is the
+/// one that gets the replies to the message ([`super::route`]).
 /// Test: `an_ack_is_recorded_and_answered_without_the_body`,
 /// `an_ack_for_another_message_or_an_unknown_event_is_refused`, `an_ack_never_waits`, the `serve-get-reply-*` recordings, `get_reply_waits_then_reports_pending`,
 /// `get_reply_records_how_many_replies_it_returned`.
@@ -334,6 +341,7 @@ fn wait_secs(v: &PyValue) -> Result<f64, ToolFail> {
 /// cannot be written; a crash for an int past the float range.
 pub fn get_reply(
     args: &PyValue,
+    meta: Option<&PyValue>,
     d: &Deps<'_>,
     inbox: &Inbox,
 ) -> Result<(String, Option<Ack>), ToolFail> {
@@ -346,8 +354,18 @@ pub fn get_reply(
         }
     };
     let wait = wait_secs(get(args, "wait_seconds").unwrap_or(&PyValue::Int(PyInt::Small(0))))?;
+    // A thread id that is no string is one no message has.
+    let caller = meta
+        .and_then(|m| get(m, "threadId"))
+        .filter(|t| !is_blank(t))
+        .map(|t| as_str(Some(t)).unwrap_or("?"));
+    let allowed = || {
+        check_caller(inbox, mid, caller)
+            .map_err(|why| ToolFail::Refused(format!("{why}; nothing was returned or recorded")))
+    };
     // #14516: a null `ack` is an absent one, as clients that fill in every property send it.
     if let Some(ack) = get(args, "ack").filter(|a| !matches!(a, PyValue::Null)) {
+        allowed()?;
         let known = read_replies(inbox, mid).len();
         let event = match ack {
             PyValue::Str(s) if (1..=known).any(|n| *s == format!("{mid}-{n}")) => s,
@@ -364,6 +382,8 @@ pub fn get_reply(
     let deadline = d.clock.now_unix() + if MAX_WAIT < wait { MAX_WAIT } else { wait };
     loop {
         let replies = read_replies(inbox, mid);
+        // #14516: after each read, so a redirect made while this call waits counts.
+        allowed()?;
         if !replies.is_empty() {
             let field = |r: &PyValue, k: &str| get(r, k).map_or_else(|| "None".to_owned(), py_str);
             let lines: Vec<String> = replies
