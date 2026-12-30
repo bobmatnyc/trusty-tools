@@ -1160,3 +1160,40 @@ fn every_command_the_skill_tells_a_pm_to_run_is_allowed() {
     }
     assert!(SKILL.contains("Do not pass `--python`"));
 }
+
+/// Why: mm-T0r (Architect ruling 2026-12-30 14:54Z) — a kuzu import is an
+/// operator-only `trusty-memory-admin` action. Each skill command, spelled for
+/// the admin binary, must be denied to an agent.
+/// Catches: the #9794 exception widened to the admin binary.
+/// Test: itself.
+#[test]
+fn every_skill_command_through_the_admin_binary_is_denied() {
+    let fx = Fx::new();
+    let commands = skill_pm_commands();
+    assert_eq!(commands.len(), 9, "{commands:#?}");
+    for command in &commands {
+        assert!(command.contains("trusty-memory import kuzu"), "{command:?}");
+        let admin = command.replace(
+            "trusty-memory import kuzu",
+            "trusty-memory-admin import kuzu",
+        );
+        assert!(admin.contains("trusty-memory-admin"), "{admin:?}");
+        assert!(bash(&fx, &admin).is_some(), "{admin:?}");
+    }
+}
+
+/// Why: mm-T0r — the three kuzu-import deny texts must send an agent to no
+/// command: they name the import as operator-only through
+/// `trusty-memory-admin`, and no longer show the old verb.
+/// Catches: a deny text that still spells `trusty-memory import kuzu`.
+/// Test: itself.
+#[test]
+fn the_kuzu_import_deny_texts_point_at_the_operator_only_admin_binary() {
+    use crate::commands::pm_guard_kuzu_exception::{grammar_reason, python_reason};
+    use crate::commands::pm_guard_kuzu_import::text_rule_reason;
+    for text in [text_rule_reason(), grammar_reason(), python_reason()] {
+        assert!(text.contains("trusty-memory-admin"), "{text}");
+        assert!(text.contains("operator-only"), "{text}");
+        assert!(!text.contains("trusty-memory import kuzu"), "{text}");
+    }
+}
