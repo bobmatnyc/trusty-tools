@@ -10,7 +10,8 @@ only a weaker suggestion (``RANK``). ``link`` sets ``project`` and
 ``project_source``, clears the suggestion and appends one ``project_history``
 row ``{"at", "from", "to", "actor", "source"}`` when the project changes.
 ``act`` runs ``accept`` (409 without a suggestion), ``dismiss`` (409 without
-one; remembered in ``dismissed_projects``) or ``unlink`` (back to ``Unsorted``).
+one; remembered in ``dismissed_projects``) or ``unlink`` (back to ``Unsorted``;
+a no-op for a thread already there, which keeps its suggestion).
 A record written before #14797 lacks these keys and reads as having none, so
 loading it changes nothing. The project changes no permission, search scope
 or file location; nothing here reaches the ask.
@@ -56,11 +57,13 @@ def link(item: dict[str, Any], project: str, project_source: str, row_source: st
             {"at": time.time(), "from": before, "to": project, "actor": "owner", "source": row_source})
 
 
-def act(item: dict[str, Any], action: str) -> None:
-    """``accept``, ``dismiss`` or ``unlink``; a ``ThreadError`` 409 when there is nothing to accept or dismiss."""
+def act(item: dict[str, Any], action: str) -> bool:
+    """``accept``, ``dismiss`` or ``unlink``; True when ``item`` changed, a ``ThreadError`` 409 with nothing to accept or dismiss."""
     if action == "unlink":
+        if item.get("project") == UNSORTED:  # #14797: not linked, so nothing to undo; the suggestion stays
+            return False
         link(item, UNSORTED, "manual", "unlink")
-        return
+        return True
     offered = item.get("suggestion")
     if not offered:
         raise ThreadError(409, "this thread has no project suggestion")
@@ -69,3 +72,4 @@ def act(item: dict[str, Any], action: str) -> None:
     else:
         item.setdefault("dismissed_projects", []).append(offered["project"])
         item["suggestion"] = None
+    return True

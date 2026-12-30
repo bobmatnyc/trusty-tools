@@ -458,7 +458,7 @@ class ThreadStore:
         """
         with self._lock:
             item = self._copy(tid)
-            thread_links.act(item, action)
-            self._save(item)
+            if thread_links.act(item, action):  # #14797: a no-op unlink leaves the file as it is
+                self._save(item)
             return self._summary(item)
 

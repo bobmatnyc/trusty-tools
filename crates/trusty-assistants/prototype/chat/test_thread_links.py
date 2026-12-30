@@ -70,6 +70,16 @@ class LinkTests(ChatCase):
                                              {"from": "notes", "to": "Unsorted", "actor": "owner", "source": "unlink"}])
         self.assertIsNone(self.root_turn(tid)["suggestion"])  # the owner's choice stands; nothing is suggested
 
+    def test_unlinking_an_unlinked_thread_keeps_its_suggestion(self) -> None:
+        # #14797: an unlink of an Unsorted thread changes nothing; the suggestion and later ones still work
+        self.restart({"mock-a": "Planning"})
+        tid = self.turn("mock-a", "hello")["thread"]["id"]
+        status, d = self.act(tid, "unlink")
+        self.assertEqual((status, d["project"], d["project_source"]), (200, "Unsorted", "unsorted"))
+        self.assertEqual(d["suggestion"], {"project": "Planning", "source": "assistant-default"})
+        self.assertEqual(self.root_turn(tid)["suggestion"], {"project": "notes", "source": "root"})
+        self.assertEqual(self.history(tid), [])
+
     def test_accept_or_dismiss_without_a_suggestion_is_refused(self) -> None:
         tid = self.turn("mock-a", "hello")["thread"]["id"]
         for action in ("accept", "dismiss"):
