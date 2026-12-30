@@ -12,13 +12,21 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 import {
+  PALACES_NONE,
+  PALACES_UNKNOWN,
   UNKNOWN,
+  USAGE_UNKNOWN,
+  USAGE_UNKNOWN_TITLE,
   countCell,
+  palaceLastUsedCell,
+  palaceLastUsedTitle,
+  palaceRoster,
   palaceTally,
   sourceBadge,
   statsSource,
   totalCell,
 } from './palaceRows.js';
+import { NEVER, NEVER_TITLE } from './lastUsed.js';
 
 test('a palace counted off disk shows its real numbers, not a dash', () => {
   // The defect this prevents (#6372): the tab printed `—` for every row whose
@@ -121,4 +129,62 @@ test('the Memory tab defaults no metric to zero (#14646)', () => {
   );
   const zeroDefaults = source.match(/metrics\?\.\w+\s*\?\?\s*0\b/g) ?? [];
   assert.deepEqual(zeroDefaults, [], 'a missing figure must render as unknown');
+});
+
+test('an unfinished palace listing reads unknown, a finished empty one reads none (#14646)', () => {
+  // A reply that did not finish its listing sends `palaces: null`.
+  const unknown = palaceRoster({ partial: true, palaces: null });
+  assert.equal(unknown.state, 'unknown');
+  assert.equal(unknown.message, PALACES_UNKNOWN);
+  assert.ok(PALACES_UNKNOWN.includes('unknown'), PALACES_UNKNOWN);
+  assert.notEqual(PALACES_UNKNOWN, PALACES_NONE);
+
+  // A finished listing of an empty store still says so.
+  assert.deepEqual(palaceRoster({ palaces: [] }), {
+    state: 'empty',
+    message: 'No palaces found.',
+  });
+  // A daemon too old to send the key keeps its old reading.
+  assert.equal(palaceRoster({}).state, 'empty');
+
+  const rows = [{ id: 'a' }];
+  assert.deepEqual(palaceRoster({ palaces: rows }), { state: 'rows', rows });
+});
+
+test('a row whose usage was not read shows unknown, a never-used row shows never (#14646)', () => {
+  const NOW = 1_700_000_000;
+  // Usage not read: the daemon nulls both the stamp and the size.
+  const unread = { id: 'a', last_used_unix: null, disk_bytes: null };
+  assert.equal(palaceLastUsedCell(unread, NOW), USAGE_UNKNOWN);
+  assert.equal(USAGE_UNKNOWN, 'unknown');
+  assert.equal(palaceLastUsedTitle(unread), USAGE_UNKNOWN_TITLE);
+
+  // Usage read, never used: the size is a number and the stamp is null.
+  const never = { id: 'b', last_used_unix: null, disk_bytes: 4096 };
+  assert.equal(palaceLastUsedCell(never, NOW), NEVER);
+  assert.equal(palaceLastUsedTitle(never), NEVER_TITLE);
+
+  // A daemon older than schema 5 sends no size; its null stamp stays "never".
+  assert.equal(palaceLastUsedCell({ id: 'c', last_used_unix: null }, NOW), NEVER);
+
+  const used = { id: 'd', last_used_unix: NOW - 300, disk_bytes: 4096 };
+  assert.equal(palaceLastUsedCell(used, NOW), '5m ago');
+});
+
+test('the Memory tab renders the roster and Last Used through the unknown-aware helpers (#14646)', () => {
+  const source = readFileSync(
+    fileURLToPath(new URL('./MemoryTab.svelte', import.meta.url)),
+    'utf8',
+  );
+  assert.ok(
+    !source.includes('No palaces found.'),
+    'the empty message comes from palaceRoster, so a null list cannot print it',
+  );
+  assert.ok(source.includes('{roster.message}'), 'the roster message is rendered');
+  assert.ok(
+    !/formatLastUsed\(p\)|lastUsedTitle\(p\)/.test(source),
+    'a palace row must not read its stamp without the unread check',
+  );
+  assert.ok(source.includes('palaceLastUsedCell(p)'), 'Last Used cell');
+  assert.ok(source.includes('palaceLastUsedTitle(p)'), 'Last Used title');
 });

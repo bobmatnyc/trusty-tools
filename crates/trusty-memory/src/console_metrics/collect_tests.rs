@@ -211,6 +211,12 @@ async fn a_call_while_one_runs_starts_no_second_walk() {
     );
     assert!(second["palace_count"].is_null(), "{second}");
     assert!(second["total_drawers"].is_null(), "{second}");
+    // #14646: no listing ran, so the list is unknown, not an empty store.
+    assert!(
+        second["palaces"].is_null(),
+        "a busy slot must send a null palace list, never []: {}",
+        second["palaces"]
+    );
     assert_eq!(
         store_calls.load(Ordering::SeqCst),
         1,
@@ -339,7 +345,74 @@ async fn a_listing_error_is_partial_not_an_empty_store() {
             metrics[field]
         );
     }
-    assert_eq!(metrics["palaces"], json!([]));
+    assert!(
+        metrics["palaces"].is_null(),
+        "a failed listing must send a null palace list, never []: {}",
+        metrics["palaces"]
+    );
+}
+
+/// Why (#14646): a deadline that passes before the listing finishes left the
+/// reply's palace list as `[]`, which the Memory tab printed as "No palaces
+/// found." on a store full of palaces.
+/// What: a runtime with one blocking thread, held past the deadline, so the
+/// work never starts. The reply must have every phase missing and a null
+/// palace list, never `[]`. The palaces exist, so `[]` would be false.
+/// Test: this is the test.
+#[test]
+fn a_deadline_before_the_listing_sends_no_palace_list() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .max_blocking_threads(1)
+        .enable_all()
+        .build()
+        .expect("runtime");
+    let tmp = tempfile::tempdir().expect("tempdir");
+    // `AppState::new` spawns the BM25 worker, so the state is built inside
+    // this runtime, as in `the_log_names_the_blocking_queue_wait`.
+    let state = {
+        let _enter = runtime.enter();
+        seeded_state(tmp.path())
+    };
+    let busy = Gate::new();
+    let _release_busy = OpenOnDrop(Arc::clone(&busy));
+
+    let metrics = runtime.block_on(async {
+        let blocker = {
+            let busy = Arc::clone(&busy);
+            tokio::task::spawn_blocking(move || busy.wait())
+        };
+        let metrics = reply_within_bound(
+            &state,
+            Plan {
+                deadline: DEADLINE,
+                row_walk: counting_walk(&counter()),
+                store_walk: counting_walk(&counter()),
+            },
+        )
+        .await;
+        busy.open();
+        blocker.await.expect("blocker task");
+        metrics
+    });
+
+    assert_eq!(metrics["partial"], true, "{metrics}");
+    assert_eq!(
+        metrics["missing_phases"],
+        json!([
+            "ram_sample",
+            "list_palaces",
+            "palace_counts",
+            "row_usage",
+            "store_walk"
+        ]),
+        "{metrics}"
+    );
+    assert!(metrics["palace_count"].is_null(), "{metrics}");
+    assert!(
+        metrics["palaces"].is_null(),
+        "a deadline before the listing must send a null palace list, never []: {}",
+        metrics["palaces"]
+    );
 }
 
 /// The seconds a log line gives for the field `name`, written `name 1.23 s`.

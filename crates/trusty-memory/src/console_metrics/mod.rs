@@ -143,12 +143,14 @@ async fn console_metrics_with(state: &AppState, plan: collect::Plan) -> Result<V
 /// Why (#14646): a figure that did not finish before the deadline must read as
 /// unknown. A zero or a partial sum would be shown, and recorded, as complete.
 /// What: every figure whose phase finished is a number, as before; one whose
-/// phase did not is `null`. Rows not counted are `stats_source:
-/// "unavailable"`, and rows whose usage was not read have null `disk_bytes`
-/// and `last_used_unix`. A partial reply adds `partial: true` and
-/// `missing_phases`; a full one carries neither key.
+/// phase did not is `null`, and so is the `palaces` list when the listing did
+/// not finish. Rows not counted are `stats_source: "unavailable"`, and rows
+/// whose usage was not read have null `disk_bytes` and `last_used_unix`. A
+/// partial reply adds `partial: true` and `missing_phases`; a full one carries
+/// neither key.
 /// Test: `a_slow_store_walk_yields_a_partial_reply_within_the_deadline`,
-/// `a_blocked_count_answers_partial_within_the_deadline`.
+/// `a_blocked_count_answers_partial_within_the_deadline`,
+/// `a_deadline_before_the_listing_sends_no_palace_list`.
 fn render_metrics(state: &AppState, collected: &collect::Collected) -> Value {
     let palaces = collected.palaces.as_deref().map_or(&[][..], Vec::as_slice);
     let totals = collected.totals;
@@ -179,7 +181,9 @@ fn render_metrics(state: &AppState, collected: &collect::Collected) -> Value {
         "ram_bytes": collected.ram.and_then(|u| u.ram_bytes),
         "disk_bytes": collected.disk_bytes,
         "data_root": state.data_root.display().to_string(),
-        "palaces": entries,
+        // #14646: null when the listing did not finish (slot busy, deadline,
+        // listing error). `[]` is a finished listing of an empty store.
+        "palaces": collected.palaces.as_ref().map(|_| entries),
     });
     // #6928: the heap / file-backed / compressed split is OMITTED rather than
     // nulled where the OS does not supply it, so a console can tell "this
@@ -379,7 +383,9 @@ fn palace_entry(
     // #6424: null for a palace never used since the stamp shipped — the tab
     // renders that as "never" and sorts it last. #6928: the per-palace half of
     // the tab's disk figure, measured off the directory, so a palace whose
-    // redb counts are unreadable still reports a size.
+    // redb counts are unreadable still reports a size. #14646: a read row's
+    // `disk_bytes` is always a number, so a null `disk_bytes` is how a reader
+    // tells "usage not read" from "never used"; the tab shows it as unknown.
     let last_used_unix = usage.and_then(|u| u.last_used_unix);
     let disk_bytes = usage.map(|u| u.disk_bytes);
     match counts {

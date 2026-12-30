@@ -25,8 +25,13 @@
   // renders. The decision is a tested pure function, not template logic.
   // #14646: the stat cards read through the same rule, so a total a partial
   // reply left null shows as unknown rather than 0.
+  // #14646: a palace list or a row's usage the reply did not finish reads as
+  // "unknown", never as "No palaces found." or "never".
   import {
     countCell,
+    palaceLastUsedCell,
+    palaceLastUsedTitle,
+    palaceRoster,
     palaceTally,
     sourceBadge,
     statsSource,
@@ -35,8 +40,6 @@
   // #6424: the Last Used column and its sort. Shared with the Search tab so
   // both rosters agree on what a missing timestamp means.
   import {
-    formatLastUsed,
-    lastUsedTitle,
     nextSortDirection,
     sortByLastUsed,
     sortIndicator,
@@ -108,14 +111,15 @@
   let ram = $derived(ramUsage(report?.metrics));
   let disk = $derived(diskUsage(report?.metrics));
   let tally = $derived(palaceTally(report?.metrics));
+  let roster = $derived(palaceRoster(report?.metrics));
 
   // #6424: `null` is the daemon's own order — the only way back once a sort has
   // been applied, which is why the header cycles through it.
   let lastUsedSort = $state(null);
   let sortedPalaces = $derived(
     lastUsedSort
-      ? sortByLastUsed(report?.metrics?.palaces ?? [], lastUsedSort)
-      : (report?.metrics?.palaces ?? [])
+      ? sortByLastUsed(roster.rows ?? [], lastUsedSort)
+      : (roster.rows ?? [])
   );
 </script>
 
@@ -217,8 +221,8 @@
          navigates must BE the link, and a link cannot wrap a `<tr>`. The
          Actions column is gone with the inline compact and delete — the row
          itself is now the one control it carries. -->
-    {#if report.metrics?.palaces?.length > 0}
-      <h3 class="sub-title">Palaces (top {report.metrics.palaces.length})</h3>
+    {#if roster.state === 'rows'}
+      <h3 class="sub-title">Palaces (top {roster.rows.length})</h3>
       <div class="list">
         <div class="row head">
           <span aria-hidden="true">ID</span>
@@ -257,7 +261,7 @@
           <span class="num">{countCell(p, 'room_count')}</span>
           <span class="num">{countCell(p, 'kg_triple_count')}</span>
           <span class="num">{palaceDiskCell(p)}</span>
-          <span class="num" title={lastUsedTitle(p)}>{formatLastUsed(p)}</span>
+          <span class="num" title={palaceLastUsedTitle(p)}>{palaceLastUsedCell(p)}</span>
         {/snippet}
 
         {#each sortedPalaces as p (p.id)}
@@ -271,7 +275,7 @@
                 id: p.id,
                 drawers: countCell(p, 'drawer_count'),
                 disk: palaceDiskCell(p),
-                lastUsed: formatLastUsed(p),
+                lastUsed: palaceLastUsedCell(p),
               })}
             >
               {@render palaceCells(p, null)}
@@ -288,7 +292,7 @@
         {/each}
       </div>
     {:else}
-      <p class="empty-hint">No palaces found.</p>
+      <p class="empty-hint">{roster.message}</p>
     {/if}
   {/if}
 </div>
