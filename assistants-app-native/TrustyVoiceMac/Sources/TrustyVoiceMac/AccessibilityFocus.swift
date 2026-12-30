@@ -56,7 +56,11 @@ import VoiceMacCore
                                               isSame: { CFEqual($0, $1) }, look: { Self.lookAtFocus(front) }))
             answer.finish()
         }
-        return Task { await answers.first { _ in true } ?? .unknown }
+        return Task {
+            // Not `first(where:)`: it runs outside the main actor, and Swift 6 lets no closure of the main actor go there.
+            for await answer in answers { return answer }
+            return .unknown
+        }
     }
 
     /// Off the main thread, with elements of its own. The same way as `focusedElement`, but an error is not an empty answer.
