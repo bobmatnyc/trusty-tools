@@ -218,7 +218,7 @@ fn serve_keeps_no_long_request_buffer_between_requests() {
         first_len,
         held: None,
     };
-    let (mut out, mut err) = (Vec::with_capacity(4096), Vec::new());
+    let (mut out, mut err) = (Vec::<u8>::with_capacity(4096), Vec::<u8>::new());
 
     let (served, _) = measured(|| serve(&mut probe, &mut out, &mut err, &d, &inbox));
 
