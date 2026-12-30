@@ -13,9 +13,10 @@
 # - `engine::retrieval::chunk_split_tests` reaches 130 s on the same HNSW code.
 # - The slowest test outside trusty-memory is 115 s (trusty-mpm
 #   credential_test_scan); trusty-code mcp_loader_e2e peaks at 108 s.
-# So the global bound is 10 min, and only the trusty-memory HNSW tests get a
-# larger one (35 min, 1.75x the worst 1202 s). The shard job cap in ci.yml is
-# 60 min so this bound fires, and names the test, before the job is cancelled.
+# So the global bound is 10 min; the trusty-memory HNSW tests get a larger one
+# (35 min, 1.75x the worst 1202 s), and so does the #14208 recall test below.
+# The shard job cap in ci.yml is 60 min so this bound fires, and names the test,
+# before the job is cancelled.
 [profile.ci.slow-timeout]
 # SLOW is logged every 60 s; the test is killed on the 10th period (10 min).
 period = "60s"
@@ -24,6 +25,11 @@ terminate-after = 10
 [[profile.ci.overrides]]
 filter = 'package(trusty-memory) & (test(/hnsw_store/) | test(/chunk_split_tests/))'
 slow-timeout = { period = "60s", terminate-after = 35 }
+
+# #14208: embeds 1,500 drawers with the real model; 25 min still ends inside the 60 min job (run 51766896679 reached it at 32 min).
+[[profile.ci.overrides]]
+filter = 'package(trusty-memory) & test(=recall_returns_the_memory_holding_each_exact_term)'
+slow-timeout = { period = "60s", terminate-after = 25 }
 
 # #12723: trusty-mpm gets a 4 min bound, so a hang in its `--bin tm` target is
 # killed and named minutes into the "Rust tests (affected crates)" leg rather

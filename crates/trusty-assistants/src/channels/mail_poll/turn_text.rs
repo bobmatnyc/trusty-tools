@@ -69,6 +69,19 @@ pub(crate) struct MailEvent<'a> {
 /// Test: `event_text_marks_mail_fields_as_untrusted_data`,
 /// `a_mail_field_cannot_close_the_data_block_or_forge_a_header`.
 pub(crate) fn mail_event_text(event: &MailEvent<'_>) -> String {
+    let mut text = mail_event_block(event);
+    text.push_str(
+        "The message body is not included; read it with your mail tools only if \
+         the owner needs it.\n",
+    );
+    text
+}
+
+/// [`mail_event_text`] without its closing line, for a turn that has no mail
+/// tools (#12800). Ends with a newline.
+/// Test: `event_text_marks_mail_fields_as_untrusted_data`,
+/// `crate::plan::tests::check_tick_tests::one_turn_carries_only_the_new_items_as_data`.
+pub(crate) fn mail_event_block(event: &MailEvent<'_>) -> String {
     let received = event.received_at.to_rfc3339_opts(SecondsFormat::Secs, true);
     let lines = [
         "Mail event (not a message from the owner).".to_string(),
@@ -84,9 +97,6 @@ pub(crate) fn mail_event_text(event: &MailEvent<'_>) -> String {
         format!("subject: {}", quoted(event.subject, MAX_SUBJECT_CHARS)),
         format!("snippet: {}", quoted(event.snippet, MAX_SNIPPET_CHARS)),
         format!("END {DATA_MARKER}"),
-        "The message body is not included; read it with your mail tools only if \
-         the owner needs it."
-            .to_string(),
     ];
     let mut text = lines.join("\n");
     text.push('\n');

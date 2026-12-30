@@ -65,7 +65,7 @@ fn store() -> (tempfile::TempDir, PlanStore) {
     (dir, store)
 }
 
-fn plan(rule: Rule, tz: Tz) -> NewPlan {
+pub(super) fn plan(rule: Rule, tz: Tz) -> NewPlan {
     NewPlan {
         assistant: "demo-a".to_string(),
         title: "brief".to_string(),
@@ -77,7 +77,7 @@ fn plan(rule: Rule, tz: Tz) -> NewPlan {
     }
 }
 
-fn daily(at: &str) -> Rule {
+pub(super) fn daily(at: &str) -> Rule {
     Rule::Daily {
         at: parse_clock(at).expect("clock"),
     }
@@ -307,6 +307,8 @@ async fn a_slot_fired_but_never_settled_is_posted_again_with_its_key() {
                 thread: crate::ask::threads::thread_id(Origin::Task, &key),
                 next_run: Some(utc("2027-01-02T09:00:00Z")),
                 skipped: 0,
+                batch: None,
+                check_run: None,
             }])
         })
         .await
@@ -357,6 +359,8 @@ async fn an_unsettled_slot_is_failed_and_counted_when_the_next_slot_fires() {
                 thread: crate::ask::threads::thread_id(Origin::Task, &key_a),
                 next_run: Some(utc("2027-01-01T09:10:00Z")),
                 skipped: 0,
+                batch: None,
+                check_run: None,
             }])
         })
         .await
@@ -429,7 +433,7 @@ async fn a_post_past_the_limit_is_settled_failed() {
 
 /// One instance home under a temporary root, and its plan store: the store
 /// `ta plan delete` finds through `PlanStore::for_home`.
-fn home_store() -> (tempfile::TempDir, Vec<AssistantHome>, PlanStore) {
+pub(super) fn home_store() -> (tempfile::TempDir, Vec<AssistantHome>, PlanStore) {
     let root = tempfile::tempdir().expect("root");
     let home = root.path().join("demo-a");
     std::fs::create_dir_all(&home).expect("home");
@@ -625,15 +629,21 @@ async fn two_plans(store: &PlanStore) -> [String; 2] {
         .add(plan(daily("09:00"), Tz::UTC), created)
         .await
         .expect("add a");
-    let b = store
-        .add(plan(daily("09:00"), Tz::UTC), created)
-        .await
-        .expect("add b");
+    // #13284: an identical create would return `a`.
+    let other = NewPlan {
+        instruction: "File the inbox".to_string(),
+        ..plan(daily("09:00"), Tz::UTC)
+    };
+    let b = store.add(other, created).await.expect("add b");
     [a.id, b.id]
 }
 
 /// Every `settled` record for `id`'s `slot`, read from the file.
-fn settled_for(store: &PlanStore, id: &str, at: DateTime<Utc>) -> Vec<(RunState, Option<String>)> {
+pub(super) fn settled_for(
+    store: &PlanStore,
+    id: &str,
+    at: DateTime<Utc>,
+) -> Vec<(RunState, Option<String>)> {
     std::fs::read_to_string(store.path())
         .expect("store")
         .lines()
@@ -805,6 +815,8 @@ async fn crashed_claim(store: &PlanStore, id: &str, slot: DateTime<Utc>) {
                 thread,
                 next_run: Some(slot + chrono::TimeDelta::days(1)),
                 skipped: 0,
+                batch: None,
+                check_run: None,
             }])
         })
         .await

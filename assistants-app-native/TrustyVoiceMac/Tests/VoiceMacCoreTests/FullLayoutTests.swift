@@ -1,0 +1,76 @@
+import FileTranscript
+import Foundation
+import Testing
+@testable import VoiceMacCore
+
+struct FullLayoutTests {
+    /// The smallest window, the usual one and a very wide one.
+    private let widths: [CGFloat] = [720, 760, 2560]
+
+    /// The frame and the line in it: a margin at either of them would leave a gap at the edge of the window.
+    @Test func theWaveOfFullReachesBothEdgesOfTheWindow() {
+        for width in widths {
+            let frame = FullLayout.wave(width: width), margin = CGFloat(StandingWave.sideMargin(.line))
+            #expect(frame.minX + margin == 0)
+            #expect(frame.maxX - margin == width)
+        }
+    }
+
+    @Test func noButtonOrWordIsOverTheWaveOfFull() {
+        for width in widths {
+            let wave = FullLayout.wave(width: width), controls = FullLayout.controls(width: width)
+            #expect(!wave.intersects(controls) && controls.minY > wave.maxY)
+            #expect(controls.minX >= 12 && controls.maxX <= width - 12)
+            #expect(FullLayout.height > controls.maxY)
+        }
+    }
+
+    /// With a kept text above it, a sound file or the text of a meeting must fit into the smallest and the usual window; its
+    /// turns scroll. The heights of rows are estimates for the text sizes of macOS, on the high side.
+    @Test(arguments: [FullLayout.windowHeight, 620]) func nothingIsCutBelowAKeptText(window: CGFloat) {
+        let room = FullLayout.partHeight(window: window), gap: CGFloat = 12, padding: CGFloat = 32
+        let button: CGFloat = 28, twoLines: CGFloat = 32
+        #expect(FileTranscriptView.minHeight + padding <= room, "a sound file")
+        let chooser = button + gap + 1 + gap, back = button + gap, message = twoLines + gap
+        #expect(FileTranscriptView.minHeight + padding + chooser + back + message <= room, "the text of a meeting")
+    }
+
+    /// The reason, one more line about the field, the text and its buttons.
+    @Test func aKeptTextAndItsButtonsAreSeenWithoutScrolling() {
+        let rows: [CGFloat] = [15, 30, 64, 28]
+        #expect(rows.reduce(0) { $0 + 10 + $1 } <= FullLayout.messagesHeight)
+    }
+
+    /// The rows of the longest notice, for a browser: the title, the notice, the other tabs, the two tracks, where the sound is and
+    /// what ends it, and the buttons. Above and below them is what Beta always has.
+    private var notice: CGFloat {
+        let rows: [CGFloat] = [16, 32, 16, 32, 48, 28], beta: CGFloat = 16 + 28 + 12 + 1 + 12 + 16
+        return rows.reduce(0, +) + CGFloat(rows.count - 1) * 12 + beta
+    }
+    /// A kept text with a reason of one line, and its buttons.
+    private func kept(_ limit: CGFloat) -> CGFloat { 10 + 15 + 10 + FullLayout.keptTextHeight(limit: limit) + 10 + 28 }
+
+    @Test func theNoticeIsWholeInTheSmallestWindowAndTheKeptTextGivesWay() {
+        let window = FullLayout.windowHeight
+        for hasMessage in [false, true] {
+            let limit = FullLayout.messagesLimit(window: window, isMeetingFirst: true, hasMeetingMessage: hasMessage)
+            #expect(FullLayout.height + limit + 1 + notice + (hasMessage ? 44 : 0) <= window)
+            #expect(limit >= 40, "the reason and the start of the text are still seen")
+        }
+        let limit = FullLayout.messagesLimit(window: window, isMeetingFirst: true, hasMeetingMessage: false)
+        #expect(FullLayout.keptTextHeight(limit: limit) < 64 && kept(limit) <= limit, "Copy and Discard are seen too")
+        // The notice closes.
+        let after = FullLayout.messagesLimit(window: window, isMeetingFirst: false, hasMeetingMessage: false)
+        #expect(after == FullLayout.messagesHeight && FullLayout.keptTextHeight(limit: after) == 64)
+    }
+
+    @Test func inTheUsualWindowTheNoticeAndTheWholeKeptTextFit() {
+        let limit = FullLayout.messagesLimit(window: 620, isMeetingFirst: true, hasMeetingMessage: false)
+        #expect(FullLayout.height + limit + 1 + notice <= 620)
+        #expect(FullLayout.keptTextHeight(limit: limit) == 64 && kept(limit) <= limit)
+        #expect(FullLayout.messagesLimit(window: 900, isMeetingFirst: true, hasMeetingMessage: true) == FullLayout.messagesHeight)
+    }
+
+    /// In Mini the circle cuts the wave; its line keeps its place.
+    @Test func theWaveOfMiniKeepsItsMargin() { #expect(StandingWave.sideMargin(.dome) == 4) }
+}

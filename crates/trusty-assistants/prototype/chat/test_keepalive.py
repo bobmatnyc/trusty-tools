@@ -84,9 +84,10 @@ class SlowCase(ChatCase):
         super().setUp()
         self.srv.keepalive_secs = PERIOD
 
-    def open_stream(self, turn_id: str) -> tuple[http.client.HTTPConnection, http.client.HTTPResponse]:
+    def open_stream(self, turn_id: str, progress: bool = False) -> tuple[http.client.HTTPConnection, http.client.HTTPResponse]:
         conn = http.client.HTTPConnection("127.0.0.1", self.srv.server_address[1], timeout=WAIT)
-        conn.request("GET", f"/api/assistants/uat/chat/stream/{turn_id}")
+        conn.request("GET", f"/api/assistants/uat/chat/stream/{turn_id}",
+                     headers={"X-TA-Progress": "1"} if progress else {})
         resp = conn.getresponse()
         self.assertEqual(resp.status, 200)
         return conn, resp
@@ -116,6 +117,25 @@ def read_events(resp: http.client.HTTPResponse,
 
 
 class KeepaliveTests(SlowCase):
+    def test_opt_in_lifecycle_never_implies_a_tool_or_model(self) -> None:
+        d = self.turn("uat", "slow question")
+        conn, resp = self.open_stream(d["turn_id"], progress=True)
+        self.addCleanup(conn.close)
+        events = read_events(resp, lambda names: self.fake.answer.set() if "progress" in names else None)
+        self.assertEqual([data for _, name, data in events if name == "progress"],
+                         [{"state": s} for s in ("dispatched", "reply_received", "saved")])
+        self.assertFalse(any(name in ("tool", "inference") for _, name, _ in events))
+
+    def test_failed_ask_never_claims_saved(self) -> None:
+        self.fake.status = 503
+        self.fake.answer.set()
+        d = self.turn("uat", "failure")
+        conn, resp = self.open_stream(d["turn_id"], progress=True)
+        self.addCleanup(conn.close)
+        events = read_events(resp)
+        self.assertEqual([data for _, name, data in events if name == "progress"], [{"state": "dispatched"}])
+        self.assertIn("failure", [name for _, name, _ in events])
+
     def test_a_long_ask_sends_an_event_every_period_then_chunk_and_done(self) -> None:
         d = self.turn("uat", "a slow question")
         tid, turn_id = d["thread"]["id"], d["turn_id"]

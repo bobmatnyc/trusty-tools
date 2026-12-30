@@ -105,8 +105,9 @@ impl Usage {
 }
 
 /// Price one call: the response's model id, or the request's when the
-/// provider leaves it empty, with any routing prefix stripped.
-pub fn call_cost_usd(req_model: &str, resp: &LlmResponse) -> f64 {
+/// provider leaves it empty, with any routing prefix stripped. `None` when
+/// the model is unpriced (#13849).
+pub fn call_cost_usd(req_model: &str, resp: &LlmResponse) -> Option<f64> {
     let model = if resp.model.is_empty() {
         req_model
     } else {
@@ -184,7 +185,10 @@ impl LlmProvider for Metered {
                 return Err(e);
             }
         };
-        let cost = call_cost_usd(&req_model, &resp);
+        // #13849: an unpriced call meters as $0 and is counted in `unpriced`;
+        // `live::is_priced` refuses an unpriced model before any call.
+        let priced = call_cost_usd(&req_model, &resp);
+        let cost = priced.unwrap_or(0.0);
         self.budget.add(cost);
         self.record(|u| {
             u.calls += 1;
@@ -192,7 +196,7 @@ impl LlmProvider for Metered {
             u.output_tokens += u64::from(resp.output_tokens);
             u.cost_usd += cost;
             u.latency_ms += resp.latency_ms;
-            if cost == 0.0 && resp.input_tokens + resp.output_tokens > 0 {
+            if priced.is_none() {
                 u.unpriced += 1;
             }
         });

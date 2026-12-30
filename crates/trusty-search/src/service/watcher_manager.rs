@@ -21,7 +21,7 @@
 //! What: a `Mutex<HashMap<IndexId, IndexWatches>>` plus `spawn_for_index`,
 //! `stop_for_index`, and `stop_all`. Each watcher shares the same
 //! `Arc<RwLock<CodeIndexer>>` as the handle so incremental `index_file` /
-//! `remove_chunk_ids_committed` calls land in the live index. One
+//! `purge_file_committed` calls land in the live index. One
 //! `IndexedFiles` tracker per index, shared by every root's watch, lets
 //! deletions locate the chunk IDs to evict.
 //!

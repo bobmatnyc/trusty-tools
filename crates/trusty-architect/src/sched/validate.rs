@@ -43,6 +43,9 @@ pub fn problems(reg: &Registry) -> Vec<String> {
     if reg.poll.shadow_argv.is_empty() || reg.poll.live_argv.is_empty() {
         out.push("poll: shadow_argv and live_argv must not be empty".to_owned());
     }
+    for bad in reg.merge_check.bad_repos() {
+        out.push(format!("merge_check: {bad:?} is not an <owner>/<repo>"));
+    }
     let mut seen = std::collections::HashSet::new();
     for job in &reg.jobs {
         if !seen.insert(job.id.as_str()) {

@@ -12,7 +12,8 @@
 //! never run again. #13369: a declined action is a `decided` line marked
 //! [`Declined`] ([`super::decline`]); it never runs. The presence check is
 //! the existing [`PresenceGate`] with audience [`ACTION_AUDIENCE`]; the proof binds the
-//! tool as `kind` and the tool plus the argument hash as `text`.
+//! tool as `kind` and the tool plus the argument hash as `text`, with the hash
+//! of the title it showed for an item named by its id ([`super::named_item`]).
 //! Test: `crate::ask::tests::approved_write_tests` — the store and step tests.
 
 use std::collections::HashMap;
@@ -25,10 +26,13 @@ use thiserror::Error;
 use super::classes::{WriteClass, class_now_for};
 use super::google::is_google_write;
 use super::is_gated_write;
-use super::runner::ActionRunner;
+use super::named_item::{self, sealed_text};
+use super::runner::{ActionRunner, recheck};
 use crate::ask::approval::payload_hash;
+use crate::ask::archive_eligibility::FactsCheck;
 use crate::ask::bound_account::run_as_approved;
 use crate::ask::owner_turns::AskTurn;
+use crate::ask::tools::gmail_archive;
 use crate::assistants::AssistantHome;
 use crate::handoff::approval_gate::{GateError, PresenceGate, shown};
 use crate::handoff::approvals::Approvals;
@@ -70,6 +74,9 @@ pub(crate) enum ActionRecord {
         /// #13317: the bound account id (never a token) of a Google write.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         account: Option<String>,
+        /// #13772: what an archive or label call was checked against.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        facts_check: Option<FactsCheck>,
     },
     /// Written by `ta approve --yes` after Granted, before the run.
     Approved {
@@ -139,6 +146,9 @@ pub struct StoredAction {
     /// #13317: the account a Google write was proposed under; `None` for
     /// any other write.
     pub account: Option<String>,
+    /// #13772: the archive or label check recorded with the proposal, or the
+    /// item a calendar or task write names only by its id.
+    pub facts_check: Option<FactsCheck>,
     pub state: ActionState,
 }
 
@@ -151,6 +161,9 @@ pub struct ProposeRequest {
     pub session: String,
     /// #13317: the bound account of a Google write; `None` otherwise.
     pub account: Option<String>,
+    /// #13772: the archive or label check, or the item read by its id; `None`
+    /// for any other write.
+    pub facts_check: Option<FactsCheck>,
 }
 
 /// Why nothing was proposed, approved or run.
@@ -266,6 +279,7 @@ pub(crate) fn fold(records: &[ActionRecord]) -> HashMap<String, StoredAction> {
                 thread_id,
                 session,
                 account,
+                facts_check,
                 ..
             } => {
                 out.entry(id.clone()).or_insert_with(|| StoredAction {
@@ -277,6 +291,7 @@ pub(crate) fn fold(records: &[ActionRecord]) -> HashMap<String, StoredAction> {
                     thread_id: thread_id.clone(),
                     session: session.clone(),
                     account: account.clone(),
+                    facts_check: facts_check.clone(),
                     state: ActionState::Pending,
                 });
             }
@@ -317,9 +332,10 @@ pub(crate) fn fold(records: &[ActionRecord]) -> HashMap<String, StoredAction> {
 ///
 /// What: under the store lock, a pending action with the same instance,
 /// thread, tool and argument hash is returned as is (a retried call keeps
-/// its id); otherwise mints `pa-<10 hex>` and appends one `proposed` line
-/// holding the exact `args`. Blocks on the lock.
-/// Test: `crate::ask::tests::approved_write_tests::a_write_call_records_the_exact_arguments_and_runs_nothing`.
+/// its id and the item read first); otherwise mints `pa-<10 hex>` and appends
+/// one `proposed` line holding the exact `args`. Blocks on the lock.
+/// Test: `crate::ask::tests::approved_write_tests::a_write_call_records_the_exact_arguments_and_runs_nothing`,
+/// `crate::ask::tests::approval_item_tests::a_repeated_proposal_keeps_the_item_read_first`.
 pub fn propose_blocking(
     home: &AssistantHome,
     request: ProposeRequest,
@@ -359,6 +375,7 @@ pub fn propose_blocking(
         thread_id: request.thread_id.clone(),
         session: request.session.clone(),
         account: request.account.clone(),
+        facts_check: request.facts_check.clone(),
     })
     .map_err(store_err)?;
     Ok(StoredAction {
@@ -370,18 +387,21 @@ pub fn propose_blocking(
         thread_id: request.thread_id,
         session: request.session,
         account: request.account,
+        facts_check: request.facts_check,
         state: ActionState::Pending,
     })
 }
 
-/// The one line shown on stderr and in the presence dialog.
-fn request_line(action: &StoredAction) -> String {
-    format!("{} {}", action.tool, action.args)
-}
-
-/// The text the proof seals: the tool and the hash of the exact arguments.
-fn sealed_text(action: &StoredAction) -> String {
-    format!("tool: {}\nargs_sha256: {}", action.tool, action.args_sha256)
+/// The one line shown on stderr and in the presence dialog: the action and
+/// the facts of its stored arguments, or [`GateError::Facts`].
+/// Test: `crate::ask::tests::gmail_archive_tests::the_proposal_and_touch_id_text_show_each_sender_and_subject`,
+/// `crate::ask::tests::approved_write_tests::approve_runs_the_stored_arguments_once_after_presence`.
+fn request_line(action: &StoredAction) -> Result<String, GateError> {
+    // #13772: an archive names each message by its code-read sender and subject.
+    if action.tool == gmail_archive::NAME {
+        return Ok(gmail_archive::request_line(action));
+    }
+    named_item::request_line(action).map_err(GateError::Facts)
 }
 
 /// The review `ta approve` prints without `--yes`, escaped for a terminal.
@@ -396,13 +416,14 @@ fn review(home: &AssistantHome, action: &StoredAction) -> String {
     let args = serde_json::to_string_pretty(&action.args).unwrap_or_else(|_| "?".into());
     let args: Vec<String> = args.split('\n').map(shown).collect();
     format!(
-        "id: {id}\ntool: {tool}\nclass now: {class}\nstatus: {status}\narguments:\n{args}\n\n\
-         Nothing was run. To run it, re-run with --yes: {bin} approve {instance} {id} --yes\n",
+        "id: {id}\ntool: {tool}\nclass now: {class}\nstatus: {status}\narguments:\n{args}\n\
+         {messages}\nNothing was run. To run it, re-run with --yes: {bin} approve {instance} {id} --yes\n",
         id = shown(&action.id),
         tool = shown(&action.tool),
         class = class_now_for(home, &action.tool, &action.args).as_str(),
         status = shown(&status),
         args = args.join("\n"),
+        messages = named_item::review_lines(action),
         bin = env!("TA_BIN_NAME"),
         instance = home.id(),
     )
@@ -510,7 +531,7 @@ fn check_binding(
 /// their hash, or whose tool is now `refused`; `gate` seals a proof for that
 /// copy (any [`GateError`] is [`ActionError::NotApproved`] and records
 /// nothing); under the lock, `check` runs again on the stored line and any
-/// change of tool, argument hash, thread or session against the approved
+/// change of tool, argument hash, item, thread or session against the approved
 /// copy is [`ActionError::ArgsChanged`]; an `approved` line with the proof
 /// is appended; `runner` runs the approved copy; a `decided` line records
 /// the outcome. One approval asks for
@@ -582,8 +603,8 @@ pub async fn approve_action_step(
         urgent: false,
         text: &text,
     };
-    let proof = gate
-        .seal(home.id().as_str(), id, &request_line(&approved), binding)
+    let proof = request_line(&approved)
+        .and_then(|line| gate.seal(home.id().as_str(), id, &line, binding))
         .map_err(|source| ActionError::NotApproved {
             id: id.to_string(),
             source,
@@ -597,9 +618,8 @@ pub async fn approve_action_step(
     };
     check(home, &again)?;
     // #13321: a line rewritten during the prompt (new args, recomputed
-    // hash) is not what the owner approved.
-    if again.tool != approved.tool
-        || again.args_sha256 != approved.args_sha256
+    // hash, or another title) is not what the owner approved.
+    if sealed_text(&again) != text
         || again.thread_id != approved.thread_id
         || again.session != approved.session
     {
@@ -620,7 +640,11 @@ pub async fn approve_action_step(
     drop(log);
     // #13317: a rebind during the run's setup refuses where the tool
     // resolves its account; the write runs on the recorded account or not at all.
-    let result = run_as_approved(approved.account.clone(), runner.run(home, &approved)).await;
+    // #13772 fix round: an archive or label call re-reads its messages first.
+    let result = match recheck(home, &approved, runner).await {
+        Err(review) => trusty_code::tools::ToolResult::err(review),
+        Ok(()) => run_as_approved(approved.account.clone(), runner.run(home, &approved)).await,
+    };
     let outcome = if result.is_error() {
         ActionOutcome::Failed {
             error: result.content().chars().take(MAX_RESULT_CHARS).collect(),

@@ -200,3 +200,108 @@ async fn a_semantic_query_over_an_empty_index_is_an_empty_200() {
     let rows = body["results"].as_array().expect("results array");
     assert!(rows.is_empty(), "{body}");
 }
+
+/// A state serving one index with the given vector settings and semantic stage.
+async fn stage_state(
+    id: &str,
+    lexical_only: bool,
+    skip_vector: bool,
+    semantic: StageStatus,
+) -> Arc<SearchAppState> {
+    let root = std::path::PathBuf::from(format!("/nonexistent/trusty-13424-{id}"));
+    let indexer = CodeIndexer::new(id, &root);
+    let mut handle = IndexHandle::bare(IndexId::new(id), Arc::new(RwLock::new(indexer)), root);
+    handle.lexical_only = lexical_only;
+    handle.skip_vector = skip_vector;
+    {
+        let mut stages = handle.stages.write().await;
+        stages.lexical.status = StageStatus::Ready;
+        stages.semantic.status = semantic;
+    }
+    let registry = IndexRegistry::new();
+    registry.register(handle);
+    Arc::new(SearchAppState::new(registry))
+}
+
+/// #13424: a `lexical_only` index never gets vectors, so its refusal is the
+/// configuration one and a caller that honours `retryable` stops. The remedy
+/// is to register the index again: `PATCH .../config` cannot add the vectors.
+/// Test: this test.
+#[tokio::test]
+#[serial_test::parallel]
+async fn a_semantic_query_on_a_lexical_only_index_is_not_retryable() {
+    let id = "semantic-lexical-only-13424";
+    let state = stage_state(id, true, false, StageStatus::Skipped).await;
+    let reply = semantic(&state, id).await;
+    assert_refused(reply.clone(), "skipped_by_config", false);
+    let (_, body) = reply.expect_err("refused above");
+    let message = body["message"].as_str().expect("message");
+    assert!(message.contains("without lexical_only"), "{message}");
+    assert!(!message.contains("PATCH"), "{message}");
+}
+
+/// #13424: the `skip_vector` remedy names the field `PATCH .../config` reads.
+/// It is `vector`; an unknown `skip_vector` key is ignored without an error.
+/// Test: this test.
+#[tokio::test]
+#[serial_test::parallel]
+async fn the_skip_vector_remedy_names_the_config_field_that_exists() {
+    let id = "semantic-skip-vector-13424";
+    let state = stage_state(id, false, true, StageStatus::Skipped).await;
+    let reply = semantic(&state, id).await;
+    assert_refused(reply.clone(), "skipped_by_config", false);
+    let (_, body) = reply.expect_err("refused above");
+    let message = body["message"].as_str().expect("message");
+    assert!(message.contains("{\"vector\": true}"), "{message}");
+}
+
+/// #13424 guard: no state that can still clear becomes permanent. With neither
+/// setting on, every stage short of `Ready` stays retryable — `Skipped`
+/// included, which a `PATCH {vector: false}` shows before its new handle is
+/// registered. A running pass on a `lexical_only` index (a `vector` toggle off
+/// and on starts one) also ends by itself.
+/// Test: this test.
+#[tokio::test]
+#[serial_test::parallel]
+async fn a_lane_that_can_still_become_ready_stays_retryable() {
+    for (lexical_only, semantic_stage) in [
+        (false, StageStatus::Pending),
+        (false, StageStatus::InProgress),
+        (false, StageStatus::Failed),
+        (false, StageStatus::Skipped),
+        (true, StageStatus::InProgress),
+    ] {
+        let id = "semantic-transient-13424";
+        let state = stage_state(id, lexical_only, false, semantic_stage).await;
+        assert_refused(semantic(&state, id).await, "stage_not_ready", true);
+    }
+}
+
+/// #13424: `PATCH {vector: true}` sets the stage `InProgress` before it
+/// registers the handle that carries `skip_vector: false`. A query in that
+/// window reads the old flag beside the running stage and must be retryable.
+/// Test: this test.
+#[tokio::test]
+#[serial_test::parallel]
+async fn a_query_while_vectors_are_being_turned_on_is_retryable() {
+    let id = "semantic-turning-on-13424";
+    let state = stage_state(id, false, true, StageStatus::InProgress).await;
+    assert_refused(semantic(&state, id).await, "stage_not_ready", true);
+}
+
+/// #13424: an unpinned query on a `lexical_only` index says the vector lane is
+/// off by configuration, the same split the 503 body carries.
+/// Test: this test.
+#[tokio::test]
+#[serial_test::parallel]
+async fn an_unpinned_query_on_a_lexical_only_index_reports_the_config_state() {
+    let id = "unpinned-lexical-only-13424";
+    let state = stage_state(id, true, false, StageStatus::Skipped).await;
+    let query =
+        serde_json::from_value(serde_json::json!({ "text": "session" })).expect("SearchQuery");
+    let body = super::search_report(&state, id, query)
+        .await
+        .unwrap_or_else(|(s, b)| panic!("an unpinned query degrades, got {s}: {b}"));
+    assert_eq!(body["meta"]["vector_unavailable"], true, "{body}");
+    assert_eq!(body["meta"]["vector_disabled_by_config"], true, "{body}");
+}

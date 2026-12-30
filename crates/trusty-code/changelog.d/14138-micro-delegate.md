@@ -1,0 +1,3 @@
+Added
+
+- `--coder-mode micro` (and `coder_mode: "micro"` in `task.run`): a normal-mode PM delegates to coders that run in micro mode, with micro's prompt and one sandboxed `bash`, in the same session and process. The PM keeps its own mode and tools. Where micro mode refuses (no project, no sandbox, Linux without Landlock ABI 3, an agent without `bash` or with rules for other tools), the delegation is refused and the PM gets the reason; no coder runs unsandboxed. A micro coder's agent id starts with `micro-` on every event of its delegation, and the `task.run` reply carries `coder_mode`. Any value other than `micro`, a solo run, `--mode micro` and a projectless run are refused before a session starts; `--legacy-in-process` does not accept the flag. (#14138)

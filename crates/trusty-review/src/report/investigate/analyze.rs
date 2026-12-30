@@ -270,6 +270,7 @@ pub fn build_request(
         temperature: INVESTIGATION_TEMPERATURE,
         max_tokens: INVESTIGATION_MAX_TOKENS,
         response_schema: Some(investigation_schema(max_findings)),
+        reasoning: None,
     }
 }
 

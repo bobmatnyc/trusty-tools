@@ -576,6 +576,10 @@ mod kg_retract_tests;
 mod last_used_tests;
 // #9340: memory_list reports each drawer's Tier C `fact_key`.
 mod list_fact_key_tests;
+// #14324: memory_list's opt-in `exclude_room` argument.
+mod list_exclude_room_tests;
+// #13432: memory_list's opt-in `hide_retired` argument.
+mod list_hide_retired_tests;
 // #8733: the maintenance tools refuse without the maintenance lease.
 mod lease_refusal_tests;
 // #6318: the no-palace palace index, and the read/write split that bounds it.

@@ -1,0 +1,2 @@
+Added
+- `tm pr queue-check --batch` prints the tree after each member, and its first line and the `mode` key in `--json` say whether the output is `live` or a `replay`. With `--replay <FACTS>` the command chooses the batch of a past round again: it reads recorded facts from a file and commits from the checkout, contacts GitHub not at all, and names every fact the file marks as assumed ([#14240](https://github.com/bobmatnyc/trusty-tools/issues/14240))

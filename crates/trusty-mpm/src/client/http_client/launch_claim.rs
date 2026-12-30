@@ -101,6 +101,16 @@ fn resumable(s: &ManagedSessionSummary) -> bool {
     )
 }
 
+/// Whether the daemon is asked to settle this holder before the claim is
+/// judged (#13708): `Active`, or `Stopped`, whose dead session may still have
+/// a legacy row under the name. `Provisioning` is starting, never dead.
+fn settleable(s: &ManagedSessionSummary) -> bool {
+    matches!(
+        ManagedSessionState::from_wire(raw_state(s)),
+        Some(ManagedSessionState::Active | ManagedSessionState::Stopped)
+    )
+}
+
 /// The normalized `owner/repo` of a remote URL or an `owner/repo` string,
 /// through the shared parser (`trusty_common::github_path`); `None` when no
 /// owner can be read, so an unknown identity never matches.
@@ -345,7 +355,8 @@ impl DaemonClient {
     /// Why: one rule for every launch path. A name a live record holds is
     /// refused (Architect ruling 14:47Z); a `Stopped`/`Errored` managed holder
     /// is resumed (owner ruling 17:41Z); a daemon that cannot be read refuses
-    /// (fail closed).
+    /// (fail closed). #13708: a holder whose tmux session is proven gone is
+    /// settled first ([`Self::settle_gone`]) and judged as `Stopped`.
     /// What: reads `GET /api/v1/sessions/managed` and `GET /sessions`. A
     /// non-terminal managed holder in any other state, or in a state this
     /// build does not know, refuses; so does a `Stopped`/`Errored` holder of
@@ -362,6 +373,7 @@ impl DaemonClient {
     /// The daemon cannot be reached or read, or a live record holds `name`.
     ///
     /// Test: `a_held_name_refuses_the_launch_before_tmux_or_registration`,
+    /// `a_launch_claims_the_name_of_a_session_killed_outside_tm_13708`,
     /// `a_stopped_holder_of_another_project_is_refused_10101`,
     /// `a_live_legacy_record_refuses_the_launch_10101`,
     /// `a_stopped_holder_is_resumed_not_launched_10101`,
@@ -376,11 +388,21 @@ impl DaemonClient {
             .list_managed_sessions()
             .await
             .map_err(|e| read_refusal(self, name, &e))?;
+        let mut holder = name_holder(&managed, name).cloned();
+        // #13708: a holder whose tmux session is gone is settled now, before
+        // the legacy read, not at the daemon's next reap tick.
+        if let Some(held) = &holder
+            && settleable(held)
+            && same_project(held, workdir)
+            && let Some(stopped) = self.settle_gone(&held.id).await
+        {
+            holder = Some(stopped);
+        }
         let legacy = self
             .legacy_rows()
             .await
             .map_err(|e| read_refusal(self, name, &e))?;
-        let resume = match name_holder(&managed, name) {
+        let resume = match holder.as_ref() {
             // #10101: D58 — resumed only for the launch's own owner/repo.
             Some(holder) if resumable(holder) && same_project(holder, workdir) => {
                 Some(Box::new(holder.clone()))
@@ -407,6 +429,20 @@ impl DaemonClient {
             return Err(legacy_refusal(row, name, &live));
         }
         Ok(resume.map_or(LaunchClaim::Free, LaunchClaim::Resume))
+    }
+
+    /// The now-`Stopped` record `id` when the daemon proves its tmux session
+    /// is gone (`POST …/{id}/settle`, #13708).
+    ///
+    /// What: `None` on every other answer — a live or starting session, a tmux
+    /// the daemon cannot read, an older daemon without the route — so the
+    /// caller judges the holder as it was listed (fail closed).
+    /// Test: `a_failed_tmux_probe_never_frees_the_name_13708`,
+    /// `a_stopped_holder_is_resumed_not_launched_10101` (a daemon without the route).
+    async fn settle_gone(&self, id: &str) -> Option<ManagedSessionSummary> {
+        let url = format!("/api/v1/sessions/managed/{id}/settle");
+        let resp = self.post(&url).send().await.ok()?;
+        resp.error_for_status().ok()?.json().await.ok()
     }
 
     /// Every row of the legacy registry (`GET /sessions`).

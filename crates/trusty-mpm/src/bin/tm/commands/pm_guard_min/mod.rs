@@ -25,8 +25,11 @@
 mod binding;
 mod facts;
 mod paths;
+mod program;
 mod rules;
 mod rules_git;
+mod unread;
+mod words;
 
 use std::io::{Read, Write as _};
 use std::panic::{AssertUnwindSafe, catch_unwind};

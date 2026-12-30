@@ -20,6 +20,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use crate::session_manager::worktree_registry::is_bare_shaped;
 use crate::session_manager::worktree_safety::git_command;
 
 /// The project-local harness directory name.
@@ -159,8 +160,11 @@ pub const UNMANAGED_SESSION_SCOPE: &str = "local";
 ///   belongs to. `<main>/.git` → the main checkout; anything else is a
 ///   repository directory, again modulo [`map_base_clone_to_project`].
 ///
-/// Any failed probe returns `None`, never a guess.
+/// In a bare repository git answers only a call that names it; see
+/// [`try_harness_root_for`]. Any failed probe returns `None`, never a guess, so
+/// a caller that must tell a failure from "no repository" asks that function.
 /// Test: `harness_root_is_the_main_checkout_for_a_worktree`,
+/// `harness_root_for_a_bare_repository_is_its_directory_14431`,
 /// `harness_root_maps_a_base_clone_back_to_the_project`,
 /// `harness_root_for_is_none_outside_a_git_repo`,
 /// `harness_root_is_the_repo_root_from_a_subdirectory`,
@@ -168,17 +172,130 @@ pub const UNMANAGED_SESSION_SCOPE: &str = "local";
 /// `harness_root_for_a_submodule_is_the_submodule_checkout`,
 /// `harness_root_for_a_separate_git_dir_checkout_is_the_working_tree`.
 pub fn harness_root_for(dir: &Path) -> Option<PathBuf> {
-    let common_dir = git_rev_parse_path(dir, "--git-common-dir")?;
+    resolve_root(dir).ok().flatten()
+}
+
+/// [`harness_root_for`], with a failed git read kept apart from "no repository".
+///
+/// Why: a launch skips the owner policy where there is no repository, so a
+/// failure that reads the same way drops the policy in silence (#14431).
+/// What: `Ok(None)` only when the files show no repository at or above `dir`;
+/// `Err` with the reason when they show one that git did not read, also when
+/// git passed over it and answered for a repository further up.
+/// Test: `a_failed_git_read_is_not_no_repository_14431`,
+/// `a_bare_repository_inside_a_checkout_has_no_root_14431`,
+/// `a_damaged_repository_inside_another_is_an_error_14431`.
+pub(crate) fn try_harness_root_for(dir: &Path) -> Result<Option<PathBuf>, String> {
+    let root = resolve_root(dir)?;
+    if root.is_some() {
+        require_nearest_repository(dir)?;
+    }
+    Ok(root)
+}
+
+/// Require that git answers for the nearest repository at or above `dir`.
+///
+/// Why: git walks past a damaged `.git` directory without a word and answers
+/// for the repository around it, whose owner is another one (#14431, #4734).
+/// What: `Err` when the nearest `.git` that may hold a repository is not a file
+/// and the git directory git reports is neither it nor below it. Git itself
+/// stops at a `.git` file.
+/// Test: `a_damaged_repository_inside_another_is_an_error_14431`.
+fn require_nearest_repository(dir: &Path) -> Result<(), String> {
+    let folder = launch_folder(dir).map_err(|e| format!("cannot read {}: {e}", dir.display()))?;
+    let Some(holder) = folder.ancestors().find(|a| may_hold_a_checkout(a)) else {
+        return Ok(());
+    };
+    let dot_git = holder.join(".git");
+    if dot_git.is_file() {
+        return Ok(());
+    }
+    let read = git_rev_parse_path(dir, "--git-dir")?;
+    let real = |p: &Path| {
+        p.canonicalize()
+            .map_err(|e| format!("cannot read {}: {e}", p.display()))
+    };
+    if real(&read)?.starts_with(real(&dot_git)?) {
+        return Ok(());
+    }
+    Err(format!(
+        "git cannot read {} and answered for {} instead",
+        dot_git.display(),
+        read.display()
+    ))
+}
+
+/// The root git and the files give for `dir`; see [`harness_root_for`].
+fn resolve_root(dir: &Path) -> Result<Option<PathBuf>, String> {
+    let common_dir = match git_rev_parse_path(dir, "--git-common-dir") {
+        Ok(common_dir) => common_dir,
+        // #14431: git also exits 128 for a repository it does not read.
+        Err(why) => return root_by_files(dir, why),
+    };
     let git_dir = git_rev_parse_path(dir, "--git-dir")?;
 
     if git_dir == common_dir {
-        if git_is_bare(dir).unwrap_or(false) {
-            return Some(map_base_clone_to_project(common_dir));
+        if git_is_bare(dir)? {
+            return Ok(Some(map_base_clone_to_project(common_dir)));
         }
-        return git_rev_parse_path(dir, "--show-toplevel");
+        return git_rev_parse_path(dir, "--show-toplevel").map(Some);
     }
 
-    owner_of_common_dir(common_dir)
+    Ok(owner_of_common_dir(common_dir))
+}
+
+/// The answer for `dir` when git gave none, for the reason `why`.
+///
+/// What: a bare repository outside any checkout is asked by name, and its
+/// shared directory is the root, modulo [`map_base_clone_to_project`]. One
+/// inside a checkout is never named, so it is `Err`, as is any other sign of a
+/// repository. An empty `.git` directory is no such sign.
+/// Test: see [`try_harness_root_for`].
+fn root_by_files(dir: &Path, why: String) -> Result<Option<PathBuf>, String> {
+    if let Some(git_dir) = bare_git_dir_outside_a_checkout(dir) {
+        let common_dir = git_path(
+            &git_dir,
+            &[
+                "--git-dir=.",
+                "rev-parse",
+                "--path-format=absolute",
+                "--git-common-dir",
+            ],
+        )?;
+        if configures_bare(&common_dir, "false") {
+            return Err(format!(
+                "{} is the git directory of a checkout, not a project",
+                common_dir.display()
+            ));
+        }
+        return Ok(Some(map_base_clone_to_project(common_dir)));
+    }
+    let folder = launch_folder(dir).map_err(|e| format!("cannot read {}: {e}", dir.display()))?;
+    if folder
+        .ancestors()
+        .any(|a| is_bare_shaped(a) || may_hold_a_checkout(a))
+    {
+        return Err(why);
+    }
+    Ok(None)
+}
+
+/// Does `dir` have a `.git` entry that is, or could be, a repository?
+///
+/// What: `false` only for an entry that is not there or an empty directory; an
+/// entry that cannot be read is `true`.
+/// Test: `a_failed_git_read_is_not_no_repository_14431`.
+fn may_hold_a_checkout(dir: &Path) -> bool {
+    use std::io::ErrorKind::{NotADirectory, NotFound};
+
+    let dot_git = dir.join(".git");
+    match dot_git.symlink_metadata() {
+        Ok(meta) if meta.is_dir() => {
+            std::fs::read_dir(&dot_git).map_or(true, |mut entries| entries.next().is_some())
+        }
+        Ok(_) => true,
+        Err(e) => !matches!(e.kind(), NotFound | NotADirectory),
+    }
 }
 
 /// The checkout `dir`'s LINKED worktree belongs to, or `None` when `dir` is not
@@ -194,8 +311,8 @@ pub fn harness_root_for(dir: &Path) -> Option<PathBuf> {
 /// `None`.
 /// Test: `linked_worktree_owner_is_the_main_checkout_only_for_a_linked_worktree`.
 pub fn linked_worktree_owner(dir: &Path) -> Option<PathBuf> {
-    let common_dir = git_rev_parse_path(dir, "--git-common-dir")?;
-    let git_dir = git_rev_parse_path(dir, "--git-dir")?;
+    let common_dir = git_rev_parse_path(dir, "--git-common-dir").ok()?;
+    let git_dir = git_rev_parse_path(dir, "--git-dir").ok()?;
     if git_dir == common_dir {
         return None;
     }
@@ -224,20 +341,191 @@ fn owner_of_common_dir(common_dir: PathBuf) -> Option<PathBuf> {
 /// write its harness state outside itself and possibly into a different
 /// repository (#4841 review).
 /// What: returns `repo_dir`'s parent only when `repo_dir` is named `.base` AND
-/// `git rev-parse --is-bare-repository` confirms it is bare; otherwise
-/// `repo_dir` unchanged. An unobservable bareness probe does not remap.
+/// its own configuration file says it is bare; otherwise `repo_dir` unchanged.
+/// An unreadable file does not remap. git is not asked: it answers in a bare
+/// repository only when the call names it.
 /// Test: `harness_root_maps_a_base_clone_back_to_the_project`,
+/// `harness_root_of_an_old_base_clone_without_a_project_checkout_is_the_project`,
 /// `harness_root_for_a_non_bare_repo_named_base_is_itself`.
 fn map_base_clone_to_project(repo_dir: PathBuf) -> PathBuf {
     if repo_dir
         .file_name()
         .is_some_and(|n| n == BASE_CLONE_DIRNAME)
-        && git_is_bare(&repo_dir).unwrap_or(false)
+        && configures_bare(&repo_dir, "true")
         && let Some(project) = repo_dir.parent()
     {
         return project.to_path_buf();
     }
     repo_dir
+}
+
+/// Is `dir` in a bare repository, judged by its files alone?
+///
+/// Why: [`harness_root_for`] is `None` in a bare repository that git cannot
+/// read or that lies inside a checkout, exactly as in a plain directory. A
+/// caller that would then advise or run `git init` asks this first; `git init`
+/// in a bare repository nests a second one that hides it.
+/// What: walks up from `dir` to the first directory with the shape of a git
+/// directory, or with a `.git` entry (a checkout, so `false`). A git directory
+/// is bare unless its configuration says `bare = false`, as a store made by
+/// `--separate-git-dir` does; an unreadable or silent configuration counts as
+/// bare, so a failed read never leads to `git init`. Runs no git.
+/// Test: `session_start_accepts_a_bare_repository`,
+/// `session_start_refuses_the_separate_git_directory_of_a_checkout`,
+/// `git_init_is_never_offered_in_a_bare_repository`.
+pub fn in_bare_repository(dir: &Path) -> bool {
+    let dir = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    for ancestor in dir.ancestors() {
+        if is_bare_shaped(ancestor) {
+            return !configures_bare(ancestor, "false");
+        }
+        if ancestor.join(".git").symlink_metadata().is_ok() {
+            return false;
+        }
+    }
+    false
+}
+
+/// The folder a launch in `dir` works in, with symlinks resolved.
+///
+/// Why: the check must judge that folder and not the path as typed. An empty
+/// path means the current folder, and `absent/../data` ends in `data`.
+/// What: the canonical path when `dir` exists. Otherwise each component is
+/// taken in turn: `..` leaves the folder reached so far, and a component that
+/// is not there keeps its name, so an ordinary folder that does not exist yet
+/// is a plain answer. An error when the current folder cannot be read, when a
+/// symlink leads nowhere, or when a component cannot be read.
+/// Test: `connect_bare_shape_behind_an_absent_folder_is_refused`,
+/// `connect_bare_shape_check_refuses_a_link_to_nowhere`,
+/// `connect_bare_shape_check_accepts_an_ordinary_absent_folder`,
+/// `start_with_an_empty_path_in_a_bare_shape_is_refused`.
+fn launch_folder(dir: &Path) -> std::io::Result<PathBuf> {
+    use std::io::ErrorKind::{NotADirectory, NotFound};
+
+    let dir = if dir.as_os_str().is_empty() {
+        std::env::current_dir()?
+    } else {
+        std::path::absolute(dir)?
+    };
+    if let Ok(real) = dir.canonicalize() {
+        return Ok(real);
+    }
+    let mut at = PathBuf::new();
+    for component in dir.components() {
+        if component == std::path::Component::ParentDir {
+            at.pop();
+            continue;
+        }
+        at.push(component);
+        match at.canonicalize() {
+            Ok(real) => at = real,
+            Err(e)
+                if matches!(e.kind(), NotFound | NotADirectory)
+                    && at.symlink_metadata().is_err() => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(at)
+}
+
+/// The checkout around `dir`, when `dir` is in a bare-shaped folder inside it.
+///
+/// Why: a checkout can track a folder with the shape of a git directory, and
+/// git run there takes that folder's configuration instead of the checkout's.
+/// What: walks up from `dir`, which must come from [`launch_folder`]. `Some`
+/// holds the first directory with a `.git` entry (directory, file or symlink)
+/// when a bare-shaped folder lies below it on the way; `None` otherwise, so a
+/// linked worktree and a bare repository outside a checkout are both `None`.
+/// Neither the folder's name nor its configuration is considered. Runs no git.
+/// Test: `session_start_bare_shape_is_refused_whatever_its_config_says`,
+/// `session_start_bare_shape_is_refused_below_its_root`,
+/// `session_start_bare_shape_outside_a_checkout_is_accepted`,
+/// `session_start_bare_shape_worktree_inside_a_checkout_is_accepted`.
+fn checkout_around_bare_shape(dir: &Path) -> Option<PathBuf> {
+    let mut below_bare_shape = false;
+    for ancestor in dir.ancestors() {
+        if ancestor.join(".git").symlink_metadata().is_ok() {
+            return below_bare_shape.then(|| ancestor.to_path_buf());
+        }
+        below_bare_shape |= is_bare_shaped(ancestor);
+    }
+    None
+}
+
+/// The git directory of the bare repository `dir` is in, outside any checkout.
+///
+/// Why: git answers there only when the call names that directory. Inside a
+/// checkout the folder must not be read, so it is never named.
+/// What: the nearest bare-shaped directory at or above `dir`, when no
+/// directory on the way up to the root has a `.git` entry; otherwise `None`,
+/// as for a linked worktree, a checkout and a path that cannot be resolved.
+/// Runs no git.
+/// Test: `start_bare_shape_outside_a_checkout_passes_the_account_step`,
+/// `start_bare_shape_with_an_unproven_account_is_refused`.
+pub(crate) fn bare_git_dir_outside_a_checkout(dir: &Path) -> Option<PathBuf> {
+    let folder = launch_folder(dir).ok()?;
+    let mut ancestors = folder.ancestors();
+    if ancestors.any(|a| a.join(".git").symlink_metadata().is_ok()) {
+        return None;
+    }
+    let git_dir = folder.ancestors().find(|a| is_bare_shaped(a))?;
+    Some(git_dir.to_path_buf())
+}
+
+/// Refuse a launch from a bare-shaped folder that lies inside a checkout.
+///
+/// Why: git in the launched session would take that folder's configuration, not
+/// the project's. A launch asks this before any write and any git call there.
+/// What: an error naming the checkout to start in when
+/// `checkout_around_bare_shape` finds one, and an error when `launch_folder`
+/// cannot tell which folder `dir` is; otherwise `Ok(())`. The folder's name
+/// gives no exemption, and the text fits every launch command.
+/// Test: `session_start_bare_shape_in_a_clone_is_refused_before_its_config_is_used`,
+/// `session_start_bare_shape_named_base_is_refused_inside_a_checkout`,
+/// `session_start_bare_shape_is_refused_below_a_git_file_or_symlink`,
+/// `connect_bare_shape_in_a_checkout_is_refused_before_any_write`,
+/// `launch_session_bare_shape_in_a_checkout_is_refused`,
+/// `connect_session_bare_shape_in_a_checkout_is_refused`,
+/// `meta_resolve_project_bare_shape_in_a_checkout_is_refused`,
+/// `prompt_bare_shape_in_a_checkout_is_refused_before_any_write`,
+/// `validate_workdir_bare_shape_in_a_checkout_is_refused`,
+/// `register_session_bare_shape_in_a_checkout_is_refused`.
+pub fn refuse_bare_shape_in_a_checkout(dir: &Path) -> anyhow::Result<()> {
+    let folder = launch_folder(dir).map_err(|e| {
+        anyhow::anyhow!(
+            "cannot tell which folder '{}' is ({e}); `tm` does not start a session there",
+            dir.display()
+        )
+    })?;
+    let Some(checkout) = checkout_around_bare_shape(&folder) else {
+        return Ok(());
+    };
+    anyhow::bail!(
+        "{} is in a folder with the layout of a bare git repository, inside the \
+         checkout {}. `tm` does not start a session there, because git would use \
+         that folder's own configuration. Start in the project folder instead: {}",
+        folder.display(),
+        checkout.display(),
+        checkout.display()
+    )
+}
+
+/// Does the git directory `repo_dir` carry `bare = <value>` in its own files?
+///
+/// What: `config`, and `config.worktree`, where git moves the key once
+/// per-worktree configuration is on. Any read error is `false`.
+/// Test: `harness_root_maps_a_base_clone_back_to_the_project`,
+/// `harness_root_for_a_non_bare_repo_named_base_is_itself`.
+fn configures_bare(repo_dir: &Path, value: &str) -> bool {
+    let wanted = format!("bare={value}");
+    ["config", "config.worktree"].iter().any(|name| {
+        std::fs::read_to_string(repo_dir.join(name)).is_ok_and(|text| {
+            text.lines().any(|line| {
+                let line: String = line.split_whitespace().collect();
+                line.eq_ignore_ascii_case(&wanted)
+            })
+        })
+    })
 }
 
 /// [`harness_root_for`], falling back to `dir` itself.
@@ -473,7 +761,7 @@ fn usable_scope(raw: &str) -> Option<String> {
         .then(|| trimmed.to_string())
 }
 
-/// One absolute path from a `git rev-parse` path selector, or `None`.
+/// One absolute path from a `git rev-parse` path selector, or why there is none.
 ///
 /// Why: an empty stdout, a non-zero exit, or a missing `git` must all read as
 /// "could not observe" rather than as a fact about `dir`. `--show-toplevel`
@@ -482,43 +770,64 @@ fn usable_scope(raw: &str) -> Option<String> {
 /// What: `git -C <dir> rev-parse --path-format=absolute <selector>` through the
 /// hardened [`git_command`].
 /// Test: covered by every `harness_root_*` test.
-fn git_rev_parse_path(dir: &Path, selector: &str) -> Option<PathBuf> {
-    let stdout = git_stdout(dir, &["rev-parse", "--path-format=absolute", selector])?;
-    let trimmed = stdout.trim();
-    (!trimmed.is_empty()).then(|| PathBuf::from(trimmed))
+fn git_rev_parse_path(dir: &Path, selector: &str) -> Result<PathBuf, String> {
+    git_path(dir, &["rev-parse", "--path-format=absolute", selector])
 }
 
-/// Is `dir` inside a bare repository? `None` when the probe is unobservable.
+/// The one path `git -C <dir> <args>` prints; an empty answer is an error.
+fn git_path(dir: &Path, args: &[&str]) -> Result<PathBuf, String> {
+    let stdout = git_stdout(dir, args)?;
+    let trimmed = stdout.trim();
+    if trimmed.is_empty() {
+        return Err(format!("`git {}` printed nothing", args.join(" ")));
+    }
+    Ok(PathBuf::from(trimmed))
+}
+
+/// Is `dir` inside a bare repository? An error when the probe is unobservable.
 ///
 /// Why: bareness is what separates "no working tree owns this, so the
 /// repository directory is the root" from "a working tree owns this". Anything
-/// other than a clean `true`/`false` is `None` so a caller can refuse to guess.
+/// other than a clean `true`/`false` is an error, so a caller never guesses.
 /// What: `git -C <dir> rev-parse --is-bare-repository` through [`git_command`].
 /// Test: `harness_root_maps_a_base_clone_back_to_the_project`,
 /// `harness_root_for_a_non_bare_repo_named_base_is_itself`.
-fn git_is_bare(dir: &Path) -> Option<bool> {
+fn git_is_bare(dir: &Path) -> Result<bool, String> {
     match git_stdout(dir, &["rev-parse", "--is-bare-repository"])?.trim() {
-        "true" => Some(true),
-        "false" => Some(false),
-        _ => None,
+        "true" => Ok(true),
+        "false" => Ok(false),
+        other => Err(format!(
+            "`git rev-parse --is-bare-repository` printed `{other}`"
+        )),
     }
 }
 
-/// A git probe's stdout, or `None` when it failed.
+/// A git probe's stdout, or why it failed.
 ///
 /// What: [`crate::core::doctor_bounded::run_git_probe`], so every caller has a
 /// budget; inside a doctor row a timeout makes the row `Unknown` (#12689).
 /// Test: covered by every `harness_root_*` test, and
 /// `a_hung_git_probe_is_unobserved_within_its_budget_12689`.
-fn git_stdout(dir: &Path, args: &[&str]) -> Option<String> {
+fn git_stdout(dir: &Path, args: &[&str]) -> Result<String, String> {
     // #13115: test seam; counts the probe and can force a git failure.
     #[cfg(test)]
     if probe_seam::observe() {
-        return None;
+        return Err("git failed (test seam)".to_owned());
     }
-    // #12689: no unbounded branch; a killed probe is `None`, "not observed".
-    let out = crate::core::doctor_bounded::run_git_probe(git_command(dir, args)).ok()?;
-    out.status.success().then_some(out.stdout)
+    let failed = |why: &str| {
+        format!(
+            "`git {}` failed in {}: {why}",
+            args.join(" "),
+            dir.display()
+        )
+    };
+    // #12689: no unbounded branch; a killed probe is an error, "not observed".
+    let out = crate::core::doctor_bounded::run_git_probe(git_command(dir, args))
+        .map_err(|e| failed(&e.to_string()))?;
+    if !out.status.success() {
+        return Err(failed(out.stderr.trim()));
+    }
+    Ok(out.stdout)
 }
 
 /// Test seam: a per-thread count of `git` probes, and a switch that makes them fail.

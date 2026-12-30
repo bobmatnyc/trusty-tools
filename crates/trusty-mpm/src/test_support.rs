@@ -59,6 +59,11 @@ pub(crate) mod tmux_session;
 #[path = "test_stale_socket.rs"]
 pub(crate) mod stale_socket;
 
+/// #14380: a bounded fd limit, so a parallel run does not hold pipes open.
+#[cfg(unix)]
+#[path = "test_fd_limit.rs"]
+mod fd_limit;
+
 /// #12724: two threads in lockstep rounds, where a dead thread fails the test
 /// instead of hanging it. Filter on `round_pair`, the module path.
 #[path = "test_round_pair.rs"]
@@ -556,6 +561,21 @@ pub(crate) fn enable_event_capture() {
 
 /// The one tmux server a self-describing fake pane reports (#9101).
 pub(crate) const FAKE_PANE_SERVER: &str = "1:1";
+
+/// The `<pid>:<start>` identity of a tmux server whose process has exited
+/// (#13708, #13883).
+pub(crate) fn dead_tmux_server() -> String {
+    let mut child = std::process::Command::new("true").spawn().expect("spawn");
+    let pid = child.id();
+    child.wait().expect("reaped");
+    format!("{pid}:{}", chrono::Utc::now().timestamp())
+}
+
+/// The `<pid>:<start>` identity of a live tmux server started this boot: this
+/// test process, started now (#13883).
+pub(crate) fn live_tmux_server() -> String {
+    format!("{}:{}", std::process::id(), chrono::Utc::now().timestamp())
+}
 
 /// A fake tmux pane id that names its session: `%<name>` (#9101).
 ///

@@ -54,6 +54,8 @@ mod goals;
 mod micro;
 // #12738: a reply cut off at max_tokens is retried once, then an error.
 mod output_cap;
+// #14139: the LlmRequested/LlmResponded report of each model call.
+mod llm_call;
 mod sink;
 // #4425: token-level streaming for one turn (epic #3696 Gap B), kept out of
 // this file so the loop's control flow stays readable and the 500-SLOC cap
@@ -95,6 +97,7 @@ pub(crate) use compaction::estimate_tokens;
 pub(crate) use drop_file::DropFile;
 pub use error::AgentLoopError;
 pub use goals::{GOAL_SLOT_COUNT, GoalSlot, GoalSlotError, GoalSlots, GoalSource};
+pub use llm_call::{LlmCall, LlmCallOutcome};
 pub use micro::RunMeter;
 pub use sink::{ContextBudgetSnapshot, ToolEventSink};
 pub use transcript::Transcript;

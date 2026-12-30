@@ -13,7 +13,9 @@
 //! grant through `verify_and_grant`), `register.start` / `register.finish`
 //! (enrol behind a ticket), `devices.list`, `devices.revoke` (behind a
 //! ticket). Refusals carry `data.exit` 1; a missing key, home or verifier
-//! is exit 3; bad params exit 2.
+//! is exit 3; bad params exit 2. #13963: `pending`, `computer.request` and
+//! `computer.take` live in `presence_computer.rs`; the computer path is
+//! off unless `[presence] computer_grants` is on (exit 3 otherwise).
 //! Test: `presence_tests.rs` beside this file.
 
 use std::path::PathBuf;
@@ -25,6 +27,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use trusty_common::uds::server::{RpcError, RpcRouter};
 
+use crate::core::presence_computer::{ComputerApprovals, GATE_OFF, computer_gate};
 use crate::core::presence_device::{self, Device};
 use crate::core::presence_enrol::Ticket;
 use crate::core::presence_key::{GrantKey, KeySource, UNTRUSTED_NOTICE, acl_verified};
@@ -37,8 +40,12 @@ use crate::daemon::error::{CODE_UNAVAILABLE, CODE_UNPROCESSABLE};
 #[path = "presence_tests.rs"]
 mod tests;
 
+// #13963: the `computer_grant` verbs.
+#[path = "presence_computer.rs"]
+mod computer;
+
 /// Every method this family serves.
-pub const METHODS: [&str; 8] = [
+pub const METHODS: [&str; 11] = [
     "mpm.presence.request",
     "mpm.presence.status",
     "mpm.presence.approve",
@@ -47,6 +54,10 @@ pub const METHODS: [&str; 8] = [
     "mpm.presence.register.finish",
     "mpm.presence.devices.list",
     "mpm.presence.devices.revoke",
+    // #13963
+    "mpm.presence.pending",
+    "mpm.presence.computer.request",
+    "mpm.presence.computer.take",
 ];
 
 /// A refusal: (exit class, message).
@@ -70,6 +81,9 @@ pub struct PresenceService {
     now: Box<dyn Fn() -> u64 + Send + Sync>,
     ceremonies: Ceremonies,
     verifier: Result<WebauthnVerifier, WebauthnRefusal>,
+    // #13963: `[presence] computer_grants`, read once; off by default.
+    computer_gate: Result<(), String>,
+    approvals: ComputerApprovals,
 }
 
 impl PresenceService {
@@ -90,7 +104,15 @@ impl PresenceService {
             now,
             ceremonies: Ceremonies::new(),
             verifier,
+            computer_gate: Err(GATE_OFF.to_owned()),
+            approvals: ComputerApprovals::new(),
         }
+    }
+
+    /// The same service with the computer-grant gate `gate` (#13963).
+    pub fn with_computer_gate(mut self, gate: Result<(), String>) -> Self {
+        self.computer_gate = gate;
+        self
     }
 
     /// This daemon's service: `~/.trusty-mpm`, the ambient key source (read
@@ -114,6 +136,7 @@ impl PresenceService {
             Box::new(|| crate::core::presence::unix_secs(std::time::SystemTime::now())),
             WebauthnVerifier::from_config(&config),
         )
+        .with_computer_gate(computer_gate(&config))
     }
 
     fn root(&self) -> Result<&std::path::Path, Failure> {
@@ -154,9 +177,7 @@ impl PresenceService {
                     .verifier()?
                     .start_registration(&self.key()?, &p.ticket, (self.now)())
                     .map_err(refused)?;
-                Ok(
-                    json!({ "options": options, "incomplete": "the browser leg arrives with PR2b-2" }),
-                )
+                Ok(json!({ "options": options }))
             }
             "register.finish" => {
                 let p: Finish = parse(params)?;
@@ -188,6 +209,9 @@ impl PresenceService {
                 .map_err(refused)?;
                 Ok(json!({ "grants_removed": done.grants_removed.len() }))
             }
+            "pending" => self.pending(),
+            "computer.request" => self.computer_request(parse(params)?),
+            "computer.take" => self.computer_take(parse(params)?),
             other => Err((2, format!("unknown presence verb `{other}`"))),
         }
     }
@@ -218,6 +242,9 @@ impl PresenceService {
     fn approve(&self, request_id: &str) -> Result<Value, Failure> {
         let (root, key, now) = (self.root()?, self.key()?, (self.now)());
         let pending = presence_request::load(root, &key, request_id, now).map_err(refused)?;
+        if pending.computer.is_some() {
+            self.gate()?;
+        }
         let devices: Vec<Device> = presence_device::list(root, &key)
             .map_err(refused)?
             .into_iter()
@@ -231,8 +258,13 @@ impl PresenceService {
         let options = verifier
             .start_authentication(&challenge, &devices, now)
             .map_err(refused)?;
+        if let Some(grant) = &pending.computer {
+            return Ok(computer::approve_reply(json!(options), &pending, grant));
+        }
         Ok(json!({
             "options": options,
+            // #13963: the page tells the two kinds apart by this field.
+            "kind": "claude",
             "action": pending.action_label(),
             "action_hash": pending.action_hash,
             "notice": UNTRUSTED_NOTICE,
@@ -256,6 +288,9 @@ impl PresenceService {
             start_time_of: &start_fn,
             now: (self.now)(),
         };
+        if self.is_computer(&assertion.request_id, env.now) {
+            return self.verify_computer(&env, verifier, &assertion);
+        }
         let granted =
             verify_and_grant(&env, &self.ceremonies, verifier, &assertion).map_err(refused)?;
         Ok(json!({ "pid": granted.claude.pid, "method": granted.method }))

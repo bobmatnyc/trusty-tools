@@ -55,13 +55,19 @@ Machine-wide service (single install, one daemon per machine)
 |-------------|----------------|-------------|--------------|
 | Definition  | 0.3            | 0.7         | false        |
 | Usage       | 0.5            | 0.5         | true         |
-| Conceptual  | 0.8            | 0.2         | false        |
+| Conceptual  | 0.7            | 0.3         | false        |
 | BugDebt     | 0.1            | 0.9         | false        |
 | Keyword     | 0.6            | 0.4         | false        |
 | Unknown     | 0.6            | 0.4         | false        |
 
 `Keyword` (#9027) is a single bare word such as `authentication`. It keeps
 `Unknown`'s routing in every lane; only the reported label differs.
+
+**Dated test reports (#12809).** For a Conceptual query with effective mode
+`All`, a chunk of a test report takes a 0.5 factor before the `top_k` cut
+(`core/indexer/test_report.rs`). A test report has a folder named in
+`[search].test_report_dirs`, a `YYYY-MM-DD` date in its file name, and a prose
+extension. The archive factor does not multiply on top: the stronger one counts.
 
 ### CodeChunk
 
@@ -118,7 +124,7 @@ request and response body.
   | `unknown index: <id>` | 404 | — | Absent from the hot registry, the cold store, AND the failed set. Permanent. |
   | `index_not_resident` | 503 | `true` | Registered and built, cold-parked by `TRUSTY_MAX_RESIDENT_INDEXES`. Carries `restore_via` — see below. |
   | `index_restore_failed` | 503 | `false` | Restore permanently failed (blocked volume, missing `root_path`). Restart the daemon or re-register. |
-  | `index_loading` | 503 | `true` | A lazy load is in flight; also carries `retry_after_secs`. |
+  | `index_loading` | 503 | `true` | A lazy load is in flight; also carries `retry_after_secs`, and a `message` naming the cause, with the park reason when the index is parked. A refused `index-file`, `remove-file`, `search.index.files.remove` or unpark also carries `reindex_deferred` (#14185): `true` means the daemon queues one reindex after the load, and that reindex brings the change in: the file on disk holds the pushed content, or every removed path is proven deleted. `false` means the change was not applied and must be sent again after the load, and `message` says so: the pushed content is not what the file on disk holds, a removal names a file still on disk or one whose deletion is not proven (such as under an empty root), a path is outside the index, the root is away, or the index is serve-only (adds `reason: "serve_only"`). No refused change is remembered. |
   | `embedder_initializing` | 503 | `true` | Retry once `/health` reports `embedder: "ready"`. |
   | `index_corpus_unavailable` | 503 | yes/no | The durable corpus cannot answer. Two producers, one field set: it failed to OPEN (#4087, `failure_kind` per the #4333 classification, `retryable` mirroring `transient`), or it opened and then failed a READ (#6043, #5917 — `failure_kind: "read_failed"`, `retryable: true`). Every corpus-backed endpoint reports a read failure this way: `search`, `chunks`, `grep` (per-index and global), and `call_chain`. Each used to answer it as something else — `200 {"results": []}`, an empty page, `200 {"matches": [], "total": 0}`, and `404 entry point not found` for a symbol that exists. The global `POST /search` fan-out is the one exception by design: it still answers `200` so one broken index cannot fail the sweep, and reports the drop as `corpus_read_failed_indexes_skipped` (the read-failure sibling of `corpus_failed_indexes_skipped`). |
   | `index_migration_in_progress` | 503 | `true` | A schema migration is rebuilding this index's corpus (#6581). M005 empties the corpus and re-chunks it in batches, so every read still succeeds and simply finds nothing — answering would report a mid-rebuild corpus as a genuine miss. Carries `failure_kind: "migrating"` and `transient: true`. Reported by `search`, `chunks`, `grep` (per-index and global), `call_chain`, `graph/neighbors`, and the `graph` ingest, which refuses before it persists. `GET /indexes/:id/status` and `GET /health` deliberately still answer, so a caller can find out why the rest are refusing. The global `POST /search` fan-out also still answers `200` and reports the drop as `migration_in_progress_indexes_skipped`. |
@@ -798,6 +804,13 @@ Hybrid search (BM25 + vector + KG expansion + RRF fusion).
     above `10000`, or a file that declares `[search]` but is not valid TOML)
     stops `trusty-search start`; the error names the key, never the value.
     `POST /search` carries both fields too.
+  - `[search].test_report_dirs` (#12809) has no per-query field. It is the list
+    of folder names whose dated prose files count half for conceptual queries,
+    for every index of the daemon, read at start. Default
+    `["regression-testing", "test-reports", "test-results"]`; a given list
+    replaces it and `[]` switches the rule off. A value that is not a list of
+    strings, or an entry that is empty, `.`, `..` or contains `/`, `\` or `*`,
+    stops `trusty-search start` in the same way.
 - **Response 200**:
   ```json
   {
@@ -829,7 +842,8 @@ Hybrid search (BM25 + vector + KG expansion + RRF fusion).
   - `meta.vector_unavailable` / `meta.vector_disabled_by_config` (#5068): `true`
     when no vector lane contributed to this result set — the results are
     lexical however conceptual the query was. The second field separates "off
-    for this index" from "not built yet". Counterparts to the existing
+    for this index" (`skip_vector` or `lexical_only`) from "not built yet", by
+    the same rule as the 503's `reason` (#13424). Counterparts to the existing
     `meta.bm25_lane_degraded`.
   - `meta.bm25_truncated` / `meta.bm25_docs_dropped` / `meta.bm25_corpus_cap`
     / `meta.bm25_truncation_unavailable_reason` (#9235): the
@@ -933,11 +947,12 @@ Hybrid search (BM25 + vector + KG expansion + RRF fusion).
   lexical rows under a `200` would answer a different question than the one
   asked, so this mirrors the `503 kg_unavailable` contract `get_call_chain`
   already uses for `skip_kg` indexes. `reason` is `skipped_by_config`
-  (`retryable: false` — the index was built with the vector component
-  disabled, which is the default for worktree indexes since #5060; change it
-  via `PATCH /indexes/{id}/config`) or `stage_not_ready` (`retryable: true` —
-  the embed pass has not finished). The body carries the `stages` snapshot so
-  the caller need not re-probe. An UNPINNED query is unaffected: it still
+  (`retryable: false` — the index is `skip_vector`, the default for worktree
+  indexes since #5060, changed via `PATCH /indexes/{id}/config
+  {"vector": true}`; or it is `lexical_only` (#13424), which only deleting and
+  re-registering the index without that flag undoes) or `stage_not_ready`
+  (`retryable: true` — the embed pass has not finished). The body carries the
+  `stages` snapshot so the caller need not re-probe. An UNPINNED query is unaffected: it still
   returns `200` and degrades to whatever lanes are ready, reporting that via
   the `meta` flags above.
 

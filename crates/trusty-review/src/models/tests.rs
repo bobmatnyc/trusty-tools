@@ -624,3 +624,30 @@ fn is_unverified_covers_every_unable_to_verify_outcome() {
         .is_unverified()
     );
 }
+
+/// #13849: a review that made no model call (the empty-model dry run) still
+/// reports a measured `0.0` and is not flagged unpriced.
+///
+/// Why: the owner ruled the unpriced rule covers model calls only; a dry run
+/// with no call has nothing unpriced in it.
+/// What: serialises a fresh `ReviewResult`; asserts `cost_estimate_usd: 0.0`,
+/// `cost_unpriced` false and omitted, and no cache-token keys.
+/// Test: this test itself.
+#[test]
+fn empty_dry_run_still_reports_zero_cost_and_priced() {
+    let result = ReviewResult::new("local", "diff", 0, "local diff", "");
+    assert_eq!(result.cost_estimate_usd, Some(0.0));
+    assert!(!result.cost_unpriced);
+    let json = serde_json::to_value(&result).expect("serialise");
+    assert_eq!(json["cost_estimate_usd"], 0.0, "{json}");
+    for absent in [
+        "cost_unpriced",
+        "cache_read_input_tokens",
+        "cache_write_input_tokens",
+    ] {
+        assert_eq!(json.get(absent), None, "{absent} must be omitted: {json}");
+    }
+    let back: ReviewResult = serde_json::from_value(json).expect("deserialise");
+    assert_eq!(back.cost_estimate_usd, Some(0.0));
+    assert!(!back.cost_unpriced);
+}

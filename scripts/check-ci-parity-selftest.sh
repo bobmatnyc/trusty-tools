@@ -34,7 +34,8 @@ while [ $# -gt 0 ]; do
   shift
 done
 case "${path}" in
-  */workflows/ci.yml/runs*) key="runs" ;;
+  # Only a query for the gated commit is answered (#14243).
+  */workflows/ci.yml/runs\?head_sha=abc\&*) key="runs" ;;
   */runs/*/jobs*) key="jobs-$(printf '%s' "${path}" | sed -E 's#.*/runs/([0-9]+)/jobs.*#\1#')" ;;
   *) echo "stub gh: unexpected path ${path}" >&2; exit 2 ;;
 esac
@@ -54,7 +55,7 @@ run_case() {
   CASES=$((CASES + 1))
   local out rc
   out="$(PATH="${WORK}/bin:${PATH}" FIX="${FIX}" SHA=abc GITHUB_REPOSITORY=o/r \
-    SELF_RUN_ID=900 "${GATE}" 2>&1)"
+    SELF_RUN_ID=900 REQUIRE_WHOLE_RUN="${WHOLE:-false}" "${GATE}" 2>&1)"
   rc=$?
   if [ "${rc}" -eq "$2" ] && printf '%s' "${out}" | grep -qF -- "$3"; then
     printf '  ok   %-52s -> exit %s\n' "$1" "${rc}"
@@ -71,7 +72,8 @@ new_case() {
 }
 runs() { printf '{"workflow_runs":[%s]}\n' "$1" > "${FIX}/runs.json"; }
 jobs() { printf '{"jobs":[%s]}\n' "$2" > "${FIX}/jobs-$1.json"; }
-run() { printf '{"id":%s,"name":"%s","status":"%s","conclusion":%s}' "$1" "$2" "$3" "$4"; }
+# run <id> <name> <status> <conclusion> [event JSON] [head_sha]
+run() { printf '{"id":%s,"name":"%s","status":"%s","conclusion":%s,"event":%s,"head_sha":"%s"}' "$1" "$2" "$3" "$4" "${5:-\"workflow_dispatch\"}" "${6:-abc}"; }
 job() { printf '{"name":"%s","status":"%s","conclusion":%s}' "$1" "$2" "$3"; }
 REQ="Rust tests (pre-publish gate)"
 # The other required jobs, all green; cases override one of them by name.
@@ -161,6 +163,25 @@ runs "$(run 1 CI completed '"success"')"
 jobs 1 "$(job "${REQ}" completed '"skipped"')$(others_green)"
 run_case "required job skipped" 1 "=skipped"
 
+# #14170: a push to main skips the full tests; only a full run on the same
+# commit, a dispatch or the nightly, lets it through.
+new_case push-only
+runs "$(run 1 CI completed '"success"')"
+jobs 1 "$(job "${REQ}" completed '"skipped"')$(others_green),$(job "CI gate" completed '"success"')"
+run_case "green push run without the full tests" 1 "gh workflow run ci.yml --ref"
+
+new_case push-then-dispatch
+runs "$(run 1 CI completed '"success"' '"push"'),$(run 2 CI completed '"success"')"
+jobs 1 "$(job "${REQ}" completed '"skipped"')$(others_green)"
+jobs 2 "${ALL_GREEN}"
+run_case "push run plus green dispatch on the commit" 0 "OK — 1 green"
+
+new_case push-then-red-dispatch
+runs "$(run 1 CI completed '"success"'),$(run 2 CI completed '"failure"')"
+jobs 1 "$(job "${REQ}" completed '"skipped"')$(others_green)"
+jobs 2 "$(job "${REQ}" completed '"failure"')$(others_green)"
+run_case "push run plus red dispatch on the commit" 1 "red job(s)"
+
 new_case cancelled
 runs "$(run 1 CI completed '"cancelled"')"
 jobs 1 "$(job "${REQ}" completed '"cancelled"')$(others_green)"
@@ -183,6 +204,87 @@ run_case "run list unreadable" 1 "cannot count"
 new_case jobs-api-down
 runs "$(run 1 CI completed '"success"')"
 run_case "job list unreadable" 1 "cannot count"
+
+# #14243: what content-release.yml asks. The whole run must be done and green,
+# and every state that is not that stops.
+echo "check-ci-parity.sh, REQUIRE_WHOLE_RUN=true (#14243)"
+WHOLE=true
+
+new_case whole-green
+runs "$(run 1 CI completed '"success"')"
+jobs 1 "${ALL_GREEN}"
+run_case "whole run green" 0 "OK — 1 green"
+
+FIX="${WORK}/early"
+run_case "required jobs green, run still in progress" 1 "the run is in_progress, not completed"
+
+new_case whole-cancelled
+runs "$(run 1 CI completed '"cancelled"')"
+jobs 1 "${ALL_GREEN}"
+run_case "run cancelled after its required jobs" 1 "the run concluded cancelled"
+
+FIX="${WORK}/push-only"
+run_case "green push run without the shards" 1 "Rust tests (pre-publish gate)=skipped"
+FIX="${WORK}/other-red"
+run_case "another job red" 1 "Docs build=failure"
+FIX="${WORK}/none"
+run_case "no run for this commit" 1 "No CI workflow run exists for abc"
+FIX="${WORK}/runs-api-down"
+run_case "run list unreadable" 1 "cannot count"
+FIX="${WORK}/jobs-api-down"
+run_case "job list unreadable" 1 "jobs for CI run 1 at abc"
+
+new_case bad-json
+echo '<html>' > "${FIX}/runs.json"
+run_case "run list is not JSON" 1 "cannot count"
+
+new_case no-list
+echo '{"message":"ok"}' > "${FIX}/runs.json"
+run_case "run list has no runs field" 1 "cannot count"
+
+# #14243: a pull_request or merge-queue run may run another ci.yml, on another
+# tree, under the head_sha of a commit on main.
+for event in '"pull_request"' '"merge_group"' '"dynamic"' null; do
+  new_case "event-${event//\"/}"
+  runs "$(run 1 CI completed '"success"' "${event}")"
+  jobs 1 "${ALL_GREEN}"
+  run_case "green run of event ${event}" 1 "No CI workflow run exists for abc"
+done
+new_case event-both
+runs "$(run 1 CI completed '"success"' '"pull_request"'),$(run 2 CI completed '"success"' '"schedule"')"
+jobs 1 "$(job "${REQ}" completed '"failure"')"
+jobs 2 "${ALL_GREEN}"
+run_case "nightly run counts, pull_request run is ignored" 0 "OK — 1 green"
+new_case event-push
+runs "$(run 1 CI completed '"success"' '"push"')"
+jobs 1 "${ALL_GREEN}"
+run_case "push run with every shard counts" 0 "OK — 1 green"
+
+new_case other-commit
+runs "$(run 1 CI completed '"success"' '"workflow_dispatch"' def)"
+jobs 1 "${ALL_GREEN}"
+run_case "green run of another commit" 1 "No CI workflow run exists for abc"
+
+FIX="${WORK}/pending"
+run_case "pending: names the commit" 1 "CI for abc has not finished"
+FIX="${WORK}/msrv-red"
+run_case "red: names the commit" 1 "No CI run for abc has every required job green"
+
+# A PATH with every tool the gate uses except gh.
+new_case no-gh
+runs "$(run 1 CI completed '"success"')"
+jobs 1 "${ALL_GREEN}"
+mkdir -p "${WORK}/nogh"
+for tool in bash env jq paste grep sed dirname git; do ln -s "$(command -v "${tool}")" "${WORK}/nogh/${tool}"; done
+CASES=$((CASES + 1))
+out="$(PATH="${WORK}/nogh" SHA=abc GITHUB_REPOSITORY=o/r REQUIRE_WHOLE_RUN=true "${GATE}" 2>&1)"
+rc=$?
+if [ "${rc}" -eq 1 ] && printf '%s' "${out}" | grep -qF "cannot count"; then
+  printf '  ok   %-52s -> exit %s\n' "gh is missing" "${rc}"
+else
+  FAILURES=$((FAILURES + 1))
+  echo "  FAIL: gh is missing: expected exit 1 with 'cannot count', got exit ${rc}: ${out}"
+fi
 
 echo
 if [ "${FAILURES}" -gt 0 ]; then

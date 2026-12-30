@@ -129,6 +129,9 @@ pub struct DaemonClient {
     /// #9999: the user-tier config dir a test pins beside `home`; unused unless
     /// `home` is pinned, when `CLAUDE_CONFIG_DIR` decides instead.
     pub(in crate::client::http_client) claude_config_dir: Option<std::path::PathBuf>,
+    /// #13351: the sandbox scope a test pins; `None` reads this process's env.
+    pub(in crate::client::http_client) sandbox_scope:
+        Option<crate::core::launch_home::SandboxScope>,
     /// #6288: the daemon's unix socket; `Some` means every request goes there
     /// and never to `base`/`http`.
     pub(in crate::client::http_client) socket: Option<std::path::PathBuf>,
@@ -173,6 +176,7 @@ impl DaemonClient {
             http: client,
             home: None,
             claude_config_dir: None,
+            sandbox_scope: None,
             base_url_pinned: false,
         }
     }
@@ -208,6 +212,16 @@ impl DaemonClient {
     #[cfg(test)]
     pub(crate) fn with_claude_config_dir(mut self, dir: &std::path::Path) -> Self {
         self.claude_config_dir = Some(dir.to_path_buf());
+        self
+    }
+
+    /// Pin the sandbox scope `launch_session` resolves its user tier under (#13351).
+    #[cfg(test)]
+    pub(crate) fn with_sandbox_scope(
+        mut self,
+        scope: crate::core::launch_home::SandboxScope,
+    ) -> Self {
+        self.sandbox_scope = Some(scope);
         self
     }
 

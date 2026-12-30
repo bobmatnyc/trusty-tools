@@ -3,21 +3,26 @@
 //! Why: a header value, a URL or a JSON string can carry a secret in many
 //! shapes, and the broker must strip each of them whatever the extension did;
 //! `extension/netcapture.js` mirrors every rule here.
-//! What: [`json_mime`] names the only bodies kept (R1); [`redact_url`] keeps
+//! What: [`json_mime`] names the only bodies kept (R1); [`url_edits`] keeps
 //! IDs, dates and slugs and masks secret-named query and `;name=value` values,
-//! JWTs and opaque tokens ([`tokenish`]); [`scrub_text`] masks, in order, URLs
-//! found in text, JWTs, keyed `name=value` / `name: value` secrets and
-//! `Bearer`/`Basic` credentials, then runs trusty-common's `scrub_secret_like`.
+//! JWTs and opaque tokens ([`tokenish`]); [`scrub_text`] masks, in order, PEM
+//! private keys, URLs found in text, JWTs, keyed secrets and `Bearer`/`Basic`
+//! credentials, URLs of other schemes, provider prefixes, unnamed tokens and card
+//! numbers (the shapes in `secret_text`), then what trusty-common's `scrub_secret_like` replaces; the rules
+//! before those shapes ([`OLDER`]) read the same text, and what they hide is hidden too.
 //! Name rules live in `pages_netcap_names`. Every scanner is linear (R2).
 //! Test: `short_secret_keys_and_jwt_values_are_masked`,
 //! `url_strings_inside_bodies_get_url_masking`,
 //! `url_path_parameters_and_token_segments_are_masked`,
 //! `a_repeated_jwt_prefix_body_is_redacted_in_linear_time` in `src/pages_netcap_tests.rs`.
 
-use trusty_common::catchup::secret_scrub::scrub_secret_like;
+use std::borrow::Cow;
 
 use crate::pages_netcap_names::{class, masks_text, percent_decode};
-use crate::pages_netcap_redact::{Counts, MASK};
+use crate::pages_netcap_redact::MASK;
+use crate::secret_edits::{Edit, Shown, mask};
+use crate::secret_names::keyed_spans;
+use crate::secret_text::{cards, coded, common, joined, opaque, other_urls, pem, prefixed};
 
 /// A path segment or bare query word this long, mixing upper, lower and digits, is an opaque token (R6).
 const TOKEN_MIN: usize = 32;
@@ -71,95 +76,74 @@ pub fn tokenish(text: &str) -> bool {
 
 /// Does `text` hold a JWT anywhere?
 fn has_jwt(text: &str) -> bool {
-    scrub_jwts(text).1 > 0
+    !jwts(text).is_empty()
 }
 
-/// `name=value` with the value masked when the decoded name is secret ([`masks_text`]) or the
-/// decoded value is token-shaped or holds a JWT; a bare token-shaped word masked; else kept.
-fn mask_pair(pair: &str, counts: &mut Counts) -> String {
-    let (name, value) = match pair.split_once('=') {
-        Some((n, v)) => (n, Some(v)),
-        None => (pair, None),
-    };
-    let secret = match value {
-        Some("") => false,
-        Some(v) => {
+/// The masked part of `name=value`: the value when the decoded name is secret ([`masks_text`]) or
+/// the decoded value is token-shaped or holds a JWT; a bare token-shaped word whole; else `None`.
+fn pair_edit(pair: &str) -> Option<Edit> {
+    let from = match pair.split_once('=') {
+        Some((_, "")) => return None,
+        Some((name, v)) => {
             let value = percent_decode(v);
-            masks_text(&percent_decode(name), &value) || tokenish(&value) || has_jwt(&value)
+            let secret = masks_text(&percent_decode(name), &value);
+            (secret || tokenish(&value) || has_jwt(&value)).then_some(name.len() + 1)
         }
-        None => tokenish(&percent_decode(name)),
+        None => tokenish(&percent_decode(pair)).then_some(0),
     };
-    if !secret {
-        return pair.to_owned();
-    }
-    counts.query += 1;
-    match value {
-        Some(_) => format!("{name}={MASK}"),
-        None => MASK.to_owned(),
-    }
+    from.map(|from| mask(from, pair.len()))
 }
 
-/// `url` with user info and fragment dropped, secret query values and
-/// `;name=value` path parameters masked, and token-shaped path segments masked.
+/// The parts of a URL that `pages_netcap_redact::redact_url` changes first: user info and the
+/// fragment dropped, secret query values and `;name=value` path parameters masked, and token-shaped
+/// path segments masked.
 ///
 /// Why: a URL carries session ids and signed tokens in its query and its path
-/// (#13580 S4, S6), but the consumer needs its IDs and dates (R6). What: names
-/// are percent-decoded and kept; a value is masked by [`mask_pair`]; a path
-/// segment only when [`tokenish`]. A path-only URL (the HTTP/2 `:path`) is
-/// masked the same way. Each mask counts once in `counts.query`.
+/// (#13580 S4, S6), but the consumer needs its IDs and dates (R6). What: names are
+/// percent-decoded and kept; a value is masked by [`pair_edit`]; a path segment only when
+/// [`tokenish`]. A path-only URL (the HTTP/2 `:path`) is masked the same way.
 /// Test: `secret_query_values_are_masked_and_others_kept`,
 /// `url_path_parameters_and_token_segments_are_masked`, `a_hotel_payload_survives_byte_for_byte`.
-pub fn redact_url(url: &str, counts: &mut Counts) -> String {
-    let head = match url.split_once('#') {
-        Some((h, _)) => {
-            counts.query += 1;
-            h
+pub(crate) fn url_edits(url: &str) -> Vec<Edit> {
+    let drop = |from, to| Edit { from, to, by: "" };
+    let shift = |at: usize, e: Edit| Edit {
+        from: at + e.from,
+        to: at + e.to,
+        ..e
+    };
+    let mut edits = Vec::new();
+    let head = url.split('#').next().unwrap_or_default();
+    let base = head.split('?').next().unwrap_or_default();
+    let mut at = 0;
+    if let Some(mark) = base.find("://") {
+        let host = mark + 3;
+        at = base[host..].find('/').map_or(base.len(), |i| host + i);
+        if let Some(user) = base[host..at].rfind('@') {
+            edits.push(drop(host, host + user + 1));
         }
-        None => url,
-    };
-    let (base, query) = match head.split_once('?') {
-        Some((b, q)) => (b, Some(q)),
-        None => (head, None),
-    };
-    let (prefix, path) = match base.split_once("://") {
-        Some((scheme, rest)) => {
-            let end = rest.find('/').unwrap_or(rest.len());
-            let (authority, path) = rest.split_at(end);
-            let host = match authority.rsplit_once('@') {
-                Some((_, host)) => {
-                    counts.query += 1;
-                    host
-                }
-                None => authority,
-            };
-            (format!("{scheme}://{host}"), path)
-        }
-        None => (String::new(), base),
-    };
-    let segments: Vec<String> = path
-        .split('/')
-        .map(|seg| {
-            let mut parts = seg.split(';');
-            let first = parts.next().unwrap_or_default();
-            let mut out = if tokenish(&percent_decode(first)) {
-                counts.query += 1;
-                MASK.to_owned()
+    }
+    for segment in base[at..].split('/') {
+        for (i, part) in segment.split(';').enumerate() {
+            let found = if i == 0 {
+                tokenish(&percent_decode(part)).then(|| mask(0, part.len()))
             } else {
-                first.to_owned()
+                pair_edit(part)
             };
-            for param in parts {
-                out.push(';');
-                out.push_str(&mask_pair(param, counts));
-            }
-            out
-        })
-        .collect();
-    let masked = format!("{prefix}{}", segments.join("/"));
-    let Some(query) = query else {
-        return masked;
-    };
-    let pairs: Vec<String> = query.split('&').map(|p| mask_pair(p, counts)).collect();
-    format!("{masked}?{}", pairs.join("&"))
+            edits.extend(found.map(|e| shift(at, e)));
+            at += part.len() + 1;
+        }
+    }
+    if head.len() > base.len() {
+        at = base.len() + 1;
+        for pair in head[at..].split('&') {
+            edits.extend(pair_edit(pair).map(|e| shift(at, e)));
+            at += pair.len() + 1;
+        }
+    }
+    if url.len() > head.len() {
+        edits.push(drop(head.len(), url.len()));
+    }
+    edits
 }
 
 /// Is a body of this MIME type kept? `application/json` or any `*/*+json`, parameters allowed (R1).
@@ -190,12 +174,12 @@ pub fn strip_xssi(text: &str) -> &str {
     }
 }
 
-/// Each `http(s)://` or `ws(s)://` URL in `text` through [`redact_url`] (#13580 S5).
-fn scrub_urls(text: &str) -> (String, u64) {
+/// The [`url_edits`] of each `http(s)://` or `ws(s)://` URL in `text` (#13580 S5).
+fn urls(text: &str) -> Vec<Edit> {
     let b = text.as_bytes();
-    let (mut out, mut copied, mut hits) = (String::with_capacity(text.len()), 0, 0u64);
+    let (mut edits, mut done) = (Vec::new(), 0);
     for (at, _) in text.match_indices("://") {
-        if at < copied {
+        if at < done {
             continue;
         }
         let start = at - b[..at].iter().rev().take_while(|c| word(**c)).count();
@@ -210,26 +194,24 @@ fn scrub_urls(text: &str) -> (String, u64) {
         if end == at + 3 {
             continue;
         }
-        let mut c = Counts::default();
-        let masked = redact_url(&text[start..end], &mut c);
-        if c.query > 0 {
-            hits += 1;
-        }
-        out.push_str(&text[copied..start]);
-        out.push_str(&masked);
-        copied = end;
+        let found = url_edits(&text[start..end]).into_iter();
+        edits.extend(found.map(|e| Edit {
+            from: start + e.from,
+            to: start + e.to,
+            ..e
+        }));
+        done = end;
     }
-    out.push_str(&text[copied..]);
-    (out, hits)
+    edits
 }
 
-/// Every JWT in `text` masked (#13580 S1).
+/// Where the JWTs in `text` sit (#13580 S1).
 ///
 /// R2: a JWT starts only where a base64url run starts, and a run that is not
 /// one is skipped whole, so each byte is read a bounded number of times.
-fn scrub_jwts(text: &str) -> (String, u64) {
+fn jwts(text: &str) -> Vec<(usize, usize)> {
     let b = text.as_bytes();
-    let (mut out, mut copied, mut hits, mut i) = (String::with_capacity(text.len()), 0, 0u64, 0);
+    let (mut spans, mut i) = (Vec::new(), 0);
     while i < b.len() {
         if !b64url(b[i]) {
             i += 1;
@@ -237,36 +219,61 @@ fn scrub_jwts(text: &str) -> (String, u64) {
         }
         match jwt_len(&b[i..]) {
             Some(n) => {
-                out.push_str(&text[copied..i]);
-                out.push_str(MASK);
-                hits += 1;
+                spans.push((i, i + n));
                 i += n;
-                copied = i;
             }
             None => i += b[i..].iter().take_while(|c| b64url(**c)).count(),
         }
     }
-    out.push_str(&text[copied..]);
-    (out, hits)
+    spans
+}
+
+/// `text` with every JWT masked, for the console read's own text rules (#11213).
+/// Test: `the_shared_table_gives_the_listed_answers` in `src/console_text_tests.rs`.
+pub(crate) fn scrub_jwts(text: &str) -> String {
+    let mut state = Shown::new(text);
+    state.edit(&masks(jwts(text)));
+    state.out
+}
+
+/// One rule: the edits it makes in a text.
+type Rule = fn(&str) -> Vec<Edit>;
+/// The rules of text, in their order: names come before shapes, since a shape can mask a part of a
+/// value and end it early; so do unnamed tokens before card numbers.
+const RULES: [Rule; 9] = [
+    pem, urls, named, other_urls, prefixed, coded, opaque, cards, common,
+];
+/// The rules before #13580's text patterns, in theirs.
+const OLDER: [Rule; 4] = [urls, |t| masks(jwts(t)), |t| masks(words(t)), common];
+
+fn masks(spans: Vec<(usize, usize)>) -> Vec<Edit> {
+    spans.into_iter().map(|(from, to)| mask(from, to)).collect()
+}
+
+/// `text` after `rules`, one after another, and how many edits they made.
+pub(crate) fn run(text: &str, rules: &[Rule]) -> (Shown, u64) {
+    let (mut state, mut hits) = (Shown::new(text), 0);
+    for rule in rules {
+        let edits = rule(&state.out);
+        hits += edits.len() as u64;
+        state.edit(&edits);
+    }
+    (state, hits)
 }
 
 /// `text` through every scanner in the module order; returns it and how many spans changed.
 ///
-/// Test: `the_broker_pass_alone_strips_a_canary_from_every_place`,
+/// Why: a longer mask can hold the name that a later rule needs to find the next value. What:
+/// [`RULES`], and [`OLDER`] on the text as it came, whose masks are laid over the result, so nothing
+/// they hide is shown. The extension does the same for the two layers together.
+/// Test: `the_shared_text_table_gives_the_listed_answers`,
+/// `the_shared_text_table_hides_each_listed_value`, `hostile_texts_end_in_bounded_time`,
+/// `the_broker_pass_alone_strips_a_canary_from_every_place`,
 /// `url_strings_inside_bodies_get_url_masking`, `a_repeated_jwt_prefix_body_is_redacted_in_linear_time`.
 pub fn scrub_text(text: &str) -> (String, u64) {
-    let mut hits = 0;
-    let mut out = text.to_owned();
-    for pass in [scrub_urls, scrub_jwts, scrub_keyed] {
-        let (next, n) = pass(&out);
-        hits += n;
-        out = next;
-    }
-    let scrubbed = scrub_secret_like(&out);
-    if scrubbed != out {
-        hits += 1;
-    }
-    (scrubbed.into_owned(), hits)
+    let (mut state, hits) = run(text, &RULES);
+    let more = state.cover(&run(text, &OLDER).0);
+    (state.out, hits + more)
 }
 
 fn word_byte(b: u8) -> bool {
@@ -281,14 +288,62 @@ fn value_end(b: u8) -> bool {
     )
 }
 
+/// Where a bracketed name goes on after its first word ending at `from` (`card[number]`,
+/// `card%5Bnumber%5D`), over at most 4 brackets so a scan stays linear (R2); `from` when none follows (#14496).
+pub(crate) fn brackets(bytes: &[u8], from: usize) -> usize {
+    let mark = |at: usize, plain: u8, hex: u8| match bytes.get(at..) {
+        Some([c, ..]) if *c == plain => 1,
+        Some([b'%', b'5', c, ..]) if c.eq_ignore_ascii_case(&hex) => 3,
+        _ => 0,
+    };
+    let mut end = from;
+    for _ in 0..4 {
+        let open = mark(end, b'[', b'b');
+        let inner = end + open;
+        let word = bytes[inner..].iter().take_while(|b| word_byte(**b));
+        let shut = inner + word.count();
+        let close = mark(shut, b']', b'd');
+        if open == 0 || close == 0 {
+            break;
+        }
+        end = shut + close;
+    }
+    end
+}
+
+/// Where the value after the name ending at `from` starts: past an optional quote, a `=` or
+/// `:` between whitespace, and an optional quote. `None` when no separator follows.
+fn value_start(bytes: &[u8], from: usize) -> Option<usize> {
+    let quote = |j: usize| usize::from(matches!(bytes.get(j), Some(b'"' | b'\'')));
+    let blank = |j: usize| {
+        let rest = bytes[j..].iter();
+        j + rest.take_while(|b| b.is_ascii_whitespace()).count()
+    };
+    let at = blank(from + quote(from));
+    if !matches!(bytes.get(at), Some(b'=' | b':')) {
+        return None;
+    }
+    let start = blank(at + 1);
+    Some(start + quote(start))
+}
+
+/// The values of secret names: one word ([`words`]), the longer ones that [`keyed_spans`] adds, and
+/// [`jwts`], all in the same text, so that a value that starts with a JWT is read to its end.
+fn named(text: &str) -> Vec<Edit> {
+    let mut spans = keyed_spans(text);
+    spans.extend(jwts(text));
+    spans.extend(words(text));
+    joined(text, spans)
+}
+
 /// The keyed `name=value` / `name: value` and credential-scheme part of
 /// [`scrub_text`]; a value already masked is left alone. R8: whitespace,
 /// newlines included, may sit on either side of the separator (`token:\nX`).
-fn scrub_keyed(text: &str) -> (String, u64) {
+/// #14496: a bracketed name ([`brackets`]) is read whole first, then its first word alone.
+/// Each value found here is one word.
+fn words(text: &str) -> Vec<(usize, usize)> {
     let bytes = text.as_bytes();
-    let blank = |j: usize| j < bytes.len() && bytes[j].is_ascii_whitespace();
-    let mut out = String::with_capacity(text.len());
-    let (mut i, mut copied, mut hits) = (0, 0, 0u64);
+    let (mut spans, mut i) = (Vec::new(), 0);
     while i < bytes.len() {
         if !word_byte(bytes[i]) {
             i += 1;
@@ -299,7 +354,14 @@ fn scrub_keyed(text: &str) -> (String, u64) {
             i += 1;
         }
         // Word bytes are ASCII, so `start..i` lies on char boundaries.
-        let word = &text[start..i];
+        let mut word = Cow::Borrowed(&text[start..i]);
+        let full = brackets(bytes, i);
+        if full > i {
+            let name = percent_decode(&text[start..full]);
+            if class(&name).is_some() && value_start(bytes, full).is_some() {
+                (word, i) = (Cow::Owned(name), full);
+            }
+        }
         let scheme = word.eq_ignore_ascii_case("bearer") || word.eq_ignore_ascii_case("basic");
         let mut j = i;
         if scheme {
@@ -308,23 +370,11 @@ fn scrub_keyed(text: &str) -> (String, u64) {
             } else {
                 continue;
             }
-        } else if class(word).is_some() {
-            if j < bytes.len() && matches!(bytes[j], b'"' | b'\'') {
-                j += 1;
-            }
-            while blank(j) {
-                j += 1;
-            }
-            if j >= bytes.len() || !matches!(bytes[j], b'=' | b':') {
+        } else if class(&word).is_some() {
+            let Some(value) = value_start(bytes, i) else {
                 continue;
-            }
-            j += 1;
-            while blank(j) {
-                j += 1;
-            }
-            if j < bytes.len() && matches!(bytes[j], b'"' | b'\'') {
-                j += 1;
-            }
+            };
+            j = value;
         } else {
             continue;
         }
@@ -338,14 +388,14 @@ fn scrub_keyed(text: &str) -> (String, u64) {
         }
         // A value is read once: masked, or (a weak name's plain word) skipped whole.
         let whole = text.is_char_boundary(from) && text.is_char_boundary(j);
-        if j > from && whole && (scheme || masks_text(word, &text[from..j])) {
-            out.push_str(&text[copied..from]);
-            out.push_str(MASK);
-            copied = j;
-            hits += 1;
+        if j > from && whole && (scheme || masks_text(&word, &text[from..j])) {
+            spans.push((from, j));
         }
         i = j.max(i);
     }
-    out.push_str(&text[copied..]);
-    (out, hits)
+    spans
 }
+
+#[cfg(test)]
+#[path = "pages_netcap_text_tests.rs"]
+mod text_tests;

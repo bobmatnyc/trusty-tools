@@ -22,7 +22,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 
 HERE = Path(__file__).resolve().parent
 NATIVE = HERE.parents[3] / "assistants-app-native" / "NativeSession"
-SHARED = ("gateway", "marin_speech", "mobile_sessions", "mobile_gateway", "access_log")
+SHARED = ("gateway", "marin_speech", "speech_pauses", "spoken_numbers", "mobile_sessions", "mobile_gateway", "access_log")
 CAP_NAMES = ("SIGN_IN_CAP", "SLEEP_CLOCK")
 
 
@@ -149,6 +149,36 @@ class SessionParity(unittest.TestCase):
         expected = [200, False, True, True, 200, True, False, False, 401, True, False, False, False]
         self.assertEqual(scripted_run(self.native), expected)
         self.assertEqual(scripted_run(self.prototype), expected)
+
+    def test_speech_comparison_matches(self):
+        native, prototype = self.native.gateway.marin_speech, self.prototype.gateway.marin_speech
+        for name in ("UNITS", "TENS", "ORDINALS", "MONEY", "OUTSIDE", "AMOUNT", "PLAIN", "ORDINAL", "CLOCK"):
+            with self.subTest(name=name):
+                self.assertEqual(getattr(native, name), getattr(prototype, name))
+        for name in ("spoken_words", "cardinals", "simple_pieces", "spoken_number", "with_unit",
+                     "simple_form", "same_speech", "render_passage"):
+            with self.subTest(function=name):
+                self.assertEqual(shape(getattr(native, name).__code__), shape(getattr(prototype, name).__code__))
+        self.assertEqual(native.number_phrases(), prototype.number_phrases())
+        self.assertTrue(prototype.same_speech("It costs $5.", "it costs five dollars"))
+        self.assertFalse(prototype.same_speech("It costs $5.", "it costs fifty dollars"))
+
+    def test_speech_relay_matches(self):
+        """Only the repository lookup of the worker may differ (#14217)."""
+        native, prototype = self.native.gateway.marin_speech, self.prototype.gateway.marin_speech
+        for name in ("AFTERNOON", "REASONS", "UNAVAILABLE", "INTERRUPTED", "PART_UNSPOKEN",
+                     "BAD_CONTROLS", "INSTRUCTIONS", "TONES", "PAUSES", "PACE", "SPEED_FIELD", "ABBREVIATIONS"):
+            with self.subTest(name=name):
+                self.assertEqual(getattr(native, name), getattr(prototype, name))
+        for name in ("passages", "speech_passages", "ungrouped", "certain_form", "same_reading", "render",
+                     "worker", "log_end", "send_frame", "serve", "response", "without_quotes", "pause_parts",
+                     "controlled_passages", "checked_controls", "audio_frames", "set_pace",
+                     "send_controls", "send_json", "send_error"):
+            with self.subTest(function=name):
+                self.assertEqual(shape(getattr(native, name).__code__), shape(getattr(prototype, name).__code__))
+
+    def test_speech_pauses_are_the_same_file(self):
+        self.assertEqual((NATIVE / "speech_pauses.py").read_bytes(), (HERE / "speech_pauses.py").read_bytes())
 
 
 if __name__ == "__main__":

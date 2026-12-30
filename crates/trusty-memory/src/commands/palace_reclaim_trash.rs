@@ -49,11 +49,14 @@ pub enum EntryStatus {
     Moved,
     /// Inside a directory item that was renamed into the trash dir.
     MovedWithParent,
-    /// Exported to the trash dir, then removed through the daemon.
+    /// Exported to the trash dir, then removed through the daemon. The parts of
+    /// a split drawer are exported beside it.
     DrawerRemoved,
     /// Left in place: changed, held by the live daemon, or its parent stayed.
     Skipped,
-    /// Left in place after an error.
+    /// Not completed after an error. A file or directory is left in place.
+    /// #14285: a drawer can be gone; `detail` says what is known. If its export
+    /// was written, it is at `trash_path`; `detail` then names it.
     Failed,
 }
 

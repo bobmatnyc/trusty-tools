@@ -160,16 +160,26 @@ impl InFlightCountGuard {
     /// reported figure plausible; returning the observation is what stops it
     /// from being silent. Split out of `Drop` so the underflow branch is
     /// testable without capturing a tracing subscriber.
-    /// What: `saturating_sub(1)` under `fetch_update`; `true` when the value
-    /// read was already zero. The closure never returns `None`, so the update
-    /// cannot fail.
-    /// Test: `count_guard_release_reports_an_already_zero_counter`.
+    /// What: `saturating_sub(1)` in a compare-exchange loop that retries until
+    /// one store lands; `true` when the value that store replaced was already
+    /// zero.
+    /// Test: `count_guard_release_reports_an_already_zero_counter`,
+    /// `count_guard_concurrent_releases_each_count_once`.
     fn release_one(counter: &AtomicU64) -> bool {
-        counter
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
-                Some(n.saturating_sub(1))
-            })
-            .is_ok_and(|previous| previous == 0)
+        // #9964: `fetch_update` is deprecated on 1.99 and its replacement
+        // `try_update` needs 1.95 (MSRV is 1.94), so spell out its CAS loop.
+        let mut n = counter.load(Ordering::Relaxed);
+        loop {
+            match counter.compare_exchange_weak(
+                n,
+                n.saturating_sub(1),
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            ) {
+                Ok(previous) => return previous == 0,
+                Err(actual) => n = actual,
+            }
+        }
     }
 }
 
@@ -317,6 +327,44 @@ mod tests {
             0,
             "and it must still saturate rather than wrap"
         );
+    }
+
+    /// Contended releases must each lower the counter exactly once.
+    ///
+    /// Why: `release_one` retries a failed compare-exchange by hand (#9964); a
+    /// lost or doubled decrement would only show under contention.
+    /// What: starts the counter `SURPLUS` short of the total number of releases,
+    /// runs them from several threads at once, and asserts the counter ends at
+    /// zero with exactly `SURPLUS` releases reporting an underflow.
+    /// Test: this test.
+    #[test]
+    fn count_guard_concurrent_releases_each_count_once() {
+        const THREADS: usize = 8;
+        const PER_THREAD: usize = 10_000;
+        const SURPLUS: usize = 5;
+
+        let counter = AtomicU64::new((THREADS * PER_THREAD - SURPLUS) as u64);
+        let start = std::sync::Barrier::new(THREADS);
+
+        let underflows: usize = std::thread::scope(|scope| {
+            let workers: Vec<_> = (0..THREADS)
+                .map(|_| {
+                    scope.spawn(|| {
+                        start.wait();
+                        (0..PER_THREAD)
+                            .filter(|_| InFlightCountGuard::release_one(&counter))
+                            .count()
+                    })
+                })
+                .collect();
+            workers
+                .into_iter()
+                .map(|worker| worker.join().expect("release worker panicked"))
+                .sum()
+        });
+
+        assert_eq!(counter.load(Ordering::Relaxed), 0);
+        assert_eq!(underflows, SURPLUS);
     }
 
     #[test]

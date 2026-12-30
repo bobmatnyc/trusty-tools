@@ -66,6 +66,9 @@ use install_report::{
 mod install_member;
 #[path = "install_start.rs"]
 mod install_start;
+// #14016: the running installer keeps itself in a bulk install.
+#[path = "install_self.rs"]
+mod install_self;
 pub(super) use install_member::{binary_size, select_prebuilt_bin_path};
 use install_member::{install_one, is_integrity_failure};
 
@@ -199,7 +202,14 @@ pub fn run(
     if super::python_prereq::required(mpm_selected, service_enabled) {
         let cwd = std::env::current_dir().unwrap_or_default();
         let path_var = std::env::var_os("PATH");
-        if let Err(msg) = super::python_prereq::check(path_var.as_deref(), &cwd) {
+        if let Err(python) = super::python_prereq::check(path_var.as_deref(), &cwd) {
+            // #14038: name tmux and git too, by lookup only, in one refusal.
+            let mut lines = vec![python];
+            lines.extend(super::prereq_refusal::gaps_without_installing(
+                path_var.as_deref(),
+                &cwd,
+            ));
+            let msg = super::prereq_refusal::combine(&lines).unwrap_or_default();
             if json {
                 let _ = render_json(&serde_json::json!({"command": "install", "error": msg}));
             } else {
@@ -236,6 +246,9 @@ pub fn run(
             json,
             is_tty: super::progress_ui::is_tty(),
         });
+        // #14038: collect the tmux and git refusals, then print them as one.
+        let mut refusals: Vec<String> = Vec::new();
+        let mut tmux_payload = None;
         match action {
             TmuxGapAction::None => {}
             TmuxGapAction::PromptContinue => {
@@ -276,16 +289,32 @@ pub fn run(
                      management by omitting it from the member list. Nothing has been \
                      installed."
                 );
-                if json {
-                    if render_json(&fail_early_json_payload(&msg, hint, detail)).is_err() {
-                        eprintln!("tctl install: failed to write JSON output");
-                        return 1;
-                    }
-                } else {
-                    eprintln!("{msg}");
-                }
-                return 3;
+                tmux_payload = Some(fail_early_json_payload(&msg, hint, detail));
+                refusals.push(msg);
             }
+        }
+        // #14000: `tm fleet init` runs `git init`; refuse before placement if
+        // git is still missing after the phase (it has no auto-install command).
+        let git_required = super::python_prereq::required(mpm_selected, service_enabled);
+        refusals.extend(super::git_prereq::refusal(
+            git_required,
+            &phase_result.still_missing,
+        ));
+        if let Some(msg) = super::prereq_refusal::combine(&refusals) {
+            if json {
+                // A tmux refusal alone keeps its #3821 payload (`hint`, `detail`).
+                let payload = match tmux_payload {
+                    Some(p) if refusals.len() == 1 => p,
+                    _ => serde_json::json!({"command": "install", "error": msg}),
+                };
+                if render_json(&payload).is_err() {
+                    eprintln!("tctl install: failed to write JSON output");
+                    return 1;
+                }
+            } else {
+                eprintln!("{msg}");
+            }
+            return 3;
         }
     }
 

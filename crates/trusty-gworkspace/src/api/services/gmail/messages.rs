@@ -35,7 +35,8 @@ pub async fn search_gmail_messages(client: &BaseClient, args: Value) -> Result<V
 }
 
 /// Why: After search, fetching the parsed body is the next step.
-/// What: GETs `messages/{id}?format=full`, decodes parts, returns headers + plain/HTML body.
+/// What: GETs `messages/{id}?format=full` and returns Gmail's own JSON, body parts still
+/// base64. #14446: the MCP tool answers decoded text through [`super::readable`].
 /// Test: Live API.
 pub async fn get_gmail_message_content(client: &BaseClient, args: Value) -> Result<Value> {
     let account = account_of(&args);

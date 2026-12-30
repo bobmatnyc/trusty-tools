@@ -35,6 +35,7 @@ fn summary(id: &str, state: &str) -> ManagedSessionSummary {
         source_id: None,
         task: Some("do the thing".to_string()),
         cwd: None,
+        conversation_lost: None,
         claude_session_id: None,
         deliverable_id: None,
         pane_id: None,
@@ -48,6 +49,7 @@ fn summary(id: &str, state: &str) -> ManagedSessionSummary {
         auto_resume_parked: None,
         kind: None,
         parent_session_id: None,
+        search_index_warning: None,
     }
 }
 

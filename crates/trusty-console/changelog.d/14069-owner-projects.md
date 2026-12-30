@@ -1,0 +1,2 @@
+Added
+- `/api/console/assistants/settings/projects` serves the owner-made project list: `GET` answers `{"projects": [...]}` with hidden projects flagged, `POST {id}` one project (`404` for an unknown id), and the owner-only `PATCH {action, id?, revision?, ...}` runs `create`, `rename`, `hide`, `show`, `add-root`, `remove-root`, `link` or `unlink` and answers the full changed project. A stale revision or a duplicate root or link is `409`, a bad root `400`, and a failed list `502`, never an empty list (#14069).

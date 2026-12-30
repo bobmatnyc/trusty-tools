@@ -127,3 +127,32 @@ fn a_script_past_the_shell_bound_is_dropped() {
     assert!(past.dropped);
     assert!(!parse("ls").dropped);
 }
+
+/// #14108: past the byte bound on script text the facts say part of the input
+/// was dropped; within it every script is read.
+#[test]
+fn script_text_past_the_byte_bound_is_dropped_14108() {
+    let src = "eval 'ls'; trap 'cp x ~/.cargo/bin/tm' EXIT";
+    let parse_with = |bytes: usize| {
+        let left = Cell::new(bytes);
+        parse_script(src, Path::new("/work"), Path::new(HOME), 0, &left)
+    };
+    let bytes = "ls".len() + "cp x ~/.cargo/bin/tm".len();
+    let inside = parse_with(bytes);
+    assert!(!inside.dropped);
+    assert!(names(&inside).contains(&"cp"));
+    assert!(parse_with(bytes - 1).dropped);
+}
+
+/// #14108: each kind of script text counts as a layer, so mixed nesting ends.
+#[test]
+fn mixed_script_layers_past_the_bound_are_dropped_14108() {
+    let (cwd, home) = (Path::new("/work"), Path::new(HOME));
+    for src in ["eval 'ls'", "trap 'ls' EXIT", "bash <<'EOF'\nls\nEOF"] {
+        assert!(!parse_nested(src, cwd, home, MAX_SHELL_NESTING - 1).dropped);
+        assert!(
+            parse_nested(src, cwd, home, MAX_SHELL_NESTING).dropped,
+            "{src}"
+        );
+    }
+}

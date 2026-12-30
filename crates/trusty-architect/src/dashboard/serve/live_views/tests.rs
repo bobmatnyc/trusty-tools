@@ -49,6 +49,8 @@ struct Ex {
     method: String,
     query: Vec<(String, Vec<String>)>,
     sent: Option<(u16, String)>,
+    /// #14001: how many times the route read the body.
+    reads: usize,
 }
 
 impl Ex {
@@ -57,6 +59,7 @@ impl Ex {
             method: method.into(),
             query: Vec::new(),
             sent: None,
+            reads: 0,
         }
     }
 }
@@ -78,6 +81,7 @@ impl Exchange for Ex {
         &[]
     }
     fn read_body(&mut self, _n: usize) -> io::Result<Vec<u8>> {
+        self.reads += 1;
         Ok(Vec::new())
     }
     fn send_json(&mut self, status: u16, json: &str) -> io::Result<()> {
@@ -250,6 +254,25 @@ fn live_views_refuse_every_guarded_write() {
         refused(405, "method_not_allowed", "POST only")
     );
     assert_eq!(views.write_refusal("POST", "list", &own), None);
+}
+
+/// Why: a refused lifecycle write must not read its body (#14001).
+/// What: `POST /api/projects/plan` with no Origin is the guard's 403 and
+/// [`Exchange::read_body`] is never called.
+/// Test: this one.
+#[test]
+fn a_refused_lifecycle_write_reads_no_body() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (_, views) = live(dir.path());
+    let mut ex = Ex::new("POST");
+    views
+        .handle(OwnRoute::Lifecycle, &["plan".to_owned()], &mut ex)
+        .expect("403");
+    assert_eq!(
+        ex.sent,
+        Some((403, "permission_denied: Origin required".to_owned()))
+    );
+    assert_eq!(ex.reads, 0, "the refused request's body was read");
 }
 
 #[test]

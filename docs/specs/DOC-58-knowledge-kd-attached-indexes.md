@@ -9,7 +9,7 @@ spec_refs:
 
 **Status:** Draft
 **Subsystem:** trusty-agents — agent configuration model (Knowledge section, DOC-57 §4); `tools.search_indexes` config surface; trusty-search — index attachment
-**Owner:** Engineering (trusty-agents) / Bob Matsuoka
+**Owner:** Engineering (trusty-agents) / owner
 **Last-updated:** 2026-09-11
 **Spec ID:** `SPEC-KDIDX-01~draft` … `SPEC-KDIDX-06~draft` (DOC-58)
 **Epic:** #4007 (Two-tier knowledge architecture: curated OKG stores vs arbitrary attached search indexes)
@@ -259,7 +259,7 @@ deduped derivation, not the raw resolver. Do not "fix" this back to
 
 This walks the two-tier principle (§2) and K-d (§3–§7) through epic #4007's concrete driver, without prescribing #4015's implementation — it is illustrative, showing how the pieces defined above compose.
 
-1. **Ops attaches the corpus (CLI, not GUI — KD-12).** An operator runs `create_index({id: "apex", root_path: "/Users/masa/trusty-mpm-projects/acme-admin/apex"})` against the trusty-search daemon, following #4011's runbook (external/cross-org directory, explicit confirmation). This step touches trusty-search only; it does not touch `cto-assistant`'s config at all.
+1. **Ops attaches the corpus (CLI, not GUI — KD-12).** An operator runs `create_index({id: "apex", root_path: "/path/to/apex"})` against the trusty-search daemon, following #4011's runbook (external/cross-org directory, explicit confirmation). This step touches trusty-search only; it does not touch `cto-assistant`'s config at all.
 2. **`cto-assistant` declares the attachment (K-d, §3.2).** Its `agent.toml` gains:
    ```toml
    [tools]

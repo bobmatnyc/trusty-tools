@@ -46,7 +46,6 @@ impl KnowledgeGraph {
     /// map holds `superseded -> replacement` for each id that has an active
     /// edge to another drawer.
     /// Test: `superseded_by_many_maps_only_active_drawer_edges`.
-    #[cfg_attr(not(feature = "server"), allow(dead_code))]
     pub(crate) async fn superseded_by_many(
         &self,
         ids: Vec<Uuid>,

@@ -39,13 +39,19 @@ pub fn tmux() -> ScriptedTmux {
 }
 
 /// An open factory task of `session`, due 2026-11-29 10:00Z.
+///
+/// Why: `dashboard-db.py` refuses any write to an open task without `goal`, `projects` or progress (#12294).
+/// What: every field `items.schema.json` requires. The empty `actions` reads as the common ones.
+/// Test: `python_and_the_live_factory_step_share_a_store_copy`.
 pub fn put_item(root: &Path, id: &str, session: &str) -> TestResult {
     let doc = json!({
         "version": 1, "kind": "task", "status": "open",
-        "title": format!("{session}: factory run"),
-        "progress": {"pct": 0},
+        "title": format!("{session}: factory run"), "session": session, "rank": 0,
+        "goal": "G01", "projects": ["architect"],
+        "created": "2026-11-28T10:00:00Z", "updated": "2026-11-28T10:00:00Z",
+        "progress": {"pct": 0, "estimated_at": "2026-11-28T10:00:00Z"},
         "factory": {
-            "session": session, "cadence": "daily",
+            "session": session, "actions": [], "cadence": "daily",
             "last_run_at": "2026-11-28T10:00:00Z", "next_due": "2026-11-29T10:00:00Z",
         },
     });

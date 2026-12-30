@@ -32,7 +32,7 @@ pub use detect::{TmSandboxKey, detect_tm_sandbox_keys};
 mod cleanup;
 pub use cleanup::{
     CLEANUP_MARKER_FILE, CleanupOutcome, SandboxCleanupError, clean_tm_sandbox_keys_on_launch,
-    clean_tm_sandbox_keys_once,
+    clean_tm_sandbox_keys_on_launch_scoped, clean_tm_sandbox_keys_once,
 };
 
 // #12077 slice 3b: the same one-time pass over tm's user-tier settings file.

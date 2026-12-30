@@ -34,8 +34,9 @@ trap 'rm -rf "$TMP_ROOT"' EXIT
 # new_fixture <name>: a git repo with the gate and an empty allowlist.
 new_fixture() {
   local dir="$TMP_ROOT/$1"
-  mkdir -p "$dir/scripts" "$dir/src"
+  mkdir -p "$dir/scripts/lib" "$dir/src"
   cp "$GATE" "$dir/scripts/check_tmux_exact_targets.sh"
+  cp "$(dirname "$GATE")/lib/require_full.sh" "$dir/scripts/lib/"
   printf '# allowlist\n' > "$dir/scripts/tmux-exact-targets-allowlist.tsv"
   git -C "$dir" init -q
   printf '%s\n' "$dir"

@@ -72,6 +72,11 @@ pub struct MachineSecretsConfig {
     /// a `projects` entry for the checkout's `<owner>/<repo>`.
     #[serde(default)]
     pub vercel: Option<VercelSection>,
+    /// Per project and key, the exact sites the value may go to as a request
+    /// header; a malformed entry allows none (#14196).
+    // #14196: read only from the account's own file, never a tracked one.
+    #[serde(default)]
+    pub header_sites: super::header_sites::HeaderSites,
     /// The hosts `trusty-secrets remote-gate` serves, keyed by the `--host`
     /// name an `authorized_keys` forced command pins (#11464).
     // #11464: read only from the account's own file, never a tracked one.

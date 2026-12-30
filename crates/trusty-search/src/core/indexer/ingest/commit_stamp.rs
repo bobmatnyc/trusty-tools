@@ -7,9 +7,8 @@
 //! What: [`CodeIndexer::stamp_incremental_commit`] writes "now" into the held
 //! corpus; [`CodeIndexer::record_incremental_commit`] logs a failure of it.
 //! The callers (`index_file_outcome`, `index_files_batch_inner`, and the
-//! delete paths through [`CodeIndexer::purge_file_committed`],
-//! [`CodeIndexer::remove_file_committed`] and
-//! [`CodeIndexer::remove_chunk_ids_committed`]) stamp only after their rows
+//! delete paths through [`CodeIndexer::purge_file_committed`] and
+//! [`CodeIndexer::remove_file_committed`]) stamp only after their rows
 //! reached or left redb, never on a refused, failed or no-op write. A failed
 //! delete is returned to the caller with memory unchanged, never retried
 //! warn-only.
@@ -18,7 +17,7 @@
 
 use anyhow::{Context, Result};
 
-use super::super::{CodeIndexer, RedbChunkDelete};
+use super::super::CodeIndexer;
 use crate::core::registry::IndexId;
 
 /// #9230: test-only fault seam. The stamp write fails for each index id listed
@@ -130,46 +129,37 @@ impl CodeIndexer {
         Ok((ids.len(), !ids.is_empty()))
     }
 
-    /// Remove `rel`'s chunk `ids` and its content hash as one durable commit.
+    /// Remove `rel`'s chunk `ids`, entity list and content hash as one durable
+    /// commit.
     ///
     /// Why (#11096): a file's chunks and its hash must leave together. Chunks
     /// gone with the hash kept make the next reindex skip the file, so it is
     /// lost; a hash gone with the chunks kept leaves orphaned search hits.
-    /// What: one redb write transaction deletes the chunk rows and the hash
-    /// row. Only after it commits do the ids leave memory, the hash leave the
-    /// in-process cache and the entity list go. A failed transaction is an
+    /// #14284: the entity row left in a second transaction, and an exit between
+    /// the two kept it for good.
+    /// What: [`Self::remove_file_rows_and_hash`], under the name
+    /// `scripts/check_teardown_guard.sh` tracks. A failed transaction is an
     /// `Err` with every store unchanged. The caller holds the graph guard.
     /// Test: `remove_file_fault_in_the_hash_delete_keeps_chunks_and_hash_11096`,
-    /// `remove_file_drops_chunk_rows_and_hash_row_together_11096`.
+    /// `remove_file_drops_chunk_rows_and_hash_row_together_11096`,
+    /// `a_kill_after_the_first_delete_commit_leaves_no_entity_row`.
     pub(crate) async fn remove_file_and_hash(
         &self,
         index_id: &IndexId,
         rel: &str,
         ids: &[String],
     ) -> Result<()> {
-        {
-            // #10209: a rehydrate that read these rows must not publish them
-            // back after they leave, as in `remove_superseded_chunks`.
-            let _fence = self.rehydrate_write_fence().await;
-            // #11096: one transaction for the chunk rows and the hash row.
-            self.try_delete_file_rows_from_redb(ids, rel).await?;
-            if !ids.is_empty() {
-                self.drop_chunk_ids_from_memory(ids).await;
-            }
-        }
-        crate::service::reindex::hash::hashes_for(index_id).remove(std::path::Path::new(rel));
-        self.remove_file_entities(rel).await;
-        Ok(())
+        self.remove_file_rows_and_hash(index_id, rel, ids).await
     }
 
     /// Drop chunk `ids` from every store; `Ok(true)` when they left redb (#9230).
     ///
-    /// Why: the watcher's delete must stamp the corpus when it committed, and
-    /// keep the ids for a retry when redb refused.
+    /// Why: tests remove by id; #14411 took the watcher's early delete, its last
+    /// production caller, away.
     /// What: removes fail-closed. A failed redb delete is an `Err` with the
     /// ids still in memory. Empty `ids` is `Ok(false)`.
-    /// Test: `watcher_delete_stamps_only_when_committed`,
-    /// `watcher_edit_delete_stamps_only_when_committed`.
+    /// Test: `test_remove_chunk_ids_removes_from_results`.
+    #[cfg(test)]
     pub(crate) async fn remove_chunk_ids_committed(&self, ids: &[String]) -> Result<bool> {
         if ids.is_empty() {
             return Ok(false);
@@ -178,7 +168,7 @@ impl CodeIndexer {
         // the re-attached corpus brings the file back; refuse before memory
         // changes so the watcher keeps the ids for a retry.
         let _live_write = self.admit_live_write()?; // #12064: seen by the carryover check
-        self.remove_chunks_from_stores(ids, RedbChunkDelete::FailClosed)
+        self.remove_chunks_from_stores(ids, super::super::RedbChunkDelete::FailClosed)
             .await?;
         Ok(true)
     }

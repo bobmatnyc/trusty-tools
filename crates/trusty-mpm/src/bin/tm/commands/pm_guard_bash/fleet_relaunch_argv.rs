@@ -138,6 +138,9 @@ fn is_pattern(word: &str) -> bool {
 /// `an_expanded_word_after_another_subcommand_passes`,
 /// `shell_syntax_around_a_relaunch_does_not_hide_it`.
 pub(super) fn read_tm_args(args: &[Word], verbs: Verbs) -> Reading {
+    crate::commands::pm_guard_work_budget::spend(
+        crate::commands::pm_guard_work_budget::CLI_PARSE + 64 * args.len(),
+    );
     let first_dynamic = args.iter().position(|w| w.dynamic);
     let fixed = &args[..first_dynamic.unwrap_or(args.len())];
     let argv = || std::iter::once("tm").chain(fixed.iter().map(|w| w.text.as_str()));

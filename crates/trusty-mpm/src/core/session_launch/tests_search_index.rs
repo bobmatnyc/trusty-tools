@@ -191,6 +191,25 @@ async fn launch_against(
     ensure: serde_json::Value,
     status: serde_json::Value,
 ) -> (Option<String>, Vec<String>) {
+    let (index, calls) = launch_with(
+        Ok(ensure),
+        status,
+        Ok(serde_json::json!({ "queued": true })),
+    )
+    .await;
+    assert_eq!(index.problem, None, "nothing was refused");
+    (index.id, calls)
+}
+
+/// One method's canned answer.
+type Reply = Result<serde_json::Value, crate::uds_mock::RpcError>;
+
+/// [`launch_against`] with refusable answers, keeping the reported problem.
+async fn launch_with(
+    ensure: Reply,
+    status: serde_json::Value,
+    reindex: Reply,
+) -> (super::search_index::LaunchIndex, Vec<String>) {
     use crate::uds_mock::{self, MockFuture};
     use std::sync::{Arc, Mutex};
     let seen: Arc<Mutex<Vec<String>>> = Arc::default();
@@ -199,23 +218,23 @@ async fn launch_against(
         rec.lock().expect("lock").push(method.to_string());
         let answer = match method {
             "search.project.ensure" => ensure.clone(),
-            "search.index.status" => status.clone(),
-            _ => serde_json::json!({ "queued": true }),
+            "search.index.status" => Ok(status.clone()),
+            _ => reindex.clone(),
         };
-        Box::pin(async move { Ok(answer) })
+        Box::pin(async move { answer })
     })
     .await;
     let socket = daemon.socket().to_path_buf();
     let dir = tempdir().expect("tempdir");
     let root = dir.path().to_path_buf();
-    let id = tokio::task::spawn_blocking(move || {
+    let index = tokio::task::spawn_blocking(move || {
         let registered = trusty_common::RegisteredProject::new("demo", "o/demo");
         super::search_index::ensure_and_refresh(&socket, &root, &registered)
     })
     .await
     .expect("worker");
     let calls = seen.lock().expect("lock").clone();
-    (id, calls)
+    (index, calls)
 }
 
 /// Why: a found index that is empty (or whose first queue failed) must still be
@@ -292,4 +311,74 @@ async fn a_created_index_whose_first_queue_failed_gets_a_reindex_on_launch() {
         calls.contains(&"search.index.reindex".to_string()),
         "{calls:?}"
     );
+}
+
+/// Why: #14185 — a launch dropped both refusals and started on an index nothing
+/// had refreshed.
+/// What: a refused ensure yields no id and a problem; a refused reindex keeps
+/// the id beside the problem.
+/// Test: this test.
+#[tokio::test]
+async fn a_launch_reports_a_refused_index_and_reindex_14185() {
+    use crate::uds_mock::RpcError;
+    let empty = serde_json::json!({ "chunk_count": 0 });
+    let refused = Err(RpcError::new(-32012, "ensure_unpark_failed: not live"));
+    let queued = Ok(serde_json::json!({ "queued": true }));
+    let (index, _) = launch_with(refused, empty.clone(), queued.clone()).await;
+    assert_eq!(index.id, None);
+    let told = index.problem.expect("the refusal is reported");
+    assert!(told.contains("ensure_unpark_failed"), "{told}");
+
+    let held = Err(RpcError::new(-32009, "index_held: bad glob"));
+    let (index, _) = launch_with(Ok(found()), empty.clone(), held).await;
+    assert_eq!(index.id.as_deref(), Some("demo"));
+    let told = index.problem.expect("the refusal is reported");
+    assert!(told.contains("index_held"), "{told}");
+
+    let (index, _) = launch_with(Ok(serde_json::json!({})), empty.clone(), queued.clone()).await;
+    assert!(index.id.is_none() && index.problem.is_some(), "{index:?}");
+
+    // A daemon without the method: the older path decides, not this one.
+    let unknown = Err(RpcError::new(-32601, "method not found"));
+    let (index, _) = launch_with(unknown, empty, queued).await;
+    assert_eq!(index, super::search_index::LaunchIndex::default());
+}
+
+/// Why: a reindex that is already running refreshes the index.
+/// Test: this test.
+#[tokio::test]
+async fn a_running_reindex_is_no_launch_problem_14185() {
+    let running = Err(crate::uds_mock::RpcError::new(
+        -32009,
+        "reindex_already_running: started by http",
+    ));
+    let empty = serde_json::json!({ "chunk_count": 0 });
+    let (index, _) = launch_with(Ok(found()), empty, running).await;
+    assert_eq!(index.id.as_deref(), Some("demo"));
+    assert_eq!(index.problem, None);
+}
+
+/// Why: #14185 — a fallback the test harness suppressed, or one with no daemon,
+/// is not a refusal; it must neither pin an id nor add a launch notice. An
+/// earlier refusal is still reported.
+/// Test: this test.
+#[test]
+#[serial_test::serial]
+fn an_unconfirmed_registration_is_a_launch_problem_14185() {
+    use super::search_index::fallback_outcome;
+    let dir = tempdir().expect("tempdir");
+    let mut report = trusty_common::search_index::ensure_project_indexed_reporting_as(
+        dir.path(),
+        None,
+        trusty_common::search_index::IndexOptions::default(),
+    );
+    let skipped = fallback_outcome(None, report.clone());
+    assert_eq!(skipped, super::search_index::LaunchIndex::default());
+    let kept = fallback_outcome(Some("refused".into()), report.clone());
+    assert_eq!(kept.problem.as_deref(), Some("refused"));
+
+    report.registration = trusty_common::search_index::IndexRegistration::NotConfirmed;
+    let index = fallback_outcome(None, report);
+    assert_eq!(index.id, None);
+    assert!(index.problem.is_some_and(|p| p.contains("did not confirm")));
 }

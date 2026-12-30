@@ -343,7 +343,10 @@ impl Default for HooksConfig {
 /// `.claude/settings.json` is undone by the next launch, which rewrites it.
 /// What: one boolean, default `true`. `false` makes every project-hook writer
 /// omit the `<tm> hook --pm-guard` `PreToolUse` entry and strip one a prior
-/// launch wrote, leaving every other managed hook as it was. A missing key, a
+/// launch wrote, leaving every other managed hook as it was. #14510: `false`
+/// also makes `tm hook --egress-guard` refuse the kill of the shared tmux
+/// server and of all its other sessions (`kill-session -a`), the one pm-guard
+/// rule that stays. A missing key, a
 /// missing section and an unreadable or malformed file all mean `true`, so a
 /// broken config fails closed to guarded. A running Claude Code session keeps
 /// the hooks it loaded at startup; the change applies at its next launch.
@@ -416,8 +419,10 @@ pub const DEFAULT_DIGEST_PROMPT_BUDGET_TOKENS: usize = 32_000;
 ///
 /// Why: the digest sent the whole portfolio snapshot to the model with no size
 /// cap, so a large portfolio could exceed the model's context.
-/// What: `digest_prompt_budget_tokens` caps the digest prompt, estimated as
-/// bytes / 4; absent → [`DEFAULT_DIGEST_PROMPT_BUDGET_TOKENS`].
+/// What: `digest_prompt_budget_tokens` caps the digest prompt, estimated at
+/// 2.85 bytes per token; absent → [`DEFAULT_DIGEST_PROMPT_BUDGET_TOKENS`]. At
+/// call time it is clamped, with a warning, to the digest model's context
+/// window minus the reply's `max_tokens` (#13738).
 /// Test: `config_manager_digest_budget_defaults_and_parses`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]

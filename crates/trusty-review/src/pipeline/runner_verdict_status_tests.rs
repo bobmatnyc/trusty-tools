@@ -49,8 +49,9 @@ impl LlmProvider for ToolCallLlm {
             input_tokens: 100,
             output_tokens: 50,
             latency_ms: 42,
-            cost_usd: 0.000042,
+            cost_usd: Some(0.000042),
             finish_reason: Some("tool_use".to_string()),
+            ..Default::default()
         })
     }
 }
@@ -177,17 +178,30 @@ impl LlmProvider for CeilingLlm {
 }
 
 /// #13226: `[models.reviewer].max_tokens` reaches the reviewer request; unset,
-/// the per-model default (4096 for this non-Gemini model) stays.
+/// the per-model default (4096 for this non-Gemini model) stays. #13849: a
+/// per-model entry for the reviewer model wins over both; an entry for another
+/// model changes nothing.
 #[tokio::test]
 async fn configured_max_tokens_reaches_the_reviewer_call() {
-    for (configured, expected) in [(Some(16_000), 16_000), (None, 4096)] {
+    use crate::config::ReviewerOutputCaps;
+    let model = "openai/gpt-5.4-mini-20260317";
+    let with_entry = |id: &str| ReviewerOutputCaps {
+        configured: Some(16_000),
+        by_model: [(id.to_string(), 40_000)].into_iter().collect(),
+    };
+    for (caps, expected) in [
+        (ReviewerOutputCaps::new(Some(16_000)), 16_000),
+        (ReviewerOutputCaps::new(None), 4096),
+        (with_entry(model), 40_000),
+        (with_entry("google/gemini-2.5-pro"), 16_000),
+    ] {
         let llm = Arc::new(CeilingLlm {
             seen: std::sync::Mutex::new(Vec::new()),
         });
         let (source, _tmp) = local_diff_source(&billing_diff());
         let input = ReviewInput {
             diff_source: source,
-            reviewer_model: "openai/gpt-5.4-mini-20260317".to_string(),
+            reviewer_model: model.to_string(),
             write_log: false,
             print_result: false,
             trigger: TriggerDecision::None,
@@ -197,14 +211,14 @@ async fn configured_max_tokens_reaches_the_reviewer_call() {
             surface: InvocationSurface::default(),
         };
         let mut config = default_config();
-        config.role_models.reviewer_max_tokens_configured = configured;
+        config.role_models.reviewer_output_caps = caps.clone();
         let verifier: Arc<dyn LlmProvider> = Arc::new(FakeVerifier {
             judgment: "CONFIRMED",
         });
         let deps = ready_deps(llm.clone(), Some(verifier));
         let _ = run_review(&config, input, deps).await;
         let seen = llm.seen.lock().map(|s| s.clone()).unwrap_or_default();
-        assert_eq!(seen, vec![expected], "configured {configured:?}");
+        assert_eq!(seen, vec![expected], "caps {caps:?}");
     }
 }
 

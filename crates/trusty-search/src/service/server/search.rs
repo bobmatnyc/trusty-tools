@@ -725,6 +725,7 @@ pub(crate) async fn search_report(
     // Issue #993: hot registry first, then the cold-store lazy load. #5349 moved
     // that flow into `index_resolve` so the write endpoints drive the identical
     // load instead of 503-ing against the same daemon state.
+    state.cold_store.note_first_query(&index_id, started); // #14256
     let handle = super::index_resolve::resolve_or_load_index(state, &index_id)
         .await
         .map_err(|(status, body)| (status, body.0))?;
@@ -778,11 +779,9 @@ pub(crate) async fn search_report(
     // cannot answer. Serving BM25 rows under a 200 answers a different question
     // silently, so refuse with the same shape `search_kg` uses for `skip_kg`.
     if query.stage == Some(crate::core::indexer::SearchStage::Semantic) {
-        if let Some((refusal_status, refusal_body)) = super::degraded::vector_lane_unavailable(
-            &index_id.0,
-            handle.skip_vector,
-            &stages_snapshot,
-        ) {
+        if let Some((refusal_status, refusal_body)) =
+            super::degraded::vector_lane_unavailable(&index_id.0, &handle, &stages_snapshot)
+        {
             // #5069: worktree indexes are `skip_vector` (#5060), so run the
             // caller's declared lane against the facet of the same repo that
             // holds the vectors before refusing outright.
@@ -981,9 +980,16 @@ pub(crate) async fn search_report(
         bm25,
         vector_unavailable: !semantic_ready || vector_lane_error.is_some(),
         embedder_error: vector_lane_error,
-        vector_disabled_by_config: handle.skip_vector,
+        // #13424: the rule the pinned query's 503 uses, so the two agree.
+        vector_disabled_by_config: crate::core::vector_off::vector_off_remedy(
+            handle.lexical_only,
+            handle.skip_vector,
+            stages_snapshot.semantic.status,
+        )
+        .is_some(),
         exact_match,
     };
+    super::search_log::log_first_complete(state, id, n, meta.is_complete());
     let mut body = serde_json::json!({
         "results": results,
         "intent": intent_label,

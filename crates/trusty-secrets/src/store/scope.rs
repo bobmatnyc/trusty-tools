@@ -260,7 +260,8 @@ impl ScopeSet {
     /// the checkout's own `git config --local trusty.secrets.repo
     /// <owner>/<repo>` (#11346); with neither there is no owner to check an
     /// override against, so the result is
-    /// [`SecretsError::ScopeUndetermined`] whatever the config says.
+    /// [`SecretsError::ScopeUndetermined`] whatever the config says. A git
+    /// read that fails is that error too, not a missing remote.
     /// Test: `scope_derive_reads_the_origin_remote`,
     /// `scope_derive_without_a_remote_fails_closed`,
     /// `scope_derive_without_a_remote_reads_the_local_repo_key`,
@@ -285,13 +286,13 @@ impl ScopeSet {
         tracked: Option<VaultName>,
         machine: Option<&MachineSecretsConfig>,
     ) -> Result<(Self, RemoteIdentity), SecretsError> {
-        let (owner, repo) = match platform::origin_remote_url(dir) {
+        let (owner, repo) = match platform::origin_remote_url(dir)? {
             Some(url) => parse_remote_identity(&url).map_err(|r| r.into_error(dir))?,
             // #11346: no origin — use the checkout's own explicit
             // `trusty.secrets.repo`; never guess one (#9328: no owner, no scope).
             None => {
                 let declared =
-                    platform::local_secrets_repo(dir).ok_or(SecretsError::ScopeUndetermined {
+                    platform::local_secrets_repo(dir)?.ok_or(SecretsError::ScopeUndetermined {
                         dir: dir.to_path_buf(),
                         reason: NO_REMOTE,
                     })?;

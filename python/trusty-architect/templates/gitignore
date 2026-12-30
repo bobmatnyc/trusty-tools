@@ -3,3 +3,5 @@ inbox/
 __pycache__/
 # The watch list's lock sidecar, written by `tm fleet project`.
 local/watch.json.lock
+# The daily ledger check's last result, written by the poller.
+local/il-check.json

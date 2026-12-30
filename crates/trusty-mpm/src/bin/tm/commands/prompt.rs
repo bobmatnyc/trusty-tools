@@ -55,7 +55,8 @@ pub(crate) struct PromptArgs {
 /// [`report`]. A composition or spawn error exits [`EXIT_FAILED`]; a usage
 /// error exits [`EXIT_USAGE`]. The PM prompt file is removed on every path.
 /// Test: `tm_prompt_9879.rs` (`a_success_prints_the_result_and_exits_zero`,
-/// `an_error_result_exits_nonzero_and_prints_no_result`, …).
+/// `an_error_result_exits_nonzero_and_prints_no_result`,
+/// `prompt_bare_shape_in_a_checkout_is_refused_before_any_write`, …).
 pub(crate) async fn run(args: PromptArgs) -> i32 {
     let prompt = match read_prompt(args.prompt.as_deref(), std::io::stdin()) {
         Ok(p) => p,
@@ -68,6 +69,9 @@ pub(crate) async fn run(args: PromptArgs) -> i32 {
             return fail(EXIT_USAGE, &e);
         }
     };
+    if let Err(e) = trusty_mpm::core::harness_root::refuse_bare_shape_in_a_checkout(&dir) {
+        return fail(EXIT_USAGE, &e);
+    }
     // #12077 part A: `claude` runs as this process's child, on the tmux
     // server of the calling pane; refused before any other step.
     let opted_in = trusty_mpm::core::claude_sandbox::sandbox_opted_in();

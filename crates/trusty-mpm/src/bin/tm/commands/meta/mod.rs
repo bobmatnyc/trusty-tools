@@ -269,8 +269,10 @@ pub(crate) fn run_id() -> String {
 /// the bootstrap must fail fast and clearly if pointed at a missing path.
 /// What: defaults a missing argument to the process cwd, canonicalises the path
 /// (asserting existence) and returns the absolute form; returns an `anyhow` error
-/// naming the offending path when it is absent or unreadable.
+/// naming the offending path when it is absent or unreadable, and refuses a
+/// bare-shaped folder inside a checkout.
 /// Test: `meta_resolve_project_accepts_existing_dir`,
+/// `meta_resolve_project_bare_shape_in_a_checkout_is_refused`,
 /// `meta_resolve_project_rejects_missing_path`,
 /// `meta_resolve_project_defaults_to_cwd`.
 pub(crate) fn resolve_project(project: Option<PathBuf>) -> anyhow::Result<PathBuf> {
@@ -280,6 +282,7 @@ pub(crate) fn resolve_project(project: Option<PathBuf>) -> anyhow::Result<PathBu
     };
     let resolved = std::fs::canonicalize(&raw)
         .with_context(|| format!("project path does not exist: {}", raw.display()))?;
+    trusty_mpm::core::harness_root::refuse_bare_shape_in_a_checkout(&resolved)?;
     Ok(resolved)
 }
 
@@ -331,6 +334,32 @@ mod tests {
             resolved,
             std::fs::canonicalize(&cwd).expect("cwd canonicalises")
         );
+    }
+
+    /// A meta run takes no bare-shaped folder inside a checkout; the same
+    /// folder outside a checkout still resolves.
+    #[test]
+    fn meta_resolve_project_bare_shape_in_a_checkout_is_refused() {
+        let tmp = crate::test_support::hermetic_temp_dir();
+        for (checkout, refused) in [("repo", true), ("plain", false)] {
+            let folder = tmp.path().join(checkout).join("data");
+            for sub in ["objects", "refs"] {
+                std::fs::create_dir_all(folder.join(sub)).unwrap();
+            }
+            std::fs::write(folder.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+            if refused {
+                std::fs::create_dir(tmp.path().join(checkout).join(".git")).unwrap();
+            }
+            for dir in [folder.clone(), folder.join("refs")] {
+                match resolve_project(Some(dir)) {
+                    Ok(dir) => assert!(!refused, "{} was accepted", dir.display()),
+                    Err(e) => assert!(
+                        refused && e.to_string().contains("Start in the project folder"),
+                        "{e}"
+                    ),
+                }
+            }
+        }
     }
 
     #[test]

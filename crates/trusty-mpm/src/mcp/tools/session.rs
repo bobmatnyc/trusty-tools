@@ -85,8 +85,8 @@ pub(super) fn session_tools() -> Vec<Value> {
                     },
                     "runtime": {
                         "type": "string",
-                        "enum": ["claude-code", "tcode"],
-                        "description": "Optional runtime backend; defaults to claude-code."
+                        "enum": ["claude-code", "tcode", "tcode-micro"],
+                        "description": "Optional runtime backend; defaults to claude-code. tcode-micro is tcode in micro mode."
                     },
                     "ephemeral": {
                         "type": "boolean",

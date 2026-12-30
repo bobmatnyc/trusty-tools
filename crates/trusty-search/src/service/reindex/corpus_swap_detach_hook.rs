@@ -28,7 +28,7 @@ pub(crate) enum Window {
     /// #13888: the watcher rescan, after a batch commit's indexer guard ends.
     RescanCommit,
     /// #13888: the watcher rescan, after it loads the persisted hashes and
-    /// before it puts them in the cache.
+    /// before it uses them.
     RescanWarm,
 }
 

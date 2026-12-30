@@ -25,10 +25,11 @@ pub(super) fn append(tools: &mut Vec<Value>) {
     ));
     tools.push(tool(
         "get_gmail_message_content",
-        "Fetch the full content of a Gmail message by ID.",
+        "Fetch one Gmail message by ID: headers, labels, decoded text (plain, else HTML) and a list of attachments.",
         json!({
             "account": account_schema(),
             "message_id": { "type": "string" },
+            "raw": { "type": "boolean", "description": "If true, return Gmail's own JSON with the body parts still base64. For programs that parse it." },
         }),
         &["message_id"],
     ));

@@ -51,9 +51,20 @@ recorded from: `source` (an Architect freeze, checked by
 
 The `il-cron` and `il-archive` goldens stay at the freeze: the port keeps
 the freeze's behaviour where the bundled copy removed it, and each other
-difference is a departure below. Goldens outside the sweep that carry no
-source record: `build/cancel/cases.json`, `chat/goldens.json`,
-`dashboard/*`, `instructions/goldens.json`, `transcript/goldens.json`.
+difference is a departure below. A golden that carries no source record has a
+row in `tests/fixtures/sources.json`: its Python commit, or `unknown`.
+
+### Parity gate
+
+Some parity tests run a real Python and skip without it. With
+`ARCHITECT_PARITY_GATE=1` a skip fails and names what is missing, and each test
+prints `PARITY GATE <test> <writer>: <n> cases compared`; zero fails. A Python
+that exits with a code the test does not expect fails with its code and stderr. The gate
+uses made-up ledgers only. It needs `python3`, `ARCHITECT_SCRIPTS` (a
+`scripts/` directory with `datg.py` and `ilio.py`) for `il_parity`, and
+`TRUSTY_ARCHITECT_DATG_PY` (a `datg.py` with the act-gap rule) for
+`ledger_fresh`. `dashboard_two_writers` and `ledger_factory_store` use the
+bundled scripts unless `ARCHITECT_SCRIPTS` is set.
 
 ## What it provides
 
@@ -172,13 +183,90 @@ trusty-architect-secondary-guard pre-tool --role architect   # PreToolUse hook
 SECONDARY_USERS_DIR=<checkout>/local/users trusty-architect-secondary-guard pre-tool --role pm
 trusty-architect-secondary-guard prompt                      # UserPromptSubmit hook
 echo "$REPLY" | trusty-architect-secondary-guard reply-check --user NAME
+trusty-architect-secondary-guard begin --user NAME --channel KIND --space ID --request-id ID --text TEXT
+trusty-architect-secondary-guard cancel                      # drop the staged request
 ```
 
 `pre-tool` allows at once when `current.json` is absent, and otherwise denies
 on any fault, nonzero exit or timeout (`SECONDARY_GUARD_TIMEOUT`, 4 s). Run it
 from the checkout, or set `SECONDARY_USERS_DIR`; without either it denies.
+
+`prompt` sets the limits for each turn. A prompt is marked when any line of it
+starts with `[SECONDARY USER `:
+
+- A marked prompt that takes the staged request runs under its user's grants.
+- Any other marked prompt runs with every tool denied, and its context has a
+  `GUARDED TURN:` line. Another user's request stays staged; a malformed record
+  is removed.
+- When the limits cannot be written, there is no users directory, or the hook
+  input cannot be read, a marked prompt is blocked (`decision: block`).
+- Only an owner prompt ends the limits: a prompt that is not empty, not marked
+  and not automated (`[poll`, `[heartbeat`, `[handback`, `[relay`, `[mcp`,
+  `[cross-session`, `[tm-`, the self-clear resume, the daily reconcile), that
+  does not start with `<` or `/`, and that no program typed: a peer session's
+  message, a heartbeat, a relay of the Architect's, hook feedback and the other
+  starts in `hooks/machine_sent.rs`. A voice relay (`[... via Codex]`) and a
+  dashboard chat post are the owner's. A prompt sent while the staged record is
+  malformed does not end them either.
+- An unmarked prompt that meets an unusable record may be a secondary user's.
+  Live limits stay; with none, every tool is denied for that prompt, and stderr
+  says why. The record is removed, so the next owner prompt works normally. A
+  directory named `pending.json` stays: `cancel` removes an empty one; one that is
+  not empty must be removed by hand in a terminal.
+- The hook waits at most 1 s for the lock that `begin` and `cancel` take, and
+  the Architect's live settings stop the hook after 10 s. If the lock stays held, the staged request's
+  prompt is blocked with every tool denied. An owner prompt never waits when
+  nothing is staged or a good request is; over an unusable record it runs with
+  the live limits, or with every tool denied.
+
+In a PM session the write tools cannot change `registry.json`, `current.json` or
+`pending.json` in the users directory. **This does not cover `Bash`:** a shell
+command can still write or remove these files.
+
+The limits need the hook to run: a hook process that dies before its first write
+leaves the turn as the turn before it was.
+
+`begin` stages one request in `pending.json` and prints the prompt to submit for
+it, as one line: the marker `[SECONDARY USER <name> via <channel> req <id>]`, then
+the text with each whitespace run as one space and control and invisible format
+characters removed. It exits 1, with nothing staged and nothing to submit, for a
+user or channel that does not match `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`, a text
+that is then empty, a request id that is not printable ASCII without spaces
+or `]`, while another request is staged, and when the line cannot be printed. If
+stderr then says that the request may still be staged, run `cancel`.
+The Python script's `begin` printed nothing.
+
+`cancel` removes `pending.json`: a request whose prompt never came, a record that
+nothing can use, or an empty directory in its place. Exit 0 says what was
+removed; exit 3 means that nothing is staged; exit 1 means that it could not be
+removed, as for a directory that is not empty. `begin` then works again. A turn
+that is already running keeps its limits. The line that `begin` printed for the
+cancelled request still gets no tools if it arrives late.
+
+**Limit of `cancel`:** the guard does not remember the cancelled text. If a
+sender submits that text without the marker after the cancel, it counts as the
+owner's message and runs with every tool. This stays so until every sender
+submits the line that `begin` prints ([#13886](https://github.com/bobmatnyc/trusty-tools/issues/13886), criterion 7).
+The same holds when a prompt removes an unusable record: a raw line sent later
+counts as the owner's too.
+
+**A sender must submit that line unchanged, and nothing when `begin` fails.** The
+marker identifies the message, so the line is still matched to its request, and is
+never the owner's, when the text after the marker is cut short, re-wrapped or
+Unicode-normalised on the way. The request waits, with no age limit, for a prompt
+with its marker at the start of a line, or that has no marker and whose whole
+text is the staged text. A prompt whose marker has another user, channel or id,
+or lacks one, or that has two different markers, leaves the request staged and is
+not the owner's.
+
+The guard cannot recognise a sender that ignores the line: a message submitted
+without the marker, or with its first characters cut off, is known only by a text
+equal to the staged one apart from whitespace. With any other change it cannot be
+told from an owner prompt.
 `tests/secondary_parity.rs` replays the Python goldens;
-`tests/secondary_fail_closed.rs` covers each write failing.
+`tests/secondary_fail_closed.rs` covers each write failing;
+`tests/secondary_marked_limits.rs` covers the limits of a marked prompt;
+`tests/secondary_match_cancel.rs` covers the request match and `cancel`.
 
 ## Project lifecycle (`lifecycle`, `trusty-architect-project-lifecycle`)
 
@@ -295,12 +383,18 @@ Departures from the Python:
   only a digest record logged after the clear counts. The script compares
   the minute-resolution log stamp with the clear's second-resolution stamp
   as strings, so the checkpoint's record in the same minute passed.
+- Gate 7 (rate limit) counts every live row that reached the `/clear` step,
+  whatever its exit code; the script counts only exit 0, so a cycle that
+  keeps failing after `/clear` is never limited (#13289). A row that stopped
+  earlier (step `start`, `gates`, `snapshot`, `checkpoint` or `regate`) is
+  not counted.
 - Each silent fallback warns once (`ctx-cycle: warning: ...`): an
   unreadable `ctx-cycle.jsonl`, IL log or transcript, and lines that are
   not JSON objects. The ctx-watch readers warn as in ctx-watch.
 - A crash (a schedule entry with no project, a write that fails) is one
-  `ctx-cycle: <Class>: <text>` line, exit 1, with no row; the script prints
-  a traceback.
+  `ctx-cycle: <Class>: <text>` line, exit 1; the script prints a traceback.
+  It leaves no row, except for a live cycle that reached the `/clear` step:
+  its row has exit 1, so gate 7 counts that clear (#13289).
 - A tmux read that exits non-zero names its exit code, not tmux's stderr;
   a capture that is not UTF-8 is read lossily (the script crashes).
 - With no variable and no checkout, a default path refuses the run (exit 1);
@@ -479,19 +573,36 @@ Architect system, one line per failure, exit 1 on any failure, and
 trusty-architect-il-jobs runtime-selftest [--only ONLY] [--no-state] [--canary-root DIR]
 ```
 
-- The canary writes to the ledger and the dashboard, so it runs only when
-  `--canary-root DIR` names a directory that holds both stores and every file
-  its children write beside them (`owner-queue-archive/pruned.jsonl`,
-  `$ILIO_DIR`, `$IL_SYNC_LOG`, `local/cache`). Without it the canary is a
-  failure line and nothing is written. Its temporary files go to a directory
-  in `DIR` that it removes at the end.
+- The canary creates and deletes ledger and dashboard records, so it runs
+  only with `--canary-root DIR`, and only on stores under `DIR`, laid out as
+  a checkout's: `DIR/local/il`, `DIR/local/owner-queue`,
+  `DIR/local/owner-queue-archive`, `DIR/local/ilio` and `DIR/local/cache`,
+  whose `tasks.db` is the one its sync reads (#13850). The caller's
+  `DASHBOARD_ROOT`, `DATG_STATE_DIR`, `ILIO_DIR` and `IL_SYNC_LOG` do not
+  move them. Without `DIR`, with a `DIR` that is, holds or lies in a live
+  store (the checkout, the dashboard store, the inbox, or a store those
+  variables name), or with a symlink in `DIR` that leads out of it, the
+  canary is a failure line and nothing is written. Its temporary files go to
+  a directory in `DIR` that it removes at the end.
+- `DIR` needs a ledger with one goal before the first run (`<code>` is the ledger's id prefix, `<goal-id>` the goal's id):
+  `trusty-architect-il datg --project DIR/local/il init --code <code>`, then
+  `trusty-architect-il datg --project DIR/local/il add G --title "selftest canary" --maps <goal-id>`.
 - The canary item is deleted on every path; a failed delete is a failure line.
 - The poller check follows `local/meta/cutover.json`: `fleet-poll.py` while
   the marker is absent or `shadow`, the `trusty-architect-sched` daemon once
   it is `live`.
 - `python3` runs two parts that stay Python, both in the Architect's own
   checkout: `ilio.py` (the il-block apply) and `ledger_spec_check.py`.
-- No poller step starts it yet.
+- The poller starts it every 300 s (#13850) as
+  `trusty-architect-il-jobs runtime-selftest --canary-root DIR`, with the
+  Architect root as its working directory, where it finds its checkout. The
+  binary is the one beside the running poller executable, else
+  `trusty-architect-il-jobs` on `PATH`. `DIR` comes from
+  `ARCHITECT_SELFTEST_CANARY_ROOT`, which has no default: unset, relative, or
+  overlapping the Architect root or the inbox, the step does not start, the
+  poller logs `runtime selftest not started: <reason>` once, and the
+  `script_clocks` alert `selftest:not-configured` stays open until a usable
+  `DIR` is set. `RUNTIME_SELFTEST=off` turns the step off and raises no alert.
 
 ## Dashboard sync (`ilsync`, `trusty-architect-il-jobs il-dashboard-sync`)
 
@@ -595,7 +706,7 @@ No network listener.
 
 ```text
 trusty-architect-mcp serve                      # JSON-RPC 2.0, one object per line, on stdio
-trusty-architect-mcp reply <id> <text> [--force]
+trusty-architect-mcp reply <id> <text> [--force] [--done <task id>] [--task <task id>] [--pointer]
 trusty-architect-mcp show <id>
 trusty-architect-mcp list [--unread] [--kind KIND] [--older-than MIN]
 trusty-architect-mcp ack <id> [<id> ...] --note NOTE
@@ -605,6 +716,43 @@ trusty-architect-mcp ack <id> [<id> ...] --note NOTE
   body in `inbox/mcp-messages.jsonl`), `architect_status` (the IL digest and
   the dashboard summary, capped at 8 KB) and `architect_get_reply` (rows of
   `inbox/mcp-replies.jsonl`, polled every 2 s up to `wait_seconds`, max 120).
+- Codex records (#14516): while `inbox/codex-push.on` exists, a send from a
+  `codex*` sender whose call carries `_meta.threadId` adds `{id, thread}` to
+  `inbox/codex-threads.jsonl`. Each `architect_get_reply` that delivered
+  replies adds `{id, replies}` to `inbox/codex-acks.jsonl`. A failed record is
+  one stderr line. The server never queues anything into a Codex thread.
+- `architect_get_reply` with `ack: "<event id>"` adds `{id, event}` to
+  `inbox/codex-acks.jsonl` and answers without the reply text. An event id that
+  is not a stored reply to that message is refused and not recorded.
+- Codex wake (#14516): every `reply` is stored first, then sent once to the one
+  Codex thread recorded for the message, with `codex queue` (20 s bound;
+  `CODEX_PUSH_CMD` replaces the default `/opt/homebrew/bin/codex`). It needs
+  `inbox/codex-push.on`. The `codex wake:` output line says what was sent, or
+  why nothing was: no thread, two threads, the switch off, a failure. With the
+  switch off, no thread on record and no Codex option, there is no such line.
+- The message holds the text in full, every line quoted with `> `, between a
+  head line with the event id and an end line that asks for the `ack`. A pointer
+  without any of the text goes instead when the text has over 2,000 characters,
+  may hold a secret (`looks_secret`, `secret_shape`, a `Bearer` or `Basic` token,
+  a value on a name such as `"password"` or `AWS_SECRET_ACCESS_KEY`), holds
+  `$name` or a markdown link, or holds a control character (tab included), an
+  invisible or a text-direction character; when the thread was linked by hand (its row has a
+  `ts`); or with `--pointer`.
+- The event id is `<message id>-<n>`, the reply being the `n`th stored for that
+  message. It is claimed in `inbox/codex-outbox.json`, under
+  `inbox/codex-push.lock`, before the command runs. Only a command that could
+  not be started allows one more attempt; a non-zero exit, a timeout or a crash
+  after the claim allows none, so a message can be lost but not doubled. If a
+  crash came before the claim, the same command again sends it. One text to one
+  message is one event: with `--force` a repeat is stored again but not sent
+  again, while another text is an event of its own. The Python sender's `tick`
+  must stay off. A malformed outbox refuses the wake. The exit code reports the reply, not the wake.
+- Older claims stay valid. A `<message id>-<n>` row of the Python sender stops
+  that event in every state. A `done:<task>:<thread>` row stops the replies to
+  its message that were stored no later than the claim, unless its state is
+  `failed`; it stops no later reply.
+- Task ids are `zz-T0x@0101` or `T93`, matched exactly. A ledger id without its
+  stamp is refused before anything is written, because ledger ids are reused.
 - The checkout is `ARCHITECT_PROJECT_DIR`, else the nearest `ARCHITECT.md` at
   or above the working directory; the inbox is `ARCHITECT_INBOX_DIR`, else
   `SUPERVISOR_INBOX_DIR`, else `<checkout>/inbox`. `DATG_CMD` and
@@ -619,7 +767,10 @@ trusty-architect-mcp ack <id> [<id> ...] --note NOTE
 - `reply` writes a second reply to the same id as a follow-up; the same
   text again (stripped) writes nothing and exits 0, unless `--force` (#13503).
 - Parity: `tests/replay_architect_mcp.rs` replays 53 recordings of the frozen
-  script (`tests/fixtures/replay/architect_mcp`), JSON-RPC sessions included.
+  script (`tests/fixtures/replay/architect_mcp`), JSON-RPC sessions included;
+  the reply-read rows in `serve-get-reply`, `ack` in the tool list, and
+  `--done`, `--task` and `--pointer` in the `reply` usage are the port's own
+  (#14516).
 - Departures: a run that ends in a Python traceback (an unhashable tool name
   or kind, a non-object `params` on `tools/call`, a `wait_seconds` past the
   float range, stdin that is not UTF-8, a broken stdout) prints the
@@ -922,16 +1073,82 @@ listed rows, still counted (#11826): 4
 ```
 
 The poll cycle ports `pm_intake.py` (`pm_message`) and `alert_triage.py`'s
-rules. The poller starts `runtime_selftest.py` and reads its state file
-(`selftest_fail`); the Rust port of that script is not wired to it yet (see
-"Runtime selftest"). A shadow reads those queues from the live inbox
+rules. The poller starts the Rust runtime selftest and reads its state file
+(`selftest_fail`; see "Runtime selftest"). A shadow reads those queues from the live inbox
 (`ARCHITECT_READ_INBOX_DIR`) and writes nothing there. Alerts the prototype
 sends to its Haiku gate wake in the port, as they do in a Python dry run, so
 those wakes can differ from live (MB1595).
 
+The five timed scripts (`task_ingest.py`, `task_progress.py`,
+`il_dashboard_sync.py`, `track_gh.py`, and the runtime selftest, whose run
+files keep the name `runtime_selftest`) run detached.
+Each leaves `inbox/script-runs/<script>.status` (`<start> <exit code>`) and
+`<script>.stderr` (the last 64 KiB of the last run that failed or wrote to
+stderr; owner-only, it may hold message text). These alerts of kind
+`script_clocks` name the script and not its output (#13834, #13847):
+
+| Fingerprint | Raised after | Cleared by |
+|---|---|---|
+| `start:<script>` | 3 failed starts in a row | a start |
+| `exit:<script>` | 3 non-zero exits in a row | a run that exits 0 |
+| `silent:<script>` | 10 starts with no exit status | any exit status |
+| `stale:runtime selftest` | 4 selftest starts that left `selftest-state.json` unchanged | a new state |
+
+Exit 1 of the runtime selftest means a check failed, which `selftest_fail`
+reports. `task_ingest.py --sweep` and `task_progress.py` exit 0 on most of
+their own errors: only their stderr file shows those.
+
 Each shadow record in `inbox/shadow-wakes.jsonl` carries `band_load15`
 (`<load15>/<cores>`, one decimal as the band display prints it) when its
 cycle raised a `band` row, so a later window can prove band rows.
+
+## Merge-to-check job (`merge_check`, `trusty-architect-sched merge-check`)
+
+A daily builtin job (#14154). It gives every open `status:merged` issue one
+ledger task, `verify <owner>/<repo>#N`, that stays until the issue's check is
+proven. It reads GitHub and never writes to it.
+
+One key in `local/meta/registry.json` turns it on:
+
+```json
+"merge_check": {"mode": "on"}
+```
+
+| Key | Values |
+|---|---|
+| `mode` | `off` (default), `report` (print what a run would add, close and alert; write nothing), `on` |
+| `repos` | `<owner>/<repo>` slugs; empty means the `repos` of `local/architect.json` |
+
+`trusty-architect-sched merge-check --root <architect>` runs it by hand in the
+configured mode. Run `report` first: the first run lists the whole backlog.
+
+- **Tasks.** The key is the issue reference in the title. The job looks for it
+  in `state.json`, `parked.json` and every archive file before it adds a task.
+  A task goes to the session of the issue's `ws/` label, else the Architect.
+- **Closing.** The job closes a task when the issue is closed as completed and
+  the closing comments prove each acceptance criterion. End the comment with
+  one row per criterion: `- AC<N>: pass, <references>`. The row may also start
+  with the criterion's whole text, or follow a `>` quote of it. After the pass
+  word (`pass`, `passed`, `met` or `verified`) only references may stand:
+  `#12`, `PR 12`, `run 991`, a commit or an `https` link. Put limits and other
+  prose before the rows. Any other text in or after the rows keeps
+  the task, listed as "closed without evidence". A later comment with any other
+  text withdraws the passes of earlier comments, so it must carry every row.
+- **Criteria.** The issue body needs one flat `Acceptance criteria` list of
+  items with four words or more. A list that may go on in another form (a
+  subheading, a table, prose, a nested list) goes to a person.
+- **Reopening.** An issue reopened after its task closed gets a live task
+  again under the same key. Evidence from before the reopening does not count.
+  A task that a person closed under an open issue is named once, not added.
+- **Alert.** At most one list alert a day, kind `meta_miss`, fingerprint
+  `merge-check`. It names new issues, tasks open 7 days (30 with a named
+  blocker) and issues closed without evidence. The whole list is in
+  `local/meta/merge-check-list.md`. A blocker is named in the task field
+  `blocker` or `waiting_on`, or as `blocked by <what>` in its notes.
+- **Failure.** A failed or partial read changes nothing for that repository.
+  Any failure exits 1 and raises one `merge-check-failed` alert a day. The next
+  daily run tries again.
+- **Requests.** At most 165 a run; an unchanged backlog of 180 issues costs 3.
 
 ## License
 

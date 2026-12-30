@@ -31,6 +31,9 @@
 #                exec`: OPENROUTER_API_KEY is the one added name, its value is
 #                on no argv and in no output, the caller's exported key is
 #                dropped, a connector-named or --warm use refuses (#13322)
+#     provider-key-ref  a `secret://...` or `<vault>/<key>` value exits 2 and
+#                names the bare-key form; no directory is made and the `tm` on
+#                PATH is never run; the bare key reaches that `tm` (#13647)
 #     ingest     `--ingest FILE` copies the file under <dir>/home and runs
 #                `okg ingest` with no key before the ask; a failing ingest
 #                stops the run; a symlink refuses (#13322)
@@ -267,7 +270,7 @@ grep -q 'idle: no daemon serves personal' "$WORK/s7.out" || fail "warm: daemon n
 # --- provider-key (#13322) ----------------------------------------------
 # A stub `tm`: `secrets exec --env NAME=REF -- CMD...` logs its argv, sets NAME
 # to a fake value and execs CMD, as the real one does; the value is never in
-# the argv it logs.
+# the argv it logs. #13647: like the real one it refuses a KEY holding a `/`.
 FAKE_KEY=sk-or-stubvalue-9f3a
 TMSTUB="$WORK/tm"
 cat > "$TMSTUB" <<'STUB'
@@ -275,6 +278,9 @@ cat > "$TMSTUB" <<'STUB'
 printf '%s\n' "$@" > "${0%/*}/tm.argv"
 [ "$1 $2 $3" = "secrets exec --env" ] || exit 64
 spec="$4"
+case "${spec#*=}" in
+  */*) echo "tm secrets exec: an --env KEY is not a valid key name" >&2; exit 1 ;;
+esac
 shift 5
 export "${spec%%=*}=sk-or-stubvalue-9f3a"
 exec "$@"
@@ -283,7 +289,7 @@ chmod +x "$TMSTUB"
 dir="$WORK/s9"
 mkdir -p "$dir"
 OR_KEY=sk-or-callerfake
-SANDBOX_TM_BIN="$TMSTUB" run s9 --dir "$dir" --role personal --provider-key owner/or-key personal hi
+SANDBOX_TM_BIN="$TMSTUB" run s9 --dir "$dir" --role personal --provider-key or-key personal hi
 OR_KEY=""
 [ "$RC" -eq 0 ] || fail "provider-key: exit $RC: $(cat "$WORK/s9.out")"
 want="HOME OPENROUTER_API_KEY PATH TCODE_MOCK_LLM TRUSTY_DATA_DIR_OVERRIDE TRUSTY_MEMORY_SOCKET TRUSTY_SANDBOX "
@@ -292,21 +298,58 @@ names="$(sed 's/=.*//' "$dir/stub.env" | grep -vxE 'PWD|SHLVL|_|OLDPWD' | sort |
 grep -qx "OPENROUTER_API_KEY=$FAKE_KEY" "$dir/stub.env" || fail "provider-key: the key did not reach ta"
 grep -qE 'ghp_fake|xoxb-fake|sk-or-callerfake' "$dir/stub.env" && fail "provider-key: a caller secret leaked"
 [ "$(tr '\n' ' ' < "$dir/stub.argv")" = "ask personal hi " ] || fail "provider-key: ta argv [$(tr '\n' ' ' < "$dir/stub.argv")]"
-grep -qx 'OPENROUTER_API_KEY=secret://owner/or-key' "$WORK/tm.argv" || fail "provider-key: tm got [$(tr '\n' ' ' < "$WORK/tm.argv")]"
+grep -qx 'OPENROUTER_API_KEY=or-key' "$WORK/tm.argv" || fail "provider-key: tm got [$(tr '\n' ' ' < "$WORK/tm.argv")]"
 grep -rq "$FAKE_KEY" "$WORK/tm.argv" "$dir/stub.argv" "$WORK/s9.out" && fail "provider-key: the value reached an argv or the output"
 grep -rq "$FAKE_KEY" "$dir" --exclude=stub.env && fail "provider-key: the value was written to a file under the sandbox"
-SANDBOX_TM_BIN="$TMSTUB" run s9d --dir "$dir" --dry-run --provider-key owner/or-key --ingest "$STUB" personal hi
+SANDBOX_TM_BIN="$TMSTUB" run s9d --dir "$dir" --dry-run --provider-key or-key --ingest "$STUB" personal hi
 [ "$RC" -eq 0 ] || fail "provider-key: dry-run exit $RC: $(cat "$WORK/s9d.out")"
-grep -q 'OPENROUTER_API_KEY=<from vault reference secret://owner/or-key; value not printed>' "$WORK/s9d.out" || fail "provider-key: dry-run names no reference"
+grep -q 'OPENROUTER_API_KEY=<from vault reference or-key; value not printed>' "$WORK/s9d.out" || fail "provider-key: dry-run names no reference"
 grep -q 'okg ingest personal --root' "$WORK/s9d.out" || fail "ingest: dry-run shows no ingest command"
 grep -q 'connectors: none' "$WORK/s9d.out" || fail "provider-key: dry-run has no connectors line"
 grep -q "$FAKE_KEY" "$WORK/s9d.out" && fail "provider-key: dry-run printed the value"
-for bad in "owner/slack-bot" "owner/GmailKey" "a b"; do
+for bad in "slack-bot" "GmailKey" "a b"; do
   SANDBOX_TM_BIN="$TMSTUB" run s9b --dir "$dir" --dry-run --provider-key "$bad" personal hi
   [ "$RC" -eq 1 ] || fail "provider-key: [$bad] exit $RC, want 1"
 done
-SANDBOX_TM_BIN="$TMSTUB" run s9w --dir "$dir" --dry-run --warm --provider-key owner/or-key personal hi
+SANDBOX_TM_BIN="$TMSTUB" run s9w --dir "$dir" --dry-run --warm --provider-key or-key personal hi
 [ "$RC" -eq 1 ] || fail "provider-key: --warm exit $RC, want 1"
+# provider-key-ref (#13647): a reference is a usage error before anything runs.
+# `tm` is found on PATH, and the stub `mktemp` beside it logs the launcher's
+# default sandbox directory and makes it under $WORK.
+ONPATH="$WORK/onpath"
+mkdir -p "$ONPATH"
+cp "$TMSTUB" "$ONPATH/tm"
+cat > "$ONPATH/mktemp" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${0%/*}/mktemp.log"
+mkdir -p "${0%/*}/../s13new"
+printf '%s\n' "${0%/*}/../s13new"
+STUB
+chmod +x "$ONPATH/mktemp"
+hint="sandbox_assistants_ask: --provider-key takes the bare key name only, not a secret:// reference or a <vault>/<key> path; run from the checkout whose vault holds the key and pass, for example: --provider-key OPENROUTER_API_KEY"
+dir="$WORK/s13"
+mkdir -p "$dir"
+for ref in secret://trusty/acme/app/REFKEY secret://REFKEY secret:// acme/REFKEY; do
+  for where in "--dir $dir" ""; do
+    # shellcheck disable=SC2086  # a flag and its value, or nothing
+    SANDBOX_TM_BIN="" PATH="$ONPATH:$PATH" run s13 $where --role personal --provider-key "$ref" personal hi
+    [ "$RC" -eq 2 ] || fail "provider-key-ref: [$ref] [$where] exit $RC, want 2"
+    grep -qxF "$hint" "$WORK/s13.out" || fail "provider-key-ref: [$ref] [$where] no bare-key hint"
+    grep -q REFKEY "$WORK/s13.out" && fail "provider-key-ref: [$ref] [$where] the argument was printed"
+    [ ! -e "$ONPATH/tm.argv" ] || fail "provider-key-ref: [$ref] [$where] tm was run"
+    [ ! -e "$ONPATH/mktemp.log" ] && [ -z "$(ls -A "$dir")" ] || fail "provider-key-ref: [$ref] [$where] a sandbox directory was made or filled"
+    rm -rf "$ONPATH/tm.argv" "$ONPATH/mktemp.log" "$WORK/s13new" "$dir"
+    mkdir -p "$dir"
+  done
+done
+run s13h --help
+grep -qF -- '--provider-key KEY takes a bare key name' "$WORK/s13h.out" || fail "provider-key-ref: --help does not state the bare-key form"
+# The bare key still reaches `tm secrets exec` with the same arguments.
+SANDBOX_TM_BIN="" PATH="$ONPATH:$PATH" run s13b --dir "$dir" --role personal --provider-key or-key personal hi
+[ "$RC" -eq 0 ] || fail "provider-key-ref: bare key exit $RC: $(cat "$WORK/s13b.out")"
+want="secrets exec --env OPENROUTER_API_KEY=or-key -- $SCRIPT_DIR/lib/sandbox_ta_exec.sh $dir HOME=$dir/home PATH=/usr/bin:/bin TRUSTY_SANDBOX=1 TRUSTY_DATA_DIR_OVERRIDE=$dir/data TRUSTY_MEMORY_SOCKET=$dir/no-memory-daemon.sock TCODE_MOCK_LLM=echo -- $STUB ask personal hi "
+got="$(tr '\n' ' ' < "$ONPATH/tm.argv")"
+[ "$got" = "$want" ] || fail "provider-key-ref: bare key tm argv [$got], want [$want]"
 # Without the flag the caller's exported key and no tm are unchanged (s8 above).
 # provider-key-no-inject: a tm that runs the wrapper but injects nothing must
 # not let the caller's own exported key through; the wrapper refuses, ta never runs.
@@ -322,7 +365,7 @@ chmod +x "$NOINJ"
 dir="$WORK/s12"
 mkdir -p "$dir"
 OR_KEY=sk-or-callerfake
-SANDBOX_TM_BIN="$NOINJ" run s12 --dir "$dir" --role personal --provider-key owner/or-key personal hi
+SANDBOX_TM_BIN="$NOINJ" run s12 --dir "$dir" --role personal --provider-key or-key personal hi
 OR_KEY=""
 [ "$RC" -ne 0 ] || fail "provider-key-no-inject: exit 0 with nothing injected"
 [ ! -e "$dir/stub.argv" ] || fail "provider-key-no-inject: ta ran"

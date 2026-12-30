@@ -1,0 +1,2 @@
+Fixed
+- On the ask path, whether the own palace has a store is now asked of the trusty-memory server the `memory_list`, `kg_query` and `kg_list_subjects` reads go to, through its `palace_list`, instead of a registry the assistant derived itself. That registry followed `TRUSTY_MEMORY_SOCKET`, which the trusty-memory stdio bridge does not read, so with that variable set (or a server entry with its own environment) an assistant with saved facts was told "nothing saved yet". A server that cannot list its palaces refuses these reads (#13892).

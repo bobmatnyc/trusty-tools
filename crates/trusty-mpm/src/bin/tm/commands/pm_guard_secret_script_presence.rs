@@ -40,7 +40,9 @@ fn judge(
     depth: usize,
     seen: &mut Vec<PathBuf>,
 ) -> Option<String> {
-    let key = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    // #13887: a disk read, off the text clock.
+    let key = crate::commands::pm_guard_text_clock::outside(|| std::fs::canonicalize(path))
+        .unwrap_or_else(|_| path.to_path_buf());
     if seen.contains(&key) || depth >= MAX_SCRIPT_DEPTH {
         return None;
     }

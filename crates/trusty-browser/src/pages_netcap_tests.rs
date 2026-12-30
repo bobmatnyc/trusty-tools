@@ -59,6 +59,7 @@ fn limits(bodies: bool) -> Limits {
         bodies,
         url_filter: Some("/v1/".to_owned()),
         max_body: MAX_BODY_BYTES as usize,
+        masks: Arc::default(),
     }
 }
 
@@ -642,9 +643,13 @@ fn non_json_bodies_are_skipped_by_the_broker_pass_alone() {
     }
 }
 
-/// R2: a body of `eyJ` repeated to the 2 MiB cap is redacted in under 1 s
-/// (debug build; a quadratic scan of it takes minutes), as a JSON string and
-/// as raw header-shaped text.
+/// The bound on one scan of a 2 MiB body: 8x the slowest loaded CI scan
+/// (1.194 s). A scan that re-reads the run from each `eyJ` reads about 7e11
+/// bytes, over 12 minutes at 1 ns a byte, so it still fails.
+const SCAN_LIMIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// R2: a body of `eyJ` repeated to the 2 MiB cap is redacted in linear time
+/// (under [`SCAN_LIMIT`]), as a JSON string and as raw header-shaped text.
 #[test]
 fn a_repeated_jwt_prefix_body_is_redacted_in_linear_time() {
     let run = "eyJ".repeat((MIB2 - 16) / 3);
@@ -657,7 +662,7 @@ fn a_repeated_jwt_prefix_body_is_redacted_in_linear_time() {
     let _ = scrub_text(&run);
     let text = started.elapsed();
     assert!(
-        json.as_millis() < 1000 && text.as_millis() < 1000,
+        json < SCAN_LIMIT && text < SCAN_LIMIT,
         "json {json:?}, text {text:?}"
     );
 }
@@ -732,6 +737,72 @@ fn secret_names_are_normalized_and_short_names_match_whole_segments() {
         got,
         "https://h.test/a?user%5Fpin=[REDACTED]&pin%2Dcode=[REDACTED]&opinion=good"
     );
+}
+
+/// #14496: `tests/fixtures/capture_names.json` gives the answer for each name, body, URL and
+/// text; `tests/js/netcapture.test.mjs` reads the same table, so the two passes agree.
+#[test]
+fn the_shared_name_table_gives_the_listed_answers() {
+    let table = Json::parse(include_bytes!("../tests/fixtures/capture_names.json")).expect("table");
+    let rows = |key: &str| -> Vec<Vec<Json>> {
+        let Some(Json::Array(rows)) = table.get(key) else {
+            panic!("no {key}");
+        };
+        let row = |r: &Json| match r {
+            Json::Array(cells) => cells.clone(),
+            _ => panic!("a row of {key} is no array"),
+        };
+        assert!(!rows.is_empty(), "{key} is empty");
+        rows.iter().map(row).collect()
+    };
+    let body = |text: &str| {
+        let got = redact_body(text, "application/json", MIB2, &mut Counts::default());
+        match got {
+            Ok(Body::Kept(out)) => out,
+            other => panic!("{text}: {other:?}"),
+        }
+    };
+    for row in rows("names") {
+        let name = row[0].as_str().expect("name");
+        let strong = row[2].as_str() == Some("strong");
+        let json = |value: Json| {
+            let inner = Json::object([(name, value)]);
+            let whole = match row[1].as_str() {
+                Some(parent) => Json::object([(parent, inner)]),
+                None => inner,
+            };
+            whole.dumps(false).expect("dumps")
+        };
+        let want = json(if strong {
+            Json::from(MASK)
+        } else {
+            Json::Int(12)
+        });
+        assert_eq!(body(&json(Json::Int(12))), want);
+        if row[1] != Json::Null {
+            continue;
+        }
+        let cls = match class(name) {
+            Some(Class::Strong) => Some("strong"),
+            Some(Class::Weak) => Some("weak"),
+            None => None,
+        };
+        assert_eq!(cls, row[2].as_str(), "{name}");
+        assert_eq!(header_denied(name), strong, "{name}");
+    }
+    for row in rows("json") {
+        let (sent, want) = (row[0].as_str().expect("sent"), row[1].as_str());
+        assert_eq!(Some(body(sent).as_str()), want, "{sent}");
+    }
+    for row in rows("urls") {
+        let (sent, want) = (row[0].as_str().expect("sent"), row[1].as_str());
+        let got = redact_url(sent, &mut Counts::default());
+        assert_eq!(Some(got.as_str()), want, "{sent}");
+    }
+    for row in rows("text") {
+        let (sent, want) = (row[0].as_str().expect("sent"), row[1].as_str());
+        assert_eq!(Some(scrub_text(sent).0.as_str()), want, "{sent}");
+    }
 }
 
 /// R6: `key`, `code` and `access` keep a plain word and mask an opaque value.

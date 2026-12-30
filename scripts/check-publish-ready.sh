@@ -45,13 +45,18 @@
 # Test: see the PR description for this script (issue #2227) for raw
 #   terminal output proving: (a) PASS from a merged+tagged commit,
 #   (b) FAIL from an unmerged branch HEAD, (c) ALLOW_UNMERGED_PUBLISH=1
-#   downgrades both failures to a warning and exits 0. No shell-test harness
-#   exists in this repo (scripts/ has none); this is exercised manually.
+#   downgrades both failures to a warning and exits 0. Version parsing
+#   (incl. pre-release) is covered by scripts/check-publish-ready-selftest.sh.
 
 set -euo pipefail
 
 WORKSPACE_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+bash "$(dirname "${BASH_SOURCE[0]}")/lib/require_full.sh" "$WORKSPACE_ROOT" || exit 2 # #14249
 cd "${WORKSPACE_ROOT}"
+
+# #14506: name or directory -> crate directory, shared by every release check.
+# shellcheck source=lib/crate_lookup.sh
+. "${WORKSPACE_ROOT}/scripts/lib/crate_lookup.sh"
 
 usage() {
   echo "Usage: scripts/check-publish-ready.sh <crate-name-or-dir>" >&2
@@ -65,46 +70,37 @@ usage() {
   exit 2
 }
 
-# Why: callers may pass either the crates.io package name (e.g. `tga`) or the
-# crates/ directory name (e.g. `trusty-git-analytics`) — both are used
-# interchangeably throughout .trusty-mpm/INSTRUCTIONS.md and the cargo-publish skill.
-# What: resolves the input to a crate directory under crates/, trying it
-# directly first, then falling back to a `name = "<input>"` grep across every
-# crate manifest (handles the tga / trusty-git-analytics exception).
-resolve_crate_dir() {
-  local input="$1"
-  if [[ -f "${WORKSPACE_ROOT}/crates/${input}/Cargo.toml" ]]; then
-    echo "${input}"
-    return 0
-  fi
-  local manifest dir
-  for manifest in "${WORKSPACE_ROOT}"/crates/*/Cargo.toml; do
-    if grep -qE "^name[[:space:]]*=[[:space:]]*\"${input}\"" "${manifest}"; then
-      dir="$(basename "$(dirname "${manifest}")")"
-      echo "${dir}"
-      return 0
-    fi
-  done
-  return 1
-}
-
 # Why: mirrors read_package_version() in scripts/bump-version.sh — anchor on
-# the FIRST `version = "X.Y.Z"` line so a dependency pin is never matched.
-# What: prints the package version from a crate's Cargo.toml, or fails.
+# the FIRST `version = "..."` line so a dependency pin is never matched. That
+# line is read loosely and then checked: a refused package version must be
+# reported as refused, never skipped in favour of a later dependency's version.
+# The only publishable forms are X.Y.Z and X.Y.Z-rc.N (N a positive integer, no
+# leading zero), per the Architect ruling (#13646).
+# What: prints the package version from a crate's Cargo.toml, or fails with a
+# message that says whether the version is missing or refused.
+# Test: scripts/check-publish-ready-selftest.sh
 read_package_version() {
   local manifest="$1"
   local version
-  version="$(grep -m1 -E '^version[[:space:]]*=[[:space:]]*"[0-9]+\.[0-9]+\.[0-9]+"' "${manifest}" \
-    | sed -E 's/^version[[:space:]]*=[[:space:]]*"([0-9]+\.[0-9]+\.[0-9]+)".*/\1/')"
+  local re='^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$'
+  # `|| true`: no match must reach the ERROR below, not die silently under
+  # pipefail + errexit.
+  version="$(grep -m1 -E '^version[[:space:]]*=[[:space:]]*"[^"]*"' "${manifest}" \
+    | sed -E 's/^version[[:space:]]*=[[:space:]]*"([^"]*)".*/\1/' || true)"
   if [[ -z "${version}" ]]; then
-    echo "ERROR: could not find a package version (version = \"X.Y.Z\") in ${manifest}" >&2
+    echo "ERROR: could not find a package version (version = \"X.Y.Z[-rc.N]\") in ${manifest}" >&2
+    return 1
+  fi
+  if ! [[ "${version}" =~ ${re} ]]; then
+    echo "ERROR: package version '${version}' in ${manifest} is refused: only X.Y.Z or X.Y.Z-rc.N may publish" >&2
     return 1
   fi
   echo "${version}"
 }
 
-# Why: the tag prefix equals the crate directory name for every current
-# crate EXCEPT trusty-git-analytics, whose tags are `trusty-git-analytics-v*`
+# Why: the tag prefix is the release name crate_lookup gives: the directory
+# name under crates/, the package name outside it (#14506). It equals the
+# package name for every current crate EXCEPT trusty-git-analytics, whose tags are `trusty-git-analytics-v*`
 # (never `tga-v*`), matching bump-version.sh's tag_prefix_for() and the
 # .trusty-mpm/INSTRUCTIONS.md abbreviations table.
 # What: prints the canonical tag prefix for a given crate directory.
@@ -138,14 +134,18 @@ main() {
   [[ $# -ne 1 ]] && usage
   local input="$1"
 
-  local crate_dir
-  if ! crate_dir="$(resolve_crate_dir "${input}")"; then
+  local crate_dir found rc=0
+  found="$(crate_lookup "${WORKSPACE_ROOT}" "${input}")" || rc=$?
+  if [[ "${rc}" -eq 1 ]]; then
     echo "ERROR: no crate found matching '${input}' (checked crates/${input}/ and every" >&2
     echo "       crate's 'name = ' field)" >&2
     exit 1
+  elif [[ "${rc}" -ne 0 ]]; then
+    exit 1
   fi
+  crate_dir="${found#* }"
 
-  local manifest="${WORKSPACE_ROOT}/crates/${crate_dir}/Cargo.toml"
+  local manifest="${WORKSPACE_ROOT}/${found%% *}/Cargo.toml"
   local version
   version="$(read_package_version "${manifest}")"
 

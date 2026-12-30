@@ -37,6 +37,10 @@ pub mod live_reminders;
 pub mod notify_macos;
 // #12301: the scripts' cadence clocks, shared by `--once` processes.
 mod script_clocks;
+// #13847: how each timed script's runs ended, and its stderr.
+mod script_exits;
 // df-T7i P1b: the prototype's run_* scripts, started on its cadence.
 pub mod scripts;
+// #13850: the Rust runtime self-test the script steps start, and its canary root.
+pub mod selftest_step;
 pub mod usage;

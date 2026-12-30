@@ -213,6 +213,12 @@ pub(crate) const ROUTES: &[(&str, &str, &str)] = &[
         "/api/v1/sessions/managed/{id}/archive",
         "mpm.managed.archive",
     ),
+    // #13708: settle one record whose tmux session is gone.
+    (
+        "POST",
+        "/api/v1/sessions/managed/{id}/settle",
+        "mpm.managed.settle",
+    ),
     // #9313: `tm sessions rebind`.
     (
         "POST",

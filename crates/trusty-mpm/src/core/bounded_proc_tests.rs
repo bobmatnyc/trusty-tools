@@ -11,7 +11,10 @@
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-use super::{BoundedError, clamp_to_deadline, run_bounded, run_bounded_with_input, with_deadline};
+use super::{
+    BoundedError, RawRules, clamp_to_deadline, run_bounded, run_bounded_raw,
+    run_bounded_with_input, with_deadline,
+};
 
 /// A command that exits non-zero is `Ok` here, with both streams captured.
 ///
@@ -268,4 +271,98 @@ fn a_deadline_cuts_a_child_short_and_refuses_the_next_one() {
         clamp_to_deadline(Duration::from_secs(5)),
         Some(Duration::from_secs(5))
     );
+}
+
+/// Bytes that are not UTF-8 come back unchanged from the raw form.
+#[test]
+fn run_bounded_raw_keeps_bytes_that_are_not_utf8() {
+    let cmd = Command::new("cat");
+    let bytes = vec![0xff, 0x00, b'a', 0xfe];
+    let out = run_bounded_raw(
+        cmd,
+        Some(bytes.clone()),
+        Duration::from_secs(5),
+        RawRules::default(),
+    )
+    .expect("cat runs");
+    assert_eq!(out.stdout, bytes);
+}
+
+/// Whether `pid` runs; a zombie does not.
+fn runs(pid: &str) -> bool {
+    let out = Command::new("ps")
+        .args(["-o", "stat=", "-p", pid])
+        .output()
+        .expect("ps runs");
+    let stat = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    !stat.is_empty() && !stat.starts_with('Z')
+}
+
+/// A background child outlives its leader by default, as every older caller
+/// has it, and does not when the caller asks for `end_group`.
+#[test]
+fn a_group_ends_with_its_leader_only_when_asked() {
+    let child_pid = |rules: RawRules| {
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "sleep 60 >/dev/null 2>&1 & echo $!"]);
+        let out = run_bounded_raw(cmd, None, Duration::from_secs(20), rules).expect("sh runs");
+        assert!(!out.group_alive);
+        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    };
+    let left = child_pid(RawRules::default());
+    assert!(runs(&left), "the default leaves the child alone");
+    let _ = Command::new("kill").arg(&left).status();
+
+    let ended = child_pid(RawRules {
+        end_group: true,
+        ..RawRules::default()
+    });
+    assert!(!runs(&ended), "the child {ended} still runs");
+}
+
+/// A stop before the start starts nothing; one that comes while the child
+/// starts ends it at the first poll.
+#[test]
+fn a_stop_ends_the_run_at_any_moment() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static STARTING: AtomicBool = AtomicBool::new(true);
+    let dir = tempfile::tempdir().expect("tempdir");
+    let marker = dir.path().join("ran");
+    let run = |script: &str, stop: fn() -> bool| {
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", script, "sh"]).arg(&marker);
+        let rules = RawRules {
+            end_group: true,
+            stop: Some(stop),
+            ..RawRules::default()
+        };
+        let started = Instant::now();
+        let error = run_bounded_raw(cmd, None, Duration::from_secs(60), rules).expect_err("ended");
+        assert!(matches!(error, BoundedError::TimedOut), "{error}");
+        assert!(started.elapsed() < Duration::from_secs(30), "too late");
+    };
+    run(": > \"$1\"", || true);
+    assert!(!marker.exists(), "the child was started");
+    run("sleep 60", || !STARTING.swap(false, Ordering::SeqCst));
+}
+
+#[test]
+fn output_over_the_limit_is_reported() {
+    let run = |script: &str| {
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", script]);
+        let rules = RawRules {
+            max_output: Some(10),
+            ..RawRules::default()
+        };
+        run_bounded_raw(cmd, None, Duration::from_secs(20), rules).expect("sh runs")
+    };
+    assert!(
+        !run("printf 0123456789").overflow,
+        "the limit itself is fine"
+    );
+    assert!(run("printf 0123456789a").overflow);
+    assert!(run("printf 0123456789a >&2").overflow);
+    let endless = run("yes");
+    assert!(endless.overflow && endless.stdout.len() == 11);
 }

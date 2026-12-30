@@ -1,0 +1,2 @@
+Fixed
+- `page_read` of a background tab that draws no frame within 2 s now refuses `NotPainted`, with a `reason` (`timed_out`, `debugger_busy` or `capture_failed`) and a `next` step, instead of answering ok with text that can be a streamed page's loading fallback. The lease is kept, so the caller can read again. A read from an older extension that answers ok with an `unpainted` note is refused the same way (Refs #12440).

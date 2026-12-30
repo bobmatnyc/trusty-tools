@@ -38,8 +38,9 @@ SRC='crates/trusty-memory/src'
 # new_fixture <name>: a git repo holding the gate and a clean lib.rs.
 new_fixture() {
   local dir="$TMP_ROOT/$1"
-  mkdir -p "$dir/scripts" "$dir/$SRC"
+  mkdir -p "$dir/scripts/lib" "$dir/$SRC"
   cp "$GATE" "$dir/scripts/check_non_exhaustive_errors.sh"
+  cp "$(dirname "$GATE")/lib/require_full.sh" "$dir/scripts/lib/"
   printf 'pub mod a;\n' > "$dir/$SRC/lib.rs"
   git -C "$dir" init -q
   printf '%s\n' "$dir"

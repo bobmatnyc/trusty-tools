@@ -218,10 +218,11 @@ jobs:
   # which a concurrent workstream is rewriting for CI speed.
   #
   # So this job ASSERTS the shards ran instead of running them. `ci.yml` runs
-  # the four-shard matrix on every push to `main`, and `preflight-publish.sh`
-  # CHECK 1 refuses to publish from any commit that is not `origin/main` — so
-  # the commit being released has always had the shards run against it, and
-  # querying that result is not weaker than re-running it, only cheaper.
+  # the shard matrix nightly and on a dispatch, NOT on a push to `main`
+  # (#14170), so a release commit usually has no full run yet. Dispatch `ci.yml`
+  # on that commit and let it finish before this gate runs, the tag push that
+  # starts it included: docs/reference/release-workflow.md, step 4a. Querying
+  # that result is not weaker than re-running it, only cheaper.
   #
   # IT FAILS CLOSED IN BOTH DIRECTIONS. No CI run found for the SHA is a
   # FAILURE, not a pass — "never ran" and "ran and passed" are different facts,

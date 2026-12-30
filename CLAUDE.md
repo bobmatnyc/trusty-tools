@@ -73,8 +73,10 @@ in the PR body.** Risk maps to rung (1–2 Low, 3–4 Normal, 5–6 High).
 | 2 | Test-only stabilization — flake fix, fixture, test harness | Low | `fmt --check` + `test -p <crate> --no-fail-fast`, flake re-run ~10× |
 | 3 | Localized behavior inside one crate | Normal | `fmt --check` + `check` + `clippy` + `test --no-fail-fast` `-p <crate>`, + one regression test that failed before |
 | 4 | **Cross-crate change** — public API or shared library | Normal → High | Rung 3 on the library, then `SKIP_UI_BUILD=1 check --workspace` + `test -p <consumer> --no-fail-fast` for **each direct dependent** |
-| 5 | Cross-crate contract, persistence, security, process lifecycle, **release tooling** | High | Rung 4 + `--include-ignored` integration coverage, failure-path tests, `code-critic` round |
+| 5 | Cross-crate contract, persistence, security, process lifecycle, **release tooling** | High | Rung 4 + failure-path tests, `code-critic` round |
 | 6 | **UI / API surface** — Svelte UIs, MCP schemas, HTTP routes | High | Rung 3/4 for Rust + the UI package's test/build + one binary smoke run |
+
+🔴 **High risk (rungs 5–6): before merge, run the `#[ignore]` tests that check the changed behaviour**, not those that merely run a changed line. The reviewer names them or states there are none; the PR lists the ignored tests not run. [Rule](docs/reference/test-ladder-baseline.md#ignored-tests).
 
 🔴 **Scope down, never scope away** — never green a red gate by deleting,
 `#[ignore]`-ing, `cfg`-gating, `--exclude`-ing, or `--lib`-narrowing; a bare
@@ -82,6 +84,8 @@ in the PR body.** Risk maps to rung (1–2 Low, 3–4 Normal, 5–6 High).
 demo/POC work may defer tests, as `#[ignore = "intent(demo): …"]` intentions
 that never cover production code or replace a failing test:
 [test-ladder-baseline.md](docs/reference/test-ladder-baseline.md).
+
+🟡 **A pure function with a small, finite input domain may be proved with Kani instead of unit-tested; a test is retired only under the replacement rule** — [test-ladder-baseline.md](docs/reference/test-ladder-baseline.md#formal-proofs-kani-when-a-proof-is-written-and-when-a-test-stays).
 
 🔴 **Markdown under `crates/*/src/assets/**` is rung 3, not rung 1.** It is
 `include_str!`-embedded into the binary and asserted on by bundle tests, so a
@@ -192,11 +196,9 @@ Dispatch mechanics: `Skill(skill="tm-workflow")`.
   Exception (owner ruling 2026-09-19): the PM may commit a NEW documentation
   file straight to `main`; the pre-push credential scan still applies.
 - 🔴 **`.trusty-mpm/sessions/` is gitignored, local-only** (ruling 2026-09-13).
-- 🔴 **A pre-claim check reads LOCAL state too** — `git worktree list` and
-  `git log --oneline origin/main..<branch>`. `git ls-remote` and `gh pr list`
-  cannot see an unpushed branch, and that gap duplicated a whole
-  implementation (#8250):
-  [agent-cost-controls.md](docs/reference/agent-cost-controls.md).
+- 🔴 **Check who owns an issue before you claim, start, resume or push work on
+  it** (#8250): `tm-ticketing`,
+  ["Issue ownership"](content/skills/tm-ticketing.md#issue-ownership).
 - 🔴 The harness (not `tm hook --pm-guard`) refuses some git/script shapes in
   a worktree — bare `git diff`, `bash scripts/…`, a heredoc. Substitute for
   every shape: [worktree-discipline.md](docs/reference/worktree-discipline.md).

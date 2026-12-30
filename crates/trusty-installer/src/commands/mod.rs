@@ -36,6 +36,7 @@ pub mod archive_plist;
 pub mod events_plist;
 // #12443: `tm install` and `tm fleet init --no-launch` once trusty-mpm lands.
 pub mod fleet_init_step;
+pub mod git_prereq; // #14000
 pub mod install;
 pub mod install_gate;
 pub mod lifecycle;
@@ -56,6 +57,7 @@ pub mod port_guard;
 mod bootstrap_sites_tests;
 // #12486: an on-demand start that fails carries the child's stderr tail.
 pub(crate) mod on_demand_start;
+pub mod prereq_refusal; // #14038
 pub mod prereqs;
 pub mod probe;
 // #4246: the HTTP `/health` transport behind every health verdict.

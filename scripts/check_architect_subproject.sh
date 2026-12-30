@@ -80,6 +80,7 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 
+bash "$SCRIPT_DIR/lib/require_full.sh" "$ROOT" || exit 2 # #14249
 SUB_REL="python/trusty-architect"
 SUB="$ROOT/$SUB_REL"
 CONTENT_REL="content/instructions/architect"
@@ -150,6 +151,7 @@ scripts/fleet_poll_wake.py|crates/trusty-mpm/src/assets/architect/scripts/fleet_
 scripts/fleet_poll_watchdog.py|crates/trusty-mpm/src/assets/architect/scripts/fleet_poll_watchdog.py
 scripts/fleet_poll_selfrefresh.py|crates/trusty-mpm/src/assets/architect/scripts/fleet_poll_selfrefresh.py
 scripts/fleet_poll_deps.py|crates/trusty-mpm/src/assets/architect/scripts/fleet_poll_deps.py
+scripts/il_check.py|crates/trusty-mpm/src/assets/architect/scripts/il_check.py
 scripts/fleet_alert_dedupe.py|crates/trusty-mpm/src/assets/architect/scripts/fleet_alert_dedupe.py
 scripts/input-state.py|crates/trusty-mpm/src/assets/architect/scripts/input-state.py
 scripts/quiet-sessions.py|crates/trusty-mpm/src/assets/architect/scripts/quiet-sessions.py

@@ -27,8 +27,6 @@
 
 use std::path::{Path, PathBuf};
 
-use trusty_mpm::core::disk_usage_guard;
-
 /// Deny `git worktree add` when its target's mount is at or above the
 /// configured `disk.max_usage_pct`.
 ///
@@ -43,7 +41,7 @@ use trusty_mpm::core::disk_usage_guard;
 /// hook cases named in the module doc.
 pub(crate) fn evaluate_worktree_add_disk_usage(command: &str, cwd: &Path) -> Option<String> {
     refusal_for_targets(&super::worktree_add_targets(command, cwd), |path| {
-        disk_usage_guard::bash_refusal(path)
+        crate::commands::pm_guard_bash::io_islands::disk_usage_refusal(path)
     })
 }
 

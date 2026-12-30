@@ -99,8 +99,9 @@ impl LlmProvider for RecordingReviewer {
             input_tokens: 10,
             output_tokens: 5,
             latency_ms: 1,
-            cost_usd: 0.0,
+            cost_usd: Some(0.0),
             finish_reason: Some("stop".to_string()),
+            ..Default::default()
         })
     }
 }
@@ -302,8 +303,9 @@ impl LlmProvider for QuestioningReviewer {
             input_tokens: 10,
             output_tokens: 5,
             latency_ms: 1,
-            cost_usd: 0.0,
+            cost_usd: Some(0.0),
             finish_reason: Some("stop".to_string()),
+            ..Default::default()
         })
     }
 }
@@ -498,8 +500,9 @@ impl LlmProvider for PhantomMissingFileReviewer {
             input_tokens: 10,
             output_tokens: 5,
             latency_ms: 1,
-            cost_usd: 0.0,
+            cost_usd: Some(0.0),
             finish_reason: Some("stop".to_string()),
+            ..Default::default()
         })
     }
 }
@@ -583,8 +586,9 @@ impl LlmProvider for GradedFSynthesisReviewer {
             input_tokens: 10,
             output_tokens: 5,
             latency_ms: 1,
-            cost_usd: 0.0,
+            cost_usd: Some(0.0),
             finish_reason: Some("stop".to_string()),
+            ..Default::default()
         })
     }
 }
@@ -650,8 +654,9 @@ impl LlmProvider for SelectivelyFailingReviewer {
             input_tokens: 10,
             output_tokens: 5,
             latency_ms: 1,
-            cost_usd: 0.0,
+            cost_usd: Some(0.0),
             finish_reason: Some("stop".to_string()),
+            ..Default::default()
         })
     }
 }
@@ -886,8 +891,9 @@ impl LlmProvider for MediumRcReviewer {
             input_tokens: 10,
             output_tokens: 5,
             latency_ms: 1,
-            cost_usd: 0.0,
+            cost_usd: Some(0.0),
             finish_reason: Some("stop".to_string()),
+            ..Default::default()
         })
     }
 }
@@ -957,8 +963,9 @@ impl LlmProvider for LowTokenApprover {
             input_tokens: 10,
             output_tokens: self.output_tokens,
             latency_ms: 1,
-            cost_usd: 0.0,
+            cost_usd: Some(0.0),
             finish_reason: Some("stop".to_string()),
+            ..Default::default()
         })
     }
 }
@@ -1110,8 +1117,9 @@ impl LlmProvider for FabricatingReviewer {
             input_tokens: 10,
             output_tokens: 5,
             latency_ms: 1,
-            cost_usd: 0.0,
+            cost_usd: Some(0.0),
             finish_reason: Some("stop".to_string()),
+            ..Default::default()
         })
     }
 }
@@ -1336,8 +1344,9 @@ impl LlmProvider for PerFileFindingReviewer {
             input_tokens: 10,
             output_tokens: 400,
             latency_ms: 1,
-            cost_usd: 0.0,
+            cost_usd: Some(0.0),
             finish_reason: Some("stop".to_string()),
+            ..Default::default()
         })
     }
 }
@@ -1368,8 +1377,9 @@ impl LlmProvider for DiffRecordingVerifier {
             input_tokens: 5,
             output_tokens: 3,
             latency_ms: 1,
-            cost_usd: 0.0,
+            cost_usd: Some(0.0),
             finish_reason: None,
+            ..Default::default()
         })
     }
 }
@@ -1457,8 +1467,9 @@ impl LlmProvider for SelfNegatingChunkReviewer {
             input_tokens: 10,
             output_tokens: 400,
             latency_ms: 1,
-            cost_usd: 0.0,
+            cost_usd: Some(0.0),
             finish_reason: Some("stop".to_string()),
+            ..Default::default()
         })
     }
 }
@@ -1537,8 +1548,9 @@ impl LlmProvider for ScriptedReviewer {
             input_tokens: 10,
             output_tokens: 5,
             latency_ms: 1,
-            cost_usd: 0.0,
+            cost_usd: Some(0.0),
             finish_reason: Some("stop".to_string()),
+            ..Default::default()
         })
     }
 }
@@ -1612,8 +1624,9 @@ impl LlmProvider for RefutingVerifier {
             input_tokens: 5,
             output_tokens: 3,
             latency_ms: 1,
-            cost_usd: 0.0,
+            cost_usd: Some(0.0),
             finish_reason: None,
+            ..Default::default()
         })
     }
 }
@@ -1753,13 +1766,32 @@ async fn mapreduce_summary_never_contains_model_prose() {
     assert_eq!(result.findings.len(), 1, "{result:?}");
     assert_eq!(result.withheld_findings.len(), 1, "{result:?}");
     assert_template_body(&result);
-    for absent in ["repeated call", "src/file0.rs", "repeats the same call"] {
+    for absent in ["repeated call", "repeats the same call"] {
         assert!(
             !result.review_body.contains(absent),
             "{absent}: {}",
             result.review_body
         );
     }
+    // #14133: the harness names the file whose one hunk is over the per-file
+    // cap. The line is compared whole, so no model text can be in it.
+    let (notices, rest): (Vec<&str>, Vec<&str>) = result
+        .review_body
+        .lines()
+        .partition(|l| l.contains("Coverage notice"));
+    assert_eq!(
+        notices,
+        [
+            "> **Coverage notice:** 1 file(s) could not be reviewed (0 LLM error(s), \
+             1 over-cap hunk(s), 0 incomplete reply(ies)), 0 file(s) past a review limit \
+             — this review is partial; not reviewed in full: `src/file0.rs`"
+        ]
+    );
+    assert!(
+        rest.iter().all(|l| !l.contains("src/file0.rs")),
+        "{}",
+        result.review_body
+    );
 }
 
 /// #9310 item 1.1, map-reduce with synthesis not answering (the mechanical
@@ -1775,6 +1807,14 @@ async fn mapreduce_mechanical_summary_never_contains_model_prose() {
 // #9310 ruling 50: a chunk or synthesis D/F grade is a hard verdict floor.
 #[path = "runner_mapreduce_grade_floor_tests.rs"]
 mod grade_floor;
+
+// #14133: a cut-off or unparsed file reply leaves the review partial.
+#[path = "runner_mapreduce_unread_reply_tests.rs"]
+mod unread_reply;
+
+// #14133: files past the call or character limit leave the review partial.
+#[path = "runner_mapreduce_over_limit_tests.rs"]
+mod over_limit;
 
 /// REGRESSION (#10762): the "assessed no files" abort partitions its findings.
 ///

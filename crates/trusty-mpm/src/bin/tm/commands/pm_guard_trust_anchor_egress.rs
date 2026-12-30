@@ -25,7 +25,8 @@
 //! unreadable or malformed file denies every write to it. Deleting, moving or
 //! copying over the `.claude/` directory itself is a write to both files.
 //! Residual: a Bash write that creates `disableAllHooks` in a project whose
-//! settings never carried the entry; a hard link to a project settings file
+//! settings never carried the entry, which is every project tm launches since
+//! #12077 part 4c put the entry in the launch's own body; a hard link to a project settings file
 //! made before this rule (a new `ln` of one is judged as its source);
 //! `xargs rm`, `find -delete`, a glob after a `cd`, an operand whose
 //! parent is an expansion (`rm $F`), and a `cp -r` of a `.claude` tree that
@@ -39,6 +40,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
+use crate::commands::pm_guard_bash::body_reading::reads_bodies;
 use crate::commands::pm_guard_trust_anchor_paths::eq_fold;
 use trusty_mpm::core::standalone::hooks::egress::{
     EgressGuardState, disables_all_hooks, egress_guard_state,
@@ -46,8 +48,8 @@ use trusty_mpm::core::standalone::hooks::egress::{
 use trusty_mpm::core::trusty_tools_config::{CRATE_NAME, managed_claude_config_dir_at};
 
 use super::{
-    AnchorWrite, Anchors, EDIT_TOOLS, FileId, Placed, Resolved, UnplaceableWrite, dequote, file_id,
-    place, resolve, starts_with_ci,
+    AnchorWrite, Anchors, EDIT_TOOLS, FileId, Placed, Resolved, UnplaceableWrite, WorkDirs,
+    dequote, file_id, place, resolve,
 };
 
 /// The characters that start a glob or an expansion in a shell word.
@@ -185,12 +187,10 @@ impl Anchors {
             return None;
         };
         match resolve(&path) {
-            Resolved::Path(dir) => {
-                let above = self.guarded.iter().any(|g| starts_with_ci(g, &dir));
-                let fenced = self.fence.iter().any(|f| starts_with_ci(&dir, f));
-                (above || fenced).then(|| super::anchor_reason(&word))
-            }
-            Resolved::Unresolvable => Some(super::unresolvable_reason(&word)),
+            Resolved::Path(dir) => self
+                .holds_anchor(&dir, home)
+                .then(|| super::anchor_reason(&word)),
+            Resolved::Unresolvable => self.unresolvable(&path, &word),
         }
     }
 }
@@ -241,14 +241,6 @@ pub(super) fn project_settings_verdict(
         return None;
     };
     let edit = EDIT_TOOLS.contains(&tool_name).then_some(input).flatten();
-    let base = if writes
-        .iter()
-        .any(|w| matches!(w, AnchorWrite::DirChange(_)))
-    {
-        None
-    } else {
-        cwd
-    };
     let mut targets: Vec<(String, bool)> = Vec::new();
     // #8454 fix round: `(spelling, incoming)` operands that may be a `.claude`
     // directory; `incoming` marks a tree moved into place.
@@ -284,6 +276,7 @@ pub(super) fn project_settings_verdict(
                 targets.push((dest.clone(), true));
                 let dir = dest.trim_end_matches('/');
                 for name in names {
+                    crate::commands::pm_guard_work_budget::spend(2 * (64 + dir.len() + name.len()));
                     targets.push((format!("{dir}/{name}"), true));
                     dirs.push((format!("{dir}/{name}"), false));
                 }
@@ -295,14 +288,35 @@ pub(super) fn project_settings_verdict(
                 let dir = dir.trim_end_matches('/');
                 targets.extend(SETTINGS_NAMES.iter().map(|n| (format!("{dir}/{n}"), true)));
             }
-            AnchorWrite::DirChange(_) => {}
+            AnchorWrite::DirChange(_)
+            | AnchorWrite::ProgramDir { .. }
+            | AnchorWrite::Unseen => {}
         }
     }
+    // A wrapper's directory option leaves two bases: the hook cwd and none.
+    let bases = WorkDirs::of(writes, cwd, home);
+    // #14108: with a body read, no base refuses nothing, so each directory the
+    // command spells is one.
+    bases
+        .bases()
+        .chain(bases.in_bodies().iter().map(|dir| Some(dir.as_path())))
+        .find_map(|base| judge_settings(edit, &targets, &dirs, base, home))
+}
+
+/// [`project_settings_verdict`] with relative paths placed against `base`.
+fn judge_settings(
+    edit: Option<&Value>,
+    targets: &[(String, bool)],
+    dirs: &[(String, bool)],
+    base: Option<&Path>,
+    home: &Path,
+) -> Option<String> {
     let dir_reason = dirs.iter().find_map(|(spelling, incoming)| {
         let Placed::At(lexical) = place(spelling, base, home, true) else {
             let name = spelling.trim_end_matches('/').rsplit('/').next()?;
             // #10107: folded as APFS compares names.
-            return eq_fold(name, CLAUDE_DIR).then(|| unplaceable_reason(spelling));
+            return (!reads_bodies() && eq_fold(name, CLAUDE_DIR))
+                .then(|| unplaceable_reason(spelling));
         };
         let dir = claude_dir(&lexical)?;
         judge_claude_dir(&dir, *incoming).map(|why| project_reason(spelling, &why))
@@ -313,7 +327,8 @@ pub(super) fn project_settings_verdict(
     targets.iter().find_map(|(spelling, shell)| {
         let Placed::At(lexical) = place(spelling, base, home, *shell) else {
             let name = spelling.trim_end_matches('/').rsplit('/').next()?;
-            return is_settings_name(name).then(|| unplaceable_reason(spelling));
+            return (!reads_bodies() && is_settings_name(name))
+                .then(|| unplaceable_reason(spelling));
         };
         let dir = settings_dir(&lexical)?;
         judge_settings_write(edit, &lexical, &dir).map(|why| project_reason(spelling, &why))
@@ -408,7 +423,9 @@ enum Current {
 
 /// Read `path`: `Err(why)` when it is unreadable or not a JSON object.
 fn read_settings(path: &Path) -> Result<Current, String> {
-    let text = match std::fs::read_to_string(path) {
+    // #13887: a disk read, off the text clock.
+    let text = match crate::commands::pm_guard_text_clock::outside(|| std::fs::read_to_string(path))
+    {
         Ok(text) => text,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Current::Absent),
         Err(e) => return Err(format!("cannot be read ({e})")),

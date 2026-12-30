@@ -8,6 +8,9 @@ use super::super::{Clients, HandoffReport, Ledger, Target, TmSessionUse};
 use super::{FakeArchitect, FakeTc, FakeTm, Seen, TestGate, home};
 use crate::assistants::AssistantHome;
 
+// See #12453: every propose and approve here passes `Some(home.path())` as the
+// user home, an existing directory no test project_dir contains.
+
 /// Point `home`'s `project_dir` at a fresh directory, or clear it (`None`).
 fn set_project(home: &AssistantHome, project: Option<&std::path::Path>) {
     let body = match project {
@@ -26,8 +29,10 @@ async fn run(
     let architect = FakeArchitect::default();
     // #13004: every approve passes a granted presence gate.
     let gate = TestGate::granted();
+    // See #12453: the instance home stands in for the user home, never `$HOME`.
     approve(
         home,
+        Some(home.path()),
         key,
         Clients {
             tm,
@@ -47,7 +52,7 @@ async fn approve_dispatches_the_proposal_once() {
     let (_root, home) = home();
     let project = tempfile::tempdir().expect("project");
     set_project(&home, Some(project.path()));
-    propose(&home, Target::Tc, Some("k"), "build it")
+    propose(&home, Some(home.path()), Target::Tc, Some("k"), "build it")
         .await
         .expect("propose");
     let (tm, tc) = (FakeTm::default(), FakeTc::default());
@@ -88,9 +93,15 @@ async fn a_key_with_a_space_is_approved_and_dispatched_for_tm() {
     let (_root, home) = home();
     let project = tempfile::tempdir().expect("project");
     set_project(&home, Some(project.path()));
-    propose(&home, Target::Tm, Some("a b"), "triage it")
-        .await
-        .expect("propose");
+    propose(
+        &home,
+        Some(home.path()),
+        Target::Tm,
+        Some("a b"),
+        "triage it",
+    )
+    .await
+    .expect("propose");
     let (tm, tc) = (FakeTm::default(), FakeTc::default());
     let report = run(&home, &tm, &tc, "a b").await.expect("approve");
     assert_eq!(report.key, "a b");
@@ -108,7 +119,7 @@ async fn a_tm_proposal_dispatches_to_tm_on_approve() {
     let (_root, home) = home();
     let project = tempfile::tempdir().expect("project");
     set_project(&home, Some(project.path()));
-    propose(&home, Target::Tm, Some("k"), "triage it")
+    propose(&home, Some(home.path()), Target::Tm, Some("k"), "triage it")
         .await
         .expect("propose");
     let (tm, tc) = (FakeTm::default(), FakeTc::default());
@@ -132,7 +143,7 @@ async fn a_changed_task_hash_is_refused_at_approve() {
     let (_root, home) = home();
     let project = tempfile::tempdir().expect("project");
     set_project(&home, Some(project.path()));
-    propose(&home, Target::Tc, Some("k"), "build it")
+    propose(&home, Some(home.path()), Target::Tc, Some("k"), "build it")
         .await
         .expect("propose");
     let path = Approvals::path_for(&home);
@@ -159,7 +170,7 @@ async fn a_lost_decision_replays_without_a_second_dispatch() {
     let (_root, home) = home();
     let project = tempfile::tempdir().expect("project");
     set_project(&home, Some(project.path()));
-    propose(&home, Target::Tc, Some("k"), "build it")
+    propose(&home, Some(home.path()), Target::Tc, Some("k"), "build it")
         .await
         .expect("propose");
     let (tm, tc) = (FakeTm::default(), FakeTc::default());
@@ -184,7 +195,7 @@ async fn approving_twice_replays_the_first_result_without_a_second_dispatch() {
     let (_root, home) = home();
     let project = tempfile::tempdir().expect("project");
     set_project(&home, Some(project.path()));
-    propose(&home, Target::Tc, Some("k"), "build it")
+    propose(&home, Some(home.path()), Target::Tc, Some("k"), "build it")
         .await
         .expect("propose");
     let (tm, tc) = (FakeTm::default(), FakeTc::default());
@@ -197,7 +208,7 @@ async fn approving_twice_replays_the_first_result_without_a_second_dispatch() {
     assert_eq!(again.target, Target::Tc);
     assert_eq!(tc.seen().len(), 1, "dispatched twice");
 
-    propose(&home, Target::Tc, Some("u"), "check it")
+    propose(&home, Some(home.path()), Target::Tc, Some("u"), "check it")
         .await
         .expect("propose");
     let path = Approvals::path_for(&home);
@@ -231,9 +242,15 @@ async fn approve_without_yes_shows_the_proposal_and_dispatches_nothing() {
     let (_root, home) = home();
     let project = tempfile::tempdir().expect("project");
     set_project(&home, Some(project.path()));
-    propose(&home, Target::Tm, Some("k"), "triage the flaky test")
-        .await
-        .expect("propose");
+    propose(
+        &home,
+        Some(home.path()),
+        Target::Tm,
+        Some("k"),
+        "triage the flaky test",
+    )
+    .await
+    .expect("propose");
     let (tm, tc) = (FakeTm::default(), FakeTc::default());
 
     let architect = FakeArchitect::default();
@@ -243,7 +260,7 @@ async fn approve_without_yes_shows_the_proposal_and_dispatches_nothing() {
         architect: &architect,
     };
     let gate = TestGate::granted();
-    let step = approve_step(&home, "k", false, clients, &gate.gate())
+    let step = approve_step(&home, Some(home.path()), "k", false, clients, &gate.gate())
         .await
         .expect("review");
     let ApproveStep::Review(text) = step else {
@@ -270,7 +287,7 @@ async fn approve_without_yes_shows_the_proposal_and_dispatches_nothing() {
 #[tokio::test]
 async fn an_unset_project_dir_is_refused_by_propose_and_approve() {
     let (_root, home) = home();
-    let err = propose(&home, Target::Tc, Some("k"), "build it")
+    let err = propose(&home, Some(home.path()), Target::Tc, Some("k"), "build it")
         .await
         .expect_err("no project");
     assert!(
@@ -281,7 +298,7 @@ async fn an_unset_project_dir_is_refused_by_propose_and_approve() {
 
     let project = tempfile::tempdir().expect("project");
     set_project(&home, Some(project.path()));
-    propose(&home, Target::Tc, Some("k"), "build it")
+    propose(&home, Some(home.path()), Target::Tc, Some("k"), "build it")
         .await
         .expect("propose");
     set_project(&home, None);
@@ -303,14 +320,14 @@ async fn a_reused_proposal_key_must_match() {
     let (_root, home) = home();
     let project = tempfile::tempdir().expect("project");
     set_project(&home, Some(project.path()));
-    let first = propose(&home, Target::Tc, Some("k"), "build it")
+    let first = propose(&home, Some(home.path()), Target::Tc, Some("k"), "build it")
         .await
         .expect("propose");
-    let again = propose(&home, Target::Tc, Some("k"), "build it")
+    let again = propose(&home, Some(home.path()), Target::Tc, Some("k"), "build it")
         .await
         .expect("same");
     assert!(first.created && !again.created);
-    let err = propose(&home, Target::Tc, Some("k"), "other")
+    let err = propose(&home, Some(home.path()), Target::Tc, Some("k"), "other")
         .await
         .expect_err("conflict");
     assert!(matches!(err, ApprovalError::KeyConflict { .. }), "{err:?}");
@@ -337,7 +354,7 @@ async fn the_review_escapes_control_characters_in_the_task() {
     let project = tempfile::tempdir().expect("project");
     set_project(&home, Some(project.path()));
     let (key, task) = ("k\u{202E}x", "fix it\u{1b}[2Kfake\nsecond line");
-    propose(&home, Target::Tm, Some(key), task)
+    propose(&home, Some(home.path()), Target::Tm, Some(key), task)
         .await
         .expect("propose");
     let (tm, tc) = (FakeTm::default(), FakeTc::default());
@@ -348,7 +365,7 @@ async fn the_review_escapes_control_characters_in_the_task() {
         architect: &architect,
     };
     let gate = TestGate::granted();
-    let step = approve_step(&home, key, false, clients, &gate.gate())
+    let step = approve_step(&home, Some(home.path()), key, false, clients, &gate.gate())
         .await
         .expect("review");
     let ApproveStep::Review(text) = step else {

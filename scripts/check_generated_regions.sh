@@ -42,6 +42,7 @@
 # Usage: bash scripts/check_generated_regions.sh
 set -euo pipefail
 
+bash "$(dirname "${BASH_SOURCE[0]}")/lib/require_full.sh" "$(git rev-parse --show-toplevel)" || exit 2 # #14249
 cd "$(git rev-parse --show-toplevel)"
 
 # ---------------------------------------------------------------------------

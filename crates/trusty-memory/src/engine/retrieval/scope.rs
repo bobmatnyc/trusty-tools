@@ -25,12 +25,21 @@
 use crate::engine::excluded_rooms::ExcludedRoomIds;
 use crate::engine::palace::{Drawer, RoomType};
 use crate::engine::store::kg::KnowledgeGraph;
-use crate::engine::store::rooms::resolve_room_filter_id;
-use crate::engine::store::wings::rooms_in_wing;
+use crate::engine::store::rooms::resolve_room_filter;
+use crate::engine::store::wings::rooms_in_wing_counting_skipped;
 use std::collections::HashSet;
 use uuid::Uuid;
 
 use super::handle::PalaceHandle;
+
+/// How well the rooms of a scope could be read (#14232).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ScopeRead {
+    All,
+    /// Some room rows could not be decoded, so a room may be missing.
+    SomeRoomsUnread,
+    Failed,
+}
 
 /// Which rooms a read is allowed to see.
 ///
@@ -73,15 +82,35 @@ impl RecallScope {
     /// two would turn an unresolvable wing into an unfiltered read.
     /// Test: `scope_all_matches_everything`, `wing_scope_is_fail_closed`.
     pub(crate) fn allowed_room_ids(&self, kg: &KnowledgeGraph) -> Option<HashSet<Uuid>> {
+        self.resolve(kg).0
+    }
+
+    /// The room set of [`Self::allowed_room_ids`], and how well it could be
+    /// read (#14232): an unreadable wing admits nothing, which exact lookup
+    /// must not report as "nothing found".
+    /// Test: `an_undecodable_room_row_makes_a_wing_search_incomplete`.
+    fn resolve(&self, kg: &KnowledgeGraph) -> (Option<HashSet<Uuid>>, ScopeRead) {
         match self {
-            RecallScope::All => None,
-            RecallScope::Room(room) => Some(HashSet::from([resolve_room_filter_id(kg, room)])),
-            RecallScope::Wing(wing_id) => Some(rooms_in_wing(kg, *wing_id).unwrap_or_else(|e| {
-                // Fail CLOSED — see the module doc. An unresolvable scope
-                // boundary must not widen into an unfiltered read.
-                tracing::warn!(%wing_id, "wing scope unresolvable, admitting nothing: {e:#}");
-                HashSet::new()
-            })),
+            RecallScope::All => (None, ScopeRead::All),
+            RecallScope::Room(room) => {
+                let (id, known) = resolve_room_filter(kg, room);
+                let read = if known {
+                    ScopeRead::All
+                } else {
+                    ScopeRead::Failed
+                };
+                (Some(HashSet::from([id])), read)
+            }
+            RecallScope::Wing(wing_id) => match rooms_in_wing_counting_skipped(kg, *wing_id) {
+                Ok((ids, 0)) => (Some(ids), ScopeRead::All),
+                Ok((ids, _)) => (Some(ids), ScopeRead::SomeRoomsUnread),
+                Err(e) => {
+                    // Fail CLOSED — see the module doc. An unresolvable scope
+                    // boundary must not widen into an unfiltered read.
+                    tracing::warn!(%wing_id, "wing scope unresolvable, admitting nothing: {e:#}");
+                    (Some(HashSet::new()), ScopeRead::Failed)
+                }
+            },
         }
     }
 
@@ -90,7 +119,11 @@ impl RecallScope {
     /// A redb read, like [`Self::allowed_room_ids`]; call it before taking a
     /// drawer or closet guard.
     pub(crate) fn gate(&self, kg: &KnowledgeGraph) -> RoomGate {
-        RoomGate::new(self.allowed_room_ids(kg), kg)
+        let (allowed, read) = self.resolve(kg);
+        let mut gate = RoomGate::new(allowed, kg);
+        gate.resolved &= read != ScopeRead::Failed;
+        gate.rooms_unread = read == ScopeRead::SomeRoomsUnread;
+        gate
     }
 }
 
@@ -108,15 +141,44 @@ impl RecallScope {
 pub(crate) struct RoomGate {
     allowed: Option<HashSet<Uuid>>,
     excluded: ExcludedRoomIds,
+    /// #14232: false when a read behind either set failed, so the gate admits
+    /// nothing because it knows nothing.
+    resolved: bool,
+    /// #14232: a room row of the scope could not be decoded.
+    rooms_unread: bool,
 }
 
 impl RoomGate {
     /// Gate `allowed` with the excluded rooms of the palace that owns `kg`.
     pub(crate) fn new(allowed: Option<HashSet<Uuid>>, kg: &KnowledgeGraph) -> Self {
+        let excluded = ExcludedRoomIds::resolve(kg);
         Self {
             allowed,
-            excluded: ExcludedRoomIds::resolve(kg),
+            resolved: !matches!(excluded, ExcludedRoomIds::Unresolved),
+            rooms_unread: false,
+            excluded,
         }
+    }
+
+    /// A gate whose room registry could not be read (#14232).
+    #[cfg(test)]
+    pub(crate) fn unreadable() -> Self {
+        Self {
+            allowed: None,
+            excluded: ExcludedRoomIds::Unresolved,
+            resolved: false,
+            rooms_unread: false,
+        }
+    }
+
+    /// Whether every read behind this gate succeeded (#14232).
+    pub(crate) fn is_resolved(&self) -> bool {
+        self.resolved
+    }
+
+    /// Whether a room of the scope may be missing from this gate (#14232).
+    pub(crate) fn has_unread_rooms(&self) -> bool {
+        self.rooms_unread
     }
 
     /// Whether a drawer in `room_id` may be served.

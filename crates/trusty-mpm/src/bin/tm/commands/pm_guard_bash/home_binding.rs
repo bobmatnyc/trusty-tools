@@ -166,6 +166,7 @@ fn skip_heads(raw: &[String]) -> usize {
 /// and `||` around the segment (#13068 round 3). The whole `text` when the
 /// segment is not a slice of it or its line ends in `|` or `\` (fail closed).
 fn pipeline_of<'a>(text: &'a str, segment: &str) -> &'a str {
+    crate::commands::pm_guard_work_budget::spend(text.len());
     let start = (segment.as_ptr() as usize).checked_sub(text.as_ptr() as usize);
     let Some(at) = start.filter(|at| at + segment.len() <= text.len()) else {
         return text;

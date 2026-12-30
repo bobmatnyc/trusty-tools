@@ -20,10 +20,12 @@
 //! `rename_rejects_a_key_owned_by_another_room` (in
 //! `store::rooms::surface_tests`).
 
+use crate::engine::room_identity::KEY_SEP;
 use crate::engine::store::kg_store::{ROOM_KEYS, ROOMS, decode_value, encode_value};
 use crate::engine::store::rooms::{ROOM_SCHEMA_VERSION, RoomRecord, RoomSchemaMarker};
 use anyhow::{Context, Result};
 use redb::{ReadableDatabase, ReadableTable};
+use std::collections::HashSet;
 use uuid::Uuid;
 
 use super::store::KgStoreRedb;
@@ -129,6 +131,29 @@ impl KgStoreRedb {
         Ok(inserted)
     }
 
+    /// Every id a key in `labels` points to, in any wing (#14324).
+    ///
+    /// Why: a write to a name goes where its key points, whatever that row's
+    /// label says now, so a read that leaves the name out must know the target.
+    /// What: scans `ROOM_KEYS` and compares each key's label half with the
+    /// canonical `labels`. A matching row that holds no uuid is an error.
+    /// Test: `an_unreadable_room_key_fails_exclude_room`.
+    #[cfg_attr(not(feature = "server"), allow(dead_code))]
+    pub(crate) fn room_ids_keyed(&self, labels: &HashSet<String>) -> Result<Vec<Uuid>> {
+        let rtx = self.db().begin_read().context("begin room_ids_keyed txn")?;
+        let table = rtx.open_table(ROOM_KEYS).context("open room_keys table")?;
+        let mut out = Vec::new();
+        for entry in table.iter().context("iter room_keys")? {
+            let (k, v) = entry.context("read room_keys row")?;
+            let named = k.value().split_once(KEY_SEP);
+            if named.is_some_and(|(_, label)| labels.contains(label)) {
+                let id = Uuid::from_slice(v.value()).context("room key could not be read")?;
+                out.push(id);
+            }
+        }
+        Ok(out)
+    }
+
     /// Every registered room, id-ordered, excluding the schema marker.
     ///
     /// Why: the discovery primitive that did not exist — and the backfill's
@@ -139,16 +164,29 @@ impl KgStoreRedb {
     /// Test: `room_key_collision_keeps_both_rows`.
     pub fn list_rooms(&self) -> std::result::Result<Vec<(Uuid, RoomRecord)>, KgError> {
         // #9278: typed shell over the anyhow body.
-        self.list_rooms_inner().map_err(KgError::from_internal)
+        self.list_rooms_inner()
+            .map(|(rooms, _)| rooms)
+            .map_err(KgError::from_internal)
     }
 
-    fn list_rooms_inner(&self) -> Result<Vec<(Uuid, RoomRecord)>> {
+    /// [`Self::list_rooms`], and how many rows it had to skip (#14232).
+    ///
+    /// Why: a caller that says "nothing in this wing" must know that a row it
+    /// could not read may belong to that wing.
+    /// Test: `an_undecodable_room_row_makes_a_wing_search_incomplete`.
+    pub(crate) fn list_rooms_counting_skipped(&self) -> Result<(Vec<(Uuid, RoomRecord)>, usize)> {
+        self.list_rooms_inner()
+    }
+
+    fn list_rooms_inner(&self) -> Result<(Vec<(Uuid, RoomRecord)>, usize)> {
         let rtx = self.db().begin_read().context("begin list_rooms txn")?;
         let table = rtx.open_table(ROOMS).context("open rooms table")?;
         let mut out = Vec::new();
+        let mut skipped = 0;
         for entry in table.iter().context("iter rooms")? {
             let (k, v) = entry.context("read rooms row")?;
             let Ok(raw) = <[u8; 16]>::try_from(k.value()) else {
+                skipped += 1;
                 continue;
             };
             let id = Uuid::from_bytes(raw);
@@ -157,10 +195,13 @@ impl KgStoreRedb {
             }
             match decode_room_record(v.value()) {
                 Ok(record) => out.push((id, record)),
-                Err(e) => tracing::warn!(%id, "skipping undecodable room row: {e:#}"),
+                Err(e) => {
+                    skipped += 1;
+                    tracing::warn!(%id, "skipping undecodable room row: {e:#}");
+                }
             }
         }
-        Ok(out)
+        Ok((out, skipped))
     }
 
     /// Read the room-schema version marker, if one has been written.

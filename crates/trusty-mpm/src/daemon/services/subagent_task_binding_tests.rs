@@ -137,3 +137,22 @@ fn subagent_task_roundtrip_unknown_stop_is_unbound_not_ok() {
     assert!(!b.delegation_found);
     assert_eq!(out, Outcome::Unbound);
 }
+
+// #14486: an unstamped dispatch is bound in the daemon and judged at its stop.
+#[test]
+fn subagent_task_roundtrip_unstamped_dispatch_is_judged_at_its_stop() {
+    for (message, want) in [
+        ("r\nTask: zz-T0x | done: r", Outcome::Ok),
+        ("r\nTask: zz-T0x@0101 | done: r", Outcome::Ok),
+        ("r\nTask: zz-T0y@0101 | done: r", Outcome::Mismatch),
+        ("no task line", Outcome::Missing),
+    ] {
+        let (state, sid) = state_with_session();
+        dispatch(&state, sid, "toolu_u", "Task: zz-T0x\nwork");
+        launched(&state, sid, "toolu_u", "aid_u");
+        let payload = serde_json::json!({ "agent_id": "aid_u" });
+        let (b, out) = stop(&state, sid, payload, message);
+        assert_eq!(b.ledger_task.as_deref(), Some("zz-T0x"), "{message}");
+        assert_eq!(out, want, "{message}");
+    }
+}

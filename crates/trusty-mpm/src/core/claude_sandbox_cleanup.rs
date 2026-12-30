@@ -27,6 +27,7 @@ use serde_json::{Value, json};
 use super::TmSandboxKey;
 use super::cleanup_user::{clean_tm_user_sandbox_keys_once, log_user_outcome};
 use super::detect::{project_keys_in, read_object, recorded_project_policy};
+use crate::core::launch_home::SandboxScope;
 use crate::core::session_launch::{SandboxRole, SandboxSettingsError};
 
 /// The done marker's file name under `<ws>/.trusty-mpm/`.
@@ -290,19 +291,63 @@ pub fn clean_tm_sandbox_keys_on_launch(
     role: SandboxRole,
     opted_in: bool,
 ) {
+    clean_tm_sandbox_keys_on_launch_scoped(
+        workspace,
+        config_dir,
+        home,
+        role,
+        opted_in,
+        &SandboxScope::Off,
+    );
+}
+
+/// [`clean_tm_sandbox_keys_on_launch`] with the user tier held to `scope`
+/// (#13351).
+///
+/// Why: #13351 — a sandboxed `tm session start` handed this pass the caller's
+/// live `CLAUDE_CONFIG_DIR`, and step 3 stripped tm's `statusLine` from the
+/// operator's `claude-config/settings.json`.
+/// What: the same pass; a user-tier file or config dir `scope` does not admit
+/// ([`SandboxScope::admits`]) is skipped and logged at error, never written. An
+/// unresolved sandbox admits no user-tier path (Fail-Open Check). The launch
+/// goes ahead, as for every other cleanup failure.
+/// Test: `a_sandboxed_launch_never_rewrites_a_live_user_tier_13351`.
+pub fn clean_tm_sandbox_keys_on_launch_scoped(
+    workspace: &Path,
+    config_dir: Option<&Path>,
+    home: &Path,
+    role: SandboxRole,
+    opted_in: bool,
+    scope: &SandboxScope,
+) {
     log_project_outcome(workspace, clean_tm_sandbox_keys_once(workspace));
     // #12077 slice 3b: owner answer 1, the user tier, in the same pass.
-    if let Some(dir) = config_dir {
+    // #13351: only a config dir inside the sandbox, when one is set.
+    if let Some(dir) = config_dir.filter(|dir| admitted(scope, dir)) {
         log_user_outcome(dir, clean_tm_user_sandbox_keys_once(dir, home));
     }
     // #12077: the `statusLine` tm wrote into `<home>/.claude/settings.json`.
-    super::statusline_cleanup::clean_tm_home_statusline_on_launch(home, config_dir);
+    super::statusline_cleanup::clean_tm_home_statusline_on_launch(home, config_dir, scope);
     // #12077 slice 3b: owner answer 2 — the record goes once the project tier
     // has read it and finished; an opted-in launch keeps it.
     let tm_dir = workspace.join(".trusty-mpm");
     if !opted_in && tm_dir.join(CLEANUP_MARKER_FILE).exists() {
         delete_role_record(&tm_dir, role);
     }
+}
+
+/// Whether `scope` admits a user-tier write to `path`; a refusal logs at
+/// error, naming the path and the sandbox state (#13351).
+pub(super) fn admitted(scope: &SandboxScope, path: &Path) -> bool {
+    let ok = scope.admits(path);
+    if !ok {
+        tracing::error!(
+            path = %path.display(),
+            ?scope,
+            "#13351: a sandboxed launch never writes a user tier outside the sandbox; skipped"
+        );
+    }
+    ok
 }
 
 /// Delete `<ws>/.trusty-mpm/sandbox-roles.json` when every role it names is

@@ -39,6 +39,7 @@ use crate::{
     pipeline::{
         letter_grade::{Grade, grade_floor},
         mapreduce::map::MapContext,
+        prompt::reviewer_max_tokens, // #13849
     },
 };
 
@@ -63,6 +64,31 @@ const SYNTHESIS_TEMPERATURE: f32 = 0.2;
 /// What: 512 tokens is comfortably above the expected ~50-token JSON output.
 /// Test: covered transitively.
 const SYNTHESIS_MAX_TOKENS: u32 = 512;
+
+/// The synthesis call's output ceiling (#13849).
+///
+/// Why: a model given a per-model reviewer cap may spend output on reasoning
+/// before its JSON; at 512 the reply truncates and synthesis falls back to the
+/// mechanical reduce.
+/// What: `max(512, per-model cap)` when `[models.reviewer.max_tokens_by_model]`
+/// names `ctx.reviewer_model`; otherwise 512, as before. With a reasoning
+/// setting on, at least the per-file reviewer cap, which the setting was
+/// checked against: thinking spends output tokens, and a budget must sit
+/// below the request's `max_tokens`.
+/// Test: `synthesis_max_tokens_is_512_without_a_per_model_entry`,
+/// `synthesis_max_tokens_rises_with_a_per_model_entry`,
+/// `budget_reaches_every_mapreduce_call`.
+pub(crate) fn synthesis_max_tokens(ctx: &MapContext<'_>) -> u32 {
+    let base = ctx
+        .reviewer_caps
+        .per_model(ctx.reviewer_model)
+        .map_or(SYNTHESIS_MAX_TOKENS, |cap| cap.max(SYNTHESIS_MAX_TOKENS));
+    match ctx.reasoning {
+        None => base,
+        // #13849: never below the cap the setting was checked against.
+        Some(_) => base.max(reviewer_max_tokens(ctx.reviewer_caps, ctx.reviewer_model)),
+    }
+}
 
 // ─── Wire type for synthesis response ─────────────────────────────────────────
 
@@ -96,11 +122,14 @@ struct SynthesisResponse {
 /// safety floor (#1665) is re-applied so critical issues cannot be softened past
 /// defined lower bounds.
 /// What:
-///   1. If `!config.synthesis` → returns `reduced` unchanged (legacy path preserved).
+///   1. If `!config.synthesis`, or no file was reviewed (#14133) → returns
+///      `reduced` unchanged.
 ///   2. Captures `mechanical_verdict = reduced.verdict` BEFORE any modification.
 ///   3. Builds a synthesis prompt from PR metadata + deduped finding list.
 ///   4. Calls the LLM; on any error, logs a warning and returns `reduced` unchanged.
-///   5. Parses the JSON response (verdict, grade, summary).
+///   5. Adds the call's usage to `reduced.tokens`, then parses the JSON
+///      response (verdict, grade, summary); on a parse failure returns
+///      `reduced` with only that usage added (#13849).
 ///   6. Applies `apply_synthesis_floor` with the two-tier policy (#1665).
 ///      Tier 1: any unrefuted `Effort::High` finding → floor to BLOCK.
 ///      Tier 2: else if `mechanical_verdict == Block` → floor to REQUEST_CHANGES
@@ -118,7 +147,8 @@ struct SynthesisResponse {
 /// `synthesis_block_without_high_finding_floors_to_request_changes`,
 /// `synthesis_mechanical_rc_allows_full_softening`,
 /// `synthesis_floor_telemetry_differs_when_floored`,
-/// `synthesis_floor_telemetry_equal_when_no_floor`.
+/// `synthesis_floor_telemetry_equal_when_no_floor`,
+/// `synthesis_parse_error_keeps_unpriced_call_usage`.
 pub async fn synthesize_review(
     reduced: ReducedReview,
     llm: &Arc<dyn LlmProvider>,
@@ -150,6 +180,13 @@ pub(crate) async fn synthesize_review_graded(
         return (reduced, None);
     }
 
+    // #14133: with no reviewed file there is nothing to judge, so a synthesis
+    // APPROVE could only be false. The mechanical verdict stands, unpaid for.
+    if reduced.stats.files_reviewed == 0 {
+        debug!("synthesis skipped: no file was reviewed");
+        return (reduced, None);
+    }
+
     // Capture the mechanical verdict BEFORE any modification — needed by the
     // two-tier floor (#1665 item 1) and for telemetry logging.
     let mechanical_verdict = reduced.verdict.clone();
@@ -165,8 +202,9 @@ pub(crate) async fn synthesize_review_graded(
             content: prompt,
         }],
         temperature: SYNTHESIS_TEMPERATURE,
-        max_tokens: SYNTHESIS_MAX_TOKENS,
+        max_tokens: synthesis_max_tokens(ctx), // #13849
         response_schema: None,
+        reasoning: ctx.reasoning, // #13849
     };
 
     // Call the LLM; on any error fall back gracefully to the mechanical result.
@@ -181,16 +219,11 @@ pub(crate) async fn synthesize_review_graded(
         }
     };
 
-    // Capture the synthesis call's token/cost usage so it is folded into the
-    // aggregate the shallow-review heuristic reads (#1885). Done unconditionally
-    // here: even if the response fails to parse below we return `reduced`
-    // unchanged (its map-stage total already stands), so we only add this on the
-    // success path where the new `ReducedReview` is built.
-    let synth_tokens = TokenUsage {
-        input_tokens: resp.input_tokens,
-        output_tokens: resp.output_tokens,
-        cost_usd: resp.cost_usd,
-    };
+    // Fold the synthesis call's token/cost usage into the map-stage total before
+    // parsing (#1885), so the parse-failure fall-back below still counts it.
+    // #13849: an unpriced synthesis call must leave the review's cost unpriced.
+    let mut reduced = reduced;
+    reduced.tokens = reduced.tokens.merged(TokenUsage::of_response(&resp));
 
     // Parse the synthesis response.
     let synthesis = match parse_synthesis_response(&resp.text) {
@@ -255,8 +288,7 @@ pub(crate) async fn synthesize_review_graded(
         "synthesis pass complete"
     );
 
-    // Fold the synthesis call's usage into the map-stage total (#1885).
-    let tokens = reduced.tokens.merged(synth_tokens);
+    let tokens = reduced.tokens;
 
     let reviewed = ReducedReview {
         verdict: floored_verdict,

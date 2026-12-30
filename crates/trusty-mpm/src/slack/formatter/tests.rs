@@ -162,11 +162,13 @@ fn format_doctor_report_lists_each_check() {
                 name: "daemon".into(),
                 status: CheckStatus::Ok,
                 message: "reachable".into(),
+                data: None,
             },
             DoctorCheck {
                 name: "catalog".into(),
                 status: CheckStatus::Warn,
                 message: "stale".into(),
+                data: None,
             },
         ],
         overall: CheckStatus::Warn,
@@ -238,6 +240,7 @@ fn format_managed_spawned() {
         state: "running".into(),
         runtime: "claude-code".into(),
         attach_cmd: "tmux attach -t '=blue-otter'".into(),
+        search_index_warning: None,
     });
     assert!(body.contains("✅ Spawned *blue-otter* (`abcdef01…`) [running] runtime=claude-code"));
     assert!(body.contains("attach: `tmux attach -t '=blue-otter'`"));

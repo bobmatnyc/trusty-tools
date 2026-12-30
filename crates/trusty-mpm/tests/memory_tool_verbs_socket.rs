@@ -198,3 +198,72 @@ async fn a_tool_verb_with_a_dead_daemon_exits_non_zero_naming_the_socket() {
     );
     assert!(out.stdout.is_empty(), "no envelope may be printed");
 }
+
+/// Run `args` against a stub answering `body`; return what it printed.
+async fn printed(args: &[&str], body: Value) -> String {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let socket = dir.path().join("memory.sock");
+    let (_stop, _calls) = serve(&socket, body).await;
+    let out = run_tm(&socket, Some("session-palace"), args).await;
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8(out.stdout).expect("UTF-8 output")
+}
+
+/// The three recall verbs.
+const RECALLS: [&[&str]; 3] = [
+    &["recall", "what about #5290"],
+    &["recall-deep", "what about #5290"],
+    &["recall-all", "what about #5290"],
+];
+
+/// [`rows`] of a recall with `text_search` set to `report`.
+fn searched(report: &Value) -> Value {
+    let mut body = rows("results", 1);
+    body["text_search"] = report.clone();
+    body
+}
+
+/// Why (#14232): the human output dropped the daemon's `note`, so a search that
+/// failed looked like one that found nothing.
+/// What: for each recall verb the last line is the note when the question has a
+/// literal, and when the state is not `ok`. A failed search without a note says
+/// so. `--json` carries the report as the daemon sent it.
+/// Test: itself.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_recall_ends_with_the_note_of_the_exact_lookup() {
+    let none = "No memory in this store holds #5290.";
+    let failed = "The search for exact matches did not finish.";
+    let asked = json!({ "state": "ok", "exact": [{ "literal": "#5290" }], "note": none });
+    let bad = json!({ "state": "failed", "exact": [], "note": failed });
+    let silent = json!({ "state": "failed", "exact": [] });
+    let unsaid = "The daemon did not say what its search for exact matches checked.";
+    for args in RECALLS {
+        for (report, want) in [(&asked, none), (&bad, failed), (&silent, unsaid)] {
+            let text = printed(args, searched(report)).await;
+            assert_eq!(text.lines().last(), Some(want), "{args:?}: {text}");
+        }
+        let json_args = [args, &["--json"]].concat();
+        let text = printed(&json_args, searched(&asked)).await;
+        let envelope: Value = serde_json::from_str(&text).expect("parseable JSON");
+        assert_eq!(envelope["result"]["text_search"], asked, "{args:?}");
+    }
+}
+
+/// Why (#14232): with exact lookup off the output must stay as it was, and a
+/// question without a number or name has nothing to add.
+/// Test: itself.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_recall_without_an_exact_lookup_prints_no_note() {
+    let quiet = json!({ "state": "ok", "exact": [], "note": "" });
+    for args in RECALLS {
+        let off = printed(args, rows("results", 1)).await;
+        let last = off.lines().last().unwrap_or_default();
+        assert!(last.starts_with("1 "), "the count is last: {off}");
+        assert!(last.contains(" from palace "), "the count is last: {off}");
+        assert_eq!(printed(args, searched(&quiet)).await, off, "{args:?}");
+    }
+}

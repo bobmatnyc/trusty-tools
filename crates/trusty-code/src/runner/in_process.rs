@@ -32,6 +32,7 @@ use crate::llm::InferenceAdapter;
 use crate::mode::HarnessMode;
 use crate::prompt::assemble_system_prompt_for_mode;
 use crate::provider::{resolve_context_window, resolve_max_tokens, resolve_model};
+use crate::runner::coder::{CoderHarness, delegate_agent_id};
 use crate::runner::error::RunnerError;
 use crate::tools::{AgentOutput, AgentRunner, RunContext, ToolRegistry};
 
@@ -180,6 +181,9 @@ pub struct InProcessAgentRunner {
     /// a recorder labels each turn with the agent that actually ran it. `None`
     /// drives every delegation through `llm` unchanged.
     agent_llm: Option<AgentLlmFn>,
+    /// (#14138) The harness every delegated agent runs under in place of the
+    /// factory's tools, its prompt and `mode`. `None` runs delegates as before.
+    coder: Option<Arc<dyn CoderHarness>>,
 }
 
 /// Builds the adapter one delegation runs on, given the shared adapter and
@@ -215,7 +219,21 @@ impl InProcessAgentRunner {
             permissions: None,
             work_root: None,
             agent_llm: None,
+            coder: None,
         }
+    }
+
+    /// Run every delegated agent under `harness` (#14138).
+    ///
+    /// Why: a normal-mode PM delegates to a micro coder; the PM's own tools and
+    /// mode stay as they are.
+    /// What: builder-style setter. A harness that refuses an agent fails that
+    /// delegation with [`RunnerError::CoderRefused`] before any model call.
+    /// Test: `runner::coder_tests::a_refused_harness_fails_the_delegation_and_builds_no_tools`,
+    /// `task::micro_delegate_tests::a_pm_delegates_to_a_micro_coder_with_bash_only`.
+    pub(crate) fn with_coder_harness(mut self, harness: Arc<dyn CoderHarness>) -> Self {
+        self.coder = Some(harness);
+        self
     }
 
     /// Wrap the shared adapter per delegation with the delegated agent's name.
@@ -403,6 +421,8 @@ impl InProcessAgentRunner {
     /// `AgentLoop` — attaching (#2279) `verify_gate::default_finish_gate` so a
     /// premature `finish_task` gets a recoverable retry rather than
     /// terminating the loop — and maps any loop error to `RunnerError::Loop`.
+    /// (#14138) With a coder harness, its prompt, tools and mode replace the
+    /// factory's; its refusal is `RunnerError::CoderRefused`.
     /// Test: `runner::tests::*`, `runner::tests::a_delegator_cannot_delegate_to_its_own_card`.
     async fn run_pipeline(
         &self,
@@ -429,11 +449,33 @@ impl InProcessAgentRunner {
             });
         }
 
-        // Build the agent's full tool set, then gate it by `tools.allowed`.
-        // #8031: via the shared helper `--no-delegate` also calls, so a
-        // single-agent run and a delegated one can never assemble the set
-        // differently.
-        let registry = agent_registry(self.registry_factory.as_ref(), &agent, ctx).await;
+        // #14138: a coder harness replaces the factory's tools, the prompt and
+        // the mode. Its refusal ends the delegation here: no fallback.
+        let coder_mode = self.coder.as_ref().map(|harness| harness.mode());
+        let coder =
+            match &self.coder {
+                Some(harness) => Some(harness.prepare(&agent).await.map_err(|reason| {
+                    RunnerError::CoderRefused {
+                        name: agent_name.to_string(),
+                        mode: harness.mode().as_str(),
+                        reason,
+                    }
+                })?),
+                None => None,
+            };
+        let mode = coder_mode.unwrap_or(self.mode);
+        let (registry, coder_prompt, drop_file) = match coder {
+            Some(run) => (Arc::new(run.tools), Some(run.prompt), run.drop_file),
+            // Build the agent's full tool set, then gate it by `tools.allowed`.
+            // #8031: via the shared helper `--no-delegate` also calls, so a
+            // single-agent run and a delegated one can never assemble the set
+            // differently.
+            None => (
+                agent_registry(self.registry_factory.as_ref(), &agent, ctx).await,
+                None,
+                None,
+            ),
+        };
         // #8206: read BEFORE the registry moves into the loop below. An agent
         // whose `tools.allowed` gated `bash` out cannot run any test command,
         // so its verify-before-finish gate must never refuse it for not having.
@@ -461,7 +503,7 @@ impl InProcessAgentRunner {
             timeout_secs: self.config.timeout_secs,
             model,
             max_tokens,
-            mode: self.mode,
+            mode,
             compaction,
             // #2346: cadence stays disabled for the delegated sub-agent's own
             // loop — the epic scopes cadence to the PM transcript only
@@ -480,14 +522,16 @@ impl InProcessAgentRunner {
         // `skills_catalog` (#2069) is appended only in `HarnessMode::DailyDriver`.
         // #4602: gated on THIS delegation's registry, so an agent narrowed by
         // `tools.allowed` is never told to call a tool the gate removed.
-        let system = assemble_system_prompt_for_mode(
-            self.mode,
-            &agent,
-            self.project_context.as_deref(),
-            None,
-            self.skills_catalog.as_deref(),
-            Some(registry.as_ref()),
-        );
+        let system = coder_prompt.unwrap_or_else(|| {
+            assemble_system_prompt_for_mode(
+                self.mode,
+                &agent,
+                self.project_context.as_deref(),
+                None,
+                self.skills_catalog.as_deref(),
+                Some(registry.as_ref()),
+            )
+        });
 
         // (DOC-39 AC-13.1/13.2) Mint a fresh, per-spawn stable id for THIS
         // delegation. Why here specifically: `run_pipeline` is the ONE
@@ -499,7 +543,8 @@ impl InProcessAgentRunner {
         // concurrently-delegated sub-agents of the same kind; this UUID v4 is
         // the correlation key a UI must key on instead — see
         // `AgentLoop::with_agent_id`'s docs.
-        let agent_id = uuid::Uuid::new_v4().to_string();
+        // #14138: a coder's mode leads the id, see `delegate_agent_id`.
+        let agent_id = delegate_agent_id(coder_mode);
 
         // #8158: this delegation's adapter, labelled with its own agent.
         let llm = match &self.agent_llm {
@@ -507,6 +552,7 @@ impl InProcessAgentRunner {
             None => Arc::clone(&self.llm),
         };
         let mut agent_loop = AgentLoop::new(loop_config, llm, registry)
+            .with_drop_file(drop_file)
             // #2279: every sub-agent this runner drives gets the default
             // verify-before-finish gate — its own `bash` calls land in its
             // own `Transcript`, so no external state is needed. This is the

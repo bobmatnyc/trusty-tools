@@ -7,7 +7,7 @@
 
 use std::future::Future;
 use std::os::fd::AsFd as _;
-use std::os::unix::net::{UnixListener as StdUnixListener, UnixStream as StdUnixStream};
+use std::os::unix::net::UnixListener as StdUnixListener;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -18,10 +18,12 @@ use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{Mutex, Notify, watch};
 use trusty_common::uds::{UdsSecurityError, bind_singleton_hardened, peer_uid};
 
+use super::backlog::{accept_queued, admit_queued, drain_backlog};
 use super::turn_timing::{TurnOutcome, TurnTiming};
 use super::{
-    AskDaemonError, AskReply, AskRequest, FILES_PROTOCOL_VERSION, MAX_LINE_BYTES,
-    MIN_PROTOCOL_VERSION, OWNER_PROTOCOL_VERSION, OwnedSocketPath, ReplyErrorKind, ReplyOutcome,
+    ATTACHMENTS_PROTOCOL_VERSION, AskDaemonError, AskReply, AskRequest, CHECK_PROTOCOL_VERSION,
+    FILES_PROTOCOL_VERSION, MAX_LINE_BYTES, MIN_PROTOCOL_VERSION, OWNER_PROTOCOL_VERSION,
+    OwnedSocketPath, ReplyErrorKind, ReplyOutcome, activity,
 };
 use crate::ask::ask_timing::recording_first_model_event;
 use crate::ask::{AskEngine, AskError, AskOutcome, ReplyDraft, SharedMcp, step_timing};
@@ -178,6 +180,8 @@ struct Shared {
     ask_lock: Mutex<()>,
     stop: watch::Receiver<bool>,
     counts: std::sync::Mutex<ServeSummary>,
+    /// #13064: this daemon's build report, answered to a status request.
+    status: super::status::StatusReply,
 }
 
 impl Shared {
@@ -226,6 +230,7 @@ impl BoundDaemon {
             .map(|path| spawn_health(path, stop_rx.clone()));
         let activity = Arc::new(Activity::default());
         let shared = Arc::new(Shared {
+            status: super::status::StatusReply::for_socket(self.socket()),
             factory,
             mcp: options.mcp.clone(),
             ask_lock: Mutex::new(()),
@@ -312,62 +317,6 @@ impl BoundDaemon {
     }
 }
 
-/// Accept every connection already queued on the unlinked socket.
-///
-/// Why: a client that connected just before the unlink sits in the backlog;
-/// dropping it unanswered would turn a race into a failed ask.
-/// What: [`accept_queued`] until the queue is empty, so this never waits.
-/// After a shutdown each queued connection is dropped unread.
-fn drain_backlog(listener: &StdUnixListener, exit: ServeExit, accept: &impl Fn(UnixStream)) {
-    loop {
-        match accept_queued(listener) {
-            Ok(Some(_)) if exit == ServeExit::Shutdown => {} // the client sees EOF
-            Ok(Some(stream)) => admit_queued(stream, accept),
-            Ok(None) => return,
-            Err(e) => {
-                tracing::warn!(error = %e, "ask daemon: queued connections not drained");
-                return;
-            }
-        }
-    }
-}
-
-/// Take one connection from the kernel's listen backlog, without waiting.
-///
-/// Why: #11650 — the idle decision must see every connection whose
-/// `connect()` has returned. The runtime's accept only reports one after its
-/// reactor has run, so a queued connection could be missed.
-/// What: `Ok(None)` when the queue is empty (`WouldBlock`); an interrupted
-/// call or a connection its client reset first is skipped; any other error
-/// is returned.
-/// Test: `super::tests::a_connection_queued_before_the_release_keeps_the_daemon`.
-fn accept_queued(listener: &StdUnixListener) -> std::io::Result<Option<StdUnixStream>> {
-    use std::io::ErrorKind;
-    loop {
-        match listener.accept() {
-            Ok((stream, _)) => return Ok(Some(stream)),
-            Err(e) if e.kind() == ErrorKind::WouldBlock => return Ok(None),
-            Err(e)
-                if matches!(
-                    e.kind(),
-                    ErrorKind::Interrupted | ErrorKind::ConnectionAborted
-                ) => {}
-            Err(e) => return Err(e),
-        }
-    }
-}
-
-/// Hand a connection taken by [`accept_queued`] to `accept`, on the runtime.
-fn admit_queued(stream: StdUnixStream, accept: &impl Fn(UnixStream)) {
-    match stream
-        .set_nonblocking(true)
-        .and_then(|()| UnixStream::from_std(stream))
-    {
-        Ok(stream) => accept(stream),
-        Err(e) => tracing::warn!(error = %e, "ask daemon: queued connection dropped"),
-    }
-}
-
 /// Run the peer check, then hand the connection to a handler task.
 ///
 /// Why: requirement 3 — a connection from another uid is dropped before a
@@ -410,7 +359,8 @@ fn admit(stream: UnixStream, own_uid: u32, activity: &Arc<Activity>, shared: &Ar
 /// Test: `super::tests::a_hang_up_mid_model_call_drops_the_call_and_logs_nothing`,
 /// `super::tests::turn_timing_tests::one_turn_writes_one_ordered_timing_line_with_no_text`,
 /// `super::tests::a_hang_up_mid_tool_call_replaces_the_shared_mcp_set`,
-/// `super::tests::a_client_disconnect_cancels_its_ask`.
+/// `super::tests::a_client_disconnect_cancels_its_ask`,
+/// `super::tests::status_tests::status_request_answers_version_and_commit`.
 async fn handle(stream: UnixStream, shared: &Shared) {
     let (read, mut write) = stream.into_split();
     let mut read = BufReader::new(read);
@@ -425,6 +375,11 @@ async fn handle(stream: UnixStream, shared: &Shared) {
             },
             () = stopped(&mut stop) => return,
         }
+    }
+    // #13064: a status request answers from build info; no lock, no turn.
+    if super::status::is_status_request(&line) {
+        super::status::write_status(&mut write, &shared.status).await;
+        return;
     }
     let request = match parse_request(&line) {
         Ok(request) => request,
@@ -464,14 +419,20 @@ async fn turn(
     let cancel = Arc::new(AtomicBool::new(false));
     // #12453: set once the ask holds the lock and may touch the MCP set.
     let began = AtomicBool::new(false);
+    // #14098: only a request that asked for step lines gets a sink.
+    let (sink, events) = if request.progress == Some(true) {
+        let (sink, events) = activity::Sink::channel();
+        (Some(sink), Some(events))
+    } else {
+        (None, None)
+    };
     // #12453: boxed, so `drop(work)` below drops the ask itself.
     // #13441: the ask stores its first model event in the turn's slot.
     let ask = run_ask(shared, request, Arc::clone(&cancel), &began, &timing);
+    let ask = activity::reporting(sink, ask);
     let mut work = Box::pin(recording_first_model_event(timing.first_model_slot(), ask));
-    let finished = tokio::select! {
-        result = &mut work => Some(result),
-        () = client_gone(&mut read, &mut stop) => None,
-    };
+    let gone = client_gone(&mut read, &mut stop);
+    let finished = activity::drive(&mut work, gone, &mut write, events).await;
     let Some(result) = finished else {
         // #12453: the client left (or the daemon is stopping): drop the ask
         // now, with any model or tool call in flight. The turn-log write is
@@ -511,7 +472,11 @@ async fn turn(
         Err(e) => {
             shared.count(|c| c.failed += 1);
             let outcome = ReplyOutcome::Error {
-                kind: ReplyErrorKind::Ask,
+                // #14330: a refused file is named to the owner.
+                kind: match &e {
+                    AskError::Attachment(_) => ReplyErrorKind::Attachment,
+                    _ => ReplyErrorKind::Ask,
+                },
                 message: e.to_string(),
             };
             (outcome, Vec::new(), Vec::new(), TurnOutcome::Error)
@@ -538,18 +503,25 @@ fn parse_request(line: &str) -> Result<AskRequest, (ReplyErrorKind, String)> {
     // #12453: version 1 (no kind), 2 (kind) and 3 (thread, M23) are accepted;
     // #12832 Dc4: 4 (files_session) too; #12975: 5 (owner_channel).
     let spoken = u64::from(MIN_PROTOCOL_VERSION)..=u64::from(OWNER_PROTOCOL_VERSION);
-    if !theirs.is_some_and(|v| spoken.contains(&v)) {
+    // #14330: 7 (attachments); 6 is the status request, answered before this.
+    let files = u64::from(ATTACHMENTS_PROTOCOL_VERSION);
+    // #12800: and 8, a routine check's turn.
+    let check = u64::from(CHECK_PROTOCOL_VERSION);
+    if !theirs.is_some_and(|v| spoken.contains(&v) || v == files || v == check) {
         let theirs = theirs.map_or_else(|| "none".to_string(), |v| v.to_string());
         return Err((
             ReplyErrorKind::ProtocolMismatch,
             format!(
                 "the client speaks protocol {theirs}, this daemon speaks \
-                 {MIN_PROTOCOL_VERSION} to {OWNER_PROTOCOL_VERSION}"
+                 {MIN_PROTOCOL_VERSION} to {OWNER_PROTOCOL_VERSION}, \
+                 {ATTACHMENTS_PROTOCOL_VERSION} and {CHECK_PROTOCOL_VERSION}"
             ),
         ));
     }
     let request: AskRequest =
         serde_json::from_value(value).map_err(|e| bad(format!("not an ask request: {e}")))?;
+    // #14330: files on a request that cannot carry them are refused here.
+    request.check_attachments().map_err(bad)?;
     Ok(request)
 }
 
@@ -582,7 +554,10 @@ async fn run_ask(
         .with_thread(request.thread)
         // #12832 Dc4: the UI thread's own file store, validated at the parse.
         .with_files_session(request.files_session)
+        // #14330: base names only; the engine reads and checks the files.
+        .with_attachments(request.attachments)
         .with_thread_key(request.thread_key)
+        .with_feedback(request.reply_feedback)
         // #12453: the request's origin decides whether its turn is the owner's.
         .with_origin(origin)
         // #12945: display only; `about_me` prints it, no gate reads it.

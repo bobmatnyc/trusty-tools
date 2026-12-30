@@ -1,5 +1,6 @@
 //! Server-bound memory for both assistant execution paths (#7360).
 use super::{ToolExecutor, ToolRegistry, ToolResult};
+use crate::ask::memory_read::OwnPalace;
 use crate::assistants::memory_policy::{self, MemoryPolicy};
 use async_trait::async_trait;
 use serde_json::{Value, json};
@@ -8,7 +9,10 @@ use std::sync::Arc;
 // #12453 M47: the argument contract, split out for the SLOC cap.
 #[path = "assistant_memory_args.rs"]
 pub(crate) mod args;
-use args::{NOT_IN_PALACE, arguments};
+use args::{NOT_IN_PALACE, arguments, hid_retired};
+// #14051: the daemon calls, split out for the SLOC cap; holds the prompts-room guard.
+#[path = "assistant_memory_daemon.rs"]
+pub(crate) mod daemon;
 
 fn operation(name: &str) -> &str {
     name.rsplit("__").next().unwrap_or(name)
@@ -89,13 +93,13 @@ pub(super) enum Replaces {
     Refused,
     /// Removed right after the new fact is stored (#13138).
     Now,
-    /// Kept, and listed under [`REPLACES_PENDING`] for the ask turn's end to
-    /// settle beside its queued forgets (#13152).
+    /// Kept, and listed under [`REPLACES_PENDING`]: the ask turn's end asks the
+    /// owner about them beside its queued forgets (#13152, #13600).
     AtTurnEnd,
 }
 
 /// The remember result key naming the drawers a correction left for the
-/// ask turn's end to remove.
+/// ask turn's end to ask the owner about.
 pub(crate) const REPLACES_PENDING: &str = "replaces_pending";
 
 /// Whether `[tools].allow` `patterns` grant the memory tool `name`.
@@ -228,7 +232,7 @@ impl ToolExecutor for BoundMemory {
             json!({"query":{"type":"string"},"top_k":{"type":"integer","minimum":1,"maximum":50},"room":{"type":"string"},"wing":{"type":"string"},"across_palaces":{"type":"boolean","description":"Query all palaces when Settings enables cross-palace reads."}})
         };
         if !write {
-            properties["palace"] = json!({"type":"string","description":"Defaults to this assistant; other palaces require cross-palace reads enabled."});
+            properties["palace"] = json!({"type":"string","description":"Defaults to this assistant's own palace, returning only its own memories. With cross-palace reads enabled in Settings, a read may name another palace, and memory_recall_all or across_palaces reads several."});
         }
         json!({"type":"function","function":{"name":self.name,"description":if write {"Persist a fact in this assistant's durable memory. A plain write adds a fact beside any earlier version; to correct one, use its fact_key or name its drawers in replaces. The result states what was replaced and whether an expiry was set; report only that, in plain words, with no drawer, id, slot or palace unless the owner asks for details. A skipped or failed write is not saved."}else{"Recall durable memory in the assistant namespace; cross-palace reads require Settings opt-in."},"parameters":{"type":"object","additionalProperties":false,"properties":properties,"required":if write {vec!["text"]}else if list {vec![]}else{vec!["query"]}}}})
     }
@@ -323,7 +327,9 @@ async fn run_in_policy(
     replaces: Replaces,
 ) -> ToolResult {
     match prepare(policy, tool, args, replaces) {
-        Ok(prepared) => run_prepared(socket, policy, prepared, replaces).await,
+        Ok(prepared) => run_prepared(socket, policy, prepared, replaces)
+            .await
+            .unwrap_or_else(ToolResult::err),
         Err(refused) => ToolResult::err(refused),
     }
 }
@@ -342,7 +348,7 @@ struct Prepared {
 /// ran" from "may have run" by this phase, not by an error's wording.
 /// What: [`arguments`] and [`args::write_plan`], and the `replaces` grant;
 /// an `Err` means no daemon call was made.
-/// Test: `crate::ask::tests::memory_write_tests::a_save_with_a_malformed_fact_key_says_nothing_was_saved`,
+/// Test: `crate::ask::tests::memory_write_tests::a_save_refused_in_other_words_says_nothing_was_saved`,
 /// `replaces_needs_the_forget_grant_and_is_refused_before_any_write`.
 fn prepare(
     policy: &MemoryPolicy,
@@ -370,21 +376,36 @@ fn prepare(
 }
 
 /// The daemon part of [`run_in_policy`]: [`call`], then a remember's `replaces`.
+/// #13892: `Err` when the call was not sent, so nothing was saved or deleted.
 /// Test: `fact_key_writes_replace_and_plain_writes_accumulate`.
 async fn run_prepared(
     socket: &std::path::Path,
     policy: &MemoryPolicy,
     prepared: Prepared,
     replaces: Replaces,
-) -> ToolResult {
+) -> Result<ToolResult, String> {
     let Prepared { method, args, plan } = prepared;
+    // #14051: the write-only prompts room is never listed; no daemon call.
+    if method == "memory_list" && daemon::names_prompts_room(&args) {
+        return Ok(ToolResult::ok(daemon::PROMPTS_NOT_LISTED));
+    }
     let mut result = match call(socket, policy, &method, args).await {
         Ok(result) => result,
         // #13235: removed, but its audit record was lost; never a plain failure.
         Err(e) if method == "memory_forget" && unaudited_removal(&e) => {
-            return ToolResult::err(format!("{UNAUDITED_REMOVAL}: {e}"));
+            return Ok(ToolResult::err(format!("{UNAUDITED_REMOVAL}: {e}")));
         }
-        Err(e) => return ToolResult::err(format!("Durable memory operation failed: {e}")),
+        // #14052: no own palace until the first save, so a read finds nothing.
+        Err(e) if daemon::own_palace_missing(policy, &method, &e) => {
+            return Ok(ToolResult::ok(crate::ask::memory_read::NO_MEMORIES_YET));
+        }
+        Err(e) => {
+            let failed = format!("Durable memory operation failed: {e}");
+            return match e.is::<daemon::NotHeld>() {
+                true => Err(failed),
+                false => Ok(ToolResult::err(failed)),
+            };
+        }
     };
     if let Some(mut plan) = plan {
         let stored = &result["result"];
@@ -395,12 +416,11 @@ async fn run_prepared(
             .to_string();
         // The new drawer is never removed as an "earlier" one.
         plan.replaces.retain(|id| *id != drawer);
-        // #13152: on the ask path the turn's end removes them, under the
-        // one-drawer rule its queued forgets follow.
+        // #13600: on the ask path nothing is removed here; the owner is asked.
         if replaces == Replaces::AtTurnEnd {
             result[REPLACES_PENDING] = json!(plan.replaces);
             result["outcome"] = json!(plan.outcome(false));
-            return ToolResult::ok(result.to_string());
+            return Ok(ToolResult::ok(result.to_string()));
         }
         // #13138: a correction removes the drawers it names, in the own palace.
         for id in &plan.replaces {
@@ -409,73 +429,81 @@ async fn run_prepared(
                 Ok(_) => {}
                 // #13235: the earlier drawer is gone; only its record is missing.
                 Err(e) if unaudited_removal(&e) => {
-                    return ToolResult::err(format!(
+                    return Ok(ToolResult::err(format!(
                         "The new fact was stored as drawer {drawer} and earlier drawer {id} \
                          was removed. {UNAUDITED_REMOVAL}: {e}"
-                    ));
+                    )));
                 }
                 Err(e) => {
-                    return ToolResult::err(format!(
+                    return Ok(ToolResult::err(format!(
                         "The new fact was stored as drawer {drawer}, but earlier drawer {id} was \
                          not removed, so both are stored now; no correction is complete: {e}"
-                    ));
+                    )));
                 }
             }
         }
         result["outcome"] = json!(plan.outcome(true));
     }
-    ToolResult::ok(result.to_string())
+    Ok(ToolResult::ok(result.to_string()))
 }
 
-/// One memory operation of `assistant` held to `palace`, for an ask turn.
+/// One memory operation of `assistant` held to `own`, for an ask turn, with a
+/// refusal before the operation was sent as `Err`.
 ///
 /// Why: #12453 M47 — the ask path resolves its own palace by
 /// [`crate::assistants::own_palace_for`] and has no agent manifest, so it
 /// cannot use [`BoundMemory`]'s policy lookup; it keeps the same argument
-/// contract and daemon checks.
-/// What: [`arguments`] with `palace` as the namespace and cross-palace reads
-/// off (any other palace is refused, the own one is set on every call), then
-/// [`call`] on `socket`. A null `args` reads as `{}`.
-/// Test: `crate::ask::tests::memory_write_tests` — the whole module.
-pub(crate) async fn execute_in_palace(
-    socket: &std::path::Path,
-    assistant: &str,
-    palace: &str,
-    tool: &str,
-    args: Value,
-) -> ToolResult {
-    match try_in_palace(socket, assistant, palace, tool, args).await {
-        Ok(result) => result,
-        Err(refused) => ToolResult::err(refused),
-    }
-}
-
-/// [`execute_in_palace`], with a refusal before the daemon call as `Err`.
-///
-/// Why: #13439 delta review — a save refused before any write must say
-/// nothing was saved, whatever its error says; `Ok` holds every result,
-/// an error included, of a call that reached [`call`].
-/// Test: `crate::ask::tests::memory_write_tests::a_save_with_a_malformed_fact_key_says_nothing_was_saved`,
-/// `crate::ask::tests::memory_write_tests::a_save_with_an_unknown_outcome_still_cannot_confirm`.
+/// contract and daemon checks. #13439 delta review — a save refused before any
+/// write must say nothing was saved, whatever its error says; `Ok` holds every
+/// other result, an error included.
+/// What: [`arguments`] with `own`'s name as the namespace and cross-palace
+/// reads off (any other palace is refused, the own one is set on every call),
+/// then [`call`] on `socket`, which sends the id `own` reached (#13892). A
+/// null `args` reads as `{}`.
+/// Test: `crate::ask::tests::memory_write_tests::a_save_refused_in_other_words_says_nothing_was_saved`,
+/// `crate::ask::tests::memory_write_tests::a_save_with_an_unknown_outcome_still_cannot_confirm`,
+/// `crate::ask::tests::memory_hold_tests::a_save_and_a_list_reach_the_checked_palace`.
 pub(crate) async fn try_in_palace(
     socket: &std::path::Path,
     assistant: &str,
-    palace: &str,
+    own: &OwnPalace,
     tool: &str,
     args: Value,
 ) -> Result<ToolResult, String> {
-    let policy = MemoryPolicy {
-        assistant_id: assistant.into(),
-        namespace: palace.into(),
-        revision: String::new(),
-        cross_palace_query: false,
-    };
+    let policy = ask_policy(assistant, own);
     let args = if args.is_null() { json!({}) } else { args };
     // #13138: the ask path registers `memory_forget` beside `memory_remember`
     // for the same owner-channel turn (`ask::memory_write`), so it may replace.
-    // #13152: the turn's end removes the drawers, as it settles forgets.
+    // #13152: the turn's end settles the drawers as it does forgets; #13600:
+    // it asks the owner, and removes none.
     let prepared = prepare(&policy, tool, args, Replaces::AtTurnEnd)?;
-    Ok(run_prepared(socket, &policy, prepared, Replaces::AtTurnEnd).await)
+    run_prepared(socket, &policy, prepared, Replaces::AtTurnEnd).await
+}
+
+/// The policy of an ask's call: `own` alone.
+fn ask_policy(assistant: &str, own: &OwnPalace) -> MemoryPolicy {
+    MemoryPolicy {
+        assistant_id: assistant.into(),
+        namespace: own.name.clone(),
+        revision: String::new(),
+        cross_palace_query: false,
+        // #13892: the id a save, list or forget is sent to.
+        reached: Some(own.reached.clone()),
+    }
+}
+
+/// The refusal [`try_in_palace`] would give these arguments before its daemon
+/// call, without making one: a save that waits for the owner's yes (#13600)
+/// is checked first, so he is never asked about a call that cannot run.
+/// Test: `crate::ask::tests::memory_write_tests::a_save_refused_in_other_words_says_nothing_was_saved`.
+pub(crate) fn check_in_palace(
+    assistant: &str,
+    own: &OwnPalace,
+    tool: &str,
+    args: &Value,
+) -> Result<(), String> {
+    let policy = ask_policy(assistant, own);
+    prepare(&policy, tool, args.clone(), Replaces::AtTurnEnd).map(|_| ())
 }
 
 /// [`BoundMemory`]'s schema for `tool` with no palace-selecting argument.
@@ -501,11 +529,7 @@ async fn call(
     method: &str,
     args: Value,
 ) -> anyhow::Result<Value> {
-    use crate::memory::checked_rpc::call_with_timeout as rpc;
     let timeout = std::time::Duration::from_secs(30);
-    if method == "memory_remember" {
-        ensure_palace(socket, policy).await?;
-    }
     let namespace = if method == "memory_recall_all" {
         json!("multiple; each result identifies palace_id")
     } else {
@@ -514,7 +538,10 @@ async fn call(
             .unwrap_or(json!(policy.namespace))
     };
     let slot = args.get("fact_key").is_some();
-    let result = rpc(socket, method, args, timeout).await?;
+    // #13892: from here on a save, list or forget names the checked id.
+    let args = daemon::held_to_checked(socket, policy, method, args).await?;
+    // #14051: a list leaves out, and a forget refuses, the prompts room's drawers.
+    let result = daemon::rpc_outside_prompts(socket, method, args, timeout).await?;
     if method == "memory_remember" {
         anyhow::ensure!(
             result.get("status").and_then(Value::as_str) == Some("stored"),
@@ -531,6 +558,10 @@ async fn call(
                 .unwrap_or("unknown")
         );
     }
+    if method == "memory_list" {
+        // #13432: fail closed; a daemon that did not hide retired drawers is never shown.
+        hid_retired(&result).map_err(anyhow::Error::msg)?;
+    }
     if method == "memory_forget" {
         // #12453 M47: the palace is forced to the own one, so a drawer of
         // another assistant answers `not_found` and nothing is deleted.
@@ -539,28 +570,10 @@ async fn call(
             "{NOT_IN_PALACE}: {result}"
         );
     }
+    // #13549: only an explicit cross-palace read returns another palace's hits.
+    let held = args::held_palace(policy, method, &namespace);
+    let result = crate::ask::own_hits::held_page(method, held, result)?;
     Ok(json!({"namespace":namespace,"assistant":policy.assistant_id,"result":result}))
-}
-
-pub(crate) async fn ensure_palace(
-    socket: &std::path::Path,
-    policy: &MemoryPolicy,
-) -> anyhow::Result<()> {
-    use crate::memory::checked_rpc::call_with_timeout as rpc;
-    let timeout = std::time::Duration::from_secs(30);
-    // Serialize first-write provision within this assistant, without resetting existing metadata.
-    let list = rpc(socket, "palace_list", json!({}), timeout).await?;
-    let palaces = list
-        .get("palaces")
-        .and_then(Value::as_array)
-        .ok_or_else(|| anyhow::anyhow!("Invalid memory palace catalogue"))?;
-    if !palaces
-        .iter()
-        .any(|p| p.as_str() == Some(&policy.namespace))
-    {
-        rpc(socket,"palace_create",json!({"name":policy.namespace,"description":format!("Durable memory for assistant {}",policy.assistant_id),"force":true}),timeout).await?;
-    }
-    Ok(())
 }
 
 /// Automatic recall shares the explicit tool namespace; unavailable ownership disables only memory.
@@ -612,6 +625,8 @@ pub fn recall_stores(config: &crate::agents::AgentConfig) -> crate::stores::Stor
 #[cfg(test)]
 #[path = "assistant_memory_tests.rs"]
 pub(crate) mod m47_tests;
+#[cfg(test)]
+pub(crate) use m47_tests::execute_in_palace;
 
 #[cfg(test)]
 mod tests {
@@ -704,6 +719,7 @@ mod tests {
             namespace: "own".into(),
             revision: "r".into(),
             cross_palace_query: false,
+            reached: None,
         };
         let (_,args)=arguments(&policy,"memory_write",json!({"text":"Blue","allow_secret_like":true,"force":false,"admin":true,"context":"preference"})).unwrap();
         assert_eq!(args["force"], true);
@@ -729,6 +745,7 @@ mod tests {
             namespace: "own".into(),
             revision: "r".into(),
             cross_palace_query: false,
+            reached: None,
         };
         for _ in 0..2 {
             let error = call(
@@ -785,6 +802,7 @@ mod tests {
             namespace: "own".into(),
             revision: "r".into(),
             cross_palace_query: false,
+            reached: None,
         };
         let (method, args) =
             arguments(&policy, "memory_write", json!({"content":"A durable fact"})).unwrap();
@@ -874,7 +892,8 @@ mod tests {
                     assistant_id: "one".into(),
                     namespace: "own".into(),
                     revision: "r".into(),
-                    cross_palace_query: true
+                    cross_palace_query: true,
+                    reached: None,
                 },
                 "kg_assert",
                 json!({})
@@ -940,6 +959,7 @@ mod tests {
             namespace: namespace.into(),
             revision: "r".into(),
             cross_palace_query: false,
+            reached: None,
         };
         let one = policy("one", "alpha");
         let two = policy("two", "beta");
@@ -987,6 +1007,7 @@ mod tests {
                 namespace: "cto".into(),
                 revision: "r".into(),
                 cross_palace_query: cross,
+                reached: None,
             };
             for tool in [
                 "memory_remember",

@@ -19,9 +19,9 @@
 //! built the same way from this crate's own tree.
 //! What: Skips entirely if `SKIP_UI_BUILD=1` (CI / first-time bootstrap
 //! when pnpm is unavailable). Otherwise runs `<pm> install [--frozen-lockfile]`
-//! followed by `<pm> run build` in each UI directory. Emits cargo:rerun
-//! directives so a `cargo build` only re-runs the JS pipeline when UI sources
-//! change.
+//! followed by `<pm> run build` in each UI directory. In a developer checkout
+//! it emits cargo:rerun directives so a `cargo build` only re-runs the JS
+//! pipeline when UI sources change (#13064: none in a cargo-managed source).
 //!
 //! NOTE: The core UI-build logic (SKIP_UI_BUILD guard, pnpm detection,
 //! install+build pipeline, placeholder fallback, and the #5078 committed-bundle
@@ -36,44 +36,34 @@
 //! pnpm; a normal `cargo build` populates `ui/dist/index.html`,
 //! `ui-search-dist/index.html`, `ui-memory-dist/index.html` and
 //! `ui-analyze-dist/index.html`.
+//!
+//! #13064: also stamps `GIT_COMMIT_HASH`, `GIT_COMMIT_HASH_FULL` and
+//! `GIT_DIRTY` for `GET /health`, from `build_provenance.rs`. The UI rerun
+//! directives come from `build_ui_rerun.rs` and are not printed for a
+//! cargo-managed source. Both sit outside the canonical block.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+// #13064: the git provenance policy and the UI rerun directives, shared with
+// `tests/build_provenance.rs`. `build_ui_rerun.rs` needs the first.
+include!("build_provenance.rs");
+include!("build_ui_rerun.rs");
+
 fn main() {
     let crate_root = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap_or_default());
 
-    println!("cargo:rerun-if-env-changed=SKIP_UI_BUILD");
-    println!("cargo:rerun-if-env-changed=FORCE_UI_BUILD");
-    println!("cargo:rerun-if-changed=ui/package.json");
-    println!("cargo:rerun-if-changed=ui/vite.config.js");
-    println!("cargo:rerun-if-changed=ui/index.html");
-    println!("cargo:rerun-if-changed=ui/src");
-    // #6155: the search dashboard is this crate's second UI project.
-    println!("cargo:rerun-if-changed=ui-search/package.json");
-    println!("cargo:rerun-if-changed=ui-search/vite.config.js");
-    println!("cargo:rerun-if-changed=ui-search/index.html");
-    println!("cargo:rerun-if-changed=ui-search/src");
-    // #6155: the memory dashboard is this crate's third UI project.
-    println!("cargo:rerun-if-changed=ui-memory/package.json");
-    println!("cargo:rerun-if-changed=ui-memory/vite.config.js");
-    println!("cargo:rerun-if-changed=ui-memory/index.html");
-    println!("cargo:rerun-if-changed=ui-memory/src");
-    // #6155: the analyze dashboard is this crate's fourth UI project.
-    println!("cargo:rerun-if-changed=ui-analyze/package.json");
-    println!("cargo:rerun-if-changed=ui-analyze/vite.config.js");
-    println!("cargo:rerun-if-changed=ui-analyze/index.html");
-    println!("cargo:rerun-if-changed=ui-analyze/src");
-    // #9067: the Secrets page is this crate's fifth UI project.
-    println!("cargo:rerun-if-changed=ui-secrets/package.json");
-    println!("cargo:rerun-if-changed=ui-secrets/vite.config.js");
-    println!("cargo:rerun-if-changed=ui-secrets/index.html");
-    println!("cargo:rerun-if-changed=ui-secrets/src");
-    // #11749: the Trusty Assistants page is this crate's sixth UI project.
-    println!("cargo:rerun-if-changed=ui-assistants/package.json");
-    println!("cargo:rerun-if-changed=ui-assistants/vite.config.js");
-    println!("cargo:rerun-if-changed=ui-assistants/index.html");
-    println!("cargo:rerun-if-changed=ui-assistants/src");
+    // #13064: the commit `GET /health` reports. In a cargo-managed source
+    // neither this nor `ui_rerun_lines` prints a rerun directive, so cargo
+    // reruns the script on a new locked rev (#11733).
+    for line in provenance_lines(&crate_root) {
+        println!("{line}");
+    }
+
+    // #13064: the UI rerun directives, none for a cargo-managed source.
+    for line in ui_rerun_lines(&crate_root) {
+        println!("{line}");
+    }
 
     // The console's own management UI, embedded from `ui/dist/`.
     build_bundle(

@@ -313,7 +313,6 @@ use doctor_tool_output_compression::check_tool_output_compression;
 // #11033: daily `compress` row count, warns on a sharp drop.
 #[path = "doctor_compress_rows.rs"]
 mod doctor_compress_rows;
-use doctor_compress_rows::check_compress_rows;
 
 // #7617: whether the 💸 segment is wired at all — the settings tiers, the
 // readability of its two inputs, and the render rule. Three disappearances had
@@ -365,6 +364,8 @@ pub(crate) mod doctor_session_names;
 // #8433 P0: orphaned channel taint files and failed re-applies.
 #[path = "doctor_channel_taint.rs"]
 pub(crate) mod doctor_channel_taint;
+#[path = "doctor_held_lost.rs"]
+pub(crate) mod doctor_held_lost; // #13883
 // Claude Code finds `.mcp.json` by walking UP from a session's cwd, so one
 // written above real projects configures every session beneath it with nothing
 // in the project to point at. Read-only; the quarantine is opt-in.
@@ -511,7 +512,7 @@ use doctor_sidecars::{check_memory, check_search};
 /// the one tm-managed `CLAUDE_CONFIG_DIR` tier and nowhere else, so
 /// `check_agents`/`check_agent_skills` probe `paths.agent_deploy_dir()`, which
 /// is the same directory whether or not a `project_dir` was supplied.
-/// Test: `run_doctor_produces_eighty_six_checks`,
+/// Test: `run_doctor_produces_eighty_nine_checks`,
 /// `agents_check_probes_the_managed_config_tier_not_the_workspace`.
 pub async fn run_doctor(
     project_dir: Option<&Path>,
@@ -665,7 +666,7 @@ pub(crate) async fn run_doctor_with_claims(
             // "compression".
             check_tool_output_compression(&paths.root),
             // #11033: compress rows per day, warns on a drop vs the 14-day median.
-            check_compress_rows(&paths.root),
+            doctor_compress_rows::check_compress_rows(&paths.root),
             // #7617: and this one reports whether the 💸 segment can render AT ALL —
             // the `statusLine` entry in each tier, whether the ledger and the
             // per-session record store are readable, and whether the render rule
@@ -718,7 +719,9 @@ pub(crate) async fn run_doctor_with_claims(
         check_search_index_health(),
         super::doctor_events::check_events(&home),
         check_worktrees(repos_root, worktree_counts),
-        bounded("worktree_disk", check_worktree_disk(repos_root, active)),
+        // #14380: bounds itself at ROW_BUDGET; a second timer here could answer
+        // first, with a row that does not say the scan is incomplete.
+        check_worktree_disk(repos_root, active),
         check_disk_usage(repos_root, &home),
         check_rust_build_env_async(project_dir, &home),
         bounded("gh_account", check_gh_account()),
@@ -915,7 +918,8 @@ pub(crate) async fn run_doctor_with_claims(
         // #8926: only trusty-console may listen on TCP (ADR-0032). Read-only.
         checks.push(super::doctor_tcp_listeners::check_tcp_listeners());
         // #12849: the console launchd job; `--fix` enables and loads it.
-        checks.push(subprocess.console_launchd);
+        // #13141: then the assistants' plan runner job. Read-only.
+        checks.extend(subprocess.launchd_jobs);
         // #6529: every tmux pane holds a pseudo-terminal and macOS caps the total,
         // so a session leak becomes a bare ENXIO on the next spawn with nothing
         // naming the cause. Read-only — it counts device nodes and reaps nothing.
@@ -938,6 +942,8 @@ pub(crate) async fn run_doctor_with_claims(
         // #8988: a bad owner file never refuses a launch, so this row is the
         // loud signal. Read-only.
         checks.push(subprocess.owner_config);
+        // #10973: tool-output savings per tool and per subagent.
+        checks.extend(subprocess.savings);
     });
     DoctorReport::from_checks(checks)
 }
@@ -996,7 +1002,7 @@ pub async fn run_doctor_for_manager(
     let progress = std::sync::Arc::new(ScanProgress::default());
     let inventory = gather_worktree_counts(mgr, &repos_root, &adopted, deadline, &progress);
     // #12403: the two manager rows run beside the battery, not after it.
-    let (mut checks, session_names, channel_taint) = tokio::join!(
+    let (mut checks, session_names, channel_taint, held_lost) = tokio::join!(
         battery_with_inventory(
             project_dir,
             &repos_root,
@@ -1010,10 +1016,11 @@ pub async fn run_doctor_for_manager(
             doctor_session_names::check_session_names(mgr)
         ),
         doctor_channel_taint::check_channel_taint(mgr),
+        // #13883: a record the reaper holds on a lost tmux server.
+        doctor_held_lost::bounded_row(mgr),
     );
     // #9238: needs the manager's records and tmux driver, so it is added here.
-    checks.push(session_names);
-    checks.push(channel_taint);
+    checks.extend([session_names, channel_taint, held_lost]);
     DoctorReport::from_checks(checks)
 }
 
@@ -1097,7 +1104,7 @@ fn replace_row(
 /// managed Claude config dir, then calls
 /// [`doctor_auto_memory::check_auto_memory`].
 /// Test: the three verdicts are covered directly in `doctor_auto_memory_tests`;
-/// this wiring is covered by `run_doctor_produces_eighty_six_checks`.
+/// this wiring is covered by `run_doctor_produces_eighty_nine_checks`.
 async fn auto_memory_row(
     project_dir: Option<&Path>,
     home: &Path,

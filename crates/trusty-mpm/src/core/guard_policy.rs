@@ -201,7 +201,10 @@ pub fn render_markdown() -> String {
          In a PM or agent Claude Code session a guard that fails (it panics, errors, or, in a \
          release build, has not decided 8 s after it starts) lets the call run, and the hook \
          entry sets no `onFailure`, so a hook timeout or a `tm` binary that is missing or cannot \
-         start lets it run too (#12435). In the Architect's session a failing guard still refuses \
+         start lets it run too (#12435). One timeout refuses in every session, under GP-004: the \
+         8 s end during a step the guard counts as reading the text of the command, and those \
+         steps took at least half of the 8 s. Every other timeout keeps the answer above, so this \
+         is no promise for every input. In the Architect's session a failing guard still refuses \
          writes; read-only tools and exactly `tm doctor`, `tm install ...` and \
          `cargo install trusty-mpm --version <v> --locked` run. A debug build arms no watchdog, \
          because an unoptimized `tm` can take longer than 8 s on a megabyte command; there a \

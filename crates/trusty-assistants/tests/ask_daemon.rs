@@ -974,3 +974,182 @@ fn a_running_daemon_logs_usage_only_for_asks_that_ask_for_it() {
     drop(hold);
     assert!(wait_exit(&mut daemon).success());
 }
+
+// ─── #13064: `ta status`, the build each running daemon reports ─────────────
+
+/// `<version> <commit mark> <commit date>` from `ta --version`'s banner,
+/// `trusty-assistants v<version> (<mark>, <date>)`.
+fn banner_build(env: &Env) -> String {
+    let out = env.run(&["--version"]);
+    let banner = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    let (_, rest) = banner.split_once(" v").expect("version in banner");
+    let (version, inner) = rest.split_once(" (").expect("provenance in banner");
+    let (mark, date) = inner
+        .trim_end_matches(')')
+        .split_once(", ")
+        .expect("mark and date");
+    format!("v{version} {mark} {date}")
+}
+
+/// Why: #13064 AC1 and AC3 — each running daemon reports the build that
+/// `ta --version` of the same binary prints; an instance not running is left
+/// out, or shown as `-` with `--all`.
+#[test]
+fn status_lists_running_daemons_with_their_build() {
+    let env = Env::with_instances(&["e2e", "idle", "other"]);
+    let mut first = env.held_daemon("e2e");
+    let mut second = env.held_daemon("other");
+    let build = banner_build(&env);
+
+    let out = env.run(&["status"]);
+    assert!(out.status.success(), "{out:?}");
+    let expected = format!(
+        "e2e pid {} {build}\nother pid {} {build}\n",
+        first.id(),
+        second.id()
+    );
+    assert_eq!(String::from_utf8_lossy(&out.stdout), expected);
+    let all = env.run(&["status", "--all"]);
+    assert!(all.status.success(), "{all:?}");
+    let expected_all = format!(
+        "e2e pid {} {build}\nidle -\nother pid {} {build}\n",
+        first.id(),
+        second.id()
+    );
+    assert_eq!(String::from_utf8_lossy(&all.stdout), expected_all);
+    let one = env.run(&["status", "other"]);
+    assert_eq!(
+        String::from_utf8_lossy(&one.stdout),
+        format!("other pid {} {build}\n", second.id())
+    );
+
+    // Releasing each daemon lets it exit idle; no ask ran.
+    drop(first.stdin.take());
+    drop(second.stdin.take());
+    assert!(wait_exit(&mut first).success());
+    assert!(wait_exit(&mut second).success());
+    assert_eq!(env.turn_log_of("e2e"), "");
+    assert_eq!(env.turn_log_of("other"), "");
+}
+
+/// Why: #13064 — with no daemon running, `ta status` says so on stderr and
+/// exits 1; it starts no daemon. An unknown instance is refused by name.
+#[test]
+fn status_without_a_running_daemon_fails_with_a_message() {
+    let env = Env::new();
+    let one = env.run(&["status", "e2e"]);
+    assert_eq!(one.status.code(), Some(1), "{one:?}");
+    assert!(one.stdout.is_empty(), "{one:?}");
+    let stderr = String::from_utf8_lossy(&one.stderr);
+    assert!(
+        stderr.contains("no ask daemon is running for `e2e`"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("trusty-agents-e2e.sock"), "{stderr}");
+
+    let all = env.run(&["status"]);
+    assert_eq!(all.status.code(), Some(1), "{all:?}");
+    let stderr = String::from_utf8_lossy(&all.stderr);
+    assert!(
+        stderr.contains("no ask daemon is running for any of 1 instance(s)"),
+        "{stderr}"
+    );
+
+    let unknown = env.run(&["status", "nosuch"]);
+    assert_eq!(unknown.status.code(), Some(1), "{unknown:?}");
+    let stderr = String::from_utf8_lossy(&unknown.stderr);
+    assert!(
+        stderr.contains("unknown assistant instance `nosuch`"),
+        "{stderr}"
+    );
+    assert!(!env.socket().exists(), "no daemon was started");
+    assert!(env.log().is_empty(), "no daemon log: {}", env.log());
+}
+
+/// #14124: the words every refusal of the relay-only instance carries.
+const RELAY_ONLY: &str = "reached only through the Architect relay";
+
+/// #14124: `text` is the relay refusal and repeats neither a path nor `asked`;
+/// instance `architect` got no daemon, socket, turn or thread file.
+fn assert_relay_refusal(env: &Env, text: &str, asked: &str) {
+    assert!(text.contains(RELAY_ONLY), "{text}");
+    assert!(text.contains("Architect chat"), "names the way in: {text}");
+    for dir in [env.home.path(), env.data.path()] {
+        let dir = dir.display().to_string();
+        assert!(!text.contains(&dir), "a path leaked: {text}");
+    }
+    assert!(!text.contains(asked), "the question leaked: {text}");
+    assert_eq!(env.log_of("architect"), "", "a daemon was started");
+    assert!(!env.socket_of("architect").exists(), "a socket was bound");
+    assert_eq!(env.turn_log_of("architect"), "", "a turn was logged");
+    let threads = env.home_of("architect").join("stores/threads");
+    assert!(!threads.exists(), "a thread file was written");
+}
+
+/// Why: #14124 criteria 1 and 3 — `ta ask architect` is refused before a
+/// daemon starts, even with an unreadable config; the instance stays listed.
+/// Test: itself.
+#[test]
+fn ta_ask_refuses_the_relay_only_instance_before_a_daemon_starts() {
+    let env = Env::with_instances(&["architect", "e2e"]);
+    std::fs::write(env.home_of("architect").join("config.toml"), "not = [toml").expect("config");
+    for question in ["marker question", "/code marker question"] {
+        let out = env.run(&["ask", "architect", question]);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success(), "{question} must fail: {out:?}");
+        assert!(out.stdout.is_empty(), "no answer: {out:?}");
+        assert_relay_refusal(&env, &stderr, "marker question");
+    }
+    let list = env.run(&["list"]);
+    assert_eq!(String::from_utf8_lossy(&list.stdout), "architect\ne2e\n");
+}
+
+/// Why: #14124 — MCP `chat` compares the validated id, so a padded one is
+/// refused too.
+/// Test: itself.
+#[test]
+fn mcp_chat_refuses_the_relay_only_instance() {
+    let env = Env::with_instances(&["architect"]);
+    for id in ["architect", " architect "] {
+        let reply = env.mcp_chat(id, "marker question");
+        assert_eq!(reply["result"]["isError"], true, "{reply}");
+        let text = reply["result"]["content"][0]["text"].as_str().unwrap_or("");
+        assert_relay_refusal(&env, text, "marker question");
+    }
+}
+
+/// Why: #14124 — a scheduled post to `architect` settles failed with the
+/// refusal and starts nothing; another instance's plan still runs.
+/// Test: itself.
+#[test]
+fn a_due_plan_of_the_relay_only_instance_fails_with_the_refusal() {
+    let env = Env::with_instances(&["architect", "e2e"]);
+    let slot = chrono::Utc::now() - chrono::TimeDelta::minutes(5);
+    for (id, plan) in [("architect", "aaaaaaaaaaaa"), ("e2e", "bbbbbbbbbbbb")] {
+        let record = serde_json::json!({
+            "kind": "created", "v": 1, "id": plan, "at": "2026-01-01T00:00:00Z",
+            "assistant": id, "title": "t", "instruction": "marker question",
+            "rule": {"kind": "once", "at": slot.format("%Y-%m-%dT%H:%M").to_string()},
+            "tz": "UTC", "next_run": slot.format("%Y-%m-%dT%H:%M:00Z").to_string(),
+        });
+        let stores = env.home_of(id).join("stores");
+        std::fs::create_dir_all(&stores).expect("stores");
+        std::fs::write(stores.join("plans.jsonl"), format!("{record}\n")).expect("seed");
+    }
+    let out = env.run(&["plan", "tick", "--json"]);
+    assert!(out.status.success(), "{out:?}");
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).expect("one report");
+    env.wait_idle_of("e2e");
+    let run_of = |id: &str| {
+        let runs = report["runs"].as_array().expect("runs");
+        runs.iter()
+            .find(|r| r["assistant"] == id)
+            .unwrap_or_else(|| panic!("no run of {id}: {report}"))
+            .clone()
+    };
+    assert_eq!(run_of("e2e")["state"], "done", "{report}");
+    let refused = run_of("architect");
+    assert_eq!(refused["state"], "failed", "{report}");
+    let error = refused["error"].as_str().unwrap_or("");
+    assert_relay_refusal(&env, error, "marker question");
+}

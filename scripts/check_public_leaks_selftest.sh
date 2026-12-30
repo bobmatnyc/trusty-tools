@@ -91,7 +91,8 @@ printf '# synthetic\nzorp\n' >"$NAMES"
 
 new_repo() {
   REPO="$TMP_ROOT/$1"
-  mkdir -p "$REPO/scripts"
+  mkdir -p "$REPO/scripts/lib"
+  cp "$SRC/lib/require_full.sh" "$REPO/scripts/lib/"
   git -C "$REPO" init -q -b main
   local f
   for f in check_content.py content_probe_lint.py public_leaks.py public_leak_patterns.txt; do

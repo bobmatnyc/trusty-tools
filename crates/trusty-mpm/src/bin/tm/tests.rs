@@ -452,6 +452,7 @@ fn cli_parses_doctor() {
                 dir: None,
                 network: false,
                 dry_run: false,
+                json: false,
                 only: _,
             }
         }
@@ -507,7 +508,7 @@ fn cli_parses_doctor_prune_stale_skills() {
                 dir: None,
                 network: false,
                 dry_run: false,
-                only: _,
+                ..
             }
         }
     ));
@@ -539,7 +540,7 @@ fn cli_parses_doctor_fix_skills() {
                 dir: None,
                 network: false,
                 dry_run: false,
-                only: _,
+                ..
             }
         }
     ));

@@ -316,19 +316,27 @@ pub fn print_compare_table(results: &[(String, ReviewResult)]) {
         let verdict_str = result.verdict.to_string();
         let err_suffix = if result.error.is_some() { "*" } else { "" };
         println!(
-            "{:<40}  {:<16}  {:>8}  {:>12}  {:>13}  {:>10}  {:>10.6}",
+            "{:<40}  {:<16}  {:>8}  {:>12}  {:>13}  {:>10}  {:>10}",
             truncate_str(model, 40),
             format!("{verdict_str}{err_suffix}"),
             result.findings.len(),
             result.input_tokens,
             result.output_tokens,
             result.latency_ms,
-            result.cost_estimate_usd,
+            cost_cell(result.cost_estimate_usd),
         );
     }
 
     println!();
     println!("* = pipeline error (fail-safe APPROVE applied)");
+}
+
+/// The cost column: six decimals, or `unpriced` for `None` (#13849).
+///
+/// Why: an unpriced model must never read as `0.000000` in the ranking table.
+/// Test: `cost_cell_says_unpriced_for_an_unpriced_model`.
+fn cost_cell(cost: Option<f64>) -> String {
+    cost.map_or_else(|| "unpriced".to_string(), |c| format!("{c:.6}"))
 }
 
 /// Truncate a string to `max` chars, adding `…` if truncated.
@@ -415,7 +423,12 @@ mod tests {
         );
     }
 
-    fn make_result(model: &str, verdict: Verdict, findings: usize, cost: f64) -> ReviewResult {
+    fn make_result(
+        model: &str,
+        verdict: Verdict,
+        findings: usize,
+        cost: Option<f64>,
+    ) -> ReviewResult {
         let mut r = ReviewResult::new(
             "acme",
             "repo",
@@ -428,7 +441,7 @@ mod tests {
         r.input_tokens = 500;
         r.output_tokens = 100;
         r.latency_ms = 1000;
-        r.cost_estimate_usd = cost;
+        r.set_cost_estimate(cost);
         for i in 0..findings {
             r.findings.push(Finding::new(
                 "src/a.rs",
@@ -451,7 +464,7 @@ mod tests {
                     "openai/gpt-5.4-nano-20260317",
                     Verdict::Approve,
                     0,
-                    0.000145,
+                    Some(0.000145),
                 ),
             ),
             (
@@ -460,11 +473,22 @@ mod tests {
                     "openai/gpt-5.4-mini-20260317",
                     Verdict::RequestChanges,
                     2,
-                    0.000525,
+                    Some(0.000525),
                 ),
             ),
         ];
         print_compare_table(&results);
+    }
+
+    /// #13849: the compare table's cost cell for an unpriced model.
+    #[test]
+    fn cost_cell_says_unpriced_for_an_unpriced_model() {
+        assert_eq!(cost_cell(None), "unpriced");
+        assert_eq!(cost_cell(Some(0.000145)), "0.000145");
+        assert_eq!(cost_cell(Some(0.0)), "0.000000");
+        let unpriced = make_result("us.example.unknown-1:0", Verdict::Approve, 0, None);
+        assert!(unpriced.cost_unpriced);
+        print_compare_table(&[("us.example.unknown-1:0".to_string(), unpriced)]);
     }
 
     #[test]
@@ -491,7 +515,12 @@ mod tests {
 
     #[test]
     fn compare_table_shows_error_suffix() {
-        let mut r = make_result("openai/gpt-5.4-nano-20260317", Verdict::Approve, 0, 0.0);
+        let mut r = make_result(
+            "openai/gpt-5.4-nano-20260317",
+            Verdict::Approve,
+            0,
+            Some(0.0),
+        );
         r.error = Some("timeout".to_string());
         let results = vec![("openai/gpt-5.4-nano-20260317".to_string(), r)];
         print_compare_table(&results);

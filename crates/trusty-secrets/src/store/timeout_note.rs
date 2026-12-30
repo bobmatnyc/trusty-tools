@@ -36,7 +36,8 @@ pub(crate) struct TimeoutNote {
     /// (`tm secrets migrate`), so the prompt can name the blob instead.
     pub(crate) in_blob: bool,
     /// #12590: a stopped `secrets.migrate` step's full reason, naming the
-    /// step; the reply carries it as is. `None` for every other time-out.
+    /// step; the reply carries it as is. #14196: also a site refusal's
+    /// reason. `None` for every other time-out.
     pub(crate) stop: Option<String>,
 }
 
@@ -74,6 +75,16 @@ pub(crate) fn note_stop(waited: Duration, stop: String) {
         in_blob: false,
         stop: Some(stop),
     }));
+}
+
+/// Record the full reason of a refusal that names its key (#14196).
+///
+/// What: the reply carries `reason` as is, as for [`note_stop`]; no wait. The
+/// caller puts validated names in it, never a value.
+/// Test: `header_site_unlisted_origin_is_refused_before_any_backend_opens`.
+#[cfg_attr(not(feature = "server"), allow(dead_code))]
+pub(crate) fn note_refusal(reason: String) {
+    note_stop(Duration::ZERO, reason);
 }
 
 /// The latest time-out noted on this thread, if any.

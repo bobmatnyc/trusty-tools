@@ -10,7 +10,8 @@
 //! leaves a [`ScriptClocks::fault`]. A script whose spawn then failed is due
 //! again in the next process ([`ScriptClocks::release`]); its failed starts in
 //! a row are counted, and [`START_ALERT_AFTER`] of them are the cycle's
-//! `script_clocks:start:<script>` alert (#13834). A missing or broken
+//! `script_clocks:start:<script>` alert (#13834). It also keeps how the
+//! started runs ended ([`RunLog`], #13847). A missing or broken
 //! file reads as "never ran"; a start later than now is dropped (the clock
 //! moved back). Only `Runner::run_single` opens the file, live and under
 //! `poll.lock`.
@@ -23,6 +24,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use super::script_exits::RunLog;
 use crate::classify::Alert;
 use crate::ledger::store::write_atomic;
 
@@ -47,6 +49,9 @@ struct Book {
     /// mean that no poll ran. A file without this field has none.
     #[serde(default)]
     failed_starts: BTreeMap<String, u32>,
+    /// #13847: how the started runs ended. A file without this field has none.
+    #[serde(default)]
+    runs: RunLog,
 }
 
 /// The clocks; see the module docs.
@@ -155,6 +160,23 @@ impl ScriptClocks {
             .filter(|(_, n)| **n >= START_ALERT_AFTER)
             .map(|(name, _)| name.clone())
             .collect()
+    }
+
+    /// How the timed scripts' runs ended (#13847).
+    pub(super) fn runs(&self) -> &RunLog {
+        &self.book.runs
+    }
+
+    /// Applies `change` to the run counts (#13847); a file is written only on
+    /// a change. A save that fails keeps the old counts, so the same results
+    /// are counted by the next cycle, and leaves a [`Self::fault`].
+    /// Test: `an_unsaved_exit_count_is_not_taken_as_saved`.
+    pub(super) fn update_runs(&mut self, change: impl FnOnce(&mut RunLog)) {
+        let mut next = self.book.clone();
+        change(&mut next.runs);
+        if next.runs != self.book.runs {
+            self.store(next, "the timed scripts' results are not counted");
+        }
     }
 
     /// The ledger shim's failures from its last run.

@@ -38,7 +38,6 @@ use serde_json::json;
 use trusty_code::cli_client::StdioRpcClient;
 use trusty_code::cli_client::render::{exit_code_for_status, render_event_line};
 use trusty_code::events::Event;
-use trusty_code::mode::HarnessMode;
 use trusty_code::session::Session;
 
 use super::tcode_exe;
@@ -84,6 +83,7 @@ pub async fn run(
     no_delegate: bool,
     max_turns_flag: Option<u32>,
     models: trusty_code::provider::ModelSelection,
+    coder_mode: Option<String>,
 ) -> Result<i32> {
     // #8030/#8128: the env tiers are resolved HERE, in the client, not in the
     // daemon — the daemon is a long-lived process whose environment is not
@@ -122,6 +122,7 @@ pub async fn run(
             engineer: models.engineer_provider,
         },
     );
+    let run_params = with_coder_mode(run_params, coder_mode);
     let run_result = client.call("task.run", run_params).await?;
     let session_id = run_result
         .get("session_id")
@@ -219,11 +220,7 @@ pub async fn run(
                     .as_u64()
                     .map_or("unknown".to_string(), |count| count.to_string())
             };
-            let no_cost = if session.mode == Some(HarnessMode::Micro) {
-                "unknown"
-            } else {
-                "unavailable"
-            };
+            // #14139: a missing cost is unknown in every mode.
             println!(
                 "usage: {} turns, {} prompt / {} completion tokens, cost {}",
                 status_result["turns"],
@@ -232,7 +229,7 @@ pub async fn run(
                 status_result["cost_usd"]
                     .as_f64()
                     .map(|c| format!("${c:.4}"))
-                    .unwrap_or_else(|| no_cost.to_string())
+                    .unwrap_or_else(|| "unknown".to_string())
             );
         }
     }
@@ -258,10 +255,13 @@ const TOKEN_COUNTS: [&str; 4] = [
 /// (`null` when unpriced), and (#12518) `request_overrides`. `snapshot` keys
 /// are otherwise left untouched; a
 /// non-object `snapshot` is left as it is. (#13775) When the record says that the
-/// token totals are unknown, which only a micro run's can be, the four counts are
-/// `null`, and so are those of each turn that reported none.
+/// token totals are unknown, which (#14139) a run in any mode can be, the four
+/// counts are `null`, and so are those of each turn that reported none.
+/// (#14139) A cache total is `null` unless every turn reports a cache count
+/// above 0 for it.
 /// Test: `cli::run_task::tests::run_record_merges_the_legacy_report_keys`,
 /// `cli::run_task::tests::an_unknown_total_is_merged_as_null`,
+/// `cli::run_task::tests::a_cache_total_with_a_zero_count_is_merged_as_null`,
 /// `tests/cli_e2e.rs::run_task_json_carries_turns_usage_cost_and_transcript`.
 fn merge_run_record(snapshot: &mut serde_json::Value, record: &serde_json::Value) {
     let Some(doc) = snapshot.as_object_mut() else {
@@ -284,10 +284,18 @@ fn merge_run_record(snapshot: &mut serde_json::Value, record: &serde_json::Value
             }
         }
     }
+    // #14139: the shared usage type stores a missing cache count as 0, so a
+    // cache total with a 0 in it is unknown.
+    let reported = |name: &str| {
+        let mut counts = turns.as_array().into_iter().flatten();
+        usage[name].as_u64().is_some_and(|n| n > 0)
+            && counts.all(|turn| turn["usage"][name].as_u64().is_some_and(|n| n > 0))
+    };
     let totals: serde_json::Map<String, serde_json::Value> = TOKEN_COUNTS
         .into_iter()
         .map(|name| {
-            let total = (!tokens_unknown).then(|| usage[name].as_u64().unwrap_or(0));
+            let known = !tokens_unknown && (!name.starts_with("cache_") || reported(name));
+            let total = known.then(|| usage[name].as_u64().unwrap_or(0));
             (name.to_string(), json!(total))
         })
         .collect();
@@ -300,6 +308,15 @@ fn merge_run_record(snapshot: &mut serde_json::Value, record: &serde_json::Value
         "request_overrides".to_string(),
         record["request_overrides"].clone(),
     );
+}
+
+/// Add `--coder-mode` to a `task.run` body as `coder_mode` (#14138); `null`
+/// when absent. The daemon validates the value.
+///
+/// Test: `cli::run_task::tests::run_params_carry_coder_mode`.
+fn with_coder_mode(mut params: serde_json::Value, coder_mode: Option<String>) -> serde_json::Value {
+    params["coder_mode"] = json!(coder_mode);
+    params
 }
 
 /// Build the `task.run` request body this subcommand sends.
@@ -395,7 +412,7 @@ fn check_managed_echo(sent: Option<&str>, returned: &str) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{RunProviders, build_run_params};
+    use super::{RunProviders, build_run_params, with_coder_mode};
 
     /// Why (#12453): a failed run must show the provider message in the
     /// human output, not only `did not finish cleanly`.
@@ -451,6 +468,31 @@ mod tests {
             RunProviders::default(),
         );
         assert_eq!(off["no_delegate"], serde_json::json!(false));
+    }
+
+    /// `--coder-mode` reaches the `task.run` body as `coder_mode`, and its
+    /// absence sends `null` (#14138).
+    #[test]
+    fn run_params_carry_coder_mode() {
+        let body = || {
+            build_run_params(
+                "pm",
+                "do it",
+                None,
+                None,
+                None,
+                false,
+                None,
+                None,
+                None,
+                RunProviders::default(),
+            )
+        };
+        let set = with_coder_mode(body(), Some("micro".to_string()));
+        assert_eq!(set["coder_mode"], serde_json::json!("micro"));
+        assert_eq!(set["agent_name"], serde_json::json!("pm"));
+        let unset = with_coder_mode(body(), None);
+        assert_eq!(unset["coder_mode"], serde_json::Value::Null);
     }
 
     /// `--pm-model` and `--max-turns` reach the `task.run` body, and their
@@ -556,8 +598,9 @@ mod tests {
     fn an_unknown_total_is_merged_as_null() {
         let silent = serde_json::json!({"prompt_tokens": 0, "completion_tokens": 0,
             "cache_read_tokens": 0, "cache_creation_tokens": 0, "cost_usd": null});
+        // #14139: cache counts above 0, since a cache 0 is unknown on its own.
         let counted = serde_json::json!({"prompt_tokens": 40, "completion_tokens": 10,
-            "cache_read_tokens": 0, "cache_creation_tokens": 0, "cost_usd": null});
+            "cache_read_tokens": 5, "cache_creation_tokens": 2, "cost_usd": null});
         let mut record = serde_json::json!({
             "turns": [{"role": "pm", "usage": counted.clone()}, {"role": "pm", "usage": silent}],
             "usage": counted,
@@ -580,8 +623,10 @@ mod tests {
             assert!(turns[0]["usage"][count].is_number(), "{count}: {doc}");
         }
 
-        // Control: without the flag every count stays a number.
+        // Control: without the flag every count stays a number. #14139: with
+        // the flag gone both calls are counted ones.
         record["tokens_unknown"] = serde_json::json!(false);
+        record["turns"][1]["usage"] = record["usage"].clone();
         let mut doc = serde_json::json!({"mode": "micro"});
         super::merge_run_record(&mut doc, &record);
         for count in counts {
@@ -589,6 +634,27 @@ mod tests {
             let turns = &doc["transcript"];
             assert!(turns[1]["usage"][count].is_number(), "{count}: {doc}");
         }
+    }
+
+    /// #14139: a cache total with a counted call that reports 0 for it is
+    /// `null`, because the shared usage type stores a missing count as 0; a
+    /// total every call reported is a number.
+    /// Test: this test.
+    #[test]
+    fn a_cache_total_with_a_zero_count_is_merged_as_null() {
+        let cached = serde_json::json!({"prompt_tokens": 40, "completion_tokens": 10,
+            "cache_read_tokens": 30, "cache_creation_tokens": 0, "cost_usd": null});
+        let record = serde_json::json!({
+            "turns": [{"role": "pm", "usage": cached.clone()}, {"role": "pm", "usage": cached}],
+            "usage": {"prompt_tokens": 80, "completion_tokens": 20,
+                      "cache_read_tokens": 60, "cache_creation_tokens": 0, "cost_usd": null},
+            "cost_usd": null,
+        });
+        let mut doc = serde_json::json!({"mode": "normal"});
+        super::merge_run_record(&mut doc, &record);
+        assert_eq!(doc["usage"]["prompt_tokens"], 80, "{doc}");
+        assert_eq!(doc["usage"]["cache_read_tokens"], 60, "{doc}");
+        assert!(doc["usage"]["cache_creation_tokens"].is_null(), "{doc}");
     }
 
     /// #12518 managed id, as tm exports it.

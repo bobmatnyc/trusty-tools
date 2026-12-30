@@ -265,3 +265,28 @@ async fn nothing_listening_is_only_an_absent_or_stale_socket() {
     assert!(refused.is_connect(), "{refused}");
     assert!(!refused.nothing_listening(), "{refused}");
 }
+
+/// Why: #14185 — the CLI shows the warning through this one reader; a daemon
+/// without the field, and a text refusal, show nothing.
+/// Test: this test.
+#[tokio::test]
+async fn an_index_warning_is_shown_only_when_present_14185() {
+    let answer = |body: &str| super::DaemonResponse {
+        status: StatusCode::OK,
+        body: body.as_bytes().to_vec(),
+        resume_reason: None,
+    };
+    for (body, want) in [
+        (
+            r#"{"id":"x","search_index_warning":"still loads"}"#,
+            Some("still loads"),
+        ),
+        (r#"{"id":"x"}"#, None),
+        ("refused", None),
+    ] {
+        let mut shown = None;
+        let rest = answer(body).index_warning(|w| shown = Some(w.to_string()));
+        assert_eq!(shown.as_deref(), want, "{body}");
+        assert_eq!(rest.text().await.expect("text"), body, "the body is kept");
+    }
+}

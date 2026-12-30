@@ -64,11 +64,14 @@ impl Fixture {
 
         let registry = IndexRegistry::new();
         let index_id = IndexId::new(id);
-        let handle = IndexHandle::bare(
+        let mut handle = IndexHandle::bare(
             index_id.clone(),
             Arc::new(tokio::sync::RwLock::new(indexer)),
             tmp.path().to_path_buf(),
         );
+        // #14488: no watcher. Its start rescan writes to the corpus and could
+        // recreate, empty, the table `break_corpus_reads` drops.
+        handle.serve_only = true;
         let stages = Arc::clone(&handle.stages);
         registry.register(handle);
         {

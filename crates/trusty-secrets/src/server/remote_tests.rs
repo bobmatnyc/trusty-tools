@@ -23,6 +23,7 @@ use crate::server::remote_gate::{
     run_remote_gate,
 };
 use crate::server::{exec, remote};
+use crate::store::git_origin_tests::{answer_with, with_own_git_settings};
 
 /// An executable path whose file name is the gate's.
 const GATE_EXE: &str = "/opt/trusty/bin/trusty-secrets";
@@ -594,6 +595,35 @@ async fn remote_gate_without_a_matching_checkout_refuses_and_sends_nothing() {
         assert_eq!(line, json!({"ok": false, "error": "remote_refused"}));
     }
     assert_eq!(silent.accepted.load(Ordering::SeqCst), 0);
+}
+
+/// Why: the gate relays only for a checkout whose `origin` it has read. A
+/// failed read of a listed, matching checkout exits 13 and sends nothing.
+/// Test: itself.
+#[test]
+fn remote_gate_after_a_failed_origin_read_refuses_and_sends_nothing() {
+    let name = "remote_gate_after_a_failed_origin_read_refuses_and_sends_nothing";
+    with_own_git_settings(module_path!(), name, |wrapper| {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        runtime.block_on(async {
+            let fx = fixture();
+            let silent = silent_socket(&fx.settings.socket);
+            let config = gate_config(&fx);
+            listed(&fx);
+            let origin = crate::store::platform::origin_remote_url(Path::new(&fx.project()));
+            assert!(origin.unwrap().is_some(), "the checkout has an origin");
+            let frame = r#"{"method":"resolve","project":"acme/web","key":"OPEN_KEY"}"#;
+            let refused = json!({"ok": false, "error": "remote_refused"});
+            for call in ["remote.origin.url", "--show-toplevel"] {
+                for code in ["3", "128", "129", "signal"] {
+                    answer_with(wrapper, call, code);
+                    let reply = gate(&config, frame).await;
+                    assert_eq!(reply, (EXIT_REFUSED, refused.clone()), "{call} {code}");
+                }
+            }
+            assert_eq!(silent.accepted.load(Ordering::SeqCst), 0);
+        });
+    });
 }
 
 /// Why: AC3 — with no server socket the gate exits 69 with a fixed error

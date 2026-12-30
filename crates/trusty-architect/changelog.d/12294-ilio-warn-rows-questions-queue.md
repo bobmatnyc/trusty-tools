@@ -1,2 +1,0 @@
-Fixed
-- `ilio check`, `ilio apply` and the IL Stop hook write one `warn` metrics row per block with long lines, as the Architect's Python at d6e298de5f does: `field` is the first long line, `lines` lists all of them, and `block` is a hash of the parsed block. A block that another verb already warned gets no second row. The pending-answers hook no longer lists an interactive item that is already queued while the questions session runs (46b4c60a96). A tmux or queue-file error lists the item, as before (#12294).

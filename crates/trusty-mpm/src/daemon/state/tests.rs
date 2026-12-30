@@ -1095,6 +1095,15 @@ async fn reap_dead_managed_sessions_marks_stopped() {
     )
     .await
     .expect("set Active");
+    // #13883: only a dead server process proves the server lost.
+    let mut seeded = mgr.get(&id).await.expect("record");
+    seeded.tmux_server = Some(crate::test_support::dead_tmux_server());
+    mgr.store
+        .write()
+        .await
+        .upsert(seeded)
+        .await
+        .expect("seed server");
 
     // Wire into a DaemonState via with_session_manager.
     let state = DaemonState::with_session_manager(std::sync::Arc::clone(&mgr));
@@ -1253,6 +1262,17 @@ async fn reap_leaves_a_whole_server_loss_auto_resumable() {
     let mgr = std::sync::Arc::new(mgr);
     let first = active_session_in_state(&mgr, "fleet-a", "/tmp/test-reap-fleet-a").await;
     let second = active_session_in_state(&mgr, "fleet-b", "/tmp/test-reap-fleet-b").await;
+    // #13883: the server process is dead, so the empty listing is a real loss.
+    for id in [&first, &second] {
+        let mut record = mgr.get(id).await.expect("record");
+        record.tmux_server = Some(crate::test_support::dead_tmux_server());
+        mgr.store
+            .write()
+            .await
+            .upsert(record)
+            .await
+            .expect("seed server");
+    }
     let state = DaemonState::with_session_manager(std::sync::Arc::clone(&mgr));
 
     // No tmux session of any kind on the host — the server itself is gone.
@@ -1275,6 +1295,43 @@ async fn reap_leaves_a_whole_server_loss_auto_resumable() {
             "losing the tmux server is not a decision about any session — the supervisor \
              must still be able to restore this fleet"
         );
+    }
+}
+
+/// #13833: a server lost after a clean finish, before the 60 s reap, leaves
+/// that run `Completed` and down; one cut off by the same loss is resumable.
+#[tokio::test]
+async fn a_server_loss_after_a_clean_finish_stays_completed() {
+    use crate::session_manager::{ManagedSessionState, StopCause};
+
+    let tmp = tempfile::TempDir::new().unwrap();
+    let mgr = crate::session_manager::SessionManager::new(tmp.path(), MinFakeDriver::new())
+        .await
+        .expect("session manager");
+    let mgr = std::sync::Arc::new(mgr);
+    let done = active_session_in_state(&mgr, "run-done", "/tmp/test-reap-run-done").await;
+    let cut = active_session_in_state(&mgr, "run-cut", "/tmp/test-reap-run-cut").await;
+    for (id, cause) in [(&done, Some(StopCause::Completed)), (&cut, None)] {
+        let mut record = mgr.get(id).await.expect("record");
+        record.runtime = crate::runtime::RuntimeKind::Tcode;
+        record.stop_cause = cause;
+        record.tmux_server = Some(crate::test_support::dead_tmux_server());
+        mgr.store.write().await.upsert(record).await.expect("seed");
+    }
+    let state = DaemonState::with_session_manager(std::sync::Arc::clone(&mgr));
+
+    state
+        .reap_managed_against(&std::collections::HashSet::new())
+        .await;
+
+    for (id, cause, resumable) in [
+        (done, StopCause::Completed, false),
+        (cut, StopCause::Unexpected, true),
+    ] {
+        let after = mgr.get(&id).await.expect("get after reap");
+        assert_eq!(after.state, ManagedSessionState::Stopped, "{cause:?}");
+        assert_eq!(after.stop_cause, Some(cause));
+        assert_eq!(after.is_auto_resumable(), resumable, "{cause:?}");
     }
 }
 

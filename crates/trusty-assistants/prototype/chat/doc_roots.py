@@ -168,7 +168,7 @@ class DocRoots:
         finally:
             os.close(fd)
 
-    def listdir(self, root_id: str, rel_path: str = "") -> list[dict[str, Any]]:
+    def listdir(self, root_id: str, rel_path: str = "", *, dates: bool = False) -> list[dict[str, Any]]:
         """Folders first, then files, by name: ``{"name", "dir", "size"}`` (size None for a folder)."""
         root = self._root(root_id)
         folder = self.resolve(root_id, rel_path)
@@ -192,7 +192,12 @@ class DocRoots:
                 if stat.S_ISDIR(st.st_mode):
                     out.append({"name": entry.name, "dir": True, "size": None})
                 elif stat.S_ISREG(st.st_mode):
-                    out.append({"name": entry.name, "dir": False, "size": st.st_size})
+                    row = {"name": entry.name, "dir": False, "size": st.st_size}
+                    if dates:
+                        row["modified"] = st.st_mtime
+                        if hasattr(st, "st_birthtime"):
+                            row["created"] = st.st_birthtime
+                    out.append(row)
         out.sort(key=lambda e: (not e["dir"], e["name"].casefold(), e["name"]))
         return out[:MAX_ENTRIES]
 

@@ -396,7 +396,7 @@ async fn a_read_then_an_allowed_retry_of_an_outcome_unknown_key_runs_the_task_on
     seed_unknown(&home).await;
     let tcode = FakeTcode::spawn().await;
     let key = StatusQuery::Key(KEY.into());
-    assert_empty_read(&read(&home, &tcode, &key).await, &tcode, EXIT_NO_RESULT);
+    assert_empty_read(&read(&home, &tcode, &key).await, &tcode);
 
     let retry = run(&home, &tcode.client()).await.expect("dispatched");
     assert_eq!((retry.handle.as_str(), retry.replayed), (MANAGED, false));
@@ -532,12 +532,10 @@ async fn a_replay_adopts_a_session_restored_as_failed_and_sends_no_run() {
     );
 }
 
-/// The two ledger shapes a read meets a missing managed session in, with the
-/// exit status `--result` maps each to: a dispatched key has a handle, so its
-/// unread state exits [`EXIT_STATE_UNAVAILABLE`]; an `outcome_unknown` key
-/// has none, so `--result` prints `no result` for the ledger state and exits
-/// [`EXIT_NO_RESULT`] (#12797).
-const SHAPES: [(bool, u8); 2] = [(true, EXIT_STATE_UNAVAILABLE), (false, EXIT_NO_RESULT)];
+/// The two ledger shapes a read meets a missing managed session in: a
+/// dispatched key, and an `outcome_unknown` one with no handle. #13604: both
+/// exit [`EXIT_STATE_UNAVAILABLE`].
+const SHAPES: [bool; 2] = [true, false];
 
 /// Seed a dispatched key when `dispatched`, else an `outcome_unknown` one.
 async fn seed_shape(home: &AssistantHome, dispatched: bool) {
@@ -566,8 +564,8 @@ async fn read(home: &AssistantHome, tcode: &FakeTcode, query: &StatusQuery) -> S
 
 /// A read, before any replay, of a managed id tcode holds no record of: no
 /// `session.create` and no run, the state unavailable, `--result` exits
-/// `exit`, and nothing reads as completed.
-fn assert_empty_read(report: &StatusReport, tcode: &FakeTcode, exit: u8) {
+/// [`EXIT_STATE_UNAVAILABLE`], and nothing reads as completed.
+fn assert_empty_read(report: &StatusReport, tcode: &FakeTcode) {
     assert_eq!(
         tcode.creates(),
         0,
@@ -576,13 +574,9 @@ fn assert_empty_read(report: &StatusReport, tcode: &FakeTcode, exit: u8) {
     );
     let why = report.state_unavailable.as_deref().unwrap_or_default();
     assert!(why.contains("unknown to tcode"), "{report:?}");
-    assert_eq!(result_exit(report), exit, "{report:?}");
+    assert_eq!(result_exit(report), EXIT_STATE_UNAVAILABLE, "{report:?}");
     let text = render_result(report);
-    if exit == EXIT_STATE_UNAVAILABLE {
-        assert!(text.starts_with("state unavailable: "), "{text}");
-    } else {
-        assert_eq!(text, "no result\nstate: outcome_unknown\n");
-    }
+    assert!(text.starts_with("state unavailable: "), "{text}");
     assert!(!text.contains("done:"), "{text}");
     assert_ne!(report.finished, Some(true), "{report:?}");
     assert_ne!(report.state.as_deref(), Some("finished"), "{report:?}");
@@ -594,12 +588,12 @@ fn assert_empty_read(report: &StatusReport, tcode: &FakeTcode, exit: u8) {
 /// Test: itself.
 #[tokio::test]
 async fn a_read_before_any_replay_runs_nothing_and_reports_the_state_unavailable() {
-    for (dispatched, exit) in SHAPES {
+    for dispatched in SHAPES {
         let (_root, _project, home) = project_home();
         seed_shape(&home, dispatched).await;
         let tcode = FakeTcode::spawn().await;
         let report = read(&home, &tcode, &StatusQuery::Key(KEY.into())).await;
-        assert_empty_read(&report, &tcode, exit);
+        assert_empty_read(&report, &tcode);
     }
 }
 
@@ -608,15 +602,15 @@ async fn a_read_before_any_replay_runs_nothing_and_reports_the_state_unavailable
 /// Test: itself.
 #[tokio::test]
 async fn a_read_after_a_tcode_restart_runs_nothing_and_reports_the_state_unavailable() {
-    for (dispatched, exit) in SHAPES {
+    for dispatched in SHAPES {
         let (_root, _project, home) = project_home();
         seed_shape(&home, dispatched).await;
         let tcode = FakeTcode::spawn().await;
         let query = StatusQuery::Key(KEY.into());
         tcode.restart();
-        assert_empty_read(&read(&home, &tcode, &query).await, &tcode, exit);
+        assert_empty_read(&read(&home, &tcode, &query).await, &tcode);
         tcode.restart();
-        assert_empty_read(&read(&home, &tcode, &query).await, &tcode, exit);
+        assert_empty_read(&read(&home, &tcode, &query).await, &tcode);
     }
 }
 
@@ -638,7 +632,7 @@ async fn a_missing_managed_id_never_reads_as_completed() {
             tcode.restart();
         }
         let report = read(&home, &tcode, &key).await;
-        assert_empty_read(&report, &tcode, EXIT_STATE_UNAVAILABLE);
+        assert_empty_read(&report, &tcode);
         notify_home(&home, &reader, &poster).await;
     }
     let session = StatusQuery::Session {
@@ -646,7 +640,7 @@ async fn a_missing_managed_id_never_reads_as_completed() {
         id: MANAGED.into(),
     };
     let direct = read(&home, &tcode, &session).await;
-    assert_empty_read(&direct, &tcode, EXIT_STATE_UNAVAILABLE);
+    assert_empty_read(&direct, &tcode);
     let posts = poster.posts.lock().expect("posts").clone();
     assert!(posts.is_empty(), "no finished turn: {posts:?}");
     assert_eq!(tcode.records(MANAGED), (0, 0), "{:?}", tcode.log());
@@ -662,9 +656,9 @@ async fn an_allowed_retry_after_reads_runs_once_under_the_managed_id() {
     seed_unknown(&home).await;
     let tcode = FakeTcode::spawn().await;
     let key = StatusQuery::Key(KEY.into());
-    assert_empty_read(&read(&home, &tcode, &key).await, &tcode, EXIT_NO_RESULT);
+    assert_empty_read(&read(&home, &tcode, &key).await, &tcode);
     tcode.restart();
-    assert_empty_read(&read(&home, &tcode, &key).await, &tcode, EXIT_NO_RESULT);
+    assert_empty_read(&read(&home, &tcode, &key).await, &tcode);
 
     let retry = run(&home, &tcode.client()).await.expect("dispatched");
     assert_eq!((retry.handle.as_str(), retry.replayed), (MANAGED, false));
@@ -729,7 +723,7 @@ async fn reads_of_a_run_finished_in_another_project_add_no_run() {
 /// Test: itself.
 #[tokio::test]
 async fn repeated_reads_of_a_missing_managed_id_leave_no_record() {
-    for (dispatched, exit) in SHAPES {
+    for dispatched in SHAPES {
         let (_root, _project, home) = project_home();
         seed_shape(&home, dispatched).await;
         let tcode = FakeTcode::spawn().await;
@@ -738,7 +732,7 @@ async fn repeated_reads_of_a_missing_managed_id_leave_no_record() {
             if restart {
                 tcode.restart();
             }
-            assert_empty_read(&read(&home, &tcode, &key).await, &tcode, exit);
+            assert_empty_read(&read(&home, &tcode, &key).await, &tcode);
         }
         assert_eq!(tcode.records(MANAGED), (0, 0), "{:?}", tcode.log());
     }

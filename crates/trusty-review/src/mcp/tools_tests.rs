@@ -50,8 +50,9 @@ impl LlmProvider for OkLlmTool {
             input_tokens: 1,
             output_tokens: 1,
             latency_ms: 0,
-            cost_usd: 0.0,
+            cost_usd: Some(0.0),
             finish_reason: None,
+            ..Default::default()
         })
     }
 }
@@ -599,6 +600,22 @@ fn a_review_with_nothing_withheld_serializes_as_before() {
 /// The envelope `a_review_with_nothing_withheld_serializes_as_before` built
 /// at 09721c7bbb, before #9188.
 const PRE_9188_ENVELOPE: &str = r#"{"content":[{"text":"{\n  \"cost_estimate_usd\": 0.0,\n  \"dry_run\": true,\n  \"findings\": [\n    {\n      \"category\": \"correctness\",\n      \"code_provable\": false,\n      \"confidence\": 0.5,\n      \"consequence\": \"\",\n      \"description\": \"`a + b` overflows\",\n      \"effort\": \"low\",\n      \"file\": \"src/a.rs\",\n      \"issue_eligible\": false,\n      \"kind\": \"overflow\",\n      \"line\": 3,\n      \"suggestion\": \"use checked_add\"\n    }\n  ],\n  \"findings_count\": 1,\n  \"grade\": \"A\",\n  \"head_sha\": \"\",\n  \"input_tokens\": 0,\n  \"latency_ms\": 0,\n  \"model\": \"\",\n  \"output_tokens\": 0,\n  \"owner\": \"acme\",\n  \"posted\": false,\n  \"pr_number\": 7,\n  \"pr_title\": \"Add X\",\n  \"pr_url\": \"https://example/pr/7\",\n  \"repo\": \"api\",\n  \"review_body\": \"LGTM\",\n  \"review_version\": \"tr-test\",\n  \"status\": \"completed\",\n  \"timestamp\": \"2026-10-05T00:00:00Z\",\n  \"unverified_count\": 0,\n  \"verdict\": \"APPROVE\",\n  \"withheld_unverified_count\": 0\n}","type":"text"}],"isError":false}"#;
+
+/// #14133: a review whose only gap is a limit has no `error`, so the envelope
+/// takes its reason from `over_limit_files` and stays `isError: false`.
+#[test]
+fn wrap_result_names_the_files_past_a_limit() {
+    let mut result = ReviewResult::new("acme", "api", 7, "Add X", "https://example/pr/7");
+    result.status = ReviewStatus::Degraded;
+    result.verdict = Verdict::ApproveWithReservations;
+    result.over_limit_files = vec!["src/a.rs".to_string(), "src/b.rs".to_string()];
+
+    let envelope = wrap_result(&result);
+    assert_eq!(envelope["isError"], false);
+    assert_eq!(envelope["mcp_status"], "degraded_context");
+    let reason = envelope["degraded_reason"].as_str().unwrap_or_default();
+    assert!(reason.contains("src/a.rs, src/b.rs"), "{reason}");
+}
 
 /// A `Degraded` review (real verdict, non-authoritative banner) must stay
 /// `isError: false` — it is a genuine (if loudly-labelled) result, not an

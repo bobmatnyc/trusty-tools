@@ -30,7 +30,7 @@ const ALL: [&str; 5] = [
     "task_progress.py",
     "il_dashboard_sync.py --pm-sweep",
     "track_gh.py",
-    "runtime_selftest.py",
+    "runtime-selftest",
 ];
 
 /// Records every child; each exits 0. The spawn of the script named `fail` is refused; with `block`, a directory
@@ -58,8 +58,11 @@ fn unblock(file: &Path) -> io::Result<()> {
     fs::rename(file.with_extension("kept"), file)
 }
 
-/// `<script>.py <args>` of one argv.
+/// `<script>.py <args>` of one argv; `runtime-selftest` for the Rust self-test.
 fn script_of(argv: &[String]) -> String {
+    if argv.iter().any(|a| a == "runtime-selftest") {
+        return "runtime-selftest".to_owned();
+    }
     let tail: Vec<&str> = argv
         .iter()
         .map(String::as_str)
@@ -141,7 +144,11 @@ fn ledger_ran_at(env: &Env, now: f64) -> TestResult<bool> {
 /// An env whose Intent Ledger is corrupt, so the `reminder` step fails in
 /// each ledger run.
 fn env() -> TestResult<Env> {
-    let env = Env::new(&[])?;
+    // #13850: the self-test starts only with a canary root; nothing runs here.
+    let env = Env::new(&[(
+        "ARCHITECT_SELFTEST_CANARY_ROOT",
+        "/nonexistent/selftest-canary-13850",
+    )])?;
     let il = env.root().join("local/il/.trusty-mpm/datg");
     fs::create_dir_all(&il)?;
     fs::write(il.join("state.json"), "{\"code\": \"ab\"}")?;

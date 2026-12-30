@@ -43,7 +43,7 @@ use crate::cli::PrOpenArgs;
 /// git checkout.
 /// What: the session-name resolver and the changelog gate.
 /// Test: `FakePreflight` in `tests.rs`.
-pub(crate) trait Preflight {
+pub(crate) trait Preflight: super::owner_stop::IssueOwner {
     /// The workstream session name, or `None` when it cannot be resolved.
     fn session_name(&self) -> Option<String>;
     /// Run the changelog-fragment gate for `origin/<base>...<head>` (#7747).
@@ -170,7 +170,7 @@ impl Preflight for RealPreflight {
         // Three-dot: the changes THIS branch made, never main's own drift.
         // #7282: `head` is the `--head` branch when one was named, so the labels
         // describe the branch being opened rather than the checkout's HEAD.
-        let out = std::process::Command::new("git")
+        let out = trusty_common::git::command()
             .args(["diff", "--name-only", &format!("origin/{base}...{head}")])
             .current_dir(&root)
             .output()
@@ -246,7 +246,7 @@ pub(crate) fn changelog_gate_at(
 /// branch — the exact confusion #7282 was.
 /// What: trims, and drops the empty result.
 /// Test: `open_head_is_ignored_when_blank`.
-fn head_branch(args: &PrOpenArgs) -> Option<&str> {
+pub(super) fn head_branch(args: &PrOpenArgs) -> Option<&str> {
     args.head
         .as_deref()
         .map(str::trim)
@@ -316,7 +316,7 @@ pub(crate) fn head_rev_candidates(head: &str) -> [String; 2] {
 /// The commit `rev` names in `root`, or `None` when it names none.
 fn resolve_commit(root: &Path, rev: &str) -> Option<String> {
     let peeled = format!("{rev}^{{commit}}");
-    let out = std::process::Command::new("git")
+    let out = trusty_common::git::command()
         .args(["rev-parse", "--verify", "--quiet", peeled.as_str()])
         .current_dir(root)
         .output()
@@ -343,7 +343,7 @@ pub(crate) fn diff_head(args: &PrOpenArgs) -> &str {
 
 /// The repository root of the current working directory.
 fn repo_root() -> anyhow::Result<std::path::PathBuf> {
-    let out = std::process::Command::new("git")
+    let out = trusty_common::git::command()
         .args(["rev-parse", "--show-toplevel"])
         .output()
         .context("cannot run `git rev-parse --show-toplevel`")?;
@@ -574,7 +574,8 @@ pub(crate) fn plan(
 /// Test: `open_dry_run_never_calls_gh`, `open_creates_and_reports`,
 /// `open_failure_exits_two_without_calling_gh`, `open_rejects_an_empty_body_file`,
 /// `pr_7747_a_head_that_is_the_checkout_opens_a_source_pr`,
-/// `pr_7748_a_stale_base_refuses_before_gh_is_called`.
+/// `pr_7748_a_stale_base_refuses_before_gh_is_called`,
+/// `pr_open_refuses_an_owned_issue_before_any_gh_call_8250`.
 pub(crate) fn run<R: GhRunner, P: Preflight>(
     gh: &R,
     args: &PrOpenArgs,
@@ -653,6 +654,11 @@ pub(crate) fn run<R: GhRunner, P: Preflight>(
         }
         println!("gh {}", shell_render(&plan.argv));
         return Ok(EXIT_OK);
+    }
+
+    // #8250: every write below needs the implemented issues to be free or ours.
+    if super::owner_stop::refused(pre, &plan.body, args) {
+        return Ok(EXIT_CHECK_FAILED);
     }
 
     // #7513: seed the `ws/<session>` label before the create that applies it.

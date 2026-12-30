@@ -311,6 +311,7 @@ fn row(state: &str) -> trusty_mpm::client::ManagedSessionSummary {
         source_id: None,
         task: None,
         cwd: None,
+        conversation_lost: None,
         claude_session_id: None,
         deliverable_id: None,
         pane_id: None,
@@ -324,6 +325,7 @@ fn row(state: &str) -> trusty_mpm::client::ManagedSessionSummary {
         auto_resume_parked: None,
         kind: None,
         parent_session_id: None,
+        search_index_warning: None,
     }
 }
 

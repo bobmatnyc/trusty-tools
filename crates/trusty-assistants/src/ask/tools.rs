@@ -48,6 +48,8 @@ use std::sync::Arc;
 #[path = "approved_write.rs"]
 pub mod approved_write;
 // #13317: the Gmail draft and new Doc or folder tools; same reason.
+#[path = "gmail_archive.rs"]
+pub mod gmail_archive;
 #[path = "google_create.rs"]
 pub mod google_create;
 // #12797: the owner's read of a keyed handoff's state; same reason.
@@ -64,6 +66,10 @@ use self::approved_write::WriteClasses;
 use self::google_create::{GMAIL_DRAFT_TOOL_NAME, register_google_creates};
 use self::handoff_status_tool::HandoffStatusTool;
 use super::about_me::{AboutMe, AboutTurn, is_read_class};
+use super::agenda_tool::register_agenda;
+use super::architect_messages;
+use super::archive_eligibility::facts_records::facts_for;
+use super::availability_tool::register_availability;
 use super::bound_account::forced_account;
 use super::calendar::{CALENDAR_TOOL_NAME, register_calendar};
 use super::config::AskKind;
@@ -73,7 +79,7 @@ use super::gw_scope::{self, SharedBinding};
 use super::invite::register_invite_tools;
 use super::live_state::ToolCalls;
 use super::mail::{GworkspaceSender, SEND_EMAIL_TOOL_NAME, SendEmailTool};
-use super::memory_read::{self, MEMORY_READ_TOOLS, MEMORY_SERVER};
+use super::memory_read::{self, MEMORY_READ_TOOLS, MEMORY_SERVER, OwnPalace};
 use super::memory_write;
 use super::okg_search::OkgSearchTool;
 use super::owner_turns::AskOrigin;
@@ -85,10 +91,11 @@ use super::slack_channels::SlackReadScope;
 use super::slack_read::{self, SLACK_READ_TOOLS, SLACK_SERVER};
 use super::tasks::{TASKS_TOOL_NAME, register_tasks};
 use super::threads::Origin;
+use super::time_overlap::register_time_overlap;
 use super::web_search::WebSearchTool;
 use super::workspace_edit::{WORKSPACE_EDIT_TOOL_NAME, register_workspace_edit_approved};
 use super::write_grants::WriteGrants;
-use crate::assistants::AssistantHome;
+use crate::assistants::{AssistantHome, AssistantInstanceId};
 use crate::channels::accounts::ConfigAccountBinding;
 
 /// Known read-only MCP tools, by the server name in `servers.toml`.
@@ -350,6 +357,24 @@ pub struct AskTools {
     pub calls: ToolCalls,
 }
 
+impl AskTools {
+    /// Log the MCP loader's findings, and how many tools were left out.
+    ///
+    /// Why: #11650 — a dead or broken MCP server must not be silent. See
+    /// #12453: moved here from `AskEngine::run_turns` for the SLOC cap.
+    /// Test: none asserts on these log lines; it only logs.
+    pub fn log(&self, instance: &AssistantInstanceId) {
+        self.diagnostics.log();
+        if !self.excluded.is_empty() {
+            tracing::debug!(
+                instance = %instance,
+                excluded = self.excluded.len(),
+                "ask: MCP tools off the read-only allowlist were not registered",
+            );
+        }
+    }
+}
+
 /// Build the ask registry from a loaded MCP set for the instance at `home`,
 /// for a turn from `origin`, saving files into thread `session`'s store.
 ///
@@ -473,11 +498,11 @@ pub(crate) fn build_registry_with(
     }
     let assistant = home.id().as_str();
     // #12453 M42: resolved per ask; an error refuses every memory read.
-    let own = memory_read::own_palace_of(home);
+    let own = memory_read::checked_palace_of(home);
     // #12945: `about_me` names the palace the memory reads are held to.
-    let palace = own.clone().ok();
+    let palace = own.as_ref().ok().map(|own| own.name.clone());
     // #12453 M47: the memory writes use the palace the reads are held to.
-    let own_for_writes = own.clone();
+    let own_for_writes = own.clone(); // #13892: with the checked id.
     // #13538: the instance's `[slack_read]` channel list holds the Slack reads.
     let slack = SlackReadScope::for_home(home);
     let (mut registry, excluded) = read_only_view_with_slack(
@@ -487,21 +512,34 @@ pub(crate) fn build_registry_with(
     // #13437: read-only native task lists; the viewer is fixed here, never by the
     // model, and a turn off the owner channel has none, so every call is refused.
     let viewer = crate::tasks::viewer_for(turn.origin, turn.thread_origin);
-    registry.register(Arc::new(crate::tasks::TaskListsTool::new(home, viewer)));
+    registry.register(Arc::new(crate::tasks::TaskListsTool::new(
+        home,
+        viewer.clone(),
+    )));
+    // #13783: the agenda read; unconditional, never behind `grants.allows`.
+    register_agenda(&mut registry, home, viewer);
     // #13461: neither is registered for a read-only turn (see `store_tools`).
     if store_tools {
         // #12832 crit 7: reads this session's saved files; cut where `save_markdown` is.
         registry.register(Arc::new(ReadSavedMarkdownTool::new(home, session)));
         // #12453 M10: proposes only; `ta approve` dispatches.
-        registry.register(Arc::new(ProposeHandoffTool::new(home.clone())));
+        // See #12453: the ask path reads the user home once, here.
+        let user_home = crate::handoff::isolation::user_home();
+        registry.register(Arc::new(ProposeHandoffTool::new(home.clone(), user_home)));
         // #12797: reads a keyed handoff's state; owner turns only, like the proposal.
         registry.register(Arc::new(HandoffStatusTool::new(home.clone())));
+        // #14492: only in a home that switched them on, on the owner's own ask.
+        architect_messages::register(&mut registry, home, turn.architect.as_ref());
     }
     // #12453: read-only trusty-websearch; adds Brave when a `brave` key resolves.
     // #12453 F2: unlisted in the class table, so `reads_only` cuts it.
     registry.register(Arc::new(WebSearchTool::live()));
     // See #12453: the conflict read; `workspace_edit` only by `register_google_writes`.
     register_conflicts(&mut registry, home);
+    // #13773: the free-slot read; unconditional, never behind `grants.allows`.
+    register_availability(&mut registry, home);
+    // #13773: overlap and duration of typed times; pure, so unconditional.
+    register_time_overlap(&mut registry);
     // #12974: `meeting_invite_find` and the approval-gated private copy.
     register_invite_tools(&mut registry, home);
     // #12921: the own-write tools only where this instance's `[grants]` opts in.
@@ -532,10 +570,19 @@ pub(crate) fn build_registry_with(
         memory_write::register(&mut registry, home, own_for_writes, memory_tools);
     }
     // #13317: the other Google writes, only where the class table names them.
-    register_google_writes(&mut registry, home, &binding);
+    register_google_writes(
+        &mut registry,
+        home,
+        &binding,
+        AskOrigin::is_owner_channel(turn.origin),
+    );
     // #13321: every outside write runs by its `[write_classes]` row.
     if gate_writes {
-        registry = approved_write::wrap(registry, home, session, binding);
+        // #13772: provider-read facts where an account is bound, else Review.
+        let facts = facts_for(&scratch, Arc::clone(&binding), assistant);
+        // The title of an event or task that a proposed write names by its id.
+        let items = Some(Arc::new(approved_write::ItemReader::live(home)));
+        registry = approved_write::wrap_with_items(registry, home, session, binding, facts, items);
     }
     // #12453 M24: before the two listings, so each lists only what stays.
     // #12453 F3: an `event` thread is read-only whatever the request origin.
@@ -570,6 +617,7 @@ pub(crate) fn build_registry_with(
 pub const DIGEST_CUT: &[&str] = &[
     SEND_EMAIL_TOOL_NAME,
     GMAIL_DRAFT_TOOL_NAME,
+    gmail_archive::NAME,
     PROPOSE_HANDOFF_TOOL_NAME,
 ];
 
@@ -609,6 +657,7 @@ fn register_google_writes(
     registry: &mut ToolRegistry,
     home: &AssistantHome,
     binding: &SharedBinding,
+    owner: bool,
 ) {
     if forced_account(&**binding, home.id().as_str(), GWORKSPACE_PROVIDER).is_err() {
         return;
@@ -616,6 +665,9 @@ fn register_google_writes(
     let Ok(classes) = WriteClasses::read(home) else {
         return;
     };
+    if owner && classes.explicitly_approved(gmail_archive::NAME) {
+        registry.register(Arc::new(gmail_archive::Archive::live(home)));
+    }
     register_google_creates(registry, home, &|name| classes.names_tool(name));
     if classes.names_tool(WORKSPACE_EDIT_TOOL_NAME) {
         register_workspace_edit_approved(registry, home);
@@ -663,6 +715,9 @@ pub(crate) fn scope_for(origin: Option<AskOrigin>) -> ToolScope {
         Some(AskOrigin::ChatOwner) => ToolScope::Full,
         // #12797: a finished handoff's turn carries the target's output.
         Some(AskOrigin::HandoffFinished) => ToolScope::ReadOnly,
+        // #12800: a check turn carries a stranger's text; in a thread it gets
+        // no registry at all (`super::check_turn`).
+        Some(AskOrigin::Check) => ToolScope::ReadOnly,
         Some(AskOrigin::Unknown) => ToolScope::ReadOnly,
     }
 }
@@ -722,7 +777,7 @@ pub(crate) fn read_only_view(
     loaded: &[String],
     binding: &SharedBinding,
     assistant: &str,
-    own: Result<String, String>,
+    own: Result<OwnPalace, String>,
 ) -> (ToolRegistry, Vec<Exclusion>) {
     read_only_view_with_slack(
         scratch,
@@ -747,7 +802,7 @@ pub(crate) fn read_only_view_with_slack(
     loaded: &[String],
     binding: &SharedBinding,
     assistant: &str,
-    own: Result<String, String>,
+    own: Result<OwnPalace, String>,
     slack: SlackReadScope,
     search_pin: Option<String>,
 ) -> (ToolRegistry, Vec<Exclusion>) {

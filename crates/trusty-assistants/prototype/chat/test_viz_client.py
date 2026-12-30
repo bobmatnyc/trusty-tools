@@ -4,7 +4,7 @@ Why: the viz must land under its own turn in its own assistant's thread, must
 not hold the composer, must fall back to "chart unavailable" with the text
 kept, and must never turn answer text into markup.
 What: runs the page's own script under Node against a recording stand-in DOM,
-fetch and EventSource (the ``test_status_switch.py`` approach). Turn 1 stays
+fetch and turn stream (the ``test_status_switch.py`` approach). Turn 1 stays
 on ``uat``; turn 2's viz arrives after the owner switched to ``other``; turn 3
 carries undrawable data. Labels and cells carry script-like text. Skipped
 when ``node`` is not installed.
@@ -20,6 +20,8 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+
+from test_stream_reader import STREAM_STUB
 
 PAGE = Path(__file__).resolve().parent / "static" / "index.html"
 
@@ -50,11 +52,7 @@ const byId = {};
 global.document = { getElementById: (id) => (byId[id] = byId[id] || node("div")),
   createElement: (tag) => node(tag), createElementNS: (ns, tag) => node(tag, ns), createTextNode: text };
 global.window = global;
-const sources = [];
-global.EventSource = function (url) { this.url = url; this.l = {}; sources.push(this); };
-EventSource.prototype.addEventListener = function (k, f) { this.l[k] = f; };
-EventSource.prototype.close = function () {};
-const EVIL = "<script>alert(1)</script>";
+""" + STREAM_STUB + r"""const EVIL = "<script>alert(1)</script>";
 const histViz = { kind: "table", title: "", columns: ["name", EVIL], rows: [[EVIL, "1"]], source: "fixture" };
 const RAW = "HIST takeaway\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\nSource: s";
 const histOk = { kind: "table", title: "", columns: ["a", "b"], rows: [["1", "2"]], source: "s", text: "HIST takeaway" };
@@ -78,7 +76,6 @@ const tick = () => new Promise((r) => setTimeout(r, 20));
 const walk = (n, f) => { f(n); (n.children || []).forEach((c) => walk(c, f)); };
 const thread = (aid) => byId.events.children.find((t) => t.dataset.assistant === aid);
 const figures = (aid) => { const out = []; walk(thread(aid), (n) => { if (n.tagName === "figure") out.push(n); }); return out; };
-const fire = (src, k, d) => src.l[k]({ data: JSON.stringify(d) });
 // #12453 (MB183c): the switch is a tab in bar 1; the dropdown's onchange is gone.
 const select = async (aid) => {
   const tab = byId.assistant.children.find((t) => t.dataset.aid === aid);
@@ -94,9 +91,9 @@ const out = {};
   out.history_figures = figures("uat").length;
   // Turn 1 on uat: chunk, viz, done back to back; the composer frees up before the draw.
   let es = await sendTurn("chart please");
-  fire(es, "chunk", { text: "Here it is." });
-  fire(es, "viz", { kind: "bar", title: EVIL, labels: ["<img src=x onerror=alert(1)>", "b"], values: [2, 3], source: EVIL });
-  fire(es, "done", {});
+  await fire(es, "chunk", { text: "Here it is." });
+  await fire(es, "viz", { kind: "bar", title: EVIL, labels: ["<img src=x onerror=alert(1)>", "b"], values: [2, 3], source: EVIL });
+  await fire(es, "done", {});
   out.send_enabled_at_done = byId.send.disabled === false;
   out.drawn_before_tick = figures("uat").length - out.history_figures;
   byId.text.value = "draft kept";
@@ -106,20 +103,20 @@ const out = {};
   // Turn 2 on uat; the owner switches to other before the viz arrives.
   byId.text.value = "";
   es = await sendTurn("a table please");
-  fire(es, "chunk", { text: "Second." });
+  await fire(es, "chunk", { text: "Second." });
   out.before_switch = shown();
   await select("other");
   out.after_switch = shown();
-  fire(es, "viz", { kind: "table", title: "", columns: ["c"], rows: [[EVIL]], source: "s" });
-  fire(es, "done", {});
+  await fire(es, "viz", { kind: "table", title: "", columns: ["c"], rows: [[EVIL]], source: "s" });
+  await fire(es, "done", {});
   await tick();
   out.other_figures = figures("other").length;
   await select("uat");
   // Turn 3: undrawable data keeps the text and shows the fallback.
   es = await sendTurn("broken");
-  fire(es, "chunk", { text: "Text survives." });
-  fire(es, "viz", { kind: "bar", labels: ["a"], values: ["two"] });
-  fire(es, "done", {});
+  await fire(es, "chunk", { text: "Text survives." });
+  await fire(es, "viz", { kind: "bar", labels: ["a"], values: ["two"] });
+  await fire(es, "done", {});
   await tick();
   const figs = figures("uat");
   out.uat_figures = figs.length;
@@ -131,24 +128,24 @@ const out = {};
   const lastBubble = () => { const b = bubbles(); return b[b.length - 1]; };
   // Turn 4: a table drawn from the answer is shown once; the text keeps the takeaway only.
   es = await sendTurn("table please");
-  fire(es, "chunk", { text: RAW });
+  await fire(es, "chunk", { text: RAW });
   out.table_before_viz = lastBubble();
-  fire(es, "viz", { ...histOk });
-  fire(es, "done", {});
+  await fire(es, "viz", { ...histOk });
+  await fire(es, "done", {});
   await tick();
   out.table_drawn = { text: lastBubble(), figure: lastFigure() };
   // Turn 5: the draw fails (too many columns); the raw text, table included, stays.
   es = await sendTurn("broken table");
-  fire(es, "chunk", { text: RAW });
-  fire(es, "viz", { ...histBad });
-  fire(es, "done", {});
+  await fire(es, "chunk", { text: RAW });
+  await fire(es, "viz", { ...histBad });
+  await fire(es, "done", {});
   await tick();
   out.table_failed = { text: lastBubble(), figure: lastFigure() };
   // Turn 6: a fenced-block viz carries no text; the chunk is unchanged.
   es = await sendTurn("fenced");
-  fire(es, "chunk", { text: "Fenced takeaway." });
-  fire(es, "viz", { kind: "bar", title: "", labels: ["a"], values: [1], source: "s" });
-  fire(es, "done", {});
+  await fire(es, "chunk", { text: "Fenced takeaway." });
+  await fire(es, "viz", { kind: "bar", title: "", labels: ["a"], values: [1], source: "s" });
+  await fire(es, "done", {});
   await tick();
   out.fenced = lastBubble();
   let scripts = 0, svg = 0;

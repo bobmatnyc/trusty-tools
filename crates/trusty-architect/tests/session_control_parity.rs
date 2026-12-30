@@ -11,7 +11,10 @@
 //! #12433: the relaunch cases ran the bundled `session-relaunch.sh`,
 //! `rc-lib.sh` and `architect_config.py` (`bundled_source`); the port reads
 //! the owner through `relaunch_owner`, as the script reads the case's config.
+//! #14264: the port also reads the box after each command it submits
+//! (`enter_reread`).
 
+mod enter_reread;
 mod golden_source;
 
 use std::cell::RefCell;
@@ -492,7 +495,12 @@ fn replay(section: &str, verb: &str) {
             .iter()
             .map(|c| c.iter().map(|a| n(a)).collect())
             .collect();
-        let want_calls: Vec<Vec<String>> = serde_json::from_value(case["calls"].clone()).unwrap();
+        let mut want_calls: Vec<Vec<String>> =
+            serde_json::from_value(case["calls"].clone()).unwrap();
+        // #14264: relaunch and fleet submit through `send_cmd`, self-clear does not.
+        if section != "self_clear" {
+            want_calls = enter_reread::with_reread(&want_calls);
+        }
         let mut errs = Vec::new();
         if calls != want_calls {
             let at = calls

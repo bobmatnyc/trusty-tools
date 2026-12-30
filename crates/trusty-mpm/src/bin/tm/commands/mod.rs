@@ -79,6 +79,8 @@ pub(crate) mod egress_guard_pm_dm;
 pub(crate) mod egress_guard_slack_read;
 // #8433 P0: the channel-taint arm of the egress guard.
 pub(crate) mod egress_guard_taint;
+// #14510: the shared tmux server's kill rule, held with pm-guard off.
+pub(crate) mod egress_guard_tmux_kill;
 // #8454 VC: the egress guard's daemon verdict client.
 pub(crate) mod egress_verdict_client;
 // #4230: the client-side orphan-daemon check — the daemon's own `run_doctor`
@@ -179,6 +181,8 @@ pub(crate) mod hook_session_taint;
 pub(crate) mod hook_post;
 // #11674: the SubagentStop ledger task round-trip check.
 pub(crate) mod hook_rewrite;
+// #11034: the subagent name a compressing rewrite hands to `tm compress`.
+pub(crate) mod hook_rewrite_agent;
 pub(crate) mod subagent_task_hook;
 // D60: the one chained form the compression rewrite accepts, `cd <dir> && <cmd>`.
 pub(crate) mod hook_rewrite_cd;
@@ -254,6 +258,8 @@ pub(crate) mod prompt_feedback_hook;
 pub(crate) mod program_word;
 
 pub(crate) mod pm_guard;
+// #14108: the rules that bind every caller, run once per reading of a command.
+pub(crate) mod pm_guard_absolute;
 // #8939: the Architect's `tm env set|keys` exemption from the #7266 rule.
 pub(crate) mod pm_guard_architect_envfile;
 pub(crate) mod pm_guard_architect_reason;
@@ -333,6 +339,11 @@ mod pm_guard_secret_brackets_tests;
 // #10761: quoted sigils, and a `Grep` glob read by ripgrep's rules.
 #[cfg(test)]
 mod pm_guard_secret_quoting_tests;
+// #12361: Python source read as Python, not as shell text.
+pub(crate) mod pm_guard_python_text;
+// #12361: the three named false refusals and the refusals that bound them.
+#[cfg(test)]
+mod pm_guard_named_refusals_12361_tests;
 pub(crate) mod pm_guard_secret_rg_glob;
 // #7557: the word-list / ref / text-payload position rules, split out of
 // `pm_guard_secret_read` when the structure check pushed it over the cap.
@@ -345,6 +356,8 @@ pub(crate) mod pm_guard_secret_nested;
 pub(crate) mod pm_guard_secret_consumers;
 // #9001: a `for` loop whose words reach only `echo` and a gh search.
 pub(crate) mod pm_guard_secret_search_loop;
+// #13599: a search or glob that reaches a credential store through its directory.
+pub(crate) mod pm_guard_secret_store_tree;
 // #8093, #8110, #8520, #8660: same-class copies, tokeninfo URLs, refusal hints.
 pub(crate) mod pm_guard_secret_handling;
 // #10685: the inert operands of a command that only prints.
@@ -361,6 +374,9 @@ pub(crate) mod pm_guard_protected_paths;
 pub(crate) mod pm_guard_accounts;
 pub(crate) mod pm_guard_trust_anchor;
 pub(crate) mod pm_guard_trust_anchor_paths;
+// The time and the work one tool call may take to judge, for every rule.
+pub(crate) mod pm_guard_text_clock;
+pub(crate) mod pm_guard_work_budget;
 pub(crate) mod pm_guard_worktree_grant;
 pub(crate) mod pm_guard_write_boundary;
 // #6653: `tm pr` — the deterministic PR-open and merge-queue gates.
@@ -383,6 +399,8 @@ pub(crate) mod repair;
 // #7569: `tm repair savings-ledger` — quarantine the ledger rows #7514 let
 // unit tests append to the operator's own savings ledger.
 pub(crate) mod repair_savings_ledger;
+// `tm rules check`: the signed-approval gate.
+pub(crate) mod rules;
 // #11033: `tm savings status`.
 pub(crate) mod savings_status;
 // #13629: `tm savings record`, the summarizer reader's writer.
@@ -390,6 +408,8 @@ pub(crate) mod savings_record;
 // #5007: `tm repair session-store` — back up and truncate a corrupt
 // `sessions.json` so a wedged store no longer needs a human editing JSON.
 pub(crate) mod repair_session_store;
+// #13833: `tm __run-finished`, typed after `tcode` in a managed pane.
+pub(crate) mod run_finished;
 pub(crate) mod run_target;
 // #7521: `tm secrets` — a client of the trusty-secrets on-demand socket.
 pub(crate) mod secrets;
@@ -440,6 +460,7 @@ pub(crate) mod prompt_capture_hook;
 pub(crate) mod pm_guard_min;
 // #8025: `tm status`'s daemon line, derived from the SAME `/health` probe
 // `tm doctor` uses — see its module doc for why the two disagreed.
+pub(crate) mod start_notice;
 pub(crate) mod status_daemon;
 pub(crate) mod statusline;
 pub(crate) mod supervisor;

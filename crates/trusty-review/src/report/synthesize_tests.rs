@@ -30,7 +30,8 @@ use crate::report::synthesize_guard::{
 };
 use crate::report::synthesize_prompt::{
     SYNTHESIS_DEFAULT_MAX_TOKENS, SYNTHESIS_ESCALATED_MAX_TOKENS, SYNTHESIS_MIN_MAX_TOKENS,
-    SynthesisTier, build_synthesis_prompt, schema_contract_statement, synthesis_schema,
+    SynthesisBudget, SynthesisTier, build_synthesis_prompt, schema_contract_statement,
+    synthesis_schema,
 };
 
 use super::{Synthesis, SynthesisError, Synthesizer};
@@ -55,8 +56,9 @@ impl LlmProvider for FixedLlm {
             input_tokens: 100,
             output_tokens: 80,
             latency_ms: 5,
-            cost_usd: 0.0001,
+            cost_usd: Some(0.0001),
             finish_reason: self.finish_reason.clone(),
+            ..Default::default()
         })
     }
 }
@@ -131,8 +133,9 @@ impl LlmProvider for QueuedLlm {
             input_tokens: 10,
             output_tokens: 10,
             latency_ms: 1,
-            cost_usd: 0.0,
+            cost_usd: Some(0.0),
             finish_reason,
+            ..Default::default()
         })
     }
 }
@@ -2090,8 +2093,9 @@ impl LlmProvider for CeilingLlm {
             input_tokens: 4000,
             output_tokens: needed.min(req.max_tokens),
             latency_ms: 1,
-            cost_usd: 0.0,
+            cost_usd: Some(0.0),
             finish_reason: Some(if truncated { "length" } else { "stop" }.to_string()),
+            ..Default::default()
         })
     }
 }
@@ -2910,4 +2914,66 @@ fn investigation_grounding_leaves_a_clean_finding_alone() {
     let notes = super::ground_investigation_prose(&model, &mut inv);
     assert_eq!(inv.repos[0].findings[0].business_impact, clean);
     assert!(notes.is_empty(), "notes were: {notes:?}");
+}
+
+/// Each rung's budget, cheapest ask first.
+fn ladder_budgets(budget: SynthesisBudget) -> Vec<u32> {
+    [
+        SynthesisTier::Full,
+        SynthesisTier::Concise,
+        SynthesisTier::NarrativeOnly,
+    ]
+    .iter()
+    .map(|t| t.budget(budget))
+    .collect()
+}
+
+/// #13849: with no per-model cap the ladder keeps today's 16384 ceiling, and a
+/// bare `u32` budget equals one with `with_per_model_cap(None)`.
+#[test]
+fn synthesis_budget_without_a_per_model_cap_keeps_the_16384_ceiling() {
+    for base in [4096, 9000, 20_000] {
+        let budget = SynthesisBudget::from(base).with_per_model_cap(None);
+        assert_eq!(budget, SynthesisBudget::from(base));
+        let budgets = ladder_budgets(budget);
+        assert!(
+            budgets.iter().all(|&b| b <= SYNTHESIS_ESCALATED_MAX_TOKENS),
+            "{base}: {budgets:?}"
+        );
+    }
+    assert_eq!(
+        ladder_budgets(SynthesisBudget::from(9000)),
+        vec![9000, 16_384, 16_384]
+    );
+    assert_eq!(
+        ladder_budgets(SynthesisBudget::from(20_000)),
+        vec![16_384, 16_384, 16_384]
+    );
+}
+
+/// #13849: a per-model cap becomes the base and raises the ceiling to
+/// `max(16384, cap)`.
+#[test]
+fn synthesis_budget_ceiling_rises_with_a_per_model_cap() {
+    let with = |cap| ladder_budgets(SynthesisBudget::from(4096).with_per_model_cap(Some(cap)));
+    assert_eq!(with(40_000), vec![40_000, 40_000, 40_000]);
+    assert_eq!(with(20_000), vec![20_000, 20_000, 20_000]);
+    assert_eq!(with(10_000), vec![10_000, 16_384, 16_384]);
+}
+
+/// #13849: `Synthesizer::with_per_model_cap` reaches the request; `None`
+/// leaves the configured ceiling as it was.
+#[tokio::test]
+async fn per_model_cap_raises_the_synthesis_ceiling() {
+    let model = fixture_model(vec![red("x")]);
+    for (cap, expected) in [(Some(24_000), 24_000), (None, 4096)] {
+        let llm = Arc::new(CeilingLlm::new(0, 10, 1, 1));
+        Synthesizer::new(llm.clone(), "stub/model")
+            .with_max_tokens(4096)
+            .with_per_model_cap(cap)
+            .synthesize(&model)
+            .await
+            .expect("synthesis succeeds");
+        assert_eq!(llm.budgets().first().copied(), Some(expected), "{cap:?}");
+    }
 }

@@ -115,12 +115,15 @@ pub(crate) fn same_class_copy(segment: &str, named: &[String], cwd: Option<&Path
     let (Some(source), Some(dest)) = (resolve(source), resolve(dest)) else {
         return false;
     };
-    match std::fs::symlink_metadata(&dest) {
-        Ok(meta) if !is_lone_file(&meta) => return false,
-        Err(err) if err.kind() != std::io::ErrorKind::NotFound => return false,
-        _ => {}
-    }
-    std::fs::symlink_metadata(&source).is_ok_and(|meta| is_lone_file(&meta))
+    // #13887: disk reads, off the text clock.
+    crate::commands::pm_guard_text_clock::outside(|| {
+        match std::fs::symlink_metadata(&dest) {
+            Ok(meta) if !is_lone_file(&meta) => return false,
+            Err(err) if err.kind() != std::io::ErrorKind::NotFound => return false,
+            _ => {}
+        }
+        std::fs::symlink_metadata(&source).is_ok_and(|meta| is_lone_file(&meta))
+    })
 }
 
 /// Whether `meta` is a regular file with one link (#8093). A symlink, a

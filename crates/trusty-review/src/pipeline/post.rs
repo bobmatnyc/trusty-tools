@@ -9,7 +9,7 @@
 //!
 //! What: `finalize_review` applies the effective-dry-run formula; when live it
 //! resolves a token through the dual-mode auth abstraction and posts a PR review
-//! comment, marking the dedup claim complete; when dry it writes the JSON/MD log.
+//! comment and settles the dedup claim; when dry it writes the JSON/MD log.
 //! Every GitHub / dedup error is logged and swallowed — a post failure must
 //! never crash a review (fail-safe), and falls back to leaving the result
 //! flagged dry-run.
@@ -33,7 +33,7 @@ use crate::{
         AuthStrategy, GithubClient, GithubError, RunMode,
         posting::{GITHUB_API, ReviewPostError, post_pr_review_at},
     },
-    models::{Finding, ReviewResult},
+    models::{Finding, ReviewResult, Verdict},
     pipeline::{
         output::{print_review_result, write_review_log},
         trigger::{TriggerDecision, effective_dry_run},
@@ -57,18 +57,19 @@ use crate::{
 /// thousands separators, and cost is rounded to 3 decimal places (e.g. `$0.066`).
 /// An empty model string is rendered as `(unknown)` so the line is always well-formed.
 /// A Bedrock ARN model shows with its account id masked, and an
-/// application-inference-profile ARN, which no price table can price, shows
-/// `est. unpriced` in place of a dollar figure (#9200).
+/// application-inference-profile ARN (#9200) or any unpriced cost (`None`,
+/// #13849) shows `est. unpriced` in place of a dollar figure.
 /// Test: `footer_format_known_tuple` (exact-string regression for the sample
 /// tuple from #728), `footer_format_with_grade` (grade-prefixed form from #732),
 /// `footer_thousands_separator` (boundary at 1 000),
-/// `footer_masks_the_account_and_says_unpriced_for_an_application_profile`.
+/// `footer_masks_the_account_and_says_unpriced_for_an_application_profile`,
+/// `footer_says_unpriced_for_an_unpriced_cost`.
 pub fn format_review_footer(
     grade: Option<&str>,
     model: &str,
     input_tokens: u32,
     output_tokens: u32,
-    cost_usd: f64,
+    cost_usd: Option<f64>,
 ) -> String {
     // #9200: the footer is posted publicly; never show an ARN's account id.
     let model_display = if model.is_empty() {
@@ -82,10 +83,12 @@ pub fn format_review_footer(
     // Round cost to 3 decimal places; strip trailing zeros after the 3rd digit.
     // #9200: an application inference profile's $0 is not a measured cost.
     let bare_model = crate::llm::strip_provider_prefix(model);
-    let cost_fmt = if crate::llm::bedrock::arn::is_unpriced(bare_model) {
-        "unpriced".to_string()
-    } else {
-        format!("${}", format_cost(cost_usd))
+    // #13849: an unpriced cost is `None`; never render it as `$0`.
+    let cost_fmt = match cost_usd {
+        Some(cost) if !crate::llm::bedrock::arn::is_unpriced(bare_model) => {
+            format!("${}", format_cost(cost))
+        }
+        _ => "unpriced".to_string(),
     };
     let grade_prefix = match grade {
         Some(g) if !g.is_empty() => format!("Grade: {g} · "),
@@ -272,7 +275,7 @@ pub(crate) fn count_unverified(findings: &[Finding]) -> usize {
 /// Context the runner passes to `finalize_review` for the post path.
 ///
 /// Why: posting needs the PR coordinates, the run mode (to select the auth
-/// strategy), and the optional dedup store (to mark the claim complete); bundling
+/// strategy), and the optional dedup store (to settle the claim); bundling
 /// them avoids a long argument list.
 /// What: a plain owned bundle; `dedup` is `None` when dedup is disabled.
 /// Test: used by the runner; the post path itself is `#[ignore]` integration.
@@ -289,7 +292,7 @@ pub struct PostContext<'a> {
     pub head_sha: &'a str,
     /// Run mode selecting the auth strategy (CLI=PAT/`gh`, Serve=App).
     pub run_mode: RunMode,
-    /// Optional dedup store to mark the claim complete on a successful post.
+    /// Optional dedup store whose claim is settled on a successful post.
     pub dedup: Option<&'a Arc<DedupStore>>,
 }
 
@@ -302,8 +305,8 @@ pub struct PostContext<'a> {
 /// it, so posting unkeyed leaves the run with no defence against a duplicate on
 /// re-run (#6062). On `Post`, resolves a token
 /// through the auth abstraction and posts a PR review comment (setting
-/// `posted=true`, `dry_run=false` and marking the dedup claim complete on
-/// success); on `LogOnly` (or any post failure) writes the dry-run log. A
+/// `posted=true`, `dry_run=false` and settling the dedup claim on success, see
+/// `settle_claim_after_post`); on `LogOnly` (or any post failure) writes the dry-run log. A
 /// failed post releases the claim when no comment can exist (#9348).  Prints
 /// the result to STDOUT when `print_result` is set.  Never returns an error —
 /// failures degrade to a logged dry-run.  Also syncs `findings_count` to
@@ -409,13 +412,11 @@ pub(crate) async fn finalize_review_at(
             pr = post_ctx.pr,
             "no head SHA to key the dedup claim — logging instead of posting (#6062)"
         );
-        if result.error.is_none() {
-            result.error = Some(
-                "not posted: no head SHA, so the dedup claim cannot be completed and a \
-                 re-run could post a duplicate comment (#6062)"
-                    .to_string(),
-            );
-        }
+        append_error(
+            &mut result,
+            "not posted: no head SHA, so the dedup claim cannot be completed and a \
+             re-run could post a duplicate comment (#6062)",
+        );
         action = FinalizeAction::LogOnly;
     }
 
@@ -432,24 +433,7 @@ pub(crate) async fn finalize_review_at(
                         verdict = %result.verdict,
                         "review posted live to GitHub PR"
                     );
-                    // Mark the dedup claim complete so retries are suppressed.
-                    if let Some(store) = post_ctx.dedup
-                        && !post_ctx.head_sha.is_empty()
-                        && let Err(e) = store
-                            .complete(
-                                post_ctx.owner,
-                                post_ctx.repo,
-                                post_ctx.pr,
-                                post_ctx.head_sha,
-                            )
-                            .await
-                    {
-                        // #5064: the comment is already posted, so there is
-                        // nothing left to fail closed on. The InProgress claim
-                        // still suppresses redelivery until it ages out, but an
-                        // operator needs to see this, so it is an error.
-                        error!("dedup complete() failed after a live post: {e}");
-                    }
+                    settle_claim_after_post(&mut result, &post_ctx).await;
                 }
                 Err(failure) => {
                     // Fail-safe: posting failed → fall back to a dry-run log so
@@ -457,9 +441,7 @@ pub(crate) async fn finalize_review_at(
                     let e = failure.error();
                     warn!("live post failed (falling back to dry-run log): {e}");
                     result.dry_run = true;
-                    if result.error.is_none() {
-                        result.error = Some(format!("post failed: {e}"));
-                    }
+                    append_error(&mut result, &format!("post failed: {e}"));
                     // #9348: release so a retry can run — but only when no
                     // comment can exist; see `PostFailure::may_have_landed`.
                     release_after_failed_post(&failure, &post_ctx).await;
@@ -480,6 +462,55 @@ pub(crate) async fn finalize_review_at(
     }
 
     result
+}
+
+/// Settle the dedup claim of a review that was just posted (#14413).
+///
+/// Why: a posted UNKNOWN used to complete the claim, so its commit was never
+/// reviewed again.
+/// What: a posted UNKNOWN releases the claim until `MAX_UNKNOWN_POSTS` of them
+/// were posted for the commit, then completes it. Any other verdict completes
+/// it. When the UNKNOWN count cannot be written, the reason is added to
+/// `result.error` and the claim stays in progress until it ages out, so nothing
+/// posts again at once.
+/// Test: `posted_unknown_releases_its_claim_and_a_second_run_reviews`,
+/// `repeated_drain_passes_post_unknown_at_most_three_times`,
+/// `a_failed_release_after_a_posted_unknown_is_reported`.
+async fn settle_claim_after_post(result: &mut ReviewResult, ctx: &PostContext<'_>) {
+    let Some(store) = ctx.dedup.filter(|_| !ctx.head_sha.is_empty()) else {
+        return;
+    };
+    let (owner, repo, pr, sha) = (ctx.owner, ctx.repo, ctx.pr, ctx.head_sha);
+    if result.verdict == Verdict::Unknown {
+        match store.record_unknown_post(owner, repo, pr, sha).await {
+            Ok(posts) => info!(owner, repo, pr, posts, "posted UNKNOWN counted"),
+            Err(e) => {
+                error!("dedup claim not released after a posted UNKNOWN: {e}");
+                append_error(
+                    result,
+                    &format!("posted UNKNOWN, but its dedup claim could not be released: {e}"),
+                );
+            }
+        }
+        return;
+    }
+    // #5064: the comment is already posted, so there is nothing left to fail
+    // closed on. The InProgress claim still suppresses redelivery until it ages
+    // out, but an operator needs to see this, so it is an error.
+    if let Err(e) = store.complete(owner, repo, pr, sha).await {
+        error!("dedup complete() failed after a live post: {e}");
+    }
+}
+
+/// Add `reason` to `result.error`, after any reason already there (#14133).
+///
+/// Why: a coverage error set before the post hid why the review was not posted.
+/// Test: `drain_retries_a_failed_post_behind_an_unread_reply`.
+fn append_error(result: &mut ReviewResult, reason: &str) {
+    result.error = Some(match result.error.take() {
+        Some(earlier) => format!("{earlier}; {reason}"),
+        None => reason.to_string(),
+    });
 }
 
 /// A failed live post, split by whether the review POST was sent (#9348).
@@ -733,7 +764,7 @@ mod tests {
             "us.anthropic.claude-sonnet-4-6",
             13499,
             1718,
-            0.066_267,
+            Some(0.066_267),
         );
         assert_eq!(
             footer,
@@ -757,7 +788,7 @@ mod tests {
             "us.anthropic.claude-sonnet-4-6",
             13499,
             1718,
-            0.066_267,
+            Some(0.066_267),
         );
         assert_eq!(
             footer,
@@ -787,7 +818,7 @@ mod tests {
     /// Test: this test itself.
     #[test]
     fn footer_empty_model_renders_unknown() {
-        let footer = format_review_footer(None, "", 10, 5, 0.001);
+        let footer = format_review_footer(None, "", 10, 5, Some(0.001));
         assert!(
             footer.contains("`(unknown)`"),
             "empty model must render as (unknown): {footer}"
@@ -802,7 +833,7 @@ mod tests {
     /// Test: this test itself.
     #[test]
     fn footer_zero_cost() {
-        let footer = format_review_footer(None, "my-model", 1, 1, 0.0);
+        let footer = format_review_footer(None, "my-model", 1, 1, Some(0.0));
         assert!(
             footer.contains("$0"),
             "zero cost must render as $0: {footer}"
@@ -810,6 +841,21 @@ mod tests {
         assert!(
             !footer.contains("$0."),
             "zero cost must not have decimal: {footer}"
+        );
+    }
+
+    /// #13849: an unpriced cost renders `est. unpriced`, never `$0`.
+    ///
+    /// Why: a `$0` footer on an unknown model reads as a measured, free review.
+    /// What: asserts cost=None on a plain model id → `est. unpriced`, no `$`.
+    /// Test: this test itself.
+    #[test]
+    fn footer_says_unpriced_for_an_unpriced_cost() {
+        let footer = format_review_footer(None, "us.example.unknown-1:0", 10, 5, None);
+        assert!(footer.ends_with("est. unpriced"), "{footer}");
+        assert!(
+            !footer.contains('$'),
+            "unpriced must show no dollar figure: {footer}"
         );
     }
 

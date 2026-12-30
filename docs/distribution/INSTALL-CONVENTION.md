@@ -112,9 +112,10 @@ First, add the tap (one-time setup):
 brew tap bobmatnyc/trusty
 ```
 
-Then install:
+Homebrew refuses to load a formula from a third-party tap until you trust it. Trust the formula, then install:
 
 ```bash
+brew trust --formula bobmatnyc/trusty/{{CRATE}}
 brew install {{CRATE}}
 ```
 
@@ -384,8 +385,11 @@ The following crates are available on the tap with auto-bumped, pre-built bottle
 # One-time setup
 brew tap bobmatnyc/trusty
 
+# Homebrew refuses to load a formula from a third-party tap until you trust it
+brew trust --formula bobmatnyc/trusty/trusty-search
+
 # Install (uses prebuilt bottle; no compilation needed)
-brew install trusty-search        # or trusty-memory, trusty-analyze, etc.
+brew install trusty-search        # or trusty-memory, etc. (trust that formula first)
 
 # Update to latest release
 brew upgrade trusty-search

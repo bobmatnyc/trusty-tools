@@ -462,9 +462,9 @@ async fn assert_no_stale_hash(handle: &Arc<IndexHandle>, root: &Path) {
     );
 }
 
-/// Why: the rescan committed a batch into staging, let the indexer lock go,
-/// and recorded the hashes afterwards. A rollback in between cleared the cache
-/// first, so the hashes named discarded chunks and later rescans skipped them.
+/// Why: the rescan commits a batch into staging, lets the indexer lock go, and
+/// saves the hashes afterwards (#14269). After a rollback in between, a saved
+/// hash would name discarded chunks and later rescans would skip the file.
 /// What: park the rescan after its batch commit, roll back, release it.
 /// Test: this function IS the test.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -479,9 +479,9 @@ async fn a_rollback_after_a_rescan_batch_leaves_no_stale_hash() {
     assert_no_stale_hash(&handle, dir.path()).await;
 }
 
-/// Why: a rescan that finds the cache empty fills it from the attached
-/// corpus. With staging attached, a rollback between the load and the insert
-/// left the discarded rows in the cache.
+/// Why: a rescan loads its hashes from the attached corpus. With staging
+/// attached, a rollback after the load must not leave the discarded rows in
+/// the cache or in live. Since #14269 the loaded hashes stay in the pass.
 /// What: put during a staged run, empty the cache, park the rescan after its
 /// load, roll back, release it.
 /// Test: this function IS the test.

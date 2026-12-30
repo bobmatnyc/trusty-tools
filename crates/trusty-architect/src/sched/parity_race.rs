@@ -219,7 +219,8 @@ fn start_s(ts: &str) -> Option<i64> {
 const NO_LIVE_READ: &str =
     "no poll-phases.jsonl record of a live cycle that started by the shadow start";
 
-fn read_lines(path: &Path) -> Vec<String> {
+/// The lines of `path`; none when it cannot be read. #13716: also `parity::load`'s reader.
+pub(super) fn read_lines(path: &Path) -> Vec<String> {
     std::fs::read_to_string(path)
         .map(|t| t.lines().map(str::to_owned).collect())
         .unwrap_or_default()

@@ -25,6 +25,8 @@ use trusty_architect::poller::steps::usage::{ProbeLauncher, ScriptProbe, UsagePa
 
 // #12153: stubs go through the crate's one ETXTBSY-safe writer.
 mod exec_stub;
+// #14264: the recorded fakes predate the copy-mode prefix.
+mod copy_mode_stub;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -72,7 +74,7 @@ impl Case {
         fs::write(c.root().join("ARCHITECT.md"), "")?;
         let fake =
             s(&corpus()?["probe_fake_tmux"]).replace("__DIR__", &c.state().to_string_lossy());
-        exe(&c.tmux(), &fake)?;
+        exe(&c.tmux(), &copy_mode_stub::under_copy_mode(&fake))?;
         fs::write(c.state().join("mode"), mode)?;
         fs::write(c.state().join("input"), input)?;
         if mode == "suggestion" {
@@ -438,7 +440,7 @@ fn a_tmux_timeout_is_reaped_and_records_nothing() -> TestResult {
         };
         // #10428: a first exec on macOS can outlast the timeout; warm it up.
         let warm = Command::new(c.tmux())
-            .args(["send-keys", "-t", "%1", "x"])
+            .args("copy-mode -q -t %1 ; send-keys -t %1 x".split(' '))
             .status()?;
         assert!(warm.success());
         fs::remove_file(c.state().join("log"))?;
@@ -499,7 +501,7 @@ fn a_hung_tmux_under_the_probe_is_killed_with_its_group_and_reaped() -> TestResu
         "no arguments"
     );
     let warm = Command::new(c.tmux())
-        .args(["send-keys", "-t", "%1", "x"])
+        .args("copy-mode -q -t %1 ; send-keys -t %1 x".split(' '))
         .status()?;
     assert!(warm.success());
     let probe = ScriptProbe::new(&c.paths()).with_deadline(Duration::from_millis(1500));

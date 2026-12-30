@@ -11,7 +11,9 @@ on `127.0.0.1:47617`.
 | `mobile_gateway.py` | Server, device store; CLI `serve`, `invite`, `pending`, `approve`, `revoke`, `devices`, `status`, `log` |
 | `mobile_sessions.py` | Sessions: open, `/mobile/renew`, the 12 h sign-in cap, retire, 2 rows per phone (#13125). Same file as `assistants-app-native/NativeSession/mobile_sessions.py`; `test_session_parity.py` fails if the copies differ |
 | `gateway.py` | Base request handler: route allowlist, size limits, forwarding; the sign-in cap clocks |
-| `marin_speech.py` | Speech relay and its credential-scoped worker |
+| `marin_speech.py` | Speech relay and its credential-scoped worker. Same rules as `assistants-app-native/NativeSession/marin_speech.py`; `test_session_parity.py` fails if they differ |
+| `speech_pauses.py` | Where a spoken reply may pause, at most 200 times; the same file as in `NativeSession` |
+| `spoken_numbers.py` | How the speech check reads simple numbers; the same file as in `NativeSession` |
 | `approve.swift` | Touch ID helper that signs a pairing approval |
 | `access_log.py` | Access log (M50) |
 
@@ -21,6 +23,39 @@ The running copy is not this directory. The owner's LaunchAgent runs it from
 `~/Library/Application Support/Trusty Mobile Gateway/runtime`. That directory
 also holds `enrollment.json` and `origin.txt`. Both are host data and never
 belong in this repo.
+
+## Speech stream (#14217)
+
+`POST /api/speech` answers with one JSON object per line:
+
+| Line | Meaning |
+|---|---|
+| `{"audio": "<base64>"}` | 24 kHz signed 16-bit PCM, in reading order |
+| `{"skipped": n}` | n passages were left out at this place: the provider spoke other words twice |
+| `{"done": true}` | End; every passage was spoken |
+| `{"error": "<text>"}` | End; a passage was left out, or the synthesis failed. After a `skipped` line the passages behind it are still sent first |
+
+A request that fails before any audio gets a 503. Each request that ends
+without its complete audio writes one line `speech ended: reason=...` to
+stderr, without text: `refused` (with `skipped=n`), `provider_error`,
+`empty_audio`, `cut_stream`, `timed_out`, `client_closed`, `worker_failed`
+and others.
+
+### Voice controls
+
+`POST /api/speech` takes `{"text": "...", "controls": {...}}`. Each control is
+optional; without `controls` the speech is the same as before.
+
+| Control | Values | Effect |
+|---|---|---|
+| `pace` | 0.80 to 1.20, steps of 0.05 | Playback speed, set once at the provider before the first passage |
+| `pause_ms` | 0, 250, 500, 750, 1000 | Silence, as normal `audio` lines, after paragraphs and after sentences whose end is certain |
+| `tone` | `today`, `warm`, `calm`, `cheerful`, `serious` | One fixed sentence added to the provider's instructions; not certain to be heard |
+
+An unknown control or a bad value gets a 400 and the reason `bad_controls`,
+before any speech work. If the provider does not confirm the pace, the request
+fails with the reason `pace_refused`. `GET /api/speech/controls`, signed, names the
+controls this service knows; an older service answers 404.
 
 ## Owner token (#13070)
 

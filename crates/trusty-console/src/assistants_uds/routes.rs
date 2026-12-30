@@ -20,6 +20,7 @@ use serde::Deserialize;
 use serde_json::json;
 use tracing::warn;
 
+use super::architect_answers::read_answers;
 use super::scheduled::{merge, read_scheduled};
 use super::turns::{read_tail, turn_log_path};
 use super::{InstanceId, assistants_root, list_instances};
@@ -77,6 +78,23 @@ pub(super) async fn stopped_refusal(home: PathBuf, id: &InstanceId) -> Option<Re
     Some((StatusCode::CONFLICT, Json(body)).into_response())
 }
 
+/// The `409` for the relay-only `architect`, or `None` for any other instance.
+///
+/// Why: #14124 — the engine's own refusal would reach the caller as a `502`.
+/// Test: `ask_to_the_relay_only_instance_is_409_and_never_dials` (`tests/assistants_ask.rs`).
+pub(super) fn relay_only_refusal(id: &InstanceId) -> Option<Response> {
+    if id.as_str() != super::RELAY_ONLY_ID {
+        return None;
+    }
+    let body = json!({
+        "error": "this assistant is reached only through the Architect relay, so nothing was sent; \
+                  send your message in the Architect chat",
+        "kind": "relay_only",
+        "instance": id,
+    });
+    Some((StatusCode::CONFLICT, Json(body)).into_response())
+}
+
 /// The listed instances under `root`, or a `500` naming the read failure.
 pub(super) fn instances_or_500(root: &std::path::Path) -> Result<Vec<InstanceId>, Response> {
     list_instances(root).map_err(|e| {
@@ -110,6 +128,7 @@ pub async fn list_handler(State(state): State<AppState>) -> Response {
 
 /// `GET /api/console/assistants/{id}/turns?limit=N` — the newest turns.
 ///
+/// #14320: the route is behind `write_guard::require_owner_access`.
 /// What: the id is validated before any filesystem access (`400` naming the
 /// rule). An id `ta list` does not name is `404` with `available`. Otherwise
 /// `{"instance","order":"oldest_first","limit","total","skipped","truncated","turns"}`,
@@ -123,6 +142,8 @@ pub async fn list_handler(State(state): State<AppState>) -> Response {
 /// INSIDE that window, and `truncated` is `true` when older lines were not
 /// read. A log path that is not a regular file (directory, FIFO, device, even
 /// through a symlink) is a `500` whose body names no path; the warning log does.
+/// #14492: the Architect's answers are merged in the same way, with
+/// `origin: "architect"` and the `thread_key` of the chat that asked.
 /// `limit` defaults to [`DEFAULT_TURN_LIMIT`], is clamped to
 /// [`MAX_TURN_LIMIT`], and a non-integer or `0` is `400`.
 /// Test: `turns_returns_the_last_n_oldest_first`, `turns_on_a_missing_log_is_empty`,
@@ -132,7 +153,8 @@ pub async fn list_handler(State(state): State<AppState>) -> Response {
 /// `turns_serves_asked_at_and_reads_a_line_without_it`,
 /// `turns_serves_finished_scheduled_turns_with_origin`,
 /// `turns_keeps_only_the_newest_limit_scheduled_turns`,
-/// `turns_skips_and_counts_a_malformed_thread_file`
+/// `turns_skips_and_counts_a_malformed_thread_file`,
+/// `turns_serves_an_answer_of_the_architect_with_its_chat`
 /// (`tests/assistants_routes.rs`).
 pub async fn turns_handler(
     State(state): State<AppState>,
@@ -169,7 +191,9 @@ pub async fn turns_handler(
             )
         })?;
         // #13112: finished scheduled runs, from their thread files.
-        Ok(merge(tail, read_scheduled(&home, limit), limit))
+        let turns = merge(tail, read_scheduled(&home, limit), limit);
+        // #14492: and the Architect's answers, each with its chat's key.
+        Ok(merge(turns, read_answers(&home, limit), limit))
     })
     .await;
     let tail = match read {

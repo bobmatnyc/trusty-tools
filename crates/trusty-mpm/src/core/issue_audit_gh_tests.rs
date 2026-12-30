@@ -69,12 +69,34 @@ fn since_window_argv_carries_an_explicit_limit() {
 
 #[test]
 fn an_ambient_binding_touches_no_environment() {
-    // A default `GhEnv` is the unbound case — `bind` must be a no-op there, or
-    // every unbound call would carry a scrubbed environment it never asked for.
+    // A default `GhEnv` is the unbound case — it must add and remove nothing,
+    // or every unbound call would carry a scrubbed environment it never asked
+    // for. `bind` itself sets one variable, see
+    // `an_audit_read_starts_no_pager`.
     let ambient = GhEnv::default();
     assert!(ambient.is_empty());
     assert!(ambient.vars().is_empty());
     assert!(ambient.unset_vars().is_empty());
     let cmd = bind(GhCommand::new(view_argv(1)), &ambient);
     assert_eq!(cmd.argv_display(), view_argv(1).join(" "));
+}
+
+/// #14108: gh takes its pager from its own configuration when `GH_PAGER` is
+/// absent and starts it before it writes JSON. An empty `GH_PAGER` means none,
+/// with or without a binding, whatever the calling process has set.
+#[test]
+fn an_audit_read_starts_no_pager() {
+    let var = |name: &str, value: &str| (name.to_string(), value.to_string());
+    for gh_env in [
+        GhEnv::default(),
+        GhEnv::from_identity_vars(vec![var("GH_HOST", "github.example")]),
+        GhEnv::from_identity_vars(vec![var("GH_PAGER", "less")]),
+    ] {
+        for argv in [view_argv(1), list_argv(&AuditWindow::Recent(1))] {
+            let cmd = bind(GhCommand::new(argv), &gh_env).to_std_command();
+            let pager = cmd.get_envs().find(|(key, _)| *key == "GH_PAGER");
+            let empty = Some(std::ffi::OsStr::new(""));
+            assert_eq!(pager.and_then(|(_, value)| value), empty, "{gh_env:?}");
+        }
+    }
 }

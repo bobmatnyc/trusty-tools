@@ -19,11 +19,11 @@
 //! `rss_reads_a_live_pid_and_refuses_unsupported_or_missing_pids`,
 //! `vmrss_parser_reads_kib_and_refuses_absent_or_zero`,
 //! `sandbox_pid_requires_the_pidfile_and_a_matching_argv`,
+//! `sandbox_pid_accepts_the_launcher_layout_and_the_live_socket_stays_refused`,
 //! `storage_rows_carry_exact_bytes_and_refuse_an_empty_index`.
 
 #![allow(dead_code)] // Each test binary uses a different subset.
 
-use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::SystemTime;
@@ -35,8 +35,9 @@ use super::perf_envelope::ResultRow;
 
 /// The pid file `scripts/sandbox_search_daemon.sh` writes into its sandbox dir.
 pub const SANDBOX_PID_FILE: &str = "sandbox.pid";
-/// The data directory name the sandbox script passes as `--data-dir <dir>/data`.
-pub const SANDBOX_DATA_DIR: &str = "data";
+/// The data directory the sandbox script passes as `--data-dir`, relative to
+/// its sandbox dir (#14096).
+pub const SANDBOX_DATA_DIR: &str = "data/trusty-search";
 
 /// What kind of directory entry a snapshot row is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -378,19 +379,22 @@ pub fn argv_names_data_dir(argv: &str, data_dir: &Path) -> bool {
 /// Why: the probe must never measure a live index (#9993 G6). G1's socket
 /// client already refuses the live default socket; this also requires the
 /// layout `scripts/sandbox_search_daemon.sh` creates.
-/// What: `socket` must sit in `<sandbox>/data/`; `<sandbox>/sandbox.pid` must
-/// hold a pid above 1 whose command line names `--data-dir <sandbox>/data`.
-/// Anything else is an `Err` naming what failed.
-/// Test: `sandbox_pid_requires_the_pidfile_and_a_matching_argv`.
+/// What: `socket` must sit in `<sandbox>/data/trusty-search/`;
+/// `<sandbox>/sandbox.pid` must hold a pid above 1 whose command line names
+/// `--data-dir <sandbox>/data/trusty-search`. Anything else is an `Err`
+/// naming what failed.
+/// Test: `sandbox_pid_requires_the_pidfile_and_a_matching_argv`,
+/// `sandbox_pid_accepts_the_launcher_layout_and_the_live_socket_stays_refused`.
 pub fn sandbox_pid(socket: &Path) -> Result<u32, String> {
     let refuse = |why: String| format!("refusing {}: {why}", socket.display());
     let data_dir = socket
         .parent()
-        .filter(|d| d.file_name() == Some(OsStr::new(SANDBOX_DATA_DIR)))
+        .filter(|d| d.ends_with(SANDBOX_DATA_DIR))
         .ok_or_else(|| refuse(format!("not in a sandbox `{SANDBOX_DATA_DIR}/` directory")))?;
     let sandbox = data_dir
-        .parent()
-        .ok_or_else(|| refuse("the data directory has no parent".into()))?;
+        .ancestors()
+        .nth(Path::new(SANDBOX_DATA_DIR).components().count())
+        .ok_or_else(|| refuse("the data directory has no sandbox parent".into()))?;
     let pidfile = sandbox.join(SANDBOX_PID_FILE);
     let text = std::fs::read_to_string(&pidfile)
         .map_err(|e| refuse(format!("no sandbox pid file {}: {e}", pidfile.display())))?;

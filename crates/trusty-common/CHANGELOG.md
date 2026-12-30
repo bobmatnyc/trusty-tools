@@ -6,6 +6,26 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [0.71.3] — 2026-12-22
+
+### Added
+
+- `TRUSTY_EVENTS_SOCKET` (constant `control_bus::TRUSTY_EVENTS_SOCKET_ENV`) names the event bus socket: when set, `events_socket_path()` and `events_dial_socket_path()` return that absolute path unchanged and create nothing, so a process with its own data directory still reaches the real bus. A bad value (empty or blank, surrounding whitespace, relative, ending in `/`, an existing directory, not valid Unicode) is an error naming the variable, never a fall-back to the default path. Unset, both helpers behave as before (Refs [#12453](https://github.com/bobmatnyc/trusty-tools/issues/12453))
+- `index_id::main_checkout_of_worktree` maps a linked worktree's `.git` file to its main checkout without the `palace-resolve` feature. It moved from `palace_resolve`, whose `find_project_root` now calls it; that function's behaviour is unchanged (#12771).
+- `presence_local` module (feature `presence-local`, off by default): the local presence check moved from trusty-mpm — the `Authenticator` trait, `PresenceOutcome`, `LocalAuthenticator` (Touch ID or the login password through macOS LocalAuthentication, refused over SSH, 120-second prompt timeout) and `headless_reason`. `objc2` and `block2` are optional macOS-only dependencies of the feature; off macOS the authenticator answers `Unavailable` as before (Refs [#12975](https://github.com/bobmatnyc/trusty-tools/issues/12975))
+
+### Fixed
+
+- The embedder sidecar's startup probe is no longer cut off by the per-call IPC timeout (`TRUSTY_EMBEDDERD_CALL_TIMEOUT_SECS`). The probe is the client's first request and now waits for the whole startup-probe budget when that budget is longer, so a cold python import that answers after 120 s but inside a 240 s budget starts instead of failing with "embed call timed out". Every later embed call keeps the configured call timeout, and a sidecar that never answers still fails at the probe budget and is killed (Refs [#12582](https://github.com/bobmatnyc/trusty-tools/issues/12582))
+- `RepoIdentity::derive`, the origin-remote read and `resolve_operator_identity` (and so `ProjectIdentity::derive` / `index_id_for_root`) bound each git probe at 5 s (`git::PROBE_TIMEOUT`) through the new `git::output_bounded`, which kills and reaps a stalled child; a stalled probe yields no identity and a warning instead of a hang ([#13137](https://github.com/bobmatnyc/trusty-tools/issues/13137))
+- The `daemon_addr` unit tests each get an exclusively created temp directory. The old directory name was the process id plus a wall-clock timestamp, which ticks in microseconds on macOS, so two parallel tests could share one `http_addr` file and `check_already_running_returns_none_when_address_dead` failed intermittently. Test-only change; no shipped behaviour changes (Refs [#13342](https://github.com/bobmatnyc/trusty-tools/issues/13342))
+- `launchd_labels` now registers `com.trusty.perf-monitoring` (constant `PERF_MONITORING`, a `SERVICES` row with member `perf-monitoring`), the label of the perf-monitoring timer that `scripts/perf_timer_install.sh` installs. The workspace label scan accepted no unregistered label, so it failed on that script, its self-test and `scripts/launchd/com.trusty.perf-monitoring.plist` (Refs [#13411](https://github.com/bobmatnyc/trusty-tools/issues/13411))
+- The embedder supervisor now treats an unrequested sidecar exit with status 0 as a crash: it restarts the sidecar under the same back-off and `max_restarts` budget, and once that budget is spent it sets `terminated` and `has_given_up` as it does after crashes. Before, a clean exit ended supervision with neither signal set, so trusty-search never fell back to ort and embedding stayed broken until a restart. Explicit shutdown, idle-shutdown and recycle are unchanged (#13576).
+
+### Security
+
+- tokio moves to 1.53.4 for RUSTSEC-2026-0386 (I/O safety in `AsyncFd::new`). The Linux lifecycle `PinnedProcess` now registers its pidfd with `AsyncFd::register_with_interest`, which replaces the deprecated `AsyncFd::with_interest`; a registration failure still returns the same `register pidfd of <pid>` error and closes the pidfd (Refs [#13443](https://github.com/bobmatnyc/trusty-tools/issues/13443))
+
 ## [0.71.2] — 2026-12-07
 
 ### Fixed
@@ -1419,7 +1439,7 @@ This release lowers the tmux scrollback limit from 100,000 lines to 10,000. The 
 - Index-id derivation no longer falls back to the home directory's basename
   (#6550). `resolve_project_root` returns the start path when nothing above it
   is a git repository, so a registration handed `$HOME` created an index named
-  after the operator — the live daemon held index `masa` for an unrelated
+  after the operator — the live daemon held a named index for an unrelated
   repository. `ensure_project_indexed_reporting` and the incremental
   `index_files_best_effort` path now refuse a root that is the home directory
   or the filesystem root, log at error, and return no id, so no caller can pin
