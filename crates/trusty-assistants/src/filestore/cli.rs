@@ -172,7 +172,7 @@ fn log_all(homes: &[AssistantHome], limit: usize) -> Result<()> {
                     .map(|r| (r.at_ms, scan_line(r))),
             )
             .collect();
-        lines.sort_by(|a, b| b.0.cmp(&a.0));
+        lines.sort_by_key(|a| std::cmp::Reverse(a.0));
         lines.truncate(limit);
         for (_, line) in lines {
             if prefix {
