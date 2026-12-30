@@ -66,18 +66,18 @@ class MacEntitlements(unittest.TestCase):
     TEMPLATE = local_ids.CONFIG.parent / "NativeSession" / "TrustyAssistants.entitlements"
 
     def test_the_template_is_filled_from_the_settings(self):
-        environ = {"DEVELOPMENT_TEAM": "TEAMID1234", "TA_APP_ID_PREFIX": "org.example.ta",
+        environ = {"DEVELOPMENT_TEAM": "TEAMIDABCD", "TA_APP_ID_PREFIX": "org.example.ta",
                    "TA_PASSKEY_DOMAIN": "passkeys.example.test"}
         entitlements = plistlib.loads(local_ids.mac_entitlements(self.TEMPLATE, local_ids.CONFIG, environ).encode())
         self.assertEqual(entitlements, {
-            "com.apple.application-identifier": "TEAMID1234.org.example.ta.nativeprototype",
-            "com.apple.developer.team-identifier": "TEAMID1234",
+            "com.apple.application-identifier": "TEAMIDABCD.org.example.ta.nativeprototype",
+            "com.apple.developer.team-identifier": "TEAMIDABCD",
             "com.apple.developer.associated-domains": ["webcredentials:passkeys.example.test"]})
 
     def test_no_domain_or_no_team_stops(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = {"TA_APP_ID_PREFIX": "org.example.ta"}
-            for missing, environ in (("TA_PASSKEY_DOMAIN", {"DEVELOPMENT_TEAM": "TEAMID1234"}),
+            for missing, environ in (("TA_PASSKEY_DOMAIN", {"DEVELOPMENT_TEAM": "TEAMIDABCD"}),
                                      ("DEVELOPMENT_TEAM", {"TA_PASSKEY_DOMAIN": "passkeys.example.test"})):
                 with self.subTest(missing=missing), self.assertRaisesRegex(SystemExit, missing):
                     local_ids.mac_entitlements(self.TEMPLATE, Path(tmp), {**base, **environ})
