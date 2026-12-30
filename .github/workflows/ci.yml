@@ -138,10 +138,10 @@ on:
     # every text edit. A full run duplicated the verdict; an all-skipped run
     # became the newest CI run at the head and left the PR BLOCKED. A base
     # change (a stacked PR retargeted to main, PR #3838) therefore starts no
-    # run here: with no run at the head the required `CI gate` context is
-    # missing, so the PR stays BLOCKED until a push or a close/reopen runs CI,
-    # and the merge queue re-runs every required context against the current
-    # main. ci-base-change.yml tells the author which of those to do.
+    # run here. The checks already at the head stay, computed against the old
+    # base; with none, the required `CI gate` context is missing and the PR
+    # stays BLOCKED. Close and reopen the PR to run CI against the new base
+    # with no new commit; a push also starts a run. ci-base-change.yml warns.
     # #10465: no `ready_for_review` — a draft's own run already reports every required context, so a ready flip only re-ran the full workflow on the same SHA.
     types: [opened, synchronize, reopened]
     branches: [main]
