@@ -27,23 +27,23 @@ use dashmap::DashMap;
 
 use crate::core::registry::IndexHandle;
 
-/// Load all persisted file hashes from redb into `map`, warming the in-process
-/// cache before the batch loop starts (issue #662).
+/// Replace `map` with the file hashes persisted in redb, before the batch loop
+/// starts (issue #662).
 ///
-/// Why: called once per reindex run, just after `hashes_for()` returns an
-/// arc to the (initially empty, for a fresh daemon) per-index DashMap.  If
-/// the map already has entries — from a previous reindex in this daemon's
-/// lifetime — the redb values are merged in, with redb winning on collision
-/// (the persisted values reflect a completed commit; in-process values are at
-/// most equally fresh).
+/// Why: called once per reindex run on the process-wide per-index DashMap.
+/// #13888: an entry the attached corpus does not hold may name chunks that a
+/// rollback discarded, and it would make this run skip the file, so nothing
+/// from an earlier run is merged in.
 /// What: grabs a read lock on the indexer, clones the corpus Arc, then runs
-/// `load_file_hashes` on a blocking worker.  Entries are inserted into `map`
-/// only when the redb value differs from the in-process one, to avoid
-/// unnecessary hash churn.  Returns the number of hashes actually loaded from
-/// redb so callers can surface it in SSE events for operator observability
-/// (issue #840 Part 2).  Errors are logged at `warn` and the function returns
-/// 0 — the cache is a pure speed optimisation; a miss just causes a re-embed.
-/// Test: `load_into_cache_populates_map` below.
+/// `load_file_hashes` on a blocking worker and replaces the map's contents.
+/// With no durable corpus the map is left alone: it is the only record.
+/// Returns the number of hashes actually loaded from redb so callers can
+/// surface it in SSE events for operator observability (issue #840 Part 2).
+/// An error is logged at `warn`, empties the map and returns 0 — a miss just
+/// causes a re-embed, a stale hit loses the file.
+/// Test: `load_into_cache_populates_map` and
+/// `a_failed_hash_read_empties_the_cache` below,
+/// `loading_the_cache_drops_a_hash_the_corpus_does_not_hold`.
 pub(super) async fn load_into_cache(
     handle: &IndexHandle,
     map: &Arc<DashMap<PathBuf, String>>,
@@ -56,18 +56,24 @@ pub(super) async fn load_into_cache(
         // BM25-only / no durable corpus — nothing to load.
         return 0;
     };
-    let result = tokio::task::spawn_blocking(move || corpus.load_file_hashes()).await;
-    match result {
+    let loaded = tokio::task::spawn_blocking(move || corpus.load_file_hashes()).await;
+    fill_cache(map, loaded)
+}
+
+/// What `load_file_hashes` answered on its blocking worker.
+type LoadedHashes = Result<anyhow::Result<Vec<(String, String)>>, tokio::task::JoinError>;
+
+/// Put the outcome of the hash load into `map`; returns the number loaded.
+///
+/// Why: the read error and the panicked worker must both empty the map
+/// (#13888); apart from the load, a test can hand in either one.
+/// Test: `a_failed_hash_read_empties_the_cache`,
+/// `a_panicked_hash_load_empties_the_cache`.
+fn fill_cache(map: &Arc<DashMap<PathBuf, String>>, loaded: LoadedHashes) -> usize {
+    match loaded {
         Ok(Ok(entries)) => {
             let count = entries.len();
-            for (path_str, hash) in entries {
-                let path = PathBuf::from(&path_str);
-                // Only insert if absent or stale; avoids unnecessary clones.
-                let needs_insert = map.get(&path).map(|v| v.value() != &hash).unwrap_or(true);
-                if needs_insert {
-                    map.insert(path, hash);
-                }
-            }
+            super::checkpoint::seed_hash_cache_from_staging(map, &entries);
             if count > 0 {
                 tracing::info!(
                     "reindex: loaded {} persisted file hashes from redb (warm skip-cache)",
@@ -77,10 +83,12 @@ pub(super) async fn load_into_cache(
             count
         }
         Ok(Err(e)) => {
+            map.clear();
             tracing::warn!("reindex: could not load persisted file hashes ({e}) — cold start");
             0
         }
         Err(e) => {
+            map.clear();
             tracing::warn!("reindex: file-hash load task panicked ({e}) — cold start");
             0
         }
@@ -316,6 +324,53 @@ mod tests {
                 .unwrap(),
             "bbb"
         );
+    }
+
+    /// Why: #13888, a hash left in the cache by an earlier run makes this run
+    /// skip a file whose chunks may be gone, so an unreadable table must not
+    /// keep it.
+    /// What: replace the `file_hashes` table with one of another value type, so
+    /// redb refuses the read; seed the cache, load, and assert it is empty.
+    /// Test: this test.
+    #[tokio::test]
+    #[serial_test::parallel]
+    async fn a_failed_hash_read_empties_the_cache() {
+        const HASHES: redb::TableDefinition<&str, &[u8]> =
+            redb::TableDefinition::new("file_hashes");
+        const DECOY: redb::TableDefinition<&str, u64> = redb::TableDefinition::new("file_hashes");
+        let dir = tempfile::tempdir().unwrap();
+        let handle = make_handle_with_corpus(&dir);
+        let corpus = handle.indexer.read().await.corpus_store().unwrap();
+        corpus.upsert_file_hashes(&[("src/a.rs", "aaa")]).unwrap();
+        let txn = corpus.db().begin_write().unwrap();
+        txn.delete_table(HASHES).unwrap();
+        txn.open_table(DECOY).unwrap();
+        txn.commit().unwrap();
+        assert!(corpus.load_file_hashes().is_err(), "test setup");
+
+        let map: Arc<DashMap<PathBuf, String>> = Arc::new(DashMap::new());
+        map.insert(PathBuf::from("ghost.rs"), "stale".into());
+        assert_eq!(load_into_cache(&handle, &map).await, 0);
+        assert!(map.is_empty(), "the stale hash is gone: {map:?}");
+    }
+
+    /// Why: as above, for a load whose blocking worker panicked.
+    /// What: hand `fill_cache` the `JoinError` of a real panicked worker over a
+    /// seeded cache, and assert the cache is empty.
+    /// Test: this test.
+    #[tokio::test]
+    // #11445: untagged tests are refused in a file that reaches the identity.
+    #[serial_test::parallel]
+    async fn a_panicked_hash_load_empties_the_cache() {
+        let load =
+            || -> anyhow::Result<Vec<(String, String)>> { panic!("simulated load panic (#13888)") };
+        let loaded = tokio::task::spawn_blocking(load).await;
+        assert!(loaded.is_err(), "test setup");
+
+        let map: Arc<DashMap<PathBuf, String>> = Arc::new(DashMap::new());
+        map.insert(PathBuf::from("ghost.rs"), "stale".into());
+        assert_eq!(fill_cache(&map, loaded), 0);
+        assert!(map.is_empty(), "the stale hash is gone: {map:?}");
     }
 
     /// Why: `persist_batch` must write new hashes to the corpus store so

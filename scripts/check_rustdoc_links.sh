@@ -254,6 +254,7 @@ usage() {
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(git -C "$SCRIPT_DIR" rev-parse --show-toplevel)"
+bash "$SCRIPT_DIR/lib/require_full.sh" "$REPO_ROOT" || exit 2 # #14249
 cd "$REPO_ROOT"
 
 # BASELINE_OVERRIDE lets the self-test score fixtures against a baseline it

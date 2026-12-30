@@ -64,6 +64,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 ROOT="${CONTEXT_BUDGET_ROOT:-${REPO_ROOT}}"
+bash "$SCRIPT_DIR/lib/require_full.sh" "$ROOT" || exit 2 # #14249
 BASELINE="${CONTEXT_BUDGET_BASELINE:-${SCRIPT_DIR}/context-budget-baseline.tsv}"
 TOTAL_PCT="${CONTEXT_BUDGET_TOTAL_PCT:-5}"
 FILE_PCT="${CONTEXT_BUDGET_FILE_PCT:-10}"

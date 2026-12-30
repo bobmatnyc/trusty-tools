@@ -187,12 +187,18 @@ def watch_process(name: str, proc: subprocess.Popen[bytes], on_exit: Callable[[s
     threading.Thread(target=wait, name=f"watch-{name}", daemon=True).start()
 
 
+def signer_id(start: dict[str, Any]) -> dict[str, Any]:
+    """#14197: what tells the signer of this `start` line from every other one."""
+    return {key: start.get(key) for key in ("pid", "budget_usd", "time")}
+
+
 class SignerWatch:
     """Tail the signer's log; end the run when the signer stops, refuses on budget/deadline, or dies."""
 
     def __init__(self, path: str, on_stop: Callable[[str], None], stop: threading.Event | None,
-                 expect_fake: bool = False) -> None:
+                 expect_fake: bool = False, checked: dict[str, Any] | None = None) -> None:
         self.path, self.on_stop, self.stop, self.expect_fake = path, on_stop, stop, expect_fake
+        self.checked, self.seen = checked, False    # #14197: the only signer this run may have, once its line was read
         self.pid: int | None = None
         self.offset = 0
         self.at: str | None = None              # when what `check` found happened; None: now
@@ -210,6 +216,9 @@ class SignerWatch:
                 reason = self.line_reason(line)
                 if reason:
                     return reason
+        if self.checked and not self.seen:
+            self.at = None
+            return "the signer that start checked is not in its log any more"
         if self.pid is not None and not pid_alive(self.pid):
             self.at = before                    # some time after the last look
             return f"signer process {self.pid} is gone"
@@ -227,6 +236,10 @@ class SignerWatch:
             if rec.get("upstream_fake") is not self.expect_fake:   # #14140: a signer restarted on the other upstream
                 want = "a fake upstream" if self.expect_fake else "the real Bedrock"
                 return f"signer started with upstream_fake={rec.get('upstream_fake')}; this run needs {want}"
+            if self.seen:                       # its ledger is empty, so together they could pass the budget
+                return (f"another signer started (pid {self.pid}, budget {rec.get('budget_usd')} USD); this run's budget is a hard cap, "
+                        f"so it may only use the one that start checked (pid {self.checked['pid']})")
+            self.seen = self.checked is not None and signer_id(rec) == self.checked
         elif event == "stop":
             return f"signer stopped ({rec.get('reason')}), spent {rec.get('spent_usd')} USD"
         elif event == "refused" and rec.get("refused") in SIGNER_STOP_REFUSALS:

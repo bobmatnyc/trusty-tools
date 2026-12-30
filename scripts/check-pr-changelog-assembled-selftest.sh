@@ -95,7 +95,7 @@ mkrepo() {
   mkdir -p "${repo}/scripts/lib" "${repo}/crates/${dir}/changelog.d"
   cp "$GATE" "${repo}/scripts/check-pr-changelog-assembled.sh"
   cp "$HELPER" "${repo}/scripts/check-changelog-assembled.sh"
-  cp "$(dirname "$HELPER")/lib/crate_lookup.sh" "${repo}/scripts/lib/"
+  cp "$(dirname "$HELPER")/lib/crate_lookup.sh" "$(dirname "$HELPER")/lib/require_full.sh" "${repo}/scripts/lib/"
   printf '[package]\nname = "%s"\nversion = "%s"\nedition = "2021"\n' \
     "$dir" "$version" > "${repo}/crates/${dir}/Cargo.toml"
   echo "placeholder" > "${repo}/crates/${dir}/changelog.d/README.md"

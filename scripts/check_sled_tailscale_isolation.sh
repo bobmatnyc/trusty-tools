@@ -33,6 +33,7 @@ if [ -z "${BASH_VERSION:-}" ]; then exec bash "$0" "$@"; fi
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+bash "$(dirname "${BASH_SOURCE[0]}")/lib/require_full.sh" "$ROOT" || exit 2 # #14249
 DIR="${1:-${ROOT}/docker/sled}"
 FAILS=0
 

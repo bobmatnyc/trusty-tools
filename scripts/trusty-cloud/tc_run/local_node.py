@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -49,6 +50,17 @@ class LocalNode(Node):
         if not home or not os.path.isdir(home):
             home = self.state["local_home"] = tempfile.mkdtemp(prefix="tc-mock-home-", dir="/tmp")
         return home
+
+    def home_env(self) -> dict[str, str]:
+        """#14197: the mock run's own home, never the operator's and never a new one.
+
+        Test: `tests.test_template.DeliveryTest.test_no_node_but_a_mock_runs_own_empty_home_gives_the_local_node_a_home`.
+        """
+        home = self.state.get("local_home") or ""
+        if self.state.get("model") != "mock" or not re.fullmatch(r"/tmp/tc-mock-home-\w+", home) \
+                or os.path.islink(home) or not os.path.isdir(home):
+            raise NodeError("--node local takes a template's CLAUDE.md only in a mock run, into that run's own empty home")
+        return {"HOME": home}
 
     def serve_env(self) -> dict[str, str]:
         if self.state.get("model") != "mock":

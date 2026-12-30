@@ -1,0 +1,8 @@
+{
+  "note": "SYNTHETIC - not real data. Every value is made up.",
+  "as_of": "2026-12-27",
+  "resting_heart_rate": 62,
+  "blood_pressure": "118/76",
+  "steps": {"seven_day_average": 8450},
+  "sleep": {"hours_average": 7.2}
+}

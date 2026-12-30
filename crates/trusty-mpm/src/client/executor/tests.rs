@@ -468,9 +468,12 @@ async fn execute_health_dead_daemon_renders() {
 }
 
 #[test]
-fn resolve_session_exact_and_prefix() {
+fn send_target_resolves_by_name_prefix_and_id() {
     use crate::client::http_client::SessionRow;
+    use crate::client::resolver::resolve_unique;
     use crate::core::session::{SessionId, SessionStatus};
+    let resolve_session =
+        |rows: &[SessionRow], query: &str| resolve_unique(rows, query).map(|r| r.map(label_of));
     let rows = vec![
         SessionRow {
             id: SessionId(uuid::Uuid::nil()),
@@ -491,20 +494,22 @@ fn resolve_session_exact_and_prefix() {
     ];
     // Exact friendly-name match.
     assert_eq!(
-        resolve_session(&rows, "frontend").as_deref(),
+        resolve_session(&rows, "frontend").unwrap().as_deref(),
         Some("frontend")
     );
     // Prefix match.
     assert_eq!(
-        resolve_session(&rows, "tmpm-blue").as_deref(),
+        resolve_session(&rows, "tmpm-blue").unwrap().as_deref(),
         Some("tmpm-blue-fox")
     );
     // Exact id match resolves to the friendly name.
     assert_eq!(
-        resolve_session(&rows, &uuid::Uuid::nil().to_string()).as_deref(),
+        resolve_session(&rows, &uuid::Uuid::nil().to_string())
+            .unwrap()
+            .as_deref(),
         Some("tmpm-blue-fox")
     );
-    assert!(resolve_session(&rows, "no-such").is_none());
+    assert!(resolve_session(&rows, "no-such").unwrap().is_none());
 }
 
 #[test]
@@ -1188,4 +1193,77 @@ fn is_session_id_detects_uuid_vs_name() {
     assert!(!super::managed::is_session_id("brave-otter"));
     assert!(!super::managed::is_session_id("brave"));
     assert!(!super::managed::is_session_id(""));
+}
+
+/// #14104: `/kill <name>` of a name two live sessions share reaches the chat
+/// user as a refusal with both full ids, and neither session is removed.
+#[tokio::test]
+async fn execute_kill_of_a_shared_name_is_refused_with_full_ids_14104() {
+    use crate::core::session::{ControlModel, Session, SessionId, SessionStatus};
+    let (state, url) = spawn_test_daemon().await;
+    let name = format!("tm-14104-{}", uuid::Uuid::new_v4());
+    let ids = [SessionId::new(), SessionId::new()];
+    for id in ids {
+        let mut session = Session::new(id, "/tmp/proj", ControlModel::Tmux, None);
+        session.status = SessionStatus::Active;
+        session.tmux_name = name.clone();
+        state.register_session(session);
+    }
+    let result = CommandExecutor::new(url)
+        .execute(TrustyCommand::Kill { session_id: name })
+        .await;
+    let msg = match result {
+        CommandResult::Error(msg) => msg,
+        other => panic!("expected a refusal, got {other:?}"),
+    };
+    for id in ids {
+        assert!(msg.contains(&id.0.to_string()), "{msg}");
+        assert!(state.session(id).is_some(), "{id:?} was removed");
+    }
+    assert!(!msg.contains("unreachable"), "{msg}");
+}
+
+/// #14104: `/send <full id>` posts to that id. Posting the row's name would let
+/// the daemon refuse, or pick another session of the same name.
+#[tokio::test]
+async fn execute_send_by_exact_id_posts_to_that_id_14104() {
+    let ids = [uuid::Uuid::new_v4(), uuid::Uuid::new_v4()];
+    let rows = ids.map(|id| {
+        serde_json::json!({
+            "id": id, "workdir": "/w", "status": "Active", "tmux_name": "tm-shared"
+        })
+    });
+    let list = serde_json::json!({ "sessions": rows }).to_string();
+    let posts = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let log = std::sync::Arc::clone(&posts);
+    let app =
+        axum::Router::new().fallback(move |method: axum::http::Method, uri: axum::http::Uri| {
+            let answer = if method == axum::http::Method::POST {
+                log.lock().unwrap().push(uri.path().to_string());
+                r#"{"sent": true, "output": "ran"}"#.to_string()
+            } else {
+                list.clone()
+            };
+            std::future::ready(answer)
+        });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(axum::serve(listener, app).into_future());
+
+    for id in ids {
+        let result = CommandExecutor::new(url.clone())
+            .execute(TrustyCommand::Send {
+                session: id.to_string(),
+                prompt: "hi".to_string(),
+            })
+            .await;
+        assert!(
+            matches!(result, CommandResult::CommandSent { .. }),
+            "{result:?}"
+        );
+    }
+    assert_eq!(
+        *posts.lock().unwrap(),
+        ids.map(|id| format!("/sessions/{id}/command"))
+    );
 }

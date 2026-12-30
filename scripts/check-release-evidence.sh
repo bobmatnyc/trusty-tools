@@ -19,6 +19,7 @@
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+bash "$SCRIPT_DIR/lib/require_full.sh" "$SCRIPT_DIR" || exit 2 # #14249
 # shellcheck source=lib/prepublish_evidence.sh
 . "${SCRIPT_DIR}/lib/prepublish_evidence.sh" || exit 1
 

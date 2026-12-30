@@ -1,0 +1,2 @@
+Fixed
+- `BedrockAdapter::with_profile` pins the Bedrock client to a declared AWS profile: its credentials sign the calls, ahead of the default chain and any environment keys, and `check_profile` refuses a profile the AWS config and credentials files do not define, naming it. With no profile declared the SDK default chain is unchanged ([#14745](https://github.com/bobmatnyc/trusty-tools/issues/14745)).

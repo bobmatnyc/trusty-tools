@@ -74,6 +74,8 @@ pub struct OpenAiCompatAdapter {
     extra_headers: Vec<(String, String)>,
     capabilities: ProviderCapabilities,
     http: Client,
+    /// #14751: the client was built with `no_proxy`; see [`Self::new_without_proxy`].
+    proxy_free: bool,
 }
 
 impl OpenAiCompatAdapter {
@@ -86,9 +88,39 @@ impl OpenAiCompatAdapter {
     /// [`InferenceError::Transport`] rather than panicking.
     /// Test: `endpoint_appends_path`.
     pub fn new(config: OpenAiCompatConfig) -> Result<Self, InferenceError> {
+        Self::build(config, false)
+    }
+
+    /// [`Self::new`] with a client that ignores every proxy setting.
+    ///
+    /// Why: #14751 — a caller held to this machine must not have a loopback
+    /// request forwarded off it by `HTTP_PROXY`, `HTTPS_PROXY` or `ALL_PROXY`.
+    /// What: the same adapter, its `reqwest::Client` built with `no_proxy()`
+    /// and no redirect following (a 3xx is returned as an API error);
+    /// [`Self::is_proxy_free`] reports it. [`Self::new`] is unchanged.
+    /// Test: `new_without_proxy_builds_a_proxy_free_client`, and in
+    /// trusty-assistants `a_redirect_from_the_local_runtime_is_not_followed`.
+    pub fn new_without_proxy(config: OpenAiCompatConfig) -> Result<Self, InferenceError> {
+        Self::build(config, true)
+    }
+
+    /// Whether this adapter's client ignores proxy settings (#14751).
+    pub fn is_proxy_free(&self) -> bool {
+        self.proxy_free
+    }
+
+    /// The constructor behind [`Self::new`] and [`Self::new_without_proxy`].
+    fn build(config: OpenAiCompatConfig, proxy_free: bool) -> Result<Self, InferenceError> {
         let endpoint = format!("{}/chat/completions", config.base_url.trim_end_matches('/'));
-        let http = Client::builder()
-            .use_rustls_tls()
+        let mut builder = Client::builder().use_rustls_tls();
+        if proxy_free {
+            // #14751: no system or environment proxy, for any scheme, and no
+            // redirect, which could send the request to another host.
+            builder = builder
+                .no_proxy()
+                .redirect(reqwest::redirect::Policy::none());
+        }
+        let http = builder
             .build()
             .map_err(|e| InferenceError::Transport(e.to_string()))?;
         Ok(Self {
@@ -98,6 +130,7 @@ impl OpenAiCompatAdapter {
             extra_headers: config.extra_headers,
             capabilities: config.capabilities,
             http,
+            proxy_free,
         })
     }
 
@@ -389,6 +422,22 @@ mod tests {
             extra_headers: Vec::new(),
             capabilities: *capabilities(id),
         }
+    }
+
+    /// Why: #14751 — only the opt-in constructor drops the proxy.
+    /// Test: itself.
+    #[test]
+    fn new_without_proxy_builds_a_proxy_free_client() {
+        // #14751: the opt-in flag only; the default constructor is unchanged.
+        let free = OpenAiCompatAdapter::new_without_proxy(config_for(
+            ProviderId::Local,
+            "http://127.0.0.1:1",
+        ))
+        .expect("adapter");
+        assert!(free.is_proxy_free());
+        let default = OpenAiCompatAdapter::new(config_for(ProviderId::Local, "http://127.0.0.1:1"))
+            .expect("adapter");
+        assert!(!default.is_proxy_free());
     }
 
     /// Why: the endpoint must be `<base>/chat/completions` regardless of a

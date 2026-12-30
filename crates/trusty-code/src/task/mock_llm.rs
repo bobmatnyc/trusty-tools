@@ -134,9 +134,42 @@ pub const KNOWN_MOCK_MODES: &[&str] = &[
 /// `task::mock_llm::mock_llm_requests::tests::unset_record_env_builds_no_wrapper_and_writes_nothing`,
 /// `task::mock_llm::mock_llm_mode_tests::env_typo_refuses_while_empty_and_unset_build_the_live_client`.
 pub fn build_llm_client() -> Result<Arc<dyn InferenceAdapter>, RpcError> {
+    build_llm_client_for_bedrock(None, None, false)
+}
+
+/// [`build_llm_client`] on an assistant's declared AWS `region` and `profile`.
+///
+/// Why (#14745): a declared `[llm] aws_profile` must reach the Bedrock client,
+/// and an engine that will call Bedrock must refuse an undefined one at start.
+/// What: a mock still wins and reads no profile. Otherwise [`live_client`]:
+/// the live dispatcher on `BedrockChatClient::with_profile`, which refuses an
+/// undefined profile, naming it, before any call when `check_profile` is set,
+/// and before its first Bedrock call otherwise. `None`/`None` is the default chain.
+/// Test: `task::mock_llm::mock_llm_mode_tests::the_live_client_checks_a_declared_profile_only_when_asked`.
+pub fn build_llm_client_for_bedrock(
+    region: Option<&str>,
+    profile: Option<&str>,
+    check_profile: bool,
+) -> Result<Arc<dyn InferenceAdapter>, RpcError> {
     build_llm_client_with(std::env::var(MOCK_LLM_ENV), || {
-        Arc::new(DispatchingLlmClient::new())
+        live_client(region, profile, check_profile)
     })
+}
+
+/// The live dispatcher on the declared AWS settings; see
+/// [`build_llm_client_for_bedrock`].
+fn live_client(
+    region: Option<&str>,
+    profile: Option<&str>,
+    check_profile: bool,
+) -> Result<Arc<dyn InferenceAdapter>, RpcError> {
+    let bedrock = crate::llm::BedrockChatClient::with_profile(region, profile);
+    if check_profile {
+        bedrock
+            .check_profile()
+            .map_err(|e| RpcError::internal(e.to_string()))?;
+    }
+    Ok(Arc::new(DispatchingLlmClient::with_bedrock(bedrock)))
 }
 
 /// Select the client for the raw [`MOCK_LLM_ENV`] value `raw`.
@@ -150,14 +183,14 @@ pub fn build_llm_client() -> Result<Arc<dyn InferenceAdapter>, RpcError> {
 /// `task::mock_llm::mock_llm_mode_tests::unset_or_empty_mock_mode_builds_the_live_client`.
 fn build_llm_client_with(
     raw: Result<String, std::env::VarError>,
-    live: impl FnOnce() -> Arc<dyn InferenceAdapter>,
+    live: impl FnOnce() -> Result<Arc<dyn InferenceAdapter>, RpcError>,
 ) -> Result<Arc<dyn InferenceAdapter>, RpcError> {
     let mode = match raw {
-        Err(std::env::VarError::NotPresent) => return Ok(live()),
+        Err(std::env::VarError::NotPresent) => return live(),
         Err(std::env::VarError::NotUnicode(v)) => {
             return Err(unknown_mock_mode(&v.to_string_lossy()));
         }
-        Ok(v) if v.is_empty() => return Ok(live()),
+        Ok(v) if v.is_empty() => return live(),
         Ok(v) => v,
     };
     let mock: Arc<dyn InferenceAdapter> = match mode.as_str() {

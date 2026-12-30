@@ -123,7 +123,7 @@ Output goes to the gitignored `.trusty-mpm/perf/memory/weekly/<UTC stamp>/` (or 
 
 ## Daily sampler (read-only, under load)
 
-`scripts/perf_sampler.sh --tool memory|search` samples a running daemon for 30 minutes (`--duration-s 1800`) every 10 s plus 0 to 5 s of jitter (`--interval-s`, minimum 10; `--jitter-s`). It serves trusty-memory and trusty-search with one envelope shape. It is the daily Mac sampler of [#10210](https://github.com/bobmatnyc/trusty-tools/issues/10210); scheduling it is phase 5.
+`scripts/perf_sampler.sh --tool memory|search` samples a running daemon for 30 minutes (`--duration-s 1800`) every 10 s plus 0 to 5 s of jitter (`--interval-s`, minimum 10; `--jitter-s`). It serves trusty-memory and trusty-search with one envelope shape. It is the daily Mac sampler of [#10210](https://github.com/bobmatnyc/trusty-tools/issues/10210). The [perf timer](../../reference/perf-monitoring-timer.md) runs it once a day per tool, at any load, with `--duration-s 1020`.
 
 ```
 scripts/perf_sampler.sh --tool memory|search [--socket PATH] [--pid PID]
@@ -140,8 +140,8 @@ Output goes to the gitignored `.trusty-mpm/perf/<tool>/sampler/<UTC stamp>/` (or
 It fails closed. The outcome is one of:
 
 - `ok`, exit 0: every sample was good and the run reached `--duration-s` or `--max-samples`.
-- `stopped`, exit 31: the 1-minute load went above 8 (`--load-stop`) after at least one good sample. `reason` names the load. `results` covers the good samples only.
-- `skipped`, exit 30: the load was above 8 at the first sample. No call is made and `results` is empty.
+- `stopped`, exit 31: only with `--load-stop L`: the 1-minute load went above L after at least one good sample. `reason` names the load. `results` covers the good samples only.
+- `skipped`, exit 30: only with `--load-stop L`: the load was above L at the first sample. No call is made and `results` is empty. Without the flag the sampler runs at any load and records it in every row and in `load` (#14231).
 - `failed`, exit 20: an unreadable load, no daemon socket, no reply, a reply after more than 5 s, a partial `console_metrics` reply (`partial: true`), a reply that is not JSON, a JSON-RPC error, or a required figure that is missing, not a number, or zero where zero is impossible (RAM, disk, RSS). The first failed sample ends the run and `results` is empty, even after good samples.
 
 Call times ([#14646](https://github.com/bobmatnyc/trusty-tools/issues/14646)). A call waits up to 60 s for its reply, to measure it. A reply after more than 5 s still fails the run, with a reason such as `console_metrics: answered after 7.1 s, limit 5 s`; none within 60 s gives `no reply within 60 s`. Every row of `samples.ndjson` that made a call holds `calls` (`method`, `ms`, `outcome`), `sample_ms`, and `outside_rpc_ms`, the part of the sample spent outside its calls (the pause between samples is not included). The envelope has `calls` for every outcome, also `failed`:

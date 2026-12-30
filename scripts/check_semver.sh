@@ -242,6 +242,7 @@
 set -euo pipefail
 
 REPO_ROOT="$(git rev-parse --show-toplevel)"
+bash "$(dirname "${BASH_SOURCE[0]}")/lib/require_full.sh" "$REPO_ROOT" || exit 2 # #14249
 cd "$REPO_ROOT"
 
 # Build acceleration (sccache wrapper). Resolves to empty on a machine without

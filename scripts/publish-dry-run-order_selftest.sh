@@ -117,7 +117,7 @@ new_fixture_dir() {
   local tmp
   tmp="$(mktemp -d "${TMPDIR:-/tmp}/publishorder.XXXXXX")"
   mkdir -p "$tmp/scripts/lib" "$tmp/bin"
-  cp "$REPO_ROOT/scripts/lib/crate_lookup.sh" "$tmp/scripts/lib/"
+  cp "$REPO_ROOT/scripts/lib/crate_lookup.sh" "$REPO_ROOT/scripts/lib/require_full.sh" "$tmp/scripts/lib/"
   cp "$UNDER_TEST" "$tmp/scripts/publish-dry-run-order.sh"
 
   # The cargo shim. `cargo metadata` prints the fixture; WITHOUT --all-features

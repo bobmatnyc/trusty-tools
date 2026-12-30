@@ -32,8 +32,9 @@ Limits of the second run
   The separate test container did.
 - It is one small task. Long tasks are untested.
 
-The text below is the current design. Session templates, the Claude Code engine
-and the host cost split are not built or tested. None of the three is decided.
+The text below is the current design. The first part of session templates is
+built and tested without a real model. The Claude Code engine and the host cost
+split are not built, tested or decided.
 Decision records are in [`decisions/`](decisions/).
 
 ## Shape
@@ -55,9 +56,12 @@ Decision records are in [`decisions/`](decisions/).
 Requested by the owner: a cloud session starts from a session template, generic
 or customised. Customisation is to happen locally, before commissioning.
 
-Proposed: a template is a local directory (`template.toml`, optional
-`CLAUDE.md` and `agents/`) that `start` resolves, copies to the node's home and
-records in the run directory.
+Decided by the owner: a template is a folder on the user's Mac with one settings
+file (`template.toml`) and an optional instructions file (`CLAUDE.md`).
+`tc-run start --template <folder>` checks it, records it in the run directory
+and sends the instructions to the node's home. They reach the PM only.
+[Usage and limits](../../scripts/trusty-cloud/README.md#session-templates).
+Agents in a template are proposed; a folder that has them is refused.
 [Record](decisions/2026-12-24-session-templates.md).
 Follow-up: [#14197](https://github.com/bobmatnyc/trusty-tools/issues/14197).
 
@@ -174,7 +178,7 @@ Simulated responses do not count as acceptance. The proof passes when:
 
 ## Open
 
-- **Templates.** Whether they reach the micro coder, and whether teams commit
+- **Templates.** Whether they are to reach the micro coder too, and whether teams commit
   them. [Questions](decisions/2026-12-24-session-templates.md#open-questions).
 - **Cost.** What counts as measured, the build machine's local cost, the scope
   of the cap, and EKS shared cost.

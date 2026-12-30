@@ -80,6 +80,7 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 
+bash "$SCRIPT_DIR/lib/require_full.sh" "$ROOT" || exit 2 # #14249
 SUB_REL="python/trusty-architect"
 SUB="$ROOT/$SUB_REL"
 CONTENT_REL="content/instructions/architect"

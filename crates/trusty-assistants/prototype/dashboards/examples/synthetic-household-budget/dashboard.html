@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src &#x27;none&#x27;; style-src &#x27;unsafe-inline&#x27;; base-uri &#x27;none&#x27;; form-action &#x27;none&#x27;">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Household budget (synthetic example)</title>
+<style>
+:root{color-scheme:light dark;--bg:#ffffff;--fg:#1d1d1f;--muted:#5f6368;
+--line:#d0d4d9;--ok:#1b7f3b;--old:#9a5700;--missing:#b3261e;--band:#fff4ce}
+@media (prefers-color-scheme:dark){:root{--bg:#121212;--fg:#ececec;
+--muted:#a6aaae;--line:#3a3d41;--ok:#6fd08c;--old:#f0b354;--missing:#ff8a80;
+--band:#3b3214}}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--fg);
+font:17px/1.45 -apple-system,system-ui,sans-serif;
+padding:max(1rem,env(safe-area-inset-top)) max(1rem,env(safe-area-inset-right))
+2rem max(1rem,env(safe-area-inset-left))}
+header,main,footer{max-width:72rem;margin:0 auto}
+h1{font-size:1.6rem;line-height:1.2;margin:.3rem 0}
+h2{font-size:1.2rem;margin:.2rem 0 .6rem}
+.notice{display:inline-block;margin:.4rem 0;padding:.35rem .7rem;
+border:2px solid var(--missing);background:var(--band);font-weight:700}
+.meta{color:var(--muted);margin:.3rem 0 1rem}
+section{border:1px solid var(--line);border-radius:12px;padding:.75rem 1rem;
+margin:0 0 1.25rem;min-width:0}
+.scroll{overflow-x:auto;-webkit-overflow-scrolling:touch;max-width:100%}
+table{border-collapse:collapse;width:100%;min-width:36rem}
+th,td{text-align:left;padding:.5rem .6rem;border-bottom:1px solid var(--line);
+vertical-align:top;white-space:nowrap}
+th{font-size:.85rem;color:var(--muted);font-weight:600}
+td.v{font-weight:600;font-variant-numeric:tabular-nums}
+.st{font-weight:700}
+.st-ok{color:var(--ok)}
+.st-old{color:var(--old)}
+.st-missing{color:var(--missing)}
+.why{display:block;font-weight:400;font-size:.8rem;color:var(--muted)}
+.src{font-size:.9rem;color:var(--muted);margin:.5rem 0 0}
+footer{color:var(--muted);font-size:.85rem;margin-top:1.5rem}
+@media (max-width:600px){body{font-size:16px}th,td{padding:.4rem .45rem}}
+</style>
+</head>
+<body>
+<header>
+<h1>Household budget (synthetic example)</h1>
+<p class="notice">SYNTHETIC - not real data</p>
+<p class="meta">Ages measured on 2026-12-29. 8 entries: 6 ok, 1 missing, 1 old.</p>
+</header>
+<main>
+<section>
+<h2>This month</h2>
+<div class="scroll"><table>
+<thead><tr><th scope="col">Name</th><th scope="col">Value</th><th scope="col">Status</th><th scope="col">Source file</th><th scope="col">File date</th><th scope="col">Age limit</th></tr></thead>
+<tbody>
+<tr><td>Income</td><td class="v">5200 USD</td><td class="st st-ok">ok</td><td>data/month.json</td><td>2026-12-20<span class="why">date in file</span></td><td>45 days</td></tr>
+<tr><td>Rent</td><td class="v">1650 USD</td><td class="st st-ok">ok</td><td>data/month.json</td><td>2026-12-20<span class="why">date in file</span></td><td>45 days</td></tr>
+<tr><td>Groceries</td><td class="v">540 USD</td><td class="st st-ok">ok</td><td>data/month.json</td><td>2026-12-20<span class="why">date in file</span></td><td>45 days</td></tr>
+<tr><td>Transport</td><td class="v">180 USD</td><td class="st st-ok">ok</td><td>data/month.json</td><td>2026-12-20<span class="why">date in file</span></td><td>45 days</td></tr>
+<tr><td>Saved</td><td class="v">700 USD</td><td class="st st-ok">ok</td><td>data/month.json</td><td>2026-12-20<span class="why">date in file</span></td><td>45 days</td></tr>
+</tbody></table></div>
+</section>
+<section>
+<h2>Bills</h2>
+<div class="scroll"><table>
+<thead><tr><th scope="col">Name</th><th scope="col">Value</th><th scope="col">Status</th><th scope="col">Source file</th><th scope="col">File date</th><th scope="col">Age limit</th></tr></thead>
+<tbody>
+<tr><td>Electricity</td><td class="v">96 USD</td><td class="st st-old">old<span class="why">105 days old, limit 60</span></td><td>data/utilities.json</td><td>2026-09-15<span class="why">date in file</span></td><td>60 days</td></tr>
+<tr><td>Water</td><td class="v">-</td><td class="st st-missing">missing<span class="why">file not found</span></td><td>data/water.json</td><td>unknown<span class="why"></span></td><td>100 days</td></tr>
+</tbody></table></div>
+</section>
+<section>
+<h2>Spending by month</h2>
+<div class="scroll"><table>
+<thead><tr><th scope="col">Month to</th><th scope="col">Groceries</th><th scope="col">Dining</th><th scope="col">Transport</th><th scope="col">Gifts</th><th scope="col">Note</th></tr></thead>
+<tbody>
+<tr><td class="v">2026-09-30</td><td class="v">512</td><td class="v">140</td><td class="v">175</td><td class="v">30</td><td class="v">SYNTHETIC</td></tr>
+<tr><td class="v">2026-10-31</td><td class="v">498</td><td class="v">165</td><td class="v">190</td><td class="v">45</td><td class="v">SYNTHETIC</td></tr>
+<tr><td class="v">2026-11-30</td><td class="v">530</td><td class="v">120</td><td class="v">168</td><td class="v">210</td><td class="v">SYNTHETIC</td></tr>
+<tr><td class="v">2026-12-20</td><td class="v">540</td><td class="v">155</td><td class="v">180</td><td class="v">320</td><td class="v">SYNTHETIC</td></tr>
+</tbody></table></div>
+<p class="src">Status: <span class="st st-ok">ok</span>. Source file: data/envelopes.csv, file date 2026-12-20 (date in file), age limit 45 days.</p>
+</section>
+</main>
+<footer><p>Static page: no script and no remote loads. Code read each value from the file named beside it. Close and open the page again to see new values after the files change.</p></footer>
+</body>
+</html>

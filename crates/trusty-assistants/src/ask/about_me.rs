@@ -148,6 +148,7 @@ impl Default for AboutTurn {
                 max_replay_turns: DEFAULT_MAX_REPLAY_TURNS,
                 max_replay_chars: DEFAULT_MAX_REPLAY_CHARS,
                 base_url: None,
+                local_only: false,
             },
             kind: AskKind::Ask,
             origin: None,
@@ -604,7 +605,9 @@ impl super::AskEngine {
     /// What: `build_registry_bound`'s registry over the engine's binding, else
     /// the home's own [`ConfigAccountBinding`], as `build_registry` does.
     /// #13633: its trusty-search reads are held to `mcp`'s spawn pin.
-    /// Test: `super::tests::about_me_tests::about_me_reports_the_asks_model_and_turn`.
+    /// #14751: a local-only ask's registry is cut by [`super::local_only::cut_tools`].
+    /// Test: `super::tests::about_me_tests::about_me_reports_the_asks_model_and_turn`,
+    /// `super::tests::local_only_tests::a_local_only_ask_is_answered_by_the_loopback_runtime`.
     pub(super) fn ask_tools(
         &self,
         mcp: &LoadedMcp,
@@ -639,6 +642,10 @@ impl super::AskEngine {
         );
         // #14169: an offline replay refuses every tool; outside one, no change.
         super::replay::mock_if_replaying(&mut tools);
+        // #14751: a local-only ask is offered no tool that reaches the network.
+        if limits.local_only {
+            super::local_only::cut_tools(&mut tools);
+        }
         tools
     }
 }

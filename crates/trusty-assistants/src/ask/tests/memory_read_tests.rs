@@ -22,6 +22,7 @@ use super::connector_scope_tests::{fixture_listing, global, home};
 use super::{Scripted, text, tool_call};
 use crate::ask::memory_read::{MEMORY_UNAVAILABLE, NO_MEMORIES_YET, READ_FAILED};
 use crate::ask::tool_fence::fenced_body;
+use crate::ask::tools::memory_permissions::test_seam;
 use crate::ask::{AskEngine, AskOrigin, turn_prompt};
 use crate::assistants::AssistantHome;
 use crate::assistants::memory_policy::alias_tests::in_isolated_child;
@@ -140,6 +141,39 @@ async fn every_memory_read_is_held_to_the_own_palace() {
         .flat_map(|tool| vec![(tool.to_string(), Some("a-notes".to_string())); 2])
         .collect();
     assert_eq!(received(&memory.calls()), expected);
+}
+
+/// Why: #12453 G3 (Architect ruling) — the trusty-memory reads follow the
+/// manifest's `memory.read` scope alone: an allow list that names no read
+/// still gets every read, and without `memory.read` none is offered.
+#[tokio::test]
+async fn memory_reads_follow_the_read_scope_not_the_allow_list() {
+    let tmp = tempfile::tempdir().unwrap();
+    let memory = memory_server(tmp.path());
+    let servers = global(tmp.path(), &[(MEMORY, &memory.script)]);
+    let a = home(tmp.path(), "home-a");
+    let dir = tmp.path().canonicalize().unwrap().join("agents");
+    std::fs::create_dir_all(&dir).unwrap();
+    let grant = |tools: &str| {
+        let raw = format!(
+            "[agent]\nname='home-a'\nrole='assistant'\nmodel='fixture'\ndescription='Synthetic'\n\
+             [llm]\nmax_tokens=128\ntemperature=0.0\n[system_prompt]\ncontent='Synthetic'\n\
+             [tools]\n{tools}\n"
+        );
+        std::fs::write(dir.join("home-a.toml"), raw).unwrap();
+    };
+    let _seam = test_seam::install(&a, vec![dir.clone()]);
+
+    grant("allow=['memory_remember']\nscopes=['memory.read']");
+    let mut expected: Vec<String> = PALACE_READS
+        .iter()
+        .map(|tool| composed_name(MEMORY, tool))
+        .collect();
+    expected.sort();
+    assert_eq!(ask_with(a.clone(), &servers, &[]).await, expected);
+
+    grant("allow=['memory_remember']\nscopes=['memory.write']");
+    assert!(ask_with(a, &servers, &[]).await.is_empty());
 }
 
 /// Why: #12453 M42 on the bound registry branch — an engine with an account

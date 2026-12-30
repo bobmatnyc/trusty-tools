@@ -1,0 +1,10 @@
+# Cases of fixtures/replay/gen_feeds.py that tests/feeds_live_14224.rs does not compare with Python in live mode.
+dashboard_feed_live/names-restored: the tmux name restore is newer than the recordings
+dashboard_feed_live/names-ambiguous: the tmux name restore is newer than the recordings
+dashboard_feed_live/names-tmux-fails: the tmux name restore is newer than the recordings
+dashboard_feed_live/ledger-is-dir-keeps-accounts: the case is newer than the recordings
+dashboard_feed_live/ledger-missing-keeps-accounts: the case is newer than the recordings
+board_feed_live/cooldown-held: the GitHub cooldown stamp is newer than the recordings
+board_feed_live/cooldown-over: the GitHub cooldown stamp is newer than the recordings
+board_feed_live/cooldown-bad-json: the GitHub cooldown stamp is newer than the recordings
+board_feed_live/no-rig: differs by design; live mode stops without a board table, and the script has its table in its code

@@ -48,6 +48,7 @@ from typing import Any
 from . import gate
 from .guard import NO_CREDENTIAL_ENV, PM_HISTORY_ENV
 from .rundir import RunDir, remaining_s
+from .sample import parse_sample
 
 RUN_LABEL = "trusty-cloud.run"
 LINK_MODELS = ("live", "fake-upstream")   # #14140: both open the tunnel and the forwarder sidecar
@@ -232,6 +233,10 @@ class Node:
         raise NotImplementedError
 
     def exec_argv(self, script: str) -> list[str]:
+        raise NotImplementedError
+
+    def home_env(self) -> dict[str, str]:
+        """#14197: what gives a node command the `HOME` that the run's tcode has. A node kind must say so itself."""
         raise NotImplementedError
 
     def check_test(self) -> None:
@@ -460,6 +465,9 @@ class EvoNode(Node):
     def exec_argv(self, script: str) -> list[str]:
         return self._ssh(self._docker("exec", "-i", self.container, "sh", "-c", script))
 
+    def home_env(self) -> dict[str, str]:
+        return {}                               # the container's own HOME; nothing of this Mac's passes over ssh
+
     def check_test(self) -> None:
         """#14140: the test runs only in a labelled container, which every stop removes; also for an old run.json.
         Test: `tests.test_evo_test_image.EvoTestImageTest`.
@@ -593,39 +601,3 @@ def forward_port(url: str) -> int:
     if parts.hostname != "127.0.0.1":
         raise NodeError(f"live on the node needs --signer-url http://127.0.0.1:<port> (the coder's loopback), not {url}")
     return parts.port or 80
-
-
-def parse_size(text: str) -> int | None:
-    """`45.6MiB` -> bytes; `None` when it does not parse."""
-    units = {"b": 1, "kb": 1000, "kib": 1024, "mb": 1000**2, "mib": 1024**2,
-             "gb": 1000**3, "gib": 1024**3, "tb": 1000**4, "tib": 1024**4}
-    text = text.strip()
-    num = "".join(ch for ch in text if ch.isdigit() or ch == ".")
-    unit = text[len(num):].strip().lower()
-    if not num or unit not in units:
-        return None
-    return int(float(num) * units[unit])
-
-
-def parse_sample(text: str) -> dict[str, Any] | None:
-    """Parse `CPU%|used / limit`, `---`, then cgroup `cpu.stat` lines."""
-    head, _, stat = text.partition("---")
-    out: dict[str, Any] = {}
-    line = head.strip().splitlines()[-1] if head.strip() else ""
-    if "|" in line:
-        cpu, _, mem = line.partition("|")
-        try:
-            out["cpu_pct"] = float(cpu.strip().rstrip("%"))
-        except ValueError:
-            pass
-        used, _, limit = mem.partition("/")
-        if parse_size(used) is not None:
-            out["mem_bytes"] = parse_size(used)
-        if parse_size(limit) is not None:
-            out["mem_limit_bytes"] = parse_size(limit)
-    for row in stat.splitlines():
-        parts = row.split()
-        if len(parts) == 2 and parts[0] in ("nr_periods", "nr_throttled", "throttled_usec", "memory_peak") \
-                and parts[1].isdigit():
-            out[parts[0]] = int(parts[1])
-    return out or None
