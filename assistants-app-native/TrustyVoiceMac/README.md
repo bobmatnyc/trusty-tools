@@ -44,8 +44,8 @@ in the pane beside it. Full is an ordinary window with a toolbar. A dictation, a
 - Full is in the Dock, hidden or on another Space: Mini stands in for it while something happens. The user's choice stays Full.
 - The user opens Full in a dictation: it comes without the keyboard. A click on the Dock icon always brings Full back.
 
-A kept text comes into Mini, in the place of the wave and the paste lines, and Mini does not move: the reason in two short lines, the text,
-and Insert, Copy and Discard (`HeldFace`). It stays until one of them or a new recording. Only while Full is open and the user types in
+A kept text comes into Mini, in the place of the wave and the paste lines: the reason in two short lines, the text,
+and Insert, Copy and Discard (`HeldFace`). Mini moves for it only when a part of the face is off the screen. It stays until one of them or a new recording. Only while Full is open and the user types in
 another app, a separate notice shows the same in the upper middle of the screen that they work on; with the keyboard in Full, Full shows it.
 `heldPlace` says which one place it is. Insert puts the text into the field that has the focus at the click; where it is missing, because the text
 may have arrived or is hidden, a line says so. Neither Mini nor the notice takes the keyboard, and no key belongs to them.
@@ -54,6 +54,11 @@ click gets an answer. The buttons in Mini have colours of their own on a solid p
 When a password field is or may have been near, no window shows the text, also not Full and the list, and it stays hidden; Copy still
 works. While Mini or the notice shows a text, the app looks twice a second for such a field. Lists and panels open beside Mini as ever, but
 not beside the notice. A refused start or quit brings the text to the user again.
+
+Known limit: a lock or the sleep of the Mac does not hide a text that is kept already. It is there again after the unlock, as before it; only a
+text whose recording ended by the lock is hidden.
+
+Known limit: the separate notice does not show that its buttons wait, and it gives an early click no answer.
 
 When Full is the active window at the stop, the target field is not, so the text is kept and not inserted. Leaving Full
 hides this app, which gives the keyboard back to the app before. `Trace.swift` is the one place that chooses the drawing of
@@ -243,7 +248,7 @@ changes it to v3 with 25 languages, 483 MB; change `../TrustyVoiceParakeet/Licen
 `THIRD_PARTY_NOTICES.md` with it. The app checks the SHA-256 of all files after the download and before
 each load. They are in `~/Library/Application Support/io.trusty.voice.mac/Models`, outside the backup.
 Parakeet and Whisper keep the sound in memory and recognize it after Stop. A recording ends by itself after 60 minutes,
-which are 230 MB, and its text waits in the pane.
+which are 230 MB, and its text is kept and not inserted.
 
 Whisper is OpenAI's large-v3-turbo in the Core ML version of Argmax, 629 MB with its tokenizer. It writes the
 language of the Mac and never translates. WhisperKit gets both from checked folders; its own loader would fetch a
@@ -260,16 +265,21 @@ Whisper invents sentences where nobody speaks. These rules stop them:
 
 Quiet sound never deletes words, it makes the text uncertain. The text is uncertain when nothing in the
 recording is louder than 0.02 (the limit of WhisperKit's `EnergyVAD`), when a part is quieter than 0.02 and less
-than a tenth of the loudest sound, or when a part is only words in round brackets. An uncertain text is not
-inserted. It waits in the pane, complete, and the user copies it.
+than a tenth of the loudest sound, or when a part is only words in round brackets. An uncertain text is kept, complete,
+and not inserted. When the only doubt is quiet sound, the reason is "Too quiet".
+
+`QuietSpeech` has a rule that would insert the text of a quiet recording when its words are clearly above the background, Whisper was sure at
+its first attempt, and there is no other doubt. The rule is switched off (`isSwitchedOn`), so every quiet text is kept. Its limits are starting
+values and not measured; `scripts/remote-model-test.sh measure` prints the numbers for them. Meanwhile the rule only writes what it
+would say into the log.
 
 Whisper takes 30 seconds at once, and WhisperKit's own cut between two windows can lose a word. So the app cuts a
 recording over 30 seconds itself, in the middle of a silent pause: at least 0.2 seconds at or below 0.003. It takes
 the widest pause in the second half of each window. If a pause goes on after the 30 seconds, it cuts there.
 
 Known limit: when more than 30 seconds have no such pause, because the user speaks on or the room is louder than 0.003,
-WhisperKit cuts this stretch by itself, and a word can be missing. The text is then not inserted. It waits in the
-pane, which says that words may be missing.
+WhisperKit cuts this stretch by itself, and a word can be missing. The text is then kept and not inserted, and its reason
+says that words may be missing.
 
 Known limit: WhisperKit itself can skip a very unclear stretch of the sound, up to 30 seconds, and it does not
 tell the app. Such words are missing without a message.
@@ -318,11 +328,13 @@ When the app in front does not say which field has the focus, it is asked again 
 The old clipboard comes back once the field changed, or after five seconds.
 It stays on this Mac then, so Universal Clipboard no longer offers it to other devices.
 
-Sleep, a dark or locked screen or another user ends the recording. The text waits in the pane, hidden and not listed, because nobody can tell then whether a password
+Sleep, a dark or locked screen or another user ends the recording. The text is kept, hidden and not listed, because nobody can tell then whether a password
 field had the focus. Copy has it.
 
 The log of macOS, subsystem `io.trusty.voice.mac`, category `dictation`, says why a text was kept: also the cause of a missing
 field, each rule that made a text uncertain, and a press of the shortcut that did nothing. It has fixed names and numbers only.
+For each dictation with Whisper that has a text, one more event has rounded numbers: how loud the sound and its background were, how sure Whisper was,
+whether the text went in, and what the rule for quiet speech says. There is none when a password field was or may have been near.
 
 ## The wave
 
@@ -372,7 +384,7 @@ focus by itself before the first answer, the user clicks there with another butt
 before this app has handled the stop.
 
 The shortcut starts a new recording while a kept text waits, if that text is in this list at that moment. If it is not,
-because a password field was near or the user removed it, nothing starts and the notice says so. The Start button and the menu always
+because a password field was near or the user removed it, nothing starts, and Mini, Full or the notice says so. The Start button and the menu always
 ask for the kept text first. The list marks each text that was not inserted. One that made room for a new recording has an orange point
 until it is copied or removed: the limits of the list do not touch it, and a quit asks for it. Nothing inserts it later.
 
@@ -391,7 +403,7 @@ They show their fields to other programs only when asked. The app's class in its
 Chromium waits two seconds after `AXEnhancedUserInterface`. That switch can disturb window managers, so
 it comes second. A field that shows after the first second counts only when nobody clicked or typed since
 the start. In a window of this app that holds from the first moment, because a click there can open a name
-field. When no field is found, the pane names the case without any text of the app.
+field. When no field is found, the notice, Full and the log name the case without any text of the app; Mini says only that none was found.
 
 ## Permissions
 

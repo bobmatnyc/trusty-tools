@@ -20,7 +20,7 @@ public struct SpokenPart: Equatable, Sendable {
 /// Why: Whisper invents sentences such as "Thank you." where nobody speaks. They must never reach the user's field,
 /// but real words that are only quiet must not get lost.
 /// What: a `Recognizer` that says where it heard each part. Only silence is left out, before and after the
-/// recognition. Quiet sound makes the text uncertain, so that it waits in the pane; so does a long stretch
+/// recognition. Quiet sound makes the text uncertain, so that it is kept and not inserted; so does a long stretch
 /// without a pause, where a word may be missing. Marks and descriptions of noise are no words; a part in round
 /// brackets can be both, so it is uncertain. `QuietSpeech` has the rule for a quiet recording, which is switched off.
 /// Test: `SpokenPartTests`

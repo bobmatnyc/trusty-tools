@@ -209,7 +209,7 @@ public enum Phase: Equatable, Sendable {
     }
 
     /// The Mac goes to sleep, or its screen is locked. The microphone must not stay open or open again
-    /// later, and text must not go anywhere without the user. What they said so far stays in the pane.
+    /// later, and text must not go anywhere without the user. What they said so far is kept.
     public func interrupt() {
         desk.askToEnd(.asleep)
         switch phase {
