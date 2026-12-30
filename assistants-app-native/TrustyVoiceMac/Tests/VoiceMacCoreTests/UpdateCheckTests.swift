@@ -64,6 +64,27 @@ import Testing
         #expect(look() == .failed)
     }
 
+    /// It is read before the signature is known.
+    @Test func aDescriptionThatIsTooLargeIsNotRead() throws {
+        try put("20")
+        let file = folder.appending(path: "build-20/Contents/Info.plist")
+        for (size, isFound) in [(1_000, true), (UpdateFolder.Description.limit, false)] {
+            let list = ["CFBundleVersion": "20", "LSMinimumSystemVersion": "26.0", "more": String(repeating: "a", count: size)]
+            try PropertyListSerialization.data(fromPropertyList: list, format: .xml, options: 0).write(to: file)
+            let answer = look()
+            #expect(isFound ? number(answer) == 20 : answer == .failed)
+        }
+    }
+
+    @Test(arguments: ["build-20/Contents/Info.plist", "build-20/Contents", "build-20"]) func aLinkIsNotFollowed(path: String) throws {
+        try put("20")
+        #expect(number(look()) == 20)
+        let link = folder.appending(path: path), target = folder.appending(path: "elsewhere")
+        try FileManager.default.moveItem(at: link, to: target)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
+        #expect(look() == .failed)
+    }
+
     @Test func aCopyThatIsNotFinishedIsNotSeen() throws {
         try put("20", name: ".part-20")
         #expect(look() == .upToDate)

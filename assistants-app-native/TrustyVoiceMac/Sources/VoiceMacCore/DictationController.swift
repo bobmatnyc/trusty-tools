@@ -130,6 +130,9 @@ public enum Phase: Equatable, Sendable {
     /// `inputCount` at the start and, once it came, right after the stop.
     @ObservationIgnored private var inputs: (start: Int, stop: Int?) = (0, nil)
     @ObservationIgnored private var work: Task<Void, Never>?
+    /// The question that is on the screen now. Meanwhile no key, button or menu line of the app changes the work, so that
+    /// "Keep" keeps all of it; only a lock or the sleep of the Mac still ends it.
+    public var shownQuitQuestion: QuitQuestion? { didSet { syncHotKeys() } }
     /// How many calls to close the microphone are under way.
     @ObservationIgnored private var closings = 0
     var isMicrophoneClosing: Bool { closings > 0 }
@@ -210,7 +213,7 @@ public enum Phase: Equatable, Sendable {
     public func interrupt() {
         desk.askToEnd(.asleep)
         switch phase {
-        case .starting, .preparing: cancel()
+        case .starting, .preparing: throwAway()
         case .recording: stop(early: true, isLocked: true)
         case .transcribing: brokeEarly = true
         case .inserting: insertion.stop()
@@ -220,6 +223,7 @@ public enum Phase: Equatable, Sendable {
 
     /// The buttons and the menu, and the shortcut but for a kept text; see `pressShortcut`.
     public func toggle() {
+        guard !ignoresForQuestion() else { return }
         guard draft == nil else { return }
         guard desk.holder == nil else { return desk.askToEnd(.shortcut) }
         switch phase {
@@ -237,6 +241,17 @@ public enum Phase: Equatable, Sendable {
 
     /// Esc and the Cancel button: the sound and the text are thrown away.
     public func cancel() {
+        if shownQuitQuestion == nil { throwAway() }
+    }
+
+    /// For the shortcut and the buttons.
+    func ignoresForQuestion() -> Bool {
+        guard shownQuitQuestion != nil else { return false }
+        ports.log.note(.ignoredPress(.quitQuestion))
+        return true
+    }
+
+    private func throwAway() {
         switch phase {
         case .starting, .preparing, .recording, .transcribing: break
         case .idle, .inserting, .notice, .held: return
@@ -283,8 +298,10 @@ public enum Phase: Equatable, Sendable {
     }
 
     /// The one check of every way to quit. False while text waits that the user has not copied or discarded, and in the middle of
-    /// a recording until the user has said yes to `quitQuestion`.
-    public func prepareToQuit(isConfirmed: Bool = false) -> Bool {
+    /// a recording until the user has said yes to `quitQuestion`. `confirmed` is the question that got the yes; it counts for
+    /// no other. A second quit while a question is there answers nothing.
+    public func prepareToQuit(confirmed: QuitQuestion? = nil) -> Bool {
+        guard shownQuitQuestion == nil else { return false }
         if case .held = phase {
             refuseForHeldText()
             return false
@@ -296,9 +313,9 @@ public enum Phase: Equatable, Sendable {
             return false
         }
         if refusesQuitForEarlierText() { return false }
-        guard isConfirmed || quitQuestion == nil else { return false }
+        if let quitQuestion, quitQuestion != confirmed { return false }
         desk.askToEnd(.quit)
-        cancel()
+        throwAway()
         downloadWork?.cancel()
         insertion.stop()
         insertion.restoreClipboard()

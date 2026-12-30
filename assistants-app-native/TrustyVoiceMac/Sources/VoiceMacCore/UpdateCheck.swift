@@ -70,11 +70,12 @@ public struct UpdateFolder: Sendable {
         return best.map { .ready($0) } ?? (isWrong ? .failed : .upToDate)
     }
 
-    private struct Description: Equatable {
+    struct Description: Equatable {
+        static let limit = 64 * 1_024
         let number: Int, system: [Int]
 
         init?(_ place: URL) {
-            guard let data = try? Data(contentsOf: place.appending(path: "Contents/Info.plist")),
+            guard let data = Self.read(place),
                   let list = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
                   let number = (list["CFBundleVersion"] as? String).flatMap({ Int($0) }),
                   let system = list["LSMinimumSystemVersion"] as? String else { return nil }
@@ -82,6 +83,25 @@ public struct UpdateFolder: Sendable {
             guard !parts.isEmpty, !parts.contains(nil) else { return nil }
             self.number = number
             self.system = parts.compactMap { $0 }
+        }
+
+        /// It is read before the signature is checked, so it can be anything. Only a plain file in plain folders counts, and
+        /// never more than `limit` bytes; ours has about 2 KB.
+        private static func read(_ place: URL) -> Data? {
+            let contents = place.appending(path: "Contents")
+            // Without a slash at the end, which would follow a link.
+            for folder in [place.path, contents.path] {
+                guard let kind = try? FileManager.default.attributesOfItem(atPath: folder)[.type] as? FileAttributeType,
+                      kind == .typeDirectory else { return nil }
+            }
+            // A pipe must not hold the check.
+            let number = open(contents.path + "/Info.plist", O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+            guard number >= 0 else { return nil }
+            let file = FileHandle(fileDescriptor: number, closeOnDealloc: true)
+            var info = stat()
+            guard fstat(number, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_size <= limit,
+                  let data = try? file.read(upToCount: limit + 1), data.count <= limit else { return nil }
+            return data
         }
     }
 }

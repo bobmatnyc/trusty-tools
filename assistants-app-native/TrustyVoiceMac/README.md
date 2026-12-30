@@ -66,6 +66,8 @@ The menu of the robot opens in three more ways: a right click or Control click a
 Full, and the VoiceOver action Show Menu on each button of Mini. Mini never has the keyboard; with keys only, Control-F8 reaches the
 robot in the menu bar. The menu has the version with its build and Quit. Every quit goes through `prepareToQuit`: a kept text refuses
 it, and a dictation or the recording of a meeting is ended only after a question (`QuitQuestion`).
+While the question is there, Esc and Return mean "Keep", and neither the shortcut nor a button or menu line changes the work; a yes
+counts only for the work it was asked about. A lock or the sleep of the Mac still ends a recording and keeps its text.
 
 "Check for Updates" in that menu looks once into `~/Library/Application Support/io.trusty.voice.mac/Updates`, where each new build is a
 signed app in a folder such as `build-20`. `UpdateFolder` offers only a newer number for this processor and this macOS, signed by the

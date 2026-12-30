@@ -85,6 +85,7 @@ extension DictationController {
     /// The shortcut. A kept text that is safe in the list makes room for a new recording; any other one waits first, as
     /// with the buttons and the menu. The new recording gets its own target, and nothing inserts the old text later.
     func pressShortcut() {
+        guard !ignoresForQuestion() else { return }
         guard draft == nil, desk.holder == nil, isHeldTextSaved else { return toggle() }
         history.setWaiting(heldID, true)
         heldID = nil

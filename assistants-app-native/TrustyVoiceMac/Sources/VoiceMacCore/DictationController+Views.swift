@@ -117,6 +117,8 @@ extension DictationController {
     public func switchView() { switchView(to: isFullVisible ? .mini : .full) }
 
     public func switchView(to mode: ViewMode) {
+        // The change to Mini ends the recording of a meeting.
+        guard shownQuitQuestion == nil else { return }
         viewMode = mode
         ports.store.viewMode = mode
         isViewOpen = true

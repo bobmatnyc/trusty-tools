@@ -22,14 +22,38 @@ public enum QuitQuestion: Sendable {
     public var keep: String { self == .dictation ? "Keep Dictating" : "Keep Recording" }
 }
 
+/// Why: a key that is still down after the answer would act in the app that gets the keyboard back, or cancel the recording.
+/// What: Esc, Return and Enter change nothing but the question: they keep the work. They count when they come up, and only
+/// when they went down while the question was there.
+/// Test: `QuitTests`
+public struct QuitQuestionKeys: Sendable {
+    public enum Step: Sendable { case other, taken, keep }
+    private static let keep: Set<UInt16> = [Shortcut.escapeKeyCode, 36, 76]
+    private var down: UInt16?
+
+    public init() {}
+
+    public mutating func take(_ key: UInt16, isDown: Bool, isRepeat: Bool) -> Step {
+        guard Self.keep.contains(key) else { return .other }
+        if isDown {
+            if !isRepeat { down = key }
+            return .taken
+        }
+        guard down == key else { return .taken }
+        down = nil
+        return .keep
+    }
+}
+
 extension DictationController {
-    /// To be asked before `prepareToQuit(isConfirmed:)`. Nil while a kept text waits.
+    /// To be asked before `prepareToQuit(confirmed:)`. Nil while a kept text waits.
     public var quitQuestion: QuitQuestion? {
         guard !isInsertingHeldText, !hasEarlierText else { return nil }
         switch phase {
         case .held: return nil
-        case .recording, .transcribing, .inserting: return .dictation
-        case .idle, .starting, .preparing, .notice: return desk.holder == .meeting ? .meeting : nil
+        // In `.starting` the user may speak already; in `.preparing` the app says that the microphone is off.
+        case .starting, .recording, .transcribing, .inserting: return .dictation
+        case .idle, .preparing, .notice: return desk.holder == .meeting ? .meeting : nil
         }
     }
 }

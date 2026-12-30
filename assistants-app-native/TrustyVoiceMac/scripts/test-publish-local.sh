@@ -51,6 +51,14 @@ stops "no such app" "there is no app" "$publish" none "$(sum good)" released
 stops "another sum" "not the program" "$publish" good "$(sum old)" released
 stops "the same number" "not newer" "$publish" same "$(sum same)" released
 stops "an older number" "not newer" "$publish" old "$(sum old)" released
+app "$work/blank.app" none AAAAAAAAAA
+rm "$work/blank.app/Contents/Info.plist"
+app "$work/word.app" word AAAAAAAAAA
+stops "an installed app without a description" "number of the installed build" env TRUSTY_VOICE_INSTALLED="$work/blank.app" "$publish" good "$(sum good)" released
+stops "an installed number that is a word" "number of the installed build" env TRUSTY_VOICE_INSTALLED="$work/word.app" "$publish" good "$(sum good)" released
+stage noplist 20 AAAAAAAAAA
+rm "$work/mac/dist/noplist/Trusty Voice.app/Contents/Info.plist"
+stops "a new build without a description" "number of the new build" "$publish" noplist "$(sum noplist)" released
 stops "another team" "another signer" "$publish" other "$(sum other)" released
 stops "no team" "another signer" "$publish" adhoc "$(sum adhoc)" released
 stops "a damaged app" "damaged" "$publish" broken "$(sum broken)" released

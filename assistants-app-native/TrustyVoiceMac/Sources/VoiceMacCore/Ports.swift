@@ -180,7 +180,7 @@ public enum LogEvent: Equatable, Sendable {
 }
 
 /// What the app was busy with. `textKept`: the user has to copy or discard a text first.
-public enum IgnoredPress: Sendable { case textKept, starting, preparing, writing, inserting }
+public enum IgnoredPress: Sendable { case textKept, starting, preparing, writing, inserting, quitQuestion }
 
 @MainActor public protocol EventLog: AnyObject {
     func note(_ event: LogEvent)

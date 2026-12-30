@@ -16,7 +16,7 @@ import VoiceMacCore
     private var recording: RecordingFile?
     private var status: NSStatusItem?
     private var mainMenu: MainMenu?
-    private var isAskingAboutQuit = false
+    private var questionKeys = QuitQuestionKeys()
     private var isCheckingForUpdates = false
     private var updateAnswer: UpdateAnswer?
     private let updates = UpdateWatch(check: { await BuildSignature.check() }, pause: { try? await Task.sleep(for: $0) })
@@ -162,11 +162,18 @@ import VoiceMacCore
     /// is not cut off without a question.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let app else { return .terminateNow }
-        guard !isAskingAboutQuit else { return .terminateCancel }
-        let question = app.quitQuestion
-        if let question, !wantsQuit(question) { return .terminateCancel }
+        guard app.shownQuitQuestion == nil else {
+            showQuestion()
+            return .terminateCancel
+        }
+        // A yes counts only for its own question; other work that is there by then gets one of its own.
+        var confirmed: QuitQuestion?
+        while let question = app.quitQuestion, question != confirmed {
+            guard wantsQuit(question, app) else { return .terminateCancel }
+            confirmed = question
+        }
         // While the question was there, the dictation may have become a kept text.
-        guard app.prepareToQuit(isConfirmed: question != nil) else {
+        guard app.prepareToQuit(confirmed: confirmed) else {
             // Full can be covered, and its question must be seen.
             app.bringFullBack()
             return .terminateCancel
@@ -176,16 +183,37 @@ import VoiceMacCore
     }
 
     /// The recording goes on meanwhile.
-    private func wantsQuit(_ question: QuitQuestion) -> Bool {
-        isAskingAboutQuit = true
-        defer { isAskingAboutQuit = false }
+    private func wantsQuit(_ question: QuitQuestion, _ app: DictationController) -> Bool {
+        app.shownQuitQuestion = question
+        defer { app.shownQuitQuestion = nil }
         let alert = NSAlert()
         alert.messageText = question.title
         alert.informativeText = question.line
-        alert.addButton(withTitle: question.keep)
+        let keep = alert.addButton(withTitle: question.keep)
         alert.addButton(withTitle: "Quit")
+        questionKeys = QuitQuestionKeys()
+        let monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { [weak self] event in
+            guard let self else { return event }
+            let isDown = event.type == .keyDown
+            switch questionKeys.take(event.keyCode, isDown: isDown, isRepeat: isDown && event.isARepeat) {
+            case .other: return event
+            case .taken: return nil
+            case .keep:
+                keep.performClick(nil)
+                // The alert looks at its answer only after another event.
+                if let next = NSEvent.otherEvent(with: .applicationDefined, location: .zero, modifierFlags: [], timestamp: 0,
+                                                 windowNumber: 0, context: nil, subtype: 0, data1: 0, data2: 0) {
+                    NSApplication.shared.postEvent(next, atStart: false)
+                }
+                return nil
+            }
+        }
+        defer { if let monitor { NSEvent.removeMonitor(monitor) } }
         return showInFront(alert) == .alertSecondButtonReturn
     }
+
+    /// The question can be behind the windows of another app.
+    @objc private func showQuestion() { NSApplication.shared.activate() }
 
     /// The app in front gets the keyboard back afterwards, so that a dictated text can still go in.
     private func showInFront(_ alert: NSAlert) -> NSApplication.ModalResponse {
@@ -203,6 +231,10 @@ import VoiceMacCore
         guard let app else { return }
         app.refreshPermissions()
         menu.removeAllItems()
+        // Nothing here may change what the question is about.
+        guard app.shownQuitQuestion == nil else {
+            return add(to: menu, "Quit Trusty Voice? Show the Question", #selector(showQuestion))
+        }
         if app.menuSign == .message {
             if case .held = app.phase {
                 add(to: menu, "Text Was Kept. Show It", #selector(showPane))

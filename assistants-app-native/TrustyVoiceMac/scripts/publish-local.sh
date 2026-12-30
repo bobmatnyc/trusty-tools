@@ -28,8 +28,10 @@ rule="anchor apple generic and identifier \"io.trusty.voice.mac\" and certificat
 # sound <app>: ours, whole, and the program that was named.
 sound() { codesign --verify --strict -R="$rule" "$1" 2>/dev/null && [ "$(sum "$1/Contents/MacOS/TrustyVoiceMac")" = "$want" ]; }
 sound "$app" || fail "the app is damaged, from another signer, or not the program with this sum."
-new=$(number "$app") old=$(number "$installed")
-[[ $new =~ ^[1-9][0-9]*$ && $old =~ ^[1-9][0-9]*$ ]] || fail "a build number cannot be read."
+new=$(number "$app") || new=''
+old=$(number "$installed") || old=''
+[[ $new =~ ^[1-9][0-9]*$ ]] || fail "the number of the new build cannot be read."
+[[ $old =~ ^[1-9][0-9]*$ ]] || fail "the number of the installed build cannot be read."
 [ "$new" -gt "$old" ] || fail "build $new is not newer than the installed build $old."
 place="$updates/build-$new"
 [ ! -e "$place" ] && [ ! -L "$place" ] || fail "$place is there already."
