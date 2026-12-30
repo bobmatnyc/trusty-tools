@@ -93,6 +93,22 @@ import Foundation
                      mark: field.isReadable ? field.text.hashValue : nil,
                      role: field.isEditable ? "AXTextArea" : "AXGroup", isOwn: own.contains(focused))
     }
+    /// Set to keep the answer of the next `askForSecureField` until `answer`, as an app that hangs.
+    var hangs = false
+    private var asking: CheckedContinuation<Void, Never>?
+    var isAsked: Bool { asking != nil }
+    func answer() {
+        hangs = false
+        asking?.resume()
+        asking = nil
+    }
+    func askForSecureField() -> Task<Bool, Never> {
+        let isSecure = focusedField()?.isSecure == true, hangs = hangs
+        return Task {
+            if hangs { await withCheckedContinuation { asking = $0 } }
+            return isSecure
+        }
+    }
     func frontApp() -> Int32? { app }
     var kind = AppKind.electron
     private(set) var switches: [FieldSwitch] = []

@@ -4,8 +4,8 @@ import Testing
 
 /// The form of a paste: a tube that lies on its side and turns upwards at the front.
 struct PasteTubeTests {
-    /// More than one whole turn of 2.4 seconds, after the tube has appeared.
-    private let times = (0...1_300).map { 0.1 + Double($0) / 480 }
+    /// More than one whole turn of 2.4 seconds.
+    private let times = (0...1_300).map { Double($0) / 480 }
 
     /// From the axis of the tube: -90 at the lower edge, 0 at the front, 90 at the upper edge.
     private func degrees(_ line: PasteLines.Line) -> Double { asin(min(max(2 * line.height - 1, -1), 1)) * 180 / .pi }
@@ -47,15 +47,12 @@ struct PasteTubeTests {
         }
     }
 
-    @Test func theTubeFadesInFromNothing() {
-        #expect(PasteLines.lines(at: 0).allSatisfy { $0.opacity == 0 })
-        var before = 0.0
-        for step in 1...10 {
-            let most = PasteLines.lines(at: Double(step) / 100).map(\.opacity).max() ?? 0
-            #expect(most > before)
-            before = most
+    /// Also the picture of a window that counts as hidden, and the first one after a key press or a stop.
+    @Test func theWholeTubeIsThereFromTheFirstMoment() {
+        for time in [0, 0.001, 0.016, 0.05] {
+            let seen = PasteLines.lines(at: time).map(\.opacity).filter { $0 > 0.1 }
+            #expect(seen.count >= 5 && (seen.max() ?? 0) > 0.94)
         }
-        #expect(before > 0.94)
     }
 
     @Test(arguments: [StandingWave.Form.dome, .line]) func bothEndsOfEveryLineHaveTheSameHeight(form: StandingWave.Form) {

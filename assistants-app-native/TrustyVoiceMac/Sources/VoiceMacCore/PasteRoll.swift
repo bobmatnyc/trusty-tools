@@ -15,9 +15,6 @@ public struct PasteRoll: Equatable, Sendable {
         self.ended = ended
     }
 
-    /// Right after a recording. The lines have appeared already, so the wave turns into them without an empty picture.
-    static func afterCapture(at end: Date) -> PasteRoll { PasteRoll(began: end.addingTimeInterval(-PasteLines.fadeIn)) }
-
     /// For VoiceOver, in the place of the wave.
     public var label: String { ended != nil ? "Not recording." : isPaste ? "Pasting" : "Writing" }
 }
@@ -31,7 +28,7 @@ public enum Band: Equatable, Sendable {
 /// Why: writing and pasting must look like something else than a recording.
 /// What: level lines on a tube that lies on its side and turns, so that they go up at the front, into the field. They sit at
 /// even angles; seen from the front they are closer together, thinner and fainter near both edges of the band. The far side
-/// is not drawn. The whole tube is there from the first moment, because a paste is short.
+/// is not drawn. The whole tube is there at full strength from the first moment, so no picture is empty.
 /// Test: `PasteBandTests`, `PasteTubeTests`
 public enum PasteLines {
     public struct Line: Equatable, Sendable {
@@ -51,21 +48,18 @@ public enum PasteLines {
     private static let spacing = rise / Double(count)
     /// How long the last lines are seen after the paste. A paste can take only 0.2 seconds, too short to be seen well.
     static let tail = 0.5
-    /// Seconds in which the tube appears.
-    static let fadeIn = 0.1
 
     /// `time`: seconds since `PasteRoll.began`. After `end` no line comes any more, and all of them fade.
     public static func lines(at time: Double, endedAt end: Double? = nil) -> [Line] {
         let time = time.isFinite ? min(max(time, 0), 1e6) : 0, newest = Int(time / spacing)
         let rest = end.map { min(max(1 - (time - $0) / tail, 0), 1) } ?? 1
-        let strength = rest * smooth(time / fadeIn)
         return ((newest - count)...newest).compactMap { (id: Int) -> Line? in
             // 0...1 over the front half.
             let way = (time - Double(id) * spacing) / rise
             guard way >= 0, way < 1, rest > 0, Double(id) * spacing <= end ?? .infinity else { return nil }
             // 0 at both edges, 1 nearest to the eye.
             let front = sin(.pi * way)
-            return Line(id: id, height: (1 - cos(.pi * way)) / 2, opacity: pow(front, 1.5) * strength, width: 0.6 + 0.6 * front)
+            return Line(id: id, height: (1 - cos(.pi * way)) / 2, opacity: pow(front, 1.5) * rest, width: 0.6 + 0.6 * front)
         }
     }
 

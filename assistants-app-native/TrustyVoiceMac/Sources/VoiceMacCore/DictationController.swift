@@ -455,23 +455,27 @@ public enum Phase: Equatable, Sendable {
     private func stop(early: Bool, isLocked: Bool = false) {
         let id = run, stopped = ContinuousClock.now
         inputs.stop = ports.focus.inputCount
-        if !isLocked, isSecure(ports.focus.focusedField()) { isPrivate = true }
         if early { brokeEarly = true }
         // Together with the phase, so that no picture is between the wave and the lines.
-        pasteRoll = .afterCapture(at: .now)
+        pasteRoll = PasteRoll(began: .now)
         phase = .transcribing
         ports.log.note(.stopped)
-        enqueue { [weak self] in await self?.deliver(id, stopped) }
+        if !isLocked, ports.focus.isKeyboardProtected { isPrivate = true }
+        // Asked at the stop, answered later: an app that hangs holds neither the lines nor the end of the capture.
+        let password = isLocked ? nil : ports.focus.askForSecureField()
+        enqueue { [weak self] in await self?.deliver(id, stopped, password) }
     }
 
-    private func deliver(_ id: Int, _ stopped: ContinuousClock.Instant) async {
+    /// `password`: whether a password field had the focus at the stop.
+    private func deliver(_ id: Int, _ stopped: ContinuousClock.Instant, _ password: Task<Bool, Never>?) async {
         guard id == run else { return }
         await closeMicrophone().value
         guard id == run else { return }
         let transcript = await transcriber.finish()
         let seconds = stopped.duration(to: .now) / .seconds(1)
-        let field = await target?.value
+        let field = await target?.value, hadPassword = await password?.value == true
         guard id == run else { return }
+        if hadPassword { isPrivate = true }
         // From here on there is only this text: in the field, in the pane and in the list.
         let text = words.vocabulary.applied(to: singleLine(transcript.text))
         guard !text.isEmpty else {

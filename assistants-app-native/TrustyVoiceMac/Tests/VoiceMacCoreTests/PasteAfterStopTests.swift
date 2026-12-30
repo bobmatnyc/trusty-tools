@@ -33,6 +33,56 @@ import Testing
         await rig.app.settle()
     }
 
+    /// An app that hangs can keep each question for half a second. The lines and the end of the capture do not wait for it.
+    @Test func anAppThatHangsHoldsNeitherTheLinesNorTheCapture() async {
+        await rig.record()
+        rig.mac.hangs = true
+        rig.keys.press(13, .option)
+        #expect(rig.app.band != .idle && rig.app.band != .recording && rig.app.phase == .transcribing)
+        await rig.wait { rig.mac.isAsked && !rig.microphone.isOpen }
+        #expect(rig.mac.isAsked && !rig.microphone.isOpen)
+        await rig.letOthersRun()
+        #expect(rig.app.phase == .transcribing && rig.app.statusWord == "Writing" && rig.mac.presses == 0, "nothing goes in before the answer")
+        rig.mac.answer()
+        await rig.app.settle()
+        #expect(rig.app.phase == .idle && rig.mac.fields[1]?.text == "secret words" && rig.app.history.entries.count == 1)
+    }
+
+    /// The question is about the moment of the stop, however late its answer comes.
+    @Test func aPasswordFieldAtTheStopCountsAlsoWithALateAnswer() async {
+        await rig.record()
+        rig.mac.hangs = true
+        rig.mac.fields[1]?.isSecure = true
+        rig.keys.press(13, .option)
+        rig.mac.fields[1]?.isSecure = false
+        await rig.wait { rig.mac.isAsked }
+        rig.mac.answer()
+        await rig.app.settle()
+        #expect(rig.app.history.entries.isEmpty)
+    }
+
+    /// Protection of the keyboard is known at once, without a question.
+    @Test func aProtectedKeyboardAtTheStopCountsToo() async {
+        await rig.record()
+        rig.mac.isKeyboardProtected = true
+        rig.keys.press(13, .option)
+        rig.mac.isKeyboardProtected = false
+        await rig.app.settle()
+        #expect(rig.app.history.entries.isEmpty)
+    }
+
+    /// The target is the field of the start; a click right after the stop does not change that.
+    @Test func theFieldOfTheStartStaysTheTargetWhileAnAppHangs() async {
+        await rig.record()
+        rig.mac.hangs = true
+        rig.keys.press(13, .option)
+        rig.mac.focused = 2
+        await rig.wait { rig.mac.isAsked }
+        rig.mac.answer()
+        await rig.app.settle()
+        #expect(rig.app.phase == .held("secret words", .focusMoved) && rig.mac.presses == 0)
+    }
+
     /// An hourglass stays only before a recording.
     @Test func noHourglassAfterTheStop() async {
         rig.transcriber.beginHangs = true

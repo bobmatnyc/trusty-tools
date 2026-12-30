@@ -40,6 +40,26 @@ import VoiceMacCore
                      role: role)
     }
 
+    func askForSecureField() -> Task<Bool, Never> {
+        let front = frontApp()
+        if front == getpid() {
+            let isSecure = focusedField()?.isSecure == true
+            return Task { isSecure }
+        }
+        // Elements of its own, so nothing is shared with the main thread. The same way as `focusedElement`.
+        return Task.detached(priority: .userInitiated) { [self] in
+            var place = element(AXUIElementCreateSystemWide(), kAXFocusedUIElementAttribute)
+            if place == nil, let front {
+                let app = AXUIElementCreateApplication(front)
+                AXUIElementSetMessagingTimeout(app, 0.5)
+                place = element(app, kAXFocusedUIElementAttribute)
+            }
+            guard let place else { return false }
+            AXUIElementSetMessagingTimeout(place, 0.5)
+            return string(place, kAXSubroleAttribute) == kAXSecureTextFieldSubrole as String
+        }
+    }
+
     /// Asks the app in front only, and waits less than `focusedField`, because this runs without a wish of the user. A window of
     /// this app gets no cue.
     func focusedPlace() -> FocusedPlace? {
@@ -137,14 +157,14 @@ import VoiceMacCore
             && settable.boolValue
     }
 
-    private func value(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
+    private nonisolated func value(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
         var value: CFTypeRef?
         return AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success ? value : nil
     }
 
-    private func string(_ element: AXUIElement, _ name: String) -> String? { value(element, name) as? String }
+    private nonisolated func string(_ element: AXUIElement, _ name: String) -> String? { value(element, name) as? String }
 
-    private func element(_ element: AXUIElement, _ name: String) -> AXUIElement? {
+    private nonisolated func element(_ element: AXUIElement, _ name: String) -> AXUIElement? {
         guard let found = value(element, name), CFGetTypeID(found) == AXUIElementGetTypeID() else { return nil }
         return (found as! AXUIElement)
     }

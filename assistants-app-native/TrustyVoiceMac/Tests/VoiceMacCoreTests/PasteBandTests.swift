@@ -109,8 +109,11 @@ import Testing
         rig.pauses.isHeld = true
         rig.app.insertHeldText()
         #expect(rig.app.phase == .inserting && rig.app.band == .idle && rig.app.statusWord == "Inserting", "no recording has ended")
+        rig.mac.whenPressed = { [rig] in #expect(rig.app.pasteRoll == nil, "not before macOS took the key press") }
+        let before = Date.now
         await rig.wait { rig.pauses.isWaiting }
-        #expect(rig.app.isPasting)
+        #expect(rig.app.isPasting && (rig.app.pasteRoll?.began ?? .distantPast) >= before)
+        // `theWholeTubeIsThereFromTheFirstMoment` says what is seen then.
         rig.pauses.release()
         await rig.app.settle()
         #expect(!rig.app.isPasting && rig.app.phase == .idle)
@@ -195,14 +198,14 @@ import Testing
             for line in now.values where before[line.id] == nil && time > 0 { #expect(line.height < 0.01 && line.opacity < 0.01) }
             for line in before.values where now[line.id] == nil { #expect(line.height > 0.99 && line.opacity < 0.01) }
             for line in now.values {
-                if let old = before[line.id] { #expect(abs(line.opacity - old.opacity) < 0.04) }
+                if let old = before[line.id] { #expect(abs(line.opacity - old.opacity) < 0.03) }
             }
             before = now
         }
     }
 
-    @Test func fiveOrSixLinesAreSeenAfterTheFadeIn() {
-        for time in times where time >= PasteLines.fadeIn {
+    @Test func fiveOrSixLinesAreSeenAtEachMoment() {
+        for time in times {
             let seen = PasteLines.lines(at: time).filter { $0.opacity > 0.1 }
             #expect((5...6).contains(seen.count))
         }

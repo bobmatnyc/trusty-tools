@@ -14,6 +14,8 @@ import Testing
     private struct Shot {
         let name: String, band: Band, word: String
         var seconds = 0.0, isCalm = false
+        /// Drawn by the view of the app for a window that counts as hidden.
+        var isHidden = false
     }
 
     @Test(.enabled(if: PastePictureTests.folder != nil)) func theStatesAreDrawnIntoFiles() async throws {
@@ -29,7 +31,7 @@ import Testing
                 files += 2
             }
         }
-        #expect(files == 40)
+        #expect(files == 44)
     }
 
     private func shots() async -> [Shot] {
@@ -39,9 +41,10 @@ import Testing
         shots.append(Shot(name: "1-recording", band: rig.app.band, word: rig.app.statusWord))
         rig.transcriber.hangs = true
         rig.keys.press(13, .option)
-        // `seconds` counts from `began`, and at the stop the lines have appeared already.
-        shots.append(Shot(name: "8-stopped-first-picture", band: rig.app.band, word: rig.app.statusWord, seconds: PasteLines.fadeIn))
-        shots.append(Shot(name: "9-writing-after-1s", band: rig.app.band, word: rig.app.statusWord, seconds: PasteLines.fadeIn + 1))
+        // `seconds` counts from the stop.
+        shots.append(Shot(name: "8-stopped-first-picture", band: rig.app.band, word: rig.app.statusWord))
+        shots.append(Shot(name: "9-writing-after-1s", band: rig.app.band, word: rig.app.statusWord, seconds: 1))
+        shots.append(Shot(name: "11-hidden-window", band: rig.app.band, word: rig.app.statusWord, isHidden: true))
         shots.append(Shot(name: "10-writing-reduce-motion", band: rig.app.calmBand, word: rig.app.statusWord, isCalm: true))
         await rig.wait { rig.transcriber.isFinishing }
         rig.pauses.isHeld = true
@@ -50,7 +53,7 @@ import Testing
         // So long after the key press, which came one second after the stop.
         for (number, seconds) in [(2, 0.05), (3, 0.1), (4, 0.2)] {
             shots.append(Shot(name: "\(number)-pasting-\(Int(seconds * 1_000))ms", band: rig.app.band, word: rig.app.statusWord,
-                              seconds: PasteLines.fadeIn + 1 + seconds))
+                              seconds: 1 + seconds))
         }
         shots.append(Shot(name: "5-pasting-reduce-motion", band: rig.app.calmBand, word: rig.app.statusWord, isCalm: true))
         rig.pauses.release()
@@ -120,6 +123,7 @@ import Testing
             switch shot.band {
             case .recording:
                 ScopeDrawing(picture: Self.voice, form: form, isRecording: true, isCalm: false, date: Self.voice.arrival.addingTimeInterval(0.12))
+            case .rolling(let roll) where shot.isHidden: PasteBand(roll: roll, form: form, isVisible: false)
             case .rolling(let roll):
                 PasteDrawing(roll: roll, form: form, isCalm: shot.isCalm, date: roll.began.addingTimeInterval(shot.seconds))
             case .idle:

@@ -48,6 +48,8 @@ public struct Field: Equatable, Sendable {
     func focusedField() -> Field?
     /// The kind of the place with the keyboard focus, without its text. It must be quick and change nothing in the app in front.
     func focusedPlace() -> FocusedPlace?
+    /// Whether a password field has the focus at this moment. The answer can come later, and the main thread never waits for it.
+    func askForSecureField() -> Task<Bool, Never>
     /// Some app protects the keyboard, as password fields do. Known without Accessibility.
     var isKeyboardProtected: Bool { get }
     /// The app in front, also when its fields cannot be read.

@@ -20,6 +20,7 @@ public struct PasteBand: View {
     public var body: some View {
         Group {
             if isCalm || !isVisible {
+                // Also the first picture of a window that macOS has not reported as visible yet; at its start the whole tube is there.
                 PasteDrawing(roll: roll, form: form, isCalm: isCalm, date: roll.began)
             } else {
                 TimelineView(.animation(minimumInterval: 1.0 / 60)) { moment in
