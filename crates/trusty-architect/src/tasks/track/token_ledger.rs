@@ -10,13 +10,17 @@
 //! `session_share`, `snapshot`). Attribution is the script's: a main turn
 //! takes the last `Task:` prompt of its session within 12 h; a subagent turn
 //! takes its dispatch prompt's id, else its parent's task at its first line.
-//! The state file is a writer: it loads from and saves to a
-//! [`ShadowRoot`] only (#12292 item 3). A replaced, cut or returned
+//! The state lives in a [`TokenStore`] (`token_store`):
+//! [`TokenLedger::new`] keeps it in a [`ShadowRoot`] (#12292 item 3),
+//! [`TokenLedger::open`] in any store. A state that cannot be read is an
+//! error, never an empty ledger whose next save replaces it. A replaced, cut or returned
 //! transcript is reread whole and its counted turns (up to `hi`) skipped;
 //! each discovery prunes the file state (`token_prune`). See
 //! Architect df1e618b8c, 9222f6e13b.
 //! Test: `token_ledger_matches_python`, `token_reread_matches_python`,
-//! `token_prune_matches_python` (tests/tasks_track_part2.rs).
+//! `token_prune_matches_python` (tests/tasks_track_part2.rs),
+//! `restart_adds_zero_turns`, `open_refuses_a_bad_state_and_leaves_it`
+//! (tests/token_state_migration.rs).
 // #12292: W3d1 part 2.
 
 use std::collections::{BTreeMap, HashSet};
@@ -25,13 +29,13 @@ use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use serde::Serialize;
 use serde_json::Value;
 
 use super::events::is_truthy;
 use super::iso::{epoch, hour_epoch, hour_key};
 use super::shadow::ShadowRoot;
 use super::token_prune::prune_files;
+use super::token_store::{JsonFileStore, StateView, TokenStore, TokenStoreError, export_v1};
 use super::tokens::{
     UNATTRIBUTED, effort_of, prompt_task, split_key, thinking_tokens, unit, usage_counts,
 };
@@ -48,14 +52,15 @@ pub const SAVE_S: f64 = 30.0;
 pub const MAX_TIMELINE: usize = 400;
 
 pub use super::ledger_files::{Counts, FileState, Found, discover, raw_total};
-use super::ledger_files::{
-    ascii, has, num, py_max, py_mtime, reread_skip, split_lines, stamp, zero,
-};
+use super::ledger_files::{has, num, py_max, py_mtime, reread_skip, split_lines, stamp, zero};
 
 /// The incremental ledger. `rows` is `{"hour|session|task|effort": counts}`.
 pub struct TokenLedger {
     base: PathBuf,
-    shadow: Option<ShadowRoot>,
+    store: Option<Box<dyn TokenStore>>,
+    /// The load error of a [`Self::new`] ledger: every save answers it, so
+    /// the state it could not read is never replaced.
+    refused: Option<String>,
     clock: Box<dyn Fn() -> f64 + Send + Sync>,
     /// Per-file state, by path.
     pub files: BTreeMap<String, FileState>,
@@ -75,6 +80,7 @@ impl std::fmt::Debug for TokenLedger {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("TokenLedger")
             .field("base", &self.base)
+            .field("store", &self.store.as_ref().map(|s| s.location()))
             .field("files", &self.files.len())
             .field("rows", &self.rows.len())
             .field("generation", &self.generation)
@@ -83,16 +89,58 @@ impl std::fmt::Debug for TokenLedger {
 }
 
 impl TokenLedger {
-    /// `TokenLedger(base, state_path, clock)`; the state, when kept, is the
-    /// trial store's `task-tokens-state.json`.
+    /// Why: `TokenLedger(base, state_path, clock)` for the `task-tokens`
+    /// verb's trial store and the tests that keep a state there.
+    /// What: the ledger over `base` with its state in `shadow`'s
+    /// `task-tokens-state.json` (a shared [`JsonFileStore`]: it saves only
+    /// while no exclusive store holds the lock). A state that cannot be read
+    /// leaves the ledger empty and every save answering that error, so the
+    /// file stays as it was (the script loaded it as empty and
+    /// its next save replaced it).
+    /// Test: `token_reread_matches_python`,
+    /// `a_corrupt_state_is_never_replaced` (tests/token_state_migration.rs).
     pub fn new(
         base: &Path,
         shadow: Option<ShadowRoot>,
         clock: Box<dyn Fn() -> f64 + Send + Sync>,
     ) -> Self {
-        let mut led = Self {
+        let store = shadow
+            .map(|s| -> Box<dyn TokenStore> { Box::new(JsonFileStore::shared(s.token_state())) });
+        let mut led = Self::empty(base, store, clock);
+        if let Err(e) = led.load() {
+            tracing::warn!("task_tokens: cannot load state: {e}");
+            led.refused = Some(e.to_string());
+        }
+        led
+    }
+
+    /// Why: the dashboard and the `task-tokens` verb keep their state in a
+    /// store they hold, and must stop on a state they cannot read.
+    /// What: the ledger over `base` with the state `store` holds (empty when
+    /// it holds none yet); saves go to `store`.
+    /// Test: `restart_adds_zero_turns`, `open_refuses_a_bad_state_and_leaves_it`.
+    ///
+    /// # Errors
+    /// The stored state is unreadable, corrupt or of another version.
+    pub fn open(
+        base: &Path,
+        store: Box<dyn TokenStore>,
+        clock: Box<dyn Fn() -> f64 + Send + Sync>,
+    ) -> Result<Self, TokenStoreError> {
+        let mut led = Self::empty(base, Some(store), clock);
+        led.load()?;
+        Ok(led)
+    }
+
+    fn empty(
+        base: &Path,
+        store: Option<Box<dyn TokenStore>>,
+        clock: Box<dyn Fn() -> f64 + Send + Sync>,
+    ) -> Self {
+        Self {
             base: base.to_path_buf(),
-            shadow,
+            store,
+            refused: None,
             clock,
             files: BTreeMap::new(),
             rows: BTreeMap::new(),
@@ -101,62 +149,28 @@ impl TokenLedger {
             discovered: 0.0,
             saved: 0.0,
             list: Vec::new(),
-        };
-        led.load();
-        led
+        }
     }
 
-    fn load(&mut self) {
-        let Some(path) = self.shadow.as_ref().map(ShadowRoot::token_state) else {
-            return;
+    fn load(&mut self) -> Result<(), TokenStoreError> {
+        let Some(st) = self.store.as_ref().map(|s| s.load()).transpose()?.flatten() else {
+            return Ok(());
         };
-        let Ok(text) = std::fs::read(&path) else {
-            return;
-        };
-        let Ok(st) = serde_json::from_slice::<Value>(&text) else {
-            return;
-        };
-        if let (Some(1), Some(files), Some(rows)) = (
-            st.get("v").and_then(Value::as_i64),
-            st.get("files").and_then(Value::as_object),
-            st.get("rows").and_then(Value::as_object),
-        ) {
-            // An entry that is not an object with a string `kind` is skipped.
-            self.files = files
-                .iter()
-                .filter(|(_, v)| v.get("kind").is_some_and(Value::is_string))
-                .map(|(k, v)| (k.clone(), FileState::from_json(v)))
-                .collect();
-            self.rows = rows
-                .iter()
-                .map(|(k, v)| {
-                    let r = v.as_array().map_or_else(Vec::new, |a| {
-                        a.iter().map(|x| x.as_i64().unwrap_or(0)).collect()
-                    });
-                    (k.clone(), r)
-                })
-                .collect();
-            self.order = self.rows.keys().cloned().collect();
-        }
+        self.files = st.files;
+        self.rows = st.rows;
+        self.order = self.rows.keys().cloned().collect();
+        Ok(())
     }
 
     /// `snapshot()`: canonical JSON (sorted keys, `(",", ":")`, ASCII).
     pub fn snapshot(&self) -> String {
-        #[derive(Serialize)]
-        struct Snap<'a> {
-            files: &'a BTreeMap<String, FileState>,
-            rows: &'a BTreeMap<String, Counts>,
-            v: u8,
-        }
-        let snap = Snap {
+        export_v1(StateView {
             files: &self.files,
             rows: &self.rows,
-            v: 1,
-        };
-        serde_json::to_string(&snap).map_or_else(|_| String::new(), |s| ascii(&s))
+        })
     }
 
-    /// `save(force)`: write the snapshot to the trial store (at most every
+    /// `save(force)`: write the state to the store (at most every
     /// [`SAVE_S`] unless forced). A failure is logged, as the script does.
     pub fn save_shadow(&mut self, force: bool) {
         if let Err(e) = self.try_save_shadow(force) {
@@ -166,30 +180,34 @@ impl TokenLedger {
 
     /// [`Self::save_shadow`] answering the failure, for a caller that prints
     /// it (the CLI's `task_tokens: cannot save state: ...` line). A failed
-    /// save leaves the stored offsets where they were, so the next run reads
-    /// the same bytes again.
+    /// save leaves the stored state and offsets where they were, so the next
+    /// run reads the same bytes again.
     ///
     /// # Errors
-    /// The script's `OSError` text for the failed step.
+    /// The script's `OSError` text for the failed step, the lock holder, or
+    /// the load error of a ledger that could not read its state.
     // #12292: the save failure reaches the caller (the CLI prints it).
     pub fn try_save_shadow(&mut self, force: bool) -> Result<(), String> {
-        let Some(shadow) = self.shadow.clone() else {
+        if self.store.is_none() {
             return Ok(());
-        };
+        }
+        // An unread state is never replaced.
+        if let Some(e) = &self.refused {
+            return Err(e.clone());
+        }
         let now = (self.clock)();
         if !force && now - self.saved < SAVE_S {
             return Ok(());
         }
         self.saved = now;
-        let path = shadow.token_state();
-        let tmp = PathBuf::from(format!("{}.{}.tmp", path.display(), std::process::id()));
-        let os = |e: &std::io::Error, p: &Path| crate::writers::errno_text(e, &p.to_string_lossy());
-        std::fs::create_dir_all(shadow.dir()).map_err(|e| os(&e, shadow.dir()))?;
-        std::fs::write(&tmp, self.snapshot()).map_err(|e| os(&e, &tmp))?;
-        std::fs::rename(&tmp, &path).map_err(|e| {
-            let _ = std::fs::remove_file(&tmp);
-            os(&e, &tmp)
-        })
+        let view = StateView {
+            files: &self.files,
+            rows: &self.rows,
+        };
+        match self.store.as_mut() {
+            Some(store) => store.save(view).map_err(|e| e.to_string()),
+            None => Ok(()),
+        }
     }
 
     fn add(&mut self, key: String, counts: [i64; 5], thinking: i64) {
