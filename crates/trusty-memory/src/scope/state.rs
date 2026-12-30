@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use crate::AppState;
 
-use super::ScopeEngine;
+use super::{RecallSequence, ScopeEngine};
 
 /// The engine, when the daemon built one, and a recall's palace set.
 #[derive(Clone, Default)]
@@ -21,6 +21,9 @@ pub struct StateScope {
     pub engine: Option<Arc<ScopeEngine>>,
     /// When set, the palace listing keeps only these ids.
     pub palace_filter: Option<Arc<[String]>>,
+    /// The per-session recall order (mm-T0q), shared by the gate and the
+    /// recall handlers.
+    pub sequence: Arc<RecallSequence>,
 }
 
 impl AppState {

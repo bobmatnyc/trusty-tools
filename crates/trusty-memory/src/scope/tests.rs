@@ -310,7 +310,8 @@ async fn grant_for_read_allows_recall_only_for_its_session() {
 }
 
 /// Why: F8 — `recall_all` from Bound searches its own and granted palaces
-/// only; a caller-sent palace set is discarded.
+/// only; a caller-sent palace set is discarded. In report mode, with no miss
+/// recorded, the widen is audited `would_deny` (mm-T0q).
 /// Test: itself.
 #[tokio::test]
 async fn recall_all_from_bound_is_narrowed_to_own_and_granted() {
@@ -319,6 +320,11 @@ async fn recall_all_from_bound_is_narrowed_to_own_and_granted() {
         .grants
         .insert(("sess-a".into(), "b".into(), Access::Read), "g-1".into());
     let enforce = rig(ScopeMode::Enforce, source);
+    // mm-T0q: a widen follows a real miss on the selected palace.
+    enforce
+        .gate
+        .sequence()
+        .record("sess-a", RecallOutcome::Miss);
     for (method, mut params) in three_paths(
         "memory_recall_all",
         json!({ "q": "x", "scope": "all", SCOPE_PALACES_ARG: ["c"] }),
@@ -930,4 +936,220 @@ mod live_tm {
             "{gone:?}"
         );
     }
+}
+
+// ------------------------------------------------- recall order (mm-T0q)
+
+/// The refusal a widen before a miss answers.
+fn widen_refused() -> Result<(), (i64, String)> {
+    Err((
+        CODE_SCOPE_REFUSED,
+        "memory_recall_all: refused by project scope".to_string(),
+    ))
+}
+
+/// Why: owner direction 2026-12-30 — after a real miss on its own palace, a
+/// Bound caller widens with no new request, and the widen still covers only
+/// its own and granted palaces.
+/// Catches: a widen refused after a miss (the old would-deny), or a widen
+/// that reaches a palace with no grant.
+/// Test: itself.
+#[tokio::test]
+async fn widen_after_a_real_miss_is_allowed_and_narrowed() {
+    let enforce = rig(ScopeMode::Enforce, session("a"));
+    enforce
+        .gate
+        .sequence()
+        .record("sess-a", RecallOutcome::Miss);
+    let mut params = json!({ "q": "x", "scope": "all" });
+    assert_eq!(
+        admit(&enforce, Some(SHIM), "memory_recall_all", &mut params).await,
+        Ok(())
+    );
+    assert_eq!(
+        params[SCOPE_PALACES_ARG],
+        json!(["a"]),
+        "no grant: own only"
+    );
+    let record = enforce.audit.take().pop().expect("audited");
+    assert_eq!((record.verdict, record.class), ("allow", "bound"));
+    assert!(
+        record.reason.starts_with("widen after a miss"),
+        "{record:?}"
+    );
+
+    let report = rig(ScopeMode::Report, session("a"));
+    report.gate.sequence().record("sess-a", RecallOutcome::Miss);
+    let mut params = json!({ "q": "x" });
+    assert_eq!(
+        admit(&report, Some(SHIM), "memory_recall_all", &mut params).await,
+        Ok(())
+    );
+    assert_eq!(params, json!({ "q": "x" }), "report mode does not narrow");
+    assert_eq!(report.audit.take()[0].verdict, "allow");
+}
+
+/// Why: Fail-Open Check — no recorded recall, a hit, or another session's
+/// miss is not a miss; the widen is refused and audited.
+/// Catches: a sequence keyed on anything but the caller's own session, or a
+/// missing record read as permission.
+/// Test: itself.
+#[tokio::test]
+async fn widen_without_a_miss_or_after_a_hit_is_refused_and_audited() {
+    let enforce = rig(ScopeMode::Enforce, session("a"));
+    let sequence = enforce.gate.sequence().clone();
+    let cases: [Option<(&str, RecallOutcome)>; 3] = [
+        None,
+        Some(("sess-a", RecallOutcome::Hit)),
+        Some(("sess-b", RecallOutcome::Miss)),
+    ];
+    for case in cases {
+        if let Some((session, outcome)) = case {
+            sequence.record(session, outcome);
+        }
+        let mut params = json!({ "q": "x" });
+        assert_eq!(
+            admit(&enforce, Some(SHIM), "memory_recall_all", &mut params).await,
+            widen_refused(),
+            "{case:?}"
+        );
+        assert!(params.get(SCOPE_PALACES_ARG).is_none(), "{case:?}");
+        let record = enforce.audit.take().pop().expect("audited");
+        assert_eq!(record.verdict, "deny", "{case:?}");
+        assert!(
+            record.reason.starts_with("widen before a miss"),
+            "{record:?}"
+        );
+    }
+    let report = rig(ScopeMode::Report, session("a"));
+    let mut params = json!({ "q": "x" });
+    assert_eq!(
+        admit(&report, Some(SHIM), "memory_recall_all", &mut params).await,
+        Ok(())
+    );
+    assert_eq!(report.audit.take()[0].verdict, "would_deny");
+}
+
+/// Why: a timeout or an error is not a miss, so it must never open the wider
+/// search, even when an earlier recall did miss.
+/// Catches: `sequenced` recording only on completion (a dropped recall would
+/// leave the earlier miss standing), or an error classified as a miss.
+/// Test: itself.
+#[tokio::test]
+async fn widen_after_a_timeout_or_an_error_is_refused() {
+    let enforce = rig(ScopeMode::Enforce, session("a"));
+    let sequence = enforce.gate.sequence().clone();
+
+    // An error after a miss.
+    sequence.record("sess-a", RecallOutcome::Miss);
+    let failed = sequenced(&sequence, "sess-a", true, async {
+        Err(anyhow::anyhow!("palace opening"))
+    })
+    .await;
+    assert!(failed.is_err());
+    assert!(!sequence.may_widen("sess-a"), "an error is not a miss");
+
+    // A recall that never finishes (a timeout drops it) after a miss.
+    sequence.record("sess-a", RecallOutcome::Miss);
+    let hung = sequenced(&sequence, "sess-a", true, std::future::pending());
+    let timed_out = tokio::time::timeout(Duration::from_millis(20), hung).await;
+    assert!(timed_out.is_err(), "the recall timed out");
+    assert!(!sequence.may_widen("sess-a"), "a timeout is not a miss");
+
+    let mut params = json!({ "q": "x" });
+    assert_eq!(
+        admit(&enforce, Some(SHIM), "memory_recall_all", &mut params).await,
+        widen_refused()
+    );
+    assert_eq!(enforce.audit.take().pop().expect("audited").verdict, "deny");
+
+    // The same miss, finished, opens the widen: the refusal above was the
+    // failure's doing.
+    let missed = sequenced(&sequence, "sess-a", true, async {
+        Ok(json!({ "results": [] }))
+    })
+    .await;
+    assert!(missed.is_ok());
+    assert!(sequence.may_widen("sess-a"));
+}
+
+/// Why: only a real, completed search with every lane up is a miss.
+/// Catches: a warming-lane empty answer, a palace index, or an error read as
+/// a miss.
+/// Test: itself.
+#[test]
+fn outcome_of_classifies_hit_miss_and_failure() {
+    let hit = Ok(json!({ "results": [{ "drawer_id": "d" }] }));
+    let empty = Ok(json!({ "results": [] }));
+    let index = Ok(json!({ "palaces": [] }));
+    let error: anyhow::Result<Value> = Err(anyhow::anyhow!("boom"));
+    assert_eq!(outcome_of(&hit, true), RecallOutcome::Hit);
+    assert_eq!(outcome_of(&hit, false), RecallOutcome::Hit);
+    assert_eq!(outcome_of(&empty, true), RecallOutcome::Miss);
+    assert_eq!(outcome_of(&empty, false), RecallOutcome::Failed);
+    assert_eq!(outcome_of(&index, true), RecallOutcome::Failed);
+    assert_eq!(outcome_of(&error, true), RecallOutcome::Failed);
+}
+
+/// Why: a miss widens the search, never the caller's rights — an
+/// unauthorized request is still refused and audited after one, and an
+/// Unknown caller is refused whatever its recall history.
+/// Catches: a miss treated as a grant to a foreign palace, or an Unknown
+/// caller let through to `memory_recall_all`.
+/// Test: itself.
+#[tokio::test]
+async fn unauthorized_request_is_refused_and_audited_after_a_miss() {
+    let enforce = rig(ScopeMode::Enforce, session("a"));
+    enforce
+        .gate
+        .sequence()
+        .record("sess-a", RecallOutcome::Miss);
+    let mut foreign = json!({ "palace": "b", "query": "x" });
+    assert_eq!(
+        admit(&enforce, Some(SHIM), "memory_recall", &mut foreign).await,
+        Err((CODE_SCOPE_PALACE, "palace not found: b".to_string()))
+    );
+    let record = enforce.audit.take().pop().expect("audited");
+    assert_eq!(
+        (record.verdict, record.palace.as_deref()),
+        ("deny", Some("b"))
+    );
+
+    // pid 999 is not in the table: Unknown.
+    let mut params = json!({ "q": "x" });
+    assert_eq!(
+        admit(&enforce, Some(999), "memory_recall_all", &mut params).await,
+        widen_refused()
+    );
+    let record = enforce.audit.take().pop().expect("audited");
+    assert_eq!((record.verdict, record.class), ("deny", "unknown"));
+}
+
+/// Why: the outcome must be recorded against the caller's own session, so
+/// only the gate may name it.
+/// Catches: a caller-sent session tag surviving the gate (an agent could
+/// record a miss for itself and widen at once), or an External or Unknown
+/// call tagged.
+/// Test: itself.
+#[tokio::test]
+async fn the_gate_tags_a_bound_recall_and_strips_a_forged_tag() {
+    let report = rig(ScopeMode::Report, session("a"));
+    for (method, mut params) in three_paths(
+        "memory_recall",
+        json!({ "palace": "a", "query": "x", SCOPE_SESSION_ARG: "sess-b" }),
+    ) {
+        assert_eq!(
+            admit(&report, Some(SHIM), &method, &mut params).await,
+            Ok(())
+        );
+        let args = if method == "tools/call" {
+            &params["arguments"]
+        } else {
+            &params
+        };
+        assert_eq!(args[SCOPE_SESSION_ARG], json!("sess-a"), "{method}");
+    }
+    let mut unknown = json!({ "palace": "a", "query": "x", SCOPE_SESSION_ARG: "sess-a" });
+    let _ = admit(&report, Some(999), "memory_recall", &mut unknown).await;
+    assert!(unknown.get(SCOPE_SESSION_ARG).is_none(), "{unknown}");
 }

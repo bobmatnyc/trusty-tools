@@ -408,11 +408,15 @@ pub fn build_router(state: AppState) -> RpcRouter {
 
     // #14699: the project-scope gate, before every route, when built.
     let router = match state.scope.engine.clone() {
-        Some(engine) => router.admission(crate::scope::ScopeAdmission::new(
-            engine,
-            state.default_palace.clone(),
-            state.rulings.palaces().to_vec(),
-        )),
+        Some(engine) => router.admission(
+            crate::scope::ScopeAdmission::new(
+                engine,
+                state.default_palace.clone(),
+                state.rulings.palaces().to_vec(),
+            )
+            // mm-T0q: the recall handlers record into the same sequence.
+            .with_sequence(state.scope.sequence.clone()),
+        ),
         None => router,
     };
     router.fallback(DispatchFallback { state })

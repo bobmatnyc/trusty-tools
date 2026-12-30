@@ -77,7 +77,7 @@ use super::wing_ops::resolve_wing_arg;
 /// Test: `different_queries_return_different_drawers`,
 /// `deep_recall_also_discriminates_by_query` (tests/recall_query_discrimination.rs)
 /// — both drive recall with a live embedder behind a stranded `Warming` latch.
-fn vector_lane_available(state: &AppState) -> bool {
+pub(crate) fn vector_lane_available(state: &AppState) -> bool {
     state.readiness() != DaemonReadiness::Warming
         || crate::engine::retrieval::shared_embedder_initialized()
 }

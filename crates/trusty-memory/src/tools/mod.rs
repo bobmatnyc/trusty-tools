@@ -183,8 +183,31 @@ use {
 /// unbounded by forgetting to fold its own body. [`byte_cap::apply`] is a
 /// no-op for every uncapped tool; a measurement failure propagates as a tool
 /// error rather than returning an unmeasured body.
+///
+/// mm-T0q: a `memory_recall` / `memory_recall_deep` the scope gate tagged
+/// with a session (`scope::SCOPE_SESSION_ARG`) runs through
+/// `scope::sequenced`, so its outcome — the palace-open gate, the handler and
+/// the byte cap included — decides whether that session may widen. A miss
+/// counts only when the vector lane was up at the start.
+/// Test: `a_hit_touches_the_palace_and_opens_no_widen`,
+/// `a_miss_on_an_empty_palace_opens_the_widen`.
 #[cfg(feature = "server")]
 pub async fn dispatch_tool(state: &AppState, name: &str, args: Value) -> Result<Value> {
+    let session = matches!(name, "memory_recall" | "memory_recall_deep")
+        .then(|| crate::scope::tagged_session(&args))
+        .flatten();
+    let Some(session) = session else {
+        return dispatch_tool_body(state, name, args).await;
+    };
+    let lanes_ready = recall_ops::vector_lane_available(state);
+    let recall = dispatch_tool_body(state, name, args);
+    crate::scope::sequenced(&state.scope.sequence, &session, lanes_ready, recall).await
+}
+
+/// [`dispatch_tool`] without the recall sequencing: the palace gate, the
+/// handler, the last-used stamp and the byte cap.
+#[cfg(feature = "server")]
+async fn dispatch_tool_body(state: &AppState, name: &str, args: Value) -> Result<Value> {
     // #6424: a successful recall, remember or note is what the console's Last
     // Used column means by "used". The args are cloned only for those four
     // tools, since the dispatch below consumes them.

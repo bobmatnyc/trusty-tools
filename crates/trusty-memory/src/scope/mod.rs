@@ -18,6 +18,10 @@
 //!     refuses in enforce mode with [`ScopeDenied`]. mm-T0q: the CLI opens no
 //!     store, so it has no scope check of its own.
 //!
+//!   - [`RecallSequence`] orders recall (mm-T0q): a Bound caller recalls one
+//!     palace first and may widen (`memory_recall_all`) after a real miss
+//!     there, with no further request; a timeout or an error opens nothing.
+//!
 //! In [`ScopeMode::Report`] every call keeps today's answer and a call enforce
 //! would refuse is audited `would_deny`.
 //! Test: `scope::tests`.
@@ -28,6 +32,7 @@ mod binding;
 mod chain;
 mod engine;
 mod policy;
+mod sequence;
 mod state;
 mod table;
 mod tm_source;
@@ -46,6 +51,10 @@ pub use binding::{
 pub use chain::{ChainLink, MAX_SCOPE_CHAIN};
 pub use engine::ScopeEngine;
 pub use policy::{SCOPE_AUDIT_FILE, SCOPE_CONFIG_FILE, ScopeMode, ScopePolicy};
+pub use sequence::{
+    RecallOutcome, RecallSequence, SCOPE_SESSION_ARG, WIDEN_TTL, outcome_of, sequenced,
+    tagged_session,
+};
 pub use state::StateScope;
 pub use table::{Rule, classify_method, classify_tool};
 pub use tm_source::TmBindingSource;

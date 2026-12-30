@@ -1,0 +1,130 @@
+//! Recall order: one palace first, widen after a real miss (mm-T0q, refs
+//! #14699).
+//!
+//! Why: owner direction 2026-12-30 — "fan out is not restricted, it is
+//! sequenced. All recall happens on one palace. If a memory is not found,
+//! agents can fan out." No owner request is needed to widen; a real miss on
+//! the selected palace is. A timeout or an error is not a miss, so it never
+//! opens the wider search.
+//! What: [`RecallSequence`] remembers, per tm session, the outcome of that
+//! session's last single-palace recall. The scope gate tags a Bound caller's
+//! `memory_recall` / `memory_recall_deep` with its session
+//! ([`SCOPE_SESSION_ARG`], set only by the gate); `tools::dispatch_tool` runs
+//! it through [`sequenced`], which records `Failed` before the recall starts and the real
+//! outcome when it ends, so a recall that is dropped (timeout, cancelled
+//! connection) leaves `Failed`. The gate allows a Bound `memory_recall_all`
+//! only when [`RecallSequence::may_widen`] says the last outcome was a miss.
+//! Access rights do not change: the widened search still covers only the
+//! caller's own and granted palaces. External callers (D73) are not
+//! sequenced.
+//! Test: `widen_after_a_real_miss_is_allowed_and_narrowed`,
+//! `widen_without_a_miss_or_after_a_hit_is_refused_and_audited`,
+//! `widen_after_a_timeout_or_an_error_is_refused`,
+//! `outcome_of_classifies_hit_miss_and_failure`.
+
+use std::collections::HashMap;
+use std::future::Future;
+use std::time::{Duration, Instant};
+
+use serde_json::Value;
+
+/// The argument the gate sets on a Bound caller's single-palace recall: its
+/// tm session id. Removed from every caller's arguments first, so only the
+/// gate sets it.
+pub const SCOPE_SESSION_ARG: &str = "_scope_session";
+
+/// How long a miss keeps the wider search open for the session.
+pub const WIDEN_TTL: Duration = Duration::from_secs(10 * 60);
+
+/// The bound on tracked sessions; past it the map is cleared (every session
+/// then has to miss again before it widens).
+const CAP: usize = 4096;
+
+/// How one single-palace recall ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecallOutcome {
+    /// At least one result.
+    Hit,
+    /// Searched with every lane up, and nothing matched.
+    Miss,
+    /// An error, a timeout, an answer without results, or a search run while
+    /// the vector lane was still warming: not evidence of a miss.
+    Failed,
+}
+
+/// The last recall outcome per tm session.
+#[derive(Debug, Default)]
+pub struct RecallSequence {
+    last: parking_lot::Mutex<HashMap<String, (Instant, RecallOutcome)>>,
+}
+
+impl RecallSequence {
+    /// Record `outcome` as `session`'s latest recall.
+    pub fn record(&self, session: &str, outcome: RecallOutcome) {
+        let mut last = self.last.lock();
+        if last.len() >= CAP && !last.contains_key(session) {
+            last.clear();
+        }
+        last.insert(session.to_string(), (Instant::now(), outcome));
+    }
+
+    /// Whether `session` may widen: its latest recall was a [`RecallOutcome::Miss`]
+    /// no older than [`WIDEN_TTL`].
+    ///
+    /// What: no record, a hit, a failure, or a stale miss is `false`.
+    /// Test: `widen_without_a_miss_or_after_a_hit_is_refused_and_audited`.
+    pub fn may_widen(&self, session: &str) -> bool {
+        matches!(
+            self.last.lock().get(session),
+            Some((at, RecallOutcome::Miss)) if at.elapsed() < WIDEN_TTL
+        )
+    }
+}
+
+/// The session the gate tagged this recall with, if any.
+pub fn tagged_session(args: &Value) -> Option<String> {
+    args.get(SCOPE_SESSION_ARG)
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+/// Classify one recall's result.
+///
+/// What: an error is `Failed`. A `results` array with an entry is `Hit`; an
+/// empty one is `Miss` only when `lanes_ready` (the vector lane was up when
+/// the recall started), else `Failed`. A response with no `results` array
+/// (the palace index a call without a palace gets) is `Failed`.
+/// Test: `outcome_of_classifies_hit_miss_and_failure`.
+pub fn outcome_of(result: &anyhow::Result<Value>, lanes_ready: bool) -> RecallOutcome {
+    let Ok(value) = result else {
+        return RecallOutcome::Failed;
+    };
+    match value.get("results").and_then(Value::as_array) {
+        Some(results) if !results.is_empty() => RecallOutcome::Hit,
+        Some(_) if lanes_ready => RecallOutcome::Miss,
+        _ => RecallOutcome::Failed,
+    }
+}
+
+/// Run one single-palace recall for `session`, recording its outcome.
+///
+/// Why: a recall that never finishes must not leave an earlier miss standing.
+/// What: records `Failed` first, awaits `recall`, then records
+/// [`outcome_of`] its result. Dropped before the end, the record stays
+/// `Failed`.
+/// Test: `widen_after_a_timeout_or_an_error_is_refused`.
+pub async fn sequenced<F>(
+    sequence: &RecallSequence,
+    session: &str,
+    lanes_ready: bool,
+    recall: F,
+) -> anyhow::Result<Value>
+where
+    F: Future<Output = anyhow::Result<Value>>,
+{
+    sequence.record(session, RecallOutcome::Failed);
+    let result = recall.await;
+    sequence.record(session, outcome_of(&result, lanes_ready));
+    result
+}
