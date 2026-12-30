@@ -188,7 +188,7 @@ impl ToolExecutor for FixtureTool {
                 false => ToolResult::ok(read.result.clone()),
             };
         }
-        if fixture.writes.iter().any(|w| *w == self.name) {
+        if fixture.writes.contains(&self.name) {
             return ToolResult::ok(PENDING_APPROVAL);
         }
         if self.name == OKG_SEARCH_TOOL_NAME {
