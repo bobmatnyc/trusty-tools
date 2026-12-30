@@ -63,7 +63,7 @@ pub(super) fn is_thread_id(s: &str) -> bool {
 /// `an_ack_after_a_cut_line_end_stands_on_its_own_line`.
 fn append_row(path: &Path, row: &PyValue) -> Result<(), String> {
     let os = |e: std::io::Error| py_os_error(&e, Some(path));
-    let mut last = [b'\n'];
+    let mut last = *b"\n";
     match File::open(path) {
         Ok(f) => {
             let len = f.metadata().map_err(os)?.len();
@@ -74,7 +74,7 @@ fn append_row(path: &Path, row: &PyValue) -> Result<(), String> {
         Err(e) if e.kind() == ErrorKind::NotFound => {}
         Err(e) => return Err(os(e)),
     }
-    let start = if last == [b'\n'] { "" } else { "\n" };
+    let start = if last == *b"\n" { "" } else { "\n" };
     let line = format!("{start}{}\n", dumps(row, None, false));
     append_read_back(path, line.as_bytes())
 }
