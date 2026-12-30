@@ -514,3 +514,89 @@ async fn warming_recall_never_serves_a_prompts_drawer() {
         }
     }
 }
+
+/// One cold palace for [`a_bm25_only_match_takes_the_one_slot_while_warming`]:
+/// an essential decoy (importance 1.0, in L1 only) and the target drawer,
+/// which only the BM25 lane can find while the embedder is cold. Returns the
+/// state and the target's id.
+async fn warming_bm25_palace(tmp: &TempDir, with_lane: bool) -> (AppState, String) {
+    use trusty_memory::bm25_lane::Bm25Lane;
+    use trusty_memory::engine::palace::{Drawer, PalaceId};
+
+    let lane = Bm25Lane::new(tmp.path().join("bm25"));
+    let mut state = cold_warming_state(tmp);
+    if with_lane {
+        state = state.with_bm25_lane(lane.clone());
+    }
+    let palace = "warmtest-bm25-slot";
+    let cwd = tmp.path().to_string_lossy().to_string();
+    dispatch_tool(
+        &state,
+        "palace_create",
+        json!({"name": palace, "force": true, "cwd": cwd}),
+    )
+    .await
+    .expect("palace_create");
+    let handle = state
+        .registry
+        .open_palace(&state.data_root, &PalaceId::new(palace))
+        .expect("open palace");
+    let mut decoy = Drawer::new(
+        uuid::Uuid::new_v4(),
+        "the billing deploy target is prod east",
+    );
+    decoy.importance = 1.0;
+    handle.add_drawer(decoy);
+    let text = "the ingest retry budget is three attempts per batch";
+    let mut target = Drawer::new(uuid::Uuid::new_v4(), text);
+    target.importance = 0.2;
+    let id = target.id.to_string();
+    handle.add_drawer(target);
+    handle.refresh_l1();
+    // Indexed either way; only a state with the lane reads it.
+    lane.index(palace, &id, text).await.expect("index");
+    (state, id)
+}
+
+/// Why: mm-T0r (Codex ask a90c1eda1d50, item 2) — evidence that the BM25
+/// lane contributes a match. While the embedder is cold the BM25 lane is the
+/// only one that ranks by the query. A one-word query gives the target a
+/// low BM25 score, below the essential decoy's 1.0, so before Bob's ruling
+/// the decoy took the one slot. Now, with the lane on, a `top_k = 1` recall
+/// returns exactly the target; with it off there is no match and the target
+/// is only an essential row in `context`.
+/// Catches: L0/L1 rows taking the slot on the warming path, and a match the
+/// BM25 lane did not produce.
+/// Test: itself.
+#[tokio::test]
+async fn a_bm25_only_match_takes_the_one_slot_while_warming() {
+    for tool in ["memory_recall", "memory_recall_deep"] {
+        for with_lane in [false, true] {
+            let tmp = tempfile::tempdir().expect("tempdir");
+            let (state, id) = warming_bm25_palace(&tmp, with_lane).await;
+            let result = dispatch_tool(
+                &state,
+                tool,
+                json!({"palace": "warmtest-bm25-slot", "query": "budget", "top_k": 1}),
+            )
+            .await
+            .expect("recall while warming");
+            assert_no_vector_lane(&result, tool);
+            let ids: Vec<&str> = result["results"]
+                .as_array()
+                .expect("results")
+                .iter()
+                .filter_map(|r| r["drawer_id"].as_str())
+                .collect();
+            if with_lane {
+                assert_eq!(ids, [id.as_str()], "{tool}: the BM25 match: {result:#}");
+            } else {
+                assert!(ids.is_empty(), "{tool}: no lane, no match: {result:#}");
+            }
+            assert!(
+                result["context"].as_array().expect("context").len() >= 1,
+                "{tool} lane={with_lane}: the essential rows are delivered: {result:#}"
+            );
+        }
+    }
+}

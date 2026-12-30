@@ -168,24 +168,21 @@ async fn a_recall_whose_rows_all_fall_below_the_floor_opens_the_widen() {
     assert!(!state.scope.sequence.may_widen("sess-a"), "a hit closes it");
 }
 
+/// The remembered drawer of [`crowded_palace`]. A recall for this exact text
+/// ranks it first in the vector lane, whatever the mock embedder's hash
+/// scores the other drawers at.
+pub(super) const QUOKKA: &str =
+    "Quokkas are the happiest marsupials in Australia by general consensus";
+
 /// A palace whose recalls carry an L0 identity row and an L1 essential row
 /// beside the lane: one remembered drawer about quokkas, one unrelated note
 /// (importance 1.0), and an identity written before the palace reopens.
-async fn crowded_palace(state: &AppState, name: &str) {
+/// Returns the quokka drawer's id.
+pub(super) async fn crowded_palace(state: &AppState, name: &str) -> String {
     dispatch_tool(state, "palace_create", json!({"name": name}))
         .await
         .expect("palace_create");
-    dispatch_tool(
-        state,
-        "memory_remember",
-        json!({
-            "palace": name,
-            "text": "Quokkas are the happiest marsupials in Australia by general consensus",
-            "room": "General",
-        }),
-    )
-    .await
-    .expect("memory_remember");
+    let quokka = remember(state, name, QUOKKA).await;
     dispatch_tool(
         state,
         "memory_note",
@@ -207,6 +204,19 @@ async fn crowded_palace(state: &AppState, name: &str) {
     .expect("identity");
     // The identity loads at open: drop the cached handle so the recall reopens.
     state.registry.remove(&id);
+    quokka
+}
+
+/// Remember `text` in `palace` and return the new drawer's id.
+pub(super) async fn remember(state: &AppState, palace: &str, text: &str) -> String {
+    let out = dispatch_tool(
+        state,
+        "memory_remember",
+        json!({"palace": palace, "text": text, "room": "General"}),
+    )
+    .await
+    .expect("memory_remember");
+    out["drawer_id"].as_str().expect("drawer_id").to_string()
 }
 
 /// A tagged `top_k = 1` recall of `palace` for `query`, with `min_score`.
@@ -219,30 +229,25 @@ fn top_one(palace: &str, query: &str, min_score: Option<f64>) -> Value {
     args
 }
 
-/// Why: mm-T0r (delta critic MEDIUM, owner "fix the false miss ASAP") — with
-/// `top_k = 1` the identity row (score 1.0) takes the only slot, so the
-/// response shows no query-scored row although the lane found the drawer. That
-/// must still read as a hit and must not open the widen.
-/// Catches: the hit/miss decision taken on the rows left after the `top_k`
-/// cut, which reads this hit as a miss.
+/// Why: mm-T0r (delta critic MEDIUM, owner "fix the false miss ASAP") — a
+/// `top_k = 1` recall of a palace with an identity row (score 1.0) and an
+/// essential row is a hit, and must not open the widen. Bob's ruling (mm-T0r,
+/// 16:09:54Z): the one slot holds the matched drawer, not the identity row.
+/// Catches: the hit/miss decision taken on rows the identity row crowded out.
 /// Test: itself.
 #[tokio::test]
 async fn a_top_k_one_hit_behind_the_identity_row_does_not_widen() {
     let (state, _tmp) = test_state();
-    crowded_palace(&state, "seq-crowd").await;
-    let out = dispatch_tool(
-        &state,
-        "memory_recall",
-        top_one("seq-crowd", "Quokkas marsupials Australia", None),
-    )
-    .await
-    .expect("memory_recall");
+    let quokka = crowded_palace(&state, "seq-crowd").await;
+    let out = dispatch_tool(&state, "memory_recall", top_one("seq-crowd", QUOKKA, None))
+        .await
+        .expect("memory_recall");
     let rows = out["results"].as_array().expect("results");
     assert_eq!(rows.len(), 1, "top_k is unchanged: {out}");
     assert_eq!(
-        rows[0]["layer"],
-        json!(0),
-        "the identity row takes the slot: {out}"
+        rows[0]["drawer_id"],
+        json!(quokka),
+        "the one slot holds the matched drawer: {out}"
     );
     assert!(
         !state.scope.sequence.may_widen("sess-a"),
@@ -258,7 +263,7 @@ async fn a_top_k_one_hit_behind_the_identity_row_does_not_widen() {
 #[tokio::test]
 async fn a_floored_miss_behind_the_identity_row_widens() {
     let (state, _tmp) = test_state();
-    crowded_palace(&state, "seq-crowd-miss").await;
+    let _quokka = crowded_palace(&state, "seq-crowd-miss").await;
     let out = dispatch_tool(
         &state,
         "memory_recall",
@@ -284,8 +289,9 @@ async fn a_floored_miss_behind_the_identity_row_widens() {
 
 /// Why: mm-T0r (delta critic HIGH) — with the opt-in BM25 lane on, the fused
 /// rows are cut again before the handler judges them, so the verdict must not
-/// depend on what that cut keeps. A `top_k = 1` recall whose only slot holds
-/// the identity row, with a matching drawer in both lanes, is a hit.
+/// depend on what that cut keeps. A `top_k = 1` recall of a crowded palace,
+/// with a matching drawer in both lanes, is a hit, and (Bob's ruling) its one
+/// slot holds that drawer.
 /// Catches: a verdict read off the cut rows on the BM25 fusion path.
 /// Test: itself.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -293,20 +299,20 @@ async fn a_bm25_fused_hit_behind_the_identity_row_does_not_widen() {
     let (state, _tmp) = test_state();
     let lane = crate::bm25_lane::Bm25Lane::with_limits(state.data_root.clone(), 3, None);
     let state = state.with_bm25_lane(lane);
-    crowded_palace(&state, "seq-crowd-bm25").await;
+    let quokka = crowded_palace(&state, "seq-crowd-bm25").await;
     let out = dispatch_tool(
         &state,
         "memory_recall",
-        top_one("seq-crowd-bm25", "Quokkas marsupials Australia", None),
+        top_one("seq-crowd-bm25", QUOKKA, None),
     )
     .await
     .expect("memory_recall");
     let rows = out["results"].as_array().expect("results");
     assert_eq!(rows.len(), 1, "top_k is unchanged: {out}");
     assert_eq!(
-        rows[0]["layer"],
-        json!(0),
-        "the identity row takes the slot: {out}"
+        rows[0]["drawer_id"],
+        json!(quokka),
+        "the one slot holds the matched drawer: {out}"
     );
     assert!(out.get(crate::scope::SCOPE_QUERY_HIT).is_none(), "{out}");
     assert!(

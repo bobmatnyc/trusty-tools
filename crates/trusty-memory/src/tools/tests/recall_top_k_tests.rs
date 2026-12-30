@@ -1,0 +1,268 @@
+//! mm-T0r (refs #14699): what a single-palace recall shows the caller.
+//!
+//! Why: Bob's ruling, verified by the Architect at 16:09:54Z — "If I ask for
+//! one result, I should get the actual matching memory." `top_k` counts query
+//! matches only; the L0 identity row and the L1 essential rows ride beside
+//! them in `context` and take no slot. These are the visible-result tests;
+//! the widen verdict tests stay in `recall_sequence_tests`.
+//! What: drives `dispatch_tool` (the native path) and `handle_message`
+//! `tools/call` (the MCP path) against a tempdir-rooted `AppState` with the
+//! mock embedder. Each query is the exact text of the drawer it must find, so
+//! that drawer ranks first in the vector lane whatever the mock's hash scores
+//! the others at.
+//! Test: this IS the test module.
+
+use super::recall_sequence_tests::{QUOKKA, crowded_palace, remember};
+use super::*;
+use crate::scope::SCOPE_SESSION_ARG;
+
+/// The `results` rows of a recall response.
+fn results(out: &Value) -> &Vec<Value> {
+    out["results"].as_array().expect("results")
+}
+
+/// The `context` rows of a recall response.
+fn context(out: &Value) -> &Vec<Value> {
+    out["context"].as_array().expect("context")
+}
+
+/// The drawer ids of `rows`.
+fn ids(rows: &[Value]) -> Vec<&str> {
+    rows.iter()
+        .filter_map(|r| r["drawer_id"].as_str())
+        .collect()
+}
+
+/// The identity row's drawer id.
+fn identity_id() -> String {
+    uuid::Uuid::nil().to_string()
+}
+
+/// Why: Bob's ruling — a `top_k = 1` recall of a palace with an identity row
+/// and an essential row returns the matched drawer in its one slot, on both
+/// recall tools, with and without the scope gate's session tag; the identity
+/// row is in `context`.
+/// Catches: the L0 identity row (score 1.0) taking the only slot.
+/// Test: itself.
+#[tokio::test]
+async fn a_top_k_one_recall_returns_the_matched_drawer_on_both_tools() {
+    let (state, _tmp) = test_state();
+    let quokka = crowded_palace(&state, "topk-one").await;
+    for tool in ["memory_recall", "memory_recall_deep"] {
+        for tagged in [false, true] {
+            let mut args = json!({"palace": "topk-one", "query": QUOKKA, "top_k": 1});
+            if tagged {
+                args[SCOPE_SESSION_ARG] = json!("sess-a");
+            }
+            let out = dispatch_tool(&state, tool, args).await.expect("recall");
+            assert_eq!(
+                ids(results(&out)),
+                [quokka.as_str()],
+                "{tool} tagged={tagged}: the one slot holds the match: {out}"
+            );
+            assert!(
+                ids(context(&out)).contains(&identity_id().as_str()),
+                "{tool} tagged={tagged}: the identity row is still delivered: {out}"
+            );
+        }
+    }
+}
+
+/// Why: Bob's ruling for `top_k > 1` — with an identity row and six essential
+/// notes, a `top_k = 3` recall returns three query matches, the best first;
+/// every L0/L1 row is in `context` and none appears twice.
+/// Catches: L0/L1 rows taking `top_k` slots at the engine's cut or the
+/// final one.
+/// Test: itself.
+#[tokio::test]
+async fn top_k_counts_matches_only_behind_crowded_context() {
+    let (state, _tmp) = test_state();
+    let quokka = crowded_palace(&state, "topk-many").await;
+    for n in 0..6 {
+        dispatch_tool(
+            &state,
+            "memory_note",
+            json!({"palace": "topk-many", "content": format!("Essential note {n}: the billing cutoff is day {n}")}),
+        )
+        .await
+        .expect("memory_note");
+    }
+    for text in [
+        "Quokka fact two: they live on Rottnest Island off Perth",
+        "Quokka fact three: they eat leaves and grasses at night",
+    ] {
+        remember(&state, "topk-many", text).await;
+    }
+    let out = dispatch_tool(
+        &state,
+        "memory_recall",
+        json!({"palace": "topk-many", "query": QUOKKA, "top_k": 3}),
+    )
+    .await
+    .expect("memory_recall");
+    let rows = results(&out);
+    assert_eq!(rows.len(), 3, "three matches: {out}");
+    assert!(
+        rows.iter()
+            .all(|r| r["layer"].as_u64().is_some_and(|l| l >= 2)),
+        "every result is a query match: {out}"
+    );
+    assert_eq!(rows[0]["drawer_id"], json!(quokka), "{out}");
+    let context = context(&out);
+    assert!(
+        context
+            .iter()
+            .all(|r| r["layer"].as_u64().is_some_and(|l| l < 2)),
+        "{out}"
+    );
+    assert!(ids(context).contains(&identity_id().as_str()), "{out}");
+    let shown = ids(rows);
+    assert!(
+        ids(context).iter().all(|id| !shown.contains(id)),
+        "no drawer is both a match and context: {out}"
+    );
+}
+
+/// Why: Bob's ruling, point 3 — a drawer that is both essential (an L1 note)
+/// and a query match appears once, as a match.
+/// Catches: the L1 copy left in `context` beside its match row.
+/// Test: itself.
+#[tokio::test]
+async fn a_match_that_is_also_essential_appears_once_as_a_match() {
+    let (state, _tmp) = test_state();
+    dispatch_tool(&state, "palace_create", json!({"name": "topk-dup"}))
+        .await
+        .expect("palace_create");
+    let note = dispatch_tool(
+        &state,
+        "memory_note",
+        json!({"palace": "topk-dup", "content": QUOKKA}),
+    )
+    .await
+    .expect("memory_note");
+    let id = note["drawer_id"].as_str().expect("drawer_id").to_string();
+    for tool in ["memory_recall", "memory_recall_deep"] {
+        let out = dispatch_tool(
+            &state,
+            tool,
+            json!({"palace": "topk-dup", "query": QUOKKA, "top_k": 5}),
+        )
+        .await
+        .expect("recall");
+        let as_match = ids(results(&out)).iter().filter(|d| **d == id).count();
+        let as_context = ids(context(&out)).iter().filter(|d| **d == id).count();
+        assert_eq!((as_match, as_context), (1, 0), "{tool}: {out}");
+    }
+}
+
+/// Why: Bob's ruling — a recall whose every query-scored row falls below the
+/// floor returns no matches, still delivers the identity row in `context`,
+/// counts the floored rows, and is the miss that may widen.
+/// Catches: an L0/L1 row shown as a result of a miss.
+/// Test: itself.
+#[tokio::test]
+async fn a_true_miss_returns_no_matches_and_keeps_the_context() {
+    let (state, _tmp) = test_state();
+    crowded_palace(&state, "topk-miss").await;
+    let mut args = json!({"palace": "topk-miss", "query": QUOKKA, "top_k": 1, "min_score": 2.0});
+    args[SCOPE_SESSION_ARG] = json!("sess-a");
+    let out = dispatch_tool(&state, "memory_recall", args)
+        .await
+        .expect("memory_recall");
+    assert_eq!(out["results"], json!([]), "{out}");
+    assert!(
+        ids(context(&out)).contains(&identity_id().as_str()),
+        "{out}"
+    );
+    assert!(
+        out["dropped_below_floor"].as_u64().unwrap_or(0) >= 1,
+        "{out}"
+    );
+    assert!(state.scope.sequence.may_widen("sess-a"), "a miss: {out}");
+}
+
+/// Why: Bob's ruling, point 5 — the floor is unchanged, and
+/// `dropped_below_floor` counts the match rows it removes. Without a floor a
+/// `top_k = 10` recall of a two-drawer palace returns its matches; a floor
+/// above any similarity removes exactly those, and the context is the same.
+/// Catches: the floor applied to, or counted over, the context rows.
+/// Test: itself.
+#[tokio::test]
+async fn the_floor_counts_only_the_matches_it_removes() {
+    let (state, _tmp) = test_state();
+    crowded_palace(&state, "topk-floor").await;
+    let recall = |min_score: Option<f64>| {
+        let mut args = json!({"palace": "topk-floor", "query": QUOKKA, "top_k": 10});
+        if let Some(floor) = min_score {
+            args["min_score"] = json!(floor);
+        }
+        dispatch_tool(&state, "memory_recall", args)
+    };
+    let open = recall(None).await.expect("memory_recall");
+    let matches = results(&open);
+    assert!(!matches.is_empty(), "{open}");
+    assert!(
+        matches
+            .iter()
+            .all(|r| r["layer"].as_u64().is_some_and(|l| l >= 2)),
+        "{open}"
+    );
+    assert_eq!(open["dropped_below_floor"], json!(0), "{open}");
+    let floored = recall(Some(2.0)).await.expect("memory_recall");
+    assert_eq!(floored["results"], json!([]), "{floored}");
+    assert_eq!(
+        floored["dropped_below_floor"],
+        json!(matches.len()),
+        "the floor removed the matches and nothing else: {floored}"
+    );
+    assert!(
+        ids(context(&floored)).contains(&identity_id().as_str()),
+        "{floored}"
+    );
+}
+
+/// The parsed tool result of a `tools/call` reply.
+fn tool_result(reply: &Value) -> Value {
+    let text = reply["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap_or_else(|| panic!("no tool text: {reply}"));
+    serde_json::from_str(text).expect("tool result is JSON")
+}
+
+/// Why: Bob's ruling on the MCP path — a `tools/call` of either recall tool at
+/// `top_k = 1` returns the matched drawer in its one slot, with the BM25 lane
+/// off and on, and the identity row in `context`.
+/// Catches: a fix applied to `dispatch_tool` callers only, or lost in the
+/// BM25 fusion's cut.
+/// Test: itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_tools_call_recall_returns_the_matched_drawer_at_top_k_one() {
+    for bm25 in [false, true] {
+        let (state, _tmp) = test_state();
+        let state = if bm25 {
+            let lane = crate::bm25_lane::Bm25Lane::with_limits(state.data_root.clone(), 3, None);
+            state.with_bm25_lane(lane)
+        } else {
+            state
+        };
+        let quokka = crowded_palace(&state, "topk-mcp").await;
+        for tool in ["memory_recall", "memory_recall_deep"] {
+            let call = json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {"name": tool, "arguments": {"palace": "topk-mcp", "query": QUOKKA, "top_k": 1}},
+            });
+            let out = tool_result(&crate::handle_message(&state, call).await);
+            assert_eq!(
+                ids(results(&out)),
+                [quokka.as_str()],
+                "{tool} bm25={bm25}: {out}"
+            );
+            assert!(
+                ids(context(&out)).contains(&identity_id().as_str()),
+                "{tool} bm25={bm25}: {out}"
+            );
+        }
+    }
+}
