@@ -34,7 +34,7 @@ pub fn handle_kuzu_data_migrate(
     // #277: the redb reader is gone; this is a forwarding alias now.
     eprintln!(
         "warning: `migrate kuzu-data` is deprecated and will be removed; use \
-         `trusty-memory import kuzu --from <.kuzu-memory dir> [--palace <name>]`"
+         `trusty-memory-admin import kuzu --from <.kuzu-memory dir> [--palace <name>]`"
     );
     // #277 LOW-4: ignoring --limit turned a trial run into a full import.
     if limit.is_some() {

@@ -45,7 +45,7 @@ pub(crate) enum LedgerError {
         reason: String,
     },
     #[error(
-        "review ledger {} is not sealed; run `trusty-memory import kuzu review finish --run \
+        "review ledger {} is not sealed; run `trusty-memory-admin import kuzu review finish --run \
          <run>` first",
         path.display()
     )]
