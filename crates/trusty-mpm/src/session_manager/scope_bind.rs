@@ -6,8 +6,10 @@
 //! What: [`SessionManager::scope_register_spawned`] reads the new pane's pid
 //! through the server that made it, that pid's start time, and the palace
 //! from the session's cwd and `repo_url` (the resolver the spawn's own
-//! `TRUSTY_MEMORY_PALACE` export uses), then registers the binding. A miss
-//! at any step leaves the session unbound, logged. A resume moves the root
+//! `TRUSTY_MEMORY_PALACE` export uses), then registers the binding. The kind
+//! is `worker` when the spawn reserved it ([`ScopeRegistry::reserve_worker`]),
+//! else the record's kind and runtime. A miss at any step leaves the session
+//! unbound, logged. A resume moves the root
 //! only ([`SessionManager::scope_rebind_resumed`]); a session with no binding
 //! stays unbound, because re-resolving would read the tree the agent wrote.
 //! A stop drops the session's grants ([`SessionManager::scope_session_stopped`]).
@@ -48,7 +50,9 @@ impl SessionManager {
     /// palace resolver; the registered binding, or why there is none.
     ///
     /// Test: `spawn_registers_the_pane_root_and_the_spawn_time_palace`,
-    /// `spawn_without_a_readable_pane_pid_leaves_the_session_unbound`.
+    /// `spawn_without_a_readable_pane_pid_leaves_the_session_unbound`,
+    /// `a_worker_reservation_makes_the_binding_a_worker`,
+    /// `a_spawn_without_a_reservation_is_still_a_pm`.
     pub(crate) fn scope_register_spawned_with(
         &self,
         host: &dyn ManagedTmuxDriver,
@@ -56,12 +60,18 @@ impl SessionManager {
         table: &dyn ProcessTable,
         resolve: PalaceResolver<'_>,
     ) -> Result<Binding, String> {
+        // #14699: consumed first, so a failed registration leaves none behind.
+        let worker = self.scope.take_worker_reservation(&record.id);
         let root = pane_root(host, record, table)?;
         let palace_id = resolve(&record.cwd, record.repo_url.as_deref())
             .ok_or_else(|| format!("no palace resolves for {}", record.cwd.display()))?;
         let binding = Binding {
             session_id: record.id,
-            kind: ScopeSessionKind::of(record.kind, record.runtime),
+            kind: if worker {
+                ScopeSessionKind::Worker
+            } else {
+                ScopeSessionKind::of(record.kind, record.runtime)
+            },
             palace_id,
             root,
         };

@@ -778,6 +778,11 @@ pub struct ManagedSpawnRequest {
     /// Omitted when `false`, so a default request is byte-identical to before.
     #[serde(skip_serializing_if = "is_false")]
     pub claude_sandbox: bool,
+    /// #14699: the scope kind tm records at spawn, `"pm"` or `"worker"`.
+    /// Omitted when `None`, so a default request is byte-identical to before
+    /// and the daemon records `pm`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session_kind: Option<String>,
 }
 
 /// Whether a bool is `false` — the `skip_serializing_if` predicate that omits a

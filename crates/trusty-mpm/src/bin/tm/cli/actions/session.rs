@@ -213,6 +213,14 @@ pub(crate) enum SessionAction {
         /// pointer-only link — it never changes the Deliverable's own status.
         #[arg(long)]
         deliverable: Option<String>,
+        /// The memory-scope kind tm records for the session at spawn (#14699):
+        /// `pm` (the default) or `worker`.
+        ///
+        /// A worker may hold grants a PM session issues to it, but can never
+        /// issue, revoke or list grants. The kind never changes for the
+        /// session's life.
+        #[arg(long, value_parser = ["pm", "worker"])]
+        kind: Option<String>,
     },
     /// List managed sessions (session-manager MVP). Auto-prunes dead records;
     /// pass `--no-prune` for a read that changes nothing.

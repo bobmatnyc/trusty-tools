@@ -228,6 +228,7 @@ fn route_new(args: &str) -> Dispatch {
         deliverable_id: None,
         // #2450: the TUI `/new` verb keeps the #1707 reconnect default.
         force_new: false,
+        session_kind: None,
     })
 }
 

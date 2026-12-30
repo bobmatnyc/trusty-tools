@@ -924,3 +924,212 @@ fn wire_shapes_are_the_frozen_contract() {
     assert!(serde_json::from_value::<RevokeParams>(json!({"grant_id": "g"})).is_ok());
     assert!(serde_json::from_value::<super::wire::ListParams>(serde_json::Value::Null).is_ok());
 }
+
+// ── #14699: the worker kind ─────────────────────────────────────────────────
+
+/// [`world`] plus W, a worker session: root 400, 401 under it, 402 under 401.
+fn world_with_worker() -> (World, ManagedSessionId) {
+    let w = world();
+    for (pid, parent, start) in [(400, 50, 4_000), (401, 400, 4_001), (402, 401, 4_002)] {
+        w.env.table.put(pid, parent, start);
+    }
+    let worker = ManagedSessionId::new();
+    w.env
+        .registry
+        .register(bind(
+            worker,
+            ScopeSessionKind::Worker,
+            "palace-w",
+            root(400, 4_000),
+        ))
+        .unwrap();
+    w.env.set_live(worker, Liveness::Live);
+    (w, worker)
+}
+
+#[test]
+fn spawn_kind_parses_pm_and_worker_and_refuses_junk() {
+    use super::spawn_kind::{SpawnKind, UnknownSpawnKind};
+    assert_eq!(SpawnKind::from_option(None), Ok(SpawnKind::Pm));
+    assert_eq!(SpawnKind::from_option(Some("pm")), Ok(SpawnKind::Pm));
+    assert_eq!(
+        SpawnKind::from_option(Some("worker")),
+        Ok(SpawnKind::Worker)
+    );
+    for bad in ["workr", "", "Worker", "PM", " worker", "supervisor"] {
+        assert_eq!(
+            SpawnKind::from_option(Some(bad)),
+            Err(UnknownSpawnKind(bad.to_owned())),
+            "{bad:?}"
+        );
+    }
+    assert_eq!(ScopeSessionKind::Worker.as_str(), "worker");
+}
+
+#[test]
+fn a_worker_is_refused_issue_to_another_session_and_to_itself() {
+    let (w, worker) = world_with_worker();
+    let issue = |grantee, palace| {
+        futures_block(ops::grant_issue(
+            &w.env,
+            &peer(402),
+            issue_params(grantee, palace, &["read", "write"], 600),
+        ))
+    };
+    // To another session (B, a PM), for B's palace and for its own.
+    assert_eq!(issue(w.b, "palace-b"), Err(Refusal::NotPm("worker")));
+    assert_eq!(issue(w.b, "palace-w"), Err(Refusal::NotPm("worker")));
+    // To itself, for another palace and for its own.
+    assert_eq!(issue(worker, "palace-a"), Err(Refusal::NotPm("worker")));
+    assert_eq!(issue(worker, "palace-w"), Err(Refusal::NotPm("worker")));
+    // Nothing was issued.
+    for (session, palace) in [
+        (w.b, "palace-b"),
+        (worker, "palace-a"),
+        (worker, "palace-w"),
+    ] {
+        assert_eq!(check(&w.env, session, palace, "read"), None, "{palace}");
+    }
+    assert!(w.env.registry.grants_by(&worker, w.env.now()).is_empty());
+    // The refusal is `not_pm_session`, the -32003 forbidden code.
+    let refusal = Refusal::NotPm("worker");
+    assert_eq!(refusal.code(), "not_pm_session");
+    assert!(refusal.is_authority());
+}
+
+#[test]
+fn a_worker_is_refused_revoke_and_list() {
+    let (w, worker) = world_with_worker();
+    let id = grant_b_read_a(&w);
+    // Someone else's grant and an unknown id alike: not_pm, not grant_not_found.
+    for grant_id in [id.clone(), "no-such-grant".to_owned()] {
+        let got = futures_block(ops::grant_revoke(
+            &w.env,
+            &peer(401),
+            RevokeParams { grant_id },
+        ));
+        assert_eq!(got, Err(Refusal::NotPm("worker")));
+    }
+    assert_eq!(
+        check(&w.env, w.b, "palace-a", "read"),
+        Some(id),
+        "the grant stands"
+    );
+    // The registry refuses too, whoever calls it.
+    let binding = w.env.registry.binding(&worker).unwrap();
+    assert_eq!(
+        w.env.registry.revoke(&binding, "x", w.env.now()),
+        Err(Refusal::NotPm("worker"))
+    );
+    let listed = futures_block(ops::grant_list(&w.env, &peer(402)));
+    assert!(
+        matches!(listed, Err(Refusal::NotPm("worker"))),
+        "{listed:?}"
+    );
+}
+
+#[test]
+fn ops_worker_issue_revoke_and_list_are_refused_not_pm() {
+    let (w, worker) = world_with_worker();
+    let issued = futures_block(ops::grant_issue(
+        &w.env,
+        &peer(400),
+        issue_params(worker, "palace-a", &["read"], 60),
+    ));
+    let revoked = futures_block(ops::grant_revoke(
+        &w.env,
+        &peer(400),
+        RevokeParams {
+            grant_id: "g".into(),
+        },
+    ));
+    let listed = futures_block(ops::grant_list(&w.env, &peer(400)));
+    let codes = [
+        issued.map(|_| ()).unwrap_err().code(),
+        revoked.map(|_| ()).unwrap_err().code(),
+        listed.map(|_| ()).unwrap_err().code(),
+    ];
+    assert_eq!(codes, ["not_pm_session"; 3]);
+    // A PM still revokes and lists as before.
+    let id = grant_b_read_a(&w);
+    let listed = futures_block(ops::grant_list(&w.env, &peer(102))).unwrap();
+    assert_eq!(listed.grants.len(), 1);
+    assert!(
+        futures_block(ops::grant_revoke(
+            &w.env,
+            &peer(102),
+            RevokeParams { grant_id: id }
+        ))
+        .is_ok()
+    );
+}
+
+#[test]
+fn ops_pm_grants_a_worker_and_check_allows_exactly_that() {
+    let (w, worker) = world_with_worker();
+    let got = lookup(&w.env, &[(402, 4_002), (401, 4_001), (400, 4_000)]);
+    assert_eq!(got.session_kind.as_deref(), Some("worker"));
+    assert_eq!(got.palace_id.as_deref(), Some("palace-w"));
+    assert_eq!(got.session_id, Some(worker.to_string()));
+
+    let out = futures_block(ops::grant_issue(
+        &w.env,
+        &peer(102),
+        issue_params(worker, "palace-a", &["read"], 600),
+    ))
+    .expect("a PM issues to a worker");
+    assert_eq!(
+        check(&w.env, worker, "palace-a", "read"),
+        Some(out.grant_id)
+    );
+    // Exactly that palace and verb, for exactly that session.
+    assert_eq!(check(&w.env, worker, "palace-a", "write"), None);
+    assert_eq!(check(&w.env, worker, "palace-b", "read"), None);
+    assert_eq!(check(&w.env, worker, "palace-w", "read"), None);
+    assert_eq!(check(&w.env, w.b, "palace-a", "read"), None);
+}
+
+#[test]
+fn a_bound_kind_never_changes() {
+    let (w, worker) = world_with_worker();
+    // A second registration, as a PM, with the same root or another.
+    for r in [root(400, 4_000), root(410, 4_100)] {
+        let again = bind(worker, ScopeSessionKind::Pm, "palace-w", r);
+        assert_eq!(
+            w.env.registry.register(again),
+            Err(RegisterRefusal::AlreadyBound)
+        );
+    }
+    // A reservation for a bound session is refused, either way round.
+    assert!(!w.env.registry.reserve_worker(worker));
+    assert!(!w.env.registry.reserve_worker(w.a));
+    assert_eq!(
+        w.env.registry.binding(&w.a).unwrap().kind,
+        ScopeSessionKind::Pm
+    );
+    // A resume moves the root and keeps the kind.
+    assert!(w.env.registry.rebind_root(&worker, root(400, 4_000)));
+    assert_eq!(
+        w.env.registry.binding(&worker).unwrap().kind,
+        ScopeSessionKind::Worker
+    );
+    // No socket param can name a kind or an issuer: the frame is refused.
+    assert!(
+        serde_json::from_value::<IssueParams>(json!({"grantee_session_id": "g",
+            "target_palace_id": "p", "verbs": ["read"], "ttl_secs": 5,
+            "session_kind": "pm"}))
+        .is_err()
+    );
+    assert_eq!(
+        lookup(&w.env, &[(402, 4_002), (401, 4_001), (400, 4_000)])
+            .session_kind
+            .as_deref(),
+        Some("worker")
+    );
+    let got = futures_block(ops::grant_issue(
+        &w.env,
+        &peer(402),
+        issue_params(worker, "palace-w", &["read"], 60),
+    ));
+    assert_eq!(got, Err(Refusal::NotPm("worker")));
+}

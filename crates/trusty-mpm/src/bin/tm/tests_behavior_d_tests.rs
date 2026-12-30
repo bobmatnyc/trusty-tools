@@ -46,6 +46,7 @@ fn cli_parses_session_new() {
                     runtime,
                     no_inject,
                     deliverable,
+                    kind,
                 },
         } => {
             assert_eq!(repo, "https://github.com/owner/repo");
@@ -58,9 +59,39 @@ fn cli_parses_session_new() {
             assert!(!no_inject);
             // No --deliverable → no link (#2379).
             assert_eq!(deliverable, None);
+            // No --kind → none sent; the daemon records `pm` (#14699).
+            assert_eq!(kind, None);
         }
         other => panic!("expected session new, got {other:?}"),
     }
+}
+
+/// #14699: `--kind worker` parses; a value other than `pm` or `worker` is a
+/// parse error, so no request is sent and no session starts.
+#[test]
+fn cli_parses_session_new_kind_worker_and_refuses_an_unknown_kind() {
+    let parse = |kind: &str| {
+        Cli::try_parse_from([
+            "trusty-mpm",
+            "session",
+            "new",
+            "/tmp/repo",
+            "--task",
+            "t",
+            "--kind",
+            kind,
+        ])
+    };
+    for wanted in ["pm", "worker"] {
+        match parse(wanted).unwrap().command.unwrap() {
+            Command::Session {
+                action: SessionAction::New { kind, .. },
+            } => assert_eq!(kind.as_deref(), Some(wanted)),
+            other => panic!("expected session new, got {other:?}"),
+        }
+    }
+    let err = parse("workr").expect_err("an unknown kind must not parse");
+    assert_eq!(err.kind(), clap::error::ErrorKind::InvalidValue, "{err}");
 }
 
 #[test]

@@ -120,6 +120,7 @@ mod session_prep;
 mod session_summary;
 pub(crate) mod summary;
 pub mod sync_assets;
+pub mod worker_spawn;
 // #13775: the `tcode` runtimes through spawn, resume and reconnect.
 #[cfg(test)]
 mod tcode_session_tests;
@@ -158,6 +159,7 @@ use summary::{
     attach_cmd_for, checked_summaries, numbered_summaries, parse_id, reconcile_against_tmux,
     record_to_summary, record_to_summary_checked,
 };
+pub use worker_spawn::spawn_managed_with_kind;
 
 /// The egress verdict sub-router (#8454 VC); no route in a build without
 /// the `channels` feature, which has no policy snapshot to answer from.
@@ -274,6 +276,11 @@ pub struct SpawnRequest {
     /// default, so every existing caller spawns unsandboxed.
     #[serde(default)]
     pub claude_sandbox: bool,
+    /// #14699: the scope kind tm records for the session, `"pm"` or
+    /// `"worker"`. Absent → `pm`, as before; an unknown value is a 400 and
+    /// starts nothing. See [`worker_spawn`].
+    #[serde(default)]
+    pub session_kind: Option<String>,
 }
 
 /// Response body for POST /api/v1/sessions/managed (spawn, 201 Created).

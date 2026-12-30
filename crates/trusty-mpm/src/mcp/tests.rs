@@ -76,6 +76,7 @@ impl OrchestratorBackend for MockBackend {
         runtime: Option<&str>,
         ephemeral: Option<bool>,
         parent_session_id: Option<&str>,
+        session_kind: Option<&str>,
     ) -> Result<Value, String> {
         Ok(json!({
             "id": "m-1",
@@ -84,6 +85,7 @@ impl OrchestratorBackend for MockBackend {
             "runtime": runtime.unwrap_or("claude-code"),
             "ephemeral": ephemeral.unwrap_or(false),
             "parent_session_id": parent_session_id,
+            "session_kind": session_kind,
             "state": "active",
         }))
     }

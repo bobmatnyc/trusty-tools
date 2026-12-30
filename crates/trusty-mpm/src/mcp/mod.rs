@@ -231,6 +231,8 @@ pub trait OrchestratorBackend: Send + Sync {
     ///       path / state / attach command. An unknown `runtime` value is an
     ///       error string. `parent_session_id` (#10476) is the bridge-stamped
     ///       calling session; the daemon validates it and drops a bad one.
+    ///       `session_kind` (#14699) is `pm` (absent) or `worker`; any other
+    ///       value is an error string and starts nothing.
     /// Test: `dispatch_session_new_tool` (mock) + the daemon-side
     ///       `session_new_spawns_via_manager` integration test; the ADR-0055
     ///       refusal by `mcp_session_new_refuses_a_remote_repo_url`.
@@ -245,6 +247,7 @@ pub trait OrchestratorBackend: Send + Sync {
         runtime: Option<&str>,
         ephemeral: Option<bool>,
         parent_session_id: Option<&str>,
+        session_kind: Option<&str>,
     ) -> Result<Value, String>;
 
     /// Back `session_stop`: stop a session's runtime, keeping its workspace.

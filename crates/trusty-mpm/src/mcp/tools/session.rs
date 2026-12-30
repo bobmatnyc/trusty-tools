@@ -95,6 +95,11 @@ pub(super) fn session_tools() -> Vec<Value> {
                     "parent_session_id": {
                         "type": "string",
                         "description": "Managed id of the calling session. The `tm serve --stdio` bridge sets this from its TM_MANAGED_SESSION_ID and overwrites any value a caller sends; callers must not set it. An unknown or invalid id is ignored."
+                    },
+                    "session_kind": {
+                        "type": "string",
+                        "enum": ["pm", "worker"],
+                        "description": "The memory-scope kind tm records for the new session at spawn; it never changes. Defaults to pm. A worker may hold grants but can never issue, revoke or list them."
                     }
                 },
                 "required": ["repo_url", "ref", "task"],

@@ -60,6 +60,7 @@ pub(crate) fn launch_command(
         inject_task: None,
         deliverable_id: None,
         force_new: true,
+        session_kind: None,
     })
 }
 

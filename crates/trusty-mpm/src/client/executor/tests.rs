@@ -637,6 +637,7 @@ async fn execute_managed_new_refuses_a_remote_repo_url() {
             inject_task: None,
             deliverable_id: None,
             force_new: false,
+            session_kind: None,
         })
         .await
     {

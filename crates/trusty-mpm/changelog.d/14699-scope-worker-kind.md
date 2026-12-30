@@ -1,0 +1,3 @@
+Added
+
+- A managed session can be spawned as a `worker`: `tm session new --kind worker`, `"session_kind": "worker"` on the spawn route (`POST /api/v1/sessions/managed`, socket `mpm.managed.spawn`), or `session_kind` on the MCP `session_new` tool. tm records the kind in memory at spawn and it never changes; `scope.binding_lookup` reports it as `session_kind: "worker"`. A worker may hold grants a PM session issues to it, but `scope.grant_issue`, `scope.grant_revoke` and `scope.grant_list` from a worker are refused `not_pm_session`, including a grant to itself. A spawn without the option is a PM session, as before; an unknown kind value is refused and starts no session.

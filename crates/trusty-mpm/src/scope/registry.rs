@@ -9,12 +9,14 @@
 //! unbound, which is the fail-closed direction.
 //! What: [`ScopeRegistry`] holds one [`Binding`] per session (root process
 //! `(pid, start time)`, kind, palace id) and the live [`Grant`]s. A binding's
-//! palace never changes once registered; a resume may move its root only.
+//! kind and palace never change once registered; a resume may move its root
+//! only. A spawn that asks for a worker reserves that kind by session id
+//! before the session exists; registration consumes the reservation.
 //! A poisoned lock answers [`Refusal::Unavailable`] or "nothing", never a
 //! stale success.
 //! Test: `scope::tests`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, MutexGuard};
 use std::time::SystemTime;
 
@@ -51,6 +53,8 @@ pub enum ScopeSessionKind {
     Supervisor,
     /// A helper of the Architect.
     SupervisorAux,
+    /// A session spawned as a worker: it holds grants, never issues them.
+    Worker,
     /// A kind this build does not know.
     Unknown,
 }
@@ -74,6 +78,7 @@ impl ScopeSessionKind {
             Self::Micro => "micro",
             Self::Supervisor => "supervisor",
             Self::SupervisorAux => "supervisor_aux",
+            Self::Worker => "worker",
             Self::Unknown => "unknown",
         }
     }
@@ -84,7 +89,7 @@ impl ScopeSessionKind {
 pub struct Binding {
     /// The session.
     pub session_id: ManagedSessionId,
-    /// Its kind, fixed at spawn.
+    /// Its kind, fixed at spawn; never changes.
     pub kind: ScopeSessionKind,
     /// Its palace, resolved once at spawn; never changes.
     pub palace_id: String,
@@ -122,6 +127,8 @@ pub struct IssueRequest {
 struct Inner {
     bindings: HashMap<ManagedSessionId, Binding>,
     grants: HashMap<String, Grant>,
+    /// Sessions a spawn asked to be workers, not yet registered.
+    workers_pending: HashSet<ManagedSessionId>,
 }
 
 impl Inner {
@@ -192,6 +199,31 @@ impl ScopeRegistry {
         }
     }
 
+    /// Reserve the `worker` kind for `session`, which a spawn is about to
+    /// create. `false` when the lock is poisoned, or the session is already
+    /// bound (a bound kind never changes).
+    /// Test: `a_worker_reservation_makes_the_binding_a_worker`,
+    /// `a_bound_kind_never_changes`.
+    pub fn reserve_worker(&self, session: ManagedSessionId) -> bool {
+        let Some(mut state) = self.state() else {
+            return false;
+        };
+        if state.bindings.contains_key(&session) {
+            return false;
+        }
+        state.workers_pending.insert(session);
+        true
+    }
+
+    /// Consume `session`'s worker reservation: whether one was made. A
+    /// poisoned lock reads as a reservation, so a worker spawn never comes
+    /// up a PM (fail closed).
+    /// Test: `a_worker_reservation_makes_the_binding_a_worker`.
+    pub fn take_worker_reservation(&self, session: &ManagedSessionId) -> bool {
+        self.state()
+            .is_none_or(|mut state| state.workers_pending.remove(session))
+    }
+
     /// The binding of `session`, if it has one.
     pub fn binding(&self, session: &ManagedSessionId) -> Option<Binding> {
         self.state()?.bindings.get(session).cloned()
@@ -210,8 +242,8 @@ impl ScopeRegistry {
     ///
     /// What: `None` for an empty chain, a chain longer than [`MAX_CHAIN`],
     /// or a poisoned lock.
-    /// Test: `lookup_finds_the_registered_root_in_a_chain`,
-    /// `lookup_with_a_start_time_mismatch_is_unbound`.
+    /// Test: `ops_lookup_returns_the_registered_session_and_its_palace`,
+    /// `ops_lookup_with_a_start_time_mismatch_is_unbound`.
     pub fn match_chain(&self, chain: &[Root]) -> Option<Binding> {
         if chain.is_empty() || chain.len() > MAX_CHAIN {
             return None;
@@ -252,9 +284,7 @@ impl ScopeRegistry {
         req: &IssueRequest,
         now: SystemTime,
     ) -> Result<Grant, Refusal> {
-        if issuer.kind != ScopeSessionKind::Pm {
-            return Err(Refusal::NotPm(issuer.kind.as_str()));
-        }
+        require_pm(issuer)?;
         let verbs = GrantVerbs::parse(&req.verbs)?;
         if !trusty_common::palace_id::palace_id_is_valid(&req.palace_id) {
             return Err(Refusal::InvalidPalace);
@@ -285,16 +315,18 @@ impl ScopeRegistry {
 
     /// Revoke `grant_id`, which `caller` must have issued.
     ///
-    /// What: an unknown, expired or someone else's grant is
-    /// [`Refusal::GrantNotFound`] alike, so a caller learns nothing about
-    /// other sessions' grants.
-    /// Test: `only_the_issuer_revokes_and_a_revoked_grant_never_checks`.
+    /// What: a caller that is not a PM session is [`Refusal::NotPm`]. An
+    /// unknown, expired or someone else's grant is [`Refusal::GrantNotFound`]
+    /// alike, so a caller learns nothing about other sessions' grants.
+    /// Test: `only_the_issuer_revokes_and_a_revoked_grant_never_checks`,
+    /// `a_worker_is_refused_revoke_and_list`.
     pub fn revoke(
         &self,
         caller: &Binding,
         grant_id: &str,
         now: SystemTime,
     ) -> Result<Grant, Refusal> {
+        require_pm(caller)?;
         let mut state = self.state().ok_or(Refusal::Unavailable)?;
         state.purge_expired(now);
         match state.grants.get(grant_id) {
@@ -350,6 +382,23 @@ impl ScopeRegistry {
             let _guard = self.inner.lock();
             panic!("poisoning the scope registry for a test");
         }));
+    }
+}
+
+/// `Ok` only for a PM session: the one kind that may issue, revoke or list
+/// grants.
+///
+/// # Errors
+///
+/// [`Refusal::NotPm`] naming the caller's kind (`worker`, `micro`, ...).
+///
+/// Test: `a_worker_is_refused_issue_to_another_session_and_to_itself`,
+/// `a_worker_is_refused_revoke_and_list`.
+pub fn require_pm(caller: &Binding) -> Result<(), Refusal> {
+    if caller.kind == ScopeSessionKind::Pm {
+        Ok(())
+    } else {
+        Err(Refusal::NotPm(caller.kind.as_str()))
     }
 }
 

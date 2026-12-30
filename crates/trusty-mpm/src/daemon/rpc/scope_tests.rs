@@ -198,7 +198,15 @@ async fn a_pm_round_trips_a_grant_over_the_real_socket() {
     let me = std::process::id();
     let parent = OsProcessTable.parent(me).expect("parent");
     let pm = seed(&mgr, "tm-pm", me, ScopeSessionKind::Pm, "palace-a").await;
-    let worker = seed(&mgr, "tm-worker", parent, ScopeSessionKind::Pm, "palace-w").await;
+    // #14699: the grantee is a worker session; a PM still grants to it.
+    let worker = seed(
+        &mgr,
+        "tm-worker",
+        parent,
+        ScopeSessionKind::Worker,
+        "palace-w",
+    )
+    .await;
 
     let sock_dir = crate::test_support::hermetic_temp_dir();
     let socket = sock_dir.path().join("s.sock");
@@ -262,6 +270,14 @@ async fn a_pm_round_trips_a_grant_over_the_real_socket() {
         "{frame}"
     );
     assert_eq!(frame["result"]["palace_id"], json!("palace-a"), "{frame}");
+    assert_eq!(frame["result"]["session_kind"], json!("pm"), "{frame}");
+    let frame = send(
+        "scope.binding_lookup",
+        json!({"chain": [{"pid": parent, "start_time_us": raw_start(parent)}]}),
+    )
+    .await;
+    assert_eq!(frame["result"]["session_kind"], json!("worker"), "{frame}");
+    assert_eq!(frame["result"]["palace_id"], json!("palace-w"), "{frame}");
 
     let frame = send("scope.grant_revoke", json!({"grant_id": grant_id})).await;
     assert_eq!(
@@ -275,6 +291,74 @@ async fn a_pm_round_trips_a_grant_over_the_real_socket() {
         json!({"allowed": false, "grant_id": null}),
         "{frame}"
     );
+
+    let _ = stop.send(());
+    server.await.expect("server");
+}
+
+/// #14699: a worker session whose root is this test process is refused
+/// `not_pm_session` (-32003) over a real socket for an issue to another
+/// session, an issue to itself, a revoke and a list.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_worker_is_refused_every_grant_verb_over_the_real_socket() {
+    let (state, mgr, _dir) = daemon().await;
+    let me = std::process::id();
+    let parent = OsProcessTable.parent(me).expect("parent");
+    let worker = seed(&mgr, "tm-worker", me, ScopeSessionKind::Worker, "palace-w").await;
+    let other = seed(&mgr, "tm-other", parent, ScopeSessionKind::Pm, "palace-o").await;
+
+    let sock_dir = crate::test_support::hermetic_temp_dir();
+    let socket = sock_dir.path().join("s.sock");
+    let listener = trusty_common::uds::bind_hardened(&socket).expect("bind");
+    let router = Arc::new(register(RpcRouter::new(), &state));
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let server = tokio::spawn(async move {
+        serve_until(&listener, router, RpcServeOptions::default(), async {
+            let _ = stopped.await;
+        })
+        .await;
+    });
+    let send = |method: &'static str, params: Value| {
+        let socket = socket.clone();
+        async move {
+            let frame = json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params });
+            let r: RpcResponse =
+                trusty_common::uds::send_framed_request(&socket, &frame, Duration::from_secs(10))
+                    .await
+                    .expect("exchange");
+            serde_json::to_value(r).unwrap()
+        }
+    };
+    let issue = |grantee: &SessionRecord, palace: &str| {
+        json!({"grantee_session_id": grantee.id.to_string(), "target_palace_id": palace,
+            "verbs": ["read"], "ttl_secs": 600})
+    };
+    for (what, method, params) in [
+        (
+            "to another session",
+            "scope.grant_issue",
+            issue(&other, "palace-o"),
+        ),
+        ("to itself", "scope.grant_issue", issue(&worker, "palace-o")),
+        ("revoke", "scope.grant_revoke", json!({"grant_id": "g"})),
+        ("list", "scope.grant_list", json!({})),
+    ] {
+        let frame = send(method, params).await;
+        assert_eq!(frame["error"]["code"], json!(-32003), "{what}: {frame}");
+        assert_eq!(
+            frame["error"]["data"]["error"],
+            json!("not_pm_session"),
+            "{what}: {frame}"
+        );
+    }
+    for session in [&worker, &other] {
+        let frame = send(
+            "scope.grant_check",
+            json!({"session_id": session.id.to_string(), "palace_id": "palace-o", "verb": "read"}),
+        )
+        .await;
+        assert_eq!(frame["result"]["allowed"], json!(false), "{frame}");
+    }
 
     let _ = stop.send(());
     server.await.expect("server");

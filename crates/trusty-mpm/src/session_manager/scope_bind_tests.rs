@@ -332,3 +332,113 @@ async fn stop_drops_the_stopped_sessions_grants() {
         "a stopped session's grants are dropped"
     );
 }
+
+#[tokio::test]
+async fn a_worker_reservation_makes_the_binding_a_worker() {
+    let dir = crate::test_support::hermetic_temp_dir();
+    let (mgr, fake) = make_manager(&dir).await;
+    let mut record = make_active_test_record("tm-worker", "t", "/tmp");
+    record.pane_id = Some("%1".into());
+    mgr.store
+        .write()
+        .await
+        .upsert(record.clone())
+        .await
+        .unwrap();
+    *fake.pane_pid_override.lock().unwrap() = Some(4600);
+    assert!(mgr.scope().reserve_worker(record.id));
+    let palace = |_: &Path, _: Option<&str>| Some("palace-w".to_owned());
+    let binding = mgr
+        .scope_register_spawned_with(fake.as_ref(), &record, &OneProc(4600, 9), &palace)
+        .expect("registered");
+    assert_eq!(binding.kind, ScopeSessionKind::Worker);
+    assert!(
+        !mgr.scope().take_worker_reservation(&record.id),
+        "registration consumed the reservation"
+    );
+
+    // The agent-writable record reads as a PM; the binding never consults it.
+    let mut rewritten = record.clone();
+    rewritten.task = "rewritten from inside the session".into();
+    mgr.store.write().await.upsert(rewritten).await.unwrap();
+    let from_record = ScopeSessionKind::of(record.kind, record.runtime);
+    assert_eq!(from_record, ScopeSessionKind::Pm);
+    let mgr = Arc::new(mgr);
+    let env = MgrEnv(Arc::clone(&mgr));
+    let got = ops::binding_lookup(
+        &env,
+        LookupParams {
+            chain: vec![ChainEntry {
+                pid: 4600,
+                start_time_us: 9,
+            }],
+        },
+    )
+    .await;
+    assert_eq!(got.session_kind.as_deref(), Some("worker"));
+    assert_eq!(got.palace_id.as_deref(), Some("palace-w"));
+
+    // A resume moves the root and keeps the kind.
+    *fake.pane_pid_override.lock().unwrap() = Some(4601);
+    mgr.scope_rebind_resumed_with(fake.as_ref(), &record, &OneProc(4601, 10))
+        .unwrap();
+    assert_eq!(
+        mgr.scope().binding(&record.id).unwrap().kind,
+        ScopeSessionKind::Worker
+    );
+}
+
+#[tokio::test]
+async fn a_spawn_without_a_reservation_is_still_a_pm() {
+    let dir = crate::test_support::hermetic_temp_dir();
+    let (mgr, fake) = make_manager(&dir).await;
+    let mut record = make_active_test_record("tm-pm", "t", "/tmp");
+    record.pane_id = Some("%1".into());
+    *fake.pane_pid_override.lock().unwrap() = Some(4700);
+    let other = ManagedSessionId::new();
+    assert!(mgr.scope().reserve_worker(other));
+    let palace = |_: &Path, _: Option<&str>| Some("palace-p".to_owned());
+    let binding = mgr
+        .scope_register_spawned_with(fake.as_ref(), &record, &OneProc(4700, 3), &palace)
+        .expect("registered");
+    assert_eq!(binding.kind, ScopeSessionKind::Pm, "the default is pm");
+    assert!(
+        mgr.scope().take_worker_reservation(&other),
+        "another session's reservation is untouched"
+    );
+}
+
+#[tokio::test]
+#[serial_test::serial]
+async fn create_with_a_worker_reservation_binds_a_worker() {
+    let _env = NoPalaceEnv::take();
+    let dir = crate::test_support::hermetic_temp_dir();
+    let workspace = crate::test_support::hermetic_temp_dir();
+    pin(workspace.path(), "palace-w");
+    let (mgr, fake) = make_manager(&dir).await;
+    *fake.pane_id_override.lock().unwrap() = Some("%1".into());
+    *fake.pane_pid_override.lock().unwrap() = Some(std::process::id());
+    let id = ManagedSessionId::new();
+    assert!(mgr.scope().reserve_worker(id));
+    let ws = Some(workspace.path().to_owned());
+    let record = mgr
+        .create_with_id(
+            id,
+            "t".into(),
+            ws.clone(),
+            None,
+            ws,
+            None,
+            None,
+            crate::runtime::RuntimeKind::default(),
+            false,
+            false,
+        )
+        .await
+        .expect("create");
+    assert_eq!(record.kind, crate::session_manager::SessionKind::Ordinary);
+    let binding = mgr.scope().binding(&id).expect("create registers");
+    assert_eq!(binding.kind, ScopeSessionKind::Worker);
+    assert_eq!(binding.palace_id, "palace-w");
+    assert!(!mgr.scope().take_worker_reservation(&id));
+}

@@ -29,8 +29,9 @@ use serde::Serialize;
 use serde_json::Value;
 use tokio::sync::broadcast::error::RecvError;
 
-use super::lifecycle::{SpawnParams, spawn_managed};
+use super::lifecycle::SpawnParams;
 use super::summary::parse_id;
+use super::worker_spawn::spawn_managed_with_kind;
 use crate::core::provisioning_stage::ProvisioningStage;
 use crate::daemon::provisioning::{ProvisioningLifecycle, ProvisioningProgress};
 use crate::daemon::rpc::managed::outcome::RouteOutcome;
@@ -179,6 +180,7 @@ pub fn spawn_background(
     state: Arc<DaemonState>,
     session_id: ManagedSessionId,
     params: SpawnParams,
+    session_kind: Option<String>,
 ) {
     let job_id = session_id.to_string();
     state.provisioning.begin(&job_id);
@@ -207,7 +209,9 @@ pub fn spawn_background(
     });
 
     tokio::spawn(async move {
-        let result = spawn_managed(&state, session_id, params).await;
+        // #14699: the spawn's scope kind, validated by the route before here.
+        let result =
+            spawn_managed_with_kind(&state, session_id, params, session_kind.as_deref()).await;
         // The provision is done — stop the updater so it never outlives the job.
         updater.abort();
         match result {
@@ -249,10 +253,14 @@ pub fn router() -> Router<Arc<DaemonState>> {
 /// `202` with `{ id, state: "provisioning" }`.
 /// Test: `spawn_background_registers_and_polls_ready` covers the registry
 /// begin + poll; the `202` shape is covered by the integration tests.
-pub fn accept_async_spawn(state: Arc<DaemonState>, params: SpawnParams) -> RouteOutcome {
+pub fn accept_async_spawn(
+    state: Arc<DaemonState>,
+    params: SpawnParams,
+    session_kind: Option<String>,
+) -> RouteOutcome {
     let session_id = ManagedSessionId::new();
     let id = session_id.to_string();
-    spawn_background(state, session_id, params);
+    spawn_background(state, session_id, params, session_kind);
     // #6288: 202 as a transport-neutral outcome, so the socket serves the same
     // async-spawn ack the HTTP route does.
     RouteOutcome::json(

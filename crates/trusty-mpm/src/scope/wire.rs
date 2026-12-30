@@ -53,7 +53,7 @@ pub struct LookupResult {
     /// The session id (a UUID).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_id: Option<String>,
-    /// `pm`, `micro`, `supervisor`, `supervisor_aux` or `unknown`.
+    /// `pm`, `worker`, `micro`, `supervisor`, `supervisor_aux` or `unknown`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_kind: Option<String>,
     /// The palace resolved at spawn.
