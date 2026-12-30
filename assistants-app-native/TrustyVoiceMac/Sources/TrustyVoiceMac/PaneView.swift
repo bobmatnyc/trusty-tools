@@ -100,7 +100,7 @@ struct SessionNotes: View {
                 ScrollView { Text(text).textSelection(.disabled).frame(maxWidth: .infinity, alignment: .leading) }
                     .frame(height: textHeight)
             } else {
-                line("The text is not shown, because a password field is or was near.").foregroundStyle(.secondary)
+                line("The text is not shown, because a password field is or may have been near.").foregroundStyle(.secondary)
             }
             HStack {
                 if isNotice, app.canInsertHeldText { Button("Insert") { app.insertHeldText() } }

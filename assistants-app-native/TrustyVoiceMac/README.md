@@ -48,7 +48,7 @@ A kept text has a notice of its own: the pane, in the upper middle of the screen
 that fills the screen. It is there whenever Full does not have the keyboard, so also over an open Full. It says that the text was not
 inserted, why, and what to do, and stays until Insert, Copy, Discard or a new recording. Insert puts the text into the field that has the focus
 at the click; it is not offered when the text may have arrived or is hidden. The notice never takes the keyboard, and no key belongs to
-it. In the first half second after it appears or moves, clicks on it do nothing: they were meant for the app below. When a password field is or was near, no window shows the text, also not Full and the list, and it stays hidden; Copy still
+it. In the first half second after it appears or moves, clicks on it do nothing: they were meant for the app below. When a password field is or may have been near, no window shows the text, also not Full and the list, and it stays hidden; Copy still
 works. While the notice is there, the app looks twice a second for such a field. It shows only the kept text: an open
 list or engine panel waits until it is gone. A refused start or quit brings it to the user again.
 
@@ -329,7 +329,10 @@ quiet, normal and loud speech, a hum and an "s" into two PNG files.
 
 The pane lists finished dictations, also those that were not inserted. They are in memory only: at most
 50 texts and 100,000 characters. A cancelled dictation is not listed, nor one where a password field had the focus, or
-an app protected the keyboard, at the start, the stop or the insertion. Each entry shows its engine and the time from Stop to the text. "Copy Last Text" copies the newest entry.
+an app protected the keyboard, at the start, the stop or the insertion. The check at the stop asks macOS twice beside the main
+thread. An error, a first answer later than a quarter of a second, or another field or app in the second answer counts as a password field
+(`passwordUnknown` in the log): the text is still inserted, but not listed, and a kept text is hidden and can be copied. An app that
+answers that it has no field, as the desktop does, counts as no password field. Each entry shows its engine and the time from Stop to the text. "Copy Last Text" copies the newest entry.
 
 The shortcut starts a new recording while a kept text waits, if that text is in this list at that moment. If it is not,
 because a password field was near or the user removed it, nothing starts and the notice says so. The Start button and the menu always

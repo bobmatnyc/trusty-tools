@@ -93,7 +93,11 @@ import Foundation
                      mark: field.isReadable ? field.text.hashValue : nil,
                      role: field.isEditable ? "AXTextArea" : "AXGroup", isOwn: own.contains(focused))
     }
-    /// Set to keep the answer of the next `askForSecureField` until `answer`, as an app that hangs.
+    /// The check for a password field gets an error or a time-out from macOS.
+    var checkFails = false
+    /// Run between the two looks of the check.
+    var betweenChecks: () -> Void = {}
+    /// Set to hold the next `askForSecureField` until `answer`, as an app that hangs. Its answer is late then.
     var hangs = false
     private var asking: CheckedContinuation<Void, Never>?
     var isAsked: Bool { asking != nil }
@@ -102,12 +106,23 @@ import Foundation
         asking?.resume()
         asking = nil
     }
-    func askForSecureField() -> Task<Bool, Never> {
-        let isSecure = focusedField()?.isSecure == true, hangs = hangs
+    /// Reads the field in its task, as the real one does, and not at the call.
+    func askForSecureField() -> Task<SecureAnswer, Never> {
+        let isLate = hangs
         return Task {
-            if hangs { await withCheckedContinuation { asking = $0 } }
-            return isSecure
+            if isLate { await withCheckedContinuation { asking = $0 } }
+            var isSecond = false
+            return PasswordCheck.answer(elapsed: { isLate ? .seconds(1) : .zero }, isSame: { $0 == $1 }) {
+                if isSecond { betweenChecks() }
+                isSecond = true
+                return lookForPassword()
+            }
         }
+    }
+    private func lookForPassword() -> FocusLook<Int> {
+        if checkFails { return .failed }
+        guard emptyLooks == 0, let focused, let field = fields[focused] else { return .nothing }
+        return .found(focused, isPassword: field.isSecure)
     }
     func frontApp() -> Int32? { app }
     var kind = AppKind.electron

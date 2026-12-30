@@ -117,7 +117,8 @@ public enum Phase: Equatable, Sendable {
     var isQuitRefused = false
     /// The sound, the recognition or the user's session ended by itself, so the text is not inserted.
     @ObservationIgnored private var brokeEarly = false
-    /// A password field had the focus at the start, the stop or the insertion, so the text is not kept.
+    /// A password field had the focus at the start, the stop or the insertion, or may have had it at the stop, so the text is
+    /// not kept.
     @ObservationIgnored private var isPrivate = false
     @ObservationIgnored private var target: Task<Field?, Never>?
     /// `inputCount` at the start and, once it came, right after the stop.
@@ -462,20 +463,31 @@ public enum Phase: Equatable, Sendable {
         ports.log.note(.stopped)
         if !isLocked, ports.focus.isKeyboardProtected { isPrivate = true }
         // Asked at the stop, answered later: an app that hangs holds neither the lines nor the end of the capture.
-        let password = isLocked ? nil : ports.focus.askForSecureField()
+        // Without the permission macOS answers nothing at all; the protected keyboard is then the only sign, as at the start.
+        let password = isLocked || !ports.permissions.accessibility ? nil : askForPassword()
         enqueue { [weak self] in await self?.deliver(id, stopped, password) }
     }
 
-    /// `password`: whether a password field had the focus at the stop.
-    private func deliver(_ id: Int, _ stopped: ContinuousClock.Instant, _ password: Task<Bool, Never>?) async {
+    /// Another app in front at the end of the check: it is not sure which one was asked.
+    private func askForPassword() -> Task<SecureAnswer, Never> {
+        let focus = ports.focus, front = focus.frontApp(), answer = focus.askForSecureField()
+        return Task {
+            let found = await answer.value
+            return found == .noPassword && focus.frontApp() != front ? .unknown : found
+        }
+    }
+
+    /// `password`: whether a password field had the focus at the stop. Nil when nobody was asked.
+    private func deliver(_ id: Int, _ stopped: ContinuousClock.Instant, _ password: Task<SecureAnswer, Never>?) async {
         guard id == run else { return }
         await closeMicrophone().value
         guard id == run else { return }
         let transcript = await transcriber.finish()
         let seconds = stopped.duration(to: .now) / .seconds(1)
-        let field = await target?.value, hadPassword = await password?.value == true
+        let field = await target?.value, answer = await password?.value ?? .noPassword
         guard id == run else { return }
-        if hadPassword { isPrivate = true }
+        if answer != .noPassword { isPrivate = true }
+        if answer == .unknown { ports.log.note(.passwordUnknown) }
         // From here on there is only this text: in the field, in the pane and in the list.
         let text = words.vocabulary.applied(to: singleLine(transcript.text))
         guard !text.isEmpty else {

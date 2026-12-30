@@ -49,7 +49,8 @@ public struct Field: Equatable, Sendable {
     /// The kind of the place with the keyboard focus, without its text. It must be quick and change nothing in the app in front.
     func focusedPlace() -> FocusedPlace?
     /// Whether a password field has the focus at this moment. The answer can come later, and the main thread never waits for it.
-    func askForSecureField() -> Task<Bool, Never>
+    /// `unknown` after an error or a time-out, or when it is not sure which place was asked.
+    func askForSecureField() -> Task<SecureAnswer, Never>
     /// Some app protects the keyboard, as password fields do. Known without Accessibility.
     var isKeyboardProtected: Bool { get }
     /// The app in front, also when its fields cannot be read.
@@ -167,6 +168,8 @@ public enum LogEvent: Equatable, Sendable {
     case noField(NoFieldCause)
     /// After `held(.uncertain)` and `held(.noPause)`, one for each reason.
     case doubt(Doubt)
+    /// Nobody knows whether a password field had the focus at the stop, so the text is not in the list.
+    case passwordUnknown
     /// The shortcut or the button did nothing.
     case ignoredPress(IgnoredPress)
     case shortcutRefused, shortcutChanged

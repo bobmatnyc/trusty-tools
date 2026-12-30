@@ -45,10 +45,11 @@ import Testing
         #expect(rig.app.phase == .transcribing && rig.app.statusWord == "Writing" && rig.mac.presses == 0, "nothing goes in before the answer")
         rig.mac.answer()
         await rig.app.settle()
-        #expect(rig.app.phase == .idle && rig.mac.fields[1]?.text == "secret words" && rig.app.history.entries.count == 1)
+        #expect(rig.app.phase == .idle && rig.mac.fields[1]?.text == "secret words")
+        #expect(rig.app.history.entries.isEmpty, "a late answer is no answer")
     }
 
-    /// The question is about the moment of the stop, however late its answer comes.
+    /// The question is about the moment of the stop, and a late look does not know that moment.
     @Test func aPasswordFieldAtTheStopCountsAlsoWithALateAnswer() async {
         await rig.record()
         rig.mac.hangs = true
@@ -108,7 +109,7 @@ import Testing
         await rig.letOthersRun()
         #expect(rig.app.pasteRoll == PasteRoll(began: began) && rig.app.statusWord == "Writing" && !rig.app.isPasting)
         rig.pauses.isHeld = true
-        // One for the password check, one for the insertion.
+        // One for the look before the insertion, one for the insertion.
         rig.mac.emptyLooks = 2
         rig.transcriber.releaseFinish()
         await rig.wait { rig.pauses.isWaiting }

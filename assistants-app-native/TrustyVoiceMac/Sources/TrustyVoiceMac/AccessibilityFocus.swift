@@ -21,9 +21,11 @@ import VoiceMacCore
 
     var isKeyboardProtected: Bool { IsSecureEventInputEnabled() }
 
+    /// macOS draws the file panel in another process, so its fields are not fields of this app.
+    private var ownKeyWindow: NSWindow? { NSApplication.shared.keyWindow.flatMap { $0 is NSSavePanel ? nil : $0 } }
+
     func focusedField() -> Field? {
-        // macOS draws the file panel in another process, so its fields are not fields of this app.
-        let window = NSApplication.shared.keyWindow.flatMap { $0 is NSSavePanel ? nil : $0 }
+        let window = ownKeyWindow
         if FocusWay.choose(frontApp: frontApp(), ownApp: getpid(), hasKeyWindow: window != nil) == .ownWindow {
             return ownField(in: window)
         }
@@ -40,24 +42,50 @@ import VoiceMacCore
                      role: role)
     }
 
-    func askForSecureField() -> Task<Bool, Never> {
-        let front = frontApp()
-        if front == getpid() {
-            let isSecure = focusedField()?.isSecure == true
-            return Task { isSecure }
+    func askForSecureField() -> Task<SecureAnswer, Never> {
+        let asked = ContinuousClock.now, window = ownKeyWindow
+        if FocusWay.choose(frontApp: frontApp(), ownApp: getpid(), hasKeyWindow: window != nil) == .ownWindow {
+            let isSecure = ownField(in: window)?.isSecure == true
+            return Task { isSecure ? .password : .noPassword }
         }
-        // Elements of its own, so nothing is shared with the main thread. The same way as `focusedElement`.
-        return Task.detached(priority: .userInitiated) { [self] in
-            var place = element(AXUIElementCreateSystemWide(), kAXFocusedUIElementAttribute)
-            if place == nil, let front {
-                let app = AXUIElementCreateApplication(front)
-                AXUIElementSetMessagingTimeout(app, 0.5)
-                place = element(app, kAXFocusedUIElementAttribute)
-            }
-            guard let place else { return false }
-            AXUIElementSetMessagingTimeout(place, 0.5)
-            return string(place, kAXSubroleAttribute) == kAXSecureTextFieldSubrole as String
+        guard let front = frontApp() else { return Task { .unknown } }
+        let (answers, answer) = AsyncStream<SecureAnswer>.makeStream()
+        // A thread of its own: a busy engine must not make the first look late.
+        DispatchQueue.global(qos: .userInitiated).async {
+            answer.yield(PasswordCheck.answer(elapsed: { asked.duration(to: .now) }, isSame: { CFEqual($0, $1) },
+                                              look: { Self.lookAtFocus(front) }))
+            answer.finish()
         }
+        return Task { await answers.first { _ in true } ?? .unknown }
+    }
+
+    /// Off the main thread, with elements of its own. The same way as `focusedElement`, but an error is not an empty answer.
+    private nonisolated static func lookAtFocus(_ front: pid_t) -> FocusLook<AXUIElement> {
+        let system = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(system, 0.5)
+        var (reply, found) = ask(system, kAXFocusedUIElementAttribute)
+        if reply != .value, front != getpid() {
+            let app = AXUIElementCreateApplication(front)
+            AXUIElementSetMessagingTimeout(app, 0.5)
+            (reply, found) = ask(app, kAXFocusedUIElementAttribute)
+        }
+        if reply == .absent { return .nothing }
+        guard let found, CFGetTypeID(found) == AXUIElementGetTypeID() else { return .failed }
+        let place = found as! AXUIElement
+        var owner: pid_t = 0
+        guard AXUIElementGetPid(place, &owner) == .success else { return .failed }
+        // A place of this app, which would wait for its own answer.
+        guard owner != getpid() else { return .nothing }
+        AXUIElementSetMessagingTimeout(place, 0.5)
+        let (kind, subrole) = ask(place, kAXSubroleAttribute)
+        if kind == .failed { return .failed }
+        return .found(place, isPassword: subrole as? String == kAXSecureTextFieldSubrole as String)
+    }
+
+    private nonisolated static func ask(_ element: AXUIElement, _ name: String) -> (FocusReply, CFTypeRef?) {
+        var value: CFTypeRef?
+        let error = AXUIElementCopyAttributeValue(element, name as CFString, &value)
+        return (FocusReply(error), value)
     }
 
     /// Asks the app in front only, and waits less than `focusedField`, because this runs without a wish of the user. A window of
@@ -157,14 +185,14 @@ import VoiceMacCore
             && settable.boolValue
     }
 
-    private nonisolated func value(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
+    private func value(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
         var value: CFTypeRef?
         return AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success ? value : nil
     }
 
-    private nonisolated func string(_ element: AXUIElement, _ name: String) -> String? { value(element, name) as? String }
+    private func string(_ element: AXUIElement, _ name: String) -> String? { value(element, name) as? String }
 
-    private nonisolated func element(_ element: AXUIElement, _ name: String) -> AXUIElement? {
+    private func element(_ element: AXUIElement, _ name: String) -> AXUIElement? {
         guard let found = value(element, name), CFGetTypeID(found) == AXUIElementGetTypeID() else { return nil }
         return (found as! AXUIElement)
     }
