@@ -576,5 +576,4 @@ pub static POLICIES: &[&GuardPolicy] = &[
     &PROCESS_NAME_KILL,
     &COMPUTED_COMMAND,
     &TASK_REF,
-    &MERGE_OUTSIDE_TM,
 ];

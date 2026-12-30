@@ -192,8 +192,7 @@ pub(crate) fn gate<R: GhRunner>(
 /// reads; a spelling it cannot read is gated (#14782 critic C3, C4).
 ///
 /// Test: `pr_14782_another_repo_is_not_gated`,
-/// `pr_14782_every_spelling_of_the_repo_is_gated`,
-/// `merge_outside_tm_binds_trusty_tools_only_14782`.
+/// `pr_14782_every_spelling_of_the_repo_is_gated`.
 pub(crate) fn is_gated(slug: &str) -> bool {
     literal_repo(slug).is_none_or(|slug| GATED_REPOS.iter().any(|r| r.eq_ignore_ascii_case(&slug)))
 }

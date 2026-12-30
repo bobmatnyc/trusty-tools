@@ -46,7 +46,6 @@ use crate::commands::egress_guard_bash::{
 };
 use crate::commands::egress_guard_families::{Classification, FamilyTable};
 use crate::commands::egress_guard_main_read as main_read;
-use crate::commands::egress_guard_merge as merge_rule;
 use crate::commands::egress_guard_pm_dm as pm_dm;
 use crate::commands::egress_guard_slack_read::{lift, load_allowlist};
 use crate::commands::egress_guard_taint::{
@@ -383,8 +382,7 @@ where
 /// What: the stdin read under `PM_GUARD_STDIN_TIMEOUT`, then [`verdict`], the
 /// #10387 Slack read [`lift`], the #10447 Architect lift, the #11194 owner-DM
 /// lift, the #11273 main-session read lift, the taint arm and, on a call all
-/// of them allow, the #14510 tmux kill rule, then the #14782 merge rule
-/// (`egress_guard_merge`).
+/// of them allow, the #14510 tmux kill rule.
 /// An allowed Slack read prints its audit line on stderr; an allowed
 /// Architect, owner-DM or main-session read call is denied unless its audit
 /// line is appended. A
@@ -427,8 +425,6 @@ async fn guard_once(url: &str) -> Option<serde_json::Value> {
     let verdict = main_read::audited(verdict, main_read_allowed, audit.as_deref(), &now);
     // #14510: the shared tmux server's kill, which pm-guard judges when it is on.
     let verdict = tmux_kill::check(verdict, &read, home, url);
-    // #14782: a merge outside `tm pr merge`, for every caller, pm-guard on or off.
-    let verdict = merge_rule::check(verdict, &read);
     let Verdict::Deny { check, reason } = verdict else {
         // #10387: one audit line per allowed read, no call content.
         if let Some(allowed) = slack_read {

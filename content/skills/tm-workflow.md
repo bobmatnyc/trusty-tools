@@ -276,13 +276,11 @@ tm pr cleanup <PR>                                # remote ref, worktree, local 
 gh pr merge <PR> --squash                         # fallback on a host without `tm` only — no --delete-branch, no checks gate
 ```
 
-🔴 **The batch rule (#14782), bobmatnyc/trusty-tools only.** In a tm session,
-`tm hook --egress-guard` denies every other merge path in that repository:
-`gh pr merge` (bar `--disable-auto`), a `gh api` or `curl` write to
-`pulls/<n>/merge`, the GraphQL `mergePullRequest` and
-`enablePullRequestAutoMerge`, and an MCP merge tool (GP-058).
-`[pm_guard] enabled = false` does not turn it off; the raw fallback above is
-for a host without `tm`. `tm pr merge` there refuses, with a named reason:
+🔴 **The batch rule (#14782), bobmatnyc/trusty-tools only.** The gate is in
+`tm pr merge`; merge there with `tm pr merge` only. No hook denies a merge
+typed outside `tm` yet (`gh pr merge`, a `gh api` merge, an MCP merge tool);
+that hook is a follow-up. The raw fallback above is for a host without `tm`.
+`tm pr merge` there refuses, with a named reason:
 `auto-merge-refused` (`--auto` arms nothing); `single-with-peer` (an open PR,
 drafts included, shares a crate label with this one and no batch record
 covers it); `batch-record-missing` (a `rollup/*` head with no record);

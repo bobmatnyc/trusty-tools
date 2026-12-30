@@ -439,7 +439,7 @@ fn merged_after_failure<R: GhRunner>(gh: &R, args: &PrMergeArgs) -> Option<Merge
 /// refuses too. The read's `headRefOid` becomes `--match-head-commit`, so a
 /// push after the read is refused by GitHub. A head that differs between the
 /// decision read and the verdict read refuses (#10796 review). #14782: a raw
-/// `gh pr merge` is denied by `tm hook --egress-guard` (`egress_guard_merge`).
+/// `gh pr merge` is not gated here; the hook that denies it is a follow-up.
 ///
 /// #14782 (replaces #12404): after the verdict gate, [`batch_gate::gate`]
 /// refuses `--auto`, a single merge beside a compatible peer, and a missing or
