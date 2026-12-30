@@ -133,14 +133,10 @@ fn find_session_by_id_or_name() {
     let name = s.tmux_name.clone();
     state.register_session(s);
 
-    assert!(state.find_session(&id.0.to_string()).is_some());
-    assert!(state.find_session(&name).is_some());
-    assert!(state.find_session("tmpm-no-such-name").is_none());
-    assert!(
-        state
-            .find_session(&SessionId::new().0.to_string())
-            .is_none()
-    );
+    assert!(state.find_session(&id.0.to_string()).is_ok());
+    assert!(state.find_session(&name).is_ok());
+    assert!(state.find_session("tmpm-no-such-name").is_err());
+    assert!(state.find_session(&SessionId::new().0.to_string()).is_err());
 }
 
 #[test]

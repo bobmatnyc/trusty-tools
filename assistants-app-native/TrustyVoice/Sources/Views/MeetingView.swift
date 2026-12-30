@@ -4,8 +4,7 @@ import SwiftUI
 struct MeetingView: View {
     @Bindable var model: MeetingModel
     let transcripts: TranscriptModel
-    /// The recording whose transcript is on the screen.
-    @State private var shown: Recording.ID?
+    let showTranscript: @MainActor (Recording.ID) -> Void
 
     var body: some View {
         List {
@@ -14,17 +13,12 @@ struct MeetingView: View {
                     RecordingRow(recording: recording, isPlaying: model.playing == recording.id,
                                  isTranscribing: transcripts.run?.id == recording.id,
                                  play: { model.play(recording) }, stop: model.stopPlaying,
-                                 showTranscript: { shown = recording.id },
+                                 showTranscript: { showTranscript(recording.id) },
                                  delete: { model.toDelete = recording })
                 }
                 if model.recordings.isEmpty { Text("No recordings.") }
             } footer: {
                 Text("Recordings and their transcripts stay on this device until you delete the recording. They are not in its backup.")
-            }
-        }
-        .navigationDestination(item: $shown) { id in
-            if let recording = model.recordings.first(where: { $0.id == id }) {
-                TranscriptView(recording: recording, model: transcripts, isRecording: model.microphone.state.isRunning)
             }
         }
         .safeAreaInset(edge: .bottom) {

@@ -87,7 +87,7 @@ pub(crate) async fn session_rebind(
         return Ok(());
     };
     let id = super::managed_route::resolve_managed_match(daemon, &target)
-        .await
+        .await?
         .ok_or_else(|| anyhow::anyhow!("managed session '{target}' not found"))?;
     let mut req = daemon.post(format!("/api/v1/sessions/managed/{id}/rebind"));
     if let Some(name) = tmux.as_deref() {

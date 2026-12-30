@@ -97,6 +97,12 @@ jobs:
       - name: Roadmap generator regression tests (scripts/roadmap/generate.mjs)
         run: node --test scripts/roadmap/generate.test.mjs
 
+      # #14249: a gate must refuse a worktree that sparse checkout left
+      # incomplete. Makes a small sparse worktree and runs every scripts/check*
+      # gate in it; a new gate without the rule fails here. No cargo runs.
+      - name: Sparse-worktree refusal selftest (#14249)
+        run: bash scripts/check_require_full_selftest.sh
+
       # #5205: a generated doc region is only checked if the owning crate has a
       # `tests/generated_docs.rs`. Markers pasted anywhere else would look
       # generated while being hand-maintained, so reject an unowned region here

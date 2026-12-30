@@ -14,8 +14,9 @@
 #     memory `memory.status` and `tools/call console_metrics` on the socket
 #     search `search.health`, `search.indexes.list` (details) and the daemon
 #            RSS from `ps`
-#   It sends no other method: no recall, no search query, no write. A sample
-#   reading L1 > --load-stop (default 8) ends the run before any call.
+#   It sends no other method: no recall, no search query, no write. A load
+#   is recorded in every row and never stops the run, unless --load-stop L is
+#   given: then a sample reading L1 > L ends the run before any call (#14231).
 #   Only whitelisted numbers are kept. Palaces and indexes are named by rank
 #   label (p01.. / i01.., largest disk bytes first, fixed at first sight); the
 #   id-to-label map lives in a temp dir removed on exit. No data root, palace
@@ -34,6 +35,16 @@
 #              number, or zero where zero is impossible (RSS, RAM, disk).
 #              The first failed sample ends the run.
 #   A failed or skipped run has empty `results`; it never carries a summary.
+#   Call times (#14646): one RPC waits up to 60 s (WAIT_MS) for its reply, only
+#   to measure it. A reply after more than 5 s (SLOW_MS) fails the run, and no
+#   reply within 60 s fails it with its own reason. A partial console_metrics
+#   reply (`metrics.partial: true`) fails too. Each sample row, good or failed,
+#   holds `calls` (method, ms, outcome: ok | slow | partial | error | no_reply),
+#   `sample_ms` and `outside_rpc_ms` (sample_ms less its calls; the pause
+#   between samples is in neither). The envelope's `calls` summarises them for
+#   every outcome, failed runs included.
+#   Run time: the first call over 5 s ends the run, so the wait adds at most
+#   60 s once: --duration-s + 5 s + 60 s + the last sample's outside_rpc_ms.
 #   It writes no status file and no committed file (status wiring is phase 5).
 #
 # Usage: scripts/perf_sampler.sh --tool memory|search [--socket PATH]
@@ -43,6 +54,7 @@
 #                  TRUSTY_DATA_DIR_OVERRIDE / TRUSTY_DATA_DIR /
 #                  TRUSTY_SEARCH_SOCKET, else the per-user live location)
 #   --pid          search daemon pid for `ps` (default: the socket's holder)
+#   --load-stop    default 0 (off)
 #   --duration-s   default 1800; --interval-s default 10, minimum 10;
 #   --jitter-s     default 5; --max-samples default 0 (no cap)
 #   --out-dir      default .trusty-mpm/perf/<tool>/sampler/<UTC stamp>
@@ -51,13 +63,16 @@
 #   PERF_SAMPLER_RPC_CMD    run as `$CMD SOCKET REQUEST`, prints the reply
 #   PERF_SAMPLER_RSS_CMD    run as `$CMD PID`, prints RSS in KiB
 #   PERF_SAMPLER_SLEEP_CMD  run as `$CMD SECONDS` instead of sleep
+#   PERF_SAMPLER_SLOW_MS / PERF_SAMPLER_WAIT_MS  shorter call limits. A value
+#                  above the default (5000 / 60000) is refused, so neither can
+#                  relax a run; the envelope's `calls` records both.
 #
 # Exit: 0 ok, 20 failed, 30 skipped, 31 stopped, 2 bad usage or missing tool.
 #
 # Test: scripts/perf_sampler_selftest.sh (stubbed cases; `--live` adds the
 #   sandbox-daemon smoke for both tools)
 #
-# Portability: bash 3.2 (macOS) and bash 5 (Linux); needs jq, nc, awk, ps.
+# Portability: bash 3.2 (macOS) and bash 5 (Linux); needs jq, perl, awk, ps.
 
 # #7812: re-exec under bash when started from zsh (the harness shell).
 if [ -z "${BASH_VERSION:-}" ]; then exec bash "$0" "$@"; fi
@@ -67,6 +82,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 OS="$(uname -s)"
 UNDER_LOAD=2
+SLOW_MS=5000  # a reply after this fails the run
+WAIT_MS=60000 # how long one call waits, to measure a late reply (#14646)
 
 usage() {
 	printf 'perf_sampler: error: %s\n' "$1" >&2
@@ -74,7 +91,7 @@ usage() {
 }
 
 tool="" socket="" pid="" label="" out_dir=""
-duration_s=1800 interval_s=10 jitter_s=5 max_samples=0 load_stop=8
+duration_s=1800 interval_s=10 jitter_s=5 max_samples=0 load_stop=0
 while [ "$#" -gt 0 ]; do
 	[ "$#" -ge 2 ] || usage "$1 needs a value"
 	case "$1" in
@@ -103,7 +120,15 @@ case "$load_stop" in '' | *[!0-9.]*) usage "--load-stop must be a number" ;; esa
 case "$pid" in *[!0-9]*) usage "--pid must be a number" ;; esac
 [ -n "$label" ] || { if [ "$OS" = Darwin ]; then label=mac; else label=evo; fi; }
 case "$label" in mac | evo) ;; *) usage "--label must be mac or evo" ;; esac
-for t in jq nc awk ps; do command -v "$t" >/dev/null 2>&1 || usage "$t not found"; done
+for t in jq perl awk ps; do command -v "$t" >/dev/null 2>&1 || usage "$t not found"; done
+perl -MSocket -MTime::HiRes -e 1 >/dev/null 2>&1 || usage "perl lacks Socket or Time::HiRes"
+slow_ms="${PERF_SAMPLER_SLOW_MS:-$SLOW_MS}" wait_ms="${PERF_SAMPLER_WAIT_MS:-$WAIT_MS}"
+for n in "$slow_ms" "$wait_ms"; do
+	case "$n" in '' | 0* | *[!0-9]* | ??????*) usage "call limits must be whole milliseconds, at most $WAIT_MS: '$n'" ;; esac
+done
+# #14646: an override may only tighten a run, never let a slow call pass.
+[ "$slow_ms" -le "$SLOW_MS" ] && [ "$wait_ms" -le "$WAIT_MS" ] && [ "$slow_ms" -lt "$wait_ms" ] ||
+	usage "call limits: PERF_SAMPLER_SLOW_MS at most $SLOW_MS, PERF_SAMPLER_WAIT_MS at most $WAIT_MS and above it"
 
 if [ "$OS" = Darwin ]; then data_home="$HOME/Library/Application Support"; else data_home="${XDG_DATA_HOME:-$HOME/.local/share}"; fi
 if [ -z "$socket" ] && [ "$tool" = memory ]; then
@@ -136,6 +161,54 @@ ranks="$scratch/ranks.tsv" # id <TAB> label; never copied to the output
 : >"$ranks"
 
 log() { printf 'perf_sampler: %s\n' "$*" >&2; }
+[ "$slow_ms/$wait_ms" = "$SLOW_MS/$WAIT_MS" ] || log "test call limits: slow $slow_ms ms, wait $wait_ms ms"
+
+# Monotonic milliseconds; bash 3.2 and BSD date have no sub-second clock.
+now_ms() { perl -MTime::HiRes=clock_gettime,CLOCK_MONOTONIC -e 'printf "%d\n", clock_gettime(CLOCK_MONOTONIC) * 1000'; }
+
+# One timed exchange (#14646). Args: WAIT_MS TIMING_FILE SOCKET REQUEST [HOOK...].
+# Prints the reply and writes "MS answered|closed|timeout" to TIMING_FILE. The
+# alarm bounds connect, send and read together, which `nc -w` (an idle limit)
+# does not. The daemon answers one newline-ended frame per connection.
+read -r -d '' RPC_PL <<'EOF' || true
+use strict; use warnings; use Socket; use Time::HiRes qw(clock_gettime CLOCK_MONOTONIC alarm);
+my ($wait, $timing, $sock, $req, @hook) = @ARGV;
+my ($buf, $state, $fh, $pid) = ("", "closed");
+my $t0 = clock_gettime(CLOCK_MONOTONIC);
+my $done = eval {
+	local $SIG{ALRM} = sub { die "timeout\n" };
+	alarm($wait / 1000);
+	if (@hook) {
+		$pid = open($fh, "-|", @hook, $sock, $req) or die "hook\n";
+	} else {
+		local $SIG{PIPE} = "IGNORE";
+		socket($fh, PF_UNIX, SOCK_STREAM, 0) && connect($fh, pack_sockaddr_un($sock)) or die "connect\n";
+		for (my $out = "$req\n"; length $out;) {
+			my $n = syswrite($fh, $out);
+			defined $n or die "send\n";
+			substr($out, 0, $n) = "";
+		}
+		shutdown($fh, 1);
+	}
+	while (sysread($fh, $buf, 65536, length $buf)) { last if !@hook && index($buf, "\n") >= 0; }
+	alarm(0);
+	1;
+};
+my $err = $@;
+my $ms = (clock_gettime(CLOCK_MONOTONIC) - $t0) * 1000;
+$ms = int($ms) + ($ms > int($ms) ? 1 : 0); # up, so a call just over a limit is over it
+if ($done) { $state = "answered" if length $buf; }
+elsif ($err eq "timeout\n") { $state = "timeout"; }
+if ($pid) {
+	kill "KILL", $pid if !$done;
+	close($fh);
+	$state = "closed" if $done && $?;
+}
+open(my $t, ">", $timing) or exit 1;
+print $t "$ms $state\n";
+close($t) or exit 1;
+print $buf if $state eq "answered";
+EOF
 
 read_load() { # prints "L1 L15" or fails
 	if [ -n "${PERF_SAMPLER_LOAD_CMD:-}" ]; then
@@ -155,33 +228,64 @@ rpc() { # $1 = method, $2 = params JSON; prints the `result` or fails with a cod
 	tools/call) [ "$2" = '{"name":"console_metrics","arguments":{}}' ] || return 3 ;;
 	*) return 3 ;;
 	esac
-	local req reply
+	local req reply name="$1" code=0 out="" ms="" state="" outcome
+	[ "$name" != tools/call ] || name=console_metrics
+	rm -f "$scratch/timing"
+	[ -n "${PERF_SAMPLER_RPC_CMD:-}" ] || [ -S "$socket" ] || return 4
 	req="$(jq -cn --arg m "$1" --argjson p "$2" '{jsonrpc: "2.0", id: 1, method: $m, params: $p}')"
-	if [ -n "${PERF_SAMPLER_RPC_CMD:-}" ]; then
-		reply="$($PERF_SAMPLER_RPC_CMD "$socket" "$req" 2>/dev/null)" || reply=""
+	# shellcheck disable=SC2086 # the hook is a command line, split into words
+	reply="$(perl -e "$RPC_PL" -- "$wait_ms" "$scratch/timing" "$socket" "$req" ${PERF_SAMPLER_RPC_CMD:-} 2>/dev/null)" || reply=""
+	[ ! -s "$scratch/timing" ] || read -r ms state <"$scratch/timing"
+	if [ "$state" = timeout ]; then code=11
+	elif [ -z "$reply" ] || [ -z "$ms" ]; then code=5
 	else
-		[ -S "$socket" ] || return 4
-		reply="$(printf '%s\n' "$req" | nc -U -w 5 "$socket" 2>/dev/null)" || reply=""
+		out="$(rpc_result "$name" "$reply")" || code=$?
+		# #14646: the longer wait measures a late reply; it still fails.
+		if [ "$code" -eq 0 ] && [ "$ms" -gt "$slow_ms" ]; then code=9; fi
 	fi
-	[ -n "$reply" ] || return 5
-	jq -e . >/dev/null 2>&1 <<<"$reply" || return 6
+	case "$code" in 0) outcome=ok ;; 5 | 11) outcome=no_reply ;; 9) outcome=slow ;; 10) outcome=partial ;; *) outcome=error ;; esac
+	jq -cn --arg m "$name" --argjson ms "${ms:-null}" --arg o "$outcome" \
+		'{method: $m, ms: $ms, outcome: $o}' >>"$scratch/calls"
+	printf '%s\n' "$out"
+	return "$code"
+}
+rpc_result() { # $1 = method name, $2 = reply; prints the `result` or fails with a code
+	jq -e . >/dev/null 2>&1 <<<"$2" || return 6
 	# A daemon error message can name paths; only its code is kept (on stdout).
-	if jq -e 'has("error")' >/dev/null <<<"$reply"; then
-		jq -r 'if (.error.code | type) == "number" then .error.code else "(not a number)" end' <<<"$reply"
+	if jq -e 'has("error")' >/dev/null <<<"$2"; then
+		jq -r 'if (.error.code | type) == "number" then .error.code else "(not a number)" end' <<<"$2"
 		return 7
 	fi
-	jq -e 'has("result") and .result != null' >/dev/null <<<"$reply" || return 8
-	jq -c .result <<<"$reply"
+	jq -e 'has("result") and .result != null' >/dev/null <<<"$2" || return 8
+	# #14646: a console_metrics reply cut off by the daemon's own time limit.
+	if [ "$1" = console_metrics ] && jq -e '(try (.result.content[0].text | fromjson | .metrics.partial)
+		catch null) == true' >/dev/null 2>&1 <<<"$2"; then return 10; fi
+	jq -c .result <<<"$2"
+}
+secs() { # $1 = ms; one decimal, or three where one would not show it is over the limit
+	awk -v ms="$1" -v lim="$slow_ms" 'BEGIN {s = sprintf("%.1f", ms / 1000)
+		if (ms > lim && s * 1000 <= lim) s = sprintf("%.3f", ms / 1000); print s}'
 }
 rpc_reason() { # $1 = method, $2 = rpc exit code, $3 = rpc stdout (error code)
+	local ms="" why late=""
+	[ ! -s "$scratch/timing" ] || read -r ms _ <"$scratch/timing"
 	case "$2" in
-	3) echo "$1: method not on the read-only allowlist" ;;
-	4) echo "$1: no daemon socket" ;;
-	5) echo "$1: no reply from the daemon" ;;
-	6) echo "$1: reply is not JSON" ;;
-	7) echo "$1: daemon returned JSON-RPC error code ${3:-none}" ;;
-	*) echo "$1: reply has no result" ;;
+	3) why="method not on the read-only allowlist" ;;
+	4) why="no daemon socket" ;;
+	5) why="no reply from the daemon${ms:+; the call ended after $(secs "$ms") s}" ;;
+	6) why="reply is not JSON" ;;
+	7) why="daemon returned JSON-RPC error code ${3:-none}" ;;
+	9) why="" ;;
+	10) why="reply was partial, cut off by the daemon's own time limit" ;;
+	11) why="no reply within $(awk -v ms="$wait_ms" 'BEGIN {print ms / 1000}') s" ;;
+	*) why="reply has no result" ;;
 	esac
+	case "$2" in 6 | 7 | 8 | 9 | 10)
+		[ "${ms:-0}" -le "$slow_ms" ] ||
+			late="answered after $(secs "$ms") s, limit $(awk -v ms="$slow_ms" 'BEGIN {print ms / 1000}') s" ;;
+	esac
+	[ -z "$why" ] || [ -z "$late" ] || why="$why; "
+	echo "$1: $why$late"
 }
 
 # Give every id a stable rank label, largest first at first sight.
@@ -332,7 +436,7 @@ finish() {
 		--arg outcome "$outcome" --arg reason "$reason" --argjson residency "$residency" \
 		--arg first "$load_first" --arg last "$load_last" --argjson interval "$interval_s" \
 		--argjson jitter "$jitter_s" --argjson duration "$duration_s" --argjson stop "$load_stop" \
-		--argjson ul "$UNDER_LOAD" '
+		--argjson ul "$UNDER_LOAD" --argjson slow_ms "$slow_ms" --argjson wait_ms "$wait_ms" '
 		def ld($s): if $s == "" then null else ($s | split(" ") | {l1: (.[0] | tonumber), l15: (.[1] | tonumber)}) end;
 		def pct($xs; $p): ($xs | sort) as $s | $s[((($p * ($s | length)) | ceil) - 1) | if . < 0 then 0 else . end];
 		def unit($k): if ($k | test("_bytes$")) then "bytes" elif ($k | test("_kb$")) then "KiB"
@@ -341,6 +445,9 @@ finish() {
 		def row($dim; $k; $xs; $extra): {dimension: $dim, metric: $k, unit: unit($k), n: ($xs | length),
 			k: null, p50: pct($xs; 0.5), p95: pct($xs; 0.95), max: ($xs | max), value: $xs[-1],
 			threshold: null, notes: "under-load sampler; nearest-rank percentiles over good samples"} + $extra;
+		# #14646: `n` is the number of times behind the figures; null without any.
+		def times($xs): {n: ($xs | length)} + (if $xs == [] then {p50_ms: null, p95_ms: null, max_ms: null}
+			else {p50_ms: pct($xs; 0.5), p95_ms: pct($xs; 0.95), max_ms: ($xs | max)} end);
 		[.[] | select(.status == "good")] as $good
 		| (if $outcome == "ok" or $outcome == "stopped" then
 			([$good[].metrics | to_entries[] | select(.value | type == "number")] | group_by(.key)
@@ -353,11 +460,17 @@ finish() {
 		   label: $label, host: {id: $label, os: $os, cpu: $cpu, ram_gb: $ram},
 		   date: ($utc_start[0:10]), utc_start: $utc_start, utc_end: $utc_end, corpus: "live",
 		   load: {first: ld($first), last: ld($last), max_l1: ([.[].load1] | max),
-		          max_l15: ([.[].load15] | max), stop_above_l1: $stop, under_load_at_l1: $ul},
+		          max_l15: ([.[].load15] | max), stop_above_l1: (if $stop > 0 then $stop else null end), under_load_at_l1: $ul},
 		   outcome: $outcome, reason: (if $reason == "" then null else $reason end),
 		   sampling: {interval_s: $interval, jitter_s: $jitter, duration_s: $duration,
 		              samples: length, good: ($good | length),
 		              under_load: ([$good[] | select(.under_load)] | length)},
+		   calls: {limit_ms: $slow_ms, wait_ms: $wait_ms,
+		           methods: ([.[].calls[]?] | group_by(.method) | map({method: .[0].method, calls: length,
+		             failed: ([.[] | select(.outcome != "ok")] | length),
+		             no_reply: ([.[] | select(.outcome == "no_reply")] | length)}
+		             + times([.[] | select(.outcome != "no_reply") | .ms]))),
+		           outside_rpc: times([.[].outside_rpc_ms | numbers])},
 		   residency: $residency, results: $results}' "$samples" >"$out_dir/envelope.json.tmp" ||
 		{ log "could not build the envelope"; rm -f "$out_dir/envelope.json.tmp"; exit 20; }
 	mv "$out_dir/envelope.json.tmp" "$out_dir/envelope.json"
@@ -368,13 +481,15 @@ finish() {
 seq=0 good=0
 while :; do
 	seq=$((seq + 1))
+	t0="$(now_ms)" || finish failed "sample $seq: clock unreadable"
+	: >"$scratch/calls"
 	if ! load="$(read_load)"; then
 		finish failed "sample $seq: load average unreadable"
 	fi
 	load_last="$load"
 	[ -n "$load_first" ] || load_first="$load"
 	l1="${load%% *}" l15="${load##* }"
-	if gt "$l1" "$load_stop"; then
+	if gt "$load_stop" 0 && gt "$l1" "$load_stop"; then
 		jq -cn --argjson seq "$seq" --argjson l1 "$l1" --argjson l15 "$l15" \
 			'{seq: $seq, load1: $l1, load15: $l15, status: "stopped"}' >>"$samples"
 		why="sample $seq: 1-minute load $l1 > $load_stop"
@@ -384,21 +499,28 @@ while :; do
 	fail_reason="" metrics="" per_rank="[]"
 	ok_sample=1
 	if [ "$tool" = memory ]; then sample_memory || ok_sample=0; else sample_search || ok_sample=0; fi
-	if [ "$ok_sample" -eq 0 ]; then
-		jq -cn --argjson seq "$seq" --argjson l1 "$l1" --argjson l15 "$l15" --arg r "$fail_reason" \
-			'{seq: $seq, load1: $l1, load15: $l15, status: "failed", reason: $r}' >>"$samples"
-		finish failed "sample $seq: $fail_reason"
-	fi
 	# #10210: backstop; a bad shape that slipped past a sampler fails the run
 	# (exit 20, envelope) instead of killing it at --argjson (exit 2).
-	if ! is_object "$metrics" || ! jq -e 'type == "array"' >/dev/null 2>&1 <<<"$per_rank"; then
-		finish failed "sample $seq: reply could not be turned into figures"
+	if [ "$ok_sample" -eq 1 ] &&
+		{ ! is_object "$metrics" || ! jq -e 'type == "array"' >/dev/null 2>&1 <<<"$per_rank"; }; then
+		ok_sample=0 fail_reason="reply could not be turned into figures"
+	fi
+	if t1="$(now_ms)"; then took=$((t1 - t0)); else
+		ok_sample=0 took=null fail_reason="${fail_reason:-clock unreadable}"
+	fi
+	timing="$(jq -cs --argjson t "$took" '{calls: ., sample_ms: $t,
+		outside_rpc_ms: (if $t == null then null else $t - ([.[].ms // 0] | add // 0) end)}' "$scratch/calls")"
+	if [ "$ok_sample" -eq 0 ]; then
+		jq -cn --argjson seq "$seq" --argjson l1 "$l1" --argjson l15 "$l15" --arg r "$fail_reason" \
+			--argjson tm "$timing" \
+			'{seq: $seq, load1: $l1, load15: $l15, status: "failed", reason: $r} + $tm' >>"$samples"
+		finish failed "sample $seq: $fail_reason"
 	fi
 	good=$((good + 1))
 	jq -cn --argjson seq "$seq" --argjson t "$(($(date +%s) - start_s))" --argjson l1 "$l1" \
-		--argjson l15 "$l15" --argjson ul "$UNDER_LOAD" --argjson m "$metrics" --argjson r "$per_rank" \
+		--argjson l15 "$l15" --argjson ul "$UNDER_LOAD" --argjson m "$metrics" --argjson r "$per_rank" --argjson tm "$timing" \
 		'{seq: $seq, t_s: $t, load1: $l1, load15: $l15, under_load: ($l1 >= $ul), status: "good",
-		  metrics: $m, ranks: $r}' >>"$samples"
+		  metrics: $m, ranks: $r} + $tm' >>"$samples"
 	if [ "$max_samples" -gt 0 ] && [ "$seq" -ge "$max_samples" ]; then break; fi
 	wait_s=$((interval_s + (jitter_s > 0 ? RANDOM % (jitter_s + 1) : 0)))
 	[ $(($(date +%s) - start_s + wait_s)) -le "$duration_s" ] || break

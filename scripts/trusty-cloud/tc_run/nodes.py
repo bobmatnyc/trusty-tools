@@ -48,6 +48,7 @@ from typing import Any
 from . import gate
 from .guard import NO_CREDENTIAL_ENV, PM_HISTORY_ENV
 from .rundir import RunDir, remaining_s
+from .sample import parse_sample
 
 RUN_LABEL = "trusty-cloud.run"
 LINK_MODELS = ("live", "fake-upstream")   # #14140: both open the tunnel and the forwarder sidecar
@@ -234,6 +235,10 @@ class Node:
     def exec_argv(self, script: str) -> list[str]:
         raise NotImplementedError
 
+    def home_env(self) -> dict[str, str]:
+        """#14197: what gives a node command the `HOME` that the run's tcode has. A node kind must say so itself."""
+        raise NotImplementedError
+
     def check_test(self) -> None:
         """Raise `NodeError` when this node cannot run the run's test step."""
 
@@ -268,6 +273,9 @@ class Node:
         argv, env = self.test_argv()
         self.log_start(argv)
         return self.run(argv, test_input, timeout, env={**env, "TC_TEST": command}, check=False)
+
+    def remove_test(self) -> None:
+        """#14626: remove a test container that a killed agent left; a node with no containers has none."""
 
     def log_start(self, argv: list[str]) -> None:
         """Record a container start; a node with no containers records nothing."""
@@ -457,6 +465,9 @@ class EvoNode(Node):
     def exec_argv(self, script: str) -> list[str]:
         return self._ssh(self._docker("exec", "-i", self.container, "sh", "-c", script))
 
+    def home_env(self) -> dict[str, str]:
+        return {}                               # the container's own HOME; nothing of this Mac's passes over ssh
+
     def check_test(self) -> None:
         """#14140: the test runs only in a labelled container, which every stop removes; also for an old run.json.
         Test: `tests.test_evo_test_image.EvoTestImageTest`.
@@ -505,6 +516,9 @@ class EvoNode(Node):
         names = (self.container, f"{self.container}-fwd", f"{self.container}-test")
         self.run(self._ssh(self._docker("rm", "-f", *names)), timeout=NODE_CMD_TIMEOUT_S, check=False)
 
+    def remove_test(self) -> None:
+        self.run(self._ssh(self._docker("rm", "-f", f"{self.container}-test")), timeout=NODE_CMD_TIMEOUT_S, check=False)
+
     def leftovers(self) -> list[str]:
         return self.labelled(self.run_id)
 
@@ -550,7 +564,10 @@ class AwsNode(Node):
 
 
 def ps(*args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(["ps", "-ww", *args], capture_output=True, text=True, timeout=10)
+    # #14626: a start time is compared and recorded, so it is in UTC and in English whoever asks.
+    env = {k: v for k, v in os.environ.items() if k != "LC_ALL"}
+    env.update(TZ="UTC0", LC_TIME="C", **({"LC_CTYPE": os.environ["LC_ALL"]} if os.environ.get("LC_ALL") else {}))
+    return subprocess.run(["ps", "-ww", *args], capture_output=True, text=True, timeout=10, env=env)
 
 
 def not_this_runs_tunnel(pid: int, evo_dir: str | None) -> str | None:
@@ -584,39 +601,3 @@ def forward_port(url: str) -> int:
     if parts.hostname != "127.0.0.1":
         raise NodeError(f"live on the node needs --signer-url http://127.0.0.1:<port> (the coder's loopback), not {url}")
     return parts.port or 80
-
-
-def parse_size(text: str) -> int | None:
-    """`45.6MiB` -> bytes; `None` when it does not parse."""
-    units = {"b": 1, "kb": 1000, "kib": 1024, "mb": 1000**2, "mib": 1024**2,
-             "gb": 1000**3, "gib": 1024**3, "tb": 1000**4, "tib": 1024**4}
-    text = text.strip()
-    num = "".join(ch for ch in text if ch.isdigit() or ch == ".")
-    unit = text[len(num):].strip().lower()
-    if not num or unit not in units:
-        return None
-    return int(float(num) * units[unit])
-
-
-def parse_sample(text: str) -> dict[str, Any] | None:
-    """Parse `CPU%|used / limit`, `---`, then cgroup `cpu.stat` lines."""
-    head, _, stat = text.partition("---")
-    out: dict[str, Any] = {}
-    line = head.strip().splitlines()[-1] if head.strip() else ""
-    if "|" in line:
-        cpu, _, mem = line.partition("|")
-        try:
-            out["cpu_pct"] = float(cpu.strip().rstrip("%"))
-        except ValueError:
-            pass
-        used, _, limit = mem.partition("/")
-        if parse_size(used) is not None:
-            out["mem_bytes"] = parse_size(used)
-        if parse_size(limit) is not None:
-            out["mem_limit_bytes"] = parse_size(limit)
-    for row in stat.splitlines():
-        parts = row.split()
-        if len(parts) == 2 and parts[0] in ("nr_periods", "nr_throttled", "throttled_usec", "memory_peak") \
-                and parts[1].isdigit():
-            out[parts[0]] = int(parts[1])
-    return out or None

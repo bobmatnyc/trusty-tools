@@ -331,13 +331,17 @@ pub(super) fn corpus_read_failure_response(
 /// on its own, so "retry later" would be a lie for it), then the cold store,
 /// then falls through to 404. `restore_via` on the not-resident arm names
 /// `POST /indexes/{id}/search`: it is how a caller un-sticks the 503 without
-/// waiting for a sweep that may never come. Since #5349 the two write endpoints
-/// drive `get_or_load_index` too, so an endpoint that CAN load only ever reaches
+/// waiting for a sweep that may never come. Its `message` names the rule that
+/// parked the index (#14256) and says to retry.
+/// Since #5349 the two write endpoints drive `get_or_load_index` too, so an
+/// endpoint that CAN load only ever reaches
 /// the failed or unknown arm here — never the not-resident one.
 ///
 /// Callers MUST have already missed the hot registry — this never checks it.
 /// Test: `residency_miss_is_404_only_when_absent_everywhere`,
-/// `cold_parked_status_503_body_names_search_as_the_restore_path`.
+/// `cold_parked_status_503_body_names_search_as_the_restore_path`,
+/// `a_cap_parked_index_status_names_the_resident_cap_and_says_retry`,
+/// `a_boot_parked_index_status_names_the_boot_rule_and_says_retry`.
 pub(super) fn residency_miss_response(
     cold_store: &ColdIndexStore,
     index_id: &IndexId,
@@ -360,7 +364,7 @@ pub(super) fn residency_miss_response(
             })),
         );
     }
-    if cold_store.contains(index_id) {
+    if let Some(reason) = cold_store.park_reason(index_id) {
         return (
             StatusCode::SERVICE_UNAVAILABLE,
             Json(serde_json::json!({
@@ -372,10 +376,9 @@ pub(super) fn residency_miss_response(
                 // that nothing else will clear.
                 "restore_via": format!("POST /indexes/{id}/search"),
                 "message": format!(
-                    "index '{id}' is registered and built but is not currently resident \
-                     (cold-parked by TRUSTY_MAX_RESIDENT_INDEXES). It was NOT lost: a \
-                     search against it reloads it, after which this endpoint answers \
-                     normally."
+                    "index '{id}' is registered and built but is not currently resident: \
+                     {}. It was NOT lost: search it to reload it, then retry this request.",
+                    reason.describe()
                 ),
             })),
         );

@@ -14,7 +14,7 @@ struct ConversationView: View {
             VStack(alignment: .leading, spacing: 16) {
                 if isPaired {
                     Label(model.replyNotice, systemImage: "info.circle").font(.footnote)
-                    VoiceLine(usesMarin: model.marin.isOn)
+                    VoiceLine(usesMarin: model.speaksWithMarin)
                 }
                 ForEach(model.messages) { MessageRow(message: $0) }
                 ForEach($model.drafts) { $draft in
@@ -63,7 +63,7 @@ struct ConversationView: View {
     }
 
     private var pairingLink: some View {
-        NavigationLink { PairingView(link: link, marin: model.marin) } label: {
+        NavigationLink(value: AppModel.Page.mac) {
             Label("Pair with your Mac", systemImage: "qrcode.viewfinder").frame(maxWidth: .infinity)
         }
         .buttonStyle(.borderedProminent)

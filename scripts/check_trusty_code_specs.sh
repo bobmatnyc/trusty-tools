@@ -13,6 +13,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+bash "$(dirname "${BASH_SOURCE[0]}")/lib/require_full.sh" "$ROOT" || exit 2 # #14249
 CATALOG="$ROOT/docs/trusty-code/spec-adr-reconciliation.md"
 VISION="$ROOT/docs/trusty-code/vision-and-architecture-spec.md"
 PARITY="$ROOT/docs/trusty-code/parity-spec.md"

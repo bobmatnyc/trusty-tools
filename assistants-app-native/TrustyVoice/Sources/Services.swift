@@ -36,17 +36,18 @@ extension VoiceConversation: ConversationService {
 /// What: answers one turn that the user has sent. Its task is cancelled when the app gives up on the answer; a
 /// later answer is ignored. `notice` tells the user where the answer comes from, or why none can come.
 /// `prepare` runs at each start before the microphone opens; an error there means that it stays closed.
-/// `needsPairing` is observable: while it is true nobody can answer, so nothing may listen.
-/// Test: `PairingGuideTests`, `AssistantConversationTests`
+/// `lost` is observable: while it is set nobody can answer, so nothing may listen.
+/// Test: `PairingGuideTests`, `AssistantConversationTests`, `VoiceRetryTests`
 protocol ReplySource: Sendable {
     var notice: String { get }
-    var needsPairing: Bool { get }
+    /// Why the link to the assistant is not there.
+    var lost: LinkError? { get }
     func prepare() async throws
     func reply(to text: String) async throws -> Reply
 }
 
 extension ReplySource {
-    var needsPairing: Bool { false }
+    var lost: LinkError? { nil }
     func prepare() async throws {}
 }
 
@@ -64,18 +65,33 @@ protocol ReplyFailure: Error {
     var refusal: String? { get }
 }
 
+/// Why: an answer that the voice did not speak must not speak by itself later, and the button must say what it does.
+/// What: the voice gets the answer once more. The assistant gets nothing.
+/// Test: `VoiceRetryTests`
+struct Again: Equatable {
+    let answer: Message.ID
+    /// Some of it was heard.
+    var wasHeard = false
+    /// The conversation is over, so it starts again first, with the unlock.
+    var restarts = false
+    var title: String { wasHeard ? "Play from the start" : "Retry" }
+}
+
 /// Why: every error, interruption and route change must stay visible until the user has seen it.
-/// What: one message. `needsSettings` is true when only the Settings app can solve the problem.
+/// What: one message. `needsSettings` is true when only the Settings app can solve the problem. `again` is the button for an
+/// answer that was not spoken, as long as a tap can still do it.
 /// Test: `aDeniedPermissionLeadsToSettings`, `anUnsupportedLanguageIsNamedAsACause`
 struct Notice: Identifiable, Equatable {
     let id = UUID()
     let date = Date.now
     let text: String
     let needsSettings: Bool
+    var again: Again?
 
-    init(_ text: String, needsSettings: Bool = false) {
+    init(_ text: String, needsSettings: Bool = false, again: Again? = nil) {
         self.text = text
         self.needsSettings = needsSettings
+        self.again = again
     }
 
     init(_ error: any Error) {

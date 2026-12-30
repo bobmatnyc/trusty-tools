@@ -471,6 +471,7 @@ run_gate() {
   mkdir -p "${dir}/scripts/lib"
   cp scripts/check-pr-version-bump.sh "${dir}/scripts/check-pr-version-bump.sh"
   cp scripts/lib/source_class.sh "${dir}/scripts/lib/source_class.sh"
+  cp scripts/lib/require_full.sh "${dir}/scripts/lib/require_full.sh"
   (
     cd "${dir}" &&
       PR_VERSION_BUMP_BASE="${base}" \
@@ -520,6 +521,7 @@ gate_output() {
   mkdir -p "${dir}/scripts/lib"
   cp scripts/check-pr-version-bump.sh "${dir}/scripts/check-pr-version-bump.sh"
   cp scripts/lib/source_class.sh "${dir}/scripts/lib/source_class.sh"
+  cp scripts/lib/require_full.sh "${dir}/scripts/lib/require_full.sh"
   (
     cd "${dir}" &&
       PR_VERSION_BUMP_BASE=base-ref \

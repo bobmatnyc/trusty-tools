@@ -14,14 +14,13 @@ import json
 import os
 import shutil
 import signal
-import subprocess
 import threading
 import time
 import types
 import unittest
 from unittest import mock
 
-from tc_run import cli, completion, ctl, nodes, ops, stops
+from tc_run import cli, completion, ctl, nodes, ops, signer_end, stops
 from tc_run.agent import Agent
 from tc_run.gate import RunEnding
 from tc_run.rundir import now_iso, now_utc, parse_iso
@@ -195,7 +194,7 @@ class FinishedRunTest(CompletionCase):
                 doc = json.loads(self.rd.metrics.read_text())
                 self.assertEqual((doc["teardown"], doc["run"]["node"]["status"], doc["run"]["work_status"]),
                                  ({"result": "clean", "leftover": []}, "decommissioned", status))
-                self.assertIs(doc["cost"]["is_final"], False, "its signer has not stopped")
+                self.assertIs(doc["cost"]["is_final"], True, "#14626: its signer has ended with no call in flight")
                 before = self.rd.metrics.read_bytes()
                 for verb, want in (("stop", "stopped:completion"), ("finalize", "already finalized"),
                                    ("teardown", "clean (already torn down")):
@@ -473,7 +472,6 @@ class UnsavedPatchTest(CompletionCase):
     def test_a_signer_that_ends_before_or_during_the_hold_changes_nothing(self):
         for when in ("before", "during"):
             with self.subTest(when=when):
-                (self.tmp / "signer.jsonl").write_text(json.dumps({"event": "start", "upstream_fake": True}) + "\n")
                 self.launch(wait_s=3 if when == "before" else 0.2)
                 (self.evo / "fail").write_text("git diff")
                 self.thread.start()
@@ -608,12 +606,7 @@ class IdleSignerTest(CompletionCase):
             "budget": {"event": "refused", "refused": "budget_exhausted"},
             "deadline": {"event": "refused", "refused": "deadline_passed"}}
 
-    def setUp(self):
-        super().setUp()
-        self.start_line = (self.tmp / "signer.jsonl").read_text()
-
     def begin(self, wait_s=4, **fake):
-        (self.tmp / "signer.jsonl").write_text(self.start_line)
         self.launch(wait_s=wait_s, **fake)
         self.thread.start()
 
@@ -642,7 +635,6 @@ class IdleSignerTest(CompletionCase):
                 self.assert_nothing_left()
 
     def test_an_operators_finalize_goes_on_without_the_signer(self):
-        (self.tmp / "signer.jsonl").write_text(self.start_line)
         self.launch(wait_s=3, test=self.in_test_step())
         self.thread.start()
         self.assertTrue(wait_until(self.done, LIMIT_S))
@@ -659,15 +651,11 @@ class IdleSignerTest(CompletionCase):
         self.assertEqual(self.assert_completed(["done"])["test_run"]["exit_code"], 0)
 
     def test_a_signer_that_dies_in_the_wait_does_not_fail_the_run(self):
-        signer = subprocess.Popen(["sleep", "600"])
-        self.addCleanup(signer.wait)
-        self.addCleanup(signer.kill)
-        self.start_line = json.dumps({"event": "start", "upstream_fake": True, "pid": signer.pid}) + "\n"
         self.begin()
         self.assertTrue(wait_until(self.done, LIMIT_S))
         time.sleep(1.2)                                 # two looks at the living signer
-        signer.kill()
-        signer.wait()
+        self.signer_made.kill()
+        self.signer_made.wait()
         self.signer_gone()
         self.join()
         self.assertEqual(self.assert_completed(["done"])["test_run"]["exit_code"], 0)
@@ -701,12 +689,17 @@ class IdleSignerTest(CompletionCase):
 
 
 class SignerEndTest(RealSigner, CompletionCase):
-    def test_a_completed_run_names_a_signer_that_lives_and_later_its_end(self):
-        """tc-run never ends the signer; the operator or its own deadline does. `status` says which it is."""
+    def test_a_completed_run_names_a_signer_that_it_could_not_end_and_later_its_end(self):
+        """#14626: the signals have no effect here. The operator or the signer's own deadline ends it then."""
         log = self.tmp / "signer.jsonl"
-        log.unlink()
+        for name in ("TERM_WAIT_S", "KILL_WAIT_S"):
+            short = mock.patch.object(signer_end, name, 0.2)
+            short.start()
+            self.addCleanup(short.stop)
+        kill = mock.patch.object(signer_end.os, "kill", lambda pid, sig, real=os.kill: real(pid, 0) if pid == proc.pid else real(pid, sig))
         proc = self.start_signer(log)
-        self.run_to_its_end()
+        with kill:
+            self.run_to_its_end()
         self.assert_completed(["done"])
         said = self.status()
         self.assertIn(f"alive (pid {proc.pid}", said["signer"])

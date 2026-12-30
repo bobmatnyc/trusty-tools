@@ -347,6 +347,11 @@ jobs:
       - name: Contract-gate target selftest (#9539)
         run: bash scripts/contract_target_selftest.sh
 
+      # The contract gate's fail-closed arms and its nightly pin, which
+      # pre-publish.yml reads. Fixtures and stub rustup/cargo; no toolchain.
+      - name: Contract-gate selftest
+        run: bash scripts/check_contracts_selftest.sh
+
       # #9121: the live-check sandbox launcher must forward no inherited
       # variable. Its selftest drives a stub `tm`, so it needs no build.
       - name: Sandbox-daemon launcher selftest (#9121)
@@ -451,6 +456,11 @@ jobs:
           bash scripts/perf_compare_selftest.sh
           bash scripts/perf_weekly_memory_selftest.sh
           bash scripts/perf_sampler_selftest.sh
+
+      # #14231: the Memory and Search health checks; canned replies and a fake
+      # socket, no daemon, no build. Same job, same reason as the step above.
+      - name: Perf health-check tests (#14231)
+        run: python3 -m unittest discover -s scripts/tests -p 'test_perf_health_checks.py'
 
       # #8378: the relevance detector and the `CI gate` verdict decide which
       # required contexts do work and which skips are legitimate, so their

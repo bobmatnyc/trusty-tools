@@ -47,8 +47,12 @@ mod google_writes_tests;
 mod gw_scope_tests;
 // #12797: an owner turn reads a keyed handoff's state without dispatching.
 mod handoff_status_tool_tests;
+// #14745: the declared AWS profile and region of an assistant.
+mod declared_aws_tests;
 // #12453 M1.4: `lemonade/` models over a loopback Lemonade stub.
 mod lemonade_tests;
+// #14751: `[ask] local_only`, over a loopback stub runtime.
+mod local_only_tests;
 // #12830: live-state answers after replayed turns.
 mod live_state_tests;
 mod live_state_unit_tests;
@@ -58,6 +62,8 @@ mod mail_tests;
 mod memory_read_tests;
 // #12453 M47: own-palace memory writes on an owner-channel ask.
 mod memory_write_tests;
+// #12453 G3: the manifest's memory scopes and allow list on the ask path.
+mod memory_permissions_tests;
 // #13600: a memory change waits for the owner's yes, and the engine runs it.
 mod memory_change_tests;
 // #13600: only the owner's typed words are saved without his yes.

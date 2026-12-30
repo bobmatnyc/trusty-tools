@@ -52,6 +52,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+bash "$SCRIPT_DIR/lib/require_full.sh" "$REPO_ROOT" || exit 2 # #14249
 MANIFEST="${WS_DEP_MANIFEST:-${REPO_ROOT}/Cargo.toml}"
 MIN_ROWS="${WS_DEP_MIN_ROWS:-8}"
 

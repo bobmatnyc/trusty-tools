@@ -7,9 +7,11 @@
 //! footprint because `task_info` answers for the calling task alone, and the
 //! disk figure because the daemon owns `data_root` and the console has no
 //! Cargo edge on this crate to learn where that is.
-//! What: [`sample`] reads the process footprint plus its heap / file-backed /
-//! compressed split, and walks `data_root` for its allocated size.
-//! [`palace_disk_bytes`] does the same for one palace directory.
+//! What: [`sample_ram`] reads the process footprint plus its heap /
+//! file-backed / compressed split. [`store_disk_bytes`] walks `data_root` for
+//! its allocated size, and [`palace_disk_bytes`] does the same for one palace
+//! directory. #14646: the three are separate so each is its own timed phase
+//! under the reply deadline in `collect`.
 //! Test: `usage_sample_reports_a_footprint_and_a_disk_figure`,
 //! `palace_disk_bytes_counts_a_palace_directory`,
 //! `console_metrics_reports_ram_and_disk_usage`.
@@ -22,20 +24,22 @@
 //! milliseconds, not the `target/`-scale tree
 //! `trusty_mpm::disk::DirSizeIndex` exists to cache. It runs on the same
 //! blocking pool as the per-palace counts, so it never touches the runtime.
+//! #14646: on a live host the walk did run past its 30 s budget at times, so
+//! `collect` bounds the whole reply and reports an unfinished walk as `null`.
 
 use std::path::Path;
 
 use trusty_common::sys_metrics::dir_allocated_bytes;
 
-/// What this daemon is using, right now.
+/// What this daemon's RAM holds, right now.
 ///
 /// Why the breakdown is three `Option`s rather than three zeros: "not
 /// reported" and "zero bytes" are different facts, and the console renders
 /// them differently — an absent field says the OS does not supply the split,
 /// a zero says it does and the number is zero.
 /// What: `ram_bytes` is the physical footprint (`ri_phys_footprint`), the same
-/// counter the console's Services row reads for this pid. `disk_bytes` is the
-/// allocated size of `data_root`, the figure `du -s` reports.
+/// counter the console's Services row reads for this pid. #14646: the store's
+/// disk size moved out to [`store_disk_bytes`], its own phase.
 /// Test: `usage_sample_reports_a_footprint_and_a_disk_figure`.
 #[derive(Debug, Clone, Copy, Default)]
 pub(super) struct DaemonUsage {
@@ -47,35 +51,40 @@ pub(super) struct DaemonUsage {
     pub(super) ram_file_backed_bytes: Option<u64>,
     /// Pages held by the macOS memory compressor.
     pub(super) ram_compressed_bytes: Option<u64>,
-    /// Allocated bytes under `data_root`.
-    pub(super) disk_bytes: u64,
 }
 
-/// Measure this daemon's RAM footprint and its store's disk usage.
+/// Measure this daemon's RAM footprint and its split.
 ///
-/// Why it takes `data_root` rather than the whole `AppState`: this runs on the
-/// blocking pool alongside the palace counts, and a `Path` is all it needs —
-/// keeping it that narrow is what lets it be tested against a fixture
-/// directory with no daemon at all.
-/// What: one `proc_pid_rusage` call, one `task_info` call, one bounded
-/// directory walk. Every failure degrades to `None` or to the partial total;
-/// nothing here can fail the poll.
+/// What: one `proc_pid_rusage` call and one `task_info` call. Every failure
+/// degrades to `None`; nothing here can fail the poll.
 /// Test: `usage_sample_reports_a_footprint_and_a_disk_figure`.
-pub(super) fn sample(data_root: &Path) -> DaemonUsage {
+pub(super) fn sample_ram() -> DaemonUsage {
     let breakdown = trusty_common::sys_metrics::self_memory_breakdown();
     DaemonUsage {
         ram_bytes: process_footprint_bytes(),
         ram_heap_bytes: breakdown.map(|b| b.heap_bytes),
         ram_file_backed_bytes: breakdown.map(|b| b.file_backed_bytes),
         ram_compressed_bytes: breakdown.map(|b| b.compressed_bytes),
-        disk_bytes: dir_allocated_bytes(data_root),
     }
+}
+
+/// Allocated bytes under `data_root`, the figure `du -s` reports.
+///
+/// Why it takes a `Path` rather than the whole `AppState`: it runs on the
+/// blocking pool, and a `Path` is all it needs — that is what lets it be tested
+/// against a fixture directory with no daemon at all.
+/// What: one bounded directory walk; a walk that hits its own budget returns
+/// its partial total (#14646: the reply deadline in `collect` is shorter than
+/// that budget, so such a total is never reported).
+/// Test: `usage_sample_reports_a_footprint_and_a_disk_figure`.
+pub(super) fn store_disk_bytes(data_root: &Path) -> u64 {
+    dir_allocated_bytes(data_root)
 }
 
 /// One palace directory's allocated size.
 ///
-/// Why separate from [`sample`]: it runs per palace inside the same
-/// aggregation loop, and only the first `MAX_PALACES_IN_REPORT` rows need it.
+/// Why separate from [`store_disk_bytes`]: it runs per palace, and only the
+/// first `MAX_PALACES_IN_REPORT` rows need it.
 /// Test: `palace_disk_bytes_counts_a_palace_directory`.
 pub(super) fn palace_disk_bytes(data_dir: &Path) -> u64 {
     dir_allocated_bytes(data_dir)
@@ -110,15 +119,16 @@ mod tests {
         let tmp = tempfile::TempDir::new().expect("tempdir");
         std::fs::write(tmp.path().join("kg.redb"), vec![0u8; 40_000]).expect("write");
 
-        let usage = sample(tmp.path());
+        let disk_bytes = store_disk_bytes(tmp.path());
         assert!(
-            usage.disk_bytes >= 40_000,
-            "disk_bytes must cover the fixture file, got {}",
-            usage.disk_bytes
+            disk_bytes >= 40_000,
+            "disk_bytes must cover the fixture file, got {disk_bytes}"
         );
 
+        // #14646: only macOS reads the sample, so it is taken inside the cfg.
         #[cfg(target_os = "macos")]
         {
+            let usage = sample_ram();
             let ram = usage.ram_bytes.expect("macOS reports a footprint");
             assert!(ram > 1024 * 1024, "a live process holds more than 1 MB");
             assert!(

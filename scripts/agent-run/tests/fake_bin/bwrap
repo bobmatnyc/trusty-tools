@@ -1,0 +1,27 @@
+#!/usr/bin/env python3
+"""Stand-in for bwrap: sets the environment and the working folder and maps the paths; it isolates nothing (#14589).
+
+Test: `tests.test_flow`.
+"""
+
+import os
+import sys
+
+words = sys.argv[1:]
+cut = words.index("--")
+options, command = words[:cut], words[cut + 1:]
+binds = {options[i + 2]: options[i + 1] for i, w in enumerate(options) if w in ("--bind", "--ro-bind")}
+binds = {k: v for k, v in binds.items() if k.startswith(("/box", "/opt"))}
+env = {options[i + 1]: options[i + 2] for i, w in enumerate(options) if w == "--setenv"}
+
+
+def real(word):
+    for inside, outside in binds.items():
+        if word == inside or word.startswith(inside + "/"):
+            return outside + word[len(inside):]
+    return word
+
+
+env["PATH"] += ":/bin"         # here /bin is no link to /usr/bin
+os.chdir(real(options[options.index("--chdir") + 1]))
+os.execve(command[0], [real(w) for w in command], {k: real(v) for k, v in env.items()})

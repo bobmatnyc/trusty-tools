@@ -44,6 +44,7 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 
+bash "$SCRIPT_DIR/lib/require_full.sh" "$ROOT" || exit 2 # #14249
 if [ -z "$INIT_DIR" ]; then
   TM="${TM_BIN:-$(command -v tm || true)}"
   if [ -z "$TM" ] || [ ! -x "$TM" ]; then

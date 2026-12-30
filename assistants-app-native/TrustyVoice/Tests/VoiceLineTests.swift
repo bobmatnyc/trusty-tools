@@ -11,9 +11,9 @@ struct VoiceLineTests {
     @Test func theVoiceIsNamedAndOnlyTheDefaultOneHasAHint() {
         // Another region may have a better one installed, so the hint names the region of this voice.
         let region = SpeechLanguage.name(of: Locale(identifier: "en-US"))
-        #expect(text(.premium) == "Voice: Ava.")
-        #expect(text(.enhanced) == "Voice: Ava.")
-        #expect(text(.standard).hasPrefix("Voice: Ava. Better voices for \(region) may be available in iOS Settings > Accessibility > "))
+        #expect(text(.premium) == "Voice: Ava, an Apple voice.")
+        #expect(text(.enhanced) == "Voice: Ava, an Apple voice.")
+        #expect(text(.standard).hasPrefix("Voice: Ava, an Apple voice. Better voices for \(region) may be available in iOS Settings > Accessibility > "))
         #expect(!text(.standard).contains("\n"))
     }
 

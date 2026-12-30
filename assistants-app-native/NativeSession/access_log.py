@@ -49,6 +49,7 @@ _ROUTES = [
     ("POST", r"/mobile/session", "/mobile/session", "session"),
     ("POST", r"/mobile/renew", "/mobile/renew", "renew"),
     ("POST", r"/api/speech", "/api/speech", "speech"),
+    ("GET", r"/api/speech/controls", "/api/speech/controls", "read"),
     ("GET", r"/api/assistants", "/api/assistants", "read"),
     ("GET", r"/api/threads", "/api/threads", "read"),
     # #14339: the phone's settings reads; usage is a POST that changes nothing.
