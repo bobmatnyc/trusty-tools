@@ -36,6 +36,8 @@ mod disk_survey_mcp_smoke;
 mod e2e;
 // #11001: generated doc regions (the IL schedule reference).
 mod generated_docs;
+// #14431: `tm fleet init` never runs `git init` in a bare repository.
+mod fleet_init_damaged_bare_14431;
 mod inproject_hygiene_test;
 mod local_spawn;
 mod manager_cli_client;

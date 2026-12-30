@@ -715,3 +715,50 @@ fn auto_init_skips_a_path_that_is_not_a_directory() {
     assert_eq!(outcome, AutoInitOutcome::NotADirectory);
     assert!(!missing.exists(), "the path must not be created");
 }
+
+// ── A bare repository git does not read (#14431) ─────────────────────────────
+
+/// A bare repository `tool.git` in `tmp` whose `HEAD` is overwritten, the
+/// damage of the live #14431 run.
+fn damaged_bare(tmp: &Path) -> PathBuf {
+    let bare = tmp.join("tool.git");
+    std::fs::create_dir(&bare).unwrap();
+    git_ok(&bare, &["init", "--bare"]);
+    std::fs::write(bare.join("HEAD"), "garbage\n").unwrap();
+    bare
+}
+
+/// FAILS BEFORE THE FIX: git says "not a git repository" for a damaged bare
+/// repository too, and there is no `.git` to contradict it, so `git init` ran.
+/// Whether the call is an error depends on the host's owner configs; that no
+/// repository is created does not.
+#[test]
+fn auto_init_never_initializes_in_a_damaged_bare_repository_14431() {
+    let tmp = hermetic_temp_dir();
+    let bare = damaged_bare(tmp.path());
+    for dir in [bare.clone(), bare.join("refs")] {
+        let result = ensure_git_repo_with(&dir, Some(tmp.path()), "git");
+        assert!(
+            !dir.join(".git").exists(),
+            "git init ran in {}, got {result:?}",
+            dir.display()
+        );
+    }
+}
+
+/// FAILS BEFORE THE FIX: git's "no repository" wording in a bare repository it
+/// can read when told where it is (a ceiling directory) ran `git init` too.
+#[cfg(unix)]
+#[test]
+fn auto_init_leaves_a_bare_repository_git_did_not_find_alone_14431() {
+    let tmp = hermetic_temp_dir();
+    let bare = tmp.path().join("tool.git");
+    std::fs::create_dir(&bare).unwrap();
+    git_ok(&bare, &["init", "--bare"]);
+    let git = fake_git(tmp.path(), CLASSIC_NO_REPO);
+
+    let outcome = ensure_git_repo_with(&bare, Some(tmp.path()), &git).unwrap();
+
+    assert_eq!(outcome, AutoInitOutcome::AlreadyGit);
+    assert!(!bare.join(INIT_MARKER).exists());
+}

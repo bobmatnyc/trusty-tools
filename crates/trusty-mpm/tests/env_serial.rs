@@ -33,6 +33,8 @@ mod architect_version_refusal_10459;
 mod carrier_claude_floor_12077;
 // #12048: session start and connect deploy under the configured config dir.
 mod config_dir_deploy_12048;
+// #14431: `tm launch` and bare `tm` never `git init` over a damaged bare repository.
+mod launch_damaged_bare_14431;
 // #9879: `tm prompt`, one headless PM run, against a fake `claude`.
 mod daemon_env_isolation;
 mod inproject_cold_start;
