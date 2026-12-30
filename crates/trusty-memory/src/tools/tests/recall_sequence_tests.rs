@@ -167,3 +167,117 @@ async fn a_recall_whose_rows_all_fall_below_the_floor_opens_the_widen() {
     );
     assert!(!state.scope.sequence.may_widen("sess-a"), "a hit closes it");
 }
+
+/// A palace whose recalls carry an L0 identity row and an L1 essential row
+/// beside the lane: one remembered drawer about quokkas, one unrelated note
+/// (importance 1.0), and an identity written before the palace reopens.
+async fn crowded_palace(state: &AppState, name: &str) {
+    dispatch_tool(state, "palace_create", json!({"name": name}))
+        .await
+        .expect("palace_create");
+    dispatch_tool(
+        state,
+        "memory_remember",
+        json!({
+            "palace": name,
+            "text": "Quokkas are the happiest marsupials in Australia by general consensus",
+            "room": "General",
+        }),
+    )
+    .await
+    .expect("memory_remember");
+    dispatch_tool(
+        state,
+        "memory_note",
+        json!({"palace": name, "content": "The deploy target for the billing service is prod-east"}),
+    )
+    .await
+    .expect("memory_note");
+    let id = crate::engine::palace::PalaceId::new(name);
+    let data_dir = state
+        .registry
+        .peek(&id)
+        .and_then(|h| h.data_dir.clone())
+        .expect("palace data dir");
+    crate::engine::store::palace_store::PalaceStore::save_identity(
+        &id,
+        "This palace holds the sequence test's facts",
+        &data_dir,
+    )
+    .expect("identity");
+    // The identity loads at open: drop the cached handle so the recall reopens.
+    state.registry.remove(&id);
+}
+
+/// A tagged `top_k = 1` recall of `palace` for `query`, with `min_score`.
+fn top_one(palace: &str, query: &str, min_score: Option<f64>) -> Value {
+    let mut args = json!({ "palace": palace, "query": query, "top_k": 1 });
+    args[SCOPE_SESSION_ARG] = json!("sess-a");
+    if let Some(floor) = min_score {
+        args["min_score"] = json!(floor);
+    }
+    args
+}
+
+/// Why: mm-T0r (delta critic MEDIUM, owner "fix the false miss ASAP") — with
+/// `top_k = 1` the identity row (score 1.0) takes the only slot, so the
+/// response shows no query-scored row although the lane found the drawer. That
+/// must still read as a hit and must not open the widen.
+/// Catches: the hit/miss decision taken on the rows left after the `top_k`
+/// cut, which reads this hit as a miss.
+/// Test: itself.
+#[tokio::test]
+async fn a_top_k_one_hit_behind_the_identity_row_does_not_widen() {
+    let (state, _tmp) = test_state();
+    crowded_palace(&state, "seq-crowd").await;
+    let out = dispatch_tool(
+        &state,
+        "memory_recall",
+        top_one("seq-crowd", "Quokkas marsupials Australia", None),
+    )
+    .await
+    .expect("memory_recall");
+    let rows = out["results"].as_array().expect("results");
+    assert_eq!(rows.len(), 1, "top_k is unchanged: {out}");
+    assert_eq!(
+        rows[0]["layer"],
+        json!(0),
+        "the identity row takes the slot: {out}"
+    );
+    assert!(
+        !state.scope.sequence.may_widen("sess-a"),
+        "the lane found the drawer: a hit, no widen: {out}"
+    );
+}
+
+/// Why: mm-T0r — the paired true miss. With a floor above any similarity no
+/// query-scored row survives, so the same crowded recall is a miss and may
+/// widen; the identity and essential rows are no hit.
+/// Catches: a fix that reads every crowded recall as a hit.
+/// Test: itself.
+#[tokio::test]
+async fn a_floored_miss_behind_the_identity_row_widens() {
+    let (state, _tmp) = test_state();
+    crowded_palace(&state, "seq-crowd-miss").await;
+    let out = dispatch_tool(
+        &state,
+        "memory_recall",
+        top_one("seq-crowd-miss", "Quokkas marsupials Australia", Some(2.0)),
+    )
+    .await
+    .expect("memory_recall");
+    let rows = out["results"].as_array().expect("results");
+    assert!(
+        rows.iter()
+            .all(|r| r["layer"].as_u64().is_some_and(|l| l < 2)),
+        "{out}"
+    );
+    assert!(
+        out["dropped_below_floor"].as_u64().unwrap_or(0) >= 1,
+        "{out}"
+    );
+    assert!(
+        state.scope.sequence.may_widen("sess-a"),
+        "a true miss: {out}"
+    );
+}
