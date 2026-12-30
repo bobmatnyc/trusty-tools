@@ -54,16 +54,18 @@ async fn run(reg: &ToolRegistry, name: &str, args: Value) -> (bool, String) {
 fn the_fixture_is_honoured_only_in_a_sandbox() {
     let file = Some(OsStr::new("/sandbox/fixture.json"));
     assert_eq!(
-        fixture_path(Some(OsStr::new("1")), file).as_deref(),
-        Some(Path::new("/sandbox/fixture.json"))
+        fixture_path(Some(OsStr::new("1")), file),
+        Some(Ok(Path::new("/sandbox/fixture.json").to_path_buf()))
     );
     for sandbox in [None, Some("0"), Some("yes")] {
         assert_eq!(fixture_path(sandbox.map(OsStr::new), file), None);
+        let empty = fixture_path(sandbox.map(OsStr::new), Some(OsStr::new("")));
+        assert_eq!(empty, None);
     }
-    assert_eq!(
-        fixture_path(Some(OsStr::new("1")), Some(OsStr::new(""))),
-        None
-    );
+    assert_eq!(fixture_path(Some(OsStr::new("1")), None), None);
+    // #14169: fixture mode on with an empty path is unusable, not off.
+    let empty = fixture_path(Some(OsStr::new("1")), Some(OsStr::new("")));
+    assert!(matches!(empty, Some(Err(_))), "{empty:?}");
 }
 
 /// Why: an unverified read, a wrong version or a broken file must not let
@@ -173,6 +175,59 @@ fn okg_search_reads_the_sandbox_copy_only() {
             .starts_with("no OKG line")
     );
     assert!(okg_lines(&okg, "  ").is_err());
+}
+
+/// Why: #14169 — a missing, unreadable or over-bound copy must not answer
+/// "no match", which the model would report as "no record".
+#[test]
+fn okg_search_fails_closed_on_a_missing_or_partial_copy() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    assert!(okg_lines(&tmp.path().join("absent"), "garden").is_err());
+    let okg = tmp.path().join("okg");
+    std::fs::create_dir_all(&okg).expect("mkdir");
+    std::fs::write(okg.join("a.md"), "Ann likes the garden.\n").expect("write");
+    // Not UTF-8, so it cannot be read as text.
+    std::fs::write(okg.join("b.md"), [0xff_u8, 0xfe, 0x00]).expect("write");
+    assert!(okg_lines(&okg, "nothing here").is_err());
+    let hits = okg_lines(&okg, "garden").expect("search");
+    assert!(hits.starts_with("a.md:1: Ann likes the garden."), "{hits}");
+    assert!(hits.ends_with("(1 OKG files were not read)"), "{hits}");
+    std::fs::remove_file(okg.join("b.md")).expect("rm");
+    // 401 files: the one past the bound is not read.
+    for n in 0..400 {
+        std::fs::write(okg.join(format!("f{n:03}.md")), "filler\n").expect("write");
+    }
+    let past = okg_lines(&okg, "nothing here").expect_err("past the bound");
+    assert!(past.contains("1 OKG files were not read"), "{past}");
+}
+
+/// Why: #14169 — an empty fixture path in a sandbox must refuse every tool,
+/// never run the sandbox's real ones.
+#[tokio::test]
+#[serial_test::serial]
+async fn an_empty_fixture_path_in_a_sandbox_refuses_every_tool() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = instance(&tmp);
+    let args = json!({"query": "garden"});
+    let _sandbox = EnvVarGuard::set("TRUSTY_SANDBOX", "1");
+    let _fixture = EnvVarGuard::set(TOOL_FIXTURE_ENV, "");
+    let script = Arc::new(Scripted::new(vec![
+        tool_call(OKG_SEARCH_TOOL_NAME, args),
+        text("I could not look."),
+    ]));
+    let llm: Arc<dyn trusty_code::llm::InferenceAdapter> = script.clone();
+    AskEngine::new(home, llm)
+        .with_mcp_config(empty_servers(&tmp))
+        .with_origin(Some(AskOrigin::Cli))
+        .ask("What did we decide about the garden?")
+        .await
+        .expect("the ask answers");
+    let requests = script.requests();
+    let last = serde_json::to_string(&requests.last().expect("a request").messages).expect("json");
+    assert!(
+        last.contains(FIXTURE_UNREADABLE),
+        "the real okg_search ran: {last}"
+    );
 }
 
 /// Why: end to end — in a sandbox naming a fixture, the model's tool call is

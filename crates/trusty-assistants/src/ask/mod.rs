@@ -516,7 +516,8 @@ impl AskEngine {
     /// reset, so one cancel failed every later ask on a long-lived engine.
     ///
     /// What, in order: refuse a stopped instance ([`AskError::Stopped`],
-    /// #12453) before anything else; refuse an empty question; read `instructions.md`
+    /// #12453) before anything else; refuse an empty question; refuse an
+    /// unusable sandbox clock ([`AskError::SandboxClock`], #14169); read `instructions.md`
     /// ([`AskError::Instructions`]); read `config.toml` and resolve `[ask]`
     /// for this engine's [`AskKind`], logging [`ask_log_line`];
     /// load the turn log ([`TurnLog::load`]); read the saved state
@@ -550,7 +551,8 @@ impl AskEngine {
     /// `tests::engine_tests::an_open_task_from_thirty_turns_back_is_recalled`,
     /// `tests::state_tests::a_stopped_engine_refuses_before_the_model`,
     /// `tests::state_tests::a_relay_only_engine_refuses_before_the_model`,
-    /// `tests::decline_reply_tests::an_owner_decline_reply_declines_and_runs_no_model`.
+    /// `tests::decline_reply_tests::an_owner_decline_reply_declines_and_runs_no_model`,
+    /// `tests::prompt_clock_tests::an_ask_with_an_unparsable_instant_is_refused`.
     pub async fn ask_with_cancel(
         &self,
         question: &str,
@@ -585,6 +587,8 @@ impl AskEngine {
         if question.is_empty() {
             return Err(AskError::EmptyQuestion);
         }
+        // #14169: a sandbox's unusable fixed clock refuses before any read.
+        prompt_clock::now().map_err(AskError::SandboxClock)?;
         // #12453: checked before any read, so a bad key changes nothing.
         check_thread_key(self.thread_key.as_deref(), self.thread.is_some())?;
         // #13350, #13600: a typed decline, or a yes to a memory change; no model runs.

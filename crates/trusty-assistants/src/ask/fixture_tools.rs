@@ -11,8 +11,9 @@
 //! result (so a read through a tool that also writes is replayed); a fixture
 //! write tool gets [`PENDING_APPROVAL`]; `okg_search` searches
 //! the sandbox home's OKG copy ([`okg_lines`]); anything else gets
-//! [`NO_RECORD`]. A fixture that cannot be read, has another version, or holds
-//! an unverified read leaves every tool answering [`FIXTURE_UNREADABLE`].
+//! [`NO_RECORD`]. A fixture that cannot be read, has another version, holds
+//! an unverified read, or whose path is empty leaves every tool answering
+//! [`FIXTURE_UNREADABLE`]; fixture mode never falls back to the real tools.
 //! Outside a sandbox the variable is ignored with a warning.
 //! Test: `super::tests::fixture_tools_tests` — the whole module.
 
@@ -83,16 +84,26 @@ pub struct RecordedRead {
 
 /// The fixture file path for `value` when `sandbox` is the sandbox flag.
 ///
-/// What: `None` when `value` is absent or empty, and when `sandbox` is not
-/// exactly `1` (warned: a live assistant never replays).
+/// What: `None` (fixture mode off) when `value` is absent, and when `sandbox`
+/// is not exactly `1` (a non-empty value is warned: a live assistant never
+/// replays). In a sandbox, `Some(Err(_))` for an empty value, else the path.
 /// Test: `super::tests::fixture_tools_tests::the_fixture_is_honoured_only_in_a_sandbox`.
-pub fn fixture_path(sandbox: Option<&OsStr>, value: Option<&OsStr>) -> Option<PathBuf> {
-    let value = value.filter(|v| !v.is_empty())?;
+pub fn fixture_path(
+    sandbox: Option<&OsStr>,
+    value: Option<&OsStr>,
+) -> Option<Result<PathBuf, &'static str>> {
+    let value = value?;
     if !sandbox_flag_set(sandbox) {
-        tracing::warn!("ask: {TOOL_FIXTURE_ENV} is set outside a sandbox and is ignored");
+        if !value.is_empty() {
+            tracing::warn!("ask: {TOOL_FIXTURE_ENV} is set outside a sandbox and is ignored");
+        }
         return None;
     }
-    Some(PathBuf::from(value))
+    // #14169: fixture mode with an empty path refuses; never the real tools.
+    if value.is_empty() {
+        return Some(Err("the path is empty"));
+    }
+    Some(Ok(PathBuf::from(value)))
 }
 
 /// The fixture at `path`, or why it cannot be used (no content quoted).
@@ -111,16 +122,28 @@ pub fn load(path: &Path) -> Result<Fixture, &'static str> {
 
 /// Replace `tools`' registry with fixture tools when this process names a
 /// fixture in a sandbox; otherwise change nothing. `okg` is the home's OKG.
-/// Test: `super::tests::fixture_tools_tests::every_offered_tool_is_replaced_and_keeps_its_schema`.
+/// What: logs once per ask that fixture mode is on, with counts only (no
+/// fixture content), or why every tool refuses.
+/// Test: `super::tests::fixture_tools_tests::every_offered_tool_is_replaced_and_keeps_its_schema`,
+/// `super::tests::fixture_tools_tests::an_empty_fixture_path_in_a_sandbox_refuses_every_tool`.
 pub(crate) fn replace_if_fixture(tools: &mut AskTools, okg: &Path) {
     let sandbox = std::env::var_os(SANDBOX_ENV_VAR);
     let value = std::env::var_os(TOOL_FIXTURE_ENV);
     let Some(path) = fixture_path(sandbox.as_deref(), value.as_deref()) else {
         return;
     };
-    let fixture = load(&path).inspect_err(|why| {
-        tracing::warn!("ask: {TOOL_FIXTURE_ENV}: {why}; every tool refuses");
-    });
+    // #14169: an empty path is an unusable fixture, not fixture mode off.
+    let fixture = path.and_then(|p| load(&p));
+    match &fixture {
+        Ok(f) => tracing::info!(
+            "ask: tool fixture mode on: reads={} writes={}",
+            f.reads.len(),
+            f.writes.len()
+        ),
+        Err(why) => tracing::warn!(
+            "ask: tool fixture mode on: {TOOL_FIXTURE_ENV}: {why}; every tool refuses"
+        ),
+    }
     tools.registry = registry(&tools.registry.schemas(), fixture.ok(), okg);
 }
 
@@ -195,7 +218,7 @@ impl ToolExecutor for FixtureTool {
             let query = args["query"].as_str().unwrap_or_default();
             return match okg_lines(&self.answers.okg, query) {
                 Ok(text) => ToolResult::ok(text),
-                Err(why) => refuse(why),
+                Err(why) => refuse(&why),
             };
         }
         refuse(NO_RECORD)
@@ -205,18 +228,29 @@ impl ToolExecutor for FixtureTool {
 /// `path:line: text` for each line under `okg` holding every word of `query`
 /// (case ignored), in path order, at most [`MAX_OKG_LINES`]; a fixed line
 /// when none match. Only `.md` files are read, at most [`MAX_OKG_FILES`].
-/// Test: `super::tests::fixture_tools_tests::okg_search_reads_the_sandbox_copy_only`.
-pub fn okg_lines(okg: &Path, query: &str) -> Result<String, &'static str> {
+/// #14169: fails closed, as the live `okg_search` does (#11650). A missing or
+/// unreadable copy is an error; so is no match when any file went unread
+/// (unreadable, or past [`MAX_OKG_FILES`]). Matches with unread files carry a
+/// closing line saying how many were not read.
+/// Test: `super::tests::fixture_tools_tests::okg_search_reads_the_sandbox_copy_only`,
+/// `super::tests::fixture_tools_tests::okg_search_fails_closed_on_a_missing_or_partial_copy`.
+pub fn okg_lines(okg: &Path, query: &str) -> Result<String, String> {
     let terms: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
     if terms.is_empty() {
-        return Err("okg_search needs a query");
+        return Err("okg_search needs a query".into());
     }
     let mut files = Vec::new();
-    collect_md(okg, &mut files);
+    let mut unread = 0usize;
+    // #14169: the copy itself must be readable; a missing one is no "no match".
+    let top = std::fs::read_dir(okg)
+        .map_err(|_| "okg_search: the sandbox OKG copy is missing or cannot be read".to_string())?;
+    collect_md(top, &mut files, &mut unread);
     files.sort();
+    unread += files.len().saturating_sub(MAX_OKG_FILES);
     let mut out = Vec::new();
     for file in files.iter().take(MAX_OKG_FILES) {
         let Ok(text) = std::fs::read_to_string(file) else {
+            unread += 1;
             continue;
         };
         let shown = file.strip_prefix(okg).unwrap_or(file).display().to_string();
@@ -230,24 +264,34 @@ pub fn okg_lines(okg: &Path, query: &str) -> Result<String, &'static str> {
             }
         }
     }
-    Ok(match out.is_empty() {
-        true => format!("no OKG line matches {query:?}"),
-        false => out.join("\n"),
-    })
+    match (out.is_empty(), unread) {
+        (true, 0) => Ok(format!("no OKG line matches {query:?}")),
+        (true, n) => Err(format!(
+            "okg_search: no match in the files read, but {n} OKG files were not read"
+        )),
+        (false, 0) => Ok(out.join("\n")),
+        (false, n) => Ok(format!("{}\n({n} OKG files were not read)", out.join("\n"))),
+    }
 }
 
-/// Every `.md` file under `dir`, symlinks not followed; unreadable entries skipped.
-fn collect_md(dir: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
+/// Every `.md` file under the directory `entries` lists, symlinks not
+/// followed; each entry that cannot be read adds one to `unread` (#14169).
+fn collect_md(entries: std::fs::ReadDir, out: &mut Vec<PathBuf>, unread: &mut usize) {
+    for entry in entries {
+        let Ok(entry) = entry else {
+            *unread += 1;
+            continue;
+        };
         let Ok(kind) = entry.file_type() else {
+            *unread += 1;
             continue;
         };
         let path = entry.path();
         if kind.is_dir() {
-            collect_md(&path, out);
+            match std::fs::read_dir(&path) {
+                Ok(sub) => collect_md(sub, out, unread),
+                Err(_) => *unread += 1,
+            }
         } else if kind.is_file() && path.extension().is_some_and(|e| e == "md") {
             out.push(path);
         }
