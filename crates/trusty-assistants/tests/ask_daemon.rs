@@ -1153,3 +1153,67 @@ fn a_due_plan_of_the_relay_only_instance_fails_with_the_refusal() {
     let error = refused["error"].as_str().unwrap_or("");
     assert_relay_refusal(&env, error, "marker question");
 }
+
+/// An agent config for `id` declaring `aws_profile = "missing-14745"`, a
+/// Bedrock `[ask] model` in its home, and fake AWS files that define only
+/// `other`; returns the `(AWS_CONFIG_FILE, AWS_SHARED_CREDENTIALS_FILE)` paths.
+fn declare_undefined_profile(env: &Env, id: &str) -> (PathBuf, PathBuf) {
+    let agents = env.home.path().join(".trusty-agents/agents");
+    std::fs::create_dir_all(&agents).expect("agent dir");
+    std::fs::write(
+        agents.join(format!("{id}.toml")),
+        format!(
+            "[agent]\nname = \"{id}\"\nrole = \"assistant\"\n\
+             model = \"bedrock/us.anthropic.claude-sonnet-4-6\"\ndescription = \"test\"\n\n\
+             [llm]\ntemperature = 0.0\nmax_tokens = 1024\naws_profile = \"missing-14745\"\n\n\
+             [system_prompt]\ncontent = \"You are {id}.\"\n"
+        ),
+    )
+    .expect("agent config");
+    std::fs::write(
+        env.home_of(id).join("config.toml"),
+        format!("id = \"{id}\"\n\n[ask]\nmodel = \"bedrock/us.anthropic.claude-sonnet-4-6\"\n"),
+    )
+    .expect("home config");
+    let aws = env.home.path().join("aws-14745");
+    std::fs::create_dir_all(&aws).expect("aws dir");
+    let config = aws.join("config");
+    let credentials = aws.join("credentials");
+    std::fs::write(&config, "[profile other]\nregion = us-east-1\n").expect("aws config");
+    std::fs::write(
+        &credentials,
+        "[other]\naws_access_key_id = AKIAFAKEOTHER0014745\naws_secret_access_key = fake\n",
+    )
+    .expect("aws credentials");
+    (config, credentials)
+}
+
+/// Why: #14745 — a declared AWS profile the AWS files do not define fails the
+/// daemon's start: non-zero exit, no `ready`, nothing bound, and the profile
+/// named on stderr. The live client (no `TCODE_MOCK_LLM`) with fake AWS files
+/// in a temp dir; nothing calls AWS. Fails on 1a25e4dd0b, which printed
+/// `ready` and served.
+/// Test: itself.
+#[test]
+fn a_declared_aws_profile_that_is_not_defined_fails_the_start() {
+    let env = Env::new();
+    let (config, credentials) = declare_undefined_profile(&env, "e2e");
+    let out = env
+        .ta()
+        .env_remove("TCODE_MOCK_LLM")
+        .env("AWS_CONFIG_FILE", &config)
+        .env("AWS_SHARED_CREDENTIALS_FILE", &credentials)
+        .args(["ask-daemon", "e2e"])
+        .stdin(Stdio::null())
+        .output()
+        .expect("run ask-daemon");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "the start must fail: {out:?}");
+    assert!(!stdout.contains("ready"), "no readiness line: {stdout}");
+    assert!(
+        stderr.contains("missing-14745"),
+        "the profile is named: {stderr}"
+    );
+    assert!(!env.socket().exists(), "nothing bound");
+}

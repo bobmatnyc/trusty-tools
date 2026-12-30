@@ -395,6 +395,12 @@ async fn only_a_mock_is_exempt_from_the_route() {
 fn production_routes_lemonade_unless_a_mock_is_set() {
     let tmp = tempfile::tempdir().unwrap();
     let home = instance(&tmp);
+    // #14745: `production()` reads the agent config from `TAGENT_CONFIG_DIR`
+    // and `$HOME`; point both at the temp dir, never at the real ones.
+    let _home_lock = crate::test_env::lock_home();
+    let _home = EnvVarGuard::set("HOME", tmp.path().to_str().unwrap());
+    let agents = tmp.path().join("agents");
+    let _agents = EnvVarGuard::set("TAGENT_CONFIG_DIR", agents.to_str().unwrap());
     for (mock, routed) in [("", true), ("echo", false)] {
         let _mock = EnvVarGuard::set(MOCK_LLM_ENV, mock);
         let engine = AskEngine::production(home.clone()).unwrap();
