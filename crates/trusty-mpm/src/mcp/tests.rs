@@ -875,6 +875,30 @@ async fn dispatch_session_new_tool() {
     assert!(text.contains("\"parent_session_id\":\"p-1\""), "{text}");
 }
 
+/// Why: #14699 — `session_kind` reaches the backend as sent (the daemon
+/// refuses an unknown value); absent is `None` (a PM), and a non-string is
+/// refused here before the backend is called.
+/// Test: this test.
+#[tokio::test]
+async fn dispatch_session_new_forwards_session_kind() {
+    let text = |args: serde_json::Value| async move {
+        let resp = dispatch(&MockBackend, call("session_new", args)).await;
+        resp.result.unwrap()
+    };
+    let result = text(json!({ "repo_url": "/r", "ref": "main", "task": "t",
+        "session_kind": "worker" }))
+    .await;
+    let body = result["content"][0]["text"].as_str().unwrap();
+    assert!(body.contains("\"session_kind\":\"worker\""), "{body}");
+    let result = text(json!({ "repo_url": "/r", "ref": "main", "task": "t" })).await;
+    let body = result["content"][0]["text"].as_str().unwrap();
+    assert!(body.contains("\"session_kind\":null"), "{body}");
+    let result = text(json!({ "repo_url": "/r", "ref": "main", "task": "t",
+        "session_kind": 7 }))
+    .await;
+    assert_eq!(result["isError"], true, "{result}");
+}
+
 /// Why: `session_new` must reject a call missing the required `repo_url`.
 /// Test: this test.
 #[tokio::test]
