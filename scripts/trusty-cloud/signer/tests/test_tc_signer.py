@@ -446,6 +446,23 @@ class TunnelTests(SignerCase):
         self.assertLess(time.monotonic() - start, FAIL_FAST_BOUND_S)
         self.assertEqual(len(self.upstream.requests), 1, "nothing after the drop reaches upstream")
 
+    def test_should_leave_when_the_socket_file_is_gone_also_with_an_open_connection(self) -> None:
+        """An acceptance criterion of #14692: the tunnel's end removes the file. An open connection would keep the ssh alive, so it is cut too."""
+        self.make()
+        sock = os.path.join(tempfile.mkdtemp(), "signer.sock")
+        tunnel = self.spawn(FAKE_TUNNEL, sock, str(self.signer.port))
+        self.assertEqual(tunnel.stdout.readline().strip(), b"ready")
+        forward = self.spawn(UDS_FORWARD, "--socket", sock, "--port", "0")
+        port = json.loads(forward.stdout.readline())["port"]
+        with socket.create_connection(("127.0.0.1", port), timeout=5) as client:
+            client.sendall(b"POST ")
+            time.sleep(0.5)
+            self.assertIsNone(forward.poll(), "the file is there")
+            os.unlink(sock)
+            self.assertEqual(forward.wait(timeout=2), 4)
+            self.assertEqual(client.recv(1), b"")
+        self.assertEqual(json.loads(forward.stdout.readline()), {"event": "tunnel_down", "error": "the socket file is gone"})
+
 
 
 class SilentSocket:
