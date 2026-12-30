@@ -21,13 +21,14 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from tc_run import nodes, rundir, signer_end
+from tc_run import cli, nodes, rundir, signer_end, signers
 from tc_run.rundir import parse_iso, pid_alive
 from tests.test_completion import LIMIT_S
 from tests.test_signer_end import RUNNING, OwnSigner, setUpModule  # noqa: F401 - the known_hosts
 from tests.test_signer_state import ERGO, body
-from tests.test_stop_paths import RealAgentCase, wait_until
+from tests.test_stop_paths import TC_RUN, RealAgentCase, same_process, wait_until
 
 NO_CALL_S, SIGNER_S, LINK_S, CODER_S = 1.0, 10.0, 15.0, 20.0
 
@@ -124,6 +125,107 @@ class SignerEndTest(CrashCase):
         self.assertEqual(code, 0, out + err)
         self.assert_ended_by("tc-run agent")
         self.assert_nothing_left()
+
+
+class TwoRunsTest(CrashCase):
+    """A signer has one driver. A run that is not it never ends it, with no verb (the review of #14692)."""
+
+    def setUp(self):
+        super().setUp()
+        self.go = self.tmp / "go"
+        self.other_runs = self.tmp / "other-runs"       # `start` refuses a second run only inside one TC_RUNS_DIR
+
+    def start_the_holder(self):
+        """The holder: about 6 s of a task, then a test step that waits for `go`."""
+        self.run_it("--follow-up-wait-s", "0", "--test", f"while [ ! -e {self.go} ]; do sleep 0.1; done; echo passed",
+                    FAKE_TCODE_SLICES=20, FAKE_TCODE_SLICE_S=0.3)
+        self.holder = (self.rd, self.evo, dict(os.environ))
+
+    def second(self):
+        """From here `verb` and `start_args` mean the second run, with a runs directory and a node of its own."""
+        self.new_node(**RUNNING)
+        env = mock.patch.dict(os.environ, TC_RUNS_DIR=str(self.other_runs))
+        env.start()
+        self.addCleanup(env.stop)
+
+    def assert_no_verb_ends_the_signer(self, rd):
+        run_id = rd.path.name
+        for verb in (("status", run_id), ("stop", run_id), ("finalize", run_id), ("teardown", run_id), ("cleanup", run_id),
+                     ("cleanup", "--all")):
+            with self.subTest(verb=verb[0]):
+                code, out, err = self.verb(*verb)
+                self.assertNotIn("Traceback", err)
+                state = rd.load()
+                self.assertEqual((state.get("signer_end"), state["signer_process"], state.get("signer")), (None, None, None))
+                self.assertEqual(state["signer_other"]["pid"], self.signer.pid)
+                self.assertNotIn("signer=alive", out)
+                self.assertNotIn("signer=ended", out)
+                self.assertNotIn("fully_decommissioned=no", out)
+                if verb[0] == "status":
+                    self.assertIn(f"signer=none (pid {self.signer.pid} is another run's", out)
+                if verb[0] in ("status", "stop", "cleanup"):
+                    self.assertEqual(code, 0, out + err)
+
+    def assert_the_holders_signer_lives(self):
+        time.sleep(1)                                   # a signal would show in the signer's log by now
+        self.assertIsNone(self.signer.poll(), "the holder's signer was ended")
+        self.assertEqual([row["event"] for row in self.rows() if row["event"] in ("ending", "stop")], [])
+
+    def assert_the_holder_goes_on_and_ends_normally(self):
+        self.assert_the_holders_signer_lives()
+        self.rd, self.evo, env = self.holder
+        self.assertIsNone(self.rd.load().get("stop"), "the holder's run was ended")
+        conn = http.client.HTTPConnection("127.0.0.1", self.state["signer_port"], timeout=5)
+        self.addCleanup(conn.close)
+        self.assertEqual(self.call(conn), 200, "the holder's signer signs no call")
+        self.go.touch()
+        with mock.patch.dict(os.environ, env):
+            self.gone(self.state["agent_pid"])
+            state = self.rd.load()
+            self.assertEqual((state["stop"]["by"], state["test_run"]["exit_code"]), ("completion", 0), state["test_run"])
+            self.assert_ended_by("tc-run agent")
+            self.assert_nothing_left()
+
+    def test_a_refused_run_leaves_the_holder_and_its_signer_alone(self):
+        self.start_the_holder()
+        self.second()
+        proc = subprocess.run([str(TC_RUN), *self.start_args()], capture_output=True, text=True, timeout=LIMIT_S)
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertIn("HTTP 409", proc.stderr)
+        refused = rundir.RunDir(self.other_runs / proc.stdout.strip())
+        self.gone(refused.load()["agent_pid"])
+        self.assert_the_holders_signer_lives()
+        state = refused.load()
+        self.assertEqual((state["stop"]["by"], "HTTP 409" in state["stop"]["reason"]), ("boot", True), state["stop"])
+        self.assertIn("HTTP 409", state["signer_other"]["why"])
+        self.assertEqual(json.loads(refused.metrics.read_text())["cost"]["cost_basis"], "price-table", "the holder's calls are not its own")
+        self.assert_no_verb_ends_the_signer(refused)
+        self.assert_the_holder_goes_on_and_ends_normally()
+
+    def test_a_run_that_was_killed_before_it_asked_leaves_the_holder_alone(self):
+        """Its record names the signer, but it never held it: the verb asks the signer first."""
+        self.start_the_holder()
+        self.second()
+        _, rd, state = cli.register(cli._parser().parse_args(self.start_args()))
+        dead = subprocess.Popen(["true"])
+        dead.wait()
+        state["agent_pid"] = dead.pid
+        rd.save(state)
+        self.verb("stop", rd.path.name)
+        self.assert_no_verb_ends_the_signer(rd)
+        self.assert_the_holder_goes_on_and_ends_normally()
+
+    def test_a_signer_that_nobody_holds_is_ended_by_the_verb(self):
+        """The other side: the agent was killed before it asked, and nobody else has the signer."""
+        self.new_signer()
+        self.second()
+        _, self.rd, state = cli.register(cli._parser().parse_args(self.start_args()))
+        dead = subprocess.Popen(["true"])
+        dead.wait()
+        state["agent_pid"] = dead.pid
+        self.rd.save(state)
+        self.verb("stop", self.rd.path.name)
+        self.assert_ended_by("tc-run stop")
 
 
 class LinkEndTest(CrashCase):
@@ -262,6 +364,31 @@ class NoHolderTest(CrashCase):
             with self.subTest(why=why), self.assertRaisesRegex(nodes.NodeError, why):
                 signer_end.hold(state)
 
+    def test_a_signer_that_was_never_held_and_does_not_say_that_it_is_free_gets_no_signal(self):
+        """It can be another run's: an old one has no such path (403), and a silent one says nothing. The operator is told."""
+        with http.server.HTTPServer(("127.0.0.1", 0), None) as gone:
+            silent = gone.server_address[1]
+        self.new_signer()
+        for port, why in ((self.serve(403)["signer_port"], "HTTP 403"), (silent, "takes no connection")):
+            with self.subTest(why=why):
+                state = {"model": "live", "signer_log": str(self.log), "signer_port": port, "signer_held": False}
+                state["signer_process"] = signers.identify(state)
+                signer_end.end(state, "tc-run cleanup", lambda: None)
+                end = state["signer_end"]
+                self.assertEqual((end["result"], end["signals"], state["signer_held"]), ("incomplete", [], False), end)
+                self.assertIn(why, end["why"])
+                self.assertIn(f"kill {self.signer.pid}", end["why"])
+                self.assertTrue(state["signer"].startswith("alive"), state["signer"])
+        self.assertIsNone(self.signer.poll())
+
+    def test_a_signer_that_was_never_held_and_is_ending_is_waited_for(self):
+        self.new_signer()
+        state = {"model": "live", "signer_log": str(self.log), "signer_port": self.serve(400)["signer_port"], "signer_held": False}
+        state["signer_process"] = signers.identify(state)
+        threading.Timer(1.0, self.signer.terminate).start()
+        signer_end.end(state, "tc-run cleanup", lambda: None)
+        self.assertEqual((state["signer_end"]["result"], state["signer_end"]["by"]), ("ended", "not tc-run"), state["signer_end"])
+
     def test_a_signer_that_somebody_else_holds_ends_the_boot(self):
         self.own_signer()
         port = json.loads((self.tmp / "signer.jsonl").read_text().splitlines()[0])["port"]
@@ -277,6 +404,7 @@ class NoHolderTest(CrashCase):
         self.assertIn("HTTP 409", state["stop"]["reason"])
         self.assertNotIn("tunnel", (self.evo / "steps").read_text(), "the link to a signer that this run does not hold")
         self.assert_nothing_left()
+        self.assertIsNone(self.signer_made.poll(), "somebody else holds it")
 
 
 if __name__ == "__main__":

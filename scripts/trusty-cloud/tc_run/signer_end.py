@@ -6,7 +6,8 @@ which the signer waits for its calls in flight and logs its last lines, and SIGK
 each signal `signers.check` reads the process again: only the pid that `start` recorded, with the start time it
 recorded and a signer's command, gets one. `state["signer_end"]` says who ended it, when, and what proves it.
 #14692: `hold` is for the crash that no code of tc-run survives: the kernel closes the driver's connection, and the signer
-ends itself. `end` then sends no signal unless the signer needs longer than its own end takes.
+ends itself. `end` then sends no signal unless the signer needs longer than its own end takes. A signer has one driver, so
+only the run that holds it, or held it, may signal it: `claim` records that, and `end` asks first when it is not on record.
 Test: `tests.test_signer_end`, `tests.test_signer_end_guard`, `tests.test_crash_end`.
 """
 # #14626: the signer's end.
@@ -21,7 +22,7 @@ import time
 from typing import TYPE_CHECKING, Any, Callable
 
 from . import signers
-from .nodes import LINK_MODELS, NodeError
+from .nodes import NodeError
 from .rundir import now_iso
 
 if TYPE_CHECKING:
@@ -33,7 +34,16 @@ LOOK_S = 3.0                # how long a look that gets no answer is repeated
 HOLD_S = 3.0
 NOBODY = "not tc-run"
 DRIVER_PATH, DRIVER_GONE = "/tc-run/driver", "driver_gone"      # #14692: as in signer/tc_signer.py
+HELD, ENDING = 409, 400     # its answers when another driver has it, and when it is ending already
 BY_ITSELF = "the signer itself: driver gone"
+
+
+class NotHeld(NodeError):
+    """The signer did not take this driver; `status`: its HTTP answer, or `None` without one."""
+
+    def __init__(self, text: str, status: int | None = None) -> None:
+        super().__init__(text)
+        self.status = status
 
 
 def hold(state: dict[str, Any]) -> http.client.HTTPConnection:
@@ -53,19 +63,42 @@ def hold(state: dict[str, Any]) -> http.client.HTTPConnection:
         except (OSError, http.client.HTTPException) as exc:
             conn.close()
             if time.monotonic() >= limit:
-                raise NodeError(f"the signer takes no connection of this driver: {type(exc).__name__}: {exc}") from exc
+                raise NotHeld(f"the signer takes no connection of this driver: {type(exc).__name__}: {exc}") from exc
             time.sleep(0.2)
     if reply.status != 200 or conn.sock is None:
         conn.close()
         why = f"answered HTTP {reply.status}" if reply.status != 200 else "did not keep the connection"
-        raise NodeError(f"the signer {why} when this driver asked to hold it, so it would outlive a crash of the driver; "
-                        f"start a new signer from this checkout (log {state.get('signer_log')})")
+        what = "another run's driver holds it" if reply.status == HELD else "it would outlive a crash of the driver"
+        raise NotHeld(f"the signer {why} when this driver asked to hold it: {what}; "
+                      f"start a new signer from this checkout (log {state.get('signer_log')})", reply.status)
+    return conn
+
+
+def claim(state: dict[str, Any], save: Callable[[], None]) -> http.client.HTTPConnection:
+    """`hold`, with the answer on disk at once: `signer_held`, or `signer_other` for a signer that another driver holds.
+
+    The latter is not this run's: no `signer_process` stays that a verb could signal, and its calls are not this run's cost.
+    """
+    try:
+        conn = hold(state)
+    except NotHeld as exc:
+        if exc.status == HELD:
+            state["signer_other"], state["signer_process"] = {**(state.get("signer_process") or {}), "why": str(exc)}, None
+            state["signer"] = None
+            save()
+        raise
+    state["signer_held"] = True
+    try:
+        save()
+    except BaseException:
+        conn.close()
+        raise
     return conn
 
 
 def ended(state: dict[str, Any]) -> bool:
-    """Whether the signer's end is on record, or the run has no signer."""
-    return state.get("model") not in LINK_MODELS or (state.get("signer_end") or {}).get("result") == "ended"
+    """Whether the signer's end is on record, or the run has no signer of its own."""
+    return not signers.has_own(state) or (state.get("signer_end") or {}).get("result") == "ended"
 
 
 def end(state: dict[str, Any], by: str, save: Callable[[], None]) -> None:
@@ -81,31 +114,47 @@ def end(state: dict[str, Any], by: str, save: Callable[[], None]) -> None:
         status, detail = _wait(state, TERM_WAIT_S)                  # #14692: it ends itself; a signal would add nothing
     if status == signers.ALIVE and not (state.get("signer_process") or {}).get("started"):
         detail = _not_told_apart(state)
-    elif status == signers.ALIVE:
-        for sig, wait_s in ((signal.SIGTERM, TERM_WAIT_S), (signal.SIGKILL, KILL_WAIT_S)):
-            pid = state["signer_process"]["pid"]
-            try:
-                status, detail = _look(state)                       # right before each signal
-                if status != signers.ALIVE:
-                    break
-                sent = {"signal": sig.name, "at": now_iso(), "by": by}
-                os.kill(pid, sig)
-                signals.append(sent)
-                _record(state, signers.UNKNOWN, f"{sig.name} was sent; what it did is not known yet", signals)
-                save()
-            except ProcessLookupError:                              # it ended after the check
-                pass
-            except OSError as exc:
-                detail = f"{sig.name} to pid {pid} failed: {exc}"
-                break
-            status, detail = _wait(state, wait_s)
-            if status == signers.ENDED:
-                break
+    elif status == signers.ALIVE and state.get("signer_held") is False:         # a run from before #14692 has no such key
+        try:
+            held = claim(state, save)                               # it stays open until the signals are sent
+        except NotHeld as exc:
+            if ended(state):
+                return                                              # another run's
+            status, detail = _wait(state, TERM_WAIT_S if exc.status == ENDING else 0)
+            if status == signers.ALIVE:
+                detail = _not_shown_own(state, exc)
         else:
-            detail = detail or f"pid {pid} still lives after SIGTERM and SIGKILL"
+            status, detail = _signal(state, by, save, signals)
+            held.close()
+    elif status == signers.ALIVE:
+        status, detail = _signal(state, by, save, signals)
     _record(state, status, detail, signals)
     # An unanswered look is not repeated here: a `ps` that hangs takes 10 s each time, and a verb waits 30 s for the agent.
     state["signer"] = signers.signer_state(state) if status != signers.UNKNOWN else f"unknown ({detail})"
+
+
+def _signal(state: dict[str, Any], by: str, save: Callable[[], None], signals: list[dict[str, str]]) -> tuple[str, str]:
+    """SIGTERM, then SIGKILL to a signer that stays; each one sent is added to `signals`."""
+    status, detail = signers.ALIVE, ""
+    for sig, wait_s in ((signal.SIGTERM, TERM_WAIT_S), (signal.SIGKILL, KILL_WAIT_S)):
+        pid = state["signer_process"]["pid"]
+        try:
+            status, detail = _look(state)                           # right before each signal
+            if status != signers.ALIVE:
+                return status, detail
+            sent = {"signal": sig.name, "at": now_iso(), "by": by}
+            os.kill(pid, sig)
+            signals.append(sent)
+            _record(state, signers.UNKNOWN, f"{sig.name} was sent; what it did is not known yet", signals)
+            save()
+        except ProcessLookupError:                                  # it ended after the check
+            pass
+        except OSError as exc:
+            return status, f"{sig.name} to pid {pid} failed: {exc}"
+        status, detail = _wait(state, wait_s)
+        if status == signers.ENDED:
+            return status, detail
+    return status, detail or f"pid {pid} still lives after SIGTERM and SIGKILL"
 
 
 def _record(state: dict[str, Any], status: str, detail: str, signals: list[dict[str, str]]) -> None:
@@ -160,6 +209,12 @@ def _not_told_apart(state: dict[str, Any]) -> str:
                f"run's: end it only when no run uses it; its log is {state['signer_log']}"
     pid = (known or {}).get("pid") or line.get("pid")
     return f"{why}; so tc-run sent no signal. Check pid {pid} with ps, then end it by hand: kill {pid}"
+
+
+def _not_shown_own(state: dict[str, Any], why: Exception) -> str:
+    pid = state["signer_process"]["pid"]
+    return f"this run never held it, and now {why}. It can be another run's, so tc-run sent no signal. When no run uses it, " \
+           f"check pid {pid} with ps, then end it by hand: kill {pid}"
 
 
 def said(state: dict[str, Any]) -> str | None:

@@ -113,6 +113,7 @@ def new_state(args: argparse.Namespace, run_id: str, chosen: template.Template |
         "upstream": {"live": "bedrock", "fake-upstream": "fake"}.get(args.model, "none"),  # #14140
         "signer_url": args.signer_url, "signer_port": signer_port,
         "signer_log": os.path.abspath(args.signer_log) if args.signer_log else None,
+        "signer_held": False, "signer_other": None,                 # #14692: whose signer it is; see `signer_end.claim`
         "fwd_image": args.fwd_image, "fwd_idle_s": args.fwd_idle_s, "region": args.region, "cpus": args.cpus, "memory": args.memory,
         "deadline_s": int(args.deadline_min * 60), "budget_usd": args.budget_usd,
         "pm_max_turns": args.pm_max_turns, "follow_up_wait_s": args.follow_up_wait_s,

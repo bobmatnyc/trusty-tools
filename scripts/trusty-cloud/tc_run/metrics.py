@@ -20,7 +20,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from . import signer_cost
+from . import signer_cost, signers
 from .rundir import RunDir, dump_json, ms_between, now_iso, write_atomic
 
 UNKNOWN = "unknown"
@@ -174,7 +174,7 @@ def calls_known(state: dict[str, Any], events: list[dict[str, Any]]) -> bool:
 
 
 def has_signer(state: dict[str, Any]) -> bool:
-    return state.get("model") in ("live", "fake-upstream") and bool(state.get("signer_log"))
+    return signers.has_own(state) and bool(state.get("signer_log"))
 
 
 def signer_spend(state: dict[str, Any], events: list[dict[str, Any]]) -> signer_cost.Spend | None:

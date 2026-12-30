@@ -64,6 +64,11 @@ def identify(state: dict[str, Any]) -> dict[str, Any]:
     return known
 
 
+def has_own(state: dict[str, Any]) -> bool:
+    """Whether the run has a signer of its own. Not one that another driver holds (#14692): `signer_end.claim` noted that."""
+    return state.get("model") in nodes.LINK_MODELS and not state.get("signer_other")
+
+
 def check(state: dict[str, Any]) -> tuple[str, str]:
     """#14626: `ended` with its proof, `alive`, or `unknown` with the reason, for the run's own signer.
 
@@ -175,8 +180,8 @@ def other_signers(own_log: str) -> dict[int, str]:
 
 
 def signer_state(state: dict[str, Any]) -> str | None:
-    """`ended`, `alive (...)` or `unknown (...)`; `None` for a run without a signer."""
-    if state.get("model") not in nodes.LINK_MODELS:
+    """`ended`, `alive (...)` or `unknown (...)`; `None` for a run without a signer of its own."""
+    if not has_own(state):
         return None
     status, detail = check(state)
     if status != ALIVE:

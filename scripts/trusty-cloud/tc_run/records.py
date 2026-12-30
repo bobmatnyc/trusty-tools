@@ -22,7 +22,7 @@ from typing import Any, Callable
 
 from . import metrics, nodes, ops, recovery, signer_end
 from .rundir import RunDir, pid_alive
-from .signers import signer_state
+from .signers import has_own, signer_state
 
 FORMAT = 2
 NO_START = "no-start"       # #14192: a file, as `start` may still write run.json; the agent looks under its lock
@@ -162,12 +162,12 @@ class NotLooked(Exception):
 def end_signer(rd: RunDir, verb: str) -> tuple[dict[str, Any], bool] | None:
     """#14626: end the signer of a run whose agent is gone, if its end is not on record yet, and save that.
 
-    Returns the run's state and whether it is saved; `None` only for a run with no signer, and for a `finalize` that the
+    Returns the run's state and whether it is saved; `None` only for a run with no signer of its own, and for a `finalize` that the
     living agent answered. Raises `NotLooked` when an agent or another verb still has the run, or on an error.
     Test: `tests.test_signer_end.CrashTest`, `tests.test_signer_end_guard`.
     """
     state = rd.load()
-    if state.get("model") not in nodes.LINK_MODELS:
+    if not has_own(state):
         return None
     if signer_end.ended(state):
         return state, True
@@ -263,6 +263,8 @@ def report(rd: RunDir, verb: str) -> int:
     lost = recovery.text(state) if checks or verb == "finalize" else None
     if lost:                                    # #14479: `status` only reports, so its exit code stays
         print(f"work={lost}")
+    if checks and (other := state.get("signer_other")):         # #14692
+        print(f"signer=none (pid {other.get('pid')} is another run's: tc-run sends it no signal)")
     signer = signer_state(state) if checks or held or blind else None
     if signer:
         print(f"signer={signer}")
