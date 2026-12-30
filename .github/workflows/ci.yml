@@ -132,23 +132,18 @@ on:
   push:
     branches: [main]
   pull_request:
-    # EXPLICIT activity types (#4179). Without a `types:` key GitHub uses the
-    # default set — opened, synchronize, reopened — and RETARGETING a pull
-    # request fires none of them: a base change is delivered as `edited` with
-    # `changes.base`. A stacked PR opened against another feature branch is
-    # therefore filtered out by `branches: [main]` while it is stacked, and
-    # then never re-triggered when it is retargeted to main. PR #3838 merged
-    # with `statusCheckRollup: []` — zero check runs, ever — exactly this way.
-    #
-    # `edited` also fires on title/body edits, and GitHub has no trigger filter
-    # for a base change alone. So a text-only edit still creates a run, but
-    # every job is skipped by its `if:` and no runner starts. A job added to
-    # this workflow needs the same clause:
-    #   (github.event.action != 'edited' || github.event.changes.base != null)
-    # `CI gate` also changes its name on that run: a skipped check run named
-    # `CI gate` would read as a pass over the real verdict (#5407, #6243).
+    # EXPLICIT activity types (#4179). #14750: no `edited`. GitHub sends a
+    # title edit, a body edit and a base change all as `edited`, with no
+    # trigger filter to tell them apart, so `edited` here started a run on
+    # every text edit. A full run duplicated the verdict; an all-skipped run
+    # became the newest CI run at the head and left the PR BLOCKED. A base
+    # change (a stacked PR retargeted to main, PR #3838) therefore starts no
+    # run here: with no run at the head the required `CI gate` context is
+    # missing, so the PR stays BLOCKED until a push or a close/reopen runs CI,
+    # and the merge queue re-runs every required context against the current
+    # main. ci-base-change.yml tells the author which of those to do.
     # #10465: no `ready_for_review` — a draft's own run already reports every required context, so a ready flip only re-ran the full workflow on the same SHA.
-    types: [opened, synchronize, reopened, edited]
+    types: [opened, synchronize, reopened]
     branches: [main]
   # Merge queue (owner ruling Dpu). Every required context must also report,
   # under the same name, on the queue commit. On this event the diff base is
@@ -187,9 +182,8 @@ on:
 # share `ci-refs/heads/main`, and GitHub cancels the pending run of a group when
 # a third arrives, so a release dispatch could cancel a waiting nightly.
 #
-# `edited`: a base change supersedes the run against the old base and cancels
-# it. A title/body edit runs no job and gets a group of its own, so it cannot
-# cancel a real run or take a real run's pending slot in the group.
+# `edited`: #14750 removed it from the triggers, so its cancel-in-progress
+# exclusion is inert, kept for the same per-file assertion as the one below.
 #
 # `ready_for_review` is excluded from cancel-in-progress (#9189). A push followed by
 # `gh pr ready` fires `synchronize` then `ready_for_review` on one SHA, in one
@@ -203,11 +197,11 @@ on:
 # `ready_for_review`, so the clause is inert here; it stays because that
 # per-file assertion covers ci.yml too and it changes no other event.
 #
-# Do not add a skip keyed on `github.event.action` to the `changes` job's
-# STEPS: a run that executes must classify from the diff (#5407).
+# Do not reintroduce a skip keyed on `github.event.action` in the `changes`
+# job below; a run that executes must classify from the diff (#5407).
 concurrency:
-  group: ci-${{ github.event_name == 'push' && github.sha || (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.run_id || github.event.action == 'edited' && github.event.changes.base == null && format('{0}-edit-{1}', github.ref, github.run_id) || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' && (github.event.action != 'edited' || github.event.changes.base != null) && github.event.action != 'ready_for_review' }}
+  group: ci-${{ github.event_name == 'push' && github.sha || (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action != 'edited' && github.event.action != 'ready_for_review' }}
 
 # SKIP_UI_BUILD=1 prevents the four build.rs Svelte pipelines from invoking pnpm.
 env:
@@ -253,7 +247,6 @@ jobs:
   # --------------------------------------------------------------------------
   changes:
     name: Detect Cargo-inert change set
-    if: ${{ (github.event.action != 'edited' || github.event.changes.base != null) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10 # #13998: was 5; job ran 236-288 s on main, PR runs timed out
     outputs:
@@ -501,8 +494,7 @@ jobs:
       # compiled anything (live pair on PR #5403: runs 31459286344 and
       # 31459288334). Classifying from the diff is what makes the answer true;
       # the base ref refreshed above is available on every pull_request
-      # activity type, so there is nothing extra to resolve. A title/body-only
-      # edit never gets here: the job-level `if:` skips it.
+      # activity type, so there is nothing extra to resolve.
       - name: Classify changed paths
         id: detect
         run: |
@@ -637,7 +629,7 @@ jobs:
     # implicit success() so the job still runs; `docs_only` then resolves to
     # '' and every gated step runs, i.e. a broken classifier costs a FULL
     # build, never a silent skip.
-    if: ${{ !cancelled() && (github.event.action != 'edited' || github.event.changes.base != null) }}
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -673,7 +665,7 @@ jobs:
     # implicit success() so the job still runs; `docs_only` then resolves to
     # '' and every gated step runs, i.e. a broken classifier costs a FULL
     # build, never a silent skip.
-    if: ${{ !cancelled() && (github.event.action != 'edited' || github.event.changes.base != null) }}
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -805,7 +797,7 @@ jobs:
   rustdoc-links:
     name: Rustdoc intra-doc links
     needs: [changes]
-    if: ${{ !cancelled() && (github.event.action != 'edited' || github.event.changes.base != null) }}
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -1750,7 +1742,7 @@ jobs:
     needs: [changes]
     # `!cancelled()`: a failed `changes` job leaves `docs_only` empty, which
     # the plan reads as "not Cargo-inert" and plans in full.
-    if: ${{ !cancelled() && (github.event.action != 'edited' || github.event.changes.base != null) }}
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
@@ -2041,7 +2033,7 @@ jobs:
   affected:
     name: Rust tests (affected crates)
     needs: [affected-plan, affected-test]
-    if: ${{ !cancelled() && (github.event.action != 'edited' || github.event.changes.base != null) }}
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -2097,7 +2089,7 @@ jobs:
   trusty-common-lanes:
     name: trusty-common coverage lanes
     needs: [affected-plan]
-    if: ${{ !cancelled() && (github.event.action != 'edited' || github.event.changes.base != null) }}
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
@@ -2211,7 +2203,7 @@ jobs:
     # implicit success() so the job still runs; `docs_only` then resolves to
     # '' and every gated step runs, i.e. a broken classifier costs a FULL
     # build, never a silent skip.
-    if: ${{ !cancelled() && (github.event.action != 'edited' || github.event.changes.base != null) }}
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -2285,7 +2277,7 @@ jobs:
     # #4179: `needs:` alone would make this job SKIP when `changes` fails, and
     # GitHub reports a skipped required check as PASSING. `!cancelled()` keeps
     # it running, so a broken classifier costs a full build, never a skip.
-    if: ${{ !cancelled() && (github.event.action != 'edited' || github.event.changes.base != null) }}
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -2412,7 +2404,7 @@ jobs:
     # This is not a required branch-protection context, so unlike the five
     # workspace-wide required jobs it can skip at job level without leaving a
     # PR pending. An absent classifier output still runs the job (fail closed).
-    if: ${{ !cancelled() && (github.event.action != 'edited' || github.event.changes.base != null) && needs.changes.outputs.embedder_cuda_relevant != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.embedder_cuda_relevant != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -2520,7 +2512,7 @@ jobs:
     # implicit success() so the job still runs; `docs_only` then resolves to
     # '' and every gated step runs, i.e. a broken classifier costs a FULL
     # build, never a silent skip.
-    if: ${{ !cancelled() && (github.event.action != 'edited' || github.event.changes.base != null) }}
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
@@ -2656,7 +2648,7 @@ jobs:
     # implicit success() so the job still runs; `docs_only` then resolves to
     # '' and every gated step runs, i.e. a broken classifier costs a FULL
     # build, never a silent skip.
-    if: ${{ !cancelled() && (github.event.action != 'edited' || github.event.changes.base != null) }}
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -2814,7 +2806,7 @@ jobs:
   teardown-guard:
     name: Durable writes hold the teardown guard
     needs: [changes]
-    if: ${{ !cancelled() && (github.event.action != 'edited' || github.event.changes.base != null) && needs.changes.outputs.teardown_guard_relevant != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.teardown_guard_relevant != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -2833,7 +2825,7 @@ jobs:
   tmux-exact-targets:
     name: Every tmux -t target is exact
     needs: [changes]
-    if: ${{ !cancelled() && (github.event.action != 'edited' || github.event.changes.base != null) && needs.changes.outputs.tmux_targets_relevant != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.tmux_targets_relevant != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -2855,7 +2847,7 @@ jobs:
   sled-static:
     name: Sled tailscaled isolation (static)
     needs: [changes]
-    if: ${{ !cancelled() && (github.event.action != 'edited' || github.event.changes.base != null) && needs.changes.outputs.sled_static_relevant != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.sled_static_relevant != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -2887,7 +2879,7 @@ jobs:
   install-sh-tests:
     name: install.sh unit tests (bash, dash)
     needs: [changes]
-    if: ${{ !cancelled() && (github.event.action != 'edited' || github.event.changes.base != null) && needs.changes.outputs.install_sh_relevant != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.install_sh_relevant != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -2911,7 +2903,6 @@ jobs:
   # Separate jobs, so a red one names which decision broke.
   parity-selftest:
     name: Parity gate self-test (must catch a drifted tag)
-    if: ${{ (github.event.action != 'edited' || github.event.changes.base != null) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -2937,7 +2928,6 @@ jobs:
 
   check5-decision:
     name: CHECK 5 decision self-test (0 compared must never print PASS)
-    if: ${{ (github.event.action != 'edited' || github.event.changes.base != null) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -2948,7 +2938,6 @@ jobs:
 
   check8-decision:
     name: CHECK 8 decision self-test (a run's head_sha is not what it gated)
-    if: ${{ (github.event.action != 'edited' || github.event.changes.base != null) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -2973,7 +2962,6 @@ jobs:
   # skips PRs: a fault found only there has already merged.
   fastembed-cache-selftest:
     name: Fastembed cache check self-test
-    if: ${{ (github.event.action != 'edited' || github.event.changes.base != null) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -2989,7 +2977,6 @@ jobs:
   # scripts/ci-website-relevance.sh, which counts this file as an input.
   website-corpus:
     name: Website content corpus
-    if: ${{ (github.event.action != 'edited' || github.event.changes.base != null) }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -3086,7 +3073,6 @@ jobs:
   # --------------------------------------------------------------------------
   changelog-fragment:
     name: Per-PR changelog fragment
-    if: ${{ (github.event.action != 'edited' || github.event.changes.base != null) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -3269,7 +3255,6 @@ jobs:
   # --------------------------------------------------------------------------
   public-leaks:
     name: Public-content leak guard
-    if: ${{ (github.event.action != 'edited' || github.event.changes.base != null) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -3290,8 +3275,7 @@ jobs:
 
   # --------------------------------------------------------------------------
   ci-gate:
-    # A skipped text-edit run must not report under the required context name.
-    name: ${{ github.event.action == 'edited' && github.event.changes.base == null && 'CI gate (PR text edit, not run)' || 'CI gate' }}
+    name: CI gate
     needs:
       [
         changes,
@@ -3316,7 +3300,7 @@ jobs:
         public-leaks,
         test,
       ]
-    if: ${{ always() && (github.event.action != 'edited' || github.event.changes.base != null) }}
+    if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

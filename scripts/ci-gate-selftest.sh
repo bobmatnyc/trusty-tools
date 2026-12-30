@@ -194,12 +194,10 @@ assert_eq "ci-gate needs == the verdict's covered table" "$table_keys" "$needs_l
 assert_eq "ci-gate also needs the classifier" "1" \
   "$(printf '%s\n' "$gate_job" | grep -c '^        changes,$')"
 # shellcheck disable=SC2016  # a literal `${{ }}` expression, matched as text
-# The one clause every job carries: a PR title/body edit runs nothing.
-text_edit="(github.event.action != 'edited' || github.event.changes.base != null)"
 assert_eq "ci-gate runs whatever its needs did" "1" \
-  "$(printf '%s\n' "$gate_job" | grep -cxF "    if: \${{ always() && ${text_edit} }}")"
+  "$(printf '%s\n' "$gate_job" | grep -c '^    if: \${{ always() }}$')"
 assert_eq "ci-gate reports as \"CI gate\"" "1" \
-  "$(printf '%s\n' "$gate_job" | grep -cxF "    name: \${{ github.event.action == 'edited' && github.event.changes.base == null && 'CI gate (PR text edit, not run)' || 'CI gate' }}")"
+  "$(printf '%s\n' "$gate_job" | grep -c '^    name: CI gate$')"
 # shellcheck disable=SC2016  # a literal `${{ }}` expression, matched as text
 assert_eq "ci-gate verdict reads the event name (#10631)" "1" \
   "$(printf '%s\n' "$gate_job" | grep -c '^          EVENT_NAME: \${{ github\.event_name }}$')"
@@ -213,13 +211,13 @@ $(bash scripts/ci-gate-verdict.sh --list)
 EOF
 assert_eq "each covered job carries the context name the table claims" "" "$mismatch"
 assert_eq "teardown-guard skips only on an explicit false" "1" \
-  "$(grep -cF "if: \${{ !cancelled() && ${text_edit} && needs.changes.outputs.teardown_guard_relevant != 'false' }}" "$ci")"
+  "$(grep -cF "if: \${{ !cancelled() && needs.changes.outputs.teardown_guard_relevant != 'false' }}" "$ci")"
 assert_eq "tmux-exact-targets skips only on an explicit false" "1" \
-  "$(grep -cF "if: \${{ !cancelled() && ${text_edit} && needs.changes.outputs.tmux_targets_relevant != 'false' }}" "$ci")"
+  "$(grep -cF "if: \${{ !cancelled() && needs.changes.outputs.tmux_targets_relevant != 'false' }}" "$ci")"
 assert_eq "sled-static skips only on an explicit false" "1" \
-  "$(grep -cF "if: \${{ !cancelled() && ${text_edit} && needs.changes.outputs.sled_static_relevant != 'false' }}" "$ci")"
+  "$(grep -cF "if: \${{ !cancelled() && needs.changes.outputs.sled_static_relevant != 'false' }}" "$ci")"
 assert_eq "install-sh-tests skips only on an explicit false" "1" \
-  "$(grep -cF "if: \${{ !cancelled() && ${text_edit} && needs.changes.outputs.install_sh_relevant != 'false' }}" "$ci")"
+  "$(grep -cF "if: \${{ !cancelled() && needs.changes.outputs.install_sh_relevant != 'false' }}" "$ci")"
 assert_eq "changes exports all four relevance outputs" "4" \
   "$(grep -cE '^      (teardown_guard|tmux_targets|sled_static|install_sh)_relevant: \$\{\{ steps\.detect-shell-gates\.outputs\.' "$ci")"
 # #14170: which events run a job, read from its `if:`. The three names the
@@ -241,15 +239,6 @@ runs_on() {
     echo skip
   fi
 }
-# A job without the clause would report a check run on a title/body edit.
-# The other exceptions never run on a pull_request, or need a job that skipped.
-unguarded=""
-for job in $(sed -n '/^jobs:$/,$p' "$ci" | sed -n 's/^  \([a-z0-9-]*\):$/\1/p'); do
-  case "$job" in test-shard | test-doc | test | affected-test | notify-main-failure) continue ;; esac
-  sed -n "/^  ${job}:\$/,/^    runs-on:/p" "$ci" | grep '^    if: ' | grep -qF "$text_edit" ||
-    unguarded="${unguarded}${job} "
-done
-assert_eq "every PR job skips on a title/body edit" "" "$unguarded"
 for job in test-shard test-doc test; do
   for ev in pull_request merge_group push; do
     assert_eq "${job} on ${ev}" "skip" "$(runs_on "$job" "$ev")"
@@ -269,7 +258,7 @@ assert_eq "one nightly schedule, 08:17 UTC (#14170)" '    - cron: "17 8 * * *" #
   "$(sed -n '/^  schedule:$/,/^  [a-z#]/p' "$ci" | grep 'cron:')"
 # shellcheck disable=SC2016  # a literal `${{ }}` expression, matched as text
 assert_eq "nightly and dispatch runs share no concurrency group" "1" \
-  "$(grep -cF "(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.run_id || github.event.action == 'edited' && github.event.changes.base == null && format('{0}-edit-{1}', github.ref, github.run_id) || github.ref }}" "$ci")"
+  "$(grep -cF "(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.run_id || github.ref }}" "$ci")"
 # #13997: the job must run the real suite and the mutation selftest.
 ish_job="$(sed -n '/^  install-sh-tests:$/,/^  # /p' "$ci")"
 assert_eq "install-sh-tests runs the runner" "1" \
@@ -345,8 +334,8 @@ assert_eq "public-leaks failed" "1" "$(verdict public-leaks=failure)"
 assert_eq "public-leaks skipped (never allowed)" "1" "$(verdict public-leaks=skipped out:docs_only=true)"
 assert_eq "changelog-fragment cancelled" "1" "$(verdict changelog-fragment=cancelled)"
 cf_job="$(sed -n '/^  changelog-fragment:$/,/^  # ----/p' "$ci")"
-assert_eq "changelog-fragment has no job-level if or needs beyond the text-edit clause" "0" \
-  "$(printf '%s\n' "$cf_job" | grep -vxF "    if: \${{ ${text_edit} }}" | grep -cE '^    (if|needs):')"
+assert_eq "changelog-fragment has no job-level if or needs" "0" \
+  "$(printf '%s\n' "$cf_job" | grep -cE '^    (if|needs):')"
 # One `if:` lacks it: the checkout, which nothing precedes.
 assert_eq "every changelog-fragment step after checkout survives an earlier failure" "1" \
   "$(printf '%s\n' "$cf_job" | grep -E '^        if: ' | grep -vc '!cancelled()')"
@@ -403,8 +392,8 @@ echo "ci.yml wiring, continued:"
 fc_job="$(sed -n '/^  fastembed-cache-selftest:$/,/^  website-corpus:$/p' "$ci")"
 assert_eq "fastembed-cache-selftest row allows no skip" "1" \
   "$(bash scripts/ci-gate-verdict.sh --list | grep -cx 'fastembed-cache-selftest|Fastembed cache check self-test|-')"
-assert_eq "fastembed-cache-selftest has no job-level if or needs beyond the text-edit clause" "0" \
-  "$(printf '%s\n' "$fc_job" | grep -vxF "    if: \${{ ${text_edit} }}" | grep -cE '^    (if|needs):')"
+assert_eq "fastembed-cache-selftest has no job-level if or needs" "0" \
+  "$(printf '%s\n' "$fc_job" | grep -cE '^    (if|needs):')"
 assert_eq "fastembed-cache-selftest runs the selftest" "1" \
   "$(printf '%s\n' "$fc_job" | grep -c 'run: bash scripts/check_fastembed_cache_selftest\.sh$')"
 assert_eq "no other ci.yml job runs the fastembed selftest" "1" \

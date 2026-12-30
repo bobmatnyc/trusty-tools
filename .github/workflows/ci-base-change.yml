@@ -1,0 +1,34 @@
+# Name the next step when a PR's base branch changes to main (#14750).
+#
+# ci.yml does not trigger on `edited`: GitHub sends title, body and base edits
+# all as `edited`, and any CI run on a text edit either duplicated the verdict
+# or, all jobs skipped, left the PR BLOCKED. So a retarget onto main starts no
+# CI run. A PR with no run at its head is missing the required `CI gate`
+# context and stays BLOCKED; one with a run against the old base still gets
+# every required context re-run against main in the merge queue. This job
+# tells the author how to get a PR run against the new base. It reports no
+# required context, so its skipped run on a text edit changes no merge state.
+name: CI base change
+
+on:
+  pull_request:
+    types: [edited]
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  base-changed:
+    name: PR base changed (re-run CI)
+    if: github.event.changes.base != null
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Name the step that runs CI against the new base
+        env:
+          OLD_BASE: ${{ github.event.changes.base.ref.from }}
+          NEW_BASE: ${{ github.event.pull_request.base.ref }}
+        run: |
+          msg="Base changed from ${OLD_BASE} to ${NEW_BASE}; CI has not run against it. Push a commit, or close and reopen the PR, to start the CI run."
+          echo "::warning::${msg}"
+          echo "${msg}" >> "$GITHUB_STEP_SUMMARY"

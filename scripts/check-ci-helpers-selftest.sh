@@ -646,9 +646,8 @@ assert_eq "ci.yml classifies the push range instead of forcing full Cargo" "1" \
 # deliberately structural rather than string-matched on the old wording — the
 # short-circuit was written twice, and a third detector would inherit it.
 changes_job="$(sed -n '/^  changes:/,/^  fmt:/p' "${ci_wf}")"
-# The job-level `if:` skips a title/body edit whole; no STEP may branch on it.
-assert_eq "changes steps never branch on the activity type (#5407)" "0" \
-  "$(sed -n '/^    steps:/,$p' <<<"${changes_job}" | grep -c 'github\.event\.action' || true)"
+assert_eq "changes job never branches on the activity type (#5407)" "0" \
+  "$(grep -c 'github\.event\.action' <<<"${changes_job}" || true)"
 # Only the FAIL-OPEN verdicts are banned as literals: a skip must be something a
 # detector concluded from a diff. The fail-CLOSED literals on the push path
 # (docs_only=false, embedder_cuda_relevant=true) stay, and are asserted below.
@@ -1816,8 +1815,9 @@ echo "ci.yml pull_request types and draft gating (#10465):"
 ci_pr_types="$(pr_trigger_block "${CI_WF:-.github/workflows/ci.yml}" |
   grep -E '^    types:' | sed -e 's/^[^[]*\[//' -e 's/\].*$//' -e 's/,/ /g' |
   tr -s ' ' '\n' | grep -v '^$' | sort | tr '\n' ' ')"
-assert_eq "ci.yml pull_request types are exactly opened/synchronize/reopened/edited" \
-  "edited opened reopened synchronize " "${ci_pr_types}"
+# #14750: no `edited` — a title/body edit must start no CI run at all.
+assert_eq "ci.yml pull_request types are exactly opened/synchronize/reopened" \
+  "opened reopened synchronize " "${ci_pr_types}"
 assert_eq "ci.yml pull_request trigger does not list ready_for_review" "0" \
   "$(pr_trigger_block "${CI_WF:-.github/workflows/ci.yml}" | grep -cE '^    types:.*ready_for_review' || true)"
 # shellcheck disable=SC2126  # `grep -c` over several files prints one count per file
