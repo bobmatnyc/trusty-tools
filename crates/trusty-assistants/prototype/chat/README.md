@@ -231,8 +231,8 @@ per assistant, see "Directories"), `--run-dir PATH` (the old single-directory
 layout, see "Directories"), `--doc-root PATH` (repeatable; a folder the
 document picker may list and read and the document view may create and
 edit `.md` files in; `~` is expanded; see "Document roots"),
-`--default-project ID=NAME` (repeatable; the project a new thread of that
-assistant gets, see "Threads").
+`--default-project ID=NAME` (repeatable; the project suggested to a new
+thread of that assistant, see "Threads").
 There is no host option: the server
 binds `127.0.0.1` only and `make_server` refuses any other host. Phone
 access goes through a tailnet-only HTTPS entry that proxies to this port.
@@ -388,12 +388,17 @@ console. A run dir that overlaps a `--doc-root` is refused at start.
   `thread-name: <name>`. The server asks for that line on every console
   question and strips it before anything is shown, also mid-stream (a name
   line split over chunks is held back). A reply without one keeps the name.
-- Project, chosen with no input: the document root of the first file
-  attached from the document picker; else the assistant's
-  `--default-project`; else `Unsorted`. The owner re-selects it from the
-  project above the message box. A manual choice is kept: no automatic
-  choice replaces it. The thread records how its project was chosen
-  (`root`, `assistant-default`, `unsorted`, `manual`).
+- Project (#14797): a new thread is `Unsorted`. Inference never links it:
+  the assistant's `--default-project` is its first `suggestion`
+  (`{"project", "source"}`), and a file from a document root suggests that
+  root, replacing only a default. The owner accepts the suggestion, dismisses
+  it (that project is not suggested again), picks a project above the message
+  box, or unlinks the thread back to `Unsorted`. An owner choice ends the
+  suggestions. Each link change appends one `project_history` row
+  (`at`, `from`, `to`, `actor`, `source`). The thread records how its project
+  was chosen (`unsorted`, `manual`, `accepted`; `root` and
+  `assistant-default` only in a thread written before #14797, kept as it was).
+  The project changes no permission, search scope or file location.
 - Threads view (#12616): the menu button at the top left covers the whole
   screen with the active assistant's threads (choosing another assistant
   there switches to it), in two views of one list: Projects (each project,
@@ -1120,7 +1125,8 @@ and roots attached through the shared attach path, and the 5 MB refusal.
 | `POST /api/chat/attach?name=<file>` (raw body, 5 MB cap; header `X-Doc-Root: <root id>` for a picked file) | `{"id", "name", "size", "root"?}`; pass the ids as `"attachments"` on the next turn |
 | `GET /api/threads?assistant=<id>` | `{"threads": [summary], "assistants", "projects": [entry]}`, every registered assistant's threads (or one's), newest first, no turns; each summary carries `turn_count` and `waiting` (open requests); `projects` has one `{"name", "title", "path"}` per document root and per project the threads use |
 | `GET /api/projects` | `{"projects": [...], "entries": [{"name", "title", "path"}]}`: the document roots, the assistant's default, `Unsorted` and the projects in use; `path` is `~/...` or null |
-| `POST /api/threads/<id>/project` `{"project"}` | the thread's summary, project chosen `manual`; 400 for a project not in the list |
+| `POST /api/threads/<id>/project` `{"project"}` | the thread's summary, project chosen `manual`, one history row; 400 for a project not in the list |
+| `POST /api/threads/<id>/project/accept`, `.../dismiss`, `.../unlink` `{}` | the thread's summary: the suggestion linked (`accepted`), dropped for good, or the thread back to `Unsorted` (`manual`); 409 for accept or dismiss without a suggestion (#14797) |
 | `POST /api/threads/<id>/name` `{"name"}` | the thread's summary, `name_source` `manual`; a later model name never replaces it; 400 for a blank, multi-line or over-200-character title. The page's header title is a button that opens an inline editor: Enter saves, Escape cancels |
 | `POST /api/threads/<id>/delete` `{}` | `{"deleted": "<id>"}`; the file becomes `<id>.json.deleted` and is not loaded again; a child thread keeps its copied turns; 409 while a turn is open, 404 for an unknown thread |
 | `POST /api/threads` `{"parent"?, "from_turn"?, "from_part"?, "origin"?}` | a new thread's summary; a parent makes it a child (`branch` by default, or `task`); a branch with `from_turn` holds the parent's turns up to and including it (`from_part` `reply`, the default, or `message`: the owner's message only, state `unanswered`); 404 for another assistant's parent or a turn it lacks, 400 for another `from_part` |
