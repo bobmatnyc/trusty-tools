@@ -8,7 +8,7 @@ date: 2026-12-29
 author: bobmatnyc
 ---
 
-Trusty Cloud is a harness that runs a coding session on a remote node. The engine is [Trusty Code](trusty-code) (`tcode`) on Amazon Bedrock, mainly the Ergo model `us.amazon.ergo-1.0`. You hand it a repository, a commit, a task and a test command. You get back a patch and a test result.
+Trusty Cloud is a harness that runs a coding session on a remote node. The engine is [Trusty Code](trusty-code) (`tcode`) on Amazon Bedrock, using the Ergo model `us.amazon.ergo-1.0`. You hand it a repository, a commit, a task and a test command. You get back a patch and a test result.
 
 It is a proof of concept, made of [scripts in the trusty-tools repository](https://github.com/bobmatnyc/trusty-tools/tree/main/scripts/trusty-cloud). The node in the proof is a Linux build machine, not a cloud VM.
 
@@ -29,7 +29,7 @@ The coding container holds the agents and the edited files. It has no build tool
 
 A small program called the signer runs on the operator's Mac. It reads AWS credentials once from standard input and keeps them in memory.
 
-The container sends unsigned Bedrock requests through an SSH reverse tunnel. The signer signs them and forwards them to Bedrock. The container holds only placeholder keys. The signer accepts calls for one model in one region, so the rest of what the AWS profile allows stays out of reach.
+The container signs its Bedrock requests with placeholder keys and sends them through an SSH reverse tunnel. The signer drops that signature, signs them again and forwards them to Bedrock. The container holds only placeholder keys. The signer accepts calls for one model in one region, so the rest of what the AWS profile allows stays out of reach.
 
 The reasoning is in the [decision to run the signer on the operator's Mac](https://github.com/bobmatnyc/trusty-tools/blob/main/docs/trusty-cloud/decisions/2026-12-23-signer-on-operator-mac.md).
 
@@ -41,7 +41,7 @@ The cap covers model calls. It does not cover the cost of the host.
 
 ## The Patch and Its Verification
 
-The result is a diff against the pinned commit. The test command does not run in the coding container. It runs in a second container on the node, on the pinned commit plus the patch. The run records the exit code and the tree ids, and writes a result file with turns, tokens, time and cost. A value that was not measured is written as `unknown`, never as zero.
+The result is a diff against the pinned commit. The test command does not run in the coding container. It runs in a second container on the node, on the pinned commit plus the patch. The run records the exit code and the tree ids, and writes a result file with turns, tokens, time and cost. A value that was not measured is written as `unknown`. The host cost is the exception: it is recorded as a fixed 0.0, because the node is an owned machine.
 
 The driver also copies the change out of the container while the run is alive, in case the final save fails. Read the patch before you use it.
 
@@ -53,12 +53,12 @@ The driver also copies the change out of the container while the run is alive, i
 
 - In the five cases other than the kill, the containers were gone before the deadline and no new model call arrived after the stop.
 - The signer was gone in all six. In the signer case the check had ended it itself. In the kill case it lived until the check ran `tc-run cleanup`.
-- In the kill case the containers ended by their own time limit, just after the deadline. Whether model calls stop after such a kill was not tested.
+- In the kill case the test container and the forwarder container ended by their own time limit, just after the deadline. Whether model calls stop after such a kill was not tested.
 - Two small build metadata files stayed on the node. The build cache was not inspected.
 
 These checks made the saving of the patch hang on purpose in the five cases. They did not cover a normal, successful finish.
 
-**Cleanup after a crash is not automatic.** If the driver is killed, someone has to run `tc-run stop`, `teardown`, `cleanup` or `finalize`. Until then, the signer refuses new calls 30 minutes after its start (time asleep does not count), and each container ends by its own time limit. The SSH tunnel and the run folder on the node have no limit. This gap is [open as issue 14692](https://github.com/bobmatnyc/trusty-tools/issues/14692).
+**Cleanup after a crash is not automatic.** If the driver is killed, someone has to run `tc-run stop`, `teardown` or `cleanup`. Until then, the signer refuses new calls 30 minutes after its start (time asleep does not count), and each container has its own time limit. The SSH tunnel and the run folder on the node have no limit. This gap is [open as issue 14692](https://github.com/bobmatnyc/trusty-tools/issues/14692).
 
 ## What Is Planned
 
@@ -67,8 +67,9 @@ None of these works today:
 - Running on a cloud VM. Where the signer would run then, and how the VM would enforce its deadline without the driver, are not decided.
 - Cleanup after a crash with nobody acting.
 - Session templates, and Claude Code as a second engine. Neither is decided.
-- Showing host cost and model cost apart, with a total.
-- Handling credentials for private repositories. The proof used a public one.
+- A measured host cost. The result file already has separate fields for model and compute cost, but the compute cost is a fixed 0.0.
+
+Private repositories are untested. The proof used a public one.
 
 ## Where to Go Next
 
