@@ -101,6 +101,15 @@ import Testing
         #expect(mac.hasOldClipboard)
     }
 
+    /// The keyboard becomes protected while the app is asked again and never answers.
+    @Test(arguments: [false, true]) func noAnswerWithAProtectedKeyboardCountsAsAPasswordField(isLast: Bool) async {
+        let target = mac.focusedField()
+        leaveLooksEmpty(1_000, isLast: isLast)
+        let reason = await insert(into: target, inEachPause: { [mac] in mac.isKeyboardProtected = true })
+        #expect(reason == .secureField)
+        #expect(mac.presses == 0 && mac.hasOldClipboard)
+    }
+
     /// The clipboard no longer has our text then, so Command-V would paste theirs.
     @Test func aCopyByAnotherAppWhileTheFieldIsAskedAgainIsKept() async {
         let target = mac.focusedField()

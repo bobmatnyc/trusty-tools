@@ -125,7 +125,11 @@ public enum Reason: Equatable, Sendable {
     }
 
     private func obstacle(_ target: Field?, now: Field?) -> Reason? {
-        guard let now else { return target == nil ? .noField : .focusMoved }
+        guard let now else {
+            // Without an answer the protected keyboard is the only sign of a password field.
+            if focus.isKeyboardProtected { return .secureField }
+            return target == nil ? .noField : .focusMoved
+        }
         if now.isSecure || target?.isSecure == true { return .secureField }
         guard let target else { return .noField }
         guard now.id == target.id else { return .focusMoved }
