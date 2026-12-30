@@ -5,12 +5,14 @@ import {
   MULTI_DAY,
   NOT_UNDERSTOOD,
   describeRule,
+  findElsewhere,
   findScheduled,
   mentionsMessages,
   parseSchedule,
   scheduleAllowed,
   scheduledStatus,
   stripSchedule,
+  zoneRefused,
 } from './scheduleBlock.js';
 
 const block = (rule, extra = {}) => scheduleAnswer({ instruction: 'Check the build', rule, ...extra });
@@ -39,7 +41,9 @@ describe('parseSchedule', () => {
   test.each([
     ['not JSON', scheduleAnswer('{instruction: nope')],
     ['an array', scheduleAnswer('[]')],
-    ['a tz key', block({ kind: 'daily', at: '08:00' }, { tz: 'Europe/Berlin' })],
+    ['a blank tz', block({ kind: 'daily', at: '08:00' }, { tz: ' ' })],
+    ['a null tz', block({ kind: 'daily', at: '08:00' }, { tz: null })],
+    ['a zone inside the rule', block({ kind: 'daily', at: '08:00', tz: 'UTC' })],
     ['a blank instruction', scheduleAnswer({ instruction: '  ', rule: { kind: 'hourly' } })],
     ['an unknown kind', block({ kind: 'yearly', at: '08:00' })],
     ['an extra rule key', block({ kind: 'hourly', at: '08:00' })],
@@ -63,6 +67,38 @@ describe('parseSchedule', () => {
     ['two named days', scheduleAnswer({ instruction: 'Review on Monday and Thursday', rule: { kind: 'weekly', weekday: 'mon', at: '08:00' } })],
   ])('%s is refused as multi-day', (_, text) => {
     expect(parseSchedule(text)).toEqual({ ok: false, refused: true, reason: MULTI_DAY });
+  });
+});
+
+// See #14325: a zone the owner named is kept or refused, never replaced.
+describe('a named time zone', () => {
+  const weekly = { kind: 'weekly', weekday: 'fri', at: '16:00' };
+
+  test.each(['UTC', 'GMT', 'Europe/London', 'America/New_York', 'America/Argentina/Buenos_Aires', 'America/Port-au-Prince'])(
+    '%s is on the plan, with the rule unchanged',
+    (tz) => {
+      expect(parseSchedule(block(weekly, { tz }))).toEqual({ ok: true, plan: { instruction: 'Check the build', rule: weekly, tz } });
+    },
+  );
+
+  test('the name rule hides no Area/City zone the runtime lists', () => {
+    const listed = Intl.supportedValuesOf('timeZone').filter((tz) => tz.includes('/') && !tz.startsWith('Etc/'));
+    expect(listed.length).toBeGreaterThan(300);
+    expect(listed.filter((tz) => !parseSchedule(block(weekly, { tz })).ok)).toEqual([]);
+  });
+
+  test.each(['Mars/Base', '+05:00', 'UTC+5', 'Etc/GMT+5', 'EST', 'utc', 'local'])('%s is refused by name', (tz) => {
+    expect(parseSchedule(block(weekly, { tz }))).toEqual({ ok: false, refused: true, reason: zoneRefused(tz) });
+    expect(zoneRefused(tz)).toContain(`"${tz}" cannot be used, so no task was proposed`);
+  });
+
+  test('a plan in another zone does not hold a block that names one', () => {
+    const listed = (id, tz) => ({ id, state: 'active', instruction: 'Check the build', rule: weekly, tz });
+    const plans = [listed('ny', 'America/New_York'), listed('utc', 'UTC')];
+    const planOf = (extra) => parseSchedule(block(weekly, extra)).plan;
+    expect(findScheduled(plans, planOf({ tz: 'UTC' }), 'UTC')?.id).toBe('utc');
+    expect(findScheduled(plans, planOf({ tz: 'Europe/London' }), 'Europe/London')).toBeNull();
+    expect(findElsewhere(plans, planOf({ tz: 'Europe/London' }), 'Europe/London')).toBeNull();
   });
 });
 
@@ -124,7 +160,7 @@ describe('describeRule and mentionsMessages', () => {
 
 describe('findScheduled', () => {
   const plan = { instruction: 'Check the build', rule: { kind: 'weekly', weekday: 'Friday', at: '17:00' } };
-  const listed = (extra) => ({ id: 'p1', state: 'active', instruction: 'Check the build', rule: { kind: 'weekly', weekday: 'fri', at: '17:00' }, ...extra });
+  const listed = (extra) => ({ id: 'p1', state: 'active', instruction: 'Check the build', rule: { kind: 'weekly', weekday: 'fri', at: '17:00' }, tz: 'UTC', ...extra });
 
   test.each([
     ['an active plan with the same instruction and rule', [listed()], 'p1'],
@@ -139,8 +175,28 @@ describe('findScheduled', () => {
     ['another time', [listed({ rule: { kind: 'weekly', weekday: 'fri', at: '18:00' } })], null],
     ['another kind', [listed({ rule: { kind: 'daily', at: '17:00' } })], null],
     ['no list', undefined, null],
+    // See #14325: only a plan in the zone the card shows holds the block; two names of one zone are one zone.
+    ['the zone under another name', [listed({ tz: 'Etc/UTC' })], 'p1'],
+    ['another zone', [listed({ tz: 'America/New_York' })], null],
+    ['no zone recorded', [listed({ tz: undefined })], null],
+    ['an unknown zone', [listed({ tz: 'Mars/Base' })], null],
   ])('%s -> %s', (_, plans, want) => {
-    expect(findScheduled(plans, plan)?.id ?? null).toBe(want);
+    expect(findScheduled(plans, plan, 'UTC')?.id ?? null).toBe(want);
+  });
+
+  // See #14325: the card names the plan it would otherwise be mistaken for, and that plan's zone.
+  test.each([
+    ['active in another zone', { tz: 'America/New_York' }, 'Already scheduled in America/New_York (plan p1)'],
+    ['paused', { tz: 'America/New_York', state: 'paused' }, 'Already scheduled in America/New_York, paused (plan p1)'],
+    ['complete', { tz: 'America/New_York', state: 'complete', last_slot: '2027-01-05T14:00:00Z' }, 'Ran on 2027-01-05 09:00 in America/New_York (plan p1)'],
+    ['missed', { tz: 'America/New_York', state: 'missed' }, 'Missed its run time in America/New_York (plan p1)'],
+    ['no zone recorded', { tz: undefined }, 'Already scheduled with no time zone recorded (plan p1)'],
+    ['the zone shown', {}, null],
+    ['the zone shown under another name', { tz: 'Etc/UTC' }, null],
+    ['deleted', { tz: 'America/New_York', state: 'deleted' }, null],
+  ])('elsewhere: %s', (_, extra, want) => {
+    const found = findElsewhere([listed(extra)], plan, 'UTC');
+    expect(found && scheduledStatus(found, true)).toBe(want);
   });
 });
 

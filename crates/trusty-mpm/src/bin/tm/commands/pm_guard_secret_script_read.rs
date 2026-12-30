@@ -88,6 +88,12 @@ const EXECUTABLE_MAGIC: &[[u8; 4]] = &[
 /// Test: `read_script_reports_each_unread_class`,
 /// `every_unread_class_refuses_8879`, `a_symlinked_script_is_judged_by_its_target_9037`.
 pub(crate) fn read_script(path: &Path) -> Result<Body, Unread> {
+    // #13887: a disk read, off the text clock.
+    crate::commands::pm_guard_text_clock::outside(|| read_script_on_disk(path))
+}
+
+/// [`read_script`], reading the disk.
+fn read_script_on_disk(path: &Path) -> Result<Body, Unread> {
     use std::io::Read;
     use std::os::unix::fs::OpenOptionsExt;
     let file = std::fs::OpenOptions::new()

@@ -16,7 +16,7 @@ client the audit path consumes, extended with two workspace-scoped calls;
 `trusty-git-analytics` (tga) — the board-listing subcommand the picker calls,
 the pinned corpus, and the commit partition; `trusty-review` — the report
 section that makes the axis visible, unchanged apart from that section
-**Owner:** Bob Matsuoka
+**Owner:** owner
 **Last-updated:** 2026-08-13
 **DOC-N claim:** `DOC-70`, scan-before-claim per DOC-38 §4.1. Verified against
 this worktree (branched from `origin/main` at `e892334f`):

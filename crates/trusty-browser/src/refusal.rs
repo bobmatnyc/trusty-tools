@@ -57,6 +57,7 @@ pub const MUTATING: &[&str] = &[
     "page_click",
     "page_hover",
     "page_type",
+    "page_replace_text",
     "page_press",
     "page_select",
     "page_scroll",
@@ -74,14 +75,39 @@ pub const MUTATING: &[&str] = &[
     "close_orphans",
 ];
 
-/// The only worker refusal fields relayed to the agent, in relay order.
+/// The only worker refusal fields relayed to the agent, in relay order;
+/// [`with_capture_sizes`] adds two to a `CaptureTooLarge`.
 // #12244: `holder`, `cause` and `next` name who refused the debugger and the next step.
 // #12438: `stage` names the click step a refusal was reached at.
 // #12446: `fallback` says why the script click did not run after a refused attach.
+// #14053: `matches` counts what page_replace_text found; `before` and `after` are the damaged blocks.
 pub const REFUSAL_FIELDS: &[&str] = &[
     "tab", "origin", "access", "document", "typed", "accepted", "entered", "holder", "cause",
-    "next", "stage", "fallback",
+    "next", "stage", "fallback", "matches", "before", "after",
 ];
+
+/// The sizes a `CaptureTooLarge` refusal names, in relay order: the captured
+/// image and the limit, both in base64 characters (`pages.js` `CAPTURE_BUDGET`).
+pub const CAPTURE_SIZE_FIELDS: &[&str] = &["captured_base64_chars", "limit_base64_chars"];
+
+/// Add the worker's [`CAPTURE_SIZE_FIELDS`] to a `CaptureTooLarge` refusal.
+///
+/// Why: a bare `CaptureTooLarge` told the agent neither the size nor the limit (#12777).
+/// What: copies each field that is a positive integer from `observed`, the
+/// worker's reply; any other value, or any other refusal, adds nothing.
+/// Test: `a_capture_too_large_refusal_tells_the_agent_the_size_and_the_limit`
+/// in `tests/parity_pages.rs`.
+pub fn with_capture_sizes(mut refusal: Refusal, observed: &Json) -> Refusal {
+    if refusal.code != "CaptureTooLarge" {
+        return refusal;
+    }
+    for key in CAPTURE_SIZE_FIELDS {
+        if let Some(size @ Json::Int(1..)) = observed.get(key) {
+            refusal = refusal.with(*key, size.clone());
+        }
+    }
+    refusal
+}
 
 /// The `next` step of a tab without access, the same text as `pages.js` `ACCESS_NEXT`.
 ///
@@ -135,6 +161,41 @@ pub fn with_url_policy(refusal: Refusal) -> Refusal {
     }
 }
 
+/// The `next` step when the extension predates an op the broker sends.
+pub const RELOAD_NEXT: &str = "The loaded Trusty Browser extension is older than this operation and changed nothing. Reload the extension in chrome://extensions, then browser_select the tab and try again";
+
+/// Add `next` = [`RELOAD_NEXT`] to an `InvalidOperation` answer to
+/// `page_replace_text` or `page_headers`, which an older extension lacks.
+///
+/// Why: an extension without the op answers a bare `InvalidOperation`, which names no remedy (#14053).
+/// Test: `page_replace_text_on_an_older_extension_names_the_reload`,
+/// `a_worker_refusal_of_a_set_reaches_the_agent` in `tests/parity_pages.rs`.
+pub fn with_reload_next(op: &str, refusal: Refusal) -> Refusal {
+    let newer = matches!(
+        op,
+        "page_replace_text" | crate::headers::OP | crate::pages_console::OP
+    );
+    if newer && refusal.code == "InvalidOperation" {
+        refusal.with("next", RELOAD_NEXT)
+    } else {
+        refusal
+    }
+}
+
+/// #12777: the `next` step of a read with `attributes` the worker refused `InvalidRequest`.
+pub const ATTRIBUTES_NEXT: &str = "Use refs exactly as a read returned them. If they are, the loaded extension is older than `attributes`: reload it in chrome://extensions, browser_select the tab and read again, or leave `attributes` out";
+
+/// Add `next` = [`ATTRIBUTES_NEXT`] to an `InvalidRequest` when `attributes` was `asked`.
+///
+/// Test: `attributes_on_an_older_extension_name_the_reload` in `tests/parity_pages/attributes.rs`.
+pub fn with_attributes_next(asked: bool, refusal: Refusal) -> Refusal {
+    if asked && refusal.code == "InvalidRequest" {
+        refusal.with("next", ATTRIBUTES_NEXT)
+    } else {
+        refusal
+    }
+}
+
 /// Add `next` = [`ACCESS_NEXT`] to a tab result that reports `access: false` (#12639).
 /// Test: `no_access_names_the_reload_and_connect_remedy`.
 pub fn name_access_next(result: &mut Json) {
@@ -164,10 +225,74 @@ pub const UNFINISHED: &[&str] = &["OutcomeUnknown", "BrowserDisconnected"];
 // #12255: `reason` and `site` name the check that could not confirm the outcome;
 // `landed` says where the top document saw a click a child frame missed.
 // #12438: `stage` names the click step reached when the outcome was lost.
-pub const UNFINISHED_FIELDS: &[&str] = &["reason", "site", "landed", "stage"];
+// #14034: `exception` names a `worker_exception`'s class (`type_error`), never its message.
+// Test: `a_worker_exception_names_its_class_and_drops_free_text` in `tests/parity_pages.rs`.
+pub const UNFINISHED_FIELDS: &[&str] = &["reason", "site", "landed", "stage", "exception"];
 
 /// #12660: the `reason` of a command whose reply the broker stopped waiting for (`PAGE_WAIT`).
 pub const REPLY_TIMEOUT: &str = "reply_timeout";
+
+/// #12983: the `reason` of a command the user ended with Cancel in the tab's banner.
+pub const USER_CANCELLED: &str = "user_cancelled";
+
+/// #12983: every op on a tab the user cancelled, until `cancel.js` ends that state.
+///
+/// Its `next` comes from the extension, which owns the rule that ends the state.
+pub const TAB_CANCELLED: &str = "UserCancelled";
+
+/// The `next` of a cancelled `page_headers` set whose clear did not bring the
+/// extension's own text (#12983).
+///
+/// Test: `a_cancelled_header_set_names_the_user` in `tests/parity_pages/headers.rs`.
+pub(crate) const CANCEL_NEXT: &str =
+    "The user cancelled work on this tab. Ask the user before you act on it again";
+
+/// Whether an unfinished refusal is the user's Cancel.
+fn user_cancelled(refusal: &Refusal) -> bool {
+    let found = refusal.details.iter().find(|(k, _)| k == "reason");
+    found.and_then(|(_, v)| v.as_str()) == Some(USER_CANCELLED)
+}
+
+/// The refusal for the unfinished worker answer `observed`, whose tokens are in `refusal`.
+///
+/// Why: a read the user cancelled may have run in part, and a bare
+/// `BrowserDisconnected` would send the agent straight back to the tab (#12983).
+/// What: the user's Cancel is `OutcomeUnknown` for every op and keeps the
+/// extension's `next`; any other refusal is unchanged.
+/// Test: `a_cancelled_read_is_an_unknown_outcome` in `tests/parity_pages/cancel.rs`.
+pub(crate) fn with_user_cancel(mut refusal: Refusal, observed: &Json) -> Refusal {
+    if !user_cancelled(&refusal) {
+        return refusal;
+    }
+    refusal.code = "OutcomeUnknown".to_owned();
+    match cancel_next(observed.get("next")) {
+        Some(next) => refusal.with("next", next),
+        None => refusal,
+    }
+}
+
+/// The refusal an op result carries when the tab is cancelled, if it is.
+///
+/// Why: the broker itself resets the emulation and clears the headers of a
+/// cancelled tab with the same commands an agent sends, so the extension runs
+/// them and says so in the result; the agent's own call is still refused (#12983).
+/// What: [`TAB_CANCELLED`] with `tab` and the `next` in `result.user_cancelled`.
+/// Test: `an_agents_reset_and_clear_on_a_cancelled_tab_are_refused` in
+/// `tests/parity_pages/cancel.rs`.
+pub(crate) fn cancelled_result(result: &Json, tab: i64) -> Option<Refusal> {
+    let next = cancel_next(result.get("user_cancelled"))?;
+    Some(
+        Refusal::new(TAB_CANCELLED)
+            .with("tab", tab)
+            .with("next", next),
+    )
+}
+
+/// The extension's text, bounded as every relayed one.
+fn cancel_next(value: Option<&Json>) -> Option<Json> {
+    let fits = |v: &&Json| v.as_str().is_some_and(|s| s.chars().count() <= 512);
+    value.filter(fits).cloned()
+}
 
 /// #12660: the `cause` of an action that outran the worker's 5 s bound (`pages.js` `act.bound`).
 pub const ACT_TIMEOUT_CAUSE: &str =
@@ -233,7 +358,10 @@ pub fn with_timeout_next(refusal: Refusal) -> Refusal {
 /// [`REPLY_TIMEOUT`]. A lost reply with no `reason`, and another mutating op's
 /// [`REPLY_TIMEOUT`], answer false. #13486: true for `page_timing`'s
 /// `ObserveUnsupported` and its [`OBSERVER_TIMEOUT`], which changed nothing.
+/// #12983: true for the user's Cancel on any op: the tab answers
+/// [`TAB_CANCELLED`] from then on, which a dropped lease would hide.
 /// Test: `unfinished_clicks_and_reads_keep_their_lease`,
+/// `a_cancelled_action_is_journaled_and_every_op_after_it_is_refused`,
 /// `an_unknown_click_naming_its_reason_keeps_the_lease`,
 /// `an_unknown_navigate_naming_its_reason_drops_the_lease`,
 /// `a_read_the_worker_never_answers_keeps_the_lease_and_the_browser_link`,
@@ -241,6 +369,9 @@ pub fn with_timeout_next(refusal: Refusal) -> Refusal {
 /// `page_timing_keeps_the_lease_when_the_observer_times_out` in `tests/parity_pages.rs`.
 pub(crate) fn unfinished_keeps_lease(op: &str, exc: &Refusal) -> bool {
     let reason = exc.details.iter().find(|(k, _)| k == "reason");
+    if user_cancelled(exc) {
+        return true;
+    }
     // #13486: an observer that could not read the page, or outran its bound, changed nothing.
     if op == crate::pages_timing::OP
         && (exc.code == crate::pages_timing::OBSERVE_UNSUPPORTED
@@ -299,10 +430,29 @@ pub const PAGE_ERRORS: &[&str] = &[
     "CaptureTooLarge",
     // #12246, #12437: focus no key can reach (an unreadable frame owner, or not the clicked element).
     "NotTypable",
+    // #14053: page_replace_text found no match, several, or a link or icon it would remove (nothing changed), or damaged the editor.
+    "TextNotFound",
+    "AmbiguousText",
+    "LinkInRange",
+    "EmbeddedContent",
+    "TextDamaged",
+    // #12983: a tab the user cancelled; nothing ran.
+    TAB_CANCELLED,
+    // #14102: page_headers: Chrome lacks the feature, or refused the change.
+    "HeadersUnsupported",
+    "HeadersFailed",
+    // #14340: page_type refused a value for a date, time, color or range field; `cause` says why.
+    "InvalidValue",
     // #13486: a document page_timing's observer cannot read.
     crate::pages_timing::OBSERVE_UNSUPPORTED,
     // #13580: a capture whose file could not be written; no file is left.
     crate::pages_netcap::CAPTURE_WRITE_FAILED,
+    // #14546: a capture's reload would send a form again, or could not be checked; `cause` says which.
+    "ReloadRefused",
+    // #11213: page_console_read needs a newer Chrome.
+    crate::pages_console::TOO_OLD,
+    // #12440: a hidden tab's read that could not force a frame.
+    crate::pages_frames::NOT_PAINTED,
 ];
 
 /// Broker refusal: a tab's emulation reset failed and is being retried; `select`
@@ -365,6 +515,31 @@ mod tests {
         let missing = need_request_id(&Json::object::<&str>([]), &["request_id"]).err();
         assert_eq!(missing.as_ref().map(wire).as_deref(), Some(named));
         assert!(need_request_id(&Json::object::<&str>([]), &["tab"]).is_ok());
+    }
+
+    // #12983: the extension and the broker name the user's Cancel alike, and only it changes a refusal.
+    #[test]
+    fn the_users_cancel_is_an_unknown_outcome_that_keeps_the_lease() {
+        let script = include_str!("../extension/cancel.js");
+        assert!(script.contains(&format!("reason:\"{USER_CANCELLED}\"")));
+        assert!(script.contains(&format!("refuse(\"{TAB_CANCELLED}\"")));
+        assert!(PAGE_ERRORS.contains(&TAB_CANCELLED) && !UNFINISHED.contains(&TAB_CANCELLED));
+        let lost = |reason| Refusal::new("BrowserDisconnected").with("reason", reason);
+        let sent = |next: &str| Json::object([("next", Json::from(next))]);
+        let done = with_user_cancel(lost(USER_CANCELLED), &sent("ask"));
+        assert_eq!(
+            wire(&done),
+            r#"{"ok":false,"error":"OutcomeUnknown","reason":"user_cancelled","next":"ask"}"#
+        );
+        for op in ["page_read", "page_navigate", "page_click", "page_open_tab"] {
+            assert!(unfinished_keeps_lease(op, &done), "{op}");
+        }
+        // An older extension's or an overlong text is left out.
+        let long = with_user_cancel(lost(USER_CANCELLED), &sent(&"x".repeat(513)));
+        assert_eq!(long.details.len(), 1);
+        let other = lost("timed_out");
+        assert_eq!(with_user_cancel(other.clone(), &sent("ask")), other);
+        assert_eq!(cancelled_result(&sent("ask"), 7), None);
     }
 
     // #12639: every surface of a tab without access names the reload and Connect, never a per-site grant.

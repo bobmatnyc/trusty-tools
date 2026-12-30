@@ -9,6 +9,7 @@
 
 use super::*;
 use std::fs;
+use std::process::Command;
 
 /// Write a valid pin file under `root`, creating `.trusty-tools/`.
 fn write_pin(root: &Path, palace: &str) -> PathBuf {

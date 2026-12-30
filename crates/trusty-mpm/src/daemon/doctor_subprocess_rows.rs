@@ -23,6 +23,8 @@ use crate::core::doctor_bounded::{
     CHILD_BUDGET, blocking_within, thread_within, unknown_on_timeout,
 };
 use crate::core::paths::FrameworkPaths;
+use crate::core::savings_status::GroupBy;
+use crate::daemon::doctor_savings_by::{BY_SUBAGENT, BY_TOOL, check_savings_by};
 
 /// The bounded subprocess rows, each pushed where it always printed.
 pub(super) struct SubprocessRows {
@@ -44,14 +46,18 @@ pub(super) struct SubprocessRows {
     pub(super) maintenance_config: DoctorCheck,
     /// `launchd_process_type` (`sysctl kern.boottime`).
     pub(super) launchd_process_type: DoctorCheck,
-    /// #12849: `console_launchd` (`launchctl print-disabled`, `print`).
-    pub(super) console_launchd: DoctorCheck,
+    /// #12849: `console_launchd`; #13141: `plan_runner` (both `launchctl
+    /// print-disabled`, `print`).
+    pub(super) launchd_jobs: [DoctorCheck; 2],
     /// `ancestor_claude_md` (`git rev-parse` through `harness_root`).
     pub(super) ancestor_claude_md: DoctorCheck,
     /// `push_guard` (`git config`, `git rev-parse`).
     pub(super) push_guard: DoctorCheck,
     /// `owner_config` (`harness_root`, then `git_origin`).
     pub(super) owner_config: DoctorCheck,
+    /// #10973: `savings_by_tool`, `savings_by_subagent`. No subprocess: they
+    /// parse up to 56 MiB of ledger, so they need the same bound.
+    pub(super) savings: [DoctorCheck; 2],
 }
 
 /// `row` under one deadline at [`CHILD_BUDGET`] for every child it starts.
@@ -101,7 +107,8 @@ pub(super) async fn subprocess_rows(
         project.clone(),
     );
     let p8 = project;
-    let (h1, h2, h3, h4, h5) = (
+    let (h1, h2, h3, h4, h5, h6) = (
+        home.to_path_buf(),
         home.to_path_buf(),
         home.to_path_buf(),
         home.to_path_buf(),
@@ -110,6 +117,7 @@ pub(super) async fn subprocess_rows(
     );
     let repos = repos_root.map(Path::to_path_buf);
     let agents_dir = crate::daemon::doctor_launchd_process_type::launch_agents_dir(home);
+    let (r1, r2) = (paths.root.clone(), paths.root.clone()); // #10973
     let paths = paths.clone();
     let (
         style,
@@ -124,9 +132,12 @@ pub(super) async fn subprocess_rows(
         maintenance_config,
         launchd,
         console_launchd,
+        plan_runner,
         ancestor,
         push_guard,
         owner_config,
+        savings_by_tool,
+        savings_by_subagent,
     ) = tokio::join!(
         threaded("output_style", move || check_output_style(
             p1.as_deref(),
@@ -167,6 +178,10 @@ pub(super) async fn subprocess_rows(
             crate::daemon::doctor_console_launchd::CHECK_NAME,
             move || crate::daemon::doctor_console_launchd::check_console_launchd(&h5)
         ),
+        // #13141: up to two `launchctl` calls, under one deadline.
+        guarded(crate::daemon::doctor_plan_runner::CHECK_NAME, move || {
+            within_child_budget(|| crate::daemon::doctor_plan_runner::check_plan_runner(&h6))
+        }),
         guarded("ancestor_claude_md", move || {
             check_ancestor_claude_md(
                 p6.as_deref(),
@@ -181,6 +196,10 @@ pub(super) async fn subprocess_rows(
         guarded(super::doctor_owner_config::CHECK_NAME, move || {
             within_child_budget(|| super::doctor_owner_config::check_owner_config(p8.as_deref()))
         }),
+        blocking_within(BY_TOOL, move || check_savings_by(&r1, GroupBy::Tool)),
+        blocking_within(BY_SUBAGENT, move || {
+            check_savings_by(&r2, GroupBy::Subagent)
+        }),
     );
     SubprocessRows {
         output_style: [style, staleness, legacy],
@@ -192,9 +211,10 @@ pub(super) async fn subprocess_rows(
         scaffold_tracking: scaffold,
         maintenance_config,
         launchd_process_type: launchd,
-        console_launchd,
+        launchd_jobs: [console_launchd, plan_runner],
         ancestor_claude_md: ancestor,
         push_guard,
         owner_config,
+        savings: [savings_by_tool, savings_by_subagent],
     }
 }

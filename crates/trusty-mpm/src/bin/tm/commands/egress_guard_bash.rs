@@ -37,6 +37,7 @@
 use std::cell::{Cell, OnceCell};
 
 use crate::commands::egress_guard_bash_mention::mention_only;
+use crate::commands::pm_guard_bash::plain_reading;
 use crate::commands::pm_guard_bash::{
     Decoded, MAX_SUBSTITUTION_DEPTH, UnplaceableWrite, decode_ansi_c, decode_ansi_c_lenient,
     keyword_words, shell_segments_map, split_heredoc_bodies, tokenize,
@@ -223,7 +224,13 @@ fn hit(service: &'static str, token: &str) -> Hit {
 /// `bash_egress_denies_unlexable_with_family_token`,
 /// `bash_allows_unlexable_without_family_token`,
 /// `bash_allows_family_words_as_arguments`.
+/// #14108: every reading of the command is judged so, as written first.
 pub(crate) fn bash_egress_deny(command: &str) -> Option<BashDeny> {
+    plain_reading::judge(command, egress_deny_as_read)
+}
+
+/// [`bash_egress_deny`] for one reading.
+fn egress_deny_as_read(command: &str) -> Option<BashDeny> {
     let decoded = match decode_ansi_c(command) {
         Decoded::Plain => None,
         Decoded::Text(text) => Some(text),

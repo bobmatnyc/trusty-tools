@@ -37,6 +37,11 @@
 #   mapping is then correct if it is ever fed raw check-run conclusions, where
 #   `timed_out` is a real value.
 #
+#   ONE EXPECTED SKIP (#14170): a push to main does not run the full tests, so
+#   `skipped` is a pass for `test`, `test-shard` and `test-doc` when
+#   $EVENT_NAME is exactly `push`. On any other event, unset included, it stays
+#   inconclusive, and so does any other skipped job.
+#
 # FEED IT RAW CONCLUSIONS, NEVER A LAUNDERED ONE (#5998). This script can only
 #   classify what it is handed, so a caller that hands it an AGGREGATOR job's
 #   conclusion has already decided the verdict. `ci.yml`'s `test` job is one:
@@ -60,15 +65,21 @@
 #
 # Test: scripts/check-ci-helpers-selftest.sh (`classify-ci-results:` cases)
 #   asserts the verdict for every conclusion value above, individually and in
-#   precedence combinations, plus the #5998 pair — the raw superseded-shard set
+#   precedence combinations, the #14170 push-only skip, plus the #5998 pair — the raw superseded-shard set
 #   and the laundered one — and the ci.yml wiring that decides which of the two
 #   this script is handed.
 
 set -euo pipefail
 
-# classify_one <conclusion> — echoes `pass`, `red`, or `inconclusive`.
+# classify_one <job> <conclusion> — echoes `pass`, `red`, or `inconclusive`.
 classify_one() {
-  case "$1" in
+  case "${EVENT_NAME:-}:$1:$2" in
+    push:test:skipped | push:test-shard:skipped | push:test-doc:skipped)
+      echo "pass, not run on push"
+      return
+      ;;
+  esac
+  case "$2" in
     success) echo "pass" ;;
     failure | timed_out) echo "red" ;;
     *) echo "inconclusive" ;;
@@ -88,7 +99,7 @@ main() {
     count=$((count + 1))
     job="${pair%%=*}"
     conclusion="${pair#*=}"
-    class="$(classify_one "$conclusion")"
+    class="$(classify_one "$job" "$conclusion")"
 
     case "$class" in
       red) verdict="red" ;;

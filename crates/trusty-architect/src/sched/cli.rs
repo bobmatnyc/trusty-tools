@@ -10,7 +10,8 @@
 //! shadow-against-poller counts, match percentages and a PASS/FAIL verdict
 //! (exit 1 on FAIL) against `--min-cycles` (default 120) and `--min-match-pct`
 //! (default 95); `plist` prints the launchd plist and writes
-//! nothing. The config is `--config`, else `local/meta/registry.json` under
+//! nothing; `merge-check` runs the merge-to-check job once in its configured
+//! mode ([`crate::merge_check`], #14154). The config is `--config`, else `local/meta/registry.json` under
 //! `--root`, else `ARCHITECT_PROJECT_DIR`, else the current directory. An
 //! empty, unreadable or invalid config is an error and a non-zero exit.
 //! `run` takes the daemon's lock first (`run_once_refuses_while_another_scheduler_holds_the_lock`).
@@ -130,6 +131,13 @@ pub fn execute(argv: &[String], d: &Deps<'_>) -> Result<Outcome, SchedError> {
         }
         "run" => run_once(&layout, &config, d),
         "daemon" => run_daemon(&layout, &config, d),
+        "merge-check" => {
+            // #14154: the scheduler starts this verb once a day when the job is on.
+            let (reg, _) = daemon::load_initial(&config)?;
+            let (stdout, code) =
+                crate::merge_check::run(&reg.merge_check, &layout, &d.env, d.clock);
+            Ok(Outcome { stdout, code })
+        }
         "cutover" | "rollback" => {
             let ops_owned;
             let ops: &dyn Ops = match d.ops {

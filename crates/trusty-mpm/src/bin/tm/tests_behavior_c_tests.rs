@@ -859,9 +859,9 @@ fn guided_ls_tree_reports_tracked_dir_false_for_blank_lines() {
 #[test]
 fn guided_untracked_ancestor_message_names_root() {
     // Why: the operator must see WHICH enclosing repo was declined.
-    let msg = untracked_ancestor_message(std::path::Path::new("/Users/masa/Acme-Labs"));
+    let msg = untracked_ancestor_message(std::path::Path::new("/Users/example/Acme-Labs"));
     assert!(
-        msg.contains("/Users/masa/Acme-Labs"),
+        msg.contains("/Users/example/Acme-Labs"),
         "message must name the enclosing git root: {msg}"
     );
     assert!(
@@ -1301,6 +1301,7 @@ fn make_session(
         source_id: None,
         task: None,
         cwd: None,
+        conversation_lost: None,
         claude_session_id: None,
         deliverable_id: None,
         pane_id: None,
@@ -1314,6 +1315,7 @@ fn make_session(
         auto_resume_parked: None,
         kind: None,
         parent_session_id: None,
+        search_index_warning: None,
     }
 }
 

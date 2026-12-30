@@ -56,6 +56,18 @@ pub enum RunnerError {
         name: String,
     },
 
+    /// (#14138) The coder harness refused the agent, so the delegation never
+    /// starts and no unsandboxed coder runs in its place.
+    #[error("agent '{name}' cannot run as a {mode} coder, so it was not started: {reason}")]
+    CoderRefused {
+        /// The requested agent slug.
+        name: String,
+        /// The coder mode that refused it (`micro`).
+        mode: &'static str,
+        /// Why the harness refused.
+        reason: String,
+    },
+
     /// The multi-turn agent loop returned an error (turn cap, timeout, LLM, …).
     #[error("agent '{name}' loop failed: {source}")]
     Loop {

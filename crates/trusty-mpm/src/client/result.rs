@@ -266,10 +266,12 @@ pub enum CommandResult {
         name: String,
         /// Current lifecycle state word.
         state: String,
-        /// Runtime backend (`claude-code` | `tcode`).
+        /// Runtime backend (`claude-code` | `tcode` | `tcode-micro`).
         runtime: String,
         /// tmux attach command string.
         attach_cmd: String,
+        /// Why the session's search index is not refreshed yet (#14185).
+        search_index_warning: Option<String>,
     },
     /// `managed-list` — the managed session-manager session list.
     ManagedSessions(Vec<ManagedSessionView>),
@@ -347,7 +349,7 @@ pub enum CommandResult {
         state: String,
         /// Working directory the daemon registered for the adopted session.
         cwd: String,
-        /// Runtime backend (`claude-code` | `tcode`).
+        /// Runtime backend (`claude-code` | `tcode` | `tcode-micro`).
         runtime: String,
         /// tmux attach command string.
         attach_cmd: String,
@@ -369,6 +371,8 @@ pub enum CommandResult {
         state: String,
         /// The verb applied (`stopped` | `resumed` | `decommissioned`).
         action: String,
+        /// Why the session's search index is not refreshed yet (#14185).
+        search_index_warning: Option<String>,
         /// Whether the daemon removed the workspace directory from disk (#5899).
         ///
         /// Why: decommission removes the workspace only when tm provisioned it and

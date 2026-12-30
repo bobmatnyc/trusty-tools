@@ -420,7 +420,7 @@ fn resolve_git_exclude(dest_worktree: &Path) -> ExcludeTarget {
 /// What: identical to [`resolve_git_exclude`]; `git_bin` names the program.
 /// Test: `tests::missing_git_binary_copies_nothing`.
 fn resolve_git_exclude_with(dest_worktree: &Path, git_bin: &str) -> ExcludeTarget {
-    let out = match std::process::Command::new(git_bin)
+    let out = match trusty_common::git::command_with(git_bin)
         .arg("-C")
         .arg(dest_worktree)
         .args(["rev-parse", "--git-path", "info/exclude"])
@@ -518,9 +518,7 @@ fn classify_rev_parse_failure(dest_worktree: &Path, stderr: &str) -> ExcludeTarg
 /// Test: `tests::copied_files_are_added_to_shared_worktree_exclude`,
 /// `tests::tracked_secret_is_not_overwritten_in_worktree`.
 fn is_path_git_ignored(dest_worktree: &Path, relative_path: &str) -> bool {
-    trusty_common::git::command()
-        .arg("-C")
-        .arg(dest_worktree)
+    trusty_common::git::command_in(dest_worktree)
         .args(["check-ignore", "-q", "--", relative_path])
         .output()
         .is_ok_and(|out| out.status.success())

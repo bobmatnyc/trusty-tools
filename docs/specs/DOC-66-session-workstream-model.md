@@ -17,7 +17,7 @@ spec_refs:
 
 **Status:** Draft
 **Subsystem:** crate `trusty-mpm` — session/workstream data model, launch and provisioning paths, worktree reclamation
-**Owner:** Engineering (trusty-mpm) / Bob Matsuoka
+**Owner:** Engineering (trusty-mpm) / owner
 **Last-updated:** 2026-08-05
 **Spec ID:** `SPEC-SESSWS-01~draft` … `SPEC-SESSWS-07~draft` (DOC-66)
 **Builds on:**

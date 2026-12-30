@@ -3,8 +3,8 @@
  * answers its calls under `/api/console/assistants`. The console injects that
  * prefix as `window.__ASSISTANTS_BASE__` (src/tools_ui.rs), the same
  * arrangement the search, memory, analyze and secrets pages use.
- * What: `listUrl()`, `turnsUrl(id, limit)`, `askUrl(id)` and the #12866 plan
- * URLs (`plansUrl`, `planUrl`, `planActionUrl`) resolve against
+ * What: `listUrl()`, `turnsUrl(id, limit)`, `askUrl(id)`, the #14068 memory
+ * URLs (`memoryUrl`, `drawerUrl`) and the #12866 plan URLs (`plansUrl`, `planUrl`, `planActionUrl`) resolve against
  * the injected base, read once at module load. With no injected base they
  * resolve against `/api/console/assistants` on the page's own origin. The
  * list route has no trailing slash, so the base is kept without one.
@@ -48,6 +48,23 @@ export function askUrl(id) {
 }
 
 /**
+ * `GET /api/console/assistants/{id}/memory` (#14068).
+ * @param {string} id
+ */
+export function memoryUrl(id) {
+  return `${API_BASE}/${encodeURIComponent(id)}/memory`;
+}
+
+/**
+ * `GET /api/console/assistants/{id}/memory/{drawerId}` (#14068).
+ * @param {string} id
+ * @param {string} drawerId
+ */
+export function drawerUrl(id, drawerId) {
+  return `${memoryUrl(id)}/${encodeURIComponent(drawerId)}`;
+}
+
+/**
  * `GET|POST /api/console/assistants/{id}/plans` (#12865).
  * @param {string} id
  */
@@ -68,7 +85,7 @@ export function planUrl(id, planId) {
  * `POST /api/console/assistants/{id}/plans/{planId}/{action}`.
  * @param {string} id
  * @param {string} planId
- * @param {'pause' | 'resume'} action
+ * @param {'pause' | 'resume' | 'edit'} action
  */
 export function planActionUrl(id, planId, action) {
   return `${planUrl(id, planId)}/${action}`;

@@ -22,7 +22,7 @@ use tracing::{info, warn};
 
 use super::manager::{ManagedError, ManagedTmuxDriver, SessionManager};
 use super::pane_identity::{PaneFacts, PaneIdentity};
-use super::record::{ManagedSessionId, ManagedSessionState, SessionRecord};
+use super::record::{ManagedSessionId, ManagedSessionState, SessionRecord, StopCause};
 use super::rename::validate_session_name;
 
 /// What one rebind found for one record (#9313).
@@ -455,7 +455,8 @@ impl SessionManager {
     /// pane's current path lies under the record's `cwd` or
     /// `workspace_path` (#9313); otherwise `NoMatch`. A record on the live
     /// server is left alone, so a same-server pane change is the manual
-    /// verb's decision. The live server is read once per pass. Every tmux or
+    /// verb's decision. So is the Architect's while its automatic restart is
+    /// open (#14511). The live server is read once per pass. Every tmux or
     /// store failure is logged and leaves that record unchanged. Returns
     /// every record it examined as stale, with its outcome.
     /// Test: `exactly_one_pane_under_the_name_rebinds_a_stale_server_record`,
@@ -466,6 +467,7 @@ impl SessionManager {
     /// `a_pane_in_another_project_is_not_rebound_automatically`,
     /// `boot_reconcile_rebinds_and_lists_the_session_active_without_a_launch_or_kill`,
     /// `the_automatic_rebind_skips_a_record_its_front_gate_denied`,
+    /// `the_automatic_rebind_waits_for_an_open_architect_restart_14511`,
     /// `rebind_still_moves_a_record_whose_front_gate_approved`.
     pub async fn rebind_stale_panes(&self) -> Vec<(ManagedSessionId, RebindOutcome)> {
         let live: HashSet<String> = match self.tmux.list_sessions() {
@@ -491,6 +493,10 @@ impl SessionManager {
                 continue;
             }
             if live_server.as_deref() == Some(recorded) {
+                continue;
+            }
+            // #14511: a launch that is still under way may yet kill its session.
+            if self.architect_restart_open(&record) {
                 continue;
             }
             let outcome = match self.stale_outcome(&record, &mut live_server).await {
@@ -550,10 +556,12 @@ impl SessionManager {
     /// Write the binding under one store write guard, only when no other
     /// record claims the pane or name and `before` is still the stored
     /// record. Changes the record and nothing else; a failed write puts the
-    /// prior record back in the store's cache (#9313).
+    /// prior record back in the store's cache (#9313). It clears the stop
+    /// cause, except a run's own end (#13833).
     /// Test: `a_record_changed_mid_rebind_is_left_as_the_other_writer_left_it`,
     /// `a_pane_another_record_holds_refuses_a_tmux_rebind`,
-    /// `a_store_write_failure_leaves_the_record_unchanged`.
+    /// `a_store_write_failure_leaves_the_record_unchanged`,
+    /// `a_rebind_keeps_a_finished_run_completed`.
     async fn write_rebind(
         &self,
         before: &SessionRecord,
@@ -588,7 +596,12 @@ impl SessionManager {
         if reactivated {
             updated.set_lifecycle_state(ManagedSessionState::Active, Utc::now());
         }
-        updated.stop_cause = None;
+        // #13833: an ended run keeps its cause, as boot reconcile's live
+        // arm does; the live pane is an idle shell, so the reaper must not
+        // stamp it `Unexpected` and the sweep must not run it again.
+        if !updated.stop_cause.is_some_and(StopCause::is_run_end) {
+            updated.stop_cause = None;
+        }
         if let Err(e) = store.upsert(updated).await {
             // #9313: `upsert` caches the record before its save fails; put the
             // prior one back so a later save cannot persist this rebind.

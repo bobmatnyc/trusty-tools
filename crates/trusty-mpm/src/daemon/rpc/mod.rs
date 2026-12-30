@@ -33,6 +33,11 @@ pub mod sessions_legacy;
 /// HTTP handlers both call, so one route has one implementation.
 pub mod sessions_legacy_ops;
 
+// #13910: the record a SessionStart leaves — its workdir and supersession.
+#[cfg(test)]
+#[path = "session_start_record_tests.rs"]
+mod session_start_record_tests;
+
 /// Registration for the managed-session lifecycle, the SESSCTL control plane,
 /// and the L2 proxy (#6288 slice 4).
 pub mod managed;
@@ -51,6 +56,10 @@ pub mod mcp;
 
 /// #6288 client cutover: the egress verdict and the managed file view.
 pub mod client_cutover;
+
+/// #13316 S1: `mpm.channels.result.send`, socket only, for the proven `ta`.
+#[cfg(feature = "channels")]
+pub mod ta_result;
 
 /// #6288 step 2a: the coordinator's context snapshot and chat turn.
 pub mod coordinator;

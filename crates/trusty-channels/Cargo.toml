@@ -70,6 +70,11 @@ required-features = ["unrouted-slack-mcp"]
 name = "permalinks_http"
 required-features = ["unrouted-slack-mcp"]
 
+# #12800: `serve --read-details` and `--no-rate-limit-retry`.
+[[test]]
+name = "slack_check_reads_http"
+required-features = ["unrouted-slack-mcp"]
+
 [dependencies]
 # #8454 S2b: crate-config locates the host config.yaml.
 trusty-common = { workspace = true, features = ["credentials", "crate-config"] }
@@ -80,7 +85,7 @@ thiserror = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true }
-reqwest = { workspace = true }
+reqwest = { workspace = true, features = ["multipart"] }
 tracing = { workspace = true }
 comrak = { workspace = true }
 # gchat: RS256 service-account assertions and Pub/Sub base64 payloads (#9448).

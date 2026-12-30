@@ -84,6 +84,15 @@ pub const FINDING_SIMILARITY_THRESHOLD: f32 = 0.60;
 /// claim attempt.
 pub const DEDUP_STALE_SECS: u64 = 7200; // 2 hours.
 
+/// How many UNKNOWN results may be posted for one dedup claim key, which names
+/// one head commit of one PR (#14413).
+///
+/// Why: an UNKNOWN is not a review, so its commit must stay reviewable, but a
+/// delivery that keeps being reprocessed must not comment without end.
+/// What: the claim is released after each posted UNKNOWN below this number and
+/// completed at it.
+pub const MAX_UNKNOWN_POSTS: u32 = 3;
+
 /// The owner every non-GitHub diff source reviews under (#9194).
 ///
 /// Why: `post::finalize_review` never posts for this owner, and a source that

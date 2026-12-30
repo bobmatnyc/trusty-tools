@@ -1,0 +1,3 @@
+name = "architect-status"
+description = "Check project progress, blockers and ownership without sending a message."
+native_tools = []

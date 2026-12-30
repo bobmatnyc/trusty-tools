@@ -845,8 +845,55 @@ async fn the_output_and_the_response_state_the_mode() {
     }
 }
 
+/// A micro run ends with one line that says how full its context was and how
+/// long it took, and the JSON report has the same figures. Other modes have
+/// neither.
+#[tokio::test(flavor = "multi_thread")]
+async fn only_a_micro_run_reports_its_context_and_time() {
+    let fx = Fixture::new();
+    let model = Model::done().await;
+    for mode in ["micro", "parity", "daily-driver"] {
+        let args = ["--mode", mode, "--timeout-seconds", "90"];
+        let output = run_task(&fx, &model, &args, &[]);
+        assert!(output.status.success(), "{}", stderr(&output));
+        let printed = stdout(&output);
+        let lines: Vec<&str> = printed
+            .lines()
+            .filter(|line| line.starts_with("context ~"))
+            .collect();
+
+        let args = ["--mode", mode, "--timeout-seconds", "90", "--json"];
+        let output = run_task(&fx, &model, &args, &[]);
+        let report = report(&output);
+        assert_eq!(report["status"], "finished", "{report}");
+        let meter = &report["result"]["meter"];
+
+        if mode != "micro" {
+            assert!(lines.is_empty(), "{mode}: {printed}");
+            assert!(meter.is_null(), "{mode}: {report}");
+            continue;
+        }
+        // Both runs send the same conversation, so only the time may differ.
+        let tokens = meter["context_tokens"].as_u64().expect("a token count");
+        assert!(tokens > 0, "{report}");
+        assert_eq!(meter["deadline_secs"], 90, "{report}");
+        assert!(meter["elapsed_secs"].is_u64(), "{report}");
+        let window = meter["context_window"]
+            .as_u64()
+            .map_or("unknown".to_owned(), |window| window.to_string());
+        let start = format!("context ~{tokens} of {window} tokens, time ");
+        assert_eq!(lines.len(), 1, "one meter line: {printed}");
+        let elapsed = lines[0]
+            .strip_prefix(start.as_str())
+            .and_then(|rest| rest.strip_suffix(" of 90 s"))
+            .unwrap_or_else(|| panic!("no {start:?}: {printed}"));
+        assert!(elapsed.parse::<u64>().is_ok(), "{printed}");
+    }
+}
+
 /// What a person reads and what the comparison reads show a figure that nobody
-/// reported as unknown. The model here has no listed price.
+/// reported as unknown. The model here has no listed price. (#14139) So does a
+/// daily-driver run.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_report_shows_an_unknown_figure_as_unknown() {
     let fx = Fixture::new();
@@ -898,12 +945,15 @@ async fn the_report_shows_an_unknown_figure_as_unknown() {
         assert_eq!(turn["prompt_tokens"], tokens, "{report}");
     }
 
-    // Control: another mode keeps its numbers.
+    // #14139: another mode shows an unreported figure as unknown too.
     let model = Model::new(move |_| answer(json!({}))).await;
     let output = run_task(&fx, &model, &["--mode", "daily-driver", "--json"], &[]);
     let report = report(&output);
-    assert!(report["cost_usd"].is_number(), "{report}");
-    assert!(report["usage"]["prompt_tokens"].is_number(), "{report}");
+    assert!(report["cost_usd"].is_null(), "{report}");
+    assert!(report["usage"]["prompt_tokens"].is_null(), "{report}");
+    let printed = run_task(&fx, &model, &["--mode", "daily-driver"], &[]);
+    let line = "unknown prompt / unknown completion tokens, cost unknown";
+    assert!(stdout(&printed).contains(line), "no {line:?}");
 }
 
 /// A reply whose tokens and cost the provider reports.
@@ -983,10 +1033,14 @@ async fn a_failed_model_call_reads_as_unknown_in_every_output() {
     }
 }
 
-/// Control for #13793: another mode reports the figures of its good calls after
-/// a failed one, as before.
+/// #14139: another mode counts a failed call as micro mode does (#13793). The
+/// call may have been charged, so its totals read as unknown, not as the figures
+/// of the good calls only. The `--json` report carries no count of such calls:
+/// the unknown totals, and one request more than there are turns, show it here.
+/// Test (the count itself):
+/// `task::micro_tests::context::failed_calls::the_other_modes_count_a_failed_call_as_micro_mode_does`.
 #[tokio::test(flavor = "multi_thread")]
-async fn another_mode_reports_a_failed_model_call_as_before() {
+async fn another_mode_counts_a_failed_model_call_as_unknown_totals() {
     let fx = Fixture::new();
     let model = Model::new(|n| match n {
         0 => ResponseTemplate::new(503),
@@ -997,8 +1051,10 @@ async fn another_mode_reports_a_failed_model_call_as_before() {
     let report = report(&output);
     let turns = report["turns"].as_u64().expect("a turn count");
     assert!(turns > 0, "{report}");
-    assert_eq!(report["usage"]["prompt_tokens"], 30 * turns, "{report}");
-    assert!(report["cost_usd"].is_number(), "{report}");
+    for count in ["prompt_tokens", "completion_tokens"] {
+        assert!(report["usage"][count].is_null(), "{count}: {report}");
+    }
+    assert!(report["cost_usd"].is_null(), "{report}");
     assert_eq!(model.hits().await as u64, turns + 1, "{report}");
 }
 

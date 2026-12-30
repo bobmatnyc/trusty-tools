@@ -1,6 +1,6 @@
 [book]
 title = "trusty-tools documentation"
-authors = ["Bob Matsuoka"]
+authors = ["bobmatnyc"]
 description = "Documentation for the trusty-tools Rust workspace — shared libraries, daemon/MCP servers, and the MPM orchestration platform."
 language = "en"
 src = "."

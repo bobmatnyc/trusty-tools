@@ -236,7 +236,7 @@ class NoDraftRouteSourceTests(unittest.TestCase):
 
 BEGIN, END = "// #13525 draft dialog begin", "// #13525 draft dialog end"
 FORBIDDEN = ("localStorage", "sessionStorage", "indexedDB", "cookie", "fetch(", "XMLHttpRequest", "sendBeacon",
-             "EventSource", "WebSocket", "api(", "remember(", "postMessage")
+             "EventSource", "openTurnStream(", "WebSocket", "api(", "remember(", "postMessage")
 
 
 class PageSourceTests(unittest.TestCase):
@@ -259,7 +259,7 @@ class PageSourceTests(unittest.TestCase):
         self.assertIn("new Map()", code)  # the page-memory store of edits
 
     def test_the_page_uses_no_persistent_browser_storage(self) -> None:
-        # sessionStorage holds snapshots of server answers only (#12453); drafts never come from one.
+        # sessionStorage holds only snapshots of server answers and the thread sort choice (#12453), never drafts.
         self.assertEqual([w for w in ("localStorage", "indexedDB", "document.cookie") if w in self.html], [])
 
 
@@ -277,7 +277,6 @@ STEPS = r"""
   const findAll = (n, f) => { const hits = []; const w = (x) => { if (f(x)) hits.push(x); (x.children || []).forEach(w); }; w(n); return hits; };
   const thread = () => byId.events.children.find((t) => t.dataset.assistant === "uat");
   const lastEv = () => thread().children.filter((n) => /\bev\b/.test(n.className)).pop();
-  const fireIf = (es, k, d) => { if (es.l[k]) fire(es, k, d); }; // an unheard event is dropped, as in a browser
   const edits = (ev) => findAll(ev, (x) => /\bdraft-edit\b/.test(x.className || ""));
   const marks = () => findAll(byId["draft-marks"], (x) => x.tagName === "mark").map((m) => ({ text: m.textContent, title: m.title }));
   const shown = () => ({ open: byId["draft-dialog"].open, value: byId["draft-text"].value, marks: marks(),
@@ -286,7 +285,7 @@ STEPS = r"""
   // A reply with two drafts.
   byId.text.value = "digest"; byId.compose.onsubmit({ preventDefault() {} }); await tick();
   const es1 = sources[sources.length - 1];
-  fire(es1, "chunk", { text: "Two replies drafted." }); fireIf(es1, "drafts", { drafts: DRAFTS }); fire(es1, "done", {}); await tick();
+  await fire(es1, "chunk", { text: "Two replies drafted." }); await fire(es1, "drafts", { drafts: DRAFTS }); await fire(es1, "done", {}); await tick();
   const ev1 = lastEv();
   out.buttons = edits(ev1).map((b) => b.textContent);
   if (out.buttons.length === 2) {
@@ -307,7 +306,7 @@ STEPS = r"""
   // A reply with no drafts shows no Edit control.
   byId.text.value = "plain"; byId.compose.onsubmit({ preventDefault() {} }); await tick();
   const es2 = sources[sources.length - 1];
-  fire(es2, "chunk", { text: "No drafts here." }); fire(es2, "done", {}); await tick();
+  await fire(es2, "chunk", { text: "No drafts here." }); await fire(es2, "done", {}); await tick();
   out.plain = edits(lastEv()).length;
   out.requests = JSON.stringify(calls); out.stored = JSON.stringify(writes);
 """

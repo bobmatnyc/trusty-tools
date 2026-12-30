@@ -1,0 +1,2 @@
+Added
+- Every `ta ask` model request now writes a metered row to the assistant's `stores/ask-usage.jsonl` ledger, with its thread, token counts and an estimated cost; the chat prototype's Usage costs page (`/usage`, `/api/usage`) reports cost by period, assistant and thread. A ledger write that fails still lets the ask answer, and the next good write records a `lost` row, which the page shows as requests not recorded. Rows stamp `at` in microseconds so Python 3.9 reads them, and `claude-3-5-haiku` is priced at its own rate rather than the Sonnet default (#12453).

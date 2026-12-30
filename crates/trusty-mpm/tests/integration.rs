@@ -66,10 +66,18 @@ mod daemon_no_tcp_6288_s3;
 mod daemon_sigterm_survival_10597;
 // #9121: `tm daemon --sandbox` refuses secret-carrying envs, never printing values.
 mod sandbox_daemon_9121;
+// #13351: a sandboxed `tm` stays inside the sandbox whatever env it inherits.
+mod sandbox_home_13351;
 // #9557: a sandbox daemon reaches only its own tmux server.
 mod sandbox_tmux_9557;
+// `tm rules check`: a changed rule needs a signed approval.
+mod rule_gate_check;
+// The same command in a project that needs an exact approval of each change.
+mod rule_gate_exact;
 mod services_integration;
 mod session_control_api;
+// #14185: `tm` prints why a started session's search index is not refreshed.
+mod session_index_warning_14185;
 mod session_lifecycle;
 mod session_manager_slots;
 mod sm_e2e_smoke;
@@ -95,6 +103,8 @@ mod tm_architect_verbs;
 mod tm_architect_drift_11773;
 // #8436: `tm fleet init|status` through the binary.
 mod tm_fleet;
+// #14511: the Architect comes back after its tmux server is lost.
+mod tm_fleet_architect_restart_14511;
 mod tm_guided_default_explicit_url;
 mod tm_hook_delegation_payload;
 // #11821 P6b: `tm paths set` refuses a Claude Code session; `show` on a broken file.
@@ -126,6 +136,8 @@ mod tm_hook_pm_guard_binary_operands_10672;
 mod tm_hook_pm_guard_build_lease;
 // #10574: the stale-copy guard, fixture F2.
 mod tm_hook_pm_guard_credential_print;
+// #13599: an agent's read of `credentials.toml` on every tool path.
+mod tm_hook_pm_guard_credential_store_13599;
 mod tm_hook_pm_guard_deny_capture;
 mod tm_hook_pm_guard_false_positives;
 mod tm_hook_pm_guard_stale_copy_10574;
@@ -149,6 +161,9 @@ mod tm_hook_pm_guard_live_root_12224;
 // #9720: a `<<`-dense command is judged inside the hook timeout.
 mod tm_hook_pm_guard_architect_8453;
 mod tm_hook_pm_guard_heredoc_density_9720;
+// #14108: one verdict for every spelling of a command, and a local corpus count.
+mod tm_hook_command_forms_14108;
+mod tm_hook_corpus_counts_14108;
 // #13775: the payload of a Trusty Code micro-mode command through the real hook.
 mod tm_hook_pm_guard_micro_13775;
 mod tm_hook_pm_guard_operator_checkouts;
@@ -163,17 +178,27 @@ mod tm_hook_pm_guard_secret_batch;
 mod tm_hook_pm_guard_secret_file_list_9791;
 // #10599: the fleet-init Architect's seeded scripts through the real hook.
 mod tm_hook_pm_guard_seed_scripts_10599;
+// #13814: a wildcard delete under a shared temp root is refused.
+mod tm_hook_pm_guard_shared_temp_13814;
 mod tm_hook_pm_guard_stdin_7975;
 // #10665: a whole-server tmux kill needs an explicit scratch `-S` socket.
 mod tm_hook_pm_guard_tmux_kill_server_10665;
 mod tm_hook_pm_guard_tmux_target_9001;
 mod tm_hook_pm_guard_trust_anchor_8878;
+// #14510: a shared tmux server kill, typed and in a script, guard on and off.
 mod tm_hook_pm_guard_unquoted_heredoc_expansion;
+mod tm_hook_tmux_kill_server_14510;
 // #13758: a PM or agent session's unreadable payload runs, logged.
 mod tm_hook_pm_guard_unreadable_allow_13758;
+mod tm_hook_work_budget;
 // #10973: a compression-opportunity row per tool result.
 mod tm_hook_opportunity_10973;
 mod tm_hook_pretooluse_rewrite;
+mod tm_savings_breakdown_10973;
+// #11038: the `savings_trend` tool equals `tm savings status`.
+mod tm_savings_trend_11038;
+// #10973: the savings sign of the status line links to the savings view.
+mod tm_statusline_savings_link_10973;
 // #7684: the project-rules carrier under each bypass and with pm-guard off.
 mod tm_hook_rules_carrier_7684;
 // #11536: the divert worker's narrower variable keeps the rules carrier.
@@ -197,6 +222,8 @@ mod tm_hook_completion_evidence_10575;
 // #11431: the shadow minimal pm-guard never blocks.
 mod tm_hook_pm_guard_shadow_11431;
 mod tm_ls_state_colors;
+// #13629: `tm savings record read` priced from the session's own model.
+mod tm_savings_record_price_13629;
 // #9621: `tm secrets exec` on a fake socket, and live on a real server.
 mod tm_secrets_exec;
 mod tm_secrets_exec_live;

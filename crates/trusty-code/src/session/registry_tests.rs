@@ -1587,7 +1587,8 @@ async fn set_run_outcome_stores_transcript_and_usage() {
 
     let turns = vec![crate::run_task::TurnRecord {
         role: "pm".to_string(),
-        model: "openai/gpt-4o-mini".to_string(),
+        // #14139: a listed model, so the stored cost stays known.
+        model: "anthropic/claude-sonnet-4".to_string(),
         text: "done".to_string(),
         tool_calls: vec![],
         ran_test_command: false,
@@ -1674,7 +1675,7 @@ async fn set_run_outcome_accumulates_across_two_calls() {
 
     let run_one_turn = crate::run_task::TurnRecord {
         role: "pm".to_string(),
-        model: "openai/gpt-4o-mini".to_string(),
+        model: "anthropic/claude-sonnet-4".to_string(),
         text: "run one".to_string(),
         tool_calls: vec![],
         ran_test_command: false,
@@ -1689,7 +1690,7 @@ async fn set_run_outcome_accumulates_across_two_calls() {
 
     let run_two_turn = crate::run_task::TurnRecord {
         role: "pm".to_string(),
-        model: "openai/gpt-4o-mini".to_string(),
+        model: "anthropic/claude-sonnet-4".to_string(),
         text: "run two".to_string(),
         tool_calls: vec![],
         ran_test_command: false,
@@ -1718,6 +1719,51 @@ async fn set_run_outcome_accumulates_across_two_calls() {
         Some(0.03),
         "cost must be the SUM of both runs' cost"
     );
+}
+
+/// (#14139) A normal-mode run with a turn that reported no counts, or a model
+/// with no price, reports unknown totals — never the zero or the guessed
+/// price that `aggregate_usage_per_role` summed. A later counted run does
+/// not make them known again. Before #14139 only micro runs did this.
+#[tokio::test]
+async fn a_normal_run_without_usage_has_unknown_totals() {
+    let turn = |model: &str, usage| crate::run_task::TurnRecord {
+        role: "pm".to_string(),
+        model: model.to_string(),
+        text: "done".to_string(),
+        tool_calls: vec![],
+        ran_test_command: false,
+        usage,
+    };
+    let counted = crate::perf::TokenUsage::new(10, 5, 0, 0);
+    for (case, first, tokens_unknown) in [
+        (
+            "no counts",
+            turn(
+                "anthropic/claude-sonnet-4",
+                crate::perf::TokenUsage::default(),
+            ),
+            true,
+        ),
+        ("no price", turn("example/unlisted-model", counted), false),
+    ] {
+        let registry = SessionRegistry::new();
+        let session = registry.create("t".to_string(), None, crate::binding::ProjectBinding::None);
+        registry.set_run_outcome(&session.id, vec![first], counted, Some(0.01));
+        registry.set_run_outcome(
+            &session.id,
+            vec![turn("anthropic/claude-sonnet-4", counted)],
+            counted,
+            Some(0.01),
+        );
+
+        let stored = registry.get_transcript(&session.id).unwrap();
+        assert_eq!(stored.tokens_unknown, tokens_unknown, "{case}");
+        assert_eq!(stored.cost_usd, None, "{case}: the cost is unknown");
+        assert_eq!(stored.usage.cost_usd, None, "{case}");
+        let wire = serde_json::to_value(&stored).expect("serialize");
+        assert!(wire["cost_usd"].is_null(), "{case}: {wire}");
+    }
 }
 
 /// `get_transcript` on a session that has never run a task must return an

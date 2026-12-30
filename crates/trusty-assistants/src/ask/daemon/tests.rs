@@ -36,6 +36,18 @@ mod turn_timing_tests;
 #[path = "turn_steps_tests.rs"]
 mod turn_steps_tests;
 
+// #13064: the status request on the instance socket.
+#[path = "status_tests.rs"]
+mod status_tests;
+
+// #14098: the opt-in model and tool step lines of a turn.
+#[path = "activity_tests.rs"]
+mod activity_tests;
+
+// #14330: attached files on the instance socket.
+#[path = "attachments_tests.rs"]
+mod attachments_tests;
+
 /// A short directory under `/tmp`, so socket paths fit `sun_path` on macOS.
 fn short_dir() -> tempfile::TempDir {
     tempfile::Builder::new()

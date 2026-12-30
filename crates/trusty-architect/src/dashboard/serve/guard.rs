@@ -1,8 +1,8 @@
 //! The CSRF guard: `origin_allowed` and the tailnet origins `/config.json`
 //! carries.
 //!
-//! Why: a browser can be pointed at the dashboard from another site; a write
-//! that carries an Origin must name an allowed one. The route table does not
+//! Why: a browser can be pointed at the dashboard from another site; every
+//! write must carry an Origin that names an allowed one (#14001). The route table does not
 //! run the Python `host_allowed` DNS-rebinding check on every request: no
 //! socket is bound here, and the console's listener guard checks `Host`
 //! (#12302). The write guard (`live_views::csrf`) does run it (#12717 PR3b).

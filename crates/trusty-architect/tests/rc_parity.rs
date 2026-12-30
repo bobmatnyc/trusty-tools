@@ -6,8 +6,11 @@
 //! logs, and a `date` pinned to 12:00:00Z. Each case records every tmux argv
 //! and sleep in order, stdout, the exit code and `relaunch.log`. The port
 //! runs the same scenario through a fake [`RcTmux`] and a recording clock,
-//! and must make the same calls in the same order. `source` names the
+//! and must make the same calls in the same order, plus one box read after
+//! each submitted command (`enter_reread`, #14264). `source` names the
 //! Architect freeze commit (P2 `0fbbc81eed`) and each script's blob id.
+
+mod enter_reread;
 
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
@@ -99,6 +102,8 @@ struct Fake {
     fail: Option<(&'static str, usize)>,
     /// How many calls the failing verb has had so far.
     fail_seen: Cell<usize>,
+    /// The box screen while a typed command waits for Enter, and whether Enter was pressed.
+    typed: RefCell<(String, bool)>,
 }
 
 /// tmux's capture without `-e`: SGR escapes removed.
@@ -143,6 +148,8 @@ impl RcTmux for Fake {
         let target = args.get(2).copied().unwrap_or_default();
         Ok(match args[0] {
             "has-session" => {
+                // #14264: the next session starts; no read after Enter is due.
+                self.typed.borrow_mut().1 = false;
                 let up = self.scenario["sessions"]
                     .as_array()
                     .unwrap()
@@ -153,6 +160,22 @@ impl RcTmux for Fake {
             "display" => {
                 let cmd = self.scenario["display"].as_str().unwrap();
                 (0, format!("{cmd}\n").into_bytes())
+            }
+            // #14264: the read after Enter is not in the frozen capture list. The
+            // box is empty, or as it was when the scenario's `enter` is `lost`.
+            "capture-pane" if args.contains(&"-e") && self.typed.borrow().1 => {
+                let kept = self.typed.borrow().0.clone();
+                let empty = self.screens["empty"].as_str().unwrap();
+                let lost = self.scenario["enter"] == "lost";
+                (0, if lost { kept } else { empty.to_owned() }.into_bytes())
+            }
+            "send-keys" => {
+                let mut typed = self.typed.borrow_mut();
+                typed.1 = args.last() == Some(&"Enter");
+                (
+                    i32::from(typed.1 && self.scenario["enter"] == "refused"),
+                    Vec::new(),
+                )
             }
             "capture-pane" => {
                 let caps = self.scenario["caps"].as_array().unwrap();
@@ -167,6 +190,9 @@ impl RcTmux for Fake {
                         } else {
                             strip_sgr(text)
                         };
+                        if args.contains(&"-e") {
+                            self.typed.borrow_mut().0.clone_from(&text);
+                        }
                         let bytes = text.into_bytes();
                         (0, replace_ff(&bytes))
                     }
@@ -253,6 +279,7 @@ fn run_case(
         next_cap: Cell::new(0),
         fail,
         fail_seen: Cell::new(0),
+        typed: RefCell::default(),
     };
     let clock = RecClock(calls.clone());
     let mut argv = vec![case["verb"].as_str().unwrap().to_owned()];
@@ -325,8 +352,9 @@ fn every_golden_case_replays_against_the_port() {
         n += 1;
         let name = case["name"].as_str().unwrap().to_owned();
         let ran = run_case(&case, &doc["screens"], &log, None);
-        let want_calls: Vec<Vec<String>> =
+        let frozen: Vec<Vec<String>> =
             serde_json::from_value(case["calls"].clone()).unwrap_or_default();
+        let want_calls = enter_reread::with_reread(&frozen);
         let want_stderr = match (port_stderr(&name), case["stderr"].as_str().unwrap()) {
             (Some(s), _) => s,
             (None, "" | "TRACEBACK") => "",
@@ -369,7 +397,8 @@ fn tmux_socket_reaches_only_the_rc_lib_calls() {
     for name in ["restore_restored_socket", "disconnect_disconnected_socket"] {
         let case = find(&doc, name);
         let ran = run_case(&case, &doc["screens"], &[], None);
-        let want: Vec<Vec<String>> = serde_json::from_value(case["calls"].clone()).unwrap();
+        let frozen: Vec<Vec<String>> = serde_json::from_value(case["calls"].clone()).unwrap();
+        let want = enter_reread::with_reread(&frozen);
         assert_eq!(ran.calls, want, "{name}");
         for call in ran.calls.iter().filter(|c| c[0] != "sleep") {
             let raw = matches!(
@@ -426,6 +455,38 @@ fn a_tmux_failure_fails_the_session_closed() {
     }
 }
 
+/// Why: #14264: tmux can refuse Enter, or accept it into a pane that takes no
+/// input; either way the command was not sent, as `_rc_submit` reports it.
+/// What: with Enter refused (exit 1) or lost (the box keeps the text), both
+/// verbs fail with exit 1, log `NOT-DELIVERED` and press no further key.
+/// Test: this test.
+#[test]
+fn an_enter_that_submits_nothing_is_not_reported_as_sent_14264() {
+    let doc = golden();
+    for (name, cmd) in [
+        ("restore_restored", "/rename tm-demo-01"),
+        ("disconnect_disconnected", "/remote-control"),
+    ] {
+        for (enter, why) in [
+            ("refused", "tmux refused Enter"),
+            ("lost", "still in the box after Enter"),
+        ] {
+            let mut case = find(&doc, name);
+            case["scenario"]["enter"] = enter.into();
+            let ran = run_case(&case, &doc["screens"], &[], None);
+            assert_eq!(ran.code, 1, "{name} {enter}: {}", ran.stdout);
+            assert!(!ran.log.contains(&format!("sent {cmd}")), "{}", ran.log);
+            let line = format!("NOT-DELIVERED: {cmd} ({why})");
+            assert!(ran.log.contains(&line), "{name} {enter}: {}", ran.log);
+            let keys = ran
+                .calls
+                .iter()
+                .filter(|c| c.iter().any(|a| a == "send-keys"));
+            assert_eq!(keys.count(), 2, "{name} {enter}: {:?}", ran.calls);
+        }
+    }
+}
+
 /// Why: #12281: a failure after keys were sent must not leave the pane
 /// changed. The scripts read a failed capture as empty and fall through to
 /// C-u or the final Escape; the port fails closed but sends that key first.
@@ -440,12 +501,13 @@ fn a_failure_after_keys_were_sent_cleans_up_the_pane() {
     let cases = [
         // Captures 1-2 are pre-type; the 3rd is the `/rename` echo poll.
         ("restore_restored", 3, "C-u"),
-        // The 7th capture is the dialog check after `/remote-control`.
-        ("restore_restored", 7, "Escape"),
-        // The 4th capture is the first dialog check of the loop.
-        ("disconnect_disconnected", 4, "Escape"),
-        // The 6th capture is the dialog check after `Down`.
-        ("disconnect_disconnected", 6, "Escape"),
+        // The 9th capture is the dialog check after `/remote-control`; the 4th
+        // and the 8th read the box after Enter (#14264).
+        ("restore_restored", 9, "Escape"),
+        // The 5th capture is the first dialog check of the loop.
+        ("disconnect_disconnected", 5, "Escape"),
+        // The 7th capture is the dialog check after `Down`.
+        ("disconnect_disconnected", 7, "Escape"),
     ];
     let mut failed = Vec::new();
     for (name, from, key) in cases {
@@ -491,6 +553,7 @@ fn an_unwritable_log_refuses_before_any_tmux_call() {
         next_cap: Cell::new(0),
         fail: None,
         fail_seen: Cell::new(0),
+        typed: RefCell::default(),
     };
     let clock = RecClock(calls.clone());
     for verb in ["restore", "disconnect"] {

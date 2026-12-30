@@ -32,7 +32,7 @@ use std::path::Path;
 
 use crate::dashboard::pydb::FooterLineError;
 use crate::hooks::footer_cycle::{self, Step};
-use crate::hooks::transcript::{last_assistant_text, last_prompt};
+use crate::hooks::transcript::{last_assistant_text, last_prompt, last_turn};
 use crate::hooks::turn_record::owner_prompt;
 use crate::hooks::{HookError, Outcome, hook_object, stdin_text};
 use crate::pyjson_load::PyValue;
@@ -190,7 +190,9 @@ pub(crate) fn decide(hook: &PyValue, ctx: &Context) -> Result<Decision, HookErro
             return Ok(Decision::Pass);
         };
         // An owner turn stays exempt; only non-owner il-block turns count.
-        if owner_prompt(&last_prompt(&path)?) {
+        // #13875: a turn the secondary guard brought in counts too.
+        let (prompt, guarded) = last_turn(&path)?;
+        if owner_prompt(&prompt) && !guarded {
             return Ok(Decision::Pass);
         }
         return footer_cycle::advance(state, || ctx.footer_line()).map(Decision::Cycle);

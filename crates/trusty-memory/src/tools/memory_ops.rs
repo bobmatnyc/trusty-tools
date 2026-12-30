@@ -12,9 +12,10 @@
 //! `dispatch_memory_list_*` in `tools::tests`.
 
 use crate::attribution::{CreatorInfo, CreatorSource, MCP_CLIENT_NAME};
-use crate::engine::maintenance_log::{DeletionCaller, UnauditedRemoval};
+use crate::engine::excluded_rooms::room_ids_named;
+use crate::engine::maintenance_log::DeletionCaller;
 use crate::engine::palace::RoomType;
-use crate::engine::retrieval::{ForgetOutcome, RecallScope, RememberOptions, list_drawers_in_wing};
+use crate::engine::retrieval::{RecallScope, RememberOptions, list_drawers_in_wing};
 use crate::{ActivitySource, AppState, DaemonEvent, DaemonReadiness};
 use anyhow::{Context, Result, anyhow};
 use serde_json::{Value, json};
@@ -338,6 +339,22 @@ pub(crate) async fn handle_memory_note(state: &AppState, args: Value) -> Result<
     Ok(out)
 }
 
+/// The room name `memory_list` must leave out, exactly as the caller sent it.
+///
+/// Why (#14324): the caller relies on the room being gone, so a value that
+/// names no room is an error, as a mistyped `full` or `max_bytes` is.
+/// What: `None` when absent or `null`; an error for a non-string or a blank.
+/// Test: `a_malformed_exclude_room_is_an_error`.
+fn exclude_room_arg(args: &Value) -> Result<Option<&str>> {
+    match args.get("exclude_room") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(name)) if !name.trim().is_empty() => Ok(Some(name)),
+        Some(other) => Err(anyhow!(
+            "memory_list: 'exclude_room' must be a non-blank room name, got {other}"
+        )),
+    }
+}
+
 /// List the drawers of one palace, optionally narrowed by wing, room or tag.
 ///
 /// Why (#9340): `tm memory forget --fact-key` resolves a Tier C slot to its
@@ -347,13 +364,26 @@ pub(crate) async fn handle_memory_note(state: &AppState, args: Value) -> Result<
 /// slot displaced (retirement clears the displaced drawer's own key).
 /// `verify` is always present too (#9390): the drawer's re-verify command from
 /// one batched KG read, or `null`. A drawer with no `fact_key` always reports
-/// `null`, whatever triples the KG holds.
+/// `null`, whatever triples the KG holds. #13432: `hide_retired: true` leaves
+/// out every drawer whose `superseded-by:` marker says it was retired, before
+/// `limit` cuts the page, and the reply then carries `hide_retired: true`: an
+/// older daemon ignores the argument, so only the echo tells a caller it ran.
+/// Absent or false, the list and the reply are unchanged.
+/// #14324: `exclude_room: "<name>"` leaves out the drawers of every room of
+/// that name, in any wing, also before `limit`, and echoes the name as sent.
+/// Which rooms the name means: `room_ids_named`.
 /// Test: `memory_list_reports_a_slotted_drawers_fact_key`,
+/// `the_default_list_is_unchanged_and_carries_no_echo`,
+/// `hide_retired_leaves_out_only_marked_drawers_and_echoes`,
+/// `hide_retired_filters_before_the_limit`,
+/// `hide_retired_holds_for_tag_and_room_scopes_after_a_reopen`,
 /// `a_verify_command_round_trips_through_memory_list`,
 /// `a_displaced_drawer_never_lists_a_verify_command`,
 /// `memory_list_reports_null_fact_key_for_an_unslotted_drawer`,
-/// `memory_list_reports_the_key_only_on_the_slots_current_occupant`.
+/// `memory_list_reports_the_key_only_on_the_slots_current_occupant`,
+/// `exclude_room_returns_the_other_rooms_of_a_twenty_thousand_prompt_palace`.
 pub(crate) async fn handle_memory_list(state: &AppState, args: Value) -> Result<Value> {
+    let exclude_room = exclude_room_arg(&args)?;
     // #6318: no palace and no default is answered with an index, not an error.
     let palace = match resolve_palace_or_index(state, &args, "memory_list").await? {
         PalaceScope::Palace(p) => p,
@@ -365,14 +395,35 @@ pub(crate) async fn handle_memory_list(state: &AppState, args: Value) -> Result<
         .and_then(|v| v.as_str())
         .map(|s| s.to_string());
     let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(50) as usize;
+    // #13432: opt-in only; a non-boolean reads as absent, as `tag` and `limit` do.
+    let hide_retired = args
+        .get("hide_retired")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    // #13432, #14324: filter before the limit, so a row left out never takes a
+    // page slot.
+    let filtered = hide_retired || exclude_room.is_some();
+    let fetch = if filtered { usize::MAX } else { limit };
     // ADR-0027 T9: `wing` narrows to one scope's rooms; absent, this is the
     // unchanged pre-wing listing. Same shared resolver the recall paths use, so
     // all three agree on what `wing` and `room` mean together.
-    let drawers = match recall_scope(&handle, &args, "memory_list")? {
-        RecallScope::Wing(wing_id) => list_drawers_in_wing(&handle, wing_id, tag, limit),
-        RecallScope::Room(room) => handle.list_drawers(Some(room), tag, limit),
-        RecallScope::All => handle.list_drawers(None, tag, limit),
+    let mut drawers = match recall_scope(&handle, &args, "memory_list")? {
+        RecallScope::Wing(wing_id) => list_drawers_in_wing(&handle, wing_id, tag, fetch),
+        RecallScope::Room(room) => handle.list_drawers(Some(room), tag, fetch),
+        RecallScope::All => handle.list_drawers(None, tag, fetch),
     };
+    if hide_retired {
+        // #13432: the marker tag alone decides; the drawer stays in the store.
+        drawers.retain(|d| d.retired_by().is_none());
+    }
+    if let Some(name) = exclude_room {
+        // #14324: read after the drawers, so a room created meanwhile is known.
+        let excluded = room_ids_named(&handle.kg, name).context("memory_list: exclude_room")?;
+        drawers.retain(|d| !excluded.contains(&d.room_id));
+    }
+    if filtered {
+        drawers.truncate(limit);
+    }
     // #9390: one batched KG read for the page, keyed by drawer id.
     let ids = drawers.iter().map(|d| d.id).collect();
     let verify = handle
@@ -391,7 +442,16 @@ pub(crate) async fn handle_memory_list(state: &AppState, args: Value) -> Result<
             row
         })
         .collect();
-    Ok(json!({ "palace": palace, "drawers": payload }))
+    let mut out = json!({ "palace": palace, "drawers": payload });
+    if hide_retired {
+        // #13432: an older daemon ignores the argument; the echo says it applied.
+        out["hide_retired"] = json!(true);
+    }
+    if let Some(name) = exclude_room {
+        // #14324: echoed for the same reason.
+        out["exclude_room"] = json!(name);
+    }
+    Ok(out)
 }
 
 /// Delete one drawer from every lane that can surface it.
@@ -412,11 +472,10 @@ pub(crate) async fn handle_memory_list(state: &AppState, args: Value) -> Result<
 /// slug, keys the lane — `open_palace` follows aliases and the writer indexed
 /// under the resolved id (#5036). A real removal is logged through
 /// [`log_user_forget`] before the BM25 delete runs, so a failing lexical lane
-/// cannot suppress the line (#8729). #13235: a removal whose audit record was
-/// lost still runs the log, the BM25 delete and the event, then returns the
-/// `UnauditedRemoval` error.
+/// cannot suppress the line (#8729). #14232: a journal that refuses the record
+/// is an error with nothing removed, so none of those steps runs.
 /// Test: `tests/bm25_forget_delete.rs::a_forgotten_drawer_leaves_the_lexical_corpus`,
-/// `forget_audit_tests::a_forget_whose_audit_record_cannot_be_written_reports_an_error`,
+/// `forget_audit_tests::a_forget_with_a_blocked_journal_removes_nothing`,
 /// `service::core_tests::a_user_forget_logs_palace_drawer_and_source_once_deleted`,
 /// `service::core_tests::a_user_forget_is_logged_even_when_the_lexical_delete_fails`,
 /// `forget_fails_loudly_when_the_lexical_lane_cannot_confirm_the_delete`,
@@ -430,32 +489,18 @@ pub(crate) async fn handle_memory_forget(state: &AppState, args: Value) -> Resul
     let drawer_id = Uuid::parse_str(drawer_id_str)
         .map_err(|e| anyhow!("memory_forget: invalid drawer_id UUID: {e}"))?;
     let handle = open_palace_handle(state, &palace)?;
-    // #13235: the removal record names the MCP tool as its caller. A removal
-    // whose record was lost still runs the cleanup below, then reports it.
-    let (outcome, audit_lost) = match handle.forget_by(drawer_id, DeletionCaller::Mcp).await {
-        Ok(outcome) => (outcome, None),
-        Err(e) if UnauditedRemoval::in_engine(&e).is_some() => (
-            ForgetOutcome::Deleted,
-            Some(anyhow::Error::new(e).context("forget")),
-        ),
-        Err(e) => return Err(anyhow::Error::new(e).context("forget")),
-    };
+    // #13235: the removal record names the MCP tool as its caller.
+    let outcome = handle
+        .forget_by(drawer_id, DeletionCaller::Mcp)
+        .await
+        .map_err(|e| anyhow::Error::new(e).context("forget"))?;
     // #8729: log the removal before the lexical delete can fail — the drawer
     // is already gone from the primary store at this point.
     if outcome.is_deleted() {
         log_user_forget(handle.id.as_str(), &palace, drawer_id, ActivitySource::Mcp);
     }
     // #5053: the lexical lane is the other place this drawer's text lives.
-    let lexical = bm25_delete_document(state, handle.id.as_str(), drawer_id).await;
-    match (&audit_lost, lexical) {
-        (None, Err(e)) => return Err(e),
-        // #13235: the lost audit record is the error this call returns.
-        (Some(_), Err(e)) => tracing::warn!(
-            palace = %palace, drawer = %drawer_id,
-            "#13235: lexical delete failed after a removal whose audit record was lost: {e:#}"
-        ),
-        (_, Ok(())) => {}
-    }
+    bm25_delete_document(state, handle.id.as_str(), drawer_id).await?;
     // #5231: only a real deletion emits DrawerDeleted and reports "deleted".
     // A no-op used to do both, so an audit loop saw N delete events for zero
     // deletions.
@@ -470,9 +515,6 @@ pub(crate) async fn handle_memory_forget(state: &AppState, args: Value) -> Resul
     }
     // Issue #228: skip the per-write `StatusChanged` emit — the ticker
     // handles aggregate roll-ups.
-    if let Some(e) = audit_lost {
-        return Err(e);
-    }
     Ok(json!({ "status": outcome.as_str(), "drawer_id": drawer_id_str, "palace": palace }))
 }
 

@@ -26,19 +26,39 @@ use crate::models::{Finding, Verdict, WithheldFinding};
 /// `output_tokens == 0` on exactly the largest diffs and never fires (#1885).
 /// This struct is the accumulator that lets each stage add its call's usage so
 /// the runner can apply the SAME heuristic to the aggregate.
-/// What: sums of input/output tokens and USD cost across the calls it covers.
-/// `merged` folds another usage in with saturating integer arithmetic so a
-/// pathological chunk count can never overflow-panic.
-/// Test: `token_usage_add_sums_fields`, `token_usage_add_saturates` (outcome_tests.rs);
+/// What: sums of input/output/cache tokens and USD cost across the calls it
+/// covers. `merged` folds another usage in with saturating integer arithmetic
+/// so a pathological chunk count can never overflow-panic. `Default` is the
+/// empty total: zero tokens and a priced `Some(0.0)` cost.
+/// Test: `token_usage_add_sums_fields`, `token_usage_add_saturates`,
+/// `aggregate_with_one_unpriced_call_is_unpriced` (outcome_tests.rs);
 /// aggregation wired end-to-end by `reduce_sums_output_tokens` (reduce_tests.rs).
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TokenUsage {
     /// Sum of prompt (input) tokens across the covered calls.
     pub input_tokens: u32,
     /// Sum of completion (output) tokens across the covered calls.
     pub output_tokens: u32,
-    /// Sum of estimated USD cost across the covered calls.
-    pub cost_usd: f64,
+    /// #13849: sum of prompt-cache read tokens across the covered calls.
+    pub cache_read_input_tokens: u32,
+    /// #13849: sum of prompt-cache write tokens across the covered calls.
+    pub cache_write_input_tokens: u32,
+    /// Sum of estimated USD cost across the covered calls; `None` once any
+    /// covered call is unpriced (#13849).
+    pub cost_usd: Option<f64>,
+}
+
+impl Default for TokenUsage {
+    /// The empty total: no calls, so a measured zero cost.
+    fn default() -> Self {
+        Self {
+            input_tokens: 0,
+            output_tokens: 0,
+            cache_read_input_tokens: 0,
+            cache_write_input_tokens: 0,
+            cost_usd: Some(0.0),
+        }
+    }
 }
 
 impl TokenUsage {
@@ -48,14 +68,35 @@ impl TokenUsage {
     /// synthesis stage adds its own call; a single associative combinator keeps
     /// that summation in one tested place.
     /// What: returns a new `TokenUsage` whose integer fields are saturating sums
-    /// (never overflow-panic) and whose cost is the `f64` sum.
-    /// Test: `token_usage_add_sums_fields`, `token_usage_add_saturates`.
+    /// (never overflow-panic) and whose cost is the `f64` sum, or `None` when
+    /// either side is unpriced (#13849: a partial sum would read as complete).
+    /// Test: `token_usage_add_sums_fields`, `token_usage_add_saturates`,
+    /// `aggregate_with_one_unpriced_call_is_unpriced`.
     #[must_use]
     pub fn merged(self, other: Self) -> Self {
         Self {
             input_tokens: self.input_tokens.saturating_add(other.input_tokens),
             output_tokens: self.output_tokens.saturating_add(other.output_tokens),
-            cost_usd: self.cost_usd + other.cost_usd,
+            cache_read_input_tokens: self
+                .cache_read_input_tokens
+                .saturating_add(other.cache_read_input_tokens),
+            cache_write_input_tokens: self
+                .cache_write_input_tokens
+                .saturating_add(other.cache_write_input_tokens),
+            cost_usd: self.cost_usd.zip(other.cost_usd).map(|(a, b)| a + b),
+        }
+    }
+
+    /// The usage of one model call.
+    ///
+    /// Test: `aggregate_with_one_unpriced_call_is_unpriced`.
+    pub fn of_response(resp: &crate::llm::LlmResponse) -> Self {
+        Self {
+            input_tokens: resp.input_tokens,
+            output_tokens: resp.output_tokens,
+            cache_read_input_tokens: resp.cache_read_input_tokens,
+            cache_write_input_tokens: resp.cache_write_input_tokens,
+            cost_usd: resp.cost_usd,
         }
     }
 }
@@ -70,7 +111,8 @@ impl TokenUsage {
 /// review).  A typed enum makes the reduce match exhaustive.
 /// What: `Reviewed` carries the per-unit verdict and findings; `Skipped` carries
 /// the metadata note (e.g. `"deleted file"`); `Failed` carries the per-chunk
-/// error string AND a flag distinguishing a pathological over-budget chunk (the
+/// error string (a transport error, or a reply that was cut off or did not parse,
+/// #14133) AND a flag distinguishing a pathological over-budget chunk (the
 /// #1639 single-file-over-cap fail-closed case) from a transient LLM error.
 /// Test: constructed in `map_tests.rs`; consumed in `reduce_tests.rs`.
 #[derive(Debug, Clone)]
@@ -148,9 +190,11 @@ pub struct MapReduceStats {
     pub units_total: usize,
     /// Units that were reviewed by an LLM call (`Reviewed`).
     pub files_reviewed: usize,
-    /// Units skipped without an LLM call (`Skipped` — metadata-only/budget).
+    /// Units skipped without an LLM call (`Skipped` — metadata-only, or past the
+    /// call or character limit).
     pub files_skipped: usize,
-    /// Units whose LLM call failed and whose review was dropped (`Failed`).
+    /// Units whose LLM call failed, or whose reply was cut off or did not parse
+    /// (#14133), so the file was not reviewed (`Failed`).
     pub files_failed: usize,
     /// Units that were a single hunk exceeding the per-file budget (#1639
     /// pathological case — a subset of `files_failed`).
@@ -166,7 +210,8 @@ impl MapReduceStats {
     /// Why: a partial map-reduce review must be honestly flagged — the #1639
     /// fail-closed guard is the backstop, but for a per-file partial result we
     /// surface a degraded banner instead of failing the whole review CLOSED.
-    /// What: returns `files_failed > 0 || hunks_oversized > 0`.
+    /// What: returns `files_failed > 0 || hunks_oversized > 0`. #14133: a unit
+    /// past a limit counts only as skipped here; the runner adds those files.
     /// Test: `reduce_stats_partial_flag`.
     pub fn is_partial(&self) -> bool {
         self.files_failed > 0 || self.hunks_oversized > 0

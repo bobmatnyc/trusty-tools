@@ -940,6 +940,8 @@ github.com
 
     /// Serialises the ambient-token env mutation these tests do, so they
     /// cannot race each other or any other env-mutating test in this binary.
+    /// A test that writes a credential variable is also `#[serial]`: that group,
+    /// not this lock, keeps it out of a live `CredentialSandbox`.
     fn fake_gh_lock() -> std::sync::MutexGuard<'static, ()> {
         crate::core::trusty_tools_config::env_test_lock()
     }
@@ -979,6 +981,7 @@ github.com
     /// and re-verifies before returning `Ok`.
     /// Test: itself.
     #[test]
+    #[serial_test::serial]
     fn ensure_gh_account_in_dir_self_heals_mismatch() {
         let _g = fake_gh_lock();
         let config_dir = tempfile::tempdir().expect("config tempdir");
@@ -1002,6 +1005,7 @@ github.com
     /// never silently proceed with the wrong identity active.
     /// Test: itself.
     #[test]
+    #[serial_test::serial]
     fn ensure_gh_account_in_dir_switch_failure_is_err() {
         let _g = fake_gh_lock();
         let config_dir = tempfile::tempdir().expect("config tempdir");
@@ -1024,6 +1028,7 @@ github.com
     /// was ever invoked.
     /// Test: itself.
     #[test]
+    #[serial_test::serial]
     fn ensure_gh_account_in_dir_noop_when_already_active() {
         let _g = fake_gh_lock();
         let config_dir = tempfile::tempdir().expect("config tempdir");
@@ -1052,6 +1057,7 @@ github.com
     /// logins. Before this fix the same fixture returned `Ok(())`.
     /// Test: itself.
     #[test]
+    #[serial_test::serial]
     fn ensure_gh_account_in_dir_rejects_a_transcript_the_api_contradicts() {
         let _g = fake_gh_lock();
         let config_dir = tempfile::tempdir().expect("config tempdir");
@@ -1074,6 +1080,7 @@ github.com
     /// and names exactly the expected account.
     /// Test: itself.
     #[test]
+    #[serial_test::serial]
     fn ensure_gh_account_in_dir_fails_closed_when_the_api_probe_fails() {
         let _g = fake_gh_lock();
         let config_dir = tempfile::tempdir().expect("config tempdir");
@@ -1104,6 +1111,7 @@ github.com
     /// an identity, so it must refuse rather than compare the empty string.
     /// Test: itself.
     #[test]
+    #[serial_test::serial]
     fn ensure_gh_account_in_dir_fails_closed_on_a_blank_probe_answer() {
         let _g = fake_gh_lock();
         let config_dir = tempfile::tempdir().expect("config tempdir");
@@ -1135,6 +1143,7 @@ github.com
     /// would run as the token's owner, so enforcement must refuse outright.
     /// Test: itself.
     #[test]
+    #[serial_test::serial]
     fn ensure_gh_account_in_dir_refuses_under_an_ambient_token() {
         let _g = fake_gh_lock();
         let config_dir = tempfile::tempdir().expect("config tempdir");
@@ -1160,6 +1169,7 @@ github.com
     /// here would read that as absent and verify an identity `gh` is not using.
     /// Test: itself.
     #[test]
+    #[serial_test::serial]
     fn ambient_token_override_counts_a_whitespace_token() {
         let _g = fake_gh_lock();
         let prior_tokens = strip_ambient_tokens();
@@ -1199,6 +1209,7 @@ github.com
     /// scripting the switch to fail: `Ok` is only reachable without one.
     /// Test: itself.
     #[test]
+    #[serial_test::serial]
     fn ensure_gh_account_in_dir_accepts_the_api_answer_over_a_stale_transcript() {
         let _g = fake_gh_lock();
         let config_dir = tempfile::tempdir().expect("config tempdir");

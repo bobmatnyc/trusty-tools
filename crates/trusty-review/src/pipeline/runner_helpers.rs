@@ -720,13 +720,15 @@ pub(super) fn claims_dedup_slot(config: &ReviewConfig, input: &ReviewInput) -> b
 ///
 /// Why: moved out of `run_review` for `runner.rs`'s SLOC cap (#9192). A
 /// completed claim for the same head SHA short-circuits the whole pipeline,
-/// and a store error aborts without posting (#5064).
+/// and a store error aborts without posting (#5064). A skipped run reports
+/// `Verdict::Unknown`.
 /// What: on a GitHub source with a head SHA, a wired store, and a run that can
 /// post ([`claims_dedup_slot`], #9348), claims `(owner, repo, pr, head_sha)`
 /// and maps the outcome through [`classify_claim`]: `Continue(result)`
 /// proceeds, `Break(result)` is the finished result the runner returns. Every
 /// other case is `Continue` with no claim taken.
 /// Test: `live_run_on_a_completed_head_is_still_skipped`,
+/// `a_skipped_run_reports_unknown`,
 /// `stranded_in_progress_claim_is_not_a_duplicate_skip`,
 /// `failed_claim_abort_does_not_delete_another_processes_record`,
 /// `dry_run_leaves_no_in_progress_claim`.
@@ -756,14 +758,16 @@ pub(super) async fn claim_slot(
                 head_sha = %head_sha,
                 "dedup: a completed review already exists for this head SHA — skipping"
             );
-            result.verdict = Verdict::Approve;
+            result.verdict = Verdict::Unknown;
             result.error = Some("skipped: duplicate of a completed review".to_string());
+            // #14413: the only state that proves a finished review.
+            result.duplicate_of_finished = true;
             result.dry_run = true;
             // #1877: `result.findings` is empty here (no LLM call happened
             // yet) but keep the sync explicit rather than relying on the
             // `ReviewResult::new()` default staying 0 forever.
             result.findings_count = result.findings.len();
-            // #9310: no reviewer ran for this result; the verdict is the skip's.
+            // #9310: no reviewer ran for this result.
             result.verdict_status = Some(crate::models::VerdictStatus::NoReviewerOutput);
             ControlFlow::Break(result)
         }

@@ -177,8 +177,9 @@ impl LlmProvider for FakeLlm {
             input_tokens: 100,
             output_tokens: self.output_tokens.unwrap_or(50),
             latency_ms: 42,
-            cost_usd: 0.000042,
+            cost_usd: Some(0.000042),
             finish_reason: None,
+            ..Default::default()
         })
     }
 }
@@ -206,8 +207,9 @@ impl LlmProvider for FakeVerifier {
             input_tokens: 5,
             output_tokens: 3,
             latency_ms: 1,
-            cost_usd: 0.0,
+            cost_usd: Some(0.0),
             finish_reason: None,
+            ..Default::default()
         })
     }
 }
@@ -2324,7 +2326,7 @@ fn classify_claim_skipped_is_duplicate() {
 /// REGRESSION (#5126): a claim another holder owns must not classify as a
 /// completed duplicate.
 ///
-/// Why: `DuplicateSkip` is the arm that sets `Verdict::Approve` and returns. A
+/// Why: `DuplicateSkip` is only for a completed review. A
 /// stranded `InProgress` record — what a process that died between `claim` and
 /// `complete` leaves behind — reached that arm too, so for the whole
 /// `DEDUP_STALE_SECS` window every re-run of that PR reported approval for a
@@ -3032,3 +3034,7 @@ mod hosted_repo_skills;
 // #13456: `--skills-repo`/`--skills-base-sha` skills for a diff file, end to end.
 #[path = "runner_skills_pin_tests.rs"]
 mod skills_pin;
+
+// #13849: the reviewer's reasoning setting on both review paths, end to end.
+#[path = "runner_reasoning_tests.rs"]
+mod reasoning_setting;

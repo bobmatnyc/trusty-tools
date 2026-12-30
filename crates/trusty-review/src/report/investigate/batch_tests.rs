@@ -175,8 +175,9 @@ impl LlmProvider for ScriptedLlm {
                 input_tokens: 10,
                 output_tokens: 10,
                 latency_ms: 1,
-                cost_usd: 0.0,
+                cost_usd: Some(0.0),
                 finish_reason: Some("stop".to_string()),
+                ..Default::default()
             }),
             Some(Script::Truncated) => Ok(LlmResponse {
                 text: "{}".to_string(),
@@ -184,8 +185,9 @@ impl LlmProvider for ScriptedLlm {
                 input_tokens: 10,
                 output_tokens: 10,
                 latency_ms: 1,
-                cost_usd: 0.0,
+                cost_usd: Some(0.0),
                 finish_reason: Some("length".to_string()),
+                ..Default::default()
             }),
             Some(Script::Error(msg)) => Err(LlmError::Transport(msg)),
             None => Err(LlmError::Transport("scripted queue exhausted".to_string())),

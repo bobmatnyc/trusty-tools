@@ -245,7 +245,7 @@ impl SessionManager {
     /// # Errors
     ///
     /// As [`Self::name_drifts`].
-    async fn name_drifts_skipping(
+    pub(super) async fn name_drifts_skipping(
         &self,
     ) -> Result<(Vec<NameDrift>, HashSet<PathBuf>), ManagedError> {
         let live: HashSet<String> = self.tmux.list_sessions()?.into_iter().collect();

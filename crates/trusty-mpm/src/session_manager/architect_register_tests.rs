@@ -159,6 +159,57 @@ async fn relaunching_the_architect_replaces_its_record() {
     ));
 }
 
+/// #13883: an Architect record held on a lost tmux server refuses `tm session
+/// stop`, so the command named for it is `tm fleet init`. Its relaunch
+/// starts a live `tm-arch` session and re-registers the record under the
+/// same id, after which the reaper's verdict no longer holds it.
+#[tokio::test]
+async fn tm_fleet_init_replaces_a_held_architect_record_13883() {
+    use crate::session_manager::tmux_route::{LiveSessions, held_lost_of};
+    let (root, _fake, mgr) = manager().await;
+    let reg = registration(&root, None);
+    mgr.register_architect(&reg, &Verifier::bound())
+        .await
+        .expect("registers");
+    let id = ManagedSessionId::for_architect(&reg.dir, "supervisor");
+    let mut record = mgr.get(&id).await.expect("the Architect's record");
+    record.tmux_server = None;
+    mgr.store.write().await.upsert(record).await.expect("seed");
+
+    let lost = LiveSessions::default();
+    let held = held_lost_of(&lost, &mgr.list().await);
+    assert_eq!(held.len(), 1, "{held:?}");
+    assert_eq!(
+        (held[0].id.as_str(), held[0].clear.as_str()),
+        (id.to_string().as_str(), "tm fleet init")
+    );
+    assert!(
+        held[0]
+            .describe()
+            .ends_with("clear it with `tm fleet init` (relaunches the Architect session)"),
+        "{}",
+        held[0].describe()
+    );
+    assert!(mgr.stop(&id).await.is_err(), "stop refuses the Architect");
+
+    mgr.register_architect(&reg, &Verifier::bound())
+        .await
+        .expect("relaunch registers");
+    let relaunched = LiveSessions {
+        default: std::collections::HashSet::from(["tm-arch".to_owned()]),
+        ..LiveSessions::default()
+    };
+    let records = mgr.list().await;
+    assert!(held_lost_of(&relaunched, &records).is_empty());
+    let architects: Vec<_> = records
+        .iter()
+        .filter(|r| r.kind == SessionKind::Architect && !r.state.is_terminal())
+        .collect();
+    assert_eq!(architects.len(), 1, "{architects:?}");
+    assert_eq!(architects[0].id, id);
+    assert_eq!(architects[0].state, ManagedSessionState::Active);
+}
+
 /// Fail-Open Check, #8942 critic HIGH: a helper name not derived from the
 /// Architect's (a PM's own session, say) is a 400 before the binding check,
 /// so one POST cannot make an arbitrary pane in the directory unkillable.

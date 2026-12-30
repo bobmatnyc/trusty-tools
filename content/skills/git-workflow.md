@@ -3,7 +3,7 @@ name: git-workflow
 description: "Essential Git patterns for effective version control, eliminating redundant Git guidance per agent."
 user-invocable: false
 metadata:
-  version: "1.2.0"
+  version: "1.2.1"
 category: agent-reference
 effort: low
 ---
@@ -217,11 +217,21 @@ one made for a quick experiment strands the PM with cleanup. Use a disposable
 local clone instead — an agent can `rm -rf` its own clone freely:
 
 ```bash
-git clone --local . /tmp/revert-experiment-$$
-cd /tmp/revert-experiment-$$
-# … revert, run the gate, observe the pre-fix failure …
-cd - && rm -rf /tmp/revert-experiment-$$
+set -euo pipefail
+export GIT_ALLOW_PROTOCOL=file
+git clone --local <worktree> <scratch>/revert-clone
+trap 'rm -rf <scratch>/revert-clone' EXIT
+git -C <scratch>/revert-clone checkout <pre-fix-sha> -- <paths>
+make -C <scratch>/revert-clone test
 ```
+
+Put absolute paths in place of `<worktree>` (your own tree) and `<scratch>`
+(the scratch directory your brief names), and run the block as one script. A
+failed clone then stops it before the revert (#14174). Replace the `make` line
+with your gate, and pass the clone's path by the tool's own option, for example
+`cargo test --manifest-path <scratch>/revert-clone/Cargo.toml`; never `cd`. The
+pre-fix failure ends the script with the gate's exit status, and the trap still
+deletes the clone.
 
 Never `git worktree add` against the main checkout for this (#7628) — that
 tree is the PM's to remove, not yours.

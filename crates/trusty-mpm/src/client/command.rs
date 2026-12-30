@@ -185,7 +185,7 @@ pub enum TrustyCommand {
         task: String,
         /// Optional name hint overriding the auto-generated tmux session name.
         name_hint: Option<String>,
-        /// Optional runtime selector (`claude-code` | `tcode`).
+        /// Optional runtime selector (`claude-code` | `tcode` | `tcode-micro`).
         runtime: Option<String>,
         /// Turnkey-injection control (#1903/#1299): `Some(false)` → metadata-only
         /// (`--no-inject`); `None`/`Some(true)` → the daemon auto-injects the
@@ -276,7 +276,7 @@ pub enum TrustyCommand {
     /// durable managed record via `POST /api/v1/sessions/managed/adopt`.
     /// What: the live `tmux_name` to adopt, the REQUIRED `cwd` (provenance is
     /// unknown so the operator supplies it), an optional `task`, and an optional
-    /// `runtime` selector (`claude-code` | `tcode`).
+    /// `runtime` selector (`claude-code` | `tcode` | `tcode-micro`).
     ManagedAdopt {
         /// The live tmux session name to adopt (any name; need not be `tm-`/`tmpm-`).
         tmux_name: String,
@@ -284,7 +284,7 @@ pub enum TrustyCommand {
         cwd: String,
         /// Optional human-readable task description (empty allowed).
         task: Option<String>,
-        /// Optional runtime selector (`claude-code` | `tcode`).
+        /// Optional runtime selector (`claude-code` | `tcode` | `tcode-micro`).
         runtime: Option<String>,
     },
 

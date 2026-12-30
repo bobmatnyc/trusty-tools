@@ -50,7 +50,7 @@ use trusty_mpm::core::build_lease::config::BuildLeaseConfig;
 use super::hook_rewrite::rewrite_bash_command_unless_isolated;
 use super::pm_guard_bash::build_lease_cwd::lease_prefix;
 use super::pm_guard_bash::build_lease_rewrite::{LeaseRewrite, rewrite_for_lease_with};
-use super::pm_guard_bash::{split_shell_segments, unclassifiable_command};
+use super::pm_guard_bash::{plain_reading, split_shell_segments, unclassifiable_command};
 use super::pm_guard_deny_log::{DenyContext, audit_denied_tool};
 use super::pm_guard_response::{
     RewriteDecision, build_pm_guard_deny_response, build_rewrite_response,
@@ -129,7 +129,8 @@ pub(crate) fn decide_rewrite(
     cwd: &Path,
     compress: bool,
 ) -> (LeaseRewrite, Option<RewriteDecision>) {
-    let lease = BuildLeaseConfig::load_default();
+    // #13887: config reads, off the text clock.
+    let lease = crate::commands::pm_guard_text_clock::outside(BuildLeaseConfig::load_default);
     let heavy = lease.effective_heavy_build_commands();
     let Some(permission) = rewrite_permission(command, cwd) else {
         return (LeaseRewrite::None, None);
@@ -147,7 +148,9 @@ pub(crate) fn decide_rewrite(
     let base = Some(cwd).filter(|c| c.is_absolute());
     let prefix_at = |at| lease_prefix(&prefix, text, at, base);
     // #11886: remote runners come from the per-install settings file only.
-    let runners = trusty_mpm::core::trusty_tools_config::load_remote_runners();
+    let runners = crate::commands::pm_guard_text_clock::outside(
+        trusty_mpm::core::trusty_tools_config::load_remote_runners,
+    );
     (
         rewrite_for_lease_with(text, &heavy, &runners, &prefix_at),
         permission,
@@ -201,10 +204,43 @@ pub(crate) fn rewrite_response(
     build_rewrite_response(Value::Object(input), permission).to_string()
 }
 
+/// Why a build that only another reading of the command shows is refused.
+const REORDER_REASON: &str = "Build lease (#8261): this command runs a heavy build that the hook \
+     cannot wrap in `tm build-lease` as the command is written. Put each redirection behind the \
+     command it belongs to (`cargo test > out.log`), leave out a comment or a word in front of \
+     the program, or write `tm build-lease -- <command>` yourself.";
+
+/// Whether another reading of `command` shows a heavy build with no lease.
+///
+/// Why (#14108): such a reading has other offsets, so nothing can be inserted
+/// from it, and it is never handed back as the command to run.
+/// Test: `a_build_behind_a_redirection_is_refused_with_a_hint`.
+fn another_reading_builds(command: &str, tool_input: Option<&Value>, cwd: &Path) -> bool {
+    plain_reading::judge_others(command, |plain| {
+        let (lease, _) = decide_rewrite(plain, tool_input, cwd, false);
+        (!matches!(lease, LeaseRewrite::None)).then_some(())
+    })
+    .is_some()
+}
+
+/// Whether the hook could lease the build of `command` in another reading.
+/// Test: `a_build_behind_a_redirection_is_refused_with_a_hint`.
+fn another_reading_leases(command: &str, tool_input: Option<&Value>, cwd: &Path) -> bool {
+    plain_reading::judge_others(command, |plain| {
+        let (lease, _) = decide_rewrite(plain, tool_input, cwd, false);
+        matches!(lease, LeaseRewrite::Rewrite(_)).then_some(())
+    })
+    .is_some()
+}
+
 /// Decide the lease rule for one `PreToolUse` call.
 ///
+/// What: #14108: a command whose rewrite, or whose text when there is none,
+/// still builds without a lease in another reading is refused.
 /// Test: `tests/tm_hook_pm_guard_build_lease.rs`.
 pub(crate) fn evaluate(tool_name: &str, tool_input: Option<&Value>, cwd: &Path) -> LeaseVerdict {
+    // #13887: the rule's text work counts on the deadline's text clock.
+    let _text = crate::commands::pm_guard_text_clock::stretch();
     if tool_name != "Bash" {
         return LeaseVerdict::None;
     }
@@ -216,10 +252,20 @@ pub(crate) fn evaluate(tool_name: &str, tool_input: Option<&Value>, cwd: &Path) 
     };
     let compress = super::hook_bash_decision::bash_rewrite_enabled();
     match decide_rewrite(command, tool_input, cwd, compress) {
+        // The other reading shows what stands in the way, so its hint fits.
+        (LeaseRewrite::Refuse(_), _) if another_reading_leases(command, tool_input, cwd) => {
+            LeaseVerdict::Deny(REORDER_REASON.to_owned())
+        }
+        (LeaseRewrite::Refuse(reason), _) => LeaseVerdict::Deny(reason),
+        (LeaseRewrite::Rewrite(new), _) if another_reading_builds(&new, tool_input, cwd) => {
+            LeaseVerdict::Deny(REORDER_REASON.to_owned())
+        }
         (LeaseRewrite::Rewrite(new), permission) => {
             LeaseVerdict::Rewrite(rewrite_response(tool_input, &new, permission))
         }
-        (LeaseRewrite::Refuse(reason), _) => LeaseVerdict::Deny(reason),
+        (LeaseRewrite::None, _) if another_reading_builds(command, tool_input, cwd) => {
+            LeaseVerdict::Deny(REORDER_REASON.to_owned())
+        }
         (LeaseRewrite::None, _) => LeaseVerdict::None,
     }
 }
@@ -288,7 +334,10 @@ fn permission_rules(cwd: &Path) -> Rules {
     }
     let docs: Vec<Value> = files
         .iter()
-        .filter_map(|f| std::fs::read_to_string(f).ok())
+        // #13887: a disk read, off the text clock.
+        .filter_map(|f| {
+            crate::commands::pm_guard_text_clock::outside(|| std::fs::read_to_string(f)).ok()
+        })
         .filter_map(|raw| serde_json::from_str::<Value>(&raw).ok())
         .collect();
     let of_kind = |kind: &str| -> Vec<String> {
@@ -483,6 +532,24 @@ mod tests {
 
     fn cwd() -> tempfile::TempDir {
         tempfile::tempdir().expect("tempdir")
+    }
+
+    /// #14108: the hook has no place to insert a lease from another reading.
+    #[test]
+    fn a_build_behind_a_redirection_is_refused_with_a_hint() {
+        let dir = cwd();
+        let judged = |command: &str| {
+            let input = serde_json::json!({ "command": command, "run_in_background": true });
+            evaluate("Bash", Some(&input), dir.path())
+        };
+        let LeaseVerdict::Deny(reason) = judged("> log cargo test") else {
+            panic!("an unleased build must not run");
+        };
+        assert!(reason.contains("Put each redirection behind"), "{reason}");
+        assert!(matches!(
+            judged("cargo test > log"),
+            LeaseVerdict::Rewrite(_)
+        ));
     }
 
     /// A background call: no Bash timeout, so no `--wait-secs` is inserted.

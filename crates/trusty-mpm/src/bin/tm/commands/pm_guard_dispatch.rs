@@ -75,11 +75,11 @@
 //! same defect in a second place. The asymmetry between the two directions is
 //! deliberate: a false DENY lands on the PM and halts every dispatch in the
 //! system, so it is spent only where the guard's own question is genuinely open.
-//! [`live_shared_tree_writers`] is the one caller that keeps the older
+//! `Questions::writers_in` is the one caller that keeps the older
 //! fail-open contract, and it is stated at that call site.
 //!
 //! **A second caller reads the same answer without claiming (ADR-0048
-//! decision 10).** [`live_shared_tree_writers`] is the query half on its own,
+//! decision 10).** `Questions::writers_in` is the query half on its own,
 //! for the Bash rule that denies a HEAD-moving `pull`/`merge`/`rebase` in a
 //! main checkout another session's writer is standing in. It shares this
 //! module's route, projection, and timeouts, and claims nothing: the route
@@ -128,7 +128,6 @@ use trusty_mpm::core::dispatch_isolation::{
 };
 
 use trusty_mpm::daemon::delegation_routes::TREE_HOLDERS_MARKER;
-use trusty_mpm::daemon::services::delegation_records::DelegationRecordView;
 
 use crate::commands::hook_payload::build_hook_payload;
 use crate::commands::pm_guard_daemon_live::daemon_live_for;
@@ -423,58 +422,10 @@ fn unanswered_deny_reason(agent: &str, cwd: &Path, detail: &str) -> String {
     )
 }
 
-/// Who is already writing in `cwd`, asked without claiming it (ADR-0048
-/// decision 10).
-///
-/// Why: the HEAD-moving Bash rule needs the same directory-keyed answer the
-/// dispatch guard needs — `DaemonState::live_shared_tree_writers` is keyed by
-/// DIRECTORY rather than by session precisely so a writer another session put
-/// in this checkout is visible — but it must not take the directory: a `git
-/// pull` is not a dispatch, and recording one as a delegation would occupy a
-/// tree nothing will ever release. It goes through the same route rather than a
-/// second one so both callers read one answer built one way.
-/// What: POSTs the Bash call's own payload to the shared-tree route. The route
-/// re-derives eligibility from `tool` and the agent name, and `Bash` is not a
-/// dispatch tool, so `claim_shared_tree_dispatch` is handed `eligible = false`
-/// and its record closure never runs — the call is a pure read by construction,
-/// not by the caller's promise. Every failure arm of [`post_shared_tree`]
-/// returns empty vecs, which the caller reads as ALLOW. The second vec is the
-/// records behind the names, for the docs-commit deny text (#6556).
-///
-/// **This is the FAIL-OPEN reader, and it is not the only one.** See ADR-0057 —
-/// the worktree-removal rule needs the same question answered fail-CLOSED,
-/// because there an unanswered daemon would let one agent delete a tree another
-/// agent is writing in. That path calls
-/// [`live_shared_tree_writers_or_deny`] instead. Pick by what a wrong ALLOW
-/// costs: here it is the operator's own `git merge` on their own checkout,
-/// there it is another session's work.
-/// Test: `shared_tree_dispatch_route_answers_a_bash_query_without_claiming` in
-/// `crate::daemon::delegation_routes` pins the no-claim half daemon-side;
-/// `pm_guard_allows_a_pull_when_the_daemon_is_unreachable` in
-/// `tests/tm_hook_pm_guard.rs` pins the fail-open half.
-pub(crate) async fn live_shared_tree_writers(
-    url: &str,
-    session_id: &str,
-    cwd: &Path,
-    payload: &Value,
-) -> (Vec<String>, Vec<DelegationRecordView>) {
-    // #5923: the fail-closed arm is the CLAIM path's alone. This one gates
-    // `git merge`/`git rebase`/a docs commit, where denying on a daemon that
-    // did not answer would block ordinary git work on the operator's own
-    // checkout — a far wider blast radius than one dispatch, and not the
-    // failure #5923 reported.
-    post_shared_tree(url, session_id, cwd, payload, SHARED_TREE_ROUTE)
-        .await
-        .answered()
-        .as_ref()
-        .map(|body| (writers_in(body), records_in(body)))
-        .unwrap_or_default()
-}
-
 /// Who is writing in `cwd`, asked without claiming, failing CLOSED
 /// ([ADR-0057](../../../../../../docs/adr/0057-version-control-owns-worktree-removal.md)).
 ///
-/// Why: [`live_shared_tree_writers`] collapses "nobody is here" and "nothing
+/// Why: `Questions::writers_in` collapses "nobody is here" and "nothing
 /// answered" into the same empty vec, which is correct where a wrong ALLOW
 /// costs the operator a `git merge` and wrong where it costs another session
 /// its worktree. ADR-0057's `sole-owner` re-check is the second case: a daemon
@@ -504,43 +455,6 @@ fn owners_or_deny(reply: SharedTreeReply) -> Result<Vec<String>, String> {
         SharedTreeReply::Answered(body) => Ok(writers_in(&body)),
         SharedTreeReply::Unavailable(detail) | SharedTreeReply::Unanswered(detail) => Err(detail),
     }
-}
-
-/// Who is writing in any of `dirs`, asked without claiming (#5769).
-///
-/// Why: the HEAD-move rule keys its query by directory, but the directory a
-/// delegation record carries and the directory the command runs in are resolved
-/// by different code — `tm hook` stamps a record from its own process
-/// `current_dir()`, while the guard resolves the command's target through `cd`
-/// and `git -C`. `cd crates/foo && git pull` from a checkout root therefore
-/// queried `/repo/crates/foo` against records written at `/repo` and matched
-/// nothing, allowing the move. Both directories name the same HEAD, so both are
-/// asked.
-/// What: queries each distinct directory in order and STOPS at the first
-/// non-empty answer — the deny needs one positive answer, not a complete
-/// census, so the common deny path still costs one round trip. Every failure arm
-/// of [`post_shared_tree`] contributes nothing, so an unreachable daemon still
-/// answers "nobody here". The records travel with the answer that won (#6556).
-/// Test: `head_move_query_asks_the_checkout_root_and_the_command_directory` in
-/// `tests/tm_hook_pm_guard.rs`.
-pub(crate) async fn live_shared_tree_writers_in(
-    url: &str,
-    session_id: &str,
-    dirs: &[&Path],
-    payload: &Value,
-) -> (Vec<String>, Vec<DelegationRecordView>) {
-    let mut asked: Vec<&Path> = Vec::with_capacity(dirs.len());
-    for dir in dirs {
-        if asked.contains(dir) {
-            continue;
-        }
-        asked.push(dir);
-        let answer = live_shared_tree_writers(url, session_id, dir, payload).await;
-        if !answer.0.is_empty() {
-            return answer;
-        }
-    }
-    (Vec::new(), Vec::new())
 }
 
 /// Record the isolation the guard just granted, and learn who holds the
@@ -723,6 +637,7 @@ const GRANTED_WORKTREE_ROUTE: &str = "granted-worktree";
 /// `claim_is_unknown_when_the_daemon_answers_500`,
 /// `claim_is_unknown_when_the_body_does_not_parse`,
 /// `claim_shared_tree_is_empty_when_the_daemon_is_unreachable`.
+#[derive(Clone)]
 pub(crate) enum SharedTreeReply {
     /// The daemon answered and its body parsed.
     Answered(Value),
@@ -732,29 +647,6 @@ pub(crate) enum SharedTreeReply {
     Unavailable(String),
     /// A daemon is there and did not give a usable answer.
     Unanswered(String),
-}
-
-impl SharedTreeReply {
-    /// The parsed body, discarding which failure arm produced its absence.
-    ///
-    /// Why: [`live_shared_tree_writers`] keeps the pre-#5923 fail-open contract
-    /// — it gates the operator's own `git merge`/`git rebase` rather than a
-    /// second agent — and reading it through a named accessor keeps that a
-    /// stated choice at the call site rather than a shape the type quietly
-    /// allows. It is the only caller that reads a reply this way: the grant
-    /// path denies on an unanswered reply as of #5923 and goes through
-    /// [`claim_shared_tree_on`] with the claim path, and ADR-0057's
-    /// worktree-removal re-check matches on [`SharedTreeReply`] directly via
-    /// [`live_shared_tree_writers_or_deny`] so its `Err` arm survives.
-    /// What: `Some` only for [`Self::Answered`].
-    /// Test: `pm_guard_allows_a_merge_when_the_daemon_is_unreachable` in
-    /// `tests/tm_hook_pm_guard.rs`.
-    fn answered(self) -> Option<Value> {
-        match self {
-            Self::Answered(body) => Some(body),
-            Self::Unavailable(_) | Self::Unanswered(_) => None,
-        }
-    }
 }
 
 /// POST one call to the shared-tree route and classify what came back.

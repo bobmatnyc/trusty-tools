@@ -176,6 +176,9 @@ pub struct FakeTmuxDriver {
     /// #12236: `capture_pane_escaped` answers in order before it falls back
     /// to `escaped_capture_responses`, so the box can change after a clear.
     pub escaped_capture_script: Mutex<std::collections::VecDeque<String>>,
+    /// #13927: session names whose `session_exists_checked` probe errors,
+    /// so a test can fail one record's liveness probe and not the others.
+    pub probe_fails_for: Mutex<Vec<String>>,
 }
 
 impl FakeTmuxDriver {
@@ -212,6 +215,7 @@ impl FakeTmuxDriver {
             probed_under_guard: Mutex::new(false),
             capture_script: Mutex::new(std::collections::VecDeque::new()),
             escaped_capture_script: Mutex::new(std::collections::VecDeque::new()),
+            probe_fails_for: Mutex::new(Vec::new()),
         })
     }
 }
@@ -289,6 +293,23 @@ impl ManagedTmuxDriver for FakeTmuxDriver {
             .get(name)
             .cloned()
             .unwrap_or_default())
+    }
+
+    /// #13927: errors for a name in `probe_fails_for`, else the trait default.
+    fn session_exists_checked(&self, name: &str) -> Result<bool, ManagedError> {
+        if self
+            .probe_fails_for
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|n| n == name)
+        {
+            return Err(ManagedError::TmuxUnavailable(format!(
+                "fake: liveness probe failed for {name}"
+            )));
+        }
+        self.list_sessions()
+            .map(|names| names.iter().any(|n| n == name))
     }
 
     /// Honours the two #3886 failure simulations before answering: an
@@ -1378,6 +1399,7 @@ pub(crate) fn make_active_test_record(tmux_name: &str, task: &str, ws_path: &str
         ephemeral: false,
         workspace_owned: false,
         source_id: None,
+        conversation: Default::default(),
         claude_session_id: None,
         scrollback_path: None,
         last_cwd: None,
@@ -1518,6 +1540,7 @@ async fn manager_reconcile_skips_decommissioned() {
         ephemeral: false,
         workspace_owned: false,
         source_id: None,
+        conversation: Default::default(),
         claude_session_id: None,
         scrollback_path: None,
         last_cwd: None,
@@ -1590,6 +1613,7 @@ async fn manager_reconcile_skips_deleted() {
         ephemeral: false,
         workspace_owned: false,
         source_id: None,
+        conversation: Default::default(),
         claude_session_id: None,
         scrollback_path: None,
         last_cwd: None,
@@ -1672,6 +1696,7 @@ async fn manager_reconcile_backfills_stale_pending_decision_on_terminal_record()
         ephemeral: false,
         workspace_owned: false,
         source_id: None,
+        conversation: Default::default(),
         claude_session_id: None,
         scrollback_path: None,
         last_cwd: None,
@@ -2042,6 +2067,34 @@ async fn manager_create_persists_runtime() {
     );
 }
 
+/// #13775: a second manager over the same store reads `tcode-micro` back, and
+/// a resume from that record builds the micro adapter.
+#[tokio::test]
+async fn a_micro_session_is_still_micro_after_a_restart() {
+    let dir = crate::test_support::hermetic_temp_dir();
+    let (mgr, _fake) = make_manager(&dir).await;
+    let id = ManagedSessionId::new();
+    mgr.create_with_id(
+        id,
+        "task".into(),
+        Some(PathBuf::from("/tmp/wt-micro")),
+        None,
+        None,
+        None,
+        None,
+        crate::runtime::RuntimeKind::TcodeMicro,
+        false,
+        false,
+    )
+    .await
+    .expect("create_with_id");
+    drop(mgr);
+    let (restarted, fake) = make_manager(&dir).await;
+    let record = restarted.get(&id).await.expect("get");
+    let adapter = crate::runtime::build_record_adapter(&record, fake, dir.path());
+    assert_eq!(adapter.identify(), "tcode-micro");
+}
+
 /// Why: #1219 — the daemon and the supervisor each own a `SessionManager` over
 /// the SAME on-disk `sessions.json`. When the supervisor writes a state change
 /// (e.g. auto-resume flips `stopped` → `active`), the daemon's manager MUST
@@ -2265,6 +2318,7 @@ pub(super) async fn seed_record(
         ephemeral,
         workspace_owned: false,
         source_id: None,
+        conversation: Default::default(),
         claude_session_id: None,
         scrollback_path: None,
         last_cwd: None,
@@ -2798,6 +2852,7 @@ async fn reap_aged_ephemeral_picks_old_ephemeral_only() {
             ephemeral,
             workspace_owned: false,
             source_id: None,
+            conversation: Default::default(),
             claude_session_id: None,
             scrollback_path: None,
             last_cwd: None,
@@ -2899,6 +2954,7 @@ async fn manager_decommission_unowned_skips_deletion() {
         // workspace_owned = false — the SM did NOT create this directory.
         workspace_owned: false,
         source_id: None,
+        conversation: Default::default(),
         claude_session_id: None,
         scrollback_path: None,
         last_cwd: None,
@@ -3137,6 +3193,11 @@ async fn clear_claude_session_id_if_clears_on_exact_match() {
         .await
         .expect("set_claude_session_id");
 
+    // #14511: only an ended conversation is cleared.
+    mgr.mark_conversation_ended_if(&record.id, "uuid-abc-123")
+        .await
+        .expect("mark_conversation_ended_if");
+
     mgr.clear_claude_session_id_if(&record.id, "uuid-abc-123")
         .await
         .expect("clear_claude_session_id_if");
@@ -3146,6 +3207,37 @@ async fn clear_claude_session_id_if_clears_on_exact_match() {
         reloaded.claude_session_id, None,
         "an exact-match clear must remove claude_session_id (#4337)"
     );
+}
+
+#[tokio::test]
+async fn clear_claude_session_id_if_leaves_a_running_conversation_14511() {
+    // Why (#14511): the caller decides from a snapshot. A relaunch or a
+    // SessionStart may take the same conversation up again before the clear
+    // runs, and that must win.
+    let dir = crate::test_support::hermetic_temp_dir();
+    let (mgr, _fake) = make_manager(&dir).await;
+    let cwd = Some(PathBuf::from("/tmp/wt"));
+    let record = mgr
+        .create("task".into(), cwd, None, None, None, None)
+        .await
+        .expect("create");
+    let id = "uuid-abc-123";
+    mgr.set_claude_session_id(&record.id, id)
+        .await
+        .expect("set");
+    mgr.mark_conversation_ended_if(&record.id, id)
+        .await
+        .expect("mark");
+    mgr.set_claude_session_id(&record.id, id)
+        .await
+        .expect("taken up again");
+
+    mgr.clear_claude_session_id_if(&record.id, id)
+        .await
+        .expect("clear");
+
+    let reloaded = mgr.get(&record.id).await.expect("get");
+    assert_eq!(reloaded.claude_session_id.as_deref(), Some(id));
 }
 
 #[tokio::test]

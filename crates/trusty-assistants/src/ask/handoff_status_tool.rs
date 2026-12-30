@@ -148,7 +148,8 @@ impl ToolExecutor for HandoffStatusTool {
 /// What: `ledger` is the ledger word. `state` is one plain word
 /// ([`plain_word`]). #12797: when [`no_result`] says the handoff holds no
 /// result (declined, failed, outcome_unknown, a tc run that ended other than
-/// `finished`, an unknown tc word, or cancelled by the owner), `state` is its word and `result` its
+/// `finished`, an unknown tc word, or cancelled by the owner) and (#13604) no
+/// target read is missing, `state` is its word and `result` its
 /// headline, `no result` or `unknown state`, as `ta handoff --result`
 /// prints them. Otherwise `state` is `proposed`, `finished`, `unavailable`
 /// when the target could not be read, or the target's own word; `result` is

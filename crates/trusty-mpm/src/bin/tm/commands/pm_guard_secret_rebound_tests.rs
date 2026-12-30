@@ -53,6 +53,17 @@ fn a_call_through_a_rebound_name_is_refused_10566() {
     all_refuse(&rows);
 }
 
+/// A call is refused behind any rebound word of its segment, not only the
+/// first, and so is a call the words after a rebound one hold themselves.
+#[test]
+fn a_call_after_a_later_rebound_word_is_refused() {
+    all_refuse(&[
+        format!("hash -p /usr/bin/gh ls; ls -x ls {TAIL}"),
+        format!("hash -p /usr/bin/gh ls; ls x; env ls -x gh {TAIL}"),
+        "hash -p /usr/bin/gh ls; ls -x ls secret delete K".to_string(),
+    ]);
+}
+
 /// 🔴 REGRESSION (#10566, fail closed): when the guard cannot tell which name
 /// a command rebinds — a sourced file, a new `PATH`, an `eval` of an
 /// expansion, a computed name, an unlexable `alias` — or an alias chain runs

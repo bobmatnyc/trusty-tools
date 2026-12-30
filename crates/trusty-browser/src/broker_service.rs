@@ -132,6 +132,8 @@ impl Core {
     /// Drop a worker: its claims, its pending commands, and mark its grants away (`forget`).
     pub fn forget(&self, inner: &mut Inner, peer: &Arc<Peer>) {
         inner.peers.retain(|p| !Arc::ptr_eq(p, peer));
+        // #14102: after the peer is gone from the list, so no set can begin on it.
+        self.headers.worker_gone(&peer.generation);
         inner.claims.retain(|c| c.generation != peer.generation);
         peer.kill();
         self.peer_gone(inner, peer);

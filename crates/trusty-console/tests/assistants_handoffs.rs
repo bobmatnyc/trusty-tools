@@ -8,6 +8,10 @@
 //! it through `AppState::with_assistants_root`, served behind the loopback guard.
 //! Test: this file IS the test.
 
+// #14582: own HOME and PATH, set before any test runs.
+#[path = "support/isolation.rs"]
+mod isolation;
+
 use std::path::Path;
 
 use axum::body::Body;
@@ -29,6 +33,8 @@ async fn get(root: &Path, uri: &str) -> (StatusCode, Value) {
             Request::builder()
                 .uri(uri)
                 .header("host", host)
+                // #14320: the console page's read header.
+                .header("x-ta-console-read", "1")
                 .body(Body::empty())
                 .expect("request"),
         )

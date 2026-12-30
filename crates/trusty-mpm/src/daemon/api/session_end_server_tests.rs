@@ -2,7 +2,7 @@
 //! server. A fake tmux answers a live `claude` pane only on the workspace
 //! server; no real tmux runs.
 
-use super::session_end_defers;
+use super::{SessionEndPane, session_end_pane};
 use crate::core::tmux_server::PROBE_BUDGET;
 use crate::daemon::orphan_gc::AlwaysIdleProbe;
 
@@ -56,23 +56,23 @@ async fn the_session_end_gate_reads_the_workspace_server_11175() {
     // so the workspace listing runs under a budget no loaded host reaches.
     let (on_server, on_default) = crate::core::tmux::with_tmux_binary(bin, async {
         (
-            super::session_end_defers_in(
+            super::session_end_pane_in(
                 "tm-proj",
                 Some(&socket),
                 &socket_dir,
                 &AlwaysIdleProbe,
                 UNTIMED_BUDGET,
             ),
-            session_end_defers("tm-proj", None, &AlwaysIdleProbe),
+            session_end_pane("tm-proj", None, &AlwaysIdleProbe),
         )
     })
     .await;
     assert!(
-        on_server,
+        on_server == SessionEndPane::Running && on_server.defers(),
         "a live pane on the workspace server must defer the stop"
     );
     assert!(
-        !on_default,
+        on_default == SessionEndPane::NotSeen && !on_default.defers(),
         "the default server holds no pane, so the stop proceeds"
     );
 }
@@ -101,8 +101,8 @@ fn logging_tmux(body: &str) -> (tempfile::TempDir, std::path::PathBuf, std::path
 async fn an_unroutable_socket_defers_without_running_tmux_11175() {
     let (dir, bin, log) = logging_tmux("");
     let socket = std::path::Path::new("/elsewhere/tm-ws-x");
-    let defers = crate::core::tmux::with_tmux_binary(bin, async {
-        super::session_end_defers_in(
+    let pane = crate::core::tmux::with_tmux_binary(bin, async {
+        super::session_end_pane_in(
             "tm-proj",
             Some(socket),
             dir.path(),
@@ -112,7 +112,8 @@ async fn an_unroutable_socket_defers_without_running_tmux_11175() {
         )
     })
     .await;
-    assert!(defers, "an unroutable socket must defer the stop");
+    assert_eq!(pane, SessionEndPane::Unreachable);
+    assert!(pane.defers(), "an unroutable socket must defer the stop");
     assert!(
         !log.exists(),
         "no tmux call may run for an unroutable socket"
@@ -132,8 +133,8 @@ async fn a_hung_workspace_server_lets_the_stop_proceed_in_time_11175() {
     // expires on the fake's `sleep`, not on its first exec.
     wait_until_exec_ready(&bin);
     let started = std::time::Instant::now();
-    let defers = crate::core::tmux::with_tmux_binary(bin, async {
-        super::session_end_defers_in(
+    let pane = crate::core::tmux::with_tmux_binary(bin, async {
+        super::session_end_pane_in(
             "tm-proj",
             Some(&socket),
             dir.path(),
@@ -144,7 +145,11 @@ async fn a_hung_workspace_server_lets_the_stop_proceed_in_time_11175() {
     })
     .await;
     let took = started.elapsed();
-    assert!(!defers, "a listing that outlives the budget proceeds");
+    assert_eq!(pane, SessionEndPane::NotSeen);
+    assert!(
+        !pane.defers(),
+        "a listing that outlives the budget proceeds"
+    );
     // #12427: the bound is the production budget plus 3 s for the probe
     // thread's spawn and the channel hand-off under load; it stays below the
     // fake's 8 s `sleep`, so a gate that waited on the fake fails it.

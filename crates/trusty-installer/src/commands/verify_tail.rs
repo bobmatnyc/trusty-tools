@@ -754,8 +754,8 @@ fn apply_not_loaded_fallback_real(
 /// #12875: `launchd` says whether this host runs launchd. Before any of the
 /// above, a member whose probe would start it is skipped while a member it needs
 /// to start is down, and off macOS a refused member started only by launchd is
-/// returned at once with no kickstart or poll; both rows carry
-/// `not_applicable`, see `super::not_applicable`.
+/// returned at once with no kickstart or poll, its health `skipped` (#14016);
+/// both rows carry `not_applicable`, see `super::not_applicable`.
 /// Test: `tests::verify_one_does_not_kickstart_a_healthy_launchd_daemon`,
 /// `tests::verify_one_kickstarts_a_genuinely_down_launchd_daemon`,
 /// `tests::verify_one_off_macos_excuses_a_refused_launchd_daemon_12875`,
@@ -791,7 +791,8 @@ fn verify_one_with(
     let outcome = probe_member_health(&m.binary, m.manage);
     // #12875: off macOS nothing started this member, so its refusal is expected.
     if let Some(why) = launchd_only(m.manage, &outcome, launchd) {
-        return row(outcome.health_string(), why.to_owned());
+        // #14016: a check that cannot run here is skipped, never `down`.
+        return row(health_str::SKIPPED, why.to_owned());
     }
     let mut health = outcome.health_string().to_owned();
     let mut kickstarted = false;
@@ -875,9 +876,12 @@ fn verify_one(m: &StableMember, remaining_budget: Duration) -> VerifyRow {
 /// a pass, so the skip leaves the install exit code unchanged. Otherwise
 /// patches `<root>/.mcp.json`, runs the index/palace stages, and returns the
 /// ensure report's `all_ok` with the stages that were skipped (#13727); `home`
-/// is never a project folder for them.
+/// is never a project folder for them. Outside a project folder the
+/// `.mcp.json` patch is skipped too (#13454).
 /// Test: `root_install_tail_writes_no_mcp_json`,
-/// `no_project_folder_installs_with_exit_0_and_names_the_skip_13727`.
+/// `no_project_folder_installs_with_exit_0_and_names_the_skip_13727`,
+/// `a_read_only_non_project_cwd_installs_with_exit_0_13454`,
+/// `a_failed_mcp_patch_inside_a_project_still_exits_2_13454`.
 pub(super) fn project_stages(
     euid: Option<u32>,
     root: &std::path::Path,
@@ -890,8 +894,19 @@ pub(super) fn project_stages(
         eprintln!("{}", root_guard::INSTALL_ROOT_SKIP);
         return true.into();
     }
-    let mcp_members = mcp_patch::patch_all_in(root);
-    let stages = block_on(project_setup::run_stages(root, home));
+    let folder = super::ensure::project_folder::find(root, home);
+    // #13454: `.mcp.json` is per project. Outside one, `/` in a clean container
+    // is not writable, and the failed patch alone made the install exit 2.
+    let no_project = matches!(folder, Ok(None));
+    let mcp_members = if no_project {
+        Vec::new()
+    } else {
+        mcp_patch::patch_all_in(root)
+    };
+    let mut stages = block_on(project_setup::run_stages_for(root, folder));
+    if no_project {
+        stages.insert(0, project_setup::skip_no_project(project_setup::STAGE_MCP));
+    }
     // `wait`/`ready` are not evaluated here — `install`'s verify tail uses its
     // own targeted daemon health + kickstart retry instead of `ensure --wait`'s
     // generic readiness poll.

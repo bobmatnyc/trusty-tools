@@ -6,19 +6,67 @@
 //! What: [`fit_user_message`] renders the snapshot as compact JSON and, when the
 //! prompt is over budget, first collapses idle projects to a count, then drops
 //! the oldest active projects and states how many it dropped. Tokens are
-//! estimated as bytes / 4 (architect ruling, #13624).
+//! estimated at [`BYTES_PER_TOKEN_X100`] (#13738), and [`effective_budget`]
+//! caps the configured budget at the model's context minus the reply.
 //! Test: `an_oversize_portfolio_fits_the_budget_with_a_dropped_line_13624`,
 //! `idle_projects_collapse_before_the_oldest_active_is_dropped_13624`,
-//! `an_in_budget_snapshot_is_the_compact_status_13624` in `digest_tests.rs`.
+//! `an_in_budget_snapshot_is_the_compact_status_13624` in `digest_tests.rs`;
+//! `the_token_estimate_covers_the_measured_ratio_13738`,
+//! `a_32k_context_clamps_the_budget_and_trims_the_prompt_13738`.
 
 use serde::Serialize;
 
 use super::status::{PortfolioStatusResponse, PortfolioTotals};
 use crate::daemon::managed_routes::ProjectStatusResponse;
 
-/// Estimated token count of `bytes` bytes of prompt text (bytes / 4, rounded up).
+/// Bytes per token of compact-JSON digest input, in hundredths: 2.85.
+///
+/// Why: #13624 measured an 86,035-byte digest prompt as 30,117 tokens, 2.857
+/// bytes per token; the earlier bytes / 4 under-counted it by about 40%
+/// (#13738).
+/// What: the measurement rounded down, so [`estimate_tokens`] is never below
+/// the measured count. Integer hundredths keep the arithmetic exact.
+/// Test: `the_token_estimate_covers_the_measured_ratio_13738`.
+pub const BYTES_PER_TOKEN_X100: usize = 285;
+
+/// Estimated token count of `bytes` bytes of prompt text, rounded up.
+/// Test: `the_token_estimate_covers_the_measured_ratio_13738`.
 pub fn estimate_tokens(bytes: usize) -> usize {
-    bytes.div_ceil(4)
+    // #13738: bytes / 2.85, not bytes / 4, which under-counted by ~40%.
+    bytes.saturating_mul(100).div_ceil(BYTES_PER_TOKEN_X100)
+}
+
+/// The largest byte count whose [`estimate_tokens`] is at most `tokens`.
+fn bytes_for_tokens(tokens: usize) -> usize {
+    tokens.saturating_mul(BYTES_PER_TOKEN_X100) / 100
+}
+
+/// The digest budget actually used: the configured one, capped by the model.
+///
+/// Why: #13738 — the configured budget was never compared with the context
+/// window of the model the digest calls, so a budget sized for a large model
+/// overflowed a small one.
+/// What: the ceiling is `context_window - reply_tokens`. The system prompt is
+/// already inside the budget ([`fit_user_message`] counts it), so nothing else
+/// is subtracted. A configured budget at or below the ceiling is returned
+/// unchanged; a larger one is clamped to the ceiling with a `warn!` naming
+/// both numbers. Never an error. Postcondition: `result <= configured` and
+/// `result + reply_tokens <= context_window` when `reply_tokens <= context_window`.
+/// Test: `the_budget_clamps_to_the_context_minus_the_reply_13738`,
+/// `a_32k_context_clamps_the_budget_and_trims_the_prompt_13738`.
+pub fn effective_budget(configured: usize, context_window: usize, reply_tokens: usize) -> usize {
+    let ceiling = context_window.saturating_sub(reply_tokens);
+    if configured <= ceiling {
+        return configured;
+    }
+    tracing::warn!(
+        configured_budget_tokens = configured,
+        clamped_budget_tokens = ceiling,
+        context_window,
+        reply_max_tokens = reply_tokens,
+        "manager digest prompt budget exceeds the model context minus the reply; clamping"
+    );
+    ceiling
 }
 
 /// Idle projects reduced to a count once the full snapshot is over budget.
@@ -73,7 +121,8 @@ pub fn fit_user_message(
     budget_tokens: usize,
 ) -> String {
     // #13624: the configured budget is honoured exactly, never raised.
-    let budget_bytes = budget_tokens.saturating_mul(4);
+    // #13738: bytes derived from the measured ratio, not tokens * 4.
+    let budget_bytes = bytes_for_tokens(budget_tokens);
     let prefix = format!("Scope: {scope}\n\nDeterministic status snapshot (JSON):\n");
     let fits = |user: &str| system_bytes + user.len() <= budget_bytes;
 

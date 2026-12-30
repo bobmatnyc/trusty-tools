@@ -274,6 +274,38 @@ fn preview_matches_injection_bullet() {
     assert_eq!(index.injections_for("p", &drawer_preview(&content)), 1);
 }
 
+/// #14232: a bullet cut around an exact match counts for its drawer, once,
+/// also when the size limit cut the bullet; without a match nothing changes.
+#[test]
+fn a_preview_cut_around_a_match_is_counted_once() {
+    let content = format!("{}closes #5290 today", "word ".repeat(100));
+    let preview = drawer_preview(&content);
+    let window = format!("…{}closes #5290 today", "word ".repeat(40));
+    let line = |bullet: &str, recut: &[&str]| {
+        let injection = section("p", &[(bullet, &[])]);
+        let text = log_line("p", injection.trim_end());
+        let mut line: serde_json::Value = serde_json::from_str(&text).expect("json");
+        line["recut_previews"] = serde_json::json!(recut);
+        line.to_string()
+    };
+    let named = format!("{preview}  _(holds `#5290`)_");
+    let cut = format!("{}…", preview.chars().take(80).collect::<String>());
+    let dir = tempfile::tempdir().expect("tempdir");
+    write_log(
+        dir.path(),
+        "enriched-prompts.2026-08-01.jsonl",
+        &[
+            line(&window, &[&preview]),
+            line(&named, &[&preview]),
+            line(&cut, &[&preview]),
+            log_line("p", &section("p", &[(preview.as_str(), &["status"])])),
+        ],
+    );
+    let index = InjectionIndex::scan_dir(dir.path()).expect("scan");
+    assert_eq!(index.injections_for("p", &preview), 4);
+    assert_eq!(index.total_injections("p"), 4);
+}
+
 // --------------------------------------------------------------- signals
 
 #[test]

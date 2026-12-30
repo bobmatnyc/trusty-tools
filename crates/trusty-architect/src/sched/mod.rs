@@ -44,6 +44,7 @@ pub mod parity_owner; // #11826: poller-only owner_answer relay race
 pub mod parity_pair;
 pub mod parity_race; // #11826: owner_answer race, listed rows
 pub mod parity_relax; // #11826: relaxed pairing rules, strict numbers
+pub mod parity_remind; // #13716: repeating and acked-unfired reminder rows
 pub mod parity_step; // #12301 wire-3d: per-step parity section
 pub mod parity_step_gate; // #12301 wire-3e: per-step gate, evidence lists
 pub mod parity_step_kinds; // #12301 wire-3d: kind to ledger step
@@ -175,6 +176,18 @@ impl Layout {
     /// `local/meta/shadow/`, the scratch inbox of the shadow poll job.
     pub fn shadow_dir(&self) -> PathBuf {
         self.meta("shadow")
+    }
+    /// `local/meta/merge-check.json`, the merge-to-check job's memory (#14154).
+    pub fn merge_check(&self) -> PathBuf {
+        self.meta("merge-check.json")
+    }
+    /// `local/meta/merge-check-list.md`, the list its last alert names.
+    pub fn merge_check_list(&self) -> PathBuf {
+        self.meta("merge-check-list.md")
+    }
+    /// `local/meta/merge-check.lock`.
+    pub fn merge_check_lock(&self) -> PathBuf {
+        self.meta("merge-check.lock")
     }
     /// `local/meta/stamps/<id>.json`.
     pub fn stamp(&self, id: &str) -> PathBuf {

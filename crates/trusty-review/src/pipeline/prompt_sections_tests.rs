@@ -53,7 +53,7 @@ fn user(extra: &str) -> String {
         &stock_voice(),
         false,
         extra,
-        None,
+        &ReviewerOutputCaps::default(),
     );
     req.messages[0].content.clone()
 }

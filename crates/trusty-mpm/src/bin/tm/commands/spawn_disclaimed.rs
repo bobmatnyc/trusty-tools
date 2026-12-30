@@ -119,7 +119,12 @@ pub(crate) fn run(argv: Vec<String>) -> anyhow::Result<()> {
 pub(crate) fn run_launch_spec(path: &std::path::Path) -> anyhow::Result<()> {
     // #9092: the root of the daemon's session store.
     // #11821 P3: the configured config dir; `None` on a broken install.toml.
-    let root = trusty_mpm::core::config_base::framework_root_dir();
+    // #13351: a sandboxed client's grant sits inside the sandbox dir.
+    let root = trusty_mpm::runtime::architect_grant::shim_root(
+        path,
+        trusty_mpm::core::config_base::framework_root_dir(),
+        &trusty_mpm::core::launch_home::sandbox_scope(),
+    );
     let started = std::time::Instant::now();
     // #11270: the stamp the pane would hand a spec that sets none.
     let inherited = std::env::var_os(trusty_mpm::core::session_profile::SESSION_PROFILE_ENV);

@@ -137,5 +137,25 @@ class ServedFontTests(MockCase):
         self.assertEqual(self.fetch(fonts[1])[0], 200)
 
 
+class ServedTreeTests(unittest.TestCase):
+    """#13227: the deploy copies ``served_trees()``; every served asset must lie in one."""
+
+    CHAT = "crates/trusty-assistants/prototype/chat"
+
+    def test_every_asset_lies_in_one_disjoint_served_tree(self) -> None:
+        trees = design_assets.served_trees()
+        for t in trees:
+            self.assertFalse(t.startswith("/") or ".." in t.split("/"), t)
+            for other in (*trees, self.CHAT):
+                if other != t:
+                    self.assertFalse(f"{other}/".startswith(f"{t}/") or f"{t}/".startswith(f"{other}/"), (t, other))
+
+    def test_an_asset_outside_every_served_tree_is_refused(self) -> None:
+        self.addCleanup(setattr, design_assets, "ASSETS", design_assets.ASSETS)
+        design_assets.ASSETS = {**design_assets.ASSETS, "/design/x.css": ("docs/other/x.css", "text/css")}
+        with self.assertRaisesRegex(ValueError, "docs/other/x.css"):
+            design_assets.served_trees()
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

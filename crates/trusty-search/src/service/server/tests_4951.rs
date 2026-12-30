@@ -94,6 +94,10 @@ async fn reindex_root_override_still_returns_search_results() {
     let seeded_relative = "src/auth.rs";
     let contents = "fn onboarding_handler() { /* onboarding */ }";
     std::fs::write(root_new.join(seeded_relative), contents).expect("write source file");
+    // #14284: the watch start sweeps a row whose file is not on disk, so the
+    // seeded chunk needs its file under the root it is seeded at.
+    std::fs::create_dir_all(root_old.join("src")).expect("create the old src");
+    std::fs::write(root_old.join(seeded_relative), contents).expect("write the old source file");
 
     let dim = 16;
     let embedder: Arc<dyn Embedder> = Arc::new(MockEmbedder::new(dim));
@@ -109,11 +113,16 @@ async fn reindex_root_override_still_returns_search_results() {
         .expect("seed one chunk");
 
     let registry = IndexRegistry::new();
-    registry.register(IndexHandle::bare(
+    let mut handle = IndexHandle::bare(
         IndexId::new("atlassian"),
         Arc::new(RwLock::new(indexer)),
         root_old.clone(),
-    ));
+    );
+    // #14284: a walk of the old root would index the sub-root's copy under
+    // `Jira/src/auth.rs`. Globs match relative to the root, so this one hides
+    // nothing once the root is the sub-root.
+    handle.exclude_globs = vec!["Jira/**".to_string()];
+    registry.register(handle);
     let state = Arc::new(SearchAppState::new(registry));
     state.install_embedder(Arc::clone(&embedder)).await;
 

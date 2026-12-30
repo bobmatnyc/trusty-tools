@@ -72,11 +72,15 @@ impl ArchitectAuthority {
 ///
 /// What: the raw `authority` string, so [`ArchitectSettings::authority`] can
 /// name the bad value in its error (a TOML parse error's first line names
-/// only the position).
+/// only the position). #14492: `messages = true` gives this home the two
+/// message tools (`crate::ask::architect_messages`); absent is off.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ArchitectSettings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub authority: Option<String>,
+    // #14492: read from this file only; no request and no default sets it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub messages: bool,
 }
 
 impl ArchitectSettings {

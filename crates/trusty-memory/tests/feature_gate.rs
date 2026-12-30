@@ -113,3 +113,32 @@ fn server_is_the_default_and_gates_both_binaries() {
         assert_eq!(required, ["server"], "[[bin]] {name} required-features");
     }
 }
+
+/// Why (#13712): the AL2023 release asset needs a build that dlopen()s ORT,
+/// while `--no-default-features` consumers (trusty-mpm, trusty-assistants)
+/// must keep linking the bundled archive. Both are manifest facts.
+/// What: `load-dynamic` forwards exactly `trusty-common/embedder-load-dynamic`,
+/// is not in `default`, and the unconditional trusty-common edge still names
+/// `embedder-bundled-ort`.
+/// Test: itself.
+#[test]
+fn load_dynamic_is_additive_over_the_bundled_ort_edge() {
+    let text = std::fs::read_to_string(MANIFEST).expect("read Cargo.toml");
+    let manifest: toml::Table = text.parse().expect("Cargo.toml parses");
+    let strings = |v: &toml::Value| -> Vec<String> {
+        v.as_array()
+            .expect("a list")
+            .iter()
+            .filter_map(toml::Value::as_str)
+            .map(str::to_owned)
+            .collect()
+    };
+    let features = manifest["features"].as_table().expect("[features]");
+    assert_eq!(
+        strings(&features["load-dynamic"]),
+        ["trusty-common/embedder-load-dynamic"]
+    );
+    assert!(!strings(&features["default"]).contains(&"load-dynamic".to_owned()));
+    let common = &manifest["dependencies"]["trusty-common"]["features"];
+    assert!(strings(common).contains(&"embedder-bundled-ort".to_owned()));
+}

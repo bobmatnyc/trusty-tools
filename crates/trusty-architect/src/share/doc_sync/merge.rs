@@ -216,7 +216,7 @@ pub fn apply_hunks(master: &str, hunks: &mut [Hunk]) -> Result<(String, usize), 
             let anchor = h.anchor.unwrap_or(0);
             if anchor > 0 {
                 let raw = line(&lines, anchor)?;
-                let plain = |l: &str| !(is_table(l) || !prefix_of(l).is_empty());
+                let plain = |l: &str| !is_table(l) && prefix_of(l).is_empty();
                 if plain(&raw) && new.iter().all(|n| plain(n)) {
                     new.insert(0, String::new());
                 }
@@ -247,7 +247,7 @@ pub fn apply_hunks(master: &str, hunks: &mut [Hunk]) -> Result<(String, usize), 
         let mut spaced: Vec<String> = Vec::new();
         for txt in &new {
             // Plain paragraphs need a blank line between them.
-            if !spaced.is_empty() && !(!prefix_of(txt).is_empty() || is_table(txt)) {
+            if !spaced.is_empty() && prefix_of(txt).is_empty() && !is_table(txt) {
                 spaced.push(String::new());
             }
             spaced.push(txt.clone());

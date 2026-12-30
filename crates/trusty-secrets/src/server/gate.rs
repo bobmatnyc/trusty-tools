@@ -34,7 +34,7 @@ use super::errors::ErrorKind;
 use super::methods::Caller;
 use super::project::ProjectContext;
 use super::router::State;
-use crate::api::{BackendId, SecretKey, SecretsError, VaultName};
+use crate::api::{BackendId, SecretKey, SecretsError, SiteOrigin, VaultName};
 use crate::store::agent_deny::DenyAudit;
 use crate::store::config::{ProjectSecretsConfig, load_machine_at};
 use crate::store::late_write::LateRowAudit;
@@ -122,6 +122,8 @@ pub(crate) struct Gate<'a> {
     copy_source: Option<super::copy_source::CopySourceAudit>,
     // #11464: a remote-gate call's host, label and project.
     remote: Option<super::remote::RemoteAudit>,
+    // #14196: the site a grant or resolve names.
+    destination: Option<SiteOrigin>,
     // #10524: the unlock grant's drop reason and a read made under it.
     grant_drop: Option<crate::store::grant_cache::DropReason>,
     served_from: Option<super::audit::ServedFrom>,
@@ -167,6 +169,7 @@ pub(crate) fn audited(
         architect_refusal: None,
         copy_source: None,
         remote: None,
+        destination: None,
         grant_drop: None,
         served_from: None,
         migration: None,
@@ -264,6 +267,12 @@ impl Gate<'_> {
     /// of this call (#11464).
     pub(crate) fn remote(&mut self, remote: super::remote::RemoteAudit) {
         self.remote = Some(remote);
+    }
+
+    /// Name the site a grant or resolve is for on every record of this call
+    /// (#14196).
+    pub(crate) fn destination(&mut self, destination: Option<&SiteOrigin>) {
+        self.destination = destination.cloned();
     }
 
     /// Name why the unlock grant ended on this call's records (#10524).
@@ -452,6 +461,7 @@ impl Gate<'_> {
         record.architect = self.architect.then_some(true);
         record.architect_refusal = self.architect_refusal;
         record.copy_source = self.copy_source.clone();
+        record.destination = self.destination.clone();
         record.grant_drop = self.grant_drop;
         record.served_from = self.served_from;
         record.migration = self.migration.clone();

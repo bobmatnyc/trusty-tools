@@ -23,15 +23,16 @@ use crate::common;
 
 // #11061: the fake `claude` process, shared with the `tm` unit tests.
 #[path = "common/fake_claude.rs"]
-mod fake_claude;
+pub(crate) mod fake_claude;
 
 /// A scratch home, a private tmux server directory and a fake `claude`.
-struct FleetEnv {
+/// #14511: shared with `tm_fleet_architect_restart_14511`.
+pub(crate) struct FleetEnv {
     // #11631: declared first, so the watchdog is reaped before the dirs go.
     _watchdog: Watchdog,
-    home: tempfile::TempDir,
-    tmux_dir: tempfile::TempDir,
-    bin: tempfile::TempDir,
+    pub(crate) home: tempfile::TempDir,
+    pub(crate) tmux_dir: tempfile::TempDir,
+    pub(crate) bin: tempfile::TempDir,
 }
 
 /// Ends a [`FleetEnv`]'s tmux server and scratch dirs when the test process
@@ -84,7 +85,19 @@ impl Drop for Watchdog {
 }
 
 impl FleetEnv {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
+        let home = tempfile::tempdir().expect("scratch home");
+        // Short path: tmux refuses a socket path over `sun_path` (104 bytes).
+        let tmux_dir = tempfile::Builder::new()
+            .prefix("tmf")
+            .tempdir_in("/tmp")
+            .expect("tmux dir");
+        Self::with_dirs(home, tmux_dir)
+    }
+
+    /// The environment on a `home` and tmux directory the caller laid out
+    /// (#14511: a sandbox daemon needs the tmux directory in its data dir).
+    pub(crate) fn with_dirs(home: tempfile::TempDir, tmux_dir: tempfile::TempDir) -> Self {
         let bin = tempfile::tempdir().expect("fake bin dir");
         let claude = bin.path().join("claude");
         // #8878 ruling A: `tm fleet init` finds its claude by process name, so
@@ -130,13 +143,7 @@ impl FleetEnv {
         .expect("fake launchctl");
         warm(&claude, &["--version"]);
         warm(&bin.path().join("launchctl"), &["warm"]);
-        let home = tempfile::tempdir().expect("scratch home");
         pin_pane_path(home.path(), bin.path());
-        // Short path: tmux refuses a socket path over `sun_path` (104 bytes).
-        let tmux_dir = tempfile::Builder::new()
-            .prefix("tmf")
-            .tempdir_in("/tmp")
-            .expect("tmux dir");
         // #11631: Drop alone left the server running after a hard kill.
         let watchdog = Watchdog::spawn(tmux_dir.path(), [home.path(), tmux_dir.path(), bin.path()]);
         Self {
@@ -148,12 +155,12 @@ impl FleetEnv {
     }
 
     /// `tm <args>` confined to this environment.
-    fn tm(&self, args: &[&str]) -> Output {
+    pub(crate) fn tm(&self, args: &[&str]) -> Output {
         self.tm_with_socket(args, None)
     }
 
     /// `tm <args>`, dialling the daemon at `socket` when one is given.
-    fn tm_with_socket(&self, args: &[&str], socket: Option<&Path>) -> Output {
+    pub(crate) fn tm_with_socket(&self, args: &[&str], socket: Option<&Path>) -> Output {
         self.tm_in_session(args, socket, &[])
     }
 
@@ -214,12 +221,12 @@ impl FleetEnv {
             .expect("spawn tm")
     }
 
-    fn dir(&self) -> PathBuf {
+    pub(crate) fn dir(&self) -> PathBuf {
         self.home.path().join("arch")
     }
 
     /// The `PATH` every confined `tm` runs with: the fake `bin` dir first.
-    fn path(&self) -> String {
+    pub(crate) fn path(&self) -> String {
         format!(
             "{}:{}",
             self.bin.path().display(),
@@ -255,7 +262,7 @@ impl FleetEnv {
     /// The fake `claude`'s argv, one entry per Architect launch (a `--model`
     /// line; tm's `claude --version` probes are skipped), waiting up to 10 s
     /// for launch `n` (1-based) to appear.
-    fn launches(&self, n: usize) -> Vec<Vec<String>> {
+    pub(crate) fn launches(&self, n: usize) -> Vec<Vec<String>> {
         let log = self.bin.path().join(ARGV_LOG);
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         loop {
@@ -275,7 +282,7 @@ impl FleetEnv {
     /// Claude Code's transcript for the conversation `argv` started with
     /// `--session-id`, under the Architect's config dir, in the folder named
     /// for the directory it ran in. Returns the id.
-    fn write_transcript(&self, argv: &[String]) -> Option<String> {
+    pub(crate) fn write_transcript(&self, argv: &[String]) -> Option<String> {
         let id = flag_value(argv, "--session-id")?;
         let canonical = std::fs::canonicalize(self.dir()).expect("architect dir");
         let folder: String = canonical
@@ -293,14 +300,14 @@ impl FleetEnv {
     }
 
     /// The Architect's conversation record under the scratch home.
-    fn conversation_record(&self) -> PathBuf {
+    pub(crate) fn conversation_record(&self) -> PathBuf {
         self.home
             .path()
             .join(".trusty-mpm/architect-launch/last.architect-conversation")
     }
 
     /// Whether tmux session `name` runs on this environment's private server.
-    fn has_session(&self, name: &str) -> bool {
+    pub(crate) fn has_session(&self, name: &str) -> bool {
         Command::new("tmux")
             .args([
                 "has-session",
@@ -345,12 +352,12 @@ impl FleetEnv {
     }
 
     /// Create the marker `name` in the fake `bin` dir.
-    fn mark(&self, name: &str) {
+    pub(crate) fn mark(&self, name: &str) {
         std::fs::write(self.bin.path().join(name), "").expect("marker");
     }
 
     /// `tmux kill-session` on this environment's private server.
-    fn kill_session(&self, name: &str) {
+    pub(crate) fn kill_session(&self, name: &str) {
         let status = Command::new("tmux")
             .args([
                 "kill-session",
@@ -423,7 +430,7 @@ impl FleetEnv {
     }
 
     /// `tm fleet status --json` for the Architect directory.
-    fn status_json(&self) -> serde_json::Value {
+    pub(crate) fn status_json(&self) -> serde_json::Value {
         json(&self.tm(&["fleet", "status", "--json", "--dir", dir_arg(&self.dir())]))
     }
 }
@@ -435,7 +442,7 @@ impl FleetEnv {
 /// `claude --version` probe and 10 s pane wait; a second exec took ~15 ms.
 /// What: runs `path` with `args` and drops the output; only the first-exec
 /// check is wanted. A spawn error panics.
-fn warm(path: &Path, args: &[&str]) {
+pub(crate) fn warm(path: &Path, args: &[&str]) {
     Command::new(path)
         .args(args)
         .output()
@@ -461,7 +468,7 @@ fn pin_pane_path(home: &Path, bin: &Path) {
 }
 
 /// SIGTERM `pid` and wait up to 10 s for it to go.
-fn kill_and_wait(pid: u32) {
+pub(crate) fn kill_and_wait(pid: u32) {
     let _ = Command::new("kill").arg(pid.to_string()).status();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     while trusty_mpm::core::process::is_process_alive(pid) && std::time::Instant::now() < deadline {
@@ -474,7 +481,7 @@ fn kill_and_wait(pid: u32) {
 }
 
 /// The `--` flag names of one launch's argv, without the conversation flag.
-fn launch_flags(argv: &[String]) -> Vec<&str> {
+pub(crate) fn launch_flags(argv: &[String]) -> Vec<&str> {
     let mut flags: Vec<&str> = argv
         .iter()
         .map(String::as_str)
@@ -495,7 +502,7 @@ const LAUNCHCTL_LOG: &str = "launchctl-argv.log";
 const PID_LOG: &str = "claude-pid.log";
 
 /// The marker, in the fake `bin` dir, that makes a `--resume` start fail.
-const RESUME_FAILS: &str = "resume-fails";
+pub(crate) const RESUME_FAILS: &str = "resume-fails";
 
 /// The marker that makes [`FleetEnv::wrap_tmux`]'s tmux fail a pane pid read.
 const PANE_UNREADABLE: &str = "pane-unreadable";
@@ -518,7 +525,7 @@ const NOTE_UNREADABLE: &str = "note-unreadable";
 const NOTE_UNWRITTEN: &str = "note-unwritten";
 
 /// The value after `flag` in one launch's argv.
-fn flag_value<'a>(argv: &'a [String], flag: &str) -> Option<&'a str> {
+pub(crate) fn flag_value<'a>(argv: &'a [String], flag: &str) -> Option<&'a str> {
     argv.windows(2)
         .find(|w| w[0] == flag)
         .map(|w| w[1].as_str())
@@ -688,7 +695,7 @@ fn a_killed_fleet_test_leaves_no_tmux_server_11631() {
     );
 }
 
-fn text(out: &Output) -> String {
+pub(crate) fn text(out: &Output) -> String {
     format!(
         "status {:?}\nstdout:\n{}\nstderr:\n{}",
         out.status.code(),
@@ -701,7 +708,7 @@ fn json(out: &Output) -> serde_json::Value {
     serde_json::from_slice(&out.stdout).unwrap_or_else(|e| panic!("{e}: {}", text(out)))
 }
 
-fn dir_arg(dir: &Path) -> &str {
+pub(crate) fn dir_arg(dir: &Path) -> &str {
     dir.to_str().expect("utf-8 scratch path")
 }
 
@@ -2099,7 +2106,7 @@ fn fleet_relaunch_exits_1_when_the_new_claude_cannot_be_recorded() {
 }
 
 /// The PIDs of the fake `claude`'s Architect launches, in start order.
-fn launch_pids(env: &FleetEnv) -> Vec<u32> {
+pub(crate) fn launch_pids(env: &FleetEnv) -> Vec<u32> {
     std::fs::read_to_string(env.bin.path().join(PID_LOG))
         .unwrap_or_default()
         .lines()
@@ -2109,7 +2116,7 @@ fn launch_pids(env: &FleetEnv) -> Vec<u32> {
 }
 
 /// Wait up to 10 s for `pid` to exit; panics when it still runs.
-fn wait_gone(pid: u32) {
+pub(crate) fn wait_gone(pid: u32) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     while trusty_mpm::core::process::is_process_alive(pid) && std::time::Instant::now() < deadline {
         std::thread::sleep(std::time::Duration::from_millis(100));

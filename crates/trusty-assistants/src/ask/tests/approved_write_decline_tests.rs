@@ -52,13 +52,14 @@ const ACCOUNT: &str = "acct-a";
 /// #13369: `own_tasks` is a Google write (#13317), so the proposal records
 /// the bound account, as the wrapper does; approve then passes its account
 /// check.
-fn proposed_with(home: &AssistantHome, args: Value) -> String {
+pub(super) fn proposed_with(home: &AssistantHome, args: Value) -> String {
     let request = ProposeRequest {
         tool: TASKS_TOOL_NAME.to_string(),
         args,
         thread_id: THREAD.to_string(),
         session: "ta-ask:test".to_string(),
         account: Some(ACCOUNT.to_string()),
+        facts_check: None,
     };
     propose_blocking(home, request).expect("propose").id
 }
@@ -77,7 +78,7 @@ fn records(home: &AssistantHome) -> Vec<ActionRecord> {
 }
 
 /// The state of action `id` as a fresh open of the store folds it.
-fn state(home: &AssistantHome, id: &str) -> ActionState {
+pub(super) fn state(home: &AssistantHome, id: &str) -> ActionState {
     fold(&records(home))
         .remove(id)
         .expect("stored action")
@@ -439,6 +440,7 @@ async fn decline_routes_only_this_instances_actions() {
             thread_id: THREAD.to_string(),
             session: "ta-ask:test".to_string(),
             account: Some(ACCOUNT.to_string()),
+            facts_check: None,
         })
         .expect("append");
     let body = raw(&home);
@@ -471,9 +473,15 @@ async fn ta_decline_routes_an_action_a_handoff_and_refuses_an_ambiguous_id() {
         }
     ));
 
-    propose(&home, Target::Architect, Some("k-1"), "Export my drafts.")
-        .await
-        .expect("propose handoff");
+    propose(
+        &home,
+        None,
+        Target::Architect,
+        Some("k-1"),
+        "Export my drafts.",
+    )
+    .await
+    .expect("propose handoff");
     let report = crate::cli::decline_routed(&home, "k-1")
         .await
         .expect("decline the handoff");
@@ -485,6 +493,7 @@ async fn ta_decline_routes_an_action_a_handoff_and_refuses_an_ambiguous_id() {
     );
     propose(
         &home,
+        None,
         Target::Architect,
         Some(both.as_str()),
         "Export my notes.",

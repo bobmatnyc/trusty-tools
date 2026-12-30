@@ -44,24 +44,41 @@
 #   at the point a version is actually tagged or published, when the ambiguity
 #   is gone.
 #
+# WHOSE FRAGMENT (#14694). Only a fragment on the PR's OWN head counts as
+#   forgotten. A pull_request run (the runner sets GITHUB_REF=refs/pull/N/merge)
+#   checks out GitHub's merge of base and head, which also holds what the base
+#   gained after the branch was cut; there the PR's head is the second parent.
+#   Parents alone do not show this: a branch cut from main that merges another
+#   branch looks the same. Everywhere else the working tree is judged whole,
+#   uncommitted fragments included: locally HEAD is the PR's head, and on a
+#   merge_group run it is the queue's merge commit, so base fragments count too.
+#
 # Usage:
 #   bash scripts/check-pr-changelog-assembled.sh                  # base: origin/main
 #   bash scripts/check-pr-changelog-assembled.sh --base <ref>     # explicit base
 #   PR_CHANGELOG_ASSEMBLED_BASE=<ref> bash scripts/check-pr-changelog-assembled.sh
 #
 # Exit: 0 when no crate has a new version section with stranded fragments (or
-#   no crate's CHANGELOG.md changed at all); 1 when at least one does; 2 usage.
+#   no crate's CHANGELOG.md changed at all); 1 when at least one does, when git
+#   fails, or when the PR's own head cannot be determined; 2 usage.
 #
 # Test: scripts/check-pr-changelog-assembled-selftest.sh builds synthetic
 #   repos with a real assemble commit (clean) and a hand-authored section that
-#   left a fragment behind (stranded), and asserts both outcomes.
+#   left a fragment behind (stranded), and asserts both outcomes. Real merge
+#   commits cover base-only, own and merged-in fragments, in CI and locally.
 #
 # Portability: POSIX tools only, bash 3.2 (macOS) and bash 5 (Linux CI).
 
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+bash "$(dirname "${BASH_SOURCE[0]}")/lib/require_full.sh" "$REPO_ROOT" || exit 2 # #14249
 cd "${REPO_ROOT}"
+
+die() {
+  echo "ERROR: check-pr-changelog-assembled: $1" >&2
+  exit 1
+}
 
 BASE="${PR_CHANGELOG_ASSEMBLED_BASE:-origin/main}"
 while [[ $# -gt 0 ]]; do
@@ -92,7 +109,22 @@ if ! MERGE_BASE="$(git merge-base "${BASE}" HEAD 2>/dev/null)"; then
   exit 1
 fi
 
-CHANGED="$(git diff --name-only --no-renames "${MERGE_BASE}" HEAD -- 'crates/*/CHANGELOG.md')"
+# #14694: set only on a pull_request run; see WHOSE FRAGMENT above.
+PR_HEAD=""
+case "${GITHUB_REF:-}" in
+  refs/pull/*/merge)
+    parents="$(git rev-list --parents -n 1 HEAD)" ||
+      die "cannot determine the PR's own head: git rev-list failed on HEAD."
+    read -r _ base_parent PR_HEAD extra <<<"$parents"
+    [[ -n "$PR_HEAD" && -z "$extra" ]] ||
+      die "cannot determine the PR's own head: GITHUB_REF is ${GITHUB_REF}, but HEAD is not a merge of two parents."
+    git merge-base --is-ancestor "$base_parent" "$BASE" ||
+      die "cannot determine the PR's own head: HEAD's first parent ${base_parent} is not on '${BASE}'."
+    ;;
+esac
+
+CHANGED="$(git diff --name-only --no-renames "${MERGE_BASE}" HEAD -- 'crates/*/CHANGELOG.md')" ||
+  die "git diff ${MERGE_BASE} HEAD failed."
 
 if [[ -z "${CHANGED//[$'\n' ]/}" ]]; then
   echo "check-pr-changelog-assembled: no crates/*/CHANGELOG.md changed — OK."
@@ -122,7 +154,7 @@ while IFS= read -r path; do
       | { grep -E '^\+## \[' || true; } \
       | sed -E 's/^\+## \[([^]]+)\].*/\1/' \
       | LC_ALL=C sort -u
-  )"
+  )" || die "cannot read the new headings of ${path}."
   [[ -z "$new_headings" ]] && continue
 
   # #7359: same narrowing here. `git show` gets its own guard because a path
@@ -146,6 +178,21 @@ while IFS= read -r path; do
     out=""
     rc=0
     out="$(bash "${REPO_ROOT}/scripts/check-changelog-assembled.sh" "${crate}" "${version}" 2>&1)" || rc=$?
+    # #14694: on a merge commit, keep only what the PR's own head holds.
+    if [[ "$rc" -eq 1 && -n "$PR_HEAD" && "$out" == *STRANDED-FRAGMENTS* && "$out" != *"FAIL: NO-SECTION"* ]]; then
+      tree="$(git ls-tree --name-only "$PR_HEAD" -- "crates/${crate}/changelog.d/")" ||
+        die "git ls-tree failed on the PR's own head ${PR_HEAD}."
+      # `"?`: git quotes a name with special characters. Only grep's exit 1
+      # means "no match"; any other failure must not read as "holds none".
+      own="$(printf '%s\n' "$tree" | { grep -E '\.md"?$' || [[ $? -eq 1 ]]; } | { grep -vE '/README\.md$' || [[ $? -eq 1 ]]; })" ||
+        die "cannot filter the fragments on the PR's own head ${PR_HEAD}."
+      if [[ -z "$own" ]]; then
+        echo "OK   ${crate} ${version}: every fragment in changelog.d/ is from the base;" \
+          "the PR's own head ${PR_HEAD} holds none."
+        continue
+      fi
+      out="STRANDED-FRAGMENTS on the PR's own head ${PR_HEAD}:"$'\n'"$own"
+    fi
     if [[ "$rc" -ne 0 ]] && printf '%s' "$out" | grep -q 'STRANDED-FRAGMENTS'; then
       echo "FAIL ${crate} ${version}: new CHANGELOG.md section, but changelog.d/ still" >&2
       echo "     holds fragment(s) it should have consumed:" >&2

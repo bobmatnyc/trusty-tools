@@ -85,9 +85,41 @@ async fn guard_loopback_target(
         )
             .into_response();
     }
+    // #13963: name the https `tailscale serve` front when it admitted the request.
+    let served = served_name(req.headers(), req.uri(), guard.magic_dns.get());
+    if let Some(name) = served {
+        req.extensions_mut().insert(ServedOverHttps(name));
+    }
     // #11748: mark the request as gated for the assistants routes.
     req.extensions_mut().insert(super::AdmittedBy::Loopback);
     next.run(req).await
+}
+
+/// The MagicDNS name a loopback request was admitted under, over `https`.
+///
+/// Why: #13963 — the presence routes serve only the `tailscale serve` front,
+/// and only the loopback guard knows which of its two branches admitted a
+/// request; `AdmittedBy::Loopback` alone cannot tell plain loopback from it.
+/// What: inserted beside `AdmittedBy::Loopback` when `Host` is the recorded
+/// MagicDNS name and any `Origin` is `https://<name>`. Only this crate builds
+/// one.
+/// Test: `presence_uds::tests::plain_loopback_is_refused`.
+#[derive(Debug, Clone)]
+pub struct ServedOverHttps(String);
+
+impl ServedOverHttps {
+    /// The MagicDNS name the request named.
+    pub fn name(&self) -> &str {
+        &self.0
+    }
+}
+
+/// `Some(name)` when the request names this host's MagicDNS `name` over https.
+fn served_name(headers: &HeaderMap, uri: &Uri, magic_dns: Option<&str>) -> Option<String> {
+    let name = magic_dns?;
+    check_target_with_scheme(headers, uri, &SelfAuthorities::exact(name), "https")
+        .ok()
+        .map(|()| name.to_owned())
 }
 
 /// Wrap `router` for a loopback listener bound on `listen`.

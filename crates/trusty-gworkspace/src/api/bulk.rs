@@ -154,6 +154,13 @@ pub async fn gmail_list_page(
         url.push_str(&format!("&pageToken={}", pct_encode(token)));
     }
     let page = get_checked(client, &url, account, "gmail messages.list").await?;
+    Ok(gmail_page_of(&page))
+}
+
+/// The page in one `messages.list` answer.
+///
+/// Test: `gmail_list_ids_follows_pages_through_a_loopback_root`.
+pub(crate) fn gmail_page_of(page: &Value) -> GmailPage {
     let messages = page
         .get("messages")
         .and_then(Value::as_array)
@@ -170,7 +177,7 @@ pub async fn gmail_list_page(
         .get("nextPageToken")
         .and_then(Value::as_str)
         .map(String::from);
-    Ok(GmailPage { messages, next })
+    GmailPage { messages, next }
 }
 
 /// List every Gmail message ID matching `query`, following `nextPageToken`.

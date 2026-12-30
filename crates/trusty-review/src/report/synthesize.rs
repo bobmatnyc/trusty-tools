@@ -35,7 +35,8 @@ use crate::report::synthesize_grounding::Grounding;
 pub use super::synthesize_guardrail::ground_investigation_prose;
 use crate::report::synthesize_guard::allowed_numbers_with;
 use crate::report::synthesize_prompt::{
-    SYNTHESIS_DEFAULT_MAX_TOKENS, SYNTHESIS_TIER_LADDER, SynthesisTier, build_synthesis_prompt,
+    SYNTHESIS_DEFAULT_MAX_TOKENS, SYNTHESIS_TIER_LADDER, SynthesisBudget, SynthesisTier,
+    build_synthesis_prompt,
 };
 
 /// Default wall-clock ceiling for one synthesis pass before failing closed.
@@ -309,7 +310,7 @@ pub struct Synthesizer {
     model: String,
     timeout: Duration,
     raw_capture_dir: Option<PathBuf>,
-    max_tokens: u32,
+    max_tokens: SynthesisBudget,
 }
 
 impl Synthesizer {
@@ -327,7 +328,7 @@ impl Synthesizer {
             model: model.into(),
             timeout: DEFAULT_SYNTHESIS_TIMEOUT,
             raw_capture_dir: None,
-            max_tokens: SYNTHESIS_DEFAULT_MAX_TOKENS,
+            max_tokens: SYNTHESIS_DEFAULT_MAX_TOKENS.into(),
         }
     }
 
@@ -343,7 +344,19 @@ impl Synthesizer {
     /// and escalates it on each retry rung).
     /// Test: `synthesize_tests.rs::configured_max_tokens_reaches_the_request`.
     pub fn with_max_tokens(mut self, max_tokens: u32) -> Self {
-        self.max_tokens = max_tokens;
+        self.max_tokens = max_tokens.into();
+        self
+    }
+
+    /// Apply the reviewer's per-model output cap for this model (#13849).
+    ///
+    /// Why: a per-model cap above 16384 was clamped back to 16384 here.
+    /// What: `Some(cap)` makes `cap` the ladder's base and raises its ceiling
+    /// to `max(16384, cap)`; `None` changes nothing. Call after
+    /// [`Self::with_max_tokens`], which resets the budget.
+    /// Test: `synthesize_tests.rs::per_model_cap_raises_the_synthesis_ceiling`.
+    pub fn with_per_model_cap(mut self, cap: Option<u32>) -> Self {
+        self.max_tokens = self.max_tokens.with_per_model_cap(cap);
         self
     }
 

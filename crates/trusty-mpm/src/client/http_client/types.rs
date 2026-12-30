@@ -593,13 +593,21 @@ pub struct ManagedSessionSummary {
     /// the whole sentence, including how to clear it.
     /// What: `Some(<reason>)` when the daemon reports one — mirroring
     /// `daemon::managed_routes::SessionSummary::auto_resume_parked`, whose value
-    /// comes from `SessionRecord::auto_resume_park_reason`. `#[serde(default)]`
+    /// comes from `SessionRecord::auto_resume_park_reason`, or from
+    /// `ended_in_error_reason` for a `tcode` run that ended in error (#13833).
+    /// `#[serde(default)]`
     /// keeps an older daemon that omits the field deserializable; it reads as
     /// "not parked", which is what such a daemon means.
     /// Test: `format_state_column_appends_resume_parked_marker` in
     /// `commands::managed_tests`.
     #[serde(default)]
     pub auto_resume_parked: Option<String>,
+    /// #14511: why the last relaunch started a new conversation, mirroring
+    /// `daemon::managed_routes::SessionSummary::conversation_lost`. `None` when
+    /// it did not, or from an older daemon.
+    /// Test: `ls_row_says_why_a_conversation_was_not_resumed_14511`.
+    #[serde(default)]
+    pub conversation_lost: Option<String>,
     /// The record's fleet role (#8942), mirroring
     /// `daemon::managed_routes::SessionSummary::kind`. `None` from a
     /// pre-#8942 daemon, which never sends it.
@@ -612,6 +620,10 @@ pub struct ManagedSessionSummary {
     /// Test: `managed_summary_deserializes_with_and_without_parent`.
     #[serde(default)]
     pub parent_session_id: Option<String>,
+    /// #14185: why the session's search index is not refreshed yet. `None` when
+    /// it is, and from an older daemon.
+    #[serde(default)]
+    pub search_index_warning: Option<String>,
 }
 
 /// Wrapper for `GET /api/v1/sessions/managed` (the list endpoint).
@@ -740,7 +752,7 @@ pub struct ManagedSpawnRequest {
     /// Optional name hint overriding the auto-generated tmux session name.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name_hint: Option<String>,
-    /// Optional runtime selector (`"claude-code"` | `"tcode"`).
+    /// Optional runtime selector (`"claude-code"` | `"tcode"` | `"tcode-micro"`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub runtime: Option<String>,
     /// Optional turnkey-injection control (#1903/#1299): `Some(false)` requests
@@ -809,9 +821,13 @@ pub struct ManagedSpawnResponse {
     /// tmux attach command string.
     #[serde(default)]
     pub attach_cmd: String,
-    /// Runtime backend hosting the session (`"claude-code"` | `"tcode"`).
+    /// Runtime backend hosting the session (`"claude-code"` | `"tcode"` | `"tcode-micro"`).
     #[serde(default)]
     pub runtime: String,
+    /// #14185: why the session's search index is not refreshed yet. `None` when
+    /// it is, and from an older daemon.
+    #[serde(default)]
+    pub search_index_warning: Option<String>,
 }
 
 /// Request body for `POST /api/v1/sessions/managed/adopt` (#1433).
@@ -830,7 +846,7 @@ pub struct ManagedAdoptRequest {
     /// Optional human-readable task description (empty/absent allowed).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub task: Option<String>,
-    /// Optional runtime selector (`"claude-code"` | `"tcode"`).
+    /// Optional runtime selector (`"claude-code"` | `"tcode"` | `"tcode-micro"`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub runtime: Option<String>,
 }
@@ -852,7 +868,7 @@ pub struct ManagedAdoptResponse {
     /// Working directory the adopted session runs in.
     #[serde(default)]
     pub cwd: String,
-    /// Runtime backend hosting the session (`"claude-code"` | `"tcode"`).
+    /// Runtime backend hosting the session (`"claude-code"` | `"tcode"` | `"tcode-micro"`).
     #[serde(default)]
     pub runtime: String,
     /// tmux attach command string.

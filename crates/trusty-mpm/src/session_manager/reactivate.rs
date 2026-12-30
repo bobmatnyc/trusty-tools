@@ -127,6 +127,7 @@ impl SessionManager {
         // #6194: the operator is relaunching into this pane, so the reason it
         // last stopped no longer describes it — same clear `resume` does.
         record.stop_cause = None;
+        record.conversation.ended = false; // #14511: about to run again
         // #6568: and the same forgiveness. This path feeds `record_death`
         // through `mark_runtime_exited_stopped`, so without this an operator
         // reactivating repeatedly would build the flap streak with their own
@@ -208,6 +209,7 @@ impl SessionManager {
         record.set_lifecycle_state(target, Utc::now());
         // #12012: the next relaunch resumes the same conversation.
         record.claude_session_id = prior.claude_session_id.clone();
+        record.conversation = prior.conversation.clone(); // #14511
         if restores_prior {
             record.terminal_at = prior.terminal_at;
             record.stop_cause = prior.stop_cause;

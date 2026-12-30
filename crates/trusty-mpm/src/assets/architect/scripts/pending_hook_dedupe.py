@@ -120,6 +120,49 @@ def turn_speaker(state_path, session, d):
     return who or None
 
 
+GUARDED_LINE = ("GUARDED TURN: a secondary user's request is staged for this prompt (pending.json in the users directory), "
+                "so it does not count as the owner's.")
+
+
+RECEIVED = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", re.ASCII)
+
+
+def marker_id(prompt):
+    """#13879: the id in a prompt's `[SECONDARY USER <name> via <channel> req <id>]` marker on one line, else None."""
+    head, closed, _ = prompt.lstrip().partition("]")
+    if not head.startswith("[SECONDARY USER ") or not closed or "\n" in head:
+        return None
+    _, req, rid = head[len("[SECONDARY USER "):].rpartition(" req ")
+    return rid if req and rid else None
+
+
+def request_staged(d):
+    """#13875: True when the secondary guard has a request staged for this prompt (`pending.json`), or that cannot be
+    ruled out. The guard names the sender only in the context it adds, so the prompt alone reads as the owner's.
+    #13879: False also when the request is for another prompt: a complete record as the guard's `begin` writes it, and
+    a prompt `d` that is neither its text (whitespace runs read as one space) nor marked with its id.
+    Same rule as `secondary::sender::staged_for` in the trusty-architect crate."""
+    users = os.environ.get("SECONDARY_USERS_DIR") or os.path.join(ROOT, "local", "users")
+    pending = os.path.join(users, "pending.json")
+    try:
+        os.lstat(pending)
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    prompt = d.get("prompt")
+    try:
+        with open(pending, encoding="utf-8") as f:
+            req = json.load(f)
+        fields = [req[k] for k in ("request_id", "user", "channel", "space", "received", "text")]
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        return True
+    if not all(isinstance(v, str) for v in [prompt, *fields]) or not RECEIVED.fullmatch(fields[4]):
+        return True
+    text = " ".join(fields[5].split())
+    return not text or marker_id(prompt) == fields[0] or " ".join(prompt.split()) == text
+
+
 def owner_prompt(d):
     """True for a UserPromptSubmit turn the owner typed: not a poller wake ("[poll "), a task notification ("<"), a
     slash command (self-clear, resume) or a secondary user's message ("[SECONDARY USER ", #11064). The voice relay
@@ -189,12 +232,14 @@ def owner_turn_text(d):
     return None if NOT_OWNER_TURN.match(p) else p
 
 
-def record_owner_turn(d, now=None):
+def record_owner_turn(d, now=None, staged=None):
     """#10780: append the owner's prompt to the owner-turn record; never raises (a write error goes to stderr).
+    `staged` (request_staged(d)): the prompt is a secondary user's, so nothing is recorded (#13875).
 
     Test: tests/test_pending_answers_hook.py
     """
-    text = owner_turn_text(d)
+    staged = request_staged(d) if staged is None else staged
+    text = None if staged else owner_turn_text(d)
     if text is None:
         return
     path = owner_turns_path()
@@ -228,6 +273,9 @@ def build_output(d, now=None):
     if not isinstance(d, dict) or d.get("agent_id"):
         return None
     parts = []
+    staged = request_staged(d)   # #13875: read once, before the guard's own hook can promote the request
+    if staged and owner_prompt(d):
+        parts.append(GUARDED_LINE)
     import owner_answers
     try:
         import user_state
@@ -235,11 +283,11 @@ def build_output(d, now=None):
         user_state = None
     try:
         qroot = os.path.join(ROOT, "local", "owner-queue")
-        record_owner_turn(d, now)   # #10780: whether or not user_state is installed; owner turns only
+        record_owner_turn(d, now, staged)   # #10780: whether or not user_state is installed; owner turns only
         try:  # a signal write must never block a tool call or hide the state line
             if user_state is None:
                 raise LookupError("user_state not installed")
-            if owner_prompt(d):
+            if owner_prompt(d) and not staged:
                 user_state.record_signal(qroot, f"turn in {os.environ.get('ARCHITECT_SESSION') or 'tm-architect'}", now)
             user_state.sync_signal(qroot, now)
         except LookupError:

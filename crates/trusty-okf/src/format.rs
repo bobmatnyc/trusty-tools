@@ -20,6 +20,7 @@ pub mod id;
 // #10746 S4: the §2.13.1 protected key set the ingest boundary reads.
 pub mod protected;
 pub mod raw;
+pub mod search_fold;
 // #10746 S8: the §4.8 tombstone detection rule, restated locally.
 pub mod tombstone;
 pub mod v02;

@@ -159,3 +159,4 @@ workers = 2
 timeout_ms = 60000
 start_timeout_ms = 10000
 max_output_bytes = 67108864
+memory_limit_mb = 512           # a document that needs more memory is refused

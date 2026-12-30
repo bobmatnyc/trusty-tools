@@ -31,6 +31,8 @@ use trusty_architect::poller::steps::usage::{
 
 // #12153: stubs go through the crate's one ETXTBSY-safe writer.
 mod exec_stub;
+// #14264: the recorded fakes predate the copy-mode prefix.
+mod copy_mode_stub;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -163,7 +165,7 @@ fn run_probe(input: &Value) -> TestResult<Ran> {
     fs::create_dir_all(&state)?;
     let tmux_path = bin.join("tmux");
     let fake = s(&input["fake_tmux"]).replace("__DIR__", &state.to_string_lossy());
-    exec_stub::write_executable(&tmux_path, fake)?;
+    exec_stub::write_executable(&tmux_path, copy_mode_stub::under_copy_mode(&fake))?;
     fs::write(state.join("mode"), s(&input["mode"]))?;
     fs::write(state.join("input"), s(&input["input"]))?;
     if s(&input["mode"]) == "suggestion" {

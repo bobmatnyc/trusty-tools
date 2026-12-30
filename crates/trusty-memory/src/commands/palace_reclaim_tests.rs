@@ -1,10 +1,10 @@
 //! Tests for `palace reclaim` (#9140): the dry run lists every class, leaves
-//! recent or populated palaces alone, matches fixture turns by prompt, and
-//! writes nothing under the palace root.
+//! recent or populated palaces alone, lists no saved turn, and writes nothing
+//! under the palace root.
 
 use super::*;
 use crate::engine::PalaceRegistry;
-use crate::engine::palace::{Palace, PalaceId};
+use crate::engine::palace::{Drawer, Palace, PalaceId};
 use std::collections::BTreeMap;
 use std::time::{Duration, SystemTime};
 
@@ -74,9 +74,9 @@ fn count(report: &ReclaimReport, class: ReclaimClass) -> usize {
     report.items.iter().filter(|i| i.class == class).count()
 }
 
-/// Why (#9140 AC 1, 5): the dry run must list every class the issue names,
-/// with the fixture turn picked out of a palace that also holds a real turn,
-/// and must not change a byte under the palace root.
+/// Why (#9140 AC 1): the dry run must list every file and directory class the
+/// issue names, no drawer (#14285), and must not change a byte under the
+/// palace root.
 /// Test: itself.
 #[test]
 fn reclaim_scan_lists_every_class_and_writes_nothing() {
@@ -92,16 +92,8 @@ fn reclaim_scan_lists_every_class_and_writes_nothing() {
     .expect("write incompatible");
     backdate(&empty, now, 40);
 
-    let fixture = drawer("User: say hi\n\nAssistant: hello", &["turn", "session:s1"]);
-    let busy = seed_palace(
-        root,
-        "busy",
-        &[
-            fixture.clone(),
-            drawer("User: say hi to Bob\n\nAssistant: ok", &["turn"]),
-            drawer("User: say hi\n\nAssistant: untagged", &["note"]),
-        ],
-    );
+    let turn = drawer("User: say hi\n\nAssistant: hello", &["turn", "session:s1"]);
+    let busy = seed_palace(root, "busy", &[turn]);
     std::fs::write(busy.join("kg.redb.pre-compact.bak"), b"backup").expect("write bak");
     backdate(&busy, now, 40);
 
@@ -120,13 +112,7 @@ fn reclaim_scan_lists_every_class_and_writes_nothing() {
     assert_eq!(count(&report, ReclaimClass::EmptyPalace), 1);
     assert_eq!(count(&report, ReclaimClass::OrphanDir), 1);
     assert_eq!(count(&report, ReclaimClass::StaleUdsAddr), 1);
-    assert_eq!(count(&report, ReclaimClass::FixtureDrawer), 1);
-    let listed = report
-        .items
-        .iter()
-        .find(|i| i.class == ReclaimClass::FixtureDrawer)
-        .and_then(|i| i.drawer_id.clone());
-    assert_eq!(listed, Some(fixture.id.to_string()));
+    assert_eq!(count(&report, ReclaimClass::FixtureDrawer), 0);
 
     // The incompatible file inside the empty palace is counted once.
     let empty_bytes = tree_bytes(&empty);
@@ -139,7 +125,7 @@ fn reclaim_scan_lists_every_class_and_writes_nothing() {
     let text = report.render_text();
     assert!(text.contains("DRY RUN — nothing was deleted"), "{text}");
     assert!(
-        text.contains("summary class=FixtureDrawer count=1"),
+        text.contains("summary class=FixtureDrawer count=0"),
         "{text}"
     );
 }
@@ -169,32 +155,41 @@ fn reclaim_scan_keeps_recent_and_nonempty_palaces() {
     );
 }
 
-/// Why (#9140 AC 5): a real turn carries the `turn` tag too, so the prompt
-/// decides; only an exact fixture prompt is listed.
+/// Why (#14285): trusty-code saves a user's own turn in the same shape as an
+/// e2e fixture turn, so a prompt cannot prove that a turn is a fixture.
+/// What: one turn per prompt the old selection matched, saved exactly as
+/// `memory_sink::write_turn` saves it. None may be listed.
 /// Test: itself.
 #[test]
-fn fixture_turns_match_only_the_fixture_prompt_set() {
-    for (want, content, tags) in [
-        (true, "User: say hi\n\nAssistant: hi", &["turn"][..]),
-        (
-            true,
-            "User: find where auth lives\n\nAssistant: src/auth",
-            &["turn"][..],
-        ),
-        (
-            true,
-            "User: say hi again\n\nAssistant: hi",
-            &["turn", "x"][..],
-        ),
-        (false, "User: say hi\n\nAssistant: hi", &["note"][..]),
-        (false, "User: say hi please\n\nAssistant: hi", &["turn"][..]),
-        (false, "say hi", &["turn"][..]),
-        (false, "User: Say hi\n\nAssistant: hi", &["turn"][..]),
-    ] {
-        assert_eq!(
-            is_fixture_turn(&drawer(content, tags)),
-            want,
-            "{content:?} tags={tags:?}"
-        );
-    }
+fn a_saved_turn_is_never_listed_for_its_prompt() {
+    let turns: Vec<Drawer> = [
+        "say hi",
+        "say hi again",
+        "find where auth lives",
+        "fan out to two same-named engineers",
+        "just chat",
+        "just chat, no project",
+        "add a doc comment to fn X",
+        "recall what we know about the pkce oauth flow",
+        "ship the feature",
+    ]
+    .iter()
+    .map(|p| {
+        let session = format!("session:{}", uuid::Uuid::new_v4());
+        drawer(
+            &format!("User: {p}\n\nAssistant: an answer"),
+            &[&session, "turn"],
+        )
+    })
+    .collect();
+    let tmp = tempfile::tempdir().expect("tempdir");
+    seed_palace(tmp.path(), "real-project", &turns);
+    let report = scan(tmp.path(), chrono::Utc::now().timestamp()).expect("scan");
+    assert!(report.unreadable.is_empty(), "{:?}", report.unreadable);
+    assert_eq!(
+        count(&report, ReclaimClass::FixtureDrawer),
+        0,
+        "{}",
+        report.render_text()
+    );
 }

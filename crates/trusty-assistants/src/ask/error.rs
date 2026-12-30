@@ -22,6 +22,11 @@ pub enum AskError {
     #[error("{0}")]
     Stopped(String),
 
+    /// #14124: the instance is reached only through the Architect relay;
+    /// nothing was read or sent.
+    #[error("{}", crate::assistants::instance::RELAY_ONLY_REFUSAL)]
+    RelayOnly,
+
     /// #12453: the saved agenda or the handoff ledger could not be read, so
     /// the ask does not run as if the instance had no goals or delegations.
     #[error("cannot read the instance's saved state: {0}")]
@@ -30,6 +35,12 @@ pub enum AskError {
     /// The question was empty or whitespace only.
     #[error("the question is empty")]
     EmptyQuestion,
+
+    /// #14330: an attached file was refused; the model was not asked. The
+    /// message is fixed text plus the cut file name, never a path, so the
+    /// console may show it.
+    #[error("{0}")]
+    Attachment(String),
 
     /// `instructions.md` is missing, unreadable, too large, not UTF-8 or
     /// empty. The ask never runs without instructions.

@@ -37,7 +37,9 @@ use crate::commands::pm_guard_bash::{
     evaluate_process_env_dump_command, evaluate_quoted_ps_argv, split_shell_segments, tokenize,
     without_inert_heredoc_bodies,
 };
-use crate::commands::pm_guard_secret_consumers::evaluate_gh_api_secret_delete;
+use crate::commands::pm_guard_secret_consumers::{
+    evaluate_gh_api_secret_delete, evaluate_top_level_gh_api_secret_delete,
+};
 use crate::commands::pm_guard_secret_read::{
     command_basename, evaluate_secret_file_read_command, inline_program_indices,
 };
@@ -98,7 +100,14 @@ fn argv_rules(command: &str, with_file_rule: bool, with_delete: bool) -> Option<
         // #8875: a `gh api` DELETE of a secret names no secret-shaped word.
         .or_else(|| {
             with_delete
-                .then(|| evaluate_gh_api_secret_delete(&text))
+                .then(|| {
+                    // #12361: `with_file_rule` marks a substitution body.
+                    if with_file_rule {
+                        evaluate_gh_api_secret_delete(&text)
+                    } else {
+                        evaluate_top_level_gh_api_secret_delete(&text)
+                    }
+                })
                 .flatten()
         })
 }

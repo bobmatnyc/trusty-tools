@@ -68,6 +68,20 @@ fn reading_an_absent_record_is_none() {
     assert_eq!(read_session_record(dir.path(), KIND_MODEL, "sess-x"), None);
 }
 
+/// Why (#13629): a caller that must not guess has to tell the two apart, while
+/// `read_session_record` answers `None` for both.
+/// Test: itself.
+#[test]
+fn an_unreadable_record_is_an_error_and_an_absent_one_is_not() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let read = |id: &str| try_read_session_record(dir.path(), KIND_MODEL, id);
+    assert_eq!(read("sess-x").expect("absent is not an error"), None);
+    let path = session_record_path_in(dir.path(), KIND_MODEL, "sess-x").expect("a safe id");
+    std::fs::create_dir_all(&path).expect("mkdir");
+    assert!(read("sess-x").is_err(), "a directory cannot be read");
+    assert_eq!(read_session_record(dir.path(), KIND_MODEL, "sess-x"), None);
+}
+
 /// Build a Claude-config-shaped directory holding one transcript file.
 ///
 /// Why: every containment test needs the same two facts — a config directory

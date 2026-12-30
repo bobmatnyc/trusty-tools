@@ -122,6 +122,7 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+bash "$(dirname "${BASH_SOURCE[0]}")/lib/require_full.sh" "$ROOT" || exit 2 # #14249
 [[ "$ROOT" == "$REPO_ROOT" ]] && FIXTURE_MODE=0
 
 fail=0

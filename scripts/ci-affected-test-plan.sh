@@ -14,9 +14,12 @@
 #
 # What:
 #   1. `--docs-only true` (the `changes` job's `docs_only` verdict) -> no crates,
-#      `trusty_common=false`. select-test-crates.sh maps a changelog fragment or
-#      a crate README to its owning crate; detect-docs-only.sh already rules
-#      those Cargo-inert, and the two answers must agree with every other job
+#      `trusty_common=false`. On a pull request the selector still checks that
+#      every path has a rule (`--classify-only`, no selection): a README in a
+#      directory without a crate is Cargo-inert and unclassified, and holds the
+#      plan as in 3 (#14240). A push names no paths, so it checks none.
+#      select-test-crates.sh maps a changelog fragment or a crate README to its
+#      owning crate; detect-docs-only.sh already rules those Cargo-inert, and the two answers must agree with every other job
 #      in ci.yml. This applies to a pull_request AND a push/dispatch run alike.
 #   2. `--event-name <name>` where `<name> != pull_request` (push, workflow_dispatch,
 #      schedule, ...) -> no crates, `trusty_common=true`: the pre-publish shards
@@ -53,9 +56,12 @@
 # Output: `key=value` lines on stdout, also appended to $GITHUB_OUTPUT when set:
 #   count=<n>  crates=<space-separated>  reason=<one line>
 #   matrix={"include":[{"leg":1,"total":L,"crates":"a b"},...]}
-#   trusty_common=true|false   (selected; left out of `crates` and `matrix`)
+#   trusty_common=true|false|held   (selected; left out of `crates` and `matrix`)
 #
-# Exit: 0 on every answer, including "no crates". Non-zero only when
+# Exit: 0 on every answer, including "no crates". 10 when the selector holds
+#   (#14240: its exit 10, a changed path no rule knows): no `count`, `crates` or
+#   `matrix`, `trusty_common=held`, and the paths with the next step in the log
+#   and in $GITHUB_STEP_SUMMARY when set. Otherwise non-zero only when
 #   select-test-crates.sh itself exits non-zero (a malformed invocation) or on
 #   a malformed invocation of this script, so the caller's job goes red rather
 #   than guessing.
@@ -134,7 +140,40 @@ finish_empty() {
   exit 0
 }
 
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+selector_err="$(mktemp)" || exit 1
+trap 'rm -f "$selector_err"' EXIT
+selected=""
+# select_crates <select-test-crates.sh args> — sets `selected`; ends the plan
+# when the selector holds or fails.
+select_crates() {
+  local rc reason
+  selected="$("${HERE}/select-test-crates.sh" "$@" 2>"$selector_err")"
+  rc=$?
+  cat "$selector_err" >&2
+  # #14240: a hold is neither "no crates" nor "all crates": someone has to look
+  # at the paths before any test leg runs.
+  if [ "$rc" -eq 10 ]; then
+    reason="held: $(grep -c '^select-test-crates: unclassified path: ' "$selector_err") unclassified path(s), no test leg started"
+    emit reason "$reason"
+    emit trusty_common held
+    echo "::error::${reason}. The lines above name each path and the next step." >&2
+    if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+      # Indented: a code block, whatever a path holds.
+      printf '## Affected-crate plan: %s\n\n%s\n' "$reason" "$(sed 's/^/    /' "$selector_err")" >>"$GITHUB_STEP_SUMMARY"
+    fi
+    exit 10
+  fi
+  if [ "$rc" -ne 0 ]; then
+    echo "::error::select-test-crates.sh failed — cannot plan the affected-crate test run" >&2
+    exit 1
+  fi
+}
+
 if [ "$DOCS_ONLY" = "true" ]; then
+  if [ -z "$EVENT_NAME" ] || [ "$EVENT_NAME" = "pull_request" ]; then
+    select_crates --classify-only "$@"
+  fi
   finish_empty "no affected crates: Cargo-inert change set (docs_only=true)"
 fi
 
@@ -149,11 +188,7 @@ if [ -n "$EVENT_NAME" ] && [ "$EVENT_NAME" != "pull_request" ]; then
   finish_empty "no affected crates: ${EVENT_NAME} run — the pre-publish shards test the whole workspace"
 fi
 
-HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-if ! selected="$("${HERE}/select-test-crates.sh" "$@")"; then
-  echo "::error::select-test-crates.sh failed — cannot plan the affected-crate test run" >&2
-  exit 1
-fi
+select_crates "$@"
 
 crates=()
 dropped=()

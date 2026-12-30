@@ -5,7 +5,7 @@ were in source; each must keep working now that it is merged with the
 current page.
 What: runs the page's own script under Node against the stand-in DOM of
 ``test_threads_client.py``; fetch answers from its test-only table, and the
-steps below wrap ``fetch`` to hold or fail one call. EventSource is a stub
+steps below wrap ``fetch`` to hold or fail one call. The turn stream is a stub
 whose listeners the test fires. ``ActionRowRuleTests`` reads the declared
 CSS without a browser (the ``test_layout.RuleTests`` approach).
 Skipped when ``node`` is not installed.
@@ -37,7 +37,7 @@ STEPS = r"""
   release(); await tick();
   out.receiving = sendLabel();
   global.fetch = realFetch;
-  fire(sources[sources.length - 1], "done", {}); await tick();
+  await fire(sources[sources.length - 1], "done", {}); await tick();
   out.idle = sendLabel();
   const thread = () => byId.events.children.find((t) => t.dataset.assistant === "uat");
   const evs = () => thread().children.filter((n) => /\bev\b/.test(n.className));
@@ -51,27 +51,27 @@ STEPS = r"""
   byId.text.value = "second"; byId.compose.onsubmit({ preventDefault() {} }); await tick();
   const es3 = sources[sources.length - 1], fold3 = fold(evs().pop());
   out.fold_before = fold3.hidden;
-  fire(es3, "tool", { state: "running" }); fire(es3, "tool", { state: "done" });
+  await fire(es3, "tool", { state: "running" }); await fire(es3, "tool", { state: "done" });
   out.fold_during = { hidden: fold3.hidden, activity: fold3.children[0].dataset.activity };
-  fire(es3, "tool", { state: "running" }); fire(es3, "tool", { state: "done" });
-  fire(es3, "chunk", { text: "Checked twice." }); fire(es3, "done", {}); await tick();
+  await fire(es3, "tool", { state: "running" }); await fire(es3, "tool", { state: "done" });
+  await fire(es3, "chunk", { text: "Checked twice." }); await fire(es3, "done", {}); await tick();
   const sum3 = fold3.children[0];
   out.fold_after = { shown: fold(evs().pop()) === fold3 && !fold3.hidden, activity: sum3.dataset.activity, label: sum3.attrs["aria-label"] };
   // 4. A named tool step, a delegation and a handoff, streamed and then saved.
   const stepsOf = (f) => f.children[1].children.map((li) => li.textContent);
   byId.text.value = "third"; byId.compose.onsubmit({ preventDefault() {} }); await tick();
   const es4 = sources[sources.length - 1], fold4 = fold(evs().pop());
-  fire(es4, "tool", { state: "running", name: "search_docs" });
+  await fire(es4, "tool", { state: "running", name: "search_docs" });
   out.named_running = stepsOf(fold4);
-  fire(es4, "tool", { state: "done" });
-  const fireIf = (es, k, d) => { if (es.l[k]) fire(es, k, d); }; // an unheard event is dropped, as in a browser
-  fireIf(es4, "delegation", { agent: "research", text: "find the plan" });
-  fireIf(es4, "handoff", { target: "qa" });
-  fire(es4, "chunk", { text: "Handed on." }); fire(es4, "done", {}); await tick();
+  await fire(es4, "tool", { state: "done", ms: 2000 });
+  await fire(es4, "delegation", { agent: "research", text: "find the plan" });
+  await fire(es4, "handoff", { target: "qa" });
+  await fire(es4, "chunk", { text: "Handed on." }); await fire(es4, "done", {}); await tick();
   out.live_steps = { steps: stepsOf(fold4), activity: fold4.children[0].dataset.activity };
   const SAVED = { id: "thr_saved", assistant: "uat", name: "Saved", project: "notes", project_source: "root", parent: null, updated: 9,
     turns: [{ turn_id: "turn_s", text: "saved question", at: 1764864000, attachments: [], reply: "Done.", viz: null, state: "done",
-      work: [{ kind: "tool", name: "read_file", ms: 1000 }, { kind: "tool", ms: 1000 }, { kind: "delegation", agent: "qa", text: "check it" }, { kind: "handoff" }],
+      work: [{ kind: "tool", name: "read_file", ms: 1000 }, { kind: "tool", ms: 1000 }, { kind: "delegation", agent: "qa", text: "check it" }, { kind: "handoff" },
+        { kind: "tool", name: "host.example.com", failed: true }, { kind: "tool", name: "gmail_read", state: "running" }],
       result: "Done.", worked_ms: 3000, files: [] }] };
   const LIST = { threads: [{ id: "thr_saved", assistant: "uat", name: "Saved", project: "notes", parent: null, updated: 9, turn_count: 1 }], assistants: ["uat"] };
   global.fetch = async (url, opts) => {
@@ -90,7 +90,7 @@ STEPS = r"""
   out.submitted = { saved: saved5.title, described: saved5.attrs["aria-description"],
     want: "Submitted " + new Date(1764864000 * 1000).toLocaleString() };
   // 6. A send the server refuses puts its text and attachments back into the message box.
-  byId.file.files = [{ name: "a.md", size: 3 }]; byId.file.onchange(); await tick();
+  byId.file.files = [new File(["abc"], "a.md")]; byId.file.onchange(); await tick();
   global.fetch = async (url, opts) => /chat\/turn$/.test(url)
     ? { ok: false, status: 503, json: async () => ({ error: "backend down" }) } : realFetch(url, opts);
   byId.text.value = "lost words"; byId.compose.onsubmit({ preventDefault() {} });
@@ -149,15 +149,18 @@ class LiveParityClientTests(unittest.TestCase):
         self.assertRegex(a["label"], r"^Worked for \d+s · 2 tool calls$")
 
     def test_tool_steps_carry_their_names_and_delegations_are_steps(self) -> None:
-        self.assertEqual(self.got["named_running"], ["search_docs \u00b7 running (content hidden)"])
+        self.assertEqual(self.got["named_running"], ["Searching documents \u00b7 running (content hidden)"])
         live = self.got["live_steps"]
         self.assertEqual(len(live["steps"]), 3, live)
-        self.assertRegex(live["steps"][0], r"^search_docs \u00b7 done \u00b7 \d+s$")
-        self.assertEqual(live["steps"][1:], ["Delegated to research \u00b7 find the plan", "Delegated to qa"])
+        self.assertEqual(live["steps"], ["Searching documents \u00b7 done \u00b7 2s",
+                                         "Delegating work \u00b7 done \u00b7 to research \u00b7 find the plan",
+                                         "Delegating work \u00b7 done \u00b7 to qa"])
         self.assertEqual(live["activity"], "1 tool call \u00b7 2 delegations")
         self.assertEqual(self.got["saved_steps"], {
-            "steps": ["read_file \u00b7 done \u00b7 1s", "Tool step 2 \u00b7 done \u00b7 1s", "Delegated to qa \u00b7 check it", "Delegated"],
-            "activity": "2 tool calls \u00b7 2 delegations"})
+            "steps": ["Reading a document \u00b7 done \u00b7 1s", "Using a tool \u00b7 done \u00b7 1s",
+                      "Delegating work \u00b7 done \u00b7 to qa \u00b7 check it", "Delegating work \u00b7 done",
+                      "Using a tool \u00b7 failed", "Reading mail \u00b7 ended"],
+            "activity": "4 tool calls \u00b7 2 delegations"})
 
     def test_the_owner_message_says_when_it_was_submitted(self) -> None:
         sub = self.got["submitted"]

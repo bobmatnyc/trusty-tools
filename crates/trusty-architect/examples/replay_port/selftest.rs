@@ -7,8 +7,11 @@
 //! What: [`run`] reads the same `case.json`, builds the same things in the
 //! working directory, and runs the port on the frozen clock with this
 //! example as every ported child ([`datg`], `dashboard-db`, [`sync`]), so
-//! the children stamp the stores at the recorded instant too. It names the
-//! sandbox root as the canary root.
+//! the children stamp the stores at the recorded instant too. #13850: the
+//! canary refuses a root that holds the live stores, and the script wrote the
+//! sandbox's own; so the canary root is a directory beside the sandbox,
+//! seeded from the sandbox's stores and copied back over them after the run
+//! ([`CANARY_STORES`]), and the recorded writes compare as the script made them.
 //! Test: `runtime_selftest_recordings_replay_clean_against_the_port`.
 
 use std::collections::BTreeMap;
@@ -28,6 +31,45 @@ use super::test_support::serve;
 
 /// The made-up ledger code of the recordings (`PREFIX` in `shim.py`).
 const PREFIX: &str = "zq-";
+
+/// #13850: the stores the canary writes, relative to a checkout.
+const CANARY_STORES: [&str; 4] = [
+    "local/il",
+    "local/owner-queue",
+    "local/owner-queue-archive",
+    "local/ilio",
+];
+
+/// `from` copied to `to`, a tree at a time; symlinks are not followed.
+fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
+    let kind = std::fs::symlink_metadata(from)?.file_type();
+    if kind.is_dir() {
+        std::fs::create_dir_all(to)?;
+        for entry in std::fs::read_dir(from)? {
+            let entry = entry?;
+            copy_tree(&entry.path(), &to.join(entry.file_name()))?;
+        }
+        Ok(())
+    } else if kind.is_symlink() {
+        std::os::unix::fs::symlink(std::fs::read_link(from)?, to)
+    } else {
+        std::fs::copy(from, to).map(|_| ())
+    }
+}
+
+/// Each of [`CANARY_STORES`] that `from` has, in place of `to`'s.
+fn mirror_stores(from: &Path, to: &Path) -> std::io::Result<()> {
+    for rel in CANARY_STORES {
+        let (src, dst) = (from.join(rel), to.join(rel));
+        if std::fs::symlink_metadata(&dst).is_ok() {
+            std::fs::remove_dir_all(&dst)?;
+        }
+        if std::fs::symlink_metadata(&src).is_ok() {
+            copy_tree(&src, &dst)?;
+        }
+    }
+    Ok(())
+}
 
 /// `case.json` (see `driver.py`).
 #[derive(Deserialize)]
@@ -82,9 +124,14 @@ pub fn run(rest: &[String], at: f64) -> Outcome {
         Err(e) => return fail(e),
     };
     let env = |k: &str| std::env::var(k).ok();
+    let name = root.file_name().map(|n| n.to_string_lossy().into_owned());
+    let canary = root.with_file_name(format!("{}-canary", name.unwrap_or_default()));
+    if let Err(e) = std::fs::create_dir(&canary).and_then(|()| mirror_stores(&root, &canary)) {
+        return fail(format!("canary root {}: {e}", canary.display()));
+    }
     let mut args = vec![
         "--canary-root".to_owned(),
-        root.to_string_lossy().into_owned(),
+        canary.to_string_lossy().into_owned(),
     ];
     args.extend(rest.iter().cloned());
     let done = selftest(
@@ -105,6 +152,11 @@ pub fn run(rest: &[String], at: f64) -> Outcome {
             prefix: PREFIX,
         },
     );
+    let back = mirror_stores(&canary, &root);
+    let _ = std::fs::remove_dir_all(&canary);
+    if let Err(e) = back {
+        return fail(format!("canary stores back to the sandbox: {e}"));
+    }
     let cache = root.join("local/cache");
     if cache.join("tasks.sql").exists() {
         // The database is built for the run, as in the driver.

@@ -132,6 +132,8 @@ async fn a_vector_only_hit_has_no_bm25_raw_and_no_json_key() {
 /// intent match a snapshot taken before the field existed. Scores are compared
 /// as raw bits, so any change to RRF, the intent weights, a floor or the grep
 /// merge fails here.
+/// #12809 re-pinned the `Conceptual` scores for weights 0.7/0.3; the order and
+/// every other intent's scores are the original snapshot.
 ///
 /// Test: this test.
 #[tokio::test]
@@ -229,11 +231,11 @@ const SNAPSHOT: &str = concat!(
     "src/db.rs:1:4 3bf83e10\n",
     "# Conceptual\n",
     "src/session.rs:1:4 3c864b8a\n",
-    "src/user.rs:1:6 3c83b5a7\n",
-    "src/auth.rs:1:5 3c80d368\n",
-    "src/pay.rs:1:6 3c500d02\n",
-    "src/render.rs:1:3 3c49a634\n",
-    "src/db.rs:1:4 3c46980d\n",
+    "src/user.rs:1:6 3c837ff6\n",
+    "src/auth.rs:1:5 3c813d1c\n",
+    "src/pay.rs:1:6 3c360b61\n",
+    "src/render.rs:1:3 3c30716d\n",
+    "src/db.rs:1:4 3c2dc50b\n",
     "# BugDebt\n",
     "src/pay.rs:1:6 3c8577f9\n",
     "src/render.rs:1:3 3ad6df43\n",

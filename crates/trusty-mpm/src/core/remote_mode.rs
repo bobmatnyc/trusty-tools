@@ -88,9 +88,7 @@ pub fn remote_mode(path: &Path) -> Result<RemoteMode, String> {
     if let Some(url) = crate::core::git_origin::get_origin_url(path)? {
         return Ok(RemoteMode::Origin(url));
     }
-    let out = trusty_common::git::command()
-        .arg("-C")
-        .arg(path)
+    let out = trusty_common::git::command_in(path)
         .args(["rev-parse", "--show-toplevel"])
         .output()
         .map_err(|e| format!("could not run `git rev-parse` in '{}': {e}", path.display()))?;
@@ -206,9 +204,7 @@ pub fn local_only_spawn_vars(root: &Path, config: &MpmConfig) -> Vec<(String, St
 /// `local_default_branch_refuses_when_none_exists`.
 pub fn local_default_branch(repo: &Path) -> Result<String, String> {
     let git = |args: &[&str]| {
-        trusty_common::git::command()
-            .arg("-C")
-            .arg(repo)
+        trusty_common::git::command_in(repo)
             .args(args)
             .output()
             .ok()

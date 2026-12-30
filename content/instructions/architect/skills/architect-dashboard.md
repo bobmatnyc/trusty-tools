@@ -50,7 +50,7 @@ search box above the sections. The main sections are, in order:
    answered, then a collapsed Done list.
 4. **Goals**: directed then standing, one row per goal (id, title, rank chip).
    Expanded: status, kind, finish line, next milestone, sessions, priorities.
-   Drag or the up/down buttons reorder.
+   Rank, park and complete change in the session chat, not on the page.
 5. **Sessions**: grouped Needs owner / Working / Waiting / Parked; one row per
    session with context use, agents, 24 h output tokens and state. The header
    shows the fleet aggregate from `meta/state.fleet_usage`.
@@ -115,7 +115,8 @@ control, and the Live page follows it.
 - `questions/<Q..>`: asked, asked_at, answer (one paragraph; Markdown links
   allowed), links, brief, session, status (open|cleared), answered_at,
   cleared_at, updated. When an answer changes later, update the doc in place.
-- `goal_reorders`, `goal_removals`: written by the page (status `new`).
+- `goal_removals`: written by the page (status `new`). `goal_reorders`: written by
+  earlier page versions only; act on one that is still `new`.
 - `watch_changes/<id>`: key, action (watch|unwatch), status
   (new|applied|failed|dismissed), created, by, done_at, message. Written by the
   page; only `scripts/watch-apply.py` sets `applied` or `failed`.

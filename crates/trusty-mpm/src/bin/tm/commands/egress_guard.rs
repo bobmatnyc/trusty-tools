@@ -51,6 +51,7 @@ use crate::commands::egress_guard_slack_read::{lift, load_allowlist};
 use crate::commands::egress_guard_taint::{
     POLICY_CHECK, TAINT_CHECK, policy_not_ready_reason, taint_verdict,
 };
+use crate::commands::egress_guard_tmux_kill as tmux_kill;
 use crate::commands::egress_verdict_client::cached_policy_ready;
 use crate::commands::hook_stdin::{
     HookStdinError, PM_GUARD_STDIN_TIMEOUT, exit_after_decision, read_stdin_hook_payload_strict,
@@ -59,6 +60,7 @@ use crate::commands::pm_guard_deny_log::{DenyContext, post_deny_audit, record_de
 use crate::commands::pm_guard_floor::ArchitectGate;
 use crate::commands::pm_guard_response::build_pm_guard_deny_response;
 use crate::commands::pm_guard_trust_anchor::{HookEnv, TRUST_ANCHOR_RULE, evaluate};
+use crate::commands::pm_guard_work_budget as work_budget;
 use trusty_mpm::core::channels_readiness::{NotReady, policy_ready};
 use trusty_mpm::core::config::MpmConfig;
 use trusty_mpm::core::guard_policy;
@@ -364,11 +366,14 @@ where
 {
     match AssertUnwindSafe(run).catch_unwind().await {
         Ok(response) => response,
-        // #10641: GP-048.
-        Err(_) => Some(build_pm_guard_deny_response(
-            &guard_policy::EGRESS_GUARD_PANIC,
-            PANIC_REASON,
-        )),
+        Err(caught) => Some(match work_budget::refusal(&*caught) {
+            // A spent work budget is a refusal, not a panic.
+            Some(reason) => {
+                build_pm_guard_deny_response(&guard_policy::UNCLASSIFIABLE_COMMAND, reason)
+            }
+            // #10641: GP-048.
+            None => build_pm_guard_deny_response(&guard_policy::EGRESS_GUARD_PANIC, PANIC_REASON),
+        }),
     }
 }
 
@@ -376,7 +381,8 @@ where
 ///
 /// What: the stdin read under `PM_GUARD_STDIN_TIMEOUT`, then [`verdict`], the
 /// #10387 Slack read [`lift`], the #10447 Architect lift, the #11194 owner-DM
-/// lift, the #11273 main-session read lift and the taint arm.
+/// lift, the #11273 main-session read lift, the taint arm and, on a call all
+/// of them allow, the #14510 tmux kill rule.
 /// An allowed Slack read prints its audit line on stderr; an allowed
 /// Architect, owner-DM or main-session read call is denied unless its audit
 /// line is appended. A
@@ -417,6 +423,8 @@ async fn guard_once(url: &str) -> Option<serde_json::Value> {
     let verdict = pm_dm::audited(verdict, pm_dm_allowed, audit.as_deref(), &now);
     // #11273: the main-session read allow, audited to the same file, same rule.
     let verdict = main_read::audited(verdict, main_read_allowed, audit.as_deref(), &now);
+    // #14510: the shared tmux server's kill, which pm-guard judges when it is on.
+    let verdict = tmux_kill::check(verdict, &read, home, url);
     let Verdict::Deny { check, reason } = verdict else {
         // #10387: one audit line per allowed read, no call content.
         if let Some(allowed) = slack_read {
@@ -461,6 +469,7 @@ async fn guard_once(url: &str) -> Option<serde_json::Value> {
 /// taint arm asks for its policy verdict (#8454 VC) and the audit POST goes to.
 /// Test: `tests/tm_hook_egress_guard_8454.rs`.
 pub(crate) async fn egress_guard(url: &str) -> anyhow::Result<()> {
+    work_budget::open(work_budget::CALL_LIMIT);
     if let Some(response) = deny_on_panic(guard_once(url)).await {
         println!("{response}");
         exit_after_decision();

@@ -244,6 +244,7 @@ pub fn build_request(f: &VerifiedFinding, t: &FindingTrace, llm_model: &str) -> 
         temperature: VERDICT_TEMPERATURE,
         max_tokens: VERDICT_MAX_TOKENS,
         response_schema: Some(verdict_schema()),
+        reasoning: None,
     }
 }
 

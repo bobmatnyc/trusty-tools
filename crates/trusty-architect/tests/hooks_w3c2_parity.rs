@@ -483,6 +483,46 @@ fn a_secondary_user_prompt_gives_no_owner_signal_or_names() {
     }
 }
 
+/// Why: #13875: the guard adds no marker when it cannot promote a request, so a
+/// prompt hook that fails must not drop the one line that says so.
+/// What: `pending_output::run_guarded` with a request staged and a pending
+/// source that raises: the error is kept and stdout is the `GUARDED TURN:`
+/// context; with none staged, or for a poll, stdout is empty.
+/// Test: this test.
+#[test]
+fn a_guarded_prompt_keeps_its_line_past_a_raise() {
+    for (staged, extra, kept) in [
+        (true, serde_json::json!({}), true),
+        (false, serde_json::json!({}), false),
+        (
+            true,
+            serde_json::json!({"prompt": "[poll 11:20Z] go"}),
+            false,
+        ),
+    ] {
+        let dir = tempfile::tempdir().expect("tmp");
+        let p = dir.path().join("state.json");
+        let fake = Fake {
+            src: serde_json::json!({"pending": {"raise": ["ValueError", "bad store"]}}),
+            calls: RefCell::new(Vec::new()),
+        };
+        let ctx = pending_output::Context {
+            state_path: &p,
+            now: 1000.0,
+            owner_name: OWNER,
+        };
+        let mut d = serde_json::json!({"hook_event_name": "UserPromptSubmit",
+            "session_id": "s1", "prompt": "hi"});
+        if let (Some(o), Value::Object(e)) = (d.as_object_mut(), extra) {
+            o.extend(e);
+        }
+        let out = pending_output::run_guarded(d.to_string().as_bytes(), staged, &fake, &ctx);
+        assert!(out.error.is_some(), "{staged} {d}");
+        assert_eq!(out.stdout.contains("GUARDED TURN: "), kept, "{staged} {d}");
+        assert_eq!(out.stdout.is_empty(), !kept, "{staged} {d}");
+    }
+}
+
 /// Why: a golden is parity evidence only against the scripts it came from.
 /// What: the `source` record names [`CHECKOUT_SHA`] and both hook scripts,
 /// and every provenance check of `source_problems` holds.

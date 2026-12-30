@@ -70,15 +70,19 @@ impl SessionManager {
     /// transition — except that `cause` is recorded instead of an assumed
     /// [`StopCause::Deliberate`]. Unlike the boot reconciler's `get_or_insert`,
     /// this ASSIGNS: a session that was running until this call has no earlier
-    /// cause worth preserving.
+    /// cause worth preserving. #13833: except a run's own end, which the store
+    /// keeps against [`StopCause::Unexpected`]; the answer carries the stored cause.
     /// #8942: a live record of a protected kind is refused with
     /// [`ManagedError::InvalidState`] before any tmux call, and a kill-floor
     /// refusal ([`ManagedError::KillRefused`]) returns before the record moves.
-    /// Test: `stop_records_deliberate_cause` in `stop_cause_tests`;
+    /// #13708: unless its tmux session is proven gone, which answers `Stopped`.
+    /// Test: `stopping_a_dead_architect_is_a_stopped_result_not_a_conflict_13708`;
+    /// `stop_records_deliberate_cause` in `stop_cause_tests`;
     /// `stop_refuses_an_architect_record_and_never_signals_it`,
     /// `an_undeterminable_floor_aborts_stop_and_decommission_of_an_ordinary_session`;
     /// `reap_marks_a_targeted_kill_deliberate`,
     /// `reap_leaves_a_whole_server_loss_auto_resumable`,
+    /// `a_server_loss_after_a_clean_finish_stays_completed`,
     /// `reap_dead_managed_sessions_marks_stopped` in
     /// [`crate::daemon::state`]'s tests.
     pub async fn stop_with_cause(
@@ -144,6 +148,16 @@ impl SessionManager {
                 ),
             ));
         }
+        // #13708: the Architect's record with its tmux session proven gone has
+        // nothing to refuse for; it reads `Stopped` and the stop is a no-op.
+        if super::architect::refuses_verbs(record.kind, &record.state)
+            && let Ok(record) = self.settle_tmux_gone(id).await
+        {
+            return Ok(StopReport {
+                record,
+                runtime: RuntimeTeardown::Absent,
+            });
+        }
         super::architect::refuse_protected(&record, super::architect::ProtectedVerb::Stop)?;
         // #8935: classify before the snapshot. A capture by name would write
         // whichever session holds the name now — possibly another session's,
@@ -171,7 +185,13 @@ impl SessionManager {
         // every "end this session" request, and an automatic resume must not
         // undo one of those.
         record.stop_cause = Some(cause);
-        self.store.write().await.upsert(record.clone()).await?;
+        // #13833: the store keeps a run's own end against
+        // `Unexpected`; answer with what it holds.
+        let record = {
+            let mut store = self.store.write().await;
+            store.upsert(record).await?;
+            store.cached_get(id)?
+        };
         // #7087: a stopped session leaves the active-project set.
         self.bump_residency_generation();
         // #8433 (Dfc): a requested stop ends the managed session, so its

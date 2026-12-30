@@ -230,6 +230,7 @@ mod tests {
             source_id: None,
             task: None,
             cwd: None,
+            conversation_lost: None,
             claude_session_id: None,
             deliverable_id: None,
             pane_id: None,
@@ -243,6 +244,7 @@ mod tests {
             auto_resume_parked: None,
             kind: None,
             parent_session_id: None,
+            search_index_warning: None,
         };
         let items = vec![summary("m-1", "tmpm-red-owl"), summary("m-2", "api")];
         assert_eq!(

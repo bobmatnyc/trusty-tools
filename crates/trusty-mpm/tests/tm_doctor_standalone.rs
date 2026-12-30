@@ -333,6 +333,64 @@ fn tm_doctor_dir_names_the_target_project_not_the_cwd() {
     );
 }
 
+/// #13141: the report names a plan runner that launchd holds but that is not
+/// running.
+///
+/// The scratch HOME holds one assistant and the job's plist, and a fake
+/// `launchctl` first on `PATH` answers for it. Off macOS the row prints as not
+/// applicable.
+#[test]
+fn tm_doctor_reports_a_stopped_plan_runner() {
+    let home = tempfile::tempdir().expect("scratch home");
+    let cwd = tempfile::tempdir().expect("scratch cwd");
+    let assistant = home.path().join("trusty-agents").join("demo");
+    let agents = home.path().join("Library").join("LaunchAgents");
+    let bin = home.path().join("fake-bin");
+    for dir in [&assistant, &agents, &bin] {
+        std::fs::create_dir_all(dir).expect("fixture directory");
+    }
+    std::fs::write(assistant.join("instructions.md"), "").expect("instructions");
+    std::fs::write(agents.join("com.trusty.assistants.plan.plist"), "").expect("plist");
+    let fake = bin.join("launchctl");
+    let script = "#!/bin/sh\n\
+                  case \"$1\" in\n\
+                  print) printf 'job = {\\n\\tstate = not running\\n\\tlast exit code = 1\\n}\\n' ;;\n\
+                  print-disabled) printf 'disabled services = {\\n}\\n' ;;\n\
+                  esac\n";
+    trusty_common::exec_stub::write_executable(&fake, script).expect("write fake launchctl");
+    // The first exec of a new script can stall for seconds on macOS (#12689).
+    let warmed = std::process::Command::new(&fake).status();
+    assert!(warmed.expect("warm the fake").success());
+
+    let path = format!(
+        "{}:{}",
+        bin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let output = common::tm_command_in(home.path())
+        .env("PATH", path)
+        .env("TRUSTY_MPM_LAUNCH_AGENTS_DIR", &agents)
+        .env_remove("TA_ASSISTANTS_DIR")
+        .env_remove("TAGENT_ASSISTANTS_DIR")
+        .arg("doctor")
+        .current_dir(cwd.path())
+        .output()
+        .expect("failed to spawn `tm doctor`");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let rows: Vec<&str> = stdout
+        .lines()
+        .filter(|line| line.contains(" plan_runner "))
+        .collect();
+    assert_eq!(rows.len(), 1, "stdout:\n{stdout}");
+    let expected = if cfg!(target_os = "macos") {
+        "but not running (state: not running, last exit code 1); due plans do not start — \
+         `ta plan install-agent --load --restart` restarts it"
+    } else {
+        "not applicable on this platform"
+    };
+    assert!(rows[0].contains(expected), "{}", rows[0]);
+}
+
 /// #12475: a report with a FAIL row exits non-zero.
 ///
 /// A scratch HOME with no installed content and no daemon fails by design

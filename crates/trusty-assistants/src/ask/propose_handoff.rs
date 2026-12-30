@@ -19,6 +19,8 @@
 //! `super::tests::tools_tests::propose_handoff_refuses_an_unset_project_dir`,
 //! `super::tests::tools_tests::propose_handoff_to_the_architect_needs_no_project_dir`.
 
+use std::path::PathBuf;
+
 use async_trait::async_trait;
 use serde_json::{Value, json};
 use trusty_code::tools::{ToolExecutor, ToolResult};
@@ -35,12 +37,16 @@ pub const PROPOSE_HANDOFF_TOOL_NAME: &str = "propose_handoff";
 /// Test: `super::tests::tools_tests::propose_handoff_writes_only_a_pending_proposal`.
 pub struct ProposeHandoffTool {
     home: AssistantHome,
+    // See #12453: the user home the project check compares against.
+    user_home: Option<PathBuf>,
 }
 
 impl ProposeHandoffTool {
-    /// A tool for `home`. Touches no filesystem.
-    pub fn new(home: AssistantHome) -> Self {
-        Self { home }
+    /// A tool for `home`, checking project dirs against `user_home`
+    /// (#12453: [`crate::handoff::isolation::user_home`] in production).
+    /// Touches no filesystem.
+    pub fn new(home: AssistantHome, user_home: Option<PathBuf>) -> Self {
+        Self { home, user_home }
     }
 }
 
@@ -104,7 +110,8 @@ impl ToolExecutor for ProposeHandoffTool {
             },
         };
         let key = args.get("key").and_then(Value::as_str);
-        match propose(&self.home, target, key, task).await {
+        // See #12453: the stored user home, never `$HOME` at call time.
+        match propose(&self.home, self.user_home.as_deref(), target, key, task).await {
             Ok(report) => {
                 let instance = self.home.id();
                 let approve = format!("ta approve {instance} {}", report.key);

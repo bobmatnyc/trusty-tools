@@ -14,6 +14,11 @@
 //! handler does not serve (#12302): the `Host` guard (the console's listener
 //! checks it) and the SSE stream (not served). Each is held to the golden of
 //! the request it now answers as.
+//!
+//! #14001: every write here needs an allowed `Origin`, where the Python
+//! checked one only when sent. The write cases that sent none now send
+//! `http://127.0.0.1:{port}`, which the Python admits with the same answer;
+//! the no-Origin refusals are in `tests/dashboard_origin_required.rs`.
 
 mod golden_source;
 
@@ -39,14 +44,11 @@ const PORT: u16 = 7890;
 
 /// Case -> the golden case whose expectation it now carries (#12302), with
 /// why. A `HEAD` keeps the headers and drops the body.
-const MOVED: [(&str, &str); 5] = [
+const MOVED: [(&str, &str); 3] = [
     // The Host guard moved to the console's listener: these are now served.
     ("guard-host-foreign", "page-root"),
     ("guard-host-missing", "page-root"),
     ("guard-host-port-mismatch", "config-json"),
-    // The SSE stream is not served: the route table's unknown-path 404.
-    ("api-events", "unknown-path"),
-    ("api-events-head-405", "unknown-path"),
 ];
 
 fn fixture(name: &str) -> PathBuf {

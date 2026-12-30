@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
 use crate::core::architect_launch::ARCHITECT_DIR;
+use crate::core::presence_computer::{self, ComputerGrant};
 use crate::core::presence_key::GrantKey;
 use crate::core::presence_store::{
     FileFault, random_hex, read_owner_only, sealed_message, valid_token,
@@ -94,24 +95,57 @@ pub struct Pending {
     pub expires: u64,
     /// HMAC-SHA256 over every other field, hex.
     pub mac: String,
+    /// #13963: the broker-resolved fields of a `computer_grant` request;
+    /// absent (and not serialized) for a `claude` request, so existing
+    /// sealed requests keep their bytes and their seal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub computer: Option<ComputerGrant>,
+}
+
+/// What a request asks presence for (#13963).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// Architect trust-anchor presence for a `claude`.
+    Claude,
+    /// One computer-automation grant; never Architect presence.
+    ComputerGrant,
 }
 
 impl Pending {
     fn message(&self) -> Vec<u8> {
-        sealed_message(
-            TAG,
-            &[
-                &self.id,
-                &self.pid.to_string(),
-                &self.start_time.to_string(),
-                &self.project,
-                &self.session,
-                &self.action,
-                &self.action_hash,
-                &self.created.to_string(),
-                &self.expires.to_string(),
-            ],
-        )
+        let (pid, start, created, expires) = (
+            self.pid.to_string(),
+            self.start_time.to_string(),
+            self.created.to_string(),
+            self.expires.to_string(),
+        );
+        let mut fields: Vec<&str> = vec![
+            &self.id,
+            &pid,
+            &start,
+            &self.project,
+            &self.session,
+            &self.action,
+            &self.action_hash,
+            &created,
+            &expires,
+        ];
+        // #13963: the kind and its fields are sealed only for a computer
+        // grant, so a `claude` request's message is unchanged.
+        let extra = self.computer.as_ref().map(ComputerGrant::seal_fields);
+        if let Some(extra) = &extra {
+            fields.extend(extra.iter().map(String::as_str));
+        }
+        sealed_message(TAG, &fields)
+    }
+
+    /// Which kind of request this is.
+    pub fn kind(&self) -> Kind {
+        if self.computer.is_some() {
+            Kind::ComputerGrant
+        } else {
+            Kind::Claude
+        }
     }
 
     /// The action text as any approver sees it: always labelled
@@ -192,11 +226,59 @@ pub fn pending_path(root: &Path, id: &str) -> Result<PathBuf, RequestError> {
 /// request file, readable or not, counts.
 /// Test: `a_request_round_trips_sealed_8878`, `the_pending_cap_is_16_8878`,
 /// `one_request_per_pid_per_two_minutes_8878`,
-/// `the_rate_window_holds_at_the_ttl_floor_8878`.
+/// `the_rate_window_holds_at_the_ttl_floor_8878`,
+/// `a_claude_request_cannot_copy_the_computer_render_prefix_13963`.
 pub fn create(
     root: &Path,
     key: &GrantKey,
     new: NewRequest,
+    ttl: Duration,
+    now: u64,
+) -> Result<Pending, RequestError> {
+    // #13963: a `claude` request may not pose as a computer grant.
+    if presence_computer::looks_rendered(&new.action) {
+        return Err(RequestError::OutOfBounds(
+            "a claude request's action cannot start with the computer_grant render prefix",
+        ));
+    }
+    create_kind(root, key, new, None, ttl, now)
+}
+
+/// Make a `computer_grant` request for the app process `pid` at `now`.
+///
+/// Why: #13963 — the approver must see broker-resolved fields, never a
+/// caller's text.
+/// What: refuses fields out of bounds ([`ComputerGrant::validate`]), then
+/// stores the daemon-rendered text (`presence_computer::render`) as the
+/// action, so the existing action hash binds the assertion to the fields.
+/// Cap and rate limit are shared with [`create`].
+/// Test: `the_action_text_is_rendered_from_every_field_13963`,
+/// `out_of_bounds_fields_are_refused_and_write_nothing_13963`.
+pub fn create_computer(
+    root: &Path,
+    key: &GrantKey,
+    target: (u32, u64),
+    grant: ComputerGrant,
+    ttl: Duration,
+    now: u64,
+) -> Result<Pending, RequestError> {
+    grant.validate().map_err(RequestError::OutOfBounds)?;
+    let (pid, start_time) = target;
+    let new = NewRequest {
+        pid,
+        start_time,
+        project: "trusty-computer".to_owned(),
+        session: presence_computer::KIND.to_owned(),
+        action: presence_computer::render(&grant, pid, start_time),
+    };
+    create_kind(root, key, new, Some(grant), ttl, now)
+}
+
+fn create_kind(
+    root: &Path,
+    key: &GrantKey,
+    new: NewRequest,
+    computer: Option<ComputerGrant>,
     ttl: Duration,
     now: u64,
 ) -> Result<Pending, RequestError> {
@@ -244,6 +326,7 @@ pub fn create(
         created: now,
         expires: now + ttl.as_secs(),
         mac: String::new(),
+        computer,
     };
     pending.mac = key.seal(&pending.message());
     let path = pending_path(root, &pending.id)?;
@@ -293,6 +376,20 @@ pub fn load(root: &Path, key: &GrantKey, id: &str, now: u64) -> Result<Pending, 
     Ok(pending)
 }
 
+/// Every live request at `now`, oldest first; unusable files are skipped.
+///
+/// Why: #13963 — the approval page lists what is waiting.
+/// Test: `pending_lists_live_requests_without_the_nonce_13963`.
+pub fn live(root: &Path, key: &GrantKey, now: u64) -> Result<Vec<Pending>, RequestError> {
+    let mut found: Vec<Pending> = scan(root, key)?
+        .into_iter()
+        .filter_map(|(_, p)| p.ok())
+        .filter(|p| p.created <= now && now < p.expires)
+        .collect();
+    found.sort_by(|a, b| a.created.cmp(&b.created).then_with(|| a.id.cmp(&b.id)));
+    Ok(found)
+}
+
 /// Request `id` with its file, seal, id and TTL span checked, whatever the
 /// time: [`load`] adds the checks against now.
 fn read_sealed(root: &Path, key: &GrantKey, id: &str) -> Result<Pending, RequestError> {
@@ -309,6 +406,13 @@ fn read_sealed(root: &Path, key: &GrantKey, id: &str) -> Result<Pending, Request
         return Err(RequestError::Forged);
     }
     if pending.id != id || pending.action_hash != action_hash(&pending.action) {
+        return Err(RequestError::Malformed);
+    }
+    // #13963: a computer grant's text is exactly the rendering of its fields.
+    if let Some(grant) = &pending.computer
+        && (grant.validate().is_err()
+            || pending.action != presence_computer::render(grant, pending.pid, pending.start_time))
+    {
         return Err(RequestError::Malformed);
     }
     if pending.expires < pending.created || pending.expires - pending.created > MAX_TTL.as_secs() {

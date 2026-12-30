@@ -92,8 +92,9 @@ chmod +x "$TMP_ROOT/bin/cargo"
 new_workspace() {
   local name="$1" with_assembler="${2:-with-assembler}" version="${3:-0.1.0}"
   local root="$TMP_ROOT/$name"
-  mkdir -p "$root/scripts" "$root/crates/demo-crate/changelog.d"
+  mkdir -p "$root/scripts/lib" "$root/crates/demo-crate/changelog.d"
   cp "$SCRIPT_DIR/bump-version.sh" "$root/scripts/bump-version.sh"
+  cp "$SCRIPT_DIR/lib/require_full.sh" "$root/scripts/lib/"
   if [ "$with_assembler" = "with-assembler" ]; then
     cp "$SCRIPT_DIR/assemble-changelog.sh" "$root/scripts/assemble-changelog.sh"
     chmod +x "$root/scripts/assemble-changelog.sh"

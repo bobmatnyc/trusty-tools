@@ -357,6 +357,8 @@ pub fn router(state: Arc<DaemonState>) -> Router {
         .merge(super::managed_routes::sync_assets::router())
         // #9313: `tm sessions rebind <id>|--all` — a record update only.
         .merge(super::managed_routes::rebind::router())
+        // #13708: settle one record whose tmux session is gone.
+        .merge(super::managed_routes::settle::router())
         // #9162: `tm sessions output <managed name>`.
         .merge(super::managed_routes::output::router())
         .route(

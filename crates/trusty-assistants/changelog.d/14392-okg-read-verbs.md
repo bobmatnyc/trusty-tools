@@ -1,0 +1,2 @@
+Added
+- `ta okg types|list|suggest|search|neighbours <instance>` reads one assistant's own knowledge tree and writes nothing: entity types with counts, entries by title, a typeahead over title words, a keyword search with the passage around the hit, and labelled relations both ways with ambiguous and unresolved links marked. `--json` prints a versioned answer with ids, sources, a page limit and a cursor; skipped files are counted in every answer. An instance whose home or okg folder is a link is refused ([#14392](https://github.com/bobmatnyc/trusty-tools/issues/14392))

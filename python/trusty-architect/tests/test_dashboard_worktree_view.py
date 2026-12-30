@@ -254,7 +254,8 @@ const kvOf = (row) => { const out = {}, dl = row.find((n) => n.className === "kv
 PAGE = open(INDEX, encoding="utf-8").read()
 SRC_FROM, SRC_TO = PAGE.index("const wtRef = "), PAGE.index("function renderSession(")
 BLOCK = PAGE[SRC_FROM:SRC_TO]
-STATE = "\n".join(re.search(r"^\s*(function %s\(.*)$" % n, PAGE, re.M).group(1) for n in ("stateLabel", "stateClass"))
+STATE = "\n".join(re.search(r"^\s*(function %s\(.*)$" % n, PAGE, re.M).group(1) for n in ("stateLabel", "stateClass", "goalIsDone"))
+STATE += "\n" + re.search(r"^\s*(const setAside = .*)$", PAGE, re.M).group(1)   # #14005: the goal links read the ledger's status
 REPO2 = "/r/other"
 H = {
     "sessions": [

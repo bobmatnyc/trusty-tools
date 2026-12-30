@@ -518,31 +518,57 @@ impl GitWorktreeFixture {
         );
     }
 
-    /// Create a bare `.base` clone inside the checkout and register a worktree
-    /// in ITS registry (#4207).
+    /// Clone the checkout bare to `clone` and register a worktree in the
+    /// clone's registry.
     ///
-    /// Why: a managed project has two checkouts that can own a worktree
-    /// registry, and `enumerate_registered_worktrees` interrogates both. Without
-    /// a fixture for the `.base` anchor, only the project-checkout half of that
-    /// contract is covered.
-    /// What: `git clone --bare` the checkout to `<repo>/.base`, then
-    /// `git -C <repo>/.base worktree add` at `<repo>/.base/.worktrees/<name>`.
-    /// Returns the worktree path.
-    /// Test: `enumerate_finds_worktree_registered_to_base_clone`.
-    pub(crate) fn add_base_clone_worktree(&self, name: &str) -> PathBuf {
-        let base = self.repo.join(".base");
+    /// Why: the old layout (`<repo>/.base`) and other bare layouts have a
+    /// common directory that is not called `.git`.
+    /// What: `git clone --bare` to `clone`, then `worktree add` at
+    /// `<clone's parent>/.worktrees/<name>`, or at `<clone>/.worktrees/<name>`
+    /// for a clone named `.base`. The clone is named with `--git-dir`. Returns
+    /// the worktree path.
+    /// Test: `a_worktree_of_a_bare_clone_and_its_branch_are_removed`.
+    pub(crate) fn add_bare_clone_worktree(&self, clone: &Path, name: &str) -> PathBuf {
+        let clone_arg = clone.to_str().expect("utf8 clone path");
+        git_ok(&self.repo, &["clone", "--bare", ".", clone_arg]);
+        let parent = if clone.file_name().is_some_and(|n| n == ".base") {
+            clone
+        } else {
+            clone.parent().expect("a clone has a parent")
+        };
+        let wt = parent.join(".worktrees").join(name);
         git_ok(
-            &self.repo,
+            clone,
             &[
-                "clone",
-                "--bare",
-                ".",
-                base.to_str().expect("utf8 base clone path"),
+                "--git-dir=.",
+                "worktree",
+                "add",
+                "-b",
+                &format!("session/{name}"),
+                wt.to_str().expect("utf8 worktree path"),
             ],
         );
-        let wt = base.join(".worktrees").join(name);
+        wt
+    }
+
+    /// A second, ordinary clone of the checkout at `<repos_root>/owner/second`.
+    ///
+    /// Why: tests that need two registries, whatever the worktree's location.
+    /// Test: `scan_reports_both_registries_for_the_same_path_prefix`.
+    pub(crate) fn second_clone(&self) -> PathBuf {
+        let second = self.repos_root.join("owner").join("second");
+        let arg = second.to_str().expect("utf8 clone path");
+        git_ok(&self.repo, &["clone", "-q", ".", arg]);
+        second
+    }
+
+    /// Register `<parent>/<name>` as a worktree of `clone`.
+    ///
+    /// Test: `scan_reports_both_registries_for_the_same_path_prefix`.
+    pub(crate) fn add_worktree_of(clone: &Path, parent: &Path, name: &str) -> PathBuf {
+        let wt = parent.join(name);
         git_ok(
-            &base,
+            clone,
             &[
                 "worktree",
                 "add",
@@ -680,6 +706,43 @@ impl GitWorktreeFixture {
         std::fs::write(wt.join("unpushed.txt"), "local only\n").expect("fixture: write file");
         git_ok(wt, &["add", "unpushed.txt"]);
         git_ok(wt, &["commit", "-m", "local only"]);
+    }
+
+    /// Add `<repo>/.claude/worktrees/<name>`, detached at `origin/main`'s tip,
+    /// with no sentinel (#13959).
+    ///
+    /// Why: the shape the 2026-12-21 sweep removed minutes after creation —
+    /// `git worktree add --detach <path> <sha>` at a just-merged main tip.
+    /// What: fetches, then `git worktree add --detach` at `origin/main`.
+    /// Test: `worktree_13959_a_fresh_detached_tree_at_origin_main_survives_the_remove_sweep`.
+    pub(crate) fn add_detached_at_origin_main(&self, name: &str) -> PathBuf {
+        let wt = self.repo.join(".claude").join("worktrees").join(name);
+        git_ok(&self.repo, &["fetch", "-q", "origin"]);
+        let shown = wt.to_str().expect("utf8 worktree path");
+        git_ok(
+            &self.repo,
+            &["worktree", "add", "-q", "--detach", shown, "origin/main"],
+        );
+        wt
+    }
+
+    /// Backdate `wt`'s git-dir `HEAD` and `index` mtimes by `by` (#13959).
+    ///
+    /// Why: the reclaim's idle-window gate dates a detached tree by those two
+    /// files, and a test cannot wait a day.
+    /// What: sets each file's mtime to now minus `by`.
+    /// Test: `worktree_13959_an_idle_detached_tree_at_origin_main_is_still_reclaimed`.
+    pub(crate) fn age_git_dir(wt: &Path, by: std::time::Duration) {
+        let git_dir = git_stdout_ok(wt, &["rev-parse", "--absolute-git-dir"]);
+        let then = std::time::SystemTime::now() - by;
+        for leaf in ["HEAD", "index"] {
+            let file = Path::new(git_dir.trim()).join(leaf);
+            std::fs::File::options()
+                .write(true)
+                .open(&file)
+                .and_then(|f| f.set_modified(then))
+                .unwrap_or_else(|e| panic!("fixture: backdate {}: {e}", file.display()));
+        }
     }
 }
 

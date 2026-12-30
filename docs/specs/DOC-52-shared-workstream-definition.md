@@ -18,7 +18,7 @@ spec_refs:
 
 **Status:** Draft (Rev 3)
 **Subsystem:** trusty-tools — cross-product (trusty-mpm, trusty-code, trusty-agents, trusty-memory) vocabulary for *workstream*, *task*, and *session*; plus workstream lifecycle and resource governance
-**Owner:** Engineering (trusty-mpm, trusty-code, trusty-agents coordination) / Bob Matsuoka
+**Owner:** Engineering (trusty-mpm, trusty-code, trusty-agents coordination) / owner
 **Last-updated:** 2026-08-01
 **Spec ID:** `SPEC-SHAREDWS-01~draft` … `SPEC-SHAREDWS-06~draft` (DOC-52)
 **Builds on:**

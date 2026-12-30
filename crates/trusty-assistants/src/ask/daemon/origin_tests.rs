@@ -246,6 +246,42 @@ fn the_origin_travels_on_the_wire_and_an_unknown_one_still_parses() {
     assert_eq!(unknown.origin, Some(Unknown));
 }
 
+/// #12800: a check turn goes at version 8, which a daemon that would run it
+/// with its read-only tools refuses; this daemon runs it, with no tool.
+#[tokio::test]
+async fn a_check_turn_is_refused_by_an_older_daemon() {
+    use crate::ask::AskKind;
+    use crate::ask::AskOrigin::Check;
+    use crate::ask::daemon::client::thread_request_line;
+    use crate::ask::daemon::{CHECK_PROTOCOL_VERSION, OWNER_PROTOCOL_VERSION};
+    use crate::ask::{Origin, ThreadRef};
+
+    let thread = ThreadRef {
+        origin: Origin::Event,
+        key: "plan_abc@1".to_string(),
+    };
+    let (line, sent) = thread_request_line("q", None, AskKind::Ask, Some(&thread), Some(Check))
+        .expect("request line");
+    let value: Value = serde_json::from_str(&line).expect("json");
+    assert_eq!(sent, CHECK_PROTOCOL_VERSION);
+    assert_eq!(
+        (value["protocol"].clone(), value["origin"].clone()),
+        (json!(8), json!("check"))
+    );
+    // The daemon before #12800 answers 1 to 5 and refuses the rest.
+    assert!(!(1..=OWNER_PROTOCOL_VERSION).contains(&sent));
+
+    for via in VIAS {
+        let seen = seen_for(&value, via).await;
+        assert_eq!(seen.reply["answer"], "hi", "{:?}", seen.reply);
+        assert!(seen.tools.is_empty(), "{:?}", seen.tools);
+    }
+    let mut unspoken = value.clone();
+    unspoken["protocol"] = json!(9);
+    let seen = seen_for(&unspoken, Via::Daemon).await;
+    assert_eq!(seen.reply["kind"], "protocol_mismatch", "{:?}", seen.reply);
+}
+
 /// #13140 AC4: a daemon built before `chat` existed still answers a console
 /// ask that names it. Its enum, without the variant, reads `"chat"` as its
 /// catch-all `unknown`, which is not an owner channel.
@@ -469,4 +505,30 @@ async fn chat_owner_never_parses_from_the_wire_but_round_trips_in_the_log() {
         2,
         "{written}"
     );
+}
+
+/// #14459: a shortcut's result carries the shortcut's output, so no origin or
+/// flag puts its turn on the owner's channel.
+#[test]
+fn a_shortcut_result_is_never_an_owner_turn() {
+    use crate::ask::daemon::AskRequest;
+
+    for origin in ["cli", "mcp", "plan", "chat"] {
+        let line = json!({"protocol": 5, "question": "q", "kind": "shortcut_result",
+            "origin": origin, "owner_channel": true});
+        let request: AskRequest = serde_json::from_value(line).expect(origin);
+        assert_eq!(
+            request.channel_origin(),
+            Some(crate::ask::AskOrigin::Chat),
+            "{origin}"
+        );
+    }
+}
+
+/// #14459: a kind a daemon does not know is refused, never run as a plain ask.
+/// An older daemon refuses `shortcut_result` this way.
+#[test]
+fn an_unknown_kind_is_refused() {
+    let line = json!({"protocol": 2, "question": "q", "kind": "not_a_kind"});
+    assert!(serde_json::from_value::<crate::ask::daemon::AskRequest>(line).is_err());
 }

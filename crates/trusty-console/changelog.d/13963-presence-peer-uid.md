@@ -1,0 +1,3 @@
+Added
+
+- A device approval page at `/tools/presence/` lists pending presence requests, enrols a passkey, and approves a request with it through tm's `mpm.presence.*` methods. It is served only on the https `tailscale serve` front. Before any header is read, the console looks up the owner uid of the client's socket in the kernel socket table (`/proc/net/tcp{,6}` on Linux, `net.inet.tcp.pcblist64` on macOS) and admits only its own user or root (the tailscaled that `tailscale serve` runs); another uid gets a 403 naming it, and an unreadable owner is refused. A tailscaled under its own non-root uid is not supported. Plain loopback and the plain-HTTP tailnet listener are refused, and tm unreachable is a 503 ([#13963](https://github.com/bobmatnyc/trusty-tools/issues/13963)).

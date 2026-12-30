@@ -16,8 +16,22 @@ const framesSource = await readFile(new URL("../../extension/pages_frames.js",im
 const indicatorSource = await readFile(new URL("../../extension/indicator.js",import.meta.url),"utf8");
 // #13486: the rendering timing observer pages.js loads.
 const timingSource = await readFile(new URL("../../extension/timing.js",import.meta.url),"utf8");
+// #14546, #11213: the checked reload pages.js loads before the capture and the console read.
+const gateSource = await readFile(new URL("../../extension/reload_gate.js",import.meta.url),"utf8");
 // #13580: the network capture pages.js loads.
 const netcapSource = await readFile(new URL("../../extension/netcapture.js",import.meta.url),"utf8");
+// #13580: the secret shapes netcapture.js masks in text.
+const secretTextSource = await readFile(new URL("../../extension/secret_text.js",import.meta.url),"utf8");
+// #11213: the console read and its text rules pages.js loads.
+const consoleTextSource = await readFile(new URL("../../extension/console_text.js",import.meta.url),"utf8");
+const consoleReadSource = await readFile(new URL("../../extension/console_read.js",import.meta.url),"utf8");
+// #14102: the extra request headers and the capture masks pages.js loads.
+const masksSource = await readFile(new URL("../../extension/header_masks.js",import.meta.url),"utf8");
+const headersSource = await readFile(new URL("../../extension/headers.js",import.meta.url),"utf8");
+// #14053: the range replacement pages.js loads.
+const textSource = await readFile(new URL("../../extension/pages_text.js",import.meta.url),"utf8");
+// #12983: the user's Cancel pages.js loads.
+const cancelSource = await readFile(new URL("../../extension/cancel.js",import.meta.url),"utf8");
 // #13300: the Architect side panel's link to the broker.
 const panelSource = await readFile(new URL("../../extension/panel_link.js",import.meta.url),"utf8");
 // #12437: getManifest answers the real manifest, so the worker keeps exactly the host patterns it declares.
@@ -26,8 +40,10 @@ const manifest = JSON.parse(await readFile(new URL("../../extension/manifest.jso
 // itself (#11355); #12983: indicator.js is the real one.
 const scripts = {"pages.js":pagesSource, "pages_read.js":readSource, "emulation.js":emulationSource,
   "pages_frames.js":framesSource, "codes.js":codesSource, "indicator.js":indicatorSource,
-  "panel_link.js":panelSource, "timing.js":timingSource, "netcapture.js":netcapSource};
-const loader = ctx => (...files) => { for (const file of files) vm.runInContext(scripts[file], ctx); };
+  "panel_link.js":panelSource, "timing.js":timingSource, "netcapture.js":netcapSource, "secret_text.js":secretTextSource,
+  "cancel.js":cancelSource, "header_masks.js":masksSource, "headers.js":headersSource, "pages_text.js":textSource,
+  "console_text.js":consoleTextSource, "console_read.js":consoleReadSource, "reload_gate.js":gateSource};
+const loader = (ctx, patch) => (...files) => { for (const file of files) vm.runInContext(patch(file, scripts[file]), ctx); };
 const id = "jabfhcolknbbdajilgpficniedhcfahc";
 // #11356: every page_read frame carries its read controls.
 const READ = {scope_ref:null, max_chars:50000, viewport_only:false, include_text:false};
@@ -53,15 +69,20 @@ const ENROLLED = {enrollment:{profile, key:secret, email, workflow:"w", url:rout
 const PAIRED = {pairing:{profile:"5f0c6b1e-2d4a-4c8e-9b7a-1e2f3a4b5c6d", email, key:"b".repeat(64)}};
 
 // A browser with explicit tabs, a fake broker behind both native hosts, and the real worker table.
+// `patch(file, text)` edits a source, to show what a test does without a guard, or a switch's other setting (#12983).
 // #12437: `origins` are per-site host permissions an earlier build acquired, `refuse` the ones whose removal
 //   Chrome rejects, `scripts` the registered content script ids; `logs` collects console.error calls.
 async function codeFixture({session:seed = {}, held = false, tabs:layout, live = [], local:localSeed = ENROLLED,
-  ack, stamp:manifestStamp = null, incarnation:life = "epoch-1", origins:granted = [], refuse = [], scripts:registered = []} = {}) {
+  ack, stamp:manifestStamp = null, incarnation:life = "epoch-1", origins:granted = [], refuse = [], scripts:registered = [],
+  patch = (_, text) => text} = {}) {
   const logs = [], sent = [], ran = [], queries = [], updates = [], brokerCalls = [], alarms = [], badge = [], cdp = [], switches = [], focused = [];
   // #12983: tab groups by id ({id, windowId, title, color}); a tab's `group` is its groupId (-1 when none).
   const groups = new Map(); let groupSerial = 100;
   // #12983: indicator_content.js injections and the messages the content script answered.
   const injected = [], marks = [];
+  // #14448: `clock.now` is the fake time in ms. A 25 ms timer (a read of the settling page size) fires by itself,
+  //   unless a test sets `clock.manual` and fires every timer at its `at`.
+  const VIEW_STEP = 25, clock = {now:0, manual:false};
   const timers = new Map(); let serial = 0, mintSerial = 0, generation = 0, reloads = 0;
   const tabs = new Map(Object.entries(layout || {
     7:{origin:"https://a.test", title:"Alpha", active:true},
@@ -195,7 +216,7 @@ async function codeFixture({session:seed = {}, held = false, tabs:layout, live =
         t.past.push(t.origin); return go(tab, t, t.ahead.pop()); },
       reload:async (tab, props) => { const t = tabs.get(tab); if (!t) throw new Error("No tab"); t.reloads = [...(t.reloads || []), props];
         return go(tab, t, t.origin); },
-      onUpdated:{addListener(l){listeners.add(l);}, removeListener(l){listeners.delete(l);}},
+      onRemoved:event(), onUpdated:{addListener(l){listeners.add(l);}, removeListener(l){listeners.delete(l);}},
       // #12983: only the document the content script was injected into answers; `marks` records what it got.
       sendMessage:async (tab, message, {documentId} = {}) => {
         const t = tabs.get(tab);
@@ -241,17 +262,24 @@ async function codeFixture({session:seed = {}, held = false, tabs:layout, live =
       sendCommand:async ({tabId}, method, params) => {
         cdp.push({tab:tabId, method, params});
         const t = tabs.get(tabId);
-        if (t.hang === method) return new Promise(done => { t.release = () => done({}); });
+        // #14546: the top frame, which a capture asks for before it reloads.
+        const answer = method === "Page.getFrameTree" ? {frameTree:{frame:{id:"F1"}}} : {};
+        if (t.hang === method) return new Promise(done => { const before = t.release; t.release = () => { before?.(); done(answer); }; });
         if (t.dialogFails && method === "Page.handleJavaScriptDialog") throw new Error("No dialog is showing");
         if (t.dialog && method === "Input.dispatchMouseEvent" && params.type === "mousePressed")
           await chrome.debugger.onEvent.fire({tabId}, "Page.javascriptDialogOpening", t.dialog);
         if (t.moveAt && params?.type === t.moveAt) Object.assign(t, t.move);
-        return {};
+        return answer;
       }},
   };
   const ctx = vm.createContext({chrome, crypto:webcrypto, TextEncoder, URL, console:{error:(...a) => logs.push(a.join(" "))},
-    setTimeout:(fn, ms) => { timers.set(++serial, {fn, ms}); return serial; }, clearTimeout:t => timers.delete(t)});
-  ctx.importScripts = loader(ctx);
+    setTimeout:(fn, ms) => {
+      const id = ++serial;
+      timers.set(id, {fn, ms, at:clock.now + ms});
+      if (ms === VIEW_STEP && !clock.manual) setImmediate(() => { if (timers.delete(id)) fn(); });
+      return id;
+    }, clearTimeout:t => timers.delete(t)});
+  ctx.importScripts = loader(ctx, patch);
   vm.runInContext(source, ctx);
   await settle();
   // The broker's pairing acknowledgement; `liveIds` defaults to everything the fake broker lists.
@@ -283,7 +311,7 @@ async function codeFixture({session:seed = {}, held = false, tabs:layout, live =
     return plain(reply);
   });
   const table = () => plain(sessionStore.grants || {});
-  return {chrome, native, logs, registered, sent, ran, cdp, queries, updates, switches, focused, brokerCalls, alarms, badge, timers, tabs, perms, failures, groups, injected, marks,
+  return {ctx, chrome, native, logs, registered, sent, ran, cdp, queries, updates, switches, focused, brokerCalls, alarms, badge, timers, clock, tabs, perms, failures, groups, injected, marks,
     sessionStore, localStore, command, popup, table, handshake, live:ok, fakeBroker, reloads:() => reloads,
     setBroker(fn){ broker = fn; },
     end:(grant, last, reason = "closed") => command("grant_end", {grant, reason, last}),

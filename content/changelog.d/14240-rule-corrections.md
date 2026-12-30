@@ -1,0 +1,2 @@
+Fixed
+- `tm-workflow` and `tm-init` state that an internal test build is not a publish and needs no regression run, and `tm-workflow` states which packages a lock file or toolchain change affects. The `engineer` and `refactoring-engineer` agents and the `systematic-debugging` skill ask for the tests that the stage and the risk require, not for the full suite ([#14240](https://github.com/bobmatnyc/trusty-tools/issues/14240)).

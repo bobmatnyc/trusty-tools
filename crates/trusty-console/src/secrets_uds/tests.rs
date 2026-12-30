@@ -811,6 +811,20 @@ async fn a_getsockname_failure_at_accept_is_unreadable() {
     );
 }
 
+/// #13963: the accept-time lookup records the console's address first and
+/// the client's second, the order the presence uid reader is called in; an
+/// unreadable local address records no ends. No runtime, so no OS lookup
+/// starts.
+#[test]
+fn the_accept_lookup_records_the_console_then_the_client_end() {
+    let local: SocketAddr = "127.0.0.1:7788".parse().expect("addr");
+    let peer: SocketAddr = "127.0.0.1:50000".parse().expect("addr");
+    let lookup = super::pid_map::lookup_at_accept(Ok(local), peer);
+    assert_eq!(lookup.ends(), Some((local, peer)));
+    let failed = super::pid_map::lookup_at_accept(Err(std::io::Error::other("no name")), peer);
+    assert_eq!(failed.ends(), None);
+}
+
 // ─── T15, T16, A11: reachability ─────────────────────────────────────────────
 
 #[tokio::test]
@@ -944,7 +958,7 @@ fn console_kind_table_matches_the_server_error_kinds() {
         .filter_map(|rest| rest.split('"').next())
         .collect();
     let console: HashSet<&str> = UPSTREAM_KINDS.iter().map(|(k, _, _)| *k).collect();
-    assert_eq!(server.len(), 43);
+    assert_eq!(server.len(), 44);
     assert_eq!(console, server);
 
     let deadline = secrets_source("server/deadline.rs");

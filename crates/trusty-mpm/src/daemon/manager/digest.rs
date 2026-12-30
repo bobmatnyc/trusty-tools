@@ -28,7 +28,7 @@ use axum::response::IntoResponse;
 use serde::{Deserialize, Serialize};
 use trusty_common::inference::{ChatMessage, ChatRequest};
 
-use super::digest_budget::{estimate_tokens, fit_user_message};
+use super::digest_budget::{effective_budget, estimate_tokens, fit_user_message};
 use super::inference::MANAGER_TEMPERATURE;
 use super::status::{PortfolioStatusResponse, load_portfolio_status, rollup_of};
 use crate::daemon::error::DaemonError;
@@ -310,7 +310,8 @@ impl DigestOutcome {
 /// `rpc_manager_digest_rejects_a_malformed_scope`,
 /// `rpc_manager_digest_unknown_project_is_not_found`,
 /// `a_200_project_portfolio_gets_an_llm_digest_13624`,
-/// `a_failed_digest_call_logs_the_prompt_size_13624`.
+/// `a_failed_digest_call_logs_the_prompt_size_13624`,
+/// `a_32k_context_clamps_the_budget_and_trims_the_prompt_13738`.
 pub async fn digest_op(
     state: &Arc<DaemonState>,
     query: DigestQuery,
@@ -353,7 +354,12 @@ pub async fn digest_op(
     };
 
     // Issue exactly ONE chat call; any failure degrades to the fallback (502).
-    let budget = state.manager_state().digest_prompt_budget_tokens();
+    // #13738: never above the digest model's context minus the reply's max_tokens.
+    let budget = effective_budget(
+        state.manager_state().digest_prompt_budget_tokens(),
+        adapter.context_window(&model),
+        DIGEST_MAX_TOKENS as usize,
+    );
     let messages = build_digest_messages(&scope_label, &scoped, budget);
     // #13624 AC4: measured once so a failed call can log the size it sent.
     let prompt_bytes: usize = messages

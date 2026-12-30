@@ -266,6 +266,17 @@ enum Command {
         #[arg(long, value_name = "MODE")]
         mode: Option<String>,
 
+        /// Run every delegated agent in this mode while AGENT, the PM, keeps
+        /// its own (#14138). Only `micro` is accepted: each delegate gets
+        /// micro's prompt and one sandboxed `bash`, with the same limits as
+        /// `--mode micro`. Where micro mode is refused (no project, no
+        /// sandbox, Linux without Landlock ABI 3, an agent without `bash`),
+        /// the delegation is refused and the PM is told why; no delegate
+        /// runs unsandboxed. Not available with `--no-delegate`, `--mode
+        /// micro` or `--legacy-in-process`.
+        #[arg(long, value_name = "MODE", conflicts_with = "legacy_in_process")]
+        coder_mode: Option<String>,
+
         /// Override the run's wall-clock deadline, in seconds (#2207).
         /// Applies to BOTH the PM's own loop and the delegated engineer's
         /// loop, in either execution path (`--legacy-in-process` or the
@@ -617,6 +628,7 @@ async fn main() -> Result<()> {
             models,
             legacy_in_process,
             mode,
+            coder_mode,
             timeout_seconds,
             permission_mode,
             no_delegate,
@@ -659,6 +671,8 @@ async fn main() -> Result<()> {
                     no_delegate,
                     max_turns,
                     models,
+                    // #14138: sent as `task.run`'s `coder_mode`.
+                    coder_mode,
                 )
                 .await
                 {

@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>io.trusty.voice.mac</string>
+<key>CFBundleExecutable</key><string>TrustyVoiceMac</string>
+<key>CFBundleName</key><string>Trusty Voice</string>
+<key>CFBundleDisplayName</key><string>Trusty Voice</string>
+<key>CFBundleIconFile</key><string>TrustyVoice</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+<key>CFBundleShortVersionString</key><string>0.1</string>
+<key>CFBundleVersion</key><string>14</string>
+<key>LSMinimumSystemVersion</key><string>26.0</string>
+<key>LSUIElement</key><true/>
+<key>NSAppleScriptEnabled</key><true/>
+<key>OSAScriptingDefinition</key><string>TrustyVoice.sdef</string>
+<key>NSHighResolutionCapable</key><true/>
+<key>NSMicrophoneUsageDescription</key><string>Trusty Voice listens while you dictate or speak with it, and saves nothing of that sound. It records your voice in a meeting only after you press Start, and keeps that recording. All sound stays on this Mac.</string>
+<key>NSAudioCaptureUsageDescription</key><string>Trusty Voice records the sound of the one app that you choose for a meeting, after you press Start. The recording stays on this Mac.</string>
+<key>NSSpeechRecognitionUsageDescription</key><string>Trusty Voice writes down what you say. This happens on this Mac only.</string>
+</dict></plist>

@@ -60,6 +60,20 @@ pub const CUT: Shape = &[
     ("typed", &[Ty::Int]),
     ("accepted", &[Ty::Int]),
 ];
+/// `TYPED`: a `page_type` into a date, time, color or range field (#14340), or a
+/// `page_select` on a secret select (#14496).
+///
+/// Why: the page may normalize or revert the value, so the reply names what the field holds.
+/// What: `value` after the page handled the events; null for a secret field (#12246).
+/// Test: `page_type_into_a_value_field_relays_its_value_and_keeps_the_lease`.
+pub const TYPED: Shape = &[("document", &[Ty::Str]), ("value", OPT)];
+/// `REPLACED` (`page_replace_text`, #14053): the touched blocks as markup.
+pub const REPLACED: Shape = &[
+    ("document", &[Ty::Str]),
+    ("matches", &[Ty::Int]),
+    ("before", &[Ty::Str]),
+    ("after", &[Ty::Str]),
+];
 /// `SCROLLED`.
 pub const SCROLLED: Shape = &[
     ("document", &[Ty::Str]),

@@ -502,3 +502,125 @@ fn a_server_listing_only_unmanaged_sessions_is_not_lost() {
     assert!(!live.holds(&rec));
     assert!(!live.server_lost(&rec));
 }
+
+/// #13883 critic HIGH: a record on a lost server whose process is not proven
+/// dead is reported as `Unproven` with its reason, never as `Live`, so the
+/// reaper can say why it holds it. A record created this boot with no
+/// identity is held too; a dead server process is still `Gone`.
+#[test]
+fn a_lost_record_with_no_proof_its_server_died_is_unproven_13883() {
+    let lost = LiveSessions::default();
+    let cases = [
+        (None, "the record has no tmux server identity"),
+        (
+            Some("unreadable".to_owned()),
+            "the record's tmux server identity is unreadable",
+        ),
+        (
+            Some("0:1".to_owned()),
+            "the record's tmux server identity names no process",
+        ),
+        (
+            Some(crate::test_support::live_tmux_server()),
+            "the record's tmux server process is still running",
+        ),
+    ];
+    for (identity, reason) in cases {
+        let mut rec = record("tm-a", None);
+        rec.created_at = chrono::Utc::now();
+        rec.tmux_server = identity.clone();
+        assert!(lost.server_lost(&rec), "{identity:?}");
+        assert_eq!(
+            gone_verdict(&lost, &rec),
+            GoneVerdict::Unproven(reason),
+            "{identity:?}"
+        );
+        assert_eq!(gone_cause(&lost, &rec), None, "{identity:?}");
+    }
+    let mut dead = record("tm-a", None);
+    dead.tmux_server = Some(crate::test_support::dead_tmux_server());
+    assert_eq!(
+        gone_verdict(&lost, &dead),
+        GoneVerdict::Gone(StopCause::Unexpected)
+    );
+}
+
+/// One driver for the default server and the named server `tm-ws-x`, which
+/// lists `names` and whose panes report the tmux server `server` (#13883).
+#[derive(Clone)]
+struct ServerIdentityDriver {
+    names: Vec<String>,
+    server: String,
+}
+
+impl ManagedTmuxDriver for ServerIdentityDriver {
+    fn create_session(&self, _n: &str, _w: &str) -> Result<(), ManagedError> {
+        Ok(())
+    }
+    fn kill_session(&self, _n: &str) -> Result<(), ManagedError> {
+        Ok(())
+    }
+    fn send_line(&self, _n: &str, _t: &str) -> Result<(), ManagedError> {
+        Ok(())
+    }
+    fn capture(&self, _n: &str, _l: usize) -> Result<String, ManagedError> {
+        Ok(String::new())
+    }
+    fn list_sessions(&self) -> Result<Vec<String>, ManagedError> {
+        Ok(self.names.clone())
+    }
+    fn get_pane_id(&self, name: &str) -> Option<String> {
+        Some(format!("%{name}"))
+    }
+    fn pane_identity(
+        &self,
+        pane_id: &str,
+    ) -> Result<crate::session_manager::pane_identity::PaneIdentity, ManagedError> {
+        Ok(crate::session_manager::pane_identity::PaneIdentity {
+            pane_id: pane_id.to_owned(),
+            session_id: "$0".to_owned(),
+            server: self.server.clone(),
+            session_name: pane_id.trim_start_matches('%').to_owned(),
+        })
+    }
+    fn on_server(&self, server: &str) -> Option<Arc<dyn ManagedTmuxDriver>> {
+        (server == "tm-ws-x").then(|| Arc::new(self.clone()) as Arc<dyn ManagedTmuxDriver>)
+    }
+    fn workspace_servers(&self) -> Result<Vec<String>, ManagedError> {
+        Ok(names(&["tm-ws-x"]))
+    }
+}
+
+/// #13883 AC2 on a named server (code-critic finding): a new server on the
+/// record's socket path lists another PM under another identity, while the
+/// record's own server process still runs, so the record is left alone. The
+/// same server instance missing the session is still a targeted kill. Red on
+/// 153c76f680, which read the replaced server as a targeted kill.
+#[test]
+fn a_named_server_replaced_on_its_socket_leaves_a_live_servers_record_alone_13883() {
+    let identity = crate::test_support::live_tmux_server();
+    let mut rec = record("tm-gone", Some("/s/tm-ws-x"));
+    rec.tmux_server = Some(identity.clone());
+
+    let replaced = ServerIdentityDriver {
+        names: names(&["tm-other"]),
+        server: "2:2".to_owned(),
+    };
+    let live = observe_for_reap(&replaced, HashSet::new());
+    assert!(!live.holds(&rec));
+    assert_eq!(
+        gone_verdict(&live, &rec),
+        GoneVerdict::Unproven("the record's tmux server process is still running")
+    );
+    assert_eq!(gone_cause(&live, &rec), None);
+
+    let same = ServerIdentityDriver {
+        names: names(&["tm-other"]),
+        server: identity,
+    };
+    let live = observe_for_reap(&same, HashSet::new());
+    assert_eq!(
+        gone_verdict(&live, &rec),
+        GoneVerdict::Gone(StopCause::Deliberate)
+    );
+}

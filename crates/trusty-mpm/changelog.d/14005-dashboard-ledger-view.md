@@ -1,0 +1,3 @@
+Fixed
+- Architect dashboard, Goals section: a removed dashboard record is never paired with a goal, a parked record without a ledger goal is on the Parked tab and marked `not in the ledger`, several goals on one record show one main goal and `part of` links, and a failed `GET /api/il` keeps the last answer for 10 minutes, marked old ([#14005](https://github.com/bobmatnyc/trusty-tools/issues/14005))
+- Architect dashboard: a ledger folder that holds only `.lock` is no ledger, and the poller's session is listed as a read-only `helper` row ([#14005](https://github.com/bobmatnyc/trusty-tools/issues/14005))

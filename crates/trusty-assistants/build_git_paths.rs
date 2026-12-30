@@ -36,7 +36,7 @@
 /// anywhere up to the filesystem root (e.g. a crates.io source tarball
 /// build, which has no `.git` at all) — the caller emits no git rerun lines
 /// in that case, and the build still succeeds using the `"unknown"`
-/// fallbacks in `emit_git_provenance`.
+/// fallbacks in `provenance_lines`.
 /// Test: `finds_a_plain_git_dir`, `resolves_a_worktree_gitdir_pointer`,
 /// `returns_none_with_no_git_dir_anywhere`, `walks_up_past_the_crate_dir`.
 fn resolve_git_watch_paths(
@@ -78,7 +78,7 @@ fn resolve_git_watch_paths(
 /// only part of the binary.
 /// What: `true` when any non-blank line names a change other than cargo's
 /// untracked `?? .cargo-ok`. Lines are compared trimmed, because the caller's
-/// `git` helper trims the whole output (and with it a leading ` M`'s space).
+/// `git_in` helper trims the whole output (and with it a leading ` M`'s space).
 /// Test: `cargo_ok_marker_alone_is_clean`, `real_changes_are_dirty`.
 fn porcelain_is_dirty(porcelain: &str) -> bool {
     porcelain

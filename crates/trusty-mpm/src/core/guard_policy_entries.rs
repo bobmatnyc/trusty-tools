@@ -77,7 +77,7 @@ pub static GUARD_FAILURE: GuardPolicy = policy(
 pub static UNCLASSIFIABLE_COMMAND: GuardPolicy = policy(
     "GP-004",
     "unclassifiable-command",
-    "A Bash command the guard cannot lex (ANSI-C quoting, unbalanced quotes) is denied.",
+    "A Bash command the guard cannot lex (ANSI-C quoting, unbalanced quotes), or that takes more work to read than one call may spend, is denied, and so is one whose counted text reading runs at the 8 s deadline and took at least half of that time.",
     "#6660, #9001",
     ALL,
     true,
@@ -443,11 +443,13 @@ pub static GUARD_TIMEOUT: GuardPolicy = policy(
 );
 
 /// #10665: an inherited `$TMUX` beats `TMUX_TMPDIR`; `-L` and `-S` override it.
-/// Owner ruling Dac: only the fleet-kill row enforces.
+/// Owner ruling Dac: only the fleet-kill row enforces. #14510: a script shown
+/// to end the fleet server, or all its other sessions, refuses too, also with
+/// pm-guard off.
 pub static TMUX_KILL_SERVER: GuardPolicy = policy(
     "GP-050",
     "tmux-kill-server",
-    "No tmux kill-server or kill-session -a on the fleet server (default, $TMUX, -L default, a tm- server, case folded), and no kill-session there unless it names a literal non-tm- session; a scratch -S or -L is allowed. Other findings are log-only.",
+    "No tmux kill-server or kill-session -a on the fleet server (default, $TMUX, -L default, a tm- server, case folded), and no kill-session there unless it names a literal non-tm- session; a scratch -S or -L is allowed. A script the call runs that is shown to do either is refused too. With `[pm_guard] enabled = false` the egress guard still refuses both, typed or in a script, but no kill of one session (#14510). Other findings are log-only.",
     "#10665",
     ALL,
     true,

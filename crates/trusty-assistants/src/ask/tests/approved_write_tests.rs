@@ -221,6 +221,8 @@ async fn approve_runs_the_stored_arguments_once_after_presence() {
     }
     assert_eq!(runner.seen(), vec![milk()]);
     assert_eq!(gate.asked().len(), 1);
+    let named = format!("approve request `{id}`: Delete a task: fields \"");
+    assert!(gate.asked()[0].starts_with(&named), "{:?}", gate.asked());
     assert!(
         calls.lock().expect("calls").is_empty(),
         "the wrapper never runs it"
@@ -682,6 +684,7 @@ async fn a_stored_line_naming_a_self_gated_tool_is_refused() {
             thread_id: THREAD.to_string(),
             session: "ta-ask:test".to_string(),
             account: None,
+            facts_check: None,
         })
         .expect("append");
     let gate = TestGate::granted();
@@ -767,6 +770,7 @@ async fn a_planted_yes_cannot_approve_a_wa_action_through_run_approved() {
             thread_id: thread.clone(),
             session: SESSION.into(),
             account: None,
+            facts_check: None,
             state: ActionState::Pending,
         };
         let result = LiveRunner.run(&home, &action).await;

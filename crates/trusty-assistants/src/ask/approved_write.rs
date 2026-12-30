@@ -37,6 +37,7 @@ use serde_json::{Value, json};
 use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 
 use crate::ask::about_me::is_write_class;
+use crate::ask::archive_eligibility::{FactsCheck, SharedFacts, no_code_facts, screen_call};
 use crate::ask::gw_scope::SharedBinding;
 use crate::ask::memory_write::{MEMORY_FORGET_TOOL_NAME, MEMORY_REMEMBER_TOOL_NAME};
 use crate::ask::owner_turns::AskTurn;
@@ -53,12 +54,16 @@ pub mod decline;
 // #13317: the Google writes' per-call keys, defaults and account check.
 #[path = "approved_write/google.rs"]
 pub mod google;
+// The title of an event or task that a proposed write names only by its id.
+#[path = "approved_write/named_item.rs"]
+pub mod named_item;
 #[path = "approved_write/runner.rs"]
 pub mod runner;
 #[path = "approved_write/store.rs"]
 pub mod store;
 
 pub use classes::{WRITE_CLASSES_TABLE, WriteClass, WriteClasses, class_now, class_now_for};
+pub use named_item::ItemReader;
 pub use runner::{ActionRunner, LiveRunner};
 pub use store::{
     ACTION_AUDIENCE, ActionError, ActionOutcome, ActionStep, PENDING_ACTIONS_FILE, StoredAction,
@@ -101,6 +106,35 @@ pub fn wrap(
     session: &str,
     binding: SharedBinding,
 ) -> ToolRegistry {
+    // #13772: with no loaded reader, archive and label stay Review; the ask
+    // path calls `wrap_with_facts` with the provider source instead.
+    wrap_with_facts(registry, home, session, binding, no_code_facts())
+}
+
+/// [`wrap`] with `facts`, the code-built message facts an archive or label
+/// call is screened against (#13772).
+/// Test: `crate::ask::tests::archive_proposal_gate_tests::an_eligible_promo_archive_is_proposed_for_approval`.
+pub fn wrap_with_facts(
+    registry: ToolRegistry,
+    home: &AssistantHome,
+    session: &str,
+    binding: SharedBinding,
+    facts: SharedFacts,
+) -> ToolRegistry {
+    wrap_with_items(registry, home, session, binding, facts, None)
+}
+
+/// [`wrap_with_facts`] with `items`, the reader of the event or task that a
+/// proposed write names only by its id; without one, no title is recorded.
+/// Test: `crate::ask::tests::approval_item_tests::a_deletion_shows_what_was_read`.
+pub fn wrap_with_items(
+    registry: ToolRegistry,
+    home: &AssistantHome,
+    session: &str,
+    binding: SharedBinding,
+    facts: SharedFacts,
+    items: Option<Arc<ItemReader>>,
+) -> ToolRegistry {
     let names: Vec<String> = registry
         .schemas()
         .iter()
@@ -122,6 +156,8 @@ pub fn wrap(
                 home: home.clone(),
                 session: session.to_string(),
                 binding: Arc::clone(&binding),
+                facts: Arc::clone(&facts),
+                items: items.clone(),
             }));
         }
     }
@@ -136,6 +172,10 @@ pub struct ApprovedWriteTool {
     home: AssistantHome,
     session: String,
     binding: SharedBinding,
+    /// #13772: the code-built message facts archive and label calls use.
+    facts: SharedFacts,
+    /// Reads the title a proposal records; see [`wrap_with_items`].
+    items: Option<Arc<ItemReader>>,
 }
 
 #[async_trait]
@@ -157,12 +197,17 @@ impl ToolExecutor for ApprovedWriteTool {
     /// the owner channel, then records the exact `args` (and, for a Google
     /// write, the bound account) on a blocking task and answers the pending
     /// id and the `ta approve` line. Nothing runs on the approve path.
+    /// #13772: before `free` or `approve`, an archive or label call passes
+    /// [`screen_call`]; a failing call runs and records nothing. #13772 fix
+    /// round: a proposal records what it was checked against ([`FactsCheck`])
+    /// for the recheck before an approved run.
     /// Test: `crate::ask::tests::approved_write_tests::a_write_call_records_the_exact_arguments_and_runs_nothing`,
     /// `crate::ask::tests::approved_write_tests::a_config_change_flips_a_write_between_free_and_approve`,
     /// `crate::ask::tests::approved_write_tests::a_refused_class_runs_nothing_and_records_nothing`,
     /// `crate::ask::tests::approved_write_tests::a_call_off_the_owner_channel_records_nothing`,
     /// `crate::ask::tests::google_writes_tests::each_class_path_runs_proposes_or_refuses`,
-    /// `crate::ask::tests::google_writes_tests::a_binding_of_another_instance_is_refused_before_dispatch`.
+    /// `crate::ask::tests::google_writes_tests::a_binding_of_another_instance_is_refused_before_dispatch`,
+    /// `crate::ask::tests::archive_proposal_gate_tests::an_archive_proposal_for_an_important_fyi_is_not_presented_as_archive`.
     async fn execute(&self, args: Value) -> ToolResult {
         let account = if google::is_google_write(&self.name) {
             let assistant = self.home.id().as_str();
@@ -173,14 +218,31 @@ impl ToolExecutor for ApprovedWriteTool {
         } else {
             None
         };
-        match class_now_for(&self.home, &self.name, &args) {
+        let class = class_now_for(&self.home, &self.name, &args);
+        if self.name == super::gmail_archive::NAME
+            && (class != WriteClass::Approve || !super::gmail_archive::valid(&args))
+        {
+            return ToolResult::err(
+                "Archive requires approval and 1 to 25 distinct Gmail message IDs only.",
+            );
+        }
+        // #13772: an archive or label call failing the eligibility rule is
+        // neither run nor proposed; it answers keep or review with reasons.
+        let mut check = None;
+        if class != WriteClass::Refused {
+            match screen_call(&self.name, &args, &*self.facts).await {
+                Ok(c) => check = c,
+                Err(refusal) => return ToolResult::err(refusal),
+            }
+        }
+        match class {
             WriteClass::Free => self.inner.dispatch(&self.name, args).await,
             WriteClass::Refused => ToolResult::err(format!(
                 "`{}` is refused for this assistant by `[{WRITE_CLASSES_TABLE}]` in its \
                  config.toml; nothing was run",
                 self.name
             )),
-            WriteClass::Approve => self.propose(args, account).await,
+            WriteClass::Approve => self.propose(args, account, check).await,
         }
     }
 }
@@ -188,7 +250,12 @@ impl ToolExecutor for ApprovedWriteTool {
 impl ApprovedWriteTool {
     /// The approve path of [`ToolExecutor::execute`]; `account` is the bound
     /// account of a Google write, recorded for `ta approve` (#13317).
-    async fn propose(&self, args: Value, account: Option<String>) -> ToolResult {
+    async fn propose(
+        &self,
+        args: Value,
+        account: Option<String>,
+        facts_check: Option<FactsCheck>,
+    ) -> ToolResult {
         // The turn is task-local: read it here, before `spawn_blocking`.
         let turn = AskTurn::current_or(ask_thread_id(self.home.id()));
         if !turn.from_engine() {
@@ -200,6 +267,11 @@ impl ApprovedWriteTool {
                 "this ask did not come from the owner's channel; nothing was proposed",
             );
         }
+        // Read by code as the bound account, never taken from the call's text.
+        let facts_check = match (&self.items, facts_check) {
+            (Some(items), None) => items.read(&self.name, &args, account.as_deref()).await,
+            (_, check) => check,
+        };
         let home = self.home.clone();
         let request = store::ProposeRequest {
             tool: self.name.clone(),
@@ -207,6 +279,7 @@ impl ApprovedWriteTool {
             thread_id: turn.thread_id().to_string(),
             session: self.session.clone(),
             account,
+            facts_check,
         };
         let proposed =
             tokio::task::spawn_blocking(move || store::propose_blocking(&home, request)).await;
@@ -221,16 +294,30 @@ impl ApprovedWriteTool {
             self.home.id(),
             action.id
         );
-        ToolResult::ok(
-            json!({
-                "status": "pending_approval",
-                "id": action.id,
-                "tool": self.name,
-                "approve": approve,
-                "note": "Nothing was run. The owner approves this exact call with Touch ID by \
-                         running the `approve` line; changed arguments need a new proposal.",
-            })
-            .to_string(),
-        )
+        // #13772: the senders and subjects come from the recorded check, read
+        // by code from each message; the model's own text names none of them.
+        if self.name == super::gmail_archive::NAME {
+            return ToolResult::ok(json!({
+                "status":"pending_approval", "id": action.id, "tool": self.name,
+                "approve": approve, "messages": super::gmail_archive::proposal_messages(&action),
+                "note":"Manual review required. Nothing archived. Show the owner each message's sender and subject exactly as listed in `messages`; the Touch ID prompt and the review list the same. Do not claim the messages are safe to archive. Approval applies only to this exact selection."
+            }).to_string());
+        }
+        let mut answer = json!({
+            "status": "pending_approval",
+            "id": action.id,
+            "tool": self.name,
+            "approve": approve,
+            "note": "Nothing was run. The owner approves this exact call with Touch ID by \
+                     running the `approve` line; changed arguments need a new proposal.",
+        });
+        if let Some(item) = named_item::proposal_item(&self.home, &action) {
+            answer["item"] = item;
+            answer["show"] = json!(
+                "Name the event or task to the owner by the title in `item`, exactly as given. \
+                 If `item` has `applies_to`, say it directly after the action."
+            );
+        }
+        ToolResult::ok(answer.to_string())
     }
 }

@@ -118,6 +118,8 @@ pub(super) fn scratchpad_write(
 /// canonical path must carry no `.git` component either. Every unreadable
 /// step is `false`, so the rule fails closed.
 fn in_scratchpad(path: &Path, session: &str) -> bool {
+    use crate::commands::pm_guard_text_clock::outside;
+    // #13887: only the path lookups run off the text clock; the matching is on it.
     let plain = path.is_absolute()
         && path
             .components()
@@ -128,7 +130,7 @@ fn in_scratchpad(path: &Path, session: &str) -> bool {
     let Some(root) = scratchpad_root(path).filter(|root| root.as_path() != path) else {
         return false;
     };
-    let Ok(real_root) = root.canonicalize() else {
+    let Ok(real_root) = outside(|| root.canonicalize()) else {
         return false;
     };
     // #8571 review, HIGH: a symlinked `scratchpad` component (`/tmp/scratchpad
@@ -140,12 +142,12 @@ fn in_scratchpad(path: &Path, session: &str) -> bool {
     {
         return false;
     }
-    let real = match path.symlink_metadata() {
-        Ok(_) => path
-            .canonicalize()
+    let real = match outside(|| path.symlink_metadata()) {
+        Ok(_) => outside(|| path.canonicalize())
             .ok()
             .filter(|real| *real != real_root && real.starts_with(&real_root)),
-        Err(_) => canonical_existing_ancestor(path).filter(|real| real.starts_with(&real_root)),
+        Err(_) => outside(|| canonical_existing_ancestor(path))
+            .filter(|real| real.starts_with(&real_root)),
     };
     // #8571 review round 2: an in-pad symlink (`cfg -> .git/config`, a link to
     // a `.git` directory) or a case variant reaches `.git` by another spelling.
