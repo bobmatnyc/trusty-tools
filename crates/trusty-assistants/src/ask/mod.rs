@@ -117,7 +117,7 @@ pub mod coverage_totals;
 // #11650: slice 3b, the per-instance daemon and the `ta ask` client.
 pub mod daemon;
 // #14745: an assistant's declared `[llm] aws_profile` / `aws_region`.
-mod declared_aws;
+pub(crate) mod declared_aws;
 pub mod error;
 pub mod gw_backend;
 // #12453: the gworkspace read tools, forced onto the bound account.
@@ -408,7 +408,8 @@ impl AskEngine {
     /// assistant's declared `[llm] aws_region` / `aws_profile`
     /// (`declared_aws::production_client`, #14745), which
     /// touches no credential at construction, refuses an undefined declared
-    /// profile, and honours `TCODE_MOCK_LLM` for offline
+    /// profile when an `[ask]` model routes to Bedrock, and honours
+    /// `TCODE_MOCK_LLM` for offline
     /// runs. #11650: the daemon builds one per ask. #12453 M1.4: the real
     /// client also routes `lemonade/` asks ([`lemonade`]); a mock wins.
     /// Test: `ask_starts_the_daemon_on_demand_and_it_exits_idle` (`tests/ask_daemon.rs`),

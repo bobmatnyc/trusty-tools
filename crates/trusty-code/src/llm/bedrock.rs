@@ -96,21 +96,27 @@ impl BedrockChatClient {
     /// A client for an assistant's declared AWS `region` and `profile`.
     ///
     /// Why (#14745): an assistant's `[llm] aws_profile` / `aws_region` must
-    /// reach the Bedrock client, and an undefined profile must be refused when
-    /// the client is made, not at its first call.
+    /// reach the Bedrock client.
     /// What: [`BedrockAdapter::new`] with `region`, then
-    /// [`BedrockAdapter::with_profile`]; a declared profile the AWS profile
-    /// files do not define is an error naming it. `None`/`None` is
-    /// [`Self::from_env`]. Reads profile files only; no credential, no network.
-    /// Test: `crates/trusty-common/src/inference/bedrock/profile_tests.rs`
-    /// (`an_undefined_declared_profile_fails_at_start_naming_it`).
-    pub fn with_profile(
-        region: Option<&str>,
-        profile: Option<&str>,
-    ) -> Result<Self, InferenceError> {
-        let inner = BedrockAdapter::new(region).with_profile(profile);
-        inner.check_profile()?;
-        Ok(Self { inner })
+    /// [`BedrockAdapter::with_profile`]. Touches no file, credential or
+    /// network; an undefined profile is refused by [`Self::check_profile`]
+    /// and, at the latest, before the first call builds the AWS client.
+    /// `None`/`None` is [`Self::from_env`].
+    /// Test: `bedrock::tests::with_profile_keeps_the_region_and_refuses_an_undefined_profile`.
+    pub fn with_profile(region: Option<&str>, profile: Option<&str>) -> Self {
+        Self {
+            inner: BedrockAdapter::new(region).with_profile(profile),
+        }
+    }
+
+    /// Refuse a declared profile the AWS config and credentials files do not
+    /// define, naming it; `Ok` when none is declared.
+    ///
+    /// Why (#14745): an engine that will call Bedrock checks this at start.
+    /// What: [`BedrockAdapter::check_profile`]. Reads profile files only.
+    /// Test: `bedrock::tests::with_profile_keeps_the_region_and_refuses_an_undefined_profile`.
+    pub fn check_profile(&self) -> Result<(), InferenceError> {
+        self.inner.check_profile()
     }
 
     /// The AWS region this client is configured for.
@@ -413,6 +419,23 @@ mod ergo_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #14745: `with_profile` keeps the declared region, builds without
+    /// touching AWS, and `check_profile` refuses a profile no AWS file
+    /// defines, naming it; no declared profile passes.
+    /// Test: this test.
+    #[test]
+    fn with_profile_keeps_the_region_and_refuses_an_undefined_profile() {
+        let client = BedrockChatClient::with_profile(Some("eu-west-1"), Some("missing-14745"));
+        assert_eq!(client.region(), "eu-west-1");
+        let err = client
+            .check_profile()
+            .expect_err("an undefined profile is refused");
+        assert!(err.to_string().contains("'missing-14745'"), "{err}");
+        BedrockChatClient::with_profile(Some("eu-west-1"), None)
+            .check_profile()
+            .expect("no declared profile passes");
+    }
 
     /// `from_env` builds a client without touching AWS (the shared adapter's
     /// client is lazy).

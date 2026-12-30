@@ -79,27 +79,19 @@ impl DispatchingLlmClient {
         }
     }
 
-    /// The dispatcher with its Bedrock transport on a declared AWS `region`
-    /// and `profile`.
+    /// The dispatcher with `bedrock` as its Bedrock transport.
     ///
-    /// Why (#14745): an assistant's declared `[llm] aws_profile` must be the
-    /// profile its `bedrock/*` calls use, and an undefined one must fail here,
-    /// at start.
-    /// What: as [`Self::new`], with the Bedrock cell pre-filled by
-    /// [`BedrockChatClient::with_profile`] (whose AWS client is still built on
-    /// first use). A declared profile the AWS profile files do not define is
-    /// an error naming it.
-    /// Test: `crates/trusty-common/src/inference/bedrock/profile_tests.rs`
-    /// (`an_undefined_declared_profile_fails_at_start_naming_it`).
-    pub fn with_bedrock(
-        region: Option<&str>,
-        profile: Option<&str>,
-    ) -> Result<Self, InferenceError> {
-        let bedrock = BedrockChatClient::with_profile(region, profile)?;
-        Ok(Self {
+    /// Why (#14745): an assistant's declared AWS profile and region must be
+    /// the ones its `bedrock/*` calls use.
+    /// What: as [`Self::new`], with the Bedrock cell pre-filled by `bedrock`
+    /// (typically [`BedrockChatClient::with_profile`], whose AWS client is
+    /// still built on first use). Touches no credential.
+    /// Test: `dispatch::tests::with_bedrock_uses_the_given_transport`.
+    pub fn with_bedrock(bedrock: BedrockChatClient) -> Self {
+        Self {
             openai_compat: OpenAiCompatClient::new(),
             bedrock: OnceCell::new_with(Some(bedrock)),
-        })
+        }
     }
 
     /// Get (or lazily build) the Bedrock Converse transport.
@@ -245,6 +237,17 @@ impl InferenceAdapter for DispatchingLlmClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #14745: the Bedrock transport a dispatcher was given is the one a
+    /// `bedrock/*` request reaches, with its region; nothing touches AWS.
+    /// Test: this test.
+    #[tokio::test]
+    async fn with_bedrock_uses_the_given_transport() {
+        let given = BedrockChatClient::with_profile(Some("ap-south-1"), Some("p-14745"));
+        let dispatcher = DispatchingLlmClient::with_bedrock(given);
+        let bedrock = dispatcher.bedrock().await.expect("pre-filled transport");
+        assert_eq!(bedrock.region(), "ap-south-1");
+    }
 
     /// `routes_to_bedrock` is `true` for `bedrock/*` slugs.
     ///

@@ -126,3 +126,17 @@ async fn env_typo_refuses_while_empty_and_unset_build_the_live_client() {
         );
     }
 }
+
+/// #14745: the live client refuses an undefined declared profile, naming it,
+/// only when the caller asks for the check; unchecked, or with no profile, it
+/// builds. No AWS call is made.
+#[test]
+fn the_live_client_checks_a_declared_profile_only_when_asked() {
+    let Err(refused) = live_client(Some("us-east-1"), Some("missing-14745"), true) else {
+        panic!("an undefined declared profile was not refused");
+    };
+    assert!(refused.to_string().contains("'missing-14745'"), "{refused}");
+    live_client(Some("us-east-1"), Some("missing-14745"), false)
+        .expect("unchecked, the client builds");
+    live_client(None, None, true).expect("no declared profile builds");
+}

@@ -248,6 +248,10 @@ impl BedrockAdapter {
     }
 
     /// The declared AWS profile; `None` is the SDK default chain.
+    ///
+    /// Why (#14745): a caller reports or logs which profile signs its calls.
+    /// Test: `super::profile_tests::a_declared_profile_picks_its_own_credentials`,
+    /// `super::profile_tests::no_declared_profile_keeps_the_sdk_default_chain`.
     pub fn profile(&self) -> Option<&str> {
         self.profile.as_deref()
     }
