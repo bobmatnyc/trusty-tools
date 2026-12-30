@@ -153,6 +153,7 @@ impl CommandExecutor {
                 inject_task,
                 deliverable_id,
                 force_new,
+                session_kind,
             } => {
                 self.managed_new(
                     repo_url,
@@ -163,6 +164,7 @@ impl CommandExecutor {
                     inject_task,
                     deliverable_id,
                     force_new,
+                    session_kind,
                 )
                 .await
             }

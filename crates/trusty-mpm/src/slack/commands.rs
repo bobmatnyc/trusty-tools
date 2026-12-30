@@ -215,6 +215,7 @@ impl From<SlackCommand> for TrustyCommand {
                     deliverable_id: None,
                     // #2450: the Slack `/launch` surface keeps the #1707 reconnect default.
                     force_new: false,
+                    session_kind: None,
                 }
             }
             SlackCommand::Fleet => TrustyCommand::ManagedList,
@@ -394,6 +395,7 @@ mod tests {
                 inject_task: None,
                 deliverable_id: None,
                 force_new: false,
+                session_kind: None,
             }
         );
     }

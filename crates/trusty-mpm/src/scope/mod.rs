@@ -12,18 +12,21 @@
 //! allows an access (`scope.grant_check`). A PM session issues, revokes and
 //! lists grants (`scope.grant_issue`, `scope.grant_revoke`,
 //! `scope.grant_list`); tm finds the issuer from the caller's own kernel peer
-//! and ancestry ([`caller`]). Method bodies are in [`ops`], wire shapes in
-//! [`wire`].
+//! and ancestry ([`caller`]). A `worker` session ([`spawn_kind`]) may hold
+//! grants but never issue, revoke or list them. Method bodies are in
+//! [`ops`], wire shapes in [`wire`].
 //! Test: `scope::tests`.
 
 pub mod caller;
 pub mod grant;
 pub mod ops;
 pub mod registry;
+pub mod spawn_kind;
 pub mod wire;
 
 pub use grant::{Grant, GrantVerbs, MAX_GRANT_TTL, Refusal, Verb, parse_ttl};
 pub use registry::{Binding, Root, ScopeRegistry, ScopeSessionKind};
+pub use spawn_kind::{SpawnKind, UnknownSpawnKind};
 
 #[cfg(test)]
 mod tests;

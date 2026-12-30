@@ -1507,3 +1507,55 @@ async fn a_spawn_answers_why_the_index_is_not_refreshed_14185() {
         assert_eq!(warned, arm != "running", "{arm}: {body}");
     }
 }
+
+/// #14699: an unknown `session_kind` (a typo) is refused with a typed error on
+/// every spawn surface, and no session starts. Only a missing kind is `pm`.
+/// Test: itself.
+#[tokio::test]
+#[serial_test::serial]
+async fn a_spawn_with_an_unknown_kind_is_refused_and_starts_nothing() {
+    use crate::daemon::rpc::managed::outcome::RouteBody;
+    let fx = decommissioned_widget_on_main().await;
+
+    // The HTTP route and the socket's `mpm.managed.spawn` (one body).
+    let request = serde_json::from_value(serde_json::json!({
+        "repo_url": fx.checkout, "ref": "main", "task": "",
+        "ephemeral": true, "force_new": true, "session_kind": "workr",
+    }))
+    .expect("SpawnRequest");
+    let got = super::super::cores::spawn_core(&fx.state, request).await;
+    assert_eq!(got.status, 400, "{got:?}");
+    let RouteBody::Text(body) = got.body else {
+        panic!("not a text answer");
+    };
+    assert!(body.contains("unknown session kind \"workr\""), "{body}");
+
+    // The shared spawn and the MCP `session_new` body.
+    let err = super::super::worker_spawn::spawn_managed_with_kind(
+        &fx.state,
+        ManagedSessionId::new(),
+        on_main_params(&fx.checkout),
+        Some("workr"),
+    )
+    .await
+    .expect_err("an unknown kind is refused");
+    assert!(err.contains("unknown session kind"), "{err}");
+    let checkout = fx.checkout.to_string_lossy().into_owned();
+    let err = crate::daemon::mcp_session::session_new_with_kind(
+        &fx.state,
+        &checkout,
+        "main",
+        "",
+        None,
+        None,
+        Some(true),
+        None,
+        Some("workr"),
+    )
+    .await
+    .expect_err("an unknown kind is refused on MCP too");
+    assert!(err.contains("unknown session kind"), "{err}");
+
+    let sessions = fx.state.session_manager().await.list().await;
+    assert!(sessions.is_empty(), "a session was created: {sessions:?}");
+}

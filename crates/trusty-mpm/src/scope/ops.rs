@@ -22,7 +22,7 @@ use trusty_secrets::ancestry::{ProcessTable, StartTime};
 
 use super::caller::{Peer, caller_binding};
 use super::grant::{Refusal, Verb};
-use super::registry::{IssueRequest, Root, ScopeRegistry, parse_session_id};
+use super::registry::{IssueRequest, Root, ScopeRegistry, parse_session_id, require_pm};
 use super::wire::{
     CheckParams, CheckResult, GrantView, IssueParams, IssueResult, ListResult, LookupParams,
     LookupResult, RevokeParams, RevokeResult, rfc3339,
@@ -101,6 +101,8 @@ pub async fn binding_lookup(env: &impl ScopeEnv, params: LookupParams) -> Lookup
 ///
 /// Test: `ops_issue_from_a_pm_succeeds_and_checks`,
 /// `ops_issue_from_a_non_pm_is_refused`, `ops_issue_without_a_peer_is_refused`,
+/// `ops_worker_issue_revoke_and_list_are_refused_not_pm`,
+/// `ops_pm_grants_a_worker_and_check_allows_exactly_that`,
 /// `ops_issue_to_an_ended_grantee_is_refused`.
 pub async fn grant_issue(
     env: &impl ScopeEnv,
@@ -177,10 +179,12 @@ async fn issue_inner(
 ///
 /// # Errors
 ///
-/// A [`Refusal`]: the caller cannot be placed, or the grant is not its own.
+/// A [`Refusal`]: the caller cannot be placed, is not a PM session, or the
+/// grant is not its own.
 ///
 /// Test: `ops_revoke_by_the_issuer_ends_the_grant`,
-/// `ops_revoke_by_another_session_is_grant_not_found`.
+/// `ops_revoke_by_another_session_is_grant_not_found`,
+/// `ops_worker_issue_revoke_and_list_are_refused_not_pm`.
 pub async fn grant_revoke(
     env: &impl ScopeEnv,
     peer: &Peer,
@@ -263,11 +267,18 @@ pub async fn grant_check(env: &impl ScopeEnv, params: CheckParams) -> CheckResul
 ///
 /// # Errors
 ///
-/// A [`Refusal`] when the caller cannot be placed.
+/// A [`Refusal`] when the caller cannot be placed, or is not a PM session.
 ///
-/// Test: `ops_list_shows_only_the_callers_grants`.
+/// Test: `ops_list_shows_only_the_callers_grants`,
+/// `ops_worker_issue_revoke_and_list_are_refused_not_pm`.
 pub async fn grant_list(env: &impl ScopeEnv, peer: &Peer) -> Result<ListResult, Refusal> {
     let caller = caller_binding(env.registry(), env.table(), peer)?;
+    // #14699: only a PM lists grants; a worker is refused, as for issue.
+    if let Err(refusal) = require_pm(&caller) {
+        warn!(target: AUDIT_TARGET, event = "grant_list_refused", caller = %caller.session_id,
+            reason = refusal.code(), "scope list refused: {refusal}");
+        return Err(refusal);
+    }
     let grants = env
         .registry()
         .grants_by(&caller.session_id, env.now())

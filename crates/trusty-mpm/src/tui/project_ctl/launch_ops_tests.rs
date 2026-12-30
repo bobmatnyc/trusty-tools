@@ -39,6 +39,7 @@ fn launch_command_carries_project_task_and_ref() {
             inject_task: None,
             deliverable_id: None,
             force_new: true,
+            session_kind: None,
         }
     );
 }
