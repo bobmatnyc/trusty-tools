@@ -88,7 +88,8 @@ class NodeCase(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="tcp", dir="/tmp"))
         self.addCleanup(shutil.rmtree, self.tmp, True)
-        self.repo, self.runs, self.signer_made = self.tmp / "repo", self.tmp / "runs", None
+        self.repo, self.runs = self.tmp / "repo", self.tmp / "runs"
+        self.signer_made, self.signer_log = None, self.tmp / "signer.jsonl"
         self.repo.mkdir()
         git("init", "-q", cwd=self.repo)
         git("-c", "user.name=t", "-c", "user.email=t@invalid", "-c", "commit.gpgsign=false", "commit", "-qm", "base",
@@ -124,7 +125,7 @@ class NodeCase(unittest.TestCase):
 
     def own_signer(self):
         """#14626: every run ends its signer, so each start needs one that lives. A test's own signer or log stays."""
-        log = self.tmp / "signer.jsonl"
+        log = self.signer_log
         if self.signer_made is None and log.exists() or self.signer_made is not None and self.signer_made.poll() is None:
             return
         log.unlink(missing_ok=True)
@@ -141,7 +142,7 @@ class NodeCase(unittest.TestCase):
         self.own_signer()
         return ["start", "--node", "evo", "--image", "img:1", "--test-image", "test:1", "--repo", str(self.repo), "--sha", "HEAD", "--task", "t",
                 "--test", "true", "--model", "fake-upstream", "--signer-url", "http://127.0.0.1:8711",
-                "--fwd-image", "fwd:1", "--signer-log", str(self.tmp / "signer.jsonl"), *extra]
+                "--fwd-image", "fwd:1", "--signer-log", str(self.signer_log), *extra]
 
     def launch(self, *extra):
         """The agent, on a thread of this process."""
@@ -538,6 +539,7 @@ class NotGoneTest(RealAgentCase):
         for verb in self.ENDING:
             self.runs = self.tmp / f"runs-{len(cases)}"
             os.environ["TC_RUNS_DIR"] = str(self.runs)
+            self.signer_made, self.signer_log = None, self.tmp / f"signer-{len(cases)}.jsonl"     # #14692: one run holds one signer
             self.new_node()
             self.start()
             os.kill(self.state["agent_pid"], signal.SIGSTOP)

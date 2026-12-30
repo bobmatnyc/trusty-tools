@@ -27,7 +27,7 @@ from .signers import signer_state
 FORMAT = 2
 NO_START = "no-start"       # #14192: a file, as `start` may still write run.json; the agent looks under its lock
 END_VERBS = ("stop", "teardown", "cleanup", "finalize")      # #14626: with the agent gone, they also end the signer
-LOCK_WAIT_S = 30.0          # #14626: longer than another verb needs to end the signer (`signer_end`: at most about 25 s)
+LOCK_WAIT_S = 45.0          # #14626: longer than another verb needs to end the signer (`signer_end`: at most about 35 s)
 UNRECORDED = "the agent ended without recording the run's end; events may be missing"
 
 

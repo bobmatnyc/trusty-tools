@@ -93,7 +93,13 @@ def check(state: dict[str, Any]) -> tuple[str, str]:
 
 def last_stop(state: dict[str, Any]) -> dict[str, Any] | None:
     """The `stop` line the run's signer wrote after its own start line; `None` when it was killed before it."""
-    pid, mine, stop = (state.get("signer_process") or {}).get("pid"), False, None
+    rec = last_line(state, "stop")
+    return {k: rec.get(k) for k in ("time", "reason", "spent_usd", "calls_in_flight")} if rec else None
+
+
+def last_line(state: dict[str, Any], event: str) -> dict[str, Any]:
+    """The last `event` line after the start line of the run's signer; `{}` without one."""
+    pid, mine, found = (state.get("signer_process") or {}).get("pid"), False, {}
     try:
         with open(state["signer_log"], encoding="utf-8") as f:
             for line in f:
@@ -103,11 +109,11 @@ def last_stop(state: dict[str, Any]) -> dict[str, Any] | None:
                     continue
                 if isinstance(rec, dict) and rec.get("event") == "start":
                     mine = pid is None or rec.get("pid") == pid
-                elif isinstance(rec, dict) and rec.get("event") == "stop" and mine:
-                    stop = {k: rec.get(k) for k in ("time", "reason", "spent_usd", "calls_in_flight")}
+                elif isinstance(rec, dict) and rec.get("event") == event and mine:
+                    found = rec
     except (KeyError, TypeError, ValueError, OSError):
-        return None
-    return stop
+        return {}
+    return found
 
 
 def last_start(path: str, before: str = "Z") -> dict[str, Any]:
