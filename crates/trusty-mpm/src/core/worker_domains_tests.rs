@@ -12,14 +12,36 @@ const SEED: [&str; 6] = [
     "registry.npmjs.org",
 ];
 
-/// #14843: the embedded list loads as the seed, and a comment, a trailing
+/// The embedded list, parsed.
+fn default_hosts() -> Vec<String> {
+    parse_domains(DEFAULT_LIST).expect("the default parses")
+}
+
+/// #14843: the embedded list loads, keeps the seed, and holds no bare `*`,
+/// no TLD wildcard (`*.com`) and no IP address; a comment, a trailing
 /// comment or a blank line is ignored; the wildcard and port forms load.
 #[test]
 fn the_list_loads_and_skips_comments_and_blank_lines_14843() {
-    assert_eq!(
-        parse_domains(DEFAULT_LIST).expect("the default parses"),
-        SEED
-    );
+    let hosts = default_hosts();
+    for seed in SEED {
+        assert!(
+            hosts.iter().any(|h| h == seed),
+            "{seed} is missing: {hosts:?}"
+        );
+    }
+    for host in &hosts {
+        let name = host
+            .rsplit_once(':')
+            .map_or(host.as_str(), |(name, _)| name);
+        assert_ne!(name, "*", "a bare wildcard");
+        if let Some(rest) = name.strip_prefix("*.") {
+            assert!(rest.contains('.'), "a TLD wildcard: {host}");
+        }
+        assert!(
+            name.parse::<std::net::IpAddr>().is_err(),
+            "an IP address: {host}"
+        );
+    }
     let text = "# a comment\n\n  github.com  # trailing\n*.example.com\ndb.example.com:5432\n";
     assert_eq!(
         parse_domains(text).expect("parses"),
@@ -50,15 +72,23 @@ fn a_bad_line_is_refused_14843() {
 fn a_bad_or_missing_override_falls_back_to_the_default_14843() {
     let dir = tempfile::tempdir().expect("tempdir");
     let file = dir.path().join(super::OVERRIDE_FILE);
-    assert_eq!(worker_allowed_domains_at(None), SEED);
-    assert_eq!(worker_allowed_domains_at(Some(&file)), SEED, "missing");
+    assert_eq!(worker_allowed_domains_at(None), default_hosts());
+    assert_eq!(
+        worker_allowed_domains_at(Some(&file)),
+        default_hosts(),
+        "missing"
+    );
     for body in ["not a host!\n", "# nothing\n\n", ""] {
         std::fs::write(&file, body).expect("write");
-        assert_eq!(worker_allowed_domains_at(Some(&file)), SEED, "{body:?}");
+        assert_eq!(
+            worker_allowed_domains_at(Some(&file)),
+            default_hosts(),
+            "{body:?}"
+        );
     }
     assert_eq!(
         worker_allowed_domains_at(Some(dir.path())),
-        SEED,
+        default_hosts(),
         "a directory"
     );
 }
