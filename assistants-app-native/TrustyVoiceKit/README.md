@@ -53,6 +53,9 @@ await conversation.stop()                      // ends everything
   throws `.noVoice`. `AppleVoice.inUse(for:)` names the voice. Novelty and personal voices are never chosen.
 - A voice of your own implements `SpeechSource`.
 - With `session: .appOwned` the app activates `.playAndRecord` with `.voiceChat` before `start()`.
+- On a Mac take `PausingConversation`: it closes the microphone while another app records, sends `.paused(OtherRecorder)`, and
+  hands out no turn for those words. `.listening` ends the pause. When macOS does not say who records, the conversation ends.
+- `sounds()` gives the sound of whoever is heard now, for a picture only.
 - A conversation needs the system's echo cancellation and does not start without it. `echo: .headphones` and
   `echo: .noInterruption` start without it. With the second one the microphone's sound counts as silence while a reply plays.
 - On a Mac both sides of the voice unit get one format after voice processing is on (`VoiceSetup`). A start that fails is tried once more with

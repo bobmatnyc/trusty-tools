@@ -13,6 +13,9 @@ import Foundation
 ///         if case .turn(let turn) = event { try await conversation.speak(answer(turn.text)) }
 ///     }
 ///
+/// On a Mac it also hears what the user dictates into another app, and hands it out as a turn. An app for the Mac takes
+/// `PausingConversation`.
+///
 /// Test: `VoiceConversationTests`; the rules live in `ConversationCore`.
 public final class VoiceConversation: @unchecked Sendable {
     /// The silence that ends a turn, unless the app sets its own.
@@ -74,6 +77,7 @@ public final class VoiceConversation: @unchecked Sendable {
     /// Whether a turn with these words leaves a reply that has not played alone.
     public let keepsReply: @Sendable (String) -> Bool
     private let mailbox = Mailbox()
+    private let feed = SoundFeed()
     private var queue: DispatchQueue { mailbox.queue }
     /// All player calls run here, in order. They can wait for a microphone that restarts, and neither the
     /// conversation nor its time limits may wait with them.
@@ -247,6 +251,13 @@ public final class VoiceConversation: @unchecked Sendable {
     /// Test: `theOutputIsKnownAtTheStart`
     public var output: VoiceOutput { audio.output }
 
+    /// Why: an app shows a wave of the voice, and the conversation holds the only microphone and player.
+    /// What: the user's sound in the user's turn, and the reply's sound at the time it is heard. One reader at a time: a
+    /// new call ends the stream of the one before. The stream lasts over several runs and is silent between them. Call it
+    /// before `start()`. It changes nothing in the conversation.
+    /// Test: `VoiceSoundTests`
+    public func sounds() -> AsyncStream<VoiceSound> { feed.open() }
+
     private func onQueue<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async throws -> T {
         try await withCheckedThrowingContinuation { continuation in
             queue.async { continuation.resume(with: Result(catching: work)) }
@@ -284,7 +295,7 @@ public final class VoiceConversation: @unchecked Sendable {
 
     private func listen(_ id: UUID, with recognizer: any DictationRecognizer,
                         after release: Task<Void, Never>?) -> Task<Void, Never> {
-        Task { [mailbox, audio] in
+        Task { [mailbox, audio, feed] in
             do {
                 guard await audio.requestAccess() else { throw DictationError.microphonePermissionDenied }
                 try Task.checkCancellation()
@@ -296,7 +307,12 @@ public final class VoiceConversation: @unchecked Sendable {
                 let events = try await audio.start()
                 mailbox.enqueue(id) { core, now in core.opened(at: now) }
                 for await event in events {
-                    mailbox.enqueue(id) { core, now in core.heard(event, at: now) }
+                    mailbox.enqueue(id) { core, now in
+                        core.heard(event, at: now)
+                        if case .samples(let samples) = event, core.speaker == .user {
+                            feed.show(.user, samples, rate: StreamingCapture.sampleRate)
+                        }
+                    }
                 }
                 mailbox.enqueue(id) { core, now in core.fail(.listening(.microphoneStopped), at: now) }
             } catch {
@@ -343,10 +359,15 @@ public final class VoiceConversation: @unchecked Sendable {
             run?.fetch?.cancel()
             run?.fetch = nil
         case .play(let reply, let samples):
-            player.async { [audio, mailbox] in
+            player.async { [audio, mailbox, feed, rate = speech.sampleRate] in
                 do {
-                    try audio.play(samples) { [count = samples.count] wasHeard in
-                        mailbox.enqueue(id) { core, now in core.played(count, of: reply, wasHeard: wasHeard, at: now) }
+                    for piece in feed.pieces(of: samples, rate: rate) {
+                        try audio.play(piece) { wasHeard in
+                            mailbox.enqueue(id) { core, now in
+                                if wasHeard, core.speaker == .assistant { feed.show(.assistant, piece, rate: rate) }
+                                core.played(piece.count, of: reply, wasHeard: wasHeard, at: now)
+                            }
+                        }
                     }
                 } catch {
                     mailbox.enqueue(id) { core, now in core.playbackFailed(error, of: reply, at: now) }

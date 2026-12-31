@@ -31,7 +31,20 @@ public enum ConversationEvent: Sendable, Equatable {
     /// Recognition failed, and the conversation goes on: while a reply was paused, or for the last words of
     /// a turn. That turn follows and is not complete.
     case recognitionFailed(ConversationError)
+    /// Only from `PausingConversation`: another app records, so the microphone is closed and nothing is heard, sent or
+    /// spoken. Forget the text so far; no turn follows for it. `listening` ends the pause. It can come again when
+    /// yet another app records.
+    case paused(OtherRecorder)
     case ended(ConversationOutcome)
+}
+
+/// Why: a user who sees "paused" must be able to find out why.
+/// What: the app that records now. Without a name the system does not tell one.
+/// Test: `RecorderRuleTests`
+public struct OtherRecorder: Sendable, Equatable {
+    public let name: String?
+
+    public init(name: String?) { self.name = name }
 }
 
 /// Why: a turn may be an echo of the reply, or cut short, and only the app knows what that means for sending.
@@ -90,7 +103,7 @@ public struct ReplyOutcome: Sendable, Equatable {
         case interruptedByUser
         /// The user finished a turn before the reply played. Nothing of it was heard, and the turn follows.
         case replaced
-        /// The app called `stopReply()`, or the wake phrase was taken back before the reply played.
+        /// The app called `stopReply()`, another app began to record (see `ConversationEvent.paused`), or the wake phrase was taken back before the reply played.
         case stopped
         /// Too many parts failed. The audio that had arrived was played.
         case gaveUp
@@ -135,6 +148,10 @@ public enum ConversationError: Error, Sendable, Equatable {
     /// The system did not enable echo cancellation, so the conversation cannot start. `sessionRelease` is
     /// set when the audio session could not be released afterwards either.
     case voiceProcessingUnavailable(DictationError.Cause, sessionRelease: DictationError? = nil)
+    /// Another app records, so nothing is spoken now.
+    case anotherAppRecords
+    /// The system does not say whether another app records. The conversation ends, because it could listen to a dictation.
+    case recordersUnreadable(DictationError.Cause)
     /// Permission, microphone, audio device, interruption or recognition.
     case listening(DictationError)
 
@@ -143,7 +160,7 @@ public enum ConversationError: Error, Sendable, Equatable {
         switch self {
         case .voiceProcessingUnavailable(_, let release): release.map { .listening($0) }
         case .listening(let error): error.releaseFailure.map { .listening($0) }
-        case .alreadyRunning, .notRunning, .replyInProgress: nil
+        case .alreadyRunning, .notRunning, .replyInProgress, .anotherAppRecords, .recordersUnreadable: nil
         }
     }
 
@@ -158,6 +175,8 @@ extension ConversationError: LocalizedError {
         case .alreadyRunning: "A conversation is already running."
         case .notRunning: "No conversation is running."
         case .replyInProgress: "A reply is already being spoken."
+        case .anotherAppRecords: "The conversation is paused while another app records."
+        case .recordersUnreadable: "The conversation ended because macOS does not say whether another app records."
         case .voiceProcessingUnavailable(let cause, _): "Echo cancellation is unavailable: \(cause.message)"
         case .listening(.interrupted): "The conversation was interrupted by other audio."
         case .listening(.permissionTimedOut): "Voice needs permission. Start again and answer the question."

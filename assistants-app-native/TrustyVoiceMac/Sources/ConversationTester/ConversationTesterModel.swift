@@ -189,7 +189,7 @@ struct ConversationLine: Identifiable, Equatable {
     private func take(_ event: ConversationEvent) {
         switch event {
         case .microphone(let isOpen): if isOpen { lookAtOutput() }
-        case .waiting: break
+        case .waiting, .paused: break
         case .listening: show(.listening)
         case .replyPaused: show(.paused)
         case .speaking:

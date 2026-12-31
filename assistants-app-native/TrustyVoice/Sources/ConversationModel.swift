@@ -407,6 +407,8 @@ final class ConversationModel {
             // After these two ends the words of the user follow. Their turn becomes a card and ends the run.
             if outcome.end != .interruptedByUser, outcome.end != .replaced { endWithoutSession() }
             if !isSessionOver { answerNext() }
+        // Only a `PausingConversation` sends it, and this app has none.
+        case .paused: break
         case .recognitionFailed(let error):
             notices.append(Notice(error))
         case .ended(let outcome):
