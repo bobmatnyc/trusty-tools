@@ -20,12 +20,14 @@ use crate::session_manager::{ManagedSessionId, SessionKind};
 
 const T0: u64 = 1_800_000_000;
 
-/// One fake process: parent, raw start time, start in Unix seconds.
+/// One fake process: parent, raw start time, start in Unix seconds and in
+/// Unix microseconds (the raw value unless set, as on macOS).
 #[derive(Clone, Copy)]
 struct Proc {
     parent: u32,
     start: u64,
     secs: u64,
+    micros: u64,
 }
 
 /// A process table the test controls; a pid it lacks is unreadable.
@@ -50,6 +52,7 @@ impl FakeTable {
                 parent,
                 start,
                 secs: T0 - 100,
+                micros: start,
             },
         );
     }
@@ -61,6 +64,13 @@ impl FakeTable {
     fn set_secs(&self, pid: u32, secs: u64) {
         if let Some(p) = self.procs.lock().unwrap().get_mut(&pid) {
             p.secs = secs;
+        }
+    }
+
+    /// Give `pid` a Unix-microsecond start unlike its raw one, as on Linux.
+    fn set_micros(&self, pid: u32, micros: u64) {
+        if let Some(p) = self.procs.lock().unwrap().get_mut(&pid) {
+            p.micros = micros;
         }
     }
 
@@ -83,6 +93,9 @@ impl ProcessTable for FakeTable {
     }
     fn start_unix_secs(&self, pid: u32) -> Result<u64, ProcessError> {
         Ok(self.get(pid)?.secs)
+    }
+    fn start_unix_micros(&self, pid: u32) -> Result<u64, ProcessError> {
+        Ok(self.get(pid)?.micros)
     }
 }
 
@@ -555,6 +568,45 @@ fn ops_lookup_of_an_ended_session_is_unbound() {
     assert!(!lookup(&w.env, &[(100, 1_000)]).bound);
     w.env.set_live(w.a, Liveness::Unknown);
     assert!(!lookup(&w.env, &[(100, 1_000)]).bound);
+}
+
+/// #14699: on Linux the raw start is clock ticks since boot and the wire
+/// carries Unix microseconds. Pane 400 started 123.45 s after a boot at
+/// `T0 - 1_000` s: 12_345 ticks at 100 Hz, and
+/// `(T0 - 1_000) * 1_000_000 + 123_450_000` microseconds.
+#[test]
+fn ops_lookup_binds_a_linux_tick_root_named_in_microseconds() {
+    let w = world();
+    let ticks = 12_345;
+    let micros = (T0 - 1_000) * 1_000_000 + 123_450_000;
+    w.env.table.put(400, 50, ticks);
+    w.env.table.set_micros(400, micros);
+    w.env.table.put(401, 400, 12_346);
+    w.env
+        .table
+        .set_micros(401, (T0 - 1_000) * 1_000_000 + 123_460_000);
+    let l = ManagedSessionId::new();
+    w.env
+        .registry
+        .register(bind(l, ScopeSessionKind::Pm, "palace-l", root(400, ticks)))
+        .unwrap();
+    w.env.set_live(l, Liveness::Live);
+    let got = lookup(
+        &w.env,
+        &[(401, (T0 - 1_000) * 1_000_000 + 123_460_000), (400, micros)],
+    );
+    assert!(got.bound, "the microsecond chain must bind: {got:?}");
+    assert_eq!(got.session_id, Some(l.to_string()));
+    assert_eq!(got.root_start_time_us, Some(micros), "echoed as sent");
+    // The tick value itself on the wire names no process.
+    assert!(!lookup(&w.env, &[(400, ticks)]).bound);
+}
+
+#[test]
+fn ops_lookup_of_a_pid_whose_start_cannot_be_read_is_unbound() {
+    let w = world();
+    w.env.table.remove(100);
+    assert!(!lookup(&w.env, &[(102, 1_002), (101, 1_001), (100, 1_000)]).bound);
 }
 
 // ── ops: grant_issue ────────────────────────────────────────────────────────

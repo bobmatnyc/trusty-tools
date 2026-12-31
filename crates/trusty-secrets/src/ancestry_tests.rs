@@ -388,6 +388,42 @@ mod os_table {
         assert!(OsProcessTable.cwd(gone).is_err());
     }
 
+    /// Why: #14699 — an ancestry walk orders each parent's start before its
+    /// child's and names hops to tm in microseconds since the epoch, so the
+    /// host table must answer in that unit on every target.
+    /// What: a child spawned now starts inside the test's own clock window,
+    /// after this process, and its microseconds agree with its seconds; a
+    /// gone pid refuses.
+    /// Test: itself.
+    #[test]
+    fn os_table_reads_its_own_unix_start_micros() {
+        let micros = |t: std::time::SystemTime| {
+            let since = t.duration_since(std::time::UNIX_EPOCH).expect("clock");
+            u64::try_from(since.as_micros()).expect("fits")
+        };
+        // Linux reads whole clock ticks (10 ms at the usual 100 Hz).
+        let slack = 1_000_000;
+        let before = micros(std::time::SystemTime::now());
+        let mut child = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .expect("spawn sleep");
+        let started = OsProcessTable.start_unix_micros(child.id());
+        let secs = OsProcessTable.start_unix_secs(child.id());
+        let after = micros(std::time::SystemTime::now());
+        let _ = child.kill();
+        let _ = child.wait();
+        let started = started.expect("child start");
+        assert!(
+            started + slack >= before && started <= after + slack,
+            "{before} <= {started} <= {after}"
+        );
+        assert_eq!(started / 1_000_000, secs.expect("child secs"));
+        let me = OsProcessTable.start_unix_micros(std::process::id());
+        assert!(me.expect("own start") <= started, "parent starts first");
+        assert!(OsProcessTable.start_unix_micros(u32::MAX - 1).is_err());
+    }
+
     /// Why: #10459 PR1 — a ticket binds the redeemer's argv, so the host
     /// table must read a live process's argv exactly and refuse a gone pid.
     /// What: this process's own argv, so no child can exit mid-read.

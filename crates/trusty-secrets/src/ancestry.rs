@@ -149,6 +149,19 @@ pub trait ProcessTable: Send + Sync {
         Err(ProcessError::StartTimeUnreadable { pid })
     }
 
+    /// The start time of `pid` in microseconds since the Unix epoch (#14699).
+    ///
+    /// Why: a walk that orders a parent's start against its child's, or names
+    /// a process to another daemon, needs one unit on every target, and
+    /// [`StartTime`] is opaque.
+    /// What: macOS `pbi_start_tvsec` and `pbi_start_tvusec`; Linux `btime`
+    /// plus field 22 scaled by `CLK_TCK`. The default refuses, like
+    /// [`Self::start_unix_secs`].
+    /// Test: `os_table_reads_its_own_unix_start_micros`.
+    fn start_unix_micros(&self, pid: u32) -> Result<u64, ProcessError> {
+        Err(ProcessError::StartTimeUnreadable { pid })
+    }
+
     /// The current working directory of `pid` (#10459).
     ///
     /// What: macOS `PROC_PIDVNODEPATHINFO` (same uid only); Linux
@@ -359,45 +372,6 @@ fn script_candidates(argv: &[String]) -> Vec<&str> {
     candidates
 }
 
-/// The arguments in a Linux `/proc/<pid>/cmdline`: NUL-separated, with a
-/// trailing NUL. Empty (a zombie or a kernel thread) is `None`.
-///
-/// Test: `cmdline_parser_splits_on_nul`.
-#[cfg(any(target_os = "linux", test))]
-pub(crate) fn parse_cmdline(bytes: &[u8]) -> Option<Vec<String>> {
-    let body = bytes.strip_suffix(&[0]).unwrap_or(bytes);
-    if body.is_empty() {
-        return None;
-    }
-    Some(
-        body.split(|b| *b == 0)
-            .map(|arg| String::from_utf8_lossy(arg).into_owned())
-            .collect(),
-    )
-}
-
-/// The arguments in a macOS `KERN_PROCARGS2` buffer.
-///
-/// What: the layout is a native-endian `int argc`, the NUL-terminated exec
-/// path, NUL padding, then `argc` NUL-terminated arguments and the
-/// environment. A buffer that ends before `argc` arguments is `None`.
-/// Test: `procargs2_parser_reads_argc_arguments`.
-#[cfg(any(target_os = "macos", test))]
-pub(crate) fn parse_procargs2(buf: &[u8]) -> Option<Vec<String>> {
-    let (head, rest) = buf.split_first_chunk::<4>()?;
-    let argc = usize::try_from(i32::from_ne_bytes(*head)).ok()?;
-    let path_end = rest.iter().position(|b| *b == 0)?;
-    let rest = rest.get(path_end..)?;
-    let first = rest.iter().position(|b| *b != 0)?;
-    let args: Vec<String> = rest
-        .get(first..)?
-        .split(|b| *b == 0)
-        .take(argc)
-        .map(|arg| String::from_utf8_lossy(arg).into_owned())
-        .collect();
-    (args.len() == argc).then_some(args)
-}
-
 /// Whether `candidate` is the process (`root`, `root_start`) or a descendant.
 ///
 /// Why: DOC-74 §15.8 condition 3, with pid reuse refused (AC 3 of #9070).
@@ -477,6 +451,10 @@ impl ProcessTable for OsProcessTable {
         launch::start_unix_secs(pid)
     }
 
+    fn start_unix_micros(&self, pid: u32) -> Result<u64, ProcessError> {
+        launch::start_unix_micros(pid)
+    }
+
     fn cwd(&self, pid: u32) -> Result<PathBuf, ProcessError> {
         launch::cwd(pid)
     }
@@ -487,9 +465,13 @@ impl ProcessTable for OsProcessTable {
 }
 
 // #10459: the two reads the Architect launch-record check adds; split out
-// for the SLOC cap.
+// for the SLOC cap. #14699: the argv parsers moved there too.
 #[path = "ancestry_launch.rs"]
 mod launch;
+#[cfg(any(target_os = "linux", test))]
+pub(crate) use launch::parse_cmdline;
+#[cfg(any(target_os = "macos", test))]
+pub(crate) use launch::parse_procargs2;
 
 /// The fields of a `/proc/<pid>/stat` line after the `comm` field.
 ///
