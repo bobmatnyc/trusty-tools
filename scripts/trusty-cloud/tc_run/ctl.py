@@ -71,3 +71,11 @@ def reachable(path: Path) -> bool:
         return bool(request(path, "ping", timeout=5).get("ok"))
     except OSError:
         return False
+
+
+def patch_held(path: Path) -> str | None:
+    """#14187: why a finished run does not end. From its agent, as run.json cannot be written on a full disk."""
+    try:
+        return request(path, "ping", timeout=5).get("patch_held") if path.exists() else None
+    except (OSError, ValueError):
+        return None                             # no agent

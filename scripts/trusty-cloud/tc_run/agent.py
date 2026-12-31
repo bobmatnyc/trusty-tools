@@ -32,7 +32,7 @@ import time
 import traceback
 from typing import Any, Callable
 
-from . import ctl, metrics, ops, records, recovery, stops
+from . import ctl, metrics, ops, records, recovery, signer_end, stops
 from .completion import Completion
 from .gate import LINKS, Gate, RunEnding
 from .guard import CODER_MODE, mode_problem
@@ -239,14 +239,13 @@ class Agent:
             return
         what = {4: " (tunnel down)", 5: " (idle timeout: a silent call was cut)"}.get(code, "") \
             if name == "forwarder" else ""
-        pid = (self.tunnel if name == "tunnel" else self.forwarder).pid
-        self.auto_stop(name, f"{name} ssh (pid {pid}) exited with code {code}{what}")
+        self.auto_stop(name, f"{name} ssh (pid {self.gate.procs[name].pid}) exited with code {code}{what}")
 
     def watch_signer(self) -> None:
         """The signer (same host, its JSON log) stops, refuses on budget/deadline, or dies: the end of a running task."""
         if self.state.get("signer_log"):
             watch = stops.SignerWatch(self.state["signer_log"], lambda r: self.completion.signer_ended(r, watch.at),
-                                      self.stop, expect_fake=self.state.get("upstream") == "fake")
+                                      self.stop, self.state.get("upstream") == "fake", self.state.get("signer_checked"))
             watch.start()
 
     def open_link(self) -> None:
@@ -436,11 +435,12 @@ class Agent:
     def finish(self) -> None:
         """#14192: the agent's last steps, on the main thread, after the stop and boot have ended.
 
-        End tcode's pipe, record what it still sent, wait for the workers. The stop listed the containers while a
+        End the signer and tcode's pipe, record what it still sent, wait for the workers. The stop listed the containers while a
         command it cut, or a worker, may still have been making one: then remove and list again.
         Test: `tests.test_stop_paths.BootStopTest`.
         """
         self.gate.close()                       # closed already; from here this thread may use the node
+        signer = signer_end.start(self)         # #14626: the work is saved and the node is clean
         if self.pipe is not None:
             self.pipe.end(FINISH_WAIT_S)
         self.gate.end("serve")
@@ -455,6 +455,7 @@ class Agent:
         proved = (self.state.get("cleanup") or {}).get("result") != "unproven"      # else the node does not answer
         if proved and (busy or self.gate.killed or not self.booted):
             self.attempt("remove the containers again", lambda: stops.settle(self, *stops.remove_all(self)))
+        signer.join()                           # bounded by itself; the last save has its end and its final account
         self.seal(busy)
 
     def seal(self, busy: bool) -> None:
@@ -551,8 +552,7 @@ class Agent:
                 last_write = time.monotonic()
         self.finish()
         sock.close()
-        if self.rd.ctl_sock.exists():
-            self.rd.ctl_sock.unlink()
+        self.rd.ctl_sock.unlink(missing_ok=True)
         return 0
 
 

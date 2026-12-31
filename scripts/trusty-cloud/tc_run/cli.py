@@ -22,6 +22,7 @@ signer port from the signer log and refuses a signer another live run uses;
 build (`guard.check_node`) before the agent starts, so a stale binary starts
 no session. `send --after-event KIND[:TOOL]` waits in `events.jsonl` for that
 event (e.g. the coder's `tool_started:bash`) before it sends.
+#14197: `start --template <folder>` takes options and the PM's instructions from a session template (`template`).
 Test: `tests.test_flow`, `tests.test_nodes.CliTest`, `tests.test_concurrent`, `tests.test_mock_guard`.
 """
 # #14140: command line.
@@ -38,11 +39,11 @@ import time
 from pathlib import Path
 from typing import Any
 
-from . import completion, ctl, guard, metrics, ops, records, recovery
-from .args import DEFAULT_SIGNER_PORT, MAX_DEADLINE_MIN, parser as _parser
+from . import completion, ctl, guard, metrics, ops, records, recovery, stops, template
+from .args import DEFAULT_SIGNER_PORT, MAX_DEADLINE_MIN, parser as _parser, resolve
 from .nodes import EvoNode, LINK_MODELS, NodeError, check_evo_start, make_node
 from .rundir import RunDir, new_run_id, now_iso, pid_alive, runs_root
-from .signers import last_start, other_signers
+from .signers import identify, last_start, other_signers
 
 TC_RUN = Path(__file__).resolve().parent.parent / "tc-run"
 
@@ -62,8 +63,9 @@ def read_text(text: str | None, path: str | None, what: str) -> str:
     return text
 
 
-def new_state(args: argparse.Namespace, run_id: str) -> dict[str, Any]:
-    """The initial `run.json` of a run."""
+def new_state(args: argparse.Namespace, run_id: str, chosen: template.Template | None = None) -> dict[str, Any]:
+    """The initial `run.json` of a run, from the `chosen` session template when there is one."""
+    sources, signer = resolve(args, chosen.values if chosen else {}), None
     if args.model in LINK_MODELS and not args.signer_url:
         raise UsageError(f"--model {args.model} needs --signer-url")
     if args.node == "evo" and not args.image:
@@ -93,11 +95,14 @@ def new_state(args: argparse.Namespace, run_id: str) -> dict[str, Any]:
         raise UsageError("--pm-max-turns must be at least 1 and below 2^32")
     signer_port = args.signer_port or DEFAULT_SIGNER_PORT
     if args.model in LINK_MODELS and args.signer_log:
-        logged = check_signer_upstream(args.signer_log, fake=args.model == "fake-upstream").get("port")
+        signer = check_signer_upstream(args.signer_log, fake=args.model == "fake-upstream")
+        logged = signer.get("port")
         if logged is not None:                                  # #14140: each run's own signer, on its own port
             if args.signer_port is not None and args.signer_port != logged:
                 raise UsageError(f"--signer-port {args.signer_port} is not the port in the signer log ({logged})")
             signer_port = logged
+    if chosen:
+        template.check_budget(args, signer)
     args.task = read_text(args.task, args.task_file, "task")
     model_id = args.model_id
     pm_model = model_id if model_id.startswith("bedrock/") else f"bedrock/{model_id}"
@@ -117,6 +122,8 @@ def new_state(args: argparse.Namespace, run_id: str) -> dict[str, Any]:
         "patch": None, "copy": None, "copy_error": None, "test_run": None, "teardown": None, "finalized_at": None, "agent_pid": None,
         "records": {"format": records.FORMAT, "state": "open"},     # #14192: only the agent's last save says complete
     }
+    if chosen:
+        state.update(template=chosen.record(sources), signer_checked=stops.signer_id(signer) if signer else None)
     node = make_node(state, RunDir(Path("/nonexistent")))  # AwsNode raises here
     state.update(node_provider=node.provider, node_instance_type=node.instance_type, node_region=node.region)
     return state
@@ -153,6 +160,10 @@ def check_signer_free(state: dict[str, Any]) -> None:
             other = json.loads(path.read_text())
         except (OSError, ValueError):
             continue
+        mine, its = state.get("signer_process") or {}, other.get("signer_process") or {}
+        if mine.get("started") and (mine["pid"], mine["started"]) == (its.get("pid"), its.get("started")):
+            raise UsageError(f"the signer (pid {mine['pid']}) belongs to run {other.get('run_id')}, whose verbs end it: "
+                             "start one signer per run")        # #14626
         live = not other.get("stop") and not other.get("teardown") and \
             (other.get("agent_pid") is None or pid_alive(other.get("agent_pid")))
         if live and other.get("model") in LINK_MODELS and (
@@ -182,11 +193,19 @@ def register(args: argparse.Namespace) -> tuple[str, RunDir, dict[str, Any]]:
     """
     if args.node == "local" and args.model in LINK_MODELS:      # #14192: no link there that a stop could cut
         raise UsageError(f"--node local runs mock models only; --model {args.model} needs --node evo")
+    chosen = None if args.template is None else template.load(args.template)
     run_id, rd = claim_run_dir()
     try:
-        state = new_state(args, run_id)
+        state = new_state(args, run_id, chosen)
+        if chosen:
+            chosen.save(rd)
+        if state["model"] in LINK_MODELS and state["signer_log"]:
+            state["signer_process"] = identify(state)           # #14626: the one process this run may end
         rd.save(state)
         check_signer_free(state)        # after the save, so two starts at once see each other (both refuse)
+        if why := (state.get("signer_process") or {}).get("why"):
+            raise UsageError("no start: tc-run could never end the signer, as it cannot record which process it is "
+                             f"({why}); start again, with a new signer if this one has ended")      # #14626
     except BaseException:
         shutil.rmtree(rd.path, ignore_errors=True)
         raise
@@ -382,19 +401,11 @@ def _no_patch(state: dict[str, Any]) -> int:
     return 1
 
 
-def _patch_held(rd: RunDir) -> str | None:
-    """#14187: why a finished run does not end. From its agent, as run.json cannot be written on a full disk."""
-    try:
-        return ctl.request(rd.ctl_sock, "ping", timeout=5).get("patch_held") if rd.ctl_sock.exists() else None
-    except (OSError, ValueError):
-        return None                             # no agent
-
-
 def cmd_status(args: argparse.Namespace) -> int:
     rd = _existing(args.run_id)
     lives = records.agent_lives(rd)             # before the load: an agent that is ending can still change the result
     state, _ = records.load(rd)
-    held = None if not lives or state.get("stop") or metrics.work_status(state) == "running" else _patch_held(rd)
+    held = None if not lives or state.get("stop") or metrics.work_status(state) == "running" else ctl.patch_held(rd.ctl_sock)
     doc = metrics.build(state, rd.read_events(), ops.load_transcript(rd))
     print(f"run.work_status={doc['run']['work_status']}")
     print(f"records={metrics.records_state(state)}")
@@ -482,29 +493,26 @@ def cmd_cleanup(args: argparse.Namespace) -> int:
         known = set()                   # runs whose lost work a verb has reported already
         node = EvoNode({"run_id": "all", "node": "evo", "model": "mock"}, RunDir(Path("/nonexistent")))
         runs = [RunDir(p) for p in sorted(runs_root().glob("*")) if (p / "run.json").exists()]
-        for rd in runs:
-            try:
-                state = rd.load()
-            except ValueError as exc:
-                print(f"tc-run: {rd.path.name}: run.json not read: {exc}", file=sys.stderr)
-                continue
+        found, runs = runs, [rd for rd in runs if records.each([rd], lambda rd: bool(rd.load()["run_id"]))]
+
+        def stop(rd: RunDir) -> bool:
+            nonlocal gone, lost
+            state = rd.load()
             if state.get("work"):
                 known.add(rd.path.name)
             if state.get("node") == "evo":
-                gone = _end_live(rd) and gone
+                others, gone = gone, False                      # until this one is proven gone too
+                mine = _end_live(rd)
                 lost = ops.end_tunnel(state) or lost
+                gone = mine and others
+            return True
+
+        good = records.each(runs, stop) and len(runs) == len(found)     # #14626: one bad run keeps no other from its end
         result, removed, left, detail = ops.cleanup(None, None, node, None)
-        if result == "clean" and gone and not lost:           # nothing of any run is left on the node, so every run not proven clean is settled
-            for rd in runs:
-                state, _ = records.load(rd)
-                if ((state.get("cleanup") or {}).get("result") in ("unproven", "leftovers")
-                        or not state.get("stop") and recovery.unsaved(state, rd)) and state.get("node") == "evo":
-                    ops.cleanup(state, rd, make_node(state, rd), state["run_id"])
-                    rd.save(state)
-        for rd in runs:
-            if rd.path.name not in known and (text := recovery.text(records.load(rd)[0])):
-                failed = True
-                print(f"{rd.path.name} work={text}")
+        if result == "clean" and gone and not lost:             # nothing of any run is left on the node
+            good = records.each(runs, records.settle) and good
+        good = records.end_signers(runs, args.verb) and good    # #14626: last, as in every other end of a run
+        failed = not (records.each([rd for rd in runs if rd.path.name not in known], records.tell_work) and good)
     else:
         rd = RunDir.for_id(args.run_id)
         if rd.exists():

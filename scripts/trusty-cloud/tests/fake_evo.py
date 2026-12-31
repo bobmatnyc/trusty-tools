@@ -9,8 +9,10 @@ container first shows up after the next listing. With `stuck`, `rm -f` removes n
 exits 1. `patch` holds the coder's change; with `cut`, half of the answer that carries it is lost, though the command
 exits 0. With `flood`, that answer goes on for 400 MB, and `flooded` says how many bytes of it were taken. `volume` is a volume with the run's label. A command
 that holds the text in `fail` does nothing and exits 255. Each line of `slow`
-("<seconds> <text>") delays the commands that hold its text; the first line that fits counts. `gone` gets a line (time, name)
-per container at the moment `rm -f` has killed it: the node's own word for when it ended.
+("<seconds> <text>") delays the commands that hold its text; the first line that fits counts. A name in use is refused with exit 125, as by docker. `gone` gets a line (time, name)
+per container at the moment `rm -f` has killed it: the node's own word for when it ended. `argv` gets every whole command
+line. The script that delivers a template's instructions runs as it is, with `home` as its home (#14197); with `lossy`, the
+last byte of what it was sent is lost, though it exits 0.
 Test: used by `tests.test_stop_paths`.
 """
 # #14192: a fake node with state.
@@ -70,6 +72,9 @@ def run_container(words):
     ended = []
     signal.signal(signal.SIGTERM, lambda *_: ended.append(1))
     with node() as state:
+        if name in {**state["containers"], **state["late"]}:        # #14626
+            print(f'docker: Error response from daemon: Conflict. The container name "/{name}" is already in use', file=sys.stderr)
+            return 125
         # The test step's output comes through this process, so that killing this ssh ends its output, as a real ssh.
         child = subprocess.Popen(argv, start_new_session=True, stdout=subprocess.PIPE if test else None,
                                  stderr=subprocess.DEVNULL if test else None)
@@ -82,7 +87,8 @@ def run_container(words):
         print(child.stdout.read().decode(), end="", flush=True)
     code = child.wait()
     with node() as state:
-        state["containers"].pop(name, None)
+        if state["containers"].get(name) == child.pid:      # not a later one with the same name
+            del state["containers"][name]
     return code
 
 
@@ -123,6 +129,11 @@ def test_container(argv):
 def docker(words):
     if words[0] == "run":
         return run_container(words)
+    if words[0] == "exec" and ".claude/CLAUDE.md" in words[-1]:
+        (ROOT / "home").mkdir(exist_ok=True)
+        data = sys.stdin.buffer.read()
+        return subprocess.run(words[words.index("sh"):], input=data[:-1] if (ROOT / "lossy").exists() else data,
+                              env={"PATH": os.environ["PATH"], "HOME": str(ROOT / "home")}).returncode
     if words[0] == "exec":
         sys.stdin.buffer.read()
         print("0" * 40) if "TC_PATCH" not in words[-1] else send_patch()
@@ -182,6 +193,8 @@ def main(argv):
     note_pid(os.getpid())
     with open(ROOT / "steps", "a") as steps:
         steps.write(f"{count} {text[:600]}\n")
+    with open(ROOT / "argv", "a") as whole:
+        whole.write(json.dumps(argv) + "\n")
     hold(text, "before")
     if (ROOT / "fail").exists() and (ROOT / "fail").read_text() in text:
         print(f"fake node: {text[:40]} failed", file=sys.stderr)

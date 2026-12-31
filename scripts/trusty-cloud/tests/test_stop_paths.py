@@ -36,6 +36,7 @@ from tc_run import cli, ctl, nodes  # noqa: E402
 from tc_run.agent import Agent  # noqa: E402
 from tc_run.rundir import RunDir, pid_alive, write_atomic  # noqa: E402
 from test_stops import StopCase, git  # noqa: E402
+from test_tc_signer import cred_json  # noqa: E402
 
 WAIT_S = 150.0          # a bound for a loaded host, never an expected duration; below the 300 s boot waits for `ping`
 TEST_STEP_S = 60        # the slow test step; a stop that waited for it would take this long
@@ -87,12 +88,11 @@ class NodeCase(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="tcp", dir="/tmp"))
         self.addCleanup(shutil.rmtree, self.tmp, True)
-        self.repo, self.runs = self.tmp / "repo", self.tmp / "runs"
+        self.repo, self.runs, self.signer_made = self.tmp / "repo", self.tmp / "runs", None
         self.repo.mkdir()
         git("init", "-q", cwd=self.repo)
         git("-c", "user.name=t", "-c", "user.email=t@invalid", "-c", "commit.gpgsign=false", "commit", "-qm", "base",
             "--allow-empty", cwd=self.repo)
-        (self.tmp / "signer.jsonl").write_text(json.dumps({"event": "start", "upstream_fake": True}) + "\n")
         env = mock.patch.dict(os.environ, {
             "PATH": f"{HERE / 'fake_bin'}:{os.environ['PATH']}", "TC_RUNS_DIR": str(self.runs),
             "FAKE_PYTHON": sys.executable, "FAKE_SSH_PROGRAM": str(HERE / "fake_evo.py")})
@@ -109,16 +109,36 @@ class NodeCase(unittest.TestCase):
             ["/usr/bin/env", *knobs, sys.executable, str(HERE / "fake_tcode.py")]))
 
     def end_processes(self, evo):
-        for pid in self.pids(evo):
-            with contextlib.suppress(ProcessLookupError):
-                os.kill(pid, signal.SIGKILL)
+        """Each noted process that still lives, with its session: a container's children are not noted (#14626)."""
+        ours = set(self.pids(evo))
+        listed = subprocess.run(["ps", "-axo", "pid="], capture_output=True, text=True).stdout.split() if ours else []
+        for pid in {*map(int, listed), *ours}:
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                if pid in ours or os.getsid(pid) in ours:
+                    os.kill(pid, signal.SIGKILL)
 
     def pids(self, evo=None):
         path = (evo or self.evo) / "pids"
         rows = [row.split() for row in path.read_text().splitlines()] if path.exists() else []
         return [int(pid) for pid, seen in rows if same_process(int(pid), float(seen))]
 
+    def own_signer(self):
+        """#14626: every run ends its signer, so each start needs one that lives. A test's own signer or log stays."""
+        log = self.tmp / "signer.jsonl"
+        if self.signer_made is None and log.exists() or self.signer_made is not None and self.signer_made.poll() is None:
+            return
+        log.unlink(missing_ok=True)
+        self.signer_made = proc = subprocess.Popen(
+            [sys.executable, "-I", str(HERE.parent / "signer" / "tc_signer.py"), "--port", "0", "--log", str(log),
+             "--upstream", "http://127.0.0.1:9"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(proc.wait)
+        self.addCleanup(lambda: proc.poll() is None and proc.kill())
+        proc.stdin.write(cred_json())
+        proc.stdin.close()
+        self.assertTrue(wait_until(lambda: log.exists() and log.read_text().endswith("\n")), "the signer's start line")
+
     def start_args(self, *extra):
+        self.own_signer()
         return ["start", "--node", "evo", "--image", "img:1", "--test-image", "test:1", "--repo", str(self.repo), "--sha", "HEAD", "--task", "t",
                 "--test", "true", "--model", "fake-upstream", "--signer-url", "http://127.0.0.1:8711",
                 "--fwd-image", "fwd:1", "--signer-log", str(self.tmp / "signer.jsonl"), *extra]
@@ -761,6 +781,15 @@ class FakeNodeTest(NodeCase):
         self.assertEqual(shutil.which("ssh"), str(HERE / "fake_bin" / "ssh"))
         self.assertEqual([p for p in self.tmp.rglob("*") if p.is_file() and os.access(p, os.X_OK)
                           and "hooks" not in p.parts], [])
+
+    def test_the_clean_up_ends_the_children_of_a_container(self):
+        first = subprocess.Popen(["sh", "-c", "sleep 600 & echo $!; wait"], stdout=subprocess.PIPE, start_new_session=True)
+        self.addCleanup(first.stdout.close)
+        child = int(first.stdout.readline())
+        (self.evo / "pids").write_text(f"{first.pid} {time.time()}\n")
+        self.end_processes(self.evo)
+        first.wait(WAIT_S)
+        self.assertTrue(wait_until(lambda: not pid_alive(child), 5), "a test that ends leaves a process")
 
     def test_the_clean_up_leaves_a_process_that_reused_a_noted_pid(self):
         ours, stranger = (subprocess.Popen(["sleep", "600"]) for _ in range(2))

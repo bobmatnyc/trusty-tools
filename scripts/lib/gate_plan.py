@@ -291,6 +291,9 @@ def fill_plan(plan, repo, base, head, tier, proofs, sources):
     def pristine():
         if run(["git", "-C", repo, "config", "--get", "diff.external"], repo).stdout.strip():
             raise Doubt("the repository config sets diff.external, which changes what the selector reads")
+        full = run(["bash", SCRIPTS / "lib/require_full.sh", repo], repo)
+        if full.returncode != 0:
+            raise Doubt(full.stderr.strip())
         if git(repo, "rev-parse", "HEAD").strip() != head:
             raise Doubt("the checkout is not at the head commit")
         # ls-files reads the committed .gitignore files only, so .git/info/exclude hides nothing.

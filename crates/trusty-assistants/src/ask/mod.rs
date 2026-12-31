@@ -116,6 +116,8 @@ pub mod conflicts;
 pub mod coverage_totals;
 // #11650: slice 3b, the per-instance daemon and the `ta ask` client.
 pub mod daemon;
+// #14745: an assistant's declared `[llm] aws_profile` / `aws_region`.
+pub(crate) mod declared_aws;
 pub mod error;
 pub mod gw_backend;
 // #12453: the gworkspace read tools, forced onto the bound account.
@@ -124,6 +126,8 @@ pub mod gw_scope;
 pub mod lemonade;
 // #12832: handoff claims checked against the approvals ledger.
 pub mod handoff_claims;
+// #14751: `[ask] local_only`, answered by a model on this machine only.
+pub mod local_only;
 // #12830: tool-call logging and the live-state answer check.
 pub mod live_state;
 // #12850: natural live-state task questions get the engine read too.
@@ -172,6 +176,10 @@ pub mod reply_drafts;
 pub mod request_usage;
 // #12453 M24: the system prompt names only the turn's registered tools.
 mod prompt;
+// #14169: the sandbox-only fixed clock behind the date line.
+pub mod prompt_clock;
+// #14169: the sandbox-only tool layer that replays recorded results.
+pub mod fixture_tools;
 // #12832 crit 7: the read of a saved file, and the engine's reread of an edited article.
 pub mod read_saved;
 // #12832 crit 9: save claims naming an artifact rather than a file.
@@ -208,6 +216,8 @@ pub mod threads;
 pub mod time_overlap;
 // #13322: outside tool results reach the model inside the untrusted fence.
 pub mod tool_fence;
+// #14169: model call text is removed from the answer.
+pub mod tool_markup;
 pub mod tools;
 pub mod turn_log;
 // #12832: split out to keep this file under the SLOC cap.
@@ -402,15 +412,19 @@ impl AskEngine {
 
     /// An engine with the production inference client and MCP config.
     ///
-    /// What: `trusty_code::task::mock_llm::build_llm_client`, which touches no
-    /// credential at construction and honours `TCODE_MOCK_LLM` for offline
+    /// What: `trusty_code::task::mock_llm::build_llm_client_for_bedrock` on the
+    /// assistant's declared `[llm] aws_region` / `aws_profile`
+    /// (`declared_aws::production_client`, #14745), which
+    /// touches no credential at construction, refuses an undefined declared
+    /// profile when an `[ask]` model routes to Bedrock, and honours
+    /// `TCODE_MOCK_LLM` for offline
     /// runs. #11650: the daemon builds one per ask. #12453 M1.4: the real
     /// client also routes `lemonade/` asks ([`lemonade`]); a mock wins.
     /// Test: `ask_starts_the_daemon_on_demand_and_it_exits_idle` (`tests/ask_daemon.rs`),
     /// `tests::lemonade_tests::production_routes_lemonade_unless_a_mock_is_set`.
     pub fn production(home: AssistantHome) -> Result<Self, AskError> {
-        let llm = trusty_code::task::mock_llm::build_llm_client()
-            .map_err(|e| AskError::Client(e.to_string()))?;
+        // #14745: the client carries the declared AWS profile and region.
+        let llm = declared_aws::production_client(&home)?;
         Ok(Self::with_production_client(home, llm))
     }
 
@@ -502,7 +516,8 @@ impl AskEngine {
     /// reset, so one cancel failed every later ask on a long-lived engine.
     ///
     /// What, in order: refuse a stopped instance ([`AskError::Stopped`],
-    /// #12453) before anything else; refuse an empty question; read `instructions.md`
+    /// #12453) before anything else; refuse an empty question; refuse an
+    /// unusable sandbox clock ([`AskError::SandboxClock`], #14169); read `instructions.md`
     /// ([`AskError::Instructions`]); read `config.toml` and resolve `[ask]`
     /// for this engine's [`AskKind`], logging [`ask_log_line`];
     /// load the turn log ([`TurnLog::load`]); read the saved state
@@ -536,7 +551,8 @@ impl AskEngine {
     /// `tests::engine_tests::an_open_task_from_thirty_turns_back_is_recalled`,
     /// `tests::state_tests::a_stopped_engine_refuses_before_the_model`,
     /// `tests::state_tests::a_relay_only_engine_refuses_before_the_model`,
-    /// `tests::decline_reply_tests::an_owner_decline_reply_declines_and_runs_no_model`.
+    /// `tests::decline_reply_tests::an_owner_decline_reply_declines_and_runs_no_model`,
+    /// `tests::prompt_clock_tests::an_ask_with_an_unparsable_instant_is_refused`.
     pub async fn ask_with_cancel(
         &self,
         question: &str,
@@ -567,10 +583,8 @@ impl AskEngine {
         if let Some(reason) = crate::lifecycle::refusal(&self.home) {
             return Err(AskError::Stopped(reason));
         }
-        let question = question.trim();
-        if question.is_empty() {
-            return Err(AskError::EmptyQuestion);
-        }
+        // #14169: an empty question, then an unusable sandbox clock, refuses here.
+        let question = prompt_clock::askable(question)?;
         // #12453: checked before any read, so a bad key changes nothing.
         check_thread_key(self.thread_key.as_deref(), self.thread.is_some())?;
         // #13350, #13600: a typed decline, or a yes to a memory change; no model runs.
@@ -611,7 +625,7 @@ impl AskEngine {
         }
         // #12453: loaded (once per engine) before the prompt, which names an
         // MCP tool only when this set loaded it (M24).
-        let loaded = self.loaded_mcp(&project_root).await?;
+        let loaded = self.loaded_mcp(&project_root, limits.local_only).await?; // #14751
         // #12453 M48: the turn-log load and recall are the pre-model memory read.
         clock.mark(ask_timing::PHASE_MEMORY_RECALL_START, "source=turn_log");
         let recall_started = clock.elapsed_ms();
@@ -741,7 +755,9 @@ impl AskEngine {
         // #12453: the home, not only its OKG, so `propose_handoff` is bound to it.
         // #12655: the set is loaded once per engine group, never per ask.
         // #12453 M39: an unresolvable MCP scope refuses the ask here.
-        let mcp = step_timing::timed("mcp_load", self.mcp_tools(project_root)).await?;
+        // #14751: the mode from this ask's one `config.toml` read, never a second.
+        let mcp = self.mcp_tools_for(project_root, limits.local_only);
+        let mcp = step_timing::timed("mcp_load", mcp).await?;
         // See #12453: every gworkspace call runs as the bound account.
         // #12945: through the gate, with this ask's facts for `about_me`.
         // #12832: `save_markdown` writes into this thread's own file store.
@@ -877,9 +893,11 @@ impl AskEngine {
         tracing::info!("ask: tool calls={}", calls.len());
         // #13419: the post-model checks, moved out for the SLOC cap; each is timed.
         let summary = output.summary.is_some();
+        // #14169: call markup the model wrote as text never reaches the answer.
         let content = final_message(&transcript, text_mark, &output.content, summary);
+        let content = tool_markup::stripped(content.trim());
         let answer = self
-            .checked_answer(content.trim(), question, window, &lookup, &calls, attached)
+            .checked_answer(&content, question, window, &lookup, &calls, attached)
             .await?;
         let turn = live_state::Turn {
             engine_read,
@@ -888,11 +906,5 @@ impl AskEngine {
             file: attached.and_then(|a| a.read()),
         };
         Ok((answer, turn))
-    }
-
-    /// The project root `config.toml` names, read for [`AskEngine::start_mcp`].
-    fn project_root(&self) -> Result<PathBuf, AskError> {
-        let config = read_home_config(&self.home).map_err(AskError::Config)?;
-        Ok(project_root_of(&self.home, config.as_ref()))
     }
 }

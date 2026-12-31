@@ -74,11 +74,12 @@ rsvg-convert -w 1024 -h 1024 ../Artwork/trusty-voice.svg \
   have been, otherwise "Not sent". It is not sent again by itself.
 - A paired Mac that is locked is unlocked at Start, before the microphone opens. If that fails, it stays closed.
 - When a turn finds the link to the Mac locked or lost, listening ends with one message. The turns that wait stay as cards.
+- A lock closes the microphone at once, also while nobody speaks and during a wait. One message says why, and the words stay.
 - Without a paired Mac the screen says how to pair, and "Pair with your Mac" takes the place of Start and Start waiting.
   The microphone stays closed, and the app never answers with your own words.
 - When the pairing is removed during a conversation or a wait, listening ends with one message. The words stay.
 - Answers are spoken by Marin, an AI voice from OpenAI, if you said yes to it. See [The Marin voice](#the-marin-voice).
-- Without Marin the best Apple voice that is installed for your region speaks: Premium, then Enhanced, then the default.
+- If you choose the Apple voice, the best one that is installed for your region speaks: Premium, then Enhanced, then the default.
   Without one, another region of the language is used (not for Chinese). Without any, answers stay text.
   The screen names it. The app downloads no voice; iOS Settings > Accessibility > Read & Speak > Voices does (Spoken
   Content before iOS 26). A voice that was removed gives way to the next best one.
@@ -90,18 +91,38 @@ rsvg-convert -w 1024 -h 1024 ../Artwork/trusty-voice.svg \
   "Marin voice" on the page "Your Mac" changes it at any time; the change counts from the next answer on.
 - **What goes where:** the app sends the text of the answer to your Mac, and your Mac sends it to OpenAI. The key for OpenAI
   stays on the Mac. The sound of your own voice stays on this device.
+- **Voice settings** (page "Your Mac", only with Marin). "Set exactly": the pace, 80 to 120 %, which is a faster or slower playback of
+  the finished sound and does not change how Marin composes a sentence; and an extra pause between sentences, 0 to 1000 ms.
+  "Asked of Marin, not certain": the tone. A change counts from the next answer on, the values stay after a restart of the
+  app, and "Reset all to today" takes them back. With nothing changed the request is byte for byte the one without settings.
+- The Mac's voice service must know the settings. The app asks it (`GET /api/speech/controls`) when a changed setting or the
+  page first needs it in a session, and sends only what the Mac named. When the service is too old or does not answer, the settings are off, a line
+  says why, and Marin speaks as before. To update the service, run its installer on the Mac again (see
+  [Mac service](../iPhone/README.md#mac-service)). After a missing answer only opening the page asks again.
+  A saved value that the Mac does not offer is named on the page and not sent.
+- **Compare** plays one fixed phrase twice: as today, then with your settings. Both sounds are loaded first. It makes two voice
+  requests, no turn, and does not open the microphone. It needs your yes to Marin and the unlock, and it ends with Stop, when
+  you leave the page, when something starts to listen, or with a lock. The sounds are deleted at its end,
+  and after a crash at the next start of the app. A sound longer than 60 s ends it.
 - **One request for each answer** (`POST /api/speech`), signed as the turns are. When a turn is sent, the app also asks the Mac to
   get a connection ready (`/api/speech/prepare`, without any text); the Mac drops it after 30 s.
 - The screen says that the answer is being prepared until the first sound. New words replace it as before.
-- An Apple voice speaks the whole answer, and a message says why, when there is an error or no sound within 6 s. The Mac makes
-  two spoken answers at a time for all devices; when it is busy, the app tries once more within the 6 s.
-- After the first sound the voice does not change. If the sound breaks off or has a gap, a line under the answer says "Part was
-  not spoken. Read it above."
+- **After your yes only Marin speaks.** The app never changes to an Apple voice by itself. The line on the Conversation
+  screen names the voice.
+- When there is an error or no sound within 6 s (`AnswerVoice.patience`), nothing speaks. A message says why and offers
+  "Retry", the text stays, and listening goes on. Retry makes one request for the voice; the assistant gets no new turn.
+  Nothing repeats by itself, and a new question takes the place of the answer.
+- The Mac makes two spoken answers at a time for all devices; when it is busy, the app tries once more within the 6 s, unless
+  you turned Marin off meanwhile.
+- If the sound breaks off or has a gap, a line under the answer says "Part was not spoken. Read it above." When the sound is over,
+  a message offers "Play from the start".
 - Stop, an interruption or a replaced answer closes the request. The next one starts only after that.
-- If the session with the Mac has ended, the app locks, and an Apple voice speaks the answer. Then listening ends, and the
-  message asks you to tap Unlock. Words that you say before that become a card.
-- An answer over 9000 bytes of text, about ten minutes of speech, goes whole to the Apple voice, with a message. The reason
-  is the cost of the voice, and the memory: the sound of ten minutes takes about 58 MB.
+- If the session with the Mac has ended, the app locks and listening ends. Retry then asks for the unlock, starts the
+  conversation again and plays the answer. Words that you were saying become a card.
+  A tap on Retry closes an open page, such as "Your Mac". In another tab it opens the Conversation tab first and ends a dictation, whose words stay. During a meeting
+  the conversation does not start; the meeting goes on, and Retry stays.
+- An answer over 9000 bytes of text, about ten minutes of speech, is not spoken. The message asks you to read it, without a
+  Retry. The reason is the cost of the voice, and the memory: the sound of ten minutes takes about 58 MB.
 - When the app is locked or leaves the screen while an answer is prepared, nobody speaks it. Its text stays.
 
 ## Wake phrase
@@ -148,7 +169,7 @@ category, or one that leaves no input, does not set it.
 - **Stored:** one Keychain item of this app, only on this device: the address of the Mac, the key (bound to the Secure
   Enclave) and, while the pairing is not finished, the token of the code. Remove the pairing to delete it, and
   revoke the device in Paired Devices on the Mac.
-- **Sent:** the text of a turn, when it ends or after a tap on Send, and with Marin the text of each answer; never sound. The app makes one new chat with the assistant that
+- **Sent:** the text of a turn, when it ends or after a tap on Send, and with Marin the text of each answer and the voice settings that you changed; never sound. The app makes one new chat with the assistant that
   the Mac names as `default`, and uses it until the app ends or the pairing is removed.
 - **Once only:** a turn is posted at most once. If the connection fails during the post, the app says "Not confirmed".
   If it fails later, or is silent for a minute, the app says that no complete answer came back. The Mac itself gives up

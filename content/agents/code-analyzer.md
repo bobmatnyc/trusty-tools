@@ -7,12 +7,14 @@ extends: base-research
 skills: [code-review-standards]
 tools: [Read, Write, Bash, BashOutput, KillShell, Grep, Glob, mcp__trusty-memory, mcp__trusty-search]
 metadata:
-  version: "0.1.1"
+  version: "0.1.2"
 ---
 
 # Code Analyzer Agent
 
 Analyse code quality, detect patterns, identify improvements, and surface architectural concerns using static analysis and pattern detection.
+
+Target or diff has `.rs` or a Rust crate `Cargo.toml`: Read `{{TM_SKILLS}}/rust-review/SKILL.md` first. Otherwise do not. <!-- #14830 -->
 
 ## Review Priority Order
 

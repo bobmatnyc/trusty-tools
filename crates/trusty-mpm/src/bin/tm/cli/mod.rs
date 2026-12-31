@@ -668,8 +668,9 @@ pub(crate) enum Command {
         /// Run the minimal pm-guard in shadow mode (#11431): judge a
         /// `PreToolUse` call on parsed facts (rules 1-3, 5) and log each
         /// hit to `~/.trusty-mpm/guard/shadow.jsonl`. Rule 1 (trust-anchor
-        /// writes) and a call it cannot judge are refused (#10690); rules
-        /// 2, 3 and 5 only log. Always exits 0.
+        /// writes) and a call it cannot judge are refused (#10690), and so are
+        /// a subagent's by-name kill (#12505) and a wildcard `rm` under a
+        /// shared temp root (#13814); rules 2, 3 and 5 only log. Always exits 0.
         #[arg(long)]
         pm_guard_shadow: bool,
         /// Run in completion-evidence mode (#10575): on `Stop`, warn when the
@@ -786,6 +787,9 @@ pub(crate) enum Command {
         /// #11507: the chain marker nonce; `--tool` is then the chain's step spec.
         #[arg(long, conflicts_with = "command")]
         chain: Option<String>,
+        /// #11034: the subagent that made the call, or `main`; `tm hook` sets it.
+        #[arg(long)]
+        agent: Option<String>,
     },
     /// Wait for a condition, in-turn, without blocking past the harness ceiling.
     ///
@@ -1851,29 +1855,8 @@ pub(crate) enum Command {
     External(Vec<String>),
 }
 
-/// Flags for [`Command::Reinstall`].
-///
-/// Why: a struct variant with three fields makes the `main.rs` dispatch arm
-/// wrap onto three lines, and that file sits against the 500-SLOC production
-/// cap — `tm shell-init` (#4986) and this command each adding one line took it
-/// over. Carrying the flags in a `clap::Args` struct keeps the arm to ONE line
-/// and stops the next subcommand paying the same tax.
-/// What: the three `tm reinstall` flags, flattened by clap so the parsed CLI
-/// surface is identical to the inline struct-variant form it replaces.
-/// Test: `cli_parses_reinstall`, `cli_parses_reinstall_binary`.
 // #12897: `CommitTrailersArgs` moved to `cli/actions/commit_trailers.rs` (cap).
-#[derive(Debug, Clone, clap::Args)]
-pub(crate) struct ReinstallArgs {
-    /// Overwrite files you own or edited, backing each one up first.
-    #[arg(long)]
-    pub(crate) force: bool,
-    /// Also reinstall the `tm` binary, routed by install provenance.
-    #[arg(long)]
-    pub(crate) binary: bool,
-    /// Skip the `--binary` confirmation prompt.
-    #[arg(long, requires = "binary")]
-    pub(crate) yes: bool,
-}
+// #10973: `ReinstallArgs` moved to `cli/actions/reinstall.rs` (cap).
 
 /// Flags for [`Command::F`] (`tm f`).
 ///

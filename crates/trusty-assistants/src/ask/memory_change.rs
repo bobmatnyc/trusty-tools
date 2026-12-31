@@ -34,6 +34,7 @@ use super::memory_write::{
     write_palace,
 };
 use super::owner_turns::{AskTurn, answer_words, in_turn, is_yes, owner_part};
+use super::tools::memory_permissions::change_guard;
 use super::{AskEngine, AskError, TurnLog, turn_for};
 use crate::assistants::AssistantHome;
 use crate::settings::{self, SettingsError};
@@ -66,6 +67,9 @@ pub(crate) const UNREAD_APPROVAL: &str =
     "Not saved and nothing forgotten: I couldn't read what you approved.";
 /// The reply to a yes the approval gate refused.
 const NOT_USED: &str = "I couldn't use that yes, so nothing was forgotten. Ask me again.";
+/// The reply to a yes whose change the manifest no longer grants (#12453).
+pub(crate) const NOT_PERMITTED: &str =
+    "I'm not allowed to change my memory now, so nothing was forgotten.";
 
 /// The lead of the texts a yes stored.
 pub(crate) const SAVED: &str = "Saved:";
@@ -240,12 +244,7 @@ pub(super) fn held_texts(calls: &[ToolCallRecord]) -> Vec<String> {
 /// The palace `home`'s changes use: the one the write tools use, with the id
 /// it reached.
 pub(super) fn own_palace(home: &AssistantHome) -> Result<OwnPalace, String> {
-    let own = checked_palace_of(home)?;
-    let name = write_palace(home, Ok(own.name))?;
-    Ok(OwnPalace {
-        name,
-        reached: own.reached,
-    })
+    write_palace(home, checked_palace_of(home))
 }
 
 /// Drawer `id` of `own`, read by its id, so a fact no list page holds is read
@@ -414,9 +413,12 @@ impl AskEngine {
 ///
 /// What: every drawer is read again and must hold the shown text, and the
 /// memory service must answer, before [`approval::permission`] uses up the
-/// yes; a typed yes is enough on every owner channel. Then [`run`] changes the
-/// memory.
+/// yes; a typed yes is enough on every owner channel. #12453: so must the
+/// manifest's grants ([`change_guard`]); a refusal leaves the yes unused,
+/// since no change ran, and every later yes is checked again. Then [`run`]
+/// changes the memory under that one mutation guard.
 /// Test: `super::tests::memory_change_tests::a_fact_changed_since_the_question_is_kept`,
+/// `super::tests::memory_permissions_tests::a_forget_whose_grant_is_revoked_before_the_yes_deletes_nothing`,
 /// `super::tests::memory_change_tests::a_typed_console_yes_is_enough_and_works_once`.
 async fn carry_out(home: &AssistantHome, turn: &AskTurn, id: &str, payload: Value) -> String {
     let assistant = home.id().as_str();
@@ -445,6 +447,19 @@ async fn carry_out(home: &AssistantHome, turn: &AskTurn, id: &str, payload: Valu
         tracing::warn!(error = %e, "ask: the memory service did not answer before a save");
         return reworded(NOTHING_FORGOTTEN, saves, forgets);
     }
+    // #12453: the grants, before the yes is used up; the guard is held across
+    // `run`. The reason is logged; it names no memory text.
+    let _guard = match change_guard(home, saves, forgets).await {
+        Ok(guard) => guard,
+        Err(refused) => {
+            let tool = match forgets {
+                true => MEMORY_FORGET_TOOL_NAME,
+                false => MEMORY_REMEMBER_TOOL_NAME,
+            };
+            let _ = plain_error(tool, NOT_PERMITTED, &refused);
+            return reworded(NOT_PERMITTED, saves, forgets);
+        }
+    };
     let (ctx, action) = (ctx(home, turn, &own), id.to_string());
     let granted = tokio::task::spawn_blocking(move || {
         approval::permission(&ctx, CHANGE_KIND, &action, &payload)
@@ -472,7 +487,8 @@ async fn answers() -> anyhow::Result<()> {
 /// What: the first text not stored ends the run: no later text is sent, and
 /// nothing is forgotten, so a correction never loses the old fact for a new
 /// one that is not there. A call the daemon answered with an error, or not at
-/// all, may have been stored, so it is [`UNCONFIRMED`].
+/// all, may have been stored, so it is [`UNCONFIRMED`]. #13892: each call goes
+/// to the id `own` reached when [`carry_out`] checked it.
 /// Test: `super::tests::memory_source_tests::the_yes_stores_exactly_the_shown_bytes_once_and_runs_no_model`,
 /// `super::tests::memory_source_tests::a_failed_save_stops_the_change_and_keeps_the_old_fact`.
 async fn run(assistant: &str, own: &OwnPalace, change: &Change) -> String {
@@ -483,7 +499,7 @@ async fn run(assistant: &str, own: &OwnPalace, change: &Change) -> String {
     for (n, text) in change.save.iter().enumerate() {
         let args = json!({ "text": text });
         let tool = MEMORY_REMEMBER_TOOL_NAME;
-        let (lead, why) = match try_in_palace(&socket(), assistant, &own.name, tool, args).await {
+        let (lead, why) = match try_in_palace(&socket(), assistant, own, tool, args).await {
             Ok(trusty_agents_common::ToolResult::Success(_)) => continue,
             Ok(trusty_agents_common::ToolResult::Error { message, .. }) => (UNCONFIRMED, message),
             Err(refused) => (NOT_STORED, refused),
@@ -528,7 +544,7 @@ async fn forget(assistant: &str, own: &OwnPalace, rows: &[Shown]) -> String {
     for (n, row) in rows.iter().enumerate() {
         let (line, removed, why) = match unchanged(assistant, own, row).await {
             Err(line) => (line, false, "it could not be read as shown".to_string()),
-            Ok(()) => match delete(assistant, &own.name, &row.id).await {
+            Ok(()) => match delete(assistant, own, &row.id).await {
                 Ok(Removal::Audited) => continue,
                 Ok(Removal::Unaudited(e)) => (NOT_CONFIRMED, true, e),
                 // The answer may have been lost, so say "still there" only when it is.

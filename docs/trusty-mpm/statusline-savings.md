@@ -39,6 +39,17 @@ The first figure is the **latest row** — what the most recent `compress` or
 `divert` saved on its own. The second is the **mean across this session's
 rows** (owner ruling 2026-09-15, #8063).
 
+### The link to the savings view
+
+The segment is a link to the savings view of the console
+(`/?view=savings`), on the same address as the `TM` version link. A terminal
+without link support shows the plain text.
+
+The link opens only while the console runs, and an address on `127.0.0.1` opens
+only on the machine that runs `tm`, not from another one. If the console asks for
+a login first, it opens its start page afterwards: choose Savings there, or click
+the link again.
+
 ### Why two per-row figures
 
 Until #8063 the left figure was a whole-session share, and it read as a defect:
@@ -183,6 +194,10 @@ nothing, and one whose worker cost as much as the avoided tokens were worth
 saved nothing either. Both write **no row**. A fall-through — no worker on
 `PATH`, a worker error, an error reported inside the worker's JSON — writes no
 row either, because no diversion happened.
+
+When the session's model has no certain price, the row is still written: it keeps
+its token counts and is marked `cost_unknown`. The worker's own cost stays in
+`basis`, and the row claims no money saved.
 
 #### Where the parent model comes from
 
@@ -363,8 +378,18 @@ under whatever framework root your `--root` flag, `TRUSTY_MPM_ROOT`, or
 `[standalone] root` config key resolves to. One object per line:
 
 ```json
-{"ts":"2026-09-07T02:41:00Z","session_id":"trusty-tools-ec","technique":"instruction-compression","tokens_saved":5300,"tokens_before":11750,"cost_saved_usd":0.0159,"basis":"sources 47000 B - compiled 25800 B, at 4 B/token, priced at claude-sonnet-4-6 input $3/Mtok","model_source":"launch-config"}
+{"ts":"2026-09-07T02:41:00Z","session_id":"trusty-tools-ec","technique":"instruction-compression","tokens_saved":5300,"tokens_before":11750,"cost_saved_usd":0.0159,"basis":"sources 47000 B - compiled 25800 B, at 4 B/token, priced at claude-sonnet-4-6 input $3/Mtok","model_source":"launch-config","surface":"tm"}
 ```
+
+`surface` names the product that wrote the row; a row without it was written by
+`tm`. `"cost_unknown":true` means the model has no certain price: the tokens
+count, and `cost_saved_usd` is a 0 that states nothing. A `compress` row also
+carries `agent`, the subagent that made the call or `main` for the main session.
+A row without `agent` reads as unknown, for example after a `tm compress` typed
+by hand. It never counts as the main session. The hook calls its own `tm` by its
+full path, so the order of `PATH` does not matter. A hook binary whose file name
+is not `tm`, such as a renamed copy, is the exception: the command keeps a bare
+`tm` from `PATH` and the caller is unknown.
 
 `model_source` names where the model the row was priced at came from. For a
 `divert` or a `compress` row — both resolve the price the same way — it is one
@@ -384,9 +409,13 @@ grep '"session_id":"trusty-tools-ec"' ~/.trusty-mpm/usage/savings.jsonl
 jq -s 'group_by(.technique)
        | map({technique: .[0].technique,
               tokens: (map(.tokens_saved) | add),
-              usd: (map(.cost_saved_usd) | add)})' \
+              usd: (map(.cost_saved_usd) | add),
+              cost_unknown_rows: (map(select(.cost_unknown)) | length)})' \
    ~/.trusty-mpm/usage/savings.jsonl
 ```
+
+With `cost_unknown_rows` above 0, `usd` covers only the priced rows and is
+incomplete.
 
 There is no rollup file and no second writer. The total is folded at read time,
 every time, straight from the rows — so what the status bar shows and what `jq`
@@ -400,7 +429,8 @@ fold rejects three kinds of row and logs each rejection at `warn`:
 - a line that is not valid JSON — a crash mid-write costs that one row, nothing
   else;
 - `tokens_saved` at or below zero;
-- `cost_saved_usd` at or below zero, or unreadable.
+- `cost_saved_usd` at or below zero, or unreadable — unless the row is marked
+  `cost_unknown` and states exactly 0.
 
 A rejected row contributes nothing. It can neither lower nor inflate the total.
 

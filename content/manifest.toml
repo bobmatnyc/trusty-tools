@@ -40,11 +40,11 @@ version = "0.1.0"
 
 [[member]]
 path = "agents/code-analyzer.md"
-version = "0.1.1"
+version = "0.1.2"
 
 [[member]]
 path = "agents/code-critic.md"
-version = "0.1.0"
+version = "0.1.1"
 
 [[member]]
 path = "agents/dart-engineer.md"
@@ -168,7 +168,7 @@ version = "0.1.0"
 
 [[member]]
 path = "agents/ticketing.md"
-version = "0.4.0"
+version = "0.5.0"
 
 [[member]]
 path = "agents/trusty-agents/agents/assistant/persona.md"
@@ -208,7 +208,7 @@ version = "0.1.0"
 
 [[member]]
 path = "agents/trusty-code/code-reviewer.md"
-version = "0.1.0"
+version = "0.1.1"
 
 [[member]]
 path = "agents/trusty-code/documentation.md"
@@ -260,7 +260,7 @@ version = "0.1.1"
 
 [[member]]
 path = "agents/version-control.md"
-version = "0.2.1"
+version = "0.2.2"
 
 [[member]]
 path = "agents/web-qa.md"
@@ -360,7 +360,7 @@ version = "0.1.2"
 
 [[member]]
 path = "instructions/architect/skills/trusty-tools.md"
-version = "0.2.0"
+version = "0.3.0"
 
 [[member]]
 path = "instructions/output-styles/owner-plain.md"
@@ -567,6 +567,10 @@ path = "skills/rust-delivery-workflow.md"
 version = "1.0.1"
 
 [[member]]
+path = "skills/rust-review.md"
+version = "0.1.0"
+
+[[member]]
 path = "skills/rust-runtime-performance.md"
 version = "1.0.0"
 
@@ -700,7 +704,7 @@ version = "1.0.0"
 
 [[member]]
 path = "skills/tm-ticketing.md"
-version = "2.5.0"
+version = "2.6.0"
 
 [[member]]
 path = "skills/tm-tool-usage-guide.md"

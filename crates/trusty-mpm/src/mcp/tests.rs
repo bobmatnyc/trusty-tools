@@ -251,6 +251,11 @@ impl OrchestratorBackend for MockBackend {
         Ok(json!({ "reply": "ok", "turn": turn }))
     }
 
+    // #11038: echoed, so the dispatch test sees the parsed `days`.
+    async fn savings_trend(&self, days: u32) -> Result<Value, String> {
+        Ok(json!({ "days": days }))
+    }
+
     // ── #6927: the Disk dashboard's survey ───────────────────────────────────
     async fn disk_survey(
         &self,
@@ -477,7 +482,7 @@ async fn dispatch_tools_list_returns_full_catalog() {
     };
     let resp = dispatch(&MockBackend, req).await;
     let tools = resp.result.unwrap()["tools"].clone();
-    assert_eq!(tools.as_array().unwrap().len(), 42); // #10991: session_archive
+    assert_eq!(tools.as_array().unwrap().len(), 43); // #11038: savings_trend
     assert!(
         tools
             .as_array()
@@ -1800,6 +1805,26 @@ async fn dispatch_session_proxy_summary_tool() {
     let text = result["content"][0]["text"].as_str().unwrap();
     assert!(text.contains("summary"), "{text}");
     assert!(text.contains("conv-3"), "{text}");
+}
+
+/// #11038: `days` defaults to 14 and reaches the backend; anything outside
+/// 1 to 14 is an error in words, never a clamp.
+#[tokio::test]
+async fn dispatch_savings_trend_tool() {
+    for (arguments, days) in [(json!({}), 14), (json!({ "days": 3 }), 3)] {
+        let resp = dispatch(&MockBackend, call("savings_trend", arguments)).await;
+        let result = resp.result.expect("a result");
+        assert_eq!(result["isError"], false, "{result}");
+        let text = result["content"][0]["text"].as_str().expect("text");
+        let answer: Value = serde_json::from_str(text).expect("JSON");
+        assert_eq!(answer["days"], days, "{text}");
+    }
+    for bad in [json!(0), json!(15), json!("x")] {
+        let resp = dispatch(&MockBackend, call("savings_trend", json!({ "days": bad }))).await;
+        let result = resp.result.expect("a result");
+        assert_eq!(result["isError"], true, "{result}");
+        assert!(result.to_string().contains("1 to 14"), "{result}");
+    }
 }
 
 /// Why (#6927): the Disk view calls this tool and nothing else — DOC-73 §16.4

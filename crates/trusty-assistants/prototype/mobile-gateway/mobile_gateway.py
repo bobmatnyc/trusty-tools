@@ -296,7 +296,19 @@ class MobileGateway(Gateway):
         with self.server.sessions.lock:
             return self.server.sessions.stream_alive(self.headers.get("X-TA-Session", ""))
 
+    def authenticate_empty(self):
+        """The status of a signed request that carries no body: 200, or the refusal to send."""
+        if self.headers.get("Transfer-Encoding") or self.headers.get("Content-Length", "0") != "0":
+            return 400
+        try:
+            return self.authenticate(b"")
+        except (TypeError, ValueError, InvalidSignature):
+            return 401
+
     def mobile(self):
+        if self.command == "GET" and self.path == "/api/speech/controls":
+            status = self.authenticate_empty()
+            return marin_speech.send_controls(self) if status == 200 else self.send_error(status)
         mobile_paths = ("/mobile/enroll", "/mobile/challenge", "/mobile/session", "/mobile/renew")
         if self.path not in mobile_paths or self.command != "POST":
             if not routes[self.command].fullmatch(self.path) and not (

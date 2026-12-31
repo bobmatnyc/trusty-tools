@@ -10,6 +10,7 @@ fn total(tokens_saved: u64, tokens_before: u64) -> SavingsTotal {
         tokens_before,
         cost_saved_usd: 0.01,
         rows: 1,
+        ..SavingsTotal::default()
     }
 }
 
@@ -43,6 +44,7 @@ fn write_technique_row(
             cost_saved_usd: 0.18,
             basis: "fixture".to_string(),
             model_source: "launch-config".to_string(),
+            ..SavingsRow::default()
         },
     )
     .expect("append");
@@ -233,6 +235,7 @@ fn savings_segment_is_absent_on_a_zero_fold() {
                 tokens_before: 0,
                 cost_saved_usd: 0.0,
                 rows: 3,
+                ..SavingsTotal::default()
             },
             &[40],
         ),
@@ -255,6 +258,7 @@ fn savings_segment_is_absent_without_a_percent_denominator() {
                 tokens_before: 0,
                 cost_saved_usd: 0.01,
                 rows: 1,
+                ..SavingsTotal::default()
             },
             &[],
         ),
@@ -669,5 +673,156 @@ fn the_first_render_records_the_startup_context() {
             .expect("still there")
             .tokens,
         101_986
+    );
+}
+
+/// #11034 AC4: a session on a model with no certain price still shows its
+/// percent; the segment has no money figure that could read as zero.
+/// Test: itself.
+#[test]
+fn savings_segment_counts_a_row_with_an_unknown_cost() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let ledger = savings_log_in(dir.path());
+    append_row(
+        &ledger,
+        &serde_json::json!({
+            "ts": now_ts(), "session_id": "sess-1", "technique": TECHNIQUE_COMPRESS,
+            "tokens_saved": 12_000, "tokens_before": 60_000, "cost_saved_usd": 0.0,
+            "basis": "fixture", "model_source": "statusline",
+            "surface": "tm", "cost_unknown": true,
+        }),
+    )
+    .expect("append");
+    assert_eq!(
+        savings_segment_at(&ledger, "sess-1").as_deref(),
+        Some("\u{1f4b8}20%/20%")
+    );
+}
+
+// #14766: the rewrite-off state and the age limit on a linked session's rows.
+
+/// The render the #14766 tests drive, with the rewrite state and the clock
+/// passed in rather than read from the process.
+///
+/// Why: the tests must not read `TRUSTY_MPM_BASH_REWRITE` or the wall clock.
+/// What: forwards to [`savings_segment_in`]. (At the pre-fix commit it
+/// forwarded to `savings_segment_at_in` and ignored both values.)
+fn segment_with(
+    root: &Path,
+    ledger: &Path,
+    session_id: &str,
+    rewrite_on: bool,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Option<String> {
+    savings_segment_in(root, ledger, session_id, rewrite_on, now)
+}
+
+/// The fixed instant the #14766 tests render at.
+fn fixed_now() -> chrono::DateTime<chrono::Utc> {
+    chrono::DateTime::parse_from_rfc3339("2026-12-30T08:00:00Z")
+        .expect("fixed instant")
+        .with_timezone(&chrono::Utc)
+}
+
+/// Append one `compress` row stamped `ts`.
+fn write_row_at(ledger: &Path, session_id: &str, ts: &str, tokens_saved: i64, tokens_before: u64) {
+    append_row(
+        ledger,
+        &SavingsRow {
+            ts: ts.to_string(),
+            session_id: session_id.to_string(),
+            technique: TECHNIQUE_COMPRESS.to_string(),
+            tokens_saved,
+            tokens_before,
+            cost_saved_usd: 0.18,
+            basis: "fixture".to_string(),
+            model_source: "launch-config".to_string(),
+            ..SavingsRow::default()
+        },
+    )
+    .expect("append");
+}
+
+/// Why (#14766, AC1): with the rewrite off nothing writes a `compress` row
+/// for this session, so a percentage borrowed from a linked session, or a
+/// bare `💸—`, does not say why the segment is empty.
+/// What: rewrite off, no row for this id; once with no rows anywhere, once
+/// with a fresh row on a linked id. Both render `💸off`.
+/// Test: itself.
+#[test]
+fn rewrite_off_with_no_own_rows_renders_off() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let ledger = savings_log_in(dir.path());
+    assert_eq!(
+        segment_with(dir.path(), &ledger, "claude-new", false, fixed_now()).as_deref(),
+        Some(OFF_STATE),
+        "no rows anywhere and the rewrite off must read off"
+    );
+
+    write_row_at(
+        &ledger,
+        "claude-old",
+        "2026-12-30T07:00:00Z",
+        12_000,
+        60_000,
+    );
+    trusty_mpm::core::session_links::record_link(dir.path(), "managed-1", "claude-old");
+    trusty_mpm::core::session_links::record_link(dir.path(), "managed-1", "claude-new");
+    assert_eq!(
+        segment_with(dir.path(), &ledger, "claude-new", false, fixed_now()).as_deref(),
+        Some(OFF_STATE),
+        "a linked id's figure must not stand in for this session's off state"
+    );
+}
+
+/// Why (#14766, AC2): a pane showed `41%/25%` from a linked id whose two rows
+/// were 82 days old. A figure that old is not this run's.
+/// What: rewrite on, no row for this id, the linked id's only row older than
+/// the age limit. The render is the empty state, with no percentage.
+/// Test: itself.
+#[test]
+fn a_linked_session_with_only_stale_rows_shows_no_percent() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let ledger = savings_log_in(dir.path());
+    write_row_at(
+        &ledger,
+        "claude-old",
+        "2026-10-08T18:19:00Z",
+        12_000,
+        60_000,
+    );
+    trusty_mpm::core::session_links::record_link(dir.path(), "managed-1", "claude-old");
+    trusty_mpm::core::session_links::record_link(dir.path(), "managed-1", "claude-new");
+
+    let rendered = segment_with(dir.path(), &ledger, "claude-new", true, fixed_now());
+    assert_eq!(
+        rendered.as_deref(),
+        Some(EMPTY_STATE),
+        "a stale linked figure must not render: {rendered:?}"
+    );
+}
+
+/// Why (#14766): the age limit must not undo #7617 — a restart inside the
+/// current run still shows the earlier id's figure.
+/// What: rewrite on, the linked id's newest row 11 h 59 min old, inside the
+/// limit; the render is that id's figure.
+/// Test: itself.
+#[test]
+fn a_linked_session_with_a_row_inside_the_age_limit_still_folds() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let ledger = savings_log_in(dir.path());
+    write_row_at(
+        &ledger,
+        "claude-old",
+        "2026-12-29T20:01:00Z",
+        12_000,
+        60_000,
+    );
+    trusty_mpm::core::session_links::record_link(dir.path(), "managed-1", "claude-old");
+    trusty_mpm::core::session_links::record_link(dir.path(), "managed-1", "claude-new");
+
+    assert_eq!(
+        segment_with(dir.path(), &ledger, "claude-new", true, fixed_now()).as_deref(),
+        Some("\u{1f4b8}20%/20%")
     );
 }

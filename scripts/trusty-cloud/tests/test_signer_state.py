@@ -1,4 +1,4 @@
-"""What a run's verbs say of its signer, which tc-run never ends (#14192).
+"""What a run's verbs say of its signer (#14192), which every end of a run ends (#14626).
 
 Why: a signer that lives on can still spend; a run that hides it reads as fully gone.
 What: the real `signer/tc_signer.py` in front of a fake Bedrock: ended, alive, past its deadline but alive, unknown,
@@ -18,7 +18,6 @@ import sys
 import tempfile
 import time
 import unittest
-from datetime import datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
@@ -145,23 +144,21 @@ class SignerStateTest(RealSigner, unittest.TestCase):
 
 class EndReportTest(RealSigner, NodeCase):
     def assert_decommissioned(self, proc):
-        """The two steps that count: `teardown`, then, once the operator ended the signer, `status`."""
-        dead = proc.poll() is not None
+        """`teardown` says the signer has ended, whoever ended it, and so does `status`."""
         code, out, err = self.verb("teardown", self.rd.path.name)
         lost = "work" in self.rd.load()         # #14479: the agent was killed, so nobody saved the task's work
         self.assertEqual((code, "teardown:failed cleanup:clean" in out if lost else "teardown:clean" in out,
-                          "fully_decommissioned=no" in out), (int(lost), True, not dead), out + err)
+                          "signer=ended\n" in out, "fully_decommissioned" in out), (int(lost), True, True, False), out + err)
         self.assert_nothing_left()
-        proc.terminate()
-        proc.wait(WAIT_S)
+        self.assertIsNotNone(proc.poll(), "it says ended, and the signer lives")
         code, out, _ = self.verb("status", self.rd.path.name)
         self.assertEqual((code, "signer=ended\n" in out, "fully_decommissioned" in out), (0, True, False), out)
 
-    def test_each_exit_path_reports_a_live_signer_that_no_tunnel_reaches(self):
+    def test_each_exit_path_ends_the_signer_and_says_so(self):
         log = self.tmp / "signer.jsonl"
         for path in ("stop", "teardown", "cleanup", "signal", "deadline"):
             with self.subTest(path=path):
-                log.unlink()
+                log.unlink(missing_ok=True)
                 proc = self.start_signer(log)
                 self.new_node()
                 self.launch(*(["--deadline-min", "0.1"] if path == "deadline" else []))
@@ -173,16 +170,16 @@ class EndReportTest(RealSigner, NodeCase):
                     self.agent.on_signal(signal.SIGTERM, None)
                 elif path != "deadline":
                     _, out, _ = self.verb(path, self.rd.path.name)
-                    self.assertIn("; no tunnel on this host reaches it)\nfully_decommissioned=no", out)
+                    self.assertIn("signer=ended\nsigner_end=ended by tc-run agent (SIGTERM at ", out)
                 self.thread.join(WAIT_S)
                 self.assertFalse(self.thread.is_alive())
                 self.assert_nothing_left()
                 state = self.rd.load()
-                self.assertIn("; no tunnel on this host reaches it)", state["signer"])
-                self.assertEqual(state["cleanup"]["result"], "clean", "the signer does not change it")
+                self.assertIsNotNone(proc.poll())
+                self.assertEqual((state["signer"], state["cleanup"]["result"]), ("ended", "clean"))
                 code, out, _ = self.verb("status", self.rd.path.name)
-                self.assertEqual((code, "alive" in out, "fully_decommissioned=no" in out, "cleanup=clean" in out),
-                                 (0, True, True, True), out)
+                self.assertEqual((code, "alive" in out, "fully_decommissioned" in out, "cleanup=clean" in out),
+                                 (0, False, False, True), out)
                 self.assert_decommissioned(proc)
 
     def test_a_stop_at_an_odd_moment_is_decommissioned_in_the_same_two_steps(self):
@@ -192,7 +189,7 @@ class EndReportTest(RealSigner, NodeCase):
                                         (boot.CHECKOUT, "before", 1, True)):
             with self.subTest(step=step, stops=stops, late=late):
                 log = self.tmp / "signer.jsonl"
-                log.unlink()
+                log.unlink(missing_ok=True)
                 proc = self.start_signer(log)
                 self.new_node()
                 if late:
@@ -202,7 +199,7 @@ class EndReportTest(RealSigner, NodeCase):
 
     def test_a_failed_removal_is_decommissioned_once_a_teardown_is_clean(self):
         log = self.tmp / "signer.jsonl"
-        log.unlink()
+        log.unlink(missing_ok=True)
         proc = self.start_signer(log)
         (self.evo / "stuck").touch()
         self.launch()
@@ -221,7 +218,7 @@ class EndReportTest(RealSigner, NodeCase):
         name = self.agent.state["container"] + suffix
         os.kill(self.node_state()["containers"][name], signal.SIGKILL)
 
-    def test_each_end_the_agent_detects_reports_the_signer_and_leaves_nothing(self):
+    def test_each_end_the_agent_detects_ends_the_signer_and_leaves_nothing(self):
         log = self.tmp / "signer.jsonl"
         ends = {"tunnel": lambda: os.kill(self.agent.state["tunnel_pid"], signal.SIGKILL),
                 "forwarder": lambda: self.kill_container("-fwd"), "node": lambda: self.kill_container(""),
@@ -254,23 +251,16 @@ class EndReportTest(RealSigner, NodeCase):
                 state = self.rd.load()
                 self.assertEqual((state["stop"]["by"], state["cleanup"]["result"]), (re.split("[ ,]", path)[0], "clean"))
                 _, out, _ = self.verb("status", self.rd.path.name)
-                if path == "signer dies":
-                    self.assertIn("signer=ended\n", out)
-                else:
-                    self.assertIn("; no tunnel on this host reaches it)\nfully_decommissioned=no", out)
-                    self.assertIn("a spent budget signs nothing, but lives until its deadline", out)
-                    start = json.loads(log.read_text().splitlines()[0])
-                    end = datetime.fromisoformat(start["time"]) + timedelta(seconds=start["deadline_s"])
-                    for report in (out, state["signer"]):
-                        self.assertIn(f"alive (pid {self.proc.pid}, port {start['port']}, deadline "
-                                      f"{end.isoformat(timespec='seconds')};", report)
+                self.assertIsNotNone(self.proc.poll())
+                self.assertIn("signer=ended\nsigner_end=ended by "
+                              f"{'not tc-run (gone, with no' if path == 'signer dies' else 'tc-run agent (SIGTERM'}", out)
                 self.assert_decommissioned(self.proc)
 
-    def test_after_a_kill_of_the_agent_the_next_verb_reports_the_signer(self):
+    def test_after_a_kill_of_the_agent_the_next_verb_ends_the_signer(self):
         log = self.tmp / "signer.jsonl"
         for verb in ("stop", "teardown", "cleanup"):
             with self.subTest(verb=verb):
-                log.unlink()
+                log.unlink(missing_ok=True)
                 proc = self.start_signer(log)
                 shutil.rmtree(self.runs, True)
                 self.new_node()
@@ -278,8 +268,8 @@ class EndReportTest(RealSigner, NodeCase):
                 os.kill(self.state["agent_pid"], signal.SIGKILL)
                 test_stop_paths.KillTest.gone(self, self.state["agent_pid"])
                 _, out, _ = self.verb(verb, self.state["run_id"])
-                self.assertIn("; no tunnel on this host reaches it)\nfully_decommissioned=no", out)
-                self.assertIn("; no tunnel on this host reaches it)", self.rd.load()["signer"])
+                self.assertIn(f"signer=ended\nsigner_end=ended by tc-run {verb} (SIGTERM at ", out)
+                self.assertEqual(self.rd.load()["signer"], "ended")
                 self.assertIn("work", self.rd.load())
                 self.assert_nothing_left()
                 self.assert_decommissioned(proc)
@@ -287,7 +277,11 @@ class EndReportTest(RealSigner, NodeCase):
     def test_an_unknown_signer_keeps_the_run_from_reading_fully_decommissioned(self):
         self.launch()
         self.assertTrue(wait_until(lambda: self.agent.state.get("tunnel_pid")))
-        _, out, _ = self.verb("stop", self.rd.path.name)            # this case's log has no pid
+        (self.tmp / "old.jsonl").write_text('{"event": "start", "upstream_fake": true}\n')
+        del self.agent.state["signer_process"]                      # as in a run directory of an older tc-run, whose
+        self.agent.state["signer_log"] = str(self.tmp / "old.jsonl")        # log has no pid; `start` refuses such a one now
+        code, out, _ = self.verb("stop", self.rd.path.name)
+        self.assertEqual(code, 1, "#14626: a script must notice")
         self.assertIn("signer=unknown (", out)
         self.assertIn("fully_decommissioned=no", out)
         self.assertEqual(self.rd.load()["cleanup"]["result"], "clean")
@@ -306,7 +300,7 @@ class StartRefusalTest(RealSigner, NodeCase):
             """The real list, without the signers of tests that run at the same time."""
             proc = real(*args)
             rows = [r for r in proc.stdout.splitlines(True) if "tc_signer" not in r or int(r.split()[0]) in self.mine]
-            proc.stdout = "".join(rows + self.extra)
+            proc.stdout = "".join(rows + (self.extra if "-ax" in args else []))      # `-p <pid>` lists that one only
             return proc
 
         patch = mock.patch.object(nodes, "ps", ps)
@@ -452,13 +446,14 @@ class StartRefusalTest(RealSigner, NodeCase):
 
     def test_a_mock_start_and_a_rehearsal_are_unchanged(self):
         self.signer(self.a)
-        self.b.write_text('{"event": "start", "upstream_fake": true, "port": 9}\n')
-        self.assertTrue(self.register(self.b, "fake-upstream").exists())
-        self.assertTrue(self.register(self.b, "mock").exists())
+        self.own_signer()                               # with a fake upstream
+        self.mine.add(self.signer_made.pid)
+        self.assertTrue(self.register(self.tmp / "signer.jsonl", "fake-upstream").exists())
+        self.assertTrue(self.register(self.tmp / "signer.jsonl", "mock").exists())
 
 
 class CallerContractTest(RealSigner, NodeCase):
-    """What the caller of a paid run reads; it runs `stop`, `finalize`, `teardown`, ends the signer, then `status`."""
+    """What the caller of a paid run reads; it runs `stop`, `finalize`, `teardown`, `cleanup`, then `status`."""
 
     def tool(self, *args):
         proc = subprocess.run([str(cli.TC_RUN), *args], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=WAIT_S)
@@ -466,7 +461,7 @@ class CallerContractTest(RealSigner, NodeCase):
 
     def test_the_callers_order_and_what_it_reads(self):
         log = self.tmp / "signer.jsonl"
-        log.unlink()
+        log.unlink(missing_ok=True)
         signer = self.start_signer(log)
         test_stop_paths.KillTest.start(self)
         run_id, state = self.state["run_id"], self.state
@@ -488,11 +483,10 @@ class CallerContractTest(RealSigner, NodeCase):
         code, text = self.tool("finalize", run_id)
         self.assertEqual(code, 0, text)
         code, text = self.tool("teardown", run_id)
-        self.assertEqual((code, "teardown:clean" in text, "fully_decommissioned=no" in text), (0, True, True), text)
+        self.assertEqual((code, "teardown:clean" in text, "fully_decommissioned" in text), (0, True, False), text)
         code, text = self.tool("cleanup", run_id)
         self.assertEqual((code, "cleanup:clean" in text), (0, True), text)
-        signer.terminate()
-        signer.wait(WAIT_S)
+        self.assertIsNotNone(signer.poll())
         code, text = self.tool("status", run_id)
         self.assertEqual((code, "signer=ended\n" in text, "fully_decommissioned" in text), (0, True, False), text)
         self.assert_nothing_left()

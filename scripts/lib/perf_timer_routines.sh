@@ -3,8 +3,7 @@
 # perf_timer_routines.sh - the R1, R2, R2b and R3 routines
 #
 # What: run_r1; r2_due, r2_try, r2_try_save, r2_done, sampler_verdict,
-#   run_r2, r2_window_check;
-#   in_r2_window, r2b_due, r2b_window_check, run_r2b; r3_due, r3_overdue,
+#   run_r2, r2_window_check; r2b_due, drift_limits, run_r2b; r3_due, r3_overdue,
 #   run_r3. Schedules and exit mapping are in perf_timer.sh's header.
 #   Sourced by scripts/perf_timer.sh after its configuration block; it
 #   relies on that block's variables (PERF, STATE, LOCK, limits) and on
@@ -38,33 +37,27 @@ r2_due() {
 }
 
 # Day record of one tool, timer-state/r2-try-<tool>, one value per line:
-# 1 local day, 2 attempts, 3 attempts stopped early (partial data),
-# 4 open|done, 5 last stop reason, 6 busy skips (rc=30). Attempts in neither
-# 3 nor 6 were killed or not recorded, so they may have left partial data.
+# 1 local day, 2 attempts, 3 open|done. An open one was killed mid-run.
 r2_try() { # $1 tool, $2 line; prints nothing unless the record is today's
 	[ "$(sed -n 1p "$STATE/r2-try-$1" 2>/dev/null)" = "$(local_day)" ] || return 0
 	sed -n "${2}p" "$STATE/r2-try-$1"
 }
-r2_try_save() { # $1 tool, $2..$6 lines 2-6; fails unless it reads back
+r2_try_save() { # $1 tool, $2 attempts, $3 open|done; fails unless it reads back
 	local f="$STATE/r2-try-$1" want
-	want="$(printf '%s\n' "$(local_day)" "$2" "$3" "$4" "$5" "$6")"
+	want="$(printf '%s\n' "$(local_day)" "$2" "$3")"
 	printf '%s\n' "$want" >"$f.tmp" && mv -f "$f.tmp" "$f" && [ "$(cat "$f" 2>/dev/null)" = "$want" ]
 }
 r2_done() { # $1 tool; the record's `done` covers a failed r2-done write
-	[ "$(cat "$STATE/r2-done-$1" 2>/dev/null)" = "$(local_day)" ] || [ "$(r2_try "$1" 4)" = "done" ]
+	[ "$(cat "$STATE/r2-done-$1" 2>/dev/null)" = "$(local_day)" ] || [ "$(r2_try "$1" 3)" = "done" ]
 }
 
 sampler_verdict() { # $1 tool
-	local try_n try_p try_b why
+	local try_n
 	tool="$1"
 	try_n="$(r2_try "$tool" 2)"
 	try_n=$((${try_n:-0} + 1))
-	try_p="$(r2_try "$tool" 3)"
-	try_p="${try_p:-0}"
-	try_b="$(r2_try "$tool" 6)"
-	try_b="${try_b:-0}"
 	# #10210: recorded before the run, so attempts that cannot be counted do not run.
-	if ! r2_try_save "$tool" "$try_n" "$try_p" open "no result recorded for attempt $try_n" "$try_b"; then
+	if ! r2_try_save "$tool" "$try_n" open; then
 		log error "R2 $tool not run: timer-state/r2-try-$tool write failed"
 		local_day >"$STATE/r2-done-$tool" # if this fails too, the next tick reports again
 		write_status "sampler-$tool" failed "not run: timer-state/r2-try-$tool write failed" timer-r2
@@ -81,32 +74,16 @@ sampler_verdict() { # $1 tool
 	bounded_run "$R2_LIMIT_S" "$sampler" --tool "$tool" \
 		--duration-s "$R2_DURATION_S" --out-dir "$PERF/$tool/sampler/timer-$stamp"
 	s_rc=$? # not rc: write_status sets that global, and the log below needs this one
-	if [ "$s_rc" = 30 ]; then # busy skip: no status, not done; retried next tick
-		why="sampler stop L1 > 8; load(L1/L5/L15)=$(loadavg)"
-		r2_try_save "$tool" "$try_n" "$try_p" open "$why" "$((try_b + 1))" || log error "R2 $tool: r2-try write failed after rc=30"
-		log info "R2 $tool busy skip (rc=30): $why; retry next tick in window"
-		return 0
-	fi
-	if [ "$s_rc" = 31 ]; then # #10210: partial data is not a run; retried next tick
-		why="host load rose above L1 8 during the run; load(L1/L5/L15)=$(loadavg); partial data in timer-$stamp"
-		log info "R2 $tool stopped early (rc=31), attempt $try_n: $why; retry next tick in window"
-		if r2_try_save "$tool" "$try_n" "$((try_p + 1))" open "$why" "$try_b"; then
-			write_status "sampler-$tool" warn "stopped early on $(local_day), attempt $try_n; will be retried on the next tick until $R2_LAST_HOUR:59; $why" timer-r2
-		else
-			log error "R2 $tool: r2-try write failed after rc=31"
-			write_status "sampler-$tool" failed "stopped early on $(local_day), attempt $try_n; timer-state/r2-try-$tool write failed; $why" timer-r2
-		fi
-		return 0
-	fi
 	d="$(local_day)"
 	if ! { printf '%s\n' "$d" >"$STATE/r2-done-$tool" && [ "$(cat "$STATE/r2-done-$tool" 2>/dev/null)" = "$d" ]; }; then
 		log error "R2 $tool: r2-done stamp write failed; marking r2-try-$tool done instead"
-		r2_try_save "$tool" "$try_n" "$try_p" "done" "rc=$s_rc" "$try_b" ||
+		r2_try_save "$tool" "$try_n" "done" ||
 			log error "R2 $tool: r2-try write failed too; the next tick may run it again"
 	fi
 	case "$s_rc" in
-	0) write_status "sampler-$tool" ok "daily sampler complete" timer-r2 ;;
+	0) write_status "sampler-$tool" ok "daily sampler complete; load(L1/L5/L15)=$(loadavg)" timer-r2 ;;
 	124) write_status "sampler-$tool" failed "exceeded the ${R2_LIMIT_S}s limit; terminated" timer-r2 ;;
+	# Also 30 and 31, which need --load-stop: partial data is not a result (#14231).
 	*) write_status "sampler-$tool" failed "perf_sampler.sh exit $s_rc" timer-r2 ;;
 	esac
 	log info "R2 $1 rc=$s_rc" # $1, not $tool: write_status sets that global
@@ -123,12 +100,12 @@ run_r2() {
 		return 0
 	fi
 	missing=""
-	for b in jq nc awk ps lsof; do
+	for b in jq perl awk ps lsof; do
 		command -v "$b" >/dev/null 2>&1 || missing="$missing $b"
 	done
 	if [ -n "$missing" ]; then
 		log error "R2 missing binaries:$missing (PATH=$PATH)"
-		local_day >"$STATE/r2-day" # not a busy skip: do not retry every tick
+		local_day >"$STATE/r2-day" # do not retry every tick
 		# Done stamps too, or r2_window_check overwrites the failed status.
 		for t in memory search; do local_day >"$STATE/r2-done-$t"; done
 		for t in memory search; do
@@ -145,12 +122,11 @@ run_r2() {
 }
 
 # After today's window, once per tool: a tool not done today gets one final
-# status. `failed` = the last attempt left no result, or no partial data is
-# recorded but some attempt left no result; `warn` = partial data; `skipped` =
-# every attempt was a busy skip (rc=30), so there is no sample. A day with no attempt follows the rule of
-# r2b_window_check, with its own r2-since file.
+# status. `failed` = every attempt was killed before it left a result;
+# `skipped` = no attempt, and only on a day after the first tick ever seen
+# (timer-state/r2-since), so the install day is not a false miss.
 r2_window_check() {
-	local tries partial busy unknown last final why
+	local tries final why
 	today="$(local_day)"
 	[ -s "$STATE/r2-since" ] || echo "$today" >"$STATE/r2-since"
 	[ $((10#$(local_hour))) -gt "$R2_LAST_HOUR" ] || return 0
@@ -158,23 +134,12 @@ r2_window_check() {
 		r2_done "$t" && continue
 		[ "$(cat "$STATE/r2-missed-$t" 2>/dev/null)" != "$today" ] || continue
 		tries="$(r2_try "$t" 2)"
-		partial="$(r2_try "$t" 3)"
-		last="$(r2_try "$t" 5)"
-		busy="$(r2_try "$t" 6)"
-		unknown=$((${tries:-0} - ${partial:-0} - ${busy:-0})) # #10210: killed mid-run
 		[ -n "$tries" ] || [[ "$today" > "$(cat "$STATE/r2-since")" ]] || continue
 		final=skipped
-		if [ -z "$tries" ]; then
-			why="window closed without a run on $today; no tick in window"
-		elif [ "$((partial + unknown))" -gt 0 ]; then # #10210
-			final=warn
-			[ "$partial" -gt 0 ] || final=failed
-			case "$last" in "no result recorded"*) final=failed ;; esac
-			why="window closed without a complete run on $today; attempts: $tries, with partial data: $partial"
-			[ "$unknown" = 0 ] || why="$why, result unknown (possibly partial data): $unknown"
-			why="$why; last stop reason: $last"
-		else
-			why="window closed without a run on $today; attempts: $tries, no sample recorded; last busy reason: $last"
+		why="window closed without a run on $today; no tick in window"
+		if [ -n "$tries" ]; then # #10210: killed mid-run
+			final=failed
+			why="window closed without a complete run on $today; attempts: $tries, none left a result"
 		fi
 		# Unstamped, this repeats every tick: `failed` keeps skipped_streak at 0.
 		if ! { echo "$today" >"$STATE/r2-missed-$t" && [ "$(cat "$STATE/r2-missed-$t" 2>/dev/null)" = "$today" ]; }; then
@@ -189,28 +154,24 @@ r2_window_check() {
 
 # ---- R2b ---------------------------------------------------------------------
 R2B_PGID_FILE="$STATE/r2b.pgid"
-in_r2_window() {
-	hour=$((10#$(local_hour)))
-	[ "$hour" -ge "$R2_FIRST_HOUR" ] && [ "$hour" -le "$R2_LAST_HOUR" ]
-}
-r2b_due() { in_r2_window && [ "$(cat "$STATE/r2b-day" 2>/dev/null)" != "$(local_day)" ]; }
+# Any hour, once per local day (#14231): the busy gate picks the moment. A day
+# without a run shows as an overdue result (check_stale).
+r2b_due() { [ "$(cat "$STATE/r2b-day" 2>/dev/null)" != "$(local_day)" ]; }
 
-# After today's window, once: a day with no R2b run is a `skipped` status.
-r2b_window_check() {
-	today="$(local_day)"
-	[ -s "$STATE/r2b-since" ] || echo "$today" >"$STATE/r2b-since"
-	[ $((10#$(local_hour))) -gt "$R2_LAST_HOUR" ] || return 0
-	# YYYY-MM-DD sorts as text; the first day this job saw is never reported.
-	[[ "$today" > "$(cat "$STATE/r2b-since")" ]] || return 0
-	[ "$(cat "$STATE/r2b-day" 2>/dev/null)" != "$today" ] || return 0
-	[ "$(cat "$STATE/r2b-missed" 2>/dev/null)" != "$today" ] || return 0
-	echo "$today" >"$STATE/r2b-missed"
-	why="no tick in window"
-	if [ "$(sed -n 1p "$STATE/r2b-busy" 2>/dev/null)" = "$today" ]; then
-		why="last busy reason:$(sed -n 2p "$STATE/r2b-busy")"
-	fi
-	log warn "R2b missed $today: window closed; $why"
-	write_status drift-daily skipped "window closed without a run on $today; $why" timer-r2b
+# Grades the row this run appended to runs.jsonl. Prints each search lane
+# whose recall@10 is under 0.70 or whose degraded share is over 10 %, and each
+# figure that is missing. Fails when there is no new row with a search lane.
+drift_limits() { # $1 runs.jsonl, $2 its line count before the run
+	tail -n +$(($2 + 1)) "$1" 2>/dev/null | jq -ers '
+		[last | .metrics // {} | to_entries[] | select(.key | startswith("search:"))]
+		| if length == 0 then error("no search lane") else . end
+		| [.[] | .key as $k | .value
+		   | (if (.recall10 | type) != "number" then "\($k) recall@10 missing"
+		      elif .recall10 < 0.70 then "\($k) recall@10 \(.recall10) < 0.70" else empty end),
+		     (if (.degraded_share | type) != "number" then "\($k) degraded share missing"
+		      elif .degraded_share > 0.10 then "\($k) degraded \(.degraded_share * 1000 | round / 10)% > 10%"
+		      else empty end)]
+		| join("; ")' 2>/dev/null
 }
 
 run_r2b() {
@@ -222,7 +183,7 @@ run_r2b() {
 		return 0
 	fi
 	if { [ "$MODE" = "--dry-run-r2b" ] || [ "$MODE" = "--dry-run-r2" ]; } && [ -n "${R2B_STUB:-}" ]; then
-		set -- "$R2B_STUB"
+		set -- "$R2B_STUB" --results "$PERF/drift-daily/runs.jsonl"
 	else
 		if ! wt_present; then
 			log error "R2b not run: timer-checkout missing: $TIMER_CHECKOUT"
@@ -252,6 +213,7 @@ run_r2b() {
 	fi
 	rm -f "$STATE/r2b-busy"
 	mkdir -p "$PERF/drift-daily"
+	r2b_rows="$(($(cat "$PERF/drift-daily/runs.jsonl" 2>/dev/null | wc -l)))"
 	r2b_out="drift-daily/timer-$(date -u +%Y%m%dT%H%M%SZ).log"
 	write_status drift-daily failed "started $r2b_out; no result recorded" timer-r2b
 	log info "R2b start commit=$(wt_sha) measured: $probe"
@@ -262,7 +224,24 @@ run_r2b() {
 	if [ "$r2b_rc" = 2 ] && grep -q 'refused:' "$PERF/$r2b_out" 2>/dev/null; then
 		r2b_rc=refused
 	fi
+	r2b_bad=""
+	if [ "$r2b_rc" = 0 ] || [ "$r2b_rc" = 2 ]; then
+		if ! r2b_bad="$(drift_limits "$PERF/drift-daily/runs.jsonl" "$r2b_rows")"; then
+			r2b_rc="$r2b_rc without a readable result row"
+		else
+			case "$r2b_bad" in
+			*recall@10*) alert_state drift-recall bad "daily drift run: $r2b_bad" ;;
+			*) alert_state drift-recall good "daily drift run: search recall@10 is 0.70 or more" ;;
+			esac
+			case "$r2b_bad" in
+			*degraded*) alert_state drift-degraded bad "daily drift run: $r2b_bad" ;;
+			*) alert_state drift-degraded good "daily drift run: degraded answers are 10% or less" ;;
+			esac
+			[ -z "$r2b_bad" ] || r2b_rc="limit (exit $r2b_rc)"
+		fi
+	fi
 	case "$r2b_rc" in
+	limit*) write_status drift-daily alert "$r2b_bad; $r2b_out" timer-r2b ;;
 	0) write_status drift-daily ok "no findings vs 2026-11-16 baseline; $r2b_out" timer-r2b ;;
 	2) write_status drift-daily warn "findings (exit 2; #12374: latency findings too); $r2b_out" timer-r2b ;;
 	refused) write_status drift-daily failed "refused (exit 2, install paths); $r2b_out" timer-r2b ;;

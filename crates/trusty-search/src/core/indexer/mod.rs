@@ -54,6 +54,7 @@ pub(crate) mod helpers;
 pub(crate) mod graph_refresh;
 mod idle_evict;
 // #9450: the idle persist, detached from the indexer lock.
+pub(crate) use idle_evict::lap_ms;
 pub use idle_evict::WriteCooldownPersist;
 mod ingest;
 // #9284: named in `embed_window_stats`, read by the status report.
@@ -71,6 +72,8 @@ mod quarantine;
 // #10209: writes and a rehydrate's scan-then-publish never interleave.
 mod rehydrate_fence;
 mod search;
+// #12809: dated test reports count half for conceptual queries.
+pub(crate) mod test_report;
 // #9459: a corpus closed for a normal stop refuses later writes.
 mod shutdown_detach;
 // #7920: chunks.json empty/foreign-over-populated overwrite guard.
@@ -97,6 +100,8 @@ pub(crate) use ingest::PROGRESS_CHUNK_INTERVAL;
 pub(crate) use search::KG_REFINE_THRESHOLD;
 #[cfg(test)]
 mod bm25_truncation_tests;
+// #13894: no cache outlives the corpus it was built from.
+mod corpus_caches;
 #[cfg(test)]
 mod cost_scaled_threshold_tests;
 #[cfg(test)]
@@ -158,7 +163,7 @@ pub(crate) use tests::incremental_stamp_9230::break_chunk_writes;
 pub(crate) use idle_evict::TEST_REHYDRATE_DELAY_MS;
 // #10110: the batch-removal race test in `service::server::remove_files_tests`.
 #[cfg(test)]
-pub(crate) use idle_evict::RehydrateScanCounter;
+pub(crate) use idle_evict::{RehydrateScanCounter, RehydrateScanPause};
 pub use migration_state::{IndexMigrationInProgress, MigrationWindow};
 // #8348: the typed error a pinned semantic query raises when its embed fails.
 pub use search::embed_degrade::{EmbedderUnavailable, PrecomputedQueryVector};

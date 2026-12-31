@@ -62,7 +62,8 @@ struct ProjectConfiguration: Decodable, Identifiable {
 
 extension ChatAPI {
     func resources(_ name: String, _ section: AssistantSection) async throws -> AssistantResourcesResponse {
-        guard AssistantSection.available.contains(section), section != .instructions else {
+        // #14672: memory has its own reader of the console's shape, `ChatAPI.memory`.
+        guard AssistantSection.available.contains(section), section != .instructions, section != .memory else {
             throw ChatError("This setting is unavailable on this device.")
         }
         if section == .hooks { return .init(instance: name, revision: "", entries: []) }

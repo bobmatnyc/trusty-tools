@@ -82,6 +82,11 @@ def evo_state(**over):
     return state
 
 
+def ended_signer():
+    """#14626: a link run always has a signer. This one is gone: its pid is another process now, this one."""
+    return {"signer_log": "none", "signer_process": {"pid": os.getpid(), "started": "2026-01-01T00:00:00Z", "why": None}}
+
+
 class FakeUpstreamDriverTests(unittest.TestCase):
     """(a) `--model fake-upstream`: the link opens as for live; it is refused with a real Ergo run, never accepted."""
 
@@ -360,7 +365,8 @@ class UnreachableEvoTests(unittest.TestCase):
         rd = RunDir(self.runs / run_id)
         rd.create()
         rd.save(evo_state(run_id=run_id, container=f"tc-{run_id}", session_id="s1", node_status="active",
-                          model="fake-upstream", evo_dir=f"/home/agent/tc-runs/{run_id}", tunnel_pid=tunnel.pid))
+                          model="fake-upstream", evo_dir=f"/home/agent/tc-runs/{run_id}", tunnel_pid=tunnel.pid,
+                          **ended_signer()))
         err = io.StringIO()
         with redirect_stdout(io.StringIO()), mock.patch("sys.stderr", err):
             self.assertEqual(cli.main(["stop", run_id]), 0)
@@ -399,7 +405,7 @@ class UnreachableEvoTests(unittest.TestCase):
         rd = RunDir(self.runs / RUN_ID)
         rd.create()
         state = evo_state(session_id="s1", node_status="active", model="fake-upstream",
-                          evo_dir=f"/home/agent/tc-runs/{RUN_ID}", tunnel_pid=4242)
+                          evo_dir=f"/home/agent/tc-runs/{RUN_ID}", tunnel_pid=4242, **ended_signer())
         rd.save(state)
         return rd, state
 
@@ -467,7 +473,7 @@ class UnreachableEvoTests(unittest.TestCase):
         self.evo_has((f"tc-{RUN_ID}", RUN_ID))
         rd = RunDir(self.runs / RUN_ID)
         rd.create()
-        rd.save(evo_state(model="fake-upstream", evo_dir=f"/home/agent/tc-runs/{RUN_ID}", tunnel_pid=tunnel.pid))
+        rd.save(evo_state(model="fake-upstream", evo_dir=f"/home/agent/tc-runs/{RUN_ID}", tunnel_pid=tunnel.pid, **ended_signer()))
         real, ended = nodes.EvoNode.remove_labelled, []
 
         def remove(node, run_id):
@@ -501,7 +507,7 @@ class HostKeyTests(unittest.TestCase):
                 ("wait_socket", lambda: node.wait_socket(tunnel, limit_s=0.2)),
                 ("spawn_forwarder", node.spawn_forwarder), ("spawn_serve", node.spawn_serve),
                 ("shell", lambda: node.shell("true")), ("run_test", lambda: node.run_test(b"", "true", 5)),
-                ("sample", node.sample), ("remove", node.remove), ("leftovers", node.leftovers),
+                ("remove_test", node.remove_test), ("sample", node.sample), ("remove", node.remove), ("leftovers", node.leftovers),
                 ("remove_labelled run", lambda: node.remove_labelled(RUN_ID)),
                 ("remove_labelled all", lambda: node.remove_labelled(None)), ("clear_link", node.clear_link)]
 

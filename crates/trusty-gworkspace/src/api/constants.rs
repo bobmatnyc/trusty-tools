@@ -40,6 +40,15 @@ pub const USERINFO_URL: &str = "https://www.googleapis.com/oauth2/v2/userinfo";
 /// Test: Compile-time constant; smoke test asserts it parses as a URL.
 pub const OAUTH_AUTH_URL: &str = "https://accounts.google.com/o/oauth2/v2/auth";
 
+// #14744: named once so the `personal` preset can drop it from OAUTH_SCOPES.
+/// The Gmail settings scope (filters, vacation, forwarding).
+///
+/// Why: The full default set carries it (#8539); the `personal` preset is the
+/// full set without it (#14744), so both read the one constant.
+/// What: The full scope URL.
+/// Test: `personal_preset_is_full_set_minus_settings_basic`.
+pub const GMAIL_SETTINGS_BASIC_SCOPE: &str = "https://www.googleapis.com/auth/gmail.settings.basic";
+
 /// Full OAuth scope set requested by the interactive consent flow when no
 /// scope preset is named — the default.
 ///
@@ -65,7 +74,7 @@ pub const OAUTH_SCOPES: &[&str] = &[
     "https://www.googleapis.com/auth/calendar",
     "https://www.googleapis.com/auth/gmail.modify",
     // #8539: Gmail filters/settings need it; gmail.modify does not cover settings.
-    "https://www.googleapis.com/auth/gmail.settings.basic",
+    GMAIL_SETTINGS_BASIC_SCOPE,
     "https://www.googleapis.com/auth/drive",
     "https://www.googleapis.com/auth/documents",
     "https://www.googleapis.com/auth/tasks",

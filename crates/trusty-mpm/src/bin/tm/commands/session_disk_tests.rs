@@ -33,6 +33,8 @@ fn session_row(id: &str, name: &str) -> DirectoryRow {
     DirectoryRow {
         id: id.to_string(),
         name: name.to_string(),
+        liveness: Liveness::Live,
+        managed: true,
     }
 }
 
@@ -556,6 +558,24 @@ fn a_friendly_name_resolves_to_its_session_uuid() {
         resolve_session_id(&directory, "trusty-tools-9").expect("an unambiguous prefix resolves"),
         uuid
     );
+}
+
+/// #14104: a tombstone listed first does not take the live session's name, a
+/// project row of that name loses the tie, and two live managed rows refuse.
+#[test]
+fn a_shared_name_attributes_to_the_live_session_14104() {
+    let mut directory = vec![
+        session_row("dead", "api"),
+        session_row("project", "api"),
+        session_row("live", "api"),
+    ];
+    directory[0].liveness = Liveness::Terminal;
+    directory[1].managed = false;
+    assert_eq!(resolve_session_id(&directory, "api").expect("live"), "live");
+    assert_eq!(resolve_session_id(&directory, "dead").expect("id"), "dead");
+    directory.push(session_row("live-2", "api"));
+    let err = resolve_session_id(&directory, "api").expect_err("two live");
+    assert!(err.to_string().contains("live, live-2"), "{err}");
 }
 
 /// A UUID the daemon no longer lists still resolves.

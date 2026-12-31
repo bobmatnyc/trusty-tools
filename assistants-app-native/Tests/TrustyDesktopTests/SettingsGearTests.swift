@@ -85,6 +85,7 @@ private final class SettingsTransport: URLProtocol, @unchecked Sendable {
         ("contacts button", "showingContacts = true", ["WorkspaceSettings.swift"]),
         ("text size", "ConversationTextSize()", ["WorkspaceSettings.swift"]),
         ("text size, with the View menu", "@AppStorage(\"conversationTextStep\") private var step", ["SettingsGear.swift", "TrustyDesktop.swift"]),
+        ("speech recognition", "DictationSettings()", ["WorkspaceSettings.swift"]),
         ("paired devices", "PairedDevicesView(api:", ["WorkspaceSettings.swift"]),
         ("paired devices button", "showingDevices = true", ["WorkspaceSettings.swift"]),
         ("lock session", "Button(action: lock)", ["AssetsWorkspace.swift"]),

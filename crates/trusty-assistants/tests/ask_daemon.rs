@@ -730,6 +730,54 @@ fn a_corrupt_stop_marker_refuses_and_exits_non_zero() {
     assert!(!env.socket().exists(), "no daemon bound");
 }
 
+/// Why: #12745 — under `KeepAlive {SuccessfulExit=false}` a start that fails
+/// (here a corrupt stop marker, exit 1) restarts every 30 s and appends to the
+/// LaunchAgent's `StandardErrorPath` each time. Each start opens the log
+/// afresh, as launchd does; the first finds it past the 8 MiB cap and rotates
+/// it, so the old log moves to `.1` intact and later starts write to a fresh
+/// live log. Pre-fix no `.1` exists and the live log keeps the seed.
+/// Test: itself.
+#[test]
+fn a_daemon_start_rotates_an_oversized_launchd_log() {
+    let env = Env::new();
+    std::fs::write(env.home_of("e2e").join("stopped.json"), b"not json").expect("marker");
+    let dir = env.home.path().join("Library/Logs/trusty-assistants");
+    std::fs::create_dir_all(&dir).expect("log dir");
+    let path = dir.join("ask-daemon-e2e.log");
+    let seed = vec![b'o'; 8 * 1024 * 1024 + 1];
+    std::fs::write(&path, &seed).expect("seed log");
+    for start in 0..3 {
+        let log = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .expect("open log");
+        let out = env
+            .ta()
+            .args(["ask-daemon", "e2e"])
+            .stdin(Stdio::null())
+            .stderr(log)
+            .output()
+            .expect("run ta ask-daemon");
+        assert_eq!(out.status.code(), Some(1), "start {start}: {out:?}");
+    }
+    let rotated = std::fs::read(dir.join("ask-daemon-e2e.log.1")).expect(".1 exists");
+    assert!(rotated == seed, ".1 is the old log, byte for byte");
+    let live = std::fs::read_to_string(&path).expect("live log");
+    assert!(
+        live.len() < 64 * 1024,
+        "live log is small: {} bytes",
+        live.len()
+    );
+    assert!(
+        live.matches("is stopped").count() >= 3,
+        "every start wrote to the fresh live log:\n{live}"
+    );
+    assert!(
+        !dir.join("ask-daemon-e2e.log.2").exists(),
+        "one rotation only"
+    );
+}
+
 /// Why: #13116 — idle (stdin released) and busy (a second daemon on a served
 /// socket) stay terminal: exit 0, so launchd does not respawn them.
 /// Test: itself.
@@ -1152,4 +1200,68 @@ fn a_due_plan_of_the_relay_only_instance_fails_with_the_refusal() {
     assert_eq!(refused["state"], "failed", "{report}");
     let error = refused["error"].as_str().unwrap_or("");
     assert_relay_refusal(&env, error, "marker question");
+}
+
+/// An agent config for `id` declaring `aws_profile = "missing-14745"`, a
+/// Bedrock `[ask] model` in its home, and fake AWS files that define only
+/// `other`; returns the `(AWS_CONFIG_FILE, AWS_SHARED_CREDENTIALS_FILE)` paths.
+fn declare_undefined_profile(env: &Env, id: &str) -> (PathBuf, PathBuf) {
+    let agents = env.home.path().join(".trusty-agents/agents");
+    std::fs::create_dir_all(&agents).expect("agent dir");
+    std::fs::write(
+        agents.join(format!("{id}.toml")),
+        format!(
+            "[agent]\nname = \"{id}\"\nrole = \"assistant\"\n\
+             model = \"bedrock/us.anthropic.claude-sonnet-4-6\"\ndescription = \"test\"\n\n\
+             [llm]\ntemperature = 0.0\nmax_tokens = 1024\naws_profile = \"missing-14745\"\n\n\
+             [system_prompt]\ncontent = \"You are {id}.\"\n"
+        ),
+    )
+    .expect("agent config");
+    std::fs::write(
+        env.home_of(id).join("config.toml"),
+        format!("id = \"{id}\"\n\n[ask]\nmodel = \"bedrock/us.anthropic.claude-sonnet-4-6\"\n"),
+    )
+    .expect("home config");
+    let aws = env.home.path().join("aws-14745");
+    std::fs::create_dir_all(&aws).expect("aws dir");
+    let config = aws.join("config");
+    let credentials = aws.join("credentials");
+    std::fs::write(&config, "[profile other]\nregion = us-east-1\n").expect("aws config");
+    std::fs::write(
+        &credentials,
+        "[other]\naws_access_key_id = AKIAFAKEOTHER0014745\naws_secret_access_key = fake\n",
+    )
+    .expect("aws credentials");
+    (config, credentials)
+}
+
+/// Why: #14745 — a declared AWS profile the AWS files do not define fails the
+/// daemon's start: non-zero exit, no `ready`, nothing bound, and the profile
+/// named on stderr. The live client (no `TCODE_MOCK_LLM`) with fake AWS files
+/// in a temp dir; nothing calls AWS. Fails on 1a25e4dd0b, which printed
+/// `ready` and served.
+/// Test: itself.
+#[test]
+fn a_declared_aws_profile_that_is_not_defined_fails_the_start() {
+    let env = Env::new();
+    let (config, credentials) = declare_undefined_profile(&env, "e2e");
+    let out = env
+        .ta()
+        .env_remove("TCODE_MOCK_LLM")
+        .env("AWS_CONFIG_FILE", &config)
+        .env("AWS_SHARED_CREDENTIALS_FILE", &credentials)
+        .args(["ask-daemon", "e2e"])
+        .stdin(Stdio::null())
+        .output()
+        .expect("run ask-daemon");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "the start must fail: {out:?}");
+    assert!(!stdout.contains("ready"), "no readiness line: {stdout}");
+    assert!(
+        stderr.contains("missing-14745"),
+        "the profile is named: {stderr}"
+    );
+    assert!(!env.socket().exists(), "nothing bound");
 }

@@ -233,8 +233,10 @@ final class ChatStore {
             directoryError = nil
             loaded = true
             try? await applyRequestBadges(index.threads)
-        } catch { if !Task.isCancelled { directoryError = error.localizedDescription } }
-        loaded = true
+        } catch {
+            // #14672: a cancelled load has no answer yet, so it neither fails nor counts as loaded.
+            if !Task.isCancelled { directoryError = error.localizedDescription; loaded = true }
+        }
     }
 
     func create(_ assistant: String, branch: (parent: String, turn: String)? = nil) async {
@@ -413,7 +415,7 @@ final class ChatStore {
             }
             threads.removeAll { $0.key == key }
             threads.insert(summary, at: 0)
-            if voiceText == nil, drafts[key] == original { drafts[key] = "" }
+            if voiceText == nil { draftBox.accepted(original, of: key) }
             let sentIDs = Set(files.map(\.id))
             attachments[key]?.removeAll { sentIDs.contains($0.id) }
             if posting == nil { draftBox.imports(key).notice = nil }

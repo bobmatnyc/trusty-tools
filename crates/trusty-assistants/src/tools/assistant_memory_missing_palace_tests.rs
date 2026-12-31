@@ -73,7 +73,7 @@ async fn a_read_of_an_own_palace_not_yet_created_finds_nothing_saved() {
         for (tool, args) in &reads {
             let policy = policy(reached, false);
             let results = both(&daemon, &policy, tool, args.clone()).await;
-            // The ask's own-palace tools carry no reached id: bound path only.
+            // `execute_in_palace` reaches `PALACE` itself: bound path only.
             let paths = if reached.is_some() { 1 } else { 2 };
             for (n, result) in results.iter().enumerate().take(paths) {
                 assert!(

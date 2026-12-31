@@ -80,7 +80,12 @@ pub(crate) fn command_shape(command: &str) -> Option<String> {
 
 /// The step spec of a `tm compress --tool "<spec>" --chain` rewrite.
 fn chain_spec(command: &str) -> Option<&str> {
-    let (_, after) = command.split_once("| tm compress --tool \"")?;
+    let (head, after) = command.rsplit_once("tm compress --tool \"")?;
+    // #11034: the hook writes its own path, `| <dir>/tm`; a bare `tm` is older.
+    let (_, dir) = head.rsplit_once("| ")?;
+    if !(dir.is_empty() || dir.ends_with('/')) {
+        return None;
+    }
     let (spec, rest) = after.split_once('"')?;
     rest.trim_start().starts_with("--chain ").then_some(spec)
 }
@@ -99,6 +104,15 @@ mod tests {
             ("cd x && git diff | head -5", "git diff"),
             (
                 "cd x && { git diff; printf M; } | tm compress --tool \"=cd ; git diff && cargo test\" --chain ab",
+                "cargo test",
+            ),
+            // #11034: the hook writes its own path, quoted where it must be.
+            (
+                "{ git diff; printf M; } | /opt/bin/tm compress --tool \"cargo test\" --chain ab --agent=\"qa\"",
+                "cargo test",
+            ),
+            (
+                "{ git diff; printf M; } | '/a | b'/tm compress --tool \"cargo test\" --chain ab",
                 "cargo test",
             ),
         ] {

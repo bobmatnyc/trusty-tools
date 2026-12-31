@@ -132,6 +132,9 @@ def main(argv: list[str]) -> int:
     mode.add_argument("--shrink", action="store_true", help="lower baseline rows to the current counts")
     mode.add_argument("--seed", action="store_true", help="write the baseline from the current counts")
     a = ap.parse_args(argv)
+    require_full = os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib", "require_full.sh")
+    if subprocess.run(["bash", require_full, a.root]).returncode != 0:  # #14249
+        return 2
     baseline_path = a.baseline or os.path.join(a.root, DEFAULT_BASELINE)
     try:
         current = scan(a.root)

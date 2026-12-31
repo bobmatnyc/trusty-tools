@@ -15,6 +15,8 @@
 //! runs at once only for words the owner typed in his current message; any
 //! other text waits for his yes ([`super::memory_change`]).
 //! #13439: every error reaches the model as a [`plain_error`].
+//! #12453 G3: a tool is registered, and a call runs, only where the agent
+//! manifest grants it ([`checked_call`]).
 //! Test: `super::tests::memory_write_tests` — the whole module.
 
 use std::future::Future;
@@ -30,8 +32,9 @@ use super::about_me::AboutTurn;
 use super::config::AskKind;
 use super::memory_change::source::typed_by_owner;
 use super::memory_change::{RETRY_OF, hold};
-use super::memory_read::{MEMORY_UNAVAILABLE, READ_FAILED, plain_error};
+use super::memory_read::{MEMORY_UNAVAILABLE, OwnPalace, READ_FAILED, plain_error};
 use super::owner_turns::{AskOrigin, AskTurn};
+use super::tools::memory_permissions::checked_call;
 use super::tools::{ToolScope, scope_for_turn};
 use crate::assistants::{AssistantHome, memory_policy};
 use crate::tools::assistant_memory::{check_in_palace, own_palace_schema, try_in_palace};
@@ -230,28 +233,34 @@ pub(crate) fn tools_for(turn: &AboutTurn) -> &'static [&'static str] {
 /// Test: `super::tests::memory_write_tests::two_homes_sharing_a_palace_get_no_memory_write`.
 pub(crate) fn write_palace(
     home: &AssistantHome,
-    own: Result<String, String>,
-) -> Result<String, String> {
+    own: Result<OwnPalace, String>,
+) -> Result<OwnPalace, String> {
     write_palace_in(&crate::agents::agents_dir_candidates(), home, own)
 }
 
 /// `own`, refused when [`memory_policy::ensure_unshared`] — the tool path's
-/// collision check — finds another discovered instance claiming it.
-/// Test: `super::tests::memory_write_tests::two_homes_sharing_a_palace_get_no_memory_write`.
+/// collision check — finds another discovered instance claiming it, or its
+/// name no longer reaching the id of the first check (#13892).
+/// Test: `super::tests::memory_write_tests::two_homes_sharing_a_palace_get_no_memory_write`,
+/// `crate::assistants::memory_policy::alias_tests::a_name_that_moved_since_the_first_check_gets_no_memory_write`.
 pub(crate) fn write_palace_in(
     dirs: &[PathBuf],
     home: &AssistantHome,
-    own: Result<String, String>,
-) -> Result<String, String> {
+    own: Result<OwnPalace, String>,
+) -> Result<OwnPalace, String> {
     let own = own?;
     let root = home
         .path()
         .parent()
         .ok_or("the assistant home has no root directory")?;
     let instances = crate::assistants::discover_instances(dirs);
-    memory_policy::ensure_unshared(dirs, &instances, root, home.id().as_str(), &own)
-        .map(|_| own)
-        .map_err(|e| e.to_string())
+    let id = home.id().as_str();
+    let reached = memory_policy::ensure_unshared(dirs, &instances, root, id, &own.name)
+        .map_err(|e| e.to_string())?;
+    if reached != own.reached {
+        return Err("its memory palace changed while it was being checked".into());
+    }
+    Ok(own)
 }
 
 /// Register `tools`, a subset of [`MEMORY_WRITE_TOOLS`] chosen by
@@ -260,7 +269,7 @@ pub(crate) fn write_palace_in(
 pub(crate) fn register(
     registry: &mut ToolRegistry,
     home: &AssistantHome,
-    own: Result<String, String>,
+    own: Result<OwnPalace, String>,
     tools: &[&str],
 ) {
     let own = Arc::new(own);
@@ -279,8 +288,8 @@ pub struct OwnMemoryTool {
     name: String,
     /// The asking instance's home; its id is the assistant (#13152).
     home: AssistantHome,
-    /// The own palace, or why it could not be resolved.
-    own: Arc<Result<String, String>>,
+    /// The own palace with its checked id, or why it could not be resolved.
+    own: Arc<Result<OwnPalace, String>>,
     /// How many saves of this turn wait for a yes; it numbers them (#13600).
     held: AtomicUsize,
 }
@@ -302,7 +311,7 @@ impl OwnMemoryTool {
     fn held_back(
         &self,
         turn: &AskTurn,
-        own: &str,
+        own: &OwnPalace,
         args: &Value,
         retry: Option<&Value>,
     ) -> Option<Result<ToolResult, String>> {
@@ -375,13 +384,15 @@ impl ToolExecutor for OwnMemoryTool {
         }
     }
 
-    /// Refuse off the engine's owner-channel turn or without an own palace;
-    /// else run the operation held to the own palace. #13600: a save of text
+    /// Refuse off the engine's owner-channel turn, without an own palace or
+    /// without the manifest's grant ([`checked_call`], #12453 G3); else run
+    /// the operation held to the own palace. #13600: a save of text
     /// the owner did not type is held ([`OwnMemoryTool::held_back`]). #13439:
     /// every error, a forget's included, is a [`plain_error`] whose lead
     /// follows how far the call got ([`Reached`]).
     /// Test: `super::tests::memory_write_tests::a_turn_off_the_owner_channel_cannot_write_memory`,
-    /// `super::tests::memory_write_tests::a_failed_or_refused_memory_write_leads_plainly_and_logs_the_details`.
+    /// `super::tests::memory_write_tests::a_failed_or_refused_memory_write_leads_plainly_and_logs_the_details`,
+    /// `super::tests::memory_permissions_tests::a_forced_call_to_a_refused_memory_tool_writes_nothing`.
     async fn execute(&self, args: Value) -> ToolResult {
         let turn = AskTurn::current_or(String::new());
         // #12453 M47: checked per call too, as `approval::propose` does.
@@ -397,6 +408,16 @@ impl ToolExecutor for OwnMemoryTool {
                      memory writes are unavailable"
                 );
                 return plain_error(&self.name, MEMORY_UNAVAILABLE, &detail);
+            }
+        };
+        // #12453 G3: the manifest grants, read again; a write holds the
+        // mutation guard to the end of the call. A refusal runs nothing.
+        let replaces = args.get("replaces").is_some();
+        let _guard = match checked_call(&self.home, &self.name, replaces).await {
+            Ok(guard) => guard,
+            Err(refused) => {
+                let lead = failed_lead(&self.name, Reached::NotRun);
+                return plain_error(&self.name, lead, &refused);
             }
         };
         let assistant = self.home.id().as_str();
@@ -424,7 +445,7 @@ impl ToolExecutor for OwnMemoryTool {
                 }
             }
             // The daemon helper answers in the agent loop's result type.
-            // #13439: an `Err` is a refusal before the daemon call, so nothing ran.
+            // #13439: an `Err` is a refusal before the save was sent, so nothing ran.
             match try_in_palace(&socket(), assistant, own, &self.name, args).await {
                 Err(refused) => (Reached::NotRun, refused),
                 Ok(trusty_agents_common::ToolResult::Success(text)) => {

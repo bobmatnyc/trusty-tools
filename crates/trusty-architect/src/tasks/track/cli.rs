@@ -9,13 +9,16 @@
 //! What: [`run`] dispatches `task-progress`, `task-tokens`, `track-gh` and
 //! `task-ingest`. Every verb writes only under the trial store
 //! `<checkout>/local/cache/shadow/` ([`ShadowRoot`]) until the poller flip
-//! (#12292 item 3); a `--db` outside it is refused with exit 2. Live files
+//! (#12292 item 3); a `--db` outside it is refused with exit 2. The one
+//! exception is the live mode of the two feed verbs, off unless its variable
+//! is set (`cli_feeds`, #14224). Live files
 //! (the IL log, the inbox, `tasks.db`, the dashboard store, transcripts) are
 //! read only. `task-progress` pulses a trial ledger (`shadow/il`, copied
 //! from the live `state.json` on every run) and hands [`Deps::sync`] the
 //! arguments the script would start `il_dashboard_sync` with (#12294 C1b,
 //! `cli_progress`); the binary starts no sync in the shadow phase. `track-gh` stops with exit 1 before any write when
-//! the live `tasks.db` cannot be read.
+//! the live `tasks.db` cannot be read. `task-tokens` holds its state's
+//! writer lock and stops with exit 1 on a state it cannot open or read.
 //! Watched repos, gh config dirs and the checkouts root come from the rig
 //! table and `local/architect.json`, never constants.
 //! Test: `cli_writes_only_under_the_shadow_dir`, `cli_refuses_a_live_db`,
@@ -27,6 +30,7 @@ use std::path::{Path, PathBuf};
 
 use super::shadow::ShadowRoot;
 use super::token_ledger::TokenLedger;
+use super::token_store::{JsonFileStore, TokenStoreError, python_state_path, refuse_python_path};
 use super::track_gh::{Status, sweep, write_status};
 use super::{gh_run, shadow};
 use crate::Clock;
@@ -137,7 +141,7 @@ pub fn run(argv: &[String], deps: &mut Deps<'_>) -> Outcome {
     let args = &argv[1..];
     match verb {
         "task-progress" => super::cli_progress::run(args, checkout, &shadow, deps),
-        "task-tokens" => task_tokens(args, &shadow, deps),
+        "task-tokens" => task_tokens(args, checkout, &shadow, deps),
         "track-gh" => track_gh(args, checkout, &shadow, deps),
         "factory-tasks" | "task-tag" | "task-pulse" => {
             super::cli_w3d2::run(verb, args, checkout, &shadow, deps)
@@ -199,9 +203,24 @@ pub(crate) fn seed_ledger(shadow: &ShadowRoot, live_state: &Path) -> Result<(), 
     })
 }
 
+/// Why: the verb's state has one writer and is never the Python ledger's
+/// file.
+/// What: the trial `task-tokens-state.json` as an exclusive
+/// [`JsonFileStore`], refused when it is `task_tokens.STATE_PATH`.
+/// Test: `rust_never_writes_the_python_path` (tests/token_state_migration.rs).
+fn open_state(
+    checkout: &Path,
+    shadow: &ShadowRoot,
+    deps: &Deps<'_>,
+) -> Result<JsonFileStore, TokenStoreError> {
+    let path = shadow.token_state();
+    refuse_python_path(&path, &python_state_path(checkout, deps.env))?;
+    JsonFileStore::exclusive(path)
+}
+
 const TOKENS_USAGE: &str = "usage: task_tokens.py [-h] {scan,report} ...";
 
-fn task_tokens(args: &[String], shadow: &ShadowRoot, deps: &Deps<'_>) -> Outcome {
+fn task_tokens(args: &[String], checkout: &Path, shadow: &ShadowRoot, deps: &Deps<'_>) -> Outcome {
     let verb = args.first().map(String::as_str);
     let (mut days, mut top) = (7.0_f64, 5_usize);
     match verb {
@@ -261,7 +280,20 @@ fn task_tokens(args: &[String], shadow: &ShadowRoot, deps: &Deps<'_>) -> Outcome
         },
     };
     let now = deps.clock.now_unix();
-    let mut led = TokenLedger::new(&base, Some(shadow.clone()), Box::new(move || now));
+    // One writer, never the Python state, and an unreadable
+    // state stops the verb before anything is saved.
+    let mut led = match open_state(checkout, shadow, deps)
+        .and_then(|store| TokenLedger::open(&base, Box::new(store), Box::new(move || now)))
+    {
+        Ok(led) => led,
+        Err(e) => {
+            return outcome(
+                String::new(),
+                format!("task_tokens: cannot open state: {e}\n"),
+                1,
+            );
+        }
+    };
     led.refresh(None);
     let mut err = String::new();
     if let Err(e) = led.try_save_shadow(true) {

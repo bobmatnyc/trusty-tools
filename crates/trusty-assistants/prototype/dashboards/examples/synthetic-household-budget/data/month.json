@@ -1,0 +1,13 @@
+{
+  "note": "SYNTHETIC - not real data. Every value is made up.",
+  "as_of": "2026-12-20",
+  "income": {
+    "total": 5200
+  },
+  "spending": {
+    "rent": 1650,
+    "groceries": 540,
+    "transport": 180
+  },
+  "saved": 700
+}

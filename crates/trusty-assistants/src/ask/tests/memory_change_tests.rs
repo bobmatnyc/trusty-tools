@@ -587,8 +587,11 @@ async fn store_lines_with_and_without_a_payload_both_read() {
     let id = propose(&ctx, MAIL, &mail()).expect("proposed").id;
     log_owner_turn(rig.home.path(), None, "Email bob", "Shall I send it?");
     let path = store_path(rig.home.path());
-    let line = std::fs::read_to_string(&path).expect("store");
-    assert!(!line.contains("\"payload\""), "an older line: {line}");
+    let store = std::fs::read_to_string(&path).expect("store");
+    let mut older: Value = serde_json::from_str(store.trim_end()).expect("one line");
+    let fields = older.as_object_mut().expect("a line");
+    assert_eq!(fields.remove("payload"), Some(mail()));
+    std::fs::write(&path, format!("{older}\n")).expect("an older line");
     let yes = rig.ctx(rig.turn("yes"));
     approval::permission(&yes, MAIL, &id, &mail()).expect("an older line grants");
 

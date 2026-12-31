@@ -5,8 +5,12 @@
 //! session, a granted class and the live request id (SPEC SU-10, SU-16, SU-19).
 //! What: [`bash`] applies `DENY_PATTERNS` to the lowered command, then
 //! `_scan_shell`, then `shlex.split` and the tmux / relay / script rules;
-//! [`relay`] is `_relay`.
-//! Test: the `bash-*` and `relay-*` goldens in `tests/secondary_parity.rs`.
+//! [`relay`] is `_relay`. The by-hand send the Architect's skills name,
+//! `tmux copy-mode -q -t T \; send-keys -t T …`, is judged as the plain
+//! `send-keys` it wraps (#14264 AC3).
+//! Test: the `bash-*` and `relay-*` goldens in `tests/secondary_parity.rs`;
+//! `the_documented_copy_mode_send_gets_the_plain_send_verdict_14264`,
+//! `the_documented_enter_step_needs_a_granted_class_14264`.
 
 use super::decide::Decision;
 use super::pyerr::PyErr;
@@ -80,6 +84,56 @@ fn basename(t: &str) -> &str {
     t.rsplit('/').next().unwrap_or(t)
 }
 
+/// `tok` without a leading `copy-mode -q -t T ;` whose `send-keys` targets
+/// the same `T` (#14264 AC3); any other `tok` as it is.
+///
+/// Why: the skills tell the Architect to leave copy mode in the same tmux
+/// call as the send, so a scrolled-up pane opens no prompt. The allowlist
+/// knew only a bare `send-keys`, so it refused the documented command.
+/// What: `[tmux, copy-mode, -q, -t, T, ;, send-keys, -t, T, …]` becomes
+/// `[tmux, send-keys, -t, T, …]`, which the relay rule then judges. Any other
+/// spelling keeps its tokens, so it keeps its old verdict.
+/// Test: `the_documented_copy_mode_send_gets_the_plain_send_verdict_14264`.
+fn without_copy_mode(tok: Vec<String>) -> Vec<String> {
+    if !documented_send(&tok) {
+        return tok;
+    }
+    let mut plain = tok;
+    plain.drain(1..6);
+    plain
+}
+
+/// Whether `tok` starts `tmux copy-mode -q -t T ; send-keys -t T`.
+fn documented_send(tok: &[String]) -> bool {
+    match tok {
+        [tmux, mode, q, t, to, semi, send, t2, to2, ..] => {
+            tmux == "tmux"
+                && mode == "copy-mode"
+                && q == "-q"
+                && t == "-t"
+                && semi == ";"
+                && send == "send-keys"
+                && t2 == "-t"
+                && to2 == to
+        }
+        _ => false,
+    }
+}
+
+/// The target of the skills' submit step, `tmux copy-mode -q -t T ;
+/// send-keys -t T Enter`, exactly; `None` for any other command.
+///
+/// Why: the skills send Enter as its own call after the typed text (#14264
+/// AC3). The relay rule looks for a class line in the last word, so it
+/// refused the bare `Enter`.
+/// What: `Some(T)` (as [`target`] reads it) for those ten words and no other.
+/// Test: `the_documented_enter_step_is_allowed_14264`,
+/// `the_documented_enter_step_needs_a_granted_class_14264`.
+fn documented_enter(tok: &[String]) -> Option<String> {
+    let enter = tok.len() == 10 && tok[9] == "Enter" && documented_send(tok);
+    enter.then(|| target(&tok[4]))
+}
+
 /// `_bash(cmd, user, ctx, d, deny, allow)`.
 ///
 /// # Errors
@@ -107,6 +161,19 @@ pub(crate) fn bash(cmd: Option<&PyValue>, user: &User, ctx: &Context) -> Result<
     let Ok(tok) = split(cmd) else {
         return Ok(deny(ctx, "SU-19", "unparseable command"));
     };
+    // #14264 AC3: the documented submit step, and nothing wider.
+    // #14264: with no granted class, Enter takes the plain send path and its deny.
+    if let Some(tgt) = documented_enter(&tok).filter(|_| !user.classes.is_empty()) {
+        let mut d = if user.sessions.contains(&tgt) {
+            allow(ctx)
+        } else {
+            deny(ctx, "SU-10", "target session is not whitelisted")
+        };
+        d.target_session = tgt;
+        return Ok(d);
+    }
+    // #14264: the documented by-hand send leaves copy mode first.
+    let tok = without_copy_mode(tok);
     let Some(first) = tok.first() else {
         return Err(PyErr::msg("IndexError", "list index out of range"));
     };
@@ -168,4 +235,93 @@ pub(crate) fn bash(cmd: Option<&PyValue>, user: &User, ctx: &Context) -> Result<
         "SU-19",
         "command not on the secondary-user allowlist (default deny)",
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn verdict(cmd: &str) -> (&'static str, String) {
+        verdict_with(cmd, &["research"])
+    }
+
+    /// The verdict for `cmd` from a user granted exactly `classes`.
+    fn verdict_with(cmd: &str, classes: &[&str]) -> (&'static str, String) {
+        let user = User {
+            name: "zz-test".into(),
+            active: true,
+            channel_ids: vec![],
+            sessions: vec!["tm-dummy-01".into()],
+            classes: classes.iter().map(|c| (*c).to_owned()).collect(),
+            palaces: vec![],
+        };
+        let ctx = Context {
+            request_id: "r1".into(),
+            user: "zz-test".into(),
+            channel: "gchat".into(),
+        };
+        let d = bash(Some(&PyValue::Str(cmd.into())), &user, &ctx).expect("decision");
+        (d.decision, d.rule)
+    }
+
+    /// 🔴 REGRESSION (#14264 AC3): the skills' by-hand send was refused as
+    /// "tmux verb not allowed"; it now gets the plain `send-keys` verdict.
+    #[test]
+    fn the_documented_copy_mode_send_gets_the_plain_send_verdict_14264() {
+        let cm = "tmux copy-mode -q -t '=tm-dummy-01:' \\; ";
+        for text in ["'class: research req r1 look'", "'look'"] {
+            let plain = format!("tmux send-keys -t '=tm-dummy-01:' {text}");
+            let documented = format!("{cm}send-keys -t '=tm-dummy-01:' {text}");
+            assert_eq!(verdict(&documented), verdict(&plain), "{documented}");
+        }
+        assert_eq!(
+            verdict(&format!(
+                "{cm}send-keys -t '=tm-dummy-01:' -l 'class: research req r1 a'"
+            )),
+            ("allow", "SU-19".to_owned())
+        );
+        // A session off the whitelist, a split target and a bare copy-mode stay refused.
+        for cmd in [
+            "tmux copy-mode -q -t '=tm-other:' \\; send-keys -t '=tm-other:' 'class: research req r1 a'",
+            "tmux copy-mode -q -t '=tm-other:' \\; send-keys -t '=tm-dummy-01:' 'class: research req r1 a'",
+            "tmux copy-mode -q -t '=tm-dummy-01:'",
+        ] {
+            assert_eq!(verdict(cmd).0, "deny", "{cmd}");
+        }
+    }
+
+    /// 🔴 REGRESSION (#14264 AC3): the skills' submit step, a separate
+    /// `copy-mode -q … ; send-keys … Enter`, was refused for want of a class
+    /// line. That exact step is allowed; every other spelling keeps its deny.
+    #[test]
+    fn the_documented_enter_step_is_allowed_14264() {
+        let cm = "tmux copy-mode -q -t '=tm-dummy-01:' \\; ";
+        assert_eq!(
+            verdict(&format!("{cm}send-keys -t '=tm-dummy-01:' Enter")),
+            ("allow", "SU-19".to_owned())
+        );
+        for cmd in [
+            "tmux send-keys -t '=tm-dummy-01:' Enter".to_owned(),
+            format!("{cm}send-keys -t '=tm-dummy-01:' Enter Enter"),
+            format!("{cm}send-keys -t '=tm-dummy-01:' -l Enter"),
+            format!("{cm}send-keys -t '=tm-dummy-01:' Down"),
+            format!("{cm}send-keys -t '=tm-dummy-01:' C-c"),
+            "tmux copy-mode -q -t '=tm-other:' \\; send-keys -t '=tm-other:' Enter".to_owned(),
+            "tmux copy-mode -q -t '=tm-other:' \\; send-keys -t '=tm-dummy-01:' Enter".to_owned(),
+        ] {
+            assert_eq!(verdict(&cmd).0, "deny", "{cmd}");
+        }
+    }
+
+    /// 🔴 REGRESSION (#14264): the documented Enter step needs a granted
+    /// class; a user with none is refused as a classless send is.
+    #[test]
+    fn the_documented_enter_step_needs_a_granted_class_14264() {
+        let cmd = "tmux copy-mode -q -t '=tm-dummy-01:' \\; send-keys -t '=tm-dummy-01:' Enter";
+        assert_eq!(
+            verdict_with(cmd, &[]),
+            verdict_with("tmux send-keys -t '=tm-dummy-01:' Enter", &[])
+        );
+        assert_eq!(verdict_with(cmd, &[]).0, "deny", "{cmd}");
+    }
 }

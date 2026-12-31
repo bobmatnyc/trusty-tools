@@ -58,7 +58,8 @@ dependencies (those carry their own licence metadata). One entry per source.
 ## FluidAudio, fastcluster and VBx
 
 - Used in: `assistants-app-native/TrustyVoice`,
-  `assistants-app-native/TrustyVoiceMac` and the package
+  `assistants-app-native/TrustyVoiceMac`, the Mac app Trusty Assistants
+  (`assistants-app-native/Sources/TrustyDesktop`) and the package
   `assistants-app-native/TrustyVoiceParakeet`, as a Swift package that is
   linked into each app. Only its licence texts are in this repository. An app
   with TrustyVoiceParakeet alone has no code derived from VBx.
@@ -75,9 +76,10 @@ dependencies (those carry their own licence metadata). One entry per source.
 
 ## Parakeet TDT 0.6B V2 Core ML
 
-- Used in: `assistants-app-native/TrustyVoiceMac`, through the package
-  `assistants-app-native/TrustyVoiceParakeet`. The model is neither in this
-  repository nor in the app; the app downloads it after a click.
+- Used in: `assistants-app-native/TrustyVoiceMac` and the Mac app Trusty
+  Assistants (`assistants-app-native/Sources/TrustyDesktop`), through the
+  package `assistants-app-native/TrustyVoiceParakeet`. The model is neither in
+  this repository nor in an app; each app downloads it after a click.
 - Source: https://huggingface.co/FluidInference/parakeet-tdt-0.6b-v2-coreml,
   revision `ee09c569f73759e6d44c9bd16766f477b2b36d39`
 - Credits: NVIDIA (https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2) and
