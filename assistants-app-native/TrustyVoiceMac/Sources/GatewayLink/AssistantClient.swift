@@ -1,0 +1,1 @@
+../../../TrustyVoice/Sources/Assistant/AssistantClient.swift

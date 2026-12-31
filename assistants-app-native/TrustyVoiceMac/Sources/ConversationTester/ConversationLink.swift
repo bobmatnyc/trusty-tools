@@ -31,6 +31,7 @@ import TrustyVoiceKit
     var address: String? { get }
 
     /// Takes a pasted code or link while `state` is `unpaired` or `offered`. It stores and sends nothing.
+    /// The code is a secret for 5 minutes: clear the field after this call, and never log it.
     func read(code: String)
     func dropOffer()
     /// The user confirmed this address, the one in `offered`. Asks for Touch ID, makes the key, waits for the approval in
