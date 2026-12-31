@@ -85,6 +85,7 @@ struct WorkspaceShell<Chat: View>: View {
                 editingCanvas(true)
             }, close: { page = .chat })
             .opacity(canvas == nil ? 1 : 0)
+            .disabled(canvas != nil) // #14909: the canvas's Back alone holds Escape
             .allowsHitTesting(canvas == nil)
             .accessibilityHidden(canvas != nil)
             if let canvas {

@@ -109,9 +109,15 @@ extension ChatAPI {
 struct MemoryBrowser: View {
     let api: ChatAPI
     let name: String
+    /// The open memory, when the page around this list owns it (#14909).
+    var opened: Binding<MemoryRow?>? = nil
     @State private var page = MemoryPage.loading
     @State private var attempt = 0
-    @State private var open: MemoryRow?
+    @State private var ownOpen: MemoryRow?
+    private var open: MemoryRow? {
+        get { opened?.wrappedValue ?? ownOpen }
+        nonmutating set { if let opened { opened.wrappedValue = newValue } else { ownOpen = newValue } }
+    }
 
     var body: some View {
         // #14672: one container, so the read runs once per assistant; on a Group the task

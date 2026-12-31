@@ -62,6 +62,7 @@ struct AssetsWorkspace: View {
     @State private var configurationTarget: String?
     @State private var assistantDetail: String?
     @State private var sharing: WorkspaceFile?
+    @State private var mediaPreview = false
     @State private var filing: ThreadItem?
     @State private var creatingProject = false
     @State private var projectDetail: ProjectConfiguration?
@@ -117,7 +118,8 @@ struct AssetsWorkspace: View {
                 }
             } else {
                 ZStack {
-                    directory.opacity(sharing == nil ? 1 : 0)
+                    // #14909: disabled, so the covered sidebar's Escape is off.
+                    directory.opacity(sharing == nil ? 1 : 0).disabled(sharing != nil)
                         .allowsHitTesting(sharing == nil).accessibilityHidden(sharing != nil)
                     if let sharing {
                         MediaSharePane(store: store, file: sharing, close: { self.sharing = nil },
@@ -144,8 +146,10 @@ struct AssetsWorkspace: View {
 
     private var settingsSidebar: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Button(action: close) { Label("Back to chat", systemImage: "chevron.backward") }
+            // #14909: Escape returns to chat, unless an open media preview's Back holds it.
+            Button(action: close) { Label("Back to chat", systemImage: "chevron.backward").contentShape(Rectangle()) }
                 .buttonStyle(.plain).foregroundStyle(Foundry.secondary)
+                .keyboardShortcut(mediaPreview ? nil : .cancelAction).help("Back to chat (Esc)")
             Text("Settings").font(.largeTitle.bold()).padding(.vertical, 12).accessibilityAddTraits(.isHeader)
             ForEach(AssetTab.allCases) { section in
                 Button {
@@ -264,7 +268,8 @@ struct AssetsWorkspace: View {
             case .media:
                 WorkspaceMedia(store: store, threads: filteredThreads, allThreads: store.threads,
                                thread: $thread, search: search,
-                               revision: revision, filters: { scopeMenu }, share: { sharing = $0 }, openCanvas: openCanvas)
+                               revision: revision, filters: { scopeMenu }, share: { sharing = $0 }, openCanvas: openCanvas,
+                               covering: { mediaPreview = $0 })
             }
         }
     }

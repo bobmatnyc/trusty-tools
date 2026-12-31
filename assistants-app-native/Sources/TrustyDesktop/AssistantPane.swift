@@ -95,14 +95,18 @@ struct LocalAssistantPage: View {
     let name: String
     let page: AssistantSection
     let close: () -> Void
+    /// #14909: an open memory brings its own header, so this page's header and Escape step aside.
+    @State private var memory: MemoryRow?
 
     var body: some View {
         VStack(spacing: 0) {
-            WorkspaceHeader(title: page.rawValue, subtitle: AssistantName.display(name), close: close) { EmptyView() }
-            Divider()
+            if memory == nil {
+                WorkspaceHeader(title: page.rawValue, subtitle: AssistantName.display(name), close: close) { EmptyView() }
+                Divider()
+            }
             // #14672: memory loads; every other section says why it shows nothing.
             if page.source == .service {
-                MemoryBrowser(api: api, name: name)
+                MemoryBrowser(api: api, name: name, opened: $memory)
             } else {
                 ContentUnavailableView(page.rawValue + " unavailable", systemImage: page.presentation.0,
                                        description: Text(page.unavailable(for: AssistantName.display(name))))

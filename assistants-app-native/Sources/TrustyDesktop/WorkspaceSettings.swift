@@ -66,7 +66,9 @@ struct WorkspaceSettings: View {
     @ViewBuilder var body: some View {
         #if os(macOS)
         ZStack {
-            profile.opacity(showingDevices ? 0 : 1).allowsHitTesting(!showingDevices).accessibilityHidden(showingDevices)
+            // #14909: disabled under the devices page, whose Done holds Escape.
+            profile.opacity(showingDevices ? 0 : 1).disabled(showingDevices)
+                .allowsHitTesting(!showingDevices).accessibilityHidden(showingDevices)
             if showingDevices { PairedDevicesView(api: store.api, assistants: store.assistants) { showingDevices = false } }
         }
         .sheet(isPresented: $showingUsage) { DesktopUsage(api: store.api) }
