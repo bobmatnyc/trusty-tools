@@ -4,7 +4,7 @@ import SwiftUI
 import Testing
 @testable import VoiceMacCore
 
-/// The text of the version, and its place on Mini.
+/// The text of the version, its place on Mini, and that Full has it.
 @MainActor struct AppVersionTests {
     private let place = FaceLayout.version
 
@@ -55,6 +55,27 @@ import Testing
         let source = try String(contentsOf: package.appending(path: "Sources/TrustyVoiceMac/MiniView.swift"), encoding: .utf8)
         let lines = source.components(separatedBy: "\n")
         #expect(lines.filter { $0 == "            VersionMark(.running).at(FaceLayout.version)" }.count == 1)
+    }
+
+    /// The same for Full: one frame for all modes, and the version of the running app in it, outside of every `if`.
+    @Test func fullShowsTheVersionInEachMode() throws {
+        let package = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let places = [("TrustyVoiceMac/FullView.swift", "        FullFrame(version: .running, section: app.section, choose: { app.choose($0) }) {"),
+                      ("SoundScope/FullFrame.swift", "        .overlay(alignment: .bottomLeading) { WindowVersion(version) }")]
+        for (file, line) in places {
+            let source = try String(contentsOf: package.appending(path: "Sources/" + file), encoding: .utf8)
+            #expect(source.components(separatedBy: "\n").filter { $0 == line }.count == 1, "\(file)")
+        }
+    }
+
+    /// 10 is the room before the number.
+    @Test func aLongNumberHasRoomInFullWithEachSizeOfTheLetters() throws {
+        let short = try #require(AppVersion(number: "0.10", build: "118").short)
+        for text in stride(from: FullLayout.listText.lowerBound, through: FullLayout.listText.upperBound, by: 1) {
+            let font = NSFont.monospacedDigitSystemFont(ofSize: FullLayout.smallText(text: text), weight: .regular)
+            let size = NSAttributedString(string: short, attributes: [.font: font]).size(), place = FullLayout.version(window: 560, text: text)
+            #expect(10 + size.width <= place.width && size.height <= place.height)
+        }
     }
 
     @Test func aLongNumberHasRoom() throws {

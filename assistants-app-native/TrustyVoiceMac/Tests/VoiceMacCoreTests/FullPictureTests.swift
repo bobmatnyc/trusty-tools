@@ -5,7 +5,7 @@ import Testing
 @testable import VoiceMacCore
 
 /// Why: the look of Full can be judged without the app, a window or a screen capture.
-/// What: draws the whole content below the toolbar at 720, 760 and 1200 points, in light and dark: the real frame, list, wave and Mini button,
+/// What: draws the whole content below the toolbar at 720, 760 and 1200 points, in light and dark: the real frame, list, version, wave and Mini button,
 /// with sample controls and sample pages, because a picture cannot hold the controls of macOS. The title bar is a sample too.
 /// `TRUSTY_VOICE_PICTURES` names the folder of the files; an empty picture fails without it too.
 @MainActor struct FullPictureTests {
@@ -14,22 +14,26 @@ import Testing
 
     private struct Shot {
         let name: String
-        var width: CGFloat = 720
+        var width: CGFloat = 720, height = FullLayout.windowHeight
         var section = FullSection.dictation
-        var isRecording = false, isActive = true
+        var isRecording = false, isActive = true, hasMessage = false
+        var version = AppVersion(number: "0.1", build: "20")
         var scheme = ColorScheme.light
         var textSize = DynamicTypeSize.large
-        var size: CGSize { CGSize(width: width, height: FullPictureTests.bar + FullLayout.windowHeight) }
+        var size: CGSize { CGSize(width: width, height: FullPictureTests.bar + height) }
     }
 
     private static let shots: [Shot] = [ColorScheme.light, .dark].flatMap { (scheme: ColorScheme) -> [Shot] in
         let look = scheme == .dark ? "dark" : "light"
         let widths = [CGFloat(720), 760, 1200].flatMap { (width: CGFloat) -> [Shot] in
-            [Shot(name: "full-\(Int(width))-voice-typing-\(look)", width: width, isRecording: true, scheme: scheme),
-             Shot(name: "full-\(Int(width))-meeting-\(look)", width: width, section: .meeting, scheme: scheme)]
+            // 760 and 620 are the first size of the window.
+            let height = width == 760 ? 620 : FullLayout.windowHeight
+            return [Shot(name: "full-\(Int(width))-voice-typing-\(look)", width: width, height: height, isRecording: true, scheme: scheme),
+                    Shot(name: "full-\(Int(width))-meeting-\(look)", width: width, height: height, section: .meeting, scheme: scheme)]
         }
         return widths + [Shot(name: "full-720-larger-text-\(look)", section: .conversation, scheme: scheme, textSize: .accessibility1),
-                         Shot(name: "full-720-inactive-\(look)", isActive: false, scheme: scheme)]
+                         Shot(name: "full-720-inactive-\(look)", isActive: false, scheme: scheme),
+                         Shot(name: "full-720-kept-text-\(look)", hasMessage: true, scheme: scheme)]
     }
 
     @Test func theWholeWindowIsDrawnInEachWidth() throws {
@@ -45,7 +49,7 @@ import Testing
             #expect(isNew, "\(shot.name) looks like another one")
             if let folder { try data.write(to: folder.appending(path: shot.name + ".png")) }
         }
-        #expect(pictures.count == 16)
+        #expect(pictures.count == 18)
     }
 
     /// The check above can fail.
@@ -66,6 +70,30 @@ import Testing
                     // Left of the symbol, on the row itself.
                     let edge = points.colour(at: CGPoint(x: row.minX + 5, y: row.midY)), isBlue = edge.z > edge.x + 0.3
                     #expect(isBlue == (mode == section), "\(mode.name) while \(section.name) is shown")
+                }
+            }
+        }
+    }
+
+    /// The same numerals at the same place in each mode, idle, in a recording and with a message, and nothing else differs because of them.
+    @Test(arguments: [ColorScheme.light, .dark]) func theVersionIsSeenInEachModeAndMovesNothing(scheme: ColorScheme) throws {
+        for (width, height) in [(FullLayout.windowWidth, FullLayout.windowHeight), (760, 620)] {
+            let place = FullLayout.version(window: height, text: 13).offsetBy(dx: 0, dy: Self.bar)
+            let first = try Points(picture(Shot(name: "first", width: width, height: height, scheme: scheme)))
+            for section in FullSection.allCases {
+                for (isRecording, hasMessage) in [(false, false), (true, false), (false, true)] {
+                    var shot = Shot(name: "version", width: width, height: height, section: section, isRecording: isRecording,
+                                    hasMessage: hasMessage, scheme: scheme)
+                    let shown = try Points(picture(shot))
+                    #expect(shown.ink(in: place) > Self.leastInk && shown.isEqual(to: first, in: place), "\(section.name)")
+                    shot.version = AppVersion(number: nil, build: nil)
+                    let without = try Points(picture(shot))
+                    #expect(without.ink(in: place) == 0, "nothing false, and nothing else is there")
+                    let around = [CGRect(x: 0, y: 0, width: width, height: place.minY),
+                                  CGRect(x: 0, y: place.minY, width: place.minX, height: place.height),
+                                  CGRect(x: place.maxX, y: place.minY, width: width - place.maxX, height: place.height),
+                                  CGRect(x: 0, y: place.maxY, width: width, height: shot.size.height - place.maxY)]
+                    for part in around { #expect(shown.isEqual(to: without, in: part), "\(section.name)") }
                 }
             }
         }
@@ -137,6 +165,7 @@ import Testing
                 ("the wave", FullLayout.wave(width: shot.width).offsetBy(dx: 0, dy: Self.bar)),
                 ("the controls", FullLayout.controls(width: shot.width).offsetBy(dx: 0, dy: Self.bar)),
                 ("the list", CGRect(x: 0, y: top, width: list, height: FullLayout.listHeight(text: text))),
+                ("the version", FullLayout.version(window: shot.height, text: text).offsetBy(dx: 0, dy: Self.bar)),
                 ("the page", CGRect(x: list + 1, y: top, width: shot.width - list - 1, height: 200))]
     }
 
@@ -222,7 +251,7 @@ import Testing
                 }
                 .padding(.leading, 20)
                 .frame(height: FullPictureTests.bar)
-                FullFrame(section: shot.section, choose: { _ in }) {
+                FullFrame(version: shot.version, section: shot.section, choose: { _ in }) {
                     ScopeDrawing(picture: shot.isRecording ? Self.voice : SoundPicture(), form: .line, isRecording: shot.isRecording, isCalm: false,
                                  date: Self.voice.arrival.addingTimeInterval(0.12))
                 } controls: {
@@ -234,7 +263,11 @@ import Testing
                         Text(shot.isRecording ? "0:07  Recording" : "Ready").font(.callout.weight(.semibold))
                     }
                 } messages: { _ in
-                    EmptyView()
+                    // As high as the messages can get.
+                    if shot.hasMessage {
+                        Text("A sample of a kept text").padding(16)
+                            .frame(maxWidth: .infinity, minHeight: FullLayout.messagesHeight, alignment: .topLeading)
+                    }
                 } page: {
                     page.padding(16)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
