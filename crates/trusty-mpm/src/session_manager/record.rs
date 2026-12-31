@@ -759,7 +759,9 @@ pub struct SessionRecord {
     ///
     /// Why: a worker's sandbox fails permissive (`failIfUnavailable: false`),
     /// so a launch on a host with no sandbox backend runs with no store deny;
-    /// the owner rule is that this is reported, never silent.
+    /// the owner rule is that tm reports what it can see. `None` says only
+    /// that tm found no reason it would not enforce: Claude Code's runtime
+    /// start is not visible to tm.
     /// What: set by [`super::SessionManager::set_sandbox_not_enforcing`] from
     /// [`crate::core::worker_sandbox::sandbox_backend_gap`]; cleared by the
     /// next worker launch that finds a backend. `None` loads for every older

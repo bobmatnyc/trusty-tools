@@ -370,3 +370,92 @@ fn a_missing_sandbox_backend_is_named_14843() {
         assert!(gap.is_some());
     }
 }
+
+/// A workspace, a home and a relocated config dir under `root`, and a
+/// binary at `root/real/<name>` reached through the symlink `root/bin/<name>`;
+/// returns (ws, home, config, link, real).
+#[cfg(unix)]
+fn linked_binary(root: &Path, name: &str) -> (PathBuf, PathBuf, PathBuf, PathBuf, PathBuf) {
+    let (ws, home, config) = (root.join("ws"), root.join("home"), root.join("cfg"));
+    for dir in [&ws, &home, &config, &root.join("real"), &root.join("bin")] {
+        std::fs::create_dir_all(dir).expect("mkdir");
+    }
+    let real = root.join("real").join(name);
+    std::fs::write(&real, b"#!/bin/sh\n").expect("binary");
+    let link = root.join("bin").join(name);
+    std::os::unix::fs::symlink(&real, &link).expect("symlink");
+    (ws, home, config, link, real)
+}
+
+/// #14843 (critic H1): the hook command in the user tier is a symlink; its
+/// real file and the link itself are in `denyWrite` and have `Edit` rules,
+/// so the worker can neither overwrite the binary nor repoint the link.
+/// Red at 33ecad51c2: the write deny named no binary. Runs there: it calls
+/// only `worker_launch_sandbox_in` and reads the payload JSON.
+#[test]
+#[cfg(unix)]
+fn the_hook_binary_real_path_is_in_deny_write_14843() {
+    let (_dir, root) = scratch();
+    let (ws, home, config, link, real) = linked_binary(&root, "tm-hook");
+    let command = format!("'{}' hook pre-tool-use", link.display());
+    let hooks =
+        json!({"hooks": {"PreToolUse": [{"hooks": [{"type": "command", "command": command}]}]}});
+    std::fs::write(config.join("settings.json"), hooks.to_string()).expect("tier");
+    let payload =
+        worker_launch_sandbox_in(false, None, &ws, Some(&home), Some(&config)).expect("a payload");
+    let write = strings(&payload, "/sandbox/filesystem/denyWrite");
+    let rules = strings(&payload, "/permissions/deny");
+    for path in [&real, &link] {
+        let text = path.display().to_string();
+        assert!(write.contains(&text), "denyWrite lacks {text}: {write:?}");
+        let rule = format!("Edit(/{text})");
+        assert!(rules.contains(&rule), "{rule}: {rules:?}");
+    }
+}
+
+/// #14843 (critic H1): an MCP server command in the session's config dir
+/// `.claude.json` and one in the project `.mcp.json` are in `denyWrite`,
+/// through their symlinks.
+/// Red at 33ecad51c2: the write deny named no binary. Runs there: it calls
+/// only `worker_launch_sandbox_in` and reads the payload JSON.
+#[test]
+#[cfg(unix)]
+fn an_mcp_server_binary_is_in_deny_write_14843() {
+    let (_dir, root) = scratch();
+    let (ws, home, config, link, real) = linked_binary(&root, "trusty-memory");
+    let other = root.join("real/search-server");
+    std::fs::write(&other, b"#!/bin/sh\n").expect("binary");
+    let servers = json!({"mcpServers": {"trusty-memory": {"command": link.display().to_string(), "args": []}}});
+    std::fs::write(config.join(".claude.json"), servers.to_string()).expect("claude.json");
+    let project = json!({"mcpServers": {"search": {"command": other.display().to_string()}}});
+    std::fs::write(ws.join(".mcp.json"), project.to_string()).expect(".mcp.json");
+    let payload =
+        worker_launch_sandbox_in(false, None, &ws, Some(&home), Some(&config)).expect("a payload");
+    let write = strings(&payload, "/sandbox/filesystem/denyWrite");
+    for path in [&real, &link, &other] {
+        let text = path.display().to_string();
+        assert!(write.contains(&text), "denyWrite lacks {text}: {write:?}");
+    }
+}
+
+/// #14843 (critic H2): the host-list override the next launch reads is in
+/// `denyWrite` and has an `Edit` rule.
+/// Red at 33ecad51c2: the override was writable. Runs there: it calls only
+/// `worker_launch_sandbox_in`, `worker_domains::override_path` and
+/// `real_path`, all present at that commit.
+#[test]
+fn the_host_list_override_is_in_deny_write_14843() {
+    let (_dir, root) = scratch();
+    let (ws, home) = (root.join("ws"), root.join("home"));
+    for dir in [&ws, &home] {
+        std::fs::create_dir_all(dir).expect("mkdir");
+    }
+    let file = crate::core::worker_domains::override_path().expect("tm's config dir resolves");
+    let text = real_path(&file).display().to_string();
+    let payload = worker_launch_sandbox_in(false, None, &ws, Some(&home), None).expect("a payload");
+    let write = strings(&payload, "/sandbox/filesystem/denyWrite");
+    assert!(write.contains(&text), "denyWrite lacks {text}: {write:?}");
+    let rules = strings(&payload, "/permissions/deny");
+    let rule = format!("Edit(/{text})");
+    assert!(rules.contains(&rule), "{rule}: {rules:?}");
+}

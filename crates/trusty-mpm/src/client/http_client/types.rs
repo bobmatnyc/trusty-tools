@@ -610,7 +610,8 @@ pub struct ManagedSessionSummary {
     pub conversation_lost: Option<String>,
     /// #14843: why a worker launch runs without an enforced sandbox,
     /// mirroring `daemon::managed_routes::SessionSummary::sandbox_not_enforcing`.
-    /// `None` when it is enforced, or from an older daemon.
+    /// `None` when tm found no reason it would not enforce (Claude Code's
+    /// runtime start is not visible to tm), or from an older daemon.
     /// Test: `ls_row_says_a_worker_sandbox_is_not_enforcing_14843`.
     #[serde(default)]
     pub sandbox_not_enforcing: Option<String>,

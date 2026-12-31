@@ -97,7 +97,7 @@ pub(super) fn worker_sandbox_at(
     opted_in: bool,
 ) -> Result<Option<serde_json::Value>, RuntimeError> {
     use crate::core::session_launch as sl;
-    // See #14843: the fail-permissive sandbox is never silent.
+    // See #14843: log what tm can see of the fail-permissive sandbox.
     if let Some(why) = crate::core::worker_sandbox::sandbox_backend_gap() {
         tracing::warn!(cwd = %cwd.display(), "#14843: worker sandbox not enforcing: {why}");
     }

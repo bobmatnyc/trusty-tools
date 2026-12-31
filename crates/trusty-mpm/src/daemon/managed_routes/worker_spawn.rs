@@ -59,7 +59,8 @@ pub(super) async fn launch_adapter(
 /// (#14843).
 ///
 /// Why: the worker sandbox fails permissive; the owner rule is a named
-/// report, never a silent fallback. `tm session ls` shows the record's note.
+/// report of what tm can see; Claude Code's runtime start is not visible
+/// to tm. `tm session ls` shows the record's note.
 /// What: a `warn!` line naming the session, then
 /// [`SessionManager::set_sandbox_not_enforcing`]; a store error is logged,
 /// never a launch refusal.
