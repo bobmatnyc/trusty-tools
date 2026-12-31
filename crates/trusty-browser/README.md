@@ -328,7 +328,7 @@ size, ratio, zoom, scroll or document changed, answers `StaleCapture`, and a
 point outside the viewport answers `OutOfViewport`. The agent still never
 writes a selector.
 
-The tool set has no console tool. See the comparison below.
+The console tool is `browser_console_read`. See the comparison below.
 
 ## Cut over from the Python package
 
@@ -403,7 +403,7 @@ test the products. Where a source did not answer, the cell says so.
 | Runs where | Local only | Browser local; control goes through Anthropic's bridge | Local | Hosted (Browserbase) or local (Stagehand) | Hosted or local | Local |
 | Consent model | One Connect per profile, in-popup; peer checks; audit log | Per-site permissions in the extension; admin allowlists on Team and Enterprise | Extension mode reuses your logged-in tabs; its consent step is not stated in the docs read | Not a user-session model; an account API key | Local debug port has no authentication | Dialog on `--autoConnect`; open port gives any local app control |
 | Isolation | Per-profile grant, per-tab lease, 60 s TTL | Tab group per session | Isolated mode uses an in-memory profile | Fresh profile per session; Contexts persist state | Temporary profile option | `--isolated` temporary profile |
-| Tool surface | 33 page and session tools, screenshots | Console, DOM, GIF, screenshots, uploads | Snapshots plus opt-in caps (vision, network, storage, pdf) | `act`, `observe`, `extract` | Agent writes CDP code | Performance, network, console, screenshots, automation |
+| Tool surface | 34 page and session tools, console, screenshots | Console, DOM, GIF, screenshots, uploads | Snapshots plus opt-in caps (vision, network, storage, pdf) | `act`, `observe`, `extract` | Agent writes CDP code | Performance, network, console, screenshots, automation |
 | Browsers | Chrome on macOS | Chrome; Edge and Chromium forks detected | Chrome, Firefox, WebKit, Edge | Not stated in the pages read | Chrome, Chromium | Chrome (others unsupported) |
 | Cost and license | MIT, free | Needs Pro, Max, Ultra, Team or Enterprise plan | Apache-2.0, free | MIT SDK; Browserbase from $0 to $99 a month | MIT; cloud $0.06 per browser-hour | Apache-2.0, free |
 
@@ -412,7 +412,7 @@ test the products. Where a source did not answer, the cell says so.
 It controls only the Chrome profiles you pair, on your machine, with no hosted
 component. It adds a local audit log, per-profile consent that the owner can
 revoke, and a peer-verified native host. It is weaker on breadth: macOS and
-Chrome only, no console tool, and no model of its own.
+Chrome only, and no model of its own.
 The grant covers a profile, so a connected agent can address any tab on which
 Chrome has given the extension site access.
 
@@ -420,7 +420,7 @@ Chrome has given the extension site access.
 
 It also acts in your signed-in Chrome and pauses on logins and CAPTCHAs
 ([docs](https://code.claude.com/docs/en/chrome), accessed 2026-11-18). It is
-stronger on tooling: console and DOM reads, GIF recording, file uploads and
+stronger on tooling: DOM reads, GIF recording, file uploads and
 Edge and Chromium-fork detection. It needs a direct Anthropic plan (Pro, Max,
 Ultra, Team or Enterprise), a `/login` sign-in and the Chrome extension, and is
 off under zero data retention
