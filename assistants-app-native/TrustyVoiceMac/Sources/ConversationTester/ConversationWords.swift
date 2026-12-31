@@ -227,7 +227,7 @@ enum ConversationTexts {
         "Your speech is turned into text on this Mac. The recording of your voice stays here and is not saved.",
         "The text of each turn goes to your assistant and to the provider of its model. The assistant can use its tools.",
         "The text of each answer goes to OpenAI, which makes the voice Marin, an AI voice.",
-        "The conversation is saved in Trusty Assistants, as a new chat with your default assistant."
+        "The conversation is saved in Trusty Assistants, in a chat with your default assistant. Each Start continues it until you quit Trusty Voice or pair again."
     ]
     static func limit(_ dollars: Double?) -> String {
         var amount = "a daily limit for the Marin voice"
@@ -258,7 +258,7 @@ enum ConversationTexts {
         PairingPoint(name: "Only with a switch in Paired Devices, both off at first", text: "read and edit workspace files and download files from chats; read the knowledge of an assistant, which is not its memory.")
     ]
     static let pairingLimits = "The key itself cannot change your settings, browse the memory of your assistants, or pair or remove devices. Your assistants still use what they remember when they answer, and a message can ask an assistant to make a change, which a \"yes\" then approves."
-    static let pairingUse = "Trusty Voice uses the key only to open one new chat with your default assistant, to send your turns, to read and cancel its answers, to get their sound, to start and end the conversation with the Marin voice, and to check the daily limit. It does not send a spoken \"yes\" or a spoken decline: you approve or decline actions in Trusty Assistants. The key stays in the Secure Enclave of this Mac and works only with Touch ID."
+    static let pairingUse = "Trusty Voice uses the key only to open a chat with your default assistant, which it continues until you quit Trusty Voice or pair again, to send your turns, to read and cancel its answers, to get their sound, to start and end the conversation with the Marin voice, and to check the daily limit. It does not send a spoken \"yes\" or a spoken decline: you approve or decline actions in Trusty Assistants. The key stays in the Secure Enclave of this Mac and works only with Touch ID."
     /// All of it, one line for each part.
     static let pairingAccess = ([pairingIntro] + pairingAllows.map(\.line) + [pairingLimits, pairingUse]).joined(separator: "\n")
     static let codeSource = "In Trusty Assistants, open Workspace, Settings, Paired devices, and choose Pair device. Copy the pairing link there and paste it here. It works for 5 minutes and for one device."

@@ -245,7 +245,7 @@ struct LiveConversationTests {
         await rig.ask("one")
         #expect(rig.link.service.calls == ["start", "start"])
         let start = ContinuousClock.now, ticket = MarinTicket(MarinConversation(id: "a", idleSeconds: 600), at: start)
-        #expect(!ticket.isIdle(at: start + .seconds(599)) && ticket.isIdle(at: start + .seconds(600)))
+        #expect(!ticket.isIdle(at: start + .seconds(539)) && ticket.isIdle(at: start + .seconds(540)), "a minute before the gateway")
         #expect(ticket.use(at: start + .seconds(600)) == "a" && !ticket.isIdle(at: start + .seconds(601)))
     }
 

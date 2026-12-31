@@ -213,6 +213,16 @@ struct GatewayTurnTests {
         }
     }
 
+    /// The assistant keeps the context, also after a lock.
+    @Test func theNextConversationContinuesTheChat() async throws {
+        let rig = try await Rig.ready()
+        #expect(await rig.turn("one").problem == nil)
+        await rig.gateway.leave()
+        await rig.gateway.unlock()
+        #expect(await rig.turn("two", in: GatewayConversation(rig.gateway, guardedBy: .server)).problem == nil)
+        #expect(rig.mac.count("/api/assistants/izzie/threads") == 1 && rig.mac.count(FakeMac.turnPath) == 2)
+    }
+
     /// The header with the session is only for paired devices; see RequestSigning.swift.
     @Test func eachRequestIsSignedForItsSession() async throws {
         let rig = try await Rig.ready()

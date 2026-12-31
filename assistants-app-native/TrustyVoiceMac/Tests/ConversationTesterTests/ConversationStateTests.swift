@@ -112,7 +112,8 @@ struct ConversationStateTests {
         }
         #expect(ConversationTexts.pairingLimits.contains("cannot change your settings"))
         #expect(ConversationTexts.pairingUse.contains("It does not send a spoken \"yes\""))
-        #expect(ConversationTexts.pairingUse.contains("only to open one new chat"))
+        #expect(ConversationTexts.pairingUse.contains("only to open a chat with your default assistant, which it continues"))
+        #expect(!(ConversationTexts.before + [ConversationTexts.pairingUse]).contains { $0.contains("new chat") }, "a later Start opens none")
         for text in [ConversationTexts.touchIDNext, ConversationTexts.approval("AB12")] {
             #expect(text.contains("with Touch ID in Trusty Assistants on this Mac"))
         }

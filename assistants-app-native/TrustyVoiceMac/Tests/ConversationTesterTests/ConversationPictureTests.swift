@@ -69,10 +69,10 @@ struct ConversationShot: Sendable {
             $0.isMicrophoneOpen = true
             $0.turns = [question, answer(.notSpokenToEnd)]
         },
-        .init("16-locked", .locked) { $0.isPaired = true },
-        .init("17-connecting", .connecting),
-        .init("18-revoked", .revoked) { $0.isPaired = true },
-        .init("19-echo-choice", .error(ConversationTexts.echoChoice)) {
+        .init("19-locked", .locked) { $0.isPaired = true },
+        .init("20-connecting", .connecting),
+        .init("21-revoked", .revoked) { $0.isPaired = true },
+        .init("22-echo-choice", .error(ConversationTexts.echoChoice)) {
             $0.isPaired = true
             $0.offersEchoChoice = true
         }

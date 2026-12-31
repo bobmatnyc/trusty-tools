@@ -46,8 +46,10 @@ public final class MarinTicket: Sendable {
         }
     }
 
+    /// The gateway may have ended the conversation, or could before the answer to a new turn is spoken. It ends an unused one after
+    /// `idleSeconds`, and then checks each request against the daily limit, so a new one is started a minute before.
     public func isIdle(at now: ContinuousClock.Instant = .now) -> Bool {
-        state.withLock { now - $0.used >= .seconds($0.conversation.idleSeconds) }
+        state.withLock { now - $0.used >= .seconds($0.conversation.idleSeconds - 60) }
     }
 
     public func renew(_ conversation: MarinConversation, at now: ContinuousClock.Instant = .now) {

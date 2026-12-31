@@ -173,7 +173,9 @@ Keychain and no microphone. `LiveConversation` makes the value and takes the but
   a turn that was cancelled before it was posted. A held "yes", a decline and the app's own voice are shown and never joined.
 - Speaking over an answer stops the voice, and the assistant if it still writes.
 - Only Marin speaks. If she cannot, the answer is written and its line says why.
-- After ten minutes without speech (the gateway's own number) the next turn asks the gateway for a new conversation with Marin.
+- The gateway ends a conversation with Marin after ten minutes without speech. From a minute before that the next turn asks for a new one.
+- The first turn after pairing or after the start of the app opens a chat with the default assistant. Each later Start continues it, also after an
+  unlock. If the chat was deleted, that turn is refused and the next one opens another.
 - Every end closes the microphone, gives it back at `MicrophoneDesk`, and ends the conversation at the gateway. A closed window, sleep, a locked
   screen and Quit also end the session; Stop keeps it. Quit waits at most four seconds for this.
 - The price of a turn is not shown: the gateway gives only the sum of the day of all devices.
