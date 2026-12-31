@@ -146,6 +146,8 @@ protocol `ConversationLink`; `PairedGateway` is the real one.
 - The key is made in the Secure Enclave and works only with the fingerprints that this Mac has at that time. There is no way
   with a password. The Keychain item is `io.trusty.voice.mac.mobile-pairing`; Trusty Assistants and the iPhone app have others.
 - A turn is posted once at most. If the connection fails during the post, the app says "Not confirmed" and never sends it again.
+- `MarinConversations` asks the gateway before a conversation with Marin starts, and ends it there. Above the daily limit the
+  gateway refuses a new one; a running one finishes. The amounts and the reset time are the gateway's own (#14837).
 - No key for OpenAI and no owner token is in this app. It writes nothing about the link, the session or the texts into a log.
 - `TEST_KEYS` is set in a debug build only. There a key in memory stands for the Secure Enclave, and `PairedGateway()` refuses to pair.
 

@@ -342,6 +342,26 @@ final class AssistantLink {
         await MarinClient(session: session).warm()
     }
 
+    /// Why: Trusty Voice for the Mac asks the gateway before a conversation with Marin (#14837), in the session of the turns.
+    /// What: one request without a body under `api/speech`, sent once. Any status but 401 is returned. The session ends as in `speak`.
+    /// Test: `MarinConversationsTests` of Trusty Voice for the Mac
+    func speechRequest(_ method: String, _ parts: [String], timeout: TimeInterval) async throws -> (status: Int, data: Data) {
+        guard let session else { throw notConnected }
+        let url = parts.reduce(session.base.appending(path: "speech")) { $0.appending(path: $1) }
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
+        request.httpMethod = method
+        do {
+            let (data, response) = try await session.transport.data(for: session.signed(request))
+            guard let http = response as? HTTPURLResponse else { throw MarinProblem.broken }
+            guard http.statusCode != 401 else { throw MarinProblem.sessionEnded }
+            return (http.statusCode, data)
+        } catch {
+            guard self.session === session else { throw CancellationError() }
+            if MarinProblem(error) == .sessionEnded { end(session) }
+            throw error
+        }
+    }
+
     private var notConnected: LinkError { phase == .unpaired ? .unpaired : .locked }
 
     private func turn(_ text: String, _ session: NativeSession,

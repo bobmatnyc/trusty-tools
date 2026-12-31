@@ -11,6 +11,8 @@ import TrustyVoiceKit
 /// Test: `GatewayPairingTests`, `GatewayTurnTests`, `MarinVoiceTests`; Touch ID, Keychain and gateway: by hand.
 @MainActor @Observable public final class PairedGateway: ConversationLink {
     public let voice: any SpeechSource
+    /// #14837: ask it before a conversation with Marin.
+    public let marinConversations: MarinConversations
     private let link: AssistantLink
     /// Nobody reads the stream of a cancelled turn any more, so its uncertain end stays here.
     private var cancelProblem: LinkProblem?
@@ -29,6 +31,7 @@ import TrustyVoiceKit
     init(link: AssistantLink) {
         self.link = link
         voice = MarinVoice(link: link)
+        marinConversations = MarinConversations(link: link)
     }
 
     static let surface = "macos"
