@@ -329,7 +329,9 @@ class LinkEndTest(CrashCase):
 
     def test_the_status_and_the_cleanup_after_it(self):
         self.running()
-        self.assert_node_ends_by_itself(self.kill())
+        killed = self.kill()
+        self.assert_node_ends_by_itself(killed)
+        self.assert_signer_ends_by_itself(killed)       # `status` only reads: it waits for nothing
         code, out, err = self.verb("status", self.state["run_id"])
         self.assertEqual((code, "signer=ended\n" in out), (0, True), out + err)
         code, out, err = self.verb("cleanup", self.state["run_id"])
