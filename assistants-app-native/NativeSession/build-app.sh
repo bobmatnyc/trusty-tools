@@ -25,6 +25,13 @@ source_commit() {
   if [ -z "$files" ]; then git rev-parse --verify HEAD || true; fi
 }
 commit=$(source_commit)
+# #14910: CFBundleVersion is the commit count of HEAD, so each new commit's build has a higher
+# number than the one before. The app shows it in its header.
+build_number=$(git rev-list --count HEAD)
+if ! [[ "$build_number" =~ ^[1-9][0-9]*$ ]]; then
+  echo "error: the build number from git rev-list --count HEAD is not a positive integer: $build_number" >&2
+  exit 1
+fi
 if [ "$install" = 1 ] && [ -z "$commit" ]; then
   echo "error: --install needs a checkout without uncommitted changes, and no ignored files among the sources:" >&2
   foreign_files >&2 || true
@@ -68,7 +75,6 @@ cat > "$contents/Info.plist" <<'PLIST'
 <key>NSContactsUsageDescription</key><string>Sync contacts reads the names, email addresses, phone numbers, companies and job titles of one account into your assistant’s knowledge on this Mac. It runs only when you tap it.</string>
 <key>NSMicrophoneUsageDescription</key><string>Dictate messages and listen locally for Hey Trusty while wake-word standby is on.</string>
 <key>NSSpeechRecognitionUsageDescription</key><string>Transcribe your speech into an editable chat draft. Audio may be processed by Apple when on-device recognition is unavailable.</string>
-<key>CFBundleVersion</key><string>1</string>
 </dict></plist>
 PLIST
 plutil -insert CFBundleIdentifier -string "$app_ids.nativeprototype" "$contents/Info.plist"
@@ -76,6 +82,7 @@ plutil -insert TAAppIDPrefix -string "$app_ids" "$contents/Info.plist"
 plutil -insert TAServiceIDPrefix -string "$service_ids" "$contents/Info.plist"
 plutil -insert TAPasskeyDomain -string "$passkey_domain" "$contents/Info.plist"
 plutil -insert TrustyBuildID -string "$(uuidgen)" "$contents/Info.plist"
+plutil -insert CFBundleVersion -string "$build_number" "$contents/Info.plist"
 swift NativeSession/enroll.swift > "$contents/Resources/enrollment.json.next"
 mv "$contents/Resources/enrollment.json.next" "$contents/Resources/enrollment.json"
 swift NativeSession/enroll.swift --mac-unlock > "$contents/Resources/mac-unlock.json"

@@ -3,6 +3,17 @@ import XCTest
 
 @MainActor
 final class BuildUpdateTests: XCTestCase {
+    /// #14910: build-app.sh writes the commit count; the header shows it and nothing else.
+    func testBuildNumberReadsOnlyAPositiveWholeNumber() {
+        XCTAssertEqual(BuildNumber.label(["CFBundleVersion": "14876"]), "Build 14876")
+        XCTAssertEqual(BuildNumber.label(["CFBundleVersion": "1"]), "Build 1")
+        for value: Any in ["", "0", "-3", "1.2", "16.0", " 12", "12a", "١٢", 12] {
+            XCTAssertNil(BuildNumber.label(["CFBundleVersion": value]), "\(value)")
+        }
+        XCTAssertNil(BuildNumber.label(nil))
+        XCTAssertNil(BuildNumber.label([:]))
+    }
+
     func testOffersOnlyPublishedBuildsAndRemembersLaterForOneBuild() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let contents = root.appendingPathComponent("Contents")

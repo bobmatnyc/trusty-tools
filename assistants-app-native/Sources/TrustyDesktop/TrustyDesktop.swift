@@ -91,6 +91,10 @@ struct DesktopView: View {
                 .help(sidebarVisible ? "Hide sidebar" : "Show sidebar")
                 .keyboardShortcut("s", modifiers: [.control, .command])
             }
+            ToolbarItem(placement: .navigation) { // #14910
+                Text(BuildNumber.running ?? "").font(.caption.monospacedDigit()).foregroundStyle(Foundry.secondary)
+                    .accessibilityIdentifier("desktop.build").help("The running build of this app")
+            }
         }
         .task(id: store.directoryError == nil) { await store.loadUserName() } // runs again after a reconnect
         .onChange(of: handsFree) { _, enabled in

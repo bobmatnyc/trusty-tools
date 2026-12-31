@@ -1,6 +1,20 @@
 import AppKit
 import Observation
 
+/// Why: #14910 the owner reads which build runs from the window header.
+/// What: build-app.sh sets `CFBundleVersion` to the commit count of HEAD. A positive whole
+/// number reads "Build 14876"; anything else, such as the test runner's "16.0", shows nothing.
+/// Test: `BuildUpdateTests.testBuildNumberReadsOnlyAPositiveWholeNumber`.
+enum BuildNumber {
+    static func label(_ info: [String: Any]?) -> String? {
+        guard let raw = info?["CFBundleVersion"] as? String,
+              let number = Int(raw), number > 0 else { return nil }
+        return "Build " + String(number)
+    }
+
+    static let running = label(Bundle.main.infoDictionary)
+}
+
 @MainActor @Observable
 final class BuildUpdate {
     private let appURL: URL
