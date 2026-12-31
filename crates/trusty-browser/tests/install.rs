@@ -76,8 +76,9 @@ const PY_SIGNATURE: &str = "d2544c740b32cff7d25f3594ccfa88643eda6b5d56cfa22aef97
 /// #13580: secret_text.js holds the text patterns of netcapture.js, which pages.js loads first;
 /// #11213: console_text.js holds the text rules of the console read in console_read.js, which pages.js
 /// wires in, and which cancel.js and worker.js end as they end a capture; reload_gate.js holds the checked
-/// reload of netcapture.js, moved, which the console read uses too.
-const EMBEDDED_SIGNATURE: &str = "54ac9e8ed87e9f1e5840a481ddcabc26385911da7bacd90efd893478860ab8a7";
+/// reload of netcapture.js, moved, which the console read uses too;
+/// #14899: header_masks.js compares plain characters without a list each, with the same answers.
+const EMBEDDED_SIGNATURE: &str = "3172a4dc35e9b6670f17f761534e222392827222376a78a803ccea7f95db05f6";
 /// The state path of the Python capture (`tests/fixtures/install/*`).
 const PY_STATE: &str = "/private/tmp/p4-cap/home/.trusty/browser";
 const PY_EXE: &str = "/tmp/tb-venv-p1/bin/python3";
